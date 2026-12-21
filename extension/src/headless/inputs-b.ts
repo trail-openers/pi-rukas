@@ -71,7 +71,9 @@ export const HEADLESS_INPUTS_B: readonly HostInput[] = [
   // `fixPassStrayRevertEnabled` in work-driver-fix-pass-revert-step.ts.
   flag("FIX_PASS_STRAY_REVERT", true),
   flag("FORBID_LIVE_SPAWN", false, "test"),
-  input("FORGE", "enum", null, "cycle", { values: ["github", "gitlab"] }),
+  // `tehas` selects the `tehas-forge` native CLI backend; the forge itself
+  // still comes from the repository's remote (`forge-detect.ts`).
+  input("FORGE", "enum", null, "cycle", { values: ["github", "gitlab", "tehas"] }),
   // Unset: probe an unknown forge host unless CI is set.
   // #2638 — the two channels of the forge CLI stub, both minted by the spawn layer.
   // `FORGE_CLI_GUARD` is the operator-facing half: `0` hands one dispatch the real

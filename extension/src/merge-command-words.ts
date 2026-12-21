@@ -23,10 +23,12 @@
  * opposite sides of the line.
  */
 export const DENIED_WORDS = new Set([
-  // Forge CLIs, including the hub fork's own name.
+  // Forge CLIs, including the hub fork's own name and the tehas code-host
+  // backend (`tehas-forge change merge` lands a merge like `gh pr merge`).
   "gh",
   "glab",
   "hub",
+  "tehas-forge",
   // HTTP clients: a REST merge is one URL away.
   "curl",
   "wget",
@@ -139,11 +141,12 @@ export const COMMAND_WORD_ONLY = new Set([
   "tcsh",
 ]);
 
-/** The three forge CLIs, named apart so a word that IS one of them is refused on
+/** The forge CLIs, named apart so a word that IS one of them is refused on
  * its exact text, ahead of any `wordKey` extension-stripping that could turn `gh`
  * out of a name like `gh.py`. `hub` is here because it can land a merge
- * (`hub merge <url>`), unlike an ordinary CLI such as `vipune`. */
-export const FORGE_CLIS = new Set(["gh", "glab", "hub"]);
+ * (`hub merge <url>`), unlike an ordinary CLI such as `vipune`; `tehas-forge` is
+ * here because its `change merge` lands a merge exactly as `gh pr merge` does. */
+export const FORGE_CLIS = new Set(["gh", "glab", "hub", "tehas-forge"]);
 
 /**
  * Package managers, refused as a command word because their verb may run fetched

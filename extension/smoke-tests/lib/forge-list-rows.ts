@@ -102,11 +102,18 @@ export const GL_MR_APPROVALS = {
   approved_by: [{ user: { username: "reviewer" }, created_at: "2026-09-05T00:00:00Z" }],
 };
 
-/** `gh api /repos/o/r/actions/runs/:id/jobs` rows (snake_case). */
-export const GH_RUN_JOBS = [
-  { id: 7001, name: "build", status: "completed", conclusion: "failure" },
-  { id: 7002, name: "lint", status: "completed", conclusion: "success" },
-];
+/**
+ * `gh api /repos/o/r/actions/runs/:id/jobs` (snake_case) — the REST endpoint
+ * answers an object envelope `{"total_count":N,"jobs":[...]}`, and
+ * `gh api --paginate` passes it through unchanged.
+ */
+export const GH_RUN_JOBS = {
+  total_count: 2,
+  jobs: [
+    { id: 7001, name: "build", status: "completed", conclusion: "failure" },
+    { id: 7002, name: "lint", status: "completed", conclusion: "success" },
+  ],
+};
 
 /** The concatenated failed-job log `gh run view --log-failed` prints. */
 export const GH_RUN_FAILED_LOG = "build  | error: expected 1 to be 2\n";

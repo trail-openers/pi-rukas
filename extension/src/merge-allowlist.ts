@@ -37,8 +37,9 @@
  *   2. A triggered command must be EXACTLY one simple command in the grammar
  *      below, or it is `refused` with a reason code saying what to change:
  *
- *        gh   [-R|--repo OWNER/REPO | --repo=OWNER/REPO] pr merge [N] [FLAGS]
- *        glab [-R|--repo GROUP/…/REPO]                   mr merge [N] [FLAGS]
+ *        gh          [-R|--repo OWNER/REPO | --repo=OWNER/REPO] pr merge [N] [FLAGS]
+ *        glab        [-R|--repo GROUP/…/REPO]                mr merge [N] [FLAGS]
+ *        tehas-forge [-R|--repo OWNER/REPO]                  change merge [N] [FLAGS]
  *
  *      Words are split on blanks; quotes are removed as bash removes them.
  *      Outside single quotes the text may not contain any shell
@@ -61,6 +62,7 @@
 import { unwrapMergeTimeout } from "./merge-command-classify.ts";
 import { isCommandWordExempt } from "./merge-command-word.ts";
 import { READ_ONLY_GH } from "./merge-command-words.ts";
+import { type ForgeGrammar, GH, GLAB, TEHAS } from "./merge-grammars.ts";
 import { isInertFileWrite, isInertSegment, splitCommands } from "./merge-inert-write.ts";
 import { FORGE_WORD, MERGE_WORD, VERB_PAIR } from "./merge-lex-views.ts";
 import { lexedWhy } from "./merge-refusals.ts";
@@ -142,81 +144,6 @@ function lex(command: string): { words: string[] } | { code: string } {
   if (word !== undefined) words.push(word);
   return { words };
 }
-
-/**
- * What the guard's grammar knows about one forge CLI's merge command.
- */
-interface ForgeGrammar {
-  forge: "github" | "gitlab";
-  tool: string;
-  noun: string;
-  /** Exact `/`-separated segment count of a repo value; undefined = any (≥ 2). */
-  repoSegments?: number;
-  /** Flags that take no value. A `--long=value` entry is matched whole. */
-  bool: ReadonlySet<string>;
-  /** Flags whose value is the next word, or `--long=value`. */
-  valued: ReadonlySet<string>;
-  /** Whether `--repo=VALUE` is accepted. */
-  repoEq: boolean;
-  /** A flag every merge must carry (the deferred-merge opt-out, glab). */
-  requiredFlag?: string;
-}
-
-// Deferred merges (gh `--auto`, glab `--when-pipeline-succeeds`/`--auto-merge`)
-// run later, against whatever head the PR has by then, so the guard's one-time
-// ledger and head check would not cover them. Recent glab queues one by
-// default, so a glab merge must carry `--auto-merge=false`.
-const GH: ForgeGrammar = {
-  forge: "github",
-  tool: "gh",
-  noun: "pr",
-  repoSegments: 2,
-  bool: new Set([
-    "--squash",
-    "-s",
-    "--merge",
-    "-m",
-    "--rebase",
-    "-r",
-    "--delete-branch",
-    "-d",
-    "--delete-branch=true",
-    "--delete-branch=false",
-    "--disable-auto",
-  ]),
-  valued: new Set([
-    "--subject",
-    "-t",
-    "--body",
-    "-b",
-    "--body-file",
-    "-F",
-    "--match-head-commit",
-    "--author-email",
-    "-A",
-  ]),
-  repoEq: true,
-};
-
-const GLAB: ForgeGrammar = {
-  forge: "gitlab",
-  tool: "glab",
-  noun: "mr",
-  bool: new Set([
-    "--squash",
-    "-s",
-    "--remove-source-branch",
-    "-d",
-    "--rebase",
-    "-r",
-    "--yes",
-    "-y",
-    "--auto-merge=false",
-  ]),
-  valued: new Set(["--message", "-m", "--squash-message", "--sha"]),
-  repoEq: false,
-  requiredFlag: "--auto-merge=false",
-};
 
 /** Read a repo selector at `words[i]`: its span and value, or undefined. */
 function repoAt(
@@ -479,11 +406,22 @@ function classify(command: string, inChain: boolean): MergeCommand {
     );
   }
   const words = lexed.words;
-  const g = words[0] === GH.tool ? GH : words[0] === GLAB.tool ? GLAB : undefined;
+  // A tehas merge classifies {kind:"merge", forge:"github"}: the code-host
+  // backend speaks `change merge` into the same project namespace, and the
+  // container's `gh` is a link to tehas-forge, so the guard's gh-side target
+  // reads stay valid for it (see merge-grammars.ts for the table).
+  const g =
+    words[0] === GH.tool
+      ? GH
+      : words[0] === GLAB.tool
+        ? GLAB
+        : words[0] === TEHAS.tool
+          ? TEHAS
+          : undefined;
   if (g !== undefined) return parse(g, words);
   return refuse(
     "not-a-forge-command",
-    `triggered by ${trigger.detail}, but the command word is \`${(words[0] ?? "<empty>").slice(0, 40)}\`, not \`gh\` or \`glab\`${writeHint(command)},`,
+    `triggered by ${trigger.detail}, but the command word is \`${(words[0] ?? "<empty>").slice(0, 40)}\`, not \`gh\`, \`glab\` or \`tehas-forge\`${writeHint(command)},`,
   );
 }
 

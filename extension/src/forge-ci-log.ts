@@ -52,6 +52,15 @@ export function failedCiJobs(forge: ForgeType, stdout: string): Record<string, u
       "forge ci log: the job list is not readable JSON — cannot tell a green run from a red one",
     );
   }
+  // GitHub's `/actions/runs/{id}/jobs` answers an object envelope
+  // `{"total_count":N,"jobs":[...]}` and gh passes it through unchanged;
+  // GitLab's pipelines-jobs reply really is a top-level array. The unwrap is
+  // additive — an array reaches the check below untouched — so a list that
+  // is neither stays unreadable and still throws rather than reading red as green.
+  if (!Array.isArray(parsed) && parsed !== null && typeof parsed === "object") {
+    const jobs = (parsed as { jobs?: unknown }).jobs;
+    if (Array.isArray(jobs)) parsed = jobs;
+  }
   if (!Array.isArray(parsed)) {
     throw new Error(
       "forge ci log: the job list is not an array — cannot tell a green run from a red one",

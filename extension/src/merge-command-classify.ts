@@ -390,21 +390,22 @@ const TIMEOUT_PREFIX = new RegExp(
 );
 
 /**
- * A bare `gh pr merge` / `glab mr merge` (with its optional repo selector) — the
- * only command shape this wrapper is transparent for. Anything else keeps today's
- * verdict.
+ * A bare `gh pr merge` / `glab mr merge` / `tehas-forge change merge` (with its
+ * optional repo selector) — the only command shapes this wrapper is transparent
+ * for. Anything else keeps today's verdict.
  */
 const FORGE_MERGE_HEAD =
-  /^(?:gh|glab)[ \t]+(?:-R[ \t]+\S+[ \t]+)?(?:pr|mr)[ \t]+merge(?:$|[ \t]\S*)/;
+  /^(?:gh|glab)[ \t]+(?:-R[ \t]+\S+[ \t]+)?(?:pr|mr)[ \t]+merge(?:$|[ \t]\S*)|^tehas-forge[ \t]+(?:-R[ \t]+\S+[ \t]+)?change[ \t]+merge(?:$|[ \t]\S*)/;
 
 /**
  * Whether the command begins with a leading `timeout [options] DURATION` and the
- * command that follows is a bare `gh pr merge` / `glab mr merge` — the shape
- * #2390 R11 reports, where the guard held a sanctioned merge only because
- * `timeout` stood where it required `gh` to stand. `timeout` alone is admitted
- * (not `env`, `nice` or `sudo`, whose verdicts this issue leaves where they are):
- * its duration and its two valued options are the only words it contributes, so
- * the wrapped command can be classified exactly as if it stood alone.
+ * command that follows is a bare `gh pr merge` / `glab mr merge` /
+ * `tehas-forge change merge` — the shape #2390 R11 reports, where the guard held
+ * a sanctioned merge only because `timeout` stood where it required `gh` to
+ * stand. `timeout` alone is admitted (not `env`, `nice` or `sudo`, whose verdicts
+ * this issue leaves where they are): its duration and its two valued options are
+ * the only words it contributes, so the wrapped command can be classified exactly
+ * as if it stood alone.
  */
 export function unwrapMergeTimeout(command: string): string | undefined {
   // The wrapper is part of the #2390 classifier change, and the operator docs

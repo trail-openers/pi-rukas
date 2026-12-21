@@ -42,7 +42,7 @@ export const MERGE_WORD =
 
 /** A word that puts the command next to a forge: a forge CLI, an HTTP client, a script runner, a forge host. */
 export const FORGE_WORD =
-  /(?:^|[^a-z0-9_])(?:gh|glab|hub|curl|wget|https?|python3?|node|bun|deno|ruby|perl)(?![a-z0-9_])|api\.github\.com|gitlab|octokit/i;
+  /(?:^|[^a-z0-9_])(?:gh|glab|hub|tehas-forge|curl|wget|https?|python3?|node|bun|deno|ruby|perl)(?![a-z0-9_])|api\.github\.com|gitlab|octokit/i;
 
 /** An HTTP client, whether or not it is aimed at a forge. */
 export const HTTP_CLIENT = /(?:^|[^a-z0-9_])(?:curl|wget|https?|httpie)(?![a-z0-9_])/i;

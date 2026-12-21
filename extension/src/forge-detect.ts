@@ -8,8 +8,10 @@
  *
  * ## Resolution precedence
  *
- *   1. `PI_ENSEMBLE_FORGE` env var — hard override, wins over everything.
- *   2. `.pi/forge` config file — `type=gitlab`, `host=…` (self-hosted).
+ *   1. `PI_ENSEMBLE_FORGE` env var — hard override, wins over everything;
+ *      `tehas` selects the transport (the `tehas-forge` CLI), never a forge.
+ *   2. `.pi/forge` config file — `type=gitlab`, `host=…` (self-hosted); read
+ *      before the override, so its `backend=tehas` line can name the transport.
  *   3. Known-host table — `github.com` → github, `gitlab.com` → gitlab
  *      (case-insensitive, port ignored).
  *   4. API probe for unknown hosts — opt-in (see below), injectable.
@@ -58,10 +60,14 @@ export type ProbeResult = ForgeType;
 /** A probe is a host + kind → verdict. Injectable so tests stay offline. */
 export type ProbeFn = (host: string, kind: ProbeKind) => Promise<ProbeResult | undefined>;
 
-/** `.pi/forge` config: `type=github|gitlab`, optional `host=…`. */
+/** The transport a cycle's forge work uses: the host CLIs or the `tehas-forge` CLI. */
+export type ForgeBackend = "cli" | "tehas";
+
+/** `.pi/forge` config: required `type`, optional `host=…` and `backend=tehas`. */
 export interface ForgeConfig {
   type: "github" | "gitlab";
   host?: string;
+  backend?: ForgeBackend;
 }
 
 /**
@@ -82,6 +88,8 @@ export interface ForgeDetection {
   url: string | undefined;
   /** Where the answer came from. */
   source: "env" | "config" | "known-host" | "probe" | "unknown";
+  /** Transport; `detectForge` fills it at every return site, a literal may omit it. */
+  backend?: ForgeBackend;
 }
 
 export interface DetectForgeOpts {
@@ -269,13 +277,17 @@ function parseNamespace(
  * ```
  * type=gitlab
  * host=gitlab.mycompany.com
+ * backend=tehas
  * ```
- * Returns `undefined` for a missing file, malformed `type`, or empty file.
+ * `type` is required: a file without a valid `type` line is not a config,
+ * even one carrying a valid `backend` line. Unrecognised values are ignored
+ * on every key. Returns `undefined` for a missing or malformed file.
  */
 export function parseForgeConfig(content: string): ForgeConfig | undefined {
   const lines = content.split("\n");
   let type: "github" | "gitlab" | undefined;
   let host: string | undefined;
+  let backend: ForgeBackend | undefined;
   for (const raw of lines) {
     const line = raw.trim();
     if (!line || line.startsWith("#")) continue;
@@ -288,10 +300,12 @@ export function parseForgeConfig(content: string): ForgeConfig | undefined {
       // unknown type → ignore the line
     } else if (key === "host") {
       if (value) host = value;
+    } else if (key === "backend") {
+      if (value === "cli" || value === "tehas") backend = value;
     }
   }
   if (!type) return undefined;
-  return host ? { type, host } : { type };
+  return { type, ...(host ? { host } : {}), ...(backend ? { backend } : {}) };
 }
 
 /**
@@ -362,28 +376,8 @@ export async function detectForge(
   const env = opts.env ?? process.env;
   const probeEnv = opts.probeEnv ?? env;
 
-  // 1. Hard override: PI_ENSEMBLE_FORGE. Wins over config, remote, everything.
-  const envForge = env[FORGE_ENV_KEY]?.trim().toLowerCase();
-  if (envForge) {
-    if (envForge === "github" || envForge === "gitlab") {
-      // Still try to parse the remote for host/owner/repo context (best-effort).
-      const remote = await resolveRemote(execFn, repoRoot, timeoutMs);
-      const parsed = remote?.url ? parseRemoteUrl(remote.url) : undefined;
-      return {
-        forge: envForge,
-        host: parsed?.host ?? undefined,
-        remote: remote?.remote,
-        url: remote?.url,
-        source: "env",
-      };
-    }
-    // Unrecognized env value — fall through to the normal resolution rather
-    // than silently guessing. The env var is a hard override *only* when it
-    // names a known forge.
-    trace(`forge-detect: unrecognized ${FORGE_ENV_KEY}="${envForge}", ignoring`);
-  }
-
-  // 2. .pi/forge config file.
+  // .pi/forge is read before the env override: its optional `backend=tehas`
+  // line names the transport whichever way the forge is answered. Fail-soft.
   let config: ForgeConfig | undefined;
   try {
     if (opts.forgeConfigContent !== undefined) {
@@ -396,13 +390,39 @@ export async function detectForge(
   } catch {
     config = undefined; // no config file, or unreadable — fall through
   }
+  const backend: ForgeBackend = config?.backend === "tehas" ? "tehas" : "cli";
 
-  // 3. Resolve the remote URL.
+  // 1. Hard override: PI_ENSEMBLE_FORGE. Wins over config, remote, everything.
+  const envForge = env[FORGE_ENV_KEY]?.trim().toLowerCase();
+  if (envForge === "github" || envForge === "gitlab" || envForge === "tehas") {
+    // The override still resolves the remote for host/url context (best
+    // effort). `tehas` picks the transport, never a forge: the forge comes
+    // from the known-host table over the parsed remote, and a remote that
+    // names no known forge fails closed to `unknown`, refused by `createForge`.
+    const remote = await resolveRemote(execFn, repoRoot, timeoutMs);
+    const parsed = remote?.url ? parseRemoteUrl(remote.url) : undefined;
+    const known = envForge === "tehas" && parsed?.host ? KNOWN_HOSTS[parsed.host] : undefined;
+    return {
+      forge: envForge === "tehas" ? (known ?? "unknown") : envForge,
+      host: parsed?.host,
+      remote: remote?.remote,
+      url: remote?.url,
+      source: envForge === "tehas" && !known ? "unknown" : "env",
+      backend: envForge === "tehas" ? "tehas" : backend,
+    };
+  }
+  if (envForge) {
+    // Unrecognized value — fall through to the normal resolution; the env
+    // var is a hard override *only* when it names a known forge or tehas.
+    trace(`forge-detect: unrecognized ${FORGE_ENV_KEY}="${envForge}", ignoring`);
+  }
+
+  // 2. Resolve the remote URL.
   const remote = await resolveRemote(execFn, repoRoot, timeoutMs);
   const parsed = remote?.url ? parseRemoteUrl(remote.url) : undefined;
   const host = parsed?.host;
 
-  // 4. Known-host table (github.com, gitlab.com — case-insensitive, port ignored).
+  // 3. Known-host table (github.com, gitlab.com — case-insensitive, port ignored).
   if (host && remote) {
     const known = KNOWN_HOSTS[host];
     if (known) {
@@ -412,11 +432,12 @@ export async function detectForge(
         remote: remote.remote,
         url: remote.url,
         source: "known-host",
+        backend,
       };
     }
   }
 
-  // 5. .pi/forge config: self-hosted. The config names the forge type for
+  // 4. .pi/forge config: self-hosted. The config names the forge type for
   //    the host in question. It wins over "unknown" — the operator wrote it
   //    down precisely because the known-host table does not.
   if (config) {
@@ -434,11 +455,12 @@ export async function detectForge(
         remote: remote?.remote,
         url: remote?.url,
         source: "config",
+        backend,
       };
     }
   }
 
-  // 6. Optional API probe for unknown hosts. Off in CI by default.
+  // 5. Optional API probe for unknown hosts. Off in CI by default.
   if (host && remote) {
     const allowed = opts.allowProbe ?? shouldProbe(probeEnv);
     if (allowed) {
@@ -454,6 +476,7 @@ export async function detectForge(
             remote: remote.remote,
             url: remote.url,
             source: "probe",
+            backend,
           };
         }
       } catch {
@@ -462,12 +485,13 @@ export async function detectForge(
     }
   }
 
-  // 7. Fail-closed: unknown.
+  // 6. Fail-closed: unknown.
   return {
     forge: "unknown",
     host,
     remote: remote?.remote,
     url: remote?.url,
     source: "unknown",
+    backend,
   };
 }

@@ -9,7 +9,7 @@
 import { terminalCiFor } from "./forge-ci-terminal.ts";
 import * as cmds from "./forge-commands.ts";
 import type { ForgeType } from "./forge-detect.ts";
-import { mapGhRun, mapGlPipeline } from "./forge-mapping.ts";
+import { mapGhRun, mapGlPipeline } from "./forge-mapping-ci.ts";
 import type { CiWatchOpts, CiWatchResult, ForgeExecFn, NormalizedCIRun } from "./forge.ts";
 
 const DEFAULT_POLL_MS = 30_000;

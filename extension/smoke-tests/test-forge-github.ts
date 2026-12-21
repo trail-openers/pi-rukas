@@ -15,17 +15,10 @@
  * Run: cd extension && bun run smoke-tests/test-forge-github.ts
  */
 
-import { mapGhIssue, mapGhPr, mapGhRepo, mapGhRun } from "../src/forge-mapping.ts";
+import { mapGhIssue, mapGhPr, mapGhRepo } from "../src/forge-mapping.ts";
+import { mapGhRun } from "../src/forge-mapping-ci.ts";
 import { createForge, forgeCommands } from "../src/forge.ts";
-import {
-  GH_CHECKS,
-  GH_ISSUE,
-  GH_PR,
-  GH_REPO,
-  GH_RUN_DONE,
-  ghDetection,
-  mkExec,
-} from "./forge-fixtures.ts";
+import { GH_CHECKS, GH_ISSUE, GH_PR, GH_REPO, ghDetection, mkExec } from "./forge-fixtures.ts";
 
 import { assert, check, forgeExitCode } from "./lib/forge-harness.ts";
 

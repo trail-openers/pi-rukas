@@ -59,6 +59,15 @@ const BIG_COMMANDS: Array<
     "too-large",
   ],
   ["30 kB substitution flood", `gh ${"$(merge ".repeat(5000)}`, "refused", "too-large"],
+  // The tehas backend behind the same bound: FORGE_WORD names `tehas-forge`, so
+  // a long merge-bearing tehas command is held `too-large` exactly like the gh
+  // row above it, and never falls through unbounded.
+  [
+    "30 kB tehas accepted merge",
+    `tehas-forge change merge 17 --subject '${"merge ".repeat(5000)}'`,
+    "refused",
+    "too-large",
+  ],
   // The brace flood spells no merge word, so the bound does not apply and the
   // reader walks the whole 30 kB — which is the quadratic risk this row exists
   // to time. `none` is its honest answer, not an unread pass.

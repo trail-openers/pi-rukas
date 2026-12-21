@@ -38,7 +38,6 @@ import {
   mapGhRepo,
   mapGlIssue,
   mapGlMr,
-  mapGlPipelineJobs,
   mapGlRepo,
   parsePlainTextIssue,
   parsePlainTextPr,
@@ -51,6 +50,7 @@ import { forgePublishTarget } from "./forge-publish-target.ts";
 import { readStoredNewestComment } from "./forge-read-back.ts";
 import type { ReadBackRun } from "./forge-read-back.ts";
 import { type NormalizedReview, mapReviews } from "./forge-reviews.ts";
+import { createTehasForge } from "./forge-tehas.ts";
 import { forgeWrites } from "./forge-writes.ts";
 import type { VisibilityFn } from "./public-hygiene-visibility.ts";
 import { isFullCommitSha } from "./review-head-sha.ts";
@@ -101,11 +101,18 @@ export interface CreateForgeOpts {
 /**
  * Build a Forge from S1's detection result. `det.forge` must be `github`
  * or `gitlab` — `unknown` rejects up front, because every operation below
- * is forge-specific and there is no third path to guess.
+ * is forge-specific and there is no third path to guess. `det.backend ===
+ * "tehas"` returns the `tehas-forge` native CLI adapter (`forge-tehas.ts`)
+ * instead of a `gh`/`glab` one; the same detection answers both.
  */
 export function createForge(det: ForgeDetection, opts: CreateForgeOpts = {}): Forge {
   if (det.forge === "unknown") {
     throw new Error(`createForge: forge is "unknown" (source=${det.source}) — refusing to guess`);
+  }
+  if (det.backend === "tehas") {
+    // One contract, one detection: the tehas adapter speaks to the same
+    // remote through the tehas-forge CLI and never through `gh`/`glab`.
+    return createTehasForge(det, opts);
   }
   const execFn = opts.execFn ?? execp;
   const cwd = opts.cwd ?? process.cwd();
@@ -464,13 +471,11 @@ export {
   mapGhPr,
   mapGhPrWithNumber,
   mapGhRepo,
-  mapGhRun,
   mapGlIssue,
   mapGlMr,
-  mapGlPipeline,
-  mapGlPipelineJobs,
   mapGlRepo,
 } from "./forge-mapping.ts";
+export { mapGhRun, mapGlPipeline, mapGlPipelineJobs } from "./forge-mapping-ci.ts";
 export { checkGitlabReadiness, checkGithubReadiness, composeGlReadiness } from "./forge-merge.ts";
 export type {
   MergeReadiness,

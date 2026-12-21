@@ -1,6 +1,6 @@
 /**
- * forge-cli-guard-wrapper — the `gh`/`glab` answer a non-ops child gets instead of
- * the CLI's own (#2638).
+ * forge-cli-guard-wrapper — the `gh`/`glab`/`tehas-forge` answer a non-ops child
+ * gets instead of the CLI's own (#2638).
  *
  * Without it, a helper's `glab auth status` answers with glab's own authentication
  * complaint and `gh` answers `HTTP 401: Requires authentication … Try authenticating
@@ -8,8 +8,8 @@
  * that", which is the exact move the field report recorded — unset the config-dir
  * variable, read the operator's file, and put its token in the transcript. The
  * wrapper makes the isolated state an END rather than an obstacle: it is a small
- * executable in a directory PREPENDED to the non-ops child's `PATH`, so every `gh`
- * and `glab` the child runs lands here first.
+ * executable in a directory PREPENDED to the non-ops child's `PATH`, so every
+ * `gh`, `glab` and `tehas-forge` the child runs lands here first.
  *
  * It answers EVERY invocation, whatever the subcommand (decision 1), with the one
  * refusal constant (`forge-read-refusal.ts`, shared with the guard so the two
@@ -33,8 +33,12 @@ import { FORGE_READ_SECRET_ENV, FORGE_READ_SOCKET_ENV } from "./child-forge-read
 import { FORGE_PROTECTED_PATHS_ENV } from "./child-forge-read-roots.ts";
 import { FORGE_READ_RULE, roleKeepsForgeLogin } from "./forge-read-refusal.ts";
 
-/** The CLI names this wrapper stands in for. */
-export const GUARDED_FORGE_CLIS = ["gh", "glab"] as const;
+/**
+ * The CLI names this wrapper stands in for. `tehas-forge` is here because it
+ * reaches the same code host as `gh` and `glab`: the forge login that lands
+ * work belongs to ops alone, so a non-ops child hits the refusal for it too.
+ */
+export const GUARDED_FORGE_CLIS = ["gh", "glab", "tehas-forge"] as const;
 
 /** The env that switches the PATH prefix off (an operator's escape hatch for a dispatch that must reach the CLI). */
 export const FORGE_CLI_GUARD_SWITCH = "PI_ENSEMBLE_FORGE_CLI_GUARD";

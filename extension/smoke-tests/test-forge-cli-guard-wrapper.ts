@@ -1,6 +1,6 @@
 /**
  * forge-read-cli-answer.ts — the one refusal text of the #2638 forge rule, and the
- * `gh`/`glab` stub that answers a non-ops child with it.
+ * `gh`/`glab`/`tehas-forge` stub that answers a non-ops child with it.
  *
  * Two halves, both mechanical:
  *
@@ -27,6 +27,7 @@ import {
   FORGE_CLI_GUARD_DIR,
   FORGE_CLI_GUARD_REASON_ENV,
   FORGE_CLI_GUARD_SWITCH,
+  GUARDED_FORGE_CLIS,
   forgeCliGuardEnv,
   forgeCliGuardScript,
 } from "../src/forge-cli-guard-wrapper.ts";
@@ -97,7 +98,9 @@ function runStub(
   return { status: res.status, stderr: res.stderr, stdout: res.stdout };
 }
 
-for (const cli of ["gh", "glab"]) {
+// Iterated over the source of truth, not a copy: a CLI name added to
+// GUARDED_FORGE_CLIS is covered by every arm below the moment it lands.
+for (const cli of GUARDED_FORGE_CLIS) {
   const dir = scratch();
   const reason = forgeReadRefusalText(true);
   const built = forgeCliGuardEnv("developer", dir, reason);

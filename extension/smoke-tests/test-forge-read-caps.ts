@@ -162,7 +162,10 @@ async function main(): Promise<void> {
   await check("a log read past its cap keeps its head and names the bytes it dropped", async () => {
     const exec = mkExec({
       "/jobs": {
-        stdout: JSON_([{ id: 1, name: "build", status: "completed", conclusion: "failure" }]),
+        stdout: JSON_({
+          total_count: 1,
+          jobs: [{ id: 1, name: "build", status: "completed", conclusion: "failure" }],
+        }),
       },
       "--log-failed": { stdout: `${"y".repeat(FORGE_RAW_TEXT_CAP_BYTES)}TAIL` },
     });

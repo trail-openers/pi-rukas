@@ -40,6 +40,11 @@ const HELD: Array<[string, string]> = [
   ["gh pr merge 1x", "not-a-number"],
   ["gh pr merge 17 --auto", "unknown-flag"],
   ["gh pr merge 17 extra", "extra-command"],
+  // The tehas backend holds exactly like the gh one: a non-merge `change` verb
+  // that spells the merge word is held by the same grammar as a `not-pr-merge`
+  // shape, and a tehas merge behind a shell keeps the `not-a-forge-command` hold.
+  ["tehas-forge change close 17 --why merge", "not-pr-merge"],
+  ["bash -c 'tehas-forge change merge 17'", "not-a-forge-command"],
 ];
 for (const [cmd, code] of HELD) {
   const m = readMergeCommand(cmd);
@@ -129,7 +134,10 @@ for (const cmd of [
 // push the explanation past whatever console truncates it.
 const long = `gh pr merge ${"9".repeat(400)}`;
 const longText = renderHold({ kind: "form", reasonText: "a `not-a-number` shape" }, long).reason;
-assert(longText.length < 900, `the hold is bounded (${longText.length} chars)`);
+// The bound is the fixed prose plus the clamped quote; three accepted forge
+// forms (gh, glab, tehas-forge) are fixed-length, so 930 keeps the same
+// console-truncation margin the two-form prose had under 900.
+assert(longText.length < 930, `the hold is bounded (${longText.length} chars)`);
 assert(longText.includes("…"), "…clamped with an ellipsis rather than cutting mid-word");
 
 process.exit(exit);

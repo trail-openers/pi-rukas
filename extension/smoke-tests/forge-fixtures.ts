@@ -192,22 +192,30 @@ export const GH_CHECKS = [
   { name: "lint", state: "completed", bucket: "pass" },
 ];
 
-/** `gh api /repos/o/r/actions/runs/:id` (REST snake_case). */
+/**
+ * `gh api /repos/o/r/actions/runs/:id` — the single-run GET (REST snake_case).
+ * The run's number is `id`; `url` is the api URL and `html_url` the page a
+ * human opens, matching what the cloud REST API actually answers.
+ */
 export const GH_RUN_RUNNING = {
-  database_id: 901,
+  id: 901,
   name: "CI",
   status: "in_progress",
   conclusion: null,
-  url: "https://github.com/acme/widget/actions/runs/901",
+  url: "https://api.github.com/repos/acme/widget/actions/runs/901",
+  html_url: "https://github.com/acme/widget/actions/runs/901",
   head_branch: "feature/issue-17-x",
 };
 
+/** The same run completed. Keeps `database_id` alongside `id` to pin the mapper's fallback. */
 export const GH_RUN_DONE = {
+  id: 901,
   database_id: 901,
   name: "CI",
   status: "completed",
   conclusion: "success",
-  url: "https://github.com/acme/widget/actions/runs/901",
+  url: "https://api.github.com/repos/acme/widget/actions/runs/901",
+  html_url: "https://github.com/acme/widget/actions/runs/901",
   head_branch: "feature/issue-17-x",
 };
 

@@ -36,7 +36,7 @@
  *       being carried and turn an exempt row back into a refusal.
  */
 
-import { mapGlPipelineJobs } from "../src/forge-mapping.ts";
+import { mapGlPipelineJobs } from "../src/forge-mapping-ci.ts";
 import {
   currentJobAttempts,
   glJobIsBlocking,

@@ -183,10 +183,37 @@ export function capRawText(text: string): string {
  * `trim` before counting: `gh` and `glab` both end their output with a newline,
  * and `JSON.parse` reads the rows under either. A count that did not trim would
  * call a full page short (missing the disclosure) — and a disclosure is worth
- * precisely nothing when the case it exists for is the one it misses.
+ * precisely nothing when the case it exists for is the one it misses. A JSON
+ * OBJECT answer (the tehas envelope) carries no countable array and decides
+ * truncation for itself through `more` — see `envelopeCapNote`.
  */
 function listCapNote(stdout: string): string {
-  const rows = listRowCount(stdout.trim());
-  if (rows === undefined || rows !== FORGE_LIST_LIMIT) return "";
+  const trimmed = stdout.trim();
+  const rows = listRowCount(trimmed);
+  if (rows === undefined) return envelopeCapNote(trimmed);
+  if (rows !== FORGE_LIST_LIMIT) return "";
   return `\ncapped at ${rows} rows; the list may be incomplete`;
+}
+
+/**
+ * The same disclosure for a tehas envelope answer.
+ *
+ * A tehas list is a JSON OBJECT (`{forge, ok, data, more, …}`), so the row
+ * count above reads it as "not an array" and would silently, permanently
+ * answer nothing — the disclosure exactly where the backend reports its own
+ * truncation. The envelope answers that question itself: `more: true` says
+ * rows remain beyond the `--limit FORGE_LIST_LIMIT` the backend asked for, so
+ * the note rides on that boolean. Anything that is neither a counted array nor
+ * an envelope with `more === true` keeps the old silence.
+ */
+function envelopeCapNote(trimmed: string): string {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    return "";
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return "";
+  if ((parsed as Record<string, unknown>).more !== true) return "";
+  return `\ncapped at ${FORGE_LIST_LIMIT} rows; the list may be incomplete`;
 }
