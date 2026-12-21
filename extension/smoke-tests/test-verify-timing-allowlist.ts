@@ -167,6 +167,11 @@ function rawBaseline(): number {
  * path carries the highest reading it measured, in `seedSeconds` below: the paths are
  * that map's keys — written once, in the measured-slowest-first order the file itself
  * carries — and the order is asserted like everything else.
+ *
+ * One entry postdates that re-seed by design: the caller-verify run test was split out
+ * of its parent on 2026-12-08, after the re-seed ran, so no seed reading exists for it;
+ * its own dated readings (max 37 s, 2026-12-21) straddle the 30 s CI ceiling, and the
+ * same >20 s rule that selected every other entry selects it.
  */
 const seedSeconds = new Map<string, number>([
   ["smoke-tests/test-plan-body-budget.ts", 206],
@@ -178,6 +183,7 @@ const seedSeconds = new Map<string, number>([
   ["smoke-tests/test-merge-guard-ci-holes-2107.ts", 61],
   ["smoke-tests/test-headless-supervised-child.ts", 55],
   ["smoke-tests/test-lens-provider-refusal.ts", 46],
+  ["smoke-tests/test-lean-caller-verify-run-committed.ts", 37],
   ["smoke-tests/test-headless-supervise.ts", 33],
   ["smoke-tests/test-tool-inactivity.ts", 28],
   ["smoke-tests/test-verify-loop-jobs-from-host.ts", 24],

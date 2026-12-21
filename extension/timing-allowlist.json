@@ -24,7 +24,7 @@
     "that seed with no regression behind them. From here on the list only shrinks; there",
     "is no scheduled re-seed."
   ],
-  "baseline_count": 17,
+  "baseline_count": 18,
   "entries": [
     {
       "file": "smoke-tests/test-plan-body-budget.ts",
@@ -70,6 +70,11 @@
       "file": "smoke-tests/test-lens-provider-refusal.ts",
       "seconds": 46,
       "measured": "2026-11-22"
+    },
+    {
+      "file": "smoke-tests/test-lean-caller-verify-run-committed.ts",
+      "seconds": 37,
+      "measured": "2026-12-21"
     },
     {
       "file": "smoke-tests/test-headless-supervise.ts",
