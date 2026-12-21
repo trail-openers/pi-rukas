@@ -220,8 +220,8 @@ export function registerPlanTool(pi: ExtensionAPI) {
               // gate reads for blocking gaps — and `\f`, U+0085, U+2028 and U+2029
               // do the same in any consumer that honours them as terminators, so
               // the negated class is the WHOLE control range plus the three
-              // Unicode separators, not just CR/LF. It is the exported regex's
-              // source, so the two cannot drift.
+              // Unicode separators, not just CR/LF, and it is the exported
+              // regex's ESCAPE-TEXT source: no drift, no raw NUL in the schema.
               pattern: `^[^${FORBIDDEN_LINE_CHARS.source.slice(1, -1)}]+$`,
               maxLength: MAX_PROVENANCE_LINE,
             }),

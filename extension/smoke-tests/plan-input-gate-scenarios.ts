@@ -133,4 +133,17 @@ export async function inputGateScenarios(
       lineSchema.properties.line.maxLength === MAX_PROVENANCE_LINE,
     `schema: the TypeBox line pattern refuses every character FORBIDDEN_LINE_CHARS refuses (built from it, not copied) and caps length (got ${JSON.stringify(lineSchema?.properties?.line)})`,
   );
+
+  // The pattern's BYTES are a separate property from its match set: a class of
+  // real control characters matches exactly what the escape-text class matches,
+  // so every assertion above passes either way. This one fails on raw bytes —
+  // the pattern is serialised into the tool schema every model request carries,
+  // and a backend that compiles schema patterns into a grammar (llama.cpp's
+  // GBNF) cuts the grammar at a raw NUL and rejects the whole tool, taking the
+  // session down on every turn. Printable ASCII only: escapes like `\x00`
+  // stay four visible characters.
+  assert(
+    typeof schemaPattern === "string" && /^[\x20-\x7e]*$/.test(schemaPattern),
+    `schema: the line pattern carries no raw control or non-ASCII character (escape text only, so a grammar-compiling backend can parse the schema) (got ${JSON.stringify(schemaPattern)})`,
+  );
 }

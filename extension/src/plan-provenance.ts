@@ -74,17 +74,22 @@ export const MAX_PROVENANCE_LINE = 300;
  * terminator to remove, and a validator that quietly removed bytes would let
  * the caller's intent differ from what files.
  *
- * The class is assembled at load time from code points rather than written as a
- * regex literal. The set is the same either way; the literal is what biome's
- * `noControlCharactersInRegex` flags, and suppressing that rule here would
- * suppress a rule that exists precisely to catch a mistyped control byte —
- * AGENTS.md forbids the bypass. `String.fromCharCode` keeps the bytes out of the
- * source (no invisible character for a formatter to replace) while each code
- * point stays readable against this comment, and a malformed class throws at
- * module load rather than silently matching nothing. `FORBIDDEN_LINE_CHARS` is
- * exported so the TypeBox schema builds its pattern from the SAME class.
+ * The class is written as regexp ESCAPE TEXT — `\x00` as the four visible
+ * characters, not the byte — and `FORBIDDEN_LINE_CHARS` is exported so the
+ * TypeBox schema builds its `pattern` from the SAME class. That pattern is
+ * serialised into the tool schema every request to the model carries, and a
+ * backend that compiles schema patterns into a grammar (llama.cpp and every
+ * fork of it) cuts the grammar at a raw NUL and rejects the whole request, so
+ * the control bytes may ONLY appear escaped there — `\x7f`, `\x85`, `\u2028`
+ * and `\u2029` likewise stay escapes rather than becoming invisible bytes.
+ * A JavaScript `RegExp` reads the escape text to the same match set as the
+ * real characters; a malformed class still throws at module load rather than
+ * silently matching nothing. The suite's printable-ASCII assertion on the
+ * schema pattern is what keeps this property from regressing back to real
+ * bytes (the match set is identical either way, so only the string's bytes
+ * tell the two apart).
  */
-const forbiddenClass = `[@<>${String.fromCharCode(0x60, 0x00)}-${String.fromCharCode(0x1f)}${String.fromCharCode(0x7f, 0x85, 0x2028, 0x2029)}]`;
+const forbiddenClass = "[@<>`\\x00-\\x1f\\x7f\\x85\\u2028\\u2029]";
 
 export const FORBIDDEN_LINE_CHARS = new RegExp(forbiddenClass);
 
