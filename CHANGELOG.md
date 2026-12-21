@@ -8,6 +8,13 @@ After v0.1.0, version bumps are driven automatically by
 [release-please](https://github.com/googleapis/release-please) from
 [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [2.1.0](https://github.com/trail-openers/pi-rukas/compare/v2.0.8...v2.1.0) (2026-12-21)
+
+
+### Features
+
+* **forge:** add the tehas backend behind PI_ENSEMBLE_FORGE=tehas ([#3089](https://github.com/trail-openers/pi-rukas/issues/3089)) ([65069dc](https://github.com/trail-openers/pi-rukas/commit/65069dcfaae1cbf6e355245ce4333b66da4e8757))
+
 ## [2.0.8](https://github.com/trail-openers/pi-rukas/compare/v2.0.7...v2.0.8) (2026-12-19)
 
 
