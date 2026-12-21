@@ -14,7 +14,7 @@
 Issue creation is **compiled**. This module is composed into both the project-manager and developer prompts, so act by role:
 
 - **Project manager (PM)**: the sole owner of issue creation, exercised through the `start_plan_driver` tool (the compiled /plan driver). Call it with `dryRun: true` first, show the spec + gap dispositions to the operator, and on confirmation re-call without `dryRun`, passing the `reviewedDigest` the dry run's report carried. Both calls return immediately with a `jobId` — the spec arrives on the `[ensemble:async]` steer, so end your turn between them rather than polling. Direct `gh issue create` is structurally refused for every role in every mode — the mode-independent guard's refusal names the tool to use instead. **Mid-cycle `gh issue edit` of an existing issue body stays ungated** — refinements and corrections go in the body, not a new ticket.
-- **Developer (and every specialist)**: you do NOT create or edit GitHub issues. Before starting work, **verify a GitHub issue exists** for the task. If none does, **report the missing issue in your final message** — PM files it via `start_plan_driver`. Do not open a ticket yourself; the guard will refuse, and a specialist filing its own ticket is scope-creep even if it did not.
+- **Developer (and every specialist)**: you do NOT create or edit GitHub issues. Before starting work, **verify a GitHub issue exists** for the task. If none does, **report the missing issue in your final message** — PM files it via `start_plan_driver`. Do not open a ticket yourself; the guard will refuse, and a specialist filing its own ticket is scope-creep even if it did not. The refusal covers the write door as firmly as the verb: the REST form of the forge CLI POSTing to the issues collection (or filing one through a child endpoint such as `POST /projects/:id/issues/{n}/related_issues`) is refused whatever spelling its method, its body fields or its path take, because one shared classifier judges both doors for both forges.
 
 PM runs `gh` directly for the read/lifecycle verbs — the `start_plan_driver` tool (not a hypothetical `ticket` tool) owns creation now; see [#98](https://github.com/trail-openers/pi-rukas/issues/98) for the original RFC.
 
@@ -155,11 +155,11 @@ REST endpoint `/repos/{owner}/{repo}/issues/{number}` avoids GraphQL `projectCar
 For multiple issues, two separate bare tool calls:
 
 1. Derive `{owner}` and `{repo}` from `git remote get-url origin` (same as above).
-2. List open issues. PM and ops only — a helper lists with `forge_read` (`issue_list`).
+2. List open issues with the `issue list` verb — not the REST collection. PM and ops only — a helper lists with `forge_read` (`issue_list`).
 
    ```bash
    # PM and ops only — the helper's listing is `forge_read` (`issue_list`).
-   gh api repos/{owner}/{repo}/issues -f state=open -f per_page=100
+   gh issue list --state open --limit 100 --json number,title --jq '.[] | "\(.number): \(.title)"'
    ```
 
-Read the JSON response and extract `number` + `title` per entry from the tool result — no `jq` pipe needed. Use for listing issues when `gh issue list` encounters `projectCards` deprecation errors; a helper lists the same rows with `forge_read`.
+Read the rows straight from the tool result. Use this when `gh issue list` itself is unavailable; a helper lists the same rows with `forge_read`. **Never** list through the REST issues collection: a `-f`/`-F` body flag makes `gh api` POST, so that shape files an issue instead of reading one, and the issue-creation guard refuses it. The single-issue REST fallback above (`…/issues/{number}`, with no body flag) is a GET and stays allowed.
