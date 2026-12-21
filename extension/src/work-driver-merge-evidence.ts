@@ -45,7 +45,7 @@
 import { mergeEvidenceViewCmd, prChecksCmd } from "./forge-commands.ts";
 import type { ForgeType } from "./forge-detect.ts";
 import { detectForge } from "./forge-detect.ts";
-import { ghJsonUnsupportedReason } from "./gh-json-unsupported.ts";
+import { ghJsonUnsupportedReason, isGhNoChecks } from "./gh-json-unsupported.ts";
 import { isFullCommitSha } from "./review-head-sha.ts";
 import type { VerifyExecFn } from "./work-driver-git.ts";
 import { gatherGitlabMergeEvidence } from "./work-driver-merge-evidence-gl.ts";
@@ -289,6 +289,7 @@ export async function gatherMergeEvidence(
       execFn(c, { cwd: repoRoot, maxBuffer: 64 * 1024 }).then((r) => r.stdout),
     );
     rows = [];
+    rowsRead = isGhNoChecks(err);
   }
 
   const norm = (r: PrCheckRow) => (r.bucket ?? r.state ?? "").toLowerCase();

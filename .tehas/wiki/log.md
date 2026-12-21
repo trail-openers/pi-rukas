@@ -89,3 +89,9 @@ Unknown:
 - why: tehas v2.2 removes the classic driver; with `--restart`/`--continue-pr` only on `work-classic`, a lean-only factory loses its restart and its refresh routes (#2982).
 - tests: `extension/smoke-tests/test-headless-work-lean-restart-continue-pr.ts` (engine-driven restart, scripted continue-pr entry paths, the lock-held refusal and the released lock after a finished refresh); the roster test's unknown-flag rows became own-path rows for both flags.
 - docs: docs/headless.md — the verbs answer lists both flags for `work`/`work-lean`.
+
+## [2026-12-21] a pull request with no checks is refused as that, not as a broken gh | trail-openers/pi-rukas lean
+
+- what: `gh pr checks` answers an empty board with exit 1, an empty stdout and `no checks reported on the '<branch>' branch` on stderr, never `[]`. Lean's `ci` step and the shared merge evidence (`land`, the merge guard) read that as a failed command and reported a tooling fault. `isGhNoChecks` in `gh-json-unsupported.ts` now recognises it, and both report their existing "no checks reported" refusal.
+- why: issue #3095, seen on v1.0.0. The classic ci step and its retry loop it describes were deleted in 2.0.0; this is the part of the defect that survived. An empty board is still never green.
+- tests: `test-lean-ci.ts` (e) now replays gh's real answer instead of an exit-0 `[]`; `test-gh-json-unsupported.ts` covers the gatherer, the merge guard and the other-exit-1 case.

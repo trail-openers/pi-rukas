@@ -6,7 +6,7 @@
  * half is here so `readForge` owns both forges' argv and row grading while `ci.ts` keeps the decision.
  */
 import { isFullCommitSha } from "../commit-sha.ts";
-import { ghJsonUnsupportedReason } from "../gh-json-unsupported.ts";
+import { ghJsonUnsupportedReason, isGhNoChecks } from "../gh-json-unsupported.ts";
 import { projectCommandEnv } from "../lean-project-env.ts";
 import { verifyHostEnv } from "../work-driver-verify-cmd.ts";
 import type { CiDeps } from "./ci-deps.ts";
@@ -177,6 +177,7 @@ async function cli(
     .then((r) => ({ err: undefined as unknown, out: r as { stdout?: string } | undefined }))
     .catch((err: unknown) => ({ err, out: undefined as { stdout?: string } | undefined }));
   if (ran.err !== undefined) {
+    if (isGhNoChecks(ran.err)) return "[]";
     const e = ran.err as { code?: unknown; stdout?: unknown };
     const pending =
       typeof e.code === "number" &&

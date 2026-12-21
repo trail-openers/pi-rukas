@@ -93,8 +93,21 @@ function assert(cond: boolean, msg: string): void {
   const skipped = await run({ full: "true", checks: [{ name: "build", bucket: "skipped" }] });
   assert(skipped.outcome?.kind === "red", "(e) a skipped required check is not green");
   assert((skipped.outcome?.reason ?? "").includes("build"), "(e) and the red names it");
-  const none = await run({ full: "true", checks: [] });
-  assert(none.outcome?.kind === "red", "(e) no checks reported is not green either");
+  // gh's real answer for a PR with no checks: exit 1, nothing on stdout, the sentence on stderr.
+  const none = await run({
+    full: "true",
+    checksThrows: [
+      Object.assign(new Error("Command failed: gh pr checks"), {
+        code: 1,
+        stdout: "",
+        stderr: "no checks reported on the 'feature/x' branch\n",
+      }),
+    ],
+  });
+  assert(
+    none.outcome?.kind === "red" && (none.outcome.reason ?? "").startsWith("no checks reported"),
+    `(e) an empty board is a red that says so, not an unreadable forge (${none.outcome?.reason ?? none.threw?.message})`,
+  );
 }
 
 // ── (f) the PR moved off the verified head -> red, tier not run ───────────
