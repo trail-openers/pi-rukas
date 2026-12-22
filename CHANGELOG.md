@@ -8,6 +8,15 @@ After v0.1.0, version bumps are driven automatically by
 [release-please](https://github.com/googleapis/release-please) from
 [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [2.1.1](https://github.com/trail-openers/pi-rukas/compare/v2.1.0...v2.1.1) (2026-12-21)
+
+
+### Bug Fixes
+
+* **guards:** hold REST issue creation exactly like the issue-create command ([#2947](https://github.com/trail-openers/pi-rukas/issues/2947)) ([64728dd](https://github.com/trail-openers/pi-rukas/commit/64728dd87961dce0b61593c6dbaace5ea0b9d00b))
+* **lean:** report a PR with no checks as that, not a broken gh ([#3096](https://github.com/trail-openers/pi-rukas/issues/3096)) ([af0b1b4](https://github.com/trail-openers/pi-rukas/commit/af0b1b41bc9f0d4087b594240b44accc4e574315))
+* **plan:** keep the provenance.line schema pattern escape text, not raw bytes ([#3094](https://github.com/trail-openers/pi-rukas/issues/3094)) ([219da3d](https://github.com/trail-openers/pi-rukas/commit/219da3dbc100e10a2ab5955de98cc33ebcd2a652)), closes [#3091](https://github.com/trail-openers/pi-rukas/issues/3091)
+
 ## [2.1.0](https://github.com/trail-openers/pi-rukas/compare/v2.0.8...v2.1.0) (2026-12-21)
 
 
