@@ -245,7 +245,7 @@ install_checkout_channel() {
   local channel="${1-$INSTALL_CHANNEL_RELEASE}" remote_url branch target
   if ! git rev-parse --git-dir >/dev/null 2>&1; then
     echo "!! $channel refused: not a git repository, nothing to move." >&2
-    echo "   Clone the repository and re-run, or use '$INSTALL_CHANNEL_EDGE' from a checkout that has an origin." >&2
+    echo "   Clone the repository and re-run, or use --in-place to install this tree as it stands." >&2
     return 1
   fi
   if ! refuse_dirty_checkout; then

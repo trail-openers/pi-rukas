@@ -288,11 +288,14 @@ The checkout is where it was and nothing under `~/.pi/agent/` changed.
 ### Cause
 
 The installer's first step moves the checkout onto its install channel, and that
-step refuses rather than installing an arbitrary commit. The six refusals, each
-named on stderr by the message it printed (the first four are the release
-channel's; `refs/remotes/origin/<branch> does not name a commit` and
+step refuses rather than installing an arbitrary commit. The refusals, each
+named on stderr by the message it printed (the first is common to both channels,
+the next four are the release channel's;
+`refs/remotes/origin/<branch> does not name a commit` and
 `HEAD is not … after the move` are the edge channel's):
 
+- **`not a git repository, nothing to move`** — the tree has no `.git`: a source
+  tarball, `git archive` output or a Docker build context.
 - **`no release tag (v<MAJOR>.<MINOR>.<PATCH>) is reachable`** — the fetch
   succeeded and brought back no tag git could read as a release. Tags outside
   that grammar are hand-added and are never installed.
@@ -323,6 +326,33 @@ To leave the channel question aside entirely, install the branch tip:
 ```bash
 ./install.sh --edge
 ```
+
+For a tree without `.git`, or one that must stay on the commit it is at, install
+it as it stands. No git command runs, so updating the tree is yours to do, and the
+flag cannot be combined with `--edge`:
+
+```bash
+./install.sh --in-place
+```
+
+## A sandbox run fails with `ENOENT …/dist/prompts/standard/<role>.md`
+
+### Symptom
+
+Every role fails to start inside the container, naming a missing file under
+`/opt/pi-rukas/dist/prompts/standard/`.
+
+### Cause
+
+The image was built without role prompts: its install step was refused (the build
+context has no `.git`) and the build carried on.
+
+### Fix
+
+Pull or build a current image: re-run `./install.sh`, or `pi-rukas rebuild` for a
+local build. The image build installs with `--in-place` and fails when the prompts
+are missing. An image of your own that runs the installer needs
+`./install.sh --in-place`, with its exit status left to fail the build.
 
 ## Subagents fail to start after updating pi-rukas
 
