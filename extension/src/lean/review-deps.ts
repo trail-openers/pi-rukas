@@ -9,6 +9,7 @@
 import path from "node:path";
 import { spawnDeveloperContinuationChild } from "../developer-session-continuation.ts";
 import { execp } from "../exec.ts";
+import { prReadBackField } from "../lean-pr-read-back.ts";
 import { spawnSpecialist } from "../spawn.ts";
 import { netGitEnv } from "../work-driver-net-git.ts";
 import { leanChildOpts } from "./child-opts.ts";
@@ -27,6 +28,9 @@ export function reviewDeps(headless: boolean): ReviewDeps {
       const number = rows.find((row) => row?.headRefName === branch)?.number;
       if (number === undefined) throw new Error(`no open PR on ${branch}`);
       await f.prReady(number);
+      // One reply carries both halves, so the draft state cannot be about another head than the one named.
+      const pr = await f.prView(number).catch(() => undefined);
+      return prReadBackField({ head: pr?.headRefOid, draft: pr?.isDraft }).prReadBack;
     },
     exec: (cmd, o) =>
       execp(cmd, {

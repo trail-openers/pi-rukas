@@ -4,6 +4,7 @@
  * Every sibling that participates in the proof review compiles against this shape.
  */
 import type { DeveloperContinuationFn } from "../developer-session-continuation.ts";
+import type { PrReadBack } from "../lean-pr-read-back.ts";
 import type { ExecFn } from "../worktree.ts";
 import type { BuildDispatch } from "./build-types.ts";
 import type { WorkConfig } from "./config.ts";
@@ -19,6 +20,9 @@ export interface ReviewDeps {
    * Mark the run's PR ready for review. Called by a direct-only run whose certificate is clean, with
    * `PI_ENSEMBLE_LEAN_DIRECT_LAND` on, BEFORE `review` hands the head to `ci`. Absent, a clean direct
    * head cannot be marked ready, so the step refuses it. Production is `forge.prReady`.
+   *
+   * Answers what the forge was READ to say about the PR afterwards, never the state asked for, and
+   * `undefined` when it did not say. Throws only when the mark itself failed.
    */
-  readyPr?: (repoRoot: string, branch: string) => Promise<void>;
+  readyPr?: (repoRoot: string, branch: string) => Promise<PrReadBack | undefined>;
 }

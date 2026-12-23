@@ -13,6 +13,7 @@ import { isFullCommitSha } from "../commit-sha.ts";
 import { directCertificateField, directSalvageField } from "../lean-direct-certificate.ts";
 import { directFellCauseField } from "../lean-direct-fell-cause.ts";
 import { buildDirectVerify, directMovedField, isDirectHead } from "../lean-direct-fields.ts";
+import { prReadBackField } from "../lean-pr-read-back.ts";
 import { refusalFields } from "../lean-refusal-fields.ts";
 import { unpreparedFields } from "../lean-unprepared.ts";
 import { HANDOFF_CHANNELS } from "../work-driver-handoff-channel.ts";
@@ -148,6 +149,8 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   // cause some other step never observed.
   directFellCause: "direct",
   directMoved: "review",
+  // The forge's answer after the mark; `review` is the only step that marks a PR ready.
+  prReadBack: "review",
   // #2943 AC4 — the proof review's own counts. The step that ran the checks is the only one
   // that can state them; anywhere else they would be numbers no check produced.
   findings: "review",
@@ -342,6 +345,7 @@ export function buildOutcome(oc: Record<string, unknown>, state?: LeanState): Ou
     ...directCertificateField(oc, state),
     ...directSalvageField(oc, state),
     ...directMovedField(oc),
+    ...prReadBackField(oc.prReadBack),
     ...directFellCauseField(oc),
     ...proofCountsField(oc),
     ...(oc.red === undefined ? {} : { red: buildRedRecord(oc.red) }),

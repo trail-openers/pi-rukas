@@ -16,7 +16,6 @@
  */
 import { leanDirectLandEnabled } from "./lean-direct-land-switch.ts";
 import { directLandRefusal, landableHead } from "./lean-direct-land.ts";
-import { permissionRefusal } from "./lean-land-grant.ts";
 import type { LandDeps } from "./lean/land-deps.ts";
 import type { Outcome, Step } from "./lean/state.ts";
 
@@ -55,15 +54,15 @@ export async function heldForReview(
 }
 
 /**
- * What the handback comment says when `land` refused a head no completed review covers, or refused for the
- * merge permission; `undefined` for every other ending. A run without the grant is told both facts: each
- * needs its own action.
+ * What the handback comment says when `land` refused: its own reason, led by the review's when no completed
+ * review covers the head and the reason does not say so. A run without the grant is told both facts: each
+ * needs its own action. `undefined` for every other ending.
  */
 export function landHeldCause(steps: Step[], newest: Step | undefined): string | undefined {
   if (newest?.state !== "land" || newest.outcome?.kind !== "refused") return undefined;
   const head = landableHead(steps);
   const why = head === undefined ? undefined : landReviewRefusal(steps, head);
-  if (why === undefined) return permissionRefusal(newest.outcome.reason);
+  if (why === undefined) return newest.outcome.reason;
   const { draft, reason } = newest.outcome;
   return draft === true ? reason : `${why}; ${reason}`;
 }

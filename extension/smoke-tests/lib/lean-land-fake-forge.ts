@@ -21,6 +21,8 @@ export interface FakeForgeState {
   merged: boolean;
   /** The draft write answers an error, so the PR stays ready. */
   draftFails?: boolean;
+  /** Every view that asks for the draft state answers an error. */
+  viewFails?: boolean;
   /** Fields the PR/MR row answers differently; `null` leaves the field out. */
   row?: Record<string, unknown>;
   /** The head a merge was pinned to, as the command carried it. */
@@ -71,6 +73,7 @@ if (cli === "gh") {
   if (k === "pr list") out(s.opened && !s.merged ? [pr()] : []);
   if (k === "pr create") { s.prBody = body(); s.opened = true; s.draft = has("--draft"); out(url + "\n"); }
   // As gh does: only the fields the command names.
+  if (k === "pr view" && s.viewFails && val("--json").includes("isDraft")) fail("view refused");
   if (k === "pr view") { const row = pr(); out(Object.fromEntries(val("--json").split(",").filter((f) => f in row).map((f) => [f, row[f]]))); }
   if (k === "pr checks") out([{ name: "ci", state: "SUCCESS", bucket: "pass" }]);
   if (k === "pr merge") { s.merged = true; s.mergedAt = val("--match-head-commit"); out(""); }

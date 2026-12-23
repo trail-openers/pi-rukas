@@ -28,6 +28,7 @@ import {
   isSeconds,
 } from "./lean-direct-fields.ts";
 import { PROOF_MAX_FINDINGS } from "./lean-direct-proof-review-checks.ts";
+import type { PrReadBack } from "./lean-pr-read-back.ts";
 import { compactPassedNothing } from "./lean-roster-no-pass.ts";
 import type { LeanState } from "./lean/state.ts";
 
@@ -132,6 +133,8 @@ export interface DirectCertificate extends CertificateFacts {
 export interface DirectReviewFields {
   /** The SHADOW certificate, which no step reads. */
   directCertificate?: DirectCertificate;
+  /** What the forge answered about the PR after this step marked it ready. Absent: not marked, or not read. */
+  prReadBack?: PrReadBack;
   /** The head the branch moved to after the direct step. Absent: it did not move. */
   directMoved?: DirectMoved;
   /**

@@ -21,6 +21,8 @@
 
 import { isFullCommitSha } from "../commit-sha.ts";
 import { certification } from "../lean-certified-head.ts";
+import { certifiedHead } from "../lean-direct-land.ts";
+import { prReadBackReady } from "../lean-pr-read-back.ts";
 import type { OutcomeKind } from "../lean/machine.ts";
 import { validPrUrl } from "../lean/state-outcome.ts";
 import type { Step } from "../lean/state.ts";
@@ -78,26 +80,34 @@ function lastAttempt(steps: Step[], state: Step["state"]): number {
 
 /**
  * Did this run's own gate clear the head the PR stands on? The direct gate's green about that head, with
- * CI not red: the one certification rule (`lean-certified-head.ts`) answers for the head.
+ * CI not red: the one certification rule (`lean-certified-head.ts`) answers for the head. An adopted run has
+ * no `direct` step for that rule to read, so the review's clean certificate answers for its head: it holds
+ * the gate the review itself ran there.
  */
 export function gateClearedPublishedHead(steps: Step[], head: string | undefined): boolean {
   if (head === undefined) return false;
   const ci = newestAttempt(steps, "ci");
   if (ci !== undefined && ci.outcome?.kind !== "green") return false;
   const certified = certification(steps, head);
-  return "head" in certified && certified.head === head;
+  if ("head" in certified && certified.head === head) return true;
+  return certifiedHead(newestAttempt(steps, "review")?.outcome) === head;
 }
 
 /**
  * Was the PR ready, a draft, or was there no PR at all? The typed answer to the
  * question exit 10 cannot ask.
  *
- * - `ready` — `counters.draft` is false, publish recorded `draft === false`, and
- *   the direct gate certified the very head publish says it shipped, with no newest
- *   `ci` that is not green; a run with no `ci` step is unjudged, not refused;
- * - `draft` — `counters.draft` is true, or publish recorded `draft === true`, or
- *   anything about the claim is missing;
+ * - `ready` — the forge was read to say the PR is not a draft, and the run's own gate
+ *   certified the very head publish says it shipped, with no newest `ci` that is not
+ *   green; a run with no `ci` step is unjudged, not refused;
+ * - `draft` — the forge said it is one, or anything about the claim is missing;
  * - `none` — no publish step left a PR URL.
+ *
+ * The newest observation decides. `review` marks a certified head's PR ready AFTER
+ * publish opened it as a draft, and records what the forge then answered, so that
+ * record speaks before publish's `draft` and before `counters.draft`, which both stand
+ * for the moment of the publish (`prReadBackReady` says when it still stands). Without
+ * one, the counter must be false and publish must have recorded `draft === false`.
  *
  * AN UNOBSERVED DRAFT STATE GOES TO `draft`, THE SAFE SIDE. `publish` records
  * the state the forge REPORTED rather than the one it asked for (that is
@@ -105,21 +115,17 @@ export function gateClearedPublishedHead(steps: Step[], head: string | undefined
  * with no `draft` is the one case where nobody knows. Guessing `ready` tells a
  * host to merge bytes its own gate never cleared; guessing `draft` costs a
  * person one look at the PR. The asymmetry decides it, and it decides every
- * missing half of the `ready` evidence the same way — `run.counters.draft`
- * included, which is the engine's own refusal (`landEarned` reads it FIRST).
+ * missing half of the `ready` evidence the same way.
  */
 export function prStateOf(steps: Step[], draftCounter: boolean): IssueResult["prState"] {
   const publish = newestDecided(steps, "publish");
   if (publish === undefined || prUrlOf(steps) === undefined) return "none";
-  // The forge's own answer, or the run's own counter: either needs no second opinion.
-  if (draftCounter || publish.outcome?.draft === true) return "draft";
-  // `land` put the PR back to draft over a head no review finished on, and read the forge to say so.
-  if (newestDecided(steps, "land")?.outcome?.draft === true) return "draft";
   // `ready` is the only claim needing every half of its evidence: the forge said
   // the PR is not a draft, the gate went green, and that green was about the head
   // publish pushed. Anything else is `draft`, the safe side: a host told `ready`
   // merges, a host told `draft` goes and looks.
-  if (publish.outcome?.draft !== false) return "draft";
+  if (!(prReadBackReady(steps) ?? (!draftCounter && publish.outcome?.draft === false)))
+    return "draft";
   return gateClearedPublishedHead(steps, publishedHeadOf(publish)) ? "ready" : "draft";
 }
 

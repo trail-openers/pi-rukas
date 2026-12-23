@@ -83,6 +83,8 @@ export interface NormalizedPullRequest {
   mergeStateStatus: string | null;
   /** #1292 — a draft PR/MR. `undefined` when the forge's view did not say. */
   isDraft?: boolean;
+  /** The commit the PR stands on. Only a view carries it: a `gh pr list` row, or a forge that does not say, leaves it out. */
+  headRefOid?: string;
   labels: NormalizedLabel[];
   createdAt: string | undefined;
   updatedAt: string | undefined;

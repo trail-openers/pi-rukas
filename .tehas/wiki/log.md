@@ -95,3 +95,10 @@ Unknown:
 - what: `gh pr checks` answers an empty board with exit 1, an empty stdout and `no checks reported on the '<branch>' branch` on stderr, never `[]`. Lean's `ci` step and the shared merge evidence (`land`, the merge guard) read that as a failed command and reported a tooling fault. `isGhNoChecks` in `gh-json-unsupported.ts` now recognises it, and both report their existing "no checks reported" refusal.
 - why: issue #3095, seen on v1.0.0. The classic ci step and its retry loop it describes were deleted in 2.0.0; this is the part of the defect that survived. An empty board is still never green.
 - tests: `test-lean-ci.ts` (e) now replays gh's real answer instead of an exit-0 `[]`; `test-gh-json-unsupported.ts` covers the gatherer, the merge guard and the other-exit-1 case.
+
+## [2026-12-23] a PR the lean review marked ready is reported ready | trail-openers/pi-rukas lean
+
+- what: after `review` marks a certified head's PR ready, it reads the PR back and records the draft state with the head it was read for (`prReadBack`, owned by `review`). `prState` and the handback comment both ask one rule, `prReadBackReady` in `lean-pr-read-back.ts`, before publish's `draft` and the draft counter. A run whose merge is left to a person now ends exit 10, `prState: "ready"`, cap `awaiting-human-merge`, and its comment gives `land`'s reason. Adopted heads (`--adopt`) answer the same way. `gh pr view` now asks for `headRefOid`.
+- why: issue #3098. The PR is always opened as a draft and nothing recorded the later mark, so `ready` was unreachable and the comment said a ready PR stays a draft. An unreadable read-back leaves the state unobserved and reads as `draft`; it does not stop the run, since `land` takes its own evidence.
+- tests: `test-lean-ready-pr-state.ts` drives the verb to a refused `land` on GitHub, GitLab and an adopted head, and removes one half of the evidence per row.
+- docs: docs/lean.md (the `prState` table), docs/headless.md (`features.workLeanResultSchema`).
