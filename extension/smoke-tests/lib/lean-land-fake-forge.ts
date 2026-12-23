@@ -25,6 +25,9 @@ export interface FakeForgeState {
   viewFails?: boolean;
   /** Fields the PR/MR row answers differently; `null` leaves the field out. */
   row?: Record<string, unknown>;
+  /** What GitHub answers differently from the second merge-evidence read on: `ci` takes the first, `land` the
+   *  next. `bucket` is the check's. */
+  late?: Record<string, unknown>;
   /** The head a merge was pinned to, as the command carried it. */
   mergedAt?: string;
   /** The description the PR/MR was created with. */
@@ -57,6 +60,7 @@ const val = (f) => a[a.indexOf(f) + 1];
 const body = () => fs.readFileSync(val("--body-file"), "utf8");
 const at = "2026-01-01T00:00:00Z";
 const AUTHOR = ${JSON.stringify(LEAN_FIXTURE_AUTHOR)};
+const late = s.calls.filter((c) => c.join(" ").includes("isCrossRepository")).length > 1 ? s.late || {} : {};
 const over = (r) => {
   for (const [k, v] of Object.entries(s.row || {})) if (v === null) delete r[k]; else r[k] = v;
   return r;
@@ -67,7 +71,7 @@ if (a[1] === "graphql")
   out({ data: cli === "gh" ? { repository: { issue: { comments: NONE } } } : { currentUser: { username: AUTHOR }, project: { issue: { notes: NONE } } } });
 if (cli === "gh") {
   const url = "https://github.com/o/r/pull/42";
-  const pr = () => over({ number: 42, title: "t", body: "", state: s.merged ? "MERGED" : "OPEN", url, headRefName: s.branch, baseRefName: "main", author: { login: AUTHOR }, mergeable: "MERGEABLE", mergeStateStatus: s.draft ? "DRAFT" : "CLEAN", isDraft: s.draft, labels: [], createdAt: at, updatedAt: at, headRefOid: head(), isCrossRepository: false });
+  const pr = () => over({ number: 42, title: "t", body: "", state: s.merged ? "MERGED" : "OPEN", url, headRefName: s.branch, baseRefName: "main", author: { login: AUTHOR }, mergeable: "MERGEABLE", mergeStateStatus: s.draft ? "DRAFT" : "CLEAN", isDraft: s.draft, labels: [], createdAt: at, updatedAt: at, headRefOid: head(), isCrossRepository: false, ...late });
   const k = a[0] + " " + a[1];
   if (k === "issue view") out({ number: 7, title: "fix: the work", body: s.issueBody, state: "OPEN", url: "https://github.com/o/r/issues/7", createdAt: at, updatedAt: at, labels: [], author: { login: AUTHOR }, comments: [] });
   if (k === "pr list") out(s.opened && !s.merged ? [pr()] : []);
@@ -75,7 +79,7 @@ if (cli === "gh") {
   // As gh does: only the fields the command names.
   if (k === "pr view" && s.viewFails && val("--json").includes("isDraft")) fail("view refused");
   if (k === "pr view") { const row = pr(); out(Object.fromEntries(val("--json").split(",").filter((f) => f in row).map((f) => [f, row[f]]))); }
-  if (k === "pr checks") out([{ name: "ci", state: "SUCCESS", bucket: "pass" }]);
+  if (k === "pr checks") out([{ name: "ci", state: "SUCCESS", bucket: late.bucket || "pass" }]);
   if (k === "pr merge") { s.merged = true; s.mergedAt = val("--match-head-commit"); out(""); }
   if (k === "pr ready") { if (s.draftFails) fail("draft refused"); s.draft = has("--undo"); out(""); }
   if (k === "issue comment" || k === "pr comment") { s.comments.push(body()); out("https://github.com/o/r/issues/7#issuecomment-1\n"); }

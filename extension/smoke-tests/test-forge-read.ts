@@ -159,9 +159,7 @@ async function main(): Promise<void> {
   });
   await check("pr_view returns reviews, checks and the head SHA", async () => {
     // `headRefOid` reaches the caller through the merge-evidence read, which is
-    // the read that pins a merge to a commit — `mergeEvidenceViewCmd`. The
-    // adapter's normalized `prView` does not carry it, so this arm asserts the
-    // command that must, not the view mapper.
+    // the read that pins a merge to a commit — `mergeEvidenceViewCmd`.
     assert(
       mergeEvidenceViewCmd(17).includes("headRefOid"),
       "the merge-evidence view read requests the head SHA the merge is pinned to",

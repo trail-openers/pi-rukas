@@ -408,7 +408,7 @@ async function safeGhChecks(
  * verdict is the composition, and the composition is the whole answer.
  *
  * `onMrRow` is handed the parsed MR row before composition. The normalized
- * shapes drop every commit oid and every composition field, so a caller that
+ * shapes drop every composition field and the pipeline, so a caller that
  * must name the commit its verdict is about can only get it from the reply this
  * read already consumed — a second read of a moving MR is a second moment. It is
  * called only for a reply that PARSED, and never on the error paths: a caller

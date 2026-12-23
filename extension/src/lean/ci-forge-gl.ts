@@ -3,7 +3,7 @@
  *
  * GitHub's `gh pr view` hands over `mergeStateStatus` and `headRefOid` from ONE command. GitLab has no such
  * field: readiness is COMPOSED from `detailed_merge_status` plus three cross-checks, and the normalized MR
- * carries no commit oid at all. The step cannot ask both forges the same question, so this module shapes the
+ * drops those fields and the pipeline the verdict is about. The step cannot ask both forges the same question, so this module shapes the
  * GitLab answer into the verdict `ci.ts` already routes.
  *
  * Four rules the shape is built on:

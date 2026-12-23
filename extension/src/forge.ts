@@ -203,7 +203,7 @@ export function createForge(det: ForgeDetection, opts: CreateForgeOpts = {}): Fo
   /**
    * The raw MR reply of the most recent readiness read, per MR number.
    *
-   * `mapGlMr` keeps no commit oid and the readiness result names none, so a
+   * `mapGlMr` keeps no pipeline and the readiness result names no commit, so a
    * caller that must state WHICH commit its verdict is about has exactly one
    * place to read it: the reply the composition already consumed. Caching it is
    * the alternative to a second `glab api` of a moving MR, whose reply could

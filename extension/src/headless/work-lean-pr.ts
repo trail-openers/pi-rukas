@@ -109,6 +109,10 @@ export function gateClearedPublishedHead(steps: Step[], head: string | undefined
  * for the moment of the publish (`prReadBackReady` says when it still stands). Without
  * one, the counter must be false and publish must have recorded `draft === false`.
  *
+ * `land` reads the forge after that record, so a `land` that neither merged nor left the
+ * merge to a person (`Outcome.personMerges`) ends the claim: the PR moved, closed, stopped
+ * being mergeable, or nobody could tell.
+ *
  * AN UNOBSERVED DRAFT STATE GOES TO `draft`, THE SAFE SIDE. `publish` records
  * the state the forge REPORTED rather than the one it asked for (that is
  * #1920 slice A's rule, and why the field is optional), so a publish outcome
@@ -125,6 +129,9 @@ export function prStateOf(steps: Step[], draftCounter: boolean): IssueResult["pr
   // publish pushed. Anything else is `draft`, the safe side: a host told `ready`
   // merges, a host told `draft` goes and looks.
   if (!(prReadBackReady(steps) ?? (!draftCounter && publish.outcome?.draft === false)))
+    return "draft";
+  const land = newestAttempt(steps, "land");
+  if (land !== undefined && land.outcome?.kind !== "merged" && land.outcome?.personMerges !== true)
     return "draft";
   return gateClearedPublishedHead(steps, publishedHeadOf(publish)) ? "ready" : "draft";
 }

@@ -50,6 +50,8 @@ export interface Outcome extends DirectReviewFields, RefusalFields, UnpreparedFi
   publishedHead?: string;
   /** `publish`, and a `land` that put the PR back: whether the PR handed to the forge was a draft — the typed answer a host cannot read off exit 10 or the reason prose. Recorded from the value passed to `prCreate`/`prDraft`, never recomputed. */
   draft?: boolean;
+  /** `land` only, on a refusal: a person merges this PR, and nothing the step read speaks against it. Absent on every other refusal, which is how a PR that moved, closed or stopped being mergeable is told apart. */
+  personMerges?: true;
   /** `handback`/`decline` only: whether the comment reached the forge. The step never throws either way, so this is the ONLY record of a failed post; absent is read as NOT delivered. */
   posted?: boolean;
   /** `handback`/`decline` only: the comment the step built, recorded BEFORE the post was attempted, so a run that could not post still reports what it tried to say. Untrusted text: every reader redacts before publishing. */

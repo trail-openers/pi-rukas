@@ -123,6 +123,30 @@ for (const [name, patch] of [
   );
 }
 
+// ── the forge no longer holds what `ci` judged when `land` asks: not a PR that only lacks a merge.
+for (const [name, late, why] of [
+  ["a moved head", { headRefOid: OTHER }, /the PR head b{12} is not the verified head/],
+  ["failing checks", { mergeStateStatus: "UNSTABLE", bucket: "fail" }, /checks failing: ci/],
+  ["a conflict", { mergeStateStatus: "DIRTY" }, /DIRTY/],
+  ["a draft", { mergeStateStatus: "DRAFT", isDraft: true }, /DRAFT/],
+  ["a closed PR", { state: "CLOSED" }, /CLOSED/],
+] as [string, Record<string, unknown>, RegExp][]) {
+  const r = await direct({ autoMerge: true, patch: { late } });
+  const comment = r.forge.comments.at(-1) ?? "";
+  assert(
+    /review:done ci:green land:refused handback:done$/.test(r.got.walk) &&
+      r.got.code === 10 &&
+      r.got.issue.prState === "draft" &&
+      r.got.issue.cap === undefined &&
+      r.got.issue.reviewComplete === undefined,
+    `${name} at land: draft, no cap (${seen(r)})`,
+  );
+  assert(
+    why.test(comment) && !DRAFT_WORDS.test(comment),
+    `${name} at land: the comment gives land's own reason (${comment})`,
+  );
+}
+
 // ── a mark the forge refuses is a named refusal at `review`, and nothing goes on to `ci`.
 {
   const r = await direct({ patch: { draftFails: true } });
@@ -153,6 +177,9 @@ const swap = (state: Step["state"], over: Partial<Outcome>): Step[] =>
     s.state === state && s.outcome ? { ...s, outcome: { ...s.outcome, ...over } } : s,
   );
 const work = saved.steps.filter((s) => s.state !== "handback");
+const red = swap("ci", { kind: "red", reason: "the full tier failed" }).filter(
+  (s) => s.state !== "land",
+);
 
 assert(
   JSON.stringify(answer(saved.steps)) === JSON.stringify({ prState: "ready", draftSaid: false }),
@@ -160,8 +187,9 @@ assert(
 );
 for (const [name, steps, prState, draftSaid] of [
   ["land put the PR back to draft", swap("land", { draft: true }), "draft", true],
-  // The PR is ready on the forge here, so the comment leads with the red and claims no draft.
-  ["ci red", swap("ci", { kind: "red", reason: "the full tier failed" }), "draft", false],
+  // The PR is ready on the forge here, so the comment claims no draft.
+  ["ci red", red, "draft", false],
+  ["land died", [...work.slice(0, -1), { ...at("land"), outcome: undefined }], "draft", false],
   ["a republish after the review", [...work, { ...at("publish"), key: "7:publish:1" }], "draft", true],
   [
     "a republish that died",
@@ -178,14 +206,8 @@ for (const [name, steps, prState, draftSaid] of [
   );
 }
 assert(
-  neededFromLog(swap("ci", { kind: "red", reason: "the full tier failed" }).filter((s) => s.state !== "land")) ===
-    "the full tier failed",
+  neededFromLog(red) === "the full tier failed",
   "ci red after a ready mark: the comment names the red",
-);
-assert(
-  neededFromLog(swap("land", { reason: "land refused: checks failing: build" })) ===
-    "land refused: checks failing: build",
-  "land refused for anything but the permission: the comment names it",
 );
 assert(
   /marked ready/.test(neededFromLog(work.slice(0, work.indexOf(at("ci"))))),
@@ -213,6 +235,10 @@ assert(
       JSON.stringify(readBack),
   `a saved and reloaded run keeps the record (${typeof kept === "string" ? kept : "loaded"})`,
 );
+assert(
+  typeof kept !== "string" && answer(kept.steps).prState === "ready",
+  "a saved and reloaded run still answers ready",
+);
 for (const [name, state, value] of [
   ["a short head", "review", { head: "abc123", draft: false }],
   ["no head", "review", { draft: false }],
@@ -224,6 +250,16 @@ for (const [name, state, value] of [
   const got = reload(swap(state, { prReadBack: value } as Partial<Outcome>));
   assert(
     typeof got === "string" && got.includes("prReadBack"),
+    `${name} is refused by name (${typeof got === "string" ? got : "loaded"})`,
+  );
+}
+for (const [name, state, value] of [
+  ["a mark that is not true", "land", "yes"],
+  ["the mark on a ci step", "ci", true],
+] as [string, Step["state"], unknown][]) {
+  const got = reload(swap(state, { personMerges: value } as Partial<Outcome>));
+  assert(
+    typeof got === "string" && got.includes("personMerges"),
     `${name} is refused by name (${typeof got === "string" ? got : "loaded"})`,
   );
 }

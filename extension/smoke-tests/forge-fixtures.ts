@@ -266,7 +266,7 @@ export const GL_MR_VIEW = {
 /**
  * `glab api /projects/:id/merge_requests/:iid` (REST, snake_case). Carries
  * the four readiness fields the epic spec names, plus `diff_refs.head_sha`:
- * the normalized MR (`mapGlMr`) keeps no commit oid, so the raw reply is the
+ * the normalized MR (`mapGlMr`) drops them and the pipeline, so the raw reply is the
  * only place a caller can read which commit its verdict is about.
  *
  * `detailed_merge_status` is a value from GitLab's own documented enum — the one

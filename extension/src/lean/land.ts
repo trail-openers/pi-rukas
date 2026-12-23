@@ -53,6 +53,9 @@ export async function landOutcome(ctx: HandlerCtx, deps: LandDeps): Promise<Outc
     kind: "refused",
     reason: `land refused: ${why}`,
   });
+  // Only for a refusal that leaves the merge to a person. What the forge refuses, or what nobody could read, is
+  // not that, so a host is not told that a merge is all this PR lacks.
+  const leave = (why: string): Outcome => ({ ...refuse(why), personMerges: true });
   // The head the direct certificate covers, which is what the merge must be about.
   const head = landableHead(ctx.steps);
   if (head === undefined)
@@ -63,7 +66,7 @@ export async function landOutcome(ctx: HandlerCtx, deps: LandDeps): Promise<Outc
     );
 
   const grant = await landGrant(ctx, deps);
-  if (!grant.ok) return refuse(grant.why);
+  if (!grant.ok) return leave(grant.why);
 
   const branch = specifyBranch(ctx.run.branch, ctx.issue);
   const unreviewed = landReviewRefusal(ctx.steps, head);
@@ -101,9 +104,9 @@ export async function landOutcome(ctx: HandlerCtx, deps: LandDeps): Promise<Outc
       authorFromRead(evidenceAuthorRead(ev)),
     );
     if (authorGate.ok !== true)
-      return refuse(`the merge-author gate refused it — ${authorGate.reason ?? "no reason given"}`);
+      return leave(`the merge-author gate refused it — ${authorGate.reason ?? "no reason given"}`);
     const held = await landHold(ctx, branch, head, ev, grant.protectedPaths, deps);
-    if (held !== undefined) return refuse(held);
+    if (held !== undefined) return leave(held);
     // Asked again of the head the forge answered, with nothing left between the answer and the merge.
     const late = landReviewRefusal(ctx.steps, prHead);
     if (late !== undefined) return await heldForReview(deps, ctx.repoRoot, branch, late);

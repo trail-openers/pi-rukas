@@ -114,6 +114,7 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   // step never shipped.
   publishedHead: "publish",
   draft: ["publish", "land"], // `land` put a head no review finished on back to draft.
+  personMerges: "land",
   // The two steps that REPORT how a run ended are the only ones that may claim a comment
   // reached the forge.
   posted: REPORTING_STATES,
@@ -258,6 +259,8 @@ export function outcomeProblem(oc: Record<string, unknown>, state?: LeanState): 
   // string would survive a reader that asks `if (outcome.posted)`.
   if (oc.posted !== undefined && typeof oc.posted !== "boolean")
     return "outcome posted must be a boolean";
+  if (oc.personMerges !== undefined && oc.personMerges !== true)
+    return "outcome personMerges must be true or absent";
   // `channel` is one of the two the contract publishes or nothing: a hand-edited `"hostt"`
   // would read as a forge post and drop the body the host was owed.
   if (oc.channel !== undefined && !HANDOFF_CHANNELS.some((channel) => channel === oc.channel))
@@ -329,6 +332,7 @@ export function buildOutcome(oc: Record<string, unknown>, state?: LeanState): Ou
     ...(typeof oc.shippedHead === "string" ? { shippedHead: oc.shippedHead } : {}),
     ...(typeof oc.shippedVerified === "boolean" ? { shippedVerified: oc.shippedVerified } : {}),
     ...(typeof oc.draft === "boolean" ? { draft: oc.draft } : {}),
+    ...(oc.personMerges === true ? { personMerges: true } : {}),
     ...(typeof oc.posted === "boolean" ? { posted: oc.posted } : {}),
     // Rebuilt beside `posted`, because the two are ONE fact — who owns the channel, and did
     // anything reach them. Dropping `channel` would read as a forge post the forge refused.
