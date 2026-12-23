@@ -332,11 +332,20 @@ RUN cd ${PI_ENSEMBLE_DIR}/extension && bun install --frozen-lockfile
 # was given rather than the newest release.
 #
 # A failed install fails the build. install.sh only warns about what the image
-# can do without (a missing CLI, the aot bundles, no docker daemon), so a
-# non-zero exit means prompts, skills, the extension or the MCP entry is missing.
+# can do without (a missing CLI, the aot bundles, the MCP entry, no docker
+# daemon), so a non-zero exit means prompts, skills or the extension is missing.
 # The prompt is tested by name because no role starts without one.
 RUN cd ${PI_ENSEMBLE_DIR} && ./install.sh --in-place \
     && test -s dist/prompts/standard/developer.md
+
+# Fail the build if pi cannot load the extension from where install.sh registered
+# it: the install itself never runs it. The throwaway agent dir and TMPDIR keep
+# the auth, session and compile-cache files a pi start writes out of the image.
+RUN d="$(mktemp -d)" && ln -s "$HOME/.pi/agent/extensions" "$d/extensions" \
+    && echo '{"type":"get_commands"}' \
+       | TMPDIR="$d" PI_CODING_AGENT_DIR="$d" timeout 300 pi --mode rpc > "$d/out" \
+    && grep -q '"name":"work-lean"' "$d/out" \
+    && rm -rf "$d"
 
 # Fail the build if pi-mcp-adapter survived the install (both layouts —
 # npm + extensions). A lingering adapter registers /mcp and REPLACES native

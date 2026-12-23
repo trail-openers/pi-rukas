@@ -321,7 +321,7 @@ the next four are the release channel's;
 Act on the cause the message names, then re-run `./install.sh` — it fetches and
 resolves the commit itself, so there is no `git pull` step to run first.
 
-To leave the channel question aside entirely, install the branch tip:
+To install the branch tip instead of a release:
 
 ```bash
 ./install.sh --edge
@@ -353,6 +353,22 @@ Pull or build a current image: re-run `./install.sh`, or `pi-rukas rebuild` for 
 local build. The image build installs with `--in-place` and fails when the prompts
 are missing. An image of your own that runs the installer needs
 `./install.sh --in-place`, with its exit status left to fail the build.
+
+## pi exits with `Cannot find module '@earendil-works/pi-tui/…'`
+
+### Symptom
+
+`pi` stops at startup with `Failed to load extension "…/extensions/pi-rukas/index.js"`.
+
+### Cause
+
+The registered extension is a prebuilt bundle, and the bundle imports a module
+that pi does not supply to extensions.
+
+### Fix
+
+Update pi-rukas and re-run `./install.sh`. To start pi before you can update,
+register the TypeScript instead: `PI_ENSEMBLE_REGISTER=source ./install.sh`.
 
 ## Subagents fail to start after updating pi-rukas
 

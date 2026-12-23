@@ -144,9 +144,13 @@ for (const flags of ["--edge --in-place", "--in-place --edge"]) {
   );
 
   const refused = run(step, {
-    prepare: (tree) => put(tree, "install.sh", "#!/bin/sh\nexit 1\n"),
+    // The prompt is written first, so only the installer's exit status can fail the step.
+    prepare: (tree) => {
+      const body = `mkdir -p ${path.dirname(PROMPT)}\necho x > ${PROMPT}\nexit 1`;
+      put(tree, "install.sh", `#!/bin/sh\n${body}\n`);
+    },
   });
-  assert(refused.status !== 0, "the image build fails when the installer fails");
+  assert(refused.status !== 0 && refused.prompt, "the image build fails when the installer fails");
 }
 
 process.exit(failed() === 0 ? 0 : 1);

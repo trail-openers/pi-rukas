@@ -102,3 +102,10 @@ Unknown:
 - why: issue #3097. The build context has no `.git`, so the default channel refused it, `|| true` hid the refusal, and the published image had no role prompts, skills, extension registration or MCP entry.
 - tests: `test-install-in-place.ts` runs the installer, and the Dockerfile's own install step, on a `git archive` tree with stubbed externals. Observed red before the fix.
 - docs: README.md (quickstart), docs/troubleshooting.md (the refusal, and the ENOENT symptom).
+
+## [2026-12-23] the registered bundle loads in pi, and the image build starts pi to prove it | trail-openers/pi-rukas install
+
+- what: `deck-key-decode.ts` imports from the root of `@earendil-works/pi-tui`, not from its `dist/keys.js`. Pi supplies only the root name to a bundle registered through the agent dir. `.devcontainer/Dockerfile` starts pi after the install and fails when the `work-lean` command is not registered.
+- why: issue #3097, review. Once the image's install succeeds it registers the bundle, and pi then exited at startup on that import.
+- tests: `test-child-extension-load.ts` fails on a bundle import pi does not supply. `test-install-in-place.ts` now fails when the image's install step discards the installer's exit status. Both observed red on a mutant.
+- docs: docs/troubleshooting.md (the load failure, and the `--edge` line).
