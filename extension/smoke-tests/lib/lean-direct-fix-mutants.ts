@@ -38,6 +38,8 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { DIRECT_CANDIDATES } from "../../src/lean-direct-candidates.ts";
+import { DIRECT_GATE_FIX_ROUNDS } from "../../src/lean-direct-step.ts";
 import { gitTestEnv } from "./git-test-env.ts";
 import type { makeAssert } from "./lean-engine-fixtures.ts";
 
@@ -130,7 +132,7 @@ export interface MutantRun {
  */
 const RUNNER: Record<string, string> = {
   "skip-the-round": runnerFor("{ writes: REPAIRED }"),
-  "keep-stale-record": runnerFor("{ writes: REPAIRED }"),  // The same red the shipped row (4a) stages — a tier leg red at head and clean at base, with the
+  "keep-stale-record": runnerFor("{ writes: REPAIRED }"), // The same red the shipped row (4a) stages — a tier leg red at head and clean at base, with the
   // per-test roster seeing no test change colour — driven through the SAME stub the shipped row uses
   // (`lib/lean-direct-gate-harness.ts`). Shipped, that red buys nobody; with the skip rule gone the
   // step buys a round on an empty list. Same rig, opposite verdict: the pair is the evidence.
@@ -268,6 +270,10 @@ function copyExtension(dir: string, name: string): string {
   return ext;
 }
 
+/** The children an attempt buys: the candidates, then the final decision; and with the round, one more. */
+const ATTEMPT_CHILDREN = DIRECT_CANDIDATES + 1;
+const WITH_ROUND = ATTEMPT_CHILDREN + DIRECT_GATE_FIX_ROUNDS;
+
 /** The assertions the three mutant rows make, so the caller's runner reports failures its own way. */
 export function assertMutantsBehave(
   reports: Record<string, MutantRun>,
@@ -275,19 +281,19 @@ export function assertMutantsBehave(
 ): void {
   const tier = reports["accept-tier-only"];
   assert(
-    tier.dispatches === 2 &&
+    tier.dispatches === WITH_ROUND &&
       (tier.newlyFailing?.length ?? 0) === 0 &&
-      (tier.prompts[1] ?? "").includes("## The failing tests"),
+      (tier.prompts[ATTEMPT_CHILDREN] ?? "").includes("## The failing tests"),
     `(m1) without the skip rule a tier-only red buys a round, briefed on an empty list (${String(tier.dispatches)} dispatches, ${JSON.stringify(tier.newlyFailing)}, ${String(tier.prompts.length)} brief(s))`,
   );
   const skip = reports["skip-the-round"];
   assert(
-    skip.dispatches === 1 && skip.verdict === "red",
+    skip.dispatches === ATTEMPT_CHILDREN && skip.verdict === "red",
     `(m2) without the round the run's own red ships unexamined, on the attempt's head alone (${String(skip.dispatches)} dispatches, ${String(skip.verdict)})`,
   );
   const stale = reports["keep-stale-record"];
   assert(
-    stale.dispatches === 2 &&
+    stale.dispatches === WITH_ROUND &&
       stale.recordVerdict === "red" &&
       (stale.recordNewlyFailing?.length ?? 0) > 0,
     `(m3) without the re-gate the record keeps the PRE-round verdict for a head the branch no longer holds (${String(stale.recordVerdict)}, ids ${JSON.stringify(stale.recordNewlyFailing)})`,
@@ -297,10 +303,10 @@ export function assertMutantsBehave(
   // and leads its brief with this tail (`test-lean-direct-own-gate-fix-tier.ts` (1)–(2)). With the tier
   // half of the skip gone the round is never dispatched: the second brief, the tier's, is what is missing.
   assert(
-    dropped.dispatches === 1 &&
+    dropped.dispatches === ATTEMPT_CHILDREN &&
       dropped.verdict === "red" &&
       dropped.tierRed?.name === "fast" &&
-      dropped.prompts.length === 1,
+      dropped.prompts.length === ATTEMPT_CHILDREN,
     `(m4) without the tier half of the skip, the tier's own break ships unbriefed (${String(dropped.dispatches)} dispatch, tier ${JSON.stringify(dropped.tierRed?.name)}, ${String(dropped.prompts.length)} brief)`,
   );
 }

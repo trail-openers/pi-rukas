@@ -16,6 +16,7 @@
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { execp } from "../../src/exec.ts";
+import { DIRECT_CANDIDATES } from "../../src/lean-direct-candidates.ts";
 import { loadWorkConfig } from "../../src/lean/config.ts";
 import { withEnv } from "./env-scope.ts";
 import type { ChildTurn } from "./lean-direct-child-turn.ts";
@@ -94,6 +95,11 @@ export async function driveMutant(o: {
     recordNewlyFailing: saved?.newlyFailing as string[] | undefined,
     tierRed: saved?.tierRed as { name: string; reason: string } | undefined,
   };
+}
+
+/** The attempt's children — the candidates, then the final decision — each take the attempt's hand. */
+function attemptChildren(hand: ChildTurn): ChildTurn[] {
+  return Array.from({ length: DIRECT_CANDIDATES + 1 }, () => hand);
 }
 
 /**
@@ -180,7 +186,7 @@ async function runDirectCaseMutant(o: {
       // The tier rigs' build attempt writes the harness's own source, as row (4a)'s does, leaving the
       // project's own tests green: the tier alone is the red. The greped rig's attempt leaves the marker
       // standing, which is what makes the tree's own tests red.
-      { writes: tierOnly || o.tierRed === true ? (SOURCE_WRITE as never) : BROKEN },
+      ...attemptChildren({ writes: tierOnly || o.tierRed === true ? SOURCE_WRITE : BROKEN }),
       ...(o.turns ?? []),
     ] as never[],
     directFirst: true,
@@ -279,12 +285,12 @@ export async function driveGate(o: {
     () =>
       runDirectCase({
         turns: [
-          {
+          ...attemptChildren({
             writes: {
               ...BROKEN,
               ...(o.extra === undefined ? {} : { "src/own.ts": o.extra }),
             },
-          },
+          }),
           ...(o.turns ?? []),
         ] as never[],
         directFirst: true,

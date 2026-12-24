@@ -34,6 +34,7 @@ export function runHookProvisioning(
 export function worktreeCreate(
   exec: ExecFn,
   opts: WorktreeCreateOpts,
+  inCycleWorktrees?: string[],
 ): Promise<WorktreeCreateResult> {
-  return create(exec, { ...opts, hookEnv: projectCommandEnv() });
+  return create(exec, { ...opts, hookEnv: projectCommandEnv() }, inCycleWorktrees);
 }

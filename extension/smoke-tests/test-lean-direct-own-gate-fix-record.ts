@@ -20,8 +20,15 @@
 import { NEWLY_FAILING_MAX } from "../src/lean-direct-fields.ts";
 import { ROSTER_NAMES_CAP } from "../src/lean/state-outcome-maps.ts";
 import { REPAIRED, type ScriptedRoster, scriptedGate } from "./lib/lean-direct-rows-scripted.ts";
+import { DIRECT_CANDIDATES } from "../src/lean-direct-candidates.ts";
+import { DIRECT_GATE_FIX_ROUNDS } from "../src/lean-direct-step.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import { cleanupRoots } from "./lib/lean-review-fixtures.ts";
+
+/** The children an attempt buys: the candidates, then the final decision. */
+const ATTEMPT_CHILDREN = DIRECT_CANDIDATES + 1;
+/** The children an attempt buys when a red buys its fix round: the attempt's, then the round's seat. */
+const WITH_ROUND = ATTEMPT_CHILDREN + DIRECT_GATE_FIX_ROUNDS;
 
 const { assert, failures } = makeAssert();
 
@@ -80,7 +87,7 @@ const red = (failed: string[], baseFailed: string[]): ScriptedRoster =>
     (r.newlyFailing ?? []).every((n) => n !== "" && !/\p{Cc}/u.test(n)),
     "(5) every name is a name, no control character",
   );
-  const brief = r.prompts[1] ?? "";
+  const brief = r.prompts[ATTEMPT_CHILDREN] ?? "";
   assert(
     (r.newlyFailing ?? []).every((id) => brief.includes(id)),
     "(5) the brief lists every id the record kept",
@@ -91,7 +98,7 @@ const red = (failed: string[], baseFailed: string[]): ScriptedRoster =>
     `(5) the brief says the list is a part of the whole (${String(NEWLY_FAILING_MAX)})`,
   );
   assert(
-    r.dispatches === 2,
+    r.dispatches === WITH_ROUND,
     `(5) a capped list still names the round's work (${String(r.dispatches)} dispatches)`,
   );
   console.log(
@@ -110,8 +117,11 @@ const red = (failed: string[], baseFailed: string[]): ScriptedRoster =>
     r.newlyFailing === undefined,
     `(6) a capped base list names no own-change test (${JSON.stringify(r.newlyFailing)})`,
   );
-  assert(r.dispatches === 1, `(6) and buys no round (${String(r.dispatches)} dispatches)`);
-  assert(r.prompts.length === 1, "(6) no second brief was sent");
+  assert(
+    r.dispatches === ATTEMPT_CHILDREN,
+    `(6) and buys no round (${String(r.dispatches)} dispatches)`,
+  );
+  assert(r.prompts.length === ATTEMPT_CHILDREN, "(6) no second brief was sent");
   assert(r.kind === "delivered", `(6) the head still ships as it always did (${String(r.kind)})`);
   console.log("  ✓ a base list at the roster's cap buys nobody and the head ships unchanged");
 }
@@ -138,10 +148,10 @@ const red = (failed: string[], baseFailed: string[]): ScriptedRoster =>
     `(7) and names no test the base passed (${JSON.stringify(r.newlyFailing)})`,
   );
   assert(
-    r.dispatches === 1,
+    r.dispatches === ATTEMPT_CHILDREN,
     `(7) a roster that judged nothing buys no round (${String(r.dispatches)} dispatches)`,
   );
-  assert(r.prompts.length === 1, "(7) no second brief was sent");
+  assert(r.prompts.length === ATTEMPT_CHILDREN, "(7) no second brief was sent");
   console.log("  ✓ a roster in which nothing passed buys nobody");
 }
 
@@ -159,9 +169,13 @@ const red = (failed: string[], baseFailed: string[]): ScriptedRoster =>
     r.newlyFailingTruncated === undefined,
     `(8) an uncut list says nothing about a cut (${String(r.newlyFailingTruncated)})`,
   );
-  assert(r.dispatches === 2, `(8) one round went out (${String(r.dispatches)} dispatches)`);
   assert(
-    (r.prompts[1] ?? "").includes(name(0)) && (r.prompts[1] ?? "").includes(name(1)),
+    r.dispatches === WITH_ROUND,
+    `(8) one round went out (${String(r.dispatches)} dispatches)`,
+  );
+  assert(
+    (r.prompts[ATTEMPT_CHILDREN] ?? "").includes(name(0)) &&
+      (r.prompts[ATTEMPT_CHILDREN] ?? "").includes(name(1)),
     "(8) the brief names both of them",
   );
   // The scripted rig answers every roster ask with the row's own record, so the round's re-gate reads
@@ -188,7 +202,7 @@ const red = (failed: string[], baseFailed: string[]): ScriptedRoster =>
     `(9) a list one past the cap is marked partial (${String(cut.newlyFailing?.length)}, ${String(cut.newlyFailingTruncated)})`,
   );
   assert(
-    /may be a part of the whole/.test(cut.prompts[1] ?? ""),
+    /may be a part of the whole/.test(cut.prompts[ATTEMPT_CHILDREN] ?? ""),
     "(9) and the brief says the list may be a part of the whole",
   );
   const exact = await scriptedGate({

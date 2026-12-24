@@ -197,6 +197,10 @@ export async function ensureSpecifyWorktreeWithProvision(
     fromRef: string;
     branch: string;
     allowAheadOfBase?: boolean;
+    /** The worktree's directory name under `.worktrees/`; the issue's own tree when absent. */
+    name?: string;
+    /** Worktrees that are this run's own, so a dirty one is not taken as a leftover sibling. */
+    inCycleWorktrees?: string[];
     /** Keep what the dispatches of a killed visit left uncommitted before the reset takes it: the
      *  visit that died never folded its bytes, so the reset that puts the re-entered tree at the base
      *  is their last moment. Production is `preserveUncommitted` (`lean/specify-preserv.ts`), which
@@ -213,7 +217,8 @@ export async function ensureSpecifyWorktreeWithProvision(
   // excluded per clone, so neither a porcelain scan nor a tool staging the repo root sees them.
   assertLeanTreeInputs(opts);
   await ensureGitExclude(opts.repoRoot, [".worktrees/", ROSTER_REPORT_FILE]);
-  const wt = specifyWorktreePath(opts.repoRoot, opts.issue);
+  const name = opts.name ?? specifyWorktreeName(opts.issue);
+  const wt = worktreePath(opts.repoRoot, name);
   if (worktreeExists(wt)) {
     await assertSpecifyWorktreeOwned(exec, {
       repoRoot: opts.repoRoot,
@@ -250,12 +255,11 @@ export async function ensureSpecifyWorktreeWithProvision(
     if (kept !== undefined) await writeBackKeepTree(exec, wt, kept, opts.fromRef);
     return { wt, linked: provision.linked, ...problemOf(provision, notes, wt) };
   }
-  const name = specifyWorktreeName(opts.issue);
-  const created = await worktreeCreate(exec, {
-    repoRoot: opts.repoRoot,
-    name,
-    fromRef: opts.fromRef,
-  });
+  const created = await worktreeCreate(
+    exec,
+    { repoRoot: opts.repoRoot, name, fromRef: opts.fromRef },
+    opts.inCycleWorktrees,
+  );
   const tree = created.path;
   // The step owns the tree outright, so the branch is pointed at the base rather than left detached at
   // it — the commit that freezes the tests is then one ON the run's branch.

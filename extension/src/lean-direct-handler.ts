@@ -17,9 +17,9 @@
  * own ceiling stopped with nothing kept — comes back as `fell-through`, which is the route the run took
  * before this step existed.
  *
- * The child is billed as a build round: `machine.ts` spends `buildAttempts` on the edge that entered
- * `direct`, because a developer went on the wire, and the step buys at most one re-buy from that same
- * purse (`lean-direct-step.ts`).
+ * The step is billed as one build round: `machine.ts` spends `buildAttempts` on the edge that entered
+ * `direct`, because a developer went on the wire. Its candidate and decision children are not billed
+ * again (`lean-direct-step.ts`).
  */
 import { execp } from "./exec.ts";
 import { buildDirectVerify } from "./lean-direct-fields.ts";

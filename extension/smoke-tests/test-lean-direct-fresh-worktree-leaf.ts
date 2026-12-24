@@ -13,6 +13,7 @@
  * bytes: a fresh run with no `.worktrees/` entry comes out of the step owning a tree at its own commit.
  */
 import { existsSync } from "node:fs";
+import { DIRECT_CANDIDATES } from "../src/lean-direct-candidates.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import { gitExec, headOf, spawnGit } from "./lib/lean-direct-git.ts";
 import { runFreshCase, rowOf } from "./lib/lean-direct-fresh.ts";
@@ -42,9 +43,10 @@ try {
     `(leaf) the production deps delivered on a run with no tree (${String(direct?.outcome?.kind)}: ${String(direct?.outcome?.reason)})`,
   );
   assert(existsSync(c.wt), "(leaf) the production provisioning created the directory");
+  // The three candidates each ran in their own tree, and the final decision in the tree the step made.
   assert(
-    c.cwds.length === 1 && c.cwds[0] === c.wt,
-    `(leaf) the child was dispatched INTO the tree the step made (${String(c.cwds[0])})`,
+    c.cwds.length === DIRECT_CANDIDATES + 1 && c.cwds.at(-1) === c.wt,
+    `(leaf) the final child was dispatched INTO the tree the step made (${String(c.cwds.at(-1))})`,
   );
   const at = existsSync(c.wt) ? await headOf(c.wt) : "";
   assert(
@@ -72,7 +74,9 @@ try {
     ((viaExec as { stdout?: string }).stdout ?? "").trim() === at,
     "(leaf) the step's own executor reads the same head",
   );
-  console.log("  ✓ (leaf) the production directDeps provision, dispatch and deliver on a fresh run");
+  console.log(
+    "  ✓ (leaf) the production directDeps provision, dispatch and deliver on a fresh run",
+  );
 } finally {
   c.dispose();
 }

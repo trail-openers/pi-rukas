@@ -33,12 +33,6 @@ export const HEADLESS_INPUTS_LEAN: readonly HostInput[] = [
   // direct gate's word alone. Read at CALL time. The reader is `leanDirectCertifyEnabled` in
   // lean-direct-certify-switch.ts.
   flag("LEAN_DIRECT_CERTIFY", true),
-  // The direct seat's brief asks for a COMPLETE fix of the problem statement and every criterion and
-  // lets the seat write and run tests of its own to check it; the fold still reverts every test file,
-  // so the delivered head stays source only. `0` restores the "smallest change, no test file" brief
-  // byte for byte (`smoke-tests/fixtures/lean-direct/direct-prompt-off-arm.txt`). The reader is
-  // `leanDirectCompleteFixEnabled` in lean-direct-complete-fix-switch.ts, read when the brief is built.
-  flag("LEAN_DIRECT_COMPLETE_FIX", true),
   // The direct fold refuses a remainder whose kept files reference a path the fold reverted AND
   // deleted (#2987): a reference scan of the kept bytes against the reverted list, a hit failing
   // the fold the way any other fold failure does — reset, fall through, the spec route — instead of
@@ -55,11 +49,6 @@ export const HEADLESS_INPUTS_LEAN: readonly HostInput[] = [
   // which merges the certified head. Only the literal `1` turns it on. The reader is
   // `leanDirectLandEnabled` in lean-direct-land-switch.ts.
   flag("LEAN_DIRECT_LAND", false),
-  // A direct child cut at its output cap (`stopReason: "length"`) with an unchanged tree is re-bought
-  // once under the step's re-buy purse, its brief ending with a note to reason briefly and edit early.
-  // `0` lets the empty tree fall through. The reader is `leanDirectLengthRebuyEnabled` in
-  // lean-direct-length-rebuy.ts.
-  flag("LEAN_DIRECT_LENGTH_REBUY", true),
   // After the direct proof review, its proven HIGH/CRITICAL
   // regressions (red at the head, green at the base) are fixed (red at the base too is disclosed) in
   // a loop bounded by progress: a witness child first writes checks of the behaviour the issue asks for

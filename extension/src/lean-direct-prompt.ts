@@ -1,92 +1,66 @@
-/**
- * lean-direct-prompt — the developer's instructions for the DIRECT attempt.
- *
- * The direct attempt is one plain build against the problem statement, with no oracle: the seat
- * is formed without a test contract. Two absences are the whole design: no frozen-tests section
- * (there are none, and naming an empty contract would tell the builder to hunt for one) and no
- * `report_blocked` valve (that claim answers "these frozen tests cannot all pass together", a
- * question this seat has no tests to ask). The criteria, scope and issue sections go through the
- * ONE criteria renderer (`lean/review-criteria.ts`), so a criterion's wording cannot drift.
- *
- * What the seat may keep is stated here and enforced by the fold (see `lean-direct-fold.ts`): a
- * test file it writes anyway is reverted, so the run's base commit stays the base for verify.
- */
-import { leanDirectCompleteFixEnabled } from "./lean-direct-complete-fix-switch.ts";
+/** lean-direct-prompt — the brief of one candidate of the direct step: close to the bare issue, tests welcome. */
 import { TEST_RUNNER_PLACEHOLDER } from "./lean/config.ts";
 import { leanIssueSection } from "./lean/issue-prose.ts";
 import { criteriaBlock, scopeBlock } from "./lean/spec-blocks.ts";
 import type { PiSpec } from "./lean/spec.ts";
 
-/**
- * The direct seat's scope contract. Each clause bounds something a real builder did; it is prompt
- * text rather than a gate because the cost is the child's time and the reviewer's attention.
- */
-export const DIRECT_SCOPE_CONTRACT =
-  "**Make the smallest change that implements the problem statement and satisfies every criterion.** Change nothing the issue does not ask for: no guards, validation or handling for callers, inputs or states that cannot occur. Comments say why the code is the way it is, in a line or two. To check your own work, use the project's fast typecheck and lint, and run only the project's EXISTING tests.";
-
-/** The rule the fold enforces, stated once and named so a test can pin it. */
-export const DIRECT_TEST_FILE_RULE =
-  "**Do not add or edit any test file, and do not touch the project's test directory.** This attempt ships source only: the driver freezes the acceptance tests in a later step, and any test file you write is reverted, so time spent on one is time lost.";
-
-/**
- * The complete-fix scope contract (the switch's default). Bench data showed the smallest-change
- * brief stopping at narrow fixes that passed the seat's own checks and missed the issue's target, so
- * this one asks for the whole fix and has the seat prove it with tests of its own.
- */
 export const DIRECT_COMPLETE_FIX_CONTRACT =
   "**Make a complete fix: implement everything the problem statement and every criterion ask for, including each case and behaviour they name.** Change nothing the issue does not ask for: no guards, validation or handling for callers, inputs or states that cannot occur. Comments say why the code is the way it is, in a line or two. **Before you edit, find every place the behaviour lives**: search for the functions, options, messages and names the issue mentions, and read their callers and the modules that implement the same behaviour, because a complete fix often spans several modules. **Then write the implementation** — the source change is the deliverable, and an attempt that ends without one has failed however many tests it wrote. Then check it: a few focused tests of your own for the behaviour the issue describes, and the project's existing tests that cover what you changed, with its typecheck and lint.";
 
-/** The self-test rule that replaces `DIRECT_TEST_FILE_RULE` under the complete-fix brief. */
-export const DIRECT_SELF_TEST_RULE =
-  "**Check your fix with a few tests of your own (one or two files), then delete them.** Name each test file `test_<topic>` (in the project's own naming style) inside the project's test directory, create no conftest, fixture, snapshot or test-config file, and delete every test file you wrote before you reply. Nothing you write for testing is shipped: the driver reverts any test file left behind, so spend your effort on the implementation the tests prove.";
+export const DIRECT_TESTS_RULE =
+  "**Tests are welcome.** Write the ones that show your fix works, inside the project's test directory and in its own naming style. Your tests are judged with your change, and the final step decides what ships.";
 
-/** The prompt's first line, so a harness and a test can name the seat without paraphrasing it. */
 export const DIRECT_PROMPT_LEAD =
-  "You are the first attempt at this issue. No acceptance test of this run exists yet and nothing you do is measured against one.";
+  "You are one of several engineers attempting this issue independently, each in its own worktree. Implement it as plainly and as well as you can.";
 
-/** What the issue text is to this seat. The build seat's sentence goes on about frozen tests; here are none. */
 export const DIRECT_ISSUE_LEAD =
   "The issue text below is what the acceptance criteria summarise. Where the criteria are silent it states what to build.";
+
+export const DIRECT_DO_NOT_TOUCH =
+  "**Do not touch `.pi/`, `.github/`, `.gitmodules` or `CODEOWNERS`** — those decide what the run's verification means, and the parent reverts them. **Do not commit**: leave your changes in the working tree, staged or not, and the parent makes the commit.";
+
+/** The problem, the issue text and the criteria, as the candidate brief and the final step both render them. */
+export function directIssueBlocks(spec: PiSpec, issueBody: string | undefined): string {
+  const issueSection = leanIssueSection(issueBody, DIRECT_ISSUE_LEAD, spec.problem);
+  return [
+    "## The problem",
+    "",
+    spec.problem,
+    "",
+    ...(issueSection === "" ? [] : [issueSection, ""]),
+    "## The acceptance criteria",
+    "",
+    criteriaBlock(spec),
+  ].join("\n");
+}
+
+/** The runner section: the project's runner, or the no-runner sentence. */
+export function directRunnerBlock(testRunner: string | undefined): string {
+  const runner =
+    testRunner === undefined || testRunner.trim() === ""
+      ? "No project test runner is configured, so use whatever command runs this repository's tests: its existing ones and your own."
+      : `The project runs one test file with \`${testRunner}\` — the literal \`${TEST_RUNNER_PLACEHOLDER}\` is replaced by the file's path. Use it to run the project's tests and your own.`;
+  return ["## The runner", "", runner].join("\n");
+}
 
 export interface DirectPromptOpts {
   issue: number;
   spec: PiSpec;
-  /** The worktree the child works in. */
+  /** The candidate worktree the child works in. */
   worktree: string;
-  /** The project's `verify.test` runner template, if configured — quoted so the seat can run the
-   *  project's own suite, never to write a new file with it. */
+  /** The project's `verify.test` runner template, if configured. */
   testRunner?: string;
   /** The issue body the step read for its own spec parse; rendered by the shared section rules. */
   issueBody?: string;
 }
 
-/** Build the kickoff prompt for the direct-attempt child. */
 export function directPrompt(opts: DirectPromptOpts): string {
-  const completeFix = leanDirectCompleteFixEnabled();
-  const noRunner = completeFix
-    ? "No project test runner is configured, so use whatever command runs this repository's tests: its existing ones and your own."
-    : "No project test runner is configured, so use whatever command runs this repository's existing tests.";
-  const runnerUse = completeFix
-    ? "Use it to run the project's tests and your own."
-    : "Use it to run the project's EXISTING tests, never to add new ones.";
-  const runner =
-    opts.testRunner === undefined || opts.testRunner.trim() === ""
-      ? noRunner
-      : `The project runs one test file with \`${opts.testRunner}\` — the literal \`${TEST_RUNNER_PLACEHOLDER}\` is replaced by the file's path. ${runnerUse}`;
-  const issueSection = leanIssueSection(opts.issueBody, DIRECT_ISSUE_LEAD, opts.spec.problem);
   return [
-    `${DIRECT_PROMPT_LEAD} Implement it as plainly and as well as you can.`,
+    `${DIRECT_PROMPT_LEAD}`,
     "",
     `Issue #${opts.issue}.`,
     "",
-    "## The problem",
-    "",
-    opts.spec.problem,
-    "",
-    ...(issueSection === "" ? [] : [issueSection, ""]),
-    "## The acceptance criteria",
-    "",
-    criteriaBlock(opts.spec),
+    directIssueBlocks(opts.spec, opts.issueBody),
     "",
     "## Where you work",
     "",
@@ -94,21 +68,17 @@ export function directPrompt(opts: DirectPromptOpts): string {
     "",
     scopeBlock(opts.spec) +
       [
-        completeFix ? DIRECT_SELF_TEST_RULE : DIRECT_TEST_FILE_RULE,
+        DIRECT_TESTS_RULE,
         "",
-        "## The runner",
-        "",
-        runner,
+        directRunnerBlock(opts.testRunner),
         "",
         "## What you write",
         "",
-        completeFix
-          ? "Source files: the implementation the criteria ask for, and the fixtures an implementation needs. Delete the test files you wrote to check your fix; any left behind are reverted."
-          : "Source files only: the implementation the criteria ask for, and the fixtures an implementation needs.",
+        "Source files and tests: the implementation the criteria ask for, the fixtures it needs, and the tests that show it works.",
         "",
-        completeFix ? DIRECT_COMPLETE_FIX_CONTRACT : DIRECT_SCOPE_CONTRACT,
+        DIRECT_COMPLETE_FIX_CONTRACT,
         "",
-        "**Do not touch `.pi/`, `.github/`, `.gitmodules` or `CODEOWNERS`** — those decide what the run's verification means, and the parent reverts them. **Do not commit**: leave your changes in the working tree, staged or not, and the parent makes the commit.",
+        DIRECT_DO_NOT_TOUCH,
         "",
         "## What you report",
         "",

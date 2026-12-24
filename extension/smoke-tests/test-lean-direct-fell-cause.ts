@@ -12,7 +12,7 @@ import path from "node:path";
  *   AC1 — the cause (arm, reverted test paths capped, non-test count, throw message) is a
  *         direct-owned, schema-checked outcome field.
  *   AC2 — the END-TO-END rig: the real `handbackOutcome` body for a run whose `direct` step is
- *         the real step over real git (the `test-lean-direct-empty-retry.ts` /
+ *         the real step over real git (the `test-lean-direct-empty-handback.ts` /
  *         `lib/lean-direct-on-arm.ts` `runDirectCase` rig — the prepared fold arms; the throw
  *         arm is driven through the same rig) names the cause instead of the fallback.
  *   AC3 — a test-only edit says "only test files were edited and the fold reverted them", with
@@ -73,10 +73,9 @@ async function drive(
 
 // ── AC1(kept-nothing) + AC2: the record carries the fold arm, and the POSTED comment names it.
 {
-  const r = await drive([
-    { writes: { "tests/AC1-only.test.sh": "#!/bin/sh\nexit 0\n" } },
-    { writes: { "src/retry.ts": "export const retry = () => 2;\n" } },
-  ]);
+  // Every seat, candidates and final alike, edits only a test: no source change competes, so the
+  // fold is the one that finds nothing to keep.
+  const r = await drive([{ writes: { "tests/AC1-only.test.sh": "#!/bin/sh\nexit 0\n" } }]);
   assert(
     r.oc?.kind === "fell-through" &&
       r.oc.directFellCause?.arm === "kept-nothing" &&
@@ -171,10 +170,7 @@ async function drive(
   const TEST_ONLY = Object.fromEntries(
     Array.from({ length: 30 }, (_, i) => [`tests/t${String(i)}.test.sh`, "#!/bin/sh\nexit 0\n"]),
   );
-  const r = await drive([
-    { writes: TEST_ONLY },
-    { writes: { "src/retry.ts": "export const retry = () => 2;\n" } },
-  ]);
+  const r = await drive([{ writes: TEST_ONLY }]);
   assert(
     r.oc?.kind === "fell-through",
     `(AC3) the test-only edit fell through (${String(r.oc?.kind)})`,
@@ -200,10 +196,7 @@ async function drive(
 }
 // A path that would read as markup in a comment leaves through the inert seam.
 {
-  const r = await drive([
-    { writes: { "tests/#1337-`x`.test.sh": "#!/bin/sh\nexit 0\n" } },
-    { writes: { "src/retry.ts": "export const retry = () => 2;\n" } },
-  ]);
+  const r = await drive([{ writes: { "tests/#1337-`x`.test.sh": "#!/bin/sh\nexit 0\n" } }]);
   assert(
     r.oc?.kind === "fell-through" &&
       r.posted.includes("only test files were edited and the fold reverted them") &&
@@ -222,6 +215,8 @@ async function drive(
 // ── AC1(threw): the fold's refusal reaches the record and the comment.
 {
   // The #2987 guard is the fold's own throw; on this tree the kept file names the reverted one.
+  // Every seat writes the same two files, so the run's own tree holds the pair the guard refuses
+  // whichever child's work the final decision starts from.
   const r = await drive(
     [
       {
@@ -230,7 +225,6 @@ async function drive(
           "src/runner.rs": "fn main() {\n  run export_test --all;\n}\n",
         },
       },
-      { writes: { "src/retry.ts": "export const retry = () => 2;\n" } },
     ],
     { ...ENV, PI_ENSEMBLE_LEAN_DIRECT_FOLD_DEP_GUARD: undefined },
   );

@@ -33,11 +33,17 @@
  * builder is mocked cannot also run the rows here, whose red comes from the report the harness wrote.
  */
 import { directVerifyProblem } from "../src/lean-direct-fields.ts";
-import { DIRECT_GATE_FIX_ROUNDS } from "../src/lean-direct-step.ts";
+import { DIRECT_FELL_PURSE, DIRECT_GATE_FIX_ROUNDS } from "../src/lean-direct-step.ts";
 import { driveGate } from "./lib/lean-direct-gate-driver.ts";
 import { FAILING_ID, type Row, gate } from "./lib/lean-direct-gate-harness.ts";
+import { DIRECT_CANDIDATES } from "../src/lean-direct-candidates.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import { cleanupRoots } from "./lib/lean-review-fixtures.ts";
+
+/** The children an attempt buys: the candidates, then the final decision. */
+const ATTEMPT_CHILDREN = DIRECT_CANDIDATES + 1;
+/** The children an attempt buys when a red buys its fix round: the attempt's, then the round's seat. */
+const WITH_ROUND = ATTEMPT_CHILDREN + DIRECT_GATE_FIX_ROUNDS;
 
 const { assert, failures } = makeAssert();
 
@@ -67,9 +73,15 @@ const passes = (r: Row): number => r.legs["fast@head"] ?? 0;
     ids(r).includes(FAILING_ID),
     `(1) the record names the test the base passed (${JSON.stringify(r.verify.newlyFailing)})`,
   );
-  assert(dispatches(r) === 2, `(1) one fix round went out (${String(dispatches(r))} dispatches)`);
-  assert(r.prompts.length === 2, `(1) a second brief was sent (${String(r.prompts.length)})`);
-  const brief = r.prompts[1] ?? "";
+  assert(
+    dispatches(r) === WITH_ROUND,
+    `(1) one fix round went out (${String(dispatches(r))} dispatches)`,
+  );
+  assert(
+    r.prompts.length === WITH_ROUND,
+    `(1) a second brief was sent (${String(r.prompts.length)})`,
+  );
+  const brief = r.prompts[ATTEMPT_CHILDREN] ?? "";
   // The commit the brief names is the one the BUILD ATTEMPT left; the fold then amends that same
   // commit, so the delivered head is a different sha and the row asks the brief about its own words.
   const briefedHead = brief.match(/at the commit `([0-9a-f]{12})`/)?.[1] ?? "";
@@ -223,10 +235,10 @@ const passes = (r: Row): number => r.legs["fast@head"] ?? 0;
     `(4a) a tier-only red names no test the base passed (${JSON.stringify(tier.verify.newlyFailing)})`,
   );
   assert(
-    dispatches(tier) === 1,
+    dispatches(tier) === ATTEMPT_CHILDREN,
     `(4a) a tier-only red buys no round (${String(dispatches(tier))})`,
   );
-  assert(tier.prompts.length === 1, "(4a) no second brief was sent");
+  assert(tier.prompts.length === ATTEMPT_CHILDREN, "(4a) no second brief was sent");
   // No second gate pass: the extra asks are the red tier's own (its confirmation at HEAD and its base
   // probe), which one pass pays for; a gate that ran TWICE would put the roster behind its `fast` again.
   assert(
@@ -253,7 +265,10 @@ const passes = (r: Row): number => r.legs["fast@head"] ?? 0;
     un.verify.newlyFailing === undefined,
     `(4b) a red the base failed too names no own-change test (${JSON.stringify(un.verify.newlyFailing)})`,
   );
-  assert(dispatches(un) === 1, `(4b) an unexplained red buys no round (${String(dispatches(un))})`);
+  assert(
+    dispatches(un) === ATTEMPT_CHILDREN,
+    `(4b) an unexplained red buys no round (${String(dispatches(un))})`,
+  );
   assert(
     (un.legs["roster@head"] ?? 0) === 1 && (un.legsAfter["roster@head"] ?? 0) === 0,
     `(4b) the gate ran once (${JSON.stringify(un.legs)}, ${JSON.stringify(un.legsAfter)})`,
@@ -268,7 +283,7 @@ const passes = (r: Row): number => r.legs["fast@head"] ?? 0;
     `(4c) a refused leg is disclosure (${String(unknown.verify.verdict)})`,
   );
   assert(
-    dispatches(unknown) === 1,
+    dispatches(unknown) === ATTEMPT_CHILDREN,
     `(4c) an unknown buys no round (${String(dispatches(unknown))})`,
   );
   assert(
@@ -276,20 +291,18 @@ const passes = (r: Row): number => r.legs["fast@head"] ?? 0;
     `(4c) the gate ran once (${JSON.stringify(unknown.legs)}, ${JSON.stringify(unknown.legsAfter)})`,
   );
 
-  // (4d) A spent purse buys nobody: the round rides the run's own build purse.
-  const spent = await gate(OWN, { fixTurn: { writes: REWRITTEN }, buildAttempts: 2 });
+  // (4d) A spent purse buys nobody: the attempt is refused at entry, so no child is bought, no round
+  // rides on it, and no gate runs. The round's purse is the same counter the attempt's is.
+  const spent = await gate(OWN, { fixTurn: { writes: REWRITTEN }, buildAttempts: 3 });
   assert(
-    spent.verify.verdict === "red",
-    `(4d) the red is disclosed as it always was (${String(spent.verify.verdict)})`,
+    spent.outcome.kind === "fell-through" &&
+      String(spent.outcome.reason ?? "").startsWith(DIRECT_FELL_PURSE),
+    `(4d) a spent purse is refused at entry (${String(spent.outcome.kind)}: ${String(spent.outcome.reason)})`,
   );
-  assert(spent.outcome.kind === "delivered", "(4d) and the head still ships");
+  assert(dispatches(spent) === 0, `(4d) and no child is bought (${String(dispatches(spent))})`);
   assert(
-    dispatches(spent) === 1,
-    `(4d) no attempt left buys no round (${String(dispatches(spent))})`,
-  );
-  assert(
-    (spent.legs["roster@head"] ?? 0) === 1 && (spent.legsAfter["roster@head"] ?? 0) === 0,
-    `(4d) the gate ran once (${JSON.stringify(spent.legs)}, ${JSON.stringify(spent.legsAfter)})`,
+    Object.keys(spent.legs).length === 0,
+    `(4d) and the gate never runs (${JSON.stringify(spent.legs)})`,
   );
 
   // (4e) A gate the wall cut: the gate's own clock is real here, so the driver runs the project's
@@ -302,7 +315,7 @@ const passes = (r: Row): number => r.legs["fast@head"] ?? 0;
     `(4e) a wall-cut gate still delivers the head (${String(walled.kind)})`,
   );
   assert(
-    walled.dispatches === 1,
+    walled.dispatches === ATTEMPT_CHILDREN,
     `(4e) a gate cut by its wall buys no round (${String(walled.dispatches)} dispatches)`,
   );
   assert(
@@ -318,7 +331,10 @@ const passes = (r: Row): number => r.legs["fast@head"] ?? 0;
     nothing.verify.newlyFailing === undefined,
     `(4f) a roster where nothing passed names no own-change test (${JSON.stringify(nothing.verify.newlyFailing)})`,
   );
-  assert(dispatches(nothing) === 1, `(4f) and buys no round (${String(dispatches(nothing))})`);
+  assert(
+    dispatches(nothing) === ATTEMPT_CHILDREN,
+    `(4f) and buys no round (${String(dispatches(nothing))})`,
+  );
   assert(
     (nothing.legs["roster@head"] ?? 0) === 1 && (nothing.legsAfter["roster@head"] ?? 0) === 0,
     `(4f) with no second pass at any leg (${JSON.stringify(nothing.legs)}, ${JSON.stringify(nothing.legsAfter)})`,
@@ -342,7 +358,10 @@ const passes = (r: Row): number => r.legs["fast@head"] ?? 0;
     capped.verify.newlyFailing === undefined,
     `(4g) a capped base list is no oracle (${JSON.stringify(capped.verify.newlyFailing)?.slice(0, 60)})`,
   );
-  assert(dispatches(capped) === 1, `(4g) and buys no round (${String(dispatches(capped))})`);
+  assert(
+    dispatches(capped) === ATTEMPT_CHILDREN,
+    `(4g) and buys no round (${String(dispatches(capped))})`,
+  );
   console.log(
     "  ✓ a red with no oracle, an unknown, a cut gate, a spent purse, a no-pass roster and a capped base buy nobody",
   );
@@ -358,7 +377,7 @@ const passes = (r: Row): number => r.legs["fast@head"] ?? 0;
     `(5) the attempt's head still ships (${String(idle.outcome.kind)})`,
   );
   assert(
-    dispatches(idle) === 2,
+    dispatches(idle) === WITH_ROUND,
     `(5) the round was bought before anyone knew it would write nothing (${String(dispatches(idle))})`,
   );
   assert(
@@ -399,7 +418,7 @@ const passes = (r: Row): number => r.legs["fast@head"] ?? 0;
     } as never,
     { fixTurn: { writes: REWRITTEN } },
   );
-  const brief = r.prompts[1] ?? "";
+  const brief = r.prompts[ATTEMPT_CHILDREN] ?? "";
   assert(
     (r.verify.newlyFailing ?? []).length === hostile.length,
     `(6) the roster carried every hostile name into the record (${JSON.stringify(r.verify.newlyFailing)})`,

@@ -5,10 +5,11 @@
  * the child is a real process: a `/bin/sh` script the spawn path resolves through
  * `PI_ENSEMBLE_PI_BIN`. It answers the one seat this run meets — the direct developer — by writing
  * ONE source file into the tree its cwd already names and exiting 0, after recording its prompt and
- * cwd. Any other seat (a reviewer) answers with the RPC line {@link e2eAgentEndLine} builds.
+ * cwd. Every developer seat of the direct step does this: the candidates and the final decision alike. Any other seat (a reviewer) answers with the RPC line {@link e2eAgentEndLine} builds.
  *
- * Records are per dispatch, numbered by the script itself (the first free slot in its record dir). That
- * is what lets a row read the DIRECT seat's cwd and prompt out of a run that also dispatched a reviewer.
+ * Records are per dispatch, numbered by the script itself (the first free slot in its record dir, claimed
+ * with `mkdir` so parallel seats never share one). That is what lets a row read each seat's cwd and prompt
+ * out of a run that dispatched several children.
  */
 import { chmodSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -25,9 +26,6 @@ export const E2E_SRC_BYTES = "export const retry = () => 1;\n";
 export const E2E_TEST_DIR = "tests";
 export const E2E_TEST_GLOB = "*.test.sh";
 
-/** The direct brief's first sentence, which is how the stub tells the seats apart. */
-export const E2E_DIRECT_LEAD = "You are the first attempt at this issue.";
-
 /**
  * Write the stub `pi` into `dir` and return its path.
  *
@@ -41,22 +39,20 @@ export function writeStubPi(dir: string): string {
     "#!/bin/sh",
     'if [ "$1" = "--version" ]; then echo 0.0.0; exit 0; fi',
     // The kickoff prompt is one JSON RPC line on stdin; the child stays alive until stdin ends.
-    'i=1; while [ -e "$STUB_DIR/cwd-$i.txt" ]; do i=$((i+1)); done; S=$i',
+    'i=1; while ! mkdir "$STUB_DIR/slot-$i" 2>/dev/null; do i=$((i+1)); done; S=$i',
     // `read -r` with no IFS change: the default IFS strips the tabs a JSON body may carry.
-    'IFS= read -r KICKOFF',
+    "IFS= read -r KICKOFF",
     'printf "%s\\n" "$KICKOFF" > "$STUB_DIR/prompt-$S.json"',
     'printf "%s\\n" "$PWD" > "$STUB_DIR/cwd-$S.txt"',
     'printf "%s\\n" "${PI_ENSEMBLE_ROLE:-}" > "$STUB_DIR/role-$S.txt"',
-    `if printf '%s' "$KICKOFF" | grep -qF ${JSON.stringify(E2E_DIRECT_LEAD)}; then`,
-    // The seat works IN the tree, so the parent directory already exists; `mkdir -p` keeps the
-    // script honest about a tree it was not given rather than letting the redirect fail silently.
-    // The path is ABSOLUTE: the spawn hands the child its own per-spawn temp root as `TMPDIR`, so a
-    // relative redirect lands in the harness's directory, not the tree the dispatch named.
-    'mkdir -p "$(dirname "$STUB_WT/$STUB_SRC_REL")"',
+    'if [ "${PI_ENSEMBLE_ROLE:-}" = "developer" ]; then',
+    // The seat writes into the tree its own PWD names, which the spawn sets to the tree it was given.
+    // `mkdir -p` keeps the script honest about a tree it was not given rather than letting the
+    // redirect fail silently.
+    'mkdir -p "$(dirname "$PWD/$STUB_SRC_REL")"',
     // One write, and its own stderr, so a refused write is visible rather than silent.
-    "printf '%s' \"$STUB_SRC_BYTES\" > \"$STUB_WT/$STUB_SRC_REL\" 2> \"$STUB_DIR/child-$S.txt\"",
-    'git -C "$STUB_WT" add -A >> "$STUB_DIR/child-$S.txt" 2>&1',
-    'git -C "$STUB_WT" status --porcelain >> "$STUB_DIR/child-$S.txt" 2>&1',
+    'printf \'%s\' "$STUB_SRC_BYTES" > "$PWD/$STUB_SRC_REL" 2> "$STUB_DIR/child-$S.txt"',
+    'git status --porcelain >> "$STUB_DIR/child-$S.txt" 2>&1',
     "exit 0",
     "fi",
     // A reviewer's reply is the event the harness's done-detection reads, and whose collapsed text
