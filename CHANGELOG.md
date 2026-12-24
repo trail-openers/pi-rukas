@@ -8,6 +8,19 @@ After v0.1.0, version bumps are driven automatically by
 [release-please](https://github.com/googleapis/release-please) from
 [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [2.2.0](https://github.com/trail-openers/pi-rukas/compare/v2.1.1...v2.2.0) (2026-12-24)
+
+
+### Features
+
+* **package:** install pi-rukas with pi install ([#3106](https://github.com/trail-openers/pi-rukas/issues/3106)) ([028076c](https://github.com/trail-openers/pi-rukas/commit/028076c60e0a6b92238d75d4708b4e859c4dea70))
+
+
+### Bug Fixes
+
+* **install:** install a tree without .git, and gate image prompts ([#3099](https://github.com/trail-openers/pi-rukas/issues/3099)) ([d318753](https://github.com/trail-openers/pi-rukas/commit/d3187538e34f102648c8ee588141958d21f2a69a))
+* **lean:** report a PR the review marked ready as ready ([#3100](https://github.com/trail-openers/pi-rukas/issues/3100)) ([bc7ee87](https://github.com/trail-openers/pi-rukas/commit/bc7ee876b57f4648d5a4ff184500028dd9fd84a0))
+
 ## [2.1.1](https://github.com/trail-openers/pi-rukas/compare/v2.1.0...v2.1.1) (2026-12-21)
 
 
