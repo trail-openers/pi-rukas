@@ -1,11 +1,13 @@
 import path from "node:path";
 import {
+  CANDIDATE_TIME_SHARE,
   DIRECT_CANDIDATES,
   candidateBranch,
   candidateName,
+  candidatesDir,
   commitCandidate,
   removeCandidates,
-  takeCandidateTree,
+  setTree,
 } from "./lean-direct-candidates.ts";
 import { directDecidePrompt } from "./lean-direct-decide-prompt.ts";
 import type { DecideCandidate } from "./lean-direct-decide-prompt.ts";
@@ -36,6 +38,7 @@ import type { BuildExec } from "./lean/build-types.ts";
 import type { ensureSpecifyWorktreeWithProvision } from "./lean/specify-tree.ts";
 import { type BudgetArms, type DispatchUsageRow, dispatchUsageRow } from "./lean/step-budget.ts";
 import { trace } from "./trace.ts";
+import { worktreePath } from "./worktree.ts";
 import type { WriteFence } from "./write-fence-contract.ts";
 
 /** What the run's base-commit config says about this project, as the step needs it. */
@@ -96,8 +99,9 @@ export interface DirectStepDeps {
   /** Reads the run's base-commit config ONCE per visit: the runner to quote, the protected globs
    *  to hand the fold, and the project's test location for the source-only rule. */
   configure: () => Promise<DirectConfig>;
-  /** Builds the arms one child is bought with, from the config row `configure` returned. */
-  arm: (row: DirectConfig["buildRow"]) => BudgetArms;
+  /** Builds the arms one child is bought with, from the config row `configure` returned; `share` is the
+   *  part of the time to the host's deadline it may take. */
+  arm: (row: DirectConfig["buildRow"], share?: number) => BudgetArms;
 
   /** Rounds the table has already billed (`run.counters.buildAttempts`). */
   buildAttempts: number;
@@ -196,22 +200,22 @@ export async function runDirectAttempt(
   const testRunner = cfg.testRunner === undefined ? {} : { testRunner: cfg.testRunner };
   const issueBody = deps.issueBody === undefined ? {} : { issueBody: deps.issueBody };
 
-  /** One developer child in `cwd`. A child that throws died without an answer; its tree is what is kept. */
-  async function child(prompt: string, cwd: string): Promise<void> {
-    const budget = deps.arm(cfg.buildRow);
-    const writeFence = directWriteFence(cwd, ctx.repoRoot, ctx.issue);
-    await deps
-      .dispatch(
+  /** One developer child in `cwd`. `true` when it answered and no bound cut it. */
+  async function child(prompt: string, cwd: string, o: { scratch?: string; share?: number } = {}) {
+    const budget = deps.arm(cfg.buildRow, o.share);
+    const fence = directWriteFence(cwd, ctx.repoRoot, ctx.issue);
+    const writeFence = o.scratch === undefined ? fence : { ...fence, scratch: o.scratch };
+    try {
+      const result = await deps.dispatch(
         { role: "developer", prompt, cwd },
         { writeFence, ...budget.opts, extraArgs: ["--no-skills"] },
-      )
-      .then(
-        (r) => rows.push(dispatchUsageRow(r)),
-        (err: unknown) =>
-          trace(
-            `lean/direct: a child in ${cwd} ended without an answer (${(err as Error).message})`,
-          ),
       );
+      rows.push(dispatchUsageRow(result));
+      return result.ok && budget.fired(result) === undefined;
+    } catch (err) {
+      trace(`lean/direct: a child in ${cwd} ended without an answer (${(err as Error).message})`);
+      return false;
+    }
   }
 
   /** One tree and one child per candidate, in parallel; each tree is committed when its child ends. */
@@ -233,6 +237,7 @@ export async function runDirectAttempt(
         await child(
           directPrompt({ issue: ctx.issue, spec, worktree: t.wt, ...testRunner, ...issueBody }),
           t.wt,
+          { share: CANDIDATE_TIME_SHARE },
         );
         return (await commitCandidate(deps.exec, t.wt, headBefore)) ? t : undefined;
       }),
@@ -246,26 +251,28 @@ export async function runDirectAttempt(
   try {
     await removeCandidates(deps.exec, ctx.repoRoot, ctx.issue);
     competing = await candidates();
-    if (competing.length > 0) {
-      await child(
+    const first = competing[0];
+    if (first !== undefined) {
+      // A killed visit's leftovers may be on the run's tree; the final child starts from the base.
+      await setTree(deps.exec, wt, headBefore);
+      const scratch = worktreePath(ctx.repoRoot, candidatesDir(ctx.issue));
+      const decided = await child(
         directDecidePrompt({
           issue: ctx.issue,
           spec,
           worktree: wt,
+          scratch,
           candidates: competing,
           ...testRunner,
           ...issueBody,
         }),
         wt,
+        { scratch },
       );
-      // No source from the final child: the first competitor's content stands in, read before its
-      // branch is removed (-1, unreadable, stands in for nothing).
-      const first = competing[0];
-      if (
-        first !== undefined &&
-        (await changedSource(deps.exec, wt, headBefore, cfg.verify)) === 0
-      ) {
-        await takeCandidateTree(deps.exec, wt, first.branch);
+      // A final child that was cut off, or kept no source, decided nothing: the first candidate ships.
+      if (!decided || (await changedSource(deps.exec, wt, headBefore, cfg.verify)) === 0) {
+        trace("lean/direct: no decision between the candidates — the first one ships");
+        await setTree(deps.exec, wt, first.branch);
       }
     }
   } finally {

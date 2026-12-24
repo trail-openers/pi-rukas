@@ -6,8 +6,19 @@ import { type ExecFn, worktreePath } from "./worktree.ts";
 /** How many developer children the direct step runs, one candidate tree each. */
 export const DIRECT_CANDIDATES = 3;
 
+/**
+ * What part of the time to the host's deadline the candidates may take, so that the final child and the
+ * gate have the rest.
+ */
+export const CANDIDATE_TIME_SHARE = 0.6;
+
+/** The directory under `.worktrees/` that holds one issue's candidate trees: the final child's scratch. */
+export function candidatesDir(issue: number): string {
+  return `lean-${String(issue)}-candidates`;
+}
+
 export function candidateName(issue: number, k: number): string {
-  return `lean-${String(issue)}-c${String(k)}`;
+  return `${candidatesDir(issue)}/${String(k)}`;
 }
 
 export function candidateBranch(issue: number, k: number): string {
@@ -23,10 +34,11 @@ export async function removeCandidates(
   for (let k = 1; k <= DIRECT_CANDIDATES; k++) {
     const wt = worktreePath(repoRoot, candidateName(issue, k));
     await gitQuiet(exec, repoRoot, ["worktree", "remove", "--force", wt]);
-    await gitQuiet(exec, repoRoot, ["worktree", "prune"]);
     rmSync(wt, { recursive: true, force: true });
+    await gitQuiet(exec, repoRoot, ["worktree", "prune"]);
     await gitQuiet(exec, repoRoot, ["branch", "-D", candidateBranch(issue, k)]);
   }
+  rmSync(worktreePath(repoRoot, candidatesDir(issue)), { recursive: true, force: true });
 }
 
 /**
@@ -52,7 +64,8 @@ export async function commitCandidate(exec: ExecFn, wt: string, base: string): P
   return changed !== undefined && changed.stdout.trim() !== "";
 }
 
-/** Put a candidate's content on the run's tree, uncommitted, for the fold to read; deletions included. */
-export async function takeCandidateTree(exec: ExecFn, wt: string, branch: string): Promise<void> {
-  await gitQuiet(exec, wt, ["restore", `--source=${branch}`, "--staged", "--worktree", "--", "."]);
+/** Make the run's tree hold exactly `ref`'s content, uncommitted; what git ignores stays. */
+export async function setTree(exec: ExecFn, wt: string, ref: string): Promise<void> {
+  await gitQuiet(exec, wt, ["restore", `--source=${ref}`, "--staged", "--worktree", "--", "."]);
+  await gitQuiet(exec, wt, ["clean", "-fdq"]);
 }

@@ -14,6 +14,8 @@ export interface DirectDecidePromptOpts {
   spec: PiSpec;
   /** The run's own worktree, where the final child works. */
   worktree: string;
+  /** Where the child may write besides its worktree; it holds the candidate trees. */
+  scratch: string;
   /** The candidates that competed, in candidate order. */
   candidates: readonly DecideCandidate[];
   testRunner?: string;
@@ -34,7 +36,7 @@ export function directDecidePrompt(opts: DirectDecidePromptOpts): string {
     "",
     "Work like this:",
     "1. Split the issue into a numbered list of single checkable statements: every sentence that states behaviour, a name, a signature, a message, a default, an order or an edge case. Take the words literally. Where a statement can be read in two ways, keep the reading under which every other statement is also true.",
-    "2. For each statement write a small check in a scratch directory outside the repository. A check must go through the real code path: the project's own fixtures, factories, record types and entry points, as its existing tests use them. Do not replace a project object with a dictionary, mock or stub of your own: that proves only your assumption about it. If the issue says where data comes from or what type it has, build it that way.",
+    `2. For each statement write a small check in \`${opts.scratch}/checks\`. A check must go through the real code path: the project's own fixtures, factories, record types and entry points, as its existing tests use them. Do not replace a project object with a dictionary, mock or stub of your own: that proves only your assumption about it. If the issue says where data comes from or what type it has, build it that way.`,
     "3. Run every check against every candidate (in each candidate's worktree above) and make the table: statement by candidate, pass or fail. A check that fails everywhere is either a wrong check or a mistake they all share: find out which.",
     "4. Start from the candidate that passes most: `git checkout <branch> -- .` (delete files it deleted). Fix every remaining failure, taking the right part from another candidate or writing it yourself. Look also for what no candidate did: another caller, a second place with the same behaviour, a config, schema or documentation file the issue implies. Do not add behaviour the issue does not ask for.",
     "5. Run all checks again on the final change, and the project's existing tests around the touched code. Leave the final change uncommitted in the working tree on the original branch, with no scratch files.",

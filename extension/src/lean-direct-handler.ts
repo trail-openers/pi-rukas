@@ -37,7 +37,6 @@ import type { HandlerCtx } from "./lean/engine.ts";
 import { fetchIssueBody } from "./lean/io.ts";
 import { MAX_BUILD_ATTEMPTS } from "./lean/machine.ts";
 import { rereadSpec } from "./lean/spec-for.ts";
-import { preserveUncommitted } from "./lean/specify-preserv.ts";
 import { SpecifyResetError } from "./lean/specify-reset.ts";
 import { ensureSpecifyWorktreeWithProvision, specifyBranch } from "./lean/specify-tree.ts";
 import type { Outcome } from "./lean/state.ts";
@@ -155,9 +154,6 @@ async function provisionTree(
       fromRef: ctx.run.baseSha,
       branch,
       allowAheadOfBase: true,
-      // A visit the kill cut leaves its developer's bytes uncommitted on the tree (the kill path
-      // persists the log with no outcome), and this provisioning's reset is what would discard them.
-      preserveUncommitted: (at) => preserveUncommitted(deps.exec, at),
     })
     .catch((err: unknown) => {
       throw new Error(
@@ -169,6 +165,14 @@ async function provisionTree(
   if (prepared.problem !== undefined)
     traceWarn(`lean direct #${String(ctx.issue)}: tree caveat — ${prepared.problem}`);
   return prepared.wt;
+}
+
+/** The run with its host deadline moved so that `share` of the time to it is left. */
+function sharedDeadline(ctx: HandlerCtx, share: number): HandlerCtx {
+  const { deadlineMs } = ctx.run;
+  if (deadlineMs === undefined || share === 1) return ctx;
+  const now = ctx.now();
+  return { ...ctx, run: { ...ctx.run, deadlineMs: Math.round(now + (deadlineMs - now) * share) } };
 }
 
 /** The step's dependencies in production form: the seams the other steps use, wired for this run. */
@@ -214,10 +218,10 @@ export function directDeps(headless: boolean, repoRoot: string, ctx: HandlerCtx)
           },
         };
       }),
-    arm: (row) =>
+    arm: (row, share = 1) =>
       armsStepBudget(
         row as Budget | undefined,
-        stepDispatchArms(ctx, (row?.minutes ?? 0) * MINUTE_MS, "direct"),
+        stepDispatchArms(sharedDeadline(ctx, share), (row?.minutes ?? 0) * MINUTE_MS, "direct"),
       ),
   };
 }

@@ -15,6 +15,7 @@ import {
   DIRECT_CANDIDATES,
   candidateBranch,
   candidateName,
+  candidatesDir,
 } from "../src/lean-direct-candidates.ts";
 import { DIRECT_FELL_EMPTY, runDirectAttempt } from "../src/lean-direct-step.ts";
 import type { DirectStepDeps } from "../src/lean-direct-step.ts";
@@ -22,7 +23,11 @@ import { headSha } from "../src/lean/build-git.ts";
 import { MAX_BUILD_ATTEMPTS } from "../src/lean/machine.ts";
 import { parsePiSpec, renderPiSpec } from "../src/lean/spec.ts";
 import type { PiSpec } from "../src/lean/spec.ts";
-import { ensureSpecifyWorktreeWithProvision, specifyBranch } from "../src/lean/specify-tree.ts";
+import {
+  ensureSpecifyWorktreeWithProvision,
+  specifyBranch,
+  specifyWorktreePath,
+} from "../src/lean/specify-tree.ts";
 import type { DispatchResult, DispatchSpec } from "../src/types.ts";
 import { withEnv } from "./lib/env-scope.ts";
 import { onGitEnv, spawnGit } from "./lib/lean-direct-git.ts";
@@ -41,6 +46,8 @@ interface Script {
   throwing?: number[];
   /** Candidate numbers whose child commits its own work, against its brief. */
   committing?: number[];
+  /** The final child was cut off after it wrote `final`. */
+  finalCut?: boolean;
 }
 
 /** A finished run's facts, read back from git and from the step's verdict. */
@@ -50,7 +57,7 @@ interface Visit {
   reason?: string;
   dispatches: number;
   finalPrompt?: string;
-  prompts: { cwd: string; prompt: string }[];
+  prompts: { cwd: string; prompt: string; scratch?: string }[];
   leftovers: string[];
 }
 
@@ -61,7 +68,7 @@ const answer = (ok: boolean): DispatchResult =>
 function leftoversOf(repoRoot: string): string[] {
   const trees = spawnGit(repoRoot, "worktree", "list", "--porcelain")
     .split("\n")
-    .filter((l) => l.startsWith("worktree ") && l.includes(`lean-${String(ISSUE)}-c`));
+    .filter((l) => l.startsWith("worktree ") && l.includes(candidatesDir(ISSUE)));
   const branches = spawnGit(repoRoot, "branch", "--list", `lean/issue-${String(ISSUE)}-candidate-*`)
     .split("\n")
     .filter((b) => b.trim() !== "");
@@ -85,7 +92,7 @@ async function visit(
   });
   const headBefore = await headSha(execp, own.wt);
   await opts.beforeStep?.();
-  const prompts: { cwd: string; prompt: string }[] = [];
+  const prompts: { cwd: string; prompt: string; scratch?: string }[] = [];
   const parsed = parsePiSpec(
     renderPiSpec({
       problem: "Add a retry helper for transient failures.",
@@ -103,12 +110,12 @@ async function visit(
     },
     configure: async () => ({ verify: {} }),
     arm: () => ({ opts: {}, fired: () => undefined }),
-    dispatch: async (spec: DispatchSpec) => {
-      prompts.push({ cwd: spec.cwd ?? "", prompt: spec.prompt });
-      const k = /-c(\d+)$/.exec(spec.cwd ?? "")?.[1];
+    dispatch: async (spec: DispatchSpec, o) => {
+      prompts.push({ cwd: spec.cwd ?? "", prompt: spec.prompt, scratch: o.writeFence?.scratch });
+      const k = /-candidates\/(\d+)$/.exec(spec.cwd ?? "")?.[1];
       if (k === undefined) {
         for (const [rel, text] of Object.entries(script.final)) write(spec.cwd ?? "", rel, text);
-        return answer(true);
+        return answer(script.finalCut !== true);
       }
       const n = Number(k);
       for (const [rel, text] of Object.entries(script.candidates[n] ?? {}))
@@ -189,6 +196,16 @@ await withEnv(onGitEnv(), async () => {
           [1, 2, 3].every((k) => (v.finalPrompt ?? "").includes(candidateBranch(ISSUE, k))),
         "(1) the final child's brief names every candidate branch",
       );
+      const scratch = v.prompts.find((p) => p.prompt === v.finalPrompt)?.scratch ?? "";
+      const trees = v.prompts.filter((p) => p.prompt !== v.finalPrompt);
+      check(
+        scratch !== "" && trees.every((t) => t.cwd.startsWith(`${scratch}/`)),
+        "(1) the final child may write in every candidate tree: they are in its scratch directory",
+      );
+      check(
+        trees.every((t) => t.scratch !== scratch),
+        "(1) a candidate may not write in the other candidates' trees",
+      );
       check(
         v.head !== undefined &&
           spawnGit(repo.repoRoot, "show", `${v.head}:src/final.ts`).includes("final"),
@@ -218,6 +235,34 @@ await withEnv(onGitEnv(), async () => {
           spawnGit(repo.repoRoot, "show", `${v.head}:src/c2.ts`).includes("c2"),
         `(1b) work a candidate committed itself ships (${v.kind}, ${String(v.reason)})`,
       );
+    } finally {
+      repo.dispose();
+    }
+  }
+
+  // (1c) A final child cut off half way decided nothing, and a killed visit's leftovers do not ship.
+  {
+    const repo = originRepo({ files: { "src/a.ts": "export const a = 1;\n" } });
+    try {
+      const base = spawnGit(repo.repoRoot, "rev-parse", "HEAD");
+      const v = await visit(
+        repo.repoRoot,
+        base,
+        {
+          candidates: { 1: { "src/c1.ts": "export const c1 = 1;\n" } },
+          final: { "src/half.ts": "export const half =" },
+          finalCut: true,
+        },
+        {
+          beforeStep: async () => {
+            const own = specifyWorktreePath(repo.repoRoot, ISSUE);
+            write(own, "src/leftover.ts", "x\n");
+            write(own, "src/a.ts", "broken\n");
+          },
+        },
+      );
+      const files = spawnGit(repo.repoRoot, "diff", "--name-only", base, v.head ?? base).trim();
+      check(files === "src/c1.ts", `(1c) only the first candidate's change ships (${files})`);
     } finally {
       repo.dispose();
     }
