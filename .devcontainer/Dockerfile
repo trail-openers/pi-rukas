@@ -327,14 +327,31 @@ RUN cd ${PI_ENSEMBLE_DIR}/extension && bun install --frozen-lockfile
 # volume needs re-wiring. It also removes any lingering pi-mcp-adapter install
 # (the adapter's /mcp extension would replace native MCP and silently disable
 # it — see docs/mcp.md → Security notes).
-RUN cd ${PI_ENSEMBLE_DIR} && ./install.sh || true
+#
+# --in-place: the build context has no .git, and the image must hold the tree it
+# was given rather than the newest release.
+#
+# A failed install fails the build. install.sh only warns about what the image
+# can do without (a missing CLI, the aot bundles, the MCP entry, no docker
+# daemon), so a non-zero exit means prompts, skills or the extension is missing.
+# The prompt is tested by name because no role starts without one.
+RUN cd ${PI_ENSEMBLE_DIR} && ./install.sh --in-place \
+    && test -s dist/prompts/standard/developer.md
+
+# Fail the build if pi cannot load the extension from where install.sh registered
+# it: the install itself never runs it. The throwaway agent dir and TMPDIR keep
+# the auth, session and compile-cache files a pi start writes out of the image.
+RUN d="$(mktemp -d)" && ln -s "$HOME/.pi/agent/extensions" "$d/extensions" \
+    && echo '{"type":"get_commands"}' \
+       | TMPDIR="$d" PI_CODING_AGENT_DIR="$d" timeout 300 pi --mode rpc > "$d/out" \
+    && grep -q '"name":"work-lean"' "$d/out" \
+    && rm -rf "$d"
 
 # Fail the build if pi-mcp-adapter survived the install (both layouts —
 # npm + extensions). A lingering adapter registers /mcp and REPLACES native
 # MCP for the whole session, so its presence in the image would silently
-# disable the mcp.json wiring install.sh just wrote. `|| true` on the install
-# above keeps a network hiccup from killing the build; this check makes the
-# adapter-absence contract a hard build gate.
+# disable the mcp.json wiring install.sh just wrote. install.sh does not check
+# the removal itself; this step makes the adapter-absence contract a hard gate.
 RUN test ! -e "$HOME/.pi/agent/npm/node_modules/pi-mcp-adapter" \
     && test ! -e "$HOME/.pi/agent/extensions/pi-mcp-adapter" \
     && echo "pi-mcp-adapter absent in both layouts (native MCP active)"

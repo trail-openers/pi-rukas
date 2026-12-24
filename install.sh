@@ -16,9 +16,13 @@ set -euo pipefail
 #                      release tag. Updating is re-running this script.
 #   --edge             check out the tip of the remote's default branch — the
 #                      behaviour this installer had before channels existed.
+#   --in-place         no channel: install the tree exactly as it stands.
 # Flags:
 #   --edge          Install the edge channel (the mainline tip) instead of the
 #                   newest release tag.
+#   --in-place      Install this tree as it stands: no git fetch, no checkout,
+#                   no .git needed (source tarball, image build). Cannot be
+#                   combined with --edge.
 #   --build         Force a local image build instead of pulling from GHCR.
 #                   Use when you're iterating on the Dockerfile.
 #   --pull-only     Hard-fail if the registry pull doesn't work — no fallback build.
@@ -28,9 +32,11 @@ set -euo pipefail
 # text has to name is documented above it.
 IMAGE_MODE="auto"  # auto | force-build | force-pull
 INSTALL_CHANNEL="release"  # release | edge — the channel names live in install-channel.sh
+IN_PLACE=0
 for arg in "$@"; do
   case "$arg" in
     --edge) INSTALL_CHANNEL="edge" ;;
+    --in-place) IN_PLACE=1 ;;
     --build) IMAGE_MODE="force-build" ;;
     --pull-only) IMAGE_MODE="force-pull" ;;
     --help|-h)
@@ -44,6 +50,10 @@ for arg in "$@"; do
       ;;
   esac
 done
+if [ "$IN_PLACE" = 1 ] && [ "$INSTALL_CHANNEL" = "edge" ]; then
+  echo "!! --edge and --in-place contradict each other: one moves the checkout, the other leaves it alone." >&2
+  exit 1
+fi
 
 ENSEMBLE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PI_AGENT_DIR="${PI_AGENT_DIR:-$HOME/.pi/agent}"
@@ -100,7 +110,7 @@ echo "    pi agent dir: $PI_AGENT_DIR"
 # the preflight helper.
 source "$ENSEMBLE_DIR/install-channel.sh"
 
-install_checkout_channel "$INSTALL_CHANNEL" || {
+[ "$IN_PLACE" = 1 ] || install_checkout_channel "$INSTALL_CHANNEL" || {
   echo "!! Install stopped before any change was made — resolve the cause above and re-run."
   exit 1  # still before the first write
 }
