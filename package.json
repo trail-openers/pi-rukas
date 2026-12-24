@@ -5,6 +5,9 @@
   "description": "Workspace for the pi-rukas Pi extension and its supporting prompt build pipeline.",
   "license": "Apache-2.0",
   "author": "Janni Turunen",
+  "keywords": [
+    "pi-package"
+  ],
   "repository": {
     "type": "git",
     "url": "git+https://github.com/trail-openers/pi-rukas.git"
@@ -13,10 +16,26 @@
     "url": "https://github.com/trail-openers/pi-rukas/issues"
   },
   "homepage": "https://github.com/trail-openers/pi-rukas#readme",
+  "pi": {
+    "extensions": [
+      "./extension/index.ts"
+    ],
+    "skills": [
+      "./skill"
+    ],
+    "prompts": [
+      "./pi-prompts/*.md"
+    ]
+  },
   "scripts": {
+    "postinstall": "bash build.sh standard && cd extension && bun install --frozen-lockfile",
     "install:all": "./install.sh",
     "build": "PI_ENSEMBLE_BASE=$PWD PROMPTS_DIR=$PWD/dist/prompts ./build.sh standard",
     "check": "cd extension && bun run check",
     "test": "cd extension && bun run smoke-tests/test-command-flow.ts && bun run smoke-tests/test-lens-review.ts && bun run smoke-tests/test-models.ts"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-tui": "*",
+    "@sinclair/typebox": "*"
   }
 }
