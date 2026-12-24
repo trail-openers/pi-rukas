@@ -72,7 +72,8 @@ export function siteCensus(verifiedV: string): Record<string, string[]> {
   const v = [verifiedV];
   return {
     // The maintained line (version + its date's digits).
-    "docs/pi-compatibility.md": v,
+    // It also carries the floor (MIN_PI_VERSION = 1.0.0).
+    "docs/pi-compatibility.md": [...v, "1.0.0"],
     // The `pi install` verification claim. (Post-#959: the native-MCP
     // walkthrough's pi-1.0 claim.)
     "docs/mcp.md": [...v, "1.0.0"],
@@ -131,11 +132,6 @@ export function siteCensus(verifiedV: string): Record<string, string[]> {
     // see its own declaration is the "census that passes by silence"
     // failure mode this gate exists to stop).
     "test-pi-version-drift.ts": ["0.84.4", "0.82.0", "0.87.0", "0.84.5", "0.82.1", "0.86.0", "1.0.0", "1.0.1", "1.1.0", "1.4.0", "1.4.1"],
-    // The preflight floor (MIN_PI_VERSION = 1.0.0) plus the 0.84.4
-    // bug-window literal in the §4 provenance comment (the 0.84.3 in the §5
-    // embargo comment is 30+ chars from every marker, so it is not a
-    // declared claim).
-    "install-preflight.sh": ["1.0.0", "0.84.4"],
     // The install floor on the install line ("Bun ≥ 1.2.20 and Node ≥ 22
     // (Pi's own requirement)") — the 1.2.20 bun floor sits within 20 chars
     // of the "Pi's" marker, detected as claim-adjacent, declared here.
@@ -229,7 +225,7 @@ export type FloorVerdict = { violated: boolean; reason: "unparseable" | "below-f
  * The rule, as the body states it: violated only when `cmp < 0`, plus the
  * fail-closed `cmp === null` arm. The verified line is a FLOOR, not a ceiling
  * - it must be at or above `MIN_PI_VERSION`, because it is the version an
- * operator downgrades to and ./install.sh must accept it.
+ * operator downgrades to and ./pi install must accept it.
  */
 export function floorRuleViolated(verifiedV: string, floorV: string): FloorVerdict {
   const cmp = compareVersions(verifiedV, floorV);

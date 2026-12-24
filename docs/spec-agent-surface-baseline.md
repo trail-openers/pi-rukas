@@ -96,7 +96,7 @@ Each fact has exactly one deciding location. Everything else in the repo is a pr
 | Declared tool grants + bash allowlist | `agents.json` → `agent.<role>.permission` | Per-role map. `bash` is **object-valued** (a nested subcommand allowlist consulted only on the bash-with-command path); every other key is a string verdict `allow`/`ask`/`deny`; `task` is object-valued for developer / adversarial-developer / project-manager. A top-level `"*": "ask"` catch-all exists for **project-manager only** — the five child roles declare no `"*"` at `permission` level; their catch-all lives at `permission.bash["*"] = "ask"`, which is a different map. A role absent from a config layer contributes nothing at that layer — `checkConfig()` returns null when `config[role]?.permission` is missing — and a miss on *all* layers yields `ask` from the single terminal default, not per layer. **There is no inheritance from another role's map, and there is no `tools` key anywhere in `agents.json` or in the resolver.** See "How a role's verdict is resolved" below. |
 | Structural tool removal | `extension/src/role-tools.ts` — `ROLE_TOOL_EXCLUDES`, `excludeToolsFor()`, `excludeToolListFor()` | The only fence that binds MCP and codemode tools, and the only one an operator overlay cannot widen. |
 | Child argv (builtins, MCP, codemode) | `extension/src/spawn-support.ts` — `childArgsBase()`, and the `--exclude-tools` push in `spawnChildArgs()` where `excludeToolsFor(role)` is read | `--mode rpc --no-extensions -e builtin:mcp`, plus `-e builtin:codemode` unless `PI_ENSEMBLE_CHILD_CODEMODE=0`. |
-| MCP roster a child actually sees | the installed `codebase-memory-mcp` binary's own tool surface — **outside this repository** | `install.sh`'s `mcpServers.codebase_memory` block (`install.sh:273`) writes only `{command, args: [], exposure: "direct"}` — **no tool list at all** — so the roster is whatever the installed server exposes, admitted unfiltered because that block carries no allowlist key. It is also an **installation-time** fact: the block is written only inside `if [ -n "$CBM_BIN" ]`, so on a host without the binary on `PATH` (or in `~/.local/bin/`) there is no `codebase_memory` entry and no roster. `BASE_ROSTER` in `test-codemode-activation.ts` is a test fixture for the activation paths, not the deciding location. |
+| MCP roster a child actually sees | the installed `codebase-memory-mcp` binary's own tool surface — **outside this repository** | the `mcpServers.codebase_memory` entry that [docs/mcp.md](mcp.md) has you write carries only `{command, args: [], exposure: "direct"}` — **no tool list at all** — so the roster is whatever the installed server exposes, admitted unfiltered because that block carries no allowlist key. It is also an **installation-time** fact: the block is written only inside `if [ -n "$CBM_BIN" ]`, so on a host without the binary on `PATH` (or in `~/.local/bin/`) there is no `codebase_memory` entry and no roster. `BASE_ROSTER` in `test-codemode-activation.ts` is a test fixture for the activation paths, not the deciding location. |
 | Working directory | `extension/src/spawn.ts` — `const cwd = spec.cwd ?? process.cwd()` | Absent `cwd` silently means the Pi process directory, not the worktree. |
 | Model | `extension/src/models.ts` — `resolveModel(spec.role, spec.model)` (called from `spawnSpecialistInner()` in `spawn.ts`) | Precedence: spec → config → `PI_ENSEMBLE_MODEL_<ROLE>` → `PI_ENSEMBLE_SUBAGENT_MODEL` → Pi default. `agents.json` holds no model config. |
 | Lens / lens-fix tree | `extension/src/work-driver-lens-fix.ts` — `lensWorktree()` | Review and fix must name the SAME tree; `worktrees.default` first, `repoRoot` fallback. |
@@ -170,7 +170,7 @@ regardless of which of them the map names (see the paragraph below the roster).
 
 The 14 names below are the MCP tools whose arrival this baseline tracks. **This list is prose,
 not a constant**: nothing pins it to the server's real surface, and canary 3 must derive it from
-what the installed server exposes (the `install.sh` block only proves the surface arrives
+what the installed server exposes (the `codebase_memory` entry only proves the surface arrives
 unfiltered — see the Authoritative-sources row above) rather than restating it. It is also
 **this document's own accounting, not a citation**: `docs/mcp.md`, `README.md` and
 `docs/troubleshooting.md` each describe a **seven**-tool direct surface plus separately-named admin
@@ -336,8 +336,8 @@ and name the exact offending entries in the failure message. Where a contract be
 in this document, the test derives it from `agents.json` at runtime rather than restating it — and
 the same rule binds **this document**: the counts in §Declared surface per role are prose, not
 enforced, so a count that no test derives is a liability this section exists to retire. Each canary
-must also assert against the code that decides its fact (a `src/` export, or `install.sh`'s written
-`mcp.json` block), never against a constant copied from another test file — otherwise the assertion
+must also assert against the code that decides its fact (a `src/` export, or the `codebase_memory`
+`mcp.json` entry), never against a constant copied from another test file — otherwise the assertion
 is a tautology and "stays undeclared" proves nothing.
 
 ### Canary 1 — `test-role-surface.ts`
@@ -369,8 +369,8 @@ behaviour but invisible in a dispatch report, so a typo'd config key reads as a 
 
 **Contract:** `agents.json` parses and validates against a declared schema; every key in `agent` is
 a known role; every key in a role's `permission.bash` is a known subcommand shape; no role has an
-empty `permission` map. The roster itself is **not assertable in-repo** — `install.sh:273` writes
-`{command, args: [], exposure: "direct"}` with **no tool list**, so the names are decided by the
+empty `permission` map. The roster itself is **not assertable in-repo** — the entry
+`{command, args: [], exposure: "direct"}` has **no tool list**, so the names are decided by the
 installed `codebase-memory-mcp` binary outside this repository. What IS decidable in-repo, and what
 the test asserts instead, is the two properties that make the surface unfiltered: that the written
 `mcpServers.codebase_memory` block has `exposure === "direct"` and that it carries **no allowlist
@@ -489,4 +489,4 @@ canary for the same fence on the codemode path (its exclusion arm asserts `write
 stay absent from the roster AND from `sandboxTools`; its positive-control arm proves the same script's
 `tools.write` succeeds without the exclusion, so a revocation fails the test rather than silently
 passing). Add the MCP verbs to that arm, and re-spawn a reader child with `exposure === "direct"`
-plus no allowlist key so a regression in the `install.sh` block is caught too (canary 3's contract).
+plus no allowlist key so a regression in the `codebase_memory` entry is caught too (canary 3's contract).

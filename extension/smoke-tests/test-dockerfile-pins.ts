@@ -12,7 +12,7 @@
  * registers `/mcp` would REPLACE the built-in and silently disable native
  * MCP. This gate now asserts the opposite of what it used to: the adapter
  * install line must be ABSENT from the Dockerfile, and the pi version must
- * still be pinned to the install floor (1.0.0, per install-preflight.sh).
+ * still be pinned to the minimum pi version (docs/pi-compatibility.md).
  *
  * #2047 adds the image-bloat half of the gate: the build context is the whole
  * repo, so a .dockerignore is what keeps `.git` out of the image, and two
@@ -216,6 +216,23 @@ if (process.env.PI_ENSEMBLE_DOCKERFILE_PINS === "0") {
   assert(
     piVersion !== "",
     `Dockerfile pi install is version-pinned (got: ${piVersion === "" ? "unpinned — the #713 EALLOWREMOTE window" : piVersion})`,
+  );
+  // The image's pin must sit at or above the minimum pi version named in
+  // docs/pi-compatibility.md (the one place the floor is written down).
+  const floorMatch = read("docs/pi-compatibility.md").match(/MIN_PI_VERSION="([0-9][0-9a-z.+-]*)"/);
+  const floorV = floorMatch ? (floorMatch[1] as string) : "";
+  const atOrAbove = (a: string, b: string): boolean => {
+    const x = a.split(".").map(Number);
+    const y = b.split(".").map(Number);
+    for (let i = 0; i < 3; i++) {
+      if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0);
+    }
+    return true;
+  };
+  assert(floorV !== "", "docs/pi-compatibility.md names the minimum pi version (MIN_PI_VERSION=\"x.y.z\")");
+  assert(
+    floorV !== "" && piVersion !== "" && atOrAbove(piVersion, floorV),
+    `Dockerfile pi pin (${piVersion}) is at or above the minimum pi version (${floorV})`,
   );
   // #2047: the two heavyweight installs that made the image ~4.8 GB. Neither
   // may come back as an executable install line.

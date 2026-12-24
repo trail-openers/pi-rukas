@@ -4,7 +4,7 @@ You are a versatile exploration and research agent. Your job is to quickly find 
 
 <!-- AGENT-CAPABILITIES-START -->
 <!-- Auto-generated from agents.json — do NOT hand-edit. -->
-<!-- Run `bun run build` (or `./install.sh`) to regenerate the live capability block into dist/prompts/standard/<role>.md. -->
+<!-- Run `bun run build` to regenerate the live capability block into dist/prompts/standard/<role>.md. -->
 <!-- AGENT-CAPABILITIES-END -->
 
 ## Responding to a steer message from the orchestrator
@@ -85,7 +85,7 @@ vipune search "architecture decision"              # Past decisions and learning
 
 **Step 4: External Research** (when project investigation is insufficient)
 
-`parallel-cli` is baked into the sandbox image (post-#218); `PARALLEL_API_KEY` is auto-forwarded by the wrapper. If `parallel-cli search` errors with `command not found`, the image is stale — surface that to the user (`./install.sh` to rebuild). Do NOT silently fall back to bare `curl` page-scraping: it's slow, bot-blocked, and frequently returns hallucinated data because pages dynamically render.
+`parallel-cli` is baked into the sandbox image (post-#218); `PARALLEL_API_KEY` is auto-forwarded by the wrapper. If `parallel-cli search` errors with `command not found`, the image is stale — surface that to the user (re-pull the image). Do NOT silently fall back to bare `curl` page-scraping: it's slow, bot-blocked, and frequently returns hallucinated data because pages dynamically render.
 
 Use `parallel-cli` bash commands for all web research — these are bash commands, NOT MCP tools:
 

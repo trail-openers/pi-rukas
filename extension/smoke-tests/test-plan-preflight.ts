@@ -4,7 +4,7 @@
  *
  * A rejecting plan stat seam fails the pipeline BEFORE any dispatch
  * (duplicate-risk included) with the existing all-angles-failed halt,
- * whose spec/detail names the missing reporter and ./install.sh — and
+ * whose spec/detail names the missing reporter and ./pi install — and
  * whose spec is the honest "No angles were dispatched" text (the
  * generic "Dispatched angles … prose only / schema-invalid" text would
  * be false when the preflight is what failed).
@@ -80,7 +80,7 @@ function assert(cond: boolean, msg: string) {
   );
   assert(
     r.spec.includes(reporterMissingError(PLAN_REPORTER_PATH)),
-    `plan preflight: spec carries the named error (path + ./install.sh) (got "${r.spec.slice(0, 160)}")`,
+    `plan preflight: spec carries the named error (path + remedy) (got "${r.spec.slice(0, 160)}")`,
   );
   assert(
     r.spec.includes("No angles were dispatched"),

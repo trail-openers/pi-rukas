@@ -21,7 +21,6 @@
   "include": [
     "src/**/*",
     "scripts/**/*",
-    "smoke-tests/lib/install-channel-fixture.ts",
     "smoke-tests/test-lens-fix-fence-round-tip.ts",
     "smoke-tests/test-issues-rest-quoted-endpoint.ts",
     "smoke-tests/test-issues-rest-bypasses.ts",
@@ -29,10 +28,6 @@
     "smoke-tests/test-issue-creation-guard.ts",
     "smoke-tests/test-doctrine-issues-rest-collection.ts",
     "smoke-tests/test-issues-rest-prefilter-control-words.ts",
-    "smoke-tests/test-install-channel.ts",
-    "smoke-tests/test-install-channel-refusals.ts",
-    "smoke-tests/test-install-channel-select.ts",
-    "smoke-tests/test-install-channel-wiring.ts",
     "smoke-tests/lib/headless-contract-git.ts",
     "smoke-tests/test-headless-pr-url.ts",
     "smoke-tests/lib/merge-allowlist-target.ts",

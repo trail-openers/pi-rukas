@@ -56,7 +56,7 @@ const PI_ENSEMBLE_PACKAGE_NAME = "@trail-openers/pi-rukas";
 // is what pi-rukas now uses (see spawn-support.ts childArgsBase()), the
 // adapter is not only obsolete — it actively BREAKS native MCP. So
 // discoverInstalledExtensions must skip it in every case (issue #959), even
-// if a host has not yet re-run install.sh and the adapter lingers in
+// if a host has not yet re-run pi install and the adapter lingers in
 // ~/.pi/agent/extensions/.
 const PI_MCP_ADAPTER_PACKAGE_NAME = "pi-mcp-adapter";
 

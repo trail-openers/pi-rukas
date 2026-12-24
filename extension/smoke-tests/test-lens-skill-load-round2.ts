@@ -8,7 +8,7 @@
  * child that had honestly loaded its skill — and a refutation BLOCKS a lens,
  * so these are the cases that would have blocked every review:
  *
- *   - a SYMLINKED skills dir (install.sh symlinks `skill/*` into the skills
+ *   - a SYMLINKED skills dir (pi install symlinks `skill/*` into the skills
  *     dir) where the child opens the canonical target instead of the link;
  *   - an UNDER-RECOVERED replay, where `observedToolCalls` says the child made
  *     more calls than `toolUses` carries, so absence proves nothing;
@@ -49,7 +49,7 @@ function eq(actual: unknown, expected: unknown, msg: string): boolean {
  * skill — and a refutation blocks a lens, so these are the cases that would
  * have blocked every review. */
 {
-  // The symlinked skills dir — what install.sh actually leaves behind (it
+  // The symlinked skills dir — what pi install actually leaves behind (it
   // `ln -sfn`s `skill/*` into the skills dir, so the entry IS a symlink). The
   // driver builds the symlinked path; a child that opens the canonical target
   // has the same file open. The proof resolves the DRIVER's path once and keeps

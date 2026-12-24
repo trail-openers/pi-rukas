@@ -178,9 +178,9 @@ export function readLensSkillBody(skillDir: string): { wrapped: string } | { err
     text = Buffer.isBuffer(raw) ? raw.toString("utf8") : raw;
   } catch (err) {
     // The errno, not just the message: `skill not readable` covers a missing
-    // file (ENOENT — a broken symlink, an unrun install.sh), a permission
+    // file (ENOENT — a broken symlink, an unrun pi install), a permission
     // problem (EACCES) and an I/O error, and an operator reading only the path
-    // cannot tell "re-run install.sh" from "fix the mode". Node puts the code on
+    // cannot tell "re-run pi install" from "fix the mode". Node puts the code on
     // the error, and `unknown` means a reader that threw something else (the
     // test seam, or a future reader), which is reported as such rather than
     // invented.

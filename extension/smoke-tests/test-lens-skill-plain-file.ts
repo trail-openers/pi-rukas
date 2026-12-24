@@ -56,7 +56,7 @@ try {
   process.env.PI_ENSEMBLE_SKILLS_DIR = dir;
   try {
     const summary = await runLensReview({ diff: "diff --git a/a b/a" } as never);
-    const problem = `skills dir ${dir} missing or empty — run ./install.sh`;
+    const problem = `skills dir ${dir} missing or empty — run pi update --extensions`;
     assert(
       skillsDirUsable(dir) === problem,
       "(a) skillsDirUsable flags a dir holding only a code-review-foo plain file with the install message",

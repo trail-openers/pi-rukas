@@ -24,7 +24,7 @@
  *   (c) the verified line is not OLDER than the declared pin (the drift that
  *       got away: a "verified" claim trailing what CI type-checks against);
  *   (d) the verified line is not OLDER than the install floor (the fallback
- *       version must be one install.sh accepts — a floor, never a ceiling;
+ *       version must be one pi install accepts — a floor, never a ceiling;
  *       #787 deleted the ceiling model for the pins, and this line is its
  *       counterpart for the claim);
  *   (e) a staleness NUDGE (non-fatal console.warn) when the verified line
@@ -192,7 +192,7 @@ if (verified && pins.codingAgent) {
   );
 }
 if (verified) {
-  const floor = read("install-preflight.sh").match(/\bMIN_PI_VERSION="?([0-9][0-9a-z.+-]*)"?/);
+  const floor = read("docs/pi-compatibility.md").match(/\bMIN_PI_VERSION="?([0-9][0-9a-z.+-]*)"?/);
   const floorV = floor ? (floor[1] as string) : "";
   assert(floorV !== "", "install floor (MIN_PI_VERSION) parses");
   const floorVerdict = floorRuleViolated(verified.version, floorV);
@@ -200,11 +200,11 @@ if (verified) {
   // PARSE failure, never reported as an order violation.
   assert(
     floorVerdict.reason !== "unparseable",
-    `the verified line (${verified.version}) and the install floor (${floorV}) both parse as plain dotted versions — an unparseable side means rule (d) cannot decide, so it must not print as a floor violation`,
+    `the verified line (${verified.version}) and the minimum pi version (${floorV}) both parse as plain dotted versions — an unparseable side means rule (d) cannot decide, so it must not print as a floor violation`,
   );
   assert(
     !floorVerdict.violated,
-    `the verified line (${verified.version}) is not OLDER than the install floor (${floorV})${floorVerdict.reason === "below-floor" ? " (below floor)" : ""} — the published fallback an operator downgrades to must be a version ./install.sh accepts; a verified line below the floor is an unfall-backable claim`,
+    `the verified line (${verified.version}) is not OLDER than the minimum pi version (${floorV})${floorVerdict.reason === "below-floor" ? " (below floor)" : ""} — the published fallback an operator downgrades to must be a version pi-rukas supports; a verified line below the floor is an unfall-backable claim`,
   );
 }
 // The explicit supported-range statement: the section states the range from the
@@ -348,11 +348,11 @@ if (verified && pins.codingAgent) {
   // Canary 6 — the gate does NOT require dev pin == install floor (that
   // would re-impose the ceiling #787 removes): a pair differing in major
   // compares fine, and no assert above ties the two together.
-  const floor = read("install-preflight.sh").match(/\bMIN_PI_VERSION="?([0-9][0-9a-z.+-]*)"?/);
+  const floor = read("docs/pi-compatibility.md").match(/\bMIN_PI_VERSION="?([0-9][0-9a-z.+-]*)"?/);
   const floorV = floor ? (floor[1] as string) : "";
   assert(floorV !== "", "canary: the install floor (MIN_PI_VERSION) matches its unquoted form");
-  assert(compareVersions("0.99.0", floorV) === -1, `a pin below the install floor (${floorV}) compares as -1 (0.99.0 is below the 1.0.0 floor) — and the gate still never asserts pin == floor`);
-  assert(compareVersions("1.0.1", floorV) === 1, `a 1.x literal above the install floor (${floorV}) compares as 1 (1.0.1 > 1.0.0) — the order rule holds in the forward direction`);
+  assert(compareVersions("0.99.0", floorV) === -1, `a pin below the minimum pi version (${floorV}) compares as -1 (0.99.0 is below the 1.0.0 floor) — and the gate still never asserts pin == floor`);
+  assert(compareVersions("1.0.1", floorV) === 1, `a 1.x literal above the minimum pi version (${floorV}) compares as 1 (1.0.1 > 1.0.0) — the order rule holds in the forward direction`);
 
   // Canary 7 — the census listing respects .gitignore exactly: in a temp
   // repo, a gitignored file carrying an unknown 0.8x.y literal in the claim

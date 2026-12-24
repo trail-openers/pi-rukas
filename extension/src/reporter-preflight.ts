@@ -20,7 +20,7 @@ import { stat } from "node:fs/promises";
 
 /** The named error every caller surfaces verbatim. */
 export function reporterMissingError(path: string): string {
-  return `reporter extension missing: ${path} — run ./install.sh`;
+  return `reporter extension missing: ${path} — run pi update --extensions`;
 }
 
 /**

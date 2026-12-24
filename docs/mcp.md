@@ -26,17 +26,6 @@ session. Subagents spawned by pi-rukas get it explicitly via the
 subagents from user-installed extensions would otherwise also disable the
 built-in MCP — issue #959).
 
-> **Migration note (pre-1.0 hosts).** If you upgrade from a pi-rukas that
-> relied on `pi-mcp-adapter`, re-run `./install.sh`. It removes the adapter
-> from both `~/.pi/agent/npm/node_modules/pi-mcp-adapter` and
-> `~/.pi/agent/extensions/pi-mcp-adapter` (an installed extension that
-> registers the `/mcp` command *replaces* the built-in MCP for the whole
-> session — a lingering adapter would silently disable native MCP), and it
-> re-wires the `codebase_memory` entry from the adapter-era
-> `~/.config/mcp/mcp.json` into the native `~/.pi/agent/mcp.json` (removing
-> the `codebase_memory` key from the old file while preserving everything
-> else).
-
 ### Step 2 — Define MCP servers (native `mcp.json`)
 
 Native MCP reads two files, in this precedence order (project wins over
@@ -69,16 +58,14 @@ connects (Pi 1.0.0's default behaviour for a codemode-exposure server).
 pi-rukas sets this in both the host and the sandbox so the subagent toolset
 is exactly what the role prompt + permission overlay expects.
 
-> **codebase-memory-mcp is wired automatically by `./install.sh`.** It
-> writes a `codebase_memory` entry to `~/.pi/agent/mcp.json` with
+> **codebase-memory-mcp is wired by hand.** Add a `codebase_memory` entry to `~/.pi/agent/mcp.json` with
 > `exposure: "direct"` for the seven read-side tools (`search_code`,
 > `search_graph`, `trace_path`, `detect_changes`, `get_code_snippet`,
 > `get_architecture`, `query_graph`) and `autoEnableCodemode: false`. Admin
 > tools (`index_repository`, `delete_project`, `manage_adr`) are exposed
 > as `mcp__codebase_memory__index_repository` etc. and granted to
-> project-manager only in `agents.json`. Re-running `./install.sh` is safe —
-> other MCP servers you've configured by hand are preserved (idempotent jq
-> merge with key-level replace of `.mcpServers.codebase_memory`). See
+> project-manager only in `agents.json`. Other MCP servers in the same file are
+> left alone. See
 > [Prerequisites](../README.md#prerequisites) for the binary install.
 
 #### `command:` portability between host and sandbox
@@ -206,6 +193,6 @@ longest prefix wildcard → catch-all `"*"`. So
   is likewise independent.
 - **An installed extension that registers `/mcp` (e.g. a lingering
   pi-mcp-adapter) REPLACES the built-in MCP for the whole session** — Pi
-  will not read `mcp.json` or connect its servers. `install.sh` removes
-  the adapter on re-run, and `discoverInstalledExtensions` skips it for
-  subagents even if it lingers in `~/.pi/agent/extensions/`.
+  will not read `mcp.json` or connect its servers. Remove any such extension
+  by hand; `discoverInstalledExtensions` skips it for subagents even if it
+  lingers in `~/.pi/agent/extensions/`.

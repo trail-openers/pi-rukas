@@ -129,7 +129,7 @@ try {
     ok = out.ok;
     if (!out.ok) reason = out.reason;
     preflightNamed = written.some(
-      (l) => l.includes("child-guards extension unavailable at") && l.includes("run ./install.sh"),
+      (l) => l.includes("child-guards extension unavailable at") && l.includes("run pi update --extensions"),
     );
   } finally {
     process.stderr.write = writeErr;
