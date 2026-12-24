@@ -544,7 +544,7 @@ destructive vipune write guard, the shared git-config write guard (which refuses
 `git config` / `git remote` write into the checkout's `.git/config`, and is the same
 rule the parent path registers for the session that spawned this child), and the write
 fence (which itself applies only where `PI_ENSEMBLE_WRITE_ROOT` is set).
-The protected-path halt, the merge authority and the review ledger run in the driver.
+The lean engine's land step enforces the protected-path halt, the merge authority and the review ledger: `extension/src/lean/land.ts` asks `landGrant` (`extension/src/lean-land-grant.ts`) whether the run may merge, `landHold` holds a merge that touches a root or linked doctrine file, a protected directory or a project `lean.protectedPaths` glob, and `landReviewRefusal` (`extension/src/lean-land-review.ts`) holds a PR whose review did not finish on its head. The direct fold also reverts protected paths before it commits (`extension/src/lean-direct-fold.ts`).
 
 The headless-driver guard (`extension/src/headless-driver-guard.ts`; the Pi-free
 predicate split across `extension/src/headless-driver-command.ts`, which decides what a
