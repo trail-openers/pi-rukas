@@ -94,7 +94,7 @@ cargo install vipune && cargo install double-o --version 0.5.0
 
 # codebase-memory-mcp (REQUIRED — pi-rukas's code-search doctrine depends on it)
 curl -fsSL https://raw.githubusercontent.com/DeusData/codebase-memory-mcp/main/install.sh | bash
-# Installs the C binary at ~/.local/bin/codebase-memory-mcp (~250 MB); pi-rukas's
+# Installs the C binary at ~/.local/bin/codebase-memory-mcp (~250 MB);
 # configure it in Pi's native MCP config (see "After install" below).
 
 # parallel-cli
