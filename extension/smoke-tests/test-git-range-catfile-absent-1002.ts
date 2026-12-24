@@ -2,7 +2,7 @@
 /**
  * The shared tree-object absence rule (#1002 round 2).
  *
- * `gitCatFileSaysAbsent` is the rule `lens-evidence.ts`'s path-existence probe
+ * `gitCatFileSaysAbsent` is the rule the path-existence probe
  * acts on: `false` there becomes an "Unsourced path" finding, a throw is
  * silence. So the two shapes that share exit 128 must not collapse — git's OWN
  * wording decides, exactly as it does for the ref probe in

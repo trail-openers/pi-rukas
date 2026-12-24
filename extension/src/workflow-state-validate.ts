@@ -379,10 +379,8 @@ export function validateDiscriminants(state: unknown): string[] {
       ) {
         out.push(`eventLog[${i}].providerMessage is not a string`);
       }
-      // #1798 round 4 — NO length bound here. The writer is the bound
-      // (`buildCompletionEvent` puts every `providerMessage` through
-      // `boundedProviderText`), and a validator that refuses a value longer than
-      // the current writer can produce halts a cycle on state an OLDER version
+      // #1798 round 4 — NO length bound here. A validator that refuses a value longer
+      // than the writers can produce halts a cycle on state an OLDER version
       // wrote legitimately — the provider-kind writer stored the message raw and
       // unbounded until this PR, so any pre-upgrade state file with a long
       // provider body halted on resume with "unrecognised value". A validator

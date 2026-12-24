@@ -74,8 +74,8 @@ export function mkExec(
 
 /**
  * A driver context for the merged step. `mergeGrant: true` grants authority the
- * way `/work N --merge` does — the gate itself is covered by
- * test-merge-authority.ts, so these fixtures are not re-testing it.
+ * way `/work N --merge` does. The gate itself is covered elsewhere, so these
+ * fixtures do not re-test it.
  *
  * `forge` is injected because these fixtures are not clones: their fake remote is
  * either a path with no repository behind it or a URL no parser claims

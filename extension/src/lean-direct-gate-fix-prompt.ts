@@ -61,7 +61,7 @@ export function directGateFixSkip(
  * the fixer's brief — a prompt section written through a test name. `promptText` is the shape every other
  * untrusted value in a brief gets (one line, control characters gone) and carries the length bound the
  * roster's own names already hold (`ROSTER_PATH_MAX_CHARS` — the record's loader is looser); the backtick
- * swap to U+02CB is the same neutralisation `code()` in `work-driver-verify-develop-provenance-token.ts`
+ * swap to U+02CB is the same neutralisation `code()` applies
  * applies to a child-authored value inside backticks, and keeps the fence's own character unusable.
  *
  * The record builder owns the cap and set the marker when it cut, so nothing here re-slices: a second cap

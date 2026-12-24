@@ -25,7 +25,6 @@ import {
 import { createWallClockBackstop } from "../src/spawn-supervision.ts";
 import type { DispatchResult } from "../src/types.ts";
 import { classifyFailureCause } from "../src/work-driver-failure-taxonomy.ts";
-import { terminalReasonAtHandoff } from "../src/work-driver-terminal-reason.ts";
 import { initialState } from "../src/workflow-state.ts";
 
 let exit = 0;
@@ -322,38 +321,12 @@ async function backstop(opts: { reported?: boolean; heads?: string[]; commits?: 
   assert(l.killCause === "loop", "a loop kill keeps its cause");
 }
 
-// ── Driver: never retried; parks as child-timeout:<step>.
+// ── Driver: a bound kill is never retried.
 {
   const c = classifyFailureCause({ killCause: "child-bound" } as never);
   assert(
     c.shouldRetry === false && c.cause === "self-killed:child-bound",
     "a bound kill is not retried",
-  );
-  let s = initialState(7);
-  const at = Date.now();
-  s = {
-    ...s,
-    eventLog: [
-      { kind: "step-started", step: "develop", at },
-      {
-        kind: "dispatch-failed",
-        step: "develop",
-        role: "developer",
-        jobId: "j",
-        label: "developer",
-        ms: 1,
-        at,
-        exitCode: 143,
-        killCause: "child-bound",
-      },
-      { kind: "cap-hit", at, cap: "verify-failed:develop", reviewRound: 0, nextStep: "handoff" },
-    ] as never,
-  };
-  const out = terminalReasonAtHandoff(s, undefined, at);
-  const last = out.eventLog[out.eventLog.length - 1];
-  assert(
-    last?.kind === "cap-hit" && last.cap === "child-timeout:develop",
-    "a verdict after a bound kill is replaced by child-timeout:develop",
   );
 }
 

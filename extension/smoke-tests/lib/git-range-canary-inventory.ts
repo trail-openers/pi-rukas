@@ -26,14 +26,6 @@ export const LISTED = [
   // #1378 — the protected-path reads take `DEFAULT_GIT_TIMEOUT_MS` from here so a
   // hung git cannot hang the develop step; both its git calls are argv-form.
   "work-driver-protected-paths-read.ts",
-  // #1378 (split for the file cap) — the uncommitted half of that read takes the
-  // same bound from here, and its single git call is argv-form.
-  "work-driver-protected-paths-status.ts",
-  // #1002 round 2 — the path-existence probe reads git at `origin/<branch>` for
-  // a path that came out of prose, so it takes the argv form (`argv: ["cat-file",
-  // "-e", treeish]`) and this module's own timeout. Its test fakes assert on
-  // `argv`, not on a command string.
-  "lens-evidence.ts",
   // #1788 — the push scan reads the outgoing range (`git remote`, `rev-parse`,
   // `log --patch`) to decide whether a push publishes private text. Every call
   // is argv-form under `PUSH_SCAN_TIMEOUT_MS` / `PUSH_SCAN_MAX_BUFFER`, and
@@ -86,16 +78,6 @@ export const LISTED = [
   // module's own `ALLOWLIST_TIMEOUT_MS` / `ALLOWLIST_MAX_BUFFER`, and
   // test-merge-author-base-unreadable.ts asserts on `argv`.
   "merge-author-allowlist.ts",
-  // #2283 (split for the file cap) — the token classifier and display forms behind that
-  // gate: it issues no git call of its own, and is listed so a future edit that adds one
-  // is checked under the same rule rather than joining the argv discipline by silence.
-  "work-driver-verify-develop-provenance-token.ts",
-  // #2295 — the commit reads the provenance gate answers a claim against, split out for the file
-  // cap: the `git show` blob read, the exact-path entry probe and the whole-tree `ls-tree -r`
-  // listing a bare basename is answered from. The recursive listing is the one read in this
-  // subsystem whose cost is the size of the tree rather than of one path, so its argv, its ceiling
-  // and its fail-closed-to-`unreadable` bound are asserted by name in test-git-range-1153.ts.
-  "work-driver-verify-develop-provenance-commit.ts",
 ];
 
 /** A git command string handed to an exec call: a `(` then a literal beginning `git `. */

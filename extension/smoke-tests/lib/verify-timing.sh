@@ -61,7 +61,7 @@
 #   `emit_timing_lines` — one `TIME <seconds> <file>` line per test, in argument
 #   order, printed by the replay step beside the test's own output. `TIME` is a
 #   prefix no consumer parses: the attribution readers key on `FAILED:` and the
-#   tally on `^P: <n>  F: <n>$` (src/work-driver-verify-names.ts), so a line that
+#   tally on `^P: <n>  F: <n>$` so a line that
 #   is neither cannot enter either. It is deliberately unindented — an indented
 #   row under a tally is harvested as evidence by the consolidated-tally reader,
 #   and `  <file>  21.4s` is the third-party-gate shape that

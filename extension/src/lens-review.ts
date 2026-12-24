@@ -133,7 +133,7 @@ export async function runLensReview(opts: {
    */
   evidence?: string;
   /**
-   * Deterministic findings produced without a model — currently `claim-scan`.
+   * Deterministic findings produced without a model (the `CLAIM_SCAN` pseudo-lens; no producer remains).
    * They join the lens findings before dedup and verdict, so they reach both
    * `/work` and `/review` through this one path.
    */

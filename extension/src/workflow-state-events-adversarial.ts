@@ -17,7 +17,7 @@ export type AdversarialEventFragment =
       at: number;
       jobId: string;
       rounds: number;
-      /** Non-blocking findings carried by the gate (see adversarial-findings.ts). */
+      /** Non-blocking findings carried by the gate. */
       findings?: string;
     }
   | {
@@ -104,6 +104,6 @@ export type AdversarialEventFragment =
       at: number;
       workstreamId: string;
       round: number;
-      /** The worktree HEAD the pass started from — the tree the last review read (fix-delta.ts). */
+      /** The worktree HEAD the pass started from — the tree the last review read. */
       headBefore?: string;
     };

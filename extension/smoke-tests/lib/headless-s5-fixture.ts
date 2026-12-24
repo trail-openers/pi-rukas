@@ -4,8 +4,8 @@
  * The headless runner composes the pieces the `--merge` / `--sandboxed` refusal
  * protects: merge authority read from AGENTS.md at the cycle's base commit, the
  * `gh` merge-evidence gate, and the sandbox/trust environment children inherit.
- * Each piece is unit-tested in isolation (test-merge-authority.ts,
- * test-policy-judge.ts, test-headless-cli.ts). What no existing test covers is
+ * Each piece is unit-tested in isolation (test-policy-judge.ts,
+ * test-headless-cli.ts). What no existing test covers is
  * the composition — that a headless process which never sets a trust env var,
  * never receives `--merge`, and only ever answers `gh` honestly still cannot
  * merge without doctrine + evidence, and still reports the exit codes the docs

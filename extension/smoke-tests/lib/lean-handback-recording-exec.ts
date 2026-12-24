@@ -8,8 +8,8 @@
  * `killGroup` and its non-interactive env is a fact about the CALL, so an assertion about
  * it has to be made on the call — and the rigs that reach these reads alter it: `lib/lean-verified-handback-fixture.ts` replaces `opts.env` with `stepGitEnv()`
  * before the executor sees it, so a case driven through it could never tell an env the
- * caller supplied from an env the rig substituted; `lib/exec-fake.ts` and
- * `lib/worktree-sweep-fixture.ts` merge env and record `cmd`/`cwd`/`argv` alone.
+ * caller supplied from an env the rig substituted; `lib/exec-fake.ts` merges env
+ * and records `cmd`/`cwd`/`argv` alone.
  *
  * So this records and forwards untouched — `cmd`, `argv`, `env`, `killGroup`,
  * `timeout`, `maxBuffer` — and otherwise forwards to the fixture's real executor, so

@@ -4,7 +4,7 @@
  * The old flow's entire durable output was this line (undated, untyped,
  * unsuperseded). The driver now writes it properly: type `fact`, status
  * `candidate` (invisible to default reads until promoted — the zero-blast-
- * radius convention from memory-write.ts), dated, pointing at the artifact
+ * radius convention), dated, pointing at the artifact
  * file, with JSON-validated metadata (vipune accepts malformed
  * `-m` at exit 0 and stores it, corrupting every later reader).
  *
@@ -96,7 +96,7 @@ export interface ResearchMemoryMetadata extends Record<string, unknown> {
   date: string;
 }
 
-/** JSON-validate the metadata BEFORE the binary is reached (memory-write.ts precedent). */
+/** JSON-validate the metadata BEFORE the binary is reached. */
 export function validResearchMetadata(m: unknown): m is ResearchMemoryMetadata {
   if (!m || typeof m !== "object") return false;
   const r = m as Record<string, unknown>;

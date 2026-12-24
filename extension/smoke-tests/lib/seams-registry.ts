@@ -109,8 +109,13 @@ export const SEAMS: Seam[] = [
       readState: "#2950 \u2014 the classic driver's cycle reads were its only caller",
       parkProviderInterrupt: "#2950 \u2014 the classic provider-interrupt park was its only caller",
       writeStateSync: "#2950 \u2014 the classic driver's sync writes were its only caller",
+      // #2950 — the classic park record and interrupt handling were the callers.
+      workStateDir: "#2950 \u2014 the classic park record was its only caller",
+      interruptReasonOf: "#2950 \u2014 the classic interrupt handling was its only caller",
+      applyInterrupt: "#2950 \u2014 the classic interrupt handling was its only caller",
+      writeDispatchArtifact: "#2950 \u2014 the classic driver's dispatch artifacts were its only caller",
     },
-    canary: { symbol: "workStateDir", importer: "work-driver-park-record.ts" },
+    canary: { symbol: "persistCycle", importer: "work-driver-branch-residue.ts" },
     testOnly: {
       writeState:
         "the write primitive behind persistCycle; driver code persists through persistCycle",
@@ -258,7 +263,7 @@ export const SEAMS: Seam[] = [
     // #1002 round 1 — git's "that is not there" rule, the one place that reads
     // git's exit code + wording for an absent ref or tree object. `gitSaysAbsent`
     // is consumed inside this module by `refResolves`; `gitCatFileSaysAbsent` has
-    // a real production caller in `lens-evidence.ts`. The former is exported only
+    // a real production caller in `merge-author-allowlist.ts`. The former is exported only
     // so the wording rule can be asserted directly rather than through a probe.
     file: "git-range.ts",
     pending: {},
@@ -266,7 +271,7 @@ export const SEAMS: Seam[] = [
       gitSaysAbsent:
         "the ref-probe absence rule, exercised through refResolves and pinned directly by test-git-range-1153.ts",
     },
-    canary: { symbol: "gitCatFileSaysAbsent", importer: "lens-evidence.ts" },
+    canary: { symbol: "gitCatFileSaysAbsent", importer: "merge-author-allowlist.ts" },
   },
   {
     // #1730 A — the private-backlog reminder. `backlogReminderSection` is wired

@@ -58,8 +58,7 @@ export type CapEvidence =
 
 /**
  * #745 — why the merge-evidence gate's refusal was not a CI verdict.
- * Declared here (a neutral module both `workflow-state-schema.ts` and
- * `work-driver-merge-authority.ts` already import) so the persisted
+ * Declared here (a neutral module that `workflow-state-schema.ts` imports) so the persisted
  * `mergeHold.evidenceFailureKind` field and the runtime type cannot drift:
  * one literal, one name. `tooling` means the gate's own `gh` invocation
  * failed before any check data was read; `ci` means an actual check verdict

@@ -60,7 +60,7 @@ export type AdversarialLoopParams = ReportPolicy & {
   workCwd?: string;
   /** Recompute the diff before each review. Without it rounds 2+ see pre-fix material. */
   getDiff?: () => Promise<string>;
-  /** What the fix pass before this review changed (fix-delta.ts); first round only. */
+  /** What the fix pass before this review changed; first round only. */
   fixDelta?: string;
   /** The issue this diff is meant to satisfy (#278). Optional: older state files have none. */
   issueBody?: string;

@@ -163,7 +163,7 @@ export type GapGateDispatch = (
   /**
    * #1541 — the abort reply's kill cause, on the CONTRACT rather than only on
    * the object plan-driver-gate.ts synthesises. Every downstream failure
-   * classifier (work-driver-completion-event.ts, work-driver-failure-taxonomy.ts)
+   * classifier (work-driver-failure-taxonomy.ts)
    * branches on `killCause` FIRST, so an aborted gate round reads as an abort
    * rather than a provider fault — which is exactly the confusion #382's
    * "host suspend is not a provider failure" closed for single dispatches.

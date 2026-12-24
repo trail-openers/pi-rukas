@@ -19,9 +19,8 @@
  * branch-holder sibling run carries `WORKTREE_LIST_TIMEOUT_MS`, so a HANG is a
  * rejection — the strict listing turns it into `WorktreeScanError`, and the
  * callers that used to read an unreadable list as "nothing there" distinguish
- * "genuinely absent git" from "could not answer". The branch-holder audit in
- * `work-driver-branch-holder.ts` runs through the same seam and passes the same
- * bound; a listing with no timeout is a bug, not a fast path.
+ * "genuinely absent git" from "could not answer". Every listing read passes the
+ * same bound; a listing with no timeout is a bug, not a fast path.
  */
 
 import { realpathSync } from "node:fs";

@@ -162,7 +162,7 @@ export const DROPPED_REOPENED_HEADING = "## Open points (unresolved at the gap-g
  * repo root that /work's branch step hard-blocks on, in a protected path.
  *
  * Deliberately a subdirectory of work-state rather than a peer of the state
- * files: `work-driver-artifact-sweep.ts` removes only NUMERIC directories
+ * files: the neighbour sweep removes only NUMERIC directories
  * under `.pi/work-state/` whose sibling `<N>.json` state file is gone, so a
  * named directory here is not swept by that lifecycle; `sweepDroppedArtifacts`
  * owns this directory's own age + count bound. `writeState` writes one file

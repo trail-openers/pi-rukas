@@ -114,7 +114,7 @@ export interface DriverContext extends DriverPublishContextFields {
   /**
    * Headless S4 (#1024) — aborted by the runner's SIGTERM / SIGINT handler (or
    * its `--timeout`). The driver checks it at each step boundary and records
-   * the interrupt itself (work-driver-interrupt.ts); `signal.reason` is the
+   * the interrupt itself; `signal.reason` is the
    * `interrupted` event's reason (`signal` or `timeout`).
    */
   signal?: AbortSignal;
@@ -342,7 +342,7 @@ export interface DriverContext extends DriverPublishContextFields {
    * agents work in (same user), so the runner needs its own trusted copy.
    * Invoked at most once per cycle, never on a crashed driver; `undefined`
    * means the driver never reached a terminal boundary. Production callers
-   * omit this; the headless runner passes one (see work-driver-final-state.ts).
+   * omit this; the headless runner passes one.
    */
   onFinalState?: (state: WorkState) => void;
 }

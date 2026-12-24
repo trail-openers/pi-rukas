@@ -2,7 +2,7 @@
 /**
  * Headless /work cycles run their children with interactive trust (#1666).
  *
- * Six sections, in execution order, each asserting one link where it is decided:
+ * Five sections, in execution order, each asserting one link where it is decided:
  *
  *   1. The spawn plan (spawn-permission.ts): a child dispatched with
  *      `workCycleTrust` gets the trust marker, no broker and no socket; without
@@ -17,7 +17,6 @@
  *      ask-class calls pass; the mode-independent refusals still refuse; the
  *      write fence still refuses a write outside the worktree.
  *   5. The merge guard refuses a merge with no passing review ledger.
- *   6. The protected-path develop gate still halts an ungranted protected diff.
  *
  * The strict-opt-in deny is asserted in test-headless-permission-policy.ts; the
  * marker row in test-permission-guard-runtime.ts; the capabilities field's shape
@@ -34,7 +33,6 @@ import { applyChildPermissionEnv, planChildPermissions } from "../src/spawn-perm
 import type { DispatchResult } from "../src/types.ts";
 import type { DriverContext } from "../src/work-driver-context.ts";
 import { enterCycle } from "../src/work-driver-cycle-entry.ts";
-import { runProtectedPathGate } from "../src/work-driver-verify-develop-protected.ts";
 import { buildFenceFixture } from "./lib/write-fence-fixture.ts";
 import {
   assert,
@@ -307,33 +305,6 @@ const fx = buildFenceFixture("headless-work");
   const verdict = await hookDecision(`gh pr merge ${TARGET.prNumber} --squash`, []);
   assert(verdict.block === true, "5: gh pr merge without a passing review ledger is refused");
   teardownLedger();
-}
-
-// ── 6. The protected-path develop gate halts an ungranted protected diff.
-{
-  const failures: string[] = [];
-  const notes: string[] = [];
-  runProtectedPathGate({
-    protectedGateOn: true,
-    touchedPaths: [".github/workflows/ci.yml", path.join("src", "a.ts")],
-    protectedOnlyPaths: [],
-    protectedGrant: undefined,
-    issues: [1666],
-    failures,
-    notes,
-  });
-  assert(failures.length === 1, "6: an ungranted protected-path develop diff halts the cycle");
-  const granted: string[] = [];
-  runProtectedPathGate({
-    protectedGateOn: true,
-    touchedPaths: [".github/workflows/ci.yml"],
-    protectedOnlyPaths: [],
-    protectedGrant: [".github/workflows/ci.yml"],
-    issues: [1666],
-    failures: granted,
-    notes: [],
-  });
-  assert(granted.length === 0, "6: the same diff passes when the operator granted that exact path");
 }
 
 restoreEnv();

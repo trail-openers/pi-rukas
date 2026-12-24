@@ -350,7 +350,7 @@ function detailFields(run: {
 /** The role's system prompt, written to a temp file the way `spawnSpecialist`
  * does, so the re-ask child is configured the same as the child it resumes.
  * Only a reviewer (for its verdict) and explore (for its spec title, see
- * work-title-ask.ts) are re-asked; any other role gets none.
+ * the explore title ask) are re-asked; any other role gets none.
  * The temp DIRECTORY travels with the file because the caller owns its removal:
  * the ask outlives this call, and a prompt file left in a shared /tmp per round
  * is a role's system prompt nobody cleans up. */

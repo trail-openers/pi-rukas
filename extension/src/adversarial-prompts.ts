@@ -223,7 +223,7 @@ export function buildAdversarialPrompt(opts: {
    */
   scope?: { own?: SiblingScope; siblings: readonly SiblingScope[] };
   /**
-   * The "changed by the last fix pass" section (fix-delta.ts); empty when this
+   * The "changed by the last fix pass" section; empty when this
    * review does not follow a fix pass or the delta could not be stated.
    */
   fixDelta?: string;

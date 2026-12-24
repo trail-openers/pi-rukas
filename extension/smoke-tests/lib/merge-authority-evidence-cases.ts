@@ -1,6 +1,6 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // The evidence half of #380 — what `gatherMergeEvidence` accepts as a merge
-// verdict — split out of `test-merge-authority.ts` for the AGENTS.md §12 cap.
+// verdict — split out for the AGENTS.md §12 cap.
 //
 // The seam is the parent file's own section boundary: everything here is the
 // EXECUTED forge read (a CLEAN board, a moved head, an unreadable `gh`, the

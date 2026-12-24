@@ -64,11 +64,9 @@
  * The run cannot reach a forge by CONSTRUCTION, and this file states how rather
  * than trusting one guard: `PI_ENSEMBLE_FORGE=none` in the child (the exact-value
  * short-circuit, src/forge-off.ts:33) makes every driver forge resolver —
- * `resolveCycleForge` (src/work-driver-forge-ctx.ts:90), the handoff's
- * `handoffForge` (src/work-driver-handoff-forge.ts:11) and the attention gate's
- * `attentionForge` (src/work-driver-attention.ts:43) — return `undefined`, and
- * `deliverHandoff` posts nothing without a forge
- * (src/work-driver-handoff-deliver.ts:105). On top of that the temp repo has no
+ * `resolveCycleForge` (src/work-driver-forge-ctx.ts:90) and the handoff's
+ * `handoffForge` return `undefined`, and `deliverHandoff` posts nothing without
+ * a forge (src/work-driver-handoff-deliver.ts:105). On top of that the temp repo has no
  * remote and no `.pi/forge`, so detection lands on `unknown` even if the env
  * read were bypassed, and the verify loop's refusing `gh`/`glab` shim
  * (lib/verify-forge-isolation.sh) answers any call that got past both.

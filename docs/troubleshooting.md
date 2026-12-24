@@ -10,9 +10,9 @@ Symptoms → causes → fixes. Most issues here come from running an older sandb
 
 **Cause:** the driver runs the project's verify, smoke and verify-full commands with its own environment. The driver's `PI_ENSEMBLE_*` knobs (for example `PI_ENSEMBLE_HANDOFF_CHANNEL`, `PI_ENSEMBLE_PARALLEL_WORK`) leaked into the project's tests, which behaved as if they were configured. Those knobs configure the driver, not the project's tests.
 
-**Fix:** the shell-form executor scrubs the driver's own knobs (every name in the headless inventory, `extension/src/headless/inputs.ts`) from the child environment (`shellExecp` in `extension/src/work-driver-verify-shell.ts`, over `verifyChildEnv` in `extension/src/work-driver-verify-cmd.ts`). Each dropped name is traced once per process (names only, never values). The verify loop's own knobs (`PI_ENSEMBLE_VERIFY_TEST_JOBS`, `PI_ENSEMBLE_VERIFY_TEST_TIMEOUT_S`, `PI_ENSEMBLE_SMOKE_HOST_GIT`) are not in the inventory and pass through, because the shell loop reads them inside the child. `extension/smoke-tests/test-verify-child-env.ts` fails if a site stops routing through the helper. If a project test genuinely needs a driver knob, have the test set it itself.
+**Fix:** the shell-form executor scrubs the driver's own knobs (every name in the headless inventory, `extension/src/headless/inputs.ts`) from the child environment. Each dropped name is traced once per process (names only, never values). The verify loop's own knobs (`PI_ENSEMBLE_VERIFY_TEST_JOBS`, `PI_ENSEMBLE_VERIFY_TEST_TIMEOUT_S`, `PI_ENSEMBLE_SMOKE_HOST_GIT`) are not in the inventory and pass through, because the shell loop reads them inside the child. `extension/smoke-tests/test-verify-child-env.ts` fails if a site stops routing through the helper. If a project test genuinely needs a driver knob, have the test set it itself.
 
-**The scrub is not only in the shell executor (#1642).** The executor-level scrub covers a command that reaches `shellExecp` with no `env` of its own; it does not cover a seam that builds the child env by hand or passes none and lets the child inherit the parent. The commit-pr / integration tier (`work-driver-integrate-verify.ts` and its flake re-run, which build `{ ...process.env }` for the #1404 report channel), the ci verify-full tier (`work-driver-verify-full.ts`, `work-driver-ci-verify.ts`), the per-worktree and smoke tiers, the consolidated develop probe, and the baseline probes each pass `verifyChildEnv()` themselves, so a headless runner's knobs cannot reach the suite at any of those gates; `test-verify-child-env-paths.ts` drives each one with `PI_ENSEMBLE_HANDOFF_CHANNEL` set in the driver's own environment and asserts the child never sees it. The one deliberate exception: a verify probe's own `git worktree` calls keep `PI_ENSEMBLE_HANDOFF_CHANNEL` (`verifyChildEnv`'s `keep`) — they are the driver's calls, and scrubbing them would silently move a host-channel cycle's handoff into the forge for the length of one probe.
+**The scrub is not only in the shell executor (#1642).** The executor-level scrub covers a command that reaches `shellExecp` with no `env` of its own; it does not cover a seam that builds the child env by hand or passes none and lets the child inherit the parent. The commit-pr / integration tier (the integrate flake re-run, which builds `{ ...process.env }` for the #1404 report channel), the ci verify-full tier, the per-worktree and smoke tiers, the consolidated develop probe, and the baseline probes each pass `verifyChildEnv()` themselves, so a headless runner's knobs cannot reach the suite at any of those gates; `test-verify-child-env-paths.ts` drives each one with `PI_ENSEMBLE_HANDOFF_CHANNEL` set in the driver's own environment and asserts the child never sees it. The one deliberate exception: a verify probe's own `git worktree` calls keep `PI_ENSEMBLE_HANDOFF_CHANNEL` (`verifyChildEnv`'s `keep`) — they are the driver's calls, and scrubbing them would silently move a host-channel cycle's handoff into the forge for the length of one probe.
 
 ## Lean runs
 
@@ -2552,7 +2552,7 @@ Measured on three real bound-expiry kills: two committed nothing in ~25 minutes,
 
   The conversion has **four** preconditions and refuses on any one of them, tracing why (#1789 — each refusal leaves the `dispatch-failed` in place, so the ordinary cap fires and the handoff names a real failure):
 
-  1. **the tail must be this round's dispatch.** The classifier reads the LAST event of the log, so it joins that event to the dispatch by `jobId`: `runSingleDispatch` mints the id once, hands the same string to the write-ahead marker, to the child as its `runId` and to the completion event, and reports it back to the caller before awaiting. A `dispatch-failed` carrying any other id — a retry's, a step-back's, a resumed cycle's — is somebody else's death, and converting it would delete the evidence of a failure this fixer did not cause. The claim is proved, not believed: the completion event carries the driver's id only when the child's transcript basename is `<id>-<role>`, optionally with the batch tag and seq `transcriptPathFor` writes for a `dispatch_parallel` member (`<id>-<role>-<tag>[-<seq>]`), so a fabricated id never becomes an event identity and a tagged member is still recognised as its own dispatch. The join is asserted directly in `smoke-tests/test-lens-fix-jobid-join.ts`.
+  1. **the tail must be this round's dispatch.** The classifier reads the LAST event of the log, so it joins that event to the dispatch by `jobId`: `runSingleDispatch` mints the id once, hands the same string to the write-ahead marker, to the child as its `runId` and to the completion event, and reports it back to the caller before awaiting. A `dispatch-failed` carrying any other id — a retry's, a step-back's, a resumed cycle's — is somebody else's death, and converting it would delete the evidence of a failure this fixer did not cause. The claim is proved, not believed: the completion event carries the driver's id only when the child's transcript basename is `<id>-<role>`, optionally with the batch tag and seq `transcriptPathFor` writes for a `dispatch_parallel` member (`<id>-<role>-<tag>[-<seq>]`), so a fabricated id never becomes an event identity and a tagged member is still recognised as its own dispatch.
   2. **the kill must be the fixer's own bound** — `timeout` or `child-bound`, the two causes a bound produces. Everything else (`abort`, `inactivity`, `tool-inactivity`, `loop`, `token-budget`) is a different diagnosis with its own fixed-literal cap.
   3. **the kill must not be the caller's cycle deadline.** A "timeout" the caller's clock armed carries `killedAtCycleDeadline` on the tail; the cycle itself is out of time, and the one answer that must not happen is advancing to the next step.
   4. **the tree must hold commits ahead of the round tip** captured before the dispatch started — the same no-commits case that parks today, and the reason the trace distinguishes `with no commits` from `no commits ahead of the round tip`. A range git could not READ is not the same fact as a range with no commits: the first traces `the commit range … could not be read` and the second `no commits ahead of the round tip`, and both halt. Commit ids are validated (`^[0-9a-f]{7,40}$`, one line) before they go into a revision range, so a malformed capture halts rather than running a range nobody intended.
@@ -2849,31 +2849,6 @@ The command runs in the group's worktree, never the repo root — under parallel
 
 Escape hatches: `PI_ENSEMBLE_VERIFY_FULL=0`, `PI_ENSEMBLE_VERIFY_FULL_TIMEOUT_MS`.
 
-### A develop round parks on a test the diff cannot reach, or on a red gate that was already red (#1647)
-
-**Symptom:** a cycle parks at `verify-failed:develop` with `[baseline-red]` or `[verify-timeout]` evidence on tests that have nothing to do with the change, or a develop round takes the full ~8-minute suite.
-
-**Cause:** the develop round used to run the whole offline suite on every pass. It now runs the tests the cycle's changed files can reach (`work-driver-verify-select.ts`), plus the always-run set — the smoke tests that read repository source or config as text, **computed from the worktree's own smoke tests** at selection time — and the full suite runs once at the `ci` step.
-
-**What you see:** the develop gate's notes say `verify selection ran N test(s) plus M always-run, not the full suite`, or name the reason it fell back to the full suite (`no-selected-tests`, `non-literal-specifier`, `unresolved-specifier`, `outside-graph`, `smoke-test-helper`, `unlexable:<file>`, `unsafe-test-name`, `no-changed-files`, `config-file:<path>`, `helper-unreferenced:<path>`, `unlexable-roster:<path>`, and the plan-level `no-pi-verify-cmd`, `no-fast-tier`). The same verdict is recorded as a **`verify-select` event** on the cycle's state, with its `mode`, both counts and that reason, so a selected run and a whole-suite fallback are distinguishable in the state file rather than only in a note an operator has to notice. A test that failed once and passed on its rerun is listed as **flaky**; one red on the base commit as well is listed as **baseline-red**. Both appear in the PR body under their own headings, and the handoff evidence names them. A failure that blocks names the decision (`[verify-select] blocking: …`).
-
-**Fix:** a blocked selected run is a real signal — read the named test. To run the full develop command for one cycle while investigating, set `PI_ENSEMBLE_VERIFY_SELECT=0` (this restores `.pi/verify-cmd` exactly at develop; the ci tier is unaffected, and the escape hatch does not touch it). If a develop round falls back on a diff that only touched documentation, an ignore file or a `smoke-tests/lib/` helper, that is the classification table not placing a path rather than a bug in the diff: the reason in the note names the file, and setting `PI_ENSEMBLE_VERIFY_SELECT_CHANGED_PATHS=0` for one cycle restores the pre-#2649 behaviour exactly (non-graph paths refused, helpers and `smoke-tests/lib/*.ts` absent from the graph). `test-verify-select-changed-paths-off-arm.ts` compares that arm row by row against a committed golden captured off the pre-#2649 commit, so "restores it exactly" is a gate, not a promise. There is no list to regenerate: `test-verify-select-computed-always-run.ts` fails if the computed set ever stops naming a test that reads repository text, so a reader is caught by the gate rather than by a diff to a committed list.
-
-**Opt-in:** selection runs only where the project has `.pi/verify-select` (this repo does; its content is not read). Without the file the develop round runs `.pi/verify-cmd` exactly as before #1647, and the ci tier is not attributed either.
-
-**Limits:**
-- The selector follows static and re-export `import`, literal `import()`/`require()` (extensionless, `.js` and directory forms resolve), and `src/` path literals. A non-literal `import()`/`require()` makes the graph uncomputable for its path, so the develop round runs the full suite (`non-literal-specifier`); a test that reaches such a module runs on every selection.
-- A test that reads a repository file through a variable is caught only by the computed always-run set, which is why the set is derived from the tree rather than written down: a list someone maintains can go stale against the tests it claims to describe, and a cycle that edits it claims a path unrelated issues collide on. The predicate is text-based: a reader it cannot see is a gate that never looked, and a fixture that writes and reads a `src/` path is counted as a reader too.
-- **Baseline-red is judged by name and by the first failure line.** A test is excused only when the base run fails with the same `✗` line and detail as the change run (digits folded out). A test that fails on base with a line but prints none on this change blocks: the same failure cannot be shown. Residual risk: when neither run prints a `✗` line for a test, the verdict stays name-only and the trace says so, so a change that breaks a baseline-red test in a new way is excused on that path. Read the `[verify-select]` trace lines for "judged by name only" before trusting a baseline-red entry.
-- A run that fails with names the rerun cannot place (a path outside `extension/`) blocks rather than guessing. A timed-out ci run is rerun whole, not by ID, because its rest never ran.
-
-### Selected verify: what attribution does not defend, and why "pre-existing" is defined twice (#1647)
-
-- **The report channel.** The failing names come from `VERIFY_REPORT_FILE`, a file the smoke loop writes itself. `verify-kill.sh` runs every test under `env -u VERIFY_REPORT_FILE`, so no test can learn the path or write it, and a test that prints the lines the reader trusts cannot forge a verdict. This is not a boundary against the cycle's own code: a developer can edit any test, the selector, or the verify command, and the gate attributes failures rather than defending against code written to pass. Treat a green gate as "the diff's failures were attributed", not as "the diff was proven correct".
-- **Two definitions of "pre-existing".** The commit-pr seam (`work-driver-verify-attribution.ts`) excuses a name that fails on the base commit once, by name. The selected verify (`work-driver-verify-select-verdict.ts`) needs two agreeing base runs, the same failure line on both sides, and no change-caused name. The selected verify runs on develop hosts that are often loaded, where one red run is routinely a timing failure; the seam runs once at a quiet point. Both are deliberate. Changing the seam's policy is a separate decision.
-- **The PR body carries one block.** Flaky and baseline-red tests are written between `<!-- verify-attribution:begin -->` and `:end` markers, rendered from the cycle's whole record. A repeated write replaces the block, so it converges. The ci tier writes it only on a passing tier; if the PR body cannot be read as text, or its markers are unpaired, nothing is edited and the tier fails with that reason. A body that is `null` is treated as empty.
-- **The opt-in file must be a regular file.** `.pi/verify-select` is checked with `stat`, so a directory of that name does not opt a project in.
-
 ### The develop gate ran the verify command twice on the same tree (#1240)
 
 **Symptom:** `develop` completes many minutes after its developer child finished, with nothing between them but the driver's consolidated verify. On a project whose gate is slow (a measured cycle: `scripts/test.sh`, ~18 min of serial shell tests) an N=1 cycle pays that twice per gate pass — once in the develop worktree and once again at repoRoot for the consolidated probe — and the second run checks content the first already judged. Four gate passes per cycle meant eight runs where four sufficed.
@@ -3038,30 +3013,6 @@ Retrieval that injects a guard into an agent's prompt therefore requires **both*
 The floor cannot separate these by itself for a structural reason: every guard in this store is *about a pi-rukas filename*, so any plausible basename is semantically near all of them. Cosine cannot tell "about THIS file" from "about SOME file here"; BM25 can, because it only ranks a row first on a literal token match.
 
 Three upstream issues are worked around rather than fixed here — [vipune#177](https://github.com/randomm/vipune/issues/177) (exit code 2 means both "conflict detected" and "you typed the flags wrong"; only stdout separates them), [#178](https://github.com/randomm/vipune/issues/178) (`memory_type` and `status` are settable and filterable but returned by no command, so a supersede cannot read back the type it must preserve), and [#179](https://github.com/randomm/vipune/issues/179) (retrieval telemetry is maintained but unreadable, so candidate promotion has no measured signal).
-
-### Getting told when something needs you
-
-`/work` over several issues is meant to be fire-and-forget, but until #388 nothing it produced reached you outside the Pi session — the scrollback and a JSON file both require you to already be looking. Fire over eight issues, go to lunch, come back to a queue that stopped after twenty minutes.
-
-Set `PI_ENSEMBLE_NOTIFY_CMD` to any command. The message arrives on **stdin** and as `$PI_ENSEMBLE_NOTIFY_MESSAGE`:
-
-```bash
-# macOS desktop notification
-export PI_ENSEMBLE_NOTIFY_CMD='terminal-notifier -title "pi-rukas" -message "$PI_ENSEMBLE_NOTIFY_MESSAGE"'
-
-# macOS, no extra install
-export PI_ENSEMBLE_NOTIFY_CMD='osascript -e "display notification \"$PI_ENSEMBLE_NOTIFY_MESSAGE\""'
-
-# Linux
-export PI_ENSEMBLE_NOTIFY_CMD='notify-send "pi-rukas" "$PI_ENSEMBLE_NOTIFY_MESSAGE"'
-
-# Anything that reads stdin — Slack, ntfy.sh, a log
-export PI_ENSEMBLE_NOTIFY_CMD='curl -sS -d @- https://ntfy.sh/your-topic'
-```
-
-It fires on the states that need a human — a parked run, `awaiting-human-merge`, a driver crash — once per run, never on a clean merge. The second line is always the action: *"add acceptance criteria to #287"*, not *"issue #287 parked"*.
-
-**It cannot hurt the run.** A missing binary, a non-zero exit, or a hook that never returns is timed out after 5s and swallowed; the run's outcome is byte-identical with a completely broken hook. The message is never interpolated into the command string — issue titles and provider errors are untrusted text, so they travel on stdin.
 
 ### The run's record after you walk away
 
@@ -3304,35 +3255,6 @@ Near-duplicate is judged on content overlap, not on score: two rows that say opp
 ### Agents can no longer delete your memories
 
 `agents.json` granted `"vipune *": "allow"` to all six roles. `vipune delete <ID>` takes no confirmation flag, and the wildcard also reached `vipune mcp`. The allowlist is explicit: `search`, `add`, `get`, `list`, `validate`, `doctor`, `version`. `delete`, `update`, `mcp`, `reindex` and `project` are granted to no role — an operator runs those. (`update` was allowed until it was measured to replace content in place with no lineage; see below.)
-
-### False claims in a diff — and why there is no seventh lens
-
-A `/work` cycle shipped a PR with two defects the six-pass review missed entirely, returning one cosmetic LOW finding: a documentation paragraph describing the **bug** as the intended behaviour (contradicting the same file 70 lines below), and invented hardware specifications with no source anywhere in the repo.
-
-The obvious remedy was a seventh "documentation truth" lens. It was researched and rejected:
-
-- **No shipping reviewer has that lane.** Graphite alone publishes a "Documentation issue" category, and its own docs demote it to a bullet under Logic bugs. Codacy's and DeepSource's "Documentation" categories mean *presence*, not truth. Where it exists at all (CodeRabbit) it is a separate pre-merge pass, not a lens.
-- **Consistency detection is not truth detection.** Kang, Milliken & Yoo ([arXiv:2406.14836](https://arxiv.org/abs/2406.14836)) measured that existing code-comment consistency detectors have *no statistically significant relationship* with comment accuracy.
-- **The lane already existed.** `skill/code-review-simplicity/SKILL.md` lists *"Confusing or contradictory documentation"*. SIMPLICITY was chartered for the first defect and said nothing.
-
-**What actually caused the miss** is worth knowing if you write reviewers of your own. The reviewed diff is built from `origin/<base>..origin/<branch>`, but lens children run with `cwd` set to a **worktree that stays detached at `baseSha`**. They keep read/grep/bash — only write/edit/multiedit are stripped — so a reviewer *can* open a file, and gets the version from before the change. The contradicting line was outside the diff and stale on disk. A seventh lens would have inherited that blind spot exactly.
-
-Two mechanisms replace it, one per defect:
-
-| Defect | Mechanism |
-|---|---|
-| A claim contradicting something outside the diff | **Evidence supply** — the post-change content of changed prose files, read via `git show origin/<branch>:<path>`, is included in every lens prompt, along with a standing warning that the working tree is at the base commit. The existing lane can finally see what it was chartered to judge. |
-| An invented specification with no referent | **`claim-scan`** — deterministic and model-free. It extracts checkable particulars from lines the diff adds to prose files and greps the branch for each one. |
-
-**The grounding rule matters in both directions.** A token counts as grounded when it occurs *outside the prose file asserting it* — in code, config or tests, **including lines this same diff added**. Same-diff code must count, or this project's own rule that documentation ships with the change it documents would make the scan fire on nearly every honest PR. And prose must not ground prose, or an invented specification would validate itself.
-
-**A path is the one exception, because a path asks a different question.** "Does this file exist?" is answerable directly, and the token's own occurrence adds nothing to the answer — so a `path` claim is also grounded when the file it names exists on the branch, resolved against the citing file's directory **or** the repo root (`git cat-file -e origin/<branch>:<path>`; either resolution existing is enough). Without it, every relative path in a `SKILL.md` was ungroundable by construction, because its target is itself prose: one cycle reported eight MEDIUM findings against six `references/*.md` files that all exist. Two boundaries keep the escape narrow. It applies to `kind === "path"` **only** — a product, quantity, flag or env token still needs a non-prose referent, so "Serverless v2" described only in another prose file remains a finding. And a token that is not a valid repo path (`..`, a leading `/`) is *"could not tell"*, not "absent": the scan never asked git, so it does not report a file it never checked. A git failure is the same signal, and likewise never becomes "Unsourced path".
-
-If `claim-scan` flags something legitimate, the fix is usually to point the prose at something real. A URL or a product name that genuinely has no repo referent is the case the escape hatch exists for:
-
-```bash
-PI_ENSEMBLE_CLAIM_SCAN=0 /work <issue>
-```
 
 ### How severe is "blocking"? Your project decides
 
@@ -3617,7 +3539,6 @@ These are documented limits, not bugs — fixing them requires real parser state
 
 **Why this exists:** vipune's core embedder was broken for ~2.5 months while its test suite stayed green — 22 `#[ignore]` sites kept the real-embedder tests out of the fast suite, and nothing ever executed the product. The ratchet catches skip-marker additions before they accumulate.
 
-**Escape hatch:** `PI_ENSEMBLE_SKIP_RATCHET=0` disables the check (use sparingly).
 
 #### Comment-retention check (#948)
 
@@ -3733,7 +3654,7 @@ A repository rule or branch protection that flagged no secret parks under the sa
 
 A refusal because the branch moved (non-fast-forward, `fetch first`, a failed lease) parks under the same cap with a different cause: see the next section.
 
-**Not a refusal.** An SSH/transport failure (`could not read from remote repository`, `connect to host … timed out`) is environment variance and still falls back to ops, exactly as before. The recogniser is `pushRefusalKind` in `work-driver-push-refusal.ts`; a push failure that names none of its markers on a forge-authored line keeps its old behaviour.
+**Not a refusal.** An SSH/transport failure (`could not read from remote repository`, `connect to host … timed out`) is environment variance and still falls back to ops, exactly as before.
 
 ### `push-refused:commit-pr` with `(non-fast-forward)` or `(stale info)`: the branch moved (#2393)
 
@@ -4612,6 +4533,8 @@ A file the per-test watchdog **killed** (`timed out after <N>s`) is exempt from 
 
 Since #1404 the commit-pr baseline probe reads failing-test **names** only from an out-of-band report file the smoke loop writes, never from the run's stdout/stderr. The reason is a forgery: a test that prints the loop's whole failure triad — a per-file `FAILED: <path>`, a count-matched `FAILED: 1 test(s) — <path>`, and a non-zero `P:/F:` tally — is byte-for-byte what the loop emits, so under stream-parsing a **green** base could be made to name the change's failure, the change-caused failure was excused, and the cycle pushed red code.
 
+Status: the driver-side reader of this channel (`work-driver-verify-report-file.ts`, with its test `test-verify-report-file.ts`) was removed with its module, so nothing in this tree reads the file back yet. The writer still runs, and the symptoms below describe the reader as it was.
+
 The channel: the driver creates a private `0700` temp dir per verify call and passes `VERIFY_REPORT_FILE` to the gate. `lib/verify-report-file.sh` writes the verdict (one path per line, `FAILED-TESTS: <count>` trailer) on every exit path, and `lib/verify-kill.sh` starts every test under `env -u VERIFY_REPORT_FILE`, so a test cannot learn the path. The writer, the reader in `src/work-driver-verify-report-file.ts`, and the scrub's canary fixture are pinned by `test-verify-report-file.ts` and `test-verify-loop.ts` case 9.
 
 **Symptoms and what they mean:**
@@ -4619,7 +4542,6 @@ The channel: the driver creates a private `0700` temp dir per verify call and pa
 - **`the verify report file was empty`** — the run was killed before its report half. Same outcome as any unattributable shape: the consolidated failure parks as before (#1404 changed the excuse path, not the park path).
 - **`no verify report file exists at the path the driver created`** — the project's verify command is not this repo's smoke loop, or the gate swallowed the environment. This is the **fail-closed default**: no report, no names, nothing excused, the cycle parks exactly as it did before the probe existed. A project that wants the pre-existing-failure excuse must run its gate through `verify-loop.sh`.
 - **`its last line was not the loop's FAILED-TESTS trailer`** — something else wrote to that path, or the loop is a stale copy. Check `extension/smoke-tests/lib/verify-report-file.sh` is present and sourced.
-- **Every cycle parks although the base is genuinely red** — the writer and reader have drifted. `bun smoke-tests/test-verify-report-file.ts` section 4 runs the real loop and reads its report back; that is the assertion that catches writer drift a parser unit test cannot see.
 
 The variable is a driver-internal process contract, not operator configuration — deliberately **not** a `PI_ENSEMBLE_*` name and not in `HEADLESS_INPUTS`. There is no supported way to set it by hand, and a relative value is refused with a warning rather than written into the checkout under test.
 

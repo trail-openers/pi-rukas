@@ -3,7 +3,7 @@
  * lens-review.ts (AGENTS.md §12's 500-line gate).
  *
  * Two things happen here and nothing else: the fan-in's findings (the lenses'
- * own plus the deterministic claim-scan rows) are deduped by
+ * own plus any deterministic rows) are deduped by
  * (path, line, title) with lens precedence, and the ONE severity-cap pass runs
  * over the result. Both belong together because the cap runs AFTER dedup — the
  * row that survives a collision is the row whose severity the whole round is

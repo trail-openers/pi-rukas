@@ -24,7 +24,7 @@ import { liveCycleIssues, liveCycleOwning } from "./work-driver-registry.ts";
 /**
  * #838 — the per-cycle deck option a driver dispatch threads through
  * `dispatchCore`: `cycleKey` is the batch key the member rows group under
- * (the driver's "/work #N" header, see work-driver-deck-header.ts); `label`
+ * (the driver's "/work #N" header); `label`
  * is the row label ("#N develop · default"). The job's event label stays
  * `opts.label ?? role` — the driver's cap checkpoint parses `developer[<id>]`
  * out of it — while the deck row shows `label` (display only; `deckLabel`
@@ -181,7 +181,7 @@ export function dispatchCore(
   // started is the one that cannot cost tokens, write a transcript, or file
   // anything. A synthetic reply, shaped exactly like a killed child: the
   // declared `killCause: "abort"` is what every downstream reader branches on
-  // first (work-driver-completion-event.ts, work-driver-failure-taxonomy.ts),
+  // first (work-driver-failure-taxonomy.ts),
   // so a self-kill is never mistaken for a provider fault.
   if (opts.signal?.aborted) {
     return Promise.resolve({

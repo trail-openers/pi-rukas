@@ -15,22 +15,14 @@
  *     as the #654 sweep's `.catch(() => "")`. The pass now records a
  *     `worktree-listing-unreadable` cap-hit.
  *
- * (2) `branchHolders` (the post-dispatch audit) ran its listing with NO
- *     timeout at all — the last `git worktree list` in the harness without one.
- *     Pinned by the option the executor actually receives, because a fake that
- *     ignores `timeout` cannot tell a bound from an absent one.
  */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { branchHolders } from "../src/work-driver-branch-holder.ts";
 import type { DriverContext } from "../src/work-driver-context.ts";
 import { runBranchResiduePass } from "../src/work-driver-branch-residue.ts";
 import { initialState } from "../src/workflow-state.ts";
-import {
-  type ExecFn,
-  WORKTREE_LIST_TIMEOUT_MS,
-} from "../src/worktree.ts";
+import type { ExecFn } from "../src/worktree.ts";
 import { git, realExec } from "./lib/worktree-fake-fixture.ts";
 
 let exit = 0;
@@ -129,39 +121,6 @@ try {
     assert(
       !out.eventLog.some((e) => e.kind === "cap-hit"),
       "(c) ENOENT still degrades non-fatally — 'no git' is not 'could not look'",
-    );
-  }
-
-  // ---------------------------------------------------------------- (2)
-  {
-    const seen: Array<{ cmd: string; timeout?: number }> = [];
-    const spy: ExecFn = async (cmd, o) => {
-      seen.push({ cmd, timeout: o?.timeout });
-      return {
-        stdout: [`worktree /w/one`, "HEAD abc", `branch refs/heads/feature/issue-9-x`, ""].join(
-          "\n",
-        ),
-      };
-    };
-    const res = await branchHolders(spy, "/repo", "feature/issue-9-x");
-    const listCall = seen.find((c) => c.cmd === "git worktree list --porcelain");
-    assert(
-      res.ok === true && res.holders.length === 1,
-      "#1396 (4) branchHolders still parses the holder it is chartered to find",
-    );
-    assert(
-      listCall !== undefined && listCall.timeout === WORKTREE_LIST_TIMEOUT_MS,
-      `#1396 (4) canary: branchHolders passes WORKTREE_LIST_TIMEOUT_MS (got ${String(listCall?.timeout)})`,
-    );
-
-    // And an unreadable listing is still `{ ok: false }`, not "no holders".
-    const fail: ExecFn = async () => {
-      throw new Error("fatal: failed to read worktree list");
-    };
-    const bad = await branchHolders(fail, "/repo", "feature/issue-9-x");
-    assert(
-      bad.ok === false && /failed to read/.test(bad.error),
-      "(4) an unreadable listing returns the error, so the audit cannot read 'no holders'",
     );
   }
 } finally {

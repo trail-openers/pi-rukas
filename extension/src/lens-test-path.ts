@@ -5,7 +5,7 @@
  * on purpose: neither existing test-path predicate is this question.
  * `work-driver-plan-paths.ts`'s `isTestPath` is the write-fence/coupling notion
  * (TS-centric basenames, no directory segments, and its jsdoc scopes it to that
- * role), and `plan-docs-test-path.ts` is the plan-time "should this fence have
+ * role), and the plan-time "should this fence have
  * been written" question and its jsdoc explicitly declines a wider role. A cap
  * that borrowed either would change the behaviour of a fence or a planner as a
  * side effect of calibrating a severity.

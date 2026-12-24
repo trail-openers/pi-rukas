@@ -121,8 +121,7 @@ export async function guardMergeAuthorRefusal(
  *
  * Takes the fields, not the whole `MergeEvidence`, for a reason that is not style:
  * the driver and lean each reach this with a value typed against their OWN import
- * of the evidence type (`work-driver-merge-authority.ts` re-exports it from
- * `work-driver-merge-evidence.ts`), and an `undefined` argument to a structurally
+ * of the evidence type, and an `undefined` argument to a structurally
  * typed parameter silently skips the "the read never happened" case. `undefined`
  * here is a compile error, and the two absence cases are named separately instead:
  * a read that never ran, and a read that answered without an author.

@@ -40,7 +40,7 @@ export interface FindingReproduction {
 
 /**
  * Where a finding came from. Not every finding comes from a lens: `CLAIM_SCAN`
- * is deterministic and model-free (see `claim-scan.ts`). Labelling its output
+ * is deterministic and model-free. Labelling its output
  * as a lens's would be a false attribution in the operator's summary — the
  * exact defect class this scan exists to catch.
  */

@@ -216,7 +216,7 @@ export type WorkCapLiteral =
   // #280 §B — round-1 repeat-finding seam detection. Same finding
   // shape across ≥3 files → step-back (SDD spec-gap analysis).
   | "repeat-finding-seam"
-  // #1743 — the pre-loop guard (work-driver-state-guards.ts) refused a start
+  // #1743 — the pre-loop guard refused a start
   // because two earlier cycles already parked this issue for the same reason,
   // against the same issue text. Nothing was dispatched and no state file was
   // written: the cap exists so the refusal has a name on every surface.

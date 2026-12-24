@@ -22,6 +22,7 @@
     "src/**/*",
     "scripts/**/*",
     "smoke-tests/lib/install-channel-fixture.ts",
+    "smoke-tests/test-lens-fix-fence-round-tip.ts",
     "smoke-tests/test-issues-rest-quoted-endpoint.ts",
     "smoke-tests/test-issues-rest-bypasses.ts",
     "smoke-tests/test-issues-rest-golden-table.ts",
@@ -36,13 +37,10 @@
     "smoke-tests/test-headless-pr-url.ts",
     "smoke-tests/lib/merge-allowlist-target.ts",
     "smoke-tests/lib/bun-test.d.ts",
-    "smoke-tests/lib/worktree-sweep-assert.ts",
-    "smoke-tests/lib/worktree-sweep-fixture.ts",
     "smoke-tests/test-merge-size-bound.ts",
     "smoke-tests/test-AC3-reviewer-temp-bytes.ts",
     "smoke-tests/test-AC3-reviewer-temp-bytes-walk.ts",
     "smoke-tests/lib/temp-bytes-stub-2051.ts",
-    "smoke-tests/test-work-driver-worktree-sweep.ts",
     "smoke-tests/lib/writer-shape-mock-arms.test.ts",
     "smoke-tests/test-adversarial-ledger-writer-shapes.ts",
     "smoke-tests/test-ledger-override-provenance.ts",
@@ -55,7 +53,6 @@
     "smoke-tests/test-merge-protected-paths-pin.ts",
     
     "smoke-tests/test-auto-delta-carry-provenance.ts",
-    "smoke-tests/test-work-driver-worktree-sweep-rules.ts",
     
     "smoke-tests/test-plan-ac-outcome.ts",
     "smoke-tests/plan-ac-outcome-round2.ts",
@@ -78,9 +75,6 @@
     "smoke-tests/review-accept-guard-misfire-cases.ts",
     "smoke-tests/test-backlog-reminder.ts",
     "smoke-tests/lib/lens-fix-budget-share-fixture.ts",
-    "smoke-tests/lib/lens-fix-fence-shape.ts",
-    "smoke-tests/test-lens-fix-fence-shape.ts",
-    "smoke-tests/lib/adversarial-fix-fixtures.ts",
     
     
     
@@ -91,7 +85,6 @@
     
     
     
-    "smoke-tests/test-fix-pass-strays-revertible.ts",
     
     
     "smoke-tests/lib/clean-repo-fixture.ts",
@@ -313,17 +306,12 @@
     "smoke-tests/lib/assert-rig.ts",
     "smoke-tests/lib/git-range-canary-inventory.ts",
     "smoke-tests/lib/git-range-fixture-exec.ts",
-    "smoke-tests/lib/verify-develop-provenance-fixture.ts",
     
     
     
     
     
     
-    "smoke-tests/lib/v0-14-85/work-driver-verify-develop-provenance-token.ts",
-    "smoke-tests/lib/v0-14-85/work-driver-verify-develop-provenance-walk.ts",
-    "smoke-tests/test-verify-develop-provenance-seams.ts",
-    "smoke-tests/test-verify-develop-provenance-classifier.ts",
     
     "smoke-tests/test-git-range-probe-failures-1153.ts",
     "smoke-tests/lib/verify-pytest-switch.ts",
@@ -419,15 +407,7 @@
     
     "smoke-tests/test-verify-heartbeat-switch.ts",
     "smoke-tests/test-verify-heartbeat-repeat.ts",
-    "smoke-tests/test-verify-select-real-tree.ts",
     
-    "smoke-tests/test-verify-select-real-tree-agreement.ts",
-    "smoke-tests/test-verify-select-real-tree-agreement-b.ts",
-    "smoke-tests/test-verify-select-real-tree-agreement-unclassified.ts",
-    "smoke-tests/test-verify-select-real-tree-context-snapshot.ts",
-    "smoke-tests/test-verify-select-real-tree-off-arm.ts",
-    "smoke-tests/lib/verify-select-fixture-tree.ts",
-    "smoke-tests/lib/verify-select-agreement.ts",
     "smoke-tests/lib/verify-rust-sweep-corpus.ts",
     
     

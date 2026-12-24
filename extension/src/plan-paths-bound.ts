@@ -14,7 +14,7 @@
  * the reason the two are NOT merged into one module): `outOfScope` is free text
  * the developer reads, so clipping it costs a sentence. Every scope gate reads
  * `ws.paths` as THE AUTHORISED SET — the fanout denominator
- * (`work-driver-scope-fanout.ts`), `findPathCollisions`, `verifyConsolidation`,
+ * (the fan-out denominator), `findPathCollisions`, `verifyConsolidation`,
  * the fix-pass anchors and the deferred-protected fence. A dropped path would
  * silently become unauthorised, so THIS bound never drops one: it dedupes and
  * it prints. There is no display truncation — the prompts print the whole

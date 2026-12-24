@@ -38,7 +38,7 @@
  * every `PLAN_DROP_REASONS` entry renders rather than throwing out of drafting.
  */
 
-import { readOpenPoints } from "../src/open-points-reader.ts";
+import { OPEN_POINTS_HEADING } from "../src/open-points-contract.ts";
 import { PLAN_DROP_REASONS } from "../src/plan-draft-conflicts.ts";
 import type { DroppedInvestigationItem } from "../src/plan-draft-conflicts.ts";
 import {
@@ -295,9 +295,12 @@ import { assert, DROPPED_DOMINATED_BODY, finish } from "./plan-dropped-harness.t
     `inject: the section emits exactly ONE heading of its own (${section.split(NL).filter((l) => l.startsWith("## ")).length})`,
   );
   const filed = `## Context & motivation${NL}${NL}d${NL}${section}${NL}## Open Questions${NL}${NL}- (none)${NL}`;
+  // No line of the filed body opens an Open points heading or a severity bullet
+  // the section could have smuggled in.
+  const lines = filed.split(NL);
   assert(
-    readOpenPoints(filed).points.length === 0,
-    `inject: readOpenPoints finds NO points (got ${readOpenPoints(filed).points.length} smuggled CRITICALs)`,
+    !lines.some((l) => l.startsWith(`## ${OPEN_POINTS_HEADING}`) || /^- \[CRITICAL\]/.test(l)),
+    "inject: the filed body carries NO smuggled Open points heading or CRITICAL bullet",
   );
   assert(
     !filed.includes(`${NL}## Sub-issues`),

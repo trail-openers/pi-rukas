@@ -9,7 +9,7 @@
  * creating, removing, or provisioning a tree.
  *
  * The timeout policy (#1396), stated once and enforced at every read in this
- * file and in `work-driver-branch-holder.ts`:
+ * file:
  *
  *   Every `git worktree list` the harness runs carries `WORKTREE_LIST_TIMEOUT_MS`.
  *   `ExecFn`'s `timeout` is only honoured when the executor passes it to

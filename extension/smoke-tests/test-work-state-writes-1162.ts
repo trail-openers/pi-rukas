@@ -16,8 +16,6 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { type EmitSink, createEmitSink } from "../src/work-state-emit.ts";
-import type { DriverContext } from "../src/work-driver-context.ts";
-import { interruptIfRequested } from "../src/work-driver-interrupt.ts";
 import type { WorkEvent } from "../src/workflow-state-events.ts";
 import type { WorkState } from "../src/workflow-state-schema.ts";
 import { appendEvent } from "../src/workflow-state-update.ts";
@@ -118,9 +116,8 @@ function tmpFiles(repo: string): string[] {
 
 // ── 4. Interrupt durability (headless S4, #1024): markInterrupted applies only
 //       while the cycle is running. A terminal status is never rewritten, and a
-//       second interrupt adds no second event. The driver records its own
-//       interrupt through persistCycle (work-driver-interrupt.ts), so there is no
-//       storage-layer override that could rewrite a later persist.
+//       second interrupt adds no second event. Nothing at the storage layer
+//       may rewrite a later persist.
 {
   const repo = tmpRepo();
   try {
@@ -155,34 +152,6 @@ function tmpFiles(repo: string): string[] {
     assert(
       after?.pipelineState.status === "running",
       "no storage-layer override survives a later write",
-    );
-  } finally {
-    rmSync(repo, { recursive: true, force: true });
-  }
-}
-
-// ── 5. The driver's own interrupt (headless S4, #1024): interruptIfRequested
-//       records the interrupt once; a driver persist after it re-emits nothing.
-{
-  const repo = tmpRepo();
-  try {
-    const { sink, emitted } = recordingSink();
-    const running = stepEvents(initialState(95), 1);
-    await writeState(repo, running, sink);
-    const ac = new AbortController();
-    ac.abort("signal");
-    // Only repoRoot, emitSink and signal are read on this path.
-    const ctx = { repoRoot: repo, emitSink: sink, signal: ac.signal } as unknown as DriverContext;
-    const interrupted = await interruptIfRequested(ctx, running);
-    assert(interrupted.pipelineState.status === "interrupted", "the driver records its own interrupt");
-    const again = await interruptIfRequested(ctx, interrupted);
-    assert(again === interrupted, "a second driver check adds no second interrupted event");
-    const later = appendEvent(interrupted, { kind: "step-started", step: "plan", at: 60 });
-    await persistCycle(ctx, later);
-    const back = await readState(repo, 95);
-    assert(
-      JSON.stringify(emitted) === JSON.stringify(back?.eventLog),
-      "driver persist after its interrupt: emit stream equals the final log exactly once",
     );
   } finally {
     rmSync(repo, { recursive: true, force: true });
