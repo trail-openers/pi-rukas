@@ -95,8 +95,7 @@ cargo install vipune && cargo install double-o --version 0.5.0
 # codebase-memory-mcp (REQUIRED — pi-rukas's code-search doctrine depends on it)
 curl -fsSL https://raw.githubusercontent.com/DeusData/codebase-memory-mcp/main/install.sh | bash
 # Installs the C binary at ~/.local/bin/codebase-memory-mcp (~250 MB); pi-rukas's
-# install.sh registers it with Pi 1.0.0's native MCP automatically (see "After
-# install" below).
+# configure it in Pi's native MCP config (see "After install" below).
 
 # parallel-cli
 brew install parallel-web/tap/parallel-cli
@@ -112,22 +111,23 @@ git clone --branch v0.2.3 --depth 1 https://github.com/randomm/noni.git && (cd n
 After install:
 
 - `vipune version` once to initialise `~/.vipune/`.
-- Run pi-rukas's `./install.sh` from this repo. It detects `codebase-memory-mcp` on your `PATH` (or in `~/.local/bin/`) and wires a `codebase_memory` entry into `~/.pi/agent/mcp.json` in Pi 1.0.0's native MCP format (full walkthrough in [docs/mcp.md](docs/mcp.md)). **You should not have to hand-edit any MCP config** — re-running is safe (idempotent merge). Verify after `pi` restarts with `/mcp` — should list `codebase_memory` with its 7 direct tools (`search_code`, `search_graph`, `trace_path`, `detect_changes`, `get_code_snippet`, `get_architecture`, `query_graph`).
+- Add the `codebase_memory` server to `~/.pi/agent/mcp.json` as described in [docs/mcp.md](docs/mcp.md), then verify after `pi` restarts with `/mcp` — it should list `codebase_memory` with its 7 direct tools (`search_code`, `search_graph`, `trace_path`, `detect_changes`, `get_code_snippet`, `get_architecture`, `query_graph`).
 - One-shot index every project the first time pi opens there — ask Pi to run `index_repository` on the project root (it is granted to the PM role); `/start` does this on first use. The file watcher keeps the index current. Indexed data lives in `~/.cache/codebase-memory-mcp/`.
 
-**Platform.** Supported: macOS and Linux. Native Windows is unsupported (every entrypoint is a bash script, the install is symlink-based, and the sandbox bind-mounts the project at its host absolute path). WSL2 is **expected to work but untested**; sandbox mode additionally needs Docker. Bun ≥ 1.2.20 and Node ≥ 22 (Pi's own requirement) are assumed. You can also defer `ctx7` entirely — the `explore` role tries to call it but everything else works without it.
+**Platform.** Supported: macOS and Linux. Native Windows is unsupported (every entrypoint is a bash script, and the sandbox bind-mounts the project at its host absolute path). WSL2 is **expected to work but untested**; sandbox mode additionally needs Docker. Bun ≥ 1.2.20 and Node ≥ 22 (Pi's own requirement) are assumed. You can also defer `ctx7` entirely — the `explore` role tries to call it but everything else works without it.
 
 ## Quickstart
 
 ```bash
-git clone https://github.com/trail-openers/pi-rukas.git
-cd pi-rukas
-./install.sh
+pi install git:github.com/trail-openers/pi-rukas   # install; builds role prompts via postinstall
+pi update --extensions                              # update
 ```
 
-The installer first moves the checkout onto an install channel — by default the **newest release tag** (`v<MAJOR>.<MINOR>.<PATCH>`); pass `--edge` for the mainline tip instead, or `--in-place` to install the tree exactly as it stands (a source tarball, an image build: no `.git` needed). Updating is re-running `./install.sh`; a dirty tree stops the move rather than discarding your work. It then builds the role prompts, symlinks the bundled skills into `~/.pi/agent/skills/`, installs the extension's deps, registers the extension with Pi, **pulls the sandbox Docker image from `ghcr.io/trail-openers/pi-rukas:latest`** (falls back to a local build if the pull fails), and symlinks the `pi-rukas` wrapper into `~/.local/bin/`. Pass `--build` to force a local build; `--pull-only` to hard-fail when the registry is unreachable.
+`pi install` runs the package's `postinstall`, which builds the role prompts and installs the extension's dependencies with bun; a failed build fails the install.
 
-Verify (sandbox mode, recommended): `pi-rukas` from any project, then run `/ensemble-debug` in the Pi prompt — it should list 9 slash commands, 9 tools, and the per-role model table, with zero permission prompts inside the container. Host mode (legacy): run `pi` the same way — 3-tier permission system, expect interactive prompts on novel commands.
+**Upgrading from the symlink install.** Earlier versions symlinked the extension into `~/.pi/agent/extensions/pi-rukas` via `./install.sh`. Remove that link (`rm ~/.pi/agent/extensions/pi-rukas`); otherwise Pi loads the extension twice.
+
+Verify: start `pi` in any project and run `/ensemble-debug`; it should list the pi-rukas commands and the per-role model table.
 
 ## Sandboxed mode (recommended)
 
