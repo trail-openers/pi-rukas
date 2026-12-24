@@ -386,7 +386,7 @@ export type WorkEvent =
       prNumber: number;
       mergeCommit?: string;
       /** Set when a person merged the PR while the cycle was at this step —
-       * the driver merged nothing (work-driver-pr-gone.ts). */
+       * the driver merged nothing. */
       mergedByOtherDuring?: WorkStep;
     }
   | {

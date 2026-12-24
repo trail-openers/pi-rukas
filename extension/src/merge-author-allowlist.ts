@@ -292,8 +292,8 @@ export async function readMergeAuthorAllowlist(
     // A missing path and a broken repository both arrive here, and they must not
     // collapse: one is "this repository has no author rule" (A7), the other is
     // "the gate file could not be read". The shared `cat-file` classifier — the
-    // one rule for git's "not there" wording, with the tree probe in
-    // `lens-evidence.ts` — decides, and it reads git's `stderr` and nothing else.
+    // one rule for git's "not there" wording, with the tree probe — decides, and it
+    // reads git's `stderr` and nothing else.
     // It must not consult `message`: that is where the executor puts the
     // COMMAND LINE, which carries the base sha — so a base git cannot resolve
     // (`fatal: not a valid object name <base>`) would print its own command into

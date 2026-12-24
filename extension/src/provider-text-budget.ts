@@ -2,10 +2,8 @@
  * provider-text-budget — the ONE budget a provider's own error body is stored
  * at (#1798 round 5).
  *
- * A leaf with no imports, deliberately: the value is needed both at the WRITE
- * site (`work-driver-completion-event.ts::boundedProviderText`, which puts the
- * provider's words into the durable state file) and at the RENDER site
- * (`headless/failure.ts`, which prints them to a host). Before it was shared,
+ * A leaf with no imports, deliberately: the value is needed at the RENDER site
+ * (`headless/failure.ts`, which prints the provider's words to a host). Before it was shared,
  * the writer clipped at `FAILURE_REASON_CHARS` (240) while the renderer clipped
  * at 1000, and the store was the tighter of the two — which is the wrong way
  * round (see `test-commit-pr-verify-evidence-1064.ts`: a store bound below a

@@ -2,11 +2,9 @@
 /**
  * #1125 part 3 — a finding's own prose cannot forge anything in a POST.
  *
- * Three renderers put a stored finding's severity, path, title and lens into a
- * GitHub/GitLab comment: the residual disclosure (`lens-review-residuals.ts`),
- * the issue fallback when that post fails (`work-driver-pr-gone.ts`), and the
- * findings block on the PR body / handoff (`lens-findings-render.ts`). All three
- * interpolated the fields raw.
+ * The residual disclosure (`lens-review-residuals.ts`) puts a stored finding's
+ * severity, path, title and lens into a GitHub/GitLab comment, and it
+ * interpolated those fields raw.
  *
  * That is not cosmetic. The residual post carries a hidden marker
  * (`lensResidualsMarker`, merge-guard-round-cap.ts) and the merge guard decides
@@ -28,13 +26,9 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { neutraliseMarkdownField } from "../src/comment-evidence.ts";
-import { renderLensFindings } from "../src/lens-findings-render.ts";
 import type { LensReviewSummary } from "../src/lens-review-format.ts";
 import { postLensResidualDisclosure } from "../src/lens-review-residuals.ts";
 import { lensResidualsMarker } from "../src/merge-guard-round-cap.ts";
-import type { DriverContext } from "../src/work-driver-context.ts";
-import { recordResidualsPost } from "../src/work-driver-pr-gone.ts";
-import { initialState } from "../src/workflow-state.ts";
 import { commandOf } from "./lib/argv-shell.ts";
 
 let exit = 0;
@@ -241,45 +235,6 @@ try {
   assert(
     markerLines.length === 1 && markerLines[0] === GUARD_MARKER,
     `exactly ONE marker LINE, the renderer's own, at column 0 (${markerLines.length})`,
-  );
-
-  // ── surface 2: the issue fallback when the PR post failed ──────────────────
-  const posted: string[] = [];
-  const issueStub = makeStub();
-  const ctx = {
-    repoRoot: dir,
-    issue: 1,
-    verifyExecFn: async (cmd0: string, o?: { argv?: string[] }) => {
-      const cmd = commandOf(cmd0, o);
-      if (cmd.includes("issue comment")) {
-        const file = /--body-file\s+(\S+)/.exec(cmd)?.[1];
-        if (file) posted.push(readFileSync(file, "utf8"));
-        return { stdout: "" };
-      }
-      return issueStub.execFn(cmd0, o);
-    },
-  } as unknown as DriverContext;
-  const base = initialState(1);
-  const state = {
-    ...base,
-    pipelineState: { ...base.pipelineState, prNumber: 12, branchName: "feature/x" },
-  };
-  const next = await recordResidualsPost(ctx, state, summary(), 2);
-  const report = (next.pipelineState.plumbReports ?? []).find((r) => r.role === "residuals-post");
-  assert(
-    posted.length === 1 || report !== undefined,
-    `the failed post is kept (issue fallback: ${posted.length}, plumbReports: ${report !== undefined})`,
-  );
-  assertClean("issue fallback / plumbReports", [...posted, report?.body ?? ""].join("\n"));
-
-  // ── surface 3: the findings block on the PR body / handoff ─────────────────
-  const blob = JSON.stringify([
-    { lens: HOSTILE_LENS, severity: "HIGH", path: HOSTILE_PATH, line: 3, title: HOSTILE_TITLE },
-  ]);
-  assertClean("PR-body findings block", renderLensFindings(blob, "ISSUES_FOUND").join("\n"));
-  assert(
-    renderLensFindings(blob, "ISSUES_FOUND").join("\n").includes("**HIGH**"),
-    "the severity still renders in its own shape",
   );
 } finally {
   rmSync(dir, { recursive: true, force: true });

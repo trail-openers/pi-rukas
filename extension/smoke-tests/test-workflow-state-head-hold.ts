@@ -11,9 +11,7 @@
  *     put a non-OID into the head flag the operator is told to paste;
  *  2. an OLD state file (no such fields) still validates, or every pre-#1533
  *     cycle would be reported corrupt;
- *  3. the head refusal is distinguishable from a CI refusal, because the
- *     operator's next action is different: green CI plus "the head was not the
- *     reviewed one" is not a checks problem.
+ *  3. the park keeps both SHAs it compared and the reason in words.
  *
  * The forge-side pin (the flag on the command, the refused pin classified
  * before the other errors) is covered by test-work-driver-merged-mechanized.ts
@@ -24,7 +22,6 @@
 import { mergeHoldHeadFindings } from "../src/workflow-state-schema-merge-hold.ts";
 import { validateDiscriminants } from "../src/workflow-state-validate.ts";
 import { type WorkState, initialState } from "../src/workflow-state.ts";
-import { explainMergeHold } from "../src/work-driver-merge-authority.ts";
 import { setupSpawnGuard } from "./test-helpers.ts";
 
 setupSpawnGuard();
@@ -135,16 +132,9 @@ function state(hold: Record<string, unknown> | undefined): WorkState {
   );
 }
 
-// ── the operator can tell the two refusals apart ───────────────────────────
+// ── the park record keeps what the operator needs to act ───────────────────
 
 {
-  const granted = { granted: true, source: "operator" as const };
-  const ciText = explainMergeHold(
-    granted,
-    { ok: false, reason: "required checks failing: CI", failing: ["CI"], inconclusive: [] },
-    42,
-  );
-  assert(ciText.includes("required checks failing: CI"), "explain: a CI refusal names the checks");
   const held = state({
     authorityGranted: true,
     authoritySource: "operator",

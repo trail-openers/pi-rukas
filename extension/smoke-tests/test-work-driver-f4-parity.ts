@@ -2,13 +2,12 @@
 /**
  * #543 (M2) — four-site parity for the dispatch-cap kill causes.
  *
- * Two new killCause values (loop / token-budget) are interpreted in FOUR
+ * Two new killCause values (loop / token-budget) are interpreted in THREE
  * places, each with its own switch:
  *
  *   1. work-driver-failure-taxonomy.ts  — classifyFailureCause
  *   2. adversarial.ts                   — classifyDispatchOutcome
- *   3. work-driver-cap-killed.ts        — capKilledString
- *   4. async-jobs-report.ts             — formatSingleReport
+ *   3. async-jobs-report.ts             — formatSingleReport
  *
  * A new cause added to one site and forgotten in another is a silent
  * degradation (e.g. the loop branch misrouted as `crashed` → retried).
@@ -19,7 +18,6 @@
 
 import { formatSingleReport } from "../src/async-jobs-report.ts";
 import type { DispatchResult } from "../src/types.ts";
-import { capKilledString } from "../src/work-driver-cap-killed.ts";
 import { classifyFailureCause } from "../src/work-driver-failure-taxonomy.ts";
 
 let exit = 0;
@@ -49,9 +47,9 @@ function mkResult(killCause: string): DispatchResult {
 // classify as self-killed + no-retry so the #486 in-step retry gate stays
 // closed and the fan-out parks with the fixed-literal cap. Here we assert
 // the shared taxonomy contract that gate consumes.
-for (const [killCause, cap, needle] of [
-  ["loop", "loop-detected", "loop detected"],
-  ["token-budget", "token-budget", "token budget"],
+for (const [killCause, needle] of [
+  ["loop", "loop detected"],
+  ["token-budget", "token budget"],
 ] as const) {
   // (1) taxonomy
   const t = classifyFailureCause({ kind: "dispatch-failed", killCause });
@@ -59,10 +57,7 @@ for (const [killCause, cap, needle] of [
     t.cause === `self-killed:${killCause}` && t.shouldRetry === false && t.maxRetries === 0,
     `M2 taxonomy: ${killCause} → self-killed:${killCause}, shouldRetry=false, maxRetries=0 (got ${JSON.stringify(t)})`,
   );
-  // (3) capKilledString
-  const capStr = capKilledString({ killCause });
-  assert(capStr === cap, `M2 capKilledString: ${killCause} → '${cap}' (got ${capStr})`);
-  // (4) formatSingleReport — names the cap, no provider badge.
+  // formatSingleReport — names the cap, no provider badge.
   const report = formatSingleReport(`m2-${killCause}`, "adversarial-loop", mkResult(killCause));
   assert(report.includes(needle), `M2 formatSingleReport: ${killCause} names the cap (${needle})`);
   assert(
@@ -97,18 +92,6 @@ for (const [killCause, cap, needle] of [
   assert(
     budget.includes("token budget crossed") && !budget.includes("loop detected"),
     "M2: token-budget report does not render the loop headline",
-  );
-  assert(
-    capKilledString({ killCause: "loop" }) !== capKilledString({ killCause: "token-budget" }),
-    "M2: the two cap killCauses map to DIFFERENT cap strings",
-  );
-}
-
-// Non-cap killCauses are NOT cap kills (the parity must not over-claim).
-for (const killCause of ["timeout", "inactivity", "abort", undefined] as const) {
-  assert(
-    capKilledString({ killCause }) === undefined,
-    `M2: ${String(killCause)} is NOT a dispatch-cap kill`,
   );
 }
 

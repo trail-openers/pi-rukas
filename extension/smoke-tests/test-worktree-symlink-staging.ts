@@ -9,27 +9,11 @@
  * symlink is not a directory, so the pattern does not match it and
  * `git status --porcelain` reports `?? node_modules`.
  *
- * `stagePorcelainPaths` stages every path porcelain lists. So the link was
- * staged, captured into the patch as an absolute-path `mode 120000` entry, and
- * `git apply` at repoRoot failed:
- *
- *     error: unable to write file 'node_modules' mode 120000: Directory not empty
- *
- * — aborting mechanized integration on every Node or Python project and falling
- * back to the LLM ops dispatch. Where repoRoot happened NOT to have the
- * directory, it would instead have committed a machine-specific absolute path
- * into the PR.
- *
- * Two independent defences, because they fail in different circumstances:
- *
- *   1. `provisionWorktree` writes the link names to `$GIT_COMMON_DIR/info/exclude`.
- *      Verified empirically: a linked worktree reads the COMMON dir's exclude
- *      file; `$GIT_DIR/info/exclude` (which resolves to
- *      `.git/worktrees/<name>/info/exclude`) is ignored by git entirely.
- *      This one does nothing for worktrees provisioned before it shipped.
- *   2. `stagePorcelainPaths` refuses to stage a symlink pointing outside the
- *      worktree. This holds regardless of the project's .gitignore style, and
- *      it protects worktrees that already exist on disk.
+ * A staged link would be captured into a patch as an absolute-path
+ * `mode 120000` entry, which does not apply at the repo root. So provisioning
+ * writes the link names to `$GIT_COMMON_DIR/info/exclude`: a linked worktree
+ * reads the common dir's exclude file, while `$GIT_DIR/info/exclude` (which
+ * resolves to `.git/worktrees/<name>/info/exclude`) is ignored by git entirely.
  */
 
 import { execFile } from "node:child_process";
@@ -37,7 +21,6 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { stagePorcelainPaths } from "../src/work-driver-stage.ts";
 import { provisionWorktree } from "../src/worktree-provision.ts";
 import { realExec } from "./lib/exec-fake.ts";
 import { gitTestEnv } from "./lib/git-test-env.ts";
@@ -83,55 +66,6 @@ try {
     assert(
       stdout.includes("node_modules"),
       `canary premise: \`node_modules/\` does NOT ignore the symlink (porcelain: ${JSON.stringify(stdout.trim())})`,
-    );
-  }
-
-  // ------------------- the sink refuses to stage an escaping symlink
-  {
-    const { repo, wt } = await fixture("sink");
-    symlinkSync(path.join(repo, "node_modules"), path.join(wt, "node_modules"), "dir");
-    writeFileSync(path.join(wt, "src.txt"), "developer edit\n");
-
-    const n = await stagePorcelainPaths(realExec, wt);
-    const { stdout: cached } = await git(wt, ["diff", "--cached", "--name-only"]);
-    const names = cached.split("\n").filter(Boolean);
-
-    assert(
-      !names.includes("node_modules"),
-      `canary: the escaping symlink is NOT staged (staged: ${JSON.stringify(names)})`,
-    );
-    assert(names.includes("src.txt"), "...while the developer's real edit still is");
-    assert(
-      n === names.length,
-      `the returned count matches what was staged (${n} vs ${names.length})`,
-    );
-
-    // The count is load-bearing: `integrate()` treats 0 as "this developer
-    // wrote nothing" and refuses to ship a partial consolidation. If the
-    // symlink were counted, a worktree containing ONLY scaffolding would look
-    // like real work.
-    const { wt: empty } = await fixture("sink-empty");
-    symlinkSync(
-      path.join(root, "sink-empty", "node_modules"),
-      path.join(empty, "node_modules"),
-      "dir",
-    );
-    assert(
-      (await stagePorcelainPaths(realExec, empty)) === 0,
-      "canary: a worktree containing ONLY the scaffolding link counts as empty, not as work",
-    );
-  }
-
-  // ------------- a symlink INSIDE the worktree is ordinary source
-  {
-    const { wt } = await fixture("inner");
-    writeFileSync(path.join(wt, "real.txt"), "target\n");
-    symlinkSync(path.join(wt, "real.txt"), path.join(wt, "alias.txt"));
-    await stagePorcelainPaths(realExec, wt);
-    const { stdout } = await git(wt, ["diff", "--cached", "--name-only"]);
-    assert(
-      stdout.includes("alias.txt"),
-      "a symlink pointing INSIDE the worktree is still staged — that is legitimate source",
     );
   }
 

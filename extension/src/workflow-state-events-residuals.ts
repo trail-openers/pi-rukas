@@ -5,7 +5,7 @@
  * is the PR comment the merge guard reads. When posting it failed, the reason
  * used to land in `summary.note`, which only the hand-run review tool reads —
  * the driver dropped it, and with it the findings. The driver now posts them
- * to the issue instead (work-driver-pr-gone.ts) and records this event either
+ * to the issue instead and records this event either
  * way, so `/work-status` and the state file say where the findings went.
  */
 

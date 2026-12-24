@@ -47,9 +47,8 @@ import type { ExecFn } from "./worktree.ts";
  * driver's `execp` attaches the exit `code` to the REJECTION only when it
  * comes from execFile/exec — a fake executor, or a rejection that never had a
  * code (a kill with no code, an injected error), leaves it `undefined`.
- * `checkIgnoreStatus` reads the same field the same way; keeping one shape for
- * the question here means the probe and the deps gate cannot disagree about
- * whether git answered.
+ * Keeping one shape for the question here means every caller reads the same
+ * answer about whether git answered.
  */
 function exitCodeOf(err: unknown): unknown {
   return (err as { code?: unknown } | undefined)?.code;
@@ -192,8 +191,7 @@ export async function readIgnoredPaths(
  * Returns `undefined` when git could not answer any batch, and the caller then
  * fails closed — a partial union would exempt the paths in the batches that
  * answered and leave the rest as dirt, which is a mix no caller can reason
- * about. Three states per batch, exactly as `checkIgnoreStatus` in
- * work-driver-deps-gate.ts reads them:
+ * about. Three states per batch:
  *
  *   - exit 0 — the batch printed the ignored subset;
  *   - exit 1 — git ANSWERED: nothing in the batch is ignored. That is a real

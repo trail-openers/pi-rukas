@@ -73,7 +73,7 @@ export interface UnfenceRecord {
   /**
    * #1250 — set when the N=1 docs/test rule opened this fence rather than the
    * issue naming it. The shape that made it openable (`docs` / `test`), from
-   * plan-docs-test-path.ts, and the reason `unfenceSummary` counts apart.
+   * the plan-time docs/test rule, and the reason `unfenceSummary` counts apart.
    */
   docsTest?: "docs" | "test";
 }
@@ -119,7 +119,7 @@ export function unfencedNote(path: string): string {
  * The wording names the RULE rather than an authority the issue never gave:
  * there is no issue statement behind this removal, so claiming one would be
  * the #1167 lie in reverse. The kind (`docs` / `test`) is the shape that made
- * it openable, from plan-docs-test-path.ts, and reads as one word — a note that
+ * it openable, from the plan-time docs/test rule, and reads as one word — a note that
  * said "test-or-test" for a test fence was a note nobody could parse.
  *
  * The ENTRY is neutralised before it reaches the string: an `outOfScope` entry

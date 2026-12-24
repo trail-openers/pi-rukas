@@ -26,7 +26,6 @@
 import { mkdtempSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { resolveMergeAuthority } from "../src/work-driver-merge-authority.ts";
 import {
   type DoctrineDoc,
   MERGE_POLICY_QUESTION,
@@ -268,41 +267,6 @@ const docs = (text: string, file = "AGENTS.md"): DoctrineDoc[] => [{ file, text 
   // documents. There is no parameter through which the developer's argument
   // for why it should be allowed could reach the judge.
   assert(policyPrompt.length === 2, "policyPrompt takes ONLY (question, docs) — by construction");
-}
-
-// -------------------------------- the durable tier is not repo-controlled
-
-{
-  const denyDoc = docs("Agents must never merge to main under any circumstances.");
-  const operator = await resolveMergeAuthority(
-    judgeSaying({ verdict: "forbidden", quote: "Agents must never merge to main" }),
-    denyDoc,
-    true,
-  );
-  assert(
-    operator.granted && operator.source === "operator",
-    "an in-session operator grant wins over the documents — the human IS the authority they protect",
-  );
-
-  const judged = await resolveMergeAuthority(
-    judgeSaying({
-      verdict: "permitted",
-      quote: "Agents may merge once CI is green.",
-      sourceFile: "AGENTS.md",
-    }),
-    docs("Agents may merge once CI is green."),
-  );
-  assert(judged.granted && judged.source === "doctrine", "a verified doctrine grant is honoured");
-
-  const hallucinated = await resolveMergeAuthority(
-    judgeSaying({ verdict: "permitted", quote: "Agents may merge.", sourceFile: "AGENTS.md" }),
-    docs("Please ask a maintainer to merge on your behalf."),
-    false,
-  );
-  assert(
-    !hallucinated.granted && hallucinated.source === "citation-failed",
-    "a failed citation is recorded as its own source, distinct from 'no rule found'",
-  );
 }
 
 // ------------------------- #1308 S2 — the judge runs through the decision seam

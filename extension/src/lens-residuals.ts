@@ -261,8 +261,7 @@ export function setAsideSection(setAside: readonly SetAsideNotice[] | undefined)
  * 3e1087e3: the posted body substring-matched the guard's marker. And a
  * `[text](url)` provenance became a clickable link on a public artefact.
  * `neutraliseMarkdownField` is what every OTHER field on that post already
- * went through (`residualLine` in `lens-review-residuals.ts`,
- * `renderOne` in `lens-findings-render.ts`), so this aligns the two surfaces
+ * went through (`residualLine` in `lens-review-residuals.ts`), so this aligns the two surfaces
  * that share one writer rather than inventing a third neutraliser.
  */
 export function memoryDisclosureSections(summary: {

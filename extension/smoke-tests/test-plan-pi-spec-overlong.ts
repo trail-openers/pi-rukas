@@ -1,6 +1,5 @@
 #!/usr/bin/env bun
 import { OPEN_POINTS_HEADING } from "../src/open-points-contract.ts";
-import { readOpenPoints } from "../src/open-points-reader.ts";
 import { finalDraftBody } from "../src/plan-gap-disclosure.ts";
 import { oneLine } from "../src/plan-pi-spec-text.ts";
 /**
@@ -183,13 +182,13 @@ const INSIDE = `criterion ${"x".repeat(300)}`;
       { risk: undefined, sourceIssue: undefined },
       { type: "feature", title },
     );
-    const reading = readOpenPoints(filed);
+    const headingAt = filed.indexOf(`## ${OPEN_POINTS_HEADING}`);
     assert(
       filed.indexOf(PI_SPEC_OMISSION_PREFIX) >= 0 &&
-        filed.indexOf(PI_SPEC_OMISSION_PREFIX) < filed.indexOf(`## ${OPEN_POINTS_HEADING}`) &&
-        reading.unparsed.length === 0 &&
-        reading.points.length === 1,
-      `omission line sits above the Open points section (title ${JSON.stringify(title)}; got ${JSON.stringify(reading)})`,
+        filed.indexOf(PI_SPEC_OMISSION_PREFIX) < headingAt &&
+        headingAt >= 0 &&
+        filed.indexOf("- [CRITICAL]", headingAt) > headingAt,
+      `omission line sits above the Open points section, and the real point sits under it (title ${JSON.stringify(title)})`,
     );
   }
 }

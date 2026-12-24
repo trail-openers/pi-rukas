@@ -97,7 +97,7 @@ async function main() {
         calls.some((c) => c.includes("gh pr edit 17 --add-label")),
         `mr add maps to gh pr edit: ${calls}`,
       );
-      // 3. Read back — the attention gate (work-driver-attention.ts) reads
+      // 3. Read back — the attention gate reads
       //    the issue's labels to decide refuse/proceed.
       const names = (await forge.issueView(42)).labels.map((l) => l.name);
       assert(names.includes("needs-human-attention"), `labels: ${names}`);

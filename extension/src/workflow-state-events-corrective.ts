@@ -29,7 +29,7 @@ export type CorrectiveRoundEvent = {
    * could not read) admits NOTHING: the fence's corrective route refuses it with
    * the `no-baseline` reason — the commit window is the proof, and a record with
    * no baseline proves nothing. See `CorrectiveRefusal` in
-   * work-driver-corrective-admission.ts for that route's whole vocabulary.
+   * the corrective admission module for that route's whole vocabulary.
    */
   headAtRound?: string;
 };

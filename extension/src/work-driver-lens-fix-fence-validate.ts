@@ -1,7 +1,6 @@
 /**
  * work-driver-lens-fix-fence-validate — #1852: the runtime shape check on the
- * persisted lens-fix fence, split from `work-driver-lens-fix-fence-gate.ts` for
- * the AGENTS.md §12 size cap. It is re-exported from the gate module, so the two
+ * persisted lens-fix fence, split out for the AGENTS.md §12 size cap. The two
  * readers (`lensFixFenceCheck` here, `workflow-state-validate.ts` at the read)
  * keep importing it from where they always did.
  *

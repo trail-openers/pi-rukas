@@ -214,10 +214,6 @@ const WRAPPED = /\brunNetGit\(/g;
 const EXPECTED: Record<string, number> = {
   "work-driver-branch-mechanized.ts": 2,
   "work-driver-git.ts": 2,
-  // The sweep's network git call moved to `work-driver-sweep-policy.ts` when the
-  // holder-branch sweep split out of `work-driver-worktree-sweep.ts` for the
-  // 500-line gate; the row follows the call, not the file that used to host it.
-  "work-driver-sweep-policy.ts": 1,
   // #1529 — the merge-time protected read fetches `<remote>/<branch>` and
   // `<remote>/<mainline>` before it trusts a diff, and the guard's own fetch now
   // lives in merge-guard-reads-git.ts (split from merge-guard.ts for the

@@ -314,7 +314,7 @@ export interface PipelineState extends IssueClosedState, PipelineStateReviewTail
   /**
    * The pushed branch commit the most recent completed lens review read. The
    * next review round diffs against it to show what the fix pass changed
-   * (fix-delta.ts). Absent before the first review and on older state files.
+   * Absent before the first review and on older state files.
    */
   lensReviewedHead?: string;
   /**

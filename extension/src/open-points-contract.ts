@@ -3,8 +3,7 @@
  *
  * The /plan gap gate writes this section (plan-gap-disclosure.ts) when a CRITICAL
  * gap is still unresolved at its iteration cap. The /work intent gate reads it
- * back (open-points-reader.ts) and decides whether the issue is
- * buildable. Both sides take the heading and severity from here, so a rename on
+ * back and decides whether the issue is buildable. Both sides take the heading and severity from here, so a rename on
  * one side cannot silently stop the other from reading what it wrote.
  *
  * Reading rules the intent gate applies:
@@ -22,8 +21,7 @@
  *     markup an author could reach by accident, and only the exact machine-written token
  *     the writer emits counts as an answer — a near-miss keeps the point gating.
  *   - any other line in the section that is not a plain bullet, checkbox, link
- *     bullet or thematic break (`---`) parks as unparsed, rather than being ignored
- *     (open-points-reader.ts).
+ *     bullet or thematic break (`---`) parks as unparsed, rather than being ignored.
  *   - the one intro sentence below is prose the WRITER emits, so the READER skips it
  *     verbatim (#1187 fix round 1): without that exemption a gap-gate-filed issue can
  *     never be cleared by `[RESOLVED]`, because the intro parks after every point is answered.

@@ -2,7 +2,7 @@
  * work-driver-merge-evidence — the executed CI verdict for a PR, and the head
  * that verdict was read at (#1533).
  *
- * Split out of `work-driver-merge-authority.ts` along the seam the two
+ * Split out of the merge-authority module along the seam the two
  * questions already had: *may* this cycle merge (authority: doctrine, a judged
  * citation, an operator grant) and *is it safe* (evidence: what `gh` reports).
  * This half is the evidence — it reads `gh`, never a doctrine file, and its

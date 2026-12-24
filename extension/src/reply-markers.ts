@@ -295,7 +295,13 @@ export const MARKER_CONTRACTS: readonly MarkerContract[] = [
     // and the /work intent gate reads it back from there (#1151).
     token: "Open points",
     values: ["CRITICAL"],
-    consumer: "open-points-reader.ts",
+    retired: true,
+    // The intent-gate reader of this section was removed with its module; the
+    // writer still emits the heading (open-points-contract.ts), and no module reads
+    // it back. A stale CRITICAL bullet in an issue body is therefore inert.
+    retiredReason:
+      "no reader remains: the /work intent gate's open-points reader was removed with its module; the writer still emits the section, so the heading is written and not read back.",
+    consumer: "open-points-contract.ts",
     onAbsence:
       "no section, or no CRITICAL bullet in it → no open points; the gate passes and the spec is unchanged",
   },

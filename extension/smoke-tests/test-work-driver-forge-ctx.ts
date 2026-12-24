@@ -20,7 +20,6 @@ import { join } from "node:path";
 import { openPrBodyListCmd, prListCmd } from "../src/forge-commands.ts";
 import { forgeForCycle } from "../src/work-driver-forge-ctx.ts";
 import type { VerifyExecFn } from "../src/work-driver-git.ts";
-import { rawGhLookupRefusal } from "../src/work-driver-pr-preflight.ts";
 import { gitTestEnv, trackedTempDir } from "./lib/git-test-env.ts";
 
 gitTestEnv();
@@ -101,13 +100,6 @@ const NO_FORGE_ENV: Record<string, string | undefined> = {};
   assert(
     cmds.length === 1 && !cmds[0].startsWith("gh "),
     "…and no gh command was issued by a GitLab cycle",
-  );
-  // The raw-`gh` pre-merge lookups name their refusal instead of running gh.
-  assert(
-    rawGhLookupRefusal("gitlab") !== undefined &&
-      rawGhLookupRefusal("github") === undefined &&
-      rawGhLookupRefusal(undefined) !== undefined,
-    "the raw-gh preflight lookups refuse every forge but github, by name",
   );
   assert(
     openPrBodyListCmd("open") ===

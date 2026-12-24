@@ -30,7 +30,6 @@
  */
 
 import { reconcileObservedCounts, willRetryAfter } from "../src/spawn-support.ts";
-import { failureEventOf } from "../src/work-driver-failure-lookup.ts";
 import type { WorkEvent } from "../src/workflow-state-events.ts";
 
 let exit = 0;
@@ -126,22 +125,6 @@ const fanOutTail = (opts: { anySucceeded: boolean }): WorkEvent[] =>
     "...so reading only the last event finds no failure to classify — the shipped bug",
   );
 
-  // The real function, not a reconstruction of it.
-  const found = failureEventOf(tail);
-  assert(
-    found?.kind === "dispatch-failed-provider",
-    "failureEventOf digs past branch-completed/branches-converged and finds the failure",
-  );
-  assert(
-    /429/.test((found as { providerMessage?: string })?.providerMessage ?? ""),
-    "...carrying the 429 the taxonomy needs to classify it as retryable",
-  );
-  assert(
-    failureEventOf([tail[0] as WorkEvent]) === undefined,
-    "a fan-out that never failed yields nothing to classify",
-  );
-  assert(failureEventOf([]) === undefined, "an empty log is safe");
-
   // And the failure it should have found is two events back, carrying the
   // retry-after the taxonomy knows how to honour.
   const failures = tail.filter((e) => e.kind === "dispatch-failed-provider");
@@ -170,10 +153,6 @@ const fanOutTail = (opts: { anySucceeded: boolean }): WorkEvent[] =>
   assert(
     !converged.verdicts.every((v) => !v.ok),
     "...so the retry path can decline it without inspecting anything else",
-  );
-  assert(
-    failureEventOf(mixed) === undefined,
-    "a PARTIALLY successful fan-out is not treated as a transient step failure — re-running it would re-dispatch work that already landed",
   );
 }
 

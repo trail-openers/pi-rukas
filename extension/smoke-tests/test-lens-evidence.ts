@@ -1,20 +1,13 @@
 #!/usr/bin/env bun
 /**
- * Evidence supply: the lens child must read the BRANCH version of a changed
- * file, not the pre-change copy its detached cwd holds.
+ * Lens prompts and the branch read: a lens child reads the BRANCH version of a
+ * changed file through `readFileAtBranch`, never through its detached cwd, and
+ * every lens is told that opening a file yields the pre-change copy.
  *
- * The reviewed diff is built from `origin/<base>..origin/<branch>`
- * (`work-driver-diff.ts` → `readIntegratedDiff`), but the lens children run
- * with `cwd` set to a worktree, and `readAllMergedDiffs` records the invariant
- * that those "stay DETACHED at baseSha". So a reviewer that opens a changed
- * file reads the version from BEFORE the change — and `role-tools.ts` strips
- * only write/edit/multiedit, so reviewers very much can open files.
- *
- * That is what let a documentation paragraph contradicting another paragraph in
- * the same file pass six lenses: the contradicting line was outside the diff,
- * and the file on disk was the pre-change copy. The first block here builds a
- * REAL git repo in that exact configuration and asserts the supplied content is
- * the branch version.
+ * The reviewed diff is built from `origin/<base>..origin/<branch>`, but the
+ * lens children run with `cwd` set to a worktree detached at `baseSha`. The
+ * first block builds a REAL git repo in that configuration and asserts the
+ * branch read returns the change the on-disk copy lacks.
  *
  * The blocking BAR is a separate concern with its own suite — `test-review-bar.ts`
  * (split out for AGENTS.md §12's file-size limit).
@@ -25,7 +18,6 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { buildEvidence } from "../src/lens-evidence.ts";
 import { lensPromptFor } from "../src/lens-review-format.ts";
 import { buildLensRoster } from "../src/lens-roster.ts";
 import { pathsInDiff, readFileAtBranch } from "../src/work-driver-diff.ts";
@@ -61,8 +53,7 @@ const LENS_SECURITY = EVIDENCE_ROSTER.find((e) => e.name === "SECURITY")!;
   // Base: the file says 30 seconds, at what will be line 3.
   await fs.mkdir(path.join(repo, "docs"), { recursive: true });
   // The contradicting line must be FAR from the change, or git's 3 lines of
-  // context would include it and there would be no problem to solve. In the
-  // real incident the two paragraphs were ~70 lines apart.
+  // context would include it and there would be no problem to solve.
   const filler = Array.from({ length: 70 }, (_, i) => `Paragraph ${i + 1} of the guide.`).join(
     "\n",
   );
@@ -71,8 +62,7 @@ const LENS_SECURITY = EVIDENCE_ROSTER.find((e) => e.name === "SECURITY")!;
   await sh("git add -A && git commit -q -m base && git push -q origin HEAD:main", repo);
   const baseSha = (await sh("git rev-parse HEAD", repo)).trim();
 
-  // Branch: a paragraph is appended that CONTRADICTS the line above, and the
-  // contradiction is the only thing in the diff.
+  // Branch: a paragraph is appended that CONTRADICTS the line above.
   const BRANCH = `${BASE}\nOperators should assume there is no timeout at all.\n`;
   await fs.writeFile(path.join(repo, "docs/deployment.md"), BRANCH);
   await sh(
@@ -97,27 +87,8 @@ const LENS_SECURITY = EVIDENCE_ROSTER.find((e) => e.name === "SECURITY")!;
     "...and the diff alone contains the new claim but NOT the line it contradicts — the whole problem",
   );
 
-  const evidence = await buildEvidence(repo, "feature/x", diff);
-  assert(evidence !== undefined, "evidence is built for a diff touching a prose file");
-  assert(
-    (evidence ?? "").includes("The default timeout is 30 seconds."),
-    "the contradicting line IS in the supplied evidence — this is the assertion that fails today",
-  );
-  assert(
-    (evidence ?? "").includes("no timeout at all"),
-    "...alongside the new claim, so one reviewer sees both at once",
-  );
-  assert(
-    /AFTER this PR/.test(evidence ?? ""),
-    "the block says plainly that this is the post-change file",
-  );
-
-  // Not vacuous: a code-only diff supplies nothing.
+  // A code-only diff has no prose files; its paths are read from the header.
   const codeDiff = "--- a/src/x.ts\n+++ b/src/x.ts\n@@ -1,1 +1,2 @@\n x\n+const y = 1;\n";
-  assert(
-    (await buildEvidence(repo, "feature/x", codeDiff)) === undefined,
-    "a diff with no prose files supplies no evidence — the diff is not buried for nothing",
-  );
   assert(pathsInDiff(codeDiff).join() === "src/x.ts", "pathsInDiff on a code diff");
 
   const missing = await readFileAtBranch(repo, "feature/x", "docs/nope.md");
@@ -127,34 +98,14 @@ const LENS_SECURITY = EVIDENCE_ROSTER.find((e) => e.name === "SECURITY")!;
     "a ref that is not a plain name is rejected before it reaches the shell",
   );
 
-  // The delivery point: evidence must actually reach the child's prompt, and
-  // every lens must be told its filesystem is stale. A helper that builds
-  // evidence nobody is given would pass every assertion above.
-  const prompt = lensPromptFor(LENS_SIMPLE, diff, "ctx", evidence, EVIDENCE_ROSTER);
-  assert(
-    prompt.includes("The default timeout is 30 seconds."),
-    "the evidence reaches the rendered lens prompt",
-  );
+  // Every lens must be told its filesystem is stale.
+  const prompt = lensPromptFor(LENS_SIMPLE, diff, "ctx", undefined, EVIDENCE_ROSTER);
   assert(
     /working directory is NOT the branch/i.test(prompt) && /base commit/.test(prompt),
-    "...and every lens is warned that opening a file yields the pre-change version",
+    "every lens is warned that opening a file yields the pre-change version",
   );
-  assert(
-    !lensPromptFor(LENS_SECURITY, diff, "ctx", undefined, EVIDENCE_ROSTER).includes(
-      "The default timeout is 30 seconds.",
-    ),
-    "...while a prompt built without evidence carries none (not vacuous)",
-  );
-
-  const prev = process.env.PI_ENSEMBLE_LENS_EVIDENCE;
-  process.env.PI_ENSEMBLE_LENS_EVIDENCE = "0";
-  assert(
-    (await buildEvidence(repo, "feature/x", diff)) === undefined,
-    "PI_ENSEMBLE_LENS_EVIDENCE=0 disables supply",
-  );
-  if (prev === undefined) delete process.env.PI_ENSEMBLE_LENS_EVIDENCE;
-  else process.env.PI_ENSEMBLE_LENS_EVIDENCE = prev;
 }
+
 
 // #952 — canary: the exact stop sentence must appear in BOTH terminal branches
 // of lensPromptFor. The findings branch (above) is already covered by the

@@ -282,10 +282,7 @@ for (const site of SITES) {
 // Nothing the reader sees may point at a file the reader cannot open: the
 // rendered surfaces emit into contexts with no repository (a GitHub comment,
 // an unwrapped status line).
-for (const file of [
-  "extension/src/claim-scan.ts",
-  "extension/src/spawn-support.ts",
-]) {
+for (const file of ["extension/src/spawn-support.ts"]) {
   const body = readRepoFile(file);
   if (body === undefined) continue;
   const emitted = body

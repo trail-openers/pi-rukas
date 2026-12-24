@@ -34,7 +34,6 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { geteuid } from "node:process";
 import { promisify } from "node:util";
-import { missingDepsFailure } from "../src/work-driver-deps-gate.ts";
 import type { WorkState } from "../src/workflow-state.ts";
 import { runHookProvisioning } from "../src/worktree-provision-hook.ts";
 import { ignoredStatus, provisionWorktree } from "../src/worktree-provision.ts";
@@ -209,28 +208,6 @@ async function repoShapedFixture(hook: string | undefined): Promise<{ root: stri
     } finally {
       chmodSync(path.join(root2, "node_modules"), 0o755);
       rmSync(root2, { recursive: true, force: true });
-    }
-
-    // The develop gate reads the same probe — fail-open, never a throw.
-    const { root: root3, wt: wt3 } = await repoShapedFixture(undefined);
-    try {
-      chmodSync(path.join(root3, "node_modules"), 0o000);
-      const failure = await missingDepsFailure(
-        realExec,
-        { eventLog: [] } as unknown as WorkState,
-        root3,
-        wt3,
-        "v",
-      );
-      assert(
-        typeof failure === "string" ? failure.includes("EACCES") : true,
-        `the deps gate reports the fault rather than throwing (got: ${failure})`,
-      );
-    } catch (err) {
-      assert(false, `the deps gate must never reject (threw: ${err})`);
-    } finally {
-      chmodSync(path.join(root3, "node_modules"), 0o755);
-      rmSync(root3, { recursive: true, force: true });
     }
   }
 }

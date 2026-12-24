@@ -408,8 +408,8 @@ for (const [label, seed] of [
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) walk(full);
       else if (entry.name.endsWith(".ts") && !entry.name.startsWith("backlog-reminder.")) {
-        // An IMPORT, not any mention of the filename: `work-driver-verify-always-run.ts`
-        // lists `smoke-tests/test-backlog-reminder.ts` as data, and a bare
+        // An IMPORT, not any mention of the filename: a generated list that names
+        // this test as data would otherwise be reported as a second importer, and a bare
         // substring match would report that generated list as a second importer.
         if (/from\s+["'][^"']*backlog-reminder\.ts["']/.test(stripComments(readFileSync(full, "utf8")))) {
           importers.push(entry.name);

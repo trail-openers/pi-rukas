@@ -19,8 +19,7 @@
  *   - E4: a glab exec failure is `failureKind: "tooling"`; "no checks reported"
  *     is a CI verdict ONLY when the pipelines read answered an empty list.
  *
- * GitHub argv is untouched, and the GitHub arms of this gate live in
- * test-merge-authority.ts, which is unchanged.
+ * GitHub argv is untouched; the GitHub arms of this gate are covered elsewhere.
  */
 
 import { gatherMergeEvidence } from "../src/work-driver-merge-evidence.ts";

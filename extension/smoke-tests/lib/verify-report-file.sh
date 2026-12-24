@@ -6,8 +6,7 @@
 # The commit-pr baseline probe decides whether to PUSH with a red gate by
 # diffing the failing-test names of the change run against the base run. Those
 # names used to be read out of the run's combined stdout+stderr, which a test
-# can write to. `failingTestNames` (extension/src/work-driver-verify-names.ts)
-# already refuses a stream whose `FAILED: <n> test(s) — <list>` summary does not
+# can write to. A name reader that refused a stream whose `FAILED: <n> test(s) — <list>` summary does not
 # agree with its per-file markers and its `P:/F:` tally, and that holds for a
 # lone forgery. It does NOT hold for the triad: a test that prints all three
 # shapes at once — a per-file `FAILED: <path>`, a count-matched
@@ -22,8 +21,8 @@
 # So the verdict moves to a channel a test cannot write: the loop writes the
 # failing-test names ITSELF to the file named by VERIFY_REPORT_FILE, and the
 # loop REMOVES that variable from every test child's environment, so a test
-# cannot even learn the path, let alone open it. The driver reads names ONLY
-# from those files (extension/src/work-driver-verify-report-file.ts). No file,
+# cannot even learn the path, let alone open it. The names come ONLY
+# from those files. No file,
 # an empty file, a malformed file, or a count that disagrees with its own names
 # is unattributable and the cycle parks — which is exactly the pre-#1404
 # behaviour, so a project whose verify command is not this loop is no worse off

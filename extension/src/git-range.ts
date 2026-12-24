@@ -260,7 +260,7 @@ export function gitSaysAbsent(err: unknown): boolean {
  * ref.
  *
  * This is the ONLY place that reads git's "not there" wording for the tree
- * probe. `lens-evidence.ts` used to hand-roll "exit 128 means absent", which is
+ * probe. Nothing else hand-rolls "exit 128 means absent", which is
  * the second copy this module exists to prevent: a wording fix applied here
  * would have left that site confidently wrong.
  */

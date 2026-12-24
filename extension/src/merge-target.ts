@@ -20,7 +20,7 @@
  * response (e.g. `headOid` present but `headBranch` absent) also refuses.
  *
  * The exec seam is injectable so tests stub `gh`/`glab` offline, exactly the
- * fakeGh pattern in test-merge-authority.ts.
+ * fakeGh pattern used by the merge-authority tests.
  */
 
 import { type DetectForgeOpts, FORGE_EXEC_TIMEOUT_MS, detectForge } from "./forge-detect.ts";

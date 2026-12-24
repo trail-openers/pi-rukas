@@ -13,7 +13,6 @@
  */
 import { capKillAttribution, createCapSession } from "../src/spawn-caps.ts";
 import type { DispatchResult } from "../src/types.ts";
-import { buildCompletionEvent } from "../src/work-driver-completion-event.ts";
 import { withEnv } from "./lib/env-scope.ts";
 
 let exit = 0;
@@ -100,18 +99,6 @@ await withEnv(
       assert(
         /exited before the kill/.test(stderr),
         "(a) stderr says the child exited before the kill",
-      );
-      const ev = await buildCompletionEvent(
-        // biome-ignore lint/suspicious/noExplicitAny: partial fixture; only read fields matter
-        { repoRoot: "/repo", issue: 1391 } as any,
-        "develop",
-        "developer",
-        "developer",
-        result,
-      );
-      assert(
-        ev.kind === "dispatch-failed",
-        `(a) the step records dispatch-failed (got ${ev.kind})`,
       );
       caps.cleanup();
     }

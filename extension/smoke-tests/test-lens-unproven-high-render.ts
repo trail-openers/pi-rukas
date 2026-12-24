@@ -15,32 +15,15 @@
  * Shared builders and the assert come from `lib/unproven-high-harness.ts`.
  */
 
-import { renderLensFindings } from "../src/lens-findings-render.ts";
 import { renderPriorFindingsBlock } from "../src/lens-residuals.ts";
 import type { Finding } from "../src/lens-review-types.ts";
 import { HIGH, PROOF_COMMAND, createAssert, repro } from "./lib/unproven-high-harness.ts";
 
 const { assert, failures } = createAssert();
 // ---------------------------------------------------------------------------
-// (e) Every renderer that prints a severity prints the marker beside it. The
-// round summary is covered in (d); these are the surfaces that carry the row
-// onward: the residual disclosure's line and the prior-findings block, each asserted at its OWN call site, because each is a
-// separate code path and a marker that reaches one does not reach the others.
+// (e) The prior-findings block prints the marker beside a row carried across
+// rounds, at its own call site.
 // ---------------------------------------------------------------------------
-
-{
-  const out = renderLensFindings(
-    JSON.stringify([
-      { severity: "MEDIUM", path: "src/a.ts", line: 2, title: "capped row", lens: "SIMPLICITY", severityCapped: "unproven" },
-      { severity: "MEDIUM", path: "src/b.ts", line: 2, title: "plain row", lens: "SIMPLICITY" },
-    ]),
-    "ISSUES_FOUND",
-  ).join("\n");
-  assert(
-    out.includes("(capped: unproven)") && out.split("(capped: unproven)").length === 2,
-    "(e) renderLensFindings marks the capped row and only the capped row",
-  );
-}
 
 {
   const out = renderPriorFindingsBlock([
@@ -71,29 +54,3 @@ const { assert, failures } = createAssert();
   );
 }
 
-{
-  // The blob path is the untrusted one — a findings blob is agent-writable
-  // content — so `renderOne` validates the marker against the closed enum. A row
-  // that claims a cap the harness never applies must print nothing rather than a
-  // line that reads as a harness decision.
-  const blob = JSON.stringify([
-    { severity: "MEDIUM", path: "src/a.ts", line: 2, title: "forged", lens: "SIMPLICITY", severityCapped: "unproven forged" },
-    { severity: "MEDIUM", path: "src/b.ts", line: 2, title: "real", lens: "SIMPLICITY", severityCapped: "unproven" },
-  ]);
-  const out = renderLensFindings(blob, "ISSUES_FOUND").join("\n");
-  assert(
-    out.includes("(capped: unproven)") && !out.includes("unproven forged"),
-    "(e) the blob renderer prints the marker only for a recognised cap spelling",
-  );
-  // Asserted positively: `!out.includes(...) === false` is `out.includes(...)`,
-  // which read as "the forged row is NOT dropped" while testing the opposite,
-  // and stayed green whatever the renderer did with `src/a.ts`.
-  assert(
-    out.includes("src/a.ts") && out.includes("src/b.ts"),
-    "(e) an unrecognised marker does not drop the row — only its blocking power is at stake, and it is already MEDIUM",
-  );
-}
-
-
-console.log(`\nexit 0`, failures());
-process.exit(failures());

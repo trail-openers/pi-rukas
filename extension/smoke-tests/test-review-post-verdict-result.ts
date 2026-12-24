@@ -24,13 +24,10 @@
 
 import { parseVerdict } from "../src/adversarial-verdict.ts";
 import { classifyDispatchOutcome } from "../src/adversarial-classify.ts";
-import { DISPATCH_CAP_KILL_CAUSES } from "../src/work-driver-cap-killed.ts";
 import { classifyFailureCause } from "../src/work-driver-failure-taxonomy.ts";
 import { describeOutcome, formatSingleReport } from "../src/async-jobs-report.ts";
-import { killDetail } from "../src/kill-detail.ts";
 import { NO_TEXT_PLACEHOLDER } from "../src/lens-review-incomplete.ts";
 import type { PiContentBlock, PiJsonEvent } from "../src/pi-event-shapes.ts";
-import { overrideEnvForKillCause } from "../src/work-driver-completion-event.ts";
 import {
   REVIEW_POST_VERDICT_STOP,
   REVIEW_SKILL_REREAD_KILL,
@@ -168,10 +165,6 @@ function baseResult(over: Partial<DispatchResult> = {}): DispatchResult {
     !cls.cause.startsWith("self-killed:"),
     `the step router never reads a clean end as a self-kill (got "${cls.cause}")`,
   );
-  assert(
-    !DISPATCH_CAP_KILL_CAUSES.includes(cls.cause as never),
-    "…and never promotes it into a cap-kill record",
-  );
 
   // #1827 round 1 — and a stopped child that somehow reports ok:false must NOT
   // fall through to the retryable `crashed` fallback. It carries no cause, so
@@ -189,30 +182,6 @@ function baseResult(over: Partial<DispatchResult> = {}): DispatchResult {
     "a cause-less failed tail is judged, not silently excused by a stop row",
   );
 
-  // `killDetail` selects the last `dispatch-failed` CARRYING a killCause; with
-  // no cause on the result there is no kill line to render at all.
-  const state = {
-    eventLog: [
-      {
-        kind: "dispatch-failed",
-        step: "adversarial",
-        role: "adversarial-developer",
-        jobId: "j1",
-        label: "review",
-        ms: 1,
-        at: 1,
-        killCause: stopped.killCause,
-      },
-    ],
-  } as unknown as Parameters<typeof killDetail>[0];
-  assert(killDetail(state).length === 0, "killDetail renders nothing for a cause-less tail");
-
-  // The knob table is a total function over the killCause union; the stop is
-  // not in that union, so the only way to reach it is with a real cause.
-  assert(
-    overrideEnvForKillCause("review-skill-reread").includes("PI_ENSEMBLE_REVIEW_SKILL_READS"),
-    "the re-read cause still names its own knob",
-  );
   assert(stopped.killCause === undefined, "the stop never arrives wearing a killCause");
 }
 

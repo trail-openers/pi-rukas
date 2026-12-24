@@ -18,15 +18,13 @@
 import type { DriverContext } from "../src/work-driver-context.ts";
 import {
   PROTECTED_DIFF_ARGV,
-  PROTECTED_STATUS_ARGV,
   changedPaths,
   readCommittedProtectedPaths,
   renameSourcePaths,
 } from "../src/work-driver-protected-paths-read.ts";
-import { readProtectedStatusPaths } from "../src/work-driver-protected-paths-status.ts";
 import { commandOf } from "./lib/argv-shell.ts";
 import { realExec } from "./lib/exec-fake.ts";
-import { isNulDiffRead, isNulStatusRead, nulNameStatus } from "./lib/nul-porcelain.ts";
+import { isNulDiffRead, nulNameStatus } from "./lib/nul-porcelain.ts";
 
 let exit = 0;
 function assert(cond: boolean, msg: string) {
@@ -49,34 +47,6 @@ function fake(stdout: string, onCall?: (argv: string[]) => void) {
 }
 
 {
-  const statusCalls: string[][] = [];
-  const st = await readProtectedStatusPaths(
-    fake("R  .pi/verify-cmd2\0src/a.ts\0", (a) => statusCalls.push(a)),
-    "/wt",
-  );
-  assert(
-    st.ok === true && st.paths.join("|") === ".pi/verify-cmd2|src/a.ts",
-    "status -z: a rename contributes BOTH sides, new name first (`XY new\\0orig\\0`)",
-  );
-  assert(
-    statusCalls[0]?.join(" ") === PROTECTED_STATUS_ARGV.join(" "),
-    "status read is argv-shaped: `git status --porcelain -z --untracked-files=all`",
-  );
-
-  assert(
-    (await readProtectedStatusPaths(fake("R  only-one-side\0"), "/wt")).ok === false,
-    "status -z: a rename with no origin token is unreadable, not a one-sided guess",
-  );
-  assert(
-    (await readProtectedStatusPaths(fake("ZZ\u0000src/a.ts\u0000"), "/wt")).ok === false,
-    "status -z: a malformed record (no status separator) is unreadable",
-  );
-  assert(
-    (await readProtectedStatusPaths(fake(""), "/wt")).ok === true &&
-      (await readProtectedStatusPaths(fake(""), "/wt")).paths.length === 0,
-    "status -z: an empty stream is an empty change set, not an error",
-  );
-
   const diffCalls: string[][] = [];
   const df = await readCommittedProtectedPaths(
     fake("R100\0.github/workflows/ci.yml\0src/ci.yml\0", (a) => diffCalls.push(a)),
@@ -184,15 +154,6 @@ function fake(stdout: string, onCall?: (argv: string[]) => void) {
     verbatim.ok === true &&
       changedPaths(verbatim.targets).join("|") === ".github/back\\slash.yml|.github/tab\there.yml",
     "diff -z: a backslash or a tab in a protected name arrives verbatim, undecoded",
-  );
-  const verbatimStatus = await readProtectedStatusPaths(
-    fake("?? .github/back\\slash.yml\0?? .github/tab\there.yml\0"),
-    "/wt",
-  );
-  assert(
-    verbatimStatus.ok === true &&
-      verbatimStatus.paths.join("|") === ".github/back\\slash.yml|.github/tab\there.yml",
-    "status -z: a backslash or a tab in a protected name arrives verbatim, undecoded",
   );
   const boom = (async () => {
     throw new Error("stdout maxBuffer length exceeded");
@@ -313,16 +274,14 @@ function fake(stdout: string, onCall?: (argv: string[]) => void) {
     routed.push(line);
     return Promise.resolve({ stdout: "" });
   }) as NonNullable<DriverContext["verifyExecFn"]>;
-  await readProtectedStatusPaths(router, "/wt");
   await readCommittedProtectedPaths(router, "/wt", BASE);
   assert(
-    routed.length === 2 && isNulStatusRead(routed[0] ?? "") && isNulDiffRead(routed[1] ?? ""),
-    "routing: a real argv call through commandOf satisfies both fake matchers (a drift would make every scripted fake vacuous)",
+    routed.length === 1 && isNulDiffRead(routed[0] ?? ""),
+    "routing: a real argv call through commandOf satisfies the fake matcher (a drift would make every scripted fake vacuous)",
   );
   assert(
-    isNulStatusRead("git status --porcelain --untracked-files=all") === false &&
-      isNulDiffRead("git diff --name-status -M a..HEAD") === false,
-    "routing: the pre-`-z` command lines do NOT match — a fake cannot answer a read the gate no longer makes",
+    isNulDiffRead("git diff --name-status -M a..HEAD") === false,
+    "routing: the pre-`-z` command line does NOT match — a fake cannot answer a read the gate no longer makes",
   );
 }
 

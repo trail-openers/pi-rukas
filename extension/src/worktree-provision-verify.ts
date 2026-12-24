@@ -319,7 +319,7 @@ export async function anyLinkableSharedSource(
  * with each entry (`status`, the same `ignoredStatus` the provisioning path
  * uses). The gate used to re-probe every result in its own
  * `checkIgnoreStatus`, which meant two executors, two exit-code tables, and two
- * opinions about what an unknown verdict meant. Now the gate reads the verdict
+ * opinions about what an unknown verdict meant, so the gate reads the verdict
  * this function already computed — and candidates whose probe could not run are
  * returned in `faults` so a gate that used to see "nothing missing" on a broken
  * repo sees the thing that stopped it from knowing.

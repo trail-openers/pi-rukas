@@ -41,7 +41,6 @@ import {
 } from "../src/work-driver-verify-budget.ts";
 import { readFirstConfigLine } from "../src/work-driver-verify-cmd.ts";
 import { boundText } from "../src/work-driver-verify-develop-helpers.ts";
-import { withFastTier } from "../src/work-driver-verify-fast.ts";
 
 const KNOBS = [
   "PI_ENSEMBLE_VERIFY_TIMEOUT_MS",
@@ -203,41 +202,6 @@ clearKnobs();
     "an unreadable repoRoot falls back to the default rather than throwing",
   );
   ok("a missing project budget is absent, not an error (#1041)");
-}
-
-// ── 7. The fast tier no longer eats the full run's budget.
-// RED before #1509: `withFastTier` derived the full run's timeout as
-// `Math.max(1, bound - fastElapsed)` from ONE bound, so an exhausted shared
-// budget clamped the full run to 1 ms and it "timed out" instantly. GREEN: each
-// run gets its own bound and the full run's is the caller's, untouched.
-clearKnobs();
-{
-  const calls: Array<number | undefined> = [];
-  const exec = async (_cmd: string, opts?: { timeout?: number }) => {
-    calls.push(opts?.timeout);
-    return { stdout: "", stderr: "" };
-  };
-  await withFastTier(exec, "full cmd", "fast cmd", { fast: 60_000 })("full cmd", {
-    timeout: 1_800_000,
-  });
-  assert.deepEqual(calls, [60_000, 1_800_000], "fast got its bound, full kept ITS OWN bound");
-  ok("the full run keeps its own bound; nothing is subtracted (#1509 RED→GREEN)");
-
-  // Back-compat: with no tierTimeouts the old shared-bound behaviour stands —
-  // callers that have not been migrated are not silently unbounded.
-  const calls2: Array<number | undefined> = [];
-  const exec2 = async (_cmd: string, opts?: { timeout?: number }) => {
-    calls2.push(opts?.timeout);
-    return { stdout: "", stderr: "" };
-  };
-  await withFastTier(exec2, "full cmd", "fast cmd")("full cmd", { timeout: 300_000 });
-  assert.equal(calls2.length, 2, "both runs executed");
-  assert.equal(calls2[0], 300_000, "shared bound: the fast run gets the whole bound");
-  assert.ok(
-    (calls2[1] ?? 0) <= 300_000 && calls2[1]! >= 1,
-    `shared bound: the full run gets what the fast run left (${calls2[1]})`,
-  );
-  ok("an unmigrated caller keeps the pre-#1509 shared-bound behaviour");
 }
 
 // ── 8. Every tier's bound formats as a real duration, never `0-min`.

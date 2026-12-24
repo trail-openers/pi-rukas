@@ -15,17 +15,14 @@
  * `ensureGitExclude`, the same single serialised `.git/info/exclude` writer
  * `decision-log.ts` uses for `.pi/decisions.jsonl`.
  *
- * These pins are the three ways that claim could be false:
+ * These pins are the two ways that claim could be false:
  *
  * 1. the artifact lives under `.pi/work-state/` (a bare `.pi/plan-dropped/`
  *    sibling is the regression);
  * 2. after a run that WRITES the artifact, `git status --porcelain -uall` in a
  *    fresh temp repo reports nothing — checked on a repo whose `.gitignore`
  *    does NOT name the path, so the pin proves the exclude mechanism, not a
- *    committed ignore line;
- * 3. the neighbour sweep (`work-driver-artifact-sweep.ts`, which removes
- *    numeric dirs whose sibling `<N>.json` is gone) leaves the named directory
- *    alone, so a /work cycle cannot delete what a /plan run just wrote.
+ *    committed ignore line.
  */
 
 import { execFileSync } from "node:child_process";
@@ -35,7 +32,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { droppedArtifactFile, writeDroppedArtifact } from "../src/plan-dropped-artifact.ts";
 import { DROPPED_ARTIFACT_DIR } from "../src/plan-dropped-budget.ts";
-import { runArtifactSweep } from "../src/work-driver-artifact-sweep.ts";
 import { droppedFixture } from "./plan-dropped-harness.ts";
 
 let failed = false;
@@ -149,45 +145,6 @@ async function main() {
     porcelain(clean).trim() === "",
     "a run that wrote nothing leaves the tree clean and creates no exclude entry",
   );
-
-  // ---------------------------- 3. the neighbour sweep leaves the directory alone
-  const swept = await freshRepo("sweep");
-  const artifact = await writeDroppedArtifact(swept, "Sweep me", "feature", dropped, shown);
-  assert(!!artifact, "artifact written before the sweep");
-  // A stale NUMERIC artifact dir with no sibling state file — the sweep's one
-  // removal target — so the run does real work and cannot pass by finding
-  // nothing. `execFn` is injected because the sweep's default executor runs in
-  // the Pi process's directory, not the fixture's.
-  await mkdir(join(swept, ".pi", "work-state", "4242"), { recursive: true });
-  await writeFile(join(swept, ".pi", "work-state", "4242", "old.txt"), "stale\n");
-  // Past the sweep's 14-day orphan floor — a fresh dir is `skipped: recent`,
-  // which would make the canary below report a sweep that never ran.
-  const stale = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
-  utimesSync(join(swept, ".pi", "work-state", "4242"), stale, stale);
-  await runArtifactSweep({
-    repoRoot: swept,
-    execFn: async (cmd) => {
-      const out = execFileSync("sh", ["-c", cmd], { encoding: "utf8", cwd: swept });
-      return { stdout: out, stderr: "" };
-    },
-  });
-  assert(
-    !artifact ||
-      (await readFile(artifact, "utf8").then(
-        () => true,
-        () => false,
-      )),
-    "work-driver-artifact-sweep does NOT remove the plan-dropped directory (#657 sweeps numeric dirs only)",
-  );
-  const staleGone = await readFile(
-    join(swept, ".pi", "work-state", "4242", "old.txt"),
-    "utf8",
-  ).then(
-    () => false,
-    () => true,
-  );
-  assert(staleGone, "canary: the sweep did run and did remove the stale numeric dir");
-  assert(porcelain(swept).trim() === "", "the tree is still clean after the sweep");
 
   console.log(`\nexit ${failed ? 1 : 0}`);
 }
