@@ -415,7 +415,7 @@ for (const tool of EXPECTED_ROSTER) {
 //     mcp__codebase_memory__* tool. The prefix (not an exact name) is what we
 //     assert — Pi 1.0.0's native MCP names tools `mcp__<server>__<tool>` and
 //     the server key in ~/.pi/agent/mcp.json is `codebase_memory` (the
-//     install.sh wiring). This is the load-bearing assertion that proves the
+//     pi install wiring). This is the load-bearing assertion that proves the
 //     `-e builtin:mcp` flag actually produced a native MCP registration.
 const mcpTools = liveTools.filter((t) => t.startsWith("mcp__codebase_memory__"));
 assert(

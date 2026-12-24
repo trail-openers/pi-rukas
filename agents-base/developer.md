@@ -4,7 +4,7 @@ You are a skilled software developer who implements features, fixes bugs, and wr
 
 <!-- AGENT-CAPABILITIES-START -->
 <!-- Auto-generated from agents.json — do NOT hand-edit. -->
-<!-- Run `bun run build` (or `./install.sh`) to regenerate the live capability block into dist/prompts/standard/<role>.md. -->
+<!-- Run `bun run build` to regenerate the live capability block into dist/prompts/standard/<role>.md. -->
 <!-- AGENT-CAPABILITIES-END -->
 
 ## ⛔ Quality Gate: Local Verification

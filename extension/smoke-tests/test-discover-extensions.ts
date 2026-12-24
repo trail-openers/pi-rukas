@@ -80,7 +80,7 @@ await writePkg(realSrc, {
 await fs.symlink(realSrc, path.join(extDir, "symlinked-bridge"));
 
 // (f) pi-mcp-adapter — must be skipped even if a host has not yet re-run
-// install.sh and the adapter lingers in extensions/ (issue #959). Its /mcp
+// pi install and the adapter lingers in extensions/ (issue #959). Its /mcp
 // extension registration would replace the built-in MCP and disable native
 // MCP in every child.
 await writePkg(path.join(extDir, "pi-mcp-adapter"), {

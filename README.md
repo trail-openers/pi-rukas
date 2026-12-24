@@ -123,11 +123,12 @@ pi install git:github.com/trail-openers/pi-rukas   # install; builds role prompt
 pi update --extensions                              # update
 ```
 
-`pi install` runs the package's `postinstall`, which builds the role prompts and installs the extension's dependencies with bun; a failed build fails the install.
+`pi install` runs `postinstall`: it builds the role prompts and installs the extension's deps with bun (bun must be on `PATH`, as the headless CLI needs it too). Upgrading from the symlink install: remove `~/.pi/agent/extensions/pi-rukas`, or Pi loads the extension twice.
 
-**Upgrading from the symlink install.** Earlier versions symlinked the extension into `~/.pi/agent/extensions/pi-rukas` via `./install.sh`. Remove that link (`rm ~/.pi/agent/extensions/pi-rukas`); otherwise Pi loads the extension twice.
+Verify: start `pi` in any project and run `/ensemble-debug`. Optional, sandbox only:
 
-Verify: start `pi` in any project and run `/ensemble-debug`; it should list the pi-rukas commands and the per-role model table.
+- Sandbox image and launcher: `docker pull ghcr.io/trail-openers/pi-rukas:latest` (or `docker build -t ghcr.io/trail-openers/pi-rukas:latest .devcontainer/` from a clone), then `ln -s ~/.pi/agent/git/github.com/trail-openers/pi-rukas/bin/pi-rukas ~/.local/bin/pi-rukas`.
+- Retry settings in `~/.pi/agent/settings.json`: `retry.provider.timeoutMs` 600000, `retry.provider.maxRetries` 3, `httpIdleTimeoutMs` 300000 ([docs/configuration.md](docs/configuration.md)).
 
 ## Sandboxed mode (recommended)
 

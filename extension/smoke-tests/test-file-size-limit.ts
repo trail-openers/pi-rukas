@@ -3,7 +3,7 @@
  * File-size ratchet — AGENTS.md §12 hard limit (500 lines/file).
  *
  * §12 reads as a repo-wide rule. It was enforced over TypeScript in exactly
- * two directories, both under `extension/`. Invisible to it: `install.sh`,
+ * two directories, both under `extension/`. Invisible to it: `pi install`,
  * `build.sh`, `.devcontainer/entrypoint.sh`, and every file in
  * `.github/workflows/`. `build.sh` sits at **499 lines** — one line under the
  * cap, entirely unmeasured, and the next edit would have pushed it over in
@@ -217,7 +217,6 @@ if (violations.length === 0) {
   // what its gate actually measures, so the feature's own files are named here
   // — an exclusion that hides them would read as compliance.
   for (const expected of [
-    "install.sh",
     "build.sh",
     ".github/workflows/ci.yml",
     "bin/pi-rukas",

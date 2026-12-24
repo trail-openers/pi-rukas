@@ -40,7 +40,7 @@
  * ## What is scanned, and why
  *
  * Scanned: `modules/**`, `agents-base/**`, `pi-prompts/**`, `docs/**`, plus
- * `AGENTS.md`, `README.md`, `CONTRIBUTING.md`, `install.sh`, `bin/pi-ensemble`.
+ * `AGENTS.md`, `README.md`, `CONTRIBUTING.md`, `pi install`, `bin/pi-ensemble`.
  *
  * NOT scanned: `extension/**`. Historical hits live there (comments
  * describing a past incident, inert parser input in a test fixture).
@@ -115,7 +115,7 @@ function walk(dir: string, out: string[] = []): string[] {
 
 const files = [
   ...["modules", "agents-base", "pi-prompts", "docs"].flatMap((d) => walk(path.join(ROOT, d))),
-  ...["AGENTS.md", "README.md", "CONTRIBUTING.md", "install.sh", "bin/pi-ensemble"]
+  ...["AGENTS.md", "README.md", "CONTRIBUTING.md", "bin/pi-ensemble"]
     .map((f) => path.join(ROOT, f))
     .filter((f) => existsSync(f)),
 ];

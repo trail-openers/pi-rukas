@@ -10,9 +10,9 @@
  * why they are separate concerns — the seam is data versus presentation.
  */
 
-import os from "node:os";
 import path from "node:path";
 import type { DiffRange } from "./adversarial-diff-cap.ts";
+import { EXTENSION_DIR } from "./extension-dir.ts";
 import { boundLensPromptDiff } from "./lens-diff-bound.ts";
 import type { SuppressedFinding } from "./lens-residuals.ts";
 import type { ForcedFullReason } from "./lens-review-delta-disclose.ts";
@@ -50,11 +50,12 @@ export function findingDescription(f: Finding): string {
 }
 
 /**
- * The skills dir for the lens review (the installed `code-review-*` skills).
- * Moved here from lens-review.ts for the 500-line gate (AGENTS.md §12).
+ * The skills dir for the lens review: the repo's `skill/` tree, which the pi
+ * package loads from the same place. Moved here from lens-review.ts for the
+ * 500-line gate (AGENTS.md §12).
  */
 export function piSkillsDir(): string {
-  return process.env.PI_ENSEMBLE_SKILLS_DIR ?? path.join(os.homedir(), ".pi", "agent", "skills");
+  return process.env.PI_ENSEMBLE_SKILLS_DIR ?? path.join(EXTENSION_DIR, "..", "skill");
 }
 
 /** The lens review's summary. Moved here from lens-review.ts for the 500-line gate. */

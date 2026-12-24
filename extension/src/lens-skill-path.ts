@@ -10,7 +10,7 @@
  * The asymmetry this module exists to enforce:
  *
  *   - `realpathSync` runs on paths the DRIVER built and nowhere else. The skills
- *     dir `install.sh` populates is a symlink tree (`ln -sfn`, one link per
+ *     dir `pi install` populates is a symlink tree (`ln -sfn`, one link per
  *     `skill/*`), so the path the driver built and the path the child opened are
  *     two strings for one file; on macOS `$TMPDIR` lives under `/var` →
  *     `/private/var`, so even a tree with no symlink in it disagrees with itself.

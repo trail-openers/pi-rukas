@@ -32,12 +32,12 @@ import { LENS_ROSTER } from "./lens-roster.ts";
  * unrelated skills, or a dir holding only a `code-review-*` plain file
  * (which the roster ignores) → returns the install-oriented message (and
  * the caller blocks all lenses with it). `statSync` follows symlinks (the
- * real skills dir holds symlinks into the repo's skill/ per install.sh),
+ * real skills dir holds symlinks into the repo's skill/ per pi install),
  * so a dangling symlink counts as missing. Returns `undefined` when the
  * dir is usable.
  */
 export function skillsDirUsable(dir: string): string | undefined {
-  const message = `skills dir ${dir} missing or empty — run ./install.sh`;
+  const message = `skills dir ${dir} missing or empty — run pi update --extensions`;
   try {
     statSync(dir);
   } catch {

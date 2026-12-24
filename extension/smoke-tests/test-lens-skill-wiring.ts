@@ -6,7 +6,7 @@
  *
  *   1. `runLensChild` passed `path.join(skillsDir, lens.skill)` straight to
  *      `--skill` with no stat — a missing skill (fresh install without
- *      install.sh, a custom PI_ENSEMBLE_SKILLS_DIR, a deleted/renamed skill
+ *      pi install, a custom PI_ENSEMBLE_SKILLS_DIR, a deleted/renamed skill
  *      leaving a dangling symlink) was spawned and retried 4x before the
  *      lens blocked with a generic "spawn failed".
  *   2. `runLensChild` reads `<skillDir>/SKILL.md` and INLINES its body into the
@@ -257,14 +257,14 @@ const CLEAN_SUMMARY =
       (l) =>
         l.blocked &&
         l.attempts === 0 &&
-        l.parseError === `skills dir ${missingDir} missing or empty — run ./install.sh`,
+        l.parseError === `skills dir ${missingDir} missing or empty — run pi update --extensions`,
     ),
     "(b) all six lenses blocked with the single install message",
   );
   eq(summary.verdict, "REVIEW_INCOMPLETE", "(b) verdict is REVIEW_INCOMPLETE");
   eq(summary.lenses.length, 6, "(b) one row per lens (six identical blocked rows, one message)");
   assert(
-    skillsDirUsable(missingDir) === `skills dir ${missingDir} missing or empty — run ./install.sh`,
+    skillsDirUsable(missingDir) === `skills dir ${missingDir} missing or empty — run pi update --extensions`,
     "(b) skillsDirUsable flags a missing dir with the install message",
   );
 }
@@ -288,7 +288,7 @@ const CLEAN_SUMMARY =
       summary.lenses.every(
         (l) =>
           l.blocked &&
-          l.parseError === `skills dir ${empty.dir} missing or empty — run ./install.sh`,
+          l.parseError === `skills dir ${empty.dir} missing or empty — run pi update --extensions`,
       ),
       "(c) empty dir: all six blocked with the install message",
     );
@@ -321,14 +321,14 @@ const CLEAN_SUMMARY =
       summary.lenses.every(
         (l) =>
           l.blocked &&
-          l.parseError === `skills dir ${unrelated.dir} missing or empty — run ./install.sh`,
+          l.parseError === `skills dir ${unrelated.dir} missing or empty — run pi update --extensions`,
       ),
       "(c) unrelated-only dir: all six blocked with the install message (unrelated skills tolerated, lens skills required)",
     );
     eq(summary.verdict, "REVIEW_INCOMPLETE", "(c) unrelated-only dir: REVIEW_INCOMPLETE");
     assert(
       skillsDirUsable(unrelated.dir) ===
-        `skills dir ${unrelated.dir} missing or empty — run ./install.sh`,
+        `skills dir ${unrelated.dir} missing or empty — run pi update --extensions`,
       "(c) skillsDirUsable flags a dir that has no lens skill",
     );
   } finally {

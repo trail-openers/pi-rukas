@@ -84,7 +84,7 @@ export function preflightChildGuards(): void {
   } catch (err) {
     const reason = (err as Error).message;
     throw new Error(
-      `child-guards extension unavailable at ${CHILD_GUARDS_PATH}: ${reason} — run ./install.sh`,
+      `child-guards extension unavailable at ${CHILD_GUARDS_PATH}: ${reason} — run pi update --extensions`,
     );
   }
 }

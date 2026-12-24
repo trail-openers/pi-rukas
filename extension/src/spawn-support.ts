@@ -400,7 +400,7 @@ function childArgsBase(): string[] {
  * error, never produce a silently unguarded child — the #893
  * reporter-preflight.ts pattern) lives in spawnSpecialistInner (spawn.ts),
  * which stats CHILD_GUARDS_PATH before building the args and throws
- * `child-guards extension unavailable at <path>: <reason> — run ./install.sh`
+ * `child-guards extension unavailable at <path>: <reason> — run pi update --extensions`
  * on ANY stat failure.
  *
  * Argument order is load-bearing:
@@ -443,7 +443,7 @@ export function buildChildArgs(
   // `--exclude-tools` requires a recent Pi (>= 0.83.0); unknown flags exit
   // children immediately (older releases such as the 0.75.x era), so the
   // flag must exist in every Pi at or above the install floor — enforced
-  // by install-preflight.sh's MIN_PI_VERSION, not by the non-normative dev
+  // by docs/pi-compatibility.md's MIN_PI_VERSION, not by the non-normative dev
   // pins. Its `*` patterns are newer than that floor, so role-tools.ts
   // gates them on the probed version. Verified by test-role-tools.ts.
   const excludedTools = excludeToolsFor(role);
