@@ -102,3 +102,17 @@ Unknown:
 - why: issue #3098. The PR is always opened as a draft and nothing recorded the later mark, so `ready` was unreachable and the comment said a ready PR stays a draft. A `land` refusal keeps `ready` only when it is marked as one that leaves the merge to a person (`personMerges`); a PR `land` found moved, closed or not mergeable is `draft`. An unreadable read-back leaves the state unobserved and reads as `draft`; it does not stop the run, since `land` takes its own evidence.
 - tests: `test-lean-ready-pr-state.ts` drives the verb to a refused `land` on GitHub, GitLab and an adopted head, and removes one half of the evidence per row.
 - docs: docs/lean.md (the `prState` table), docs/headless.md (`features.workLeanResultSchema`).
+
+## [2026-12-23] install.sh installs a tree without .git, and the image build checks its prompts | trail-openers/pi-rukas install
+
+- what: `install.sh --in-place` installs the tree as it stands: no channel step, no git command. It is refused together with `--edge` before anything is written, and the "not a git repository" refusal names it. `.devcontainer/Dockerfile` uses it, no longer discards the installer's exit status, and fails when `dist/prompts/standard/developer.md` is missing.
+- why: issue #3097. The build context has no `.git`, so the default channel refused it, `|| true` hid the refusal, and the published image had no role prompts, skills, extension registration or MCP entry.
+- tests: `test-install-in-place.ts` runs the installer, and the Dockerfile's own install step, on a `git archive` tree with stubbed externals. Observed red before the fix.
+- docs: README.md (quickstart), docs/troubleshooting.md (the refusal, and the ENOENT symptom).
+
+## [2026-12-23] the registered bundle loads in pi, and the image build starts pi to prove it | trail-openers/pi-rukas install
+
+- what: `deck-key-decode.ts` imports from the root of `@earendil-works/pi-tui`, not from its `dist/keys.js`. Pi supplies only the root name to a bundle registered through the agent dir. `.devcontainer/Dockerfile` starts pi after the install and fails when the `work-lean` command is not registered.
+- why: issue #3097, review. Once the image's install succeeds it registers the bundle, and pi then exited at startup on that import.
+- tests: `test-child-extension-load.ts` fails on a bundle import pi does not supply. `test-install-in-place.ts` now fails when the image's install step discards the installer's exit status. Both observed red on a mutant.
+- docs: docs/troubleshooting.md (the load failure, and the `--edge` line).

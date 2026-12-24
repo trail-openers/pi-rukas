@@ -4,6 +4,7 @@
  *
  *   - the `build:aot` bundles carry no build-machine path, and every install path a child
  *     computes resolves from `aot/` to the same file it resolves to from `src/`;
+ *   - the bundles import only packages pi supplies to an extension;
  *   - `source` (the default) changes nothing; `warm` links the parent's jiti cache into the
  *     child's temp root; `aot` swaps the source `--extension` values for their bundles;
  *   - both fast paths fall back to `source`: a stale or missing bundle keeps the source path.
@@ -12,6 +13,7 @@
 import assert from "node:assert";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import { isBuiltin } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -28,6 +30,10 @@ const run = (cmd: string, args: string[]): void => {
   assert.equal(r.status, 0, `${cmd} ${args.join(" ")}\n${r.stdout}${r.stderr}`);
 };
 
+// Pi aliases these exact names. A bundle registered through the agent dir's symlink has no
+// `node_modules` above it, so any other package, or a subpath of these, fails to load.
+const PI_SUPPLIED = ["@earendil-works/pi-tui", "@sinclair/typebox"];
+
 // --- The built files ---------------------------------------------------------
 run("bun", ["run", "build:aot"]);
 run("bun", [
@@ -43,6 +49,11 @@ fs.utimesSync(AOT_STAMP, new Date(), new Date()); // the probe landed after the 
 for (const f of fs.readdirSync(AOT_DIR).filter((f) => f.endsWith(".js"))) {
   const text = fs.readFileSync(path.join(AOT_DIR, f), "utf8");
   assert.ok(!text.includes(EXTENSION_DIR), `aot/${f} bakes in the build machine's path`);
+  for (const [, spec] of text.matchAll(/^(?:import|export)\b[^;]*?\bfrom "([^".][^"]*)"/gm))
+    assert.ok(
+      PI_SUPPLIED.includes(spec) || isBuiltin(spec),
+      `aot/${f} imports ${spec}, which pi does not supply to a registered bundle`,
+    );
 }
 
 const fromBundle = await import(path.join(AOT_DIR, "path-probe.js"));
