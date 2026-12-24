@@ -235,6 +235,14 @@ const noDir = discoverInstalledExtensions("test");
 assert(noDir.length === 0, "missing extensions/ dir returns empty list (no crash)");
 const noSettings = await discoverPackageExtensions("test");
 assert(noSettings.length === 0, "missing settings.json forwards no packages (no crash)");
+// This checkout, declared the way `pi install` declares it: a child that loaded it would get
+// the orchestrator's own tools, so nothing of it may be forwarded.
+await fs.writeFile(
+  path.join(emptyAgentDir, "settings.json"),
+  JSON.stringify({ packages: [path.resolve(import.meta.dirname, "../..")] }),
+);
+const self = await discoverPackageExtensions("developer");
+assert(self.length === 0, "pi-rukas installed with `pi install` is never forwarded to a child");
 await fs.rm(emptyAgentDir, { recursive: true, force: true });
 
 // Restore env
