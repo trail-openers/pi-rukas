@@ -234,7 +234,7 @@ export async function runDirectAttempt(
           directPrompt({ issue: ctx.issue, spec, worktree: t.wt, ...testRunner, ...issueBody }),
           t.wt,
         );
-        return (await commitCandidate(deps.exec, t.wt)) ? t : undefined;
+        return (await commitCandidate(deps.exec, t.wt, headBefore)) ? t : undefined;
       }),
     );
     return settled.filter((t): t is Competitor => t !== undefined);
@@ -265,7 +265,7 @@ export async function runDirectAttempt(
         first !== undefined &&
         (await changedSource(deps.exec, wt, headBefore, cfg.verify)) === 0
       ) {
-        await takeCandidateTree(deps.exec, wt, headBefore, first.branch);
+        await takeCandidateTree(deps.exec, wt, first.branch);
       }
     }
   } finally {

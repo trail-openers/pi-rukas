@@ -39,6 +39,8 @@ interface Script {
   final: Record<string, string>;
   /** Candidate numbers whose child throws instead of answering. */
   throwing?: number[];
+  /** Candidate numbers whose child commits its own work, against its brief. */
+  committing?: number[];
 }
 
 /** A finished run's facts, read back from git and from the step's verdict. */
@@ -111,6 +113,10 @@ async function visit(
       const n = Number(k);
       for (const [rel, text] of Object.entries(script.candidates[n] ?? {}))
         write(spec.cwd ?? "", rel, text);
+      if (script.committing?.includes(n)) {
+        spawnGit(spec.cwd ?? "", "add", "-A");
+        spawnGit(spec.cwd ?? "", "commit", "-q", "-m", "its own commit");
+      }
       if (script.throwing?.includes(n)) throw new Error("the child died");
       return answer(true);
     },
@@ -191,6 +197,26 @@ await withEnv(onGitEnv(), async () => {
       check(
         v.leftovers.length === 0,
         `(1) no candidate tree or branch left (${v.leftovers.join(", ")})`,
+      );
+    } finally {
+      repo.dispose();
+    }
+  }
+
+  // (1b) A candidate that committed its own work leaves a clean tree, and still competes.
+  {
+    const repo = originRepo({ files: { "src/a.ts": "export const a = 1;\n" } });
+    try {
+      const base = spawnGit(repo.repoRoot, "rev-parse", "HEAD");
+      const v = await visit(repo.repoRoot, base, {
+        candidates: { 2: { "src/c2.ts": "export const c2 = 1;\n" } },
+        committing: [2],
+        final: {},
+      });
+      check(
+        v.head !== undefined &&
+          spawnGit(repo.repoRoot, "show", `${v.head}:src/c2.ts`).includes("c2"),
+        `(1b) work a candidate committed itself ships (${v.kind}, ${String(v.reason)})`,
       );
     } finally {
       repo.dispose();

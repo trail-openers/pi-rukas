@@ -1,6 +1,5 @@
 /** lean-direct-candidates — the candidate trees of the direct step: names, commit, hand-off and removal. */
 import { rmSync } from "node:fs";
-import path from "node:path";
 import { gitQuiet } from "./lean/specify-reset.ts";
 import { type ExecFn, worktreePath } from "./worktree.ts";
 
@@ -30,46 +29,30 @@ export async function removeCandidates(
   }
 }
 
-/** Commit everything a candidate's child left in its tree. `false` when there is nothing to commit. */
-export async function commitCandidate(exec: ExecFn, wt: string): Promise<boolean> {
-  const status = await gitQuiet(exec, wt, ["status", "--porcelain"]);
-  if (status === undefined || status.stdout.trim() === "") return false;
+/**
+ * Commit everything a candidate's child left in its tree. `true` when the branch then differs from the
+ * base, so work the child committed itself counts too. The identity is given here and signing is off:
+ * the commit is local and temporary, and a host without either must not lose the candidate.
+ */
+export async function commitCandidate(exec: ExecFn, wt: string, base: string): Promise<boolean> {
   await gitQuiet(exec, wt, ["add", "-A", "--"]);
-  const committed = await gitQuiet(exec, wt, [
-    "commit",
-    "--no-verify",
-    "-q",
-    "-m",
-    "direct: candidate attempt",
+  await gitQuiet(exec, wt, [
+    ...["-c", "user.name=pi-rukas", "-c", "user.email=pi-rukas@localhost"],
+    ...[
+      "-c",
+      "commit.gpgsign=false",
+      "commit",
+      "--no-verify",
+      "-q",
+      "-m",
+      "direct: candidate attempt",
+    ],
   ]);
-  return committed !== undefined;
+  const changed = await gitQuiet(exec, wt, ["diff", "--name-only", base, "HEAD"]);
+  return changed !== undefined && changed.stdout.trim() !== "";
 }
 
-/** Put a candidate's changes on the run's tree, uncommitted, for the fold to read. */
-export async function takeCandidateTree(
-  exec: ExecFn,
-  wt: string,
-  base: string,
-  branch: string,
-): Promise<boolean> {
-  const listed = await gitQuiet(exec, wt, [
-    "diff",
-    "--no-renames",
-    "--name-status",
-    "-z",
-    base,
-    branch,
-  ]);
-  if (listed === undefined) return false;
-  const fields = listed.stdout.split("\0").filter((f) => f !== "");
-  const written: string[] = [];
-  for (let i = 0; i + 1 < fields.length; i += 2) {
-    const status = fields[i] ?? "";
-    const rel = fields[i + 1] ?? "";
-    if (status === "D") rmSync(path.join(wt, rel), { force: true });
-    else written.push(rel);
-  }
-  if (written.length === 0) return true;
-  const checked = await gitQuiet(exec, wt, ["checkout", branch, "--", ...written]);
-  return checked !== undefined;
+/** Put a candidate's content on the run's tree, uncommitted, for the fold to read; deletions included. */
+export async function takeCandidateTree(exec: ExecFn, wt: string, branch: string): Promise<void> {
+  await gitQuiet(exec, wt, ["restore", `--source=${branch}`, "--staged", "--worktree", "--", "."]);
 }
