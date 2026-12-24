@@ -78,6 +78,8 @@ interface LandCase {
 	after?: string;
 	/** Reject the merge call. */
 	mergeThrows?: boolean;
+	/** Reject the evidence read. */
+	forgeThrows?: boolean;
 	noVerifiedHead?: boolean;
 	verifiedHead?: string;
 	/** #2181 — the author gate refuses, with an optional reason of its own. */
@@ -98,10 +100,13 @@ async function run(
 	const head = c.verifiedHead ?? f.head;
 	const calls: MergeCall[] = [];
 	const deps: LandDeps = {
-		evidence: async () =>
-			c.ev === undefined
-				? evidence({ headOid: head, mergeStateStatus: "CLEAN", baseBranch: c.baseBranch ?? "main" })
-				: c.ev,
+		evidence: async () => {
+			if (c.forgeThrows === true) throw new Error("the forge is down");
+			return (
+				c.ev ??
+				evidence({ headOid: head, mergeStateStatus: "CLEAN", baseBranch: c.baseBranch ?? "main" })
+			);
+		},
 		openPr: async () => (c.noPr === true ? undefined : (c.prNumber ?? 42)),
 		merge: async (_repo, call) => {
 			calls.push(call);
@@ -322,6 +327,11 @@ for (const [name, c, left] of [
 	["an author off the list", { authorBlocked: true }, true],
 	["a PR for another branch", { baseBranch: "next" }, true],
 	["a moved head", { ev: evidence({ headOid: "c".repeat(40) }) }, undefined],
+	["no grant, a moved head", { autoMerge: false, ev: evidence({ headOid: "c".repeat(40) }) }, undefined],
+	["no grant, a PR the forge will not merge", { autoMerge: false, ev: evidence({ ok: false }) }, undefined],
+	["no grant, a failing check", { autoMerge: false, ev: evidence({ failing: ["ci"] }) }, undefined],
+	["no grant, no open PR", { autoMerge: false, noPr: true }, undefined],
+	["no grant, a forge that throws", { autoMerge: false, forgeThrows: true }, undefined],
 	["no open PR", { noPr: true }, undefined],
 	["a throwing merge", { mergeThrows: true }, undefined],
 	["a merge that did not merge", { after: "OPEN" }, undefined],

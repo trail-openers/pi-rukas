@@ -123,15 +123,16 @@ for (const [name, patch] of [
   );
 }
 
-// ── the forge no longer holds what `ci` judged when `land` asks: not a PR that only lacks a merge.
-for (const [name, late, why] of [
+// ── the forge no longer holds what `ci` judged when `land` asks: not a PR that only lacks a merge,
+// granted or not.
+for (const [name, late, why, autoMerge = true] of [
   ["a moved head", { headRefOid: OTHER }, /the PR head b{12} is not the verified head/],
   ["failing checks", { mergeStateStatus: "UNSTABLE", bucket: "fail" }, /checks failing: ci/],
   ["a conflict", { mergeStateStatus: "DIRTY" }, /DIRTY/],
   ["a draft", { mergeStateStatus: "DRAFT", isDraft: true }, /DRAFT/],
-  ["a closed PR", { state: "CLOSED" }, /CLOSED/],
-] as [string, Record<string, unknown>, RegExp][]) {
-  const r = await direct({ autoMerge: true, patch: { late } });
+  ["a closed PR and no grant", { state: "CLOSED" }, /autoMerge: false.*CLOSED/, false],
+] as [string, Record<string, unknown>, RegExp, boolean?][]) {
+  const r = await direct({ autoMerge, patch: { late } });
   const comment = r.forge.comments.at(-1) ?? "";
   assert(
     /review:done ci:green land:refused handback:done$/.test(r.got.walk) &&
