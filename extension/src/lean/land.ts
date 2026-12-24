@@ -41,11 +41,42 @@ import { leanDirectLandEnabled } from "../lean-direct-land-switch.ts";
 import { landableHead } from "../lean-direct-land.ts";
 import { landGrant, landHold } from "../lean-land-grant.ts";
 import { heldForReview, landReviewRefusal } from "../lean-land-review.ts";
+import type { MergeEvidence } from "../work-driver-merge-evidence.ts";
 import { authorFromRead, evidenceAuthorRead } from "./../merge-guard-author.ts";
 import type { HandlerCtx } from "./engine.ts";
 import type { LandDeps } from "./land-deps.ts";
 import { specifyBranch } from "./specify-tree.ts";
 import type { Outcome } from "./state.ts";
+
+/** The branch's PR as the forge holds it now, or why it is not the verified head in a mergeable state. */
+async function verifiedPr(
+  deps: Pick<LandDeps, "openPr" | "evidence">,
+  repoRoot: string,
+  branch: string,
+  head: string,
+): Promise<{ number: number; ev: MergeEvidence } | { why: string }> {
+  const number = await deps.openPr(repoRoot, branch);
+  if (number === undefined) return { why: `no open PR on ${branch}` };
+  const ev = await deps.evidence(repoRoot, number);
+  if (ev === undefined) return { why: `the merge evidence for PR #${number} could not be read` };
+  if (ev.ok !== true)
+    return {
+      why: `the forge says PR #${number} is not mergeable — ${ev.reason ?? "no reason given"}`,
+    };
+  if (ev.inconclusive.length > 0)
+    return { why: `required checks reporting skipped/neutral: ${ev.inconclusive.join(", ")}` };
+  if (ev.failing.length > 0) return { why: `checks failing: ${ev.failing.join(", ")}` };
+  const prHead = ev.headOid;
+  if (prHead === undefined || !isFullCommitSha(prHead))
+    return {
+      why: `the forge gave no full head OID to pin the merge to — ${ev.headOidError ?? "no reason given"}`,
+    };
+  if (prHead !== head)
+    return {
+      why: `the PR head ${prHead.slice(0, 12)} is not the verified head ${head.slice(0, 12)}`,
+    };
+  return { number, ev };
+}
 
 /** The `land` step. Returns `merged` | `refused`; never throws. */
 export async function landOutcome(ctx: HandlerCtx, deps: LandDeps): Promise<Outcome> {
@@ -53,6 +84,9 @@ export async function landOutcome(ctx: HandlerCtx, deps: LandDeps): Promise<Outc
     kind: "refused",
     reason: `land refused: ${why}`,
   });
+  // Only for a refusal that leaves the merge to a person. What the forge refuses, or what nobody could read, is
+  // not that, so a host is not told that a merge is all this PR lacks.
+  const leave = (why: string): Outcome => ({ ...refuse(why), personMerges: true });
   // The head the direct certificate covers, which is what the merge must be about.
   const head = landableHead(ctx.steps);
   if (head === undefined)
@@ -62,33 +96,22 @@ export async function landOutcome(ctx: HandlerCtx, deps: LandDeps): Promise<Outc
         : "direct landing is off (PI_ENSEMBLE_LEAN_DIRECT_LAND)",
     );
 
-  const grant = await landGrant(ctx, deps);
-  if (!grant.ok) return refuse(grant.why);
-
   const branch = specifyBranch(ctx.run.branch, ctx.issue);
+  const grant = await landGrant(ctx, deps);
+  if (!grant.ok) {
+    // Left to a person only while the PR is still one to merge: it may have changed since `ci` read it.
+    const pr = await verifiedPr(deps, ctx.repoRoot, branch, head).catch((err) => ({
+      why: `the PR could not be read — ${(err as Error)?.message ?? String(err)}`,
+    }));
+    return "why" in pr ? refuse(`${grant.why}; also, ${pr.why}`) : leave(grant.why);
+  }
+
   const unreviewed = landReviewRefusal(ctx.steps, head);
   if (unreviewed !== undefined) return heldForReview(deps, ctx.repoRoot, branch, unreviewed);
   try {
-    const number = await deps.openPr(ctx.repoRoot, branch);
-    if (number === undefined) return refuse(`no open PR on ${branch}`);
-    const ev = await deps.evidence(ctx.repoRoot, number);
-    if (ev === undefined) return refuse(`the merge evidence for PR #${number} could not be read`);
-    if (ev.ok !== true)
-      return refuse(
-        `the forge says PR #${number} is not mergeable — ${ev.reason ?? "no reason given"}`,
-      );
-    if (ev.inconclusive.length > 0)
-      return refuse(`required checks reporting skipped/neutral: ${ev.inconclusive.join(", ")}`);
-    if (ev.failing.length > 0) return refuse(`checks failing: ${ev.failing.join(", ")}`);
-    const prHead = ev.headOid;
-    if (prHead === undefined || !isFullCommitSha(prHead))
-      return refuse(
-        `the forge gave no full head OID to pin the merge to — ${ev.headOidError ?? "no reason given"}`,
-      );
-    if (prHead !== head)
-      return refuse(
-        `the PR head ${prHead.slice(0, 12)} is not the verified head ${head.slice(0, 12)}`,
-      );
+    const pr = await verifiedPr(deps, ctx.repoRoot, branch, head);
+    if ("why" in pr) return refuse(pr.why);
+    const { number, ev } = pr;
     // The merge-author gate, after every check that could refuse and
     // before the one call that cannot be undone. The author comes from the
     // evidence read above (`mergeEvidenceViewCmd` carries `author`), so the login
@@ -101,11 +124,11 @@ export async function landOutcome(ctx: HandlerCtx, deps: LandDeps): Promise<Outc
       authorFromRead(evidenceAuthorRead(ev)),
     );
     if (authorGate.ok !== true)
-      return refuse(`the merge-author gate refused it — ${authorGate.reason ?? "no reason given"}`);
+      return leave(`the merge-author gate refused it — ${authorGate.reason ?? "no reason given"}`);
     const held = await landHold(ctx, branch, head, ev, grant.protectedPaths, deps);
-    if (held !== undefined) return refuse(held);
+    if (held !== undefined) return leave(held);
     // Asked again of the head the forge answered, with nothing left between the answer and the merge.
-    const late = landReviewRefusal(ctx.steps, prHead);
+    const late = landReviewRefusal(ctx.steps, head);
     if (late !== undefined) return await heldForReview(deps, ctx.repoRoot, branch, late);
     await deps.merge(ctx.repoRoot, {
       number,

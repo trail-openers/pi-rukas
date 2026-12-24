@@ -5,9 +5,10 @@
  *
  * Everything comes from values the run already holds: the `direct` step's record (or, for an adoption,
  * the seeded `adopted` verdict's head), the `publish` step's record, and what
- * the proof review left in {@link ProofFacts}. The only reads of its own are two local git ones, the
- * worktree's HEAD and the paths the range touches. No network, no forge, no child — the issue body is
- * the proof review's one forge read, which the certificate reads from the facts it was handed. A read
+ * the proof review left in {@link ProofFacts}. The certificate's only reads of its own are two local git
+ * ones, the worktree's HEAD and the paths the range touches. No network, no forge, no child — the issue body
+ * is the proof review's one forge read, which the certificate reads from the facts it was handed. The forge
+ * is reached only after the certificate, to mark a certified head's PR ready and read that back. A read
  * that fails is a fact nobody has; a gathering that fails leaves the outcome as it was, without a
  * certificate. A review that THROWS has none either, as a run killed inside it has none.
  */
@@ -30,6 +31,7 @@ import type { ProofFixFacts } from "./lean-direct-proof-fix.ts";
 import { blockingOf, isBlockingSeverity } from "./lean-direct-proof-fix.ts";
 import type { ProofFinding, ProofVerdict } from "./lean-direct-proof-review-checks.ts";
 import { directProofReview } from "./lean-direct-proof-review.ts";
+import type { PrReadBack } from "./lean-pr-read-back.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
 import { ReviewInfraError } from "./lean/review-errors.ts";
@@ -120,17 +122,23 @@ export async function certifiedReview(ctx: HandlerCtx, deps: ReviewDeps): Promis
   }
   const out: Outcome = { ...proof, directCertificate };
   // A clean certificate is what puts the PR up for merge, so it is marked ready here, before `ci` runs.
-  if (leanDirectLandEnabled() && certifiedHead(out) !== undefined) await markReady(ctx, deps);
-  return out;
+  if (!leanDirectLandEnabled() || certifiedHead(out) === undefined) return out;
+  const prReadBack = await markReady(ctx, deps);
+  return prReadBack === undefined ? out : { ...out, prReadBack };
 }
 
-/** Marks the run's PR ready. A refusal is named and hands the run back: a PR `ci` ran over stays a draft. */
-async function markReady(ctx: HandlerCtx, deps: ReviewDeps): Promise<void> {
+/**
+ * Marks the run's PR ready and answers what the forge then said about it. A failed mark is named and hands
+ * the run back: `ci` never runs over a PR that could not be marked. A mark whose read-back gave no answer
+ * does not stop the run: nothing after this step acts on the record, and `land` takes its own evidence and
+ * fails closed. What it costs is the claim, since a state nobody read is reported as a draft.
+ */
+async function markReady(ctx: HandlerCtx, deps: ReviewDeps): Promise<PrReadBack | undefined> {
   const branch = specifyBranch(ctx.run.branch, ctx.issue);
   if (deps.readyPr === undefined)
     throw new ReviewInfraError("the direct head is certified, but no seam marks the PR ready", []);
   try {
-    await deps.readyPr(ctx.repoRoot, branch);
+    return await deps.readyPr(ctx.repoRoot, branch);
   } catch (err) {
     throw new ReviewInfraError(
       `could not mark the certified direct head's PR ready: ${(err as Error)?.message ?? String(err)}`,

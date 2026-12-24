@@ -292,7 +292,3 @@ export async function landHold(
       : `the paths this change touches could not be read (${what})`,
   );
 }
-
-/** The landing's own words when the permission is why nothing merged, for the handback comment. */
-export const permissionRefusal = (reason: string | undefined): string | undefined =>
-  reason?.startsWith(`land refused: ${SUBJECT}`) ? reason : undefined;

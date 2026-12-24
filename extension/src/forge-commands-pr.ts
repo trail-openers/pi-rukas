@@ -16,7 +16,7 @@ import { isFullCommitSha } from "./review-head-sha.ts";
 
 export function prViewCmd(forge: ForgeType, number: number): string {
   if (forge === "github") {
-    return `gh pr view ${number} --json number,title,body,state,url,headRefName,baseRefName,author,mergeable,mergeStateStatus,isDraft,labels,createdAt,updatedAt`;
+    return `gh pr view ${number} --json number,title,body,state,url,headRefName,baseRefName,author,mergeable,mergeStateStatus,isDraft,headRefOid,labels,createdAt,updatedAt`;
   }
   return `glab mr view ${number} --output json`;
 }

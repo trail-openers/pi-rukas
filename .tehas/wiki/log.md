@@ -96,6 +96,13 @@ Unknown:
 - why: issue #3095, seen on v1.0.0. The classic ci step and its retry loop it describes were deleted in 2.0.0; this is the part of the defect that survived. An empty board is still never green.
 - tests: `test-lean-ci.ts` (e) now replays gh's real answer instead of an exit-0 `[]`; `test-gh-json-unsupported.ts` covers the gatherer, the merge guard and the other-exit-1 case.
 
+## [2026-12-23] a PR the lean review marked ready is reported ready | trail-openers/pi-rukas lean
+
+- what: after `review` marks a certified head's PR ready, it reads the PR back and records the draft state with the head it was read for (`prReadBack`, owned by `review`). `prState` and the handback comment both ask one rule, `prReadBackReady` in `lean-pr-read-back.ts`, before publish's `draft` and the draft counter. A run whose merge is left to a person now ends exit 10, `prState: "ready"`, cap `awaiting-human-merge`, and its comment gives `land`'s reason. Adopted heads (`--adopt`) answer the same way. `gh pr view` now asks for `headRefOid`.
+- why: issue #3098. The PR is always opened as a draft and nothing recorded the later mark, so `ready` was unreachable and the comment said a ready PR stays a draft. A `land` refusal keeps `ready` only when it is marked as one that leaves the merge to a person (`personMerges`); a PR `land` found moved, closed or not mergeable is `draft`. An unreadable read-back leaves the state unobserved and reads as `draft`; it does not stop the run, since `land` takes its own evidence.
+- tests: `test-lean-ready-pr-state.ts` drives the verb to a refused `land` on GitHub, GitLab and an adopted head, and removes one half of the evidence per row.
+- docs: docs/lean.md (the `prState` table), docs/headless.md (`features.workLeanResultSchema`).
+
 ## [2026-12-23] install.sh installs a tree without .git, and the image build checks its prompts | trail-openers/pi-rukas install
 
 - what: `install.sh --in-place` installs the tree as it stands: no channel step, no git command. It is refused together with `--edge` before anything is written, and the "not a git repository" refusal names it. `.devcontainer/Dockerfile` uses it, no longer discards the installer's exit status, and fails when `dist/prompts/standard/developer.md` is missing.

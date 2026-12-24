@@ -676,9 +676,20 @@ reads one document. The fields `work` never writes are **`prState`** and
 
 | `prState` | When |
 |---|---|
-| `ready` | publish recorded `draft: false` AND the direct gate's certificate covers the head publish shipped, AND no DECIDED `ci` has gone against it. A run with **no `ci` step** is unjudged by the pipeline, not refused — a `ci` that ran blocks `ready` only when its newest step was not green |
-| `draft` | publish recorded `draft: true`, or any half of the `ready` evidence is missing |
+| `ready` | the forge was read to say the PR is not a draft, AND the run's own gate certified the head publish shipped, AND no DECIDED `ci` has gone against it, AND `land`, if it ran, merged it or left the merge to a person. A run with **no `ci` step** is unjudged by the pipeline, not refused — a `ci` that ran blocks `ready` only when its newest step was not green |
+| `draft` | the forge said the PR is one, or any half of the `ready` evidence is missing |
 | `none` | no decided `publish` step left a PR URL |
+
+`publish` opens the PR as a draft, and `review` marks a certified head's PR ready
+(`PI_ENSEMBLE_LEAN_DIRECT_LAND=1`). It then reads the PR back and records the draft state together with the
+head the PR stood on (`Outcome.prReadBack`). That record answers while no `publish` attempt follows it, it
+names the published head, and `land` did not put the PR back to draft. A `land` that refused because the
+forge no longer holds what was judged (another head, a failing check, a conflict, a closed PR) or could not
+be read also answers `draft`: only a refusal that leaves the merge to a person (the merge permission, the
+merge-author list, a protected path; `Outcome.personMerges`) keeps `ready`. A read-back the forge did not answer
+does not stop the run, but nothing is recorded and `prState` stays `draft`. So does a red `ci`, although the
+PR itself is still marked ready on the forge. The handback comment follows the same record: it says the head
+stays a draft unless the forge was read to say otherwise, and then gives what `ci` or `land` answered.
 
 Both sides of that rule are typed records (`Outcome.publishedHead` is the full
 40-hex head the step pushed; the certificate's head is the direct head it judged)

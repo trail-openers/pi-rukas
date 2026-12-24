@@ -72,10 +72,14 @@ interface LandCase {
 	/** The branch has no open PR at all. */
 	noPr?: boolean;
 	ev?: MergeEvidence | undefined;
+	/** The branch the default evidence says the PR targets. */
+	baseBranch?: string;
 	/** What `stateAfter` reports once the merge has run. */
 	after?: string;
 	/** Reject the merge call. */
 	mergeThrows?: boolean;
+	/** Reject the evidence read. */
+	forgeThrows?: boolean;
 	noVerifiedHead?: boolean;
 	verifiedHead?: string;
 	/** #2181 — the author gate refuses, with an optional reason of its own. */
@@ -96,10 +100,13 @@ async function run(
 	const head = c.verifiedHead ?? f.head;
 	const calls: MergeCall[] = [];
 	const deps: LandDeps = {
-		evidence: async () =>
-			c.ev === undefined
-				? evidence({ headOid: head, mergeStateStatus: "CLEAN" })
-				: c.ev,
+		evidence: async () => {
+			if (c.forgeThrows === true) throw new Error("the forge is down");
+			return (
+				c.ev ??
+				evidence({ headOid: head, mergeStateStatus: "CLEAN", baseBranch: c.baseBranch ?? "main" })
+			);
+		},
 		openPr: async () => (c.noPr === true ? undefined : (c.prNumber ?? 42)),
 		merge: async (_repo, call) => {
 			calls.push(call);
@@ -312,6 +319,27 @@ async function run(
 	assert(
 		r.calls.length === 0,
 		"(l) no merge was attempted — the refusal is before the irreversible call",
+	);
+}
+// ── which refusals leave the merge to a person, and which say the PR is not one to merge ──
+for (const [name, c, left] of [
+	["no grant", { autoMerge: false }, true],
+	["an author off the list", { authorBlocked: true }, true],
+	["a PR for another branch", { baseBranch: "next" }, true],
+	["a moved head", { ev: evidence({ headOid: "c".repeat(40) }) }, undefined],
+	["no grant, a moved head", { autoMerge: false, ev: evidence({ headOid: "c".repeat(40) }) }, undefined],
+	["no grant, a PR the forge will not merge", { autoMerge: false, ev: evidence({ ok: false }) }, undefined],
+	["no grant, a failing check", { autoMerge: false, ev: evidence({ failing: ["ci"] }) }, undefined],
+	["no grant, no open PR", { autoMerge: false, noPr: true }, undefined],
+	["no grant, a forge that throws", { autoMerge: false, forgeThrows: true }, undefined],
+	["no open PR", { noPr: true }, undefined],
+	["a throwing merge", { mergeThrows: true }, undefined],
+	["a merge that did not merge", { after: "OPEN" }, undefined],
+] as [string, LandCase, true | undefined][]) {
+	const { outcome } = await run(c);
+	assert(
+		outcome?.kind === "refused" && outcome.personMerges === left,
+		`${name}: ${left ? "left to a person" : "not marked"} (${JSON.stringify(outcome)})`,
 	);
 }
 {

@@ -13,6 +13,7 @@ import { isFullCommitSha } from "../commit-sha.ts";
 import { directCertificateField, directSalvageField } from "../lean-direct-certificate.ts";
 import { directFellCauseField } from "../lean-direct-fell-cause.ts";
 import { buildDirectVerify, directMovedField, isDirectHead } from "../lean-direct-fields.ts";
+import { prReadBackField } from "../lean-pr-read-back.ts";
 import { refusalFields } from "../lean-refusal-fields.ts";
 import { unpreparedFields } from "../lean-unprepared.ts";
 import { HANDOFF_CHANNELS } from "../work-driver-handoff-channel.ts";
@@ -113,6 +114,7 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   // step never shipped.
   publishedHead: "publish",
   draft: ["publish", "land"], // `land` put a head no review finished on back to draft.
+  personMerges: "land",
   // The two steps that REPORT how a run ended are the only ones that may claim a comment
   // reached the forge.
   posted: REPORTING_STATES,
@@ -148,6 +150,8 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   // cause some other step never observed.
   directFellCause: "direct",
   directMoved: "review",
+  // The forge's answer after the mark; `review` is the only step that marks a PR ready.
+  prReadBack: "review",
   // #2943 AC4 — the proof review's own counts. The step that ran the checks is the only one
   // that can state them; anywhere else they would be numbers no check produced.
   findings: "review",
@@ -255,6 +259,8 @@ export function outcomeProblem(oc: Record<string, unknown>, state?: LeanState): 
   // string would survive a reader that asks `if (outcome.posted)`.
   if (oc.posted !== undefined && typeof oc.posted !== "boolean")
     return "outcome posted must be a boolean";
+  if (oc.personMerges !== undefined && oc.personMerges !== true)
+    return "outcome personMerges must be true or absent";
   // `channel` is one of the two the contract publishes or nothing: a hand-edited `"hostt"`
   // would read as a forge post and drop the body the host was owed.
   if (oc.channel !== undefined && !HANDOFF_CHANNELS.some((channel) => channel === oc.channel))
@@ -326,6 +332,7 @@ export function buildOutcome(oc: Record<string, unknown>, state?: LeanState): Ou
     ...(typeof oc.shippedHead === "string" ? { shippedHead: oc.shippedHead } : {}),
     ...(typeof oc.shippedVerified === "boolean" ? { shippedVerified: oc.shippedVerified } : {}),
     ...(typeof oc.draft === "boolean" ? { draft: oc.draft } : {}),
+    ...(oc.personMerges === true ? { personMerges: true } : {}),
     ...(typeof oc.posted === "boolean" ? { posted: oc.posted } : {}),
     // Rebuilt beside `posted`, because the two are ONE fact — who owns the channel, and did
     // anything reach them. Dropping `channel` would read as a forge post the forge refused.
@@ -342,6 +349,7 @@ export function buildOutcome(oc: Record<string, unknown>, state?: LeanState): Ou
     ...directCertificateField(oc, state),
     ...directSalvageField(oc, state),
     ...directMovedField(oc),
+    ...prReadBackField(oc.prReadBack),
     ...directFellCauseField(oc),
     ...proofCountsField(oc),
     ...(oc.red === undefined ? {} : { red: buildRedRecord(oc.red) }),

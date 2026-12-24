@@ -3,6 +3,7 @@ import { leanDirectCertifyEnabled } from "./lean-direct-certify-switch.ts";
 import type { DirectMoved } from "./lean-direct-fields.ts";
 import { leanDirectLandEnabled } from "./lean-direct-land-switch.ts";
 import { BOUND_END_DISCLOSURE_ROWS } from "./lean-direct-proof-review-bound-end.ts";
+import { prReadBackReady } from "./lean-pr-read-back.ts";
 import { type Step, newestDecided } from "./lean/state.ts";
 /**
  * lean-direct-review-switch — the ONE reader of the switch that lets `review` judge a delivered
@@ -93,12 +94,17 @@ const BOUND_CUT =
 
 /**
  * The cause a direct-only run's handback states after review decided: the verdict, and why the head
- * is a draft instead of landed. An errored review keeps the causes the log already gives.
+ * is a draft instead of landed. An errored review keeps the causes the log already gives, and so does a
+ * PR the forge was read to hold ready: what the run still needs is then what `ci` or `land` said.
  */
 export function directReviewCause(steps: readonly Step[], onOrigin?: string): string | undefined {
   if (!(isDirectOnlyRun(steps) || isAdoptedRun(steps))) return undefined;
   const review = [...steps].reverse().find((s) => s.state === "review" && s.outcome !== undefined);
   const kind = review?.outcome?.kind;
+  if (prReadBackReady(steps) === true)
+    return steps.some((s) => s.state === "ci" && s.outcome !== undefined)
+      ? undefined
+      : "review approved the direct head and its PR is marked ready; the run stopped before `ci` judged it";
   const reason = review?.outcome?.reason ?? "";
   const withheld = review?.outcome?.directCertificate?.causes ?? [];
   if (leanDirectLandEnabled() && withheld.length > 0)
