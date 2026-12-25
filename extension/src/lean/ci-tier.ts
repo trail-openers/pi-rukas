@@ -130,6 +130,8 @@ export interface PrChecks {
   draft?: true;
   /** Told the branch a passing PR merges into. */
   target?: unknown;
+  /** Told the checks that say nothing: skipped, neutral, or not blocking. */
+  skipped?: string[];
   /** Told that a check failed: any other reason, a cancelled check included, judges no code. */
   failed?: true;
 }
@@ -313,6 +315,7 @@ export async function checksRedReason(
   pr: PrChecks = {},
 ): Promise<string | undefined> {
   const start = deps.now();
+  let seen = { checks: "", at: start };
   const waitMs = deps.waitTimeoutMs ?? ciMinutes * 60_000;
   for (;;) {
     const read = await readForge(deps, repoRoot, prNumber, gitlab, forge);
@@ -326,21 +329,21 @@ export async function checksRedReason(
     const rows = read.rows ?? [];
     if (rows.length === 0 && pr.draft !== true)
       return "no checks reported — refusing to read the absence of evidence as green";
-    if (rows.length === 0 && deps.now() - start >= CI_REGISTER_GRACE_MS)
-      return "the project ran no checks on this head";
-    const red = [
-      ...namesOf(rows, "red", gitlab),
-      ...(pr.draft === true ? [] : namesOf(rows, "not-passing", gitlab)),
-    ];
+    const checks = JSON.stringify(rows.map((r) => String(r.name)).sort());
+    if (checks !== seen.checks) seen = { checks, at: deps.now() };
+    const settling = pr.draft === true && deps.now() - seen.at < CI_REGISTER_GRACE_MS;
+    if (rows.length === 0 && !settling) return "the project ran no checks on this head";
+    pr.skipped = namesOf(rows, "not-passing", gitlab);
+    const red = [...namesOf(rows, "red", gitlab), ...(pr.draft === true ? [] : pr.skipped)];
     if (rows.some((r) => gradeRow(r, gitlab) === "red" && !/cancel/i.test(wordOf(r))))
       pr.failed = true;
     if (red.length > 0) return `checks not passing: ${red.join(", ")}`;
     // A row in no list is not evidence of a pass either: it waits, and an expired wait hands back — an
     // unreadable forge state never becomes red.
     const waiting = [
-      ...(rows.length === 0 ? ["no check registered yet"] : []),
       ...namesOf(rows, "pending", gitlab),
       ...namesOf(rows, "unknown", gitlab),
+      ...(settling ? ["any check that registers late"] : []),
     ];
     // GitLab's retryable readiness waits on the same bound as the rows: both mean the forge has not
     // finished deciding, and neither is a verdict. The arm asks the readiness VALUE, so every status the

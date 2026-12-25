@@ -74,17 +74,18 @@ async function ask(
 
 const LIMIT = (defaultConfig().budgets?.ci?.minutes ?? 0) * 60_000;
 for (const [label, polls, state, why, waited] of [
-  ["green", [{ rows: [row("pass"), row("skipping", "docs")] }], "yes", /checks passed/, 0],
-  ["pending, then green", [{ rows: [row("pending")] }, { rows: [row("pass")] }], "yes", /checks passed/, CI_POLL_MS],
-  ["registered late, then green", [{ rows: [] }, { rows: [row("pass")] }], "yes", /checks passed/, CI_POLL_MS],
+  ["green", [{ rows: [row("pass"), row("skipping", "docs")] }], "yes", /checks passed; skipped or neutral: docs$/, CI_REGISTER_GRACE_MS],
+  ["pending, then green", [{ rows: [row("pending")] }, { rows: [row("pending")] }, { rows: [row("pending")] }, { rows: [row("pass")] }], "yes", /checks passed$/, 3 * CI_POLL_MS],
+  ["a check that registers late", [{ rows: [row("pass", "lint")] }, { rows: [row("pass", "lint"), row("pass")] }], "yes", /checks passed$/, CI_POLL_MS + CI_REGISTER_GRACE_MS],
+  ["a check that registers late and fails", [{ rows: [row("pass", "lint")] }, { rows: [row("pass", "lint"), row("fail")] }], "no", /not passing: unit$/, CI_POLL_MS],
   ["failing", [{ rows: [row("pass", "lint"), row("fail")] }], "no", /not passing: unit$/, 0],
   ["cancelled", [{ rows: [row("pass", "lint"), row("cancel")] }], "could-not-verify", /not passing: unit$/, 0],
-  ["skipped only", [{ rows: [row("skipping")] }], "could-not-verify", /no check finished successfully/, 0],
+  ["skipped only", [{ rows: [row("skipping")] }], "could-not-verify", /no check finished successfully; skipped or neutral: unit$/, CI_REGISTER_GRACE_MS],
   ["pending until the limit", [{ rows: [row("pass", "lint"), row("pending")] }], "could-not-verify", /still pending after 30 min: unit/, LIMIT],
   ["no checks", [{ rows: [] }], "could-not-verify", /^the project ran no checks on this head$/, CI_REGISTER_GRACE_MS],
   ["a new head pushed while waiting", [{ rows: [row("pending")] }, { rows: [row("pass")], head: "b".repeat(40) }], "could-not-verify", /is not the verified head/, CI_POLL_MS],
-  ["a PR into another branch", [{ rows: [row("pass")], base: "release" }], "could-not-verify", /not into the mainline/, 0],
-  ["a conflict", [{ rows: [row("pass")], status: "DIRTY" }], "could-not-verify", /DIRTY/, 0],
+  ["a PR into another branch", [{ rows: [row("pass")], base: "release" }], "could-not-verify", /not into the mainline/, CI_REGISTER_GRACE_MS],
+  ["a conflict", [{ rows: [row("pass")], status: "DIRTY" }], "could-not-verify", /DIRTY/, CI_REGISTER_GRACE_MS],
 ] as [string, Parameters<typeof ask>[0], string, RegExp, number][]) {
   const r = await ask(polls);
   assert(

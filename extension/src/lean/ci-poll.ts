@@ -7,6 +7,6 @@
  */
 export const CI_POLL_MS = 60_000;
 
-/** How long a draft's head may show no check at all before the project is taken to run none on it. The PR was
- * opened before the review, so a check that is coming has had that time too. */
+/** How long a draft's head must show the same checks before they are taken to be all of them: one that
+ * registers late would be missed, and so would the first of a project whose head shows none yet. */
 export const CI_REGISTER_GRACE_MS = 2 * CI_POLL_MS;

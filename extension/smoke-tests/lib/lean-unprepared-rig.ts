@@ -11,13 +11,27 @@
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { mock } from "bun:test";
 import { runWorkLeanVerb } from "../../src/headless/work-lean.ts";
+import * as realCiDeps from "../../src/lean/ci-deps.ts";
 import { renderPiSpec } from "../../src/lean/spec.ts";
 import { type LeanRun, leanStateFile, loadRun } from "../../src/lean/state.ts";
 import { put } from "./lean-build-fixture.ts";
 import { e2eAgentEndLine } from "./lean-direct-e2e-seats.ts";
 import { writeFakeForge } from "./lean-land-fake-forge.ts";
 import { git, gitEnv, makeRepo } from "./lean-review-fixtures.ts";
+
+// The wait for a PR's checks moves this clock and sleeps no real time.
+const { ciDeps } = { ...realCiDeps };
+let slept = 0;
+mock.module("../../src/lean/ci-deps.ts", () => ({
+  ...realCiDeps,
+  ciDeps: () => ({
+    ...ciDeps(),
+    now: () => Date.now() + slept,
+    sleep: async (ms: number) => void (slept += ms),
+  }),
+}));
 
 export const ISSUE = 7;
 export const BRANCH = `lean/issue-${String(ISSUE)}`;

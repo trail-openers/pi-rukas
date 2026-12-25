@@ -327,5 +327,7 @@ export async function withDraftChecks(
   };
   const why = await read().catch((err: unknown) => (err as Error)?.message ?? String(err));
   const state = why === undefined ? "yes" : pr.failed === true ? "no" : "could-not-verify";
-  return { ...review, ciRead: { head, state, why: why ?? "the draft's checks passed" } };
+  const skipped = pr.skipped?.length ? `; skipped or neutral: ${pr.skipped.join(", ")}` : "";
+  const said = `${why ?? "the draft's checks passed"}${skipped}`;
+  return { ...review, ciRead: { head, state, why: said } };
 }

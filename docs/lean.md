@@ -775,8 +775,11 @@ wins, and `yes` needs all six.
 
 **The checks of an unprepared draft.** That run has no `ci` step. When every other part is `yes`, its review step
 reads the draft's checks with the `ci` step's reader and records the answer (`withDraftChecks` in `lean/ci.ts`).
-It waits at most `budgets.ci.minutes` and stops at the run's deadline; a head with no check after two minutes is
-`could-not-verify`. The PR stays a draft and the run ends as it would.
+It waits at most `budgets.ci.minutes` and stops at the run's deadline. A `yes` needs the same set of checks in two
+reads at least two minutes apart, so a late check is not missed; a head with no check by then is
+`could-not-verify`. Skipped and neutral checks do not count and are named. The PR stays a draft and the run ends as it would.
+
+This `yes` is not the forge's permission to merge: required checks are not read here, and whoever merges must first mark the PR ready and then see `CLEAN` on the same head.
 
 **The merge judge** (`lean-direct-merge-judge.ts`). A check that fails does not say that the failure matters, and
 a finding no check settled can be a real defect. So after a finished review the reviewer's model is asked three
