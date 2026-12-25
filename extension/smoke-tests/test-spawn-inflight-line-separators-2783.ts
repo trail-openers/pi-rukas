@@ -219,7 +219,7 @@ for (const [label, text] of [
   // window over on the stream's `end` — which follows the child's death, itself seconds after the wait
   // below gives up. Sampling `lines` at the moment of the assertion would have the row describe a
   // mid-stream snapshot of a buffer still being clipped, and report that snapshot's numbers.
-  const gluedTail = (await waitForFlushedLine(glued)) ?? "";
+  const gluedTail = (await waitForFlushedLine(glued, CHILD_EXIT_MS * 10)) ?? "";
   assert(
     glued.agentEnds.length === 0,
     `(4) the agent_end GLUED behind a longer-than-bound newline-free run never becomes a line while it is being streamed, so the dispatch never completes and only the backstop ends the child (agentEnds=${String(glued.agentEnds.length)})`,
