@@ -24,14 +24,20 @@ import {
   runProjectSuite,
 } from "./verify-roster-command.ts";
 import { editedTestFiles, runEditedBaseVersions } from "./verify-roster-edited.ts";
-import { failingIdOperands, idAskProblem } from "./verify-roster-ids.ts";
+import { baseFilesFor } from "./verify-roster-ids.ts";
 import { fullTierSatisfiedBy } from "./verify-suite-command.ts";
 import type { VerifyExec, VerifyRosterConfig } from "./verify-types.ts";
 
 /** The three answers to "what did the project's suite do?". `none` is never read as a colour. */
 export type ProjectRosterOutcome =
   | { status: "roster"; record: ProjectRosterRecord }
-  | { status: "red"; reason: string; record?: ProjectRosterRecord }
+  | {
+      status: "red";
+      reason: string;
+      record?: ProjectRosterRecord;
+      /** Head failures the base has no result for: red, and not tests this run broke. */
+      absent?: readonly string[];
+    }
   | { status: "none"; reason: string };
 
 /** Why a roster could not be built — prose for the hand-back, never a verdict. */
@@ -56,12 +62,12 @@ async function runProjectSuiteAtBase(opts: {
   timeoutMs: number;
   command: { bin: string; args: string[]; report: string };
   headTree: string;
-  /** The head run's failing ids, when the base leg may be asked for them by name rather than run whole. */
-  ids?: readonly string[];
+  /** The test files to run (`verify-roster-ids.ts`); absent is the whole suite. */
+  files?: readonly string[];
 }): Promise<SuiteRun> {
   const { exec, repoRoot, baseSha, timeoutMs } = opts;
   const abs = probeWorktreePath(repoRoot, opts.issue, "roster");
-  const run = retargetRosterCommand(opts.command, opts.headTree, abs, opts.ids);
+  const run = retargetRosterCommand(opts.command, opts.headTree, abs, opts.files);
   const hostEnv = verifyHostEnv();
   const remove = () =>
     exec("git", {
@@ -195,9 +201,6 @@ export async function buildProjectRoster(opts: {
 
   const rendered = renderRosterCommand(config, wt);
   if ("reason" in rendered) return none(rendered.reason);
-  // One derived-command check for both questions the base leg asks of its runner: whether the roster is
-  // the derived one this gate knows how to hand node ids to, and whether that runner speaks pytest.
-  const derivedAsk = idAskProblem(config);
 
   const clock = opts.now ?? Date.now;
   const headAt = clock();
@@ -220,16 +223,25 @@ export async function buildProjectRoster(opts: {
   // leaves a base run nothing to decide, and the suite would be paid for twice for two empty sets.
   // The condition is the ACCEPTED run, not a quiet report: a run that handed back still hands back.
   const skipBase = head.failed.length === 0;
-  // THE BASE-LEG NARROWING. Both red arms range over the head's own failing ids, so the base leg can
-  // be asked for exactly those instead of paying the whole suite a second time — but only for the
-  // roster this gate derived from `verify.test`, whose shape it knows takes node ids after the tree.
-  // Any doubt at all (a configured `verify.roster`, a runner that is not pytest, one id the template
-  // cannot express, a failure set the record could not name in full, a command nobody confirmed) runs
-  // the WHOLE suite, so a base verdict is never taken from a partial ask.
-  const whole = skipBase || derivedAsk !== undefined || opts.unconfirmed === true;
-  const narrowed = whole ? undefined : failingIdOperands(headFailed);
+  // THE BASE-LEG NARROWING. Both red arms range over the head's own failing tests, so a derived pytest is
+  // run over their files alone. A command nobody confirmed also gets a file that passed at the head: a
+  // test passing in the base run is the evidence that the command works there.
+  const ask = skipBase
+    ? { files: [] }
+    : await baseFilesFor({
+        exec,
+        repoRoot,
+        wt,
+        baseSha,
+        config,
+        failed: headFailed,
+        passed: opts.unconfirmed === true ? head.passed : [],
+      });
+  if ("reason" in ask) return none(ask.reason);
   const baseAt = clock();
-  const base: SuiteRun = skipBase
+  // No file to run: no head failure, or only failures in files the base does not have.
+  const runBase = ask.files?.length !== 0;
+  const base: SuiteRun = !runBase
     ? { ran: true, passed: [], failed: [] }
     : await runProjectSuiteAtBase({
         exec,
@@ -239,9 +251,9 @@ export async function buildProjectRoster(opts: {
         timeoutMs,
         command: rendered,
         headTree: wt,
-        ...(narrowed === undefined ? {} : { ids: narrowed }),
+        ...ask,
       });
-  if (!skipBase) opts.legSeconds?.({ base: secondsOf(clock, baseAt) });
+  if (runBase) opts.legSeconds?.({ base: secondsOf(clock, baseAt) });
   if (!base.ran) return none(`at the base commit: ${base.reason}`);
   if (opts.unconfirmed === true && !skipBase && base.passed.length === 0)
     return none(
@@ -269,25 +281,33 @@ export async function buildProjectRoster(opts: {
       ? { fullSatisfied: true }
       : {}),
   };
-  const redWith = (reason: string): ProjectRosterOutcome => ({
+  const redWith = (reason: string, absent: readonly string[]): ProjectRosterOutcome => ({
     status: "red",
     reason,
+    absent,
     ...(projectRosterProblem(observed) === undefined ? { record: observed } : {}),
   });
 
   // The base roster is the record of what was already broken. Anything failing at head that the
   // base shows PASSING is this run's regression, and the roster — not the line comparison — is
   // the arbiter.
-  const basePassed = new Set(base.passed);
-  const newlyFailing = headFailed.filter((name) => basePassed.has(name));
-  if (newlyFailing.length > 0) return redWith(newlyFailingReason(newlyFailing, baseSha));
-  // Failing on BOTH sides is the mainline's own and is not charged. A name neither passed nor
-  // failed at base was not observed there, so the base cannot vouch for it and this run owns it.
-  const baseSeen = new Set([...base.failed, ...base.passed]);
-  const unexplained = headFailed.filter((name) => !baseSeen.has(name));
-  if (unexplained.length > 0)
+  const basePassed = new Set(dedupe(base.passed));
+  const baseFailed = new Set(dedupe(base.failed));
+  // A module that cannot be imported is reported by its own name alone, in place of its tests.
+  const passedAtBase = (name: string): boolean =>
+    basePassed.has(name) ||
+    (!baseFailed.has(name) &&
+      !name.includes("::") &&
+      base.passed.some((p) => p.startsWith(`${name}::`) || p.startsWith(`${name}.`)));
+  const newlyFailing = headFailed.filter(passedAtBase);
+  // Failing on BOTH sides is the mainline's own and is not charged. A name the base has no result for is
+  // a new test, or one the base could not collect: the head ships it failing, and did not break it.
+  const absent = headFailed.filter((name) => !passedAtBase(name) && !baseFailed.has(name));
+  if (newlyFailing.length > 0) return redWith(newlyFailingReason(newlyFailing, baseSha), absent);
+  if (absent.length > 0)
     return redWith(
-      `project tests now fail that the base run never ran: ${clip(unexplained)} — the base roster cannot show these were already broken, so this run owns them`,
+      `project tests fail that the base run never ran: ${clip(absent)} — they are new, or could not be collected at ${baseSha.slice(0, 12)}, so this run did not break them, but its head fails them`,
+      absent,
     );
 
   const idle = idleCallerSuite(config, head.passed);

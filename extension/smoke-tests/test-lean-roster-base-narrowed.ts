@@ -1,13 +1,13 @@
 #!/usr/bin/env bun
 /**
- * lean #2893 — the roster's base leg asks the head's failing ids instead of the whole suite.
+ * lean #2893 — the roster's base leg asks for the head's failing files instead of the whole suite.
  *
  * Both red arms of the roster base leg range over the head run's own failing tests, so the base
- * checkout's runner can be asked for exactly those ids in ONE invocation rather than paying the whole
+ * checkout's runner can be asked for exactly their files in ONE invocation rather than paying the whole
  * project suite a second time. Each row below reads what that ask actually carried: its argv, how many
  * times the runner was called in the base tree, the base counts the record holds, and which leg figures
  * name the base run. The rows are the fallbacks too — an explicit `verify.roster`, a runner that is not
- * pytest, an id the template cannot express, a failure set at the names cap — each of which keeps the
+ * pytest, a failure set at the names cap — each of which keeps the
  * whole-suite base leg rather than recording a partial ask.
  *
  * Same harness as the run-counting suite it sits beside: the real `direct` step and the real gate over a
@@ -15,6 +15,7 @@
  */
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import {
+  FAILING_FILE,
   FAILING_ID,
   REPORT_WORD,
   WHOLE_SUITE,
@@ -40,20 +41,13 @@ const { assert, failures } = makeAssert();
     `(narrowed) the base's runner was asked exactly once (${String(r.baseAsk.asks)})`,
   );
   assert(
-    // The ask is the roster's OWN rendered command with the head's node id appended AFTER the tree:
-    // the report flag still leads, the tree still sits before the ids, and the id is the last word —
-    // one invocation carrying every id, and no id where a flag could swallow it.
-    r.baseAsk.argv[0] === "-q" &&
+    // The roster's OWN rendered command, the tree replaced by the file the head's failing test is in: a
+    // tree beside the file would run the whole suite, and the report's name is no node id.
+    r.baseAsk.argv.length === 3 &&
+      r.baseAsk.argv[0] === "-q" &&
       REPORT_WORD.test(r.baseAsk.argv[1] ?? "") &&
-      (r.baseAsk.argv[2] ?? "").endsWith("-base") &&
-      r.baseAsk.argv[r.baseAsk.argv.length - 1] === FAILING_ID &&
-      !(r.baseAsk.argv[1] ?? "").includes("::"),
-    `(narrowed) the ask is the roster's command with the failing node id appended (${JSON.stringify(r.baseAsk.argv)})`,
-  );
-  assert(
-    r.baseAsk.argv.some((w) => REPORT_WORD.test(w)) &&
-      r.baseAsk.argv.some((w) => w.endsWith("-base")),
-    `(narrowed) the ask keeps the roster's own report pair and tree (${JSON.stringify(r.baseAsk.argv)})`,
+      (r.baseAsk.argv[2] ?? "").endsWith(`-base/${FAILING_FILE}`),
+    `(narrowed) the ask is the roster's command over the failing test's file (${JSON.stringify(r.baseAsk.argv)})`,
   );
   const legs = (r.reloaded.legSeconds ?? {}) as Record<string, number>;
   assert(
@@ -85,8 +79,8 @@ const { assert, failures } = makeAssert();
   const r = await gate({
     "roster@head": { ...red, failing: [FAILING_ID] },
     "full@head": red,
-    // The base's report names the suite's OWN cases (`t::a`, `t::b`) rather than the node id it was
-    // handed: what pytest at the base does with an id it never collected. Whole or narrowed, the base
+    // The base's report names the suite's OWN cases (`t::a`, `t::b`) rather than the one in the file it
+    // was handed: a file the base has without that test. Whole or narrowed, the base
     // named no such test, so the verdict is the unexplained arm — `t::b` is the green that keeps the
     // base run a run.
     "roster@base": { ids: true, failing: ["a"] },
@@ -111,7 +105,7 @@ const { assert, failures } = makeAssert();
   );
   assert(
     WHOLE_SUITE(whole.baseAsk.argv),
-    `(explicit roster) no node id reaches the base's argv (${JSON.stringify(whole.baseAsk.argv)})`,
+    `(explicit roster) no test file reaches the base's argv (${JSON.stringify(whole.baseAsk.argv)})`,
   );
   const legs = (whole.reloaded.legSeconds ?? {}) as Record<string, number>;
   assert(
@@ -138,29 +132,16 @@ const { assert, failures } = makeAssert();
   );
 }
 
-// #2893, fallback 3 (an id the template cannot express as an ask): the head run's ONE failing test is
-// named with a name no ask can carry, so the base leg must be the WHOLE suite rather than a partial
-// ask over the ids that could be expressed. The argv is what the row judges: it carries the roster's
-// own report pair and tree, and no node id — a narrowed run would end in one.
+// A failing test whose name fits no tracked file cannot be asked for: a refusal, and no base run.
 {
-  const red = { code: 1, out: "FAILED tests/x.py::a" };
-  const doubtful = await gate({
-    "roster@head": { code: 1, failing: ["a name with spaces"] },
-    "full@head": red,
+  const lost = await gate({
+    "roster@head": { code: 1, failing: ["gen.made_up::a"] },
+    "full@head": { code: 1, out: "FAILED tests/x.py::a" },
   });
   assert(
-    doubtful.runs === "roster@head roster@base fast@head full@head full@head full@base",
-    `(inexpressible id) the base leg runs the whole suite instead of a partial ask (${doubtful.runs})`,
-  );
-  assert(
-    WHOLE_SUITE(doubtful.baseAsk.argv),
-    `(inexpressible id) no partial ask is recorded (${JSON.stringify(doubtful.baseAsk.argv)})`,
-  );
-  assert(
-    doubtful.baseAsk.asks === 1 &&
-      doubtful.baseAsk.argv.some((w) => REPORT_WORD.test(w)) &&
-      doubtful.baseAsk.argv.some((w) => w.endsWith("-base")),
-    `(inexpressible id) the base's ask is the roster's own whole-suite command, once (${JSON.stringify(doubtful.baseAsk.argv)})`,
+    lost.runs === "roster@head fast@head full@head full@head full@base" &&
+      /no tracked file fits the failing test gen\.made_up::a/.test(String(lost.verify.reason)),
+    `(no file for the name) refused, the base not asked (${lost.runs} ${String(lost.verify.reason).slice(0, 200)})`,
   );
 }
 

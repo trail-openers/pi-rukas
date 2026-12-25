@@ -4,111 +4,18 @@
  * head, by a pytest detected at the base commit (`lean/config-detect.ts`). Whatever cannot be compared is
  * `unknown` with its reason, never green.
  *
- * Real git repositories, the real executor and a small pytest that runs the test functions, writes the
- * report with pytest's own names (`tests.test_a::test_x`) and leaves a `__pycache__`, as pytest does.
+ * Real git repositories, the real executor and the stand-in pytest of `lib/lean-pytest-gate.ts`.
  */
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
-import { execp } from "../src/exec.ts";
-import { directVerifyOutcome } from "../src/lean-direct-verify.ts";
-import { loadWorkConfig } from "../src/lean/config.ts";
-import { specifyWorktreePath } from "../src/lean/specify-tree.ts";
-import { withEnv } from "./lib/env-scope.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import { cleanupRoots } from "./lib/lean-review-fixtures.ts";
-import { tempGitRepo, worktreeCommit } from "./lib/lean-spec-intake-fixtures.ts";
+import { bare, cleanupPytest, gate } from "./lib/lean-pytest-gate.ts";
 import { cleanupUnprepared, unpreparedRig } from "./lib/lean-unprepared-rig.ts";
 import { DRAFT } from "./lib/lean-unprepared-text.ts";
 
 const { assert, failures } = makeAssert();
-const bin = mkdtempSync(path.join(tmpdir(), "unprepared-suite-"));
-const log = path.join(bin, "log");
-writeFileSync(
-  path.join(bin, "pytest"),
-  `#!/usr/bin/env python3
-import os, pathlib, re, sys
-args = [a for a in sys.argv[1:] if a != "-q"]
-report = next((a.split("=", 1)[1] for a in args if a.startswith("--junitxml=")), None)
-asked = [a for a in args if not a.startswith("--")]
-open(${JSON.stringify(log)}, "a").write(" ".join([os.environ.get("GH_TOKEN", "-")] + sys.argv[1:]) + "\\n")
-root = pathlib.Path.cwd()
-files = []
-for a in asked:
-    p = root / a
-    if not p.exists():
-        if report: open(report, "w").write("<testsuites/>")
-        sys.exit("ERROR: file or directory not found: " + a)
-    files += [p] if p.is_file() else sorted(p.rglob("test_*.py"))
-cases, bad = [], 0
-sys.path.insert(0, str(root))
-for f in files:
-    if ".worktrees" in f.relative_to(root).parts: continue
-    (f.parent / "__pycache__").mkdir(exist_ok=True)
-    (f.parent / "__pycache__" / "x.pyc").write_text("x")
-    scope = {}
-    exec(f.read_text(), scope)
-    name = ".".join(f.relative_to(root).with_suffix("").parts)
-    for test in [k for k in scope if k.startswith("test_")]:
-        try:
-            scope[test](); inner = ""
-        except AssertionError:
-            inner = "<failure/>"; bad = 1
-        cases.append(f'<testcase classname="{name}" name="{test}">{inner}</testcase>')
-if report: open(report, "w").write("<testsuites>" + "".join(cases) + "</testsuites>")
-sys.exit(bad)
-`,
-);
-chmodSync(path.join(bin, "pytest"), 0o755);
-// A PATH with git and no pytest.
-const bare = path.join(bin, "bare");
-mkdirSync(bare);
-symlinkSync(Bun.which("git") ?? "", path.join(bare, "git"));
-
 const T = "tests/test_a.py";
 const suite = (x: string, y = "True") => `from a import n\ndef test_x():\n    assert ${x}\ndef test_y():\n    assert ${y}\n`;
 const PY = { "pytest.ini": "[pytest]\npythonpath = .\n", "a.py": "n = 1\n", [T]: suite("n == 1") };
-
-/** The gate over `base` and, on the run's branch, `head`; `ran` is one line per runner start. */
-async function gate(
-  base: Record<string, string>,
-  head: Record<string, string>,
-  opts: { prepared?: boolean; env?: Record<string, string>; PATH?: string } = {},
-) {
-  const { dir, cleanup } = tempGitRepo("unprepared-suite");
-  const baseSha = worktreeCommit(dir, { README: "x\n", ...base });
-  const wt = specifyWorktreePath(dir, 7);
-  const branch = "lean/issue-7";
-  await execp("git", { argv: ["worktree", "add", "-q", "-b", branch, wt, baseSha], cwd: dir });
-  worktreeCommit(wt, { note: "the change\n", ...head });
-  rmSync(log, { force: true });
-  try {
-    return await withEnv(
-      { PATH: opts.PATH ?? `${bin}:${process.env.PATH ?? ""}`, GH_TOKEN: "secret", ...opts.env },
-      async () => {
-        const v = await directVerifyOutcome(
-          {
-            repoRoot: dir,
-            issue: 7,
-            run: { branch, baseSha, deadlineMs: undefined, notConfigured: opts.prepared !== true },
-            now: Date.now,
-            reserveMs: 0,
-          },
-          {
-            exec: ((cmd: string, o: object) => execp(cmd, o)) as never,
-            loadConfig: (root, sha) => loadWorkConfig(execp, root, sha),
-            fetchIssueBody: async () => "",
-          },
-        );
-        const { stdout } = await execp("git", { argv: ["status", "--porcelain"], cwd: wt });
-        const ran = existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [];
-        return { v, ran, dirt: stdout, said: `${v.verdict}: ${v.reason}` };
-      },
-    );
-  } finally {
-    cleanup();
-  }
-}
 
 // ── a pytest project ───────────────────────────────────────────────────────────────────────────────
 {
@@ -161,7 +68,7 @@ for (const [label, base, head, opts, says, runs] of [
   assert(runs === 0 || /the project's tests are not verified$/.test(r.v.reason), `${label}: said in words (${r.said})`);
 }
 
-// ── a prepared project: its own command and location, its base asked by node id, no word of detection ──
+// ── a prepared project: its own command and location, no word of detection ──
 {
   const verify = { full: "true", test: "pytest -q {file}", testDir: "tests", testGlob: "test_*.py" };
   const work = { ...PY, ".gitignore": "__pycache__\n", ".pi/work.json": JSON.stringify({ version: 1, verify }) };
@@ -172,8 +79,8 @@ for (const [label, base, head, opts, says, runs] of [
   );
   const broken = await gate(work, { "a.py": "n = 2\n" }, { prepared: true });
   assert(
-    broken.ran[1]?.endsWith(" tests.test_a::test_x") === true && !/detected|not verified/.test(broken.v.reason),
-    `prepared, a broken test: the base is asked for it by name (${broken.ran.join(" | ")} ${broken.said})`,
+    broken.v.verdict === "red" && broken.ran[1]?.endsWith("-base/tests/test_a.py") === true && !/detected/.test(broken.v.reason),
+    `prepared, a broken test: red, the base asked for its file (${broken.ran.join(" | ")} ${broken.said})`,
   );
 }
 
@@ -203,5 +110,5 @@ for (const [label, base, head, opts, says, runs] of [
 
 cleanupUnprepared();
 cleanupRoots();
-rmSync(bin, { recursive: true, force: true });
+cleanupPytest();
 process.exit(failures());

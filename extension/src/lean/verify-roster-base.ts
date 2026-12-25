@@ -67,7 +67,7 @@ export async function undeliveredDeps(
  * at the base answers exit 0 with nothing, and that IS an empty listing, while a bad sha or a broken
  * object store REJECTS and is not "the base had none".
  */
-async function trackedPathsAt(
+export async function trackedPathsAt(
   exec: VerifyExec,
   repoRoot: string,
   sha: string,
