@@ -319,8 +319,8 @@ for (const [label, opts, env, want, where, forge] of [
   );
   const judges = rig.judges();
   assert(
-    judges.length === (opts.finding === undefined ? 0 : 3) && judges.every((a) => a.includes("--no-tools --no-skills --no-context-files")),
-    `(E) ${label}: three judges without tools for a finding (${String(judges.length)} ${judges[0] ?? ""})`,
+    judges.length === (opts.finding === undefined ? 0 : 3) && judges.every((a) => /--no-tools --no-skills --no-context-files --system-prompt You decide one question /.test(a) && !a.includes("--append-system-prompt")),
+    `(E) ${label}: three judges for a finding, started without tools and without the role's prompt (${String(judges.length)} ${judges[0] ?? ""})`,
   );
   assert(r.code === 10 && !rig.forge.read().merged, `(E) ${label}: the run ends as it did (${String(r.code)})`);
   const file = leanStateFile(rig.repoRoot, 7);

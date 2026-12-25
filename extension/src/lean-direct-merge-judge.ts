@@ -32,8 +32,14 @@ const VOTES = 3;
 const MAJORITY = 2;
 const TEXT_MAX = 60_000;
 const CHECK_MAX = 9_000;
-/** The prompt is all the judge sees. */
-const BARE = ["--no-tools", "--no-skills", "--no-context-files"];
+/** The prompt is all the judge sees: a role's prompt makes the model reach for tools instead of deciding. */
+const BARE = [
+  "--no-tools",
+  "--no-skills",
+  "--no-context-files",
+  "--system-prompt",
+  "You decide one question from the text you are given. You have no tools.",
+];
 const MAX_TIMER_MS = 2 ** 31 - 1;
 
 /** The ticket, the diff, the finding and the check go in for each `%s`. The wording is a measured one, but
@@ -99,11 +105,13 @@ export async function judgeHolds(
     if (o.stopped() !== undefined) return undefined;
     const { opts } = o.arm();
     // Counted from here: a child that waits for a free slot must not outlive the step.
-    const bound = Math.min(opts.childBoundMs ?? MAX_TIMER_MS, MAX_TIMER_MS);
+    // The signal alone ends it: a bound or a budget would also send it a note to wrap up and commit.
+    const { childBoundMs, budgetTurns, budgetTokens, ...arms } = opts;
+    const bound = Math.min(childBoundMs ?? MAX_TIMER_MS, MAX_TIMER_MS);
     const signals = [AbortSignal.timeout(bound), ...(opts.signal ? [opts.signal] : [])];
     const result = await deps.dispatch(
       { role: FIXER_ROLE, label: "merge-judge", prompt },
-      { ...opts, signal: AbortSignal.any(signals), extraArgs: BARE },
+      { ...arms, signal: AbortSignal.any(signals), extraArgs: BARE },
     );
     paid.push(dispatchUsageRow(result));
     return voteOf(result);

@@ -776,7 +776,7 @@ wins, and `yes` needs all six.
 **The merge judge** (`lean-direct-merge-judge.ts`). A check that fails does not say that the failure matters, and
 a finding no check settled can be a real defect. So after a finished review the reviewer's model is asked three
 times about each finding, proven or not, whether it would hold the merge for it. Each question is a fresh child
-without tools that sees the ticket, the diff, the finding and its check file. Two equal votes decide; an error, a
+without tools, project files or the prompt of its role; it sees the ticket, the diff, the finding and its check file. Two equal votes decide; an error, a
 cut child or an answer without the `DECISION` line is no vote. What the judge reads is fenced as text to judge, and
 a cut is named there. The children run in parallel under the review
 step's budget and are billed in one `merge-judge` row. The reason tells how many findings a check proved or did not settle.

@@ -43,7 +43,7 @@ async function run(
       findings: [finding("x")],
       checks: new Map([["c.py", Buffer.from("assert n == 1\n")]]),
       stopped: () => undefined,
-      arm: () => ({ opts: bound === undefined ? {} : { childBoundMs: bound }, fired: () => undefined }) as BudgetArms,
+      arm: () => ({ opts: { budgetTurns: 5, childBoundMs: bound ?? 60_000 }, fired: () => undefined }) as BudgetArms,
       rows,
       ...rest,
     },
@@ -91,6 +91,7 @@ for (const [label, votes, want] of [
   );
   assert(prompts.some((p) => p.includes("| third\n```\n\n## The reviewer's check\n(not available)")), "a check file nobody has is named as such");
   assert(got.cut, "and what was judged without its check is not all judged");
+  assert(calls.every(([, o]) => o.childBoundMs === undefined && o.budgetTurns === undefined), "no bound that would tell the judge to wrap up its work");
   assert(calls.every(([s, o]) => s.cwd === undefined && o.extraArgs?.includes("--no-tools") === true), "no judge has tools");
 }
 {

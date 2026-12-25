@@ -439,7 +439,8 @@ export function buildChildArgs(
   // exactly the child the companion exists for. The file's existence is
   // checked before this is called (spawnSpecialistInner, #893 pattern).
   args.push(...childGuardsArgs());
-  args.push("--append-system-prompt", tmpPromptFile);
+  // A caller that states the whole system prompt wants a child without its role's doctrine.
+  if (!extraArgs?.includes("--system-prompt")) args.push("--append-system-prompt", tmpPromptFile);
   // `--exclude-tools` requires a recent Pi (>= 0.83.0); unknown flags exit
   // children immediately (older releases such as the 0.75.x era), so the
   // flag must exist in every Pi at or above the install floor — enforced
