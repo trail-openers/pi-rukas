@@ -83,6 +83,8 @@ export interface DirectCtx {
     baseSha: string;
     /** The host deadline, or `undefined`; it clamps the head's gate (`lean-direct-gate-wall.ts`). */
     deadlineMs: number | undefined;
+    /** The tree holds the work of a visit that never answered. */
+    resumed?: boolean;
     /** The run is unprepared: its gate runs nothing (`lean-unprepared.ts`). */
     notConfigured?: boolean;
   };
@@ -215,7 +217,7 @@ export async function runDirectAttempt(
       );
       rows.push(dispatchUsageRow(result));
       budget.fired(result);
-      return result.ok;
+      return result.ok && result.stopReason !== "length";
     } catch (err) {
       died ??= err as Error;
       traceWarn(
@@ -225,9 +227,10 @@ export async function runDirectAttempt(
     }
   }
 
-  // The first child. Provisioning has put the run's tree at the base, so it starts from there.
+  // The first child. Provisioning has put the run's tree at the base, so it starts from there. A continued
+  // visit has a developer's work on the tree already, so it goes straight to the finisher.
   const brief = { issue: ctx.issue, spec, worktree: wt, ...testRunner, ...issueBody };
-  await child(directPrompt(brief), FIRST_CHILD_TIME_SHARE);
+  if (ctx.run.resumed !== true) await child(directPrompt(brief), FIRST_CHILD_TIME_SHARE);
 
   // The finisher takes over whatever the first child left, when the clock has room for it.
   // It runs whether the first child kept a change, died or was cut: the tree as it stands is what it finishes.

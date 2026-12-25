@@ -8,6 +8,7 @@
  * file (a finisher cut inside a `git stash`). The real handler then runs over the real git tree. No `pi`, no model, no forge.
  */
 import { directDeps, directOutcome, sharedDeadline } from "../src/lean-direct-handler.ts";
+import { DIRECT_FINISHER_LEAD } from "../src/lean-direct-prompt.ts";
 import type { DirectStepDeps } from "../src/lean-direct-step.ts";
 import { leanStepBound } from "../src/lean-step-bound.ts";
 import type { HandlerCtx } from "../src/lean/engine.ts";
@@ -72,6 +73,7 @@ for (const held of ["on the tree", "in a commit", "only on the ref"]) {
   });
 
   /** The step's deps with a seat that writes what the visit says and answers like a real seat. */
+  const prompts: string[] = [];
   const depsWith = (edit: () => void): DirectStepDeps => {
     const d = directDeps(true, repoRoot, ctx());
     return {
@@ -83,6 +85,7 @@ for (const held of ["on the tree", "in a commit", "only on the ref"]) {
           o,
         ) as never,
       dispatch: (async (spec) => {
+        prompts.push(spec.prompt);
         edit();
         return {
           role: spec.role,
@@ -118,11 +121,20 @@ for (const held of ["on the tree", "in a commit", "only on the ref"]) {
     spawnGit(wt, "reset", "--hard", base);
     put(wt, "coverage.xml", "<x/>\n");
   }
+  // The continued visit's child is cut inside a stash as well: the work still ships.
+  prompts.length = 0;
   const second = await withStubForge(ghDir, () =>
     directOutcome(
       ctx(),
-      depsWith(() => {}),
+      depsWith(() => {
+        spawnGit(wt, "stash", "-u");
+        throw new Error("cut");
+      }),
     ),
+  );
+  assert(
+    prompts.length === 1 && prompts[0]?.includes(DIRECT_FINISHER_LEAD) === true,
+    `a continued visit goes straight to the finisher (${String(prompts.length)} dispatched)`,
   );
   assert(
     second.kind === "delivered" &&

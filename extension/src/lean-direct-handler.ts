@@ -72,7 +72,7 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
   // provisioned is not the commit the attempt started from. Provisioning is the one primitive, so a fresh run and a re-entered one get the same tree: created at the base, or an owned
   // leftover reset to it, with the dependency links rebuilt. `allowAheadOfBase` is what makes a tree the
   // previous visit left on the run's branch safe to adopt rather than a directory to refuse.
-  const wt = await provisionTree(deps, ctx, branch);
+  const { wt, resumed } = await provisionTree(deps, ctx, branch);
   // The commit the attempt starts from, read before its child touches anything: a delivered head
   // must DIFFER from it, and a head read afterwards cannot say what the child changed.
   const headBefore = await headSha(deps.exec, wt);
@@ -98,6 +98,7 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
         baseSha: ctx.run.baseSha,
         deadlineMs: ctx.run.deadlineMs,
         notConfigured,
+        resumed,
       },
     },
     // The issue text: `problem` can be one clipped sentence, and the proof reviewer judges by the whole.
@@ -153,7 +154,7 @@ async function provisionTree(
   deps: DirectStepDeps,
   ctx: HandlerCtx,
   branch: string,
-): Promise<string> {
+): Promise<{ wt: string; resumed: boolean }> {
   const { repoRoot, issue } = ctx;
   const { baseSha } = ctx.run;
   const provision = async () => {
@@ -166,10 +167,11 @@ async function provisionTree(
       allowAheadOfBase: true,
       beforeReset: (wt) => saveInterrupted(deps.exec, wt, issue, baseSha),
     });
-    if (await restoreWork(deps.exec, tree.wt, issue, baseSha, branch))
+    const resumed = await restoreWork(deps.exec, tree.wt, issue, baseSha, branch);
+    if (resumed)
       traceWarn(`lean direct #${String(issue)}: continuing the work of an interrupted visit`);
     else await openVisit(deps.exec, tree.wt, issue, baseSha);
-    return tree;
+    return { ...tree, resumed };
   };
   const prepared = await provision().catch((err: unknown) => {
     throw new Error(
@@ -180,7 +182,7 @@ async function provisionTree(
   });
   if (prepared.problem !== undefined)
     traceWarn(`lean direct #${String(ctx.issue)}: tree caveat — ${prepared.problem}`);
-  return prepared.wt;
+  return prepared;
 }
 
 /** The least room each of the two children needs; with less, the first child gets all of it. */
