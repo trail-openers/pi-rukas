@@ -152,7 +152,7 @@ export async function runEditedBaseVersions(opts: {
         // The SAME scrubbed env `runProjectSuite` gives the project's suite. A base version run that
         // inherited the driver's environment could see knobs the real tier never passes, and a
         // verdict it reached under them is not the verdict the project's runner would have reached.
-        limits: { timeoutMs, env: projectCommandEnv() },
+        limits: { timeoutMs, env: projectCommandEnv(process.env, wt) },
       });
       if (proof.kind === "infra")
         return {

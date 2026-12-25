@@ -167,7 +167,7 @@ export async function runTestFile(
     timeout,
     maxBuffer: opts.limits?.maxBuffer ?? TEST_MAX_BUFFER,
     killGroup: true,
-    env: opts.limits?.env ?? projectCommandEnv(),
+    env: opts.limits?.env ?? projectCommandEnv(process.env, opts.wt),
   }).catch((err: unknown) => ({ __err: err }) as never);
   const err = (ran as { __err?: unknown })?.__err;
   if (err === undefined) return { kind: "green", cmd, code: 0, detail: "exited 0 on base" };

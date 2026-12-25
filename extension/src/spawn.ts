@@ -168,10 +168,10 @@ async function spawnSpecialistInner(
   // #2160 — the ONE child-env construction for this spawn site. Its rules and their
   // order are documented by the builder itself (spawn-child-env.ts), which names the
   // child's temp root LAST (#2241), so nothing between here and `spawn()` may write
-  // the env. A second build would hand `spawn()` a different env than the one every
-  // other step adjusted, and would silently undo the forge strip —
+  // the env. A second build would silently undo the forge strip —
   // test-child-forge-credentials.ts pins the call to exactly one occurrence.
-  const childEnv = buildChildEnv(spec.role, permissions, opts.writeFence, tmpDir, spec.failOpen);
+  const [fence, tree] = [opts.writeFence, opts.importsFromCwd ? cwd : undefined];
+  const childEnv = buildChildEnv(spec.role, permissions, fence, tmpDir, spec.failOpen, tree);
   const leadsGroup = leadsProcessGroup(opts.processGroup);
   const child = spawn(invocation.command, invocation.args, {
     cwd,

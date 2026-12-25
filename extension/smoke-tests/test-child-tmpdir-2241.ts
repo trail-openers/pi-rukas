@@ -249,7 +249,7 @@ async function childEnvOf(tag: string, parentEnv: Record<string, string>): Promi
     "canary: the TMPDIR/TMP/TEMP assignments are the LAST writes to childEnv in the builder, so no inherited value wins",
   );
   assert(
-    /const childEnv = buildChildEnv\(\s*spec\.role,\s*permissions,\s*opts\.writeFence,\s*tmpDir,\s*spec\.failOpen\s*\);/.test(
+    /const childEnv = buildChildEnv\(\s*spec\.role,\s*permissions,\s*fence,\s*tmpDir,\s*spec\.failOpen,\s*tree\s*\);/.test(
       src,
     ),
     "canary: spawn.ts builds the child env with the one builder, passing the per-spawn dir",

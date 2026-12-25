@@ -258,7 +258,7 @@ async function runAndRead(
     timeout: opts.timeoutMs,
     maxBuffer: ROSTER_MAX_BUFFER,
     killGroup: true,
-    env: projectCommandEnv(),
+    env: projectCommandEnv(process.env, opts.cwd),
   }).catch((err: unknown) => ({ __err: err }) as never);
   // The executor's contract decides the reading: `execp` RESOLVES only when the child exited 0
   // (with no `code` on the result) and REJECTS otherwise, carrying `code`/`signal`/`killed` and the

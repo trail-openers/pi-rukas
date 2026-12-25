@@ -36,7 +36,8 @@ def parametrize(_, values):
     def mark(f): f.values = values; return f
     return mark
 sys.modules["pytest"] = types.SimpleNamespace(mark=types.SimpleNamespace(parametrize=parametrize))
-sys.path.insert(0, str(cwd))
+ini = cwd / "pytest.ini"
+if (cwd / "conftest.py").exists() or (ini.exists() and "pythonpath" in ini.read_text()): sys.path.insert(0, str(cwd))
 files = []
 for a in [a for a in sys.argv[1:] if not a.startswith("-")]:
     p = cwd / a
@@ -80,11 +81,12 @@ mkdirSync(bare);
 symlinkSync(Bun.which("git") ?? "", path.join(bare, "git"));
 export const cleanupPytest = (): void => rmSync(bin, { recursive: true, force: true });
 
-/** The gate over `base` and, on the run's branch, `head`; `ran` is one line per runner start. */
+/** `setup` prepares the clone before the gate and answers the PATH to run it with.
+ * The gate over `base` and, on the run's branch, `head`; `ran` is one line per runner start. */
 export async function gate(
   base: Record<string, string>,
   head: Record<string, string>,
-  opts: { prepared?: boolean; env?: Record<string, string>; PATH?: string; real?: boolean } = {},
+  opts: { prepared?: boolean; env?: Record<string, string>; PATH?: string; real?: boolean; setup?: (dir: string, wt: string, bin: string) => Promise<string> } = {},
 ) {
   const { dir, cleanup } = tempGitRepo("pytest-gate");
   const baseSha = worktreeCommit(dir, { README: "x\n", ...base });
@@ -94,8 +96,9 @@ export async function gate(
   worktreeCommit(wt, { note: "the change\n", ...head });
   rmSync(log, { force: true });
   try {
+    const PATH = (await opts.setup?.(dir, wt, bin)) ?? opts.PATH;
     return await withEnv(
-      { PATH: opts.PATH ?? (opts.real === true ? process.env.PATH : `${bin}:${process.env.PATH ?? ""}`), GH_TOKEN: "secret", ...opts.env },
+      { PATH: PATH ?? (opts.real === true ? process.env.PATH : `${bin}:${process.env.PATH ?? ""}`), GH_TOKEN: "secret", ...opts.env },
       async () => {
         const v = await directVerifyOutcome(
           {

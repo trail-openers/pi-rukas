@@ -33,6 +33,7 @@
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { FORGE_CONFIG_DIR_VARS, FORGE_TOKEN_VARS } from "./child-forge-env.ts";
+import { importEnv } from "./lean-import-env.ts";
 import { projectHome } from "./lean-project-home.ts";
 import { verifyChildEnv } from "./work-driver-verify-cmd.ts";
 
@@ -173,8 +174,11 @@ export function gitConfigEnv(
   return env;
 }
 
-/** The environment a project command runs with: see the module comment for each rule. */
-export function projectCommandEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+/** The environment a project command started in `tree` runs with: see the module comment for each rule. */
+export function projectCommandEnv(
+  base: NodeJS.ProcessEnv = process.env,
+  tree?: string,
+): NodeJS.ProcessEnv {
   const env = verifyChildEnv(base);
   for (const name of Object.keys(env))
     if (PROJECT_CREDENTIAL_VARS.includes(name) || GIT_CONFIG_PAIR.test(name))
@@ -182,7 +186,8 @@ export function projectCommandEnv(base: NodeJS.ProcessEnv = process.env): NodeJS
   const { home, forge } = projectHome(base);
   Object.assign(env, toolchainHomeEnv(base));
   for (const name of FORGE_CONFIG_DIR_VARS) env[name] = forge;
-  return Object.assign(env, gitConfigEnv(gitResets(base)), {
+  const imports = tree === undefined ? {} : importEnv(tree, base);
+  return Object.assign(env, imports, gitConfigEnv(gitResets(base)), {
     HOME: home,
     XDG_CONFIG_HOME: path.join(home, ".config"),
     GIT_CONFIG_GLOBAL: path.join(home, ".gitconfig"),

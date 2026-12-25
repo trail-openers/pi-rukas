@@ -88,7 +88,7 @@ export async function commandLeg(opts: {
       opts.baseSha,
       opts.exec,
       ms,
-      projectCommandEnv(),
+      projectCommandEnv(process.env, opts.wt),
     ),
   );
   if (!ran.ok) return declined(wanted, ran.why);

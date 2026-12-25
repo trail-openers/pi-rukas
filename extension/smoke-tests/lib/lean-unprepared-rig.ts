@@ -51,6 +51,8 @@ export interface UnpreparedRig {
   ranProject: () => string[];
   /** The kickoff prompts of every child, in order. */
   prompts: () => string[];
+  /** Every child's directory and its `PYTHONPATH`, in order. */
+  imports: () => string[];
   status: () => string;
 }
 
@@ -101,6 +103,7 @@ export async function unpreparedRig(opts: {
       'if [ "$1" = "--version" ]; then echo 0.0.0; exit 0; fi',
       "IFS= read -r KICKOFF",
       'printf "%s\\n" "$KICKOFF" >> "$RIG_DIR/prompts"',
+      'printf "%s\\n" "$PWD ${PYTHONPATH-unset}" >> "$RIG_DIR/imports"',
       'if printf "%s" "$KICKOFF" | grep -qF -e "You implement this issue on your own" -e "You take over and finish it"; then',
       '[ -e "$RIG_DIR/no-edits" ] || { printf "export const a = 2;\\n" > "$PWD/a.ts"; cp -R "$RIG_DIR/also/." "$PWD"; }',
       `printf '%s\\n' '${e2eAgentEndLine("done")}'`,
@@ -154,6 +157,7 @@ export async function unpreparedRig(opts: {
     forge,
     ranProject: () => lines("ran-project"),
     prompts: () => lines("prompts"),
+    imports: () => lines("imports"),
     status: () => git(repoRoot, "status", "--porcelain", "--untracked-files=all"),
     verb: async (argv, over = {}) => {
       const env = { ...base, ...over };

@@ -16,6 +16,6 @@ import { cycleChildOpts } from "../work-cycle-trust.ts";
 
 /** Spread AFTER the caller's own options, so no caller can opt a child out of the stamp; `headless` is
  *  REQUIRED so a dispatch site that drops its run's mode is a compile error. */
-export function leanChildOpts(headless: boolean): { workCycleTrust: boolean } {
-  return cycleChildOpts({ headless });
+export function leanChildOpts(headless: boolean) {
+  return { ...cycleChildOpts({ headless }), importsFromCwd: true };
 }

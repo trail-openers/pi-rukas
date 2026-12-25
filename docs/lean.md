@@ -1011,6 +1011,13 @@ ways to the operator's forge login that a tool finds on its own:
   `user.email` and `init.defaultBranch`, so `~/.git-credentials`, `~/.netrc`, `~/.config/gh`
   and a credential helper there are not where a tool looks. Git over SSH is refused (`GIT_SSH_COMMAND=false`,
   which also overrides a `core.sshCommand`).
+- **Python imports from the command's own tree:** in a tree with a `pyproject.toml`, `setup.py`, `setup.cfg` or a
+  package at its root, `PYTHONPATH` is `<tree>/src` (when that is a directory and no package itself), `<tree>`,
+  then your own value as you wrote it (`extension/src/lean-import-env.ts`). An editable install names the
+  checkout it was made from, so without this a worktree's tests would run that checkout's code. The review's
+  checks and every child of the run get the same. A module at the tree's root hides an installed or standard
+  one of the same name, as under `python -m pytest`; a directory without `__init__.py` does not. Not covered: a
+  package kept in neither place, or an install whose import hook comes before python's own path.
 - **Kept:** `PATH`, `TMPDIR`, the locale, proxies and every other variable. Toolchain caches stay warm: the
   locations that default to your home (`XDG_CACHE_HOME`, `XDG_DATA_HOME`, `PYTHONUSERBASE`, `npm_config_cache`,
   `BUN_INSTALL_CACHE_DIR`, `CARGO_HOME`, `RUSTUP_HOME`, `GOPATH`, `GRADLE_USER_HOME`, and the version managers'

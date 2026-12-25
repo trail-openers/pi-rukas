@@ -123,6 +123,8 @@ const FAKE: Record<string, string> = {
   GIT_CONFIG_COUNT: "1",
   GIT_CONFIG_KEY_0: "http.extraheader",
   GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${SECRET}-header`,
+  // A relative entry of the caller's: it means the directory the command runs in, and stays as written.
+  PYTHONPATH: ".:lib",
 };
 async function withFakeLogin<T>(run: () => Promise<T>): Promise<T> {
   const before = Object.fromEntries(Object.keys(FAKE).map((k) => [k, process.env[k]]));
@@ -168,6 +170,8 @@ put(
 put(path.join(wt, "t", "proof.sh"), `sh ${dump} proof\necho "AssertionError: red"\nexit 1\n`);
 // Each run of the hook records on its own: lean runs it when it makes the tree and when it provisions it.
 put(path.join(wt, ".pi", "worktree-setup"), `sh ${dump} "setup-$$"\n`);
+put(path.join(wt, "pyproject.toml"), "");
+put(path.join(wt, "src", "p.py"), "");
 fixtureGit(wt, "add", "-A");
 fixtureGit(wt, "commit", "-q", "-m", "base");
 const baseSha = fixtureGit(wt, "rev-parse", "HEAD");
@@ -178,7 +182,7 @@ const exec = (cmd: string, o?: Parameters<typeof execp>[1]) => execp(cmd, o ?? {
  * Every rule for one seat's record. A proof check runs in the stricter `proofCheckEnv`: a throwaway TMPDIR
  * and home removed after the run, and no global git identity, so it is not asked to commit.
  */
-function judge(tag: string, opts: { strict?: boolean } = {}): void {
+function judge(tag: string, opts: { strict?: boolean; flat?: boolean; noPython?: boolean } = {}): void {
   const file = path.join(dumps, `${tag}.txt`);
   if (!existsSync(file)) {
     assert(false, `${tag}: the command ran and recorded what it saw`);
@@ -201,6 +205,9 @@ function judge(tag: string, opts: { strict?: boolean } = {}): void {
     opts.strict === true ? (env("TMPDIR") ?? "") !== "" : env("TMPDIR") === tmpMark,
     `${tag}: TMPDIR survives (${env("TMPDIR")})`,
   );
+  const at = env("PWD") ?? "";
+  const imports = opts.noPython === true ? ".:lib" : [...(opts.flat === true ? [] : [`${at}/src`]), at, ".:lib"].join(":");
+  assert(env("PYTHONPATH") === imports, `${tag}: python imports from the command's own tree (${env("PYTHONPATH")} in ${at})`);
   assert(env("HOME") !== realHome, `${tag}: HOME is not the home that holds credentials`);
   for (const name of ["GH_CONFIG_DIR", "GLAB_CONFIG_DIR"]) {
     const dir = env(name);
@@ -269,12 +276,13 @@ await withFakeLogin(() =>
 judge("canary");
 const baseTree = path.join(root, "roster-base");
 mkdirSync(baseTree);
+put(path.join(baseTree, "setup.cfg"), "");
 fixtureGit(baseTree, "init", "-q");
 fixtureGit(baseTree, "commit", "-q", "--allow-empty", "-m", "base");
 await withFakeLogin(() =>
   runHookProvisioning(exec, wt, baseTree, path.join(root, "roster-base-hook.sh")),
 );
-judge("roster-base");
+judge("roster-base", { flat: true });
 
 // ── the direct gate's command leg and a proof review check ─────────────────────────────────────────
 await withFakeLogin(() =>
@@ -367,9 +375,9 @@ assert(
   drove.walk.includes("direct:delivered"),
   `the caller's run reached its gate (${drove.code} ${drove.walk} ${JSON.stringify(drove.run?.steps?.find((s) => s.state === "direct")?.outcome).slice(0, 1200)})`,
 );
-judge("caller-full");
-judge("caller-probe");
-judge("caller-roster");
+judge("caller-full", { noPython: true });
+judge("caller-probe", { noPython: true });
+judge("caller-roster", { noPython: true });
 
 cleanupUnprepared();
 try {

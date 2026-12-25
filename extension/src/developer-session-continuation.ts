@@ -47,6 +47,7 @@ import { childGuardsArgs, preflightChildGuards } from "./child-guards.ts";
 import { stampChildRole } from "./child-role-env.ts";
 import { continuationReplyText, lastAgentEndFinalTurn } from "./continuation-stream.ts";
 import { scrubGitLocation } from "./git-env.ts";
+import { importEnv } from "./lean-import-env.ts";
 import { FIXER_ROLE } from "./lean/step-budget.ts";
 import { resolveModel } from "./models.ts";
 import { getPiInvocation } from "./pi-binary-resolve.ts";
@@ -323,6 +324,7 @@ async function runContinuationChild(
     Reflect.deleteProperty(childEnv, "PI_ENSEMBLE_PERM_SOCKET");
   }
   scrubGitLocation(childEnv);
+  Object.assign(childEnv, importEnv(args.cwd));
   // Same non-interactive git pins the spawn path stacks — a continuation child that reached a
   // credential prompt or an editor would wait for a TTY it does not have.
   childEnv.GIT_EDITOR = "true";

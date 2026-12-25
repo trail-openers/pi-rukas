@@ -31,6 +31,7 @@ import {
 } from "./lean-direct-proof-review-normalise.ts";
 import { runnerCouldNotStart } from "./lean-direct-proof-runner.ts";
 import { redNotAnAssertion } from "./lean-direct-proof-verdict.ts";
+import { importEnv } from "./lean-import-env.ts";
 import { gitConfigEnv, gitResets, toolchainHomeEnv } from "./lean-project-env.ts";
 
 export const PROOF_SEVERITIES = ["CRITICAL", "HIGH", "MEDIUM", "LOW"] as const;
@@ -71,8 +72,7 @@ export interface ProofVerdict {
 
 /** How many times the driver runs each check; every run must be an assertion failure. */
 export const PROOF_RUNS = 3;
-/** One run's wall clock: the hang guard on a single check process, which nothing else ends. There is
- *  no total across runs (#2759 retired a 15-minute guess); the run count is finite. */
+/** One run's wall clock: the hang guard on a single check process, which nothing else ends. */
 export const PROOF_CHECK_TIMEOUT_MS = 3 * 60_000;
 /** The most findings the driver will run; the rest are disclosed unproven. */
 export const PROOF_MAX_FINDINGS = 6;
@@ -285,7 +285,7 @@ async function runOnceTimed(
   try {
     const r = await execp(command, {
       cwd,
-      env,
+      env: { ...env, ...importEnv(cwd) },
       timeout: timeoutMs,
       killGroup: true,
       maxBuffer: OUTPUT_MAX,

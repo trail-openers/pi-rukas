@@ -42,6 +42,7 @@ import { childCodemodeWorkersEnv } from "./child-codemode.ts";
 import { linkWarmJitiCache } from "./child-extension-load.ts";
 import { CHILD_ROLE_ENV, childRoleEnvEnabled, childRoleEnvValue } from "./child-role-env.ts";
 import { scrubGitLocation } from "./git-env.ts";
+import { importEnv } from "./lean-import-env.ts";
 import {
   reviewerScratchHomeEnabled,
   reviewerScratchHomeEnv,
@@ -80,6 +81,7 @@ export function buildChildEnv(
   writeFence?: WriteFence,
   childTmp?: string,
   failOpen?: boolean,
+  importTree?: string,
 ): Record<string, string> {
   // #2160 — the base env comes from the one helper both spawn paths call: it
   // strips a non-ops child's forge tokens, points its config roots at a fresh
@@ -113,6 +115,7 @@ export function buildChildEnv(
   // #1571 — the child works in `cwd`; an inherited GIT_DIR & co. would point
   // its git at another tree (git-env.ts).
   scrubGitLocation(childEnv);
+  if (importTree !== undefined) Object.assign(childEnv, importEnv(importTree));
   // Interactive-git hang prevention (#605). These win over the inherited
   // host env: a child that reaches an editor, sequence editor, terminal
   // prompt, or full-screen pager (git rebase -i, bare git commit, any

@@ -77,7 +77,7 @@ async function canaryReason(
     cwd,
     where: `the lean verify step in ${cwd}`,
     run: exec,
-    env: projectCommandEnv(),
+    env: projectCommandEnv(process.env, cwd),
   });
   return guarded?.failure;
 }
@@ -118,7 +118,7 @@ export async function runTier(
     timeout: timeoutMs,
     maxBuffer: 16 * 1024 * 1024,
     killGroup: true,
-    env: projectCommandEnv(),
+    env: projectCommandEnv(process.env, wt),
   }).catch((err: unknown) => ({ __err: err }) as never);
   const err = (ran as { __err?: unknown })?.__err;
   if (err === undefined) return { kind: "pass" };

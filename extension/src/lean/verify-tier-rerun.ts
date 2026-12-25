@@ -28,7 +28,7 @@ export async function tierRunStream(
     timeout: timeoutMs,
     maxBuffer: 16 * 1024 * 1024,
     killGroup: true,
-    env: projectCommandEnv(),
+    env: projectCommandEnv(process.env, cwd),
   }).catch((err: unknown) => err);
   const e = ran as { stdout?: string; stderr?: string; message?: string } | undefined;
   const stream = [e?.stdout, e?.stderr, e?.message].filter((s) => typeof s === "string").join("\n");
