@@ -885,11 +885,14 @@ verb only, and it is stored when the run is created, so a resume keeps it.
   `directVerify`. Nobody confirmed the command, so it is never landing authority:
   - `red`: a test that passed at the base fails at the head, or one the base never ran fails. The first kind buys
     the one fix round a prepared run gets.
-  - `green`: tests passed at the head, and every failure is one the base has too. With no failure at the head the
-    base is not run; the reason says so, and that a missing or skipped test is not seen.
+  - `green`: tests passed at the head, and every failure is one the base has too. A test that passed at the base
+    and neither passes nor fails at the head (deleted, skipped or not collected) is `unknown`, when the base run named
+    every test. With no failure at the head the base is not run; the reason says so, and that a missing or skipped
+    test is not seen.
   - `unknown`, "not verified" with the reason: no pytest found (a Node test script gives no per-test names), no
-    `test_*.py` at the base, `pytest` not on `PATH`, no readable report, no test passing in the base run, or a run
-    that was cut.
+    `test_*.py` or `*_test.py` at the base, `pytest` not on `PATH`, no readable report, no test passing in the base
+    run, a test that passed at the base and is not run at the head, or a run that was cut. A project that sets
+    `python_files` is compared by pytest's two default names all the same: the setting is not read.
 - **Time.** The gate's clock bounds it: head and base each get at most 30 minutes, or half of what the host's
   deadline (less the room kept for publish and review) or `PI_ENSEMBLE_LEAN_DIRECT_GATE_WALL_MS` leaves. A run
   that is cut is killed, its files are removed and the comparison is `unknown`; the run goes on. The review's

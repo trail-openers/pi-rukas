@@ -289,6 +289,17 @@ export async function buildProjectRoster(opts: {
     return redWith(
       `project tests now fail that the base run never ran: ${clip(unexplained)} — the base roster cannot show these were already broken, so this run owns them`,
     );
+  // A test that passed at the base and neither passes nor fails at the head was skipped, deleted or not
+  // collected there, so nothing judged the head on it. Only a base run that named every test can say so: a
+  // narrowed one names only the failing ids, and a base that was skipped names nothing.
+  if (!skipBase && narrowed === undefined) {
+    const headSeen = new Set([...head.passed, ...head.failed]);
+    const vanished = dedupe(base.passed).filter((name) => !headSeen.has(name));
+    if (vanished.length > 0)
+      return none(
+        `project tests that passed at the base are not run at the head (skipped, deleted or not collected): ${clip(vanished)} — nothing judged the head on them`,
+      );
+  }
 
   const idle = idleCallerSuite(config, head.passed);
   if (idle !== undefined) return none(idle);
