@@ -8,12 +8,13 @@
  * child's work; a first child with no change is finished; a first child's own commit reaches the finisher
  * uncommitted; a child with no source change at all falls through; a spent purse buys no child.
  */
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { execp } from "../src/exec.ts";
+import { DIRECT_FINISHER_LEAD, DIRECT_PROMPT_LEAD } from "../src/lean-direct-prompt.ts";
 import { DIRECT_FELL_EMPTY, runDirectAttempt } from "../src/lean-direct-step.ts";
 import type { DirectStepDeps } from "../src/lean-direct-step.ts";
-import { DIRECT_FINISHER_LEAD, DIRECT_PROMPT_LEAD } from "../src/lean-direct-prompt.ts";
 import { headSha } from "../src/lean/build-git.ts";
 import { MAX_BUILD_ATTEMPTS } from "../src/lean/machine.ts";
 import { parsePiSpec, renderPiSpec } from "../src/lean/spec.ts";
@@ -22,8 +23,8 @@ import { ensureSpecifyWorktreeWithProvision, specifyBranch } from "../src/lean/s
 import type { DispatchResult, DispatchSpec } from "../src/types.ts";
 import { withEnv } from "./lib/env-scope.ts";
 import { onGitEnv, spawnGit } from "./lib/lean-direct-git.ts";
-import { originRepo } from "./lib/lean-seed-fixtures.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
+import { originRepo } from "./lib/lean-seed-fixtures.ts";
 
 const { assert: check, failures } = makeAssert();
 const ISSUE = 2777;
@@ -37,6 +38,8 @@ interface Child {
   throws?: boolean;
   /** The child commits its own work, against its brief. */
   commits?: boolean;
+  /** The child plants an fsmonitor program and an index hook in the repository; each writes this file. */
+  plants?: string;
 }
 
 /** The first child, then the finisher. */
@@ -56,6 +59,8 @@ interface Visit {
   cleanAtDispatch: boolean;
   /** What the finisher found in the tree when it was dispatched: the first child's work, uncommitted. */
   finisherSaw?: { status: string; diffHead: string };
+  /** A program the first child planted ran in the parent's git calls between the two children. */
+  plantRan?: boolean;
 }
 
 const answer = (ok: boolean): DispatchResult =>
@@ -114,6 +119,12 @@ async function visit(
           spawnGit(cwd, "status", "--porcelain") === "" &&
           spawnGit(cwd, "rev-parse", "HEAD") === headBefore;
       } else {
+        if (script.first.plants !== undefined) {
+          // Read before this harness's own git calls, which carry no guard, and disarmed for them.
+          record.plantRan = existsSync(script.first.plants);
+          spawnGit(cwd, "config", "--unset", "core.fsmonitor");
+          spawnGit(cwd, "config", "--unset", "core.hooksPath");
+        }
         record.finisherSaw = {
           status: spawnGit(cwd, "status", "--porcelain"),
           diffHead: spawnGit(cwd, "diff", "--name-only", "HEAD"),
@@ -124,6 +135,12 @@ async function visit(
       if (child.commits === true) {
         spawnGit(cwd, "add", "-A");
         spawnGit(cwd, "commit", "-q", "-m", "its own commit");
+      }
+      if (child.plants !== undefined) {
+        const program = path.join(path.dirname(child.plants), "post-index-change");
+        writeFileSync(program, `#!/bin/sh\ntouch '${child.plants}'\n`, { mode: 0o755 });
+        spawnGit(cwd, "config", "core.hooksPath", path.dirname(child.plants));
+        spawnGit(cwd, "config", "core.fsmonitor", program);
       }
       if (child.throws === true) throw new Error("the child died");
       return answer(true);
@@ -250,6 +267,26 @@ await withEnv(onGitEnv(), async () => {
         `(4) and its work ships (${v.kind})`,
       );
     } finally {
+      repo.dispose();
+    }
+  }
+
+  // (4b) The first child plants programs git would run: the parent's git calls run neither.
+  {
+    const repo = originRepo({ files: { "src/a.ts": "export const a = 1;\n" } });
+    const planted = mkdtempSync(path.join(tmpdir(), "lean-direct-plant-"));
+    try {
+      const base = spawnGit(repo.repoRoot, "rev-parse", "HEAD");
+      const v = await visit(repo.repoRoot, base, {
+        first: {
+          writes: { "src/own.ts": "export const own = 1;\n" },
+          commits: true,
+          plants: path.join(planted, "ran"),
+        },
+      });
+      check(v.plantRan === false, "(4b) a hook or fsmonitor the first child planted never runs");
+    } finally {
+      rmSync(planted, { recursive: true, force: true });
       repo.dispose();
     }
   }

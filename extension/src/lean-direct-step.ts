@@ -25,6 +25,7 @@ import type { BuildDispatch } from "./lean/build-types.ts";
 import type { BuildExec } from "./lean/build-types.ts";
 import type { ensureSpecifyWorktreeWithProvision } from "./lean/specify-tree.ts";
 import { type BudgetArms, type DispatchUsageRow, dispatchUsageRow } from "./lean/step-budget.ts";
+import { NO_HOOKS } from "./lean/submodule-reads.ts";
 import { trace } from "./trace.ts";
 import type { WriteFence } from "./write-fence-contract.ts";
 
@@ -255,7 +256,12 @@ export async function runDirectAttempt(
    *  and `git status` show all of it. The fold reads the tree either way. */
   async function keepUncommitted(): Promise<void> {
     const git = (argv: string[]) =>
-      deps.exec("git", { argv, cwd: wt, timeout: 30_000, maxBuffer: 1024 * 1024 });
+      deps.exec("git", {
+        argv: [...NO_HOOKS, ...argv],
+        cwd: wt,
+        timeout: 30_000,
+        maxBuffer: 1024 * 1024,
+      });
     const head = await readHead();
     // Only a commit ON TOP of the base is undone. A history the child rewrote is left as it is: the fold
     // refuses it and falls through, as it does for any rewritten branch.
@@ -278,7 +284,7 @@ export async function runDirectAttempt(
   function readHead(): Promise<string> {
     return deps
       .exec("git", {
-        argv: ["rev-parse", "HEAD"],
+        argv: [...NO_HOOKS, "rev-parse", "HEAD"],
         cwd: wt,
         timeout: 30_000,
         maxBuffer: 1024 * 1024,
