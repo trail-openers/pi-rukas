@@ -170,6 +170,8 @@ export async function ensureSpecifyWorktreeWithProvision(
     fromRef: string;
     branch: string;
     allowAheadOfBase?: boolean;
+    /** Called on a leftover tree once it is proven the run's own, before the reset takes what it holds. */
+    beforeReset?: (wt: string) => Promise<void>;
     /** Threaded to the reset's submodule re-initialisation; observation only, never a product call. */
     beforeSubmoduleInit?: (wt: string) => void | Promise<void>;
   },
@@ -187,6 +189,7 @@ export async function ensureSpecifyWorktreeWithProvision(
       branch: opts.branch,
       allowAheadOfBase: opts.allowAheadOfBase,
     });
+    await opts.beforeReset?.(wt);
     // The reset cleans WITHOUT exemptions — `clean -fdx` takes the dependency links AND the submodule
     // contents — and provisioning rebuilds the links. One code path for a created and a leftover tree.
     const notes = await resetWorktreeToBase(

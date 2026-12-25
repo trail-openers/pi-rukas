@@ -5,7 +5,6 @@
  * It is put back when the work would otherwise be lost, and dropped when the step has answered, so a ref that
  * exists always belongs to a visit that was cut.
  */
-import { realpathSync } from "node:fs";
 import type { ExecFn } from "../worktree.ts";
 import { SpecifyResetError, gitQuiet } from "./specify-reset.ts";
 
@@ -14,16 +13,6 @@ const refOf = (issue: number): string => `refs/pi-rukas/lean-keep/lean-${String(
 /** One git call's output, or `undefined` when git refused. */
 async function read(exec: ExecFn, wt: string, argv: string[]): Promise<string | undefined> {
   return (await gitQuiet(exec, wt, argv, { timeout: 60_000 }))?.stdout.trim();
-}
-
-/** Is `wt` the top of a git worktree? A plain directory would answer for the repository around it. */
-async function isTree(exec: ExecFn, wt: string): Promise<boolean> {
-  const top = await read(exec, wt, ["rev-parse", "--show-toplevel"]);
-  try {
-    return top !== undefined && realpathSync(top) === realpathSync(wt);
-  } catch {
-    return false;
-  }
 }
 
 /** Stage everything on the tree and save it on the ref, as a child of `base`. Throws when it could not. */
@@ -38,9 +27,8 @@ export async function keepWork(exec: ExecFn, wt: string, issue: number, base: st
     throw new SpecifyResetError(`could not save the uncommitted work of ${wt}`);
 }
 
-/** Before a re-entry resets `wt`: save what a killed visit left uncommitted there. */
+/** Before a re-entry resets `wt`, a tree proven the run's own: save what a killed visit left uncommitted. */
 export async function keepInterrupted(exec: ExecFn, wt: string, issue: number, base: string) {
-  if (!(await isTree(exec, wt))) return;
   const status = await read(exec, wt, ["status", "--porcelain"]);
   if (status === undefined) throw new SpecifyResetError(`could not read the state of ${wt}`);
   if (status !== "") await keepWork(exec, wt, issue, base);

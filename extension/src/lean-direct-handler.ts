@@ -39,11 +39,7 @@ import { dropWork, keepInterrupted, restoreWork } from "./lean/keep-work.ts";
 import { MAX_BUILD_ATTEMPTS } from "./lean/machine.ts";
 import { rereadSpec } from "./lean/spec-for.ts";
 import { SpecifyResetError } from "./lean/specify-reset.ts";
-import {
-  ensureSpecifyWorktreeWithProvision,
-  specifyBranch,
-  specifyWorktreePath,
-} from "./lean/specify-tree.ts";
+import { ensureSpecifyWorktreeWithProvision, specifyBranch } from "./lean/specify-tree.ts";
 import type { Outcome } from "./lean/state.ts";
 import { spawnSpecialist } from "./spawn.ts";
 import { traceWarn } from "./trace.ts";
@@ -157,14 +153,14 @@ async function provisionTree(
   const { repoRoot, issue } = ctx;
   const { baseSha } = ctx.run;
   const provision = async () => {
-    // A killed visit left its work uncommitted, and the reset below would take it: save it, then put it back.
-    await keepInterrupted(deps.exec, specifyWorktreePath(repoRoot, issue), issue, baseSha);
+    // A killed visit left its work uncommitted, and the reset would take it: save it, then put it back.
     const tree = await deps.ensureTree({
       repoRoot,
       issue,
       fromRef: baseSha,
       branch,
       allowAheadOfBase: true,
+      beforeReset: (wt) => keepInterrupted(deps.exec, wt, issue, baseSha),
     });
     if (await restoreWork(deps.exec, tree.wt, issue, baseSha, branch))
       traceWarn(`lean direct #${String(issue)}: continuing the work of an interrupted visit`);
