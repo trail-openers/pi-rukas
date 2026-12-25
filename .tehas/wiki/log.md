@@ -116,3 +116,10 @@ Unknown:
 - why: issue #3097, review. Once the image's install succeeds it registers the bundle, and pi then exited at startup on that import.
 - tests: `test-child-extension-load.ts` fails on a bundle import pi does not supply. `test-install-in-place.ts` now fails when the image's install step discards the installer's exit status. Both observed red on a mutant.
 - docs: docs/troubleshooting.md (the load failure, and the `--edge` line).
+
+## [2026-12-25] a PR that waits only for an approval is left to a person | trail-openers/pi-rukas lean
+
+- what: `ci` no longer counts GitHub's `BLOCKED` as red when every check the target branch requires is among the passing rows. `land` asks the same again and leaves the merge to a person, granted or not, so the run ends `awaiting-human-merge` with `prState: ready`. A required check without a row, a rule no row answers for and an unreadable answer stay red.
+- why: issue #3137. A certified run whose PR lacked only an approval was handed back as a failed verify.
+- tests: `test-lean-ci-blocked.ts` (the evidence), `test-lean-blocked-pr-state.ts` (the whole run).
+- docs: docs/lean.md, docs/headless.md.

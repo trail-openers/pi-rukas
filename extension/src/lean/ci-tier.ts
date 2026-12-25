@@ -10,7 +10,7 @@ import { ghJsonUnsupportedReason, isGhNoChecks } from "../gh-json-unsupported.ts
 import { projectCommandEnv } from "../lean-project-env.ts";
 import { verifyHostEnv } from "../work-driver-verify-cmd.ts";
 import type { CiDeps } from "./ci-deps.ts";
-import { ghReads } from "./ci-deps.ts";
+import { RULES_PAGE, ghReads, ghRequiredReads } from "./ci-deps.ts";
 import { glRead, glRowGrade } from "./ci-forge-gl.ts";
 import type { GlForge } from "./ci-forge-gl.ts";
 import { CI_POLL_MS } from "./ci-poll.ts";
@@ -108,6 +108,8 @@ interface ForgeRead {
   mergeStateStatus: string;
   /** The PR head this verdict was observed at. */
   prHead: string | undefined;
+  /** The branch the PR merges into, as GitHub named it. Undefined on GitLab, which nothing asks it of. */
+  base?: unknown;
   /** The check rows, or `undefined` when the reply was not an array. */
   rows: { name?: unknown; state?: unknown; bucket?: unknown; blocking?: unknown }[] | undefined;
   /** The composition's own words for a GitLab verdict — every field it read.
@@ -236,7 +238,7 @@ async function readForge(
   const view = json(
     await cli(deps, repoRoot, reads.view, "could not read the PR state"),
     "could not read the PR state",
-  ) as { mergeStateStatus?: unknown; state?: unknown; headRefOid?: unknown };
+  ) as { mergeStateStatus?: unknown; state?: unknown; headRefOid?: unknown; baseRefName?: unknown };
   const rows = json(
     await cli(deps, repoRoot, reads.checks, "could not read the PR's checks", [
       GH_CHECKS_PENDING_EXIT,
@@ -247,8 +249,69 @@ async function readForge(
     state: view.state,
     mergeStateStatus: typeof view.mergeStateStatus === "string" ? view.mergeStateStatus : "",
     prHead: typeof view.headRefOid === "string" ? view.headRefOid : undefined,
+    base: view.baseRefName,
     rows: Array.isArray(rows) ? (rows as ForgeRead["rows"]) : undefined,
   };
+}
+
+/** The ruleset rules no check answers for. Any other rule may want a verdict that `gh pr checks` has no row
+ *  for (a required workflow, code scanning, a deployment, a rule this list has never seen). */
+const RULES_WITHOUT_CHECKS =
+  /^(creation|update|deletion|non_fast_forward|required_linear_history|required_signatures|pull_request|merge_queue|copilot_code_review|repository_\w+|\w+_pattern)$/;
+
+/** One rule of the rules endpoint, as far as {@link requiredCheckGap} reads it. */
+interface RulesetRule {
+  type?: unknown;
+  parameters?: { required_status_checks?: unknown } | null;
+}
+
+/**
+ * Why a BLOCKED PR whose every row passed may still lack a check, or `undefined` when every check its target
+ * branch requires is among those rows.
+ *
+ * GitHub says BLOCKED for an approval nobody gave and for a required check that never reported, and a check
+ * that never reported has no row to grade. So the required names are read and looked for: a name without a
+ * row, a rule no row can answer for, and a read that did not answer are each a reason.
+ */
+async function requiredCheckGap(
+  deps: CiDeps,
+  repoRoot: string,
+  base: unknown,
+  rows: NonNullable<ForgeRead["rows"]>,
+): Promise<string | undefined> {
+  if (typeof base !== "string" || base === "")
+    return "the forge named no target branch, so its required checks are not known";
+  const why = `the checks ${oneLine(base, HANDBACK_NAME_CHARS)} requires could not be read`;
+  const reads = ghRequiredReads(base);
+  let branch: { protection?: { required_status_checks?: { contexts?: unknown } } } | null;
+  let rules: unknown;
+  try {
+    branch = json(await cli(deps, repoRoot, reads.branch, why), why) as typeof branch;
+    rules = json(await cli(deps, repoRoot, reads.rules, why), why);
+  } catch (err) {
+    return (err as Error).message;
+  }
+  const required: unknown = branch?.protection?.required_status_checks?.contexts;
+  // A full page may not be the whole list.
+  if (!Array.isArray(required) || !Array.isArray(rules) || rules.length >= RULES_PAGE) return why;
+  const names: unknown[] = [...required];
+  for (const rule of rules as (RulesetRule | null)[]) {
+    const type = String(rule?.type);
+    if (type === "required_status_checks") {
+      const checks = rule?.parameters?.required_status_checks;
+      if (!Array.isArray(checks)) return why;
+      names.push(...checks.map((c: { context?: unknown } | null) => c?.context));
+    } else if (!RULES_WITHOUT_CHECKS.test(type))
+      return `the rule ${oneLine(type, HANDBACK_NAME_CHARS)} may want a verdict no row shows`;
+  }
+  const missing = names.filter(
+    (name) => typeof name !== "string" || !rows.some((row) => row.name === name),
+  );
+  if (missing.length === 0) return undefined;
+  const shown = missing
+    .slice(0, HANDBACK_NAMES)
+    .map((name) => oneLine(String(name), HANDBACK_NAME_CHARS));
+  return `required checks not reported: ${shown.join(", ")}`;
 }
 
 /**
@@ -280,6 +343,10 @@ async function readForge(
  *     nobody can act on);
  *   - a DIRTY readiness is a verdict, not a wait: red, quoting the composition's detail, because the value
  *     that blocked the merge (`not_approved`, `need_rebase`, …) is the actionable part of the refusal.
+ *
+ * `undefined` says no check stands against the head, NOT that the forge would merge it: a GitHub `BLOCKED`
+ * that {@link requiredCheckGap} explains by no check is about something a person gives, such as an approval.
+ * `land` reads the forge again and merges on `CLEAN` alone.
  */
 export async function checksRedReason(
   deps: CiDeps,
@@ -351,10 +418,13 @@ export async function checksRedReason(
     }
     // Every row terminal and none failed: the forge's own word is the last authority, since it encodes
     // the repo's branch protection.
-    if (read.mergeStateStatus !== "CLEAN")
-      return `mergeStateStatus is ${read.mergeStateStatus === "" ? "unreadable" : read.mergeStateStatus}${
-        read.detail === undefined || read.detail === "" ? "" : ` (${read.detail})`
-      }`;
-    return undefined;
+    if (read.mergeStateStatus === "CLEAN") return undefined;
+    const blocked = !gitlab && read.mergeStateStatus === "BLOCKED";
+    const detail = blocked
+      ? await requiredCheckGap(deps, repoRoot, read.base, read.rows)
+      : read.detail;
+    if (blocked && detail === undefined) return undefined;
+    const word = read.mergeStateStatus === "" ? "unreadable" : read.mergeStateStatus;
+    return `mergeStateStatus is ${word}${detail ? ` (${detail})` : ""}`;
   }
 }
