@@ -4,19 +4,21 @@ import type { DirectFellCause, DirectFoldOutcome } from "./lean-direct-fell-fold
 import { directSourceRoots, directTestFileProblem } from "./lean-direct-fold.ts";
 import { directGateFixPrompt, directGateFixSkip } from "./lean-direct-gate-fix-prompt.ts";
 import { directGateReserveMs, gateClock, gateWasCut } from "./lean-direct-gate-wall.ts";
-import { directPrompt } from "./lean-direct-prompt.ts";
+import { directFinisherPrompt, directPrompt } from "./lean-direct-prompt.ts";
 import { directVerifyDeps, directVerifyOutcome } from "./lean-direct-verify.ts";
 import type { DirectVerify } from "./lean-direct-verify.ts";
 /**
- * lean-direct-step — the `direct` step: one developer child, one fold, one telemetry gate.
+ * lean-direct-step — the `direct` step: a first developer child, a finisher, one fold, one telemetry gate.
  *
- * One developer child works in the run's own worktree, which provisioning has put at the base. Whatever
- * its tree holds afterwards is folded under the source-only rule (`lean-direct-fold.ts`), then judged by
- * the telemetry gate, and one gate-fix round may follow a red the roster can name.
+ * Two developer children work in the run's own worktree, which provisioning has put at the base: the first
+ * from the brief, then a finisher that takes over whatever the first left (`lean-direct-prompt.ts`). The
+ * finisher runs when the purse and the clock have room, even after a first child that died or was cut. The
+ * tree as it stands is folded once, after both, under the source-only rule (`lean-direct-fold.ts`), then
+ * judged by the telemetry gate, and one gate-fix round may follow a red the roster can name.
  *
- * The verdict is `delivered` (the fold made a commit) or `fell-through` (the child kept no source change).
+ * The verdict is `delivered` (the fold made a commit) or `fell-through` (neither child kept a source change).
  * A child that died with work on its tree still counts. The visit bills one build round, at the edge that
- * entered `direct`; the child here is not billed again.
+ * entered `direct`; the children here are not billed again.
  */
 import { changedSet } from "./lean/build-git.ts";
 import type { BuildDispatch } from "./lean/build-types.ts";
@@ -55,6 +57,13 @@ export const DIRECT_FELL_CONFIG = "the project config could not be read at the r
  */
 export const DIRECT_GATE_FIX_ROUNDS = 1;
 
+/**
+ * The share of the time to the host's deadline the first child may take, so the finisher has the rest.
+ * Without it one child's bound (its minutes row, or the whole room the deadline leaves) can take the
+ * time the finisher needs, and the finisher would never run.
+ */
+export const FIRST_CHILD_TIME_SHARE = 0.6;
+
 /** The slice of the engine's handler context this step reads: the run, the repo and git. */
 export interface DirectCtx {
   repoRoot: string;
@@ -84,8 +93,9 @@ export interface DirectStepDeps {
   /** Reads the run's base-commit config ONCE per visit: the runner to quote, the protected globs
    *  to hand the fold, and the project's test location for the source-only rule. */
   configure: () => Promise<DirectConfig>;
-  /** Builds the arms the child is bought with, from the config row `configure` returned. */
-  arm: (row: DirectConfig["buildRow"]) => BudgetArms;
+  /** Builds the arms a child is bought with, from the config row `configure` returned; `share` is the part
+   *  of the time to the host's deadline it may take. */
+  arm: (row: DirectConfig["buildRow"], share?: number) => BudgetArms;
 
   /** Rounds the table has already billed (`run.counters.buildAttempts`). */
   buildAttempts: number;
@@ -183,8 +193,8 @@ export async function runDirectAttempt(
 
   /** One developer child in the run's own tree. A child that throws died without an answer; what it
    *  left on the tree is still folded. */
-  async function child(prompt: string): Promise<void> {
-    const budget = deps.arm(cfg.buildRow);
+  async function child(prompt: string, share?: number): Promise<void> {
+    const budget = deps.arm(cfg.buildRow, share);
     try {
       const result = await deps.dispatch(
         { role: "developer", prompt, cwd: wt },
@@ -200,8 +210,16 @@ export async function runDirectAttempt(
     }
   }
 
-  // The one child. Provisioning has put the run's tree at the base, so it starts from there.
-  await child(directPrompt({ issue: ctx.issue, spec, worktree: wt, ...testRunner, ...issueBody }));
+  // The first child. Provisioning has put the run's tree at the base, so it starts from there.
+  const brief = { issue: ctx.issue, spec, worktree: wt, ...testRunner, ...issueBody };
+  await child(directPrompt(brief), FIRST_CHILD_TIME_SHARE);
+
+  // The finisher takes over whatever the first child left, when the purse and the clock have room for it.
+  // It runs whether the first child kept a change, died or was cut: the tree as it stands is what it finishes.
+  if (deps.buildAttempts < deps.maxBuildAttempts && childRoom() > 0) {
+    await keepUncommitted();
+    await child(directFinisherPrompt(brief));
+  } else trace("lean/direct: no finisher — the purse or the clock has no room for a second child");
 
   /** Fold the run's tree into one commit on `at`, with the non-test reading the cause needs. */
   async function foldAt(
@@ -223,6 +241,37 @@ export async function runDirectAttempt(
       nonTestFilesChanged: nonTest,
       ...(recordCause === undefined ? {} : { recordCause }),
     });
+  }
+
+  /** The room a child may still take: the host deadline less what the gate and the handback keep. */
+  function childRoom(): number {
+    const { deadlineMs } = ctx.run;
+    if (deadlineMs === undefined) return Number.POSITIVE_INFINITY;
+    return deadlineMs - ctx.now() - directGateReserveMs(deadlineMs, ctx.now());
+  }
+
+  /** The finisher reads the first child's work as uncommitted: a first child that committed its own work
+   *  has its branch put back at the base, and every change — new files too — is staged, so `git diff HEAD`
+   *  and `git status` show all of it. The fold reads the tree either way. */
+  async function keepUncommitted(): Promise<void> {
+    const git = (argv: string[]) =>
+      deps.exec("git", { argv, cwd: wt, timeout: 30_000, maxBuffer: 1024 * 1024 });
+    const head = await readHead();
+    // Only a commit ON TOP of the base is undone. A history the child rewrote is left as it is: the fold
+    // refuses it and falls through, as it does for any rewritten branch.
+    const onBase = await git(["merge-base", "--is-ancestor", headBefore, "HEAD"]).then(
+      () => true,
+      () => false,
+    );
+    if (head !== "" && head !== headBefore && onBase)
+      await git(["reset", "-q", "--soft", headBefore]).catch((err: unknown) =>
+        trace(
+          `lean/direct: the first child's commit could not be undone (${(err as Error).message})`,
+        ),
+      );
+    await git(["add", "-A", "--"]).catch((err: unknown) =>
+      trace(`lean/direct: the first child's work could not be staged (${(err as Error).message})`),
+    );
   }
 
   /** The commit the branch holds, or `""` when git would not say. */

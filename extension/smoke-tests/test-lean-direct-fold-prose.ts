@@ -14,6 +14,7 @@
 import { directTestFileProblem } from "../src/lean-direct-fold.ts";
 import { directDeps, directOutcome } from "../src/lean-direct-handler.ts";
 import type { DirectStepDeps } from "../src/lean-direct-step.ts";
+import { DIRECT_FINISHER_LEAD } from "../src/lean-direct-prompt.ts";
 import type { HandlerCtx } from "../src/lean/engine.ts";
 import {
   ensureSpecifyWorktreeWithProvision,
@@ -210,9 +211,12 @@ async function runWriting(
     exec: exec as never,
     ensureTree: (o) => ensureSpecifyWorktreeWithProvision(exec as never, o) as never,
     dispatch: (async (spec) => {
-      put(spec.cwd as string, rel, "# Audit\n\nProse.\n");
-      // The history rewrite is the step's own seat's: only the run's tree is the run's branch.
-      if (spec.cwd === specifyWorktreePath(repoRoot, ISSUE)) then(spec.cwd as string);
+      // The first child writes; the finisher, which takes over its tree, changes nothing here.
+      if (!spec.prompt.includes(DIRECT_FINISHER_LEAD)) {
+        put(spec.cwd as string, rel, "# Audit\n\nProse.\n");
+        // The history rewrite is the step's own seat's: only the run's tree is the run's branch.
+        if (spec.cwd === specifyWorktreePath(repoRoot, ISSUE)) then(spec.cwd as string);
+      }
       return {
         role: spec.role,
         ok: true,

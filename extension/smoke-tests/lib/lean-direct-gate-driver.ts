@@ -96,9 +96,9 @@ export async function driveMutant(o: {
   };
 }
 
-/** The attempt's one child takes the attempt's hand. */
+/** The attempt's first child takes the attempt's hand; the finisher, which follows it, changes nothing. */
 function attemptChildren(hand: ChildTurn): ChildTurn[] {
-  return [hand];
+  return [hand, {}];
 }
 
 /**

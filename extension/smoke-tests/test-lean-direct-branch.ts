@@ -165,8 +165,8 @@ function spawnStatus(cwd: string, ...args: string[]): number {
   const outcome = await withStubForge(ghDir, () => directOutcome(ctx(""), deps()));
   assert(outcome.kind === "delivered", `(1) a run.branch of "" DELIVERS (${outcome.kind})`);
   assert(
-    seats.length === 1,
-    `(1) one developer child was dispatched (recorded ${String(seats.length)})`,
+    seats.length === 2,
+    `(1) the developer child and its finisher were dispatched (recorded ${String(seats.length)})`,
   );
   assert(
     seats.at(-1)?.cwd === wt,

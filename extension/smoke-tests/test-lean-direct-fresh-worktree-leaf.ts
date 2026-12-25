@@ -44,8 +44,8 @@ try {
   assert(existsSync(c.wt), "(leaf) the production provisioning created the directory");
   // The one child ran in the tree the step made.
   assert(
-    c.cwds.length === 1 && c.cwds.at(-1) === c.wt,
-    `(leaf) the final child was dispatched INTO the tree the step made (${String(c.cwds.at(-1))})`,
+    c.cwds.length === 2 && c.cwds.every((d) => d === c.wt),
+    `(leaf) the children were dispatched INTO the tree the step made (${JSON.stringify(c.cwds)})`,
   );
   const at = existsSync(c.wt) ? await headOf(c.wt) : "";
   assert(

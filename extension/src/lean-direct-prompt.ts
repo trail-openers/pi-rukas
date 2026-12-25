@@ -21,8 +21,11 @@ export const DIRECT_TESTS_RULE =
   "**Tests are welcome.** Write them in the project's test directory and in its own style. The fold reverts every test file you wrote, so they check your change but do not ship.";
 
 /** The prompt's first line, so a harness and a test can name the child without paraphrasing it. */
-export const DIRECT_PROMPT_LEAD =
-  "You implement this issue on your own. Nobody checks it after you.";
+export const DIRECT_PROMPT_LEAD = "You implement this issue on your own.";
+
+/** The finisher's lead: a second child takes over the first child's uncommitted tree and finishes it. */
+export const DIRECT_FINISHER_LEAD =
+  "A developer has worked on the issue below. Their work is in the current directory, uncommitted (`git status` and `git diff HEAD` show it). Nobody has checked it, and their word that something is out of scope does not count. You take over and finish it. List every requirement of the issue and run the code for each one. Then look for what the developer left broken, following the rules below. Finish what is missing and repair what is wrong. If everything is there and works, change nothing and say so.";
 
 export const DIRECT_ISSUE_LEAD =
   "The issue text below is what the acceptance criteria summarise. Where the criteria are silent it states what to build.";
@@ -66,8 +69,17 @@ export interface DirectPromptOpts {
 }
 
 export function directPrompt(opts: DirectPromptOpts): string {
+  return directBrief(DIRECT_PROMPT_LEAD, opts);
+}
+
+/** The finisher's brief: the same issue, runner, rules and boundaries, under the takeover lead. */
+export function directFinisherPrompt(opts: DirectPromptOpts): string {
+  return directBrief(DIRECT_FINISHER_LEAD, opts);
+}
+
+function directBrief(lead: string, opts: DirectPromptOpts): string {
   return [
-    DIRECT_PROMPT_LEAD,
+    lead,
     "",
     `Issue #${opts.issue}.`,
     "",

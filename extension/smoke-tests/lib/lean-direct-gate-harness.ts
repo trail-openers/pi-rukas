@@ -248,8 +248,9 @@ export async function gate(
     () =>
       runDirectCase({
         turns: [
-          // The attempt's one child, then the fix round's seat.
+          // The attempt's first child, its finisher (which changes nothing), then the fix round's seat.
           opts.turn ?? { writes: SOURCE_WRITE },
+          {},
           ...(opts.fixTurn === undefined ? [] : [opts.fixTurn]),
         ],
         ...(opts.baseFiles === undefined ? {} : { baseFiles: opts.baseFiles }),

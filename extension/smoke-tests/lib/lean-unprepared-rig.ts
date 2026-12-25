@@ -95,7 +95,7 @@ export async function unpreparedRig(opts: {
       'if [ "$1" = "--version" ]; then echo 0.0.0; exit 0; fi',
       "IFS= read -r KICKOFF",
       'printf "%s\\n" "$KICKOFF" >> "$RIG_DIR/prompts"',
-      'if printf "%s" "$KICKOFF" | grep -qF "You implement this issue on your own"; then',
+      'if printf "%s" "$KICKOFF" | grep -qF -e "You implement this issue on your own" -e "You take over and finish it"; then',
       '[ -e "$RIG_DIR/no-edits" ] || printf "export const a = 2;\\n" > "$PWD/a.ts"',
       `printf '%s\\n' '${e2eAgentEndLine("done")}'`,
       'elif printf "%s" "$KICKOFF" | grep -qF "You work on the implementation of issue"; then',

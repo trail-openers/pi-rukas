@@ -1,18 +1,19 @@
 /**
- * smoke-tests/test-lean-direct-single-child — the direct step's one developer child, its fold and its fall-through.
+ * smoke-tests/test-lean-direct-single-child — the direct step's two developer children, their fold and fall-through.
  *
  * `runDirectAttempt` is driven over a real temp repository with real worktrees and real git. Only the
- * model is faked: the developer child is a function that writes what the case says into the tree it was
- * given. The cases: one child is dispatched into the run's own tree and its work ships; a child with no
- * source change falls through as the empty attempt; a child that died with work on its tree still ships;
- * a child that committed its own work still ships; a spent purse buys no child.
+ * model is faked: each developer child is a function that writes what the case says into the tree it was
+ * given. The cases: the first child and then the finisher, in that order, in the run's own tree, and the
+ * fold ships what they leave; the finisher sees the first child's tree; a dead finisher keeps the first
+ * child's work; a first child with no change is finished; a first child's own commit reaches the finisher
+ * uncommitted; a child with no source change at all falls through; a spent purse buys no child.
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { execp } from "../src/exec.ts";
 import { DIRECT_FELL_EMPTY, runDirectAttempt } from "../src/lean-direct-step.ts";
 import type { DirectStepDeps } from "../src/lean-direct-step.ts";
-import { DIRECT_PROMPT_LEAD } from "../src/lean-direct-prompt.ts";
+import { DIRECT_FINISHER_LEAD, DIRECT_PROMPT_LEAD } from "../src/lean-direct-prompt.ts";
 import { headSha } from "../src/lean/build-git.ts";
 import { MAX_BUILD_ATTEMPTS } from "../src/lean/machine.ts";
 import { parsePiSpec, renderPiSpec } from "../src/lean/spec.ts";
@@ -28,14 +29,20 @@ const { assert: check, failures } = makeAssert();
 const ISSUE = 2777;
 const NOW = 1700000000000;
 
-/** What the case's fake child does to the tree it is given. */
-interface Script {
+/** What one of the case's fake children does to the tree it is given. */
+interface Child {
   /** Files the child writes. */
   writes: Record<string, string>;
   /** The child dies after it wrote. */
   throws?: boolean;
   /** The child commits its own work, against its brief. */
   commits?: boolean;
+}
+
+/** The first child, then the finisher. */
+interface Script {
+  first: Child;
+  finisher?: Child;
 }
 
 /** A finished visit, read back from the step's verdict and the fake child's record. */
@@ -47,6 +54,8 @@ interface Visit {
   cwds: string[];
   prompts: string[];
   cleanAtDispatch: boolean;
+  /** What the finisher found in the tree when it was dispatched: the first child's work, uncommitted. */
+  finisherSaw?: { status: string; diffHead: string };
 }
 
 const answer = (ok: boolean): DispatchResult =>
@@ -94,20 +103,29 @@ async function visit(
     configure: async () => ({ verify: {} }),
     arm: () => ({ opts: {}, fired: () => undefined }),
     dispatch: async (spec: DispatchSpec) => {
+      const finisher = record.dispatches === 1;
       record.dispatches++;
       record.cwds.push(spec.cwd ?? "");
       record.prompts.push(spec.prompt);
-      // The step puts the run's tree at the base before the child starts: nothing is left in it.
-      record.cleanAtDispatch =
-        record.cleanAtDispatch &&
-        spawnGit(spec.cwd ?? "", "status", "--porcelain") === "" &&
-        spawnGit(spec.cwd ?? "", "rev-parse", "HEAD") === headBefore;
-      for (const [rel, text] of Object.entries(script.writes)) write(spec.cwd ?? "", rel, text);
-      if (script.commits === true) {
-        spawnGit(spec.cwd ?? "", "add", "-A");
-        spawnGit(spec.cwd ?? "", "commit", "-q", "-m", "its own commit");
+      const cwd = spec.cwd ?? "";
+      if (!finisher) {
+        // The step puts the run's tree at the base before the first child starts: nothing is left in it.
+        record.cleanAtDispatch =
+          spawnGit(cwd, "status", "--porcelain") === "" &&
+          spawnGit(cwd, "rev-parse", "HEAD") === headBefore;
+      } else {
+        record.finisherSaw = {
+          status: spawnGit(cwd, "status", "--porcelain"),
+          diffHead: spawnGit(cwd, "diff", "--name-only", "HEAD"),
+        };
       }
-      if (script.throws === true) throw new Error("the child died");
+      const child = finisher ? (script.finisher ?? { writes: {} }) : script.first;
+      for (const [rel, text] of Object.entries(child.writes)) write(cwd, rel, text);
+      if (child.commits === true) {
+        spawnGit(cwd, "add", "-A");
+        spawnGit(cwd, "commit", "-q", "-m", "its own commit");
+      }
+      if (child.throws === true) throw new Error("the child died");
       return answer(true);
     },
     buildAttempts: opts.buildAttempts ?? 1,
@@ -134,94 +152,137 @@ async function visit(
   };
 }
 
+const shipped = (repo: string, head: string | undefined): string[] =>
+  head === undefined ? [] : spawnGit(repo, "ls-tree", "-r", "--name-only", head).split("\n");
+
 await withEnv(onGitEnv(), async () => {
-  // (1) One child, in the run's own tree, and its work ships.
+  // (1) The first child, then the finisher, each in the run's own tree; the finisher sees the first
+  // child's work, and both children's files ship.
   {
     const repo = originRepo({ files: { "src/a.ts": "export const a = 1;\n" } });
     try {
       const base = spawnGit(repo.repoRoot, "rev-parse", "HEAD");
       const v = await visit(repo.repoRoot, base, {
-        writes: { "src/retry.ts": "export const retry = 1;\n" },
+        first: { writes: { "src/retry.ts": "export const retry = 1;\n" } },
+        finisher: { writes: { "src/more.ts": "export const more = 1;\n" } },
       });
       check(v.kind === "delivered", `(1) the step delivers (${v.kind}, ${String(v.reason)})`);
-      check(v.dispatches === 1, `(1) exactly one child is dispatched (${String(v.dispatches)})`);
       check(
-        v.cwds.length === 1 && v.cwds[0]?.endsWith(".worktrees/lean-2777") === true,
-        `(1) the child works in the run's own tree (${v.cwds.join(", ")})`,
+        v.dispatches === 2,
+        `(1) two children are dispatched in order (${String(v.dispatches)})`,
       );
       check(
-        v.prompts[0]?.includes(DIRECT_PROMPT_LEAD) === true,
-        "(1) the child gets the direct brief",
+        v.cwds.length === 2 && v.cwds.every((c) => c.endsWith(".worktrees/lean-2777")),
+        `(1) both work in the run's own tree (${v.cwds.join(", ")})`,
       );
-      check(v.cleanAtDispatch, "(1) the child starts on a clean tree at the base");
-      const files = v.head === undefined ? "" : spawnGit(repo.repoRoot, "ls-tree", "-r", "--name-only", v.head);
-      check(files.split("\n").includes("src/retry.ts"), "(1) the child's source ships");
+      check(
+        v.prompts[0]?.includes(DIRECT_PROMPT_LEAD) === true &&
+          v.prompts[1]?.includes(DIRECT_FINISHER_LEAD) === true,
+        "(1) the first child gets the direct brief, the second the finisher's",
+      );
+      check(v.cleanAtDispatch, "(1) the first child starts on a clean tree at the base");
+      check(
+        v.finisherSaw?.diffHead.includes("src/retry.ts") === true,
+        "(1) the finisher sees the first child's work in the tree",
+      );
+      const files = shipped(repo.repoRoot, v.head);
+      check(
+        files.includes("src/retry.ts") && files.includes("src/more.ts"),
+        "(1) both children's source ships",
+      );
     } finally {
       repo.dispose();
     }
   }
 
-  // (2) A child that kept no source change falls through as the empty attempt.
-  {
-    const repo = originRepo({ files: { "src/a.ts": "export const a = 1;\n" } });
-    try {
-      const base = spawnGit(repo.repoRoot, "rev-parse", "HEAD");
-      const v = await visit(repo.repoRoot, base, { writes: {} });
-      check(
-        v.kind === "fell-through" && v.reason === DIRECT_FELL_EMPTY,
-        `(2) a child with no source change falls through (${v.kind}, ${String(v.reason)})`,
-      );
-      check(v.dispatches === 1, "(2) the one child was still the only dispatch");
-    } finally {
-      repo.dispose();
-    }
-  }
-
-  // (3) A child that died with work on its tree still ships what it wrote.
+  // (2) The first child changed nothing: the finisher does the whole job and it ships.
   {
     const repo = originRepo({ files: { "src/a.ts": "export const a = 1;\n" } });
     try {
       const base = spawnGit(repo.repoRoot, "rev-parse", "HEAD");
       const v = await visit(repo.repoRoot, base, {
-        writes: { "src/half.ts": "export const half = 1;\n" },
-        throws: true,
+        first: { writes: {} },
+        finisher: { writes: { "src/whole.ts": "export const whole = 1;\n" } },
       });
-      check(v.kind === "delivered", `(3) a dead child with work still ships (${v.kind})`);
-      const files = v.head === undefined ? "" : spawnGit(repo.repoRoot, "ls-tree", "-r", "--name-only", v.head);
-      check(files.split("\n").includes("src/half.ts"), "(3) the work it left is the delivered change");
-    } finally {
-      repo.dispose();
-    }
-  }
-
-  // (4) A child that committed its own work still ships it.
-  {
-    const repo = originRepo({ files: { "src/a.ts": "export const a = 1;\n" } });
-    try {
-      const base = spawnGit(repo.repoRoot, "rev-parse", "HEAD");
-      const v = await visit(repo.repoRoot, base, {
-        writes: { "src/own.ts": "export const own = 1;\n" },
-        commits: true,
-      });
-      const files = v.head === undefined ? "" : spawnGit(repo.repoRoot, "ls-tree", "-r", "--name-only", v.head);
       check(
-        v.kind === "delivered" && files.split("\n").includes("src/own.ts"),
-        `(4) work a child committed itself ships (${v.kind})`,
+        v.kind === "delivered" &&
+          v.dispatches === 2 &&
+          shipped(repo.repoRoot, v.head).includes("src/whole.ts"),
+        `(2) an empty first child is finished and the finisher's work ships (${v.kind}, ${String(v.dispatches)})`,
       );
     } finally {
       repo.dispose();
     }
   }
 
-  // (5) The run's build purse is spent: the step buys no child.
+  // (3) The finisher dies: the first child's work still ships.
   {
     const repo = originRepo({ files: { "src/a.ts": "export const a = 1;\n" } });
     try {
       const base = spawnGit(repo.repoRoot, "rev-parse", "HEAD");
-      const spent = await visit(repo.repoRoot, base, { writes: {} }, { buildAttempts: MAX_BUILD_ATTEMPTS });
+      const v = await visit(repo.repoRoot, base, {
+        first: { writes: { "src/keep.ts": "export const keep = 1;\n" } },
+        finisher: { writes: {}, throws: true },
+      });
+      check(
+        v.kind === "delivered" && shipped(repo.repoRoot, v.head).includes("src/keep.ts"),
+        `(3) a dead finisher does not lose the first child's work (${v.kind})`,
+      );
+    } finally {
+      repo.dispose();
+    }
+  }
+
+  // (4) The first child committed its own work: the finisher still sees it as uncommitted work.
+  {
+    const repo = originRepo({ files: { "src/a.ts": "export const a = 1;\n" } });
+    try {
+      const base = spawnGit(repo.repoRoot, "rev-parse", "HEAD");
+      const v = await visit(repo.repoRoot, base, {
+        first: { writes: { "src/own.ts": "export const own = 1;\n" }, commits: true },
+      });
+      check(
+        v.finisherSaw?.diffHead.includes("src/own.ts") === true && v.finisherSaw.status !== "",
+        "(4) a self-committed first child reaches the finisher as uncommitted work",
+      );
+      check(
+        v.kind === "delivered" && shipped(repo.repoRoot, v.head).includes("src/own.ts"),
+        `(4) and its work ships (${v.kind})`,
+      );
+    } finally {
+      repo.dispose();
+    }
+  }
+
+  // (5) Neither child keeps a source change: the step falls through as the empty attempt.
+  {
+    const repo = originRepo({ files: { "src/a.ts": "export const a = 1;\n" } });
+    try {
+      const base = spawnGit(repo.repoRoot, "rev-parse", "HEAD");
+      const v = await visit(repo.repoRoot, base, { first: { writes: {} } });
+      check(
+        v.kind === "fell-through" && v.reason === DIRECT_FELL_EMPTY && v.dispatches === 2,
+        `(5) no source change from either child falls through (${v.kind}, ${String(v.reason)})`,
+      );
+    } finally {
+      repo.dispose();
+    }
+  }
+
+  // (6) The run's build purse is spent: the step buys no child.
+  {
+    const repo = originRepo({ files: { "src/a.ts": "export const a = 1;\n" } });
+    try {
+      const base = spawnGit(repo.repoRoot, "rev-parse", "HEAD");
+      const spent = await visit(
+        repo.repoRoot,
+        base,
+        { first: { writes: {} } },
+        { buildAttempts: MAX_BUILD_ATTEMPTS },
+      );
       check(
         spent.kind === "fell-through" && spent.dispatches === 0,
-        "(5) a spent purse buys no child",
+        "(6) a spent purse buys no child",
       );
     } finally {
       repo.dispose();

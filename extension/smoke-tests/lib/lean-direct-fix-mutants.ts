@@ -270,7 +270,7 @@ function copyExtension(dir: string, name: string): string {
 }
 
 /** The child an attempt buys; and with the round, one more. */
-const ATTEMPT_CHILDREN = 1;
+const ATTEMPT_CHILDREN = 2;
 const WITH_ROUND = ATTEMPT_CHILDREN + DIRECT_GATE_FIX_ROUNDS;
 
 /** The assertions the three mutant rows make, so the caller's runner reports failures its own way. */

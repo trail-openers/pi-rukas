@@ -25,7 +25,7 @@ import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import { cleanupRoots } from "./lib/lean-review-fixtures.ts";
 
 /** The child an attempt buys. */
-const ATTEMPT_CHILDREN = 1;
+const ATTEMPT_CHILDREN = 2;
 /** The children an attempt buys when a red buys its fix round: the attempt's, then the round's seat. */
 const WITH_ROUND = ATTEMPT_CHILDREN + DIRECT_GATE_FIX_ROUNDS;
 

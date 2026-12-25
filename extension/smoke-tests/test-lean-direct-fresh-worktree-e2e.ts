@@ -281,7 +281,7 @@ assert(existsSync(join(wt, ".git")), "(a) and it is a real worktree, not a bare 
 
 // ── (b) the direct step dispatched its one child as a real process, in the run's own tree.
 const n = seatCount();
-assert(n === 1, `(b) the run dispatched one developer child (recorded: ${String(n)})`);
+assert(n === 2, `(b) the run dispatched the developer child and its finisher (recorded: ${String(n)})`);
 const allSeats = Array.from({ length: n }, (_, i) => i + 1);
 const directSeat = allSeats.find((i) => seat(i, "cwd").trim() === wt) ?? 0;
 assert(
