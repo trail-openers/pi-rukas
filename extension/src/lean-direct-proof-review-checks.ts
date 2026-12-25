@@ -56,6 +56,8 @@ export type ProofReply =
 export interface ProofVerdict {
   /** Red on an assertion at the head on every run. */
   proven: boolean;
+  /** The first run exited 0 at the head. */
+  greenAtHead?: true;
   /** Set once the base run is asked: green there (a regression), or red there too. */
   regression?: boolean;
   /** The clock stopped the runs before a verdict: the step's stop, not a fact about the check. */
@@ -422,7 +424,11 @@ export async function proveFinding(
       );
       const why = notAnAssertion(run, finding.command);
       if (why !== undefined)
-        return { proven: false, why: `run ${String(i)} of ${String(PROOF_RUNS)} ${why}` };
+        return {
+          proven: false,
+          ...(i === 1 && why === "passed" ? { greenAtHead: true } : {}),
+          why: `run ${String(i)} of ${String(PROOF_RUNS)} ${why}`,
+        };
     }
   } finally {
     own?.dispose();

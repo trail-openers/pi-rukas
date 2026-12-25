@@ -44,8 +44,8 @@ export interface ReviewReady {
   complete: boolean;
   /** Findings of any severity whose check passes at the base and fails at the head. */
   regressions: number;
-  /** The other findings nobody settled: CRITICAL and HIGH ones, and any whose check has no full answer. */
-  open: number;
+  /** The other findings: CRITICAL and HIGH ones, and any whose check was not seen green at the head. */
+  unsettled: number;
   ticket: string;
 }
 
@@ -94,7 +94,8 @@ function review(r: ReviewReady): Answer {
   if (r.regressions !== 0)
     return no(`${String(r.regressions)} finding(s) proven: the check passes at the base and fails`);
   if (!r.complete) return unverified("the review did not finish");
-  if (r.open !== 0) return unverified(`${String(r.open)} finding(s) not settled by their check`);
+  if (r.unsettled !== 0)
+    return unverified(`${String(r.unsettled)} finding(s) not settled by their check`);
   return yes("the review finished, and no finding is proven");
 }
 
@@ -194,7 +195,7 @@ export function readyFields(oc: Record<string, unknown>): ReadyFields {
     isMap(v) &&
     isHead(v.head) &&
     typeof v.complete === "boolean" &&
-    [v.regressions, v.open].every(Number.isSafeInteger) &&
+    [v.regressions, v.unsettled].every(Number.isSafeInteger) &&
     typeof v.ticket === "string";
   return {
     ...(typeof childEnded === "boolean" ? { childEnded } : {}),

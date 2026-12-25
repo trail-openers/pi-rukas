@@ -51,7 +51,7 @@ const TEST_DATA_DIR =
  * Is `rel` a document the name and directory rules must not revert (#2676)? By PLACE, because a name
  * cannot tell one from test data (`specs/login.md` is a Gauge test).
  */
-function isDocument(rel: string): boolean {
+export function isDocument(rel: string): boolean {
   return PROSE.test(rel) && DOC_PLACE.test(rel) && !TEST_DATA_DIR.test(rel);
 }
 

@@ -767,14 +767,15 @@ wins, and `yes` needs all six.
 |---|---|---|---|
 | `finisher` | the last developer child ended by itself | | it was cut, lost the work, or had no time; an adopted head has none |
 | `tests` | tests ran and none the base passes fails | a test or tier the base passes fails | the gate is not green or was cut; no test passed; a tier was red and not compared; an edited test file's old version fails; a test is skipped; the change touches a file that may decide which tests run |
-| `review` | it finished and nothing is open | a finding's check passes at the base and fails at the head | it did not finish; a CRITICAL or HIGH finding is not proven; a check was refused, not run, or had no answer at the base |
+| `review` | it finished and nothing is open | a finding's check passes at the base and fails at the head | it did not finish; a CRITICAL or HIGH finding is not proven; any other finding whose check was not seen to pass at the head |
 | `requirements` | every criterion is a `command` that ran and passed | a `command` ran and failed | a `test` or `manual` criterion, named by its id; a command that did not run; the criteria the review read are not the ones the gate ran |
 | `ci` | the `ci` step was green, for a PR into the mainline | the `ci` step was red | not run (it runs only with `PI_ENSEMBLE_LEAN_DIRECT_LAND=1` on a certified head); its full tier fails as at the base; the forge names another target branch or none |
 | `paths` | no changed path needs a person | | a protected path or gate file changed, named; the run is stacked on a branch the caller named |
 
-A file may decide which tests run unless it is a source file outside the test tree, with no test, config,
-setup, fixture or mock word in its path, that no `verify` command names. The rule is coarse on purpose: a
-changed `README.md` or `package.json`, and a project with one skipped test, are `could-not-verify`. A `yes` does not
+A file may decide which tests run unless it is outside the test tree, no `verify` command names it, and it is
+a document (prose at the root or under a documentation directory) or a source file with no test, config, setup,
+fixture or mock word in its path. The rule is coarse on purpose: a
+changed `package.json`, and a project with one skipped test, are `could-not-verify`. A `yes` does not
 see a test that vanishes because a plain source file it is generated from changed, a `command` that passes
 without the change too, or what the review missed.
 

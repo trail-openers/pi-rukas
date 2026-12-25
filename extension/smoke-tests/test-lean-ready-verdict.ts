@@ -11,6 +11,7 @@
  */
 import { readFileSync } from "node:fs";
 import { execp } from "../src/exec.ts";
+import { proveFinding } from "../src/lean-direct-proof-review-checks.ts";
 import { gateReady, reviewReady } from "../src/lean-ready-facts.ts";
 import {
   type ReadyFacts,
@@ -50,7 +51,7 @@ const full = (): Required<Omit<ReadyFacts, "callerBase">> => ({
     head: HEAD,
     complete: true,
     regressions: 0,
-    open: 0,
+    unsettled: 0,
     ticket: "t",
   },
   ci: { head: HEAD },
@@ -111,7 +112,7 @@ for (const [label, worsen, want, where] of [
   ["a criterion no command passed", (f) => void (ready(f).unproven = ["AC2 (test)"]), "could-not-verify", "requirements"],
   ["another ticket at the review", (f) => void (f.review.ticket = "u"), "could-not-verify", "requirements"],
   ["a review that did not finish", (f) => void (f.review.complete = false), "could-not-verify", "review"],
-  ["an open finding", (f) => void (f.review.open = 1), "could-not-verify", "review"],
+  ["an open finding", (f) => void (f.review.unsettled = 1), "could-not-verify", "review"],
   ["a path a person merges", (f) => void (ready(f).heldPaths = ["AGENTS.md"]), "could-not-verify", "paths"],
   ["another published head", (f) => void (f.head = OTHER), "could-not-verify", "tests"],
   ["another finisher head", (f) => void (f.finisher.head = OTHER), "could-not-verify", "finisher"],
@@ -149,6 +150,9 @@ for (const [label, worsen, want, where] of [
     ["a helper beside the tests", () => ({ "tests/helper.py": "y\n" }), ["tests/helper.py"]],
     ["a test helper elsewhere", () => ({ "src/testkit.py": "y\n" }), ["src/testkit.py"]],
     ["the runner's config", () => ({ "pytest.ini": "[pytest]\n" }), ["pytest.ini"]],
+    ["a README and a document", () => ({ "README.md": "x\n", "docs/testing.md": "x\n" }), []],
+    ["a document among the tests", () => ({ "tests/cases.md": "x\n" }), ["tests/cases.md"]],
+    ["prose beside the source", () => ({ "src/cases.md": "x\n" }), ["src/cases.md"]],
     ["data a test may read", () => ({ "src/cases.json": "[]\n" }), ["src/cases.json"]],
     ["a renamed test", () => (git(dir, "mv", "tests/test_a.py", "src/kept.py"), {}), ["tests/test_a.py"]],
     ["a renamed conftest", () => (git(dir, "mv", "conftest.py", "src/kept.py"), {}), ["conftest.py"]],
@@ -170,18 +174,28 @@ const issueWith = (command: string | undefined, text = "it works"): string =>
     criteria: [{ id: "AC1", text, verify: command === undefined ? "test" : "command", ...(command === undefined ? {} : { command }) }],
   } as Parameters<typeof renderPiSpec>[0]);
 const CHECK = "tests/base.test.sh";
-for (const [label, severity, verdict, open] of [
-  ["LOW, green at the head", "LOW", { proven: false }, 0],
-  ["LOW, red on both sides", "LOW", { proven: true, regression: false }, 0],
-  ["LOW, red at the head and not run at the base", "LOW", { proven: true }, 1],
-  ["MEDIUM, refused", "MEDIUM", { proven: false, refused: true }, 1],
-  ["MEDIUM, not run", "MEDIUM", { proven: false, notRun: true }, 1],
-  ["HIGH, red on both sides", "HIGH", { proven: true, regression: false }, 1],
-  ["HIGH, green at the head", "HIGH", { proven: false }, 1],
-] as [string, string, object, number][]) {
-  const judged = [{ finding: { severity }, verdict }] as never;
-  const r = reviewReady({}, { head: HEAD, issueBody: issueWith(CHECK), judged, complete: true });
-  assert(r?.open === open && r.regressions === 0, `(R) ${label}: ${String(open)} open (${said(r)})`);
+{
+  const { dir, cleanup } = tempGitRepo("ready-review");
+  const RED = 'echo "AssertionError: x"; exit 1\n';
+  for (const [label, severity, text, over, want] of [
+    ["LOW, green at the head", "LOW", "exit 0\n", {}, 0],
+    ["MEDIUM, a timeout", "MEDIUM", "sleep 5\n", {}, 1],
+    ["MEDIUM, exit 127", "MEDIUM", "exit 127\n", {}, 1],
+    ["MEDIUM, no assertion", "MEDIUM", "echo boom; exit 3\n", {}, 1],
+    ["MEDIUM, red once and then green", "MEDIUM", `[ -e once ] && exit 0; touch once; ${RED}`, {}, 1],
+    ["LOW, red on both sides", "LOW", RED, { regression: false }, 1],
+    ["LOW, not run at the base", "LOW", RED, {}, 1],
+    ["MEDIUM, refused", "MEDIUM", "exit 0\n", { proven: false, refused: true, greenAtHead: undefined }, 1],
+    ["HIGH, green at the head", "HIGH", "exit 0\n", {}, 1],
+  ] as [string, "HIGH" | "MEDIUM" | "LOW", string, object, number][]) {
+    worktreeCommit(dir, { "check.sh": text });
+    const finding = { severity, check: "check.sh", command: "sh check.sh", claim: "x" };
+    const verdict = { ...(await proveFinding(dir, finding as never, { timeoutMs: 1000 })), ...over };
+    const judged = [{ finding, verdict }] as never;
+    const r = reviewReady({}, { head: HEAD, issueBody: issueWith(CHECK), judged, complete: true });
+    assert(r?.unsettled === want && r.regressions === 0, `(R) ${label}: ${String(want)} unsettled (${said([r, verdict])})`);
+  }
+  cleanup();
 }
 
 // ── (E) ────────────────────────────────────────────────────────────────────────────────────────────
@@ -205,6 +219,9 @@ for (const [label, opts, env, want, where, forge] of [
   ["a failed command", { body: issueWith(CHECK), files: { "tests/base.test.sh": "grep -q 'a = 1' a.ts\n" } }, LAND, "no", "requirements"],
   ["a roster script that drops a test", { body: issueWith(CHECK), also: { "roster.sh": `# less\n${files(false)["roster.sh"] ?? ""}` } }, LAND, "could-not-verify", "tests"],
   ["a MEDIUM finding whose check cannot run at the base", { body: issueWith(CHECK), finding: { ...NO_BASE, severity: "MEDIUM" } }, LAND, "could-not-verify", "review"],
+  ["a MEDIUM finding red on both sides", { body: issueWith(CHECK), finding: { ...MISSING, severity: "MEDIUM" } }, LAND, "could-not-verify", "review"],
+  ["a MEDIUM finding whose check cannot run", { body: issueWith(CHECK), finding: { ...REGRESSION, text: "exit 127\n", severity: "MEDIUM" } }, LAND, "could-not-verify", "review"],
+  ["a MEDIUM finding whose check is green", { body: issueWith(CHECK), finding: { ...REGRESSION, text: "exit 0\n", severity: "MEDIUM" } }, LAND, "yes", ""],
   ["a command replaced after the gate", { body: issueWith(CHECK) }, LAND, "could-not-verify", "requirements", { lateBody: issueWith("tests/other.test.sh") }],
   ["a PR into another branch", { body: issueWith(CHECK) }, LAND, "could-not-verify", "ci", { row: { baseRefName: "release" } }],
   ["a PR into no named branch", { body: issueWith(CHECK) }, LAND, "could-not-verify", "ci", { row: { baseRefName: null } }],
@@ -282,6 +299,15 @@ for (const [label, opts, env, want, where, forge] of [
     v.verdict === "could-not-verify" && v.reasons.every((r) => r.state === "could-not-verify"),
     `(O) an older state loads and could not be verified (${said(v)})`,
   );
+  const counted = structuredClone(saved) as unknown as LeanRun;
+  for (const { outcome } of counted.steps) {
+    const facts = outcome?.readyFacts as { unsettled?: number; open?: number } | undefined;
+    if (facts === undefined) continue;
+    delete facts.unsettled;
+    facts.open = 0;
+  }
+  const older = readyOf(assertRunFile(counted, "counted.json"));
+  assert(part(older, "review")?.state === "could-not-verify", `(O) a review counted by the older rule: could not verify (${said(older)})`);
   for (const callerBase of [5, "", null, {}]) {
     let got = "refused";
     try {

@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import type { ProofFacts } from "./lean-direct-certificate-read.ts";
 import type { CommandLeg } from "./lean-direct-command.ts";
+import { isDocument } from "./lean-direct-fold.ts";
 import type { GateReady, ReviewReady } from "./lean-ready-verdict.ts";
 import { globMatches, testLocationOf } from "./lean/config-test-location.ts";
 import { type WorkConfig, protectedPathsOf } from "./lean/config.ts";
@@ -30,16 +31,16 @@ const ticketOf = (criteria: readonly Criterion[]): string =>
 const SOURCE = /\.(?:[cm]?[jt]sx?|py|go|rs|rb|php|java|kt|swift|cs|c|cc|cpp|h|hpp|vue|svelte)$/;
 
 /**
- * May a change to this file decide which tests run? Everything may, but a source file outside the test tree
- * that no verify command names. Which tests are lost is not asked: that takes the base's whole suite.
+ * May a change to this file decide which tests run? Everything may, but a document or a source file, outside
+ * the test tree, that no verify command names. Which tests are lost is not asked: that takes the base's whole suite.
  */
 function decidesTests(file: string, verify: WorkConfig["verify"]): boolean {
   const loc = testLocationOf(verify);
   const name = path.basename(file);
   return (
     loc === undefined ||
-    !SOURCE.test(name) ||
-    /test|spec|conf|setup|fixture|mock/i.test(file) ||
+    (!isDocument(file) &&
+      (!SOURCE.test(name) || /test|spec|conf|setup|fixture|mock/i.test(file))) ||
     globMatches(loc.testGlob, name) ||
     loc.testDirs.some((dir) => dir !== "" && file.startsWith(`${dir}/`)) ||
     JSON.stringify(verify).includes(name)
@@ -81,18 +82,15 @@ export function reviewReady(run: ContractSource, facts: ProofFacts): ReviewReady
   const spec = specFor(issueBody ?? "", run);
   if (head === undefined || !spec.ok) return undefined;
   const regressions = judged.filter((j) => j.verdict.proven && j.verdict.regression === true);
-  // Only a MEDIUM or LOW finding is settled by a check that is green at the head, or red at the base too.
+  // Only a check that is green at the head settles one: a red at the base too may be a missing feature.
   const settled = judged.filter(
-    ({ finding, verdict: v }) =>
-      !["CRITICAL", "HIGH"].includes(finding.severity) &&
-      !(v.refused || v.notRun || v.stopped !== undefined) &&
-      (!v.proven || v.regression === false),
+    (j) => j.verdict.greenAtHead && !["CRITICAL", "HIGH"].includes(j.finding.severity),
   );
   return {
     head,
     complete: complete === true && refMoved !== true,
     regressions: regressions.length,
-    open: judged.length - regressions.length - settled.length,
+    unsettled: judged.length - regressions.length - settled.length,
     ticket: ticketOf(spec.spec.criteria),
   };
 }
