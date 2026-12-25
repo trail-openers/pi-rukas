@@ -332,7 +332,9 @@ export async function runDirectAttempt(
   // Nothing foldable after a finisher that emptied the tree (a `git stash` it was cut before undoing) or
   // moved the branch off the base: the first child's work is put back and folded instead.
   if (kept && !attempt.report?.files.length) {
-    traceWarn("lean/direct: nothing to ship after the finisher — folding the first child's saved work");
+    traceWarn(
+      "lean/direct: nothing to ship after the finisher — folding the first child's saved work",
+    );
     if (await restoreWork(deps.exec, wt, ctx.issue, headBefore, ctx.run.branch))
       attempt = await foldAttempt();
   }
