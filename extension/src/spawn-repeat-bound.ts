@@ -48,7 +48,7 @@ export interface RepeatBoundDeps {
   role: string;
   /** #2969 — the named reviewer seat: a child dispatched under a worker role that IS a
    *  reviewer (the lean proof reviewer writes its checks, so it runs as `developer`). Set
-   *  by that one dispatch; the fixer and the witness never carry it. */
+   *  by that one dispatch; no other child carries it. */
   reviewerSeat?: true;
   /** The driver's steer seam, when the caller has one. */
   onSteer?: SteerDelivery;

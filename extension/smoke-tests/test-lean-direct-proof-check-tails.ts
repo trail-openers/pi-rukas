@@ -8,7 +8,7 @@
  * placeholder, so the file holds no host path or account name.
  *
  * Every row drives the ONE judge (`notAnAssertion`, through `proveFinding` / `atBase` /
- * `checkState`) and names the symbol it pins: the assertion pattern (`ASSERTION`), the
+ * the fold of its verdicts) and names the symbol it pins: the assertion pattern (`ASSERTION`), the
  * not-reached pattern (`NOT_REACHED`), or the order of the two inside the judge. Each row carries
  * its own before/after half: `preFixRedNotAnAssertion`,
  * `preFixUnorderedRedNotAnAssertion` and `preFixCrBlindRedNotAnAssertion`
@@ -22,12 +22,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import {
-  type ProofFinding,
-  atBase,
-  checkState,
-  proveFinding,
-} from "../src/lean-direct-proof-review-checks.ts";
+import { type ProofFinding, atBase, proveFinding } from "../src/lean-direct-proof-review-checks.ts";
 import { redNotAnAssertion } from "../src/lean-direct-proof-verdict.ts";
 import { direct, reviewer } from "./lib/lean-direct-proof-fixture.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
@@ -206,16 +201,6 @@ function rigBody(message: string): string {
   assert(
     green.kind === "green",
     `(T-BASE-1) a cross-mark tail that exits 0 at the base is green at base (${green.kind}: ${green.why})`,
-  );
-}
-
-// (T-STATE-1) a check's cross-mark red reads as red through `checkState`: the shared judge's consumer
-// is pinned by a row, not by the classifier's unit tests alone.
-{
-  const s = await checkState(scratch, check("state-rig.sh", rigBody("still red")), { env: {} });
-  assert(
-    s.state === "red" && preFixRedNotAnAssertion(`\n${MARK} still red\n`) !== undefined,
-    `(T-STATE-1) checkState reads a cross-mark red as red on the fix and as neither on the restored pattern (${s.state}: ${s.why})`,
   );
 }
 

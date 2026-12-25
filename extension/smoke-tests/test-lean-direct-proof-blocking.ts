@@ -9,6 +9,8 @@
 
 import path from "node:path";
 
+import { blockingOf } from "../src/lean-direct-certificate-read.ts";
+import type { ProofFinding, ProofVerdict } from "../src/lean-direct-proof-review-checks.ts";
 import { put } from "./lib/lean-build-fixture.ts";
 import {
   ADD,
@@ -68,42 +70,39 @@ const disclosed = (head: string, rows: string, counts: string) =>
   );
 }
 
-// (X19) what never blocks: a MEDIUM or LOW regression, and a HIGH red at the head whose base run could
-// not be read. No fixer is bought.
-for (const [tag, severity, check] of [
-  ["MEDIUM", "MEDIUM", REGRESSION_CHECK],
-  ["LOW", "LOW", REGRESSION_CHECK],
-  [
-    "unreadable base",
-    "HIGH",
-    'if grep -q "a = 1" a.ts; then echo boom; exit 3; fi\necho "AssertionError: x"; exit 1\n',
-  ],
-] as const) {
-  const r = await direct(
-    children(
-      reviewer(
-        { "proof-checks/a.sh": check },
-        `${A_FINDING.replace("HIGH", severity)}\nREVIEW: DONE`,
-      ),
-      [
-        (wt) => {
-          put(wt, "a.ts", KEEP_A);
-          return "fixed a";
-        },
-      ],
-    ),
-    deps,
-    () => {},
-    () => {},
-    {},
-  );
-  assert(
-    r.children === 1 &&
-      r.sameHead &&
-      r.outcome?.kind === "done",
-    `(X19 ${tag}) never blocks (${r.children}: ${r.outcome?.reason ?? r.threw?.message})`,
-  );
-}
+// (X8, X19) what blocks, answered by the function the certificate counts with. A HIGH or CRITICAL
+// finding that is red at the head and green at the base blocks; a red at the base too, a MEDIUM or LOW
+// regression, and a HIGH whose base run proves nothing never do.
+const finding = (severity: ProofFinding["severity"]): ProofFinding => ({
+  severity,
+  check: "proof-checks/a.sh",
+  command: "sh proof-checks/a.sh",
+  claim: "a = 1 is wrong",
+});
+const judged = (severity: ProofFinding["severity"], verdict: ProofVerdict) => ({
+  finding: finding(severity),
+  verdict,
+});
+const RED_HEAD_GREEN_BASE: ProofVerdict = { proven: true, regression: true, why: "" };
+const RED_AT_BASE: ProofVerdict = { proven: true, regression: false, why: "" };
+const BASE_UNREAD: ProofVerdict = { proven: true, why: "" };
+const blocks = (severity: ProofFinding["severity"], verdict: ProofVerdict): number =>
+  blockingOf([judged(severity, verdict)]).length;
+assert(
+  blocks("HIGH", RED_HEAD_GREEN_BASE) === 1,
+  "(X8) control: a HIGH red at head, green at base blocks",
+);
+assert(
+  blocks("CRITICAL", RED_HEAD_GREEN_BASE) === 1,
+  "(X8) control: a CRITICAL red at head, green at base blocks",
+);
+assert(blocks("HIGH", RED_AT_BASE) === 0, "(X8) a HIGH red at the base too never blocks");
+assert(blocks("MEDIUM", RED_HEAD_GREEN_BASE) === 0, "(X19) a MEDIUM regression never blocks");
+assert(blocks("LOW", RED_HEAD_GREEN_BASE) === 0, "(X19) a LOW regression never blocks");
+assert(
+  blocks("HIGH", BASE_UNREAD) === 0,
+  "(X19) a HIGH whose base run proves nothing never blocks",
+);
 
 cleanupRoots();
 if (failures() > 0) process.exit(1);

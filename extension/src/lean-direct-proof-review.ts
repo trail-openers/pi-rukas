@@ -209,8 +209,7 @@ export async function directProofReview(
           writeFence: fixWriteFence(scratch, repoRoot, issue),
           // #2969 — the seat, not the role: this child IS a reviewer, dispatched under
           // `developer` only because it must write its proof checks. This one flag is what puts
-          // it under the repeated-message bound (#2943); the fixer and the witness dispatch
-          // without it and stay unbounded.
+          // it under the repeated-message bound (#2943); no other child the step dispatches has it.
           reviewerSeat: true,
           ...arms,
         },
@@ -221,8 +220,8 @@ export async function directProofReview(
         rows,
       );
     }
-    // Billed under its own label: the seat is a developer child so it can write its checks, but a
-    // reader counting fixer rows as "a fix wave ran" must not count this one.
+    // Billed under its own label: the seat is a developer child so it can write its checks, so a
+    // reader counting developer rows as the direct builder's must not count this one.
     // #3017 AC2 — `dispatchUsageRow` reads `ok`/`killCause`, so the row of a child the inactivity
     // bound ended already carries `ok: false` and the kill attribution: nothing here fabricates a
     // green row for a child the supervisor killed.
@@ -292,8 +291,7 @@ export async function directProofReview(
       // clause and the salvaged count on it. `facts.complete` is set only at the end of the review
       // — never here — so the certificate still raises `review-incomplete` and the host's answer
       // (`reviewComplete`) stays false, exactly as it was for these reviews.
-      // Every salvaged verdict is `notRun`, so nothing here can prove a regression or satisfy a
-      // witness. A salvage with nothing grammar-valid in it is today's `incomplete`, unchanged —
+      // Every salvaged verdict is `notRun`, so nothing here can prove a regression. A salvage with nothing grammar-valid in it is today's `incomplete`, unchanged —
       // the kept COUNT decides, not the disclosure's row list (which is clipped, and a clip is a
       // rule about display), so an all-invalid reply stays an error with its SKIPPED rows. So is
       // every bound the decision excludes (`boundEndIsDone`): a budget breach stays a breach.

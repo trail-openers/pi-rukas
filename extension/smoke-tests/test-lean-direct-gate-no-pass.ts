@@ -90,10 +90,6 @@ const NAMES_IT = /not one test of the project roster passed at head/;
     `(32/32 red at both) the reason names the roster no test passed (${v.reason})`,
   );
   assert(v.projectRoster?.total === 32, "(32/32 red at both) the roster is still recorded");
-  assert(
-    v.redAtHead === undefined,
-    "(32/32 red at both) it is not a red at head",
-  );
 }
 // One passing test, the rest red at both: as today, green.
 {
