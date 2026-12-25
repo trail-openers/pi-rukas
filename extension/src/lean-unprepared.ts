@@ -91,7 +91,7 @@ export const refusedSetup = (run: LeanRun): boolean =>
 
 /** What the PR, the report and the result say of such a run. */
 export const UNPREPARED_SENTENCE =
-  "Not verified locally. Lean did not wait for the project's CI. Review checks, if any, are listed separately.";
+  "Not verified locally. The handback comment says what lean saw of the project's CI. Review checks, if any, are listed separately.";
 
 /** The sentence as lines of the handback comment; none for any other run. */
 export const unpreparedLines = (steps: readonly Step[]): string[] =>

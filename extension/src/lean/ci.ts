@@ -32,11 +32,13 @@
  * run's branch, and the tree must pass lean's clean-tree gate (`assertTreeClean`).
  */
 import { landableHead } from "../lean-direct-land.ts";
+import { readyOf } from "../lean-ready-verdict.ts";
+import { isUnprepared } from "../lean-unprepared.ts";
 import type { CiDeps } from "./ci-deps.ts";
 import { CI_FULL_TIER, fullTierExcuse } from "./ci-excuse.ts";
 import type { GlForge } from "./ci-forge-gl.ts";
 import { ciTierBudgetMs } from "./ci-tier-budget.ts";
-import { checksRedReason, ciConfig, tierFailure } from "./ci-tier.ts";
+import { type PrChecks, checksRedReason, ciConfig, tierFailure } from "./ci-tier.ts";
 import { DEFAULT_BUDGETS, type WorkConfig } from "./config.ts";
 import type { HandlerCtx } from "./engine.ts";
 import { prNumberFromLog } from "./review-log.ts";
@@ -223,7 +225,7 @@ export async function ciOutcome(ctx: HandlerCtx, deps: CiDeps): Promise<Outcome>
       "this forge adapter offers no way to read back the MR reply its readiness was composed from, so ci cannot name the commit its verdict is about",
     );
 
-  const pr: { target?: unknown } = {};
+  const pr: PrChecks = {};
   const checks = await checksRedReason(
     deps,
     ctx,
@@ -293,4 +295,37 @@ export async function ciOutcome(ctx: HandlerCtx, deps: CiDeps): Promise<Outcome>
     reason: `required checks CLEAN at ${verified}: the full verify tier was red, and the base commit ${record.baseSha.slice(0, 12)} already printed all ${String(record.total)} of its failure line(s) (excused)`,
     preexistingFailures: { [CI_FULL_TIER]: record },
   };
+}
+
+/**
+ * The review's outcome with what the forge's checks say of an unprepared run's draft, for the ready verdict
+ * alone. Such a run never reaches `ci`: this runs no tier, writes nothing to the PR and routes nothing. It is
+ * part of `review` because a killed run may cut that step, and never the handback. A part that already rules
+ * a `yes` out spares the wait.
+ */
+export async function withDraftChecks(
+  ctx: HandlerCtx,
+  review: Outcome,
+  deps: CiDeps,
+): Promise<Outcome> {
+  const head = review.readyFacts?.head;
+  if (head === undefined || !isUnprepared(ctx.steps)) return review;
+  const reviewed = { key: ctx.stepKey, state: "review" as const, startedAt: 0, outcome: review };
+  const { reasons } = readyOf({ ...ctx.run, steps: [...ctx.steps, reviewed] }, head);
+  if (reasons.some((r) => r.part !== "ci" && r.state !== "yes")) return review;
+  const pr: PrChecks = { draft: true };
+  const read = async (): Promise<string | undefined> => {
+    const number = prNumberFromLog(ctx.steps);
+    const forge = await deps.forge(ctx.repoRoot);
+    if (number === undefined || forge === undefined) return "no PR or no forge to read checks from";
+    const minutes = ciMinutes(await ciConfig(deps, ctx));
+    const gl = forge.forge === "gitlab";
+    const [root, row] = [ctx.repoRoot, forge as GlForge];
+    const why = await checksRedReason(deps, ctx, root, number, head, minutes, gl, row, pr);
+    if (why !== undefined || `origin/${String(pr.target)}` === ctx.run.baseRef) return why;
+    return "the PR is not into the mainline";
+  };
+  const why = await read().catch((err: unknown) => (err as Error)?.message ?? String(err));
+  const state = why === undefined ? "yes" : pr.failed === true ? "no" : "could-not-verify";
+  return { ...review, ciRead: { head, state, why: why ?? "the draft's checks passed" } };
 }

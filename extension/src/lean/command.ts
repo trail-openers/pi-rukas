@@ -21,6 +21,8 @@ import { startsFresh } from "../lean-refused-tree.ts";
 import { type CycleBudgetMs, flagBudgetMs } from "../work-driver-deadline.ts";
 import { handoffChannel } from "../work-driver-handoff-channel.ts";
 import { LeanAdoptRefusal, adoptCheckDeps, adoptPrecheck, adoptSupersedes } from "./adopt.ts";
+import { ciDeps } from "./ci-deps.ts";
+import { withDraftChecks } from "./ci.ts";
 import { ciLandHandlers, publishHandler } from "./command-post-publish.ts";
 import { type HandlerCtx, type LeanHandlers, type RunLeanResult, runLean } from "./engine.ts";
 import { fetchIssueBody } from "./io.ts";
@@ -163,7 +165,8 @@ export function phase1Handlers(
   // The two post-publish steps, in the same one-line shape as the ones above: the step body is
   // the algorithm and `<step>Deps()` is the production wiring.
   Object.assign(handlers, ciLandHandlers(repoRoot, issue, headless), publishHandler(headless));
-  handlers.review = (ctx) => certifiedReview(ctx, reviewDeps(headless));
+  handlers.review = async (ctx) =>
+    withDraftChecks(ctx, await certifiedReview(ctx, reviewDeps(headless)), ciDeps());
   // The two steps that REPORT how the run ended live in `lean/report-handlers.ts`: the only
   // handlers that read the host channel, claim `posted`, or send text outside the process.
   Object.assign(handlers, reportHandlers(repoRoot, issue));

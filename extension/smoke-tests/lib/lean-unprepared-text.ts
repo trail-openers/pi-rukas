@@ -2,7 +2,7 @@
 import { ISSUE } from "./lean-unprepared-rig.ts";
 
 export const SENTENCE =
-  "Not verified locally. Lean did not wait for the project's CI. Review checks, if any, are listed separately.";
+  "Not verified locally. The handback comment says what lean saw of the project's CI. Review checks, if any, are listed separately.";
 export const DRAFT = [String(ISSUE), "--unprepared", "draft"];
 /** Any claim that something passed, in text the run published. The draft line's "is not green" is none. */
 export const CLAIM = /tests? (?:have )?pass|\bCI (?:is )?(?:green|passed)|checks? pass|\(verified\)|\bgreen\b/i;

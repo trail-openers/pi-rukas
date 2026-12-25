@@ -444,8 +444,7 @@ for (const [label, body, why] of [
   const passes = '#!/bin/sh\nfor a in "$@"; do case "$a" in --junitxml=*) printf \'<testsuite><testcase classname="test_a" name="test_a"/></testsuite>\' > "${a#--junitxml=}";; esac; done\n';
   for (const [label, argv, env, project, want, open] of [
     ["a prepared project whose CI is clean", ["7", "--json", "--spec-intake", "derive"], LAND, files(false), "yes", ""],
-    // Such a run ends before `ci`, so no part of it reads the checks of its draft.
-    ["an unprepared draft", [...DRAFT, "--spec-intake", "derive"], {}, PY, "could-not-verify", "ci"],
+    ["an unprepared draft whose checks passed", [...DRAFT, "--spec-intake", "derive"], {}, PY, "yes", ""],
   ] as [string, string[], Record<string, string>, Record<string, string>, string, string][]) {
     const rig = await unpreparedRig({ body: "The work, in prose.", derived, files: project, ...(project === PY ? { edits: false, also: { "a.py": "x = 1\n" } } : {}), pytest: passes });
     const r = await rig.verb(argv, env);

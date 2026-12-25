@@ -229,7 +229,7 @@ assert(next(runAt("direct", []), { kind: "fell-through" }).state === "handback",
 // ── the texts of a configured run are unchanged ────────────────────────────────────────────────────
 {
   const SENTENCE =
-    "Not verified locally. Lean did not wait for the project's CI. Review checks, if any, are listed separately.";
+    "Not verified locally. The handback comment says what lean saw of the project's CI. Review checks, if any, are listed separately.";
   const input = {
     issue: 7,
     spec: { problem: "p", size: "S", criteria: [{ id: "AC1", text: "a", verify: "test" }] },

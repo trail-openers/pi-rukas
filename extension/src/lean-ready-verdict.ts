@@ -64,6 +64,8 @@ export interface ReadyFields {
   readyFacts?: ReviewReady;
   /** The head `ci` was clean at, of a PR the forge says merges into the mainline. */
   ciHead?: string;
+  /** What an unprepared run's draft says of its checks: that run has no `ci` step. */
+  ciRead?: Answer & { head: string };
   /** Origin's head of the run's branch, as the handback read it. */
   originHead?: string;
 }
@@ -75,7 +77,7 @@ export interface ReadyFacts {
   finisher?: { head?: string; ended?: boolean };
   gate?: DirectVerifyRecord;
   review?: ReviewReady;
-  ci?: { head?: string; red?: string };
+  ci?: { head?: string; red?: string; read?: Answer };
 }
 
 type Answer = Omit<ReadyReason, "part">;
@@ -129,8 +131,12 @@ function requirements(judged: boolean, ready?: GateReady, r?: ReviewReady): Answ
     : yes("the command of every criterion passed");
 }
 
-const ci = (red: string | undefined): Answer =>
-  red === undefined ? yes("CI is green") : no(`CI is red: ${names([red])}`);
+const ci = ({ red, read }: NonNullable<ReadyFacts["ci"]>): Answer =>
+  read !== undefined
+    ? { state: read.state, why: quote(read.why) }
+    : red === undefined
+      ? yes("CI is green")
+      : no(`CI is red: ${names([red])}`);
 
 function paths(held: string[] | undefined, callerBase: string | undefined): Answer {
   if (callerBase !== undefined) return unverified("a person merges a PR not into the mainline");
@@ -162,7 +168,7 @@ export function readyVerdict(f: ReadyFacts): ReadyVerdict {
     { part: "tests", ...suite },
     { part: "review", ...reviewed },
     { part: "requirements", ...at([r?.head, tested], () => requirements(judged, gate?.ready, r)) },
-    { part: "ci", ...at([c?.head], () => ci(c?.red)) },
+    { part: "ci", ...at([c?.head], () => ci(c ?? {})) },
     { part: "paths", ...at([tested], () => paths(gate?.ready?.heldPaths, f.callerBase)) },
   ];
   const has = (state: ReadyState) => reasons.some((x) => x.state === state);
@@ -178,6 +184,7 @@ export function readyOf(
   // The newest step of a state speaks, and one that died says nothing.
   const of = (state: string) => [...run.steps].reverse().find((s) => s.state === state)?.outcome;
   const [direct, review, ci] = [of("direct"), of("review")?.readyFacts, of("ci")];
+  const read = of("review")?.ciRead;
   return readyVerdict({
     head: of("publish")?.publishedHead && (onOrigin ?? of("handback")?.originHead),
     callerBase: run.callerBase,
@@ -185,7 +192,12 @@ export function readyOf(
     gate: direct?.directVerify,
     review,
     // `ci` judges the head the review certified.
-    ci: ci?.kind === "red" ? { head: review?.head, red: ci.reason ?? "" } : { head: ci?.ciHead },
+    ci:
+      ci?.kind === "red"
+        ? { head: review?.head, red: ci.reason ?? "" }
+        : ci === undefined && read !== undefined
+          ? { head: read.head, read }
+          : { head: ci?.ciHead },
   });
 }
 
@@ -216,7 +228,7 @@ export function gateReadyField(v: unknown): { ready?: GateReady } {
 }
 
 export function readyFields(oc: Record<string, unknown>): ReadyFields {
-  const { childEnded, readyFacts, ciHead, originHead } = oc;
+  const { childEnded, readyFacts, ciHead, ciRead, originHead } = oc;
   const isReview = (v: unknown): v is ReviewReady =>
     isMap(v) &&
     isHead(v.head) &&
@@ -225,10 +237,16 @@ export function readyFields(oc: Record<string, unknown>): ReadyFields {
     isTexts(v.held) &&
     typeof v.cut === "boolean" &&
     typeof v.ticket === "string";
+  const isRead = (v: unknown): v is NonNullable<ReadyFields["ciRead"]> =>
+    isMap(v) &&
+    isHead(v.head) &&
+    ["yes", "no", "could-not-verify"].includes(String(v.state)) &&
+    typeof v.why === "string";
   return {
     ...(typeof childEnded === "boolean" ? { childEnded } : {}),
     ...(isReview(readyFacts) ? { readyFacts } : {}),
     ...(isHead(ciHead) ? { ciHead } : {}),
+    ...(isRead(ciRead) ? { ciRead } : {}),
     ...(isHead(originHead) ? { originHead } : {}),
   };
 }

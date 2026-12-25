@@ -758,7 +758,7 @@ trusts. Read it when you want to know what a run actually decided.
 
 **The ready verdict.** The handback comment opens with whether the head is ready to merge, and
 `issues[].ready` says the same: `yes`, `no` or `could-not-verify`, with one reason per part. It is a report.
-No step reads it: the PR's state, the exit code and `land` are the same without it. It is derived from `steps`
+It routes nothing: the PR's state, the exit code and `land` are the same without it. It is derived from `steps`
 at each read and never stored (`readyOf` in `lean-ready-verdict.ts`, which also takes a loaded state file).
 Every fact has to be about the head that the handback read from origin; one that is missing, or about another
 head, is `could-not-verify`, and so is a run that never read origin, a landed one included. A `no` in any part
@@ -770,8 +770,13 @@ wins, and `yes` needs all six.
 | `tests` | tests ran and none the base passes fails | a test or tier the base passes fails | the gate is not green or was cut; no test passed; a tier was red and not compared; an edited test file's old version fails; a test is skipped at the head and not at the base, or the base was not asked; a test, module or package that is skipped or cannot be collected at both sides when the change touches its file; the change touches a file that may decide which tests run. The reason quotes the gate, clipped |
 | `review` | it finished and no finding is worth holding the merge for | the merge judge holds a finding, quoted | it did not finish; a finding was not judged; the ticket, the diff or a check was cut to fit the judge's prompt; a check file is missing; the diff holds a binary file |
 | `requirements` | every criterion is a `command` that ran and passed; or none is, `tests` and `review` are both `yes`, and the gate and the review read the same criteria | a `command` ran and failed | no criterion has a command and one of those two is not `yes`; beside a command, a `test` or `manual` criterion, named by its id; a command that did not run; the criteria the review read are not the ones the gate ran |
-| `ci` | the `ci` step was green, for a PR into the mainline | the `ci` step was red | not run (it runs only with `PI_ENSEMBLE_LEAN_DIRECT_LAND=1` on a certified head); its full tier fails as at the base; the forge names another target branch or none |
+| `ci` | the `ci` step was green, for a PR into the mainline; for an unprepared draft, a check passed at the reviewed head and none failed, was cancelled or is pending | the `ci` step was red; a check of the draft failed, named | not run (the step runs only with `PI_ENSEMBLE_LEAN_DIRECT_LAND=1` on a certified head); a draft whose checks are pending at the limit, cancelled, all skipped or absent; its full tier fails as at the base; the forge names another target branch or none |
 | `paths` | no changed path needs a person | | a protected path or gate file changed, named; the run is stacked on a branch the caller named |
+
+**The checks of an unprepared draft.** That run has no `ci` step. When every other part is `yes`, its review step
+reads the draft's checks with the `ci` step's reader and records the answer (`withDraftChecks` in `lean/ci.ts`).
+It waits at most `budgets.ci.minutes` and stops at the run's deadline; a head with no check after two minutes is
+`could-not-verify`. The PR stays a draft and the run ends as it would.
 
 **The merge judge** (`lean-direct-merge-judge.ts`). A check that fails does not say that the failure matters, and
 a finding no check settled can be a real defect. So after a finished review the reviewer's model is asked three
@@ -941,8 +946,8 @@ verb only, and it is stored when the run is created, so a resume keeps it.
   that is cut is killed, its files are removed and the comparison is `unknown`; the run goes on. The review's
   fix rounds do not try a comparison again that could not be made for the delivered head.
 - It ends as a **draft** at exit 10, whatever `--merge`, `autoMerge` or the prose says. The PR and the report
-  say: "Not verified locally. Lean did not wait for the project's CI. Review checks, if any, are listed
-  separately." The result carries `localVerification: "not-configured"`.
+  say: "Not verified locally. The handback comment says what lean saw of the project's CI. Review checks, if
+  any, are listed separately." The result carries `localVerification: "not-configured"`.
 - When neither child of `direct` keeps a source change, the run hands back as `direct-empty`.
 - Still a setup refusal: an invalid `.pi/work.json`, a base that states some test commands but not a usable
   `verify.test`.

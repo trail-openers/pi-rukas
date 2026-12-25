@@ -154,6 +154,7 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   childEnded: "direct",
   readyFacts: "review",
   ciHead: "ci",
+  ciRead: "review",
   originHead: "handback",
   directMoved: "review",
   // The forge's answer after the mark; `review` is the only step that marks a PR ready.

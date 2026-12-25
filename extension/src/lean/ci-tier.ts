@@ -13,7 +13,7 @@ import type { CiDeps } from "./ci-deps.ts";
 import { ghReads } from "./ci-deps.ts";
 import { glRead, glRowGrade } from "./ci-forge-gl.ts";
 import type { GlForge } from "./ci-forge-gl.ts";
-import { CI_POLL_MS } from "./ci-poll.ts";
+import { CI_POLL_MS, CI_REGISTER_GRACE_MS } from "./ci-poll.ts";
 import type { WorkConfig } from "./config.ts";
 import { MINUTE_MS, deadlineStopsSteps } from "./deadline.ts";
 import type { HandlerCtx } from "./engine.ts";
@@ -119,6 +119,23 @@ interface ForgeRead {
    *  operator looks up, and the one an expired wait quotes. Undefined on GitHub. */
   status?: string;
 }
+
+/**
+ * What a caller of {@link checksRedReason} asks for and is told beside the reason.
+ *
+ * `draft`: the PR is a draft nobody merges on this answer. No check yet is waited for, a skipped one says
+ * nothing instead of being red, and the forge's word that the PR is a draft is no objection.
+ */
+export interface PrChecks {
+  draft?: true;
+  /** Told the branch a passing PR merges into. */
+  target?: unknown;
+  /** Told that a check failed: any other reason, a cancelled check included, judges no code. */
+  failed?: true;
+}
+
+const wordOf = (row: { state?: unknown; bucket?: unknown }): string =>
+  String(row.bucket ?? row.state ?? "");
 
 /** A row's grade, or `undefined` when the row is simply passing. */
 function gradeRow(
@@ -293,8 +310,7 @@ export async function checksRedReason(
   ciMinutes: number,
   gitlab: boolean,
   forge: GlForge,
-  /** Told the branch a passing PR merges into. */
-  pr: { target?: unknown } = {},
+  pr: PrChecks = {},
 ): Promise<string | undefined> {
   const start = deps.now();
   const waitMs = deps.waitTimeoutMs ?? ciMinutes * 60_000;
@@ -307,18 +323,24 @@ export async function checksRedReason(
       );
     if (read.prHead !== verified)
       return `the PR head ${read.prHead.slice(0, 12)} is not the verified head ${verified.slice(0, 12)}`;
-    if (read.rows === undefined || read.rows.length === 0)
+    const rows = read.rows ?? [];
+    if (rows.length === 0 && pr.draft !== true)
       return "no checks reported — refusing to read the absence of evidence as green";
+    if (rows.length === 0 && deps.now() - start >= CI_REGISTER_GRACE_MS)
+      return "the project ran no checks on this head";
     const red = [
-      ...namesOf(read.rows, "red", gitlab),
-      ...namesOf(read.rows, "not-passing", gitlab),
+      ...namesOf(rows, "red", gitlab),
+      ...(pr.draft === true ? [] : namesOf(rows, "not-passing", gitlab)),
     ];
+    if (rows.some((r) => gradeRow(r, gitlab) === "red" && !/cancel/i.test(wordOf(r))))
+      pr.failed = true;
     if (red.length > 0) return `checks not passing: ${red.join(", ")}`;
     // A row in no list is not evidence of a pass either: it waits, and an expired wait hands back — an
     // unreadable forge state never becomes red.
     const waiting = [
-      ...namesOf(read.rows, "pending", gitlab),
-      ...namesOf(read.rows, "unknown", gitlab),
+      ...(rows.length === 0 ? ["no check registered yet"] : []),
+      ...namesOf(rows, "pending", gitlab),
+      ...namesOf(rows, "unknown", gitlab),
     ];
     // GitLab's retryable readiness waits on the same bound as the rows: both mean the forge has not
     // finished deciding, and neither is a verdict. The arm asks the readiness VALUE, so every status the
@@ -356,10 +378,13 @@ export async function checksRedReason(
     }
     // Every row terminal and none failed: the forge's own word is the last authority, since it encodes
     // the repo's branch protection.
-    if (read.mergeStateStatus !== "CLEAN")
+    const isDraft = read.mergeStateStatus === "DRAFT" || read.status === "draft_status";
+    if (read.mergeStateStatus !== "CLEAN" && !(pr.draft === true && isDraft))
       return `mergeStateStatus is ${read.mergeStateStatus === "" ? "unreadable" : read.mergeStateStatus}${
         read.detail === undefined || read.detail === "" ? "" : ` (${read.detail})`
       }`;
+    if (pr.draft === true && !rows.some((r) => /^(?:pass|success)$/i.test(wordOf(r))))
+      return "no check finished successfully";
     pr.target = read.target;
     return undefined;
   }
