@@ -223,6 +223,7 @@ export async function ciOutcome(ctx: HandlerCtx, deps: CiDeps): Promise<Outcome>
       "this forge adapter offers no way to read back the MR reply its readiness was composed from, so ci cannot name the commit its verdict is about",
     );
 
+  const pr: { target?: unknown } = {};
   const checks = await checksRedReason(
     deps,
     ctx,
@@ -235,6 +236,7 @@ export async function ciOutcome(ctx: HandlerCtx, deps: CiDeps): Promise<Outcome>
     // `gitlab` before touching it; the cast says "this one has the seam" for the
     // arm where that is already established above.
     forge as GlForge,
+    pr,
   );
   if (checks !== undefined)
     return ciRed({
@@ -261,7 +263,7 @@ export async function ciOutcome(ctx: HandlerCtx, deps: CiDeps): Promise<Outcome>
   if (tier === undefined)
     return {
       kind: "green",
-      ciHead: verified,
+      ...(`origin/${String(pr.target)}` === ctx.run.baseRef ? { ciHead: verified } : {}),
       reason: `required checks CLEAN and the full verify tier passed at ${verified}`,
     };
   // A red full tier stands unless the base commit already printed every failure line the head printed: the
@@ -288,7 +290,6 @@ export async function ciOutcome(ctx: HandlerCtx, deps: CiDeps): Promise<Outcome>
   const record = excuse.record;
   return {
     kind: "green",
-    ciHead: verified,
     reason: `required checks CLEAN at ${verified}: the full verify tier was red, and the base commit ${record.baseSha.slice(0, 12)} already printed all ${String(record.total)} of its failure line(s) (excused)`,
     preexistingFailures: { [CI_FULL_TIER]: record },
   };

@@ -30,7 +30,7 @@ import { certifiedHead } from "./lean-direct-land.ts";
 import type { ProofFinding, ProofVerdict } from "./lean-direct-proof-review-checks.ts";
 import { directProofReview } from "./lean-direct-proof-review.ts";
 import type { PrReadBack } from "./lean-pr-read-back.ts";
-import { reviewReady } from "./lean-ready-facts.ts";
+import { isGateFile, reviewReady } from "./lean-ready-facts.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
 import { ReviewInfraError } from "./lean/review-errors.ts";
@@ -39,15 +39,12 @@ import { gitQuiet } from "./lean/specify-reset.ts";
 import { specifyBranch, specifyWorktreePath } from "./lean/specify-tree.ts";
 import { type Outcome, newestDecided } from "./lean/state.ts";
 import { trace } from "./trace.ts";
-import { isDoctrineProsePath, isProtectedPath } from "./work-driver-doctrine.ts";
 
 /** What the proof review leaves behind as it goes; a field it never reached is absent. */
 export interface ProofFacts {
   head?: string;
   issueBody?: string;
   autoMerge?: boolean;
-  /** The paths the project protects, from its config at the base. */
-  protectedPaths?: readonly string[];
   /** Origin's head of the run's branch before the reviewer ran, which no later snapshot saw move. */
   origin?: string;
   refMoved?: true;
@@ -61,10 +58,6 @@ export interface ProofFacts {
    */
   gateRun?: DirectVerifyRecord;
 }
-
-/** The paths that decide what a later run is checked by: the run's protected set, and these. */
-export const isGateFile = (rel: string): boolean =>
-  isProtectedPath(rel) || isDoctrineProsePath(rel) || /(^|\/)\.gitmodules$/i.test(rel);
 
 /**
  * The one name the proof reviewer's brief gives its diff (#3011).
@@ -113,8 +106,7 @@ export async function certifiedReview(ctx: HandlerCtx, deps: ReviewDeps): Promis
     throw new ReviewInfraError(
       "the proof review did not run: the run has no direct head, delivered or adopted",
     );
-  // Only the ready verdict reads these, so failing to gather them must not fail the step.
-  Object.assign(proof, await reviewReady(ctx, deps, facts).catch(() => ({})));
+  Object.assign(proof, { readyFacts: reviewReady(ctx.run, facts) });
   let directCertificate: DirectCertificate;
   try {
     directCertificate = await gatherCertificate(ctx, deps, facts);

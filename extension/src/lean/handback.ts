@@ -17,7 +17,7 @@ import {
   refusedByReady,
 } from "../lean-handback-cause.ts";
 import { landHeldCause } from "../lean-land-review.ts";
-import { readyOf, readyText } from "../lean-ready-verdict.ts";
+import { readyLines, readyOf } from "../lean-ready-verdict.ts";
 import { unpreparedLines } from "../lean-unprepared.ts";
 import { assertSafeRef } from "../worktree-loss.ts";
 import type { HandlerCtx } from "./engine.ts";
@@ -124,8 +124,7 @@ export function handbackBody(
     branch: string;
     prUrl?: string;
     heads?: Heads;
-    /** The ready verdict in words, for a run that published a head. */
-    ready?: string;
+    reasons?: string[];
   },
 ): string {
   return [
@@ -133,7 +132,7 @@ export function handbackBody(
     "",
     fenceText(opts.needed, REASON_CLIP),
     "",
-    ...(opts.ready === undefined ? [] : [fenceText(opts.ready, REASON_CLIP), ""]),
+    ...(opts.reasons?.length ? [...opts.reasons, ""] : []),
     ...(headLines(opts.heads) ?? []),
     ...branchLine(opts.branch),
     `PR: ${opts.prUrl ?? "no PR yet"}`,
@@ -200,6 +199,7 @@ export async function handbackOutcome(
   ) => Promise<string | undefined> = (ctx) => originBranchHead(execp, ctx),
 ): Promise<Outcome> {
   let body: string | undefined;
+  let standing: string | undefined;
   try {
     // This step never throws, so a body that failed to build is reported like a refused post.
     const prUrl = prUrlFromLog(ctx.steps);
@@ -221,16 +221,20 @@ export async function handbackOutcome(
       ? { render: true, shippedHead: heads.shippedHead, shippedVerified: false }
       : headFacts(originHead, noHeadReason ?? NOTHING_MOVED);
     const { render } = facts;
-    const ready = readyOf({ ...ctx.run, steps: ctx.steps }, onOrigin);
+    const published = ctx.steps.some((s) => s.outcome?.publishedHead !== undefined);
+    standing = onOrigin ?? (published ? await readOrigin(ctx) : undefined);
+    const [ready, ...reasons] = published
+      ? readyLines(readyOf({ ...ctx.run, steps: ctx.steps }, standing))
+      : [];
     body = handbackBody(ctx.issue, {
+      reasons,
       needed: neededFromLog(ctx.steps, onOrigin),
       branch: ctx.run.branch,
       ...(prUrl === undefined ? {} : { prUrl }),
       ...(render ? { heads: facts } : {}),
-      ...(ready.head === null ? {} : { ready: readyText(ready) }),
     });
-    // First, so no clip of the report cuts it.
-    body = [...unpreparedLines(ctx.steps), body].join("\n");
+    // First, so no clip of the report cuts it and no quoted output can pass for the verdict.
+    body = [...(ready ? [ready, ""] : []), ...unpreparedLines(ctx.steps), body].join("\n");
     await post(ctx.repoRoot, ctx.issue, body);
     // `posted: true` is the only place the claim lives: the kind is `done` either way. The record carries the
     // shipped head and its verdict only; the rewind's reason is printed in the comment and recorded nowhere else.
@@ -239,6 +243,7 @@ export async function handbackOutcome(
       reason: "handback comment posted",
       posted: true,
       report: body,
+      ...(standing === undefined ? {} : { originHead: standing }),
       ...(facts.shippedHead === undefined
         ? {}
         : { shippedHead: facts.shippedHead, shippedVerified: facts.shippedVerified }),
@@ -250,6 +255,7 @@ export async function handbackOutcome(
       posted: false,
       reason: `handback comment NOT posted: ${(err as Error)?.message || String(err)}`,
       ...(body === undefined ? {} : { report: body }),
+      ...(standing === undefined ? {} : { originHead: standing }),
     };
   }
 }

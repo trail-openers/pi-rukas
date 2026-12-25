@@ -84,7 +84,6 @@ import {
 } from "./lean-direct-proof-review-tree.ts";
 import { isAdoptedRun, isDirectOnlyRun } from "./lean-direct-review-switch.ts";
 import { leanChildOpts } from "./lean/child-opts.ts";
-import { protectedPathsOf } from "./lean/config.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
 import { fixWriteFence } from "./lean/review-deps.ts";
@@ -125,7 +124,6 @@ export async function directProofReview(
   const rows: DispatchUsageRow[] = [];
   const head = await reviewedHead(deps, repoRoot, branch, rows);
   Object.assign(facts, { head, issueBody, autoMerge: config.autoMerge });
-  facts.protectedPaths = protectedPathsOf(config) ?? [];
   if (gateRun !== undefined) facts.gateRun = gateRun;
   // A head an earlier attempt of this step pushed, and may have died before saving.
   const saved = ctx.steps.find((s) => s.key === ctx.stepKey)?.progress?.directMoved?.head;

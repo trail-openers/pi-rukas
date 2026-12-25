@@ -106,6 +106,7 @@ interface ForgeRead {
   state: unknown;
   /** `mergeStateStatus` verbatim (or the composed GitLab readiness), or `""` when the forge was silent. */
   mergeStateStatus: string;
+  target: unknown;
   /** The PR head this verdict was observed at. */
   prHead: string | undefined;
   /** The check rows, or `undefined` when the reply was not an array. */
@@ -225,6 +226,7 @@ async function readForge(
     const read = await glRead(forge, prNumber);
     return {
       state: undefined,
+      target: (forge.lastMrRow(prNumber) as { target_branch?: unknown } | undefined)?.target_branch,
       mergeStateStatus: read.mergeStateStatus,
       prHead: read.prHead,
       rows: read.rows,
@@ -236,7 +238,7 @@ async function readForge(
   const view = json(
     await cli(deps, repoRoot, reads.view, "could not read the PR state"),
     "could not read the PR state",
-  ) as { mergeStateStatus?: unknown; state?: unknown; headRefOid?: unknown };
+  ) as { mergeStateStatus?: unknown; state?: unknown; headRefOid?: unknown; baseRefName?: unknown };
   const rows = json(
     await cli(deps, repoRoot, reads.checks, "could not read the PR's checks", [
       GH_CHECKS_PENDING_EXIT,
@@ -245,6 +247,7 @@ async function readForge(
   );
   return {
     state: view.state,
+    target: view.baseRefName,
     mergeStateStatus: typeof view.mergeStateStatus === "string" ? view.mergeStateStatus : "",
     prHead: typeof view.headRefOid === "string" ? view.headRefOid : undefined,
     rows: Array.isArray(rows) ? (rows as ForgeRead["rows"]) : undefined,
@@ -290,6 +293,8 @@ export async function checksRedReason(
   ciMinutes: number,
   gitlab: boolean,
   forge: GlForge,
+  /** Told the branch a passing PR merges into. */
+  pr: { target?: unknown } = {},
 ): Promise<string | undefined> {
   const start = deps.now();
   const waitMs = deps.waitTimeoutMs ?? ciMinutes * 60_000;
@@ -355,6 +360,7 @@ export async function checksRedReason(
       return `mergeStateStatus is ${read.mergeStateStatus === "" ? "unreadable" : read.mergeStateStatus}${
         read.detail === undefined || read.detail === "" ? "" : ` (${read.detail})`
       }`;
+    pr.target = read.target;
     return undefined;
   }
 }

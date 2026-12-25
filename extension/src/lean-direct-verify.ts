@@ -29,19 +29,20 @@ import { commandLeg } from "./lean-direct-command.ts";
  * handback, never a reason to drop the head: the machine routes to `review` whatever this says.
  */
 import {
+  DIRECT_VERIFY_REASON_CAP,
   type DirectTierRed,
   type DirectVerifyMeasures,
   NEWLY_FAILING_MAX,
-  directReason,
 } from "./lean-direct-fields.ts";
 import { gateClock } from "./lean-direct-gate-wall.ts";
 import { legLedger, resetGateTree } from "./lean-direct-tree.ts";
+import { gateReady } from "./lean-ready-facts.ts";
 import { ROSTER_NO_PASS, passedNothing } from "./lean-roster-no-pass.ts";
 import { UNPREPARED_GATE, detectedNote } from "./lean-unprepared.ts";
 import { assertSafeRef } from "./lean/../worktree-loss.ts";
 import { porcelain } from "./lean/build-git.ts";
 import { detectSuite } from "./lean/config-detect.ts";
-import { loadWorkConfig } from "./lean/config.ts";
+import { type WorkConfig, loadWorkConfig } from "./lean/config.ts";
 import { fetchIssueBody } from "./lean/io.ts";
 import {
   assertSpecifyWorktreeOwned,
@@ -54,7 +55,6 @@ import { confirmTierRedFrom, probeTierAtBase } from "./lean/verify-baseline.ts";
 import type { VerifyDeps } from "./lean/verify-deps.ts";
 import { commandsFailedAsExecuted, specCriteriaFor } from "./lean/verify-reads.ts";
 import { renderRosterCommand } from "./lean/verify-roster-command.ts";
-import { goneTests } from "./lean/verify-roster-gone.ts";
 import { buildProjectRoster } from "./lean/verify-roster.ts";
 import { TIER_TIMEOUT_MS, canaryFailure, runTier, tiersOf } from "./lean/verify-steps.ts";
 import { tierRunStream } from "./lean/verify-tier-rerun.ts";
@@ -127,8 +127,8 @@ export interface DirectVerifyCtx {
   reserveMs: number;
 }
 
-/** One leg's answer: `undefined` passed, `judged` failed the work, `refused` declined to grade. */
-type Leg = { name: string } & (
+/** One leg's answer: `judged` failed the work, `refused` declined to grade. `doubts`: what a pass leaves open. */
+type Leg = { name: string; doubts?: string[] | undefined } & (
   | { kind: "pass" }
   | { kind: "judged"; reason: string }
   | { kind: "refused"; reason: string }
@@ -138,6 +138,24 @@ type Leg = { name: string } & (
 function refused(name: string, reason: string): Leg {
   return { name, kind: "refused", reason };
 }
+
+/**
+ * The direct gate's reason, bounded to the cap its OWN record reader enforces. The gate joins the
+ * legs' raw tier and roster output, which runs to thousands of characters, and the loader of the
+ * record this lands in refuses a reason over {@link DIRECT_VERIFY_REASON_CAP}: clipped here, at that
+ * cap, no answer the gate gives can become the record that ends the run after its PR was opened.
+ * The TAIL is the larger half, as everywhere a reason is clipped: a runner prints what it died of
+ * last.
+ */
+function directReason(reason: string): string {
+  if (reason.length <= DIRECT_VERIFY_REASON_CAP) return reason;
+  const tail = Math.min(DIRECT_REASON_TAIL, DIRECT_VERIFY_REASON_CAP - 1);
+  const head = DIRECT_VERIFY_REASON_CAP - tail - 1;
+  return `${reason.slice(0, head)}…${reason.slice(reason.length - tail)}`;
+}
+
+/** How much TAIL one leg's words may hold inside the record's cap. */
+const DIRECT_REASON_TAIL = 800;
 
 /**
  * Run the direct head's gate. Returns telemetry; NEVER routes, and throws only when git cannot read an
@@ -183,8 +201,7 @@ export async function directVerifyOutcome(
   const dirty = await porcelain(deps.exec, wt).catch(
     (err: unknown) => `could not check the tree is clean: ${(err as Error).message}`,
   );
-  // A dirty tree is bytes no commit holds: the gate judged nothing, and that is a refusal, not a
-  // verdict on the work.
+  // A dirty tree is bytes no commit holds, so nothing was judged: a refusal, not a verdict.
   if (dirty !== "") return refusal(`the worktree ${wt} is not clean: ${dirty.slice(0, 500)}`, head);
 
   if (ctx.run.notCompared !== undefined)
@@ -252,10 +269,8 @@ export async function directVerifyOutcome(
 
   const legs: Leg[] = [];
   let redAtHead = false;
-  // The FIRST tier the base excuses — the round's brief leads with its tail, and a later tier never
-  // displaces the one that broke first.
+  // The FIRST tier this run broke: the round's brief leads with its tail.
   let tierRed: DirectVerify["tierRed"];
-  const uncompared: string[] = [];
 
   // The project's OWN pre-existing tests, with the base arm. The hardened gate's `none` is a
   // refusal, and its `red` is a judgement about the work: both are recorded here, neither throws,
@@ -265,7 +280,6 @@ export async function directVerifyOutcome(
   // — a roster red included — because the round's brief is judged on the roster, not on this leg's colour.
   let own: string[] | undefined;
   let fullSatisfiedBy: DirectVerifyMeasures["fullSatisfiedBy"];
-  let headRun: Parameters<typeof goneTests>[0]["head"] | undefined;
   if (left() <= 0) legs.push(wallLeg("project roster"));
   else {
     mark("roster");
@@ -288,13 +302,12 @@ export async function directVerifyOutcome(
     }));
     if (built.status === "roster") {
       roster = built.record;
-      headRun = built.head;
       own = rosterNewlyFailing(roster);
       // Every head test failed and the base excused each one: no test judged the head.
       legs.push(
         passedNothing(roster.passed)
           ? refused("project roster", ROSTER_NO_PASS)
-          : { name: "project roster", kind: "pass" },
+          : { name: "project roster", kind: "pass", doubts: built.skipped },
       );
       // A roster that passed nothing covers nothing, whatever its exit: `fullSatisfiedBy` is the gate
       // saying the roster's own head run stood in for the `full` tier, and a run with no passing test
@@ -351,7 +364,7 @@ export async function directVerifyOutcome(
     }
     if (rerun === undefined || !confirmTierRedFrom(rerun.ran)) {
       trace(`lean/direct: verify.${name} did not repeat at HEAD — treated as a flake`);
-      uncompared.push(name);
+      legs.push({ name, kind: "pass", doubts: [`verify.${name}`] });
       continue;
     }
     const probe = await probeTierAtBase({
@@ -384,11 +397,8 @@ export async function directVerifyOutcome(
       legs.push({ name: `verify.${name}`, kind: "judged", reason: one.reason });
       tierRed ??= { name, reason: one.reason };
     }
-    // Red at the base too: the mainline authored it, so it is excused. What it said was not compared.
-    else {
-      legs.push({ name: `verify.${name}`, kind: "pass" });
-      uncompared.push(name);
-    }
+    // Red at the base too: the mainline authored it. Disclosed by the reason, excused as a verdict.
+    else legs.push({ name, kind: "pass", doubts: [`verify.${name}`] });
   }
 
   // The `command` tier, over the same reader the ordinary gate uses and recorded in the same two maps
@@ -422,13 +432,8 @@ export async function directVerifyOutcome(
   }
 
   const verdict = verdictOf(legs);
-  mark();
-  const { exec } = deps;
-  const ask = { exec, repoRoot, wt, baseSha: ctx.run.baseSha, issue, config: config.verify };
-  const gone =
-    verdict !== "green" || headRun === undefined || left() <= 0
-      ? undefined
-      : await goneTests({ ...ask, timeoutMs: bounded(), head: headRun }).catch(() => undefined);
+  const at = { wt, baseSha: ctx.run.baseSha, head, config: config as WorkConfig };
+  const ready = await gateReady(deps.exec, at, legs, commands).catch(() => undefined);
   const note = found === undefined ? "" : detectedNote(found.from, verdict, roster);
   return answer({
     verdict,
@@ -444,7 +449,7 @@ export async function directVerifyOutcome(
           ...(own.length > NEWLY_FAILING_MAX ? { newlyFailingTruncated: true } : {}),
         }),
     ...(redAtHead ? { redAtHead: true as const } : {}),
-    ready: { gone, uncompared, failedCommands: commands?.outcome.failedIds ?? [] },
+    ready,
     ...(tierRed === undefined ? {} : { tierRed }),
     ...(commands === undefined || Object.keys(commands.executed).length === 0
       ? {}

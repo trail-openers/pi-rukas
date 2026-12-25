@@ -35,6 +35,8 @@ export interface CommandLeg {
   /** The reader's own outcome, kept so the caller folds its `failed` into the verdict exactly as
    * the hardened gate folds it — the record's maps are the print shape, not the judgement. */
   outcome: CommandCriteriaOutcome;
+  /** The ticket's criteria, of every kind, when the leg ran to an answer. */
+  criteria?: Criterion[];
   /** Why the leg as a whole declined to grade, when it did; its words colour the verdict. */
   refused?: string;
 }
@@ -91,6 +93,7 @@ export async function commandLeg(opts: {
       Object.keys(outcome.executed).map((id) => [id, COMMAND_CRITERION_PASSED]),
     ),
     notRunnable: { ...outcome.notRunnable },
+    criteria: opts.criteria,
     outcome,
   };
 }
@@ -128,7 +131,6 @@ export async function commandsOnClock(
     Object.assign(all.executed, one.executed);
     Object.assign(all.notRunnable, one.notRunnable);
     if (one.failed !== undefined) all.failed ??= one.failed;
-    if (one.failedIds !== undefined) all.failedIds = [...(all.failedIds ?? []), ...one.failedIds];
   }
   return { ok: true, outcome: all };
 }

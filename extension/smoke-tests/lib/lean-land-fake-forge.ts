@@ -35,6 +35,8 @@ export interface FakeForgeState {
   /** The issue body this stub answers with. The sentinel `"__issueFails"` makes the issue read fail
    *  as a real forge outage does (exit 1, its own stderr), instead of answering a body. */
   issueBody: string;
+  /** The issue body from the moment the PR exists. */
+  lateBody?: string;
   comments: string[];
   calls: string[][];
 }
@@ -75,7 +77,7 @@ if (cli === "gh") {
   const k = a[0] + " " + a[1];
   if (k === "issue view") out({ number: 7, title: "fix: the work", body: s.issueBody, state: "OPEN", url: "https://github.com/o/r/issues/7", createdAt: at, updatedAt: at, labels: [], author: { login: AUTHOR }, comments: [] });
   if (k === "pr list") out(s.opened && !s.merged ? [pr()] : []);
-  if (k === "pr create") { s.prBody = body(); s.opened = true; s.draft = has("--draft"); out(url + "\n"); }
+  if (k === "pr create") { s.issueBody = s.lateBody || s.issueBody; s.prBody = body(); s.opened = true; s.draft = has("--draft"); out(url + "\n"); }
   // As gh does: only the fields the command names.
   if (k === "pr view" && s.viewFails && val("--json").includes("isDraft")) fail("view refused");
   if (k === "pr view") { const row = pr(); out(Object.fromEntries(val("--json").split(",").filter((f) => f in row).map((f) => [f, row[f]]))); }

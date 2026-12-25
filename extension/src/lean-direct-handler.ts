@@ -132,7 +132,7 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
     // step that earned it: `verify`'s certificate, `publish`'s pushed head, and this — the commit a
     // fold made and delivered without any gate having judged it.
     directHead: verdict.head,
-    ...(verdict.lastChild === undefined ? {} : { lastChild: verdict.lastChild }),
+    ...(verdict.childEnded === undefined ? {} : { childEnded: verdict.childEnded }),
     ...(verdict.dispatches === undefined ? {} : { dispatches: verdict.dispatches }),
     // The direct gate's reading, recorded on THIS step as disclosure. `verifiedHead` is
     // deliberately NOT set: that field is the land gate's certificate and only `verify` issues it.

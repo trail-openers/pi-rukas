@@ -91,8 +91,6 @@ const reasonPath = (text: string): string => reason(quoted(text));
 export interface CommandCriteriaOutcome {
   /** First failure's reason, for a red; absent when nothing failed. */
   failed?: string;
-  /** The id of every criterion that ran and failed; absent when nothing failed. */
-  failedIds?: string[];
   /** Every criterion the gate actually ran and that held, keyed by id. */
   executed: Record<string, CommandCriterionRecord>;
   /**
@@ -200,7 +198,6 @@ export async function commandCriteriaOutcome(
   const executed: Record<string, CommandCriterionRecord> = {};
   const notRunnable: Record<string, string> = {};
   let failed: string | undefined;
-  const failedIds: string[] = [];
   for (const c of wanted) {
     const left = COMMAND_TIER_BUDGET_MS - (Date.now() - started);
     if (left <= 0) throw new VerifyInfraError("command criteria exceeded 600s");
@@ -251,10 +248,9 @@ export async function commandCriteriaOutcome(
     // `red` and `unclear` both mean the file did not exit 0. Unlike a frozen test this was never proven
     // red at freeze time, so a non-zero exit is the regression itself.
     failed ??= reason(`criterion ${c.id} (command ${quoted(rel)}) failed: ${proof.detail}`);
-    failedIds.push(c.id);
   }
   return {
-    ...(failed === undefined ? {} : { failed, failedIds }),
+    ...(failed === undefined ? {} : { failed }),
     notRunnable,
     executed,
   };

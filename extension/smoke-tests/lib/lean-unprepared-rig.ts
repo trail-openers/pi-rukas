@@ -60,8 +60,10 @@ export async function unpreparedRig(opts: {
   files?: Record<string, string>;
   body?: string;
   edits?: boolean;
+  /** Files the direct seat writes beside its edit. */
+  also?: Record<string, string>;
   /** The proof reviewer's one HIGH finding: the check file it writes, its text and its command. */
-  finding?: { check: string; text: string; command: string; claim?: string };
+  finding?: { check: string; text: string; command: string; claim?: string; severity?: string };
   /** What the fixer of the review's fix loop writes into `a.ts`. */
   fix?: string;
 }): Promise<UnpreparedRig> {
@@ -80,11 +82,14 @@ export async function unpreparedRig(opts: {
   }
   // The resolver keeps the first `pi` it found, so every rig's stub is the same script and reads RIG_DIR.
   if (opts.edits === false) writeFileSync(path.join(bin, "no-edits"), "");
-  const { check = "", text = "", command = "", claim = "it broke" } = opts.finding ?? {};
+  const { check = "", text = "", command = "", claim = "it broke", severity = "HIGH" } = opts.finding ?? {};
+  put(bin, "also/.keep", "");
+  rmSync(path.join(bin, "also/.keep"));
+  for (const [file, more] of Object.entries(opts.also ?? {})) put(path.join(bin, "also"), file, more);
   writeFileSync(path.join(bin, "check"), text);
   writeFileSync(path.join(bin, "fix"), opts.fix ?? "");
   const said =
-    opts.finding === undefined ? "" : `FINDING: HIGH | ${check} | ${command} | ${claim}\n`;
+    opts.finding === undefined ? "" : `FINDING: ${severity} | ${check} | ${command} | ${claim}\n`;
   writeFileSync(path.join(bin, "reply"), `${e2eAgentEndLine(`${said}REVIEW: DONE`)}\n`);
   const witness = "FINDING: HIGH | witness_new.sh | sh witness_new.sh | it has the 2\nREVIEW: DONE";
   writeFileSync(path.join(bin, "witness"), `${e2eAgentEndLine(witness)}\n`);
@@ -97,7 +102,7 @@ export async function unpreparedRig(opts: {
       "IFS= read -r KICKOFF",
       'printf "%s\\n" "$KICKOFF" >> "$RIG_DIR/prompts"',
       'if printf "%s" "$KICKOFF" | grep -qF -e "You implement this issue on your own" -e "You take over and finish it"; then',
-      '[ -e "$RIG_DIR/no-edits" ] || printf "export const a = 2;\\n" > "$PWD/a.ts"',
+      '[ -e "$RIG_DIR/no-edits" ] || { printf "export const a = 2;\\n" > "$PWD/a.ts"; cp -R "$RIG_DIR/also/." "$PWD"; }',
       `printf '%s\\n' '${e2eAgentEndLine("done")}'`,
       'elif printf "%s" "$KICKOFF" | grep -qF "You work on the implementation of issue"; then',
       'cat "$RIG_DIR/fix" > "$PWD/a.ts"',

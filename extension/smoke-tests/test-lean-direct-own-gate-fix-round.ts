@@ -390,14 +390,14 @@ const passes = (r: Row): number => r.legs["fast@head"] ?? 0;
 
 // ── (5b) How the round's child ended is on the record: a cut one says so, one that ended does not.
 for (const [want, fixTurn] of [
-  ["ended", { writes: REWRITTEN }],
-  ["cut", { dies: { killCause: "stall" } }],
-  ["cut", { stopReason: "length" }],
+  [true, { writes: REWRITTEN }],
+  [false, { dies: { killCause: "stall" } }],
+  [false, { stopReason: "length" }],
 ] as const) {
   const r = await gate(OWN, { fixTurn });
   assert(
-    r.outcome.kind === "delivered" && r.outcome.lastChild === want && dispatches(r) === WITH_ROUND,
-    `(5b) ${JSON.stringify(fixTurn)}: ${want} (${String(r.outcome.kind)} ${String(r.outcome.lastChild)})`,
+    r.outcome.kind === "delivered" && r.outcome.childEnded === want && dispatches(r) === WITH_ROUND,
+    `(5b) ${JSON.stringify(fixTurn)}: ${String(want)} (${String(r.outcome.kind)} ${String(r.outcome.childEnded)})`,
   );
 }
 

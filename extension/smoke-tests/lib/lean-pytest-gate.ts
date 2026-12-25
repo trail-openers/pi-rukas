@@ -4,7 +4,7 @@
  *
  * The stand-in is as strict as pytest where the gate depends on it: an operand must be a path that exists
  * (a report's own `tests.test_a::test_x` is none, exit 4), the report names a test by its file's dotted path
- * from the rootdir, its classes and its parameters, `unittest.SkipTest` is a skip, a module that cannot be imported is reported by its
+ * from the rootdir, its classes and its parameters, a module that cannot be imported is reported by its
  * name alone and stops the run (exit 2), and a `__pycache__` stays behind. `real` takes the host's pytest.
  */
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -22,7 +22,7 @@ const log = path.join(bin, "log");
 writeFileSync(
   path.join(bin, "pytest"),
   `#!/usr/bin/env python3
-import os, pathlib, sys, types, unittest
+import os, pathlib, sys, types
 from xml.sax.saxutils import quoteattr
 def flag(name): return next((a.split("=", 1)[1] for a in sys.argv if a.startswith(name + "=")), None)
 report, cwd = flag("--junitxml"), pathlib.Path.cwd()
@@ -62,7 +62,6 @@ cases, bad = [], 0
 for label, name, test, args in tests:
     try: test(*args); inner = ""
     except AssertionError: inner, bad = "<failure/>", 1
-    except unittest.SkipTest: inner = "<skipped/>"
     cases.append(f"<testcase classname={quoteattr(label)} name={quoteattr(name)}>{inner}</testcase>")
 end(cases, bad)
 `,

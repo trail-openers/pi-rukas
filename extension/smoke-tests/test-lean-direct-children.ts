@@ -60,7 +60,7 @@ interface Visit {
   head?: string;
   reason?: string;
   died?: string;
-  lastChild?: string;
+  childEnded?: boolean;
   dispatches: number;
   cwds: string[];
   prompts: string[];
@@ -176,7 +176,7 @@ async function visit(
     ...record,
     kind: verdict.kind,
     ...(verdict.head === undefined ? {} : { head: verdict.head }),
-    ...(verdict.lastChild === undefined ? {} : { lastChild: verdict.lastChild }),
+    ...(verdict.childEnded === undefined ? {} : { childEnded: verdict.childEnded }),
     ...(verdict.reason === undefined ? {} : { reason: verdict.reason }),
     ...(verdict.died === undefined ? {} : { died: verdict.died.message }),
   };
@@ -196,7 +196,7 @@ await withEnv(onGitEnv(), async () => {
         first: { writes: { "src/retry.ts": "export const retry = 1;\n" } },
         finisher: { writes: { "src/more.ts": "export const more = 1;\n" } },
       });
-      check(v.lastChild === "ended", `(1) and says the finisher ended (${String(v.lastChild)})`);
+      check(v.childEnded === true, `(1) and says the finisher ended (${String(v.childEnded)})`);
       check(v.kind === "delivered", `(1) the step delivers (${v.kind}, ${String(v.reason)})`);
       check(
         v.dispatches === 2,
@@ -259,7 +259,7 @@ await withEnv(onGitEnv(), async () => {
         v.kind === "delivered" && shipped(repo.repoRoot, v.head).includes("src/keep.ts"),
         `(3) a dead finisher does not lose the first child's work (${v.kind})`,
       );
-      check(v.lastChild === "cut", `(3) and the record says it was cut (${String(v.lastChild)})`);
+      check(v.childEnded === false, `(3) and the record says it was cut (${String(v.childEnded)})`);
     } finally {
       repo.dispose();
     }
@@ -407,8 +407,8 @@ await withEnv(onGitEnv(), async () => {
         finisher,
       });
       check(
-        v.kind === "delivered" && v.lastChild === want,
-        `(8a) the record says ${want} (${v.kind}, ${String(v.lastChild)})`,
+        v.kind === "delivered" && v.childEnded === false,
+        `(8a) ${want}: the record says the child did not end (${v.kind}, ${String(v.childEnded)})`,
       );
     } finally {
       repo.dispose();

@@ -30,24 +30,6 @@ const VERDICTS: readonly string[] = ["green", "red", "unknown"];
 export const DIRECT_VERIFY_REASON_CAP = 1200;
 
 /**
- * The direct gate's reason, bounded to the cap its OWN record reader enforces. The gate joins the
- * legs' raw tier and roster output, which runs to thousands of characters, and the loader of the
- * record this lands in refuses a reason over {@link DIRECT_VERIFY_REASON_CAP}: clipped here, at that
- * cap, no answer the gate gives can become the record that ends the run after its PR was opened.
- * The TAIL is the larger half, as everywhere a reason is clipped: a runner prints what it died of
- * last.
- */
-export function directReason(reason: string): string {
-  if (reason.length <= DIRECT_VERIFY_REASON_CAP) return reason;
-  const tail = Math.min(DIRECT_REASON_TAIL, DIRECT_VERIFY_REASON_CAP - 1);
-  const head = DIRECT_VERIFY_REASON_CAP - tail - 1;
-  return `${reason.slice(0, head)}…${reason.slice(reason.length - tail)}`;
-}
-
-/** How much TAIL one leg's words may hold inside the record's cap. */
-const DIRECT_REASON_TAIL = 800;
-
-/**
  * How many newly failing test ids the record may name. The list exists to brief ONE fix round, and a
  * round that read two hundred names fixes none of them; past the cap the record says so with
  * {@link DirectVerifyRecord.newlyFailingTruncated} rather than passing a partial set off as the whole one.
@@ -290,7 +272,7 @@ export interface DirectVerifyMeasures {
   /** The gate's clock cut or refused a leg. */
   wallCut?: true;
   /** What only the ready verdict reads (`lean-ready-verdict.ts`). */
-  ready?: GateReady;
+  ready?: GateReady | undefined;
 }
 
 /** The direct gate's telemetry, as the record holds it. */

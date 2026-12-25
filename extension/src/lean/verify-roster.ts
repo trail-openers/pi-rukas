@@ -30,8 +30,8 @@ import type { VerifyExec, VerifyRosterConfig } from "./verify-types.ts";
 
 /** The three answers to "what did the project's suite do?". `none` is never read as a colour. */
 export type ProjectRosterOutcome =
-  /** `head` is the head run with every name; the record caps its lists. */
-  | { status: "roster"; record: ProjectRosterRecord; head: Extract<SuiteRun, { ran: true }> }
+  /** `skipped`: the tests the head run skipped. */
+  | { status: "roster"; record: ProjectRosterRecord; skipped?: string[] | undefined }
   | {
       status: "red";
       reason: string;
@@ -55,7 +55,7 @@ function none(reason: string): ProjectRosterOutcome {
  * one, dependencies are symlinked (`linkShareableDeps`). The report is read BEFORE the `finally`
  * removes the tree: a roster re-read after teardown is a roster read from nothing.
  */
-export async function runProjectSuiteAtBase(opts: {
+async function runProjectSuiteAtBase(opts: {
   exec: VerifyExec;
   repoRoot: string;
   baseSha: string;
@@ -357,7 +357,7 @@ export async function buildProjectRoster(opts: {
   // turns a would-be-unloadable record into a hand-back an operator can read.
   if (projectRosterProblem(roster) !== undefined)
     return none("the roster this run built is not a record the step log would accept");
-  return { status: "roster", record: roster, head };
+  return { status: "roster", record: roster, skipped: head.skipped };
 }
 
 /**

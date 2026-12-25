@@ -151,9 +151,10 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   // cause some other step never observed.
   directFellCause: "direct",
   // What the ready verdict reads, each from the step that saw it.
-  lastChild: "direct",
+  childEnded: "direct",
   readyFacts: "review",
   ciHead: "ci",
+  originHead: "handback",
   directMoved: "review",
   // The forge's answer after the mark; `review` is the only step that marks a PR ready.
   prReadBack: "review",

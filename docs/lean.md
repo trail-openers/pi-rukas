@@ -755,26 +755,28 @@ visit, keyed `<issue>:<state>:<n>`, outcome stamped in when the step settles)
 and `state`/`counters` are a cache that `resume.ts` re-derives rather than
 trusts. Read it when you want to know what a run actually decided.
 
-**The ready verdict.** The handback comment and `issues[].ready` say whether the published head is ready to
-merge: `yes`, `no` or `could-not-verify`, with one reason per part. It is a report. No step reads it: the
-PR's state, the exit code and `land` are the same without it. It is derived from `steps` at each read and
-never stored (`readyOf` in `lean-ready-verdict.ts`, which also takes a loaded state file). Every fact has to be
-about the published head; one that is missing, or about another head, is `could-not-verify`. A `no` in any
-part wins, and `yes` needs all six.
+**The ready verdict.** The handback comment opens with whether the head is ready to merge, and
+`issues[].ready` says the same: `yes`, `no` or `could-not-verify`, with one reason per part. It is a report.
+No step reads it: the PR's state, the exit code and `land` are the same without it. It is derived from `steps`
+at each read and never stored (`readyOf` in `lean-ready-verdict.ts`, which also takes a loaded state file).
+Every fact has to be about the head that the handback read from origin; one that is missing, or about another
+head, is `could-not-verify`, and so is a run that never read origin, a landed one included. A `no` in any part
+wins, and `yes` needs all six.
 
 | Part | `yes` | `no` | `could-not-verify` |
 |---|---|---|---|
 | `finisher` | the last developer child ended by itself | | it was cut, lost the work, or had no time; an adopted head has none |
-| `tests` | tests ran and none the base passes fails | a test or tier the base passes fails | the gate is unknown or cut; no test passed; a tier was red and not compared; an edited test file's old version fails; a test that passed at the base vanished or is now skipped, or that could not be told |
-| `review` | it finished and nothing is open | a finding's check passes at the base and fails at the head | it did not finish; a CRITICAL or HIGH finding is not proven; a check was refused or not run |
-| `requirements` | every criterion is a `command` that ran and passed | a `command` ran and failed | a `test` or `manual` criterion, named by its id; a command that did not run |
-| `ci` | the `ci` step was green | | red, not run (it runs only with `PI_ENSEMBLE_LEAN_DIRECT_LAND=1` on a certified head), or its full tier fails as at the base |
-| `paths` | no changed path needs a person | | a protected path or gate file changed, named; the PR is not into the mainline |
+| `tests` | tests ran and none the base passes fails | a test or tier the base passes fails | the gate is not green or was cut; no test passed; a tier was red and not compared; an edited test file's old version fails; a test is skipped; the change touches a file that may decide which tests run |
+| `review` | it finished and nothing is open | a finding's check passes at the base and fails at the head | it did not finish; a CRITICAL or HIGH finding is not proven; a check was refused, not run, or had no answer at the base |
+| `requirements` | every criterion is a `command` that ran and passed | a `command` ran and failed | a `test` or `manual` criterion, named by its id; a command that did not run; the criteria the review read are not the ones the gate ran |
+| `ci` | the `ci` step was green, for a PR into the mainline | the `ci` step was red | not run (it runs only with `PI_ENSEMBLE_LEAN_DIRECT_LAND=1` on a certified head); its full tier fails as at the base; the forge names another target branch or none |
+| `paths` | no changed path needs a person | | a protected path or gate file changed, named; the run is stacked on a branch the caller named |
 
-For vanished and skipped tests the gate runs, at the base, only the test files the change edits or deletes and
-those that report a skip at the head. It cannot tell when a file that configures the test runner changed. A
-`yes` does not see a test that is generated from source data and vanishes without an edit to its file, a
-`command` that passes without the change too, or what the review missed.
+A file may decide which tests run unless it is a source file outside the test tree, with no test, config,
+setup, fixture or mock word in its path, that no `verify` command names. The rule is coarse on purpose: a
+changed `README.md` or `package.json`, and a project with one skipped test, are `could-not-verify`. A `yes` does not
+see a test that vanishes because a plain source file it is generated from changed, a `command` that passes
+without the change too, or what the review missed.
 
 **The certificate.** On a direct-only run the `review` step's outcome also carries
 `directCertificate`: whether this head's own evidence is clean (the gate, the proof review, the

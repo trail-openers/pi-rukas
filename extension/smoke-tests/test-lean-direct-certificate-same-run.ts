@@ -134,7 +134,7 @@ async function whole(c: Case, shadow: boolean) {
             const facts = {};
             const before = await directProofReview(h, spied, facts);
             if (before === undefined) throw new Error("not the proof review's run");
-            return { ...before, ...(await reviewReady(h, spied, facts)) };
+            return { ...before, readyFacts: reviewReady(h.run, facts) };
           },
           handback: (h) =>
             handbackOutcome(h, async (_r, _i, b) => {

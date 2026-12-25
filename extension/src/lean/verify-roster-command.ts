@@ -206,12 +206,7 @@ export function parseJUnitCases(xml: string): {
     verdict.set(label, now);
   }
   const named = (v: string) => [...verdict].filter(([, at]) => at === v).map(([label]) => label);
-  const skipped = named("skipped");
-  return {
-    passed: named("passed"),
-    failed: named("failed"),
-    ...(skipped.length === 0 ? {} : { skipped }),
-  };
+  return { passed: named("passed"), failed: named("failed"), skipped: named("skipped") };
 }
 
 /** The `<testcase>` children that say nothing about whether the test passed. */
