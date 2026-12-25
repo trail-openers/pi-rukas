@@ -16,7 +16,6 @@
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { execp } from "../../src/exec.ts";
-import { DIRECT_CANDIDATES } from "../../src/lean-direct-candidates.ts";
 import { loadWorkConfig } from "../../src/lean/config.ts";
 import { withEnv } from "./env-scope.ts";
 import type { ChildTurn } from "./lean-direct-child-turn.ts";
@@ -97,9 +96,9 @@ export async function driveMutant(o: {
   };
 }
 
-/** The attempt's children — the candidates, then the final decision — each take the attempt's hand. */
+/** The attempt's one child takes the attempt's hand. */
 function attemptChildren(hand: ChildTurn): ChildTurn[] {
-  return Array.from({ length: DIRECT_CANDIDATES + 1 }, () => hand);
+  return [hand];
 }
 
 /**

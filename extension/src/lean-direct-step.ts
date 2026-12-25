@@ -1,16 +1,4 @@
 import path from "node:path";
-import {
-  CANDIDATE_TIME_SHARE,
-  DIRECT_CANDIDATES,
-  candidateBranch,
-  candidateName,
-  candidatesDir,
-  commitCandidate,
-  removeCandidates,
-  setTree,
-} from "./lean-direct-candidates.ts";
-import { directDecidePrompt } from "./lean-direct-decide-prompt.ts";
-import type { DecideCandidate } from "./lean-direct-decide-prompt.ts";
 import { directFold } from "./lean-direct-fell-fold.ts";
 import type { DirectFellCause, DirectFoldOutcome } from "./lean-direct-fell-fold.ts";
 import { directSourceRoots, directTestFileProblem } from "./lean-direct-fold.ts";
@@ -20,17 +8,15 @@ import { directPrompt } from "./lean-direct-prompt.ts";
 import { directVerifyDeps, directVerifyOutcome } from "./lean-direct-verify.ts";
 import type { DirectVerify } from "./lean-direct-verify.ts";
 /**
- * lean-direct-step — the `direct` step: three candidate attempts, one final decision, one fold.
+ * lean-direct-step — the `direct` step: one developer child, one fold, one telemetry gate.
  *
- * Three developer children run in parallel, each in its own worktree at the run's base (candidate
- * trees, `lean-direct-candidates.ts`). A child's tree is committed when the child ends, and a tree with
- * no change does not compete. If one competes, a final developer works in the run's own worktree
- * (`lean-direct-decide-prompt.ts`). Whatever the decision leaves is folded under the source-only rule,
- * then judged by the telemetry gate, and one gate-fix round may follow a red the roster can name.
+ * One developer child works in the run's own worktree, which provisioning has put at the base. Whatever
+ * its tree holds afterwards is folded under the source-only rule (`lean-direct-fold.ts`), then judged by
+ * the telemetry gate, and one gate-fix round may follow a red the roster can name.
  *
- * The verdict is `delivered` (the fold made a commit) or `fell-through` (no candidate competes, or the
- * decision kept no source change). A child that died with work on its tree still counts. The visit
- * bills one build round, at the edge that entered `direct`; the children here are not billed again.
+ * The verdict is `delivered` (the fold made a commit) or `fell-through` (the child kept no source change).
+ * A child that died with work on its tree still counts. The visit bills one build round, at the edge that
+ * entered `direct`; the child here is not billed again.
  */
 import { changedSet } from "./lean/build-git.ts";
 import type { BuildDispatch } from "./lean/build-types.ts";
@@ -38,19 +24,18 @@ import type { BuildExec } from "./lean/build-types.ts";
 import type { ensureSpecifyWorktreeWithProvision } from "./lean/specify-tree.ts";
 import { type BudgetArms, type DispatchUsageRow, dispatchUsageRow } from "./lean/step-budget.ts";
 import { trace } from "./trace.ts";
-import { worktreePath } from "./worktree.ts";
 import type { WriteFence } from "./write-fence-contract.ts";
 
 /** What the run's base-commit config says about this project, as the step needs it. */
 export interface DirectConfig {
-  /** The project's `verify.test` runner template, quoted in the children's briefs. */
+  /** The project's `verify.test` runner template, quoted in the child's brief. */
   testRunner?: string;
   /** The project's configured protected globs. */
   protectedPaths?: readonly string[];
   /** The project's test location, for the source-only rule. */
   verify: { testDir?: string; testDirs?: readonly string[]; testGlob?: string };
   /** The run's `build` budget row, as the loader validated it (see `lean/config.ts`): the arms
-   *  every child of this step is bought with. */
+   *  the child is bought with. */
   buildRow?: Partial<Record<"turns" | "tokens" | "minutes", number>>;
 }
 
@@ -99,13 +84,12 @@ export interface DirectStepDeps {
   /** Reads the run's base-commit config ONCE per visit: the runner to quote, the protected globs
    *  to hand the fold, and the project's test location for the source-only rule. */
   configure: () => Promise<DirectConfig>;
-  /** Builds the arms one child is bought with, from the config row `configure` returned; `share` is the
-   *  part of the time to the host's deadline it may take. */
-  arm: (row: DirectConfig["buildRow"], share?: number) => BudgetArms;
+  /** Builds the arms the child is bought with, from the config row `configure` returned. */
+  arm: (row: DirectConfig["buildRow"]) => BudgetArms;
 
   /** Rounds the table has already billed (`run.counters.buildAttempts`). */
   buildAttempts: number;
-  /** Puts a worktree at the base: the run's own tree, or a candidate's under its `name` (production: `ensureSpecifyWorktreeWithProvision`). */
+  /** Puts the run's own worktree at the base (production: `ensureSpecifyWorktreeWithProvision`). */
   ensureTree: (
     o: Parameters<typeof ensureSpecifyWorktreeWithProvision>[1],
   ) => Promise<{ wt: string; linked: string[]; problem?: string }>;
@@ -144,11 +128,8 @@ export interface DirectVerdict {
   dispatches?: DispatchUsageRow[];
 }
 
-/** A candidate that left a change: its number, branch and tree. */
-type Competitor = DecideCandidate & { wt: string };
-
 /**
- * Run the direct attempt: the candidates, the final decision, the fold, the telemetry gate.
+ * Run the direct attempt: the child, the fold, the telemetry gate.
  *
  * Infrastructure that means "no work happened at all" (no tree, no commit to compare against) comes
  * back as a fall-through with a reason rather than a throw, because the answer to that is the spec
@@ -194,91 +175,33 @@ export async function runDirectAttempt(
       return { ok: false as const };
     });
   if (config.ok === false) return fell(DIRECT_FELL_CONFIG);
-  // Named once, past the refusal above: `foldTo` is declared below and TypeScript cannot carry the
+  // Named once, past the refusal above: `foldAt` is declared below and TypeScript cannot carry the
   // narrowing of `config.ok` into it.
   const cfg = config.config;
   const testRunner = cfg.testRunner === undefined ? {} : { testRunner: cfg.testRunner };
   const issueBody = deps.issueBody === undefined ? {} : { issueBody: deps.issueBody };
 
-  /** One developer child in `cwd`. `true` when it answered and no bound cut it. */
-  async function child(prompt: string, cwd: string, o: { scratch?: string; share?: number } = {}) {
-    const budget = deps.arm(cfg.buildRow, o.share);
-    const fence = directWriteFence(cwd, ctx.repoRoot, ctx.issue);
-    const writeFence = o.scratch === undefined ? fence : { ...fence, scratch: o.scratch };
+  /** One developer child in the run's own tree. A child that throws died without an answer; what it
+   *  left on the tree is still folded. */
+  async function child(prompt: string): Promise<void> {
+    const budget = deps.arm(cfg.buildRow);
     try {
       const result = await deps.dispatch(
-        { role: "developer", prompt, cwd },
-        { writeFence, ...budget.opts, extraArgs: ["--no-skills"] },
+        { role: "developer", prompt, cwd: wt },
+        {
+          writeFence: directWriteFence(wt, ctx.repoRoot, ctx.issue),
+          ...budget.opts,
+          extraArgs: ["--no-skills"],
+        },
       );
       rows.push(dispatchUsageRow(result));
-      return result.ok && budget.fired(result) === undefined;
     } catch (err) {
-      trace(`lean/direct: a child in ${cwd} ended without an answer (${(err as Error).message})`);
-      return false;
+      trace(`lean/direct: the child in ${wt} ended without an answer (${(err as Error).message})`);
     }
   }
 
-  /** One tree and one child per candidate, in parallel; each tree is committed when its child ends. */
-  async function candidates(): Promise<Competitor[]> {
-    const trees: { k: number; branch: string; wt: string }[] = [];
-    for (let k = 1; k <= DIRECT_CANDIDATES; k++) {
-      const made = await deps.ensureTree({
-        repoRoot: ctx.repoRoot,
-        issue: ctx.issue,
-        fromRef: ctx.run.baseSha,
-        branch: candidateBranch(ctx.issue, k),
-        name: candidateName(ctx.issue, k),
-        inCycleWorktrees: [wt],
-      });
-      trees.push({ k, branch: candidateBranch(ctx.issue, k), wt: made.wt });
-    }
-    const settled = await Promise.all(
-      trees.map(async (t) => {
-        await child(
-          directPrompt({ issue: ctx.issue, spec, worktree: t.wt, ...testRunner, ...issueBody }),
-          t.wt,
-          { share: CANDIDATE_TIME_SHARE },
-        );
-        return (await commitCandidate(deps.exec, t.wt, headBefore)) ? t : undefined;
-      }),
-    );
-    return settled.filter((t): t is Competitor => t !== undefined);
-  }
-
-  // Candidate trees live only through the candidates and the final child: the `finally` removes them
-  // whether the child ends or a throw cuts the step short.
-  let competing: Competitor[] = [];
-  try {
-    await removeCandidates(deps.exec, ctx.repoRoot, ctx.issue);
-    competing = await candidates();
-    const first = competing[0];
-    if (first !== undefined) {
-      // A killed visit's leftovers may be on the run's tree; the final child starts from the base.
-      await setTree(deps.exec, wt, headBefore);
-      const scratch = worktreePath(ctx.repoRoot, candidatesDir(ctx.issue));
-      const decided = await child(
-        directDecidePrompt({
-          issue: ctx.issue,
-          spec,
-          worktree: wt,
-          scratch,
-          candidates: competing,
-          ...testRunner,
-          ...issueBody,
-        }),
-        wt,
-        { scratch },
-      );
-      // A final child that was cut off, or kept no source, decided nothing: the first candidate ships.
-      if (!decided || (await changedSource(deps.exec, wt, headBefore, cfg.verify)) === 0) {
-        trace("lean/direct: no decision between the candidates — the first one ships");
-        await setTree(deps.exec, wt, first.branch);
-      }
-    }
-  } finally {
-    await removeCandidates(deps.exec, ctx.repoRoot, ctx.issue);
-  }
-  if (competing.length === 0) return fell(DIRECT_FELL_EMPTY);
+  // The one child. Provisioning has put the run's tree at the base, so it starts from there.
+  await child(directPrompt({ issue: ctx.issue, spec, worktree: wt, ...testRunner, ...issueBody }));
 
   /** Fold the run's tree into one commit on `at`, with the non-test reading the cause needs. */
   async function foldAt(
@@ -332,7 +255,7 @@ export async function runDirectAttempt(
     ).left();
   }
 
-  // The fold of the run's tree: the decision's result, or a candidate's content standing in for it.
+  // The fold of the run's tree: the child's source change, or none.
   const attempt = await foldAt(
     headBefore,
     await changedSource(deps.exec, wt, headBefore, cfg.verify),
@@ -375,7 +298,7 @@ export async function runDirectAttempt(
   // passed and this head failed. Every other red (a failure the base never observed, an `unknown`, a gate
   // the clock cut, a head with no commit the gate judged) is disclosed and ships as it always did: a
   // round bought on a red nobody can name is the #2748 lesson. The round is bounded by the named constant
-  // and by the build purse at entry: the candidates and the decision are not billed rounds, so the purse
+  // and by the build purse at entry: the attempt's child is the one round billed for this visit, so the purse
   // check reads the table's counter and not the number of dispatches this step made.
   for (let round = 0; round < DIRECT_GATE_FIX_ROUNDS; round++) {
     // The cut is read once, here, so a wall refusal has one site: `directGateFixSkip` is handed the answer
@@ -411,7 +334,6 @@ export async function runDirectAttempt(
         ...(verify.tierRed === undefined ? {} : { tierRed: verify.tierRed }),
         reason: verify.reason,
       }),
-      wt,
     );
     // The round's bytes are folded by the step's OWN rule and committed by it — never pushed. Publish is
     // the first push of this branch, and a round that wrote nothing leaves the delivered head as it was.

@@ -211,7 +211,7 @@ async function runWriting(
     ensureTree: (o) => ensureSpecifyWorktreeWithProvision(exec as never, o) as never,
     dispatch: (async (spec) => {
       put(spec.cwd as string, rel, "# Audit\n\nProse.\n");
-      // The history rewrite is the final seat's; a candidate's own tree is not the run's branch.
+      // The history rewrite is the step's own seat's: only the run's tree is the run's branch.
       if (spec.cwd === specifyWorktreePath(repoRoot, ISSUE)) then(spec.cwd as string);
       return {
         role: spec.role,

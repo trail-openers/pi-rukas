@@ -73,7 +73,7 @@ async function drive(
 
 // ── AC1(kept-nothing) + AC2: the record carries the fold arm, and the POSTED comment names it.
 {
-  // Every seat, candidates and final alike, edits only a test: no source change competes, so the
+  // The one seat edits only a test: no source change is kept, so the
   // fold is the one that finds nothing to keep.
   const r = await drive([{ writes: { "tests/AC1-only.test.sh": "#!/bin/sh\nexit 0\n" } }]);
   assert(

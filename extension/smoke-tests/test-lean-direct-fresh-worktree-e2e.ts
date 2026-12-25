@@ -20,9 +20,8 @@
  * three calls `runWorkLean` makes, against a scratch repo with a real origin and a `gh` stub — and
  * the direct child is a REAL PROCESS: a stub `pi` selected through `PI_ENSEMBLE_PI_BIN` that writes
  * one source file into the tree its cwd names, records its prompt and cwd, and exits 0. No model, no
- * token, no network. The direct step's own deps come from the production `directDeps`: its three
- * candidates run in their own trees and its final decision in the run's tree, and each developer seat is
- * such a process.
+ * token, no network. The direct step's own deps come from the production `directDeps`: its one
+ * developer child runs in the run's tree, and each developer seat is such a process.
  *
  * Where it stops, and why: `direct` DELIVERS, and `publish` — the next step — reaches its own
  * offline wall: it asks the forge whether the run's branch is already in review before it pushes, and
@@ -47,7 +46,6 @@ import { specifyBranch, specifyWorktreePath } from "../src/lean/specify-tree.ts"
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import { headOf, spawnGit } from "./lib/lean-direct-git.ts";
 import { fakeGhDir, originRepo, withStubForge } from "./lib/lean-seed-fixtures.ts";
-import { DIRECT_CANDIDATES, candidateName } from "../src/lean-direct-candidates.ts";
 import { DIRECT_PROMPT_LEAD } from "../src/lean-direct-prompt.ts";
 import {
   writeStubPi,
@@ -281,23 +279,10 @@ assert(dirBefore === false, "(a) no .worktrees/ directory at all before the run"
 assert(existsSync(wt), "(a) the run created .worktrees/lean-<issue>");
 assert(existsSync(join(wt, ".git")), "(a) and it is a real worktree, not a bare directory");
 
-// ── (b) the direct step dispatched its children as real processes: three candidates, each in its own
-// tree with the candidate brief, then the final decision in the run's tree.
+// ── (b) the direct step dispatched its one child as a real process, in the run's own tree.
 const n = seatCount();
-assert(
-  n === DIRECT_CANDIDATES + 1,
-  `(b) the run dispatched ${String(DIRECT_CANDIDATES)} candidates and one final decision (recorded: ${String(n)})`,
-);
+assert(n === 1, `(b) the run dispatched one developer child (recorded: ${String(n)})`);
 const allSeats = Array.from({ length: n }, (_, i) => i + 1);
-const candidateTrees = Array.from({ length: DIRECT_CANDIDATES }, (_, i) =>
-  join(repoRoot, ".worktrees", candidateName(ISSUE, i + 1)),
-);
-const candidateSeats = allSeats.filter((i) => seat(i, "prompt").includes(DIRECT_PROMPT_LEAD));
-assert(
-  candidateSeats.length === DIRECT_CANDIDATES &&
-    candidateSeats.every((i) => candidateTrees.includes(seat(i, "cwd").trim())),
-  `(b) each candidate got the candidate brief, in its own candidate tree (${JSON.stringify(candidateSeats.map((i) => seat(i, "cwd").trim()))})`,
-);
 const directSeat = allSeats.find((i) => seat(i, "cwd").trim() === wt) ?? 0;
 assert(
   directSeat > 0,
@@ -308,6 +293,7 @@ assert(
   `(b) the final seat was dispatched as the developer role (got ${JSON.stringify(seat(directSeat, "role").trim())})`,
 );
 const prompt = seat(directSeat, "prompt");
+assert(prompt.includes(DIRECT_PROMPT_LEAD), "the child was dispatched with the direct brief");
 assert(
   prompt.includes(CRITERION),
   "(b) the final seat's prompt carries the issue's criterion text",

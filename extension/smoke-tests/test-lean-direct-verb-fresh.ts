@@ -52,7 +52,6 @@ import {
   verbRepo,
 } from "./lib/lean-direct-verb-repo.ts";
 import { STUB_SRC_BYTES, writeVerbStubPi } from "./lib/lean-direct-verb-stub.ts";
-import { DIRECT_CANDIDATES } from "../src/lean-direct-candidates.ts";
 import { DIRECT_PROMPT_LEAD } from "../src/lean-direct-prompt.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 
@@ -260,19 +259,11 @@ assert(
   `(d) the delivered commit holds the seat's source (${JSON.stringify(committedSrc)})`,
 );
 
-// ── (e) the direct step dispatched its children as real processes: the candidates, each in its own tree
-// with the candidate brief, and the final decision in the run's tree (the run's reviewer is another seat).
+// ── (e) the direct step dispatched its one child as a real process, in the run's own tree (the run's
+// reviewer is another seat).
 const n = seatCount();
-assert(
-  n >= DIRECT_CANDIDATES + 1,
-  `(e) the run dispatched the candidates and the final decision (recorded: ${String(n)})`,
-);
+assert(n >= 1, `(e) the run dispatched the direct child (recorded: ${String(n)})`);
 const allSeats = Array.from({ length: n }, (_, i) => i + 1);
-const candidateSeats = allSeats.filter((i) => seat(i, "prompt").includes(DIRECT_PROMPT_LEAD));
-assert(
-  candidateSeats.length === DIRECT_CANDIDATES,
-  `(e) ${String(DIRECT_CANDIDATES)} of them got the candidate brief (${String(candidateSeats.length)})`,
-);
 const directSeat = allSeats.find((i) => seat(i, "cwd").trim() === wt) ?? 0;
 assert(
   directSeat > 0,
@@ -283,6 +274,7 @@ assert(
   `(e) the final seat was dispatched as the developer role (got ${JSON.stringify(seat(directSeat, "role").trim())})`,
 );
 const prompt = seat(directSeat, "prompt");
+assert(prompt.includes(DIRECT_PROMPT_LEAD), "the child was dispatched with the direct brief");
 assert(
   prompt.includes(VERB_CRITERION),
   "(e) the final seat's prompt carries the issue's criterion text",

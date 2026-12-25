@@ -18,8 +18,8 @@
  * before this step existed.
  *
  * The step is billed as one build round: `machine.ts` spends `buildAttempts` on the edge that entered
- * `direct`, because a developer went on the wire. Its candidate and decision children are not billed
- * again (`lean-direct-step.ts`).
+ * `direct`, because a developer went on the wire. The gate-fix child is the only other one it buys
+ * (`lean-direct-step.ts`).
  */
 import { execp } from "./exec.ts";
 import { buildDirectVerify } from "./lean-direct-fields.ts";
@@ -167,14 +167,6 @@ async function provisionTree(
   return prepared.wt;
 }
 
-/** The run with its host deadline moved so that `share` of the time to it is left. */
-function sharedDeadline(ctx: HandlerCtx, share: number): HandlerCtx {
-  const { deadlineMs } = ctx.run;
-  if (deadlineMs === undefined || share === 1) return ctx;
-  const now = ctx.now();
-  return { ...ctx, run: { ...ctx.run, deadlineMs: Math.round(now + (deadlineMs - now) * share) } };
-}
-
 /** The step's dependencies in production form: the seams the other steps use, wired for this run. */
 export function directDeps(headless: boolean, repoRoot: string, ctx: HandlerCtx): DirectStepDeps {
   return {
@@ -218,10 +210,10 @@ export function directDeps(headless: boolean, repoRoot: string, ctx: HandlerCtx)
           },
         };
       }),
-    arm: (row, share = 1) =>
+    arm: (row) =>
       armsStepBudget(
         row as Budget | undefined,
-        stepDispatchArms(sharedDeadline(ctx, share), (row?.minutes ?? 0) * MINUTE_MS, "direct"),
+        stepDispatchArms(ctx, (row?.minutes ?? 0) * MINUTE_MS, "direct"),
       ),
   };
 }

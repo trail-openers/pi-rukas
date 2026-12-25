@@ -269,7 +269,7 @@ export async function runDirectCase(opts: {
     // written — a seat a ceiling cut short left bytes behind, and the fold's reading of them is
     // part of what these rows ask.
     const stoppedChild = opts.stopFromChild !== undefined && childTurns >= opts.stopFromChild;
-    // A child writes into the tree it was given: a candidate its own, the final child the run's.
+    // A child writes into the tree it was given: the run's own.
     const at = spec.cwd ?? wt;
     if (turn.committed !== undefined) commitAsChild(at, turn.committed);
     if (turn.writes !== undefined) writeAsChild(at, turn.writes);

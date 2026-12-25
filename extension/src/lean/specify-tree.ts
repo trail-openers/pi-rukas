@@ -170,10 +170,6 @@ export async function ensureSpecifyWorktreeWithProvision(
     fromRef: string;
     branch: string;
     allowAheadOfBase?: boolean;
-    /** The worktree's directory name under `.worktrees/`; the issue's own tree when absent. */
-    name?: string;
-    /** Worktrees that are this run's own, so a dirty one is not taken as a leftover sibling. */
-    inCycleWorktrees?: string[];
     /** Threaded to the reset's submodule re-initialisation; observation only, never a product call. */
     beforeSubmoduleInit?: (wt: string) => void | Promise<void>;
   },
@@ -182,8 +178,7 @@ export async function ensureSpecifyWorktreeWithProvision(
   // excluded per clone, so neither a porcelain scan nor a tool staging the repo root sees them.
   assertLeanTreeInputs(opts);
   await ensureGitExclude(opts.repoRoot, [".worktrees/", ROSTER_REPORT_FILE]);
-  const name = opts.name ?? specifyWorktreeName(opts.issue);
-  const wt = worktreePath(opts.repoRoot, name);
+  const wt = specifyWorktreePath(opts.repoRoot, opts.issue);
   if (worktreeExists(wt)) {
     await assertSpecifyWorktreeOwned(exec, {
       repoRoot: opts.repoRoot,
@@ -204,11 +199,12 @@ export async function ensureSpecifyWorktreeWithProvision(
     const provision = await provisionWorktree(exec, opts.repoRoot, wt);
     return { wt, linked: provision.linked, ...problemOf(provision, notes, wt) };
   }
-  const created = await worktreeCreate(
-    exec,
-    { repoRoot: opts.repoRoot, name, fromRef: opts.fromRef },
-    opts.inCycleWorktrees,
-  );
+  const name = specifyWorktreeName(opts.issue);
+  const created = await worktreeCreate(exec, {
+    repoRoot: opts.repoRoot,
+    name,
+    fromRef: opts.fromRef,
+  });
   const tree = created.path;
   // The step owns the tree outright, so the branch is pointed at the base rather than left detached at
   // it — the commit that freezes the tests is then one ON the run's branch.

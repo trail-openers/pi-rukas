@@ -38,7 +38,6 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DIRECT_CANDIDATES } from "../../src/lean-direct-candidates.ts";
 import { DIRECT_GATE_FIX_ROUNDS } from "../../src/lean-direct-step.ts";
 import { gitTestEnv } from "./git-test-env.ts";
 import type { makeAssert } from "./lean-engine-fixtures.ts";
@@ -270,8 +269,8 @@ function copyExtension(dir: string, name: string): string {
   return ext;
 }
 
-/** The children an attempt buys: the candidates, then the final decision; and with the round, one more. */
-const ATTEMPT_CHILDREN = DIRECT_CANDIDATES + 1;
+/** The child an attempt buys; and with the round, one more. */
+const ATTEMPT_CHILDREN = 1;
 const WITH_ROUND = ATTEMPT_CHILDREN + DIRECT_GATE_FIX_ROUNDS;
 
 /** The assertions the three mutant rows make, so the caller's runner reports failures its own way. */

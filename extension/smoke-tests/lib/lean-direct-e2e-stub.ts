@@ -5,7 +5,8 @@
  * the child is a real process: a `/bin/sh` script the spawn path resolves through
  * `PI_ENSEMBLE_PI_BIN`. It answers the one seat this run meets — the direct developer — by writing
  * ONE source file into the tree its cwd already names and exiting 0, after recording its prompt and
- * cwd. Every developer seat of the direct step does this: the candidates and the final decision alike. Any other seat (a reviewer) answers with the RPC line {@link e2eAgentEndLine} builds.
+ * cwd. The direct step's one developer seat does this. Any other seat (a reviewer) answers with the RPC line
+ * {@link e2eAgentEndLine} builds.
  *
  * Records are per dispatch, numbered by the script itself (the first free slot in its record dir, claimed
  * with `mkdir` so parallel seats never share one). That is what lets a row read each seat's cwd and prompt

@@ -36,12 +36,11 @@ import { directVerifyProblem } from "../src/lean-direct-fields.ts";
 import { DIRECT_FELL_PURSE, DIRECT_GATE_FIX_ROUNDS } from "../src/lean-direct-step.ts";
 import { driveGate } from "./lib/lean-direct-gate-driver.ts";
 import { FAILING_ID, type Row, gate } from "./lib/lean-direct-gate-harness.ts";
-import { DIRECT_CANDIDATES } from "../src/lean-direct-candidates.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import { cleanupRoots } from "./lib/lean-review-fixtures.ts";
 
-/** The children an attempt buys: the candidates, then the final decision. */
-const ATTEMPT_CHILDREN = DIRECT_CANDIDATES + 1;
+/** The child an attempt buys. */
+const ATTEMPT_CHILDREN = 1;
 /** The children an attempt buys when a red buys its fix round: the attempt's, then the round's seat. */
 const WITH_ROUND = ATTEMPT_CHILDREN + DIRECT_GATE_FIX_ROUNDS;
 

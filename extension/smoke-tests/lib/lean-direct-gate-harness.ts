@@ -10,7 +10,7 @@
  * row that declares only the head run gets the same answer at the base, because the base leg is the
  * same ask of the same project and what the row asserts is the ASK.
  *
- * The attempt's children (the candidates and the final decision) all take the attempt's hand, so a row's
+ * The attempt's one child takes the attempt's hand, so a row's
  * tracked-file edit or cut child lands wherever the step puts a developer; a row that asks what a fix
  * round did states that child's hand too — `fixTurn`, the round's seat — and reads back the gate's leg
  * counts. Those counts, not a stubbed verdict,
@@ -20,7 +20,6 @@
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { execp } from "../../src/exec.ts";
-import { DIRECT_CANDIDATES } from "../../src/lean-direct-candidates.ts";
 import { loadWorkConfig } from "../../src/lean/config.ts";
 import { loadRun } from "../../src/lean/state.ts";
 import { withEnv } from "./env-scope.ts";
@@ -249,11 +248,8 @@ export async function gate(
     () =>
       runDirectCase({
         turns: [
-          // The candidates, then the final decision, in dispatch order; then the fix round's seat.
-          ...Array.from(
-            { length: DIRECT_CANDIDATES + 1 },
-            () => opts.turn ?? { writes: SOURCE_WRITE },
-          ),
+          // The attempt's one child, then the fix round's seat.
+          opts.turn ?? { writes: SOURCE_WRITE },
           ...(opts.fixTurn === undefined ? [] : [opts.fixTurn]),
         ],
         ...(opts.baseFiles === undefined ? {} : { baseFiles: opts.baseFiles }),

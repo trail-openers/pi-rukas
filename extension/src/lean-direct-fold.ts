@@ -32,7 +32,7 @@ import { globMatches, testLocationOf } from "./lean/config-test-location.ts";
 /** A file whose own name reads as a test, whatever the project configured. */
 const TEST_BASENAME = /(^|[._-])(test|tests|spec|specs)([._-]|$)|\.(test|spec)\.[^/]+$/i;
 
-/** The candidates write tests of their own, so the source-only rule also reads a path as a test when
+/** The child may write tests of its own, so the source-only rule also reads a path as a test when
  *  a directory on it is a test directory, or its name is a test-only support file. */
 const SELF_TEST_DIR = /(^|\/)(tests?|__tests__|specs?)\//i;
 const SELF_TEST_SUPPORT = /^conftest\.py$|\.snap$|\.cy\.[^/]+$/i;

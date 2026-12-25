@@ -1,17 +1,28 @@
-/** lean-direct-prompt — the brief of one candidate of the direct step: close to the bare issue, tests welcome. */
+/** lean-direct-prompt — the brief of the direct step's developer child: close to the bare issue, tests welcome. */
 import { TEST_RUNNER_PLACEHOLDER } from "./lean/config.ts";
 import { leanIssueSection } from "./lean/issue-prose.ts";
 import { criteriaBlock, scopeBlock } from "./lean/spec-blocks.ts";
 import type { PiSpec } from "./lean/spec.ts";
 
-export const DIRECT_COMPLETE_FIX_CONTRACT =
-  "**Make a complete fix: implement everything the problem statement and every criterion ask for, including each case and behaviour they name.** Change nothing the issue does not ask for: no guards, validation or handling for callers, inputs or states that cannot occur. Comments say why the code is the way it is, in a line or two. **Before you edit, find every place the behaviour lives**: search for the functions, options, messages and names the issue mentions, and read their callers and the modules that implement the same behaviour, because a complete fix often spans several modules. **Then write the implementation** — the source change is the deliverable, and an attempt that ends without one has failed however many tests it wrote. Then check it: a few focused tests of your own for the behaviour the issue describes, and the project's existing tests that cover what you changed, with its typecheck and lint.";
+/** The rules the child works to, one bullet each. Nothing checks them after the child: the brief is the rule. */
+export const DIRECT_COMPLETE_FIX_CONTRACT = [
+  "- **Make a complete change**: every case, name, default, error and behaviour the problem statement and the criteria name. The source change is the deliverable: an attempt that ends without one has failed.",
+  "- The issue is done when the feature works through every way the repository uses it, not when the lines it names exist. Anything that stops it from working is part of the issue, also when it was there before you and the issue does not mention it: a call to a function, method, constructor or import that does not exist, a name used only in a comment or behind a type-only import, a caller that passes arguments nobody accepts.",
+  "- Before you change anything, run the existing tests of every package the issue touches and of the code that uses it, and keep the list of failures. Read each failure down to the line that raises it.",
+  '- Never set aside an undefined name, a failed import, a missing attribute or a wrong signature in this repository\'s own code as "pre-existing", "unrelated" or "out of scope". Restore what is missing, in the form its callers, comments, documentation and sibling code show.',
+  "- After your change, call each function and method in the files you touched, and in the files that import them or are imported by them for this feature, with a short script. Importing a module or running a linter does not show that a function works.",
+  "- Take names, error texts and return forms from similar code in the repository.",
+  "- Finish with the same tests as at the start, and the project's typecheck and lint. Every failure that is left must have a cause outside the repository's code, such as a missing network or package.",
+  "- Do not add behaviour that nobody asked for, do not rewrite code that works, and delete your scratch files.",
+].join("\n");
 
+/** Test files are welcome, and the fold reverts every one of them, so they check the change but never ship. */
 export const DIRECT_TESTS_RULE =
-  "**Tests are welcome.** Write the ones that show your fix works, inside the project's test directory and in its own naming style. Your tests are judged with your change, and the final step decides what ships.";
+  "**Tests are welcome.** Write them in the project's test directory and in its own style. The fold reverts every test file you wrote, so they check your change but do not ship.";
 
+/** The prompt's first line, so a harness and a test can name the child without paraphrasing it. */
 export const DIRECT_PROMPT_LEAD =
-  "You are one of several engineers attempting this issue independently, each in its own worktree. Implement it as plainly and as well as you can.";
+  "You implement this issue on your own. Nobody checks it after you.";
 
 export const DIRECT_ISSUE_LEAD =
   "The issue text below is what the acceptance criteria summarise. Where the criteria are silent it states what to build.";
@@ -19,8 +30,8 @@ export const DIRECT_ISSUE_LEAD =
 export const DIRECT_DO_NOT_TOUCH =
   "**Do not touch `.pi/`, `.github/`, `.gitmodules` or `CODEOWNERS`** — those decide what the run's verification means, and the parent reverts them. **Do not commit**: leave your changes in the working tree, staged or not, and the parent makes the commit.";
 
-/** The problem, the issue text and the criteria, as the candidate brief and the final step both render them. */
-export function directIssueBlocks(spec: PiSpec, issueBody: string | undefined): string {
+/** The problem, the issue text and the criteria. */
+function directIssueBlocks(spec: PiSpec, issueBody: string | undefined): string {
   const issueSection = leanIssueSection(issueBody, DIRECT_ISSUE_LEAD, spec.problem);
   return [
     "## The problem",
@@ -35,7 +46,7 @@ export function directIssueBlocks(spec: PiSpec, issueBody: string | undefined): 
 }
 
 /** The runner section: the project's runner, or the no-runner sentence. */
-export function directRunnerBlock(testRunner: string | undefined): string {
+function directRunnerBlock(testRunner: string | undefined): string {
   const runner =
     testRunner === undefined || testRunner.trim() === ""
       ? "No project test runner is configured, so use whatever command runs this repository's tests: its existing ones and your own."
@@ -46,7 +57,7 @@ export function directRunnerBlock(testRunner: string | undefined): string {
 export interface DirectPromptOpts {
   issue: number;
   spec: PiSpec;
-  /** The candidate worktree the child works in. */
+  /** The worktree the child works in: the run's own. */
   worktree: string;
   /** The project's `verify.test` runner template, if configured. */
   testRunner?: string;
@@ -56,7 +67,7 @@ export interface DirectPromptOpts {
 
 export function directPrompt(opts: DirectPromptOpts): string {
   return [
-    `${DIRECT_PROMPT_LEAD}`,
+    DIRECT_PROMPT_LEAD,
     "",
     `Issue #${opts.issue}.`,
     "",
@@ -74,7 +85,7 @@ export function directPrompt(opts: DirectPromptOpts): string {
         "",
         "## What you write",
         "",
-        "Source files and tests: the implementation the criteria ask for, the fixtures it needs, and the tests that show it works.",
+        "The source change the criteria ask for, with the fixtures it needs.",
         "",
         DIRECT_COMPLETE_FIX_CONTRACT,
         "",
