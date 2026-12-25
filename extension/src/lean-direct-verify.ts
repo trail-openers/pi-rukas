@@ -37,9 +37,10 @@ import {
 import { gateClock } from "./lean-direct-gate-wall.ts";
 import { legLedger, resetGateTree } from "./lean-direct-tree.ts";
 import { ROSTER_NO_PASS, passedNothing } from "./lean-roster-no-pass.ts";
-import { UNPREPARED_GATE } from "./lean-unprepared.ts";
+import { UNPREPARED_GATE, detectedNote } from "./lean-unprepared.ts";
 import { assertSafeRef } from "./lean/../worktree-loss.ts";
 import { porcelain } from "./lean/build-git.ts";
+import { detectSuite } from "./lean/config-detect.ts";
 import { loadWorkConfig } from "./lean/config.ts";
 import { fetchIssueBody } from "./lean/io.ts";
 import {
@@ -107,8 +108,10 @@ export interface DirectRun {
   deadlineMs: number | undefined;
   /** The derived contract, when the run has one — read by the spec accessor the criteria come from. */
   derivedSpec?: import("./lean/state-derived-spec.ts").DerivedSpec;
-  /** The run is unprepared (`lean-unprepared.ts`): there is nothing to run, and the gate grades nothing. */
+  /** The run is unprepared (`lean-unprepared.ts`): the gate's one leg is the roster, by a detected command. */
   notConfigured?: boolean;
+  /** An unprepared run's earlier gate could not compare the tests, and why: they are not tried again. */
+  notCompared?: string;
 }
 
 /** The slice of the run the gate reads: where the repo is, and which commit the run owns. */
@@ -154,8 +157,9 @@ function directReason(reason: string): string {
 const DIRECT_REASON_TAIL = 800;
 
 /**
- * Run the direct head's gate. Returns telemetry; NEVER throws and NEVER routes — the caller
- * records the answer beside the `direct` step and the run goes to `review` whatever it says.
+ * Run the direct head's gate. Returns telemetry; NEVER routes, and throws only when git cannot read an
+ * unprepared run's base — the caller records the answer beside the `direct` step and the run goes to
+ * `review` whatever it says.
  *
  * `deps` is `VerifyDeps`'s shape, so a case that drives the ordinary step drives this one through
  * the same seams; the production wiring is `directVerifyDeps()`.
@@ -200,9 +204,16 @@ export async function directVerifyOutcome(
   // verdict on the work.
   if (dirty !== "") return refusal(`the worktree ${wt} is not clean: ${dirty.slice(0, 500)}`, head);
 
-  // Before the config is read: what it says by now is not what this run was admitted on.
-  if (ctx.run.notConfigured === true) return refusal(UNPREPARED_GATE, head);
-  const config = await deps.loadConfig(repoRoot, ctx.run.baseSha).catch(() => undefined);
+  if (ctx.run.notCompared !== undefined)
+    return { verdict: "unknown", reason: ctx.run.notCompared, verifiedHead: head };
+  // The config of an unprepared run is not read: what it says by now is not what the run was admitted on.
+  const found =
+    ctx.run.notConfigured === true
+      ? await detectSuite(deps.exec, repoRoot, ctx.run.baseSha)
+      : undefined;
+  if (found !== undefined && found.verify === undefined)
+    return refusal(`${UNPREPARED_GATE}: ${found.reason}`, head);
+  const config = found ?? (await deps.loadConfig(repoRoot, ctx.run.baseSha).catch(() => undefined));
   if (config === undefined)
     return refusal("could not load the project config at the run's base", head);
 
@@ -216,6 +227,8 @@ export async function directVerifyOutcome(
   // record says WHICH legs ran rather than how fast the host let them run.
   const ledger = legLedger(ctx.now);
   const { mark, rosterLeg } = ledger;
+  // Such a project may not ignore what its tests leave behind, and `publish` refuses a dirty tree.
+  ledger.cleanup = found !== undefined;
   // A killed leg never ran its own cleanup, and its leftovers would read as a dirty worktree — a
   // killed gate handed back as dirt. So the answer resets the tree for ANY killed tier leg, the
   // wall cutting it or the tier outliving its own bound (#3033); `lean-direct-tree.ts` owns the
@@ -281,6 +294,7 @@ export async function directVerifyOutcome(
       timeoutMs: Math.max(1, Math.min(timeoutMs, Math.floor(left() / 2))),
       config: config.verify,
       fullTier: config.verify.full,
+      unconfirmed: found !== undefined,
       legSeconds: rosterLeg,
       now: ctx.now,
     }).catch((err: unknown) => ({
@@ -289,7 +303,7 @@ export async function directVerifyOutcome(
     }));
     if (built.status === "roster") {
       roster = built.record;
-      own = ownFailing(roster);
+      own = rosterNewlyFailing(roster);
       // Every head test failed and the base excused each one: no test judged the head.
       legs.push(
         passedNothing(roster.passed)
@@ -303,7 +317,7 @@ export async function directVerifyOutcome(
     } else if (built.status === "red") {
       if (built.record !== undefined) {
         roster = built.record;
-        own = ownFailing(built.record);
+        own = rosterNewlyFailing(built.record);
       }
       legs.push({ name: "project roster", kind: "judged", reason: built.reason });
     } else if (left() <= 0) legs.push(wallLeg("project roster", built.reason));
@@ -396,7 +410,10 @@ export async function directVerifyOutcome(
     left() <= 0
       ? undefined
       : await commandLeg({
-          criteria: await specCriteriaFor(deps, repoRoot, issue, ctx.run).catch(() => undefined),
+          criteria:
+            found !== undefined
+              ? []
+              : await specCriteriaFor(deps, repoRoot, issue, ctx.run).catch(() => undefined),
           template: config.verify.test,
           wt,
           baseSha: ctx.run.baseSha,
@@ -414,10 +431,12 @@ export async function directVerifyOutcome(
     else if (failed.kind === "infra") legs.push(refused("command criteria", String(failed.reason)));
   }
 
+  const verdict = verdictOf(legs);
+  const note = found === undefined ? "" : detectedNote(found.from, verdict, roster);
   return answer({
-    verdict: verdictOf(legs),
+    verdict,
     verifiedHead: head,
-    reason: directReason(reasonOf(legs, head, fullSatisfiedBy)),
+    reason: directReason(reasonOf(legs, head, fullSatisfiedBy) + note),
     ...(roster === undefined ? {} : { projectRoster: roster }),
     ...(own === undefined || own.length === 0
       ? {}
@@ -436,14 +455,6 @@ export async function directVerifyOutcome(
       ? {}
       : { commandNotRunnable: { ...commands.notRunnable } }),
   });
-}
-
-/** The roster's own newly-failing names, as the record may carry them. `undefined` is the roster
- *  saying it cannot make the comparison (`rosterNewlyFailing`); a capped base list would otherwise
- *  read a pre-existing failure as this run's, and no round is worth buying on that. The caller owns the
- *  cap and its marker — this only answers which names are the run's. */
-function ownFailing(roster: ProjectRosterRecord): string[] | undefined {
-  return rosterNewlyFailing(roster);
 }
 
 /** A judgement outranks a refusal, and any answer outranks silence. */

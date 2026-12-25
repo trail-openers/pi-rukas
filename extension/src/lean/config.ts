@@ -6,7 +6,7 @@
  * otherwise be judged by the bytes it wrote.
  *
  * Two outcomes for a missing file and a broken one, kept deliberately apart:
- *   - absent  → defaults (a repo with no config is normal; `lean/config-detect.ts` may detect tiers)
+ *   - absent  → defaults (a repo with no config is normal)
  *   - invalid → `LeanConfigError` (a typo'd budget must not silently become "no budget")
  *
  * The shipped table has a row for every state the machine can visit. A key that is not in the table is refused
@@ -14,7 +14,6 @@
  */
 import type { execp } from "../exec.ts";
 import { withCallerVerify } from "../lean-caller-verify.ts";
-import { detectVerify, leanDetectVerifyEnabled } from "./config-detect.ts";
 import { validateTestDir, validateTestGlob } from "./config-test-location.ts";
 import { DERIVE_DEFAULT_BUDGET } from "./derive-budget.ts";
 import { protectedPathProblem } from "./protected-globs.ts";
@@ -54,8 +53,6 @@ export interface WorkConfig {
     roster?: string;
   };
   budgets: Partial<Record<string, Budget>>;
-  /** Set only by `PI_ENSEMBLE_LEAN_DETECT_VERIFY` detection: what it set, or why it set nothing. */
-  detection?: string;
   lean?: {
     /**
      * How the run obtains its `pi-spec v1` contract. `require` (the shipped
@@ -379,7 +376,7 @@ export function validate(obj: unknown): string | undefined {
  * the path is a symlink — and all three mean defaults to the caller. `cat-file -t` is asked first because it
  * separates the second from the first.
  */
-async function gitShow(
+export async function gitShow(
   exec: ConfigExec,
   repoRoot: string,
   ref: string,
@@ -424,14 +421,6 @@ async function committedConfig(
   if (raw === undefined) {
     // No config: fall back to the committed .pi/verify-cmd for the full tier.
     const verifyCmd = await gitShow(exec, repoRoot, `${baseSha}:.pi/verify-cmd`);
-    if (verifyCmd === undefined && leanDetectVerifyEnabled()) {
-      const at = (path: string) => `${baseSha}:${path}`;
-      const found = await detectVerify(
-        async (path) => (await gitType(exec, repoRoot, at(path))) !== undefined,
-        (path) => gitShow(exec, repoRoot, at(path)),
-      );
-      return { ...defaultConfig(), ...found };
-    }
     const full = verifyCmd === undefined ? undefined : firstLine(verifyCmd);
     return defaultConfig(full);
   }

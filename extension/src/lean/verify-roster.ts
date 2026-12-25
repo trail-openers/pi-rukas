@@ -168,6 +168,8 @@ export async function buildProjectRoster(opts: {
   config: VerifyRosterConfig;
   /** The project's `verify.full` tier, verbatim, for {@link fullTierSatisfiedBy}. */
   fullTier?: string;
+  /** Nobody confirmed the command (`config-detect.ts`): a base run counts only when a test passed in it. */
+  unconfirmed?: boolean;
   /** Called with each project-suite leg's seconds as it ends, so the gate can record them apart. */
   legSeconds?: RosterLegSink;
   /** The gate's clock — the same one its wall is read on; {@link secondsOf}. Production passes the
@@ -188,7 +190,7 @@ export async function buildProjectRoster(opts: {
   // gate nothing to judge, which is not the same as a suite that passed.
   if (preexisting.length === 0)
     return none(
-      `the base commit carries no test file matching ${loc.testDirs.map((d) => `${d}/${loc.testGlob}`).join(" or ")}, so there is no project suite for this gate to judge`,
+      `the base commit carries no test file matching ${loc.testDirs.map((d) => path.join(d, loc.testGlob)).join(" or ")}, so there is no project suite for this gate to judge`,
     );
 
   const rendered = renderRosterCommand(config, wt);
@@ -222,9 +224,10 @@ export async function buildProjectRoster(opts: {
   // be asked for exactly those instead of paying the whole suite a second time — but only for the
   // roster this gate derived from `verify.test`, whose shape it knows takes node ids after the tree.
   // Any doubt at all (a configured `verify.roster`, a runner that is not pytest, one id the template
-  // cannot express, a failure set the record could not name in full) runs the WHOLE suite, so a base
-  // verdict is never taken from a partial ask.
-  const narrowed = skipBase || derivedAsk !== undefined ? undefined : failingIdOperands(headFailed);
+  // cannot express, a failure set the record could not name in full, a command nobody confirmed) runs
+  // the WHOLE suite, so a base verdict is never taken from a partial ask.
+  const whole = skipBase || derivedAsk !== undefined || opts.unconfirmed === true;
+  const narrowed = whole ? undefined : failingIdOperands(headFailed);
   const baseAt = clock();
   const base: SuiteRun = skipBase
     ? { ran: true, passed: [], failed: [] }
@@ -240,6 +243,10 @@ export async function buildProjectRoster(opts: {
       });
   if (!skipBase) opts.legSeconds?.({ base: secondsOf(clock, baseAt) });
   if (!base.ran) return none(`at the base commit: ${base.reason}`);
+  if (opts.unconfirmed === true && !skipBase && base.passed.length === 0)
+    return none(
+      "no test passed at the base commit, and nobody confirmed the command: it may not be able to run here",
+    );
 
   // What the suite did on both sides, recorded BEFORE the red arms: a roster red carries it, so the
   // tests that turned the run red are a record a host reads rather than the absence of a roster.

@@ -310,13 +310,6 @@ name no `verify.test`, so `ready` refuses the run (`failure.kind: "setup"`).
 `work <issue> --unprepared draft` is the way around it that needs no file
 ([below](#a-repository-with-no-verify-settings)), and the caller can
 [give the test commands](#test-commands-from-the-caller) instead.
-`PI_ENSEMBLE_LEAN_DETECT_VERIFY=1` (default off) detects a pytest or a
-`package.json` test-script runner at the base commit for a repository with
-neither `.pi/work.json` nor `.pi/verify-cmd`, and so **bypasses the setup
-refusal a host may fall back to another driver on**; the loader resolves the
-precedence `.pi/work.json`, then `.pi/verify-cmd`, then detection at the base
-commit, and `verify` reads `.pi/verify-cmd` at the base too, so a build that
-commits one cannot change the command it is judged by.
 An invalid file is *not* defaulted: it raises `LeanConfigError`, because a
 typo'd budget must not silently become "no budget", and `ready` refuses it the
 same way.
@@ -347,8 +340,7 @@ or `ready` refuses the run.
   worktree root, fast before full — the first red tier ends the loop, each under its own
   30-minute bound. A committed `.pi/verify-cmd` is the fallback for the full
   tier **only when `work.json` is absent** — the loader's answer, which a lean
-  run never reaches, since `ready` refuses an absent `work.json`; detection
-  (`PI_ENSEMBLE_LEAN_DETECT_VERIFY=1`) answers only when both are absent.
+  run never reaches, since `ready` refuses an absent `work.json`.
 - **`verify.test`** — the per-file runner template: argv form, never through a shell, exactly one whole-word `{file}`. `ready` requires it, whatever the spec's criteria. A project with no test runner points it at the file itself — `"verify": { "test": "sh {file}" }` — which needs no runner. `verify` runs the spec's `command` criteria through it, and with the roster on it is the source of the derived roster command.
   A `command` criterion is run through the template in **argv form**, and `command` is itself accepted only as a plain repo-relative file path: anything else (a command line, a metacharacter, a path outside the normalised repo-relative form, a file that changed since the base) is recorded as *not runnable* — never red, never passed — and `publish` keeps the PR a draft. And `sh {file}` executes the file, so a criterion's file must be a script `sh` can run and must exit **0** to count as held.
   With the roster on (the default), that setup also needs a `verify.testDir` (or `verify.testDirs`) + `verify.testGlob` pair to enumerate, and a `verify.roster` that reports on it; a roster with no pair to enumerate hands back at every `verify`.
@@ -883,10 +875,25 @@ recorded; it never changes the verdict.
 (`extension/src/lean-unprepared.ts`). The default, `refuse`, is the setup refusal. It is a flag of the headless
 verb only, and it is stored when the run is created, so a resume keeps it.
 
-- `ready` says on stderr that lean will run no project test command, and records `notConfigured`. Every later
-  step reads that record, so a detection switched on later changes nothing.
-- The run is `direct`, `publish`, `review`, `handback`. The driver runs no project test command. The builder is a
-  model in the worktree and may run the project's tests itself; the proof review runs only its own checks.
+- `ready` says so on stderr and records `notConfigured`. Every later step reads that record.
+- The run is `direct`, `publish`, `review`, `handback`. The builder is a model in the worktree and may run the
+  project's tests itself; the proof review runs only its own checks.
+- **The driver compares the project's own tests, base against head, when the base commit shows pytest**: a
+  `pytest.ini`, a `conftest.py` or `pytest` in `pyproject.toml`, all at the root, and no `package.json`
+  (`extension/src/lean/config-detect.ts`). It runs `pytest -q` over the whole tree, in the
+  [restricted environment](#what-a-project-command-can-see), and records the answer on the `direct` step as
+  `directVerify`. Nobody confirmed the command, so it is never landing authority:
+  - `red`: a test that passed at the base fails at the head, or one the base never ran fails. The first kind buys
+    the one fix round a prepared run gets.
+  - `green`: tests passed at the head, and every failure is one the base has too. With no failure at the head the
+    base is not run; the reason says so, and that a missing or skipped test is not seen.
+  - `unknown`, "not verified" with the reason: no pytest found (a Node test script gives no per-test names), no
+    `test_*.py` at the base, `pytest` not on `PATH`, no readable report, no test passing in the base run, or a run
+    that was cut.
+- **Time.** The gate's clock bounds it: head and base each get at most 30 minutes, or half of what the host's
+  deadline (less the room kept for publish and review) or `PI_ENSEMBLE_LEAN_DIRECT_GATE_WALL_MS` leaves. A run
+  that is cut is killed, its files are removed and the comparison is `unknown`; the run goes on. The review's
+  fix rounds do not try a comparison again that could not be made for the delivered head.
 - It ends as a **draft** at exit 10, whatever `--merge`, `autoMerge` or the prose says. The PR and the report
   say: "Not verified locally. Lean did not wait for the project's CI. Review checks, if any, are listed
   separately." The result carries `localVerification: "not-configured"`.
@@ -910,7 +917,7 @@ rules; an invalid, empty or repeated value is exit 40. A value cannot begin with
 shell, the other two commands do not (`extension/src/lean-caller-verify.ts`).
 
 - **The caller fills gaps.** Per field, at the base commit: `.pi/work.json`, then `.pi/verify-cmd` (full only),
-  then the caller, then detection. A committed command is never replaced, nor is the report command derived from
+  then the caller. A committed command is never replaced, nor is the report command derived from
   a committed pytest. An option the base already answers is ignored, changes nothing, and is named in the messages
   and in `issues[].callerCommands`; both are read at the base each time, never from the run record. Beside a
   `work.json` with no `verify.full`, a `.pi/verify-cmd` is read by the steps that read it in any run.

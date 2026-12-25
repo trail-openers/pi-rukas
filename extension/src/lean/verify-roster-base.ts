@@ -139,13 +139,19 @@ export async function listProjectTestFilesAtBase(
     return {
       reason: `the roster could not list ${testDirsNamed(loc)}: "${baseSha}" is not a full commit sha`,
     };
-  const listed = await trackedPathsAt(exec, repoRoot, baseSha, loc.testDirs);
+  const listed = await trackedPathsAt(
+    exec,
+    repoRoot,
+    baseSha,
+    loc.testDirs.map((d) => d || "."),
+  );
   if (listed === undefined)
     return {
       reason: `could not list the project's test files at ${baseSha.slice(0, 12)}`,
     };
   // The separator is in each prefix, so a sibling named `tests_backup/` is not read as inside `tests`.
-  const prefixes = loc.testDirs.map((d) => `${d}/`);
+  // The empty directory is a detected command's whole tree (`config-detect.ts`).
+  const prefixes = loc.testDirs.map((d) => (d === "" ? "" : `${d}/`));
   const files: string[] = [];
   for (const entry of listed) {
     const prefix = prefixes.find((p) => entry.startsWith(p));

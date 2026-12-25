@@ -130,7 +130,6 @@ for (const env of [{ PI_ENSEMBLE_LEAN_RUN: "1" }, { PI_ENSEMBLE_ROLE: "developer
 const work = (verify?: object): Record<string, string> => ({
   ".pi/work.json": JSON.stringify({ version: 1, ...(verify === undefined ? {} : { verify }) }),
 });
-const DETECTABLE = { "pyproject.toml": "[tool.pytest]\n" };
 for (const [label, files, caller, want, ignored, env] of [
   ["nothing committed", {}, ALL, ALL, undefined, {}],
   ["all committed", work({ ...ALL, full: "make ci", test: "pytest {file}" }), { ...ALL, full: "true" }, { ...ALL, full: "make ci", test: "pytest {file}" }, Object.values(FLAG), {}],
@@ -144,7 +143,7 @@ for (const [label, files, caller, want, ignored, env] of [
   ["a committed runner with no report of its own", work({ test: "go test {file}" }), { roster: "sh r {report}" }, { test: "go test {file}", roster: "sh r {report}" }, undefined, {}],
   ["committed testDirs", work({ testDirs: ["a", "b"], testGlob: "*.t.js" }), { testDir: "c", testGlob: "*.js" }, { testDirs: ["a", "b"], testGlob: "*.t.js" }, [FLAG.testDir, FLAG.testGlob], {}],
   ["committed fast stays", work({ fast: "make fast" }), { full: "make full" }, { fast: "make fast", full: "make full" }, undefined, {}],
-  ["detection is below the caller", DETECTABLE, { full: "make x", testDir: "t", testGlob: "t_*.py" }, { full: "make x", test: "pytest -q {file}", testDir: "t", testGlob: "t_*.py" }, undefined, { PI_ENSEMBLE_LEAN_DETECT_VERIFY: "1" }],
+  ["a pytest project: nothing detected fills a gap", { "pyproject.toml": "[tool.pytest]\n" }, { full: "make x", testDir: "t", testGlob: "t_*.py" }, { full: "make x", testDir: "t", testGlob: "t_*.py" }, undefined, {}],
 ] as [string, Record<string, string>, Caller, object, string[] | undefined, Record<string, string>][]) {
   const { dir, cleanup } = tempGitRepo("caller-verify");
   const base = worktreeCommit(dir, { README: "x\n", ...files });
