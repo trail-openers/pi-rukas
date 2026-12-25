@@ -137,7 +137,6 @@ export async function unpreparedRig(opts: {
     PI_ENSEMBLE_ALLOW_LIVE_SPAWN: "1",
     PI_ENSEMBLE_QUIET_STATUS: "1",
     PI_ENSEMBLE_HANDOFF_CHANNEL: undefined,
-    PI_ENSEMBLE_LEAN_DETECT_VERIFY: undefined,
     PI_ENSEMBLE_LEAN_DIRECT_FIRST: undefined,
     // The review's own fix loop: these suites grade what the loop does to the head, and the shipped
     // default leaves the review disclose-only (`lean-direct-proof-fix.ts`).

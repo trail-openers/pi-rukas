@@ -41,7 +41,7 @@ export const HEADLESS_FILES: readonly HostFile[] = [
     path: ".pi/verify-cmd",
     kind: "command",
     whenAbsent:
-      "verify command derived from the repo; work-lean: .pi/work.json beats .pi/verify-cmd, which beats PI_ENSEMBLE_LEAN_DETECT_VERIFY=1 detection, resolved at the base commit; when .pi/work.json names no fast or full tier, verify reads .pi/verify-cmd at the base with that switch on and at HEAD with it off",
+      "verify command derived from the repo; work-lean: .pi/work.json beats .pi/verify-cmd, resolved at the base commit",
   },
   {
     path: ".pi/verify-cmd-fast",
@@ -69,7 +69,7 @@ export const HEADLESS_FILES: readonly HostFile[] = [
     path: ".pi/work.json",
     kind: "config",
     whenAbsent:
-      'work-lean refuses the run at ready as a setup fault (failure.kind "setup", exit 10, nothing posted), because lean needs verify.test. With PI_ENSEMBLE_LEAN_DETECT_VERIFY=1 and no .pi/verify-cmd either, a runner detected at the base commit (pytest, or a package.json test script) stands in for both, so that refusal is bypassed: .pi/work.json beats .pi/verify-cmd, which beats detection',
+      'work-lean refuses the run at ready as a setup fault (failure.kind "setup", exit 10, nothing posted), because lean needs verify.test; a run started with --unprepared draft goes on as a draft and compares the project tests with a pytest detected at the base commit',
   },
   {
     path: ".pi/worktree-setup",

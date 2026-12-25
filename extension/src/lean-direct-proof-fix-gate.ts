@@ -22,6 +22,7 @@ import { isNoPassReason } from "./lean-roster-no-pass.ts";
 import { isUnprepared } from "./lean-unprepared.ts";
 import { specifyWorktreePath } from "./lean/specify-tree.ts";
 import { ROSTER_NAMES_CAP } from "./lean/state-outcome-maps.ts";
+import { newestDecided } from "./lean/state.ts";
 import { baselineExcuse } from "./lean/verify-baseline-excuse.ts";
 import { renderRosterCommand } from "./lean/verify-roster-command.ts";
 import { tiersOf } from "./lean/verify-steps.ts";
@@ -94,11 +95,16 @@ export function gateProblem(before: GateRead | undefined, after: GateRead): stri
 
 /** The direct gate at the run worktree's head, never a throw. */
 export async function gateAt(r: RoundCtx): Promise<GateRead> {
+  const notConfigured = isUnprepared(r.ctx.steps);
+  // An unprepared run whose delivered head could not be compared is not asked again each round: a suite too
+  // slow for the clock would cost every round its time and then reject it.
+  const first = newestDecided(r.ctx.steps, "direct")?.outcome?.directVerify;
   const run = {
     branch: r.ctx.run.branch,
     baseSha: r.ctx.run.baseSha,
     deadlineMs: r.ctx.run.deadlineMs,
-    notConfigured: isUnprepared(r.ctx.steps),
+    notConfigured,
+    ...(notConfigured && first?.verdict === "unknown" ? { notCompared: first.reason } : {}),
   };
   const derived = r.ctx.run.derivedSpec;
   const wt = specifyWorktreePath(r.ctx.repoRoot, r.ctx.issue);

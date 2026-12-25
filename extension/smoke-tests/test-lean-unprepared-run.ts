@@ -35,7 +35,7 @@ for (const forge of ["github", "gitlab"] as const)
       assert(rig.ranProject().length === 0, `${label}: no project command ran (${rig.ranProject().join()})`);
       assert(
         r.stderr.includes(
-          `no verify settings at base ${rig.baseSha}: lean will run no project test command; this run can end only as a draft.`,
+          `no verify settings at base ${rig.baseSha}: lean will at most compare the project's tests with the base, by a pytest detected there; this run can end only as a draft.`,
         ),
         `${label}: stderr says so (${r.stderr.slice(0, 300)})`,
       );

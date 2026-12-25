@@ -3,7 +3,7 @@
  * (#2676, #2800): `work-lean --verify-full|--verify-test|--verify-roster <cmd> --test-dir <dir> --test-glob <glob>`.
  *
  * Per field, at the run's base commit: `.pi/work.json`, then `.pi/verify-cmd` (full only), then the caller,
- * then detection, then none. The caller fills gaps. A committed command is never replaced, and neither is
+ * then none. The caller fills gaps. A committed command is never replaced, and neither is
  * the report command the gate derives from a committed pytest ({@link namesPytest}).
  *
  * The values are on the run record (`LeanRun.callerVerify`), and every step reads its config through
@@ -70,8 +70,7 @@ function fillCallerVerify(
   verifyCmd: string | undefined,
   caller: CallerVerify,
 ): { config: WorkConfig; ignored: string[] } {
-  // `detection` is set only where nothing was committed, and the caller comes before detection.
-  const committed = config.detection === undefined ? config.verify : {};
+  const committed = config.verify;
   const full = committed.full ?? verifyCmd;
   const located = committed.testDir !== undefined || committed.testDirs !== undefined;
   const stated: Record<CallerField, boolean> = {
