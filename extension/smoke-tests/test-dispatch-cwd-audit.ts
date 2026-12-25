@@ -67,6 +67,12 @@ const ROOT_INTENTIONAL_SITES: Array<{ file: string; site: RegExp; label: string;
     label: "policy judge (spawnSpecialist)",
     why: "read-only, answers one question against doctrine read from disk — cwd IS set, explicitly, to repoRoot",
   },
+  {
+    file: "lean-direct-merge-judge.ts",
+    site: /\{ role: FIXER_ROLE, label: "merge-judge", prompt \}/,
+    label: "merge judge (review dispatch)",
+    why: "it has no tools, so no directory is its own, and a cwd would put a note about a shell into its prompt",
+  },
   ];
 
 // ------------------------------------------- the allowlist sites are real

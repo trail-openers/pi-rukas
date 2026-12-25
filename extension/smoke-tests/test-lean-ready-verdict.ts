@@ -115,6 +115,9 @@ for (const [label, worsen, want, where] of [
   ["an unknown gate", (f) => void (f.gate.verdict = "unknown"), "could-not-verify", "tests"],
   ["no command, a doubt about the tests", (f) => void (ready(f).doubts = ["x"], (f.review.noCommand = true)), "could-not-verify", "requirements"],
   ["no command, a review that did not finish", (f) => void Object.assign(f.review, { noCommand: true, complete: false }), "could-not-verify", "requirements"],
+  ["no command, another ticket at the gate", (f) => void Object.assign(f.review, { noCommand: true, ticket: "u" }), "could-not-verify", "requirements"],
+  ["no command, no ticket at the gate", (f) => void (delete ready(f).ticket, (f.review.noCommand = true)), "could-not-verify", "requirements"],
+  ["no command at the review, an open one at the gate", (f) => void (ready(f).unproven = ["AC1 (command)"], (f.review.noCommand = true)), "could-not-verify", "requirements"],
   ["no command, but one that failed", (f) => void (ready(f).failed = ["AC1"], (f.review.noCommand = true)), "no", "requirements"],
   ["a command that failed and then left the ticket", (f) => void (ready(f).failed = ["AC1"], Object.assign(f.review, { noCommand: true, ticket: "u" })), "could-not-verify", "requirements"],
   ["a cut gate", (f) => void (f.gate.wallCut = true), "could-not-verify", "tests"],
@@ -140,7 +143,8 @@ for (const [label, worsen, want, where] of [
 }
 {
   const facts = full();
-  Object.assign(facts.review, { noCommand: true, ticket: "u", regressions: 2, unsettled: 3 });
+  Object.assign(facts.review, { noCommand: true, regressions: 2, unsettled: 3 });
+  ready(facts).unproven = ["AC1 (test)"];
   const v = readyVerdict(facts);
   assert(
     v.verdict === "yes" && /no command in the ticket/.test(part(v, "requirements")?.why ?? "") &&

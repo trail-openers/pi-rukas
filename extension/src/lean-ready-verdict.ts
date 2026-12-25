@@ -110,19 +110,20 @@ function review(r: ReviewReady): Answer {
   if (r.held.length > 0) return no(`worth holding the merge for: ${names(r.held)}${seen}`);
   if (!r.complete) return unverified("the review did not finish");
   if (r.unjudged !== 0) return unverified(`${String(r.unjudged)} finding(s) not judged${seen}`);
-  if (r.cut) return unverified(`the ticket or the diff was too long to judge by all of it${seen}`);
+  if (r.cut)
+    return unverified(`the judge did not see all of the ticket, the diff or a check${seen}`);
   return yes(`the review finished, and no finding is worth holding the merge for${seen}`);
 }
 
 /** `judged`: the tests and the review are both `yes`. */
 function requirements(judged: boolean, ready?: GateReady, r?: ReviewReady): Answer {
-  if (r?.noCommand === true && !ready?.failed.length)
-    return judged
-      ? yes("no command in the ticket; the review and the tests judged it")
-      : unverified("no command in the ticket, and the review and the tests are not both yes");
+  if (r?.noCommand === true && !judged && !ready?.failed.length)
+    return unverified("no command in the ticket, and the review and the tests are not both yes");
   if (ready?.ticket === undefined) return unverified("the ticket's commands did not all run");
   if (ready.ticket !== r?.ticket) return unverified("the ticket changed after its commands ran");
   if (ready.failed.length > 0) return no(`the command failed: ${names(ready.failed)}`);
+  if (r.noCommand === true && !ready.unproven.some((c) => c.endsWith("(command)")))
+    return yes("no command in the ticket; the review and the tests judged it");
   return ready.unproven.length > 0
     ? unverified(`no check ran and passed: ${names(ready.unproven)}`)
     : yes("the command of every criterion passed");

@@ -768,8 +768,8 @@ wins, and `yes` needs all six.
 |---|---|---|---|
 | `finisher` | the last developer child ended by itself | | it was cut, lost the work, or had no time; an adopted head has none |
 | `tests` | tests ran and none the base passes fails | a test or tier the base passes fails | the gate is not green or was cut; no test passed; a tier was red and not compared; an edited test file's old version fails; a test is skipped at the head and not at the base, or the base was not asked; a test, module or package that is skipped or cannot be collected at both sides when the change touches its file; the change touches a file that may decide which tests run. The reason quotes the gate, clipped |
-| `review` | it finished and no finding is worth holding the merge for | the merge judge holds a finding, quoted | it did not finish; a finding was not judged; the ticket or the diff was cut to fit the judge's prompt |
-| `requirements` | every criterion is a `command` that ran and passed; or none is, and `tests` and `review` are both `yes` | a `command` ran and failed | no criterion has a command and one of those two is not `yes`; beside a command, a `test` or `manual` criterion, named by its id; a command that did not run; the criteria the review read are not the ones the gate ran |
+| `review` | it finished and no finding is worth holding the merge for | the merge judge holds a finding, quoted | it did not finish; a finding was not judged; the ticket, the diff or a check was cut to fit the judge's prompt; a check file is missing; the diff holds a binary file |
+| `requirements` | every criterion is a `command` that ran and passed; or none is, `tests` and `review` are both `yes`, and the gate and the review read the same criteria | a `command` ran and failed | no criterion has a command and one of those two is not `yes`; beside a command, a `test` or `manual` criterion, named by its id; a command that did not run; the criteria the review read are not the ones the gate ran |
 | `ci` | the `ci` step was green, for a PR into the mainline | the `ci` step was red | not run (it runs only with `PI_ENSEMBLE_LEAN_DIRECT_LAND=1` on a certified head); its full tier fails as at the base; the forge names another target branch or none |
 | `paths` | no changed path needs a person | | a protected path or gate file changed, named; the run is stacked on a branch the caller named |
 
@@ -777,7 +777,8 @@ wins, and `yes` needs all six.
 a finding no check settled can be a real defect. So after a finished review the reviewer's model is asked three
 times about each finding, proven or not, whether it would hold the merge for it. Each question is a fresh child
 without tools that sees the ticket, the diff, the finding and its check file. Two equal votes decide; an error, a
-cut child or an answer without the `DECISION` line is no vote. The children run in parallel under the review
+cut child or an answer without the `DECISION` line is no vote. What the judge reads is fenced as text to judge, and
+a cut is named there. The children run in parallel under the review
 step's budget and are billed as `merge-judge`. The reason tells how many findings a check proved or did not settle.
 The certificate below does not read the judge: a proven HIGH regression still withholds it.
 
