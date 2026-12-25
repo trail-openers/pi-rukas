@@ -30,7 +30,7 @@ import {
   unmatchedStatements,
 } from "./lean-direct-proof-review-normalise.ts";
 import { runnerCouldNotStart } from "./lean-direct-proof-runner.ts";
-import { redNotAnAssertion } from "./lean-direct-proof-verdict.ts";
+import { SETUP_ERROR, moduleErrorOf, redNotAnAssertion } from "./lean-direct-proof-verdict.ts";
 import { importEnv } from "./lean-import-env.ts";
 import { gitConfigEnv, gitResets, toolchainHomeEnv } from "./lean-project-env.ts";
 
@@ -61,6 +61,8 @@ export interface ProofVerdict {
   greenAtHead?: true;
   /** Set once the base run is asked: green there (a regression), or red there too. */
   regression?: boolean;
+  /** Not proven for this missing module alone, on every run: the base run says whether the change lost it. */
+  moduleError?: string | undefined;
   /** The clock stopped the runs before a verdict: the step's stop, not a fact about the check. */
   stopped?: string;
   /** Over the cap: never run, so never judged (#2758 records it as not run). */
@@ -213,6 +215,9 @@ const CHECK_ENV_ALLOW = [
   "LC_MESSAGES",
   "TERM",
   "TZ",
+  // The host's word that `uv run` may not download.
+  "UV_NO_SYNC",
+  "UV_OFFLINE",
   "USER",
   "LOGNAME",
   "SHELL",
@@ -411,6 +416,7 @@ export async function proveFinding(
   if (!finding.command.includes(finding.check))
     return { proven: false, why: "the command does not run the named check" };
   const own = opts.env === undefined ? proofCheckEnv() : undefined;
+  let setup: Pick<ProofVerdict, "moduleError" | "why"> | undefined;
   try {
     for (let i = 1; i <= PROOF_RUNS; i++) {
       const stopped = opts.clock?.stop();
@@ -422,17 +428,22 @@ export async function proveFinding(
         opts.env ?? own?.env ?? {},
         opts.runs,
       );
-      const why = notAnAssertion(run, finding.command);
-      if (why !== undefined)
+      const said = notAnAssertion(run, finding.command);
+      if (said === undefined) continue;
+      const why = `run ${String(i)} of ${String(PROOF_RUNS)} ${said}`;
+      const moduleError = said === SETUP_ERROR ? moduleErrorOf(run.output) : undefined;
+      if (moduleError === undefined)
         return {
           proven: false,
-          ...(i === 1 && why === "passed" ? { greenAtHead: true } : {}),
-          why: `run ${String(i)} of ${String(PROOF_RUNS)} ${why}`,
+          ...(i === 1 && said === "passed" ? { greenAtHead: true } : {}),
+          why,
         };
+      setup ??= { moduleError, why };
     }
   } finally {
     own?.dispose();
   }
+  if (setup !== undefined) return { proven: false, ...setup };
   return {
     proven: true,
     why: `red on an assertion in ${String(PROOF_RUNS)} of ${String(PROOF_RUNS)} runs`,

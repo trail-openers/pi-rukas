@@ -83,17 +83,22 @@ export async function judgeFindings(
   // A finding red at the head is asked once more at the BASE, in a second tree made only when the
   // first one needs it: green there is a regression, red there too is `redAtBase`; both are disclosed.
   let baseTree: string | undefined;
-  const atBaseOf = async (finding: ProofFinding): Promise<ProofVerdict> => {
+  const atBaseOf = async (finding: ProofFinding, own: ProofVerdict): Promise<ProofVerdict> => {
     if (baseTree === undefined) {
       baseTree = `${scratch}-base`;
       if (
         !(await openScratch(deps, repoRoot, baseTree, base)) ||
         !(await layChecks(deps, repoRoot, baseTree, base, checks))
       )
-        return { proven: true, why: "at base: the base tree could not be made" };
+        return own.proven ? { proven: true, why: "at base: the base tree could not be made" } : own;
     }
-    const b = await atBase(baseTree, finding, { env, clock, runs: evidence.baseRuns(finding) });
-    if (b.kind === "stopped") return { proven: true, stopped: b.why, why: `stopped: ${b.why}` };
+    const runs = evidence.baseRuns(finding);
+    const b = await atBase(baseTree, finding, { env, clock, runs });
+    if (b.kind === "stopped") return { ...own, stopped: b.why, why: `stopped: ${b.why}` };
+    // A module the base misses too, or a base that did not answer: nothing the change did.
+    const [there] = runs;
+    if (own.moduleError && (!there || there.killed || there.tail.includes(own.moduleError)))
+      return own;
     return b.kind === "unrunnable"
       ? { proven: true, why: `at base: ${b.why}` }
       : { proven: true, regression: b.kind === "green", why: b.why };
@@ -120,8 +125,11 @@ export async function judgeFindings(
                     notRun: true,
                     why: `over the cap of ${String(PROOF_MAX_FINDINGS)} checks, not run`,
                   };
-      if (verdict.proven && verdict.stopped === undefined && verdict.regression === undefined)
-        verdict = await atBaseOf(finding);
+      if (
+        verdict.moduleError ||
+        (verdict.proven && !verdict.stopped && verdict.regression === undefined)
+      )
+        verdict = await atBaseOf(finding, verdict);
       judged.push({ finding, verdict });
       if (verdict.stopped !== undefined) {
         stop = verdict.stopped;

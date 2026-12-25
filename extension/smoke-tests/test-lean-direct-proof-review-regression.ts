@@ -9,6 +9,8 @@
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { proofCheckEnv } from "../src/lean-direct-proof-review-checks.ts";
+import { withEnv } from "./lib/env-scope.ts";
 import { REGRESSION_CHECK, direct, invariants, reviewer } from "./lib/lean-direct-proof-fixture.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import { cleanupRoots } from "./lib/lean-review-fixtures.ts";
@@ -118,6 +120,33 @@ const { assert, failures } = makeAssert();
       /provenRegression=0/.test(reason) &&
       /LOW unproven \(the check path is tracked/.test(reason),
     `(R6) a tracked file named as a check is refused and smuggles nothing (${r.outcome?.kind}: ${reason})`,
+  );
+}
+
+// (R7) a module that is missing at the head: the base says whether the change lost it.
+for (const [label, atBase, want] of [
+  ["the base finds it", "exit 0", /provenRegression=1 .*CRITICAL proven regression/],
+  ["the base misses it too", `echo "ModuleNotFoundError: No module named 'lost'"; exit 1`, /proven=0 .*CRITICAL unproven \(run 1 of 3 failed on a collection, import or setup error/],
+  ["the base misses another", `echo "ModuleNotFoundError: No module named 'other'"; exit 1`, /proven=1 provenRegression=0/],
+] as const) {
+  const text = `grep -q "a = 1" a.ts && { ${atBase}; }\necho "ModuleNotFoundError: No module named 'lost'"; exit 1\n`;
+  const r = await direct(
+    reviewer(
+      { "proof-checks/m.sh": text },
+      "FINDING: CRITICAL | proof-checks/m.sh | sh proof-checks/m.sh | cannot be imported\nREVIEW: DONE",
+    ),
+  );
+  invariants(assert, `R7 ${label}`, r);
+  assert(want.test(r.outcome?.reason ?? ""), `(R7) ${label} (${r.outcome?.kind}: ${r.outcome?.reason})`);
+}
+
+// (R8) the host's word that `uv run` may not download reaches a check; a key beside it does not.
+{
+  const { env, dispose } = await withEnv({ UV_NO_SYNC: "1", UV_OFFLINE: "1", UV_PUBLISH_TOKEN: "x" }, async () => proofCheckEnv());
+  dispose();
+  assert(
+    env.UV_NO_SYNC === "1" && env.UV_OFFLINE === "1" && env.UV_PUBLISH_TOKEN === undefined,
+    `(R8) uv's two switches are let through, its token is not (${Object.keys(env).filter((k) => k.startsWith("UV_")).join()})`,
   );
 }
 

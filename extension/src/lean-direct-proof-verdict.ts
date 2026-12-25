@@ -45,6 +45,12 @@ const ASSERTION =
 const NOT_REACHED =
   /ModuleNotFoundError|\bImportError\b|\bSyntaxError\b|\bIndentationError\b|errors? during collection|\bERROR collecting\b|collected 0 items|no tests ran|Cannot find (?:module|package)|ERR_MODULE_NOT_FOUND|command not found|No such file or directory|\[build failed\]|\[setup failed\]|fixture '[^']*' not found|error\[E\d{4}\]/i;
 
+export const SETUP_ERROR = "failed on a collection, import or setup error";
+
+/** The missing-module line of a red run: a setup error only when the base says the same (the judge's to ask). */
+export const moduleErrorOf = (output: string): string | undefined =>
+  /ModuleNotFoundError: .+/.exec(output.replace(CROSS_MARK_ROWS, ""))?.[0].trim();
+
 /**
  * Why one red run's `output` cannot count as an assertion failure, or `undefined` when it does. The
  * caller has already ruled out a timeout, a green run and a run whose command could not start.
@@ -54,7 +60,7 @@ export function redNotAnAssertion(output: string): string | undefined {
   // the assertion form of the run as printed. A mark that has no message after it is neither cut nor
   // an assertion, so it never becomes an assertion on its own and never hides a line beside it.
   const withoutRigRows = output.replace(CROSS_MARK_ROWS, "");
-  if (NOT_REACHED.test(withoutRigRows)) return "failed on a collection, import or setup error";
+  if (NOT_REACHED.test(withoutRigRows)) return SETUP_ERROR;
   if (!CROSS_MARK_ASSERTION.test(output) && !ASSERTION.test(output))
     return "failed without an assertion failure";
   return undefined;
