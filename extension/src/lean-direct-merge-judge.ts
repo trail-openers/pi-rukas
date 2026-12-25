@@ -17,6 +17,7 @@ import {
 } from "./lean/step-budget.ts";
 import { fenceText } from "./lean/text-fence.ts";
 import type { DispatchResult } from "./types.ts";
+import { foldUsage } from "./usage-fold.ts";
 
 export interface Holds {
   /** The findings worth holding the merge for, in the reviewer's words. */
@@ -93,6 +94,7 @@ export async function judgeHolds(
     const notice = `[cut: these are the first ${String(max)} of ${String(text.length)} characters of ${what}]`;
     return fenceText(text, max, notice);
   };
+  const paid: DispatchUsageRow[] = [];
   const ask = async (prompt: string) => {
     if (o.stopped() !== undefined) return undefined;
     const { opts } = o.arm();
@@ -103,7 +105,7 @@ export async function judgeHolds(
       { role: FIXER_ROLE, label: "merge-judge", prompt },
       { ...opts, signal: AbortSignal.any(signals), extraArgs: BARE },
     );
-    o.rows.push({ ...dispatchUsageRow(result), role: "merge-judge" });
+    paid.push(dispatchUsageRow(result));
     return voteOf(result);
   };
   const judge = async (f: ProofFinding) => {
@@ -124,6 +126,10 @@ export async function judgeHolds(
     return has("hold") ? "hold" : has("merge") ? "merge" : undefined;
   };
   const answers = await Promise.all(findings.map(judge));
+  // One row for all of them: a step's record holds few, and theirs would push the reviewer's out.
+  const { dispatches: children, ...usage } = foldUsage(paid).total;
+  const [ms, ok] = [Math.max(...paid.map((r) => r.ms)), paid.every((r) => r.ok)];
+  if (children > 0) o.rows.push({ role: "merge-judge", ms, ok, usage });
   return {
     held: findings.filter((_, i) => answers[i] === "hold").map((f) => `${f.severity}: ${f.claim}`),
     unjudged: answers.filter((a) => a === undefined).length,

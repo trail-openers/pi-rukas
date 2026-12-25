@@ -197,6 +197,8 @@ export async function direct(
     () => {
       const stubs = depsWith({
         dispatch: async (spec, o) => {
+          // The merge judges come after the review and change nothing in it, so no row counts them.
+          if (spec.label === "merge-judge") return result({ text: "DECISION: MERGE" });
           children++;
           briefs.push(spec);
           return dispatch(spec, o);

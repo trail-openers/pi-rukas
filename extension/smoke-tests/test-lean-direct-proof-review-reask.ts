@@ -74,7 +74,7 @@ async function reasked(first: string, answer: string) {
     "(R1) the re-ask resumes the reviewer's own session in the scratch tree, at the reviewer's bound",
   );
   assert(ask?.checkPresent === true, "(R1) the scratch tree still holds the reviewer's check");
-  const rows = r.outcome?.dispatches ?? [];
+  const rows = (r.outcome?.dispatches ?? []).filter((d) => d.role !== "merge-judge");
   assert(
     rows.length === 2 &&
       rows.every((d) => d.role === "proof-reviewer") &&
@@ -157,7 +157,7 @@ async function reasked(first: string, answer: string) {
     `(R5) a readable reply is done without a re-ask (${r.outcome?.reason})`,
   );
   assert(s.asks.length === 0, "(R5) no re-ask on a readable reply");
-  assert((r.outcome?.dispatches ?? []).length === 1, "(R5) one cost row");
+  assert((r.outcome?.dispatches ?? []).filter((d) => d.role !== "merge-judge").length === 1, "(R5) one cost row");
 }
 
 // (F1a/b) a re-ask that answers no finding over a first reply that had finding-shaped lines is

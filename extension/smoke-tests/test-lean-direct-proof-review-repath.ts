@@ -125,8 +125,7 @@ const repathSeam = (text = `${REPATHED}\nREVIEW: DONE`) =>
     `(P3) one re-ask names the refused finding and the rule only (${ask?.prompt})`,
   );
   assert(
-    (r.outcome?.dispatches ?? []).length === 2 &&
-      (r.outcome?.dispatches ?? []).every((d) => d.role === "proof-reviewer"),
+    (r.outcome?.dispatches ?? []).map((d) => d.role).join() === "proof-reviewer,proof-reviewer,merge-judge",
     "(P3) the re-ask is billed as its own proof-reviewer row",
   );
   const recs = records(r.repoRoot);

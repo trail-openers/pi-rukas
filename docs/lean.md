@@ -779,7 +779,7 @@ times about each finding, proven or not, whether it would hold the merge for it.
 without tools that sees the ticket, the diff, the finding and its check file. Two equal votes decide; an error, a
 cut child or an answer without the `DECISION` line is no vote. What the judge reads is fenced as text to judge, and
 a cut is named there. The children run in parallel under the review
-step's budget and are billed as `merge-judge`. The reason tells how many findings a check proved or did not settle.
+step's budget and are billed in one `merge-judge` row. The reason tells how many findings a check proved or did not settle.
 The certificate below does not read the judge: a proven HIGH regression still withholds it.
 
 A file may decide which tests run unless it is outside the test tree, no `verify` command names it, and it is

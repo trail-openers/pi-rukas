@@ -9,7 +9,7 @@ import type { ProofFinding } from "../src/lean-direct-proof-review-checks.ts";
 import type { ReviewDeps } from "../src/lean/review-args.ts";
 import type { BudgetArms, DispatchUsageRow } from "../src/lean/step-budget.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
-import { result } from "./lib/lean-review-fixtures.ts";
+import { USAGE, result } from "./lib/lean-review-fixtures.ts";
 import { tempGitRepo, worktreeCommit } from "./lib/lean-spec-intake-fixtures.ts";
 
 const { assert, failures } = makeAssert();
@@ -72,7 +72,11 @@ for (const [label, votes, want] of [
   });
   const is = got.held.length === 1 ? "held" : got.unjudged === 1 ? "open" : "clear";
   assert(is === want && got.cut === false, `${label}: ${want} (${said})`);
-  assert(calls.length === 3 && rows.every((r) => r.role === "merge-judge"), `${label}: three children, billed as judges (${String(calls.length)})`);
+  const ran = votes.filter((v) => !(v instanceof Error)).length;
+  assert(
+    calls.length === 3 && rows.length === 1 && rows[0]?.role === "merge-judge" && rows[0].usage.turns === ran * USAGE.turns,
+    `${label}: three children, one row for what they cost (${String(calls.length)} ${JSON.stringify(rows)})`,
+  );
 }
 {
   const { got, calls } = await run(async (p) => result({ text: p.includes("| second") ? H : M }), {

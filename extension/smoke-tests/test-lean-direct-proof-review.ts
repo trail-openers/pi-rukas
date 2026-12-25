@@ -69,7 +69,7 @@ const invariants = (tag: string, r: ProofRow, o?: { moved?: boolean }) => holds(
     `(B2) a proven CRITICAL regression is disclosed, not blocked (${r.outcome?.kind}: ${r.outcome?.reason ?? r.threw?.message})`,
   );
   assert(
-    (r.outcome?.dispatches ?? []).length === 1,
+    (r.outcome?.dispatches ?? []).map((d) => d.role).join() === "proof-reviewer,merge-judge",
     "(B2) the reviewer's cost row rides the record",
   );
 }
