@@ -42,7 +42,7 @@ try {
     `(leaf) the production deps delivered on a run with no tree (${String(direct?.outcome?.kind)}: ${String(direct?.outcome?.reason)})`,
   );
   assert(existsSync(c.wt), "(leaf) the production provisioning created the directory");
-  // The one child ran in the tree the step made.
+  // The children ran in the tree the step made.
   assert(
     c.cwds.length === 2 && c.cwds.every((d) => d === c.wt),
     `(leaf) the children were dispatched INTO the tree the step made (${JSON.stringify(c.cwds)})`,

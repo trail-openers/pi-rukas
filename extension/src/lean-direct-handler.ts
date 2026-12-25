@@ -18,7 +18,7 @@
  * before this step existed.
  *
  * The step is billed as one build round: `machine.ts` spends `buildAttempts` on the edge that entered
- * `direct`, because a developer went on the wire. The gate-fix child is the only other one it buys
+ * `direct`, because a developer went on the wire. The finisher and the gate-fix child are not billed again
  * (`lean-direct-step.ts`).
  */
 import { execp } from "./exec.ts";
@@ -35,14 +35,20 @@ import { loadWorkConfig, protectedPathsOf } from "./lean/config.ts";
 import type { Budget } from "./lean/config.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
 import { fetchIssueBody } from "./lean/io.ts";
+import { dropWork, keepInterrupted, restoreWork } from "./lean/keep-work.ts";
 import { MAX_BUILD_ATTEMPTS } from "./lean/machine.ts";
 import { rereadSpec } from "./lean/spec-for.ts";
 import { SpecifyResetError } from "./lean/specify-reset.ts";
-import { ensureSpecifyWorktreeWithProvision, specifyBranch } from "./lean/specify-tree.ts";
+import {
+  ensureSpecifyWorktreeWithProvision,
+  specifyBranch,
+  specifyWorktreePath,
+} from "./lean/specify-tree.ts";
 import type { Outcome } from "./lean/state.ts";
 import { spawnSpecialist } from "./spawn.ts";
 import { traceWarn } from "./trace.ts";
 import type { DispatchSpec } from "./types.ts";
+import { handoffDispatchTimeoutMs } from "./work-driver-handoff.ts";
 import { assertSafeRef } from "./worktree-loss.ts";
 
 /** The minutes a `build` row's ceiling names, in ms — the bound the direct child is armed with. */
@@ -103,6 +109,7 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
     headBefore,
     spec,
   );
+  await dropWork(deps.exec, wt, issue);
 
   if (verdict.kind === "fell-through")
     return {
@@ -147,32 +154,46 @@ async function provisionTree(
   ctx: HandlerCtx,
   branch: string,
 ): Promise<string> {
-  const prepared = await deps
-    .ensureTree({
-      repoRoot: ctx.repoRoot,
-      issue: ctx.issue,
-      fromRef: ctx.run.baseSha,
+  const { repoRoot, issue } = ctx;
+  const { baseSha } = ctx.run;
+  const provision = async () => {
+    // A killed visit left its work uncommitted, and the reset below would take it: save it, then put it back.
+    await keepInterrupted(deps.exec, specifyWorktreePath(repoRoot, issue), issue, baseSha);
+    const tree = await deps.ensureTree({
+      repoRoot,
+      issue,
+      fromRef: baseSha,
       branch,
       allowAheadOfBase: true,
-    })
-    .catch((err: unknown) => {
-      throw new Error(
-        err instanceof SpecifyResetError
-          ? err.message
-          : `could not prepare the worktree for the direct attempt: ${(err as Error).message}`,
-      );
     });
+    if (await restoreWork(deps.exec, tree.wt, issue, baseSha, branch))
+      traceWarn(`lean direct #${String(issue)}: continuing the work of an interrupted visit`);
+    return tree;
+  };
+  const prepared = await provision().catch((err: unknown) => {
+    throw new Error(
+      err instanceof SpecifyResetError
+        ? err.message
+        : `could not prepare the worktree for the direct attempt: ${(err as Error).message}`,
+    );
+  });
   if (prepared.problem !== undefined)
     traceWarn(`lean direct #${String(ctx.issue)}: tree caveat — ${prepared.problem}`);
   return prepared.wt;
 }
 
-/** The run with its host deadline moved so that `share` of the time to it is left. */
-function sharedDeadline(ctx: HandlerCtx, share: number): HandlerCtx {
+/** Below this a shared child is too short to be worth a second one: the child gets all the room instead. */
+const MIN_SHARED_CHILD_MS = 5 * MINUTE_MS;
+
+/** The run with its host deadline moved so that `share` of a child's room is left. The room is what the
+ *  deadline leaves outside the handoff allowance, as `leanStepBound` reads it, so the allowance is not shared. */
+export function sharedDeadline(ctx: HandlerCtx, share: number): HandlerCtx {
   const { deadlineMs } = ctx.run;
   if (deadlineMs === undefined || share === 1) return ctx;
-  const now = ctx.now();
-  return { ...ctx, run: { ...ctx.run, deadlineMs: Math.round(now + (deadlineMs - now) * share) } };
+  const floor = ctx.now() + handoffDispatchTimeoutMs();
+  const room = (deadlineMs - floor) * share;
+  if (room < MIN_SHARED_CHILD_MS) return ctx;
+  return { ...ctx, run: { ...ctx.run, deadlineMs: Math.round(floor + room) } };
 }
 
 /** The step's dependencies in production form: the seams the other steps use, wired for this run. */

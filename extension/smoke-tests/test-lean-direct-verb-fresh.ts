@@ -259,7 +259,7 @@ assert(
   `(d) the delivered commit holds the seat's source (${JSON.stringify(committedSrc)})`,
 );
 
-// ── (e) the direct step dispatched its one child as a real process, in the run's own tree (the run's
+// ── (e) the direct step dispatched its children as real processes, in the run's own tree (the run's
 // reviewer is another seat).
 const n = seatCount();
 assert(n >= 1, `(e) the run dispatched the direct child (recorded: ${String(n)})`);
@@ -267,17 +267,17 @@ const allSeats = Array.from({ length: n }, (_, i) => i + 1);
 const directSeat = allSeats.find((i) => seat(i, "cwd").trim() === wt) ?? 0;
 assert(
   directSeat > 0,
-  `(e) the final decision was dispatched into the lean worktree (seat ${String(directSeat)})`,
+  `(e) the finisher was dispatched into the lean worktree (seat ${String(directSeat)})`,
 );
 assert(
   seat(directSeat, "role").trim() === "developer",
-  `(e) the final seat was dispatched as the developer role (got ${JSON.stringify(seat(directSeat, "role").trim())})`,
+  `(e) the finisher was dispatched as the developer role (got ${JSON.stringify(seat(directSeat, "role").trim())})`,
 );
 const prompt = seat(directSeat, "prompt");
 assert(prompt.includes(DIRECT_PROMPT_LEAD), "the child was dispatched with the direct brief");
 assert(
   prompt.includes(VERB_CRITERION),
-  "(e) the final seat's prompt carries the issue's criterion text",
+  "(e) the finisher's prompt carries the issue's criterion text",
 );
 const leaked = ["frozen", "submit_tests", "report_blocked"].filter((w) =>
   allSeats.some((i) => seat(i, "prompt").toLowerCase().includes(w.toLowerCase())),

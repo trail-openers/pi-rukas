@@ -8,7 +8,7 @@
  *
  * The script answers TWO seats:
  *
- *   - a developer seat (the direct step's one child), told apart by its
+ *   - a developer seat (the direct step's children), told apart by its
  *     `PI_ENSEMBLE_ROLE`, writes one source file into the tree its `PWD` names and exits 0;
  *   - any other seat (a lens or an adversarial reviewer) answers with the `agent_end` event the harness's
  *     done-detection reads, whose collapsed text the adversarial loop parses for its verdict, then waits

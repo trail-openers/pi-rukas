@@ -170,7 +170,7 @@ function spawnStatus(cwd: string, ...args: string[]): number {
   );
   assert(
     seats.at(-1)?.cwd === wt,
-    `(1) the final seat worked in the lean worktree (${String(seats.at(-1)?.cwd)})`,
+    `(1) the finisher worked in the lean worktree (${String(seats.at(-1)?.cwd)})`,
   );
   assert(existsSync(wt), "(1) the run created .worktrees/lean-<issue> for a branch-less record");
   assert(

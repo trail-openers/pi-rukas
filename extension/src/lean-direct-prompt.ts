@@ -1,10 +1,10 @@
-/** lean-direct-prompt — the brief of the direct step's developer child: close to the bare issue, tests welcome. */
+/** lean-direct-prompt — the briefs of the direct step's two developer children: close to the bare issue, tests welcome. */
 import { TEST_RUNNER_PLACEHOLDER } from "./lean/config.ts";
 import { leanIssueSection } from "./lean/issue-prose.ts";
 import { criteriaBlock, scopeBlock } from "./lean/spec-blocks.ts";
 import type { PiSpec } from "./lean/spec.ts";
 
-/** The rules the child works to, one bullet each. Nothing checks them after the child: the brief is the rule. */
+/** The rules the child works to, one bullet each. No code checks them: the brief is the rule. */
 export const DIRECT_COMPLETE_FIX_CONTRACT = [
   "- **Make a complete change**: every case, name, default, error and behaviour the problem statement and the criteria name. The source change is the deliverable: an attempt that ends without one has failed.",
   "- The issue is done when the feature works through every way the repository uses it, not when the lines it names exist. Anything that stops it from working is part of the issue, also when it was there before you and the issue does not mention it: a call to a function, method, constructor or import that does not exist, a name used only in a comment or behind a type-only import, a caller that passes arguments nobody accepts.",
@@ -31,7 +31,7 @@ export const DIRECT_ISSUE_LEAD =
   "The issue text below is what the acceptance criteria summarise. Where the criteria are silent it states what to build.";
 
 export const DIRECT_DO_NOT_TOUCH =
-  "**Do not touch `.pi/`, `.github/`, `.gitmodules` or `CODEOWNERS`** — those decide what the run's verification means, and the parent reverts them. **Do not commit**: leave your changes in the working tree, staged or not, and the parent makes the commit.";
+  "**Do not touch `.pi/`, `.github/`, `.gitmodules` or `CODEOWNERS`** — those decide what the run's verification means, and the parent reverts them. **Do not commit and do not stash**: leave your changes in the working tree, staged or not, and the parent makes the commit.";
 
 /** The problem, the issue text and the criteria. */
 function directIssueBlocks(spec: PiSpec, issueBody: string | undefined): string {

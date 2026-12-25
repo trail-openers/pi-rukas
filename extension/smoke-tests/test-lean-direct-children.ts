@@ -1,12 +1,14 @@
 /**
- * smoke-tests/test-lean-direct-single-child — the direct step's two developer children, their fold and fall-through.
+ * smoke-tests/test-lean-direct-children — the direct step's two developer children, their fold and fall-through.
  *
  * `runDirectAttempt` is driven over a real temp repository with real worktrees and real git. Only the
  * model is faked: each developer child is a function that writes what the case says into the tree it was
  * given. The cases: the first child and then the finisher, in that order, in the run's own tree, and the
  * fold ships what they leave; the finisher sees the first child's tree; a dead finisher keeps the first
  * child's work; a first child with no change is finished; a first child's own commit reaches the finisher
- * uncommitted; a child with no source change at all falls through; a spent purse buys no child.
+ * uncommitted; a child with no source change at all falls through; a spent purse buys no child; a file the
+ * first child moved is gone from its old path; a finisher that loses the first child's work gives it back;
+ * two children that could not run are an error, not an empty attempt.
  */
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -40,6 +42,8 @@ interface Child {
   commits?: boolean;
   /** The child plants an fsmonitor program and an index hook in the repository; each writes this file. */
   plants?: string;
+  /** Git commands the child runs after it wrote. */
+  git?: string[][];
 }
 
 /** The first child, then the finisher. */
@@ -142,6 +146,7 @@ async function visit(
         spawnGit(cwd, "config", "core.hooksPath", path.dirname(child.plants));
         spawnGit(cwd, "config", "core.fsmonitor", program);
       }
+      for (const argv of child.git ?? []) spawnGit(cwd, ...argv);
       if (child.throws === true) throw new Error("the child died");
       return answer(true);
     },
@@ -325,7 +330,72 @@ await withEnv(onGitEnv(), async () => {
       repo.dispose();
     }
   }
+
+  // (7) The first child moves a file: the new path ships and the old one is gone.
+  {
+    const repo = originRepo({
+      files: { "src/a.ts": "export const a = 1;\nexport const b = 2;\n" },
+    });
+    try {
+      const base = spawnGit(repo.repoRoot, "rev-parse", "HEAD");
+      const v = await visit(repo.repoRoot, base, {
+        first: { writes: { "src/lib/keep.ts": "" }, git: [["mv", "src/a.ts", "src/lib/a.ts"]] },
+      });
+      const files = shipped(repo.repoRoot, v.head);
+      check(
+        files.includes("src/lib/a.ts") && !files.includes("src/a.ts"),
+        `(7) a moved file ships once, at its new path (${files.join(", ")})`,
+      );
+    } finally {
+      repo.dispose();
+    }
+  }
+
+  // (8) The finisher loses the first child's work: it is put back and ships.
+  const losses: Record<string, string[][]> = {
+    "stashes and is cut": [["stash", "-u"]],
+    "resets the tree": [
+      ["reset", "-q", "--hard"],
+      ["clean", "-fdq"],
+    ],
+    "moves the branch off the base": [
+      ["checkout", "-q", "--orphan", "elsewhere"],
+      ["commit", "-q", "-m", "another history"],
+    ],
+  };
+  for (const [name, git] of Object.entries(losses)) {
+    const repo = originRepo({ files: { "src/a.ts": "export const a = 1;\n" } });
+    try {
+      const base = spawnGit(repo.repoRoot, "rev-parse", "HEAD");
+      const v = await visit(repo.repoRoot, base, {
+        first: { writes: { "src/keep.ts": "export const keep = 1;\n" } },
+        finisher: { writes: {}, git, throws: true },
+      });
+      check(
+        v.kind === "delivered" && shipped(repo.repoRoot, v.head).includes("src/keep.ts"),
+        `(8) a finisher that ${name} does not lose the first child's work (${v.kind}, ${String(v.reason)})`,
+      );
+    } finally {
+      repo.dispose();
+    }
+  }
+
+  // (9) Neither child could run: the error comes out, and is not called an empty attempt.
+  {
+    const repo = originRepo({ files: { "src/a.ts": "export const a = 1;\n" } });
+    try {
+      const base = spawnGit(repo.repoRoot, "rev-parse", "HEAD");
+      const dead = { writes: {}, throws: true };
+      const outcome = await visit(repo.repoRoot, base, { first: dead, finisher: dead }).then(
+        (v) => v.kind,
+        (err: unknown) => (err as Error).message,
+      );
+      check(outcome === "the child died", `(9) two dead children are an error (${outcome})`);
+    } finally {
+      repo.dispose();
+    }
+  }
 });
 
-console.log(failures() === 0 ? "✓ test-lean-direct-single-child" : "FAILURES");
+console.log(failures() === 0 ? "✓ test-lean-direct-children" : "FAILURES");
 process.exit(failures() === 0 ? 0 : 1);

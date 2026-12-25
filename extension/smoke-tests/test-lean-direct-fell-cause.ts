@@ -216,7 +216,7 @@ async function drive(
 {
   // The #2987 guard is the fold's own throw; on this tree the kept file names the reverted one.
   // Every seat writes the same two files, so the run's own tree holds the pair the guard refuses
-  // whichever child's work the final decision starts from.
+  // whichever child wrote it.
   const r = await drive(
     [
       {

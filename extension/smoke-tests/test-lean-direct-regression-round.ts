@@ -19,7 +19,7 @@ import { DIRECT_GATE_FIX_ROUNDS } from "../src/lean-direct-step.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import { cleanupRoots } from "./lib/lean-review-fixtures.ts";
 
-/** The child an attempt buys. */
+/** The children an attempt buys: the first and the finisher. */
 const ATTEMPT_CHILDREN = 2;
 /** The children an attempt buys when a red buys its fix round: the attempt's, then the round's seat. */
 const WITH_ROUND = ATTEMPT_CHILDREN + DIRECT_GATE_FIX_ROUNDS;

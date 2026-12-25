@@ -3,7 +3,7 @@
  *
  * The e2e row starts a lean run through the production start path and cannot pay a model for it, so
  * the child is a real process: a `/bin/sh` script the spawn path resolves through
- * `PI_ENSEMBLE_PI_BIN`. It answers the one seat this run meets — the direct developer — by writing
+ * `PI_ENSEMBLE_PI_BIN`. It answers the seats this run meets — the direct step's developers — by writing
  * ONE source file into the tree its cwd already names and exiting 0, after recording its prompt and
  * cwd. The direct step's one developer seat does this. Any other seat (a reviewer) answers with the RPC line
  * {@link e2eAgentEndLine} builds.
