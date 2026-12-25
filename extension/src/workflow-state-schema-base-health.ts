@@ -8,14 +8,6 @@
  * and a probe record is not a PipelineState concern anyone else has to hold in
  * their head while reading it. The rule the record serves — green cached
  * across cycles, red never — lives in `work-driver-verify-base-health.ts`.
- *
- * The READ rules (`baseHealthKey`, `matchingVerdict`) live here rather than
- * beside the probe because BOTH seams need them: the probe consults them
- * before it pays for a suite run, and the develop gate's post-failure
- * comparison consults them before it reuses a verdict the cycle already holds.
- * Two modules that read one record and import each other to do it is how one
- * of them stops loading; a shared schema leaf is the shape that keeps the
- * dependency running one way (probe → baseline → schema).
  */
 
 /** The suite tier's bound in ms, as the probe key records it. */

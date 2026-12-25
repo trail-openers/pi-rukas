@@ -185,9 +185,7 @@ type VerifyCompletedEvent = {
  * bracket owns. Each beat is a separate event with its own `at`, so the emit
  * watermark (`index|kind|at`) treats repeated beats as the distinct events
  * they are. Beats are progress, not verdicts: no reader may infer a result,
- * or the run's end, from one, and `pendingVerifyRun` deliberately does not
- * know this kind — a beat does not close a run any more than its absence
- * opens one.
+ * or the run's end, from one.
  */
 export type VerifyHeartbeatEvent = {
   kind: "verify-heartbeat";
