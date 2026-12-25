@@ -23,6 +23,7 @@
  */
 import { execp } from "./exec.ts";
 import { buildDirectVerify } from "./lean-direct-fields.ts";
+import { directGateReserveMs } from "./lean-direct-gate-wall.ts";
 import { DIRECT_FELL_EMPTY, runDirectAttempt } from "./lean-direct-step.ts";
 import type { DirectStepDeps } from "./lean-direct-step.ts";
 import { directVerifyDeps } from "./lean-direct-verify.ts";
@@ -35,7 +36,7 @@ import { loadWorkConfig, protectedPathsOf } from "./lean/config.ts";
 import type { Budget } from "./lean/config.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
 import { fetchIssueBody } from "./lean/io.ts";
-import { dropWork, keepInterrupted, restoreWork } from "./lean/keep-work.ts";
+import { closeVisit, openVisit, restoreWork, saveInterrupted } from "./lean/keep-work.ts";
 import { MAX_BUILD_ATTEMPTS } from "./lean/machine.ts";
 import { rereadSpec } from "./lean/spec-for.ts";
 import { SpecifyResetError } from "./lean/specify-reset.ts";
@@ -105,7 +106,10 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
     headBefore,
     spec,
   );
-  await dropWork(deps.exec, wt, issue);
+  await closeVisit(deps.exec, wt, issue);
+  // Children that could not run are the engine's crash to report, with what was spent on them.
+  if (verdict.died !== undefined)
+    throw Object.assign(verdict.died, { dispatches: verdict.dispatches });
 
   if (verdict.kind === "fell-through")
     return {
@@ -153,17 +157,18 @@ async function provisionTree(
   const { repoRoot, issue } = ctx;
   const { baseSha } = ctx.run;
   const provision = async () => {
-    // A killed visit left its work uncommitted, and the reset would take it: save it, then put it back.
+    // A visit that never answered left its work on the tree, and the reset would take it: save it, put it back.
     const tree = await deps.ensureTree({
       repoRoot,
       issue,
       fromRef: baseSha,
       branch,
       allowAheadOfBase: true,
-      beforeReset: (wt) => keepInterrupted(deps.exec, wt, issue, baseSha),
+      beforeReset: (wt) => saveInterrupted(deps.exec, wt, issue, baseSha),
     });
     if (await restoreWork(deps.exec, tree.wt, issue, baseSha, branch))
       traceWarn(`lean direct #${String(issue)}: continuing the work of an interrupted visit`);
+    else await openVisit(deps.exec, tree.wt, issue, baseSha);
     return tree;
   };
   const prepared = await provision().catch((err: unknown) => {
@@ -178,8 +183,8 @@ async function provisionTree(
   return prepared.wt;
 }
 
-/** Below this a shared child is too short to be worth a second one: the child gets all the room instead. */
-const MIN_SHARED_CHILD_MS = 5 * MINUTE_MS;
+/** The least room each of the two children needs; with less, the first child gets all of it. */
+const MIN_CHILD_MS = 5 * MINUTE_MS;
 
 /** The run with its host deadline moved so that `share` of a child's room is left. The room is what the
  *  deadline leaves outside the handoff allowance, as `leanStepBound` reads it, so the allowance is not shared. */
@@ -188,7 +193,9 @@ export function sharedDeadline(ctx: HandlerCtx, share: number): HandlerCtx {
   if (deadlineMs === undefined || share === 1) return ctx;
   const floor = ctx.now() + handoffDispatchTimeoutMs();
   const room = (deadlineMs - floor) * share;
-  if (room < MIN_SHARED_CHILD_MS) return ctx;
+  const then = ctx.now() + room;
+  const rest = deadlineMs - then - directGateReserveMs(deadlineMs, then);
+  if (Math.min(room, rest) < MIN_CHILD_MS) return ctx;
   return { ...ctx, run: { ...ctx.run, deadlineMs: Math.round(floor + room) } };
 }
 

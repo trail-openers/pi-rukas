@@ -18,14 +18,14 @@ import type { DirectVerify } from "./lean-direct-verify.ts";
  *
  * The verdict is `delivered` (the fold made a commit) or `fell-through` (neither child kept a source change).
  * A child that died with work on its tree still counts, and a finisher that lost the first child's work gives
- * it back. When nothing was kept because a child could not run, the step throws that error: "changed nothing"
+ * it back. When nothing was kept and a child could not run, the verdict carries that error: "changed nothing"
  * is only said of children that ran. The visit bills one build round, at the edge that
  * entered `direct`; the children here are not billed again.
  */
 import { changedSet } from "./lean/build-git.ts";
 import type { BuildDispatch } from "./lean/build-types.ts";
 import type { BuildExec } from "./lean/build-types.ts";
-import { keepWork, restoreWork } from "./lean/keep-work.ts";
+import { lostWork, restoreWork, saveWork } from "./lean/keep-work.ts";
 import type { ensureSpecifyWorktreeWithProvision } from "./lean/specify-tree.ts";
 import { type BudgetArms, type DispatchUsageRow, dispatchUsageRow } from "./lean/step-budget.ts";
 import { NO_HOOKS } from "./lean/submodule-reads.ts";
@@ -138,6 +138,8 @@ export interface DirectVerdict {
   fellCause?: DirectFellCause;
   /** The direct gate's own reading of the head it delivered. */
   verify?: DirectVerify;
+  /** The error a child died of, when the attempt fell through with nothing kept. */
+  died?: Error;
   /** The dispatch rows this step bought, for the outcome's `dispatches`. */
   dispatches?: DispatchUsageRow[];
 }
@@ -195,12 +197,12 @@ export async function runDirectAttempt(
   const testRunner = cfg.testRunner === undefined ? {} : { testRunner: cfg.testRunner };
   const issueBody = deps.issueBody === undefined ? {} : { issueBody: deps.issueBody };
 
-  /** The first error a child died of; the step throws it when nothing was kept. */
-  let died: unknown;
+  /** The first error a child died of; it is the answer when nothing was kept. */
+  let died: Error | undefined;
 
   /** One developer child in the run's own tree. A child that throws died without an answer; what it
-   *  left on the tree is still folded. */
-  async function child(prompt: string, share?: number): Promise<void> {
+   *  left on the tree is still folded. False for a child that died or was cut. */
+  async function child(prompt: string, share?: number): Promise<boolean> {
     const budget = deps.arm(cfg.buildRow, share);
     try {
       const result = await deps.dispatch(
@@ -213,11 +215,13 @@ export async function runDirectAttempt(
       );
       rows.push(dispatchUsageRow(result));
       budget.fired(result);
+      return result.ok;
     } catch (err) {
-      died ??= err;
+      died ??= err as Error;
       traceWarn(
         `lean/direct: the child in ${wt} ended without an answer (${(err as Error).message})`,
       );
+      return false;
     }
   }
 
@@ -227,10 +231,11 @@ export async function runDirectAttempt(
 
   // The finisher takes over whatever the first child left, when the clock has room for it.
   // It runs whether the first child kept a change, died or was cut: the tree as it stands is what it finishes.
-  let kept = false;
+  let saved = false;
+  let cut = false;
   if (childRoom() > 0) {
-    kept = await handOver();
-    await child(directFinisherPrompt(brief));
+    saved = await handOver();
+    cut = !(await child(directFinisherPrompt(brief)));
   } else trace("lean/direct: no finisher — the clock has no room for a second child");
 
   /** Fold the run's tree into one commit on `at`, with the non-test reading the cause needs. */
@@ -280,13 +285,14 @@ export async function runDirectAttempt(
       () => true,
       () => false,
     );
-    if (head !== "" && head !== headBefore && onBase)
+    if (!onBase) return false;
+    if (head !== "" && head !== headBefore)
       await git(["reset", "-q", "--soft", headBefore]).catch((err: unknown) =>
         trace(
           `lean/direct: the first child's commit could not be undone (${(err as Error).message})`,
         ),
       );
-    return keepWork(deps.exec, wt, ctx.issue, headBefore).then(
+    return saveWork(deps.exec, wt, ctx.issue, headBefore).then(
       () => true,
       (err: unknown) => {
         traceWarn(`lean/direct: ${(err as Error).message}`);
@@ -328,22 +334,25 @@ export async function runDirectAttempt(
   // The fold of the run's tree: the children's source change, or none.
   const foldAttempt = async (): Promise<DirectFoldOutcome> =>
     foldAt(headBefore, await changedSource(deps.exec, wt, headBefore, cfg.verify), true);
+  const giveBack = async (): Promise<boolean> => {
+    traceWarn("lean/direct: the finisher lost the first child's work — putting it back");
+    return restoreWork(deps.exec, wt, ctx.issue, headBefore, ctx.run.branch);
+  };
+  // A finisher cut inside a `git stash` leaves the base, with whatever its test run wrote. One that ended
+  // by itself is taken at its word: it may have moved the change to other files.
+  if (saved && cut && (await lostWork(deps.exec, wt, ctx.issue, headBefore))) await giveBack();
   let attempt = await foldAttempt();
-  // Nothing foldable after a finisher that emptied the tree (a `git stash` it was cut before undoing) or
-  // moved the branch off the base: the first child's work is put back and folded instead.
-  if (kept && !attempt.report?.files.length) {
-    traceWarn(
-      "lean/direct: nothing to ship after the finisher — folding the first child's saved work",
-    );
-    if (await restoreWork(deps.exec, wt, ctx.issue, headBefore, ctx.run.branch))
-      attempt = await foldAttempt();
+  // The same for a finisher that emptied the tree or moved the branch off the base.
+  if (saved && !attempt.report?.files.length && (await giveBack())) {
+    const again = await foldAttempt();
+    if (again.report?.files.length) attempt = again;
   }
   folded.cause = attempt.fellCause;
   const fold = attempt.report;
 
   if (fold === undefined || fold.files.length === 0) {
-    if (died !== undefined) throw died;
-    return fell(fold === undefined ? DIRECT_FELL_NO_HEAD : DIRECT_FELL_EMPTY);
+    const empty = fell(fold === undefined ? DIRECT_FELL_NO_HEAD : DIRECT_FELL_EMPTY);
+    return died === undefined ? empty : { ...empty, died };
   }
 
   let head = await readHead();

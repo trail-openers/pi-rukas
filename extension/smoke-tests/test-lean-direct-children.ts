@@ -57,6 +57,7 @@ interface Visit {
   kind: string;
   head?: string;
   reason?: string;
+  died?: string;
   dispatches: number;
   cwds: string[];
   prompts: string[];
@@ -171,6 +172,7 @@ async function visit(
     kind: verdict.kind,
     ...(verdict.head === undefined ? {} : { head: verdict.head }),
     ...(verdict.reason === undefined ? {} : { reason: verdict.reason }),
+    ...(verdict.died === undefined ? {} : { died: verdict.died.message }),
   };
 }
 
@@ -354,6 +356,10 @@ await withEnv(onGitEnv(), async () => {
   // (8) The finisher loses the first child's work: it is put back and ships.
   const losses: Record<string, string[][]> = {
     "stashes and is cut": [["stash", "-u"]],
+    "stashes, runs the tests and is cut": [
+      ["stash", "-u"],
+      ["config", "--file", "coverage.xml", "a.b", "c"],
+    ],
     "resets the tree": [
       ["reset", "-q", "--hard"],
       ["clean", "-fdq"],
@@ -371,9 +377,31 @@ await withEnv(onGitEnv(), async () => {
         first: { writes: { "src/keep.ts": "export const keep = 1;\n" } },
         finisher: { writes: {}, git, throws: true },
       });
+      const files = shipped(repo.repoRoot, v.head);
       check(
-        v.kind === "delivered" && shipped(repo.repoRoot, v.head).includes("src/keep.ts"),
+        v.kind === "delivered" && files.includes("src/keep.ts") && !files.includes("coverage.xml"),
         `(8) a finisher that ${name} does not lose the first child's work (${v.kind}, ${String(v.reason)})`,
+      );
+    } finally {
+      repo.dispose();
+    }
+  }
+
+  // (8b) The first child moved the branch behind the base: its tree lacks merged work and never ships.
+  {
+    const repo = originRepo({ files: { "src/a.ts": "export const a = 1;\n" } });
+    try {
+      write(repo.repoRoot, "src/merged.ts", "export const merged = 1;\n");
+      spawnGit(repo.repoRoot, "add", "-A");
+      spawnGit(repo.repoRoot, "commit", "-q", "-m", "merged by somebody else");
+      const base = spawnGit(repo.repoRoot, "rev-parse", "HEAD");
+      const v = await visit(repo.repoRoot, base, {
+        first: { writes: { "notes.txt": "x\n" }, git: [["reset", "-q", "--hard", "HEAD~1"]] },
+        finisher: { writes: { "src/own.ts": "export const own = 1;\n" } },
+      });
+      check(
+        v.kind === "fell-through",
+        `(8b) a branch moved behind the base ships nothing (${v.kind})`,
       );
     } finally {
       repo.dispose();
@@ -386,11 +414,11 @@ await withEnv(onGitEnv(), async () => {
     try {
       const base = spawnGit(repo.repoRoot, "rev-parse", "HEAD");
       const dead = { writes: {}, throws: true };
-      const outcome = await visit(repo.repoRoot, base, { first: dead, finisher: dead }).then(
-        (v) => v.kind,
-        (err: unknown) => (err as Error).message,
+      const v = await visit(repo.repoRoot, base, { first: dead, finisher: dead });
+      check(
+        v.kind === "fell-through" && v.died === "the child died",
+        `(9) two dead children are an error (${v.kind}, ${String(v.died)})`,
       );
-      check(outcome === "the child died", `(9) two dead children are an error (${outcome})`);
     } finally {
       repo.dispose();
     }

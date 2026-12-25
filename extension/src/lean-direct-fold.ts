@@ -173,7 +173,10 @@ export function directRevertedReferenceHits(
   verify: Parameters<typeof directTestFileProblem>[1],
 ): Array<{ kept: string; reverted: string }> {
   if (kept.length === 0 || reverted.length === 0) return [];
-  const keptStems = new Set(kept.map((rel) => stemOf(rel).toLowerCase()));
+  // A kept deletion owns no name: its file is gone.
+  const keptStems = new Set(
+    kept.filter((rel) => read(rel) !== undefined).map((rel) => stemOf(rel).toLowerCase()),
+  );
   const texts = new Map<string, string>();
   for (const rel of kept) {
     if (PROSE.test(rel.split("/").pop() ?? "")) continue; // a document may name anything

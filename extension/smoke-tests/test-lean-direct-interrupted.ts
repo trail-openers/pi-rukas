@@ -3,15 +3,15 @@
  * smoke-tests/test-lean-direct-interrupted — a direct step entered again after a killed visit continues its work,
  * and the first child's share of the time never exceeds what one child alone would get.
  *
- * The killed visit is stated in git's own terms, because a rig cannot cut inside the step: (1) its work is
- * uncommitted on the tree, (2) its tree is empty (a finisher cut inside a `git stash`) and only the private ref
- * holds the work. The real handler then runs over the real git tree. No `pi`, no model, no forge.
+ * The killed visit is stated in git's own terms, because a rig cannot cut inside the step: an open visit, and its
+ * work uncommitted on the tree, or in a commit of its own, or only on the private ref while the tree holds a stray
+ * file (a finisher cut inside a `git stash`). The real handler then runs over the real git tree. No `pi`, no model, no forge.
  */
 import { directDeps, directOutcome, sharedDeadline } from "../src/lean-direct-handler.ts";
 import type { DirectStepDeps } from "../src/lean-direct-step.ts";
 import { leanStepBound } from "../src/lean-step-bound.ts";
 import type { HandlerCtx } from "../src/lean/engine.ts";
-import { keepWork } from "../src/lean/keep-work.ts";
+import { openVisit, saveWork } from "../src/lean/keep-work.ts";
 import {
   ensureSpecifyWorktreeWithProvision,
   specifyWorktreePath,
@@ -35,7 +35,7 @@ const REPO_WORK_JSON = {
     testGlob: "*.test.sh",
   },
 };
-for (const held of ["on the tree", "only on the ref"]) {
+for (const held of ["on the tree", "in a commit", "only on the ref"]) {
   const repository = originRepo({
     workJson: REPO_WORK_JSON,
     files: { [FRESH_SRC_REL]: BASE_SOURCE },
@@ -111,9 +111,12 @@ for (const held of ["on the tree", "only on the ref"]) {
   assert(spawnGit(repoRoot, "for-each-ref", ref) === "", "a finished visit leaves no saved work");
   spawnGit(wt, "reset", "--hard", base);
   put(wt, FRESH_SRC_REL, EDITED);
+  await openVisit(exec, wt, REISSUE, base);
+  if (held === "in a commit") spawnGit(wt, "commit", "-q", "-am", "its own commit");
   if (held === "only on the ref") {
-    await keepWork(exec, wt, REISSUE, base);
+    await saveWork(exec, wt, REISSUE, base);
     spawnGit(wt, "reset", "--hard", base);
+    put(wt, "coverage.xml", "<x/>\n");
   }
   const second = await withStubForge(ghDir, () =>
     directOutcome(
@@ -127,7 +130,9 @@ for (const held of ["on the tree", "only on the ref"]) {
       spawnGit(repoRoot, "rev-parse", `lean/issue-${String(REISSUE)}`) === second.directHead,
     `work held ${held} survives the re-entry and ships (${second.kind})`,
   );
-  // The next run on the same base starts fresh: the delivered work is not taken for an interrupted visit's.
+  assert(!spawnGit(wt, "ls-files").includes("coverage.xml"), "and the stray file does not");
+  // The next run on the same base starts fresh, also over a tree somebody left dirty.
+  put(wt, "stray.log", "x\n");
   const third = await withStubForge(ghDir, () =>
     directOutcome(
       ctx(),
