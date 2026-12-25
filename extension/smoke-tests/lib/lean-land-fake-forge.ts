@@ -28,6 +28,11 @@ export interface FakeForgeState {
   /** What GitHub answers differently from the second merge-evidence read on: `ci` takes the first, `land` the
    *  next. `bucket` is the check's. */
   late?: Record<string, unknown>;
+  /** The rows GitHub's `pr checks` answers with, when not the one passing `ci`. */
+  checks?: Record<string, unknown>[];
+  /** What GitHub answers for the target branch and its rules; without them both reads fail. */
+  branchRow?: unknown;
+  rules?: unknown;
   /** The head a merge was pinned to, as the command carried it. */
   mergedAt?: string;
   /** The description the PR/MR was created with. */
@@ -80,7 +85,9 @@ if (cli === "gh") {
   // As gh does: only the fields the command names.
   if (k === "pr view" && s.viewFails && val("--json").includes("isDraft")) fail("view refused");
   if (k === "pr view") { const row = pr(); out(Object.fromEntries(val("--json").split(",").filter((f) => f in row).map((f) => [f, row[f]]))); }
-  if (k === "pr checks") out([{ name: "ci", state: "SUCCESS", bucket: late.bucket || "pass" }]);
+  if (a[0] === "api" && /\/rules\/branches\/main\?/.test(a[1]) && s.rules !== undefined) out(s.rules);
+  if (a[0] === "api" && /\/branches\/main$/.test(a[1]) && s.branchRow !== undefined) out(s.branchRow);
+  if (k === "pr checks") out(s.checks || [{ name: "ci", state: "SUCCESS", bucket: late.bucket || "pass" }]);
   if (k === "pr merge") { s.merged = true; s.mergedAt = val("--match-head-commit"); out(""); }
   if (k === "pr ready") { if (s.draftFails) fail("draft refused"); s.draft = has("--undo"); out(""); }
   if (k === "issue comment" || k === "pr comment") { s.comments.push(body()); out("https://github.com/o/r/issues/7#issuecomment-1\n"); }

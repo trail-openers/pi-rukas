@@ -7,7 +7,8 @@
  *   1. the forge's own required-check verdict — `gh pr view`'s `mergeStateStatus`
  *      (which already encodes the repo's required-check rules) plus `gh pr checks`'
  *      rows, both read at the PR head, and both re-read every minute while a row is
- *      still running: an unfinished check is not a failed one;
+ *      still running: an unfinished check is not a failed one. A `BLOCKED` with every
+ *      required check passed is no red: it waits for a person, and `land` leaves it to one;
  *   2. the project's FULL-tier verify command, run locally in the run's own worktree
  *      at the head the run's gate certified.
  *
@@ -261,7 +262,7 @@ export async function ciOutcome(ctx: HandlerCtx, deps: CiDeps): Promise<Outcome>
   if (tier === undefined)
     return {
       kind: "green",
-      reason: `required checks CLEAN and the full verify tier passed at ${verified}`,
+      reason: `the checks passed and the full verify tier passed at ${verified}`,
     };
   // A red full tier stands unless the base commit already printed every failure line the head printed: the
   // excuse is judged on the tier's own output, and it is recorded so the green says what it excused. The base
@@ -287,7 +288,7 @@ export async function ciOutcome(ctx: HandlerCtx, deps: CiDeps): Promise<Outcome>
   const record = excuse.record;
   return {
     kind: "green",
-    reason: `required checks CLEAN at ${verified}: the full verify tier was red, and the base commit ${record.baseSha.slice(0, 12)} already printed all ${String(record.total)} of its failure line(s) (excused)`,
+    reason: `the checks passed at ${verified}: the full verify tier was red, and the base commit ${record.baseSha.slice(0, 12)} already printed all ${String(record.total)} of its failure line(s) (excused)`,
     preexistingFailures: { [CI_FULL_TIER]: record },
   };
 }
