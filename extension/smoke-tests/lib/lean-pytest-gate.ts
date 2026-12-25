@@ -8,7 +8,16 @@
  * name alone, all of a package whose `conftest.py` raises by the package's name, and either stops the run
  * (exit 2) unless it is told to go on, a test may skip itself, and a `__pycache__` stays behind. `real` takes the host's pytest.
  */
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { execp } from "../../src/exec.ts";
@@ -18,12 +27,12 @@ import { specifyWorktreePath } from "../../src/lean/specify-tree.ts";
 import { withEnv } from "./env-scope.ts";
 import { tempGitRepo, worktreeCommit } from "./lean-spec-intake-fixtures.ts";
 
-const bin = mkdtempSync(path.join(tmpdir(), "pytest-gate-"));
+export const bin = mkdtempSync(path.join(tmpdir(), "pytest-gate-"));
 const log = path.join(bin, "log");
 writeFileSync(
   path.join(bin, "pytest"),
   `#!/usr/bin/env python3
-import os, pathlib, sys, types
+import os, pathlib, sys, types, unittest
 from xml.sax.saxutils import quoteattr
 def flag(name): return next((a.split("=", 1)[1] for a in sys.argv if a.startswith(name + "=")), None)
 report, cwd = flag("--junitxml"), pathlib.Path.cwd()
@@ -45,7 +54,7 @@ for a in [a for a in sys.argv[1:] if not a.startswith("-")]:
     p = cwd / a
     if not p.exists():
         print("ERROR: file or directory not found: " + a, file=sys.stderr); end([], 4)
-    files += [f for f in ([p] if p.is_file() else sorted(p.rglob("test_*.py"))) if f not in files]
+    files += [f for f in ([p] if p.is_file() else sorted({*p.rglob("test_*.py"), *p.rglob("*_test.py")})) if f not in files]
 tests, errors = [], []
 def collect(scope, label):
     for k, v in list(scope.items()):
@@ -72,7 +81,7 @@ cases, bad = errors, 1 if errors else 0
 for label, name, test, args in tests:
     try: test(*args); inner = ""
     except AssertionError: inner, bad = "<failure/>", 1
-    except Skipped: inner = "<skipped/>"
+    except (Skipped, unittest.SkipTest): inner = "<skipped/>"
     cases.append(f"<testcase classname={quoteattr(label)} name={quoteattr(name)}>{inner}</testcase>")
 end(cases, bad)
 `,
@@ -89,7 +98,14 @@ export const cleanupPytest = (): void => rmSync(bin, { recursive: true, force: t
 export async function gate(
   base: Record<string, string>,
   head: Record<string, string>,
-  opts: { prepared?: boolean; env?: Record<string, string>; PATH?: string; real?: boolean; setup?: (dir: string, wt: string, bin: string) => Promise<string> } = {},
+  opts: {
+    prepared?: boolean;
+    env?: Record<string, string>;
+    PATH?: string;
+    real?: boolean;
+    body?: string;
+    setup?: (dir: string, wt: string, bin: string) => Promise<string>;
+  } = {},
 ) {
   const { dir, cleanup } = tempGitRepo("pytest-gate");
   const baseSha = worktreeCommit(dir, { README: "x\n", ...base });
@@ -114,7 +130,7 @@ export async function gate(
           {
             exec: ((cmd: string, o: object) => execp(cmd, o)) as never,
             loadConfig: (root, sha) => loadWorkConfig(execp, root, sha),
-            fetchIssueBody: async () => "",
+            fetchIssueBody: async () => opts.body ?? "",
           },
         );
         const { stdout } = await execp("git", { argv: ["status", "--porcelain"], cwd: wt });

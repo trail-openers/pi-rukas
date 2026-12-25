@@ -29,14 +29,7 @@ const { assert, failures } = makeAssert();
 // A green suite is paid for once, and the fields that say so survive the state file.
 {
   const r = await gate({});
-  checkRow(
-    assert,
-    "green",
-    r,
-    "green",
-    "roster@head fast@head",
-    true,
-  );
+  checkRow(assert, "green", r, "green", "roster@head fast@head", true);
   assert(r.verify.baseSkipped === true, "(green) the record says the base suite did not run");
   const legs = (r.reloaded.legSeconds ?? {}) as Record<string, number>;
   assert(
@@ -75,14 +68,7 @@ const { assert, failures } = makeAssert();
   );
   const same = "pytest -q --junitxml=.lean-roster-report.xml tests";
   const identical = await gate({}, { verify: { roster: same, full: same } });
-  checkRow(
-    assert,
-    "identical",
-    identical,
-    "green",
-    "roster@head fast@head",
-    true,
-  );
+  checkRow(assert, "identical", identical, "green", "roster@head fast@head", true);
   assert(
     identical.reloaded.fullSatisfiedBy === "identical" &&
       !String(identical.verify.reason).includes("a different command"),
@@ -95,14 +81,7 @@ const { assert, failures } = makeAssert();
   const r = await gate({
     "roster@head": { resolves: true, code: 1, out: "FAILED: coverage 71 is below the 80 floor" },
   });
-  checkRow(
-    assert,
-    "roster resolved 1",
-    r,
-    "green",
-    "roster@head fast@head full@head",
-    false,
-  );
+  checkRow(assert, "roster resolved 1", r, "green", "roster@head fast@head full@head", false);
 }
 
 // A test that passed at the base and fails at head is red, and the tier still runs.
@@ -116,7 +95,7 @@ const { assert, failures } = makeAssert();
     "new failure",
     r,
     "red",
-    "roster@head roster@base fast@head full@head full@head full@base",
+    "roster@head roster@base roster@base fast@head full@head full@head full@base",
     false,
   );
   assert(r.verify.baseSkipped === false, "(new failure) the record says the base suite ran");
@@ -130,12 +109,12 @@ const { assert, failures } = makeAssert();
   const red = { code: 1, out: "FAILED tests/x.py::a" };
   const r = await gate({ "roster@head": { ...red, failing: [FAILING_ID] }, "full@head": red });
   assert(
-    r.runs === "roster@head roster@base fast@head full@head full@head full@base",
-    `(narrowed) one base runner invocation, not two whole suites (${r.runs})`,
+    r.runs === "roster@head roster@base roster@base fast@head full@head full@head full@base",
+    `(narrowed) the narrowed base runs, then the whole base answers the failure it excused (${r.runs})`,
   );
   assert(
-    r.baseAsk.asks === 1,
-    `(narrowed) the base's runner was asked exactly once (${String(r.baseAsk.asks)})`,
+    r.baseAsk.asks === 2,
+    `(narrowed) the base's runner was asked twice, narrowed then whole (${String(r.baseAsk.asks)})`,
   );
   assert(
     // The roster's OWN rendered command, the tree replaced by the file the head's failing test is in: a
@@ -154,18 +133,15 @@ const { assert, failures } = makeAssert();
     "roster" in legs && "rosterHead" in legs && "rosterBase" in legs,
     `(narrowed) a head-red record names a head figure and a base figure (${JSON.stringify(r.reloaded.legSeconds)})`,
   );
-  assert(
-    r.verify.baseSkipped === false,
-    "(narrowed) the record still says the base leg ran",
-  );
+  assert(r.verify.baseSkipped === false, "(narrowed) the record still says the base leg ran");
   const named = r.baseAsk.baseNamed;
   assert(
     // The narrowed base run is the run whose counts the record carries: it named the failing id and
     // nothing else, so the count it named is one, and no whole-suite total leaked into it. The base
     // total itself is not in the record the step persists (its shape is unchanged by this issue), so
     // the row reads it from the base run's OWN report — the bytes the gate's JUnit reader counted.
-    named.length === 1 && named[0] === FAILING_ID,
-    `(narrowed) the base counts are the narrowed run's own (${JSON.stringify(named)})`,
+    named.includes(FAILING_ID),
+    `(narrowed) the base counts are the whole base's own, and name the failing id (${JSON.stringify(named)})`,
   );
 }
 
@@ -323,7 +299,7 @@ for (const [name, a] of [
     "red at base too",
     r,
     "red",
-    "roster@head roster@base fast@head full@head full@head full@base",
+    "roster@head roster@base roster@base fast@head full@head full@head full@base",
     false,
   );
 }

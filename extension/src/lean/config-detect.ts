@@ -14,6 +14,12 @@ export type DetectedSuite =
   | { verify: WorkConfig["verify"]; from: string }
   | { verify?: undefined; reason: string };
 
+/**
+ * pytest's default `python_files`, as one value: `|` separates the alternatives. A user's `verify.testGlob`
+ * cannot hold `|` (`validateTestGlob` refuses shell metacharacters), so no configured pattern is read as two.
+ */
+export const PYTEST_DEFAULT_GLOB = "test_*.py|*_test.py";
+
 export async function detectSuite(
   exec: VerifyExec,
   repoRoot: string,
@@ -43,7 +49,9 @@ export async function detectSuite(
             ? "the test script of package.json gives no per-test names to compare"
             : "no pytest signal and no package.json at the base",
     };
-  // It goes on past a module it cannot collect. The empty directory is the whole tree, as it runs.
+  // It goes on past a module it cannot collect. The empty directory is the whole tree, as it runs. Both of
+  // pytest's default `python_files` patterns: the setting is not read, so a project that overrides it is
+  // compared by these two names only.
   const test = "pytest -q --continue-on-collection-errors {file}";
-  return { verify: { test, testDir: "", testGlob: "test_*.py" }, from };
+  return { verify: { test, testDir: "", testGlob: PYTEST_DEFAULT_GLOB }, from };
 }

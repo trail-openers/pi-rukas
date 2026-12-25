@@ -922,7 +922,8 @@ verb only, and it is stored when the run is created, so a resume keeps it.
   (`extension/src/lean/config-detect.ts`). A `package.json` beside one changes nothing: its script is not run, and
   the ready verdict counts a changed source file in another language than Python as not tested. It runs `pytest -q --continue-on-collection-errors` over the whole
   tree at the head and, when a test
-  fails or is skipped there, over the failing and skipped tests' files and one passing test's file at the base, in the
+  fails or is skipped there, over the failing and skipped tests' files and one passing test's file at the base. A
+  failure that this run shows at the base too is excused only when the whole base suite shows it as well. It runs in the
   [restricted environment](#what-a-project-command-can-see), and records the answer on the `direct` step as
   `directVerify`. Nobody confirmed the command, so it is never landing authority:
   - `red`: a test that passed at the base fails at the head, or one the base has no result for fails (a new test,
@@ -931,8 +932,10 @@ verb only, and it is stored when the run is created, so a resume keeps it.
     nothing is compared with the base; the reason says so, and that a missing or skipped test does not turn
     the gate red. The ready verdict below asks about those.
   - `unknown`, "not verified" with the reason: no pytest found (a Node test script alone gives no per-test names), no
-    `test_*.py` at the base, `pytest` not on `PATH`, no readable report, no test passing in the base run, or a run
-    that was cut.
+    `test_*.py` or `*_test.py` at the base, `pytest` not on `PATH`, no readable report, no test passing in the base
+    run, a test that passed in the base run and neither passes nor fails at the head (deleted, skipped or not
+    collected), or a run that was cut. A project that sets `python_files` is compared by pytest's two default names
+    all the same: the setting is not read.
 - **Time.** The gate's clock bounds it: head and base each get at most 30 minutes, or half of what the host's
   deadline (less the room kept for publish and review) or `PI_ENSEMBLE_LEAN_DIRECT_GATE_WALL_MS` leaves. A run
   that is cut is killed, its files are removed and the comparison is `unknown`; the run goes on. The review's

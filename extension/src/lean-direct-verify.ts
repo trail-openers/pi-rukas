@@ -297,6 +297,7 @@ export async function directVerifyOutcome(
       unconfirmed: found !== undefined,
       legSeconds: rosterLeg,
       now: ctx.now,
+      remainingMs: left,
     }).catch((err: unknown) => ({
       status: "none" as const,
       reason: (err as Error)?.message ?? String(err),

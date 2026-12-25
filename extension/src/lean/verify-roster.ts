@@ -185,6 +185,8 @@ export async function buildProjectRoster(opts: {
   /** The gate's clock — the same one its wall is read on; {@link secondsOf}. Production passes the
    *  run's clock, which is also the seam a driven case freezes. Absent is the host's wall clock. */
   now?: () => number;
+  /** The gate's time left, in ms, when the whole base suite is asked for (an excused failure). Absent is `timeoutMs`. */
+  remainingMs?: () => number;
 }): Promise<ProjectRosterOutcome> {
   const { exec, repoRoot, wt, baseSha, timeoutMs, config } = opts;
   const loc = testLocationOf(config);
@@ -220,14 +222,14 @@ export async function buildProjectRoster(opts: {
   opts.legSeconds?.({ head: secondsOf(clock, headAt) });
   if (!head.ran) return none(`at head: ${head.reason}`);
   // Deduped ONCE, so the two red arms below and the roster's own `failed` list cannot disagree.
-  const headFailed = dedupe(head.failed);
+  const headFailed = uniqueNames(head.failed);
 
   // THE BASE-LEG SKIP. Both red arms range over `head.failed` — `newlyFailing` ∩ what the base
   // passed, `unexplained` what the base never named — so an accepted head run that failed nothing
   // leaves a base run nothing to decide, and the suite would be paid for twice for two empty sets.
   // The condition is the ACCEPTED run, not a quiet report: a run that handed back still hands back.
   const skipBase = head.failed.length === 0;
-  const skips = dedupe(head.skipped ?? []);
+  const skips = uniqueNames(head.skipped ?? []);
   // THE BASE-LEG NARROWING. Both red arms range over the head's own failing tests, so a derived pytest is
   // run over their files alone. A command nobody confirmed also gets a file that passed at the head: a
   // test passing in the base run is the evidence that the command works there.
@@ -250,18 +252,33 @@ export async function buildProjectRoster(opts: {
   // No file to run: no head failure, or only failures in files the base does not have.
   const runBase = skipBase ? (ask.files ?? []).length > 0 : ask.files?.length !== 0;
   const nothing: SuiteRun = { ran: true, passed: [], failed: [] };
-  const atBase: SuiteRun = !runBase
-    ? nothing
-    : await runProjectSuiteAtBase({
-        exec,
-        repoRoot,
-        baseSha,
-        issue: opts.issue,
-        timeoutMs,
-        command: rendered,
-        headTree: wt,
-        ...ask,
-      });
+  const runAtBase = (files?: { files?: string[] }, ms = timeoutMs) =>
+    runProjectSuiteAtBase({
+      exec,
+      repoRoot,
+      baseSha,
+      issue: opts.issue,
+      timeoutMs: ms,
+      command: rendered,
+      headTree: wt,
+      ...files,
+    });
+  let atBase = runBase ? await runAtBase(ask) : nothing;
+  // A narrowed base run can lose state another file sets up, so a head failure it shows failing there is
+  // not excused by it: the whole base suite answers before the failure is charged to the base.
+  // Both sides are whole names here: a name is cut only for the record.
+  const narrowedFailed = new Set(ask.files !== undefined && atBase.ran ? atBase.failed : []);
+  const shared = headFailed.filter((name) => narrowedFailed.has(name));
+  if (shared.length > 0) {
+    // The whole base suite takes the time the gate has left. With none left the failure is not excused.
+    // Capped by the per-run timeout every run has: an unbounded gate clock must not make the run unbounded.
+    const ms = Math.floor(Math.min(timeoutMs, opts.remainingMs?.() ?? timeoutMs));
+    if (ms < 1)
+      return none(
+        `the narrowed base run fails ${clip(shared)} too, and no time is left for the whole base suite that would judge it`,
+      );
+    atBase = await runAtBase(undefined, ms);
+  }
   if (runBase) opts.legSeconds?.({ base: secondsOf(clock, baseAt) });
   // Asked for skipped tests alone it answers for nothing else, and one that could not run costs nothing.
   const base = skipBase ? nothing : atBase;
@@ -277,9 +294,9 @@ export async function buildProjectRoster(opts: {
   const observed: ProjectRosterRecord = {
     baseSha,
     files: recordedFiles,
-    passed: dedupe(head.passed).slice(0, ROSTER_NAMES_CAP),
-    failed: headFailed.slice(0, ROSTER_NAMES_CAP),
-    baseFailed: dedupe(base.failed).slice(0, ROSTER_NAMES_CAP),
+    passed: recordNames(head.passed).slice(0, ROSTER_NAMES_CAP),
+    failed: recordNames(headFailed).slice(0, ROSTER_NAMES_CAP),
+    baseFailed: recordNames(base.failed).slice(0, ROSTER_NAMES_CAP),
     total: head.passed.length + head.failed.length,
     baseTotal: base.passed.length + base.failed.length,
     // Carried only when the cap actually cut the list: a record naming every file has none to disclose.
@@ -302,8 +319,8 @@ export async function buildProjectRoster(opts: {
   // The base roster is the record of what was already broken. Anything failing at head that the
   // base shows PASSING is this run's regression, and the roster — not the line comparison — is
   // the arbiter.
-  const basePassed = new Set(dedupe(base.passed));
-  const baseFailed = new Set(dedupe(base.failed));
+  const basePassed = new Set(uniqueNames(base.passed));
+  const baseFailed = new Set(uniqueNames(base.failed));
   // A module that cannot be imported is reported by its own name alone, in place of its tests.
   const passedAtBase = (name: string): boolean =>
     basePassed.has(name) ||
@@ -319,6 +336,15 @@ export async function buildProjectRoster(opts: {
     return redWith(
       `project tests fail that the base run never ran: ${clip(absent)} — they are new, or could not be collected at ${baseSha.slice(0, 12)}, so this run did not break them, but its head fails them`,
       absent,
+    );
+  // A test that passed at the base and neither passes nor fails at the head was skipped, deleted or not
+  // collected there, so nothing judged the head on it. Past the red arms the base ran whole, or not at all: then
+  // the ready verdict doubts a change to any test file.
+  const headSeen = new Set([...head.passed, ...head.failed]);
+  const vanished = [...basePassed].filter((name) => !headSeen.has(name));
+  if (vanished.length > 0)
+    return none(
+      `project tests that passed at the base are not run at the head (skipped, deleted or not collected): ${clip(vanished)} — nothing judged the head on them`,
     );
 
   const idle = idleCallerSuite(config, head.passed);
@@ -369,7 +395,7 @@ export async function buildProjectRoster(opts: {
     return none("the roster this run built is not a record the step log would accept");
   // A failure without a test's name stands for tests that did not run; every failure left is the base's too.
   const uncollected = headFailed.filter((name) => !name.includes("::"));
-  const there = new Set(atBase.ran ? dedupe(atBase.skipped ?? []) : []);
+  const there = new Set(atBase.ran ? uniqueNames(atBase.skipped ?? []) : []);
   return {
     status: "roster",
     record: roster,
@@ -389,16 +415,21 @@ function newlyFailingReason(names: readonly string[], baseSha: string): string {
   return `project tests that passed at the base commit now fail: ${clip(names)} — these were green at ${baseSha.slice(0, 12)}, so this run broke them`;
 }
 
-/** Order-preserving dedupe and bound; stream order is what an operator re-running the suite sees. */
-function dedupe(names: readonly string[]): string[] {
+/** Order-preserving dedupe of whole names; stream order is what an operator re-running the suite sees. */
+function uniqueNames(names: readonly string[]): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
   for (const name of names) {
     if (name === "" || seen.has(name)) continue;
     seen.add(name);
-    out.push(name.slice(0, PREEXISTING_NAME_MAX_CHARS));
+    out.push(name);
   }
   return out;
+}
+
+/** The names as the record holds them: cut to its bound, after every comparison has read them whole. */
+function recordNames(names: readonly string[]): string[] {
+  return uniqueNames(names.map((name) => name.slice(0, PREEXISTING_NAME_MAX_CHARS)));
 }
 
 /** A short list for a reason line; the record carries the full capped sets. */
