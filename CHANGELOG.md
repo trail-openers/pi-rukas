@@ -8,6 +8,16 @@ After v0.1.0, version bumps are driven automatically by
 [release-please](https://github.com/googleapis/release-please) from
 [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [2.2.1](https://github.com/trail-openers/pi-rukas/compare/v2.2.0...v2.2.1) (2026-12-25)
+
+
+### Bug Fixes
+
+* **lean:** leave a PR that waits for an approval to a person ([#3139](https://github.com/trail-openers/pi-rukas/issues/3139)) ([29defe2](https://github.com/trail-openers/pi-rukas/commit/29defe236209be5d34dac296f91e04e8bdfc3aad))
+* **lean:** set a ready PR back to draft before the push ([#3140](https://github.com/trail-openers/pi-rukas/issues/3140)) ([1469154](https://github.com/trail-openers/pi-rukas/commit/1469154c46a5438ae49a2a1fe5be40f598922c51))
+* **spawn:** never forward a pi-installed pi-rukas to its children ([#3109](https://github.com/trail-openers/pi-rukas/issues/3109)) ([9bb7899](https://github.com/trail-openers/pi-rukas/commit/9bb7899aa77f18bad9284fb0f2a46b9c97111299))
+* **spawn:** read a final event of any realistic size ([#3117](https://github.com/trail-openers/pi-rukas/issues/3117)) ([fae1a44](https://github.com/trail-openers/pi-rukas/commit/fae1a44a25ac113a7347f78629c24e167684975a))
+
 ## [2.2.0](https://github.com/trail-openers/pi-rukas/compare/v2.1.1...v2.2.0) (2026-12-24)
 
 
