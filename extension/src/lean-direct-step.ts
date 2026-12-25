@@ -12,21 +12,24 @@ import type { DirectVerify } from "./lean-direct-verify.ts";
  *
  * Two developer children work in the run's own worktree, which provisioning has put at the base: the first
  * from the brief, then a finisher that takes over whatever the first left (`lean-direct-prompt.ts`). The
- * finisher runs when the purse and the clock have room, even after a first child that died or was cut. The
+ * finisher runs when the clock has room, even after a first child that died or was cut. The
  * tree as it stands is folded once, after both, under the source-only rule (`lean-direct-fold.ts`), then
  * judged by the telemetry gate, and one gate-fix round may follow a red the roster can name.
  *
  * The verdict is `delivered` (the fold made a commit) or `fell-through` (neither child kept a source change).
- * A child that died with work on its tree still counts. The visit bills one build round, at the edge that
+ * A child that died with work on its tree still counts, and a finisher that lost the first child's work gives
+ * it back. When nothing was kept and a child could not run, the verdict carries that error: "changed nothing"
+ * is only said of children that ran. The visit bills one build round, at the edge that
  * entered `direct`; the children here are not billed again.
  */
 import { changedSet } from "./lean/build-git.ts";
 import type { BuildDispatch } from "./lean/build-types.ts";
 import type { BuildExec } from "./lean/build-types.ts";
+import { lostWork, restoreWork, saveWork } from "./lean/keep-work.ts";
 import type { ensureSpecifyWorktreeWithProvision } from "./lean/specify-tree.ts";
 import { type BudgetArms, type DispatchUsageRow, dispatchUsageRow } from "./lean/step-budget.ts";
 import { NO_HOOKS } from "./lean/submodule-reads.ts";
-import { trace } from "./trace.ts";
+import { trace, traceWarn } from "./trace.ts";
 import type { WriteFence } from "./write-fence-contract.ts";
 
 /** What the run's base-commit config says about this project, as the step needs it. */
@@ -80,6 +83,8 @@ export interface DirectCtx {
     baseSha: string;
     /** The host deadline, or `undefined`; it clamps the head's gate (`lean-direct-gate-wall.ts`). */
     deadlineMs: number | undefined;
+    /** The tree holds the work of a visit that never answered. */
+    resumed?: boolean;
     /** The run is unprepared: its gate runs nothing (`lean-unprepared.ts`). */
     notConfigured?: boolean;
   };
@@ -135,12 +140,14 @@ export interface DirectVerdict {
   fellCause?: DirectFellCause;
   /** The direct gate's own reading of the head it delivered. */
   verify?: DirectVerify;
+  /** The error a child died of, when the attempt fell through with nothing kept. */
+  died?: Error;
   /** The dispatch rows this step bought, for the outcome's `dispatches`. */
   dispatches?: DispatchUsageRow[];
 }
 
 /**
- * Run the direct attempt: the child, the fold, the telemetry gate.
+ * Run the direct attempt: the two children, the fold, the telemetry gate.
  *
  * Infrastructure that means "no work happened at all" (no tree, no commit to compare against) comes
  * back as a fall-through with a reason rather than a throw, because the answer to that is the spec
@@ -192,9 +199,12 @@ export async function runDirectAttempt(
   const testRunner = cfg.testRunner === undefined ? {} : { testRunner: cfg.testRunner };
   const issueBody = deps.issueBody === undefined ? {} : { issueBody: deps.issueBody };
 
+  /** The first error a child died of; it is the answer when nothing was kept. */
+  let died: Error | undefined;
+
   /** One developer child in the run's own tree. A child that throws died without an answer; what it
-   *  left on the tree is still folded. */
-  async function child(prompt: string, share?: number): Promise<void> {
+   *  left on the tree is still folded. False for a child that died or was cut. */
+  async function child(prompt: string, share?: number): Promise<boolean> {
     const budget = deps.arm(cfg.buildRow, share);
     try {
       const result = await deps.dispatch(
@@ -206,21 +216,30 @@ export async function runDirectAttempt(
         },
       );
       rows.push(dispatchUsageRow(result));
+      budget.fired(result);
+      return result.ok && result.stopReason !== "length";
     } catch (err) {
-      trace(`lean/direct: the child in ${wt} ended without an answer (${(err as Error).message})`);
+      died ??= err as Error;
+      traceWarn(
+        `lean/direct: the child in ${wt} ended without an answer (${(err as Error).message})`,
+      );
+      return false;
     }
   }
 
-  // The first child. Provisioning has put the run's tree at the base, so it starts from there.
+  // The first child. Provisioning has put the run's tree at the base, so it starts from there. A continued
+  // visit has a developer's work on the tree already, so it goes straight to the finisher.
   const brief = { issue: ctx.issue, spec, worktree: wt, ...testRunner, ...issueBody };
-  await child(directPrompt(brief), FIRST_CHILD_TIME_SHARE);
+  if (ctx.run.resumed !== true) await child(directPrompt(brief), FIRST_CHILD_TIME_SHARE);
 
-  // The finisher takes over whatever the first child left, when the purse and the clock have room for it.
+  // The finisher takes over whatever the first child left, when the clock has room for it.
   // It runs whether the first child kept a change, died or was cut: the tree as it stands is what it finishes.
-  if (deps.buildAttempts < deps.maxBuildAttempts && childRoom() > 0) {
-    await keepUncommitted();
-    await child(directFinisherPrompt(brief));
-  } else trace("lean/direct: no finisher — the purse or the clock has no room for a second child");
+  let saved = false;
+  let cut = false;
+  if (childRoom() > 0) {
+    saved = await handOver();
+    cut = !(await child(directFinisherPrompt(brief)));
+  } else trace("lean/direct: no finisher — the clock has no room for a second child");
 
   /** Fold the run's tree into one commit on `at`, with the non-test reading the cause needs. */
   async function foldAt(
@@ -244,7 +263,7 @@ export async function runDirectAttempt(
     });
   }
 
-  /** The room a child may still take: the host deadline less what the gate and the handback keep. */
+  /** The room a child may still take: the host deadline less what the gate keeps. */
   function childRoom(): number {
     const { deadlineMs } = ctx.run;
     if (deadlineMs === undefined) return Number.POSITIVE_INFINITY;
@@ -253,8 +272,8 @@ export async function runDirectAttempt(
 
   /** The finisher reads the first child's work as uncommitted: a first child that committed its own work
    *  has its branch put back at the base, and every change — new files too — is staged, so `git diff HEAD`
-   *  and `git status` show all of it. The fold reads the tree either way. */
-  async function keepUncommitted(): Promise<void> {
+   *  and `git status` show all of it. The same bytes are saved on a private ref; false when they were not. */
+  async function handOver(): Promise<boolean> {
     const git = (argv: string[]) =>
       deps.exec("git", {
         argv: [...NO_HOOKS, ...argv],
@@ -269,14 +288,19 @@ export async function runDirectAttempt(
       () => true,
       () => false,
     );
-    if (head !== "" && head !== headBefore && onBase)
+    if (!onBase) return false;
+    if (head !== "" && head !== headBefore)
       await git(["reset", "-q", "--soft", headBefore]).catch((err: unknown) =>
         trace(
           `lean/direct: the first child's commit could not be undone (${(err as Error).message})`,
         ),
       );
-    await git(["add", "-A", "--"]).catch((err: unknown) =>
-      trace(`lean/direct: the first child's work could not be staged (${(err as Error).message})`),
+    return saveWork(deps.exec, wt, ctx.issue, headBefore).then(
+      () => true,
+      (err: unknown) => {
+        traceWarn(`lean/direct: ${(err as Error).message}`);
+        return false;
+      },
     );
   }
 
@@ -310,17 +334,29 @@ export async function runDirectAttempt(
     ).left();
   }
 
-  // The fold of the run's tree: the child's source change, or none.
-  const attempt = await foldAt(
-    headBefore,
-    await changedSource(deps.exec, wt, headBefore, cfg.verify),
-    true,
-  );
+  // The fold of the run's tree: the children's source change, or none.
+  const foldAttempt = async (): Promise<DirectFoldOutcome> =>
+    foldAt(headBefore, await changedSource(deps.exec, wt, headBefore, cfg.verify), true);
+  const giveBack = async (): Promise<boolean> => {
+    traceWarn("lean/direct: the finisher lost the first child's work — putting it back");
+    return restoreWork(deps.exec, wt, ctx.issue, headBefore, ctx.run.branch);
+  };
+  // A finisher cut inside a `git stash` leaves the base, with whatever its test run wrote. One that ended
+  // by itself is taken at its word: it may have moved the change to other files.
+  if (saved && cut && (await lostWork(deps.exec, wt, ctx.issue, headBefore))) await giveBack();
+  let attempt = await foldAttempt();
+  // The same for a finisher that emptied the tree or moved the branch off the base.
+  if (saved && !attempt.report?.files.length && (await giveBack())) {
+    const again = await foldAttempt();
+    if (again.report?.files.length) attempt = again;
+  }
   folded.cause = attempt.fellCause;
   const fold = attempt.report;
 
-  if (fold === undefined || fold.files.length === 0)
-    return fell(fold === undefined ? DIRECT_FELL_NO_HEAD : DIRECT_FELL_EMPTY);
+  if (fold === undefined || fold.files.length === 0) {
+    const empty = fell(fold === undefined ? DIRECT_FELL_NO_HEAD : DIRECT_FELL_EMPTY);
+    return died === undefined ? empty : { ...empty, died };
+  }
 
   let head = await readHead();
   if (!/^[0-9a-f]{40}$/.test(head) || head === headBefore) return fell(DIRECT_FELL_NO_HEAD);
@@ -352,9 +388,7 @@ export async function runDirectAttempt(
   // base and fail here — or, when no test changed colour to be named, on the one project tier the base
   // passed and this head failed. Every other red (a failure the base never observed, an `unknown`, a gate
   // the clock cut, a head with no commit the gate judged) is disclosed and ships as it always did: a
-  // round bought on a red nobody can name is the #2748 lesson. The round is bounded by the named constant
-  // and by the build purse at entry: the attempt's child is the one round billed for this visit, so the purse
-  // check reads the table's counter and not the number of dispatches this step made.
+  // round bought on a red nobody can name is the #2748 lesson. The round is bounded by the named constant.
   for (let round = 0; round < DIRECT_GATE_FIX_ROUNDS; round++) {
     // The cut is read once, here, so a wall refusal has one site: `directGateFixSkip` is handed the answer
     // rather than reading the flag itself, and `gateRoom` is the only other reader of the same two fields.
@@ -362,10 +396,6 @@ export async function runDirectAttempt(
     const skip = directGateFixSkip(verify, cut);
     if (skip !== undefined) {
       if (verify.verdict === "red") trace(`lean/direct: no fix round — the head's gate ${skip}`);
-      break;
-    }
-    if (deps.buildAttempts >= deps.maxBuildAttempts) {
-      trace("lean/direct: no fix round — the run's build purse has no attempt left");
       break;
     }
     // The gate's clock is the round's room too: a round bought with none left would be a child the run

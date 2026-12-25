@@ -14,15 +14,20 @@
  * fold has already committed the child's bytes — dirt the gate did not create reaches the cleanup
  * never, because the gate's entry clean-tree refusal judged it first.
  */
+import { NO_HOOKS } from "./lean/submodule-reads.ts";
 import type { VerifyExec } from "./lean/verify-types.ts";
 
 /** Put the run's worktree back to the commit the gate judged, as it was before the legs ran. A
  *  cleanup that cannot be done is no reason to lose the gate's answer, so a failed git is swallowed. */
 export async function resetGateTree(exec: VerifyExec, wt: string, head: string): Promise<void> {
-  await exec("git", { argv: ["reset", "-q", "--hard", head], cwd: wt, timeout: 60_000 }).catch(
+  await exec("git", {
+    argv: [...NO_HOOKS, "reset", "-q", "--hard", head],
+    cwd: wt,
+    timeout: 60_000,
+  }).catch(() => undefined);
+  await exec("git", { argv: [...NO_HOOKS, "clean", "-fdq"], cwd: wt, timeout: 60_000 }).catch(
     () => undefined,
   );
-  await exec("git", { argv: ["clean", "-fdq"], cwd: wt, timeout: 60_000 }).catch(() => undefined);
 }
 
 /** The gate's per-leg ledger: a figure for each leg that started (opening a leg closes the one

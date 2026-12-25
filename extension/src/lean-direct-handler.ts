@@ -18,11 +18,12 @@
  * before this step existed.
  *
  * The step is billed as one build round: `machine.ts` spends `buildAttempts` on the edge that entered
- * `direct`, because a developer went on the wire. The gate-fix child is the only other one it buys
+ * `direct`, because a developer went on the wire. The finisher and the gate-fix child are not billed again
  * (`lean-direct-step.ts`).
  */
 import { execp } from "./exec.ts";
 import { buildDirectVerify } from "./lean-direct-fields.ts";
+import { directGateReserveMs } from "./lean-direct-gate-wall.ts";
 import { DIRECT_FELL_EMPTY, runDirectAttempt } from "./lean-direct-step.ts";
 import type { DirectStepDeps } from "./lean-direct-step.ts";
 import { directVerifyDeps } from "./lean-direct-verify.ts";
@@ -35,6 +36,7 @@ import { loadWorkConfig, protectedPathsOf } from "./lean/config.ts";
 import type { Budget } from "./lean/config.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
 import { fetchIssueBody } from "./lean/io.ts";
+import { closeVisit, openVisit, restoreWork, saveInterrupted } from "./lean/keep-work.ts";
 import { MAX_BUILD_ATTEMPTS } from "./lean/machine.ts";
 import { rereadSpec } from "./lean/spec-for.ts";
 import { SpecifyResetError } from "./lean/specify-reset.ts";
@@ -43,6 +45,7 @@ import type { Outcome } from "./lean/state.ts";
 import { spawnSpecialist } from "./spawn.ts";
 import { traceWarn } from "./trace.ts";
 import type { DispatchSpec } from "./types.ts";
+import { handoffDispatchTimeoutMs } from "./work-driver-handoff.ts";
 import { assertSafeRef } from "./worktree-loss.ts";
 
 /** The minutes a `build` row's ceiling names, in ms — the bound the direct child is armed with. */
@@ -69,7 +72,7 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
   // provisioned is not the commit the attempt started from. Provisioning is the one primitive, so a fresh run and a re-entered one get the same tree: created at the base, or an owned
   // leftover reset to it, with the dependency links rebuilt. `allowAheadOfBase` is what makes a tree the
   // previous visit left on the run's branch safe to adopt rather than a directory to refuse.
-  const wt = await provisionTree(deps, ctx, branch);
+  const { wt, resumed } = await provisionTree(deps, ctx, branch);
   // The commit the attempt starts from, read before its child touches anything: a delivered head
   // must DIFFER from it, and a head read afterwards cannot say what the child changed.
   const headBefore = await headSha(deps.exec, wt);
@@ -95,6 +98,7 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
         baseSha: ctx.run.baseSha,
         deadlineMs: ctx.run.deadlineMs,
         notConfigured,
+        resumed,
       },
     },
     // The issue text: `problem` can be one clipped sentence, and the proof reviewer judges by the whole.
@@ -103,6 +107,10 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
     headBefore,
     spec,
   );
+  await closeVisit(deps.exec, wt, issue);
+  // Children that could not run are the engine's crash to report, with what was spent on them.
+  if (verdict.died !== undefined)
+    throw Object.assign(verdict.died, { dispatches: verdict.dispatches });
 
   if (verdict.kind === "fell-through")
     return {
@@ -146,33 +154,51 @@ async function provisionTree(
   deps: DirectStepDeps,
   ctx: HandlerCtx,
   branch: string,
-): Promise<string> {
-  const prepared = await deps
-    .ensureTree({
-      repoRoot: ctx.repoRoot,
-      issue: ctx.issue,
-      fromRef: ctx.run.baseSha,
+): Promise<{ wt: string; resumed: boolean }> {
+  const { repoRoot, issue } = ctx;
+  const { baseSha } = ctx.run;
+  const provision = async () => {
+    // A visit that never answered left its work on the tree, and the reset would take it: save it, put it back.
+    const tree = await deps.ensureTree({
+      repoRoot,
+      issue,
+      fromRef: baseSha,
       branch,
       allowAheadOfBase: true,
-    })
-    .catch((err: unknown) => {
-      throw new Error(
-        err instanceof SpecifyResetError
-          ? err.message
-          : `could not prepare the worktree for the direct attempt: ${(err as Error).message}`,
-      );
+      beforeReset: (wt) => saveInterrupted(deps.exec, wt, issue, baseSha),
     });
+    const resumed = await restoreWork(deps.exec, tree.wt, issue, baseSha, branch);
+    if (resumed)
+      traceWarn(`lean direct #${String(issue)}: continuing the work of an interrupted visit`);
+    else await openVisit(deps.exec, tree.wt, issue, baseSha);
+    return { ...tree, resumed };
+  };
+  const prepared = await provision().catch((err: unknown) => {
+    throw new Error(
+      err instanceof SpecifyResetError
+        ? err.message
+        : `could not prepare the worktree for the direct attempt: ${(err as Error).message}`,
+    );
+  });
   if (prepared.problem !== undefined)
     traceWarn(`lean direct #${String(ctx.issue)}: tree caveat — ${prepared.problem}`);
-  return prepared.wt;
+  return prepared;
 }
 
-/** The run with its host deadline moved so that `share` of the time to it is left. */
-function sharedDeadline(ctx: HandlerCtx, share: number): HandlerCtx {
+/** The least room each of the two children needs; with less, the first child gets all of it. */
+const MIN_CHILD_MS = 5 * MINUTE_MS;
+
+/** The run with its host deadline moved so that `share` of a child's room is left. The room is what the
+ *  deadline leaves outside the handoff allowance, as `leanStepBound` reads it, so the allowance is not shared. */
+export function sharedDeadline(ctx: HandlerCtx, share: number): HandlerCtx {
   const { deadlineMs } = ctx.run;
   if (deadlineMs === undefined || share === 1) return ctx;
-  const now = ctx.now();
-  return { ...ctx, run: { ...ctx.run, deadlineMs: Math.round(now + (deadlineMs - now) * share) } };
+  const floor = ctx.now() + handoffDispatchTimeoutMs();
+  const room = (deadlineMs - floor) * share;
+  const then = ctx.now() + room;
+  const rest = deadlineMs - then - directGateReserveMs(deadlineMs, then);
+  if (Math.min(room, rest) < MIN_CHILD_MS) return ctx;
+  return { ...ctx, run: { ...ctx.run, deadlineMs: Math.round(floor + room) } };
 }
 
 /** The step's dependencies in production form: the seams the other steps use, wired for this run. */

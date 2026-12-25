@@ -142,7 +142,8 @@ export async function frozenTamperedAtHead(
 /**
  * Every path the child left its mark on: tracked edits and deletions against `headBefore` (which covers
  * the child's own commits) plus untracked files. Both are needed: `diff` alone misses a brand-new file the
- * child never staged; `ls-files --others` alone misses its edits and deletions.
+ * child never staged; `ls-files --others` alone misses its edits and deletions. A moved file is both of its
+ * paths: with git's rename detection only the new one is listed, and the old file would come back.
  */
 export async function changedSet(
   exec: BuildExec,
@@ -152,7 +153,7 @@ export async function changedSet(
   const tracked = await must(
     exec,
     wt,
-    ["diff", "--name-only", "-z", headBefore],
+    ["diff", "--no-renames", "--name-only", "-z", headBefore],
     "read the tracked changes against the head",
   );
   const others = await must(
@@ -171,7 +172,7 @@ export async function commitDiff(
   base: string,
   head: string,
 ): Promise<string[]> {
-  const r = await run(exec, wt, ["diff", "--name-only", "-z", base, head], 60_000);
+  const r = await run(exec, wt, ["diff", "--no-renames", "--name-only", "-z", base, head], 60_000);
   if (r === undefined)
     throw new BuildInfraError(`could not read the commit's diff against ${base}`);
   return fields(r.stdout);

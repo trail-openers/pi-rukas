@@ -35,7 +35,7 @@ export const AUDITED: Record<string, number> = {
   // worktree the step's fold commits to. `lean-direct-handler.ts` is the wrapper below.
   // #2676 — the direct attempt's seat, and #2989's one fix round on the head's own red gate: two seats
   // in this step, both in the run's own specify worktree, because the round repairs what the attempt wrote.
-  "lean-direct-step.ts": 1, // every child the direct step buys (candidates, final, fix round) goes through `child()`; cwd is the tree it was given
+  "lean-direct-step.ts": 1, // every child the direct step buys (first, finisher, fix round) goes through `child()`; cwd is the tree it was given
   // The direct proof review's one reviewer: the spec (cwd included) is built HERE, at the scratch
   // worktree detached at the reviewed head — never the run's worktree.
   "lean-direct-proof-review.ts": 1, // the proof reviewer — cwd: scratch

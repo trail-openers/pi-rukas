@@ -269,7 +269,7 @@ function copyExtension(dir: string, name: string): string {
   return ext;
 }
 
-/** The child an attempt buys; and with the round, one more. */
+/** The children an attempt buys; and with the round, one more. */
 const ATTEMPT_CHILDREN = 2;
 const WITH_ROUND = ATTEMPT_CHILDREN + DIRECT_GATE_FIX_ROUNDS;
 

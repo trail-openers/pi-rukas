@@ -275,24 +275,24 @@ assert(dirBefore === false, "(a) no .worktrees/ directory at all before the run"
 assert(existsSync(wt), "(a) the run created .worktrees/lean-<issue>");
 assert(existsSync(join(wt, ".git")), "(a) and it is a real worktree, not a bare directory");
 
-// ── (b) the direct step dispatched its one child as a real process, in the run's own tree.
+// ── (b) the direct step dispatched its children as real processes, in the run's own tree.
 const n = seatCount();
 assert(n === 2, `(b) the run dispatched the developer child and its finisher (recorded: ${String(n)})`);
 const allSeats = Array.from({ length: n }, (_, i) => i + 1);
 const directSeat = allSeats.find((i) => seat(i, "cwd").trim() === wt) ?? 0;
 assert(
   directSeat > 0,
-  `(b) the final decision was dispatched into the lean worktree (found seat ${String(directSeat)})`,
+  `(b) the finisher was dispatched into the lean worktree (found seat ${String(directSeat)})`,
 );
 assert(
   seat(directSeat, "role").trim() === "developer",
-  `(b) the final seat was dispatched as the developer role (got ${JSON.stringify(seat(directSeat, "role").trim())})`,
+  `(b) the finisher was dispatched as the developer role (got ${JSON.stringify(seat(directSeat, "role").trim())})`,
 );
 const prompt = seat(directSeat, "prompt");
 assert(prompt.includes(DIRECT_PROMPT_LEAD), "the child was dispatched with the direct brief");
 assert(
   prompt.includes(CRITERION),
-  "(b) the final seat's prompt carries the issue's criterion text",
+  "(b) the finisher's prompt carries the issue's criterion text",
 );
 const leaked = ["frozen", "submit_tests", "report_blocked"].filter((w) =>
   allSeats.some((i) => seat(i, "prompt").toLowerCase().includes(w.toLowerCase())),

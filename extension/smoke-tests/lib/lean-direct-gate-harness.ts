@@ -10,7 +10,7 @@
  * row that declares only the head run gets the same answer at the base, because the base leg is the
  * same ask of the same project and what the row asserts is the ASK.
  *
- * The attempt's one child takes the attempt's hand, so a row's
+ * The attempt's first child takes the attempt's hand, so a row's
  * tracked-file edit or cut child lands wherever the step puts a developer; a row that asks what a fix
  * round did states that child's hand too — `fixTurn`, the round's seat — and reads back the gate's leg
  * counts. Those counts, not a stubbed verdict,
