@@ -330,7 +330,8 @@ for (const [label, text] of [
   // The final byte of the run's terminator is written on its own, so the `\r` is the newest byte of
   // an over-bound window when the clip next runs.
   const drive = driveRealChildPump([run, answer], { pieces: [[run.length - 1]] });
-  const exited = await waitForChildExit(drive, CHILD_EXIT_MS);
+  // A whole bound of bytes goes through the pipe first, which takes seconds and is no hang.
+  const exited = await waitForChildExit(drive, CHILD_EXIT_MS * 10);
 
   assert(
     drive.spawnError() === undefined,

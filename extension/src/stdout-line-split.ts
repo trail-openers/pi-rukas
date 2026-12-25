@@ -27,8 +27,7 @@
  *     stateful decoder per reader carries a partial sequence to the next chunk, which is what
  *     `readline`'s own decoder did;
  *   - **the buffer is bounded.** What is bounded is the UNTERMINATED remainder — the text after the
- *     last `\n` the reader has SCANNED — measured in UTF-16 code units, the same bound the one-shot
- *     pump puts on its own scanner. The clip runs after the scan, so a line the child terminated is
+ *     last `\n` the reader has SCANNED — measured in UTF-16 code units. The clip runs after the scan, so a line the child terminated is
  *     handed over whole however big it is: the bound is a MEMORY rule and is never a line-length
  *     limit. Past it the newest bound-worth of the remainder is kept and the older bytes are given
  *     up, so a stream that never emits a newline cannot grow the parent for as long as the child
@@ -52,8 +51,12 @@ import { StringDecoder } from "node:string_decoder";
  *  scanned, counted in UTF-16 code units. Past it the older text is given up, which is what stops a
  *  child that streams without ever writing a newline from growing the parent for its whole life.
  *  Below the bound nothing is ever given up, and the clip runs after the scan, so a line the child
- *  terminated is handed over whole: the bound is never a line-length limit for a terminated line. */
-export const MAX_UNTERMINATED_LINE_CHARS = 1024 * 1024;
+ *  terminated is handed over whole: the bound is never a line-length limit for a terminated line.
+ *
+ *  It must hold the longest line pi writes, which arrives in many reads: the final `agent_end` carries
+ *  every message of its segment, several megabytes for a long session. At 1 MiB that line lost its
+ *  start, the completion never fired, and the finished child idled to its time bound. */
+export const MAX_UNTERMINATED_LINE_CHARS = 32 * 1024 * 1024;
 
 /**
  * A bounded `\n`-only line reader over one child's stdout.
@@ -87,8 +90,11 @@ export function attachNewlineLineReader(
   const decoder = new StringDecoder("utf8");
   const handleData = (d: Buffer | string): void => {
     opts.witness?.(typeof d === "string" ? Buffer.byteLength(d, "utf8") : d.length);
-    pending += typeof d === "string" ? d : decoder.write(d);
-    scan();
+    const text = typeof d === "string" ? d : decoder.write(d);
+    pending += text;
+    // `pending` holds no `\n` between reads, so a read without one has nothing to hand over: a line of
+    // many reads is searched once, at its end, and not again from its start on every read.
+    if (text.includes("\n")) scan();
     // The clip is on the un-terminated remainder and runs AFTER the scan above: everything the scan
     // did not hand over is text whose `\n` has not arrived, so clipping it gives up nothing a
     // completed line needed. Clipping before the scan would cut a line the child had finished.

@@ -20,6 +20,7 @@
  *       `chunk.toString("utf8")` costs: each half of a torn character becomes the replacement
  *       character, and a decoder that carries a partial sequence across reads is the only reader
  *       that can hand the line over whole.
+ *   (6b) a final event of several megabytes, delivered in blocks, still ends the dispatch
  *   (7) a final line with NO trailing newline still reaches the handler, because end-of-stream is
  *       where an unbuffered child's last event lives
  *   (8) the handler receives a CRLF line WITHOUT its `\r` — the parse above only proves the JSON
@@ -103,6 +104,21 @@ const CHILD_EXIT_MS = 2000;
       textOf(drive.agentEnds[0]) === text &&
       !drive.lines.join("").includes("\uFFFD"),
     `(6) and the line the handler was handed is BYTE-IDENTICAL to what the child wrote, with no U+FFFD anywhere — the halves of a character split across two reads are carried, not replaced (${JSON.stringify(String(drive.lines[0] ?? "").slice(0, 40))})`,
+  );
+  drive.stop();
+}
+
+// ── (6b) A LONG SESSION'S FINAL EVENT, SEVERAL MEGABYTES OVER A REAL PIPE ───
+{
+  // The final `agent_end` carries every message of its segment. A real pipe delivers it in blocks, so
+  // all of it is "unterminated" until its last read: a bound below its size cuts its start off, and
+  // the finished child is never told to exit.
+  const text = "x".repeat(6 * 1024 * 1024);
+  const drive = driveRealChildPump([agentEndLine(text)]);
+  const exited = await waitForChildExit(drive, CHILD_EXIT_MS * 5);
+  assert(
+    exited === true && drive.agentEnds.length === 1 && textOf(drive.agentEnds[0]) === text,
+    `(6b) a 6 MB final event ends the dispatch with its text whole (exited=${String(exited)}, agentEnds=${String(drive.agentEnds.length)})`,
   );
   drive.stop();
 }
