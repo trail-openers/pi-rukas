@@ -37,7 +37,7 @@ const PY = { "pytest.ini": "[pytest]\npythonpath = .\n", "a.py": "n = 1\n", [T]:
     r.v.verdict === "green" && r.v.projectRoster?.passed.length === 2 && r.ran.length === 1,
     `all is well: green on two named tests (${r.said})`,
   );
-  assert(/the base was not run and a missing or skipped test is not seen/.test(r.v.reason), `and it says what it did not see (${r.said})`);
+  assert(/the base was not run and a missing or skipped test does not turn this red/.test(r.v.reason), `and it says what it did not see (${r.said})`);
   assert(r.dirt === "", "and the tree is clean");
 }
 {

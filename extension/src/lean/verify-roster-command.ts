@@ -168,7 +168,11 @@ export const ROSTER_REPORT_FILE = JUNIT_REPORT_FILE;
  * a failure — report families name their retry markers differently, and an unknown marker read as a
  * pass is a green nobody observed. A name whose every occurrence was skipped ran nowhere: neither set.
  */
-export function parseJUnitCases(xml: string): { passed: string[]; failed: string[] } {
+export function parseJUnitCases(xml: string): {
+  passed: string[];
+  failed: string[];
+  skipped?: string[];
+} {
   const verdict = new Map<string, "passed" | "failed" | "skipped">();
   const open = /<testcase\b[^>]*>/g;
   for (let match = open.exec(xml); match !== null; match = open.exec(xml)) {
@@ -202,7 +206,12 @@ export function parseJUnitCases(xml: string): { passed: string[]; failed: string
     verdict.set(label, now);
   }
   const named = (v: string) => [...verdict].filter(([, at]) => at === v).map(([label]) => label);
-  return { passed: named("passed"), failed: named("failed") };
+  const skipped = named("skipped");
+  return {
+    passed: named("passed"),
+    failed: named("failed"),
+    ...(skipped.length === 0 ? {} : { skipped }),
+  };
 }
 
 /** The `<testcase>` children that say nothing about whether the test passed. */
@@ -210,7 +219,7 @@ const NEUTRAL_CHILDREN = new Set(["skipped", "properties", "property", "system-o
 
 /** One roster run's verdicts: which tests ran and which failed. */
 export type SuiteRun =
-  | { ran: true; passed: string[]; failed: string[]; exitCode?: number }
+  | { ran: true; passed: string[]; failed: string[]; skipped?: string[]; exitCode?: number }
   | { ran: false; reason: string };
 
 /**
@@ -309,7 +318,7 @@ async function runAndRead(
       ran: false,
       reason: `the roster run exited ${String(code)} while its report names only passing tests`,
     };
-  return { ran: true, passed: cases.passed, failed: cases.failed, exitCode: code };
+  return { ran: true, ...cases, exitCode: code };
 }
 
 /** The run's last words for a hand-back: stderr's tail (stdout's when stderr is empty), bounded. */

@@ -109,7 +109,7 @@ export function detectedNote(
     `; pytest was detected from ${from}, nobody confirmed it`,
     ...(roster?.baseSkipped === true
       ? [
-          "no test failed at the head, so the base was not run and a missing or skipped test is not seen",
+          "no test failed at the head, so the base was not run and a missing or skipped test does not turn this red",
         ]
       : []),
     ...(red.length === 0

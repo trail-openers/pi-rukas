@@ -29,10 +29,10 @@ import { commandLeg } from "./lean-direct-command.ts";
  * handback, never a reason to drop the head: the machine routes to `review` whatever this says.
  */
 import {
-  DIRECT_VERIFY_REASON_CAP,
   type DirectTierRed,
   type DirectVerifyMeasures,
   NEWLY_FAILING_MAX,
+  directReason,
 } from "./lean-direct-fields.ts";
 import { gateClock } from "./lean-direct-gate-wall.ts";
 import { legLedger, resetGateTree } from "./lean-direct-tree.ts";
@@ -54,6 +54,7 @@ import { confirmTierRedFrom, probeTierAtBase } from "./lean/verify-baseline.ts";
 import type { VerifyDeps } from "./lean/verify-deps.ts";
 import { commandsFailedAsExecuted, specCriteriaFor } from "./lean/verify-reads.ts";
 import { renderRosterCommand } from "./lean/verify-roster-command.ts";
+import { goneTests } from "./lean/verify-roster-gone.ts";
 import { buildProjectRoster } from "./lean/verify-roster.ts";
 import { TIER_TIMEOUT_MS, canaryFailure, runTier, tiersOf } from "./lean/verify-steps.ts";
 import { tierRunStream } from "./lean/verify-tier-rerun.ts";
@@ -137,24 +138,6 @@ type Leg = { name: string } & (
 function refused(name: string, reason: string): Leg {
   return { name, kind: "refused", reason };
 }
-
-/**
- * The direct gate's reason, bounded to the cap its OWN record reader enforces. The gate joins the
- * legs' raw tier and roster output, which runs to thousands of characters, and the loader of the
- * record this lands in refuses a reason over {@link DIRECT_VERIFY_REASON_CAP}: clipped here, at that
- * cap, no answer the gate gives can become the record that ends the run after its PR was opened.
- * The TAIL is the larger half, as everywhere a reason is clipped: a runner prints what it died of
- * last.
- */
-function directReason(reason: string): string {
-  if (reason.length <= DIRECT_VERIFY_REASON_CAP) return reason;
-  const tail = Math.min(DIRECT_REASON_TAIL, DIRECT_VERIFY_REASON_CAP - 1);
-  const head = DIRECT_VERIFY_REASON_CAP - tail - 1;
-  return `${reason.slice(0, head)}…${reason.slice(reason.length - tail)}`;
-}
-
-/** How much TAIL one leg's words may hold inside the record's cap. */
-const DIRECT_REASON_TAIL = 800;
 
 /**
  * Run the direct head's gate. Returns telemetry; NEVER routes, and throws only when git cannot read an
@@ -272,6 +255,7 @@ export async function directVerifyOutcome(
   // The FIRST tier the base excuses — the round's brief leads with its tail, and a later tier never
   // displaces the one that broke first.
   let tierRed: DirectVerify["tierRed"];
+  const uncompared: string[] = [];
 
   // The project's OWN pre-existing tests, with the base arm. The hardened gate's `none` is a
   // refusal, and its `red` is a judgement about the work: both are recorded here, neither throws,
@@ -281,6 +265,7 @@ export async function directVerifyOutcome(
   // — a roster red included — because the round's brief is judged on the roster, not on this leg's colour.
   let own: string[] | undefined;
   let fullSatisfiedBy: DirectVerifyMeasures["fullSatisfiedBy"];
+  let headRun: Parameters<typeof goneTests>[0]["head"] | undefined;
   if (left() <= 0) legs.push(wallLeg("project roster"));
   else {
     mark("roster");
@@ -303,6 +288,7 @@ export async function directVerifyOutcome(
     }));
     if (built.status === "roster") {
       roster = built.record;
+      headRun = built.head;
       own = rosterNewlyFailing(roster);
       // Every head test failed and the base excused each one: no test judged the head.
       legs.push(
@@ -365,6 +351,7 @@ export async function directVerifyOutcome(
     }
     if (rerun === undefined || !confirmTierRedFrom(rerun.ran)) {
       trace(`lean/direct: verify.${name} did not repeat at HEAD — treated as a flake`);
+      uncompared.push(name);
       continue;
     }
     const probe = await probeTierAtBase({
@@ -397,8 +384,11 @@ export async function directVerifyOutcome(
       legs.push({ name: `verify.${name}`, kind: "judged", reason: one.reason });
       tierRed ??= { name, reason: one.reason };
     }
-    // Red at the base too: the mainline authored it. Disclosed by the reason, excused as a verdict.
-    else legs.push({ name: `verify.${name}`, kind: "pass" });
+    // Red at the base too: the mainline authored it, so it is excused. What it said was not compared.
+    else {
+      legs.push({ name: `verify.${name}`, kind: "pass" });
+      uncompared.push(name);
+    }
   }
 
   // The `command` tier, over the same reader the ordinary gate uses and recorded in the same two maps
@@ -432,6 +422,13 @@ export async function directVerifyOutcome(
   }
 
   const verdict = verdictOf(legs);
+  mark();
+  const { exec } = deps;
+  const ask = { exec, repoRoot, wt, baseSha: ctx.run.baseSha, issue, config: config.verify };
+  const gone =
+    verdict !== "green" || headRun === undefined || left() <= 0
+      ? undefined
+      : await goneTests({ ...ask, timeoutMs: bounded(), head: headRun }).catch(() => undefined);
   const note = found === undefined ? "" : detectedNote(found.from, verdict, roster);
   return answer({
     verdict,
@@ -447,6 +444,7 @@ export async function directVerifyOutcome(
           ...(own.length > NEWLY_FAILING_MAX ? { newlyFailingTruncated: true } : {}),
         }),
     ...(redAtHead ? { redAtHead: true as const } : {}),
+    ready: { gone, uncompared, failedCommands: commands?.outcome.failedIds ?? [] },
     ...(tierRed === undefined ? {} : { tierRed }),
     ...(commands === undefined || Object.keys(commands.executed).length === 0
       ? {}

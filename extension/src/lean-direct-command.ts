@@ -128,6 +128,7 @@ export async function commandsOnClock(
     Object.assign(all.executed, one.executed);
     Object.assign(all.notRunnable, one.notRunnable);
     if (one.failed !== undefined) all.failed ??= one.failed;
+    if (one.failedIds !== undefined) all.failedIds = [...(all.failedIds ?? []), ...one.failedIds];
   }
   return { ok: true, outcome: all };
 }

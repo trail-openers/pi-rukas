@@ -15,6 +15,7 @@
  * recorded `command` criterion looks like.
  */
 import { isFullCommitSha } from "./commit-sha.ts";
+import { type GateReady, gateReadyField } from "./lean-ready-verdict.ts";
 import {
   ROSTER_PATH_MAX_CHARS,
   commandCriteriaProblem,
@@ -27,6 +28,24 @@ const VERDICTS: readonly string[] = ["green", "red", "unknown"];
 
 /** The longest reason the record carries; the gate clips its own prose, this is the outer bound. */
 export const DIRECT_VERIFY_REASON_CAP = 1200;
+
+/**
+ * The direct gate's reason, bounded to the cap its OWN record reader enforces. The gate joins the
+ * legs' raw tier and roster output, which runs to thousands of characters, and the loader of the
+ * record this lands in refuses a reason over {@link DIRECT_VERIFY_REASON_CAP}: clipped here, at that
+ * cap, no answer the gate gives can become the record that ends the run after its PR was opened.
+ * The TAIL is the larger half, as everywhere a reason is clipped: a runner prints what it died of
+ * last.
+ */
+export function directReason(reason: string): string {
+  if (reason.length <= DIRECT_VERIFY_REASON_CAP) return reason;
+  const tail = Math.min(DIRECT_REASON_TAIL, DIRECT_VERIFY_REASON_CAP - 1);
+  const head = DIRECT_VERIFY_REASON_CAP - tail - 1;
+  return `${reason.slice(0, head)}…${reason.slice(reason.length - tail)}`;
+}
+
+/** How much TAIL one leg's words may hold inside the record's cap. */
+const DIRECT_REASON_TAIL = 800;
 
 /**
  * How many newly failing test ids the record may name. The list exists to brief ONE fix round, and a
@@ -252,6 +271,7 @@ export function buildDirectVerify(value: unknown): DirectVerifyRecord {
     ...(roster === undefined ? {} : { roster }),
     // A flag nobody can read is a cut: it can only withhold the certificate.
     ...(v.wallCut === undefined || v.wallCut === false ? {} : { wallCut: true }),
+    ...gateReadyField(v.ready),
   };
 }
 
@@ -269,6 +289,8 @@ export interface DirectVerifyMeasures {
   baseSkipped?: boolean;
   /** The gate's clock cut or refused a leg. */
   wallCut?: true;
+  /** What only the ready verdict reads (`lean-ready-verdict.ts`). */
+  ready?: GateReady;
 }
 
 /** The direct gate's telemetry, as the record holds it. */

@@ -58,7 +58,7 @@ const CASES: [string, string, { passed: string[]; failed: string[] }][] = [
   [
     "a skipped-only case beside a pass",
     '<testcase name="s"><skipped/></testcase><testcase name="s"><skipped/></testcase><testcase name="p"/>',
-    { passed: ["p"], failed: [] },
+    { passed: ["p"], failed: [], skipped: ["s"] },
   ],
   [
     "a skipped attempt beside a failed one",

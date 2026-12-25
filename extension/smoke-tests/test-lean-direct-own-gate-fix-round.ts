@@ -388,6 +388,19 @@ const passes = (r: Row): number => r.legs["fast@head"] ?? 0;
   );
 }
 
+// ── (5b) How the round's child ended is on the record: a cut one says so, one that ended does not.
+for (const [want, fixTurn] of [
+  ["ended", { writes: REWRITTEN }],
+  ["cut", { dies: { killCause: "stall" } }],
+  ["cut", { stopReason: "length" }],
+] as const) {
+  const r = await gate(OWN, { fixTurn });
+  assert(
+    r.outcome.kind === "delivered" && r.outcome.lastChild === want && dispatches(r) === WITH_ROUND,
+    `(5b) ${JSON.stringify(fixTurn)}: ${want} (${String(r.outcome.kind)} ${String(r.outcome.lastChild)})`,
+  );
+}
+
 // ── (6) A test id the project's runner wrote cannot escape its bullet in the brief (the fence).
 {
   // A test id is outside input — the roster read it out of a report the project's own command wrote — and

@@ -14,6 +14,7 @@ import { directCertificateField, directSalvageField } from "../lean-direct-certi
 import { directFellCauseField } from "../lean-direct-fell-cause.ts";
 import { buildDirectVerify, directMovedField, isDirectHead } from "../lean-direct-fields.ts";
 import { prReadBackField } from "../lean-pr-read-back.ts";
+import { readyFields } from "../lean-ready-verdict.ts";
 import { refusalFields } from "../lean-refusal-fields.ts";
 import { unpreparedFields } from "../lean-unprepared.ts";
 import { HANDOFF_CHANNELS } from "../work-driver-handoff-channel.ts";
@@ -149,6 +150,10 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   // The fold-arm fall-through cause the `direct` step's own fold produced; elsewhere it would be a
   // cause some other step never observed.
   directFellCause: "direct",
+  // What the ready verdict reads, each from the step that saw it.
+  lastChild: "direct",
+  readyFacts: "review",
+  ciHead: "ci",
   directMoved: "review",
   // The forge's answer after the mark; `review` is the only step that marks a PR ready.
   prReadBack: "review",
@@ -362,5 +367,6 @@ export function buildOutcome(oc: Record<string, unknown>, state?: LeanState): Ou
     ...derivedSpecOutcomeFields(oc),
     ...refusalFields(oc),
     ...unpreparedFields(oc),
+    ...readyFields(oc),
   };
 }

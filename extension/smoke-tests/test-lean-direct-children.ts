@@ -38,6 +38,8 @@ interface Child {
   writes: Record<string, string>;
   /** The child dies after it wrote. */
   throws?: boolean;
+  /** The child answers, but a bound ended it. */
+  bounded?: boolean;
   /** The child commits its own work, against its brief. */
   commits?: boolean;
   /** The child plants an fsmonitor program and an index hook in the repository; each writes this file. */
@@ -58,6 +60,7 @@ interface Visit {
   head?: string;
   reason?: string;
   died?: string;
+  lastChild?: string;
   dispatches: number;
   cwds: string[];
   prompts: string[];
@@ -149,7 +152,9 @@ async function visit(
       }
       for (const argv of child.git ?? []) spawnGit(cwd, ...argv);
       if (child.throws === true) throw new Error("the child died");
-      return answer(true);
+      return child.bounded === true
+        ? ({ ...answer(true), boundedPartial: { bound: "repeat" } } as unknown as DispatchResult)
+        : answer(true);
     },
     buildAttempts: opts.buildAttempts ?? 1,
     maxBuildAttempts: MAX_BUILD_ATTEMPTS,
@@ -171,6 +176,7 @@ async function visit(
     ...record,
     kind: verdict.kind,
     ...(verdict.head === undefined ? {} : { head: verdict.head }),
+    ...(verdict.lastChild === undefined ? {} : { lastChild: verdict.lastChild }),
     ...(verdict.reason === undefined ? {} : { reason: verdict.reason }),
     ...(verdict.died === undefined ? {} : { died: verdict.died.message }),
   };
@@ -190,6 +196,7 @@ await withEnv(onGitEnv(), async () => {
         first: { writes: { "src/retry.ts": "export const retry = 1;\n" } },
         finisher: { writes: { "src/more.ts": "export const more = 1;\n" } },
       });
+      check(v.lastChild === "ended", `(1) and says the finisher ended (${String(v.lastChild)})`);
       check(v.kind === "delivered", `(1) the step delivers (${v.kind}, ${String(v.reason)})`);
       check(
         v.dispatches === 2,
@@ -252,6 +259,7 @@ await withEnv(onGitEnv(), async () => {
         v.kind === "delivered" && shipped(repo.repoRoot, v.head).includes("src/keep.ts"),
         `(3) a dead finisher does not lose the first child's work (${v.kind})`,
       );
+      check(v.lastChild === "cut", `(3) and the record says it was cut (${String(v.lastChild)})`);
     } finally {
       repo.dispose();
     }
@@ -381,6 +389,26 @@ await withEnv(onGitEnv(), async () => {
       check(
         v.kind === "delivered" && files.includes("src/keep.ts") && !files.includes("coverage.xml"),
         `(8) a finisher that ${name} does not lose the first child's work (${v.kind}, ${String(v.reason)})`,
+      );
+    } finally {
+      repo.dispose();
+    }
+  }
+
+  // (8a) How the finisher ended is recorded for a bound that left an answer, and for work put back.
+  for (const [want, finisher] of [
+    ["cut", { writes: { "src/more.ts": "export const more = 1;\n" }, bounded: true }],
+    ["lost-work", { writes: {}, git: losses["resets the tree"] ?? [] }],
+  ] as [string, Child][]) {
+    const repo = originRepo({ files: { "src/a.ts": "export const a = 1;\n" } });
+    try {
+      const v = await visit(repo.repoRoot, spawnGit(repo.repoRoot, "rev-parse", "HEAD"), {
+        first: { writes: { "src/keep.ts": "export const keep = 1;\n" } },
+        finisher,
+      });
+      check(
+        v.kind === "delivered" && v.lastChild === want,
+        `(8a) the record says ${want} (${v.kind}, ${String(v.lastChild)})`,
       );
     } finally {
       repo.dispose();

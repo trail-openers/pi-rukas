@@ -7,6 +7,7 @@ import { directGateReserveMs, gateClock, gateWasCut } from "./lean-direct-gate-w
 import { directFinisherPrompt, directPrompt } from "./lean-direct-prompt.ts";
 import { directVerifyDeps, directVerifyOutcome } from "./lean-direct-verify.ts";
 import type { DirectVerify } from "./lean-direct-verify.ts";
+import type { LastChild } from "./lean-ready-verdict.ts";
 /**
  * lean-direct-step — the `direct` step: a first developer child, a finisher, one fold, one telemetry gate.
  *
@@ -138,6 +139,8 @@ export interface DirectVerdict {
   /** Which fold arm dropped the work, when a fold arm is why. The purse, config and no-head arms
    *  answer for themselves and carry no cause (`lean-direct-fell-cause.ts`). */
   fellCause?: DirectFellCause;
+  /** How the last developer child of a delivered head ended. */
+  lastChild?: LastChild;
   /** The direct gate's own reading of the head it delivered. */
   verify?: DirectVerify;
   /** The error a child died of, when the attempt fell through with nothing kept. */
@@ -201,11 +204,14 @@ export async function runDirectAttempt(
 
   /** The first error a child died of; it is the answer when nothing was kept. */
   let died: Error | undefined;
+  /** Did the newest child end by itself: no error, no bound, no output limit? */
+  let endedItself = false;
 
   /** One developer child in the run's own tree. A child that throws died without an answer; what it
    *  left on the tree is still folded. False for a child that died or was cut. */
   async function child(prompt: string, share?: number): Promise<boolean> {
     const budget = deps.arm(cfg.buildRow, share);
+    endedItself = false;
     try {
       const result = await deps.dispatch(
         { role: "developer", prompt, cwd: wt },
@@ -216,8 +222,10 @@ export async function runDirectAttempt(
         },
       );
       rows.push(dispatchUsageRow(result));
-      budget.fired(result);
-      return result.ok && result.stopReason !== "length";
+      const bound = budget.fired(result) ?? result.boundedPartial;
+      const ok = result.ok && result.stopReason !== "length";
+      endedItself = ok && bound === undefined;
+      return ok;
     } catch (err) {
       died ??= err as Error;
       traceWarn(
@@ -236,9 +244,11 @@ export async function runDirectAttempt(
   // It runs whether the first child kept a change, died or was cut: the tree as it stands is what it finishes.
   let saved = false;
   let cut = false;
+  let lastChild: LastChild = "no-finisher";
   if (childRoom() > 0) {
     saved = await handOver();
     cut = !(await child(directFinisherPrompt(brief)));
+    lastChild = endedItself ? "ended" : "cut";
   } else trace("lean/direct: no finisher — the clock has no room for a second child");
 
   /** Fold the run's tree into one commit on `at`, with the non-test reading the cause needs. */
@@ -348,7 +358,10 @@ export async function runDirectAttempt(
   // The same for a finisher that emptied the tree or moved the branch off the base.
   if (saved && !attempt.report?.files.length && (await giveBack())) {
     const again = await foldAttempt();
-    if (again.report?.files.length) attempt = again;
+    if (again.report?.files.length) {
+      attempt = again;
+      lastChild = "lost-work";
+    }
   }
   folded.cause = attempt.fellCause;
   const fold = attempt.report;
@@ -420,6 +433,8 @@ export async function runDirectAttempt(
         reason: verify.reason,
       }),
     );
+    // Only for the worse: a fix child is briefed with red tests, not with what a cut finisher left undone.
+    if (!endedItself) lastChild = "cut";
     // The round's bytes are folded by the step's OWN rule and committed by it — never pushed. Publish is
     // the first push of this branch, and a round that wrote nothing leaves the delivered head as it was.
     // The head is read back from git rather than trusted from the report: the re-gate must be taken AT it.
@@ -440,6 +455,7 @@ export async function runDirectAttempt(
   return {
     kind: "delivered",
     head,
+    lastChild,
     verify,
     ...(rows.length === 0 ? {} : { dispatches: rows }),
   };

@@ -18,7 +18,8 @@ import { trackedPathsAt } from "./verify-roster-base.ts";
 import type { VerifyExec, VerifyRosterConfig } from "./verify-types.ts";
 
 /** The files pytest takes its rootdir and options from, when one sits above the files it is given. */
-const PYTEST_CONFIG = /^(?:\.?pytest\.(?:ini|toml)|pyproject\.toml|tox\.ini|setup\.cfg|setup\.py)$/;
+export const PYTEST_CONFIG =
+  /^(?:\.?pytest\.(?:ini|toml)|pyproject\.toml|tox\.ini|setup\.cfg|setup\.py)$/;
 
 /**
  * Can the base leg be asked by file? Only the DERIVED command's shape is known (the tree is its last
