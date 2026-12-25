@@ -39,7 +39,7 @@ export type ExitOrigin =
  * it is corruption: `validateDiscriminants` reports it so the cycle refuses to
  * resume on a shutdown whose cause is fiction.
  */
-export const KNOWN_EXIT_ORIGINS: readonly ExitOrigin[] = [
+const KNOWN_EXIT_ORIGINS: readonly ExitOrigin[] = [
   "stdin-eof",
   ...TRACKED_SIGNALS.map((sig) => `signal:${sig}` as const),
   "unknown",

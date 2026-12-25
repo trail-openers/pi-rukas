@@ -71,7 +71,7 @@ export type VerifyTier = "full" | "fast" | "full-second-tier";
  * holds — a hand-typed target is how a duration gets attributed to the wrong
  * tree, which is worse than no duration at all.
  */
-export type VerifyTarget =
+type VerifyTarget =
   /** One workstream's own worktree — the per-worktree leg of the develop gate. */
   | { kind: "worktree"; id: string; path: string }
   /** The consolidated probe the develop gate builds at repoRoot, or the
@@ -79,7 +79,7 @@ export type VerifyTarget =
   | { kind: "consolidated" };
 
 /** The verdict of one gate run. */
-export type VerifyStatus = "success" | "failure" | "skipped" | "timeout";
+type VerifyStatus = "success" | "failure" | "skipped" | "timeout";
 
 /**
  * The gate is about to execute the project's verify command.
@@ -134,7 +134,7 @@ export type VerifyStartedEvent = {
  * completion says so, and a fast `develop` is explained from the log rather
  * than inferred from a missing run.
  */
-export type VerifyCompletedEvent = {
+type VerifyCompletedEvent = {
   kind: "verify-completed";
   at: number;
   /** The step whose gate ran — matches its `verify-started`. */
@@ -185,9 +185,7 @@ export type VerifyCompletedEvent = {
  * bracket owns. Each beat is a separate event with its own `at`, so the emit
  * watermark (`index|kind|at`) treats repeated beats as the distinct events
  * they are. Beats are progress, not verdicts: no reader may infer a result,
- * or the run's end, from one, and `pendingVerifyRun` deliberately does not
- * know this kind — a beat does not close a run any more than its absence
- * opens one.
+ * or the run's end, from one.
  */
 export type VerifyHeartbeatEvent = {
   kind: "verify-heartbeat";
@@ -204,7 +202,7 @@ export type VerifyHeartbeatEvent = {
 export type VerifyRunEventFragment = VerifyStartedEvent | VerifyCompletedEvent;
 
 /** The arguments both halves of the pair share — the identity a reader joins them on. */
-export type VerifyRunArgs = {
+type VerifyRunArgs = {
   step: WorkStep;
   command: string;
   target: VerifyTarget;
@@ -259,30 +257,4 @@ export function makeVerifyRunEvents(
       ...(args.evidenceTail !== undefined ? { evidenceTail: args.evidenceTail } : {}),
     },
   };
-}
-
-/** The basename a console or status line shows for one target. */
-export function verifyTargetLabel(target: VerifyTarget): string {
-  return target.kind === "worktree" ? (target.path.split("/").pop() ?? target.id) : "consolidated";
-}
-
-/**
- * The `verify-started` awaiting its `verify-completed`, if any — a gate the
- * cycle died inside. `appendEvent` is the only writer of the log, so a started
- * with no completion after it is a run that never returned, and renderers use
- * this to say WHERE the kill landed instead of leaving the last word to a
- * step boundary that never came.
- */
-export function pendingVerifyRun(
-  events: readonly { kind: string; step?: string }[],
-): { step?: string } | undefined {
-  let open: { step?: string } | undefined;
-  for (const e of events) {
-    // `verify-heartbeat` is not a branch here on purpose: a beat says the run
-    // is still open, which is what `open` already means. Reading it as an end
-    // would make a long gate look like a closed one.
-    if (e.kind === "verify-started") open = { step: e.step };
-    else if (e.kind === "verify-completed") open = undefined;
-  }
-  return open;
 }

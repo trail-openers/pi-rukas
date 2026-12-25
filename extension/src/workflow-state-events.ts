@@ -8,7 +8,7 @@ import type { DispatchUsage } from "./types.ts";
 
 /** One crashed develop pass, as recorded on its `branch-completed` event.
  *  Lives with the event shape so the event vocabulary needs no driver import. */
-export type DevelopCrashFragment = {
+type DevelopCrashFragment = {
   /** The child's exit code, when it exited. Absent when it never did. */
   exitCode?: number | null;
   /** How much of the worktree the driver could read after the death. */
@@ -39,10 +39,7 @@ import type {
   HandoffEmittedEvent,
   LensSkippedEmptyDiffEvent,
 } from "./workflow-state-events-handoff.ts";
-import type {
-  CycleInterruptedEvent,
-  InterruptReason,
-} from "./workflow-state-events-interrupted.ts";
+import type { CycleInterruptedEvent } from "./workflow-state-events-interrupted.ts";
 import type { InterruptedEvent } from "./workflow-state-events-interrupted.ts";
 import type { WorktreeLeftoverHandledEvent } from "./workflow-state-events-leftover.ts";
 import type { LensFixFenceUnavailableEvent } from "./workflow-state-events-lens-fix-fence.ts";

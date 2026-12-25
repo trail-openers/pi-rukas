@@ -144,7 +144,7 @@ export async function restoreCheckout(opts: {
     // Continue — subsequent steps may still work with stale refs. #1095: a
     // timeout is also a note, carrying "network git timed out" as its named
     // cause. Not a thrown step failure: the merge has already succeeded, and a
-    // halt here routes a merged PR to handoff (see work-driver-events.ts).
+    // halt here routes a merged PR to handoff.
   }
 
   // 2. The restore target — the ONE rule, shared with the handoff path.

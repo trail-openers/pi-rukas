@@ -920,12 +920,6 @@ Two refusals stay refusals on a correctly-detected GitLab project, and both are 
 
 The branch step recorded whatever branch `repoRoot` was on, and that value becomes the branch the cycle force-pushes to. If an ops child creates the branch and then returns `repoRoot` to `main`, the cycle would have adopted `main`. It now halts. Re-run with `--restart` after checking `git -C <repo> branch --show-current`.
 
-### A merged PR reported a failed cycle
-
-**Symptom:** `gh` shows the PR merged, the driver shows `step-failed:merged` and hands off; the worktree is not torn down and the checkout is not restored.
-
-**Cause (fixed):** after a successful mechanized merge the driver dispatched role `driver`, which is not a spawnable role, so `spawn.ts` threw `Unknown role: driver`. Work the driver performs itself is now recorded directly via `work-driver-events.ts` rather than dispatched.
-
 ### `/work` hit the adversarial cap and handed off with no PR
 
 **Symptom:** the cycle reaches step 5, the adversarial loop runs its three rounds, and the run parks with *"could not reach APPROVED"* — no commit, no branch pushed, nothing on GitHub. The diff is left unstaged in `.worktrees/issue-<n>-*/`, often with green tests.
@@ -3981,7 +3975,7 @@ Pre-fix (2026-09-09) driver bug: `nextStep()` answered "done" on `currentStep: "
 
 ### Re-entering a crashed cycle no longer duplicates PRs or handoff comments
 
-Resume re-enters at the STEP, and the mechanized seams are now explicitly idempotent: `commit-pr` checks for an open PR already heading the cycle's exact branch (`findOpenPrForBranch`) and short-circuits with its number instead of resetting the branch and creating a duplicate (fails open on an unreadable `gh` — the push rejection remains the backstop); the handoff writer reuses a previously delivered comment URL from the `handoff-emitted` event instead of posting a second comment (the label re-applies — server-side idempotent). Mechanized driver events carry unique jobIds via `synthesizeDriverCompletion` (the old literal `"mechanized"` made the id useless as a correlation key).
+Resume re-enters at the STEP, and the mechanized seams are now explicitly idempotent: `commit-pr` checks for an open PR already heading the cycle's exact branch (`findOpenPrForBranch`) and short-circuits with its number instead of resetting the branch and creating a duplicate (fails open on an unreadable `gh` — the push rejection remains the backstop); the handoff writer reuses a previously delivered comment URL from the `handoff-emitted` event instead of posting a second comment (the label re-applies — server-side idempotent).
 
 ### Accepting a review finding (#1105)
 

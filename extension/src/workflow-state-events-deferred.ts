@@ -29,7 +29,7 @@
  * The underlying failure of a deferred worktree creation, recorded on the
  * `branch-completed` event (see the module doc for the class semantics).
  */
-export type DeferredCreationFailure =
+type DeferredCreationFailure =
   | {
       class: "dirty-leftover";
       /** The leftover's absolute path, named so the operator can inspect it. */

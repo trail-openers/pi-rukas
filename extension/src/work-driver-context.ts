@@ -300,7 +300,6 @@ export interface DriverContext extends DriverPublishContextFields {
     signal?: AbortSignal;
     processGroup?: boolean;
     evidence?: string;
-    extraFindings?: import("./lens-review.ts").Finding[];
     threshold?: import("./lens-review.ts").Severity;
     branch?: string;
     pr?: number;
