@@ -6,7 +6,7 @@
  * (a report's own `tests.test_a::test_x` is none, exit 4), the report names a test by its file's dotted path
  * from the rootdir, its classes and its parameters, a module that cannot be imported is reported by its
  * name alone, all of a package whose `conftest.py` raises by the package's name, and either stops the run
- * (exit 2) unless it is told to go on, and a `__pycache__` stays behind. `real` takes the host's pytest.
+ * (exit 2) unless it is told to go on, a test may skip itself, and a `__pycache__` stays behind. `real` takes the host's pytest.
  */
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -35,7 +35,9 @@ def end(cases, code):
 def parametrize(_, values):
     def mark(f): f.values = values; return f
     return mark
-sys.modules["pytest"] = types.SimpleNamespace(mark=types.SimpleNamespace(parametrize=parametrize))
+class Skipped(Exception): pass
+def skip(why): raise Skipped(why)
+sys.modules["pytest"] = types.SimpleNamespace(mark=types.SimpleNamespace(parametrize=parametrize), skip=skip)
 ini = cwd / "pytest.ini"
 if (cwd / "conftest.py").exists() or (ini.exists() and "pythonpath" in ini.read_text()): sys.path.insert(0, str(cwd))
 files = []
@@ -70,6 +72,7 @@ cases, bad = errors, 1 if errors else 0
 for label, name, test, args in tests:
     try: test(*args); inner = ""
     except AssertionError: inner, bad = "<failure/>", 1
+    except Skipped: inner = "<skipped/>"
     cases.append(f"<testcase classname={quoteattr(label)} name={quoteattr(name)}>{inner}</testcase>")
 end(cases, bad)
 `,

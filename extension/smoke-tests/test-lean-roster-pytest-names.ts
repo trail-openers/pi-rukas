@@ -6,6 +6,8 @@
  * Every row runs with the strict stand-in of `lib/lean-pytest-gate.ts`, and again with the host's own
  * pytest when there is one. CI installs none, so there the second pass says that it was skipped.
  */
+import { mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import { cleanupPytest, gate } from "./lib/lean-pytest-gate.ts";
 
@@ -91,13 +93,44 @@ for (const runner of real ? ["stand-in", "real pytest"] : ["stand-in"]) {
       p.v.verdict === verdict && JSON.stringify(p.v.newlyFailing ?? []) === JSON.stringify(broke),
       `${runner}, ${label}: ${verdict}, broken ${JSON.stringify(broke)} (${JSON.stringify(p.v.newlyFailing)} ${p.said})`,
     );
-    // Its tests ran at neither side, so one of them could break unseen.
     if (verdict === "green")
       assert(
-        p.v.ready?.doubts.some((d) => d.startsWith("dev.rules")) === true,
-        `${runner}, ${label}: the ready verdict is told what could not be collected (${JSON.stringify(p.v.ready)})`,
+        p.v.ready?.idle === 1 && p.v.ready.doubts.join() === "note",
+        `${runner}, ${label}: collected at neither side, so it protected nothing (${JSON.stringify(p.v.ready)})`,
       );
   }
+  // A skipped test is a doubt unless the base skips it too and its file is as it was.
+  const skips = (when: string) => `import pytest\ndef test_s():\n    if ${when}: pytest.skip("no")\ndef test_t():\n    pass\n`;
+  const OFF = { "tests/test_s.py": skips("True") };
+  for (const [label, base, head, idle, doubts] of [
+    ["skipped at both sides", OFF, { "a.py": "" }, 1, []],
+    ["skipped at both sides, a failure at both", { ...OFF, "tests/test_f.py": FAILS }, { "a.py": "" }, 1, []],
+    ["skipped at the head only", { "tests/test_s.py": skips('open("n.txt").read() != "1"'), "src.py": "" }, BREAK, 0, ["n.txt", "tests.test_s::test_s"]],
+    ["skipped at both sides, its file changed", OFF, { "tests/test_s.py": `${skips("True")}\n` }, 0, ["tests.test_s::test_s", "tests/test_s.py"]],
+    ["skipped in a new file", {}, OFF, 0, ["tests.test_s::test_s", "tests/test_s.py"]],
+    ["not collected at the base, skipped at the head", { "tests/test_s.py": `open("lib.py").close()\n${skips("True")}` }, { "lib.py": "" }, 0, ["tests.test_s::test_s"]],
+  ] as [string, Record<string, string>, Record<string, string>, number, string[]][]) {
+    const p = await gate({ ...bare, "pytest.ini": "[pytest]\n", ...base }, head, { real: runner === "real pytest" });
+    const got = [...(p.v.ready?.doubts ?? [])].filter((d) => d !== "note").sort();
+    assert(
+      p.v.verdict === "green" && p.v.ready?.idle === idle && JSON.stringify(got) === JSON.stringify(doubts),
+      `${runner}, ${label}: ${String(idle)} idle, doubts ${JSON.stringify(doubts)} (${JSON.stringify(p.v.ready)} ${p.said})`,
+    );
+    assert(p.v.baseSkipped === (label.includes("failure") ? false : true), `${runner}, ${label}: the record says whether the base answered for failures`);
+  }
+  // The base run that only the skipped test asked for cannot be made: the gate's answer stays as it was.
+  const p = await gate({ ...bare, "pytest.ini": "[pytest]\n", ...OFF }, {}, {
+    real: runner === "real pytest",
+    setup: async (dir, _wt, bin) => {
+      mkdirSync(path.join(dir, ".pi"), { recursive: true });
+      writeFileSync(path.join(dir, ".pi/worktree-setup"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+      return runner === "real pytest" ? (process.env.PATH ?? "") : `${bin}:${process.env.PATH ?? ""}`;
+    },
+  });
+  assert(
+    p.v.verdict === "green" && p.v.ready?.idle === 0 && p.v.ready.doubts.includes("tests.test_s::test_s"),
+    `${runner}, skipped, and no base to ask: green with the doubt (${JSON.stringify(p.v.ready)} ${p.said})`,
+  );
 }
 if (!real) console.log("- SKIPPED: no pytest on PATH, so no row ran with the real one");
 

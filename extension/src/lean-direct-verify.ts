@@ -124,8 +124,9 @@ export interface DirectVerifyCtx {
   reserveMs: number;
 }
 
-/** One leg's answer: `judged` failed the work, `refused` declined to grade. `doubts`: what a pass leaves open. */
-type Leg = { name: string; doubts?: string[] | undefined } & (
+/** One leg's answer: `judged` failed the work, `refused` declined to grade. `doubts`: what a pass leaves
+ *  open; `idle`: the tests that run on neither side. */
+type Leg = { name: string; doubts?: string[]; idle?: string[] } & (
   | { kind: "pass" }
   | { kind: "judged"; reason: string }
   | { kind: "refused"; reason: string }
@@ -307,7 +308,7 @@ export async function directVerifyOutcome(
       legs.push(
         passedNothing(roster.passed)
           ? refused("project roster", ROSTER_NO_PASS)
-          : { name: "project roster", kind: "pass", doubts: built.skipped },
+          : { name: "project roster", kind: "pass", doubts: built.skipped, idle: built.idle },
       );
       // A roster that passed nothing covers nothing, whatever its exit: `fullSatisfiedBy` is the gate
       // saying the roster's own head run stood in for the `full` tier, and a run with no passing test

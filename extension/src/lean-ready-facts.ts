@@ -64,7 +64,7 @@ export async function gateReady(
     config: Pick<WorkConfig, "verify" | "lean">;
     detected: boolean;
   },
-  legs: readonly { doubts?: string[] | undefined }[],
+  legs: readonly { doubts?: string[]; idle?: string[] }[],
   leg: CommandLeg | undefined,
 ): Promise<GateReady | undefined> {
   const argv = ["diff", "--name-only", "--no-renames", "-z", at.baseSha, at.head];
@@ -75,9 +75,20 @@ export async function gateReady(
   // Of a leg that saw a failure, a command that neither passed nor was declined failed.
   const suspects = leg?.outcome.failed === undefined ? [] : open;
   const failed = suspects.filter((c) => c.verify === "command" && !leg?.notRunnable[c.id]);
+  // A test that runs on neither side protects nothing, unless the change touched its file (or, for a
+  // package that cannot be collected, a file in it).
+  const changed = files.map((f) => `${f.replace(/\.py$/, "").replaceAll("/", ".")}.`);
+  const isTouched = (test: string): boolean => {
+    const at = `${test.split("::", 1)[0] ?? ""}.`;
+    return changed.some((f) => at.startsWith(f) || f.startsWith(at));
+  };
+  const idle = legs.flatMap((l) => l.idle ?? []);
+  const touched = idle.filter(isTouched);
   return {
+    idle: idle.length - touched.length,
     doubts: legs
       .flatMap((l) => l.doubts ?? [])
+      .concat(touched)
       .concat(files.filter((f) => decidesTests(f, at.config.verify, at.detected))),
     heldPaths: files.filter((f) => isHeld(f, protectedPathsOf(at.config) ?? [])),
     failed: failed.map((c) => c.id),

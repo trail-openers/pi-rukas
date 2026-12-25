@@ -767,7 +767,7 @@ wins, and `yes` needs all six.
 | Part | `yes` | `no` | `could-not-verify` |
 |---|---|---|---|
 | `finisher` | the last developer child ended by itself | | it was cut, lost the work, or had no time; an adopted head has none |
-| `tests` | tests ran and none the base passes fails | a test or tier the base passes fails | the gate is not green or was cut; no test passed; a tier was red and not compared; an edited test file's old version fails; a test is skipped, or a module or package cannot be collected at either side; the change touches a file that may decide which tests run. The reason quotes the gate, clipped |
+| `tests` | tests ran and none the base passes fails | a test or tier the base passes fails | the gate is not green or was cut; no test passed; a tier was red and not compared; an edited test file's old version fails; a test is skipped at the head and not at the base, or the base was not asked; a test, module or package that is skipped or cannot be collected at both sides when the change touches its file; the change touches a file that may decide which tests run. The reason quotes the gate, clipped |
 | `review` | it finished and nothing is open | a finding's check passes at the base and fails at the head | it did not finish; a CRITICAL or HIGH finding is not proven; any other finding whose check was not seen to pass at the head |
 | `requirements` | every criterion is a `command` that ran and passed | a `command` ran and failed | no criterion has a command; a `test` or `manual` criterion, named by its id; a command that did not run; the criteria the review read are not the ones the gate ran |
 | `ci` | the `ci` step was green, for a PR into the mainline | the `ci` step was red | not run (it runs only with `PI_ENSEMBLE_LEAN_DIRECT_LAND=1` on a certified head); its full tier fails as at the base; the forge names another target branch or none |
@@ -776,7 +776,10 @@ wins, and `yes` needs all six.
 A file may decide which tests run unless it is outside the test tree, no `verify` command names it, and it is
 a document (prose at the root or under a documentation directory) or a source file with no test, config, setup,
 fixture or mock word in its path. The rule is coarse on purpose: a
-changed `package.json`, and a project with one skipped test, are `could-not-verify`. A `yes` does not
+changed `package.json` is `could-not-verify`. A test that runs on neither side protects nothing, so it is no
+doubt; the reason counts such tests. To learn that, the base runs the skipped tests' files, which only a
+`pytest` command lean derived itself can be asked for: with a `verify.roster` a skipped test stays a doubt. That
+run decides nothing else, and one that cannot be made leaves the gate's answer as it was. A `yes` does not
 see a test that vanishes because a plain source file it is generated from changed, a `command` that passes
 without the change too, or what the review missed.
 
@@ -910,13 +913,13 @@ verb only, and it is stored when the run is created, so a resume keeps it.
   (`extension/src/lean/config-detect.ts`). A `package.json` beside one changes nothing: its script is not run, and
   the ready verdict counts a changed source file in another language than Python as not tested. It runs `pytest -q --continue-on-collection-errors` over the whole
   tree at the head and, when a test
-  fails there, over the failing tests' files and one passing test's file at the base, in the
+  fails or is skipped there, over the failing and skipped tests' files and one passing test's file at the base, in the
   [restricted environment](#what-a-project-command-can-see), and records the answer on the `direct` step as
   `directVerify`. Nobody confirmed the command, so it is never landing authority:
   - `red`: a test that passed at the base fails at the head, or one the base has no result for fails (a new test,
     which the reason does not call broken). The first kind buys the one fix round a prepared run gets.
-  - `green`: tests passed at the head, and every failure is one the base has too. With no failure at the head the
-    base is not run; the reason says so, and that a missing or skipped test does not turn
+  - `green`: tests passed at the head, and every failure is one the base has too. With no failure at the head
+    nothing is compared with the base; the reason says so, and that a missing or skipped test does not turn
     the gate red. The ready verdict below asks about those.
   - `unknown`, "not verified" with the reason: no pytest found (a Node test script alone gives no per-test names), no
     `test_*.py` at the base, `pytest` not on `PATH`, no readable report, no test passing in the base run, or a run

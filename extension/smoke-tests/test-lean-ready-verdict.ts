@@ -137,6 +137,13 @@ for (const [label, worsen, want, where] of [
   delete (facts.ci as { head?: string }).head;
   assert(readyVerdict(facts).verdict === "no", "(T) a no wins over could not verify");
 }
+{
+  const facts = full();
+  ready(facts).idle = 4;
+  const loaded = gateReadyField(structuredClone(ready(facts)));
+  const t = part(readyVerdict({ ...facts, gate: { ...facts.gate, ...loaded } }), "tests");
+  assert(t?.state === "yes" && t.why.endsWith("; 4 skipped or not collected, as at the base"), `(T) tests that run on neither side: yes, with their number (${said(t)})`);
+}
 // The gate's own words reach the reader, on one line and clipped.
 for (const [label, worsen] of [
   ["unknown", (f) => void (f.gate.verdict = "unknown")],

@@ -30,6 +30,8 @@ export interface ReadyVerdict {
 export interface GateReady {
   /** Why a green suite may not speak for every test the base has. */
   doubts: string[];
+  /** How many tests and modules ran on neither side, skipped or not collected, in files left as they were. */
+  idle?: number;
   /** The changed paths a person has to merge. */
   heldPaths: string[];
   /** The criteria whose command failed, and the others no command passed. */
@@ -93,7 +95,10 @@ function tests({ newlyFailing = [], tierRed, roster, ready, ...gate }: DirectVer
     return open(
       `skipped, changed or not compared, so a lost test would not show: ${names(ready?.doubts ?? ["not recorded"])}`,
     );
-  return yes(`${String(roster.total)} project tests ran, and none that passed at the base fails`);
+  const idle = ready.idle ? `; ${String(ready.idle)} skipped or not collected, as at the base` : "";
+  return yes(
+    `${String(roster.total)} project tests ran, and none that passed at the base fails${idle}`,
+  );
 }
 
 function review(r: ReviewReady): Answer {
@@ -194,7 +199,8 @@ export function gateReadyField(v: unknown): { ready?: GateReady } {
     list.slice(0, 25).map((x) => x.slice(0, 300)),
   );
   const ticket = typeof v.ticket === "string" ? { ticket: v.ticket } : {};
-  return { ready: { doubts, heldPaths, failed, unproven, ...ticket } };
+  const idle = Number.isSafeInteger(v.idle) ? { idle: v.idle as number } : {};
+  return { ready: { doubts, heldPaths, failed, unproven, ...ticket, ...idle } };
 }
 
 export function readyFields(oc: Record<string, unknown>): ReadyFields {

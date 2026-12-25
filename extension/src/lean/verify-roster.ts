@@ -30,8 +30,11 @@ import type { VerifyExec, VerifyRosterConfig } from "./verify-types.ts";
 
 /** The three answers to "what did the project's suite do?". `none` is never read as a colour. */
 export type ProjectRosterOutcome =
-  /** `skipped`: the tests the head run skipped, and the modules and packages it could not collect. */
-  | { status: "roster"; record: ProjectRosterRecord; skipped?: string[] | undefined }
+  /**
+   * `skipped`: the tests the head run skipped and the base run did not. `idle`: the tests, modules and
+   * packages that were skipped, or could not be collected, on both sides.
+   */
+  | { status: "roster"; record: ProjectRosterRecord; skipped: string[]; idle: string[] }
   | {
       status: "red";
       reason: string;
@@ -224,25 +227,31 @@ export async function buildProjectRoster(opts: {
   // leaves a base run nothing to decide, and the suite would be paid for twice for two empty sets.
   // The condition is the ACCEPTED run, not a quiet report: a run that handed back still hands back.
   const skipBase = head.failed.length === 0;
+  const skips = dedupe(head.skipped ?? []);
   // THE BASE-LEG NARROWING. Both red arms range over the head's own failing tests, so a derived pytest is
   // run over their files alone. A command nobody confirmed also gets a file that passed at the head: a
   // test passing in the base run is the evidence that the command works there.
-  const ask = skipBase
-    ? { files: [] }
-    : await baseFilesFor({
-        exec,
-        repoRoot,
-        wt,
-        baseSha,
-        config,
-        failed: headFailed,
-        passed: opts.unconfirmed === true ? head.passed : [],
-      });
+  // The skipped tests' files are run to see whether the base skips them too; alone, they are not worth a
+  // whole suite.
+  const ask =
+    skipBase && skips.length === 0
+      ? { files: [] }
+      : await baseFilesFor({
+          exec,
+          repoRoot,
+          wt,
+          baseSha,
+          config,
+          failed: headFailed,
+          passed: opts.unconfirmed === true && !skipBase ? head.passed : [],
+          skipped: skips,
+        });
   const baseAt = clock();
   // No file to run: no head failure, or only failures in files the base does not have.
-  const runBase = ask.files?.length !== 0;
-  const base: SuiteRun = !runBase
-    ? { ran: true, passed: [], failed: [] }
+  const runBase = skipBase ? (ask.files ?? []).length > 0 : ask.files?.length !== 0;
+  const nothing: SuiteRun = { ran: true, passed: [], failed: [] };
+  const atBase: SuiteRun = !runBase
+    ? nothing
     : await runProjectSuiteAtBase({
         exec,
         repoRoot,
@@ -254,6 +263,8 @@ export async function buildProjectRoster(opts: {
         ...ask,
       });
   if (runBase) opts.legSeconds?.({ base: secondsOf(clock, baseAt) });
+  // Asked for skipped tests alone it answers for nothing else, and one that could not run costs nothing.
+  const base = skipBase ? nothing : atBase;
   if (!base.ran) return none(`at the base commit: ${base.reason}`);
   if (opts.unconfirmed === true && !skipBase && base.passed.length === 0)
     return none(
@@ -356,9 +367,15 @@ export async function buildProjectRoster(opts: {
   // turns a would-be-unloadable record into a hand-back an operator can read.
   if (projectRosterProblem(roster) !== undefined)
     return none("the roster this run built is not a record the step log would accept");
-  // A failure without a test's name hides the tests it stands for, at the base as well.
+  // A failure without a test's name stands for tests that did not run; every failure left is the base's too.
   const uncollected = headFailed.filter((name) => !name.includes("::"));
-  return { status: "roster", record: roster, skipped: uncollected.concat(head.skipped ?? []) };
+  const there = new Set(atBase.ran ? dedupe(atBase.skipped ?? []) : []);
+  return {
+    status: "roster",
+    record: roster,
+    skipped: skips.filter((name) => !there.has(name)),
+    idle: uncollected.concat(skips.filter((name) => there.has(name))),
+  };
 }
 
 /**

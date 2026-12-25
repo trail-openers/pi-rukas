@@ -35,6 +35,7 @@ const asksByFile = ({ roster, test }: VerifyRosterConfig): boolean =>
  * The files of the base commit to run for `failed`, or no `files` for the whole suite. A
  * file only the head has is left out: its tests are absent at the base. `passed` are the head's passing
  * tests when the command needs a witness that it works at the base: the first the base has a file for.
+ * `skipped` are the tests the head skipped: the files that are known are run as well.
  */
 export async function baseFilesFor(opts: {
   exec: VerifyExec;
@@ -44,6 +45,7 @@ export async function baseFilesFor(opts: {
   config: VerifyRosterConfig;
   failed: readonly string[];
   passed: readonly string[];
+  skipped: readonly string[];
 }): Promise<{ files?: string[] }> {
   const { exec, failed } = opts;
   // A failure set the record cannot name in full is the whole suite's to answer.
@@ -61,7 +63,9 @@ export async function baseFilesFor(opts: {
   const base = new Set(atBase);
   const known = (name: string): string[] => filesOf(name).filter((f) => base.has(f));
   const witness = opts.passed.find((name) => known(name).length > 0);
-  const files = new Set([...failed, ...(witness === undefined ? [] : [witness])].flatMap(known));
+  const files = new Set(
+    [...failed, ...opts.skipped, ...(witness === undefined ? [] : [witness])].flatMap(known),
+  );
   const nested = atBase.some((f) => {
     const dir = path.dirname(f);
     return (
