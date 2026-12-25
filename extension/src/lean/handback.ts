@@ -17,6 +17,7 @@ import {
   refusedByReady,
 } from "../lean-handback-cause.ts";
 import { landHeldCause } from "../lean-land-review.ts";
+import { eachText, publicWords } from "../lean-public-words.ts";
 import { readyLines, readyOf } from "../lean-ready-verdict.ts";
 import { unpreparedLines } from "../lean-unprepared.ts";
 import { assertSafeRef } from "../worktree-loss.ts";
@@ -223,9 +224,9 @@ export async function handbackOutcome(
     const { render } = facts;
     const published = ctx.steps.some((s) => s.outcome?.publishedHead !== undefined);
     standing = onOrigin ?? (published ? await readOrigin(ctx) : undefined);
-    const [ready, ...reasons] = published
-      ? readyLines(readyOf({ ...ctx.run, steps: ctx.steps }, standing))
-      : [];
+    // Host paths are shortened before the verdict clips its quotes: a cut path is not known as one.
+    const shown = eachText({ ...ctx.run, steps: ctx.steps }, (t) => publicWords(t, ctx.repoRoot));
+    const [ready, ...reasons] = published ? readyLines(readyOf(shown, standing)) : [];
     body = handbackBody(ctx.issue, {
       reasons,
       needed: neededFromLog(ctx.steps, onOrigin),

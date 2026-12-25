@@ -155,6 +155,21 @@ for (const [label, worsen] of [
   );
 }
 
+// The reasons go into a public comment: a secret goes before the clip can cut it into an unknown fragment.
+{
+  const token = `ghp_${"Ab3".repeat(12)}`;
+  for (const [label, quote] of [
+    ["the gate's words", (f, text) => void Object.assign(f.gate, { verdict: "unknown", reason: text })],
+    ["a test's name", (f, text) => void (f.gate.newlyFailing = [text])],
+  ] as [string, (f: Full, text: string) => void][])
+    for (const before of [260, 280, 295, 299]) {
+      const facts = full();
+      quote(facts, `${"word ".repeat(60).slice(0, before - 1)} ${token} end`);
+      const why = part(readyVerdict(facts), "tests")?.why ?? "";
+      assert(why.includes("word word") && !why.includes("gh"), `(T) ${label}, a token from ${String(before)} on: no part of it is shown (${why.slice(-60)})`);
+    }
+}
+
 // ── (G) ────────────────────────────────────────────────────────────────────────────────────────────
 {
   const { dir, cleanup } = tempGitRepo("ready-gate");
@@ -300,6 +315,17 @@ for (const [label, opts, env, want, where, forge] of [
     assert(body.includes(HEAD) && !outside.includes(HEAD), `(H) ${label}: a look-alike stays inside the fence (${body})`);
     const later = readyOf({ ...run, steps: [...quoted, { key: "7:handback:1", state: "handback", startedAt: 1, outcome: oc }] });
     assert(later.verdict.replaceAll("-", " ") === want, `(H) ${label}: the record gives the same verdict (${said(later)})`);
+  }
+  // A path that the clip would cut is no longer known as one, so it is shortened first.
+  for (const before of [20, 270, 290]) {
+    const reason = `${"word ".repeat(60).slice(0, before - 1)} /srv/ci/checkout/.worktrees/lean-7/tests/test_a.py failed`;
+    const quoted = steps.map((s) =>
+      s.state === "direct" ? { ...s, outcome: { ...s.outcome, directVerify: { ...s.outcome?.directVerify, verdict: "unknown", reason } } } : s,
+    ) as typeof steps;
+    let body = "";
+    const ctx = { repoRoot: "/srv/ci/checkout", issue: 7, run, steps: quoted } as never;
+    await handbackOutcome(ctx, async (_r, _i, text) => void (body = text), async () => head);
+    assert(body.includes("the gate said: word") && body.includes("<repo>") && !body.includes("/srv"), `(H) a path from ${String(before)} on: shown from the repository (${body})`);
   }
   const later = readyOf({ ...run, steps });
   assert(later.verdict === "could-not-verify", `(H) a run that never read origin again: could not verify (${said(later)})`);

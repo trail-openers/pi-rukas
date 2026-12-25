@@ -11,6 +11,7 @@ import type { DirectVerifyRecord } from "./lean-direct-fields.ts";
 import { compactPassedNothing } from "./lean-roster-no-pass.ts";
 import type { LeanRun } from "./lean/state.ts";
 import { clipList, promptText } from "./lean/text-fence.ts";
+import { redactSecrets } from "./secret-patterns.ts";
 
 export type ReadyState = "yes" | "no" | "could-not-verify";
 export interface ReadyReason {
@@ -75,13 +76,15 @@ type Answer = Omit<ReadyReason, "part">;
 const yes = (why: string): Answer => ({ state: "yes", why });
 const no = (why: string): Answer => ({ state: "no", why });
 const unverified = (why: string): Answer => ({ state: "could-not-verify", why });
-const names = (list: readonly string[]): string => promptText(clipList(list, 5), 300);
+/** A run's own words for a public comment. Redacted before the clip, which could cut a secret unknowable. */
+const quote = (text: string): string => promptText(redactSecrets(text).text, 300);
+const names = (list: readonly string[]): string => quote(clipList(list, 5));
 
 function tests({ newlyFailing = [], tierRed, roster, ready, ...gate }: DirectVerifyRecord): Answer {
   if (newlyFailing.length > 0) return no(`passed at the base and fail: ${names(newlyFailing)}`);
   if (tierRed !== undefined) return no(`verify.${tierRed.name} passed at the base and fails`);
   const said = (gate.reason ?? "nothing").replace(/^direct verify \(telemetry only\): /, "");
-  const open = (why: string) => unverified(`${why}; the gate said: ${promptText(said, 300)}`);
+  const open = (why: string) => unverified(`${why}; the gate said: ${quote(said)}`);
   if (gate.verdict !== "green" || gate.wallCut === true || gate.verifiedHead === undefined)
     return open(`the test gate is ${gate.wallCut === true ? "cut" : gate.verdict}`);
   if (roster === undefined || !(roster.total > 0) || compactPassedNothing(roster))
