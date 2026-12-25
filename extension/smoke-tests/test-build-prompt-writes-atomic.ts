@@ -5,8 +5,8 @@
  * build.sh used to `rm -f "$OUTPUT_DIR"/*.txt "$OUTPUT_DIR"/*.md` and then
  * recreate each `$OUTPUT_DIR/<agent>.md` empty (`> "$output"`) before appending
  * its modules, so for ~1s a published prompt did not exist. Readers that share
- * the verify pool with a builder (test-command-flow.ts, test-developer-commit-
- * doctrine.ts), and the production spawn read at `src/spawn.ts`, ENOENTed. The
+ * the verify pool with a builder (test-command-flow.ts), and the production spawn
+ * read at `src/spawn.ts`, ENOENTed. The
  * fix is in the writer: assemble into `<agent>.md.tmp-<pid>` beside the target
  * and `mv -f` onto it as the sole publish step.
  *

@@ -7,7 +7,7 @@
  * in its worktree, the develop dispatch prompt (`work-driver-prompts-early.ts`)
  * demanded it, and `work-driver-verify-develop.ts` REJECTED a worktree with no
  * commit ahead of base SHA. #621 fixed the developer's own side of that
- * three-way contradiction (`test-developer-commit-doctrine.ts` pins it); PM's
+ * three-way contradiction; PM's
  * copy of the doctrine never followed, so a PM reading its own prompt wrote
  * briefs telling a developer to leave work uncommitted — and, in the same
  * breath, had no rule stopping it writing "and push it".
@@ -98,8 +98,8 @@ assert(
 
 // The built artefact is what PM reads at runtime, so the source canary alone
 // is not enough — a build that drops the section would pass it. Skipped (not
-// failed) when the build has not run, the same convention as
-// test-developer-commit-doctrine.ts.
+// failed) when the build has not run, the same convention as the other
+// built-prompt gates.
 if (existsSync(BUILT_PM)) {
   const built = readFileSync(BUILT_PM, "utf8");
   assert(
