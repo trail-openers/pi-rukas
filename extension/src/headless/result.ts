@@ -40,7 +40,8 @@ import type { GatesResult } from "./work-lean-gates.ts";
  * Additive, no bump: top-level `resources` (#1325); per issue `failure`
  * (#1367), `usage.byRole` (#1368), `continuedPr` (#1468) and the cause fields
  * `causeClass`, `causeReason`, `causeEvidence`, `userAction` (#1675); `usage`
- * `toolCalls`/`toolErrors` and per issue `driver` (`features.usageTools`); `comments`.
+ * `toolCalls`/`toolErrors` and per issue `driver` (`features.usageTools`),
+ * `ready` (`features.leanReady`); `comments`.
  */
 export const RESULT_SCHEMA_VERSION = 5 as const;
 

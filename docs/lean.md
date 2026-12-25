@@ -755,6 +755,27 @@ visit, keyed `<issue>:<state>:<n>`, outcome stamped in when the step settles)
 and `state`/`counters` are a cache that `resume.ts` re-derives rather than
 trusts. Read it when you want to know what a run actually decided.
 
+**The ready verdict.** The handback comment and `issues[].ready` say whether the published head is ready to
+merge: `yes`, `no` or `could-not-verify`, with one reason per part. It is a report. No step reads it: the
+PR's state, the exit code and `land` are the same without it. It is derived from `steps` at each read and
+never stored (`readyOf` in `lean-ready-verdict.ts`, which also takes a loaded state file). Every fact has to be
+about the published head; one that is missing, or about another head, is `could-not-verify`. A `no` in any
+part wins, and `yes` needs all six.
+
+| Part | `yes` | `no` | `could-not-verify` |
+|---|---|---|---|
+| `finisher` | the last developer child ended by itself | | it was cut, lost the work, or had no time; an adopted head has none |
+| `tests` | tests ran and none the base passes fails | a test or tier the base passes fails | the gate is unknown or cut; no test passed; a tier was red and not compared; an edited test file's old version fails; a test that passed at the base vanished or is now skipped, or that could not be told |
+| `review` | it finished and nothing is open | a finding's check passes at the base and fails at the head | it did not finish; a CRITICAL or HIGH finding is not proven; a check was refused or not run |
+| `requirements` | every criterion is a `command` that ran and passed | a `command` ran and failed | a `test` or `manual` criterion, named by its id; a command that did not run |
+| `ci` | the `ci` step was green | | red, not run (it runs only with `PI_ENSEMBLE_LEAN_DIRECT_LAND=1` on a certified head), or its full tier fails as at the base |
+| `paths` | no changed path needs a person | | a protected path or gate file changed, named; the PR is not into the mainline |
+
+For vanished and skipped tests the gate runs, at the base, only the test files the change edits or deletes and
+those that report a skip at the head. It cannot tell when a file that configures the test runner changed. A
+`yes` does not see a test that is generated from source data and vanishes without an edit to its file, a
+`command` that passes without the change too, or what the review missed.
+
 **The certificate.** On a direct-only run the `review` step's outcome also carries
 `directCertificate`: whether this head's own evidence is clean (the gate, the proof review, the
 criteria, the head's identity and the gate files), and every reason why not. The
@@ -889,7 +910,8 @@ verb only, and it is stored when the run is created, so a resume keeps it.
   - `red`: a test that passed at the base fails at the head, or one the base has no result for fails (a new test,
     which the reason does not call broken). The first kind buys the one fix round a prepared run gets.
   - `green`: tests passed at the head, and every failure is one the base has too. With no failure at the head the
-    base is not run; the reason says so, and that a missing or skipped test is not seen.
+    base is not run; the reason says so, and that a missing or skipped test does not turn
+    the gate red. The ready verdict below asks about those.
   - `unknown`, "not verified" with the reason: no pytest found (a Node test script gives no per-test names), no
     `test_*.py` at the base, `pytest` not on `PATH`, no readable report, no test passing in the base run, or a run
     that was cut.

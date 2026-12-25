@@ -17,6 +17,7 @@ import {
   refusedByReady,
 } from "../lean-handback-cause.ts";
 import { landHeldCause } from "../lean-land-review.ts";
+import { readyOf, readyText } from "../lean-ready-verdict.ts";
 import { unpreparedLines } from "../lean-unprepared.ts";
 import { assertSafeRef } from "../worktree-loss.ts";
 import type { HandlerCtx } from "./engine.ts";
@@ -123,6 +124,8 @@ export function handbackBody(
     branch: string;
     prUrl?: string;
     heads?: Heads;
+    /** The ready verdict in words, for a run that published a head. */
+    ready?: string;
   },
 ): string {
   return [
@@ -130,6 +133,7 @@ export function handbackBody(
     "",
     fenceText(opts.needed, REASON_CLIP),
     "",
+    ...(opts.ready === undefined ? [] : [fenceText(opts.ready, REASON_CLIP), ""]),
     ...(headLines(opts.heads) ?? []),
     ...branchLine(opts.branch),
     `PR: ${opts.prUrl ?? "no PR yet"}`,
@@ -217,11 +221,13 @@ export async function handbackOutcome(
       ? { render: true, shippedHead: heads.shippedHead, shippedVerified: false }
       : headFacts(originHead, noHeadReason ?? NOTHING_MOVED);
     const { render } = facts;
+    const ready = readyOf({ ...ctx.run, steps: ctx.steps }, onOrigin);
     body = handbackBody(ctx.issue, {
       needed: neededFromLog(ctx.steps, onOrigin),
       branch: ctx.run.branch,
       ...(prUrl === undefined ? {} : { prUrl }),
       ...(render ? { heads: facts } : {}),
+      ...(ready.head === null ? {} : { ready: readyText(ready) }),
     });
     // First, so no clip of the report cuts it.
     body = [...unpreparedLines(ctx.steps), body].join("\n");
