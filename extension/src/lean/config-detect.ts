@@ -47,6 +47,7 @@ export async function detectSuite(
           ? "no pytest signal and no package.json at the base"
           : "pyproject.toml names no pytest",
     };
-  // The whole tree, as the command runs it: a project file cannot name the empty directory.
-  return { verify: { test: "pytest -q {file}", testDir: "", testGlob: "test_*.py" }, from };
+  // It goes on past a module it cannot collect. The empty directory is the whole tree, as it runs.
+  const test = "pytest -q --continue-on-collection-errors {file}";
+  return { verify: { test, testDir: "", testGlob: "test_*.py" }, from };
 }

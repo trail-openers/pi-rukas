@@ -5,7 +5,8 @@
  * The stand-in is as strict as pytest where the gate depends on it: an operand must be a path that exists
  * (a report's own `tests.test_a::test_x` is none, exit 4), the report names a test by its file's dotted path
  * from the rootdir, its classes and its parameters, a module that cannot be imported is reported by its
- * name alone and stops the run (exit 2), and a `__pycache__` stays behind. `real` takes the host's pytest.
+ * name alone, all of a package whose `conftest.py` raises by the package's name, and either stops the run
+ * (exit 2) unless it is told to go on, and a `__pycache__` stays behind. `real` takes the host's pytest.
  */
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -54,11 +55,17 @@ for f in files:
     (f.parent / "__pycache__").mkdir(exist_ok=True)
     (f.parent / "__pycache__" / "x.pyc").write_text("x")
     label, scope = ".".join(f.relative_to(root).with_suffix("").parts), {}
-    try: exec(f.read_text(), scope)
-    except Exception: errors.append(f'<testcase classname="" name="{label}"><error/></testcase>')
+    setup = [d / n for d in reversed(f.relative_to(cwd).parents) for n in ("conftest.py", "__init__.py")]
+    for part in [cwd / s for s in setup if (cwd / s).exists()] + [f]:
+        try: exec(part.read_text(), scope if part == f else {})
+        except Exception:
+            if part.name == "conftest.py": label = ".".join(part.parent.relative_to(root).parts)
+            error = f'<testcase classname="" name="{label}"><error/></testcase>'
+            if error not in errors: errors.append(error)
+            break
     else: collect(scope, label)
-if errors: end(errors, 2)
-cases, bad = [], 0
+if errors and "--continue-on-collection-errors" not in sys.argv: end(errors, 2)
+cases, bad = errors, 1 if errors else 0
 for label, name, test, args in tests:
     try: test(*args); inner = ""
     except AssertionError: inner, bad = "<failure/>", 1

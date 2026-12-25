@@ -132,16 +132,16 @@ const { assert, failures } = makeAssert();
   );
 }
 
-// A failing test whose name fits no tracked file cannot be asked for: a refusal, and no base run.
+// A failing name that fits no tracked file cannot be asked for by file: the whole suite answers.
 {
   const lost = await gate({
     "roster@head": { code: 1, failing: ["gen.made_up::a"] },
     "full@head": { code: 1, out: "FAILED tests/x.py::a" },
   });
   assert(
-    lost.runs === "roster@head fast@head full@head full@head full@base" &&
-      /no tracked file fits the failing test gen\.made_up::a/.test(String(lost.verify.reason)),
-    `(no file for the name) refused, the base not asked (${lost.runs} ${String(lost.verify.reason).slice(0, 200)})`,
+    lost.runs === "roster@head roster@base fast@head full@head full@head full@base" &&
+      WHOLE_SUITE(lost.baseAsk.argv),
+    `(no file for the name) the base runs the whole suite (${lost.runs} ${JSON.stringify(lost.baseAsk.argv)})`,
   );
 }
 

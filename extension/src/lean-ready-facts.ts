@@ -64,8 +64,9 @@ export async function gateReady(
   if (files === undefined) return undefined;
   const criteria = leg?.criteria ?? [];
   const open = criteria.filter((c) => leg?.executed[c.id] === undefined);
-  // Of a leg that ran to an answer, a command that neither passed nor was declined failed.
-  const failed = open.filter((c) => c.verify === "command" && !leg?.notRunnable[c.id]);
+  // Of a leg that saw a failure, a command that neither passed nor was declined failed.
+  const suspects = leg?.outcome.failed === undefined ? [] : open;
+  const failed = suspects.filter((c) => c.verify === "command" && !leg?.notRunnable[c.id]);
   return {
     doubts: legs
       .flatMap((l) => l.doubts ?? [])
@@ -92,5 +93,6 @@ export function reviewReady(run: ContractSource, facts: ProofFacts): ReviewReady
     regressions: regressions.length,
     unsettled: judged.length - regressions.length - settled.length,
     ticket: ticketOf(spec.spec.criteria),
+    noCommand: !spec.spec.criteria.some((c) => c.verify === "command"),
   };
 }

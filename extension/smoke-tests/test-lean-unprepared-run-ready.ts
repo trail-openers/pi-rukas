@@ -27,7 +27,7 @@ for (const [name, files] of [
   const ran = rig.ranProject();
   assert(
     r.code === 10 && f.draft && !f.merged && rig.status() === "" &&
-      (name === "python" ? ran.length === 1 && ran[0]?.startsWith("pytest -q --junitxml=") : ran.length === 0),
+      (name === "python" ? ran.length === 1 && ran[0]?.startsWith("pytest -q --continue-on-collection-errors --junitxml=") : ran.length === 0),
     `${name}: a draft, ${name === "python" ? "one pytest run" : "no project command"} (${r.code} ${r.walk} ${rig.ranProject().join()} ${rig.status()})`,
   );
 }

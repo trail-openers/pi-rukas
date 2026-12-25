@@ -410,10 +410,8 @@ export async function directVerifyOutcome(
     left() <= 0
       ? undefined
       : await commandLeg({
-          criteria:
-            found !== undefined
-              ? []
-              : await specCriteriaFor(deps, repoRoot, issue, ctx.run).catch(() => undefined),
+          criteria: await specCriteriaFor(deps, repoRoot, issue, ctx.run).catch(() => undefined),
+          unprepared: found !== undefined,
           template: config.verify.test,
           wt,
           baseSha: ctx.run.baseSha,

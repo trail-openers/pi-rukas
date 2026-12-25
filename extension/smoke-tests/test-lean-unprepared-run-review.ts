@@ -53,7 +53,7 @@ const { assert, failures } = makeAssert();
     `resumed without the option: the same route (${r.walk})`,
   );
   assert(
-    (f.prBody ?? "").includes(SENTENCE) && f.draft && rig.ranProject().every((c) => c.startsWith("pytest -q --junitxml=")),
+    (f.prBody ?? "").includes(SENTENCE) && f.draft && rig.ranProject().every((c) => c.startsWith("pytest -q --continue-on-collection-errors --junitxml=")),
     `resumed: still a draft, no command but the detected pytest (${rig.ranProject().join()})`,
   );
   assert(

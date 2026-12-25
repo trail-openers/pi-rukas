@@ -30,7 +30,7 @@ import type { VerifyExec, VerifyRosterConfig } from "./verify-types.ts";
 
 /** The three answers to "what did the project's suite do?". `none` is never read as a colour. */
 export type ProjectRosterOutcome =
-  /** `skipped`: the tests the head run skipped. */
+  /** `skipped`: the tests the head run skipped, and the modules and packages it could not collect. */
   | { status: "roster"; record: ProjectRosterRecord; skipped?: string[] | undefined }
   | {
       status: "red";
@@ -238,7 +238,6 @@ export async function buildProjectRoster(opts: {
         failed: headFailed,
         passed: opts.unconfirmed === true ? head.passed : [],
       });
-  if ("reason" in ask) return none(ask.reason);
   const baseAt = clock();
   // No file to run: no head failure, or only failures in files the base does not have.
   const runBase = ask.files?.length !== 0;
@@ -357,7 +356,9 @@ export async function buildProjectRoster(opts: {
   // turns a would-be-unloadable record into a hand-back an operator can read.
   if (projectRosterProblem(roster) !== undefined)
     return none("the roster this run built is not a record the step log would accept");
-  return { status: "roster", record: roster, skipped: head.skipped };
+  // A failure without a test's name hides the tests it stands for, at the base as well.
+  const uncollected = headFailed.filter((name) => !name.includes("::"));
+  return { status: "roster", record: roster, skipped: uncollected.concat(head.skipped ?? []) };
 }
 
 /**

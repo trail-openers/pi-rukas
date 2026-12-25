@@ -35,7 +35,7 @@ export interface CommandLeg {
   /** The reader's own outcome, kept so the caller folds its `failed` into the verdict exactly as
    * the hardened gate folds it — the record's maps are the print shape, not the judgement. */
   outcome: CommandCriteriaOutcome;
-  /** The ticket's criteria, of every kind, when the leg ran to an answer. */
+  /** The ticket's criteria, of every kind, when the leg ran to an answer or had no command to run. */
   criteria?: Criterion[];
   /** Why the leg as a whole declined to grade, when it did; its words colour the verdict. */
   refused?: string;
@@ -65,6 +65,8 @@ function declined(wanted: Criterion[], why: string): CommandLeg {
  */
 export async function commandLeg(opts: {
   criteria: Criterion[] | undefined;
+  /** The run has no setup file: no command runs, and the criteria are only recorded. */
+  unprepared?: boolean;
   template: string | undefined;
   wt: string;
   baseSha: string;
@@ -73,6 +75,9 @@ export async function commandLeg(opts: {
   left: () => number;
   bounded: () => number;
 }): Promise<CommandLeg> {
+  const none = { executed: {}, notRunnable: {} };
+  if (opts.unprepared === true)
+    return { ...none, outcome: none, ...(opts.criteria && { criteria: opts.criteria }) };
   if (opts.criteria === undefined) return declined([], "the spec could not be read");
   const wanted = opts.criteria.filter((c) => c.verify === "command");
   const ran = await commandsOnClock(opts.criteria, opts.left, opts.bounded, (batch, ms) =>

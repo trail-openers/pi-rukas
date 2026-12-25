@@ -75,6 +75,29 @@ for (const runner of real ? ["stand-in", "real pytest"] : ["stand-in"]) {
     r.v.verdict === "red" && JSON.stringify(r.v.newlyFailing) === '["tests.test_a::test_x"]',
     `${runner}, a project without a setup file: the same answer (${r.said})`,
   );
+  // pytest names a package it cannot collect by its directory, and no file has that name.
+  const RAISES = 'raise RuntimeError("no")\n';
+  const found = { ...bare, "pytest.ini": "[pytest]\n", "tests/test_a.py": holds("test_x"), "dev/rules/test_r.py": "def test_r():\n    pass\n" };
+  for (const [label, base, head, verdict, broke] of [
+    ["a conftest that raises at both sides", { "dev/rules/conftest.py": RAISES }, {}, "green", []],
+    ["a conftest that raises at both sides, a broken test", { "dev/rules/conftest.py": RAISES }, BREAK, "red", ["tests.test_a::test_x"]],
+    ["an __init__ that raises at both sides", { "dev/rules/__init__.py": RAISES }, {}, "green", []],
+    ["a conftest that raises at the head only", { "dev/rules/conftest.py": "" }, { "dev/rules/conftest.py": RAISES }, "red", ["dev.rules"]],
+    ["an __init__ that raises at the head only", { "dev/rules/__init__.py": "" }, { "dev/rules/__init__.py": RAISES }, "red", ["dev.rules.test_r"]],
+    ["a new package that raises", {}, { "dev/new/conftest.py": RAISES, "dev/new/test_n.py": "def test_n():\n    pass\n" }, "red", []],
+  ] as [string, Record<string, string>, Record<string, string>, string, string[]][]) {
+    const p = await gate({ ...found, ...base }, head, { real: runner === "real pytest" });
+    assert(
+      p.v.verdict === verdict && JSON.stringify(p.v.newlyFailing ?? []) === JSON.stringify(broke),
+      `${runner}, ${label}: ${verdict}, broken ${JSON.stringify(broke)} (${JSON.stringify(p.v.newlyFailing)} ${p.said})`,
+    );
+    // Its tests ran at neither side, so one of them could break unseen.
+    if (verdict === "green")
+      assert(
+        p.v.ready?.doubts.some((d) => d.startsWith("dev.rules")) === true,
+        `${runner}, ${label}: the ready verdict is told what could not be collected (${JSON.stringify(p.v.ready)})`,
+      );
+  }
 }
 if (!real) console.log("- SKIPPED: no pytest on PATH, so no row ran with the real one");
 

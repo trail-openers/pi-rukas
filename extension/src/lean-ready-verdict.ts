@@ -47,6 +47,7 @@ export interface ReviewReady {
   /** The other findings: CRITICAL and HIGH ones, and any whose check was not seen green at the head. */
   unsettled: number;
   ticket: string;
+  noCommand?: boolean;
 }
 
 /** The outcome fields recorded for the verdict: on `direct`, `review`, `ci` and `handback`. */
@@ -79,12 +80,14 @@ const names = (list: readonly string[]): string => promptText(clipList(list, 5),
 function tests({ newlyFailing = [], tierRed, roster, ready, ...gate }: DirectVerifyRecord): Answer {
   if (newlyFailing.length > 0) return no(`passed at the base and fail: ${names(newlyFailing)}`);
   if (tierRed !== undefined) return no(`verify.${tierRed.name} passed at the base and fails`);
-  if (gate.verdict !== "green" || gate.wallCut === true)
-    return unverified(`the test gate is ${gate.verdict}`);
+  const said = (gate.reason ?? "nothing").replace(/^direct verify \(telemetry only\): /, "");
+  const open = (why: string) => unverified(`${why}; the gate said: ${promptText(said, 300)}`);
+  if (gate.verdict !== "green" || gate.wallCut === true || gate.verifiedHead === undefined)
+    return open(`the test gate is ${gate.wallCut === true ? "cut" : gate.verdict}`);
   if (roster === undefined || !(roster.total > 0) || compactPassedNothing(roster))
-    return unverified("no project test is known to have passed");
+    return open("no project test is known to have passed");
   if (ready?.doubts.length !== 0 || roster.baseVersionRed !== 0)
-    return unverified(
+    return open(
       `skipped, changed or not compared, so a lost test would not show: ${names(ready?.doubts ?? ["not recorded"])}`,
     );
   return yes(`${String(roster.total)} project tests ran, and none that passed at the base fails`);
@@ -99,9 +102,10 @@ function review(r: ReviewReady): Answer {
   return yes("the review finished, and no finding is proven");
 }
 
-function requirements(ready: GateReady | undefined, ticket: string | undefined): Answer {
+function requirements(ready?: GateReady, r?: ReviewReady): Answer {
+  if (r?.noCommand === true) return unverified("the ticket has no criterion with a command");
   if (ready?.ticket === undefined) return unverified("the ticket's commands did not all run");
-  if (ready.ticket !== ticket) return unverified("the ticket changed after its commands ran");
+  if (ready.ticket !== r?.ticket) return unverified("the ticket changed after its commands ran");
   if (ready.failed.length > 0) return no(`the command failed: ${names(ready.failed)}`);
   return ready.unproven.length > 0
     ? unverified(`no check ran and passed: ${names(ready.unproven)}`)
@@ -134,9 +138,10 @@ export function readyVerdict(f: ReadyFacts): ReadyVerdict {
       : unverified("the last developer child was cut, lost work or never started");
   const reasons: ReadyReason[] = [
     { part: "finisher", ...at([f.finisher?.head], ended) },
-    { part: "tests", ...at([tested], () => tests(gate as DirectVerifyRecord)) },
+    // A gate that read no head still says why.
+    { part: "tests", ...at([tested ?? (gate && f.head)], () => tests(gate as DirectVerifyRecord)) },
     { part: "review", ...at([r?.head], () => review(r as ReviewReady)) },
-    { part: "requirements", ...at([r?.head, tested], () => requirements(gate?.ready, r?.ticket)) },
+    { part: "requirements", ...at([r?.head, tested], () => requirements(gate?.ready, r)) },
     { part: "ci", ...at([c?.head], () => ci(c?.red)) },
     { part: "paths", ...at([tested], () => paths(gate?.ready?.heldPaths, f.callerBase)) },
   ];

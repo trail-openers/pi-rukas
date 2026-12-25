@@ -9,7 +9,8 @@
  * The file is found among the tracked ones instead, by writing each of them the way the report does.
  *
  * Where a file run could name or configure its tests otherwise than the head's whole-tree run did, the
- * whole suite answers. A name that fits no tracked file is a refusal, never a guess.
+ * whole suite answers. So it does for a name that fits no tracked file: pytest reports a package it cannot
+ * collect by its directory.
  */
 import path from "node:path";
 import { namesPytest } from "../lean-caller-verify.ts";
@@ -31,7 +32,7 @@ const asksByFile = ({ roster, test }: VerifyRosterConfig): boolean =>
   !/\s(?:--rootdir|--config-file|-c)/.test(test);
 
 /**
- * The files of the base commit to run for `failed`, no `files` for the whole suite, or why a name has no file. A
+ * The files of the base commit to run for `failed`, or no `files` for the whole suite. A
  * file only the head has is left out: its tests are absent at the base. `passed` are the head's passing
  * tests when the command needs a witness that it works at the base: the first the base has a file for.
  */
@@ -43,7 +44,7 @@ export async function baseFilesFor(opts: {
   config: VerifyRosterConfig;
   failed: readonly string[];
   passed: readonly string[];
-}): Promise<{ files?: string[] } | { reason: string }> {
+}): Promise<{ files?: string[] }> {
   const { exec, failed } = opts;
   // A failure set the record cannot name in full is the whole suite's to answer.
   if (!asksByFile(opts.config) || failed.length >= ROSTER_NAMES_CAP) return {};
@@ -56,9 +57,7 @@ export async function baseFilesFor(opts: {
     const at = `${name.split("::", 1)[0] ?? ""}.`;
     return reported.filter(([, as]) => at.startsWith(`${as}.`)).map(([f]) => f);
   };
-  const lost = failed.find((name) => filesOf(name).length === 0);
-  if (lost !== undefined)
-    return { reason: `no tracked file fits the failing test ${lost}, so the base cannot be asked` };
+  if (failed.some((name) => filesOf(name).length === 0)) return {};
   const base = new Set(atBase);
   const known = (name: string): string[] => filesOf(name).filter((f) => base.has(f));
   const witness = opts.passed.find((name) => known(name).length > 0);

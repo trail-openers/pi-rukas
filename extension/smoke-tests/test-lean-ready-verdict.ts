@@ -7,10 +7,12 @@
  *  - (R) what the review records of a finding its check did not settle;
  *  - (E) the whole run through the real verb, engine and handlers: the verdict in the result and the comment;
  *  - (H) the handback's own part: origin's head, and output that looks like the verdict;
+ *  - (U) no setup file: one ticket for the gate and the review, and the reason that fits it;
  *  - (O) saved states: an older one loads and could not be verified, a malformed one never says yes.
  */
 import { readFileSync } from "node:fs";
 import { execp } from "../src/exec.ts";
+import { directVerifyDeps, directVerifyOutcome } from "../src/lean-direct-verify.ts";
 import { proveFinding } from "../src/lean-direct-proof-review-checks.ts";
 import { gateReady, reviewReady } from "../src/lean-ready-facts.ts";
 import {
@@ -23,12 +25,14 @@ import {
 } from "../src/lean-ready-verdict.ts";
 import { handbackOutcome } from "../src/lean/handback.ts";
 import { renderPiSpec } from "../src/lean/spec.ts";
+import { specifyWorktreePath } from "../src/lean/specify-tree.ts";
 import { type LeanRun, assertRunFile, leanStateFile } from "../src/lean/state.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import { LAND, files } from "./lib/lean-ready-pr-rig.ts";
 import { cleanupRoots, git } from "./lib/lean-review-fixtures.ts";
 import { tempGitRepo, worktreeCommit } from "./lib/lean-spec-intake-fixtures.ts";
 import { cleanupUnprepared, unpreparedRig } from "./lib/lean-unprepared-rig.ts";
+import { DRAFT } from "./lib/lean-unprepared-text.ts";
 
 const { assert, failures } = makeAssert();
 const HEAD = "a".repeat(40);
@@ -104,6 +108,7 @@ for (const [label, worsen, want, where] of [
   ["a child that did not end", (f) => void (f.finisher.ended = false), "could-not-verify", "finisher"],
   ["a red gate that names nothing", (f) => void (f.gate.verdict = "red"), "could-not-verify", "tests"],
   ["an unknown gate", (f) => void (f.gate.verdict = "unknown"), "could-not-verify", "tests"],
+  ["a ticket without a command", (f) => void Object.assign(f.review, { noCommand: true, ticket: "u" }), "could-not-verify", "requirements"],
   ["a cut gate", (f) => void (f.gate.wallCut = true), "could-not-verify", "tests"],
   ["no test ran", (f) => void (roster(f).total = 0), "could-not-verify", "tests"],
   ["no test passed", (f) => void (roster(f).passed = 0), "could-not-verify", "tests"],
@@ -131,6 +136,23 @@ for (const [label, worsen, want, where] of [
   facts.review.regressions = 1;
   delete (facts.ci as { head?: string }).head;
   assert(readyVerdict(facts).verdict === "no", "(T) a no wins over could not verify");
+}
+// The gate's own words reach the reader, on one line and clipped.
+for (const [label, worsen] of [
+  ["unknown", (f) => void (f.gate.verdict = "unknown")],
+  ["unknown without a head", (f) => void (Object.assign(f.gate, { verdict: "unknown", verifiedHead: undefined }))],
+  ["cut", (f) => void (f.gate.wallCut = true)],
+  ["without a passing test", (f) => void (roster(f).passed = 0)],
+  ["with a doubt", (f) => void (ready(f).doubts = ["tests/helper.py"])],
+] as [string, (f: Full) => void][]) {
+  const facts = full();
+  facts.gate.reason = `direct verify (telemetry only): project roster: at head:\nthe run was killed ${"x".repeat(900)}`;
+  worsen(facts);
+  const t = part(readyVerdict(facts), "tests");
+  assert(
+    t?.state === "could-not-verify" && /; the gate said: project roster: at head: the run was killed x+…$/.test(t.why) && t.why.length < 700,
+    `(T) a gate ${label}: its own words, clipped (${said(t)})`,
+  );
 }
 
 // ── (G) ────────────────────────────────────────────────────────────────────────────────────────────
@@ -315,6 +337,38 @@ for (const [label, opts, env, want, where, forge] of [
     } catch {}
     assert(got !== "yes", `(O) a malformed callerBase ${said(callerBase)} never says yes (${got})`);
   }
+}
+
+// ── (U) ────────────────────────────────────────────────────────────────────────────────────────────
+// No setup file: the gate runs no command of the ticket, and reads the same criteria as the review.
+for (const [label, body, why] of [
+  ["a test criterion", issueWith(undefined), /^the ticket has no criterion with a command$/],
+  ["a command criterion", issueWith(CHECK), /^no check ran and passed: AC1 \(command\)$/],
+] as [string, string, RegExp][]) {
+  for (const signal of [true, false]) {
+    if (!signal && body === issueWith(CHECK)) continue;
+    const rig = await unpreparedRig({ body, files: signal ? { "pytest.ini": "", "test_a.py": "def test_a():\n    pass\n" } : {} });
+    const r = await rig.verb(DRAFT, {});
+    const v = r.issue.ready as ReadyVerdict;
+    const got = part(v, "requirements");
+    assert(got?.state === "could-not-verify" && why.test(got.why), `(U) ${label}, ${signal ? "pytest" : "no runner"}: says why (${r.walk} ${said(v)})`);
+  }
+}
+{
+  // A contract the run derived stands on its record, and the issue has no block.
+  const { dir, cleanup } = tempGitRepo("ready-derived");
+  const spec = { problem: "the work", size: "S", criteria: [{ id: "AC1", text: "it works", verify: "test" }] };
+  const run = { derivedSpec: { spec, model: "m", at: 1 } } as never;
+  const r = reviewReady(run, { head: HEAD, issueBody: "prose", judged: [], complete: true });
+  const base = worktreeCommit(dir, { "pytest.ini": "", "test_a.py": "def test_a():\n    pass\n" });
+  const wt = specifyWorktreePath(dir, 7);
+  git(dir, "worktree", "add", "-q", "-b", "lean/issue-7", wt, base);
+  const g = await directVerifyOutcome(
+    { repoRoot: dir, issue: 7, run: { ...(run as object), branch: "lean/issue-7", baseSha: base, deadlineMs: undefined, notConfigured: true }, now: Date.now, reserveMs: 0 } as never,
+    { ...directVerifyDeps(), fetchIssueBody: async () => "prose" },
+  );
+  assert(r?.noCommand === true && g.ready?.ticket === r.ticket, `(U) a derived contract: the gate and the review hold the same ticket (${said([g, r])})`);
+  cleanup();
 }
 
 cleanupUnprepared();
