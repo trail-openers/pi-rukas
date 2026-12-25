@@ -35,7 +35,7 @@ import { lensMerge } from "./lens-review-merge.ts";
 import { installBlockRowsForRoster, skillsDirUsable } from "./lens-review-skills.ts";
 import { normalExitSummary } from "./lens-review-summary.ts";
 import type { Finding, LensRunResult } from "./lens-review-types.ts";
-import { CLAIM_SCAN, type RosterEntry, buildExpectedRoster } from "./lens-roster.ts";
+import { type RosterEntry, buildExpectedRoster } from "./lens-roster.ts";
 import { makeRunId } from "./spawn.ts";
 import { trace } from "./trace.ts";
 
@@ -132,12 +132,6 @@ export async function runLensReview(opts: {
    * `readFileAtBranch`.
    */
   evidence?: string;
-  /**
-   * Deterministic findings produced without a model (the `CLAIM_SCAN` pseudo-lens; no producer remains).
-   * They join the lens findings before dedup and verdict, so they reach both
-   * `/work` and `/review` through this one path.
-   */
-  extraFindings?: Finding[];
   /** #799 — the parent pi for the inner children's slow-run watch (the PM
    * notice half; the watch site has no pi of its own). */
   pi?: import("./async-jobs-lifecycle.ts").DispatchHost;
@@ -292,7 +286,7 @@ export async function runLensReview(opts: {
   };
   if (resolved.kind === "blocked") {
     const blockRows = blockedRowsForRoster(roster, resolved.problem);
-    const blocked = blockedReviewSummary(runId, opts.extraFindings, roster, blockRows, threshold);
+    const blocked = blockedReviewSummary(runId, roster, blockRows, threshold);
     // #984 — the ledger write's promise is discarded (fire-and-forget in
     // production; the await seam is for tests, not for the driver).
     return finishWith(blocked);
@@ -347,7 +341,6 @@ export async function runLensReview(opts: {
     // generic "no usable" fallback).
     const blocked = blockedReviewSummary(
       runId,
-      opts.extraFindings,
       roster,
       installBlockRowsForRoster(problem),
       threshold,
@@ -364,9 +357,7 @@ export async function runLensReview(opts: {
   // fan-out path clears its batch via `clearBatchEntry(batchKey)` below.
   if (opts.signal?.aborted) {
     const blockRows = blockedRowsForRoster(roster, "aborted before start");
-    return finishWith(
-      blockedReviewSummary(runId, opts.extraFindings, roster, blockRows, threshold),
-    );
+    return finishWith(blockedReviewSummary(runId, roster, blockRows, threshold));
   }
   // Persistent batch summary row (#139). Lets the user see "X/6 done"
   // throughout the run even as fast lenses drop out at 0s linger. Registered
@@ -430,10 +421,7 @@ export async function runLensReview(opts: {
   );
   const lensResults = [...results, ...blockedRows];
   dispatchDeck.clearBatchEntry(batchKey);
-  // Deterministic findings are merged BEFORE dedup and verdict so they are
-  // indistinguishable downstream from a lens's own — same precedence rules,
-  // same threshold, same rendering. They are findings, not a side channel.
-  const all = [...lensResults.flatMap((r) => r.findings), ...(opts.extraFindings ?? [])];
+  const all = lensResults.flatMap((r) => r.findings);
   // The merge (dedup by path/line/title + precedence, then the severity caps):
   // a HIGH on a test path comes down to MEDIUM, and so does a HIGH whose claimed
   // reproduction this round's lens children did not run (#2040) — before

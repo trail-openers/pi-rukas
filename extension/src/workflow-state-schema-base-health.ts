@@ -19,7 +19,7 @@
  */
 
 /** The suite tier's bound in ms, as the probe key records it. */
-export type TierBoundMs = number;
+type TierBoundMs = number;
 
 /**
  * The probe's verdict, as it lands on `pipelineState.baseHealthProbe` and, when
@@ -62,80 +62,4 @@ export interface BaseHealthVerdict {
    * never ran the confirmation) is not reused as a confirmed red.
    */
   secondRun?: "green" | "red" | "red-timed-out" | "unknown";
-}
-
-/** What identifies one probe run: the three things a verdict speaks for. */
-export type BaseHealthKey = { baseSha: string; command: string; tierBoundMs: TierBoundMs };
-
-/**
- * The probe's identity: the three things that must all match before a verdict
- * recorded earlier may be trusted. A moved base, a different command or a
- * different bound each judge a different run, so each forces a re-probe.
- */
-export function baseHealthKey(v: BaseHealthKey): string {
-  return `${v.baseSha}\u0000${v.command}\u0000${v.tierBoundMs}`;
-}
-
-/**
- * A verdict whose shape we can reason about. Anything else is re-probe, never
- * green. An `at` field on an older cache file is IGNORED, not required: the
- * record no longer carries one (see the module header's trust rule), and a
- * cache written by an earlier build must stay readable rather than force a
- * suite re-run for a field nothing reads.
- */
-function usableVerdict(raw: unknown): BaseHealthVerdict | undefined {
-  if (typeof raw !== "object" || raw === null) return undefined;
-  const v = raw as Record<string, unknown>;
-  if (v.status !== "green" && v.status !== "red" && v.status !== "unknown") return undefined;
-  if (typeof v.baseSha !== "string" || v.baseSha === "") return undefined;
-  if (typeof v.command !== "string" || v.command === "") return undefined;
-  if (typeof v.tierBoundMs !== "number" || !Number.isFinite(v.tierBoundMs) || v.tierBoundMs <= 0)
-    return undefined;
-  const verdict: BaseHealthVerdict = {
-    status: v.status,
-    baseSha: v.baseSha,
-    command: v.command,
-    tierBoundMs: v.tierBoundMs,
-  };
-  if (typeof v.reason === "string") verdict.reason = v.reason;
-  // #1765 lens round 3 — read with the same care as every other field, and
-  // STRICTER: `true` is the only value the field admits, so one that is PRESENT
-  // but not exactly `true` (`"true"`, `1`, `""`, `null` in an object that meant
-  // to say "timed out") makes the whole record unusable rather than being
-  // coerced or quietly dropped. A record this build cannot read means RE-PROBE:
-  // the alternative is to trust a colour whose arm — plain red versus killed at
-  // the bound — the record no longer states, and that arm is what tells the
-  // develop gate whether to name a test or a bound to the operator.
-  if ("timedOut" in v && v.timedOut !== true) return undefined;
-  if (v.timedOut === true) verdict.timedOut = true;
-  // #1826 — the same rule as `timedOut`, and for the same reason: the field
-  // admits exactly these four values, so one that is PRESENT but unreadable
-  // (`"ok"`, `null`, `1`) makes the whole record unusable rather than being
-  // coerced or quietly dropped. The alternative is to trust a colour whose
-  // confirmation the record no longer states — and the confirmation is what
-  // tells the develop gate whether it may call the base red at all. An ABSENT
-  // field stays readable: it means "this record never ran a second run", which
-  // is a fact the reader acts on, not a malformed value.
-  if ("secondRun" in v) {
-    const second = v.secondRun;
-    if (
-      second !== "green" &&
-      second !== "red" &&
-      second !== "red-timed-out" &&
-      second !== "unknown"
-    )
-      return undefined;
-    verdict.secondRun = second;
-  }
-  return verdict;
-}
-
-/**
- * The one read rule for a stored verdict (in-state or in the cache file): a
- * record that still describes the run we would perform. `undefined` means
- * "re-probe", including for a record this build cannot read.
- */
-export function matchingVerdict(raw: unknown, key: BaseHealthKey): BaseHealthVerdict | undefined {
-  const v = usableVerdict(raw);
-  return v !== undefined && baseHealthKey(v) === baseHealthKey(key) ? v : undefined;
 }

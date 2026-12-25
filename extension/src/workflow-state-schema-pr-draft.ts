@@ -89,7 +89,7 @@ export type PrDraftState = {
 };
 
 /** One disclosure of one patch's residual findings, mirrored on `prDraft`. */
-export type PrDraftFindingsFact = {
+type PrDraftFindingsFact = {
   /** The reviewed patch the posted findings describe. */
   patchId: string;
   /** When the disclosure reached the PR. */
