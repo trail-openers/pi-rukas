@@ -42,7 +42,13 @@ function pushOther(wt: string): void {
 type More = "in-review" | "after-review";
 
 /** The whole run around a review of a delivered direct head; the handback's comment and the saved run. */
-async function whole(c: { ahead?: boolean; more?: More }) {
+async function whole(c: {
+  ahead?: boolean;
+  more?: More;
+  /** The review saves a head before it throws. */
+  saves?: boolean;
+  throws?: boolean;
+}) {
   let posted = "";
   let run: LeanRun | undefined;
   const review = reviewer({}, "REVIEW: DONE");
@@ -86,6 +92,8 @@ async function whole(c: { ahead?: boolean; more?: More }) {
           review: async (h) => {
             const oc = await reviewOutcome(h, given);
             if (c.more === "after-review") pushOther(`${ctx.repoRoot}/.worktrees/lean-7`);
+            if (c.saves === true) h.noteProgress?.({ directMoved: { head: ctx.run.baseSha } });
+            if (c.throws === true) throw new Error("the step died after its round");
             return oc;
           },
           handback: (h) =>
@@ -102,6 +110,17 @@ async function whole(c: { ahead?: boolean; more?: More }) {
   return { x: r.head, y: git(r.repoRoot, "rev-parse", `origin/${BRANCH}`), posted, steps };
 }
 const short = (sha: string): string => sha.slice(0, 12);
+
+// (T) a step that saves its progress and then throws keeps what it saved on its errored outcome: the
+// engine folds the saved progress into the outcome on every arm, a throw included.
+{
+  const { steps } = await whole({ saves: true, throws: true });
+  const o = steps.find((s) => s.state === "review")?.outcome;
+  assert(
+    o?.kind === "error" && o.directMoved?.head !== undefined && o.directMoved.head.length === 40,
+    `(T) the review's saved progress survives its throw (${o?.kind} ${JSON.stringify(o?.directMoved)})`,
+  );
+}
 
 {
   const { x, y, posted } = await whole({ fix: false });

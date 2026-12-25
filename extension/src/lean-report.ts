@@ -124,7 +124,7 @@ export async function forgeDecline(
 }
 
 /** What stands in for a report whose own words may not be published. */
-function withheldReport(issue: number, steps: Step[]): string {
+export function withheldReport(issue: number, steps: Step[]): string {
   return [
     ...unpreparedLines(steps),
     `work-lean: issue #${String(issue)} is handed back.`,

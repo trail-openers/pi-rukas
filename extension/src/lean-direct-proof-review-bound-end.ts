@@ -116,7 +116,7 @@ export interface BoundEndKept {
   /** The normalisation notes the disclosure and the reason line carry. */
   normalised: (ProofNormalised | undefined)[];
   /** The kept findings judged as never-run, so they are DISCLOSED and never counted as proven.
-   *   `notRun` is what makes that structural: `blockingOf` and the witness rule both ask
+   *   `notRun` is what makes that structural: `blockingOf` asks
    *   `verdict.proven && verdict.regression === true`, and a never-run check is neither. */
   judged: Judged[];
   /** The rows the handback discloses, built once here from the same findings the reason's KEPT

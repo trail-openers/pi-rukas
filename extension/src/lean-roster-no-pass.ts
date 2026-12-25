@@ -27,10 +27,6 @@ export const compactPassedNothing = (r: {
 export const ROSTER_NO_PASS =
   "not one test of the project roster passed at head, so it proves nothing about the head, even where the base failed the same tests";
 
-/** Is this gate reason the no-pass refusal, in this wording or the earlier one that carried a count? */
-export const isNoPassReason = (reason: string): boolean =>
-  reason.includes("not one test of the project roster passed at head");
-
 /** A stored direct verdict as the rule reads it: a green no passing test stands behind is `unknown`. */
 export const directVerdictOf = <V extends string>(record: {
   verdict: V;
