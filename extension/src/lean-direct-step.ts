@@ -4,56 +4,32 @@ import type { DirectFellCause, DirectFoldOutcome } from "./lean-direct-fell-fold
 import { directSourceRoots, directTestFileProblem } from "./lean-direct-fold.ts";
 import { directGateFixPrompt, directGateFixSkip } from "./lean-direct-gate-fix-prompt.ts";
 import { directGateReserveMs, gateClock, gateWasCut } from "./lean-direct-gate-wall.ts";
-import { LENGTH_REBUY_NOTE, leanDirectLengthRebuyEnabled } from "./lean-direct-length-rebuy.ts";
-import { directPrompt } from "./lean-direct-prompt.ts";
+import { directFinisherPrompt, directPrompt } from "./lean-direct-prompt.ts";
 import { directVerifyDeps, directVerifyOutcome } from "./lean-direct-verify.ts";
 import type { DirectVerify } from "./lean-direct-verify.ts";
 /**
- * lean-direct-step — the `direct` step: one plain build at the issue, before any oracle exists.
+ * lean-direct-step — the `direct` step: a first developer child, a finisher, one fold, one telemetry gate.
  *
- * The run reaches this step from `ready` when the mode is on. One dispatch is all it is: the seat
- * sees the problem statement and the criteria, has no frozen tests to satisfy and no
- * `report_blocked` valve (both belong to a seat formed around a test contract — see `lean-direct-prompt.ts`). Whatever the child leaves is folded into one commit under the
- * source-only rule (`lean-direct-fold.ts`), and the fold's own verify pass is asked as TELEMETRY
- * (`lean-direct-verify.ts`), because a head that was already red at the base must not be discarded
- * and must not bill a builder.
+ * Two developer children work in the run's own worktree, which provisioning has put at the base: the first
+ * from the brief, then a finisher that takes over whatever the first left (`lean-direct-prompt.ts`). The
+ * finisher runs when the clock has room, even after a first child that died or was cut. The
+ * tree as it stands is folded once, after both, under the source-only rule (`lean-direct-fold.ts`), then
+ * judged by the telemetry gate, and one gate-fix round may follow a red the roster can name.
  *
- * The verdict is two answers and nothing else:
- *
- *   - **delivered** — the fold made a commit whose head differs from the one the step started at.
- *     The run goes review-ward with that head; `review` is the first verdict it is judged by.
- *   - **fell-through** — the fold kept nothing (an empty answer, a child that only wrote tests).
- *     The run hands back as `direct-empty`; no later step stands in for the empty attempt.
- *
- * `fell-through` is never a fault, and a refusal never turns a delivered head back: a child that
- * died with work on the tree still delivers, because the fold keeps what it can and `review`
- * judges. A budget stop is handled HERE rather than routed — the seat is re-bought at most once,
- * under the same arms `build` uses, exactly as `build` re-buys its own ceiling-stopped child — and
- * the cap the run's build ceiling names is honoured before that second child goes out, so this step
- * can never spend a round the table has not billed. A verdict that carries no commit is a
- * fall-through, never an error: the spec path is the answer to "the direct attempt produced
- * nothing", and it is still there.
- *
- * One thing a red gate does buy: when the head's own gate is red on tests that PASSED at the run's base
- * ({@link DirectVerify.newlyFailing} — the roster's own set, and the single oracle for "the run's
- * change"), the seat that wrote the change is given ONE round on the same worktree before the head
- * ships, and the gate is re-run at the head that round leaves ({@link DIRECT_GATE_FIX_ROUNDS}). A red the
- * roster cannot name still buys that round when one project tier passed at the base and failed here — the
- * tier's own tail leads the brief. A red of any other kind — an unexplained one, an `unknown`, a gate the
- * clock cut — buys nobody. The round counts against the same build purse as the attempt itself, its bytes ride the
- * step's own fold, and publish stays the first push.
+ * The verdict is `delivered` (the fold made a commit) or `fell-through` (neither child kept a source change).
+ * A child that died with work on its tree still counts, and a finisher that lost the first child's work gives
+ * it back. When nothing was kept and a child could not run, the verdict carries that error: "changed nothing"
+ * is only said of children that ran. The visit bills one build round, at the edge that
+ * entered `direct`; the children here are not billed again.
  */
 import { changedSet } from "./lean/build-git.ts";
 import type { BuildDispatch } from "./lean/build-types.ts";
 import type { BuildExec } from "./lean/build-types.ts";
+import { lostWork, restoreWork, saveWork } from "./lean/keep-work.ts";
 import type { ensureSpecifyWorktreeWithProvision } from "./lean/specify-tree.ts";
-import {
-  type BudgetArms,
-  type BudgetFired,
-  type DispatchUsageRow,
-  dispatchUsageRow,
-} from "./lean/step-budget.ts";
-import { trace } from "./trace.ts";
+import { type BudgetArms, type DispatchUsageRow, dispatchUsageRow } from "./lean/step-budget.ts";
+import { NO_HOOKS } from "./lean/submodule-reads.ts";
+import { trace, traceWarn } from "./trace.ts";
 import type { WriteFence } from "./write-fence-contract.ts";
 
 /** What the run's base-commit config says about this project, as the step needs it. */
@@ -65,14 +41,12 @@ export interface DirectConfig {
   /** The project's test location, for the source-only rule. */
   verify: { testDir?: string; testDirs?: readonly string[]; testGlob?: string };
   /** The run's `build` budget row, as the loader validated it (see `lean/config.ts`): the arms
-   *  this step's child is bought with. */
+   *  the child is bought with. */
   buildRow?: Partial<Record<"turns" | "tokens" | "minutes", number>>;
 }
 
 /** Why the attempt fell through, in the words the step log and the report carry. */
 export const DIRECT_FELL_EMPTY = "the direct attempt kept no source change";
-/** Appended when the fall-through followed an empty completion that was dispatched once more. */
-export const DIRECT_EMPTY_RETRIED = "an empty completion was retried once";
 export const DIRECT_FELL_NO_HEAD = "the direct attempt left no commit";
 /** The run's build purse was already spent when the step was entered, so it bought nobody. */
 export const DIRECT_FELL_PURSE = "the run's build purse was already spent";
@@ -86,6 +60,13 @@ export const DIRECT_FELL_CONFIG = "the project config could not be read at the r
  * whatever the round says. A named constant, not a knob: the bound is the design.
  */
 export const DIRECT_GATE_FIX_ROUNDS = 1;
+
+/**
+ * The share of the time to the host's deadline the first child may take, so the finisher has the rest.
+ * Without it one child's bound (its minutes row, or the whole room the deadline leaves) can take the
+ * time the finisher needs, and the finisher would never run.
+ */
+export const FIRST_CHILD_TIME_SHARE = 0.6;
 
 /** The slice of the engine's handler context this step reads: the run, the repo and git. */
 export interface DirectCtx {
@@ -102,6 +83,8 @@ export interface DirectCtx {
     baseSha: string;
     /** The host deadline, or `undefined`; it clamps the head's gate (`lean-direct-gate-wall.ts`). */
     deadlineMs: number | undefined;
+    /** The tree holds the work of a visit that never answered. */
+    resumed?: boolean;
     /** The run is unprepared: its gate runs nothing (`lean-unprepared.ts`). */
     notConfigured?: boolean;
   };
@@ -116,17 +99,13 @@ export interface DirectStepDeps {
   /** Reads the run's base-commit config ONCE per visit: the runner to quote, the protected globs
    *  to hand the fold, and the project's test location for the source-only rule. */
   configure: () => Promise<DirectConfig>;
-  /** Builds the arms one child is bought with, from the config row `configure` returned. */
-  arm: (row: DirectConfig["buildRow"]) => BudgetArms;
+  /** Builds the arms a child is bought with, from the config row `configure` returned; `share` is the part
+   *  of the time to the host's deadline it may take. */
+  arm: (row: DirectConfig["buildRow"], share?: number) => BudgetArms;
 
   /** Rounds the table has already billed (`run.counters.buildAttempts`). */
   buildAttempts: number;
-  /**
-   * Put the run's worktree at the base and report the path, the links it has and any caveat: the
-   * provisioning primitive (`ensureSpecifyWorktreeWithProvision` in production). A dependency because the tree is the step's own precondition — a FRESH run reaches
-   * `direct` without having passed any step that creates the path — and a seam so a case can watch the
-   * provisioning the real `directDeps` would do.
-   */
+  /** Puts the run's own worktree at the base (production: `ensureSpecifyWorktreeWithProvision`). */
   ensureTree: (
     o: Parameters<typeof ensureSpecifyWorktreeWithProvision>[1],
   ) => Promise<{ wt: string; linked: string[]; problem?: string }>;
@@ -138,7 +117,7 @@ export interface DirectStepDeps {
   verifyDeps?: ReturnType<typeof directVerifyDeps>;
 }
 
-/** The direct seat's write fence: the same three paths the build seat gets. */
+/** The direct seat's write fence: the same three paths the build seat gets, rooted at `wt`. */
 export function directWriteFence(wt: string, repoRoot: string, issue: number): WriteFence {
   return {
     root: wt,
@@ -161,12 +140,14 @@ export interface DirectVerdict {
   fellCause?: DirectFellCause;
   /** The direct gate's own reading of the head it delivered. */
   verify?: DirectVerify;
+  /** The error a child died of, when the attempt fell through with nothing kept. */
+  died?: Error;
   /** The dispatch rows this step bought, for the outcome's `dispatches`. */
   dispatches?: DispatchUsageRow[];
 }
 
 /**
- * Run the direct attempt: dispatch, fold, ask the head's own gate.
+ * Run the direct attempt: the two children, the fold, the telemetry gate.
  *
  * Infrastructure that means "no work happened at all" (no tree, no commit to compare against) comes
  * back as a fall-through with a reason rather than a throw, because the answer to that is the spec
@@ -183,9 +164,7 @@ export async function runDirectAttempt(
   spec: import("./lean/spec.ts").PiSpec,
 ): Promise<DirectVerdict> {
   const rows: DispatchUsageRow[] = [];
-  // The fold arm's cause, assigned once the attempt's fold has run — it is the one place the fold
-  // report still exists. `fell()` reads it at call time, so an earlier arm's fall through (purse,
-  // config) carries nothing.
+  // The fold arm's cause, set once the step's fold has run; `fell()` reads it when called.
   const folded: { cause?: DirectFellCause } = {};
   const fell = (reason: string): DirectVerdict => ({
     kind: "fell-through",
@@ -214,94 +193,60 @@ export async function runDirectAttempt(
       return { ok: false as const };
     });
   if (config.ok === false) return fell(DIRECT_FELL_CONFIG);
-  // Named once, past the refusal above: `foldTo` is declared below and TypeScript cannot carry the
+  // Named once, past the refusal above: `foldAt` is declared below and TypeScript cannot carry the
   // narrowing of `config.ok` into it.
   const cfg = config.config;
-  let prompt = directPrompt({
-    issue: ctx.issue,
-    spec,
-    worktree: wt,
-    ...(config.config.testRunner === undefined ? {} : { testRunner: config.config.testRunner }),
-    ...(deps.issueBody === undefined ? {} : { issueBody: deps.issueBody }),
-  });
-  const fence = directWriteFence(wt, ctx.repoRoot, ctx.issue);
+  const testRunner = cfg.testRunner === undefined ? {} : { testRunner: cfg.testRunner };
+  const issueBody = deps.issueBody === undefined ? {} : { issueBody: deps.issueBody };
 
-  // One child, and at most one re-buy after a ceiling stop — the same rule `build` runs by, read
-  // from the SAME counter the table bills (`lean/build.ts`: `max(0, cap - dispatched - 1)`), so
-  // this step cannot spend a round it was not billed. `buildAttempts` counts DISPATCHES the table
-  // has already charged, and the edge that entered `direct` charged this visit's own child — that
-  // `+1` is the whole rule: without it a visit the table entered one round under the cap buys a
-  // second child the run has no round left to pay for. Only a child that ANSWERED is kept: the
-  // ceiling that ended an earlier one is settled here (the re-buy), and the handler's question is
-  // whether a seat was bought, which the dispatch rows already answer.
-  const retriesAllowed = Math.max(0, deps.maxBuildAttempts - deps.buildAttempts - 1);
-  // What the newest child's own arming said ended it. The re-buy path breaks out of the loop having
-  // armed the child it stopped on, so `fired` is read from THAT arming and kept: asking a fresh
-  // arming about a child it never armed is how a stop goes unseen.
-  let firedOnChild: BudgetFired | undefined;
-  let lengthRebought = false;
-  let emptyRetried = false;
-  for (let tries = 0; ; tries++) {
-    const budget = deps.arm(config.config.buildRow);
-    const result = await deps.dispatch(
-      { role: "developer", prompt, cwd: wt },
-      { writeFence: fence, ...budget.opts, extraArgs: ["--no-skills"] },
-    );
-    rows.push(dispatchUsageRow(result));
-    firedOnChild = budget.fired(result);
-    if (firedOnChild !== undefined) {
-      // A ceiling-stopped child is re-bought once, and only while the table still has a round to
-      // pay for it. Its work rides forward on the commit this step's fold makes: the fold reads the
-      // TREE, not the child's reply, so a stopped child's bytes are kept exactly as an answered
-      // child's are, and `review` is the first to judge them.
-      if (tries >= retriesAllowed) break;
-      trace(`lean/direct: child stopped on its ${firedOnChild.limit} ceiling — re-buying once`);
-      continue;
-    }
-    // A child cut at its output cap before it changed anything is re-bought once with a note
-    // (`lean-direct-length-rebuy.ts`); one that wrote is kept, because the fold reads the tree.
-    if (
-      leanDirectLengthRebuyEnabled() &&
-      !lengthRebought &&
-      result.stopReason === "length" &&
-      tries < retriesAllowed &&
-      (await changedSource(deps.exec, wt, headBefore, config.config.verify)) === 0
-    ) {
-      trace("lean/direct: child was cut at its output cap with an unchanged tree — re-buying once");
-      prompt = `${prompt}\n${LENGTH_REBUY_NOTE}`;
-      lengthRebought = true;
-      continue;
-    }
-    // A child whose reply was thinking only — no text, no tool call (`collapseEvents` marks it
-    // `thinkingOnly`) — and no source change made no decision: it is a dead dispatch, so the same
-    // brief is dispatched once more under the same purse.
-    if (
-      !emptyRetried &&
-      result.ok &&
-      result.thinkingOnly === true &&
-      result.toolUses.length === 0 &&
-      (result.observedToolCalls ?? 0) === 0 &&
-      tries < retriesAllowed &&
-      (await changedSource(deps.exec, wt, headBefore, config.config.verify)) === 0
-    ) {
-      trace(
-        `lean/direct: empty completion (thinking only, stop ${String(result.stopReason)}) — dispatching it once more`,
+  /** The first error a child died of; it is the answer when nothing was kept. */
+  let died: Error | undefined;
+
+  /** One developer child in the run's own tree. A child that throws died without an answer; what it
+   *  left on the tree is still folded. False for a child that died or was cut. */
+  async function child(prompt: string, share?: number): Promise<boolean> {
+    const budget = deps.arm(cfg.buildRow, share);
+    try {
+      const result = await deps.dispatch(
+        { role: "developer", prompt, cwd: wt },
+        {
+          writeFence: directWriteFence(wt, ctx.repoRoot, ctx.issue),
+          ...budget.opts,
+          extraArgs: ["--no-skills"],
+        },
       );
-      emptyRetried = true;
-      continue;
+      rows.push(dispatchUsageRow(result));
+      budget.fired(result);
+      return result.ok && result.stopReason !== "length";
+    } catch (err) {
+      died ??= err as Error;
+      traceWarn(
+        `lean/direct: the child in ${wt} ended without an answer (${(err as Error).message})`,
+      );
+      return false;
     }
-    // A child that died is not a verdict on the work: the fold below keeps what it wrote, and
-    // `review` judges the result. A child that died WITHOUT writing anything folds to nothing and
-    // falls through, which is the same answer an empty reply gets.
-    break;
   }
 
-  /**
-   * The step's own fold, reused for the fix round: the same source-only rule, the same protected globs,
-   * the same reset when the tree cannot be accounted for — see `lean-direct-fell-fold.ts`. `recordCause`
-   * is the attempt's own fold only, never a fix round's, whose refusal leaves a head standing.
-   */
-  function foldTo(at: string, attempt: number, recordCause?: boolean): Promise<DirectFoldOutcome> {
+  // The first child. Provisioning has put the run's tree at the base, so it starts from there. A continued
+  // visit has a developer's work on the tree already, so it goes straight to the finisher.
+  const brief = { issue: ctx.issue, spec, worktree: wt, ...testRunner, ...issueBody };
+  if (ctx.run.resumed !== true) await child(directPrompt(brief), FIRST_CHILD_TIME_SHARE);
+
+  // The finisher takes over whatever the first child left, when the clock has room for it.
+  // It runs whether the first child kept a change, died or was cut: the tree as it stands is what it finishes.
+  let saved = false;
+  let cut = false;
+  if (childRoom() > 0) {
+    saved = await handOver();
+    cut = !(await child(directFinisherPrompt(brief)));
+  } else trace("lean/direct: no finisher — the clock has no room for a second child");
+
+  /** Fold the run's tree into one commit on `at`, with the non-test reading the cause needs. */
+  async function foldAt(
+    at: string,
+    nonTest: number,
+    recordCause?: boolean,
+  ): Promise<DirectFoldOutcome> {
     return directFold({
       exec: deps.exec,
       wt,
@@ -309,20 +254,61 @@ export async function runDirectAttempt(
       // The DERIVED branch, never the raw record field. See `DirectCtx.run`.
       branch: ctx.run.branch,
       at,
-      attempt,
+      attempt: deps.buildAttempts + 1,
       issue: ctx.issue,
       verify: cfg.verify,
       ...(cfg.protectedPaths === undefined ? {} : { protectedPaths: cfg.protectedPaths }),
-      nonTestFilesChanged: nonTestAtFold,
+      nonTestFilesChanged: nonTest,
       ...(recordCause === undefined ? {} : { recordCause }),
     });
+  }
+
+  /** The room a child may still take: the host deadline less what the gate keeps. */
+  function childRoom(): number {
+    const { deadlineMs } = ctx.run;
+    if (deadlineMs === undefined) return Number.POSITIVE_INFINITY;
+    return deadlineMs - ctx.now() - directGateReserveMs(deadlineMs, ctx.now());
+  }
+
+  /** The finisher reads the first child's work as uncommitted: a first child that committed its own work
+   *  has its branch put back at the base, and every change — new files too — is staged, so `git diff HEAD`
+   *  and `git status` show all of it. The same bytes are saved on a private ref; false when they were not. */
+  async function handOver(): Promise<boolean> {
+    const git = (argv: string[]) =>
+      deps.exec("git", {
+        argv: [...NO_HOOKS, ...argv],
+        cwd: wt,
+        timeout: 30_000,
+        maxBuffer: 1024 * 1024,
+      });
+    const head = await readHead();
+    // Only a commit ON TOP of the base is undone. A history the child rewrote is left as it is: the fold
+    // refuses it and falls through, as it does for any rewritten branch.
+    const onBase = await git(["merge-base", "--is-ancestor", headBefore, "HEAD"]).then(
+      () => true,
+      () => false,
+    );
+    if (!onBase) return false;
+    if (head !== "" && head !== headBefore)
+      await git(["reset", "-q", "--soft", headBefore]).catch((err: unknown) =>
+        trace(
+          `lean/direct: the first child's commit could not be undone (${(err as Error).message})`,
+        ),
+      );
+    return saveWork(deps.exec, wt, ctx.issue, headBefore).then(
+      () => true,
+      (err: unknown) => {
+        traceWarn(`lean/direct: ${(err as Error).message}`);
+        return false;
+      },
+    );
   }
 
   /** The commit the branch holds, or `""` when git would not say. */
   function readHead(): Promise<string> {
     return deps
       .exec("git", {
-        argv: ["rev-parse", "HEAD"],
+        argv: [...NO_HOOKS, "rev-parse", "HEAD"],
         cwd: wt,
         timeout: 30_000,
         maxBuffer: 1024 * 1024,
@@ -348,23 +334,29 @@ export async function runDirectAttempt(
     ).left();
   }
 
-  // The non-test shape of the child's work, read while the tree still holds it — the only moment a
-  // fall-through can say "test files only" rather than "no source change". After the fold every test
-  // path is reverted and the reading is gone. -1 (unreadable) says nothing and is not recorded.
-  const nonTestAtFold = await changedSource(deps.exec, wt, headBefore, cfg.verify);
-
-  const attempt = await foldTo(headBefore, deps.buildAttempts + 1, true);
+  // The fold of the run's tree: the children's source change, or none.
+  const foldAttempt = async (): Promise<DirectFoldOutcome> =>
+    foldAt(headBefore, await changedSource(deps.exec, wt, headBefore, cfg.verify), true);
+  const giveBack = async (): Promise<boolean> => {
+    traceWarn("lean/direct: the finisher lost the first child's work — putting it back");
+    return restoreWork(deps.exec, wt, ctx.issue, headBefore, ctx.run.branch);
+  };
+  // A finisher cut inside a `git stash` leaves the base, with whatever its test run wrote. One that ended
+  // by itself is taken at its word: it may have moved the change to other files.
+  if (saved && cut && (await lostWork(deps.exec, wt, ctx.issue, headBefore))) await giveBack();
+  let attempt = await foldAttempt();
+  // The same for a finisher that emptied the tree or moved the branch off the base.
+  if (saved && !attempt.report?.files.length && (await giveBack())) {
+    const again = await foldAttempt();
+    if (again.report?.files.length) attempt = again;
+  }
+  folded.cause = attempt.fellCause;
   const fold = attempt.report;
-  if (attempt.fellCause !== undefined) folded.cause = attempt.fellCause;
 
-  if (fold === undefined || fold.files.length === 0)
-    return fell(
-      fold === undefined
-        ? DIRECT_FELL_NO_HEAD
-        : emptyRetried
-          ? `${DIRECT_FELL_EMPTY} (${DIRECT_EMPTY_RETRIED})`
-          : DIRECT_FELL_EMPTY,
-    );
+  if (fold === undefined || fold.files.length === 0) {
+    const empty = fell(fold === undefined ? DIRECT_FELL_NO_HEAD : DIRECT_FELL_EMPTY);
+    return died === undefined ? empty : { ...empty, died };
+  }
 
   let head = await readHead();
   if (!/^[0-9a-f]{40}$/.test(head) || head === headBefore) return fell(DIRECT_FELL_NO_HEAD);
@@ -395,12 +387,8 @@ export async function runDirectAttempt(
   // ONE fix round, bought on the roster's own newly failing tests — the tests that passed at the run's
   // base and fail here — or, when no test changed colour to be named, on the one project tier the base
   // passed and this head failed. Every other red (a failure the base never observed, an `unknown`, a gate
-  // the clock cut, a head with no commit the gate judged) is
-  // disclosed and ships as it always did: a round bought on a red nobody can name is the #2748 lesson.
-  // The purse rule is the step's own: the table billed this visit's child, so a round is worth buying
-  // only while a round is left, and the round is dispatched under the arms the attempt's child carried.
-  // The bound that caps the round is the named constant itself: the mutant that removes the round
-  // (`lib/lean-direct-fix-mutants.ts`) edits this loop's condition and nothing else.
+  // the clock cut, a head with no commit the gate judged) is disclosed and ships as it always did: a
+  // round bought on a red nobody can name is the #2748 lesson. The round is bounded by the named constant.
   for (let round = 0; round < DIRECT_GATE_FIX_ROUNDS; round++) {
     // The cut is read once, here, so a wall refusal has one site: `directGateFixSkip` is handed the answer
     // rather than reading the flag itself, and `gateRoom` is the only other reader of the same two fields.
@@ -408,10 +396,6 @@ export async function runDirectAttempt(
     const skip = directGateFixSkip(verify, cut);
     if (skip !== undefined) {
       if (verify.verdict === "red") trace(`lean/direct: no fix round — the head's gate ${skip}`);
-      break;
-    }
-    if (rows.length >= Math.max(0, deps.maxBuildAttempts - deps.buildAttempts)) {
-      trace("lean/direct: no fix round — the run's build purse has no attempt left");
       break;
     }
     // The gate's clock is the round's room too: a round bought with none left would be a child the run
@@ -424,31 +408,22 @@ export async function runDirectAttempt(
     trace(
       `lean/direct: fix round on ${String(ids.length)} newly failing test(s) at ${head.slice(0, 8)}`,
     );
-    const budget = deps.arm(cfg.buildRow);
-    const result = await deps.dispatch(
-      {
-        role: "developer",
-        prompt: directGateFixPrompt({
-          issue: ctx.issue,
-          worktree: wt,
-          head,
-          ...(cfg.testRunner === undefined ? {} : { testRunner: cfg.testRunner }),
-          ids,
-          truncated: verify.newlyFailingTruncated === true,
-          ...(verify.tierRed === undefined ? {} : { tierRed: verify.tierRed }),
-          reason: verify.reason,
-        }),
-        cwd: wt,
-      },
-      { writeFence: fence, ...budget.opts, extraArgs: ["--no-skills"] },
+    await child(
+      directGateFixPrompt({
+        issue: ctx.issue,
+        worktree: wt,
+        head,
+        ...(cfg.testRunner === undefined ? {} : { testRunner: cfg.testRunner }),
+        ids,
+        truncated: verify.newlyFailingTruncated === true,
+        ...(verify.tierRed === undefined ? {} : { tierRed: verify.tierRed }),
+        reason: verify.reason,
+      }),
     );
-    rows.push(dispatchUsageRow(result));
     // The round's bytes are folded by the step's OWN rule and committed by it — never pushed. Publish is
     // the first push of this branch, and a round that wrote nothing leaves the delivered head as it was.
     // The head is read back from git rather than trusted from the report: the re-gate must be taken AT it.
-    const at = (await foldTo(head, deps.buildAttempts + 1 + rows.length)).report?.files.length
-      ? await readHead()
-      : "";
+    const at = (await foldAt(head, -1)).report?.files.length ? await readHead() : "";
     if (at === "" || at === head) {
       trace("lean/direct: the fix round left no new commit — delivering the attempt's head");
       break;

@@ -257,7 +257,7 @@ export async function runDirectCase(opts: {
     return o;
   };
 
-  // The direct child's hand: it writes what the case says, INTO the worktree, exactly as a real
+  // The direct child's hand: it writes what the case says, INTO the worktree it was given, exactly as a real
   // seat would. The fold below is production code reading that tree.
   const dispatch = async (spec: DispatchSpec): Promise<DispatchResult> => {
     prompts.push(spec.prompt);
@@ -269,9 +269,11 @@ export async function runDirectCase(opts: {
     // written — a seat a ceiling cut short left bytes behind, and the fold's reading of them is
     // part of what these rows ask.
     const stoppedChild = opts.stopFromChild !== undefined && childTurns >= opts.stopFromChild;
-    if (turn.committed !== undefined) commitAsChild(wt, turn.committed);
-    if (turn.writes !== undefined) writeAsChild(wt, turn.writes);
-    for (const argv of turn.git ?? []) spawnGit(wt, ...argv);
+    // A child writes into the tree it was given: the run's own.
+    const at = spec.cwd ?? wt;
+    if (turn.committed !== undefined) commitAsChild(at, turn.committed);
+    if (turn.writes !== undefined) writeAsChild(at, turn.writes);
+    for (const argv of turn.git ?? []) spawnGit(at, ...argv);
     return childReply(turn, stoppedChild ? opts.childStop : undefined);
   };
 

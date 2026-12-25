@@ -22,9 +22,7 @@ import { assertLeanTreeInputs } from "../lean-tree-inputs.ts";
 import { traceWarn } from "../trace.ts";
 import { ensureGitExclude } from "../work-driver-git-exclude.ts";
 import { type ExecFn, worktreePath } from "../worktree.ts";
-import { preserveEnv } from "./specify-git-location.ts";
-import { preserveRefFor, readPreservedKeep, writeBackKeepTree } from "./specify-preserv.ts";
-import { NO_HOOKS, gitQuiet, headIsDescendant, resetWorktreeToBase } from "./specify-reset.ts";
+import { NO_HOOKS, headIsDescendant, resetWorktreeToBase } from "./specify-reset.ts";
 import { type SubmoduleNote, submoduleNoteClause } from "./specify-submodules.ts";
 import { joinNotes } from "./text-fence.ts";
 import { ROSTER_REPORT_FILE } from "./verify-roster-command.ts";
@@ -32,31 +30,6 @@ import { ROSTER_REPORT_FILE } from "./verify-roster-command.ts";
 /** The worktree directory name for one issue's specify step. */
 function specifyWorktreeName(issue: number): string {
   return `lean-${issue}`;
-}
-
-/**
- * The keep of `wt` that belongs to THIS run: the same read as `readPreservedKeep`, plus the one
- * fact that makes it safe to put on a tree — its parent is the run's base. A keep whose parent is
- * some other commit descends from a different run's history, and writing it back would graft that
- * history's bytes onto this run and make the fold commit them; such a keep is dropped and the
- * re-entry proceeds at the base, which is what an unkept tree means anyway.
- */
-async function readPreservedKeepForBase(
-  exec: ExecFn,
-  wt: string,
-  baseSha: string,
-): Promise<string | undefined> {
-  // The scrubbed env, the same one the keep's writer and reader run under: an inherited location
-  // variable here would read some other repository's keep onto this tree.
-  const env = preserveEnv(undefined);
-  const sha = await readPreservedKeep(exec, wt, env);
-  if (sha === undefined) return undefined;
-  const parent = (
-    (await gitQuiet(exec, wt, ["rev-parse", `${sha}^`], { env, timeout: 30_000 }))?.stdout ?? ""
-  ).trim();
-  if (parent === baseSha) return sha;
-  await gitQuiet(exec, wt, ["update-ref", "-d", preserveRefFor(wt)], { env });
-  return undefined;
 }
 
 /** The worktree path for one issue, derived rather than remembered. */
@@ -197,14 +170,8 @@ export async function ensureSpecifyWorktreeWithProvision(
     fromRef: string;
     branch: string;
     allowAheadOfBase?: boolean;
-    /** Keep what the dispatches of a killed visit left uncommitted before the reset takes it: the
-     *  visit that died never folded its bytes, so the reset that puts the re-entered tree at the base
-     *  is their last moment. Production is `preserveUncommitted` (`lean/specify-preserv.ts`), which
-     *  commits them to a keep ref the reset cannot reach. THIS SEAM IS THE WHOLE PROTOCOL: when it is
-     *  absent, nothing here reads, writes or applies a keep — a caller without it (a continue-pr
-     *  provisioning) must not have a keep of some earlier direct visit applied to its tree. A keep
-     *  that cannot be written or read back throws — never discards. */
-    preserveUncommitted?: (wt: string) => Promise<void> | void;
+    /** Called on a leftover tree once it is proven the run's own, before the reset takes what it holds. */
+    beforeReset?: (wt: string) => Promise<void>;
     /** Threaded to the reset's submodule re-initialisation; observation only, never a product call. */
     beforeSubmoduleInit?: (wt: string) => void | Promise<void>;
   },
@@ -222,16 +189,7 @@ export async function ensureSpecifyWorktreeWithProvision(
       branch: opts.branch,
       allowAheadOfBase: opts.allowAheadOfBase,
     });
-    // Before the reset, while the bytes are still there: a visit the kill cut never folded, and this
-    // reset is the last moment its uncommitted work can be kept — it goes to a keep commit no reset
-    // reaches (`preserveUncommitted`, `lean/specify-preserv.ts`), and the bytes ride back onto the
-    // tree below, where the visit's own fold commits them like any child's. The read and the write
-    // are gated on the SAME seam as the write: a keep protocol is a conversation with one caller, and
-    // a stale keep must never be applied to a provisioning that never asked for one.
-    const preserve = opts.preserveUncommitted;
-    if (preserve !== undefined) await preserve(wt);
-    const kept =
-      preserve === undefined ? undefined : await readPreservedKeepForBase(exec, wt, opts.fromRef);
+    await opts.beforeReset?.(wt);
     // The reset cleans WITHOUT exemptions — `clean -fdx` takes the dependency links AND the submodule
     // contents — and provisioning rebuilds the links. One code path for a created and a leftover tree.
     const notes = await resetWorktreeToBase(
@@ -242,12 +200,6 @@ export async function ensureSpecifyWorktreeWithProvision(
       opts.beforeSubmoduleInit,
     );
     const provision = await provisionWorktree(exec, opts.repoRoot, wt);
-    // The kept bytes come back as the tree's own uncommitted work: `checkout -f -B <base>` moved the
-    // branch, and the fold that runs next reads the TREE — it diffs against the base and commits
-    // whatever the tree holds. Restoring the keep here (checkout of the keep's tree, no commit) puts
-    // the bytes back exactly where that fold reads them, and the keep's own commit stays on its ref
-    // as the proof until the fold's commit supersedes it on the branch.
-    if (kept !== undefined) await writeBackKeepTree(exec, wt, kept, opts.fromRef);
     return { wt, linked: provision.linked, ...problemOf(provision, notes, wt) };
   }
   const name = specifyWorktreeName(opts.issue);
