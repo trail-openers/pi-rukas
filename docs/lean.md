@@ -818,6 +818,15 @@ its body re-attested. The push remains `--force-with-lease=<branch>:<sha read be
 forge was asked>`, so a move in that window is refused by the lease rather than
 overwritten.
 
+A PR that will carry the pushed head is a draft before the push. If it is ready, `publish`
+sets it back to draft and reads it back first, so a repository that merges by itself never
+sees an unreviewed head on a ready PR. If the forge refuses, or does not report a draft,
+nothing is pushed and the run is handed back. The same goes for a list of open PRs that
+cannot be read, also when origin does not hold the branch yet, and for a branch that more
+than one open PR stands on, since the push would reach them all. The state is read once more
+after the push, for a PR that was opened or marked ready in between. Pinned by
+`test-lean-publish-draft-before-push.ts`.
+
 Each side of the comparison fails closed on its own: a record missing `publishedHead` or
 `prUrl`, a forge listing two unsettled rows, a row whose url or head branch is not this
 run's, and a head that does not descend from origin's all keep the old refusal. So does

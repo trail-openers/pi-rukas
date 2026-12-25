@@ -60,9 +60,8 @@ export async function reusedDraftState(
       `could not put the reused PR #${found.number} back to draft: ${(err as Error)?.message ?? String(err)}`,
     );
   });
-  // A `prDraft` that returned without throwing is a CLAIM, not an observation: the head is already pushed, so
-  // a forge that accepted the call and left the PR READY hands back `ok` with a mergeable PR behind
-  // unverified bytes. Read it back; only `isDraft === true` continues.
+  // A `prDraft` that returned without throwing is a CLAIM, not an observation: a forge can accept the call
+  // and leave the PR READY, mergeable over unverified bytes. Read it back; only `isDraft === true` continues.
   let why: string | undefined;
   const after = await f
     .prView(found.number)

@@ -123,3 +123,10 @@ Unknown:
 - why: issue #3137. A certified run whose PR lacked only an approval was handed back as a failed verify.
 - tests: `test-lean-ci-blocked.ts` (the evidence), `test-lean-blocked-pr-state.ts` (the whole run).
 - docs: docs/lean.md, docs/headless.md.
+
+## [2026-12-25] publish sets a ready pull request back to draft before it pushes | trail-openers/pi-rukas work-lean
+
+- what: `publish` drafts the open PR its push will land on, and reads it back as a draft, before the push. If that fails, or the open PRs cannot be listed, nothing is pushed. `pushLeaseTarget` returns the PR it cleared, so a PR the rewrite check refuses is never touched. The check after the push stays.
+- why: issue #3138. The push went first, so an unreviewed head stood on a ready PR until the draft call, and stayed there if that call failed.
+- tests: `test-lean-publish-draft-before-push.ts` compares the whole order of forge calls and push, with the refusals.
+- docs: docs/lean.md (republishing to the run's own PR).
