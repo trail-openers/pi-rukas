@@ -152,7 +152,10 @@ const row = (issue: number, isDraft: boolean, url = OWN_URL) =>
       r.threw instanceof PublishInfraError && c.why.test(r.threw.message),
       `(c) ${c.label}: the refusal says why (got ${r.threw?.name}: ${r.threw?.message})`,
     );
-    assert(tip === r.priorHead, `(c) ${c.label}: origin still holds the previous head`);
+    assert(
+      tip === r.priorHead && !/pushed|on origin/.test(r.threw?.message ?? ""),
+      `(c) ${c.label}: origin still holds the previous head, and nothing claims a push`,
+    );
   }
 }
 

@@ -123,26 +123,30 @@ function assert(cond: boolean, msg: string): void {
   );
 }
 
-// ------------- (n2) a prDraft that left the PR ready is caught by reading it back
+// ------------- (n2) a refusal AFTER the push says that the push landed
 //
-// The push has already landed when `prDraft` runs, so a forge that accepted the
-// call and changed nothing would hand the engine an `ok` outcome with a mergeable
-// PR standing behind bytes nothing verified. The step reads the PR back and
-// refuses unless the forge reports `isDraft === true`.
+// The PR is a draft when the step looks, so the push goes; it is marked ready while the
+// push runs, and the forge then accepts `prDraft` and changes nothing. The step reads
+// the PR back and refuses, and by then the head is on origin: a message that left that
+// out would send the next run looking in the wrong place.
 {
-  const ready = fakePr(95, "https://forge.example/pull/95", "lean/issue-432", false);
+  const pr = fakePr(95, "https://forge.example/pull/95", "lean/issue-432", true);
   const r = await runPublish({
     issue: 432,
     noPush: true,
-    openPrs: [ready],
+    openPrs: [pr],
     afterDraft: { 95: false },
+    execOver: (_cmd, opts) => {
+      if (opts?.argv?.includes("push") === true) pr.isDraft = false;
+      return undefined;
+    },
   });
   assert(
     r.threw instanceof PublishInfraError && /does not report itself a draft/.test(r.threw.message),
     `(n2) a prDraft that left the PR ready is a refusal, not an ok (got ${r.threw?.name}: ${r.threw?.message})`,
   );
   assert(
-    r.threw?.message.includes("pushed ") === true,
+    r.threw?.message.startsWith(`pushed ${r.head.slice(0, 12)} to lean/issue-432, but `) === true,
     `(n2) the refusal says the push landed (${r.threw?.message})`,
   );
   assert(
