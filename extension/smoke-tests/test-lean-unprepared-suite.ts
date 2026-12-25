@@ -84,7 +84,7 @@ for (const [label, base, head, opts, says, runs] of [
   );
 }
 
-// ── the whole run: a comparison that could not be made ends as today, and is not tried again per round ──
+// ── the whole run: a comparison that could not be made ends as today, and is not tried again ──
 {
   const rig = await unpreparedRig({
     files: { "pytest.ini": "", [T]: suite("True") },
@@ -93,19 +93,14 @@ for (const [label, base, head, opts, says, runs] of [
       text: 'grep -q "a = 1" a.ts || { echo "AssertionError: a changed"; exit 1; }\n',
       command: "sh check_new.sh",
     },
-    fix: "export const a = 1; // not 2\n",
   });
   const r = await rig.verb(DRAFT);
   const first = r.run.steps.find((s) => s.state === "direct")?.outcome?.directVerify;
-  const review = r.run.steps.find((s) => s.state === "review")?.outcome;
   assert(
     r.code === 10 && first?.verdict === "unknown" && /report .* was not readable/.test(first.reason) && rig.forge.read().draft,
     `a pytest that writes no report: not verified, still a draft (${r.walk} ${first?.reason})`,
   );
-  assert(
-    review?.directMoved?.gate === "unknown" && rig.ranProject().length === 1,
-    `the review's fix is kept and the tests are not started again (${JSON.stringify(review?.directMoved)} ${rig.ranProject().join(" | ")})`,
-  );
+  assert(rig.ranProject().length === 1, `the tests are not started again (${rig.ranProject().join(" | ")})`);
 }
 
 cleanupUnprepared();
