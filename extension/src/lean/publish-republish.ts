@@ -60,6 +60,11 @@ const isSettled = (s: unknown) => typeof s === "string" && SETTLED_STATES.includ
  * read. `own` is what the run's newest DECIDED `publish` recorded (`ownPublishRecord`),
  * and `undefined` — a first publish, a publish that never decided — means no exemption
  * is even considered.
+ *
+ * `standing` is the open PR that will carry the pushed head, out of the same list the
+ * refusal was decided on, so the caller drafts only a PR this check has cleared. A branch
+ * origin does not hold is listed too: a forge can keep a PR open without its branch, and a
+ * list that cannot be read stops the push.
  */
 export async function pushLeaseTarget(
   deps: PublishDeps,
@@ -69,17 +74,19 @@ export async function pushLeaseTarget(
   branch: string,
   readRemote: () => Promise<string | undefined>,
   own: OwnPublishRecord | undefined,
-): Promise<string> {
+): Promise<{ remote: string; standing?: NormalizedPullRequest }> {
   // The ref is read first and the forge is asked second, so the lease is bound to
   // the value the forge check was about. A move after this read fails the lease
   // at push time, which is the window the lease exists to close.
   const remote = (await readRemote()) ?? "";
-  if (remote === "" || remote === head) return remote;
+  if (remote === head) return { remote };
   // Not having looked is no licence to rewrite a branch somebody may be reading.
   const unsettled = (await listOpenPrs(f, branch)).filter((pr) => !isSettled(pr.state));
+  const cleared = { remote, standing: unsettled.find((pr) => pr.headRefName === branch) };
+  if (remote === "") return cleared;
   // The forge is asked on the exempt arm too — the row's identity is READ, never
-  // inferred from the record, and this is the same list `openPr` reuses below.
-  if (await ownOpenPrExemption(deps, wt, branch, head, remote, own, unsettled)) return remote;
+  // inferred from the record.
+  if (await ownOpenPrExemption(deps, wt, branch, head, remote, own, unsettled)) return cleared;
   // The refusal is byte-identical on every arm: with no record to compare against, or
   // with a row that is not this run's own.
   const blocking = unsettled[0];
@@ -87,7 +94,7 @@ export async function pushLeaseTarget(
     throw new PublishInfraError(
       `refusing to rewrite ${branch}: the forge returned an unsettled PR row (${blocking.url || "(no URL returned)"})`,
     );
-  return remote;
+  return cleared;
 }
 
 /**

@@ -17,7 +17,9 @@
  *      reading origin again, never by parsing porcelain. The one unsettled row this
  *      run opened itself may be exempted, but only against all three reads at once
  *      (origin's ref, this run's own step log, and the forge's rows), in
- *      `publish-republish.ts`.
+ *      `publish-republish.ts`. A PR already open on the branch is a draft, read back
+ *      as one, BEFORE the push: a ready one would carry a head nobody has reviewed,
+ *      and a repository that merges by itself could merge it.
  *   5. the forge is asked for an OPEN PR on the branch FIRST and only then told to
  *      create one. A `prList` that throws aborts the step: creating without looking
  *      is how a resumed run opens a second PR for the same work.
@@ -125,11 +127,6 @@ async function remoteBranchSha(
  * --porcelain` prints a fast-forward UNBRACKETED (`abc..def`), so flag regexes have
  * been observed reporting a landed push as "no success flag", and a rejection exits 0.
  * Origin decides; the porcelain travels only as a diagnostic.
- *
- * The ref name is checked with the driver's own `netRefProblem` BEFORE the command
- * line: `branch` is state-file data, and `assertSafeRef` only says it is a legal git
- * name — `+x`, `a:b` and `-f` all are, and git parses them as a refspec, a force, or
- * an option.
  */
 async function pushHead(
   deps: PublishDeps,
@@ -138,8 +135,6 @@ async function pushHead(
   branch: string,
   remote: string,
 ): Promise<void> {
-  const unsafe = netRefProblem(`refs/heads/${branch}`);
-  if (unsafe !== undefined) throw new PublishInfraError(`refusing to push ${branch}: ${unsafe}`);
   const ran = await deps
     .exec("git", {
       argv: [
@@ -277,7 +272,7 @@ export async function publishOutcome(ctx: HandlerCtx, deps: PublishDeps): Promis
   // The record of the run's OWN last push (its newest DECIDED publish) travels to the
   // lease check as data: the exemption it can grant is read against origin, the step
   // log and the forge's row list together, never from this record alone.
-  const remote = await pushLeaseTarget(
+  const { remote, standing } = await pushLeaseTarget(
     deps,
     f,
     wt,
@@ -287,7 +282,15 @@ export async function publishOutcome(ctx: HandlerCtx, deps: PublishDeps): Promis
     ownPublishRecord(ctx.steps),
   );
   const wrote = remote !== head;
-  if (wrote) await pushHead(deps, wt, head, branch, remote);
+  if (wrote) {
+    // `branch` is state-file data, and `assertSafeRef` admits names a network git call
+    // will not take. Checked before the PR is touched, so a refused push changes nothing.
+    const unsafe = netRefProblem(`refs/heads/${branch}`);
+    if (unsafe !== undefined) throw new PublishInfraError(`refusing to push ${branch}: ${unsafe}`);
+    // `openPr` asks again after the push: a PR can be opened or marked ready in between.
+    if (standing !== undefined) await reusedDraftState(f, standing, draft);
+    await pushHead(deps, wt, head, branch, remote);
+  }
   // From here on the head is OUTSIDE the clone. Every refusal below is a
   // handback over a pushed branch, so it says so — an error that reads only
   // "could not open the PR" hides the one fact the operator needs first. When
