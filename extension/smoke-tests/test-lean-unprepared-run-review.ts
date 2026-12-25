@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 /**
  * `work-lean --unprepared draft` end to end, in a repository with no verify settings (#2676): the
- * resumes, the review's own fix loop and a withheld report.
+ * run and its resumes.
  */
 import { saveRun } from "../src/lean/state.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
@@ -59,47 +59,6 @@ const { assert, failures } = makeAssert();
   assert(
     rig.prompts().length >= 4 && !rig.prompts().some((p) => /one test file with/.test(p)),
     `resumed with detection on: no child is told of a detected runner (${rig.prompts().length} prompts)`,
-  );
-}
-
-// ── the review's own fix loop: its gate reads the same "nothing configured", and the draft stays one ───
-{
-  const rig = await unpreparedRig({
-    finding: {
-      check: "check_new.sh",
-      text: 'grep -q "a = 1" a.ts || { echo "AssertionError: a changed"; exit 1; }\n',
-      command: "sh check_new.sh",
-    },
-    fix: "export const a = 1; // not 2\n",
-  });
-  const r = await rig.verb([...DRAFT, "--merge", "allowed"]);
-  const f = rig.forge.read();
-  const review = r.run.steps.find((s) => s.state === "review")?.outcome;
-  assert(
-    r.code === 10 && review?.directMoved?.gate === "unknown" && f.draft && !f.merged,
-    `a proven regression is fixed on an unprepared run, and the gate grades neither head (${r.walk} ${review?.reason} ${JSON.stringify(review?.directMoved)})`,
-  );
-  assert(
-    !CLAIM.test(published(f, r.issue)) && f.comments[0]?.includes(SENTENCE) === true && rig.ranProject().length === 0,
-    `the fixed draft's report claims no pass (${f.comments.join()})`,
-  );
-}
-
-// ── a report whose words may not be published still says the run was not verified ──────────────────────
-for (const channel of ["forge", "host"]) {
-  const rig = await unpreparedRig({
-    finding: {
-      check: "check_new.sh",
-      text: 'grep -q "a = 1" a.ts || { echo "AssertionError: a changed"; exit 1; }\n',
-      command: "sh check_new.sh",
-      claim: "it broke at 10.20.30.40",
-    },
-  });
-  const r = await rig.verb(DRAFT, { PI_ENSEMBLE_HANDOFF_CHANNEL: channel });
-  const text = rig.forge.read().comments[0] ?? (r.issue.handoff as { body?: string })?.body ?? "";
-  assert(
-    /part of the report was withheld by the public-text check/i.test(text) && text.includes(SENTENCE) && !text.includes("10.20.30.40"),
-    `${channel}: a withheld report keeps the sentence (${text})`,
   );
 }
 

@@ -89,7 +89,7 @@ export function fixerDependentRefKeys(branch: string, baseRef = "main"): Set<str
 
 /**
  * The dependent set of a run, from what the run itself recorded: the one place the base is read,
- * so the reviewer's bracket, the witness bracket and the fix loop watch the same refs a step later.
+ * so the reviewer's bracket and the witness bracket watch the same refs a step later.
  * `baseRef` is the ref the seed read the frozen base from (`lean/seed.ts`) — always `origin/<name>`,
  * the `--base` branch for a stacked run; a run whose record carries none (one written before the
  * pair existed) keeps the default: main.

@@ -23,7 +23,7 @@ export const compactPassedNothing = (r: {
 }): boolean =>
   r.passed === undefined ? r.failed >= Math.min(r.total, ROSTER_NAMES_CAP) : r.passed === 0;
 
-/** Why the gate is `unknown` over such a roster. No count: the fix loop compares it word for word. */
+/** Why the gate is `unknown` over such a roster. No count: the reason is the same whatever the roster holds. */
 export const ROSTER_NO_PASS =
   "not one test of the project roster passed at head, so it proves nothing about the head, even where the base failed the same tests";
 

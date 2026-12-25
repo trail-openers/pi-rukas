@@ -72,15 +72,3 @@ export function directProofClock(
   };
   return { stopped, arm, ended: () => ended };
 }
-
-/** `send`, its arguments untouched, unless the stop is past as it is called: then a throw naming it. */
-export function unlessStopped<A extends unknown[], R>(
-  stopped: DirectProofClock["stopped"],
-  send: (...args: A) => Promise<R>,
-): (...args: A) => Promise<R> {
-  return async (...args) => {
-    const late = stopped();
-    if (late !== undefined) throw new Error(late);
-    return send(...args);
-  };
-}

@@ -27,8 +27,6 @@ import {
 } from "./lean-direct-fields.ts";
 import { leanDirectLandEnabled } from "./lean-direct-land-switch.ts";
 import { certifiedHead } from "./lean-direct-land.ts";
-import type { ProofFixFacts } from "./lean-direct-proof-fix.ts";
-import { blockingOf, isBlockingSeverity } from "./lean-direct-proof-fix.ts";
 import type { ProofFinding, ProofVerdict } from "./lean-direct-proof-review-checks.ts";
 import { directProofReview } from "./lean-direct-proof-review.ts";
 import type { PrReadBack } from "./lean-pr-read-back.ts";
@@ -51,7 +49,6 @@ export interface ProofFacts {
   origin?: string;
   refMoved?: true;
   judged?: readonly { finding: ProofFinding; verdict: ProofVerdict }[];
-  fix?: ProofFixFacts;
   /** The review read every finding to its end. */
   complete?: true;
   /**
@@ -159,31 +156,29 @@ export async function gatherCertificate(
   // (#3041), the same field `landableHead` names for the land readers. A direct run's head still
   // comes from its delivered step alone; the two heads never coexist on one log.
   const runHead = direct?.directHead ?? newestDecided(ctx.steps, "ready")?.outcome?.adoptedHead;
-  const { fix, judged = [] } = facts;
-  const head = shaOrNull(fix?.head ?? facts.head);
-  // The direct record is about the direct head alone. Once an accepted round moved the head, only the
-  // loop's own reading is about these bytes, and without one there is none. An adopted run brings no
+  const { judged = [] } = facts;
+  const head = shaOrNull(facts.head);
+  // The direct record is about the direct head alone. An adopted run brings no
   // direct record at all: what it has is the gate this review EXECUTED over the head it judged
   // (`facts.gateRun`, #3041), and a head no gate of the run executed over stays withheld — the
   // certificate's evidence is the run's own, never the caller's.
-  const moved = fix !== undefined && fix.head !== facts.head;
   // A `direct` step's record answers first, even when it is null — a present-but-null record is
   // unreadable, not absent; only a run with no direct step reaches for the adopted gate reading.
-  const read = recordOf(moved ? fix.gate : direct ? direct.directVerify : facts.gateRun);
+  const read = recordOf(direct ? direct.directVerify : facts.gateRun);
   const gate = read === "unreadable" ? undefined : read;
   const git = (cwd: string, argv: string[]) => gitQuiet(deps.exec, cwd, argv);
   const worktree = await git(specifyWorktreePath(repoRoot, issue), ["rev-parse", "HEAD"]);
   const range = ["diff", "--name-only", "--no-renames", "-z", ctx.run.baseSha, head ?? ""];
   const touched = head === null ? undefined : await git(repoRoot, range);
   const severe = judged.filter((j) => isBlockingSeverity(j.finding));
-  const blocking = fix?.remaining ?? blockingOf(judged).length;
+  const blocking = blockingOf(judged).length;
   return certify({
     head,
     gate: {
-      from: moved ? "fix-loop" : "direct",
+      from: "direct",
       head: shaOrNull(gate?.verifiedHead),
       verdict: read === "unreadable" ? read : (gate?.verdict ?? "absent"),
-      cut: gate?.wallCut === true || fix?.gate?.cut === true,
+      cut: gate?.wallCut === true,
       certifySwitchedOff: !leanDirectCertifyEnabled(),
       legSeconds: gate?.legSeconds ?? null,
       roster: gate?.roster ?? null,
@@ -195,12 +190,13 @@ export async function gatherCertificate(
       complete: facts.complete === true,
       refMoved: facts.refMoved === true,
       blocking,
-      unfixed: fix?.unfixed ?? 0,
-      disputed: fix?.disputed ?? 0,
+      // No repair loop runs, so nothing is unfixed or disputed and no witness is asked for.
+      unfixed: 0,
+      disputed: 0,
       unproven: severe.filter((j) => !j.verdict.proven || j.verdict.regression === undefined)
         .length,
       refused: judged.filter((j) => j.verdict.refused === true).length,
-      witnesses: fix?.witnesses ?? null,
+      witnesses: null,
     },
     autoMerge: facts.autoMerge ?? null,
     authorAllowed: null,
@@ -211,11 +207,27 @@ export async function gatherCertificate(
       gate: shaOrNull(gate?.verifiedHead),
       reviewed: shaOrNull(facts.head),
       published: shaOrNull(newestDecided(ctx.steps, "publish")?.outcome?.publishedHead),
-      origin: shaOrNull(fix?.origin ?? facts.origin),
+      origin: shaOrNull(facts.origin),
       worktree: shaOrNull(worktree?.stdout.trim()),
       pr: null,
     },
   });
+}
+
+const BLOCKING_SEVERITIES: readonly string[] = ["CRITICAL", "HIGH"];
+
+/** Whether a finding is one that can block at all. */
+const isBlockingSeverity = (f: ProofFinding): boolean => BLOCKING_SEVERITIES.includes(f.severity);
+
+/** The findings that block: HIGH or above, red at the head and green at the base. */
+function blockingOf(
+  judged: readonly { finding: ProofFinding; verdict: ProofVerdict }[],
+): ProofFinding[] {
+  return judged
+    .filter(
+      (j) => j.verdict.proven && j.verdict.regression === true && isBlockingSeverity(j.finding),
+    )
+    .map((j) => j.finding);
 }
 
 /** The spec's criteria against the gate's two maps. */

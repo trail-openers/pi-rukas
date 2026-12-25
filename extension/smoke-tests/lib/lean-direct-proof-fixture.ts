@@ -92,8 +92,8 @@ function assertDivergable(repoRoot: string): void {
   });
   if (r.status !== 0)
     throw new Error(
-      "direct(): divergeMain needs a base with a parent commit — run with the green suite,"
-        + " or have `arrange` commit one to the base first",
+      "direct(): divergeMain needs a base with a parent commit — run with the green suite," +
+        " or have `arrange` commit one to the base first",
     );
 }
 
@@ -102,9 +102,8 @@ export async function direct(
   over: Partial<ReviewDeps> = {},
   arrange: (repoRoot: string) => void = () => {},
   onCtx: (ctx: ReturnType<typeof ctxFor>) => void = () => {},
-  /** More env for the step; the shipped default leaves the fix loop off, so these rows are #2741's
-   *  arm. A row that wants the loop passes `ON` (the literal `1`) here. */
-  env2: Record<string, string | undefined> = { PI_ENSEMBLE_LEAN_DIRECT_PROOF_FIX: undefined },
+  /** More env for the step. */
+  env2: Record<string, string | undefined> = {},
   /** What runs the review step; an engine row drives the whole run around it. */
   step: typeof runStep = runStep,
   suite: "green" | "none" = "green",
@@ -204,10 +203,7 @@ export async function direct(
         },
         ...over,
       });
-      return step(
-        ctx,
-        green ? { ...stubs, loadConfig: withGreenSuite(stubs.loadConfig) } : stubs,
-      );
+      return step(ctx, green ? { ...stubs, loadConfig: withGreenSuite(stubs.loadConfig) } : stubs);
     },
   );
   const leftovers = readdirSync(path.join(repoRoot, ".worktrees")).filter((n) => n !== "lean-7");

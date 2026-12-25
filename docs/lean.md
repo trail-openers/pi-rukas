@@ -546,7 +546,7 @@ bounded by the outer wall alone. Sources: `extension/src/request-stall-policy.ts
 
 **The review step's own clock.** Every lever above bounds ONE CHILD; the `review` step also bounds
 ITSELF, because it buys one proof reviewer, the checks the driver runs for it (three runs at the head,
-one at the base), and, only with `PI_ENSEMBLE_LEAN_DIRECT_PROOF_FIX=1`, the proof-fix loop's rounds.
+one at the base).
 Its bound is `budgets.review.minutes` (the same row the children are armed from), and its stop line is
 the handoff allowance (`PI_ENSEMBLE_HANDOFF_TIMEOUT_MS`) plus the 30 s a child needs
 (`lean-direct-proof-clock.ts`): publish has already run, so nothing else is held back. The clock is
@@ -775,9 +775,9 @@ the run drops it and changes nothing else.
 | `withheldOnlyByUnproven` | withheld, and an unproven HIGH or CRITICAL finding is the only cause |
 | `causes` | every reason it is withheld, empty on a certified head; the closed list is `CERTIFICATE_CAUSES` in `lean-direct-certificate.ts` |
 | `head`, `shas`, `shasEqual` | the delivered head, and the seven commits that have to be one: `direct`, `gate`, `reviewed`, `published`, `origin`, `worktree`, `pr`. `null` is a commit nobody read |
-| `gate` | the gate reading: `from` the `direct` step or the `fix-loop`, the `head` it was taken at, the verdict (`unreadable`: a record the state loader would refuse), whether the clock cut it, whether `PI_ENSEMBLE_LEAN_DIRECT_CERTIFY=0` kept it from certifying (`certifySwitchedOff`), seconds per leg, and the suite's numbers. The direct step's reading is evidence about the direct head only, so a head the fix loop moved carries the loop's own |
+| `gate` | the gate reading: `from`, always the `direct` step (`fix-loop` appears only in certificates an older release wrote), the `head` it was taken at, the verdict (`unreadable`: a record the state loader would refuse), whether the clock cut it, whether `PI_ENSEMBLE_LEAN_DIRECT_CERTIFY=0` kept it from certifying (`certifySwitchedOff`), seconds per leg, and the suite's numbers. The direct step's reading is evidence about the direct head only |
 | `criteria` | each `command` criterion as `passed`, `not-run` or `unrecorded`, and how many are `manual` or `test` |
-| `review` | completeness, the HIGH/CRITICAL regressions left, unfixed and disputed, the unproven HIGH/CRITICAL findings, the refused checks, and the witnesses (`null`: nobody was asked for one) |
+| `review` | completeness, the HIGH/CRITICAL regressions left, the unproven HIGH/CRITICAL findings, the refused checks, and the `unfixed`, `disputed` and `witnesses` counts (no repair loop runs, so these are `0`, `0` and `null`) |
 | `autoMerge`, `authorAllowed`, `gateFiles` | the grant at the base, the merge author, and the gate files `base..head` touches |
 
 `shas.pr` and `authorAllowed` are always `null`: reading them takes a forge call this step does
@@ -788,16 +788,15 @@ each run's newest `review` step on a run whose `direct` step `delivered`;
 one without the field counts as not certified.
 
 **The moved head.** On a direct-only run the `review` step also saves `directMoved` when the branch is
-no longer at the direct head: the `head` it moved to, and `gate`, the fix loop's own reading, when
-it was taken at that head. The handback reads it, so it never tells the direct gate's green as one
+no longer at the direct head: the `head` it moved to, and `gate`, a reading taken at that head when one
+was recorded (only states an older release wrote carry one). The handback reads it, so it never tells the direct gate's green as one
 about a head that gate did not read. Where origin was read, origin's head decides, and the recorded
 reading counts only for that very head. **Rollback:** a run that died mid-review after a move cannot be
 resumed by a binary older than this field; that binary refuses to load the run.
 
-**The handback's head.** A handback reads origin's branch once, after any proof-fix round that pushed, and
+**The handback's head.** A handback reads origin's branch once and
 records the head origin holds as `shippedHead` with `shippedVerified: false`. Nothing vouches for
-a head a review did not complete on, and nothing is rewound: a proof-fix round's commits stay on origin,
-named as unverified. The host's reading of the same fact is `issues[].gates.handback.verified`, a
+a head a review did not complete on, and nothing is rewound: such a head stays on origin, named as unverified. The host's reading of the same fact is `issues[].gates.handback.verified`, a
 `boolean | null` whose `null` means the projection has no answer (`work-lean-gates.ts`), present only
 when `features.leanGates` is reported ([headless.md](headless.md)).
 

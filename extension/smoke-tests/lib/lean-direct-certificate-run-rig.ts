@@ -3,7 +3,7 @@ import type { DirectCertificate } from "../../src/lean-direct-certificate.ts";
 import { defaultConfig } from "../../src/lean/config.ts";
 import { type Criterion, renderPiSpec } from "../../src/lean/spec.ts";
 import { put } from "./lean-build-fixture.ts";
-import { ADD, GUARD_CHECK, ON, children } from "./lean-direct-proof-fix-fixture.ts";
+import { ADD, GUARD_CHECK, children } from "./lean-direct-proof-fix-fixture.ts";
 import { REGRESSION_CHECK, SUBTRACT_CHECK, direct, reviewer } from "./lean-direct-proof-fixture.ts";
 import { makeAssert } from "./lean-engine-fixtures.ts";
 
@@ -43,11 +43,9 @@ export interface Case {
   checks?: Record<string, string>;
   findings?: string;
   fixers?: Fixer[];
-  witnesses?: Fixer[];
   over?: Over;
   onCtx?: (ctx: Ctx) => void;
   body?: string;
-  fix?: boolean;
   reply?: object;
   step?: Step;
 }
@@ -57,7 +55,6 @@ export const run = (c: Case = {}) =>
       reviewer(c.checks ?? {}, [c.findings, DONE].filter(Boolean).join("\n"), c.reply),
       c.fixers ?? [],
       [],
-      c.witnesses,
     ),
     {
       fetchIssueBody: async () => c.body ?? TEST_ONLY,
@@ -66,7 +63,7 @@ export const run = (c: Case = {}) =>
     },
     () => {},
     c.onCtx ?? gated(),
-    c.fix === false ? { PI_ENSEMBLE_LEAN_DIRECT_PROOF_FIX: "0" } : ON,
+    {},
     c.step,
   );
 export const certOf = (r: Awaited<ReturnType<typeof run>>): DirectCertificate | undefined =>

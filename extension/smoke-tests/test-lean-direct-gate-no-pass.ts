@@ -92,7 +92,7 @@ const NAMES_IT = /not one test of the project roster passed at head/;
   assert(v.projectRoster?.total === 32, "(32/32 red at both) the roster is still recorded");
   assert(
     v.redAtHead === undefined,
-    "(32/32 red at both) it is not a red at head the fix loop must reject",
+    "(32/32 red at both) it is not a red at head",
   );
 }
 // One passing test, the rest red at both: as today, green.
@@ -135,33 +135,6 @@ const NAMES_IT = /not one test of the project roster passed at head/;
   assert(
     one.verdict === "green",
     `(tier red at both, 1 passing) green as today (${one.verdict}: ${one.reason})`,
-  );
-}
-
-// The fix loop compares two no-pass readings: one more failing test is not another reason, and an added
-// tier failure the roster's ids cannot see rejects the round.
-{
-  const { gateProblem } = await import("../src/lean-direct-proof-fix-gate.ts");
-  const before = await gate({ status: "roster", record: record([], names(32)) });
-  const after = await gate({ status: "roster", record: record([], names(33)) });
-  assert(
-    gateProblem(before, after) === undefined,
-    `(fix loop, no ids) 33 failing after 32 is the same reason (${gateProblem(before, after) ?? "ok"})`,
-  );
-  const ids = (n: number) => ({ failed: names(n), criteria: [] });
-  const was = { ...before, ids: ids(32) };
-  assert(
-    gateProblem(was, { ...before, ids: ids(32) }) === undefined,
-    "(fix loop, ids) the same no-pass reading is accepted",
-  );
-  const tier = {
-    ...before,
-    reason: `${before.reason} | verify.fast: killed after 60 s`,
-    ids: ids(32),
-  };
-  assert(
-    /for another reason than its roster's/.test(gateProblem(was, tier) ?? ""),
-    `(fix loop, ids) an added tier failure rejects the round (${gateProblem(was, tier) ?? "accepted"})`,
   );
 }
 

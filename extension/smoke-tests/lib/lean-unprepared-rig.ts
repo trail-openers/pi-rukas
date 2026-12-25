@@ -83,7 +83,8 @@ export async function unpreparedRig(opts: {
   const { check = "", text = "", command = "", claim = "it broke" } = opts.finding ?? {};
   writeFileSync(path.join(bin, "check"), text);
   writeFileSync(path.join(bin, "fix"), opts.fix ?? "");
-  const said = opts.finding === undefined ? "" : `FINDING: HIGH | ${check} | ${command} | ${claim}\n`;
+  const said =
+    opts.finding === undefined ? "" : `FINDING: HIGH | ${check} | ${command} | ${claim}\n`;
   writeFileSync(path.join(bin, "reply"), `${e2eAgentEndLine(`${said}REVIEW: DONE`)}\n`);
   const witness = "FINDING: HIGH | witness_new.sh | sh witness_new.sh | it has the 2\nREVIEW: DONE";
   writeFileSync(path.join(bin, "witness"), `${e2eAgentEndLine(witness)}\n`);
@@ -117,7 +118,9 @@ export async function unpreparedRig(opts: {
   chmodSync(pi, 0o755);
   const lines = (file: string): string[] =>
     existsSync(path.join(bin, file))
-      ? readFileSync(path.join(bin, file), "utf8").split("\n").filter((l) => l !== "")
+      ? readFileSync(path.join(bin, file), "utf8")
+          .split("\n")
+          .filter((l) => l !== "")
       : [];
   const base: Record<string, string | undefined> = {
     ...gitEnv(),
@@ -139,9 +142,6 @@ export async function unpreparedRig(opts: {
     PI_ENSEMBLE_HANDOFF_CHANNEL: undefined,
     PI_ENSEMBLE_LEAN_DETECT_VERIFY: undefined,
     PI_ENSEMBLE_LEAN_DIRECT_FIRST: undefined,
-    // The review's own fix loop: these suites grade what the loop does to the head, and the shipped
-    // default leaves the review disclose-only (`lean-direct-proof-fix.ts`).
-    PI_ENSEMBLE_LEAN_DIRECT_PROOF_FIX: "1",
     PI_ENSEMBLE_LEAN_SPEC_INTAKE: undefined,
   };
   return {
@@ -168,15 +168,22 @@ export async function unpreparedRig(opts: {
       }) as typeof process.stderr.write;
       set(env);
       try {
-        const ctx = { repoRoot, host: { sendUserMessage: (t: string) => void said.push(t) } } as never;
+        const ctx = {
+          repoRoot,
+          host: { sendUserMessage: (t: string) => void said.push(t) },
+        } as never;
         const out = await runWorkLeanVerb(argv, ctx);
-        const run = (existsSync(leanStateFile(repoRoot, ISSUE)) ? loadRun(repoRoot, ISSUE) : undefined) as LeanRun;
+        const run = (
+          existsSync(leanStateFile(repoRoot, ISSUE)) ? loadRun(repoRoot, ISSUE) : undefined
+        ) as LeanRun;
         return {
           code: out.exitCode,
           doc: out.doc,
           issue: ((out.doc.issues as unknown[] | undefined)?.[0] ?? {}) as Record<string, unknown>,
           run,
-          walk: (run?.steps ?? []).map((s) => `${s.state}:${s.outcome?.kind ?? "pending"}`).join(" "),
+          walk: (run?.steps ?? [])
+            .map((s) => `${s.state}:${s.outcome?.kind ?? "pending"}`)
+            .join(" "),
           stderr,
           said: said.join("\n"),
         };

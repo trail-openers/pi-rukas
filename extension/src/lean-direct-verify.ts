@@ -76,7 +76,7 @@ export interface DirectVerify extends DirectVerifyMeasures {
   /** Why each `command` criterion did not run, by id. */
   commandNotRunnable?: Record<string, string>;
   /** A tier was red at the head on two runs but its base probe was cut or unusable, so the verdict is
-   *  `unknown`: the proof-fix loop must not read that as a head no worse than an ungraded one. */
+   *  `unknown`, never a head no worse than an ungraded one. */
   redAtHead?: true;
   /**
    * The roster's own `newlyFailing` set — the head failures its base run showed PASSING — capped at
@@ -119,7 +119,7 @@ export interface DirectVerifyCtx {
   /** The run's clock; the deadline is read against it. */
   now: () => number;
   /** Room the gate leaves before the deadline on top of the handoff allowance: `directGateReserveMs`
-   *  in `direct`, 0 for a proof-fix round's gate (already inside review). */
+   *  in `direct`, 0 for a gate already inside review (the adoption's). */
   reserveMs: number;
 }
 

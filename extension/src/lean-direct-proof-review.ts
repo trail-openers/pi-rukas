@@ -1,6 +1,6 @@
 /**
  * lean-direct-proof-review — on a direct-only run, `review` is ONE test-grounded reviewer whose
- * checks the driver runs. The review itself only discloses; what it proves may go to a fix loop.
+ * checks the driver runs. The review itself only discloses.
  *
  * The review is one reviewer child that writes and runs its own checks, not a panel of text-only lenses:
  * a text-only panel ran no code and cost far more than it caught. On a direct-only run the review is:
@@ -14,7 +14,7 @@
  *     head with only the checks laid back on top;
  *  3. a verdict that itself only DISCLOSES: a mechanical check cannot tell a regression from a change
  *     the issue asked for (an "old behaviour" check is green at the base and red at the head either
- *     way), so a regression is handed to the fix loop below, whose fixer may dispute it. A completed
+ *     way), so a regression is reported for a human to judge. A completed
  *     review is `done` with every finding disclosed on the reason, proven or not, with why; an
  *     unreadable reply, a failed child, a budget or clock stop, or a moved ref is `review
  *     incomplete`, an `error` with a non-empty `reason` — never `done`. An unreadable reply is
@@ -35,10 +35,8 @@
  * on every arm; nothing it holds reaches the branch. Off (`"0"`), `review` runs as before. Only `"0"`
  * turns it off; read when the review step starts.
  *
- * A completed review's proven HIGH/CRITICAL regressions then go to the progress-bounded fix loop
- * (`lean-direct-proof-fix.ts`, `PI_ENSEMBLE_LEAN_DIRECT_PROOF_FIX`), which the shipped default leaves
- * off: with the switch not at `"1"`, or with nothing blocking, the record is the disclose-only one
- * above.
+ * A completed review is disclose-only: its proven HIGH/CRITICAL regressions are reported and the head
+ * is never moved.
  */
 import { preChildReads } from "./lean-direct-adopt-gate.ts";
 import { type ProofFacts, proofReviewRange } from "./lean-direct-certificate-read.ts";
@@ -48,8 +46,7 @@ import {
   budgetStopped,
   failedChild,
 } from "./lean-direct-proof-bound.ts";
-import { directProofClock, unlessStopped } from "./lean-direct-proof-clock.ts";
-import { blockingOf, leanDirectProofFixEnabled, proofFixLoop } from "./lean-direct-proof-fix.ts";
+import { directProofClock } from "./lean-direct-proof-clock.ts";
 import { ProofEvidence } from "./lean-direct-proof-record.ts";
 import {
   newProofReviewState,
@@ -453,36 +450,10 @@ export async function directProofReview(
     if (afterChecks !== undefined) return incomplete(afterChecks);
     // A stop is incomplete and fixes nothing; what was proven before it rides the reason either way.
     if (run.stop !== undefined) return incomplete(run.stop);
-    // #2751: proven HIGH/CRITICAL regressions are fixed in a progress-bounded loop. Nothing blocking,
-    // or the switch at "0", is the disclose-only record byte for byte.
-    const fix =
-      leanDirectProofFixEnabled() && blockingOf(state.judged).length > 0
-        ? await proofFixLoop({
-            ctx,
-            // The loop reads the stop before it readies the worktree; this reads it as a fixer is sent.
-            deps: { ...deps, dispatch: unlessStopped(stopped, deps.dispatch) },
-            arm,
-            config,
-            issueBody,
-            branch,
-            head,
-            scratch,
-            checks,
-            judged: state.judged,
-            env,
-            stopped,
-            rows,
-            gate: directVerify,
-            evidence: state.evidence,
-          })
-        : undefined;
-    facts.fix = fix?.facts;
-    if (fix?.incomplete !== undefined) facts.refMoved = true; // the only thing the loop calls incomplete
-    if (fix?.incomplete !== undefined) return incomplete(`${fix.incomplete}; ${fix.summary}`);
     facts.complete = true;
     return {
       kind: "done",
-      reason: `direct proof review at ${head.slice(0, 12)}, ${fix === undefined ? `disclose-only${ended()}:` : `${fix.summary}${ended()};`} ${numbers()}${tail()}`,
+      reason: `direct proof review at ${head.slice(0, 12)}, disclose-only${ended()}: ${numbers()}${tail()}`,
       ...counts(),
       ...cost(),
     };

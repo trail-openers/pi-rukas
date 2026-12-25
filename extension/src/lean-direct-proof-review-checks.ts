@@ -459,7 +459,7 @@ export async function atBase(
 }
 
 /** A proven check re-run after a fix round: green, red, or neither (with why). */
-export type CheckState = { state: "green" | "red" | "other"; stopped?: string; why: string };
+type CheckState = { state: "green" | "red" | "other"; stopped?: string; why: string };
 
 /**
  * Re-run a proven check `PROOF_RUNS` times in `root` (a fix round's head, checks laid). GREEN only
