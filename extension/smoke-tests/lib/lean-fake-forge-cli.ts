@@ -6,9 +6,9 @@
  * outlives a run and a repository clone: what a fresh container finds on the forge is what the last one
  * left. Every call is logged; one it does not know exits 9, so a new production call is seen.
  */
-import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { holdForge } from "./fake-forge-lock.cjs";
+import { holdForge, saveForge } from "./fake-forge-lock.cjs";
 
 const file = process.env.FAKE_FORGE as string;
 const argv = process.argv.slice(2);
@@ -20,10 +20,7 @@ if (f.hold !== undefined) {
   writeFileSync(f.hold.marker, "");
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, f.hold.ms);
 }
-const save = (): void => {
-  writeFileSync(`${file}.next`, JSON.stringify(f));
-  renameSync(`${file}.next`, file);
-};
+const save = (): void => saveForge(file, f);
 const die = (code: number, why: string): never => {
   console.error(why);
   process.exit(code);
