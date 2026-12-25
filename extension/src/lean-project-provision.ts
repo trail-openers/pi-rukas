@@ -2,7 +2,7 @@
  * lean-project-provision — lean's way to provision a worktree: the shared provisioner, with the project's
  * `.pi/worktree-setup` hook run in {@link projectCommandEnv} rather than the driver's own environment. The
  * old work driver calls the shared functions directly and keeps its behaviour. A lean module imports these
- * three from here, never from the shared modules (`test-lean-project-env-guard.ts`).
+ * three from here, never from the shared modules.
  */
 import { projectCommandEnv } from "./lean-project-env.ts";
 import { runHookProvisioning as runHook } from "./worktree-provision-hook.ts";

@@ -850,10 +850,8 @@ The commands lean runs from the repository or the caller — the `verify` tiers,
 per-file and frozen-test runs, the runner preflight, `verify.format`, `verify.freezeCheck`, the compiler canary,
 the oracle repair and blocked-build runs, `.pi/worktree-setup`, the direct gate's legs and the caller's commands —
 run with one environment (`extension/src/lean-project-env.ts`). `test-lean-project-env-sites.ts` runs each
-of these places with a fake login in the driver's environment and fails if the command sees any of it;
-`test-lean-project-env-guard.ts` lists every executor call in `src/lean/`, `src/lean-*.ts` and
-`src/oracle-repair-*.ts` and fails on one it does not list. The guard cannot see a shared module outside those
-files, nor a command run through a function it does not name. The environment is the driver's own minus the
+of these places with a fake login in the driver's environment and fails if the command sees any of it.
+A new place has to be added there by hand. The environment is the driver's own minus the
 ways to the operator's forge login that a tool finds on its own:
 
 - **Gone:** the forge tokens (`GH_TOKEN`, `GITHUB_TOKEN`, `GITLAB_TOKEN`, their enterprise and access-token

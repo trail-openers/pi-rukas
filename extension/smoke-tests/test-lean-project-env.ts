@@ -2,8 +2,7 @@
 import { spawnSync } from "node:child_process";
 /**
  * The project command environment's rules (#2676, #2800), one assertion per rule on a stated base env
- * holding only FAKE credentials. The seats are driven in `test-lean-project-env-sites.ts` and kept on this
- * env by `test-lean-project-env-guard.ts`.
+ * holding only FAKE credentials. The seats are driven in `test-lean-project-env-sites.ts`.
  */
 import {
   chmodSync,

@@ -2,9 +2,7 @@
  * lean-project-env — the ONE environment lean runs text the repository or the caller wrote with (#2676,
  * #2800): verify tiers, ci's full tier, the roster, per-file and frozen runs, the runner preflight, the
  * formatter, the freeze check, the compiler canary, the oracle repair and blocked-build runs,
- * `.pi/worktree-setup`, the direct gate's legs and the caller's commands — the list
- * `test-lean-project-env-guard.ts` holds. Proof review checks keep their stricter allow-list
- * (`proofCheckEnv`) and take the toolchain locations and the git resets from here.
+ * `.pi/worktree-setup`, the direct gate's legs and the caller's commands.
  *
  * A project's tests are not the driver: they get the driver's env minus its knobs (`verifyChildEnv`) and
  * minus every way to the operator's forge login —
