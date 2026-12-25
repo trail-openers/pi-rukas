@@ -217,6 +217,7 @@
     "smoke-tests/lib/lean-gh-payloads.ts",
     "smoke-tests/test-lean-ci.ts",
     "smoke-tests/test-lean-ci-gh.ts",
+    "smoke-tests/test-lean-ci-blocked.ts",
     "smoke-tests/lib/lean-ci-gl.ts",
     "smoke-tests/test-lean-ci-gl.ts",
     "smoke-tests/test-forge-gl-grade.ts",

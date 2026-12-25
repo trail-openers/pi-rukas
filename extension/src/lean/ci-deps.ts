@@ -6,7 +6,7 @@
  * injects a recorder here and stays offline.
  */
 import { execp } from "../exec.ts";
-import { mergeEvidenceViewCmd, prChecksCmd } from "../forge-commands.ts";
+import { mergeEvidenceViewCmd, prChecksCmd, shq } from "../forge-commands.ts";
 import type { Forge } from "../forge-types.ts";
 import { type WorkConfig, loadWorkConfig } from "./config.ts";
 import { forgeFor } from "./io.ts";
@@ -106,5 +106,22 @@ export function ghReads(prNumber: number): { view: string; checks: string } {
   return {
     view: mergeEvidenceViewCmd(prNumber),
     checks: prChecksCmd("github", prNumber),
+  };
+}
+
+/** The most rules one page of the rules endpoint holds. */
+export const RULES_PAGE = 100;
+
+/**
+ * The two `gh` reads that name the checks a branch requires: classic branch protection, then rulesets.
+ * GitHub keeps them apart and neither read reports the other's. Both answer to plain read access, unlike
+ * the `/protection` endpoint. `gh` fills in `{owner}` and `{repo}` for the clone it runs in.
+ */
+export function ghRequiredReads(base: string): { branch: string; rules: string } {
+  const repo = "repos/{owner}/{repo}";
+  const at = `branches/${encodeURIComponent(base)}`;
+  return {
+    branch: `gh api ${shq(`${repo}/${at}`)}`,
+    rules: `gh api ${shq(`${repo}/rules/${at}?per_page=${String(RULES_PAGE)}`)}`,
   };
 }
