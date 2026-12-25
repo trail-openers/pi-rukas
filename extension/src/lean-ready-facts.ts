@@ -33,12 +33,14 @@ const SOURCE = /\.(?:[cm]?[jt]sx?|py|go|rs|rb|php|java|kt|swift|cs|c|cc|cpp|h|hp
 /**
  * May a change to this file decide which tests run? Everything may, but a document or a source file, outside
  * the test tree, that no verify command names. Which tests are lost is not asked: that takes the base's whole suite.
+ * A detected pytest ran nothing for a source file of another language.
  */
-function decidesTests(file: string, verify: WorkConfig["verify"]): boolean {
+function decidesTests(file: string, verify: WorkConfig["verify"], detected: boolean): boolean {
   const loc = testLocationOf(verify);
   const name = path.basename(file);
   return (
     loc === undefined ||
+    (detected && SOURCE.test(name) && !name.endsWith(".py")) ||
     (!isDocument(file) &&
       (!SOURCE.test(name) || /test|spec|conf|setup|fixture|mock/i.test(file))) ||
     globMatches(loc.testGlob, name) ||
@@ -55,7 +57,13 @@ const isHeld = (file: string, globs: readonly string[]): boolean =>
 /** The direct gate's part. `leg` is what the ticket's commands answered. */
 export async function gateReady(
   exec: VerifyExec,
-  at: { wt: string; baseSha: string; head: string; config: WorkConfig },
+  at: {
+    wt: string;
+    baseSha: string;
+    head: string;
+    config: Pick<WorkConfig, "verify" | "lean">;
+    detected: boolean;
+  },
   legs: readonly { doubts?: string[] | undefined }[],
   leg: CommandLeg | undefined,
 ): Promise<GateReady | undefined> {
@@ -70,7 +78,7 @@ export async function gateReady(
   return {
     doubts: legs
       .flatMap((l) => l.doubts ?? [])
-      .concat(files.filter((f) => decidesTests(f, at.config.verify))),
+      .concat(files.filter((f) => decidesTests(f, at.config.verify, at.detected))),
     heldPaths: files.filter((f) => isHeld(f, protectedPathsOf(at.config) ?? [])),
     failed: failed.map((c) => c.id),
     unproven: criteria.length === 0 ? ["no criteria"] : open.map((c) => `${c.id} (${c.verify})`),

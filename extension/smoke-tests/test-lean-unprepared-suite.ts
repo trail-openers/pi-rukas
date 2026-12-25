@@ -15,6 +15,7 @@ import { DRAFT } from "./lib/lean-unprepared-text.ts";
 const { assert, failures } = makeAssert();
 const T = "tests/test_a.py";
 const suite = (x: string, y = "True") => `from a import n\ndef test_x():\n    assert ${x}\ndef test_y():\n    assert ${y}\n`;
+const SCRIPT = JSON.stringify({ scripts: { test: "node --test" } });
 const PY = { "pytest.ini": "[pytest]\npythonpath = .\n", "a.py": "n = 1\n", [T]: suite("n == 1") };
 
 // ── a pytest project ───────────────────────────────────────────────────────────────────────────────
@@ -47,8 +48,18 @@ const PY = { "pytest.ini": "[pytest]\npythonpath = .\n", "a.py": "n = 1\n", [T]:
   assert(root.v.verdict === "red", `tests outside tests/ are compared too (${root.said})`);
 }
 
+{
+  const both = { ...PY, "package.json": SCRIPT };
+  const r = await gate(both, { "a.py": "n = 2\n" });
+  assert(r.v.verdict === "red" && r.ran.length === 2, `a package.json beside a pytest project: compared (${r.said})`);
+  const ok = await gate(both, { "a.py": "n = 1 \n", "web/app.ts": "x\n" });
+  assert(
+    ok.v.verdict === "green" && ok.v.ready?.doubts.includes("web/app.ts") === true && !ok.v.ready.doubts.includes("a.py"),
+    `pytest says nothing of a changed source file in another language (${JSON.stringify(ok.v.ready)})`,
+  );
+}
+
 // ── not verified, with the reason ──────────────────────────────────────────────────────────────────
-const SCRIPT = JSON.stringify({ scripts: { test: "node --test" } });
 const SLOW = { ...PY, [T]: "import time\ndef test_x():\n    time.sleep(60)\n" };
 for (const [label, base, head, opts, says, runs] of [
   ["no test passes at the base", { ...PY, [T]: suite("False", "False") }, { "a.py": "n = 2\n" }, {}, /no test passed at the base commit/, 2],
@@ -56,13 +67,14 @@ for (const [label, base, head, opts, says, runs] of [
   ["a Node project", { "package.json": SCRIPT }, {}, {}, /package\.json gives no per-test names/, 0],
   ["no runner", {}, {}, {}, /no verify settings at the run's base.*no pytest signal and no package\.json/, 0],
   ["a pyproject without pytest", { "pyproject.toml": "[project]\n" }, {}, {}, /names no pytest/, 0],
-  ["both manifests", { ...PY, "package.json": SCRIPT }, {}, {}, /both a Python and a Node manifest/, 0],
+  ["a Node project with an unrelated pyproject", { "pyproject.toml": "[project]\n", "package.json": SCRIPT }, {}, {}, /names no pytest/, 0],
   ["a runner only the head has", {}, PY, {}, /no pytest signal/, 0],
   ["no test file at the base", { "pytest.ini": "" }, {}, {}, /no test file matching test_\*\.py/, 0],
   ["pytest is not installed", PY, {}, { PATH: bare }, /could not be started/, 0],
   ["the clock cuts the run", SLOW, {}, { env: { PI_ENSEMBLE_LEAN_DIRECT_GATE_WALL_MS: "3000" } }, /killed or timed out/, 1],
 ] as [string, Record<string, string>, Record<string, string>, object, RegExp, number][]) {
   const r = await gate(base, head, opts);
+  assert(r.v.ready?.heldPaths.length === 0, `${label}: the changed paths are still read (${JSON.stringify(r.v.ready)})`);
   assert(r.v.verdict === "unknown" && says.test(r.v.reason), `${label}: unknown, with the reason (${r.said})`);
   assert(r.ran.length === runs && r.dirt === "", `${label}: ${String(runs)} run(s), a clean tree (${r.ran.join(" | ")} ${r.dirt})`);
   assert(runs === 0 || /the project's tests are not verified$/.test(r.v.reason), `${label}: said in words (${r.said})`);

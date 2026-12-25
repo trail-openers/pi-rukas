@@ -123,7 +123,7 @@ export const WORK_CONFIG_FILE = ".pi/work.json";
  * configured rule" — an absent or empty field. Lives here so every `normaliseBuild` caller hands
  * the fold the SAME list, whichever fold of the run asks.
  */
-export function protectedPathsOf(config?: WorkConfig): string[] | undefined {
+export function protectedPathsOf(config?: Pick<WorkConfig, "lean">): string[] | undefined {
   const list = config?.lean?.protectedPaths;
   return list === undefined || list.length === 0 ? undefined : [...list];
 }

@@ -42,7 +42,7 @@ import { UNPREPARED_GATE, detectedNote } from "./lean-unprepared.ts";
 import { assertSafeRef } from "./lean/../worktree-loss.ts";
 import { porcelain } from "./lean/build-git.ts";
 import { detectSuite } from "./lean/config-detect.ts";
-import { type WorkConfig, loadWorkConfig } from "./lean/config.ts";
+import { loadWorkConfig } from "./lean/config.ts";
 import { fetchIssueBody } from "./lean/io.ts";
 import {
   assertSpecifyWorktreeOwned,
@@ -208,8 +208,12 @@ export async function directVerifyOutcome(
     ctx.run.notConfigured === true
       ? await detectSuite(deps.exec, repoRoot, ctx.run.baseSha)
       : undefined;
-  if (found !== undefined && found.verify === undefined)
-    return refusal(`${UNPREPARED_GATE}: ${found.reason}`, head);
+  // What the change touches is known without a suite.
+  const at = { wt, baseSha: ctx.run.baseSha, head, detected: found !== undefined };
+  if (found !== undefined && found.verify === undefined) {
+    const ready = await gateReady(deps.exec, { ...at, config: { verify: {} } }, [], undefined);
+    return { ...refusal(`${UNPREPARED_GATE}: ${found.reason}`, head), ready };
+  }
   const config = found ?? (await deps.loadConfig(repoRoot, ctx.run.baseSha).catch(() => undefined));
   if (config === undefined)
     return refusal("could not load the project config at the run's base", head);
@@ -424,8 +428,9 @@ export async function directVerifyOutcome(
   }
 
   const verdict = verdictOf(legs);
-  const at = { wt, baseSha: ctx.run.baseSha, head, config: config as WorkConfig };
-  const ready = await gateReady(deps.exec, at, legs, commands).catch(() => undefined);
+  const ready = await gateReady(deps.exec, { ...at, config }, legs, commands).catch(
+    () => undefined,
+  );
   const note = found === undefined ? "" : detectedNote(found.from, verdict, roster);
   return answer({
     verdict,

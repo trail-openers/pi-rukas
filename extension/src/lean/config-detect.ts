@@ -33,19 +33,15 @@ export async function detectSuite(
         : pyproject?.includes("pytest")
           ? "pyproject.toml"
           : undefined;
-  if (pkg !== undefined)
-    return {
-      reason:
-        from === undefined && pyproject === undefined
-          ? "the test script of package.json gives no per-test names to compare"
-          : "both a Python and a Node manifest",
-    };
+  // Beside a pytest signal a package.json says nothing: Python projects keep one for assets and tools.
   if (from === undefined)
     return {
       reason:
-        pyproject === undefined
-          ? "no pytest signal and no package.json at the base"
-          : "pyproject.toml names no pytest",
+        pyproject !== undefined
+          ? "pyproject.toml names no pytest"
+          : pkg !== undefined
+            ? "the test script of package.json gives no per-test names to compare"
+            : "no pytest signal and no package.json at the base",
     };
   // It goes on past a module it cannot collect. The empty directory is the whole tree, as it runs.
   const test = "pytest -q --continue-on-collection-errors {file}";

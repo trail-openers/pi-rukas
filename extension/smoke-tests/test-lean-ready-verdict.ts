@@ -197,7 +197,7 @@ for (const [label, worsen] of [
     git(dir, "reset", "-q", "--hard", base);
     const head = worktreeCommit(dir, change());
     const exec = ((cmd: string, o: object) => execp(cmd, o)) as never;
-    const g = await gateReady(exec, { wt: dir, baseSha: base, head, config }, [], undefined);
+    const g = await gateReady(exec, { wt: dir, baseSha: base, head, config, detected: false }, [], undefined);
     assert(said(g?.doubts) === said(want), `(G) ${label}: ${said(want)} (${said(g)})`);
   }
   cleanup();
