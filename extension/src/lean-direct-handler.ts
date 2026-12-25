@@ -98,6 +98,7 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
         baseSha: ctx.run.baseSha,
         deadlineMs: ctx.run.deadlineMs,
         notConfigured,
+        derivedSpec: ctx.run.derivedSpec,
         resumed,
       },
     },

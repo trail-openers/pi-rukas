@@ -27,6 +27,7 @@ import type { BuildDispatch } from "./lean/build-types.ts";
 import type { BuildExec } from "./lean/build-types.ts";
 import { lostWork, restoreWork, saveWork } from "./lean/keep-work.ts";
 import type { ensureSpecifyWorktreeWithProvision } from "./lean/specify-tree.ts";
+import type { ContractSource } from "./lean/state-derived-spec.ts";
 import { type BudgetArms, type DispatchUsageRow, dispatchUsageRow } from "./lean/step-budget.ts";
 import { NO_HOOKS } from "./lean/submodule-reads.ts";
 import { trace, traceWarn } from "./trace.ts";
@@ -87,6 +88,8 @@ export interface DirectCtx {
     resumed?: boolean;
     /** The run is unprepared: its gate only compares the project's tests (`lean-unprepared.ts`). */
     notConfigured?: boolean;
+    /** The contract the run derived. Required, so a caller cannot leave the gate to read an issue without one. */
+    derivedSpec: ContractSource["derivedSpec"] | undefined;
   };
   /** The run's clock, the deadline's reference. */
   now: () => number;

@@ -165,7 +165,7 @@ async function visit(
       issue: ISSUE,
       exec: deps.exec,
       now: () => NOW,
-      run: { branch, baseSha, deadlineMs: undefined, notConfigured: true },
+      run: { branch, baseSha, deadlineMs: undefined, notConfigured: true, derivedSpec: undefined },
     },
     deps,
     own.wt,
