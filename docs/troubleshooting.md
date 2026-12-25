@@ -28,28 +28,6 @@ Symptoms → causes → fixes. Most issues here come from running an older sandb
 
 **Fix:** check any PR the old run opened, then remove `.pi/lean-state/<issue>.json` (and `<issue>.lock` if one is left) and run the issue again.
 
-### Symptom: a lean run hands back with `review fix produced no change`
-
-**Symptom:** a lean run reaches `review`, pays for its fixer, and hands back at exit 10 with
-`review fix produced no change: the fix wave left the branch at <sha12> — it fixed nothing, and
-re-reviewing an identical commit is a pass the run should not be given`. The gates had real findings,
-the fixer ran, and the branch never moved.
-
-**Cause:** the wave bought exactly one fixer, and it came back having changed nothing the step can
-prove. The step's predicate reads two heads out of git — the commit the gates reviewed and the one the
-wave left — and an unchanged head is never a pass: re-reviewing a commit identical to the one a gate
-just read would certify a head nobody looked at twice. What kind of nothing it was is told by the rest
-of the line, and the two arms need opposite responses:
-
-- **plain cause, nothing appended** — the fixer ended its turn normally with no edit and no commit. It
-  read everything and answered nothing, or declined every finding. Read its transcript under
-  `~/.pi/agent/ensemble-runs/<date>/` before deciding anything: a fixer that declined findings as
-  contradicting the issue is a spec problem, not a model problem.
-
-**Fix:** the handoff names the findings that bought the wave. If a finding is genuinely unfixable
-inside the issue's scope, that is an issue-body correction (`gh issue edit <n> --body-file`), and the
-run is restarted rather than resumed.
-
 ### Symptom: a re-ask or continuation records `no-answer` with 0 turns and a ~14-second `ms`
 
 **Symptom:** an adversarial round's record carries `verdictFromReask: false` with
@@ -4334,7 +4312,6 @@ with one of:
 ```
 review incomplete: a ref of the run repo moved (local refs/heads/<base> 1234567890ab -> fedcba987654)
 review incomplete: the head moved (worktree HEAD 1234567890ab -> fedcba987654)
-review incomplete: the fixer ran git stash: a ref of the run repo moved (local refs/stash absent -> …)
 ```
 
 Nothing else failed: the reviewer answered, the checks ran. The run hands back at exit 10 with
@@ -4342,7 +4319,7 @@ Nothing else failed: the reviewer answered, the checks ran. The run hands back a
 
 ### What was wrong
 
-Something moved a ref the review depends on while a review child or a fixer
+Something moved a ref the review depends on while a review child
 was running. The guard snapshots the run repo's refs before each child and compares after it and
 after the driver's check pass; a move inside that window means the verdict was judged against a
 repo that is no longer the repo that produced it, so the step refuses to report `done`.
@@ -4355,7 +4332,7 @@ Nothing to fix in the harness — the guard is doing its job. What to check on y
 |---|---|
 | The message names `local refs/stash` | A child ran `git stash` (its ref is shared by every worktree of the repo, so any stash anywhere moves it). The child's brief forbids it; re-run the step. |
 | The message names the base ref — `local refs/heads/<base>` / `origin refs/heads/<base>` — where `<base>` is the run's recorded base (`main` for a default run; the `--base` branch for a stacked one) | Something merged, reset, or force-pushed that branch inside the bracket. Nothing under review is at fault; re-run the step after whatever moved the branch is done. A mover must not touch the base branch, the run's branch, or `refs/stash` while a lean review is running. |
-| The message names the run's branch or `worktree HEAD` and is not the loop's own fold | The branch or the run's worktree moved mid-child. Check for a concurrent lane, an operator commit to the run's branch, or a tool that rewrote HEAD; then re-run. |
+| The message names the run's branch or `worktree HEAD` and is not a move the step's own fold made | The branch or the run's worktree moved mid-child. Check for a concurrent lane, an operator commit to the run's branch, or a tool that rewrote HEAD; then re-run. |
 | You believe the moved ref is not one the review reads | The watched set is one rule (`runDependentRefKeys` in `lean-direct-proof-review-tree.ts`): the run's branch (local, origin, tracked), the run's recorded base (local, origin, tracked), `refs/stash`, and the worktree's HEAD. Anything else — a sibling lane's branch, a tag, another branch's remote-tracking ref — is already noise. The guard compares only these refs around every child, so a move of any other ref does not reach the verdict. |
 
 Sources: `lean-direct-proof-review-tree.ts` (the snapshot, the key set, the comparison),

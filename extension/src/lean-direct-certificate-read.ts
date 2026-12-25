@@ -217,7 +217,7 @@ const BLOCKING_SEVERITIES: readonly string[] = ["CRITICAL", "HIGH"];
 const isBlockingSeverity = (f: ProofFinding): boolean => BLOCKING_SEVERITIES.includes(f.severity);
 
 /** The findings that block: HIGH or above, red at the head and green at the base. */
-function blockingOf(
+export function blockingOf(
   judged: readonly { finding: ProofFinding; verdict: ProofVerdict }[],
 ): ProofFinding[] {
   return judged

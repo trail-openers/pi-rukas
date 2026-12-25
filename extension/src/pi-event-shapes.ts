@@ -121,8 +121,8 @@ export interface SpawnOptions extends WriteFenceOpt {
    * It arms the ONE bound a seat needs and its role does not give it — the
    * repeated-message bound (#2943), whose wanderer shape is on record against this
    * seat. It is deliberately NOT a role alias: a registered role would be a new
-   * `agents.json` gate-file entry, and widening the reviewer role list would bound the
-   * fixer and the witness, which share the role legitimately. Nor does it make the
+   * `agents.json` gate-file entry, and widening the reviewer role list would bound every
+   * developer child, which shares the role legitimately. Nor does it make the
    * child a reviewer to the role-keyed seams — the skill re-read cap, the post-verdict
    * stop, the operator-config guard and the reviewer tree isolation all keep asking
    * `isReviewerRole(spec.role)`, so the seat keeps writing its checks and never has a

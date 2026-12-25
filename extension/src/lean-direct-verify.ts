@@ -77,9 +77,6 @@ export interface DirectVerify extends DirectVerifyMeasures {
   commandCriteria?: Record<string, string>;
   /** Why each `command` criterion did not run, by id. */
   commandNotRunnable?: Record<string, string>;
-  /** A tier was red at the head on two runs but its base probe was cut or unusable, so the verdict is
-   *  `unknown`, never a head no worse than an ungraded one. */
-  redAtHead?: true;
   /**
    * The roster's own `newlyFailing` set — the head failures its base run showed PASSING — capped at
    * {@link NEWLY_FAILING_MAX}, with `truncated` set when the cap cut it. The roster is the one oracle
@@ -268,7 +265,6 @@ export async function directVerifyOutcome(
   if (unsound !== undefined) return refusal(`toolchain canary: ${unsound}`, head);
 
   const legs: Leg[] = [];
-  let redAtHead = false;
   // The FIRST tier this run broke: the round's brief leads with its tail.
   let tierRed: DirectVerify["tierRed"];
 
@@ -376,12 +372,10 @@ export async function directVerifyOutcome(
       exec: deps.exec,
     }).catch(() => undefined);
     if (left() <= 0) {
-      redAtHead = true;
       legs.push(wallLeg(`verify.${name}`, `red at head on two runs: ${one.reason}`));
       continue;
     }
     if (probe === undefined || probe.status === "unusable") {
-      redAtHead = true;
       // The hardened baseline gate's own refusal to call a tier pre-existing: recorded, never
       // thrown, so a red the mainline authored cannot be mistaken for the run's and cannot bill a
       // round that could not fix it.
@@ -446,7 +440,6 @@ export async function directVerifyOutcome(
           newlyFailing: own.slice(0, NEWLY_FAILING_MAX),
           ...(own.length > NEWLY_FAILING_MAX ? { newlyFailingTruncated: true } : {}),
         }),
-    ...(redAtHead ? { redAtHead: true as const } : {}),
     ready,
     ...(tierRed === undefined ? {} : { tierRed }),
     ...(commands === undefined || Object.keys(commands.executed).length === 0
