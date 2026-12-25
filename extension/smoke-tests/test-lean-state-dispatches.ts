@@ -211,7 +211,7 @@ for (const [label, issue, outcome, expected] of [
 {
   const { dir, cleanup } = tempDir();
   try {
-    seedWithOutcome(dir, 90, "review", { kind: "done", dispatches: [ROW] });
+    seedWithOutcome(dir, 90, "publish", { kind: "ok", dispatches: [ROW] });
     let thrown: unknown;
     let loaded: ReturnType<typeof loadRun>;
     try {
@@ -219,10 +219,10 @@ for (const [label, issue, outcome, expected] of [
     } catch (err) {
       thrown = err;
     }
-    assert(thrown === undefined, `a review step's rows load (got: ${String(thrown)})`);
+    assert(thrown === undefined, `a publish step's rows load (got: ${String(thrown)})`);
     assert(
       loaded?.steps?.[0]?.outcome?.dispatches?.length === 1,
-      "the review step keeps its row through the loader",
+      "the publish step keeps its row through the loader",
     );
   } finally {
     cleanup();
@@ -235,8 +235,8 @@ for (const [label, issue, outcome, expected] of [
   };
   thrown.dispatches = [ROW];
   assert(
-    errorOutcome("review", thrown).dispatches?.length === 1,
-    "a review step's rows survive its throw into the handback record",
+    errorOutcome("publish", thrown).dispatches?.length === 1,
+    "a publish step's rows survive its throw into the handback record",
   );
   // …and `ready`, which pays for the `derive` intake's one drafting child. Before
   // `ready` joined the set its rows were DROPPED on the way to the record — silently,

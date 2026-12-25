@@ -1,4 +1,3 @@
-import { execp } from "../exec.ts";
 /**
  * lean/handback — the step that tells the operator what the run still needs.
  *
@@ -9,27 +8,24 @@ import { execp } from "../exec.ts";
  * It NEVER throws: a comment that failed to post is information in the record, not a reason to change the
  * verdict.
  */
-import { directReviewCause } from "../lean-direct-review-switch.ts";
 import {
   directFellCause,
   directFellReason,
   endedBy,
   refusedByReady,
 } from "../lean-handback-cause.ts";
-import { landHeldCause } from "../lean-land-review.ts";
 import { unpreparedLines } from "../lean-unprepared.ts";
 import { assertSafeRef } from "../worktree-loss.ts";
 import type { HandlerCtx } from "./engine.ts";
 import { handbackHeads, newestDecidedWorkStep } from "./handback-heads.ts";
-import { originBranchHead } from "./handback-rewind.ts";
 import { validPrUrl } from "./state-outcome.ts";
-import type { Outcome, Step } from "./state.ts";
+import { type Outcome, type Step, newestDecided } from "./state.ts";
 import { fenceText } from "./text-fence.ts";
 
 /** A reason line long enough to be a wall is not a comment a human reads. */
 const REASON_CLIP = 2000;
-/** Why a handback that found no head to certify moved nothing. */
-const NOTHING_MOVED = "no verified head was recorded, so nothing was moved";
+/** What a handback after a publish says about the head: no separate review ran, so it stays a draft. */
+const NO_REVIEW = "no separate review was done on the published head, so it stays a draft";
 /** The `Branch:` line, or nothing when the branch is not a printable ref. */
 function branchLine(branch: string): string[] {
   try {
@@ -66,6 +62,13 @@ function terminalCause(steps: Step[]): string | undefined {
   return undefined;
 }
 
+/** The reason `land` refused, when `land` is the newest work step: what the comment says about the merge. */
+function landRefusedCause(steps: Step[]): string | undefined {
+  const newest = newestDecidedWorkStep(steps);
+  if (newest?.state !== "land" || newest.outcome?.kind !== "refused") return undefined;
+  return newest.outcome.reason;
+}
+
 /**
  * Why the run is ending, in the record's own words. The order is the order of USEFULNESS, not
  * recency: what the run's own gate complained about is what a developer can act on.
@@ -76,7 +79,7 @@ function terminalCause(steps: Step[]): string | undefined {
  * the join, so a wall of a reason cannot clip the appended cause away. Every other reading is a
  * single choice: the first that has something to say speaks, and the rest stay silent.
  */
-export function neededFromLog(steps: Step[], onOrigin?: string): string {
+export function neededFromLog(steps: Step[]): string {
   // The direct step's own reason and the fold cause beside it: reason first, cause appended — each
   // clipped to the budget on its OWN, so a wall of a reason cannot push the appended cause past the
   // clip and away from the comment entirely.
@@ -85,8 +88,7 @@ export function neededFromLog(steps: Step[], onOrigin?: string): string {
     .map((s) => (s.length > REASON_CLIP ? `${s.slice(0, REASON_CLIP)}…` : s))
     .join("; ");
   const reason =
-    directReviewCause(steps, onOrigin) ??
-    landHeldCause(steps, newestDecidedWorkStep(steps)) ??
+    landRefusedCause(steps) ??
     endedBy(steps) ??
     // After `endedBy`: an unprepared run's `no-runner` line stays the wording `test-lean-unprepared-run.ts` pins.
     // The fall-through's reason with its fold cause appended when one was recorded — before these
@@ -96,6 +98,7 @@ export function neededFromLog(steps: Step[], onOrigin?: string): string {
     newestReason(steps, "ci", "red") ??
     newestReason(steps, "ci", "green") ??
     terminalCause(steps) ??
+    (newestDecided(steps, "publish") === undefined ? undefined : NO_REVIEW) ??
     "the run ended without recording why";
   return reason;
 }
@@ -122,7 +125,7 @@ export function handbackBody(
     needed: string;
     branch: string;
     prUrl?: string;
-    heads?: Heads;
+    shippedHead?: string;
   },
 ): string {
   return [
@@ -130,55 +133,12 @@ export function handbackBody(
     "",
     fenceText(opts.needed, REASON_CLIP),
     "",
-    ...(headLines(opts.heads) ?? []),
+    ...(opts.shippedHead === undefined
+      ? []
+      : [`Shipped head: \`${opts.shippedHead}\` (NOT verified: no separate review was done)`, ""]),
     ...branchLine(opts.branch),
     `PR: ${opts.prUrl ?? "no PR yet"}`,
   ].join("\n");
-}
-
-/**
- * The head lines of the comment, or `undefined` when this run has nothing to say about heads. Where there IS a
- * head, both halves are stated whether or not the rewind landed.
- */
-function headLines(heads: Heads | undefined): string[] | undefined {
-  if (heads === undefined) return undefined;
-  const lines: string[] = [];
-  if (heads.shippedHead !== undefined)
-    lines.push(
-      `Shipped head: \`${heads.shippedHead}\` (${heads.shippedVerified === true ? "verified" : "NOT verified"})`,
-    );
-  // A step that moved nothing still owes the operator why the head it shipped was never certified.
-  if (heads.unshippedReason !== undefined)
-    lines.push(`Why nothing was moved: ${heads.unshippedReason}`);
-  if (lines.length === 0) return undefined;
-  return [...lines, ""];
-}
-
-/** The head facts of one handback, in the shape the comment reads them. */
-interface Heads {
-  /** True when the rule spoke for this handback, whether or not it read a head. */
-  render: boolean;
-  /** The head origin's branch holds as this step read it, after any move. */
-  shippedHead?: string;
-  /** Whether that head is one the run's own gate certified. */
-  shippedVerified?: boolean;
-  /** Why the head did not ship, or why nothing moved at all, in the rewind's words. */
-  unshippedReason?: string;
-}
-
-/**
- * The head facts one handback records, from the head origin holds. Nothing moves on this route, so origin's
- * head is the head that stands, uncertified, and `why` says why nothing was moved. Called only where the
- * rule applies.
- */
-function headFacts(originHead: string | undefined, why: string | undefined): Heads {
-  if (originHead === undefined) return { render: false };
-  return {
-    render: true,
-    shippedHead: originHead,
-    shippedVerified: false,
-    ...(why === undefined ? {} : { unshippedReason: why }),
-  };
 }
 
 /**
@@ -190,52 +150,31 @@ function headFacts(originHead: string | undefined, why: string | undefined): Hea
 export async function handbackOutcome(
   ctx: HandlerCtx,
   post: (repoRoot: string, issue: number, body: string) => Promise<void>,
-  /** Where origin's branch stands, read by this step. Seam for the test to drive. */
-  readOrigin: (
-    ctx: Pick<HandlerCtx, "repoRoot" | "issue" | "run">,
-  ) => Promise<string | undefined> = (ctx) => originBranchHead(execp, ctx),
 ): Promise<Outcome> {
   let body: string | undefined;
   try {
     // This step never throws, so a body that failed to build is reported like a refused post.
     const prUrl = prUrlFromLog(ctx.steps);
+    // The head the run published is the one it names, unverified: nothing moves on this route.
     const heads = handbackHeads(ctx.steps);
-    // Nothing moves on this route: origin is read, and the comment says what it holds, uncertified. The
-    // draft-publish arm takes no read: nothing moved, and origin is never asked.
-    let originHead: string | undefined;
-    let onOrigin: string | undefined;
-    let noHeadReason: string | undefined;
-    if (heads.applies && heads.shippedHead === undefined) {
-      onOrigin = await readOrigin(ctx);
-      originHead = onOrigin ?? heads.fallbackHead;
-      // This answers why the head origin holds was never certified.
-      noHeadReason = handbackHeads(ctx.steps, onOrigin).reason;
-    }
-    // The draft-publish arm's facts are the run's own publish record, so an unreadable origin cannot swallow
-    // the line that says the head is unverified.
-    const facts: Heads = heads.shippedHead
-      ? { render: true, shippedHead: heads.shippedHead, shippedVerified: false }
-      : headFacts(originHead, noHeadReason ?? NOTHING_MOVED);
-    const { render } = facts;
     body = handbackBody(ctx.issue, {
-      needed: neededFromLog(ctx.steps, onOrigin),
+      needed: neededFromLog(ctx.steps),
       branch: ctx.run.branch,
       ...(prUrl === undefined ? {} : { prUrl }),
-      ...(render ? { heads: facts } : {}),
+      ...(heads.shippedHead === undefined ? {} : { shippedHead: heads.shippedHead }),
     });
     // First, so no clip of the report cuts it.
     body = [...unpreparedLines(ctx.steps), body].join("\n");
     await post(ctx.repoRoot, ctx.issue, body);
-    // `posted: true` is the only place the claim lives: the kind is `done` either way. The record carries the
-    // shipped head and its verdict only; the rewind's reason is printed in the comment and recorded nowhere else.
+    // `posted: true` is the only place the claim lives: the kind is `done` either way.
     return {
       kind: "done",
       reason: "handback comment posted",
       posted: true,
       report: body,
-      ...(facts.shippedHead === undefined
+      ...(heads.shippedHead === undefined
         ? {}
-        : { shippedHead: facts.shippedHead, shippedVerified: facts.shippedVerified }),
+        : { shippedHead: heads.shippedHead, shippedVerified: false }),
     };
   } catch (err) {
     // The run ends here either way; the record says whether anyone was told.

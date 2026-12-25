@@ -111,9 +111,9 @@ for (const state of HANDLER_STATES) {
   }
 }
 assert(
-  // #2929 — `ready` gained the seeded adoption verdict (`adopted` → publish), so the registry is
-  // eighteen pairs, not seventeen.
-  pairs === 18,
+  // The review step is gone: its one forward pair (`review` + `done`) went with it, so the
+  // registry is seventeen pairs.
+  pairs === 17,
   `all ${pairs} forward-routed pairs enumerated — the registry grew or shrank, check the spec`,
 );
 
@@ -258,25 +258,9 @@ assert(
   "direct no-runner → handback",
 );
 assert(
-  next(run("publish"), { kind: "ok" }).state === "review",
-  "publish ok → review for a run never reviewed",
+  next(run("publish"), { kind: "ok" }).state === "handback",
+  "publish ok → handback: no review step runs, so the draft is handed back",
 );
-assert(
-  next(run("publish", { counters: { ...INITIAL_COUNTERS, reviewDone: true } }), { kind: "ok" })
-    .state === "ci",
-  "publish ok → ci once review has already run, so a CI fix round does not re-rehearse it",
-);
-// `done` reaches `ci` only with the landing switch on and a clean certificate (covered in
-// test-lean-machine-review.ts); with neither, the run hands back, and it says why.
-assert(next(run("review"), { kind: "done" }).state === "handback", "review done without landing → handback");
-assert(
-  next(run("review"), { kind: "done" }).counters.reviewDone === true,
-  "review done sets reviewDone",
-);
-// A review that ran a fix round has PUSHED and the two kinds that say so —
-// `fixed` re-verifies, `done` ships — are asserted as a PAIR, together with the
-// claim that they are the step's only two, in their own file:
-// `test-lean-machine-review.ts`. Split for the 500-line gate (AGENTS.md §12).
 assert(next(run("ci"), { kind: "green" }).state === "land", "ci green → land");
 assert(next(run("land"), { kind: "merged" }).state === "landed", "land merged → landed");
 assert(next(run("land"), { kind: "refused" }).state === "handback", "land refused → handback");

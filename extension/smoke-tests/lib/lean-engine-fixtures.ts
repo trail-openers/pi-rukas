@@ -77,7 +77,6 @@ export function scripted(plan: Partial<Record<LeanState, Outcome[]>>): {
     "ready",
     "direct",
     "publish",
-    "review",
     "ci",
     "land",
     "handback",
@@ -115,7 +114,6 @@ export function seedUpTo(
     "ready",
     "direct",
     "publish",
-    "review",
     "ci",
     "land",
   ];
@@ -123,7 +121,6 @@ export function seedUpTo(
     ready: { kind: "ok" },
     direct: { kind: "delivered" },
     publish: { kind: "ok" },
-    review: { kind: "done" },
     ci: { kind: "green" },
     land: { kind: "merged" },
   };
@@ -153,7 +150,6 @@ export function seedUpTo(
   for (const s of steps) {
     const moved = next({ ...seed0, state: s.state, counters }, s.outcome as Outcome);
     counters.buildAttempts = moved.counters.buildAttempts;
-    counters.reviewDone = moved.counters.reviewDone;
     counters.draft = moved.counters.draft;
   }
   const seed: LeanRun = {
@@ -298,7 +294,6 @@ export const HAPPY: Partial<Record<LeanState, Outcome[]>> = {
   ready: [{ kind: "ok" }],
   direct: [{ kind: "delivered" }],
   publish: [{ kind: "ok" }],
-  review: [{ kind: "done" }],
   ci: [{ kind: "green" }],
   land: [{ kind: "merged" }],
   handback: [{ kind: "done" }],

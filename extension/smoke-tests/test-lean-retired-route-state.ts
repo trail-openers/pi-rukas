@@ -36,7 +36,7 @@ const base = {
   baseSha: "0123456789abcdef0123456789abcdef01234567",
   branch: "b",
   models: {},
-  counters: { buildAttempts: 0, reviewDone: false, ciFixUsed: false, draft: false },
+  counters: { buildAttempts: 0, ciFixUsed: false, draft: false },
 };
 const step = (state: string) => ({
   key: `${state}:1`,
@@ -54,71 +54,39 @@ assert(
 const current = loadError({ ...base, state: "build", steps: [] });
 assert(RETIRED.test(current), `a run parked in a retired state is named (got "${current}")`);
 
-// The six-lens and adversarial review is retired with its `verify` step. A run recorded by it holds a
-// `verify` step, or a `review` step whose fix wave pushed (`fixed`), and must be refused with the cause
-// named, the same way the frozen route's steps are.
-const ORDINARY =
-  /retired (six-lens|ordinary) review route; remove \.pi\/lean-state\/7\.json and rerun/;
+// The review step is retired: a run recorded by it holds a `review` or `verify` step, or a step carrying a
+// key only the retired review wrote, and must be refused with the cause named and the one file to remove.
+const REVIEW = /recorded by a review step the lean flow no longer runs; remove \.pi\/lean-state\/7\.json and rerun/;
 const verified = loadError({ ...base, state: "publish", steps: [step("verify")] });
-assert(
-  ORDINARY.test(verified),
-  `a verify step recorded by the retired review is named (got "${verified}")`,
-);
+assert(REVIEW.test(verified), `a verify step recorded by the retired review is named (got "${verified}")`);
 
-const fixed = loadError({
+const reviewed = loadError({
   ...base,
-  state: "verify",
-  steps: [{ ...step("review"), outcome: { kind: "fixed" } }],
+  state: "publish",
+  steps: [{ ...step("review"), outcome: { kind: "done" } }],
 });
-assert(
-  ORDINARY.test(fixed),
-  `a review fix wave recorded by the retired review is named (got "${fixed}")`,
-);
+assert(REVIEW.test(reviewed), `a done review step is named as the retired review (got "${reviewed}")`);
 
-// A `done` review that carries the six-lens tallies is the same retired record: the proof review's
-// `done` carries neither, so a record that does is the old route's, whatever its kind says.
-const tallied = (outcome: Record<string, unknown>) =>
-  loadError({ ...base, state: "publish", steps: [{ ...step("review"), outcome }] });
-assert(
-  ORDINARY.test(tallied({ kind: "done", rounds: [{ CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 1 }] })),
-  "a done review carrying round tallies is named as the retired review",
-);
-assert(
-  ORDINARY.test(tallied({ kind: "done", waves: [] })),
-  "a done review carrying fix waves is named as the retired review",
-);
-assert(
-  !ORDINARY.test(tallied({ kind: "done" })),
-  "a done review without tallies or waves is not the retired record",
-);
+const parked = loadError({ ...base, state: "review", steps: [] });
+assert(REVIEW.test(parked), `a run parked in review is named as the retired review (got "${parked}")`);
 
-// The retired review's own keys, written on any step, refuse the record by name: a `review` step whose
-// outcome carries the tallies sub-object, and a step carrying the retired head pair on its own.
-assert(
-  ORDINARY.test(tallied({ kind: "done", review: { lanes: 6 } })),
-  "a done review carrying the retired review sub-object is named as the retired review",
-);
 const onCi = (outcome: Record<string, unknown>) =>
   loadError({ ...base, state: "ci", steps: [{ ...step("ci"), outcome }] });
 assert(
-  ORDINARY.test(onCi({ kind: "red", reviewBound: { lanes: 6 } })),
+  REVIEW.test(onCi({ kind: "red", reviewBound: { lanes: 6 } })),
   "a step carrying reviewBound alone is named as the retired review",
 );
 assert(
-  ORDINARY.test(onCi({ kind: "red", preFixHead: "a".repeat(40) })),
+  REVIEW.test(onCi({ kind: "red", preFixHead: "a".repeat(40) })),
   "a step carrying preFixHead alone is named as the retired review",
 );
-// The certificate the proof review writes lives under `directCertificate`, and a current done review
-// carrying it loads: the refusal above does not reach a record of the route that is still live.
 assert(
-  loadError({
-    ...base,
-    state: "publish",
-    steps: [
-      { ...step("review"), outcome: { kind: "done", directCertificate: { head: "a".repeat(40) } } },
-    ],
-  }) === "",
-  "a current done review carrying directCertificate still loads",
+  REVIEW.test(onCi({ kind: "done", directCertificate: { head: "a".repeat(40) } })),
+  "a step carrying directCertificate is named as the retired review",
+);
+assert(
+  loadError({ ...base, state: "publish", steps: [step("publish")] }) === "",
+  "a current record with no review step still loads",
 );
 
 const unknown = loadError({ ...base, state: "bogus", steps: [] });

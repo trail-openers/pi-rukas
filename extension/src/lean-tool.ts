@@ -11,8 +11,8 @@
  *
  * It adds no policy. The trust mode is the session's (`headless: !ctx.hasUI`), so
  * a tool-launched run is gated exactly as `/work-lean` from the same session.
- * There is no merge parameter: the project's own permission at the run's base
- * decides (`lean-land-grant.ts`), and nothing an LLM writes reaches it.
+ * There is no merge parameter, and `land` refuses on every path, so nothing an LLM
+ * writes can merge a run.
  * `specIntake` travels as a value into this run's resolver and never touches
  * `process.env`, which would arm every later run in the host.
  *

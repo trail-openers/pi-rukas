@@ -190,14 +190,14 @@ const { assert, failures } = makeAssert();
 {
   const { dir, cleanup } = tempDir();
   try {
-    seedUpTo(dir, 13, "review");
+    seedUpTo(dir, 13, "publish");
     const { handlers } = scripted(HAPPY);
-    handlers.review = undefined;
+    handlers.publish = undefined;
     const clock = ticking();
     const result = await runLean({ repoRoot: dir, issue: 13, handlers, now: clock.now });
     assert(result.state === "handed-back", "a state with no handler hands back");
     assert(
-      result.run.result?.reason === "no handler for state review",
+      result.run.result?.reason === "no handler for state publish",
       `it names the state that had no handler (got: ${result.run.result?.reason})`,
     );
   } finally {
@@ -210,14 +210,14 @@ const { assert, failures } = makeAssert();
 {
   const { dir, cleanup } = tempDir();
   try {
-    seedUpTo(dir, 15, "review");
+    seedUpTo(dir, 15, "publish");
     const { handlers } = scripted(HAPPY);
-    handlers.review = async () => ({ kind: "maybe" });
+    handlers.publish = async () => ({ kind: "maybe" });
     const clock = ticking();
     const result = await runLean({ repoRoot: dir, issue: 15, handlers, now: clock.now });
     assert(result.state === "handed-back", "an unlisted outcome ends the run handed-back");
     assert(
-      result.run.result?.reason === 'no transition for review + "maybe"',
+      result.run.result?.reason === 'no transition for publish + "maybe"',
       `the reason names the state and the kind the table has no rule for (got: ${result.run.result?.reason})`,
     );
   } finally {
@@ -237,7 +237,6 @@ const { assert, failures } = makeAssert();
       ready: [{ kind: "ok" }],
       direct: [{ kind: "delivered" }, { kind: "delivered" }, { kind: "delivered" }],
       publish: [{ kind: "ok" }, { kind: "ok" }, { kind: "ok" }],
-      review: [{ kind: "done" }, { kind: "done" }, { kind: "done" }],
       ci: [{ kind: "green" }],
       land: [{ kind: "merged" }],
       handback: [{ kind: "done" }],

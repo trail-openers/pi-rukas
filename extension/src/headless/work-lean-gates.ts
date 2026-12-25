@@ -5,8 +5,7 @@
  * The host reads `pi-rukas-result.json`; `.pi/lean-state/<issue>.json` is the driver's
  * private persistence and carries no stability promise (docs/headless.md). A benchmark
  * or a dashboard that wanted to know WHICH files froze per criterion, what the
- * which tier went red at which criterion, what each review round
- * found, which head the fix wave pushed, and what the handback actually shipped had to
+ * which tier went red at which criterion, and what the handback actually shipped had to
  * parse the private file for it.
  * This module publishes the events on the record that promises them.
  *
@@ -103,11 +102,6 @@ export interface GatesRed {
   excused?: { names: string[]; total: number; baseSha: string };
 }
 
-/** The review step's account of what it judged, as published: the step's kind, and nothing else. */
-export interface GatesReview {
-  kind: string;
-}
-
 /** What the handback shipped, and whether its own gate saw it. */
 export interface GatesHandback {
   reason: string | null;
@@ -118,18 +112,7 @@ export interface GatesHandback {
 /** `issues[].gates`: the gate events of one lean run. */
 export interface GatesResult {
   verify: GatesRed[];
-  review: GatesReview | null;
   handback: GatesHandback;
-}
-
-/** The newest step of one state by LOG POSITION, decided or not.
- * `newestDecided` would skip a crash mid-step and let an older verdict speak for a
- * gate that died, which is the wrong question for "what did this gate answer". */
-function newestStep(steps: Step[], state: Step["state"]): Step | undefined {
-  for (let i = steps.length - 1; i >= 0; i--) {
-    if (steps[i]?.state === state) return steps[i];
-  }
-  return undefined;
 }
 
 /** Every step of one state, in the order the run walked them. */
@@ -212,15 +195,6 @@ function verifyGates(steps: Step[], redact: (s: string) => string): GatesRed[] {
   return out;
 }
 
-/** What the review step answered, as published: its kind, when it answered at all. */
-function reviewGates(steps: Step[]): GatesResult["review"] {
-  const oc = newestStep(steps, "review")?.outcome;
-  if (oc === undefined) return null;
-  const { kind } = oc;
-  if (kind !== "done" && kind !== "error") return null;
-  return { kind };
-}
-
 /**
  * What the handback shipped.
  *
@@ -277,7 +251,6 @@ function handbackGates(steps: Step[], redact: (s: string) => string): GatesResul
 export function leanGates(steps: Step[], redact: (s: string) => string): GatesResult {
   return {
     verify: verifyGates(steps, redact),
-    review: reviewGates(steps),
     handback: handbackGates(steps, redact),
   };
 }

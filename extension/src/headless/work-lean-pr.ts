@@ -8,22 +8,15 @@
  * it. They are also the readers `headless/work-lean-gates.ts` borrows rather than
  * restating — the two head fields on `gates.handback` and `prState` are one answer read
  * through these functions, which is the only reason two surfaces cannot tell two stories
- * about the same commit. `reviewCompleteOf` sits here for the same reason: it is the same
- * head question read from the other side — not "did the gate certify what shipped" but "did
- * a LENS read what stands on the PR" — and its answer is the published head put against the
- * head the review itself says it judged, a fact this module already owns.
+ * about the same commit.
  *
  * The load-bearing rule is in `gateClearedPublishedHead`: a green is worth nothing unless
  * it is about the head that shipped, and a newest step with no outcome is a crash, not a
- * verdict. Wherever evidence is missing the answer is `draft`, the safe side — a host
- * told `ready` merges, a host told `draft` goes and looks.
+ * verdict. No review step marks a PR ready, so `prState` is `draft` for every PR that exists.
  */
 
 import { isFullCommitSha } from "../commit-sha.ts";
 import { certification } from "../lean-certified-head.ts";
-import { certifiedHead } from "../lean-direct-land.ts";
-import { prReadBackReady } from "../lean-pr-read-back.ts";
-import type { OutcomeKind } from "../lean/machine.ts";
 import { validPrUrl } from "../lean/state-outcome.ts";
 import type { Step } from "../lean/state.ts";
 import { newestDecided } from "../lean/state.ts";
@@ -80,85 +73,25 @@ function lastAttempt(steps: Step[], state: Step["state"]): number {
 
 /**
  * Did this run's own gate clear the head the PR stands on? The direct gate's green about that head, with
- * CI not red: the one certification rule (`lean-certified-head.ts`) answers for the head. An adopted run has
- * no `direct` step for that rule to read, so the review's clean certificate answers for its head: it holds
- * the gate the review itself ran there.
+ * CI not red: the one certification rule (`lean-certified-head.ts`) answers for the head.
  */
 export function gateClearedPublishedHead(steps: Step[], head: string | undefined): boolean {
   if (head === undefined) return false;
   const ci = newestAttempt(steps, "ci");
   if (ci !== undefined && ci.outcome?.kind !== "green") return false;
   const certified = certification(steps, head);
-  if ("head" in certified && certified.head === head) return true;
-  return certifiedHead(newestAttempt(steps, "review")?.outcome) === head;
+  return "head" in certified && certified.head === head;
 }
 
 /**
- * Was the PR ready, a draft, or was there no PR at all? The typed answer to the
- * question exit 10 cannot ask.
+ * Was the PR ready, a draft, or was there no PR at all? The typed answer to the question exit 10 cannot ask.
  *
- * - `ready` — the forge was read to say the PR is not a draft, and the run's own gate
- *   certified the very head publish says it shipped, with no newest `ci` that is not
- *   green; a run with no `ci` step is unjudged, not refused;
- * - `draft` — the forge said it is one, or anything about the claim is missing;
+ * - `draft` — publish opened a PR. No step marks a PR ready in the lean flow, so every PR that exists is a
+ *   draft, whatever its gate said; a host reads `gates.handback.verified` for the gate's own word.
  * - `none` — no publish step left a PR URL.
- *
- * The newest observation decides. `review` marks a certified head's PR ready AFTER
- * publish opened it as a draft, and records what the forge then answered, so that
- * record speaks before publish's `draft` and before `counters.draft`, which both stand
- * for the moment of the publish (`prReadBackReady` says when it still stands). Without
- * one, the counter must be false and publish must have recorded `draft === false`.
- *
- * `land` reads the forge after that record, so a `land` that neither merged nor left the
- * merge to a person (`Outcome.personMerges`) ends the claim: the PR moved, closed, stopped
- * being mergeable, or nobody could tell.
- *
- * AN UNOBSERVED DRAFT STATE GOES TO `draft`, THE SAFE SIDE. `publish` records
- * the state the forge REPORTED rather than the one it asked for (that is
- * #1920 slice A's rule, and why the field is optional), so a publish outcome
- * with no `draft` is the one case where nobody knows. Guessing `ready` tells a
- * host to merge bytes its own gate never cleared; guessing `draft` costs a
- * person one look at the PR. The asymmetry decides it, and it decides every
- * missing half of the `ready` evidence the same way.
  */
-export function prStateOf(steps: Step[], draftCounter: boolean): IssueResult["prState"] {
+export function prStateOf(steps: Step[]): IssueResult["prState"] {
   const publish = newestDecided(steps, "publish");
   if (publish === undefined || prUrlOf(steps) === undefined) return "none";
-  // `ready` is the only claim needing every half of its evidence: the forge said
-  // the PR is not a draft, the gate went green, and that green was about the head
-  // publish pushed. Anything else is `draft`, the safe side: a host told `ready`
-  // merges, a host told `draft` goes and looks.
-  if (!(prReadBackReady(steps) ?? (!draftCounter && publish.outcome?.draft === false)))
-    return "draft";
-  const land = newestAttempt(steps, "land");
-  if (land !== undefined && land.outcome?.kind !== "merged" && land.outcome?.personMerges !== true)
-    return "draft";
-  return gateClearedPublishedHead(steps, publishedHeadOf(publish)) ? "ready" : "draft";
-}
-
-/** The review outcome kind that says the step RETURNED: the proof review's only verdict. */
-const REVIEW_DONE: OutcomeKind<"review"> = "done";
-
-/** Is this `done` the proof review's bound-cut arm — a reviewer the bound ended mid-work, whose
- *  findings were read out of its last message and judged nothing? `directSalvage` is written by that
- *  arm alone (`lean-direct-proof-review.ts`), the record's owner table gives the field to no other
- *  step, and the loader rebuilds it only onto a `done` `review` step. It is the fact the arm itself
- *  states, so a review that returned its own verdict — the same `done` kind — still reads complete. */
-const boundCutReview = (outcome: Step["outcome"]): boolean =>
-  outcome?.kind === REVIEW_DONE &&
-  Array.isArray(outcome.directSalvage) &&
-  outcome.directSalvage.length > 0;
-
-/**
- * Did this run's review return its verdict, with no stop and no move since?
- * The review's record is the proof review's `done`, and no `publish` may follow it with an undecided attempt.
- * A bound-cut `done` is NOT that record: it says what the reviewer had reached when a bound ended it,
- * and the step's own completion fact stays unset, so the host keeps `review-incomplete` for it (#2996).
- */
-export function reviewCompleteOf(steps: Step[]): boolean {
-  const review = lastAttempt(steps, "review");
-  if (review < 0) return false;
-  const outcome = steps[review]?.outcome;
-  if (outcome?.kind !== REVIEW_DONE || boundCutReview(outcome)) return false;
-  return lastAttempt(steps, "publish") < review;
+  return "draft";
 }

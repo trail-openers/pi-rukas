@@ -60,7 +60,7 @@ const leanOutcome = (): LeanRunOutcome => ({
       baseSha: "feedbeef1234567890feedbeef1234567890abcd",
       branch: "feature/issue-7-thing",
       state: "landed",
-      counters: { ...INITIAL_COUNTERS, buildAttempts: 1, reviewDone: false, draft: false },
+      counters: { ...INITIAL_COUNTERS, buildAttempts: 1, draft: false },
       steps: [],
       result: { code: 0, reason: "because" },
     },

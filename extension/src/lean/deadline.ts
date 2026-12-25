@@ -53,6 +53,13 @@ export function deadlineStopsSteps(
  * The handoff allowance itself — `deadlineStopsSteps`'s threshold as a NUMBER, so a caller that must fit work
  * inside the deadline does not re-read the env and disagree about where step work ends.
  */
+/**
+ * The time `publish`, `ci` and `land` still need when a working step is asked to stop, ON TOP of
+ * `handoffAllowanceMs` — added to, never replacing, so the engine's own deadline checks keep comparing
+ * against the allowance alone. The direct gate and the direct step's own clamp hold it back.
+ */
+export const POST_DIRECT_RESERVE_MS = 15 * 60_000;
+
 export function handoffAllowanceMs(): number {
   return handoffDispatchTimeoutMs();
 }

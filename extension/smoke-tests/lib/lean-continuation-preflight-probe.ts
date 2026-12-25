@@ -104,33 +104,22 @@ try {
     return true;
   }) as typeof process.stderr.write;
   try {
-    const { spawnDeveloperContinuationChild } = (await import(
-      "../../src/developer-session-continuation.ts"
-    )) as typeof import("../../src/developer-session-continuation.ts");
-    const out: import("../../src/developer-session-continuation.ts").ContinuationOutcome =
-      await spawnDeveloperContinuationChild(
-        {
-          transcriptPath,
-          role: "developer",
-          cwd: dir,
-          writeFence: { root: dir, repo: dir, scratch: dir },
-          boundMs: 1_000,
-          prompt: "the probe's one prompt",
-        },
-        {
-          // A spawn here would be the defect: the preflight must fail BEFORE the child exists. The
-          // parent asserts on this boolean, so a fake that started a child cannot be read as a refusal.
-          spawn: (() => {
-            spawned = true;
-            throw new Error("the probe must never reach a spawn");
-          }) as unknown as typeof import("node:child_process").spawn,
-        },
-      );
-    ok = out.ok;
-    if (!out.ok) reason = out.reason;
-    preflightNamed = written.some(
-      (l) => l.includes("child-guards extension unavailable at") && l.includes("run pi update --extensions"),
-    );
+    // The preflight every spawn runs before its child exists (`spawn.ts` calls the same function).
+    // Called directly: nothing here may start a child, so `spawned` stays false on the refusal.
+    const { preflightChildGuards } = (await import("../../src/child-guards.ts")) as typeof import("../../src/child-guards.ts");
+    let message = "";
+    try {
+      preflightChildGuards();
+      ok = true;
+    } catch (err) {
+      // A refused preflight is a failed spawn: the outcome the child-spawning caller reports for it.
+      ok = false;
+      reason = "spawn-failed";
+      message = err instanceof Error ? err.message : String(err);
+    }
+    preflightNamed =
+      (message.includes("child-guards extension unavailable at") && message.includes("run pi update --extensions")) ||
+      written.some((l) => l.includes("child-guards extension unavailable at") && l.includes("run pi update --extensions"));
   } finally {
     process.stderr.write = writeErr;
   }

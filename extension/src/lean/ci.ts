@@ -28,10 +28,10 @@
  * necessarily executes its full tier FROM DISK — it never calls `checkout`, `switch`,
  * `reset`, `clean` or `stash`. What the green actually claims is that
  * **the disk still matches the head the record says was built**: HEAD is re-read
- * against the direct head the review certified, HEAD must still sit on the
+ * against the published head, HEAD must still sit on the
  * run's branch, and the tree must pass lean's clean-tree gate (`assertTreeClean`).
  */
-import { landableHead } from "../lean-direct-land.ts";
+import { isFullCommitSha } from "../commit-sha.ts";
 import type { CiDeps } from "./ci-deps.ts";
 import { CI_FULL_TIER, fullTierExcuse } from "./ci-excuse.ts";
 import type { GlForge } from "./ci-forge-gl.ts";
@@ -39,12 +39,12 @@ import { ciTierBudgetMs } from "./ci-tier-budget.ts";
 import { checksRedReason, ciConfig, tierFailure } from "./ci-tier.ts";
 import { DEFAULT_BUDGETS, type WorkConfig } from "./config.ts";
 import type { HandlerCtx } from "./engine.ts";
-import { prNumberFromLog } from "./review-log.ts";
 import { NO_HOOKS } from "./specify-reset.ts";
 import { specifyBranch, specifyWorktreePath } from "./specify-tree.ts";
 import { RED_TIERS_MAX, RED_TIER_MAX_CHARS, clipNames } from "./state-outcome-gates.ts";
 import type { RedRecord } from "./state-outcome-gates.ts";
-import type { Outcome } from "./state.ts";
+import { validPrUrl } from "./state-outcome.ts";
+import { type Outcome, type Step, newestDecided } from "./state.ts";
 import { budgetFor } from "./step-budget.ts";
 import { oneLine } from "./text-fence.ts";
 import { clipReason } from "./verify-deps.ts";
@@ -162,17 +162,16 @@ function guardsNeedTier(ctx: HandlerCtx): string {
 /**
  * The `ci` step. Returns `green` | `red`; THROWS on infrastructure.
  *
- * The head it observes is the run's own: the direct head `landableHead` names,
- * which `land` later compares to the PR head. A green recorded over a tree nobody ran
+ * The head it observes is the run's own: the head `publish` pushed. A green recorded over a tree nobody ran
  * the full tier at is the shape this step exists to make unreachable, so an absent head
  * throws rather than falling back to the worktree's — and so does one that has moved
  * since (`assertDiskAtVerifiedHead`).
  */
 export async function ciOutcome(ctx: HandlerCtx, deps: CiDeps): Promise<Outcome> {
-  // The head the direct certificate covers, which is what CI must run against.
-  const verified = landableHead(ctx.steps);
-  if (verified === undefined)
-    throw new VerifyInfraError("the step log records no verified head to run CI against");
+  // The head `publish` pushed, which is what CI must run against.
+  const verified = newestDecided(ctx.steps, "publish")?.outcome?.publishedHead;
+  if (verified === undefined || !isFullCommitSha(verified))
+    throw new VerifyInfraError("the step log records no published head to run CI against");
   const prNumber = prNumberFromLog(ctx.steps);
   if (prNumber === undefined)
     throw new VerifyInfraError("the step log records no PR to read CI for");
@@ -290,4 +289,21 @@ export async function ciOutcome(ctx: HandlerCtx, deps: CiDeps): Promise<Outcome>
     reason: `required checks CLEAN at ${verified}: the full verify tier was red, and the base commit ${record.baseSha.slice(0, 12)} already printed all ${String(record.total)} of its failure line(s) (excused)`,
     preexistingFailures: { [CI_FULL_TIER]: record },
   };
+}
+
+/**
+ * The PR number from the URL `publish` recorded, or undefined when no `publish` has decided.
+ *
+ * Both forges spell the number as a trailing segment. The pattern is anchored with both forms named, so a
+ * trailing path answers absent. `new URL()` is not used: a malformed value threw a `TypeError` out of the step.
+ */
+const PR_URL_TAIL = /(?:^|\/)(?:pull|merge_requests)\/(\d+)\/?$/;
+
+function prNumberFromLog(steps: Step[]): number | undefined {
+  const url = validPrUrl(newestDecided(steps, "publish")?.outcome?.prUrl);
+  if (url === undefined) return undefined;
+  const tail = PR_URL_TAIL.exec(url)?.[1];
+  if (tail === undefined) return undefined;
+  const n = Number(tail);
+  return Number.isSafeInteger(n) && n > 0 ? n : undefined;
 }

@@ -108,7 +108,6 @@ const PROSE_BODY = "The run should derive one for me, because nobody wrote a blo
 const AFTER_READY: readonly LeanState[] = [
   "direct",
   "publish",
-  "review",
   "ci",
   "land",
 ];
@@ -120,7 +119,6 @@ const WALK: Partial<Record<LeanState, Outcome>> = {
   // Installed below, per drive, with the run's real base: the land gate reads the roster off the
   // green verify's RECORD, so a walk scripted to `landed` has to record one.
   publish: { kind: "ok" },
-  review: { kind: "done" },
   ci: { kind: "green" },
   land: { kind: "merged" },
 };

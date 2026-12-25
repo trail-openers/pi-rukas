@@ -1,6 +1,5 @@
 import { directFellCauseProblem } from "../lean-direct-fell-cause.ts";
-import { directMovedProblem, directVerifyProblem } from "../lean-direct-fields.ts";
-import { prReadBackProblem } from "../lean-pr-read-back.ts";
+import { directVerifyProblem } from "../lean-direct-fields.ts";
 import { REFUSAL_RULES } from "../lean-refusal-fields.ts";
 import { UNPREPARED_RULES } from "../lean-unprepared.ts";
 /**
@@ -28,9 +27,7 @@ export const RECORD_RULES: Readonly<Record<string, RecordRule>> = {
   commandCriteria: commandCriteriaProblem,
   commandNotRunnable: commandNotRunnableProblem,
   directVerify: directVerifyProblem,
-  directMoved: directMovedProblem,
   directFellCause: directFellCauseProblem,
-  prReadBack: prReadBackProblem,
   projectRoster: projectRosterProblem,
   preexistingFailures: preexistingFailuresProblem,
   dispatches: dispatchesProblem,

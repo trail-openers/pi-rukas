@@ -11,7 +11,7 @@ import { SENTENCE, DRAFT, CLAIM, published } from "./lib/lean-unprepared-text.ts
 
 const { assert, failures } = makeAssert();
 
-// ── direct delivers: a reviewed draft, exit 10, whatever the merge permission ──────────────────────
+// ── direct delivers: a draft handed back, exit 10, whatever the merge permission ──────────────────────
 for (const forge of ["github", "gitlab"] as const)
   for (const channel of ["forge", "host"])
     for (const merge of channel === "forge" ? ["allowed", undefined] : ["allowed"]) {
@@ -23,9 +23,9 @@ for (const forge of ["github", "gitlab"] as const)
       const f = rig.forge.read();
       assert(
         r.code === 10 &&
-          r.walk === "ready:ok direct:delivered publish:ok review:done handback:done" &&
+          r.walk === "ready:ok direct:delivered publish:ok handback:done" &&
           r.issue.prState === "draft",
-        `${label}: a reviewed draft at exit 10 (${r.code} ${r.walk} ${String(r.issue.prState)} ${JSON.stringify(r.doc).slice(0, 900)})`,
+        `${label}: a draft handed back at exit 10 (${r.code} ${r.walk} ${String(r.issue.prState)} ${JSON.stringify(r.doc).slice(0, 900)})`,
       );
       assert(f.opened && f.draft && !f.merged, `${label}: the PR is an unmerged draft`);
       assert(

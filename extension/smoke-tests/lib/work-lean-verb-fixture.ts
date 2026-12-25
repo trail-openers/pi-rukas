@@ -63,7 +63,6 @@ export function fakeRun(overrides: {
       counters: {
         ...INITIAL_COUNTERS,
         buildAttempts: 1,
-        reviewDone: false,
         draft: false,
       },
       steps: overrides.steps ?? [],

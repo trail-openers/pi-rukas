@@ -11,43 +11,23 @@ import type { Step } from "./lean/state.ts";
 
 /**
  * What the head rule answers for one log; the shape `lean/handback-heads.ts` declares. `applies` is true
- * when this handback stands over bytes no gate of this run certified and names what it can ship.
+ * when this handback stands over a published head no gate of this run certified, and names it.
  */
 export interface HandbackFindings {
   applies: boolean;
-  /** Why nothing is shipped, in the finding's own words, when there is no head to ship. */
-  reason?: string;
-  /** The draft-publish arm's own claim, set only for that arm: the head publish pushed, unverified. */
+  /** The head the run published, which no gate certified. */
   shippedHead?: string;
   shippedVerified?: false;
-  /** The head to record when origin cannot be read: a direct-only run's delivered head. */
-  fallbackHead?: string;
 }
 
 /**
- * The cause the run ended on, for the ONE shape that had no cause line at all: a `review` step that THREW
- * and whose run was STAMPED where it stood. Its record is an error outcome, not a verdict, and the operator
- * needs the two facts apart — the step never finished, and here is what stopped it. The sentence under the
- * heading is the throw's, unedited.
- *
- * Two exclusions, both load-bearing. A step that ended the run with a VERDICT is not this reading's
- * subject: a red `verify` or `ci` already spoke for itself, and quoting it under a review heading buries
- * the answer a developer can act on. And a review throw the engine ROUTED into the reporting step is not
- * either: that step runs with its own visit in the log, quotes the throw verbatim as the run's cause, and
- * needs no heading over its own words — only the stamped run, which gets no step at all, has a cause
- * nobody said.
+ * The cause an unprepared run's direct step gave when it kept nothing: that step's own words are the whole
+ * cause, and the comment says them unedited.
  */
 export function endedBy(steps: Step[]): string | undefined {
   const ended = newestDecidedWorkStep(steps);
-  // An unprepared run whose direct step kept nothing: that step's own words are the whole cause.
   if (ended?.outcome?.kind === "no-runner") return ended.outcome.reason;
-  if (ended?.state !== "review" || ended.outcome?.kind !== "error") return undefined;
-  if (steps.some((s) => s.state === "handback" || s.state === "decline")) return undefined;
-  const reason = ended.outcome.message ?? ended.outcome.reason;
-  if (typeof reason !== "string" || reason.trim() === "") return undefined;
-  // A bare engine error is not a handoff because nobody said which step owed the work; this says so,
-  // once. The clause is stated one time with the reason after it, never twice around it.
-  return `the review did not complete: ${reason}`;
+  return undefined;
 }
 
 /**

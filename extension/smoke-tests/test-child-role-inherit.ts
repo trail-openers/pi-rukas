@@ -46,7 +46,6 @@ import path from "node:path";
 import { spawnVerdictReaskChild } from "../src/adversarial-verdict-reask-child.ts";
 import { buildChildForgeEnv, forgeReadChildEnv, glabCreateEnv } from "../src/child-forge-env.ts";
 import { CHILD_ROLE_ENV, ROLE_SWITCH, stampChildRole } from "../src/child-role-env.ts";
-import { spawnDeveloperContinuationChild } from "../src/developer-session-continuation.ts";
 import { buildChildEnv, buildResumedChildEnv } from "../src/spawn-child-env.ts";
 import {
   type ChildForgePlan,
@@ -453,42 +452,6 @@ async function productionSitesCarryNoInheritedRole(): Promise<void> {
     }
   } finally {
     reask.dispose();
-  }
-
-  // The continuation child: its stamp is `childRoleEnvEnabled() && stamped`,
-  // so with the switch off the child carries no role of its own — and before
-  // the delete it carried the parent's.
-  const cont = createReaskSpawnStage("continuation-inherit");
-  try {
-    cont.installStubPi({ hang: false, answer: "edited and committed" });
-    let out: { ok: boolean; detail: string } = { ok: false, detail: "the ask never ran" };
-    await withEnv({ ...AMBIENT, [ROLE_SWITCH]: "0" }, async () => {
-      const r = await spawnDeveloperContinuationChild(
-        {
-          transcriptPath: cont.SESSION,
-          role: "developer",
-          cwd: cont.REVIEW_TREE,
-          writeFence: {
-            root: cont.REVIEW_TREE,
-            repo: cont.dir,
-            scratch: path.join(cont.dir, "scratch"),
-          },
-          boundMs: 5_000,
-          prompt: "continue",
-        },
-        {},
-      );
-      out = { ok: r.ok, detail: JSON.stringify(r) };
-    });
-    const rec = recordedEnv(cont, out.ok, out.detail, "(continuation) runContinuationChild");
-    if (rec !== undefined) {
-      noRoleKey(
-        rec,
-        "runContinuationChild's spawned env with the switch off under an ambient parent",
-      );
-    }
-  } finally {
-    cont.dispose();
   }
 }
 

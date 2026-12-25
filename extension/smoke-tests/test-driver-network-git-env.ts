@@ -229,21 +229,6 @@ const EXPECTED: Record<string, number> = {
   // bound are what make a wedged probe a refusal rather than a publish that never
   // answers.
   "publish-deps.ts": 1,
-  // #2279 — the handback's origin reads are `git ls-remote` calls on the reporting
-  // step's path, and every one of them reaches the wrapper through the file's single
-  // `originRead` helper: the branch read on the record's behalf, the held head before the
-  // push, the refusal re-read, and the branch/keeping-ref pair that decide success — four
-  // reads, one routed call site. The row is the count of call sites the sweep can find,
-  // which is what makes a call site that skips the wrapper fail here: the RAW sweep
-  // refuses any `exec("git", { argv: ["ls-remote"… ] })` issued directly, so a read that
-  // stopped routing could not hide in this number. What the wrapper supplies — the
-  // non-interactive env, the process-group kill and the bound — is what makes a wedged
-  // read a lost read rather than a lost trial, and the reads that carry them are pinned
-  // per call by test-lean-handback-origin-net-git-env.ts.
-  "handback-rewind.ts": 1,
-  // #2751 — the proof-fix round's plain push of an accepted head, and its read of origin's head. Both go
-  // through the review step's `deps.exec`, which is `execp` in production.
-  "lean-direct-proof-fix-round.ts": 2,
   // #2972 — the lean base resolution's fetch of the remote default branch, and the `ls-remote` that decides
   // whether a refused fetch means "that branch does not exist" or "the remote would not answer". Both are
   // network git on the path that decides what a whole cycle builds on, so both go through the wrapper: its

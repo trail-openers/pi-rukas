@@ -80,7 +80,6 @@ const EMPTY_CONFIG: WorkConfig = {
 const AFTER_READY = [
   "direct",
   "publish",
-  "review",
   "ci",
   "land",
 ] as const;

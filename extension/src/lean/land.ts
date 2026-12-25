@@ -1,149 +1,17 @@
 /**
- * lean/land — the one irreversible act in a run, performed or refused.
+ * lean/land — the merge step, which refuses every arrival.
  *
- * `machine.ts` lets exactly one edge into this state (`ci` + `green`) and
- * `engine.ts`'s arrival gate (`landEarned`) refuses an arrival whose direct
- * certificate or newest decided `ci` is not green. Neither is restated here — a second
- * copy of that judgement is the bloat this step exists to avoid. What is left is
- * the things only this step can observe:
- *
- *   1. **May it merge at all?** `landGrant` (`lean-land-grant.ts`): the caller, `.pi/work.json` at the run's
- *      `baseSha`, then the project's prose. A source that could not be READ refuses in its own words, since
- *      "declined" and "nobody could tell" send the operator to different files. A change to the rules
- *      themselves, or a PR not into the mainline, is held for a person whatever it answers (`landHold`).
- *   2. **Is it merging the head that was verified?** The head is the one the direct
- *      certificate covers (`landableHead`, `lean-direct-land.ts`). The forge's own merge
- *      evidence (`gatherMergeEvidence`) reports the head the CI verdict was read
- *      at, from the same read as `mergeStateStatus`; it must equal that head. Anything
- *      else → `refused`, naming both.
- *   3. **May this author's PR be landed at all?** Asked when `.pi/merge-authors` exists at the run's
- *      `baseSha`; absent, every author passes. The same shared function (`heldForMergeAuthor`, via
- *      `deps.checkAuthor`) the `/work` driver and the merge guard call. An author it does not list or the
- *      forge did not report, and a list that is unreadable or empty → `refused`. No override reaches it:
- *      a grant says that landing is permitted, not that this person's PR may be landed.
- *
- *   4. **Did a review finish on that head?** `landReviewRefusal` (`lean-land-review.ts`), asked once the
- *      grant stands and again right before the merge. A refusal puts the PR back to draft.
- *
- * The merge goes through the adapter's `prMerge`, which pins to the verified
- * head and refuses an unpinned call, and carries an explicit squash subject
- * (`landDeps()` builds it the way the driver builds its own commit title),
- * because the squash subject BECOMES the commit record on main and release-please
- * derives the version bump and changelog entry from it.
- *
- * The result is READ BACK: `merged` is a claim about the forge, not about the
- * call's return value. If the merge cannot be performed exactly and confirmed,
- * this step returns `refused` — never an approximation (no unpinned merge, no
- * method guess, no fallback).
+ * `machine.ts` lets exactly one edge into this state (`ci` + `green`), and only when direct landing is
+ * switched on. The lean flow has no review step, so no verdict certifies a head for merge: this step
+ * refuses, says why, and the run hands back with its PR still a draft. Nothing here merges.
  */
-import { isFullCommitSha } from "../commit-sha.ts";
-import { leanDirectLandEnabled } from "../lean-direct-land-switch.ts";
-import { landableHead } from "../lean-direct-land.ts";
-import { landGrant, landHold } from "../lean-land-grant.ts";
-import { heldForReview, landReviewRefusal } from "../lean-land-review.ts";
-import type { MergeEvidence } from "../work-driver-merge-evidence.ts";
-import { authorFromRead, evidenceAuthorRead } from "./../merge-guard-author.ts";
-import type { HandlerCtx } from "./engine.ts";
-import type { LandDeps } from "./land-deps.ts";
-import { specifyBranch } from "./specify-tree.ts";
 import type { Outcome } from "./state.ts";
 
-/** The branch's PR as the forge holds it now, or why it is not the verified head in a mergeable state. */
-async function verifiedPr(
-  deps: Pick<LandDeps, "openPr" | "evidence">,
-  repoRoot: string,
-  branch: string,
-  head: string,
-): Promise<{ number: number; ev: MergeEvidence } | { why: string }> {
-  const number = await deps.openPr(repoRoot, branch);
-  if (number === undefined) return { why: `no open PR on ${branch}` };
-  const ev = await deps.evidence(repoRoot, number);
-  if (ev === undefined) return { why: `the merge evidence for PR #${number} could not be read` };
-  if (ev.ok !== true)
-    return {
-      why: `the forge says PR #${number} is not mergeable — ${ev.reason ?? "no reason given"}`,
-    };
-  if (ev.inconclusive.length > 0)
-    return { why: `required checks reporting skipped/neutral: ${ev.inconclusive.join(", ")}` };
-  if (ev.failing.length > 0) return { why: `checks failing: ${ev.failing.join(", ")}` };
-  const prHead = ev.headOid;
-  if (prHead === undefined || !isFullCommitSha(prHead))
-    return {
-      why: `the forge gave no full head OID to pin the merge to — ${ev.headOidError ?? "no reason given"}`,
-    };
-  if (prHead !== head)
-    return {
-      why: `the PR head ${prHead.slice(0, 12)} is not the verified head ${head.slice(0, 12)}`,
-    };
-  return { number, ev };
-}
+/** The refusal every arrival at `land` gets: no review verdict licenses the merge. */
+export const LAND_NO_VERDICT =
+  "land refused: no separate review was done on the published head, so no verdict licenses the merge; the PR stays a draft";
 
-/** The `land` step. Returns `merged` | `refused`; never throws. */
-export async function landOutcome(ctx: HandlerCtx, deps: LandDeps): Promise<Outcome> {
-  const refuse = (why: string): Outcome => ({
-    kind: "refused",
-    reason: `land refused: ${why}`,
-  });
-  // Only for a refusal that leaves the merge to a person. What the forge refuses, or what nobody could read, is
-  // not that, so a host is not told that a merge is all this PR lacks.
-  const leave = (why: string): Outcome => ({ ...refuse(why), personMerges: true });
-  // The head the direct certificate covers, which is what the merge must be about.
-  const head = landableHead(ctx.steps);
-  if (head === undefined)
-    return refuse(
-      leanDirectLandEnabled()
-        ? "no verified head on the step log"
-        : "direct landing is off (PI_ENSEMBLE_LEAN_DIRECT_LAND)",
-    );
-
-  const branch = specifyBranch(ctx.run.branch, ctx.issue);
-  const grant = await landGrant(ctx, deps);
-  if (!grant.ok) {
-    // Left to a person only while the PR is still one to merge: it may have changed since `ci` read it.
-    const pr = await verifiedPr(deps, ctx.repoRoot, branch, head).catch((err) => ({
-      why: `the PR could not be read — ${(err as Error)?.message ?? String(err)}`,
-    }));
-    return "why" in pr ? refuse(`${grant.why}; also, ${pr.why}`) : leave(grant.why);
-  }
-
-  const unreviewed = landReviewRefusal(ctx.steps, head);
-  if (unreviewed !== undefined) return heldForReview(deps, ctx.repoRoot, branch, unreviewed);
-  try {
-    const pr = await verifiedPr(deps, ctx.repoRoot, branch, head);
-    if ("why" in pr) return refuse(pr.why);
-    const { number, ev } = pr;
-    // The merge-author gate, after every check that could refuse and
-    // before the one call that cannot be undone. The author comes from the
-    // evidence read above (`mergeEvidenceViewCmd` carries `author`), so the login
-    // judged belongs to the same PR state the head pin was taken from; the
-    // allowlist is read at the run's base sha by the shared gate, never here and
-    // never from the working tree.
-    const authorGate = await deps.checkAuthor(
-      ctx.repoRoot,
-      ctx.run.baseSha,
-      authorFromRead(evidenceAuthorRead(ev)),
-    );
-    if (authorGate.ok !== true)
-      return leave(`the merge-author gate refused it — ${authorGate.reason ?? "no reason given"}`);
-    const held = await landHold(ctx, branch, head, ev, grant.protectedPaths, deps);
-    if (held !== undefined) return leave(held);
-    // Asked again of the head the forge answered, with nothing left between the answer and the merge.
-    const late = landReviewRefusal(ctx.steps, head);
-    if (late !== undefined) return await heldForReview(deps, ctx.repoRoot, branch, late);
-    await deps.merge(ctx.repoRoot, {
-      number,
-      headOid: head,
-      method: "squash",
-      subject: deps.mergeSubject?.(ctx.repoRoot, ctx.issue),
-    });
-    const after = await deps.stateAfter(ctx.repoRoot, number);
-    if (after !== "MERGED")
-      return refuse(`the PR reports ${String(after)} after the merge, not MERGED`);
-    return {
-      kind: "merged",
-      reason: `merged PR #${String(number)} at ${head.slice(0, 12)} — ${grant.why}`,
-    };
-  } catch (err) {
-    return refuse(`the forge refused the pinned merge — ${(err as Error)?.message ?? String(err)}`);
-  }
+/** The `land` step. Always `refused`; never throws. */
+export async function landOutcome(): Promise<Outcome> {
+  return { kind: "refused", reason: LAND_NO_VERDICT };
 }

@@ -1,16 +1,13 @@
 import { isFullCommitSha } from "../commit-sha.ts";
 /**
- * lean/handback-heads — the one reading of the step log that says whether a handback is
- * standing over unverified bytes, and which head it should ship.
+ * lean/handback-heads — the one reading of the step log that says whether a handback is standing over
+ * a published head no gate of the run certified, and which head it should name.
  *
- * Two logs put unverified bytes on origin's branch: a draft publish, whose head no gate of the run
- * judged, and a direct-only review, whose fix step may have pushed a head the direct step never saw.
- * Every run is direct-only now, so these are the only two readings.
+ * A draft publish puts unverified bytes on origin's branch, and nothing after it moves the branch: no
+ * review and no fix step runs, so the published head is the head that stands.
  */
-import { directRunHead, directUnverifiedReason } from "../lean-direct-review-switch.ts";
 import type { HandbackFindings } from "../lean-handback-cause.ts";
-import { leanReviewIncompleteHeadEnabled } from "../lean-review-incomplete-head-switch.ts";
-import { REPORT_STATES, type Step } from "./state.ts";
+import { REPORT_STATES, type Step, newestDecided } from "./state.ts";
 
 /**
  * The newest step that was WORK and carried a verdict — an undecided write-ahead is not a verdict, it is the
@@ -27,26 +24,12 @@ export function newestDecidedWorkStep(steps: readonly Step[]): Step | undefined 
 }
 
 /**
- * The head a handback of this log should ship, or the reason it cannot. A draft publish ships its own
- * head unverified; a review ships origin's head unverified (the direct route certifies nothing a handback
- * can rely on); every other log has nothing to ship.
+ * The head a handback of this log should name: the newest decided publish's head, unverified. A log with
+ * no decided publish has nothing to name.
  */
-export function handbackHeads(steps: Step[], onOrigin?: string): HandbackFindings {
-  const newest = newestDecidedWorkStep(steps);
-  if (newest?.outcome === undefined) return { applies: false };
-  if (newest.state === "publish") {
-    // The same rule `land.ts` and `ci.ts` apply to a head: a full commit sha, else nothing to name.
-    const head = newest.outcome.publishedHead;
-    if (typeof head !== "string" || !isFullCommitSha(head)) return { applies: false };
-    return { applies: true, shippedHead: head, shippedVerified: false };
-  }
-  if (newest.state !== "review") return { applies: false };
-  // A direct-only run's review, whatever it decided: origin's head is the one to record, unverified.
-  if (newest.outcome.kind === "error" && !leanReviewIncompleteHeadEnabled())
-    return { applies: false };
-  return {
-    applies: true,
-    reason: directUnverifiedReason(steps, onOrigin),
-    fallbackHead: directRunHead(steps),
-  };
+export function handbackHeads(steps: Step[]): HandbackFindings {
+  // The same rule `ci.ts` applies to a head: a full commit sha, else nothing to name.
+  const head = newestDecided(steps, "publish")?.outcome?.publishedHead;
+  if (typeof head !== "string" || !isFullCommitSha(head)) return { applies: false };
+  return { applies: true, shippedHead: head, shippedVerified: false };
 }

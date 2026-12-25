@@ -298,12 +298,11 @@ function rosterRequiredListProblem(value: unknown, field: string, cap: number): 
 /**
  * Why a `projectRoster` is not a record this run may print, or undefined.
  *
- * The record licenses a GREEN and, through `landEarned`, the MERGE, so every field it asserts is
+ * The record licenses a GREEN, so every field it asserts is
  * checked rather than carried: an empty `passed`/`failed`/`files` set is refused (a run that
  * observed nothing must not have a roster that reads as one), the two totals must be positive
  * and at least as large as the recorded names, and `baseSha` must be the sha form a base run
- * names. A refused roster is a roster the record does not carry — which `landEarned` reads as
- * "no roster", the same refusal the forged case gets.
+ * names. A refused roster is a roster the record does not carry, the same refusal the forged case gets.
  */
 export function projectRosterProblem(value: unknown): string | undefined {
   if (notAMap(value)) return "outcome projectRoster must be an object";

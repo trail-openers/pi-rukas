@@ -55,7 +55,6 @@ import {
   E2E_TEST_DIR,
   E2E_TEST_GLOB,
 } from "./lib/lean-direct-e2e-stub.ts";
-import { e2eReviewHandler } from "./lib/lean-direct-e2e-review.ts";
 import { normaliseDirectBuild } from "../src/lean-direct-fold.ts";
 import { withEnv } from "./lib/env-scope.ts";
 
@@ -217,10 +216,7 @@ try {
             `(seed) the scratch origin resolved a base sha (${seed.baseSha})`,
           );
           const handlers = handlersFor(repoRoot, ISSUE, { headless: true }, seed);
-          // One substitution the offline drive cannot avoid: `review` is the step AFTER publish, and the
-          // row must hold a model-shaped answer in reserve in case a future route reaches it. Every other
-          // handler, the direct step's `directDeps` included, is what the command built.
-          handlers.review = e2eReviewHandler();
+          // Every handler is what the command built; the direct step's `directDeps` included.
           assert(
             handlers.direct !== undefined &&
               handlers.ready !== undefined &&

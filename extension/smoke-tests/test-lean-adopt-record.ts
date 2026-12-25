@@ -52,8 +52,7 @@ const pushed = (rig: AdoptRig): string =>
   const rig = await adoptRig({ issue: 7 });
   try {
     const first = await rig.verb(["7", "--adopt", rig.adoptedHead]);
-    check(first.walk.includes("review:done"), `(1 setup) the first run ended (${first.walk})`);
-    const seats = rig.prompts().length;
+    check(first.walk.includes("handback:done"), `(1 setup) the first run ended (${first.walk})`);
 
     const unpushed = newer(rig);
     const held = await rig.verb(["7", "--adopt", unpushed]);
@@ -76,12 +75,8 @@ const pushed = (rig: AdoptRig): string =>
       `(1) the record is the newer commit's (${String(second.run?.adopt)})`,
     );
     check(
-      second.walk.includes("review:done"),
-      `(1) and it was reviewed to the end (${second.walk})`,
-    );
-    check(
-      rig.prompts().length > seats,
-      `(1) by a reviewer of its own (${seats} → ${rig.prompts().length})`,
+      second.walk.includes("handback:done"),
+      `(1) and it ran to the handback (${second.walk})`,
     );
     check(pushed(rig) === head, `(1) and the remote branch holds it (${pushed(rig).slice(0, 12)})`);
     check(rig.wtHead() === head, "(1) and the tree still stands at it");
@@ -108,9 +103,9 @@ const pushed = (rig: AdoptRig): string =>
 
     // The walk stopped after publish: a run of the first head still in flight.
     const { result: _result, ...rest } = done;
-    const counters = { ...done.counters, reviewDone: false };
+    const counters = { ...done.counters };
     const steps = done.steps.slice(0, 2);
-    const cut = { ...rest, state: "review", counters, steps } as LeanRun;
+    const cut = { ...rest, state: "publish", counters, steps } as LeanRun;
     saveRun(rig.repoRoot, cut);
     const bytes = readFileSync(file, "utf8");
     const seats = rig.prompts().length;
@@ -135,7 +130,7 @@ const pushed = (rig: AdoptRig): string =>
     git(rig.wt, "reset", "-q", "--hard", rig.adoptedHead);
     const same = await rig.verb(["7", "--adopt", rig.adoptedHead]);
     check(
-      same.code === 10 && same.run?.adopt === rig.adoptedHead && same.walk.includes("review:done"),
+      same.code === 10 && same.run?.adopt === rig.adoptedHead && same.walk.includes("handback:done"),
       `(5) the same head resumes its run (${same.code} ${same.walk})`,
     );
 

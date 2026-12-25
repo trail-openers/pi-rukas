@@ -66,7 +66,7 @@ export async function readDoctrineDocsAtBase(
   // A ref this module resolves is a commit, and nothing else: a branch or tag
   // name names a moving object, so doctrine read at one is whatever that name
   // happens to point at while the review runs. The callers that resolve a ref
-  // themselves (`lens-review-tool.ts`, `lean/review-deps.ts`) pass a SHA; a
+  // themselves (`lens-review-tool.ts`) pass a SHA; a
   // caller that hands a name gets no documents, which is the shipped default
   // rather than an error — the same shape as an absent doctrine.
   const ref = baseRef !== undefined && isFullCommitSha(baseRef) ? baseRef : undefined;

@@ -52,7 +52,6 @@ export function forgedCiRedSteps(issue: number) {
     step(issue, "ready", 0, "ok"),
     step(issue, "direct", 0, "delivered"),
     step(issue, "publish", 0, "ok"),
-    step(issue, "review", 0, "done"),
     step(issue, "ci", 0, "green"),
     // The forgery: a second CI said red, which the snapshot refuses to acknowledge.
     step(issue, "ci", 1, "red"),

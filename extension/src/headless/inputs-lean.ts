@@ -11,9 +11,8 @@
  *
  * The rows live together because they share a reader convention as well as a
  * prefix: each is one exported predicate in `extension/src/lean/`, read at CALL
- * time, whose only off value is the literal `"0"` (two are off by default and on only at
- * `"1"`: `LEAN_DETECT_VERIFY`, and `LEAN_DIRECT_PROOF_FIX`, whose fix loop moves the head and is
- * bought deliberately). A name goes here when its
+ * time, whose only off value is the literal `"0"` (one is off by default and on only at
+ * `"1"`: `LEAN_DETECT_VERIFY`). A name goes here when its
  * reader lives under `lean/`; the builders are `entry.ts`'s.
  */
 
@@ -45,22 +44,10 @@ export const HEADLESS_INPUTS_LEAN: readonly HostInput[] = [
   // head is delivered either way. Absent or `0` is no wall (#2759; absent was ten minutes). The
   // reader is `directGateWallMs` in lean-direct-gate-wall.ts.
   ms("LEAN_DIRECT_GATE_WALL_MS", null),
-  // A direct head whose certificate is clean is marked ready at `review` and goes on to `ci` and `land`,
-  // which merges the certified head. Only the literal `1` turns it on. The reader is
+  // On, a published direct head goes on to `ci`, and `land` then refuses the merge: no review verdict
+  // certifies a head, so nothing merges. Only the literal `1` turns it on. The reader is
   // `leanDirectLandEnabled` in lean-direct-land-switch.ts.
   flag("LEAN_DIRECT_LAND", false),
-  // After the direct proof review, its proven HIGH/CRITICAL
-  // regressions (red at the head, green at the base) are fixed (red at the base too is disclosed) in
-  // a loop bounded by progress: a witness child first writes checks of the behaviour the issue asks for
-  // (red at the base, green at the head; with none the head is not moved), then one fixer per round in
-  // the run's worktree, a round kept only when a blocking check turns green, no witness, green check or
-  // guard turns red and the direct gate is no worse; a `DISPUTE:` quoting one complete sentence of the
-  // issue takes a finding out. The second round in a row without progress ends it. OFF by default, the
-  // shipped behaviour being the disclose-only review: only the literal `1` buys the witness and fixer
-  // children, and with the variable absent, `0`, `""`, `true` or any other spelling the head is never
-  // moved. The reader is `leanDirectProofFixEnabled` in
-  // lean-direct-proof-fix.ts.
-  flag("LEAN_DIRECT_PROOF_FIX", false),
 
   // How wide the roster's head run reaches over the project's `verify.full` tier: on, the tier may end in
   // one directory of the tree the roster scanned, sparing a duplicate whole-suite run. The reader is
@@ -80,22 +67,6 @@ export const HEADLESS_INPUTS_LEAN: readonly HostInput[] = [
   // request-stall-policy.ts, which also derives the window; lean-step-bound.ts pins the lean
   // reserve into it (`stepDispatchArms`) and lean/step-budget.ts arms it.
   flag("LEAN_REQUEST_STALL", true),
-  // A `review` step that THROWS over a head the run's own gate certified used to end the
-  // run on the engine's bare error path: no reporting step, so the certified head was
-  // neither shipped nor named. On, that run is routed into the reporting step, which
-  // rewinds origin to the certified head under the existing lease and keeping-ref rules
-  // (or records it as the unshipped head with the refusal's own reason and pushes nothing),
-  // writes the four existing head fields, and says why review did not complete. The run
-  // still ends handed-back at exit 10: there is no publish and no ci arm for a head whose
-  // review did not complete, and no such head ever lands. `reviewComplete` stays false from
-  // the review step's own record, and the handback keeps its draft state, so no cap string
-  // is added. `0` is the ONLY off value, and off the step record, the handback comment body
-  // and the result document's `issues` entries are the bytes of the release before the knob
-  // (`test-lean-review-incomplete-head-off-arm.ts` pins that against a golden captured from
-  // the base commit). The reader is `leanReviewIncompleteHeadEnabled` in
-  // lean-review-incomplete-head-switch.ts; the rule is lean/handback-heads.ts and the route
-  // is lean/engine.ts.
-  flag("LEAN_REVIEW_INCOMPLETE_HEAD", true),
   // The roster's base checkout runs the project's `.pi/worktree-setup`, as the run's own worktree
   // does. `0` symlinks dependencies only, as before. The reader is `leanRosterBaseSetupEnabled` in
   // lean/roster-base-setup-switch.ts.

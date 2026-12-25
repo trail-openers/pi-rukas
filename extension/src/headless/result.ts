@@ -175,21 +175,6 @@ export interface IssueResult {
    * `--capabilities`' `features.workLeanResultSchema` first.
    */
   prState?: "ready" | "draft" | "none";
-  /** Did the run's review judge every lens it was bought, ON THE HEAD THE PR NOW STANDS ON?
-   * `false` when the NEWEST `review` step never answered at all (a step that ended on a throw), when its verdict does not cover the head the PR now stands on, or when the
-   * log holds no `review` step at all (publish is followed by review, so a ready PR with none
-   * was never reviewed); `true` only where the step's own record says the review finished on
-   * the head that shipped. Which head-reading the record gets — identity of its own wave's
-   * head against the newest decided publish, or log position for a record that names no head
-   * of its own push — is `reviewCompleteOf`'s algorithm, stated once in its jsdoc
-   * (`work-lean-pr.ts`); this field documents the host contract, not a second rule.
-   * Lean-only, and written only on the two arms
-   * that carry a cap: absent on a build from before the field existed, and on any run whose document carries no cap (a merge,
-   * a draft, a run that never reached `publish`) — where there is no cap to pair it with,
-   * `prState` and `status` are the answer. Read it beside `cap`: `false` pairs with
-   * `review-incomplete` and `true` with `awaiting-human-merge`, and no other document carries
-   * the key. */
-  reviewComplete?: boolean;
   /**
    * The run's gate events, for a host that must not read `.pi/lean-state/<issue>.json`
    * (the driver's private persistence, no stability promise): every red with the tier

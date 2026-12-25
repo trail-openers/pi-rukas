@@ -265,7 +265,6 @@ export async function runFreshCase(opts: {
   const scripted: Scripted = {
     ready: { kind: "ok" },
     verify: { kind: "green", verifiedHead: seed.baseSha },
-    review: { kind: "done", reason: "review is scripted in this case" },
     ci: { kind: "green" },
     land: { kind: "merged" },
     handback: { kind: "done", posted: true },
@@ -338,7 +337,6 @@ export async function runFreshCase(opts: {
               },
             )
         : (ctx) => directOutcome(ctx, opts.direct?.(ctx) as DirectStepDeps),
-    review: async () => of("review"),
     land: async () => of("land"),
     decline: async () => of("decline"),
   };

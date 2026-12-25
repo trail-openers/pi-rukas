@@ -10,10 +10,8 @@
  * wrong shape is a record that reads as evidence and never matches.
  */
 import { isFullCommitSha } from "../commit-sha.ts";
-import { directCertificateField, directSalvageField } from "../lean-direct-certificate.ts";
 import { directFellCauseField } from "../lean-direct-fell-cause.ts";
-import { buildDirectVerify, directMovedField, isDirectHead } from "../lean-direct-fields.ts";
-import { prReadBackField } from "../lean-pr-read-back.ts";
+import { buildDirectVerify, isDirectHead } from "../lean-direct-fields.ts";
 import { refusalFields } from "../lean-refusal-fields.ts";
 import { unpreparedFields } from "../lean-unprepared.ts";
 import { HANDOFF_CHANNELS } from "../work-driver-handoff-channel.ts";
@@ -85,16 +83,12 @@ export function validPrUrl(url: unknown): string | undefined {
  * widening that lands on one expression of it and not the other quietly shrinks a run's
  * cost record.
  *
- * `review` is in this set: it pays for a proof reviewer and its fixer per round, so it
- * MUST record cost. A review breach THROWS rather than routing a verdict.
- *
  * `ready` is in it for the same reason on a smaller scale: in `derive` intake mode it pays
  * for the drafting child, and a state outside this set has its rows DROPPED rather than
  * refused — the cost goes missing silently.
  * `publish` pays for the child that checks a host's approved spec.
  */
 export const DISPATCH_STATES: readonly LeanState[] = [
-  "review",
   "ready",
   "publish",
   // The direct attempt's rows are real spend too; `direct` joins the states whose rows survive.
@@ -149,18 +143,6 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   // The fold-arm fall-through cause the `direct` step's own fold produced; elsewhere it would be a
   // cause some other step never observed.
   directFellCause: "direct",
-  directMoved: "review",
-  // The forge's answer after the mark; `review` is the only step that marks a PR ready.
-  prReadBack: "review",
-  // #2943 AC4 — the proof review's own counts. The step that ran the checks is the only one
-  // that can state them; anywhere else they would be numbers no check produced.
-  findings: "review",
-  proven: "review",
-  unproven: "review",
-  // #2996 — the bound-cut arm's salvaged rows. The step that ran the reviewer is the only one that
-  // can state what it filed; the handback prints these, so a copy elsewhere puts a child's prose on
-  // the record as another step's claim.
-  directSalvage: "review",
   // Which tier and which criterion a red gate failed on. The two steps that RUN the gate,
   // and no other: `handback` printing a tier nobody ran would send a host to a check this
   // run never made.
@@ -268,13 +250,6 @@ export function outcomeProblem(oc: Record<string, unknown>, state?: LeanState): 
   // `report` is the comment the handback step built, so it is a string or nothing.
   if (oc.report !== undefined && typeof oc.report !== "string")
     return "outcome report must be a string";
-  // #2943 AC4 — the three counts are counts. A string there would read as a review that filed
-  // findings to a bench that cannot tell `"3"` from a forged one.
-  for (const field of ["findings", "proven", "unproven"] as const) {
-    const v = oc[field];
-    if (v !== undefined && (typeof v !== "number" || !Number.isInteger(v) || v < 0))
-      return `outcome ${field} must be a non-negative integer`;
-  }
   return undefined;
 }
 
@@ -291,23 +266,6 @@ export function progressProblem(
   return outcomeProblem({ ...fields, kind: "progress" }, state);
 }
 
-/**
- * #2943 AC4 — the proof review's three counts, rebuilt as they were validated. Absent on
- * every step but the proof review's, which is the same fact as "no review ran".
- */
-function proofCountsField(oc: Record<string, unknown>): {
-  findings?: number;
-  proven?: number;
-  unproven?: number;
-} {
-  const out: { findings?: number; proven?: number; unproven?: number } = {};
-  for (const field of ["findings", "proven", "unproven"] as const) {
-    const v = oc[field];
-    if (typeof v === "number" && Number.isInteger(v) && v >= 0) out[field] = v;
-  }
-  return out;
-}
-
 /** The disclosure of a full tier `ci` excused, rebuilt from the entries the load rule checked. */
 function preexistingField(oc: Record<string, unknown>): {
   preexistingFailures?: Record<string, PreexistingTierRecord>;
@@ -321,7 +279,7 @@ function preexistingField(oc: Record<string, unknown>): {
  * whole claim is that a caller can trust every field it reads, and an `as Outcome` would
  * carry an unvalidated field through as if it had been checked.
  */
-export function buildOutcome(oc: Record<string, unknown>, state?: LeanState): Outcome {
+export function buildOutcome(oc: Record<string, unknown>): Outcome {
   return {
     kind: oc.kind as string,
     ...(typeof oc.reason === "string" ? { reason: oc.reason } : {}),
@@ -346,12 +304,7 @@ export function buildOutcome(oc: Record<string, unknown>, state?: LeanState): Ou
       ? { adoptedHead: oc.adoptedHead }
       : {}),
     ...(oc.directVerify === undefined ? {} : { directVerify: buildDirectVerify(oc.directVerify) }),
-    ...directCertificateField(oc, state),
-    ...directSalvageField(oc, state),
-    ...directMovedField(oc),
-    ...prReadBackField(oc.prReadBack),
     ...directFellCauseField(oc),
-    ...proofCountsField(oc),
     ...(oc.red === undefined ? {} : { red: buildRedRecord(oc.red) }),
     ...preexistingField(oc),
     // `ready`'s two run-level facts, at the END of the spread: the key order above is what the

@@ -294,7 +294,6 @@ function unfenced(ls: string[], heading: string): boolean {
   const outcome = await handbackOutcome(
     handbackCtx(415, [decided("ready", { kind: "infra", reason: refusal })]),
     post,
-    async () => undefined,
   );
   const body = posts[0] ?? "";
   assert(
@@ -321,7 +320,6 @@ function unfenced(ls: string[], heading: string): boolean {
       decided("ready", { kind: "infra", reason: `### INJ\n${"tail ".repeat(600)}` }),
     ]),
     longPost,
-    async () => undefined,
   );
   const longBody = longPosts[0] ?? "";
   assert(

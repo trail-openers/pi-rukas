@@ -7,9 +7,8 @@
  *
  *   - the child's work is written BY THE CHILD'S HAND to the worktree tree, so the fold is the real
  *     `normaliseBuild` reading real git state — a stubbed fold would only prove the stub;
- *   - the step reaches `review`, so `publish` is the real step against a recording forge (its
- *     `draft` claim and its PR body are the delivered-head contract) and `review` records the verdict
- *     the direct head is first judged by;
+ *   - the step reaches `publish`, which is the real step against a recording forge (its `draft`
+ *     claim and its PR body are the delivered-head contract);
  *   - the record is the engine's own: `runLean` writes the state file, and the case reads that file
  *     back rather than a fixture, which is what makes a resume case a resume case.
  *
@@ -26,7 +25,6 @@ import { type LeanHandlers, type RunLeanResult, runLean } from "../../src/lean/e
 import { handbackOutcome } from "../../src/lean/handback.ts";
 import type { PublishDeps } from "../../src/lean/publish-deps.ts";
 import { publishOutcome } from "../../src/lean/publish.ts";
-import { certifiedReview as reviewOutcome, type ReviewDeps } from "../../src/lean-direct-certificate-read.ts";
 import { renderPiSpec } from "../../src/lean/spec.ts";
 import { specifyWorktreePath } from "../../src/lean/specify-tree.ts";
 import { type Outcome, type Step, leanStateFile } from "../../src/lean/state.ts";
@@ -148,8 +146,6 @@ export async function runDirectCase(opts: {
    * fixture cannot answer would refuse the base run before the ask was ever submitted.
    */
   setupHook?: string;
-  /** Drive `review` through this handler instead of the scripted verdict (a real review step). */
-  review?: LeanHandlers["review"];
 }): Promise<DirectCaseRun> {
   // A resume drives the SAME repository the first visit built: a second temp repo would be a second
   // run, not a resume, and nothing about the log's position would be observable.
@@ -243,7 +239,6 @@ export async function runDirectCase(opts: {
     challenge: { kind: "none" },
     // `landEarned` refuses a green that names no project suite, so the scripted green carries one.
     verify: { kind: "green", verifiedHead: await headOf(wt), projectRoster: scriptedRoster },
-    review: { kind: "done", reason: "review is scripted in this case" },
     ci: { kind: "green" },
     land: { kind: "merged" },
     handback: { kind: "done", posted: true },
@@ -316,19 +311,6 @@ export async function runDirectCase(opts: {
           throw new Error("this case's issue carries no spec block read");
         },
       } as unknown as PublishDeps),
-    // A case that says REVIEW throws drives the production handler over a transport that
-    // refuses: the engine must see the real `error` shape its own throw produces, not a
-    // fixture's invention, because the handback's head rule reads that row.
-    review: (ctx) =>
-      opts.review !== undefined
-        ? opts.review(ctx)
-        : opts.stepThrows === "review"
-        ? reviewOutcome(ctx, {
-            dispatch: async () => {
-              throw new Error("the reviewer could not be reached");
-            },
-          } as unknown as ReviewDeps)
-        : of("review"),
     // A case that says HANDBACK throws has no production arm to drive — the step never
     // throws by contract — so the scripted `done` stands and the case reads the RECORD.
     handback: (ctx) =>
@@ -337,8 +319,6 @@ export async function runDirectCase(opts: {
         : handbackOutcome(
             ctx,
             async () => {},
-            async () => ({ shipped: false }),
-            async () => undefined,
           ),
     ci: async () => of("ci"),
     // The step under test, wired to this case's fake child, real fold and stubbed telemetry gate.

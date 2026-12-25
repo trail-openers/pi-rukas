@@ -13,8 +13,6 @@
  * Offline and pure.
  */
 import { createUsageTally } from "../src/adversarial-usage.ts";
-import { lastAgentEndFinalTurn } from "../src/continuation-stream.ts";
-import { continuationRow } from "../src/fixer-truncation.ts";
 import { buildCapabilities } from "../src/headless/capabilities.ts";
 import { validatedDispatches } from "../src/lean/state-dispatches.ts";
 import { leanUsage } from "../src/lean/usage-sum.ts";
@@ -110,25 +108,6 @@ assert(
   leanUsage([{ outcome: { kind: "ok", dispatches: [loaded[0], loaded[2]] } }] as never).total
     .costFromProvider === true,
   "lean's fold: an unmarked row neither confirms nor denies",
-);
-
-const estimatedTurn = {
-  type: "agent_end",
-  messages: [
-    {
-      role: "assistant",
-      usage: { input: 9, output: 4, cost: { total: 0.7, totalFromProvider: false } },
-    },
-  ],
-};
-const turn = lastAgentEndFinalTurn(JSON.stringify(estimatedTurn));
-const cont = continuationRow({ ok: true, ms: 5, usage: turn.usage }, "developer", undefined);
-const withCont = leanUsage([{ outcome: { kind: "ok", dispatches: [loaded[0], cont] } }] as never);
-assert(
-  cont.usage.cost === 0.7 &&
-    withCont.total.costFromProvider === false &&
-    withCont.byRole.developer?.costFromProvider === false,
-  "an estimated session continuation keeps its cost and flag into lean's fold",
 );
 
 assert(

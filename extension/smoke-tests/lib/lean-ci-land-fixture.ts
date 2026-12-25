@@ -27,45 +27,11 @@
  * what it was told to say.
  */
 
-/** A certificate every reading of which is clean for `head`: the one `land` merges on. */
-export function cleanCertificate(head: string): DirectCertificate {
-  const shas = { direct: head, gate: head, reviewed: head, published: head, origin: head, worktree: head, pr: null };
-  return certify({
-    head,
-    gate: {
-      from: "direct",
-      head,
-      verdict: "green",
-      cut: false,
-      certifySwitchedOff: false,
-      legSeconds: { roster: 1 },
-      roster: { total: 1, failed: 0, baseVersionRed: 0, editedFiles: [] },
-    },
-    criteria: { commands: {}, manual: 0, test: 1 },
-    review: {
-      switchedOff: false,
-      complete: true,
-      refMoved: false,
-      blocking: 0,
-      unfixed: 0,
-      disputed: 0,
-      unproven: 0,
-      refused: 0,
-      witnesses: null,
-    },
-    autoMerge: true,
-    authorAllowed: null,
-    gateFiles: [],
-    shas,
-  } as CertificateFacts);
-}
-
 // The landing route is the only route `ci` and `land` run on, and the switch is
 // read at call time, so the fixture turns it on for every case that imports it.
 process.env.PI_ENSEMBLE_LEAN_DIRECT_LAND = "1";
 
 import { spawnSync } from "node:child_process";
-import { type CertificateFacts, type DirectCertificate, certify } from "../../src/lean-direct-certificate.ts";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -256,22 +222,14 @@ export function ciLandLog(
       },
     },
   ];
-  if (opts.noPr !== true)
-    steps.push({
-      key: `${String(issue)}:publish:0`,
-      state: "publish",
-      startedAt: 3,
-      outcome: { kind: "ok", prUrl: PR_URL, publishedHead: head },
-    });
-
-  // The review `land` merges on: complete, on the head the verify step records (#2795).
   steps.push({
-    key: `${String(issue)}:review:0`,
-    state: "review",
-    startedAt: 4,
+    key: `${String(issue)}:publish:0`,
+    state: "publish",
+    startedAt: 3,
     outcome: {
-      kind: "done",
-      directCertificate: cleanCertificate(opts.verifiedHead ?? head),
+      kind: "ok",
+      ...(opts.noPr === true ? {} : { prUrl: PR_URL }),
+      ...(opts.noVerifiedHead === true ? {} : { publishedHead: head }),
     },
   });
 

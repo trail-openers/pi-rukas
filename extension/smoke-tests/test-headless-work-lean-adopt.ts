@@ -28,8 +28,6 @@
 import { spawnSync } from "node:child_process";
 import { chmodSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { isAdoptedRun } from "../src/lean-direct-review-switch.ts";
-import { neededFromLog } from "../src/lean/handback.ts";
 import type { Step } from "../src/lean/state.ts";
 import { writeStopSalvageRef } from "../src/worktree-salvage.ts";
 import { adoptRig } from "./lib/lean-adopt-fixture.ts";
@@ -59,8 +57,8 @@ const check = (cond: boolean, msg: string): void => assert(cond, `${SELF}: ${msg
       `(1) the walk is ready:adopted then publish — no direct (${r.walk})`,
     );
     check(
-      r.walk.includes(" review:done "),
-      `(1) the adopted head is reviewed to the end, never an errored review (${r.walk}: ${r.run?.steps.find((s) => s.state === "review")?.outcome?.reason ?? ""})`,
+      r.walk.endsWith(" publish:ok handback:done"),
+      `(1) the adopted head ends at the handback, with no review step to run (${r.walk})`,
     );
     check(!r.walk.includes("direct"), `(1) the step log never holds a direct entry (${r.walk})`);
     check(
@@ -253,37 +251,6 @@ function installRowRunner(rig: Awaited<ReturnType<typeof adoptRig>>): void {
   const runner = join(dirname(rig.piStub), "lean-row-runner");
   writeFileSync(runner, ROW_RUNNER_SCRIPT);
   chmodSync(runner, 0o755);
-}
-
-// ── (5) The handback of a withheld adopted certificate prints the certificate's own cause.
-{
-  const head = "a".repeat(40);
-  const steps = [
-    { key: "7:ready:0", state: "ready", outcome: { kind: "adopted", adoptedHead: head } },
-    { key: "7:publish:0", state: "publish", outcome: { kind: "ok", publishedHead: head } },
-    {
-      key: "7:review:0",
-      state: "review",
-      outcome: {
-        kind: "done",
-        reason: "direct proof review, disclose-only",
-        directCertificate: { causes: ["criteria-unread"] },
-      },
-    },
-  ] as unknown as Step[];
-  check(isAdoptedRun(steps), "(5) the log is an adopted run's");
-  const saved = process.env.PI_ENSEMBLE_LEAN_DIRECT_LAND;
-  process.env.PI_ENSEMBLE_LEAN_DIRECT_LAND = "1";
-  try {
-    const cause = neededFromLog(steps, head);
-    check(
-      cause.includes("criteria-unread"),
-      `(5) the handback names the certificate's own cause (${cause.slice(0, 200)})`,
-    );
-  } finally {
-    if (saved === undefined) delete process.env.PI_ENSEMBLE_LEAN_DIRECT_LAND;
-    else process.env.PI_ENSEMBLE_LEAN_DIRECT_LAND = saved;
-  }
 }
 
 process.exit(failures());

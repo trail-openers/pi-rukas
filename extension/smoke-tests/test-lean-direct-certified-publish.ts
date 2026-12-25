@@ -86,8 +86,8 @@ const green = { verdict: "green" as const, reason: "every leg that ran passed" }
   );
 }
 
-// A direct green is not a verified head: the PR body, the review's PR comment and the handback all say the
-// same sentence about it, and a direct head without a green is claimed by none of them.
+// A direct green is not a verified head: the PR body says the same sentence about it, and a direct head
+// without a green is claimed by none of them.
 for (const verdict of ["green", "red"] as const) {
   const directVerify = { verdict, reason: "the legs' words", commandCriteria: { AC2: "passed" } };
   const issue = verdict === "green" ? 2678 : 2679;
@@ -115,8 +115,12 @@ for (const verdict of ["green", "red"] as const) {
     },
     async () => r.head,
   );
-  const surfaces = { body: r.body, handback: posted };
-  for (const [name, text] of Object.entries(surfaces)) {
+  // The handback says no separate review was done, so it never claims a verified head.
+  assert(
+    posted.includes("no separate review was done") && !posted.includes("Verified head: `"),
+    `(${verdict}) the handback says no separate review was done and claims no verified head (${posted.slice(0, 600)})`,
+  );
+  for (const [name, text] of Object.entries({ body: r.body })) {
     assert(
       text !== "" &&
         text.includes(directGreenAt(r.head)) === (verdict === "green") &&

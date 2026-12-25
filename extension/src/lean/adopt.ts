@@ -159,8 +159,8 @@ export async function adoptPrecheck(
       kind: "not-descendant",
       message: `${head.slice(0, 12)} does not descend from the run's base ${o.baseSha.slice(0, 12)} — an adoption only takes work the base's history leads to`,
     };
-  // The gate-file rule is the certificate's (`lean-direct-certificate.ts`'s predicate), applied at
-  // the entry: a run must not adopt its way past what a review of its own diff would have refused.
+  // The gate-file rule is applied at the entry: a run must not adopt its way past what a direct head's own
+  // diff would have been refused for.
   // An unreadable range is a refusal — the same rule the certificate reads an unreadable `touched`
   // as.
   let paths: string[];

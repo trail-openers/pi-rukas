@@ -58,7 +58,6 @@ import type { LeanRun } from "../lean/state.ts";
 import { handoffMarker } from "../work-driver-handoff-channel.ts";
 import { makeHandoffEmittedEvent } from "../work-driver-handoff-post.ts";
 import { initialState } from "../workflow-state.ts";
-import type { HeadlessCap } from "./caps.ts";
 import { type HandoffResult, handoffOf } from "./result.ts";
 
 /** How long one piece of the run's own prose may be on the host's document. Same
@@ -148,13 +147,13 @@ function reportedStep(steps: Step[]): Step | undefined {
   return newestDecided(steps, "handback") ?? newestDecided(steps, "decline");
 }
 
-export function leanHandoff(run: LeanRun, cap: HeadlessCap | undefined): HandoffResult | undefined {
+export function leanHandoff(run: LeanRun): HandoffResult | undefined {
   const reported = reportedStep(run.steps);
   const host = hostChannelStep(reported?.outcome);
   const reason = bodyText(reported?.outcome, host);
   if (reason === undefined) return undefined;
   const at = reported?.endedAt ?? reported?.startedAt ?? 0;
-  const marker = handoffMarker(run.issue, cap);
+  const marker = handoffMarker(run.issue, undefined);
   const posted = reported?.outcome?.posted === true;
   // The channel the run acted on, read from its own record — see the header.
   // ONE clip, sized so the COMPOSED body fits `TEXT_MAX`; clipping the reason to
@@ -206,5 +205,5 @@ export function leanHandoff(run: LeanRun, cap: HeadlessCap | undefined): Handoff
         }),
     consolidated: false,
   });
-  return handoffOf({ ...initialState(run.issue), eventLog: [event] }, cap);
+  return handoffOf({ ...initialState(run.issue), eventLog: [event] }, undefined);
 }

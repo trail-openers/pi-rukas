@@ -54,17 +54,11 @@ const publishOk = (): Outcome => ({ kind: "ok", reason: "pushed" }) as Outcome;
   mkdirSync(path.dirname(leanStateFile(dir.dir, 7)), { recursive: true });
   const run = {
     ...createRun({ issue: 7, version: "test", models: {}, baseSha: BASE, branch: "lean/issue-7" }),
-    state: "review" as const,
-    // The walk a real adoption produced: ready's seeded verdict, publish's push, review judging it.
+    state: "publish" as const,
+    // The walk a real adoption produced: ready's seeded verdict, then publish's push.
     steps: [
       { key: "7:ready:0", state: "ready" as const, startedAt: 1, outcome: adoptedOutcome() },
       { key: "7:publish:0", state: "publish" as const, startedAt: 2, outcome: publishOk() },
-      {
-        key: "7:review:0",
-        state: "review" as const,
-        startedAt: 3,
-        outcome: { kind: "done", reason: "reviewed" } as Outcome,
-      },
     ],
   };
   saveRun(dir.dir, run);
@@ -128,10 +122,6 @@ const publishOk = (): Outcome => ({ kind: "ok", reason: "pushed" }) as Outcome;
       visited.push("publish");
       return publishOk();
     },
-    review: async () => {
-      visited.push("review");
-      return { kind: "done", reason: "proof reviewed" } as Outcome;
-    },
     handback: async () => ({ kind: "done", reason: "reported" }) as Outcome,
     decline: async () => ({ kind: "done", reason: "declined" }) as Outcome,
   };
@@ -166,7 +156,7 @@ const publishOk = (): Outcome => ({ kind: "ok", reason: "pushed" }) as Outcome;
   );
   check(
     result?.run.state === "handed-back" && result?.code === 10,
-    `(3) a default-config adoption reviews and hands back as a draft (${String(result?.state)} ${String(result?.code)})`,
+    `(3) a default-config adoption hands back as a draft (${String(result?.state)} ${String(result?.code)})`,
   );
   // The record on disk carries the same log the drive returned — the adoption is durable.
   const disk = loadRun(dir.dir, 7);

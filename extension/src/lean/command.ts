@@ -13,7 +13,6 @@
  */
 import { bringsSetup } from "../lean-caller-verify-args.ts";
 import { withCallerCommands } from "../lean-caller-verify-run.ts";
-import { certifiedReview } from "../lean-direct-certificate-read.ts";
 import { directHandlerEntry } from "../lean-direct-wiring.ts";
 import { withoutRule } from "../lean-public-words.ts";
 import { bindRefusal } from "../lean-refusal.ts";
@@ -28,7 +27,6 @@ import type { LeanRunOpts } from "./ready-setup.ts";
 import { type ReadyDeps, type ReadyFacts, readyDeps, readyOutcome } from "./ready.ts";
 import { reportHandlers } from "./report-handlers.ts";
 import { restartSupersedes } from "./restart.ts";
-import { reviewDeps } from "./review-deps.ts";
 import { baseSummary } from "./seed-base.ts";
 import type { LeanSeed } from "./seed.ts";
 import { leanSeed } from "./seed.ts";
@@ -162,8 +160,7 @@ export function phase1Handlers(
   handlers.direct = directHandlerEntry(headless, repoRoot);
   // The two post-publish steps, in the same one-line shape as the ones above: the step body is
   // the algorithm and `<step>Deps()` is the production wiring.
-  Object.assign(handlers, ciLandHandlers(repoRoot, issue, headless), publishHandler(headless));
-  handlers.review = (ctx) => certifiedReview(ctx, reviewDeps(headless));
+  Object.assign(handlers, ciLandHandlers(), publishHandler(headless));
   // The two steps that REPORT how the run ended live in `lean/report-handlers.ts`: the only
   // handlers that read the host channel, claim `posted`, or send text outside the process.
   Object.assign(handlers, reportHandlers(repoRoot, issue));

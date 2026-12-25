@@ -19,7 +19,7 @@
  *   (h) `gh` could not run -> THROWS (infra), never a red the machine routes to a fix
  *   (i) the tier was killed at its bound -> THROWS, not a red
  *   (j) the tier could not be started -> THROWS
- *   (k) no verified head on the log -> THROWS (nothing to observe)
+ *   (k) no published head on the log -> THROWS (nothing to observe)
  *   (l) no PR on the log -> THROWS
  *   (m) the full tier falls back to `.pi/verify-cmd` when work.json has none
  *   (w7) a row with an empty or absent bucket AND state is never green: it is
@@ -163,12 +163,12 @@ function assert(cond: boolean, msg: string): void {
   assert(r.threw instanceof VerifyInfraError, `(j) an un-startable tier THROWS (${String(r.threw?.message)})`);
 }
 
-// ── (k) no verified head -> nothing to observe, so it throws ─────────────
+// ── (k) no published head -> nothing to observe, so it throws ─────────────
 {
   const r = await run({ full: "true", noHead: true });
   assert(
-    r.threw instanceof VerifyInfraError && (r.threw.message ?? "").includes("no verified head"),
-    `(k) no verified head on the log THROWS (${String(r.threw?.message)})`,
+    r.threw instanceof VerifyInfraError && (r.threw.message ?? "").includes("no published head"),
+    `(k) no published head on the log THROWS (${String(r.threw?.message)})`,
   );
 }
 

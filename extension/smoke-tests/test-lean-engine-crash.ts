@@ -53,7 +53,6 @@ const { assert, failures } = makeAssert();
       "ready",
       "direct",
       "publish",
-      "review",
       "ci",
       "land",
       "handback",

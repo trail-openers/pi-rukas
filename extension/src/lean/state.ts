@@ -53,7 +53,6 @@ export type LeanState =
   /** One plain build attempt made BEFORE any oracle exists; routing in `machine.ts`, body in `lean-direct-step.ts`. A handler state, so a dead visit re-decides on resume. */
   | "direct"
   | "publish"
-  | "review"
   | "ci"
   | "land"
   | "handback"
@@ -107,8 +106,6 @@ export function newestDecided(steps: Step[], state: LeanState): Step | undefined
 
 export interface RunCounters {
   buildAttempts: number;
-  /** The review step has run: `publish` goes to `ci` instead of round-tripping. */
-  reviewDone: boolean;
   draft: boolean;
 }
 
@@ -177,7 +174,6 @@ export interface LeanRun {
 
 export const INITIAL_COUNTERS: RunCounters = {
   buildAttempts: 0,
-  reviewDone: false,
   draft: false,
 };
 
@@ -276,9 +272,7 @@ export function assertRunFile(obj: unknown, file: string): LeanRun {
   const c = r.counters as Record<string, unknown>;
   if (typeof c.buildAttempts !== "number" || !Number.isInteger(c.buildAttempts))
     bad("counters.buildAttempts must be an integer");
-  for (const key of ["reviewDone", "draft"] as const) {
-    if (typeof c[key] !== "boolean") bad(`counters.${key} must be a boolean`);
-  }
+  if (typeof c.draft !== "boolean") bad("counters.draft must be a boolean");
   const models = r.models as Record<string, unknown> | undefined;
   if (!models || typeof models !== "object" || Array.isArray(models))
     bad("models must be an object");
@@ -341,7 +335,7 @@ export function assertRunFile(obj: unknown, file: string): LeanRun {
       state: st.state as LeanState,
       startedAt,
       ...(typeof st.endedAt === "number" ? { endedAt: st.endedAt } : {}),
-      ...(oc === undefined ? {} : { outcome: buildOutcome(oc, st.state as LeanState) }),
+      ...(oc === undefined ? {} : { outcome: buildOutcome(oc) }),
       ...(pg === undefined ? {} : { progress: progressOf(pg) }),
     });
   }
@@ -364,7 +358,6 @@ export function assertRunFile(obj: unknown, file: string): LeanRun {
     state: r.state as LeanState,
     counters: {
       buildAttempts: c.buildAttempts as number,
-      reviewDone: c.reviewDone as boolean,
       draft: c.draft as boolean,
     },
     steps,
@@ -409,31 +402,31 @@ function retiredMessage(issue: unknown): string {
 }
 
 /**
- * The steps of the six-lens and adversarial review, retired with the `verify` step it fed. A run it
- * recorded holds a `verify` step, a `review` step carrying its tallies (`review`, `rounds`, `waves`) or
- * a fix wave's `fixed` outcome, or any step carrying the retired head pair (`reviewBound`, `preFixHead`).
+ * The steps of the review that the lean flow no longer runs: the six-lens review's `verify` and `review`
+ * states, and the review step that judged a direct head (`review`). A run that recorded one is refused on
+ * load, named, rather than replayed through a table that no longer has the state. The outcome keys below
+ * were written only by those steps.
  */
-const RETIRED_REVIEW_STATES: readonly string[] = ["verify"];
+const RETIRED_REVIEW_STATES: readonly string[] = ["verify", "review"];
 
-/** The outcome keys only the retired review wrote, on any step. */
-const RETIRED_REVIEW_KEYS: readonly string[] = ["reviewBound", "preFixHead"];
+/** The outcome keys only the retired review steps wrote, on any step. */
+const RETIRED_REVIEW_KEYS: readonly string[] = [
+  "reviewBound",
+  "preFixHead",
+  "directCertificate",
+  "directMoved",
+];
 
-/** Whether a recorded step is one the retired review route wrote. */
+/** Whether a recorded step is one the retired review steps wrote. */
 function retiredReviewStep(state: unknown, outcome: unknown): boolean {
   if (RETIRED_REVIEW_STATES.includes(state as string)) return true;
   if (typeof outcome !== "object" || outcome === null) return false;
-  if (RETIRED_REVIEW_KEYS.some((key) => key in outcome)) return true;
-  if (state !== "review") return false;
-  const oc = outcome as { kind?: unknown; rounds?: unknown; waves?: unknown; review?: unknown };
-  return (
-    oc.kind === "fixed" ||
-    (oc.kind === "done" && ("rounds" in oc || "waves" in oc || "review" in oc))
-  );
+  return RETIRED_REVIEW_KEYS.some((key) => key in outcome);
 }
 
-/** The refusal for a file the retired review route recorded: the cause, and the one file to remove. */
+/** The refusal for a file a retired review step recorded: the cause, and the one file to remove. */
 function retiredReviewMessage(issue: unknown): string {
-  return `this lean run was recorded by the retired six-lens review route; remove .pi/lean-state/${String(issue)}.json and rerun`;
+  return `this lean run was recorded by a review step the lean flow no longer runs; remove .pi/lean-state/${String(issue)}.json and rerun`;
 }
 
 /** Every state a run can be sitting in mid-flight. */
@@ -441,7 +434,6 @@ const NON_TERMINAL: readonly LeanState[] = [
   "ready",
   "direct",
   "publish",
-  "review",
   "ci",
   "land",
   "handback",

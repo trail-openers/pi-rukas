@@ -43,7 +43,7 @@ export const DIFF_MAX_BUFFER = 1024 * 1024;
  * `patchIdOfRange` and `diffDigestOfRange`.
  *
  * 16 MiB is not an arbitrary multiple. Lean's own precondition read of the SAME
- * range (`lean/review-git.ts`, through `GIT_MAX_BUFFER`) runs at 16 MiB, and the
+ * range (the lean precondition, through `GIT_MAX_BUFFER`) runs at 16 MiB, and the
  * layer beneath it read at 1 MiB — so a diff between the two passed lean's check
  * that the branch could be reviewed and then failed inside the review, with the
  * cause lost. Matching the precondition's ceiling removes the band rather than

@@ -12,36 +12,16 @@
  * supposed to be comparable against. This module is the projection that lets
  * it keep one: the same field names, the same meanings, exactly one issue.
  *
- * The fields with no counterpart in `work` are `prState` and `reviewComplete`. Exit 10 covers every lean run that reaches `publish` and does
- * not merge, because the handback is one exit code for many causes: a green PR
- * waiting for a merge, a ready PR whose review judged no further lens, a draft
- * behind unverified bytes, a gate that refused to certify the head, and a run that
- * opened nothing. `status`/`cap` alone cannot tell those apart, and the issue asks
- * for a typed answer, so the three lean-only fields sit beside them.
+ * The one lean-only field is `prState` (`draft` | `none`). Exit 10 covers every lean run that reaches
+ * `publish` and does not merge, because the handback is one exit code for many causes: a draft behind
+ * unverified bytes, a gate that refused to certify the head, and a run that opened nothing. No review step
+ * runs in the lean flow, so no published cap names a lean run's cause: `cap` is never set, and every cause
+ * rides `failure`, whose `kind` is an OPEN list built for this (`FAILURE_KINDS`, and
+ * `test-headless-failure-usage.ts` asserts the published list equals the live array).
  *
- * Why the caps are chosen the way they are. `work`'s cap vocabulary is a closed
- * union checked against the driver's `WorkCapLiteral`, and no entry there
- * describes a lean run's cause — a lean handback is a different machine's
- * verdict, and inventing a name would put a word in the host's `switch` that
- * `--capabilities` never published. So exactly TWO published caps are used, both
- * already in `FIXED_CAPS`, and only where each says what a lean run did:
- * `awaiting-human-merge` for a PR that publish opened READY, whose own gate
- * cleared AND whose newest `review` step accounted for every lens it was bought ON THE HEAD
- * THE PR NOW STANDS ON;
- * `review-incomplete` for that same ready PR whose review left a lane unjudged, died
- * without recording a verdict, was never dispatched at all, or whose verdict does not cover
- * the head the PR now stands on — the cap that keeps a
- * host from merging a head no lens read. Both exit 10, and `leanCap` owns the rule that
- * tells them apart. Every other cause rides `failure`, whose `kind` is an OPEN list built
- * for this (`FAILURE_KINDS`, and `test-headless-failure-usage.ts` asserts the published
- * list equals the live array).
- *
- * `lens-review-timeout` is deliberately NOT used, though it is the one published
- * name that sounds like a lean budget breach. It is not: it names the classic
- * driver's six-pass review loop, whose budget a lean run never had — a lean
- * `budget` outcome is a step's own ceiling on its own child. Borrowing the name
- * to make prose legible would be a cap the run did not hit, and the typed
- * outcome (`kind === "budget"` with its `limit`) already says what happened.
+ * `lens-review-timeout` is deliberately NOT used, though it is the one published name that sounds like a
+ * lean budget breach. It names the classic driver's six-pass review loop, whose budget a lean run never
+ * had — a lean `budget` outcome is a step's own ceiling on its own child.
  */
 
 import { redactClip } from "../decision-log.ts";
@@ -50,7 +30,6 @@ import { eachText, publicWords } from "../lean-public-words.ts";
 import { specifyBranch } from "../lean/specify-tree.ts";
 import { type LeanRun, type Outcome, type Step, newestDecided } from "../lean/state.ts";
 import { leanUsage } from "../lean/usage-sum.ts";
-import { type HeadlessCap, capStep } from "./caps.ts";
 import type { ResultFailure } from "./failure.ts";
 import {
   type IssueResult,
@@ -61,19 +40,7 @@ import {
 import { type LeanOnly, leanFields } from "./work-lean-fields.ts";
 import { leanGates } from "./work-lean-gates.ts";
 import { leanHandoff } from "./work-lean-handoff.ts";
-import { prStateOf, prUrlOf, reviewCompleteOf } from "./work-lean-pr.ts";
-
-/** What `work` reports for a finished PR waiting on a person (#1675's vocabulary). */
-const AWAITING = "awaiting-human-merge";
-
-/**
- * The published cap for a review that never judged every lane (`FIXED_CAPS`). A ready PR
- * whose review step stopped — at its own budget or the cycle deadline — left lenses that
- * returned no verdict, so the run is NOT work waiting on a person: nobody has read the
- * head yet. `capStep()` names no step for it (the cap carries no `:`), so `failedStep`
- * stays absent, and `capKind()` reads it as `process`: neither gate judged the code.
- */
-const REVIEW_INCOMPLETE = "review-incomplete";
+import { prStateOf, prUrlOf } from "./work-lean-pr.ts";
 
 /** A lean `failure.step` must be a `WorkStep`; `handback` has no counterpart. */
 const LEAN_FAILURE_STEP = "handoff" as const;
@@ -203,38 +170,6 @@ function leanFailure(run: LeanRun): ResultFailure | undefined {
 }
 
 /**
- * The cap. `undefined` when no published cap name says what happened — the
- * cause is then on `failure` alone, which is the open list.
- *
- * `review-incomplete` outranks `awaiting-human-merge` on a ready PR: the two are told
- * apart by whether the run's own review read every lens OF THE HEAD THE PR NOW STANDS ON,
- * and telling a host to merge over lanes that never ran — or over a head pushed after the
- * review read it — is the failure this cap exists to prevent. `reviewComplete` is `true`
- * when the switch is off (today's single cap) or when the record says the newest review step
- * finished on the head that shipped; `reviewCompleteOf` owns those answers.
- *
- * A PR URL is NOT enough for `awaiting-human-merge`: a run can push a branch,
- * open a PR, and then have its own gate call the work red, and that is a park,
- * not a hold. Nor is handing back with a PR enough — publish keeps a PR it opened
- * as a DRAFT whenever its gate was not green, and a draft behind unverified bytes
- * is not work waiting on a person. It takes the typed `prState: "ready"`.
- *
- * A budget breach gets no cap. `lens-review-timeout` is the classic driver's
- * six-pass review budget, and a lean run has no such loop: its `budget` outcome is
- * one step's ceiling on one child. The breach is on `failure` with
- * `kind: "timeout"` and the typed trio, which needs no borrowed name.
- */
-function leanCap(
-  status: IssueResult["status"],
-  prUrl: string | undefined,
-  prState: IssueResult["prState"],
-  reviewComplete: boolean,
-): HeadlessCap | undefined {
-  if (prUrl === undefined || status !== "handoff" || prState !== "ready") return undefined;
-  return reviewComplete ? AWAITING : REVIEW_INCOMPLETE;
-}
-
-/**
  * The terminal status, from the state the run reached and the code it stamped.
  *
  * `landed` is the only success and `not-ready` is the one verdict that says the
@@ -316,11 +251,7 @@ export function leanIssueResult(raw: LeanRun, code: number, repoRoot?: string): 
   const prUrl = prUrlOf(steps);
   const status = leanStatus(run, code);
   const failure = leanFailure(run);
-  const prState = prStateOf(steps, run.counters.draft);
-  // The one read of the review record, feeding both the cap and the field: they cannot
-  // disagree because neither of them decides the question on its own.
-  const reviewComplete = reviewCompleteOf(steps);
-  const cap = leanCap(status, prUrl, prState, reviewComplete);
+  const prState = prStateOf(steps);
   // The head this run's PR stands on, worked out ONCE here by the reader `prStateOf`
   // itself uses. `gates.handback.head` asks a different question — the head that actually
   // SHIPPED, which after a rewind is no longer this one — so it reads the handback step's
@@ -342,25 +273,10 @@ export function leanIssueResult(raw: LeanRun, code: number, repoRoot?: string): 
     branch: specifyBranch(run.branch, run.issue),
     prState,
   };
-  if (cap !== undefined) result.cap = cap;
   Object.assign(result, leanFields(run, TEXT_MAX));
-  // Written on one switch, and ONLY on the arm that has a cap to pair with: the contract's
-  // promise is `reviewComplete: false` beside cap `review-incomplete` and `true` beside
-  // `awaiting-human-merge`, so the key goes on the document exactly where one of those caps is.
-  // A merged run, a draft, or one that never reached `publish` has no cap to pair with and gets
-  // no key — `prState`/`status` are its answer — and a key beside them would assert a review
-  // verdict this document does not make. Attached whole or not at all, so the off arm leaves no
-  // key holding `undefined` for a host that string-compares the file.
-  if (cap !== undefined) result.reviewComplete = reviewComplete;
-  // `failedStep` is reported ONLY when the cap names it: `capStep()` is the
-  // driver's own rule for a step-template cap, and lean's states are not
-  // `WorkStep`s, so a guessed step would be a wrong answer rather than a
-  // missing one.
-  const named = cap === undefined ? undefined : capStep(cap);
-  if (named !== undefined) result.failedStep = named;
   if (failure !== undefined) result.failure = failure;
   if (prUrl !== undefined) result.prUrl = prUrl;
-  const handoff = leanHandoff(run, cap);
+  const handoff = leanHandoff(run);
   if (handoff !== undefined) result.handoff = handoff;
   // The gate events, attached whole or not at all. The projection builds the object
   // separately so the document either carries the key or does not: a field filled

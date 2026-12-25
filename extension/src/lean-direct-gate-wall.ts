@@ -13,8 +13,11 @@
  * endpoint's speed); anything else is no wall, with a warning. Each leg keeps its own per-run
  * timeout, so a hung suite still ends.
  */
-import { clampToCycleDeadline, handoffAllowanceMs } from "./lean/deadline.ts";
-import { REVIEW_DEADLINE_RESERVE_MS } from "./lean/review-bound.ts";
+import {
+  POST_DIRECT_RESERVE_MS,
+  clampToCycleDeadline,
+  handoffAllowanceMs,
+} from "./lean/deadline.ts";
 import { traceWarn } from "./trace.ts";
 
 const WALL_ENV = "PI_ENSEMBLE_LEAN_DIRECT_GATE_WALL_MS";
@@ -32,16 +35,16 @@ export function directGateWallMs(): number | undefined {
 /**
  * The room the `direct` gate leaves before the deadline on top of the handoff allowance (#2760): the
  * review reserve, plus HALF of what the deadline leaves above the review's own stop line (allowance
- * plus reserve, `review-bound.ts`) when the gate starts. The gate is telemetry and the proof review is
- * the step that can change the head, so the gate never takes more of that room than it leaves the
+ * plus reserve, `lean/deadline.ts`) when the gate starts. The gate is telemetry and the publish step is
+ * the step that ships the head, so the gate never takes more of that room than it leaves the
  * review: a slow suite near the deadline is cut at the midpoint, and publish and review start with at
  * least the share the gate had. Derived from the deadline and the reserve alone; a gate that finishes
  * inside its half is untouched.
  */
 export function directGateReserveMs(deadlineMs: number | undefined, now: number): number {
-  if (deadlineMs === undefined) return REVIEW_DEADLINE_RESERVE_MS;
-  const above = deadlineMs - now - handoffAllowanceMs() - REVIEW_DEADLINE_RESERVE_MS;
-  return REVIEW_DEADLINE_RESERVE_MS + Math.max(0, Math.floor(above / 2));
+  if (deadlineMs === undefined) return POST_DIRECT_RESERVE_MS;
+  const above = deadlineMs - now - handoffAllowanceMs() - POST_DIRECT_RESERVE_MS;
+  return POST_DIRECT_RESERVE_MS + Math.max(0, Math.floor(above / 2));
 }
 
 /** The end of every {@link GateClock.why}, so a reader of a recorded reason can tell a cut gate. */

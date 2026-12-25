@@ -68,7 +68,7 @@ export function nonTerminalLeanRecord(issue: number, state: LeanState): LeanRun 
       branch: `feature/issue-${issue}`,
     }),
     state,
-    counters: { buildAttempts: 1, reviewDone: false, draft: true },
+    counters: { buildAttempts: 1, draft: true },
     steps,
   };
 }

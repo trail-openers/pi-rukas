@@ -46,7 +46,7 @@ function fakeOutcome(state: LeanState, code: number): LeanRunOutcome {
         baseSha: "feedbeef1234567890feedbeef1234567890abcd",
         branch: "feature/issue-7-thing",
         state,
-        counters: { ...INITIAL_COUNTERS, buildAttempts: 1, reviewDone: false, draft: false },
+        counters: { ...INITIAL_COUNTERS, buildAttempts: 1, draft: false },
         steps: [],
         result: { code, reason: "because" },
       },

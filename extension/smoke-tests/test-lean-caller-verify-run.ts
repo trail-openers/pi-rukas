@@ -28,8 +28,8 @@ for (const forge of ["github", "gitlab"] as const)
     const r = await rig.verb([String(ISSUE), ...commands(), ...extra]);
     const f = rig.forge.read();
     assert(
-      r.code === 10 && r.walk === "ready:ok direct:delivered publish:ok review:done handback:done" && f.draft && !f.merged,
-      `${label}: a reviewed draft (${r.code} ${r.walk} ${JSON.stringify(r.doc).slice(0, 600)})`,
+      r.code === 10 && r.walk === "ready:ok direct:delivered publish:ok handback:done" && f.draft && !f.merged,
+      `${label}: a draft handed back (${r.code} ${r.walk} ${JSON.stringify(r.doc).slice(0, 600)})`,
     );
     assert(gateOf(r)?.verdict === "green", `${label}: the caller's commands graded the head (${JSON.stringify(gateOf(r))})`);
     assert(

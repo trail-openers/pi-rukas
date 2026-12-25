@@ -307,7 +307,6 @@ export async function runPublish(o: PublishOpts): Promise<PublishRun> {
     counters: {
       ...INITIAL_COUNTERS,
       buildAttempts: 1,
-      reviewDone: false,
       draft: o.draft === true,
     },
   };

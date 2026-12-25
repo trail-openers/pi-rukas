@@ -13,7 +13,6 @@ import { isFullCommitSha } from "../commit-sha.ts";
 import { EXIT } from "../headless/exit-code.ts";
 import { lowerCallerMerge } from "../lean-caller-merge.ts";
 import { startedCaller } from "../lean-caller-verify-args.ts";
-import { reportErroredReview } from "../lean-errored-review-report.ts";
 import { handlerErrorReason } from "../lean-handler-error-reason.ts";
 import { trace } from "../trace.ts";
 import {
@@ -28,6 +27,7 @@ import { engineFacts } from "./engine-facts.ts";
 import { killCause, settleHandler } from "./engine-kill.ts";
 import { type HandbackHandler, stopAtBoundary } from "./engine-report.ts";
 import { errorOutcome } from "./error-outcome.ts";
+import { LAND_NO_VERDICT } from "./land.ts";
 import { refuseLegacyWorkState } from "./legacy-work-state.ts";
 import { acquireLock } from "./lock.ts";
 import { exitCodeFor, hasTransition } from "./machine.ts";
@@ -152,13 +152,12 @@ export interface Drive {
 }
 
 /** The record writers and report pieces each route into the reporting step needs. */
-type ReportWriters = Parameters<typeof reportErroredReview>[2];
+type ReportWriters = Parameters<typeof stopAtBoundary>[0]["request"];
 
-function reportWriters(drive: Drive, opts: RunLeanOpts, now: () => number): ReportWriters {
+function reportWriters(drive: Drive, opts: RunLeanOpts): ReportWriters {
   return {
     repoRoot: opts.repoRoot,
     issue: opts.issue,
-    now,
     handler: opts.handlers.handback as HandbackHandler | undefined,
     keyFor: (state: LeanState, n: number) => stepKey(opts.issue, state, n),
     attach: withOutcome,
@@ -207,15 +206,6 @@ function applyReadyFacts(run: LeanRun, outcome: Outcome): LeanRun {
     ...(outcome.derivedSpec === undefined ? {} : { derivedSpec: outcome.derivedSpec }),
   };
 }
-
-/**
- * Has this run earned the merge? The direct certificate and the newest DECIDED `ci` both green, and no `draft`
- * left standing. Rules live in `engine-facts.ts`, shared with the stamp check.
- */
-const landEarned = engineFacts.landEarned;
-
-/** The reason the record gives for refusing the merge, for the handback line. */
-const landRefusal = engineFacts.landRefusal;
 
 /** Why a stamped `result` is not the answer its own step log gives, or `undefined` when it is. */
 const stampedResultRefusal = engineFacts.stampedResultRefusal;
@@ -267,7 +257,7 @@ async function settle(
       drive.save(current);
       return await stopAtBoundary({
         end: (r, reason) => endRun(drive, r, "handed-back", reason),
-        request: reportWriters(drive, opts, now),
+        request: reportWriters(drive, opts),
         run: current,
         stoppedAt: state,
         cause: killCause(current, state),
@@ -288,14 +278,7 @@ async function settle(
   const withFacts = state === "ready" ? applyReadyFacts(logged, outcome) : logged;
   if (outcome.kind === "error") {
     drive.save(withFacts);
-    const reason = handlerErrorReason(state, outcome.message);
-    // #2667: a `review` that threw over a certified head owes the reporting step the throw would
-    // skip; every other state's throw, and an errored review over nothing green, takes the stamp.
-    const reported =
-      state === "review"
-        ? await reportErroredReview(withFacts, reason, reportWriters(drive, opts, now))
-        : undefined;
-    return reported ?? endRun(drive, withFacts, "handed-back", reason);
+    return endRun(drive, withFacts, "handed-back", handlerErrorReason(state, outcome.message));
   }
   // An outcome the table does not list is a handler bug, whatever the state. The `adopted` pair
   // carries a second half the table cannot express (#2929) — the kind is only legal with the head
@@ -369,12 +352,11 @@ export async function runLean(opts: RunLeanOpts): Promise<RunLeanResult> {
       }
       run = lowerCallerMerge(run, opts.seed?.callerMerge, drive.save);
       run = startedCaller(run, opts.seed);
-      if (run.state === "land" && !landEarned(run))
-        // The fold reached `land` through `next()`, the edge check, not the arrival check.
-        return ended(drive, run, "handed-back", landRefusal(run));
-      if (run.state === "landed" && !landEarned(run))
-        // Otherwise a record could assert its own merge by writing the step that says so.
-        return ended(drive, run, "handed-back", landRefusal(run));
+      // No review verdict certifies a head for merge, so a record at `land` or `landed` hands back here
+      // rather than being driven into a merge. A record could otherwise assert its own merge by writing
+      // the step that says so.
+      if (run.state === "land" || run.state === "landed")
+        return ended(drive, run, "handed-back", LAND_NO_VERDICT);
     }
     return await driveLoop(drive, opts, run, now, maxSteps);
   } finally {
@@ -430,7 +412,7 @@ async function driveLoop(
       // This side of the seam must not start WORK here: `endRun` ends the loop.
       run = await stopAtBoundary({
         end: (r, reason) => endRun(drive, r, "handed-back", reason),
-        request: reportWriters(drive, opts, now),
+        request: reportWriters(drive, opts),
         run,
         stoppedAt: state,
         cause: timedOut ? `cycle deadline ${deadline} reached` : killCause(run, state),

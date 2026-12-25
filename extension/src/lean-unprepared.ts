@@ -2,7 +2,7 @@
  * lean-unprepared — `work-lean --unprepared draft`: lean in a repository with no verify settings (#2676).
  *
  * Default `refuse`: `ready` ends such a run as a setup fault, as before the option. With `draft` the
- * direct step runs, its review runs, and the run ends as a draft that says it was not verified locally.
+ * direct step runs, and the run ends as a draft that says it was not verified locally.
  *
  *   - only the headless verb reads the flag. There is no environment variable, no config key and no tool
  *     parameter, so neither the project nor a child of a run can ask for it;
@@ -11,7 +11,7 @@
  *     ({@link isUnprepared}), never the config again: a detection switched on between two visits would
  *     otherwise hand a half-done run a test command, and with it the road to `land`;
  *   - an unprepared run runs no project test command and cannot land. Its direct gate grades nothing
- *     (`lean-direct-verify.ts`), and `landEarned` refuses its record whatever else is on it.
+ *     (`lean-direct-verify.ts`), and nothing lands the record whatever else is on it.
  *
  * "No verify settings" is a base that states no test command at all. One that states some, and not what
  * lean needs, is half configured: that stays a setup fault a person fixes in the file. A leaf.

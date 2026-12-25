@@ -60,25 +60,25 @@ const live = new AbortController();
 
 // ── 1. aborted + a handler that never answers → cut ────────────────────────
 const cut = await Promise.race([
-  settleHandler("review", never, ctx, aborted, GRACE_MS),
+  settleHandler("ci", never, ctx, aborted, GRACE_MS),
   Bun.sleep(WAIT_MS).then(() => "TIMEOUT" as const),
 ]);
 assert(cut === "cut", `1: an aborted signal and a wedged handler are CUT (got ${String(cut)})`);
 
 // The reason line distinguishes the case the engine used to be unable to end.
 assert(
-  killCause({ steps: [{ state: "review", outcome: undefined }] }, "review") ===
+  killCause({ steps: [{ state: "ci", outcome: undefined }] }, "ci") ===
     "job killed, step cut",
   "1: a step with no outcome is named as cut short",
 );
 assert(
-  killCause({ steps: [{ state: "review", outcome: GREEN }] }, "review") === "job killed",
+  killCause({ steps: [{ state: "ci", outcome: GREEN }] }, "ci") === "job killed",
   "1: a decided step is a plain boundary kill",
 );
 
 // ── 2. a handler that answers in time is never cut ─────────────────────────
 const answered = await settleHandler(
-  "review",
+  "ci",
   async () => {
     await Bun.sleep(5);
     return GREEN;
@@ -109,7 +109,7 @@ for (const state of ["handback", "decline"] as LeanState[]) {
 // armed bound. The contract is: the caller's `catch` decides the outcome, and
 // here that means the same `rejects` answer a rejected handler gives.
 const threw = await settleHandler(
-  "review",
+  "ci",
   (() => {
     throw new Error("boom");
   }) as unknown as (c: HandlerCtx) => Promise<Outcome>,
@@ -134,9 +134,9 @@ globalThis.setTimeout = ((fn: () => void, ms?: number) => {
   return t;
 }) as typeof setTimeout;
 try {
-  await settleHandler("review", never, ctx, aborted, GRACE_MS);
+  await settleHandler("ci", never, ctx, aborted, GRACE_MS);
   await settleHandler(
-    "review",
+    "ci",
     async () => GREEN,
     ctx,
     live.signal,

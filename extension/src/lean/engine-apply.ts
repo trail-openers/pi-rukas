@@ -13,15 +13,13 @@
  * of readers says the engine reads it.
  */
 import { isFullCommitSha } from "../commit-sha.ts";
-import { engineFacts, reasonFor } from "./engine-facts.ts";
+import { reasonFor } from "./engine-facts.ts";
 import type { Drive, RunLeanOpts } from "./engine.ts";
+import { LAND_NO_VERDICT } from "./land.ts";
 import { next } from "./machine.ts";
 import { seededBase } from "./seed-base.ts";
 import type { LeanRun, LeanState, Outcome } from "./state.ts";
 import { createRun, isTerminal } from "./state.ts";
-
-const landEarned = engineFacts.landEarned;
-const landRefusal = engineFacts.landRefusal;
 
 /** The terminal stamp, supplied by `engine.ts` through {@link installEndRun}: one writer of the
  * terminal record, whichever module reaches it — the module-local `endRun` there and this `apply`
@@ -51,9 +49,8 @@ export function apply(drive: Drive, run: LeanRun, outcome: Outcome): LeanRun {
         `illegal arrival at land from ${run.state} + ${JSON.stringify(outcome.kind)}`,
       );
     }
-    // Asking the log even though this outcome is green by construction is what makes the gate
-    // a reading of the record rather than a restatement of the pair.
-    if (!landEarned(run)) return endRun(drive, run, "handed-back", landRefusal(run));
+    // No review verdict certifies a head for merge, so the arrival at `land` hands back here.
+    return endRun(drive, run, "handed-back", LAND_NO_VERDICT);
   }
   const advanced: LeanRun = { ...run, state: moved.state, counters: moved.counters };
   if (isTerminal(advanced.state)) {

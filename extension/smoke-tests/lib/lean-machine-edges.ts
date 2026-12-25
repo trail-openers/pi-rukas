@@ -25,8 +25,7 @@ export const DECLINE_SOURCES = new Set(["ready+fail", "ready+no-spec"]);
  * main table test enumerates the pairs the registry DECLARES and this list is its
  * exact complement, so the two belong where an author adding a kind looks and
  * finds both. Each entry is a kind a reader might plausibly expect the state to
- * answer with — `review + "budget"` (the other three dispatching steps route on
- * it), `land + "ok"`, a terminal state carrying any verdict at all — and a table
+ * answer with — `direct + "budget"`, `land + "ok"`, a terminal state carrying any verdict at all — and a table
  * that gained one of these would be defaulting somewhere quiet rather than
  * refusing.
  *
@@ -40,9 +39,6 @@ export const REFUSED_PAIRS: ReadonlyArray<readonly [LeanState, string]> = [
   ["direct", "green"],
   ["direct", "done"],
   ["publish", "red"],
-  ["review", "ok"],
-  ["review", "budget"],
-  ["review", "green"],
   ["ci", "done"],
   ["land", "ok"],
   ["handback", "ok"],
@@ -67,7 +63,6 @@ export const NON_TERMINAL_STATES = [
   "ready",
   "direct",
   "publish",
-  "review",
   "ci",
   "land",
   "handback",
@@ -90,7 +85,6 @@ export const NON_TERMINAL_STATES = [
 export function counterVariants(): Array<Record<string, unknown>> {
   const out: Array<Record<string, unknown>> = [];
   for (const buildAttempts of [0, 1, MAX_BUILD_ATTEMPTS - 1, MAX_BUILD_ATTEMPTS + 1])
-    for (const reviewDone of [false, true])
-      for (const draft of [false, true]) out.push({ buildAttempts, reviewDone, draft });
+    for (const draft of [false, true]) out.push({ buildAttempts, draft });
   return out;
 }

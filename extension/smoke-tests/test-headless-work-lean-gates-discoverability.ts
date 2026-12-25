@@ -65,26 +65,6 @@ const { assert, failures } = makeAssert();
     host.includes("NULL rule") && host.includes("OMISSION rule"),
     "docs/headless.md states which gates fields follow the null rule and which the omission rule",
   );
-  // The cap and the field are the host-facing half of the review-incomplete change: a host
-  // that merges on `cap` has to be able to read from the contract that a `ready` PR with
-  // unjudged lanes carries a DIFFERENT cap, and that `reviewComplete` is the field that
-  // says so. Neither is inferable from one run's JSON.
-  assert(
-    host.includes("`review-incomplete`") && host.includes("`issues[].reviewComplete`"),
-    "docs/headless.md names the review-incomplete cap and the issues[].reviewComplete field",
-  );
-  assert(
-    host.includes("returned `done` and no `publish` attempt follows it"),
-    "docs/headless.md states the reviewComplete rule: the newest review returned done and no publish follows",
-  );
-  // The row that makes that promise has to name BOTH answers the predicate reads, or it
-  // over-claims: a `review` step that threw without recording a bound judged nothing, and
-  // a row describing only the budget-stop arm would tell a host the cap proves lenses ran
-  // when the record said nothing either way.
-  assert(
-    host.includes("died without answering"),
-    "docs/headless.md names the review-died-without-a-record arm",
-  );
 }
 
 // The record's tally is keyed by the words the REVIEWING layer publishes, and the list
@@ -108,11 +88,10 @@ const { assert, failures } = makeAssert();
   );
 }
 
-// The published shape of `issues[].gates` is pinned here, not only its documentation: `review` carries
-// its `kind` and nothing else, and `handback` carries exactly the three keys the projection emits.
+// The published shape of `issues[].gates` is pinned here, not only its documentation: `handback`
+// carries exactly the three keys the projection emits.
 {
   const steps: Step[] = [
-    { key: "1:review:1", state: "review", startedAt: 1, endedAt: 2, outcome: { kind: "done" } },
     {
       key: "1:handback:1",
       state: "handback",
@@ -122,10 +101,6 @@ const { assert, failures } = makeAssert();
     },
   ];
   const gates = leanGates(steps, (s) => s);
-  assert(
-    JSON.stringify(Object.keys(gates.review ?? {})) === '["kind"]' && gates.review?.kind === "done",
-    `gates.review is exactly { kind } (${JSON.stringify(gates.review)})`,
-  );
   assert(
     JSON.stringify(Object.keys(gates.handback).sort()) === '["head","reason","verified"]',
     `gates.handback has exactly the keys the projection emits (${JSON.stringify(Object.keys(gates.handback).sort())})`,

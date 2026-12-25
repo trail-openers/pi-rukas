@@ -1,22 +1,11 @@
 /**
  * lean/engine-facts — the readings of a run's step log the runner consults but
- * does not itself perform: `reasonFor` words why a run ended, and the merge gate
- * (`landEarned`, its refusal wording, and the stamp check that re-asks the gate).
- * All are pure reads of the record, sharing `newestDecided` and the report-state exclusion.
+ * does not itself perform: `reasonFor` words why a run ended, and the stamp check that
+ * refuses a `landed` result. All are pure reads of the record, sharing the report-state exclusion.
  */
-import { directLandEarned, directLandRefusal, landableHead } from "../lean-direct-land.ts";
-import { isAdoptedRun, isDirectOnlyRun } from "../lean-direct-review-switch.ts";
 import { refusedByReady } from "../lean-handback-cause.ts";
-import { UNPREPARED_LAND, isUnprepared } from "../lean-unprepared.ts";
 import { REPORT_FAILED_KIND, exitCodeFor } from "./machine.ts";
-import {
-  type LeanRun,
-  type LeanState,
-  type Outcome,
-  type Step,
-  isTerminal,
-  newestDecided,
-} from "./state.ts";
+import { type LeanRun, type LeanState, type Outcome, type Step, isTerminal } from "./state.ts";
 
 /** The rules the most recent verdict recorded, for a report that could not deliver them. */
 function lastFailedRules(steps: readonly { outcome?: Outcome }[]): unknown[] | undefined {
@@ -67,26 +56,6 @@ export function reasonFor(
 }
 
 /**
- * Has this run earned the merge? A direct-only run earns it on its certificate and CI green
- * (`lean-direct-land.ts`).
- */
-function landEarned(run: LeanRun): boolean {
-  if (isUnprepared(run.steps)) return false;
-  return directLandEarned(run.steps);
-}
-
-/** The reason the record gives for refusing the merge, for the handback line. */
-function landRefusal(run: LeanRun): string {
-  if (isUnprepared(run.steps)) return UNPREPARED_LAND;
-  const direct =
-    isDirectOnlyRun(run.steps) || isAdoptedRun(run.steps) ? landableHead(run.steps) : undefined;
-  const withheld = direct === undefined ? undefined : directLandRefusal(run.steps, direct);
-  if (withheld !== undefined) return `land refused: ${withheld}`;
-  const lastCi = newestDecided(run.steps, "ci");
-  return `land refused: no certified direct head (last ci=${lastCi?.outcome?.kind ?? "none"})`;
-}
-
-/**
  * Why a stamped `result` is not the answer its own step log gives, or `undefined` when it is.
  *
  * `result` is written only by `endRun`, which writes a terminal state, the code `exitCodeFor`
@@ -109,8 +78,9 @@ function stampedResultRefusal(
     return `${file}: stamped result disagrees with the step log (the log replays to ${derivedState}, which is not terminal, but the record carries ${JSON.stringify(result)})`;
   if (result.code !== exitCodeFor(derivedState))
     return `${file}: stamped result disagrees with the step log (${derivedState} exits ${exitCodeFor(derivedState)}, the record says ${result.code})`;
-  if (derivedState === "landed" && !landEarned(run))
-    return `${file}: stamped result disagrees with the step log (${landRefusal(run)}, yet the record claims ${result.code})`;
+  // No review verdict certifies a head for merge, so no step log earns `landed`.
+  if (derivedState === "landed")
+    return `${file}: stamped result disagrees with the step log (no review verdict licenses a merge, yet the record claims ${result.code})`;
   return undefined;
 }
 
@@ -118,7 +88,5 @@ function stampedResultRefusal(
 export const engineFacts = {
   lastFailedRules,
   reasonFor,
-  landEarned,
-  landRefusal,
   stampedResultRefusal,
 };

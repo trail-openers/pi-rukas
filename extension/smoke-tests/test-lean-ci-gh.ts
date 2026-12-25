@@ -400,19 +400,6 @@ async function run(c: Case): Promise<{
     !String(landMsg).includes("not built yet"),
     `(w5) the land handler is the step, not the stub (${landMsg})`,
   );
-  // And a stage that became real keeps answering with its OWN refusal, so the
-  // two shapes above cannot be produced by a mis-wired table entry. `review` is
-  // a real step on this branch (it landed before `ci`/`land`), so the sentence
-  // it produces is the step's, not the stub's — the assertion is that it is NOT
-  // `not built yet`, which is what the stub would have said.
-  const review = await (handlers.review as (c: never) => Promise<unknown>)(f.ctx as never).then(
-    String,
-    (e: unknown) => (e as Error).message,
-  );
-  assert(
-    !String(review).includes("not built yet"),
-    `(w5) the review handler is the step, not the stub (${String(review).slice(0, 160)})`,
-  );
 }
 
 // ── (w6) the disk gate bites: a moved head or a dirty tree cannot pass ───

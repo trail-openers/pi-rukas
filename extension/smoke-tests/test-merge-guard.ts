@@ -335,24 +335,6 @@ assert(!lensPassed("ISSUES_FOUND", "MEDIUM"), "lens ISSUES_FOUND blocks at the M
   assert(/await mergeIdentity/.test(mg), "…and it awaits the patch-id computation before deciding");
 }
 
-// ------------------------------------------------ mechanizedMerge canary
-{
-  const SRC = path.resolve(import.meta.dirname, "..", "src");
-  const merged = readFileSync(path.join(SRC, "lean", "land-deps.ts"), "utf8");
-  assert(
-    /import \{ execp \} from "..\/exec.ts"/.test(merged),
-    "canary: the land step merges via in-process exec",
-  );
-  assert(
-    /execp\(|f\.prMerge\(/.test(merged),
-    "…executing the forge CLI directly in-process",
-  );
-  assert(
-    !merged.includes("tool_call"),
-    "the driver's merge path does not route through the bash tool_call hook",
-  );
-}
-
 teardownLedger();
 console.log(`\nexit ${exit}`);
 process.exit(exit);

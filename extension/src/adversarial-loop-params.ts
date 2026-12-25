@@ -65,12 +65,11 @@ export type AdversarialLoopParams = ReportPolicy & {
   /** The issue this diff is meant to satisfy (#278). Optional: older state files have none. */
   issueBody?: string;
   /**
-   * The issue's acceptance criteria, rendered by the lean review step's spec
-   * split so they reach the reviewer in their own section — the bounded
+   * The issue's acceptance criteria, rendered by the spec split so they reach the
+   * reviewer in their own section — the bounded
    * `issueBody` is the issue's prose with its `pi-spec` block stripped, and one
-   * bound over both used to cut whichever arrived second. Set ONLY by lean's
-   * review step (`lean/review-deps.ts`); the /work driver and the tool path
-   * leave it absent and their prompts stay byte-identical.
+   * bound over both used to cut whichever arrived second. The /work driver and the
+   * tool path leave it absent and their prompts stay byte-identical.
    */
   reviewCriteria?: string;
   /** The gate the driver already ran green on this tree; the reviewer is told not to re-run it. */
@@ -125,11 +124,8 @@ export type AdversarialLoopParams = ReportPolicy & {
    */
   toolPath?: ToolPathProvenance;
   /**
-   * The REVIEWER's wall clock in ms. Set ONLY by lean's review step (the
-   * `adversarial` seam in `lean/review-deps.ts`), which is what makes `budgets
-   * .review.minutes` real for the reviewer child; the other two callers — the
-   * `adversarial_loop` tool and the /work driver — never set it and keep the
-   * reviewer's own `PI_ENSEMBLE_ADVERSARIAL_BOUND_MS` knob untouched. It can
+   * The REVIEWER's wall clock in ms. The `adversarial_loop` tool and the /work driver
+   * never set it and keep the reviewer's own `PI_ENSEMBLE_ADVERSARIAL_BOUND_MS` knob untouched. It can
    * only ever TIGHTEN that knob: the phase takes the smaller of the two.
    * Asserted on the value the child received in
    * `test-adversarial-reviewer-budget.ts` (and `test-adversarial-reviewer-bound.ts`).

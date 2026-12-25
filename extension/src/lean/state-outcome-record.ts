@@ -1,4 +1,3 @@
-import type { DirectReviewFields } from "../lean-direct-certificate.ts";
 import type { DirectFellCause } from "../lean-direct-fell-cause.ts";
 import type { DirectVerifyRecord } from "../lean-direct-fields.ts";
 import type { RefusalFields } from "../lean-refusal-fields.ts";
@@ -21,7 +20,7 @@ import type { DispatchUsageRow } from "./step-budget.ts";
  * index signature: a handler that adds a scratch field is a compile error, which
  * is what keeps the durable log a record of verdicts an operator reads.
  */
-export interface Outcome extends DirectReviewFields, RefusalFields, UnpreparedFields {
+export interface Outcome extends RefusalFields, UnpreparedFields {
   kind: string;
   reason?: string;
   message?: string;
@@ -48,7 +47,7 @@ export interface Outcome extends DirectReviewFields, RefusalFields, UnpreparedFi
   /** `publish` only: the full 40-hex head it pushed, from the value the push
    *  carried — what the result matches against the direct head. */
   publishedHead?: string;
-  /** `publish`, and a `land` that put the PR back: whether the PR handed to the forge was a draft — the typed answer a host cannot read off exit 10 or the reason prose. Recorded from the value passed to `prCreate`/`prDraft`, never recomputed. */
+  /** `publish`, and a `land` that put the PR back: whether the PR handed to the forge was a draft — the typed answer a host cannot read off exit 10 or the reason prose. Recorded from the value passed to `prCreate`/`prDraft`, never recomputed. Always true now: no step marks a PR ready. */
   draft?: boolean;
   /** `land` only, on a refusal: a person merges this PR, and nothing the step read speaks against it. Absent on every other refusal, which is how a PR that moved, closed or stopped being mergeable is told apart. */
   personMerges?: true;
@@ -58,13 +57,13 @@ export interface Outcome extends DirectReviewFields, RefusalFields, UnpreparedFi
   report?: string;
   /** `handback`/`decline` only: the CHANNEL this reporting step acted on — the step's own record, never `PI_ENSEMBLE_HANDOFF_CHANNEL` re-read at projection time, which is what keeps a host's document from contradicting a post the step already made. Absent is read as `"forge"`. */
   channel?: HandoffChannel;
-  /** `verify`/`ci` only, on a RED step: the failing tier(s) and the criterion ids the failing checks answer for — the two things a triaging host asks that the clipped first-failure `reason` cannot say. Absent on a green, and on a red whose gate could not name them. */
+  /** `ci` only, on a RED step: the failing tier(s) and the criterion ids the failing checks answer for — the two things a triaging host asks that the clipped first-failure `reason` cannot say. Absent on a green, and on a red whose gate could not name them. */
   red?: RedRecord;
   /** `ci` only, on a GREEN: the full tier it excused over the base commit — the failures the base run also printed, and the base sha. Absent on every other outcome. */
   preexistingFailures?: Record<string, PreexistingTierRecord>;
-  /** `handback` only: the head origin's branch holds once this step finished — the verified one it moved back to, or the unverified one it left standing. Without it a run whose `fixed` review pushed and never re-verified reports a head no gate certified. Absent means nothing was moved and no head needed naming. */
+  /** `handback` only: the head the run published, which no gate of the run certified. Absent means no publish decided and no head needed naming. */
   shippedHead?: string;
-  /** `handback` only: whether `shippedHead` is a head this run's own gate certified — the typed answer to "did verify see what shipped", which no other field gives once a fix wave moved the branch. Written with `shippedHead`, and true when origin already held the certified head. */
+  /** `handback` only: whether `shippedHead` is a head this run's own gate certified. Written with `shippedHead`. */
   shippedVerified?: boolean;
   /** One row per dispatch the step paid for, dead or budget-stopped children included, so the totals a host reads cannot quietly omit the expensive failures. */
   dispatches?: DispatchUsageRow[];

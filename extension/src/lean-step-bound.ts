@@ -14,7 +14,7 @@
  * handback, an empty result document, and no patch although the workspace held edits.
  *
  * The bound is therefore derived PER DISPATCH, at arm time, from the same two shared
- * helpers the clamped precedents read (`lean/ci-tier-budget.ts`, `lean/review-bound.ts`):
+ * helpers the clamped precedents read (`lean/ci-tier-budget.ts`, `lean/deadline.ts`):
  * the run's recorded `deadlineMs` and `handoffAllowanceMs()`. The child gets the
  * smaller of its configured minutes and what the deadline leaves OUTSIDE the allowance,
  * so the kill lands before the line and the handback still has its allowance to run in.
@@ -39,7 +39,7 @@
 
 import { leanStepDeadlineBoundEnabled } from "./lean-step-deadline-bound-switch.ts";
 import type { Budget } from "./lean/config.ts";
-import { REVIEW_DEADLINE_RESERVE_MS } from "./lean/review-bound.ts";
+import { POST_DIRECT_RESERVE_MS } from "./lean/deadline.ts";
 import type { Outcome } from "./lean/state.ts";
 import { type BudgetArms, armBudget } from "./lean/step-budget.ts";
 import type { StallArms } from "./request-stall-policy.ts";
@@ -324,7 +324,7 @@ export function stepDispatchArms(
 function stallArms(ctx: StepArmsCtx): StallArms {
   const entry = stepEntry(ctx);
   return {
-    reserveMs: REVIEW_DEADLINE_RESERVE_MS,
+    reserveMs: POST_DIRECT_RESERVE_MS,
     silence: () => ({ sinceMs: 0, toolInFlight: false }),
     ...(entry.deadlineMs === undefined ? {} : { deadlineMs: entry.deadlineMs }),
     ...(entry.startedAt === undefined ? {} : { startedAt: entry.startedAt }),

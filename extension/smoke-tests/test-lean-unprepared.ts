@@ -8,7 +8,6 @@ import { runWorkLeanVerb } from "../src/headless/work-lean.ts";
 import { directVerifyOutcome } from "../src/lean-direct-verify.ts";
 import { type ReadyDeps, phase1Handlers } from "../src/lean/command.ts";
 import { runLean } from "../src/lean/engine.ts";
-import { engineFacts } from "../src/lean/engine-facts.ts";
 import { handbackBody } from "../src/lean/handback.ts";
 import { postDerivedSpec, setLeanCommentPoster } from "../src/lean/io.ts";
 import { next } from "../src/lean/machine.ts";
@@ -18,7 +17,6 @@ import { specifyWorktreePath } from "../src/lean/specify-tree.ts";
 import { type LeanRun, type Step, createRun } from "../src/lean/state.ts";
 import { withEnv } from "./lib/env-scope.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
-import { cleanCertificate } from "./lib/lean-ci-land-fixture.ts";
 import { deriveReply, tempGitRepo, worktreeCommit } from "./lib/lean-spec-intake-fixtures.ts";
 
 const { assert, failures } = makeAssert();
@@ -163,33 +161,6 @@ const runAt = (state: LeanRun["state"], steps: Step[], draft = true): LeanRun =>
 };
 assert(next(runAt("direct", [READY]), { kind: "no-runner" }).state === "handback", "no-runner hands back");
 assert(next(runAt("direct", []), { kind: "fell-through" }).state === "handback", "fell-through hands back (direct-empty)");
-{
-  const delivered = step("direct", { kind: "delivered", directHead: SHA });
-  const cleanDone = { kind: "done" as const, directCertificate: cleanCertificate(SHA) };
-  await withEnv({ PI_ENSEMBLE_LEAN_DIRECT_LAND: "1" }, async () => {
-    assert(
-      next(runAt("review", [READY, delivered]), cleanDone).state === "handback",
-      "an unprepared run hands back at review, even with landing on and a clean certificate",
-    );
-    assert(
-      next(runAt("review", [step("ready", { kind: "ok" }), delivered]), cleanDone).state === "ci",
-      "any other run with landing on and a clean certificate goes to ci",
-    );
-  });
-  const green = [
-    step("direct", { kind: "delivered", directHead: SHA }),
-    step("review", { kind: "done", directCertificate: cleanCertificate(SHA) }),
-    step("ci", { kind: "green" }),
-  ];
-  const prepared = runAt("ci", [step("ready", { kind: "ok" }), ...green], false);
-  const unprepared = runAt("ci", [READY, ...green], false);
-  assert(engineFacts.landEarned(prepared), "control: this record has earned the merge");
-  assert(
-    !engineFacts.landEarned(unprepared) && /no verify settings/.test(engineFacts.landRefusal(unprepared)),
-    `the same record of an unprepared run has not (${engineFacts.landRefusal(unprepared)})`,
-  );
-}
-
 // ── the gate of an unprepared head runs nothing, whatever the config says by then ──────────────────
 {
   const { dir, cleanup } = tempGitRepo("unprepared-gate");

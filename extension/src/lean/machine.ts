@@ -1,5 +1,4 @@
 import { leanDirectLandEnabled } from "../lean-direct-land-switch.ts";
-import { certifiedHead } from "../lean-direct-land.ts";
 import { isUnprepared } from "../lean-unprepared.ts";
 /**
  * lean/machine — the whole transition table, in one pure function.
@@ -9,9 +8,8 @@ import { isUnprepared } from "../lean-unprepared.ts";
  * (state, kind) pair a handler may return is listed here; `test-lean-machine.ts` enumerates them and fails on
  * any pair the table misses.
  *
- * Loop guards, all counters in the run so a resumed run sees the same caps: `buildAttempts` caps direct
- * rounds DISPATCHED (billed on entering `direct`, never leaving); `reviewDone` makes the review step run at
- * most once.
+ * The loop guard, a counter in the run so a resumed run sees the same cap: `buildAttempts` caps direct
+ * rounds DISPATCHED (billed on entering `direct`, never leaving).
  */
 import type { LeanRun, LeanState, Outcome } from "./state.ts";
 import { type Transition, to, viaBuild } from "./transitions.ts";
@@ -29,8 +27,6 @@ export const OUTCOME_KINDS = {
   // `no-runner` is `fell-through` on an unprepared run: the direct step has no runner there (`lean-unprepared.ts`).
   direct: ["delivered", "fell-through", "no-runner"],
   publish: ["ok"],
-  // `done` is the proof review's only verdict. It sets `reviewDone`, which `publish` reads to go to `ci`.
-  review: ["done"],
   ci: ["green", "red"],
   land: ["merged", "refused"],
   handback: ["done"],
@@ -79,7 +75,6 @@ export function outcomeKindsFor(state: LeanState): readonly string[] {
  * has no case at all, and `next()` refusing one is a bug in a caller.
  */
 export function next(run: LeanRun, outcome: Outcome): Transition {
-  const c = run.counters;
   switch (run.state) {
     case "ready":
       switch (outcome.kind) {
@@ -89,7 +84,7 @@ export function next(run: LeanRun, outcome: Outcome): Transition {
         case "adopted":
           // #2929 — the seeded direct outcome. The verb's entry check resolved the head and
           // checked it against the base before the record existed, so `ready` answers with the
-          // head itself and the walk enters at `review`'s doorstep: `publish`, with the red draft
+          // head itself and the walk enters at `publish`, with the red draft
           // marker a delivered head ships under. Billed as NOTHING: no developer went on the
           // wire, and the step that could reset the adopted bytes away (`direct`) is never
           // reached — an adoption that fell into `direct` would lose the work it came to save.
@@ -112,7 +107,7 @@ export function next(run: LeanRun, outcome: Outcome): Transition {
       break;
 
     case "direct":
-      // `publish` is the only way to `review`, and the DRAFT marker ships with it.
+      // `publish` is the only way out of a delivered attempt, and the DRAFT marker ships with it.
       if (outcome.kind === "delivered") return to(run, "publish", { draft: true });
       // An attempt that kept nothing hands back as `direct-empty`; there is no other route to fall into.
       if (outcome.kind === "fell-through") return to(run, "handback");
@@ -120,21 +115,13 @@ export function next(run: LeanRun, outcome: Outcome): Transition {
       break;
 
     case "publish":
-      // Publish is reached once per round: from `direct` before review, and from a CI fix round after it.
-      if (outcome.kind === "ok") return to(run, c.reviewDone ? "ci" : "review");
+      // No separate review runs, so nothing certifies the published head for merge. The run hands back as a
+      // draft, unless direct landing is switched on: then it goes to `ci`, and `land` refuses the merge
+      // (`lean/land.ts`) and hands back. Asked of the record first, so a switch that changed since the run
+      // started answers now.
+      if (outcome.kind === "ok")
+        return to(run, leanDirectLandEnabled() && !isUnprepared(run.steps) ? "ci" : "handback");
       break;
-
-    case "review":
-      // The review judges a delivered direct head, which no `verify` gate ever certified. The run reports
-      // what review judged, as a draft, unless its certificate is clean and `PI_ENSEMBLE_LEAN_DIRECT_LAND`
-      // is on: then it goes on to `ci`. Asked of the record first: a switch turned off since must not send
-      // an unprepared run to `ci`. An outcome kind the step does not declare falls through to the refusal
-      // below, not to a default route.
-      if (outcome.kind !== "done") break;
-      if (isUnprepared(run.steps)) return to(run, "handback", { reviewDone: true });
-      if (!(leanDirectLandEnabled() && certifiedHead(outcome) !== undefined))
-        return to(run, "handback", { reviewDone: true });
-      return to(run, "ci", { reviewDone: true });
 
     case "ci":
       switch (outcome.kind) {

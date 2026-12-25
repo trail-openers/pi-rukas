@@ -26,56 +26,6 @@ export type SeamLocator = (source: {
 
 export const SEAMS_CONTINUATION: import("./seams-registry.ts").Seam[] = [
   {
-    // The continuation's cost row and bound: the pure seam the direct proof-review re-ask bills and
-    // bounds its one continuation through. Its caller is the direct route's re-ask, so it is judged
-    // against that file.
-    file: "fixer-truncation.ts",
-    pending: {},
-    testOnly: {},
-    canary: {
-      symbol: "continuationRow",
-      importer: "lean-direct-proof-review-reask.ts",
-    },
-    locate: (source: { name: string; text: string }) => ({
-      production: source.name === "lean-direct-proof-review-reask.ts",
-      importsSeam: /from "\.\/fixer-truncation\.ts"/.test(source.text),
-    }),
-  },
-  {
-    // A second prompt on a truncated fixer's OWN session: the review step paid for
-    // the first child, got a turn back that ended at the provider's output cap with
-    // no edit, and asks that same child once more before handing back "no change".
-    file: "developer-session-continuation.ts",
-    pending: {},
-    testOnly: {
-      // The trace tag every continuation line carries, named by no caller.
-      CONTINUATION_SOURCE_TAG:
-        "the trace prefix the child's failure lines carry; test-lean-review-fixer-truncation-switch.ts pins the arms that trace under it",
-      // The resumed child's argv: the resume flags, the role's OWN exclusion list
-      // (empty for a developer, so `edit`/`write` survive), and the guard companion.
-      continuationChildArgs:
-        "the continuation child's argv; test-lean-review-fixer-bound.ts pins the resume flags and that a reviewer role keeps its exclusions",
-      // The RPC-stream reply extractor, and the per-turn usage reader. A resumed
-      // session REPLAYS the truncated turn, so both must read the LAST agent_end —
-      // reading the first child's text or its token count as the continuation's is
-      // the shape of a wave that reports a fix nobody made.
-      continuationReplyText:
-        "the RPC-stream reply extractor; test-lean-review-fixer-bound.ts pins that only the last turn answers",
-      lastAgentEndFinalTurn:
-        "the last turn's own stopReason and usage, never summed across a replayed session; test-lean-review-fixer-bound.ts pins the replay arms",
-    },
-    canary: {
-      symbol: "spawnDeveloperContinuationChild",
-      importer: "lean/review-deps.ts",
-    },
-    locate: (source: { name: string; text: string }) => ({
-      // The one file that imports this module as a VALUE — the others reach it for types only, so
-      // a first subdirectory match would name a type-only importer as the caller.
-      production: source.name === "lean/review-deps.ts",
-      importsSeam: /from "\.\.\/developer-session-continuation\.ts"/.test(source.text),
-    }),
-  },
-  {
     // #2644 — the child-supervision half of the hung-request bound: the switch, the derived window,
     // the frozen arms and the inertness line. It sits at `src/`'s top level because it is spawn
     // policy, not engine state, and takes the lean reserve as a PARAMETER so it never imports the
