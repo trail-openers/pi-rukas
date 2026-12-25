@@ -63,8 +63,8 @@ const isSettled = (s: unknown) => typeof s === "string" && SETTLED_STATES.includ
  *
  * `standing` is the open PR that will carry the pushed head, out of the same list the
  * refusal was decided on, so the caller drafts only a PR this check has cleared. A branch
- * origin does not hold is listed too: a forge can keep a PR open without its branch, and a
- * list that cannot be read stops the push.
+ * origin does not hold is listed too: a forge can keep a PR open without its branch. More
+ * than one unsettled row there, or a list that cannot be read, stops the push.
  */
 export async function pushLeaseTarget(
   deps: PublishDeps,
@@ -83,7 +83,13 @@ export async function pushLeaseTarget(
   // Not having looked is no licence to rewrite a branch somebody may be reading.
   const unsettled = (await listOpenPrs(f, branch)).filter((pr) => !isSettled(pr.state));
   const cleared = { remote, standing: unsettled.find((pr) => pr.headRefName === branch) };
-  if (remote === "") return cleared;
+  if (remote === "") {
+    if (unsettled.length < 2) return cleared;
+    // The push would put this head on every one of them, and the caller drafts only one.
+    throw new PublishInfraError(
+      `refusing to push ${branch}: the forge returned ${unsettled.length} unsettled PR rows (${unsettled.map((pr) => pr.url || "no URL returned").join(", ")})`,
+    );
+  }
   // The forge is asked on the exempt arm too — the row's identity is READ, never
   // inferred from the record.
   if (await ownOpenPrExemption(deps, wt, branch, head, remote, own, unsettled)) return cleared;

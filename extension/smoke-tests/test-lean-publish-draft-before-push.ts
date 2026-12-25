@@ -13,7 +13,8 @@
  *       or fails, or the first read fails
  *   (d) a list that fails stops the push, with the branch on origin or not
  *   (e) a ready PR on a branch origin does not hold is drafted before the push too
- *   (f) a refused push leaves the PR as it was: another run's PR, an unusable name
+ *   (f) a refused push leaves the PR as it was: another run's PR, an unusable name,
+ *       two open PRs on a branch origin does not hold
  *   (g) a PR marked ready while the push ran is put back afterwards
  *   (h) nothing to push, and nothing open: the sequence each of those has
  */
@@ -205,6 +206,22 @@ for (const [issue, label, shape] of [
     `(f) the name is what refused it (got ${r.threw?.message})`,
   );
   assert(tip === "", "(f) nothing was pushed under that name");
+}
+
+{
+  // One branch, two targets: a push would put the head on both.
+  const urls = [OWN_URL, "https://forge.example/pull/56"];
+  const prs = urls.map((url, i) => fakePr(55 + i, url, "lean/issue-969", false));
+  const { r, calls, tip } = await drive({ issue: 969, noPush: true }, { prs });
+  assert(calls === "prList", `(f) neither of two open PRs is touched (got ${calls})`);
+  assert(
+    r.threw instanceof PublishInfraError &&
+      /refusing to push/.test(r.threw.message) &&
+      urls.every((url) => r.threw?.message.includes(url)) &&
+      prs.every((pr) => pr.isDraft === false),
+    `(f) the refusal names both, and both are still ready (got ${r.threw?.name}: ${r.threw?.message})`,
+  );
+  assert(tip === "", "(f) nothing was pushed under two open PRs");
 }
 
 // ----------------------------------------- (g) marked ready while the push ran
