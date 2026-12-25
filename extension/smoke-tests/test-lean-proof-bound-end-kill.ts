@@ -3,13 +3,9 @@
  * smoke-tests/test-lean-proof-bound-end-kill — what an ENDED proof reviewer keeps when its end
  * arrived AS A KILL, the shape the bound-end arm could not see at all.
  *
- * A run bound (`inactivity`, `token-budget`, …) ends the child through the supervisor's kill, so
- * `failedByKill` set `killCause` and collapsed `ok` while `applyRunBoundPartial` stamped the bound
- * record on the SAME result. The step read the failure guard FIRST and returned its incomplete
- * before the salvage ran: the reviewer's last words held grammar-valid findings and the step still
- * said `findings=0`. Every existing bound-end row drove an `ok:true` result with a hand-written
- * bound record, a shape a real silence kill never produces — so the arm's `inactivity` member was
- * dead code against the live spawn and no row noticed.
+ * A run bound (`inactivity`, `token-budget`, …) ends the child through the supervisor's kill: `killCause`
+ * is set, `ok` is false and the bound record is on the SAME result. The findings the reviewer had already
+ * written must still be kept.
  *
  * The rows here differ from those in two ways, and both are the point:
  *
