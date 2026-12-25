@@ -98,7 +98,7 @@ export async function gateReady(
 }
 
 export function reviewReady(run: ContractSource, facts: ProofFacts): ReviewReady | undefined {
-  const { head, issueBody, judged = [], complete, refMoved } = facts;
+  const { head, issueBody, judged = [], complete, refMoved, holds } = facts;
   const spec = specFor(issueBody ?? "", run);
   if (head === undefined || !spec.ok) return undefined;
   const regressions = judged.filter((j) => j.verdict.proven && j.verdict.regression === true);
@@ -111,6 +111,7 @@ export function reviewReady(run: ContractSource, facts: ProofFacts): ReviewReady
     complete: complete === true && refMoved !== true,
     regressions: regressions.length,
     unsettled: judged.length - regressions.length - settled.length,
+    ...(holds ?? { held: [], unjudged: judged.length, cut: false }),
     ticket: ticketOf(spec.spec.criteria),
     noCommand: !spec.spec.criteria.some((c) => c.verify === "command"),
   };

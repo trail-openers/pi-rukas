@@ -27,6 +27,7 @@ import {
 } from "./lean-direct-fields.ts";
 import { leanDirectLandEnabled } from "./lean-direct-land-switch.ts";
 import { certifiedHead } from "./lean-direct-land.ts";
+import type { Holds } from "./lean-direct-merge-judge.ts";
 import type { ProofFinding, ProofVerdict } from "./lean-direct-proof-review-checks.ts";
 import { directProofReview } from "./lean-direct-proof-review.ts";
 import type { PrReadBack } from "./lean-pr-read-back.ts";
@@ -51,6 +52,8 @@ export interface ProofFacts {
   judged?: readonly { finding: ProofFinding; verdict: ProofVerdict }[];
   /** The review read every finding to its end. */
   complete?: true;
+  /** Which findings are worth holding the merge for; read by the ready verdict alone. */
+  holds?: Holds;
   /**
    * The record of the gate this review EXECUTED over the head it judged, for the run that brings no
    * gate record of its own: an adopted head's one executed reading (#3041). A direct run never

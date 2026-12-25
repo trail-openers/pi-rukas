@@ -53,6 +53,8 @@ export interface UnpreparedRig {
   prompts: () => string[];
   /** Every child's directory and its `PYTHONPATH`, in order. */
   imports: () => string[];
+  /** Every merge judge's arguments. */
+  judges: () => string[];
   status: () => string;
 }
 
@@ -66,6 +68,8 @@ export async function unpreparedRig(opts: {
   also?: Record<string, string>;
   /** The proof reviewer's one HIGH finding: the check file it writes, its text and its command. */
   finding?: { check: string; text: string; command: string; claim?: string; severity?: string };
+  /** What every merge judge answers of it. */
+  judge?: string;
 }): Promise<UnpreparedRig> {
   const { repoRoot, origin } = makeRepo();
   for (const [file, text] of Object.entries(opts.files ?? {})) put(repoRoot, file, text);
@@ -90,6 +94,7 @@ export async function unpreparedRig(opts: {
   const said =
     opts.finding === undefined ? "" : `FINDING: ${severity} | ${check} | ${command} | ${claim}\n`;
   writeFileSync(path.join(bin, "reply"), `${e2eAgentEndLine(`${said}REVIEW: DONE`)}\n`);
+  writeFileSync(path.join(bin, "judge"), `${e2eAgentEndLine(opts.judge ?? "DECISION: MERGE")}\n`);
   const pi = path.join(bin, "pi-stub");
   writeFileSync(
     pi,
@@ -102,6 +107,9 @@ export async function unpreparedRig(opts: {
       'if printf "%s" "$KICKOFF" | grep -qF -e "You implement this issue on your own" -e "You take over and finish it"; then',
       '[ -e "$RIG_DIR/no-edits" ] || { printf "export const a = 2;\\n" > "$PWD/a.ts"; cp -R "$RIG_DIR/also/." "$PWD"; }',
       `printf '%s\\n' '${e2eAgentEndLine("done")}'`,
+      'elif printf "%s" "$KICKOFF" | grep -qF "a reviewer raised one objection"; then',
+      'printf "%s\\n" "$*" >> "$RIG_DIR/judges"',
+      'cat "$RIG_DIR/judge"',
       "else",
       // The file a finding's check names: a reviewer's own, untracked.
       '[ ! -s "$RIG_DIR/check" ] || cat "$RIG_DIR/check" > "$PWD/$RIG_CHECK"',
@@ -146,6 +154,7 @@ export async function unpreparedRig(opts: {
     ranProject: () => lines("ran-project"),
     prompts: () => lines("prompts"),
     imports: () => lines("imports"),
+    judges: () => lines("judges"),
     status: () => git(repoRoot, "status", "--porcelain", "--untracked-files=all"),
     verb: async (argv, over = {}) => {
       const env = { ...base, ...over };

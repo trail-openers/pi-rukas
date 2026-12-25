@@ -45,7 +45,11 @@ export interface ReviewReady {
   head: string;
   /** The review read every finding to its end, and no ref moved. */
   complete: boolean;
-  /** Findings of any severity whose check passes at the base and fails at the head. */
+  /** What the merge judge said of the findings; a proof alone decides nothing. */
+  held: string[];
+  unjudged: number;
+  cut: boolean;
+  /** For the reader. Findings of any severity whose check passes at the base and fails at the head. */
   regressions: number;
   /** The other findings: CRITICAL and HIGH ones, and any whose check was not seen green at the head. */
   unsettled: number;
@@ -102,16 +106,20 @@ function tests({ newlyFailing = [], tierRed, roster, ready, ...gate }: DirectVer
 }
 
 function review(r: ReviewReady): Answer {
-  if (r.regressions !== 0)
-    return no(`${String(r.regressions)} finding(s) proven: the check passes at the base and fails`);
+  const seen = `; findings: ${String(r.regressions)} proven by a check, ${String(r.unsettled)} not settled by one`;
+  if (r.held.length > 0) return no(`worth holding the merge for: ${names(r.held)}${seen}`);
   if (!r.complete) return unverified("the review did not finish");
-  if (r.unsettled !== 0)
-    return unverified(`${String(r.unsettled)} finding(s) not settled by their check`);
-  return yes("the review finished, and no finding is proven");
+  if (r.unjudged !== 0) return unverified(`${String(r.unjudged)} finding(s) not judged${seen}`);
+  if (r.cut) return unverified(`the ticket or the diff was too long to judge by all of it${seen}`);
+  return yes(`the review finished, and no finding is worth holding the merge for${seen}`);
 }
 
-function requirements(ready?: GateReady, r?: ReviewReady): Answer {
-  if (r?.noCommand === true) return unverified("the ticket has no criterion with a command");
+/** `judged`: the tests and the review are both `yes`. */
+function requirements(judged: boolean, ready?: GateReady, r?: ReviewReady): Answer {
+  if (r?.noCommand === true && !ready?.failed.length)
+    return judged
+      ? yes("no command in the ticket; the review and the tests judged it")
+      : unverified("no command in the ticket, and the review and the tests are not both yes");
   if (ready?.ticket === undefined) return unverified("the ticket's commands did not all run");
   if (ready.ticket !== r?.ticket) return unverified("the ticket changed after its commands ran");
   if (ready.failed.length > 0) return no(`the command failed: ${names(ready.failed)}`);
@@ -144,12 +152,15 @@ export function readyVerdict(f: ReadyFacts): ReadyVerdict {
     f.finisher?.ended === true
       ? yes("the last developer child ended by itself")
       : unverified("the last developer child was cut, lost work or never started");
+  // A gate that read no head still says why.
+  const suite = at([tested ?? (gate && f.head)], () => tests(gate as DirectVerifyRecord));
+  const reviewed = at([r?.head], () => review(r as ReviewReady));
+  const judged = suite.state === "yes" && reviewed.state === "yes";
   const reasons: ReadyReason[] = [
     { part: "finisher", ...at([f.finisher?.head], ended) },
-    // A gate that read no head still says why.
-    { part: "tests", ...at([tested ?? (gate && f.head)], () => tests(gate as DirectVerifyRecord)) },
-    { part: "review", ...at([r?.head], () => review(r as ReviewReady)) },
-    { part: "requirements", ...at([r?.head, tested], () => requirements(gate?.ready, r)) },
+    { part: "tests", ...suite },
+    { part: "review", ...reviewed },
+    { part: "requirements", ...at([r?.head, tested], () => requirements(judged, gate?.ready, r)) },
     { part: "ci", ...at([c?.head], () => ci(c?.red)) },
     { part: "paths", ...at([tested], () => paths(gate?.ready?.heldPaths, f.callerBase)) },
   ];
@@ -209,7 +220,9 @@ export function readyFields(oc: Record<string, unknown>): ReadyFields {
     isMap(v) &&
     isHead(v.head) &&
     typeof v.complete === "boolean" &&
-    [v.regressions, v.unsettled].every(Number.isSafeInteger) &&
+    [v.regressions, v.unsettled, v.unjudged].every(Number.isSafeInteger) &&
+    isTexts(v.held) &&
+    typeof v.cut === "boolean" &&
     typeof v.ticket === "string";
   return {
     ...(typeof childEnded === "boolean" ? { childEnded } : {}),

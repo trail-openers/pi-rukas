@@ -40,6 +40,7 @@
  */
 import { preChildReads } from "./lean-direct-adopt-gate.ts";
 import { type ProofFacts, proofReviewRange } from "./lean-direct-certificate-read.ts";
+import { judgeHolds } from "./lean-direct-merge-judge.ts";
 import {
   boundClause,
   boundEndWithoutQuote,
@@ -449,6 +450,8 @@ export async function directProofReview(
     // A stop is incomplete and fixes nothing; what was proven before it rides the reason either way.
     if (run.stop !== undefined) return incomplete(run.stop);
     facts.complete = true;
+    const asked = { repoRoot, range, ticket: issueBody, findings, checks, stopped, arm, rows };
+    facts.holds = await judgeHolds(deps, asked);
     return {
       kind: "done",
       reason: `direct proof review at ${head.slice(0, 12)}, disclose-only${ended()}: ${numbers()}${tail()}`,

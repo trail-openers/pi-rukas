@@ -56,6 +56,9 @@ const full = (): Required<Omit<ReadyFacts, "callerBase">> => ({
     complete: true,
     regressions: 0,
     unsettled: 0,
+    held: [],
+    unjudged: 0,
+    cut: false,
     ticket: "t",
   },
   ci: { head: HEAD },
@@ -103,12 +106,17 @@ for (const [label, worsen, want, where] of [
   ["a broken test", (f) => void (f.gate.newlyFailing = ["t::x"]), "no", "tests"],
   ["a broken tier", (f) => void (f.gate.tierRed = { name: "fast", reason: "x" }), "no", "tests"],
   ["a failed command", (f) => void (ready(f).failed = ["AC1"]), "no", "requirements"],
-  ["a proven finding", (f) => void (f.review.regressions = 1), "no", "review"],
+  ["a finding worth holding for", (f) => void (f.review.held = ["LOW: x"]), "no", "review"],
+  ["a finding nobody judged", (f) => void (f.review.unjudged = 1), "could-not-verify", "review"],
+  ["a diff cut for the judge", (f) => void (f.review.cut = true), "could-not-verify", "review"],
   ["red CI", (f) => void (f.ci.red = "checks not passing: unit"), "no", "ci"],
   ["a child that did not end", (f) => void (f.finisher.ended = false), "could-not-verify", "finisher"],
   ["a red gate that names nothing", (f) => void (f.gate.verdict = "red"), "could-not-verify", "tests"],
   ["an unknown gate", (f) => void (f.gate.verdict = "unknown"), "could-not-verify", "tests"],
-  ["a ticket without a command", (f) => void Object.assign(f.review, { noCommand: true, ticket: "u" }), "could-not-verify", "requirements"],
+  ["no command, a doubt about the tests", (f) => void (ready(f).doubts = ["x"], (f.review.noCommand = true)), "could-not-verify", "requirements"],
+  ["no command, a review that did not finish", (f) => void Object.assign(f.review, { noCommand: true, complete: false }), "could-not-verify", "requirements"],
+  ["no command, but one that failed", (f) => void (ready(f).failed = ["AC1"], (f.review.noCommand = true)), "no", "requirements"],
+  ["a command that failed and then left the ticket", (f) => void (ready(f).failed = ["AC1"], Object.assign(f.review, { noCommand: true, ticket: "u" })), "could-not-verify", "requirements"],
   ["a cut gate", (f) => void (f.gate.wallCut = true), "could-not-verify", "tests"],
   ["no test ran", (f) => void (roster(f).total = 0), "could-not-verify", "tests"],
   ["no test passed", (f) => void (roster(f).passed = 0), "could-not-verify", "tests"],
@@ -117,7 +125,6 @@ for (const [label, worsen, want, where] of [
   ["a criterion no command passed", (f) => void (ready(f).unproven = ["AC2 (test)"]), "could-not-verify", "requirements"],
   ["another ticket at the review", (f) => void (f.review.ticket = "u"), "could-not-verify", "requirements"],
   ["a review that did not finish", (f) => void (f.review.complete = false), "could-not-verify", "review"],
-  ["an open finding", (f) => void (f.review.unsettled = 1), "could-not-verify", "review"],
   ["a path a person merges", (f) => void (ready(f).heldPaths = ["AGENTS.md"]), "could-not-verify", "paths"],
   ["another published head", (f) => void (f.head = OTHER), "could-not-verify", "tests"],
   ["another finisher head", (f) => void (f.finisher.head = OTHER), "could-not-verify", "finisher"],
@@ -133,7 +140,20 @@ for (const [label, worsen, want, where] of [
 }
 {
   const facts = full();
-  facts.review.regressions = 1;
+  Object.assign(facts.review, { noCommand: true, ticket: "u", regressions: 2, unsettled: 3 });
+  const v = readyVerdict(facts);
+  assert(
+    v.verdict === "yes" && /no command in the ticket/.test(part(v, "requirements")?.why ?? "") &&
+      /2 proven by a check, 3 not settled by one/.test(part(v, "review")?.why ?? ""),
+    `(T) no command in the ticket, findings that nobody would hold for: yes, and the findings are told (${said(v)})`,
+  );
+  facts.review.held = [`HIGH: ghp_${"Ab3".repeat(12)} ${"long ".repeat(200)}`];
+  const why = part(readyVerdict(facts), "review")?.why ?? "";
+  assert(why.includes("HIGH: ") && !why.includes("ghp_") && why.length < 500, `(T) a held finding is quoted, redacted and clipped (${why})`);
+}
+{
+  const facts = full();
+  facts.review.held = ["LOW: x"];
   delete (facts.ci as { head?: string }).head;
   assert(readyVerdict(facts).verdict === "no", "(T) a no wins over could not verify");
 }
@@ -237,6 +257,7 @@ const CHECK = "tests/base.test.sh";
     const verdict = { ...(await proveFinding(dir, finding as never, { timeoutMs: 1000 })), ...over };
     const judged = [{ finding, verdict }] as never;
     const r = reviewReady({}, { head: HEAD, issueBody: issueWith(CHECK), judged, complete: true });
+    assert(r?.unjudged === 1 && r.held.length === 0, `(R) ${label}: no judge was asked, so it is not judged (${said(r)})`);
     assert(r?.unsettled === want && r.regressions === 0, `(R) ${label}: ${String(want)} unsettled (${said([r, verdict])})`);
   }
   cleanup();
@@ -252,19 +273,21 @@ const REGRESSION = {
 const MISSING = { ...REGRESSION, text: 'grep -q "b = 3" a.ts || { echo "AssertionError: no b"; exit 1; }\n' };
 /** Red on an assertion at the head; at the base it dies of something else. */
 const NO_BASE = { ...REGRESSION, text: 'grep -q "a = 1" a.ts && exit 127\necho "AssertionError: a changed"; exit 1\n' };
+const HOLD = "It is real.\n\n**DECISION: HOLD**";
 const SKIPPING = files(false)["roster.sh"]?.replace("</testsuite>", '<testcase classname="t" name="s"><skipped/></testcase></testsuite>') ?? "";
 let saved: Record<string, unknown> | undefined;
 for (const [label, opts, env, want, where, forge] of [
   ["every part positive", { body: issueWith(CHECK) }, LAND, "yes", ""],
   ["CI off", { body: issueWith(CHECK) }, {}, "could-not-verify", "ci"],
-  ["a test criterion", { body: issueWith(undefined) }, LAND, "could-not-verify", "requirements"],
-  ["a proven finding", { body: issueWith(CHECK), finding: REGRESSION }, LAND, "no", "review"],
-  ["a HIGH finding red on both sides", { body: issueWith(CHECK), finding: MISSING }, LAND, "could-not-verify", "review"],
+  ["a test criterion", { body: issueWith(undefined) }, LAND, "yes", ""],
+  ["a proven finding", { body: issueWith(CHECK), finding: REGRESSION, judge: HOLD }, LAND, "no", "review"],
+  ["a proven finding nobody would hold for: the certificate still keeps it from CI", { body: issueWith(CHECK), finding: REGRESSION }, LAND, "could-not-verify", "ci"],
+  ["a HIGH finding red on both sides", { body: issueWith(CHECK), finding: MISSING, judge: HOLD }, LAND, "no", "review"],
   ["a failed command", { body: issueWith(CHECK), files: { "tests/base.test.sh": "grep -q 'a = 1' a.ts\n" } }, LAND, "no", "requirements"],
   ["a roster script that drops a test", { body: issueWith(CHECK), also: { "roster.sh": `# less\n${files(false)["roster.sh"] ?? ""}` } }, LAND, "could-not-verify", "tests"],
-  ["a MEDIUM finding whose check cannot run at the base", { body: issueWith(CHECK), finding: { ...NO_BASE, severity: "MEDIUM" } }, LAND, "could-not-verify", "review"],
-  ["a MEDIUM finding red on both sides", { body: issueWith(CHECK), finding: { ...MISSING, severity: "MEDIUM" } }, LAND, "could-not-verify", "review"],
-  ["a MEDIUM finding whose check cannot run", { body: issueWith(CHECK), finding: { ...REGRESSION, text: "exit 127\n", severity: "MEDIUM" } }, LAND, "could-not-verify", "review"],
+  ["a MEDIUM finding whose check cannot run at the base", { body: issueWith(CHECK), finding: { ...NO_BASE, severity: "MEDIUM" }, judge: HOLD }, LAND, "no", "review"],
+  ["a MEDIUM finding red on both sides", { body: issueWith(CHECK), finding: { ...MISSING, severity: "MEDIUM" } }, LAND, "yes", ""],
+  ["a MEDIUM finding and judges that do not decide", { body: issueWith(CHECK), finding: { ...REGRESSION, text: "exit 127\n", severity: "MEDIUM" }, judge: "I cannot say." }, LAND, "could-not-verify", "review"],
   ["a MEDIUM finding whose check is green", { body: issueWith(CHECK), finding: { ...REGRESSION, text: "exit 0\n", severity: "MEDIUM" } }, LAND, "yes", ""],
   ["a command replaced after the gate", { body: issueWith(CHECK) }, LAND, "could-not-verify", "requirements", { lateBody: issueWith("tests/other.test.sh") }],
   ["a PR into another branch", { body: issueWith(CHECK) }, LAND, "could-not-verify", "ci", { row: { baseRefName: "release" } }],
@@ -289,6 +312,11 @@ for (const [label, opts, env, want, where, forge] of [
   assert(
     rig.forge.read().comments.some((c) => c.includes(`**Ready to merge: ${words}**, for commit ${direct?.directHead ?? ""} (`)),
     `(E) ${label}: the comment says ${words} (${rig.forge.read().comments.join("\n---\n")})`,
+  );
+  const judges = rig.judges();
+  assert(
+    judges.length === (opts.finding === undefined ? 0 : 3) && judges.every((a) => a.includes("--no-tools --no-skills --no-context-files")),
+    `(E) ${label}: three judges without tools for a finding (${String(judges.length)} ${judges[0] ?? ""})`,
   );
   assert(r.code === 10 && !rig.forge.read().merged, `(E) ${label}: the run ends as it did (${String(r.code)})`);
   const file = leanStateFile(rig.repoRoot, 7);
@@ -375,7 +403,7 @@ for (const [label, opts, env, want, where, forge] of [
 // ── (U) ────────────────────────────────────────────────────────────────────────────────────────────
 // No setup file: the gate runs no command of the ticket, and reads the same criteria as the review.
 for (const [label, body, why] of [
-  ["a test criterion", issueWith(undefined), /^the ticket has no criterion with a command$/],
+  ["a test criterion", issueWith(undefined), /^no command in the ticket, and the review and the tests are not both yes$/],
   ["a command criterion", issueWith(CHECK), /^no check ran and passed: AC1 \(command\)$/],
 ] as [string, string, RegExp][]) {
   for (const signal of [true, false]) {
