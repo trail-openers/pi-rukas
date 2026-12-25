@@ -1,0 +1,82 @@
+#!/usr/bin/env bun
+/**
+ * A test red at the head is compared with the same test at the base (`lean/verify-roster-ids.ts`): the base
+ * runs the files the reported tests are in, and each outcome is read by name out of its report.
+ *
+ * Every row runs with the strict stand-in of `lib/lean-pytest-gate.ts`, and again with the host's own
+ * pytest when there is one. CI installs none, so there the second pass says that it was skipped.
+ */
+import { makeAssert } from "./lib/lean-engine-fixtures.ts";
+import { cleanupPytest, gate } from "./lib/lean-pytest-gate.ts";
+
+const { assert, failures } = makeAssert();
+const work = (test: string) => ({
+  ".gitignore": "__pycache__\n",
+  ".pi/work.json": JSON.stringify({ version: 1, verify: { test, testDir: "tests", testGlob: "test_*.py" } }),
+  "tests/test_ok.py": "def test_ok():\n    pass\n",
+  "n.txt": "1",
+});
+const PLAIN = work("pytest -q {file}");
+/** A test function that holds while `n.txt` says 1. */
+const holds = (name: string, indent = "", arg = "") =>
+  `${indent}def ${name}(${arg}):\n${indent}    assert open("n.txt").read() == "1"\n`;
+const PARAMS = ["a b", "x/y", "p::q", "[z]", "a.b"];
+const params = `import pytest\n@pytest.mark.parametrize("v", ${JSON.stringify(PARAMS)})\n${holds("test_p", "", "v")}`;
+const BREAK = { "n.txt": "2" };
+const FAILS = "def test_new():\n    assert False\n";
+const whole = /-base$/;
+
+type Row = {
+  /** Head failures the base passed, as the record names them; none is `[]`. */
+  broke: string[];
+  verdict?: string;
+  says?: RegExp;
+  /** The base run's operands, from its first path on; `undefined` is a base that was not run. */
+  asked?: RegExp;
+};
+const rows: [string, Record<string, string>, Record<string, string>, Row][] = [
+  ["a module-level test", { ...PLAIN, "tests/test_a.py": holds("test_x") }, BREAK, { broke: ["tests.test_a::test_x"], asked: /-base\/tests\/test_a\.py$/ }],
+  ["test classes, one in another", { ...PLAIN, "tests/test_a.py": `class TestA:\n${holds("test_m", "    ", "self")}    class TestB:\n${holds("test_m", "        ", "self")}` }, BREAK, { broke: ["tests.test_a.TestA::test_m", "tests.test_a.TestA.TestB::test_m"], asked: /\/tests\/test_a\.py$/ }],
+  ["parameters with spaces, slashes, colons, brackets", { ...PLAIN, "tests/test_a.py": params }, BREAK, { broke: PARAMS.map((v) => `tests.test_a::test_p[${v}]`), asked: /\/tests\/test_a\.py$/ }],
+  ["a nested package", { ...PLAIN, "pkg/__init__.py": "", "pkg/sub/__init__.py": "", "pkg/sub/test_n.py": holds("test_x") }, BREAK, { broke: ["pkg.sub.test_n::test_x"], asked: /\/pkg\/sub\/test_n\.py$/ }],
+  ["a directory with a dot", { ...PLAIN, "v1.2/test_d.py": holds("test_x") }, BREAK, { broke: ["v1.2.test_d::test_x"], asked: /\/v1\.2\/test_d\.py$/ }],
+  ["one name in two files, one red at both sides", { ...PLAIN, "tests/test_a.py": holds("test_x"), "tests/test_b.py": "def test_x():\n    assert False\n" }, BREAK, { broke: ["tests.test_a::test_x"], asked: /\/tests\/test_a\.py .*\/tests\/test_b\.py$/ }],
+  ["testpaths elsewhere", { ...PLAIN, "pytest.ini": "[pytest]\ntestpaths = src/checks\n", "src/checks/test_a.py": holds("test_x") }, BREAK, { broke: ["src.checks.test_a::test_x"], asked: /\/src\/checks\/test_a\.py$/ }],
+  // Names count from the rootdir, so no file is looked up and the whole suite answers.
+  ["a rootdir in the command", { ...work("pytest -q --rootdir=tests {file}"), "tests/test_a.py": holds("test_x") }, BREAK, { broke: ["test_a::test_x"], asked: whole }],
+  ["a second pytest.ini above the file", { ...PLAIN, "pytest.ini": "[pytest]\n", "sub/pytest.ini": "[pytest]\n", "sub/test_a.py": holds("test_x") }, BREAK, { broke: ["sub.test_a::test_x"], asked: whole }],
+  ["a module the head can no longer import", { ...PLAIN, "tests/test_a.py": `open("lib.txt").close()\n${holds("test_x")}`, "lib.txt": "x" }, { "tests/test_a.py": `open("gone.txt").close()\n${holds("test_x")}` }, { broke: ["tests.test_a"], asked: /\/tests\/test_a\.py$/ }],
+  ["red at both sides", { ...PLAIN, "tests/test_a.py": FAILS }, BREAK, { verdict: "green", broke: [], asked: /\/tests\/test_a\.py$/ }],
+  ["a new test in an old file", { ...PLAIN, "tests/test_a.py": "def test_old():\n    pass\n" }, { "tests/test_a.py": FAILS }, { broke: [], says: /base run never ran: tests\.test_a::test_new .*did not break them/, asked: /\/tests\/test_a\.py$/ }],
+  ["a new test in a new file", PLAIN, { "tests/test_a.py": FAILS }, { broke: [], says: /base run never ran: tests\.test_a::test_new/ }],
+  ["a broken test beside a new one", { ...PLAIN, "tests/test_a.py": holds("test_x") }, { ...BREAK, "tests/test_a.py": holds("test_x") + FAILS }, { broke: ["tests.test_a::test_x"], says: /now fail: tests\.test_a::test_x —/, asked: /\/tests\/test_a\.py$/ }],
+];
+
+const real = Bun.which("pytest") !== null;
+for (const runner of real ? ["stand-in", "real pytest"] : ["stand-in"]) {
+  for (const [label, base, head, want] of rows) {
+    const r = await gate(base, head, { prepared: true, real: runner === "real pytest" });
+    const broke = [...(r.v.newlyFailing ?? [])].sort();
+    assert(
+      r.v.verdict === (want.verdict ?? "red") &&
+        JSON.stringify(broke) === JSON.stringify([...want.broke].sort()) &&
+        (want.says ?? /./).test(r.v.reason),
+      `${runner}, ${label}: ${want.verdict ?? "red"}, broken ${JSON.stringify(want.broke)} (${JSON.stringify(broke)} ${r.said})`,
+    );
+    if (runner === "stand-in")
+      assert(
+        want.asked === undefined ? r.ran.length === 1 : r.ran.length === 2 && want.asked.test(r.ran[1] ?? ""),
+        `${label}: the base run's operands (${r.ran.slice(1).join(" | ")})`,
+      );
+  }
+  const { ".pi/work.json": _, ...bare } = PLAIN;
+  const r = await gate({ ...bare, "pytest.ini": "[pytest]\n", "tests/test_a.py": holds("test_x") }, BREAK, { real: runner === "real pytest" });
+  assert(
+    r.v.verdict === "red" && JSON.stringify(r.v.newlyFailing) === '["tests.test_a::test_x"]',
+    `${runner}, a project without a setup file: the same answer (${r.said})`,
+  );
+}
+if (!real) console.log("- SKIPPED: no pytest on PATH, so no row ran with the real one");
+
+cleanupPytest();
+process.exit(failures());

@@ -46,19 +46,19 @@ const { assert, failures } = makeAssert();
   } as never);
   git(rig.repoRoot, "push", "-q", "origin", `:refs/heads/${BRANCH}`);
   rig.forge.patch({ opened: false, prBody: undefined });
-  const r = await rig.verb([String(ISSUE)], { PI_ENSEMBLE_LEAN_DETECT_VERIFY: "1" });
+  const r = await rig.verb([String(ISSUE)], {});
   const f = rig.forge.read();
   assert(
     r.walk.startsWith("ready:ok direct:delivered publish:ok review:") && !/verify|specify|ci:|land/.test(r.walk),
-    `resumed without the option and with detection on: the same route (${r.walk})`,
+    `resumed without the option: the same route (${r.walk})`,
   );
   assert(
-    (f.prBody ?? "").includes(SENTENCE) && f.draft && rig.ranProject().length === 0,
-    `resumed with detection on: still a draft, still no project command (${rig.ranProject().join()})`,
+    (f.prBody ?? "").includes(SENTENCE) && f.draft && rig.ranProject().every((c) => c.startsWith("pytest -q --junitxml=")),
+    `resumed: still a draft, no command but the detected pytest (${rig.ranProject().join()})`,
   );
   assert(
     rig.prompts().length >= 4 && !rig.prompts().some((p) => /one test file with/.test(p)),
-    `resumed with detection on: no child is told of a detected runner (${rig.prompts().length} prompts)`,
+    `resumed: no child is told of a detected runner (${rig.prompts().length} prompts)`,
   );
 }
 

@@ -217,7 +217,6 @@ export async function adoptRig(opts: {
     PI_ENSEMBLE_ALLOW_LIVE_SPAWN: "1",
     PI_ENSEMBLE_QUIET_STATUS: "1",
     PI_ENSEMBLE_HANDOFF_CHANNEL: "host",
-    PI_ENSEMBLE_LEAN_DETECT_VERIFY: undefined,
     PI_ENSEMBLE_LEAN_DIRECT_FIRST: undefined,
     PI_ENSEMBLE_LEAN_SPEC_INTAKE: undefined,
   };

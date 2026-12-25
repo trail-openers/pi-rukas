@@ -85,7 +85,7 @@ export interface DirectCtx {
     deadlineMs: number | undefined;
     /** The tree holds the work of a visit that never answered. */
     resumed?: boolean;
-    /** The run is unprepared: its gate runs nothing (`lean-unprepared.ts`). */
+    /** The run is unprepared: its gate only compares the project's tests (`lean-unprepared.ts`). */
     notConfigured?: boolean;
   };
   /** The run's clock, the deadline's reference. */

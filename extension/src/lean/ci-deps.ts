@@ -28,8 +28,7 @@ export interface CiDeps {
   loadConfig: (repoRoot: string, baseSha: string) => Promise<WorkConfig>;
   /**
    * The committed `.pi/verify-cmd` at the head CI observes, or `undefined` when the
-   * project keeps its command in `.pi/work.json`. Production reads it through
-   * `verify.ts`'s `verifyCmdAtHead`.
+   * project keeps its command in `.pi/work.json`.
    */
   readVerifyCmd?: (wt: string, head: string) => Promise<string | undefined>;
   /**
