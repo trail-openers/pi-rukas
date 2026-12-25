@@ -241,9 +241,6 @@ const EXPECTED: Record<string, number> = {
   // read a lost read rather than a lost trial, and the reads that carry them are pinned
   // per call by test-lean-handback-origin-net-git-env.ts.
   "handback-rewind.ts": 1,
-  // #2751 — the proof-fix round's plain push of an accepted head, and its read of origin's head. Both go
-  // through the review step's `deps.exec`, which is `execp` in production.
-  "lean-direct-proof-fix-round.ts": 2,
   // #2972 — the lean base resolution's fetch of the remote default branch, and the `ls-remote` that decides
   // whether a refused fetch means "that branch does not exist" or "the remote would not answer". Both are
   // network git on the path that decides what a whole cycle builds on, so both go through the wrapper: its

@@ -6,7 +6,6 @@
  *         `unknown` with the deadline named, and the head still ships;
  *   (H1c) is `test-lean-guessed-walls-review-room.ts`;
  *   (H1d) the gate's reserve is derived: the review reserve plus half the room above the review's line;
- *   (H1b) the proof-fix loop asks the step's stop before it starts a round's gate;
  *   (M1)  a bound at or past 2^31 ms arms no timer (node would fire it at about 1 ms);
  *   (M2)  a malformed bound knob still means no bound, but is warned about;
  *   (M3)  an empty silence-detector knob is unset (the detector's default), never 0 (off);
@@ -18,7 +17,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import { directGateReserveMs, directGateWallMs } from "../src/lean-direct-gate-wall.ts";
-import { defaultConfig } from "../src/lean/config.ts";
+
 import { failedLensRow } from "../src/lens-review-child-failure.ts";
 import { armChildBound, lensChildBoundMs } from "../src/spawn-child-bound.ts";
 import { createWallClockBackstop } from "../src/spawn-supervision.ts";
@@ -29,12 +28,10 @@ import {
 } from "../src/spawn-support.ts";
 import type { DispatchResult } from "../src/types.ts";
 import { withEnv } from "./lib/env-scope.ts";
-import { put } from "./lib/lean-build-fixture.ts";
+
 import { ON_NOW, runDirectCase } from "./lib/lean-direct-on-arm.ts";
-import { ISSUE, ON, children } from "./lib/lean-direct-proof-fix-fixture.ts";
-import { direct, reviewer } from "./lib/lean-direct-proof-fixture.ts";
 import { PROJECT_SUITE, SOURCE_WRITE, suiteFilesOf } from "./lib/lean-direct-rows.ts";
-import { BRANCH, cleanupRoots, git } from "./lib/lean-review-fixtures.ts";
+import { cleanupRoots, git } from "./lib/lean-review-fixtures.ts";
 
 let failed = 0;
 function assert(cond: boolean, msg: string): void {
@@ -141,54 +138,6 @@ await withEnv({ PI_ENSEMBLE_HANDOFF_TIMEOUT_MS: "2000" }, async () => {
     "(H1d) the room is read from the gate's own start, not the epoch",
   );
 });
-
-// ── (H1b) the proof-fix loop does not start a gate past its stop ────────────
-{
-  const marker = path.join(tmp, "stop");
-  const count = path.join(tmp, "green-runs");
-  const gateRuns = path.join(tmp, "gate-runs");
-  // Green at the base (no file), red until fixed; once fixed, its third green run (the round's last
-  // re-run) makes the step's stop live — after the checks and before the gate.
-  const check = `[ -e feature.ts ] || exit 0; if grep -qs "a + b" feature.ts; then n=$(cat ${count} 2>/dev/null || echo 0); n=$((n+1)); echo $n > ${count}; [ $n -ge 3 ] && touch ${marker}; exit 0; fi; echo "AssertionError: add() subtracts"; exit 1\n`;
-  const deadline = 10 * 3_600_000;
-  const r = await direct(
-    children(
-      reviewer(
-        { "proof-checks/b.sh": check },
-        "FINDING: HIGH | proof-checks/b.sh | sh proof-checks/b.sh | add subtracts\nREVIEW: DONE",
-      ),
-      [
-        (wt) => {
-          put(wt, "feature.ts", "export const add = (a: number, b: number) => a + b;\n");
-          return "fixed add";
-        },
-      ],
-    ),
-    {
-      fetchIssueBody: async () => ISSUE,
-      // The gate's one tier counts its runs, so a gate the loop started is visible.
-      loadConfig: async () => ({ ...defaultConfig(), verify: { fast: `echo x >> ${gateRuns}` } }),
-    },
-    () => {},
-    (ctx) => {
-      ctx.run.deadlineMs = deadline;
-      ctx.now = () => (existsSync(marker) ? deadline - 1 : 1);
-    },
-    ON,
-  );
-  const origin = git(r.repoRoot, "rev-parse", `origin/${BRANCH}`);
-  const gates = existsSync(gateRuns) ? readFileSync(gateRuns, "utf8").trim().split("\n").length : 0;
-  assert(
-    existsSync(marker),
-    "(H1b) precondition: the round's checks ran green and the stop went live",
-  );
-  assert(gates === 0, `(H1b) no gate leg ran after the stop (${String(gates)} runs)`);
-  assert(origin === r.head, "(H1b) and the unverified round was not pushed");
-  assert(
-    /stopped before its gate/.test(r.outcome?.reason ?? r.outcome?.message ?? ""),
-    `(H1b) the reason says the round stopped before its gate (${r.outcome?.reason ?? r.threw?.message})`,
-  );
-}
 
 // ── (M1) a bound past setTimeout's range arms no timer ──────────────────────
 {

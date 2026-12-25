@@ -79,13 +79,13 @@ export function directUnverifiedReason(steps: readonly Step[], onOrigin?: string
     ? ""
     : moved.gate === undefined
       ? `; no gate of this run read${name(moved.head)}`
-      : `; the fix loop's own gate read${name(moved.head)} as ${moved.gate}`;
+      : `; a gate read${name(moved.head)} as ${moved.gate}`;
   return `this head is not ${direct}, and ${route}: ${unjudged} this head${gate}`;
 }
 
 /** A bound-cut review's reason line, recognised but NOT mined. The form is the review step's: the
  *  disclose-only prefix, then `boundClause`. The prefix is anchored on `disclose-only: the reviewer
- *  was ended by its …` so the clean and the fix-loop arms cannot read as a bound cut. The rows the
+ *  was ended by its …` so the clean arm cannot read as a bound cut. The rows the
  *  handback lists are read from the step's own `directSalvage`, never re-parsed out of the reason:
  *  the reason is display text — the KEPT clause is clipped as a whole, and a claim holds `(`/`)` and
  *  `; ` — so a reader of it loses rows the review actually kept. */
@@ -130,10 +130,6 @@ export function directReviewCause(steps: readonly Step[], onOrigin?: string): st
       return `review ended at its ${bound} bound after ${turns} turns with ${String(rows.length)} salvaged finding${rows.length === 1 ? "" : "s"}: ${list}; the head stays a draft because ${directUnverifiedReason(steps, onOrigin)}`;
     }
   }
-  // #2751: a proof fix loop ran, so its counts and the REMAINING findings lead the handback.
-  const fix = /^direct proof review at [0-9a-f]{12}, (proof fix: .*?); findings=/.exec(reason)?.[1];
-  if (kind === "done" && fix !== undefined)
-    return `review's ${fix}; the head stays a draft because ${directUnverifiedReason(steps, onOrigin)}`;
   if (kind === "done")
     return `${movedOf(steps, onOrigin) === undefined ? "review approved the direct head; it" : "review ended done; the shipped head"} stays a draft because ${directUnverifiedReason(steps, onOrigin)}`;
   return undefined;

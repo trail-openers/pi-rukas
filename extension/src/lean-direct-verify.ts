@@ -75,9 +75,6 @@ export interface DirectVerify extends DirectVerifyMeasures {
   commandCriteria?: Record<string, string>;
   /** Why each `command` criterion did not run, by id. */
   commandNotRunnable?: Record<string, string>;
-  /** A tier was red at the head on two runs but its base probe was cut or unusable, so the verdict is
-   *  `unknown`: the proof-fix loop must not read that as a head no worse than an ungraded one. */
-  redAtHead?: true;
   /**
    * The roster's own `newlyFailing` set — the head failures its base run showed PASSING — capped at
    * {@link NEWLY_FAILING_MAX}, with `truncated` set when the cap cut it. The roster is the one oracle
@@ -119,7 +116,7 @@ export interface DirectVerifyCtx {
   /** The run's clock; the deadline is read against it. */
   now: () => number;
   /** Room the gate leaves before the deadline on top of the handoff allowance: `directGateReserveMs`
-   *  in `direct`, 0 for a proof-fix round's gate (already inside review). */
+   *  in `direct`, 0 for a gate already inside review (the adoption's). */
   reserveMs: number;
 }
 
@@ -255,7 +252,6 @@ export async function directVerifyOutcome(
   if (unsound !== undefined) return refusal(`toolchain canary: ${unsound}`, head);
 
   const legs: Leg[] = [];
-  let redAtHead = false;
   // The FIRST tier the base excuses — the round's brief leads with its tail, and a later tier never
   // displaces the one that broke first.
   let tierRed: DirectVerify["tierRed"];
@@ -362,12 +358,10 @@ export async function directVerifyOutcome(
       exec: deps.exec,
     }).catch(() => undefined);
     if (left() <= 0) {
-      redAtHead = true;
       legs.push(wallLeg(`verify.${name}`, `red at head on two runs: ${one.reason}`));
       continue;
     }
     if (probe === undefined || probe.status === "unusable") {
-      redAtHead = true;
       // The hardened baseline gate's own refusal to call a tier pre-existing: recorded, never
       // thrown, so a red the mainline authored cannot be mistaken for the run's and cannot bill a
       // round that could not fix it.
@@ -427,7 +421,6 @@ export async function directVerifyOutcome(
           newlyFailing: own.slice(0, NEWLY_FAILING_MAX),
           ...(own.length > NEWLY_FAILING_MAX ? { newlyFailingTruncated: true } : {}),
         }),
-    ...(redAtHead ? { redAtHead: true as const } : {}),
     ...(tierRed === undefined ? {} : { tierRed }),
     ...(commands === undefined || Object.keys(commands.executed).length === 0
       ? {}

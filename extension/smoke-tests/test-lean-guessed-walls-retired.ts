@@ -26,7 +26,6 @@ import { adversarialChildBoundMs } from "../src/review-bounds.ts";
 import { lensChildBoundMs } from "../src/spawn-child-bound.ts";
 import type { DispatchResult, DispatchSpec } from "../src/types.ts";
 import { directGateWallMs } from "../src/lean-direct-gate-wall.ts";
-import { passClock } from "../src/lean-direct-proof-fix-round.ts";
 import * as proofChecks from "../src/lean-direct-proof-review-checks.ts";
 import { DERIVE_DEFAULT_BUDGET } from "../src/lean/derive-budget.ts";
 import { deriveBudget } from "../src/lean/spec-derive.ts";
@@ -210,7 +209,7 @@ for (const [raw, want] of [
   Date.now = () => start + offset;
   let stop: string | undefined;
   try {
-    const clock = passClock({ stopped: () => undefined });
+    const clock = proofChecks.proofClock(() => undefined);
     offset = 2 * HOUR;
     stop = clock.stop();
   } finally {
@@ -222,7 +221,7 @@ for (const [raw, want] of [
   );
   let stepStop: string | undefined;
   try {
-    stepStop = passClock({ stopped: () => "the cycle deadline's reserve" }).stop();
+    stepStop = proofChecks.proofClock(() => "the cycle deadline's reserve").stop();
   } finally {
     Date.now = realNow;
   }

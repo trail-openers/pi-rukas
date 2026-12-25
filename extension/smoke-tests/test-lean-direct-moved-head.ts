@@ -1,19 +1,13 @@
 /**
  * smoke-tests/test-lean-direct-moved-head — what the handback says once the head is not the direct head (#2676).
  *
- * A real repo, a real proof review and fix loop and the real handback, only the children stubbed:
+ * A real repo, a real proof review and the real handback, only the children stubbed:
  *  - (U) an unmoved head is told as before: the direct gate's green at it;
- *  - (M) after an accepted fix round from X to Y the handback never claims the green at X for the shipped
- *    head: it gives the loop's own reading of Y and names X as the direct step's head alone;
- *  - (T) the same when the step throws after the round, and (P) when it starts on a head already past X;
- *  - origin's own answer decides, whatever was recorded: (S) the reviewer pushed the branch, (D) origin
- *    moved after a done review, (E) an ordinary review erred after its fix wave began, (R) a push was
- *    reported failed and origin took it, (N) a recorded Y with origin at Z or back at X;
- *  - (B) a fix nobody recorded the head of, with origin unreadable, is not told as the direct head;
+ *  - (P) a head already past the direct one, pushed by a fix wave nobody recorded, is not told as the direct head;
+ *  - (S) the reviewer pushed the branch, (D) origin moved after a done review: origin's own answer decides;
  *  - (O) with `PI_ENSEMBLE_LEAN_DIRECT_CERTIFY=0` no gate reading is quoted;
  *  - (F) with origin unreadable the recorded head is the moved one, not the direct head;
- *  - (L) the record loads back, and a garbage one, or one on another step, is refused;
- *  - (A) the acceptance table still speaks of the direct head as it did.
+ *  - (W) and (L): on records alone, a recorded moved head says where origin is, and a garbage record is refused.
  */
 import { directGreenAt } from "../src/lean-certified-head.ts";
 import { directReviewCause, directUnverifiedReason } from "../src/lean-direct-review-switch.ts";
@@ -27,8 +21,8 @@ import { buildOutcome, outcomeProblem } from "../src/lean/state-outcome.ts";
 import { type LeanRun, type Outcome, type Step, createRun, loadRun } from "../src/lean/state.ts";
 import { withEnv } from "./lib/env-scope.ts";
 import { put } from "./lib/lean-build-fixture.ts";
-import { ADD, B_FINDING, ON, children } from "./lib/lean-direct-proof-fix-fixture.ts";
-import { SUBTRACT_CHECK, direct, reviewer } from "./lib/lean-direct-proof-fixture.ts";
+import { ADD, children } from "./lib/lean-direct-proof-fix-fixture.ts";
+import { direct, reviewer } from "./lib/lean-direct-proof-fixture.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import { BRANCH, cleanupRoots, git } from "./lib/lean-review-fixtures.ts";
 
@@ -44,31 +38,26 @@ function pushOther(wt: string): void {
   git(wt, "commit", "-q", "--allow-empty", "-m", "chore: another head");
   git(wt, "push", "-q", "origin", `refs/heads/${BRANCH}`);
 }
-/** When `pushOther` runs, or that the fix round's push lands and is reported failed. */
-type More = "in-review" | "after-review" | "push-reported-failed";
+/** When `pushOther` runs. */
+type More = "in-review" | "after-review";
 
 /** The whole run around a review of a delivered direct head; the handback's comment and the saved run. */
-async function whole(c: { fix: boolean; throws?: boolean; ahead?: boolean; more?: More }) {
+async function whole(c: {
+  ahead?: boolean;
+  more?: More;
+  /** The review saves a head before it throws. */
+  saves?: boolean;
+  throws?: boolean;
+}) {
   let posted = "";
   let run: LeanRun | undefined;
-  const review = reviewer(
-    c.fix ? { "proof-checks/b.sh": SUBTRACT_CHECK } : {},
-    [...(c.fix ? [B_FINDING] : []), "REVIEW: DONE"].join("\n"),
-  );
+  const review = reviewer({}, "REVIEW: DONE");
   const r = await direct(
-    children(
-      async (spec) => {
-        if (c.more === "in-review")
-          pushOther(String(spec.cwd).replace(/\/\.worktrees\/.*/, "/.worktrees/lean-7"));
-        return review(spec);
-      },
-      [
-        (wt) => {
-          put(wt, "feature.ts", ADD);
-          return "fixed";
-        },
-      ],
-    ),
+    children(async (spec) => {
+      if (c.more === "in-review")
+        pushOther(String(spec.cwd).replace(/\/\.worktrees\/.*/, "/.worktrees/lean-7"));
+      return review(spec);
+    }, []),
     {
       fetchIssueBody: async () => body,
       loadConfig: async () => defaultConfig(),
@@ -84,15 +73,8 @@ async function whole(c: { fix: boolean; throws?: boolean; ahead?: boolean; more?
       git(wt, "commit", "-qam", "fix: a round whose step never decided");
       git(wt, "push", "-q", "origin", `refs/heads/${BRANCH}`);
     },
-    ON,
+    {},
     async (ctx, given) => {
-      const exec: typeof given.exec = async (cmd, o) => {
-        const done = await given.exec(cmd, o);
-        if (c.more === "push-reported-failed" && o?.argv?.includes("push"))
-          throw new Error("the connection was lost after the push");
-        return done;
-      };
-      const deps = { ...given, exec };
       const of = (state: string) => async (): Promise<Outcome> => {
         const o = ctx.steps.find((s) => s.state === state)?.outcome;
         if (o === undefined) throw new Error(`no ${state} step`);
@@ -108,8 +90,9 @@ async function whole(c: { fix: boolean; throws?: boolean; ahead?: boolean; more?
           direct: of("direct"),
           publish: of("publish"),
           review: async (h) => {
-            const oc = await reviewOutcome(h, deps);
+            const oc = await reviewOutcome(h, given);
             if (c.more === "after-review") pushOther(`${ctx.repoRoot}/.worktrees/lean-7`);
+            if (c.saves === true) h.noteProgress?.({ directMoved: { head: ctx.run.baseSha } });
             if (c.throws === true) throw new Error("the step died after its round");
             return oc;
           },
@@ -128,18 +111,25 @@ async function whole(c: { fix: boolean; throws?: boolean; ahead?: boolean; more?
 }
 const short = (sha: string): string => sha.slice(0, 12);
 
+// (T) a step that saves its progress and then throws keeps what it saved on its errored outcome: the
+// engine folds the saved progress into the outcome on every arm, a throw included.
+{
+  const { steps } = await whole({ saves: true, throws: true });
+  const o = steps.find((s) => s.state === "review")?.outcome;
+  assert(
+    o?.kind === "error" && o.directMoved?.head !== undefined && o.directMoved.head.length === 40,
+    `(T) the review's saved progress survives its throw (${o?.kind} ${JSON.stringify(o?.directMoved)})`,
+  );
+}
+
 {
   const { x, y, posted } = await whole({ fix: false });
   assert(x === y && posted.includes(directGreenAt(x)), `(U) the direct green is told (${posted})`);
 }
-for (const [tag, c, reading] of [
-  ["M", { fix: true }, true],
-  ["T", { fix: true, throws: true }, true],
-  ["P", { fix: false, ahead: true }, false],
-  ["S", { fix: false, more: "in-review" }, false],
-  ["D", { fix: false, more: "after-review" }, false],
-  ["R", { fix: true, more: "push-reported-failed" }, true],
-  ["N fixed, then Z", { fix: true, more: "after-review" }, false],
+for (const [tag, c] of [
+  ["P", { ahead: true }],
+  ["S", { more: "in-review" }],
+  ["D", { more: "after-review" }],
 ] as const) {
   const { x, y, posted, steps } = await whole(c);
   assert(x !== y && posted.includes(`Shipped head: \`${y}\` (NOT verified)`), `(${tag}) Y ships`);
@@ -152,14 +142,10 @@ for (const [tag, c, reading] of [
     `(${tag}) X is named as the direct step's head (${posted})`,
   );
   assert(
-    posted.includes(
-      reading
-        ? `the fix loop's own gate read \`${short(y)}\` as green`
-        : `no gate of this run read \`${short(y)}\``,
-    ),
+    posted.includes(`no gate of this run read \`${short(y)}\``),
     `(${tag}) what is true of Y is said (${posted})`,
   );
-  if (tag !== "M") continue;
+  if (tag !== "P") continue;
   await withEnv({ PI_ENSEMBLE_LEAN_DIRECT_CERTIFY: "0" }, async () =>
     assert(!/read `|green at/.test(directUnverifiedReason(steps)), "(O) no gate reading is quoted"),
   );

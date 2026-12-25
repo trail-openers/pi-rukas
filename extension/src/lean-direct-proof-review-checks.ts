@@ -457,38 +457,3 @@ export async function atBase(
   const why = notAnAssertion(run, finding.command);
   return why === undefined ? { kind: "red", why: "red at base too" } : { kind: "unrunnable", why };
 }
-
-/** A proven check re-run after a fix round: green, red, or neither (with why). */
-export type CheckState = { state: "green" | "red" | "other"; stopped?: string; why: string };
-
-/**
- * Re-run a proven check `PROOF_RUNS` times in `root` (a fix round's head, checks laid). GREEN only
- * when every run exits 0, RED only when every run fails on an assertion; a mix, a timeout or a broken
- * run is `other` — neither the progress a round needs nor a regression of a green check by itself. A
- * runner that could not start is not asked again (`proveWithRunner` reads that one run).
- */
-export async function checkState(
-  root: string,
-  finding: ProofFinding,
-  opts: { env: NodeJS.ProcessEnv; clock?: ProofClock; runs?: ProofRunRecord[] },
-): Promise<CheckState> {
-  const bad = checkPathProblem(root, finding.check);
-  if (bad !== undefined) return { state: "other", why: bad };
-  let green = 0;
-  let red = 0;
-  for (let i = 1; i <= PROOF_RUNS; i++) {
-    const stopped = opts.clock?.stop();
-    if (stopped !== undefined) return { state: "other", stopped, why: `stopped: ${stopped}` };
-    const run = await runOnce(root, finding.command, runTimeout(undefined), opts.env, opts.runs);
-    if (runnerCouldNotStart(finding.command, run.code, run.output))
-      return { state: "other", why: "the runner could not start" };
-    if (run.code === 0) green++;
-    else if (notAnAssertion(run, finding.command) === undefined) red++;
-  }
-  if (green === PROOF_RUNS) return { state: "green", why: "green in every run" };
-  if (red === PROOF_RUNS) return { state: "red", why: "red on an assertion in every run" };
-  return {
-    state: "other",
-    why: `${String(green)} green and ${String(red)} red of ${String(PROOF_RUNS)} runs`,
-  };
-}

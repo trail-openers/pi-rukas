@@ -70,7 +70,7 @@ async function driven(
 			ctx.run.derivedSpec = undefined;
 		},
 		// The fixture's positional slots. env2 and `step` keep their shipped defaults (the literal
-		// `undefined` is what takes env2's default — these rows want the fix loop off), as does `suite`.
+		// `undefined` is what takes env2's default), as does `suite`.
 		undefined,
 		undefined,
 		undefined,

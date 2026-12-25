@@ -64,7 +64,7 @@ const spec = { role: "developer", prompt: "review the range", cwd: process.cwd()
   );
 }
 
-// (R2) and it is not invented: a worker dispatch of the same step (the fixer, the witness) carries
+// (R2) and it is not invented: a worker dispatch of the same step (the direct builder, the finisher) carries
 // no flag, so the bound cannot be widened to every child of the step by the seam.
 {
   calls = 0;

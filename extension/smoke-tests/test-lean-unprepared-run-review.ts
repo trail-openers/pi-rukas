@@ -1,9 +1,11 @@
 #!/usr/bin/env bun
 /**
  * `work-lean --unprepared draft` end to end, in a repository with no verify settings (#2676): the
- * resumes, the review's own fix loop and a withheld report.
+ * run and its resumes.
  */
-import { saveRun } from "../src/lean/state.ts";
+import { saveRun, type Step } from "../src/lean/state.ts";
+import { withheldReport } from "../src/lean-report.ts";
+import { UNPREPARED_SENTENCE } from "../src/lean-unprepared.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import { cleanupRoots, git } from "./lib/lean-review-fixtures.ts";
 import { BRANCH, ISSUE, cleanupUnprepared, unpreparedRig } from "./lib/lean-unprepared-rig.ts";
@@ -21,7 +23,11 @@ const { assert, failures } = makeAssert();
   const first = await rig.verb(DRAFT);
   // The record of a visit that died inside `ready`, then of one that died inside `direct`.
   const { result: _0, ...old } = first.run;
-  const none = { ...old, state: "ready", counters: { ...old.counters, draft: false, reviewDone: false, buildAttempts: 0 } };
+  const none = {
+    ...old,
+    state: "ready",
+    counters: { ...old.counters, draft: false, reviewDone: false, buildAttempts: 0 },
+  };
   const asked = { key: old.steps[0]?.key, state: "ready", startedAt: 1 };
   saveRun(rig.repoRoot, { ...none, steps: [asked] } as never);
   const early = await rig.verb([String(ISSUE)], { PI_ENSEMBLE_LEAN_DIRECT_FIRST: "0" });
@@ -33,7 +39,8 @@ const { assert, failures } = makeAssert();
   saveRun(rig.repoRoot, { ...plain, steps: [asked] } as never);
   const late = await rig.verb(DRAFT);
   assert(
-    late.walk === "ready:setup" && /keeps the --unprepared it was created with \(refuse\)/.test(late.said),
+    late.walk === "ready:setup" &&
+      /keeps the --unprepared it was created with \(refuse\)/.test(late.said),
     `created without it, resumed with it: refused, and the verb says why (${late.walk} ${late.said})`,
   );
   const { result: _r, ...rest } = first.run;
@@ -49,7 +56,8 @@ const { assert, failures } = makeAssert();
   const r = await rig.verb([String(ISSUE)], { PI_ENSEMBLE_LEAN_DETECT_VERIFY: "1" });
   const f = rig.forge.read();
   assert(
-    r.walk.startsWith("ready:ok direct:delivered publish:ok review:") && !/verify|specify|ci:|land/.test(r.walk),
+    r.walk.startsWith("ready:ok direct:delivered publish:ok review:") &&
+      !/verify|specify|ci:|land/.test(r.walk),
     `resumed without the option and with detection on: the same route (${r.walk})`,
   );
   assert(
@@ -62,44 +70,28 @@ const { assert, failures } = makeAssert();
   );
 }
 
-// ── the review's own fix loop: its gate reads the same "nothing configured", and the draft stays one ───
+// ── a withheld report still says the run was not verified (#2676) ───────────────────────────────────
+// The report that stands in for one the public-text check refused opens with the unprepared sentence.
+// The rig cannot reach that refusal any more (a disclose-only review quotes no finding claim), so the
+// function's own answer is judged here.
 {
-  const rig = await unpreparedRig({
-    finding: {
-      check: "check_new.sh",
-      text: 'grep -q "a = 1" a.ts || { echo "AssertionError: a changed"; exit 1; }\n',
-      command: "sh check_new.sh",
+  const unprepared: Step[] = [
+    {
+      key: "7:ready:1",
+      state: "ready",
+      startedAt: 1,
+      outcome: { kind: "ok", notConfigured: true },
     },
-    fix: "export const a = 1; // not 2\n",
-  });
-  const r = await rig.verb([...DRAFT, "--merge", "allowed"]);
-  const f = rig.forge.read();
-  const review = r.run.steps.find((s) => s.state === "review")?.outcome;
+  ];
+  const withheld = withheldReport(ISSUE, unprepared);
   assert(
-    r.code === 10 && review?.directMoved?.gate === "unknown" && f.draft && !f.merged,
-    `a proven regression is fixed on an unprepared run, and the gate grades neither head (${r.walk} ${review?.reason} ${JSON.stringify(review?.directMoved)})`,
+    withheld.includes(UNPREPARED_SENTENCE) &&
+      withheld.includes("withheld by the public-text check"),
+    `an unprepared run's withheld report keeps the unprepared sentence (${withheld.slice(0, 120)})`,
   );
   assert(
-    !CLAIM.test(published(f, r.issue)) && f.comments[0]?.includes(SENTENCE) === true && rig.ranProject().length === 0,
-    `the fixed draft's report claims no pass (${f.comments.join()})`,
-  );
-}
-
-// ── a report whose words may not be published still says the run was not verified ──────────────────────
-for (const channel of ["forge", "host"]) {
-  const rig = await unpreparedRig({
-    finding: {
-      check: "check_new.sh",
-      text: 'grep -q "a = 1" a.ts || { echo "AssertionError: a changed"; exit 1; }\n',
-      command: "sh check_new.sh",
-      claim: "it broke at 10.20.30.40",
-    },
-  });
-  const r = await rig.verb(DRAFT, { PI_ENSEMBLE_HANDOFF_CHANNEL: channel });
-  const text = rig.forge.read().comments[0] ?? (r.issue.handoff as { body?: string })?.body ?? "";
-  assert(
-    /part of the report was withheld by the public-text check/i.test(text) && text.includes(SENTENCE) && !text.includes("10.20.30.40"),
-    `${channel}: a withheld report keeps the sentence (${text})`,
+    !withheldReport(ISSUE, []).includes(UNPREPARED_SENTENCE),
+    "a prepared run's withheld report says nothing of the unprepared run",
   );
 }
 
