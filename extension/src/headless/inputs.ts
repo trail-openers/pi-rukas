@@ -155,6 +155,7 @@ export const HEADLESS_INPUTS_A: readonly HostInput[] = [
   // `PI_ENSEMBLE_WRITE_FENCE=0` case still get judged.
   dir("CHILD_TMP", null, "internal"),
   ms("CI_WATCH_TIMEOUT_MS", 1_800_000),
+  flag("CLAIM_SCAN", true),
   flag("COMMENT_RETENTION", true),
   list("COMMENT_RETENTION_PATHS", ",", "extension/src,extension/smoke-tests,agents-base"),
   // #1240 — 0 restores the pre-#1240 shape: the consolidated verify always runs,
