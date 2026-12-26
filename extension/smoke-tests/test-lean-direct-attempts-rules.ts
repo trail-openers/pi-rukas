@@ -100,6 +100,9 @@ const head = "a".repeat(40);
     "python3 -m tools.roster {report}",
     "node scripts/run-tests",
     "sh ./a/../run.sh",
+    "sh runtests {report}",
+    "sh $ROOT/ci/all.sh",
+    "python3 ci/pkg/",
     "python -m pytest -q tests/{file}",
   ]);
   assert(
@@ -109,10 +112,14 @@ const head = "a".repeat(40);
       "tools/roster/__main__.py",
       "scripts/run-tests.js",
       "run.sh",
+      "runtests",
+      "ci/all.sh",
+      "ci/pkg/__main__.py",
       "jest.setup.js",
       ".cargo/config.toml",
       "vitest.workspace.ts",
-    ].every(steers) && !["tests/test_a.py", "src/test.ts", "src/roster.py"].some(steers),
+    ].every(steers) &&
+      !["tests/test_a.py", "src/test.ts", "src/roster.py", "src/runtests"].some(steers),
     "a script named from another directory, as a module or without its extension is recognised",
   );
   assert(

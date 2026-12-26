@@ -798,11 +798,12 @@ therefore says **could not verify** with that CI step's reason, not `no: CI is r
 The gate is used only when the direct step delivered the same head that the gate
 verified; CI is used only from a step after the newest direct step.
 
-**Known limits.** A script that only another script or `.pi/verify-cmd` calls is not recognised
-as steering the checks, and the list of runner configuration names cannot be complete; list
-such files in `lean.protectedPaths`. An attempt that replaces a file with a directory of the
-same name ends as `could not verify`. A base failure caused by a missing non-test file still counts as a
-failure at the base when the runner names the test file. An unedited project test that
+**Known limits.** A script that only another script or `.pi/verify-cmd` calls (or that a
+command reaches through a directory or a wildcard) is not recognised as steering the checks,
+and the list of runner configuration names cannot be complete; list such files in
+`lean.protectedPaths`. An attempt that replaces a file with a directory of the same name
+ends as `could not verify`. A base failure caused by a missing non-test file still counts as
+a failure at the base when the runner names the test file. An unedited project test that
 becomes skipped is not noticed by this comparison.
 
 The PR body states the verdict as it stood at publication, before CI had run. The trees

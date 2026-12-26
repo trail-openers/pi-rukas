@@ -85,13 +85,15 @@ const bare = (p: string): string => p.replace(/\.[^./]+$/, "");
  * a path that ENDS in the named one counts: too wide withholds a yes, too narrow gives a false one.
  */
 export function steersChecks(commands: readonly string[]): (rel: string) => boolean {
+  const words = new Set<string>();
   const named = new Set<string>();
   for (const command of commands) {
-    const words = command.split(/[\s;&|()"'`=]+/).filter((w) => w !== "");
-    for (const [i, word] of words.entries()) {
-      const module = words[i - 1] === "-m";
+    const said = command.split(/[\s;&|()"'`=]+/).filter((w) => w !== "");
+    for (const [i, word] of said.entries()) {
+      words.add(word);
+      const module = said[i - 1] === "-m";
       if (!module && !/[./]/.test(word)) continue;
-      const file = path.posix.normalize(word).replace(/^(\.\.?\/|\/)+/, "");
+      const file = path.posix.normalize(word).replace(/^(\.\.?\/|\/)+|\/$/g, "");
       for (const name of [file, bare(file), word.replaceAll(".", "/")])
         if (/\w/.test(name)) named.add(name);
     }
@@ -100,6 +102,8 @@ export function steersChecks(commands: readonly string[]): (rel: string) => bool
   return (rel) =>
     RUNNER_CONFIG.test(rel.slice(rel.lastIndexOf("/") + 1)) ||
     RUNNER_CONFIG.test(rel) ||
+    words.has(rel) ||
+    names.some((n) => n.endsWith(`/${rel}`)) ||
     [rel, bare(rel)].some((p) => names.some((n) => p === n || p.endsWith(`/${n}`)));
 }
 
