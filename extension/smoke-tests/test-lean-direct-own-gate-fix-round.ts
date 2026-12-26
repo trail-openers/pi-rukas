@@ -47,7 +47,7 @@ const WITH_ROUND = ATTEMPT_CHILDREN + DIRECT_GATE_FIX_ROUNDS;
 const { assert, failures } = makeAssert();
 
 /** A red the base run never named: the roster cannot call it this run's. */
-const GHOST = "tests/ghost.py::haunts";
+const GHOST = "tests.t::haunts";
 /** The head's roster answer for an own-change red: the test failed at head, and the base run PASSED it. */
 const OWN = {
   "roster@head": { code: 1, failing: [FAILING_ID] },
@@ -410,7 +410,7 @@ const passes = (r: Row): number => r.legs["fast@head"] ?? 0;
   const r = await gate(
     {
       // The hostile names are the whole ids (the harness splits a name with no `::` into one case), and the
-      // base run named nothing, so they are the set the roster charges to this run and the round's brief.
+      // base passed each of them, so they are the set the roster charges to this run and the round's brief.
       "roster@head": { code: 1, failing: hostile },
       "roster@base": { code: 0, failing: [] },
       "full@head": { code: 1, failing: null },

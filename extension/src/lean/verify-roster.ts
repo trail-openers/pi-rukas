@@ -24,14 +24,20 @@ import {
   runProjectSuite,
 } from "./verify-roster-command.ts";
 import { editedTestFiles, runEditedBaseVersions } from "./verify-roster-edited.ts";
-import { failingIdOperands, idAskProblem } from "./verify-roster-ids.ts";
+import { baseFilesFor } from "./verify-roster-ids.ts";
 import { fullTierSatisfiedBy } from "./verify-suite-command.ts";
 import type { VerifyExec, VerifyRosterConfig } from "./verify-types.ts";
 
 /** The three answers to "what did the project's suite do?". `none` is never read as a colour. */
 export type ProjectRosterOutcome =
   | { status: "roster"; record: ProjectRosterRecord }
-  | { status: "red"; reason: string; record?: ProjectRosterRecord }
+  | {
+      status: "red";
+      reason: string;
+      record?: ProjectRosterRecord;
+      /** Head failures the base has no result for: red, and not tests this run broke. */
+      absent?: readonly string[];
+    }
   | { status: "none"; reason: string };
 
 /** Why a roster could not be built — prose for the hand-back, never a verdict. */
@@ -56,12 +62,12 @@ async function runProjectSuiteAtBase(opts: {
   timeoutMs: number;
   command: { bin: string; args: string[]; report: string };
   headTree: string;
-  /** The head run's failing ids, when the base leg may be asked for them by name rather than run whole. */
-  ids?: readonly string[];
+  /** The test files to run (`verify-roster-ids.ts`); absent is the whole suite. */
+  files?: readonly string[];
 }): Promise<SuiteRun> {
   const { exec, repoRoot, baseSha, timeoutMs } = opts;
   const abs = probeWorktreePath(repoRoot, opts.issue, "roster");
-  const run = retargetRosterCommand(opts.command, opts.headTree, abs, opts.ids);
+  const run = retargetRosterCommand(opts.command, opts.headTree, abs, opts.files);
   const hostEnv = verifyHostEnv();
   const remove = () =>
     exec("git", {
@@ -175,6 +181,8 @@ export async function buildProjectRoster(opts: {
   /** The gate's clock — the same one its wall is read on; {@link secondsOf}. Production passes the
    *  run's clock, which is also the seam a driven case freezes. Absent is the host's wall clock. */
   now?: () => number;
+  /** The gate's time left, in ms, when the whole base suite is asked for (an excused failure). Absent is `timeoutMs`. */
+  remainingMs?: () => number;
 }): Promise<ProjectRosterOutcome> {
   const { exec, repoRoot, wt, baseSha, timeoutMs, config } = opts;
   const loc = testLocationOf(config);
@@ -195,9 +203,6 @@ export async function buildProjectRoster(opts: {
 
   const rendered = renderRosterCommand(config, wt);
   if ("reason" in rendered) return none(rendered.reason);
-  // One derived-command check for both questions the base leg asks of its runner: whether the roster is
-  // the derived one this gate knows how to hand node ids to, and whether that runner speaks pytest.
-  const derivedAsk = idAskProblem(config);
 
   const clock = opts.now ?? Date.now;
   const headAt = clock();
@@ -213,35 +218,63 @@ export async function buildProjectRoster(opts: {
   opts.legSeconds?.({ head: secondsOf(clock, headAt) });
   if (!head.ran) return none(`at head: ${head.reason}`);
   // Deduped ONCE, so the two red arms below and the roster's own `failed` list cannot disagree.
-  const headFailed = dedupe(head.failed);
+  const headFailed = uniqueNames(head.failed);
 
   // THE BASE-LEG SKIP. Both red arms range over `head.failed` — `newlyFailing` ∩ what the base
   // passed, `unexplained` what the base never named — so an accepted head run that failed nothing
   // leaves a base run nothing to decide, and the suite would be paid for twice for two empty sets.
   // The condition is the ACCEPTED run, not a quiet report: a run that handed back still hands back.
   const skipBase = head.failed.length === 0;
-  // THE BASE-LEG NARROWING. Both red arms range over the head's own failing ids, so the base leg can
-  // be asked for exactly those instead of paying the whole suite a second time — but only for the
-  // roster this gate derived from `verify.test`, whose shape it knows takes node ids after the tree.
-  // Any doubt at all (a configured `verify.roster`, a runner that is not pytest, one id the template
-  // cannot express, a failure set the record could not name in full, a command nobody confirmed) runs
-  // the WHOLE suite, so a base verdict is never taken from a partial ask.
-  const whole = skipBase || derivedAsk !== undefined || opts.unconfirmed === true;
-  const narrowed = whole ? undefined : failingIdOperands(headFailed);
-  const baseAt = clock();
-  const base: SuiteRun = skipBase
-    ? { ran: true, passed: [], failed: [] }
-    : await runProjectSuiteAtBase({
+  // THE BASE-LEG NARROWING. Both red arms range over the head's own failing tests, so a derived pytest is
+  // run over their files alone. A command nobody confirmed also gets a file that passed at the head: a
+  // test passing in the base run is the evidence that the command works there.
+  const ask = skipBase
+    ? { files: [] }
+    : await baseFilesFor({
         exec,
         repoRoot,
+        wt,
         baseSha,
-        issue: opts.issue,
-        timeoutMs,
-        command: rendered,
-        headTree: wt,
-        ...(narrowed === undefined ? {} : { ids: narrowed }),
+        config,
+        failed: headFailed,
+        passed: opts.unconfirmed === true ? head.passed : [],
       });
-  if (!skipBase) opts.legSeconds?.({ base: secondsOf(clock, baseAt) });
+  if ("reason" in ask) return none(ask.reason);
+  const baseAt = clock();
+  // No file to run: no head failure, or only failures in files the base does not have.
+  const runBase = ask.files?.length !== 0;
+  const runAtBase = (files?: { files?: string[] }, ms = timeoutMs) =>
+    runProjectSuiteAtBase({
+      exec,
+      repoRoot,
+      baseSha,
+      issue: opts.issue,
+      timeoutMs: ms,
+      command: rendered,
+      headTree: wt,
+      ...files,
+    });
+  let base: SuiteRun = !runBase ? { ran: true, passed: [], failed: [] } : await runAtBase(ask);
+  // A narrowed base run can lose state another file sets up, so a head failure it shows failing there is
+  // not excused by it: the whole base suite answers before the failure is charged to the base.
+  // Both sides are whole names here: a name is cut only for the record.
+  const shared =
+    runBase && ask.files !== undefined
+      ? headFailed.filter((n) => base.ran && base.failed.includes(n))
+      : [];
+  if (shared.length > 0) {
+    // The whole base suite takes the time the gate has left. With none left the failure is not excused.
+    // Capped by the per-run timeout every run has: an unbounded gate clock must not make the run unbounded.
+    const ms = Math.floor(Math.min(timeoutMs, opts.remainingMs?.() ?? timeoutMs));
+    if (ms < 1)
+      return none(
+        `the narrowed base run fails ${clip(shared)} too, and no time is left for the whole base suite that would judge it`,
+      );
+    base = await runAtBase(undefined, ms);
+  }
+  // The base named every test only when the whole suite ran.
+  const wholeBase = runBase && (ask.files === undefined || shared.length > 0);
+  if (runBase) opts.legSeconds?.({ base: secondsOf(clock, baseAt) });
   if (!base.ran) return none(`at the base commit: ${base.reason}`);
   if (opts.unconfirmed === true && !skipBase && base.passed.length === 0)
     return none(
@@ -254,9 +287,9 @@ export async function buildProjectRoster(opts: {
   const observed: ProjectRosterRecord = {
     baseSha,
     files: recordedFiles,
-    passed: dedupe(head.passed).slice(0, ROSTER_NAMES_CAP),
-    failed: headFailed.slice(0, ROSTER_NAMES_CAP),
-    baseFailed: dedupe(base.failed).slice(0, ROSTER_NAMES_CAP),
+    passed: recordNames(head.passed).slice(0, ROSTER_NAMES_CAP),
+    failed: recordNames(headFailed).slice(0, ROSTER_NAMES_CAP),
+    baseFailed: recordNames(base.failed).slice(0, ROSTER_NAMES_CAP),
     total: head.passed.length + head.failed.length,
     baseTotal: base.passed.length + base.failed.length,
     // Carried only when the cap actually cut the list: a record naming every file has none to disclose.
@@ -269,32 +302,40 @@ export async function buildProjectRoster(opts: {
       ? { fullSatisfied: true }
       : {}),
   };
-  const redWith = (reason: string): ProjectRosterOutcome => ({
+  const redWith = (reason: string, absent: readonly string[]): ProjectRosterOutcome => ({
     status: "red",
     reason,
+    absent,
     ...(projectRosterProblem(observed) === undefined ? { record: observed } : {}),
   });
 
   // The base roster is the record of what was already broken. Anything failing at head that the
   // base shows PASSING is this run's regression, and the roster — not the line comparison — is
   // the arbiter.
-  const basePassed = new Set(base.passed);
-  const newlyFailing = headFailed.filter((name) => basePassed.has(name));
-  if (newlyFailing.length > 0) return redWith(newlyFailingReason(newlyFailing, baseSha));
-  // Failing on BOTH sides is the mainline's own and is not charged. A name neither passed nor
-  // failed at base was not observed there, so the base cannot vouch for it and this run owns it.
-  const baseSeen = new Set([...base.failed, ...base.passed]);
-  const unexplained = headFailed.filter((name) => !baseSeen.has(name));
-  if (unexplained.length > 0)
+  const basePassed = new Set(uniqueNames(base.passed));
+  const baseFailed = new Set(uniqueNames(base.failed));
+  // A module that cannot be imported is reported by its own name alone, in place of its tests.
+  const passedAtBase = (name: string): boolean =>
+    basePassed.has(name) ||
+    (!baseFailed.has(name) &&
+      !name.includes("::") &&
+      base.passed.some((p) => p.startsWith(`${name}::`) || p.startsWith(`${name}.`)));
+  const newlyFailing = headFailed.filter(passedAtBase);
+  // Failing on BOTH sides is the mainline's own and is not charged. A name the base has no result for is
+  // a new test, or one the base could not collect: the head ships it failing, and did not break it.
+  const absent = headFailed.filter((name) => !passedAtBase(name) && !baseFailed.has(name));
+  if (newlyFailing.length > 0) return redWith(newlyFailingReason(newlyFailing, baseSha), absent);
+  if (absent.length > 0)
     return redWith(
-      `project tests now fail that the base run never ran: ${clip(unexplained)} — the base roster cannot show these were already broken, so this run owns them`,
+      `project tests fail that the base run never ran: ${clip(absent)} — they are new, or could not be collected at ${baseSha.slice(0, 12)}, so this run did not break them, but its head fails them`,
+      absent,
     );
   // A test that passed at the base and neither passes nor fails at the head was skipped, deleted or not
   // collected there, so nothing judged the head on it. Only a base run that named every test can say so: a
   // narrowed one names only the failing ids, and a base that was skipped names nothing.
-  if (!skipBase && narrowed === undefined) {
+  if (wholeBase && base.ran) {
     const headSeen = new Set([...head.passed, ...head.failed]);
-    const vanished = dedupe(base.passed).filter((name) => !headSeen.has(name));
+    const vanished = uniqueNames(base.passed).filter((name) => !headSeen.has(name));
     if (vanished.length > 0)
       return none(
         `project tests that passed at the base are not run at the head (skipped, deleted or not collected): ${clip(vanished)} — nothing judged the head on them`,
@@ -361,16 +402,21 @@ function newlyFailingReason(names: readonly string[], baseSha: string): string {
   return `project tests that passed at the base commit now fail: ${clip(names)} — these were green at ${baseSha.slice(0, 12)}, so this run broke them`;
 }
 
-/** Order-preserving dedupe and bound; stream order is what an operator re-running the suite sees. */
-function dedupe(names: readonly string[]): string[] {
+/** Order-preserving dedupe of whole names; stream order is what an operator re-running the suite sees. */
+function uniqueNames(names: readonly string[]): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
   for (const name of names) {
     if (name === "" || seen.has(name)) continue;
     seen.add(name);
-    out.push(name.slice(0, PREEXISTING_NAME_MAX_CHARS));
+    out.push(name);
   }
   return out;
+}
+
+/** The names as the record holds them: cut to its bound, after every comparison has read them whole. */
+function recordNames(names: readonly string[]): string[] {
+  return uniqueNames(names.map((name) => name.slice(0, PREEXISTING_NAME_MAX_CHARS)));
 }
 
 /** A short list for a reason line; the record carries the full capped sets. */

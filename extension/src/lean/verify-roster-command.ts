@@ -112,10 +112,8 @@ function escapingReportProblem(template: string): string | undefined {
  * that carried the head tree's path is replaced with the other tree's; words that named neither
  * travel unchanged. This is what keeps the head and base runs from reading each other's report.
  *
- * With `ids`, the command asks the runner for those tests by node id: the project's own report
- * command, its report flag and tree operand kept, the ids after the tree, where a runner that takes a
- * tree and node ids takes them too. With none it is the swap alone — the whole-suite base run, byte
- * for byte what it was before the base leg could be narrowed. The rendered head command is never
+ * With `files`, the derived command's last word, the tree, gives way to those files of the other tree
+ * (a tree beside them would run the whole suite). With none it is the swap alone, the whole suite. The rendered head command is never
  * mutated: the full-tier rule and the direct gate read it, and a command that grew the base's
  * operands between the head run and those readers would have them compare a suite nobody ran.
  */
@@ -123,7 +121,7 @@ export function retargetRosterCommand(
   rendered: { bin: string; args: string[]; report: string },
   fromTree: string,
   toTree: string,
-  ids?: readonly string[],
+  files?: readonly string[],
 ): { bin: string; args: string[]; report: string } {
   const fromReport = `${fromTree}/${JUNIT_REPORT_FILE}`;
   const toReport = `${toTree}/${JUNIT_REPORT_FILE}`;
@@ -135,9 +133,11 @@ export function retargetRosterCommand(
   // A template with no `{report}` reports to a path this gate cannot predict, so the base run is
   // not run at all — the caller hands back rather than reading one tree's report as the other's.
   if (fromReport === toReport) return { bin: "", args: [], report: toReport };
+  const args = rendered.args.map(swap);
   return {
     bin: swap(rendered.bin),
-    args: [...rendered.args.map(swap), ...(ids ?? [])],
+    args:
+      files === undefined ? args : [...args.slice(0, -1), ...files.map((f) => `${toTree}/${f}`)],
     report: toReport,
   };
 }

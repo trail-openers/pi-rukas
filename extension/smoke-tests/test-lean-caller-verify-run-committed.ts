@@ -55,7 +55,7 @@ for (const [label, over, why, fromCommit] of [
 
 // ── the report derived from the caller's own pytest is the caller's command too ───────────────────
 {
-  const rig = await unpreparedRig({ files: { ...PROJECT, "t/pytest": `for a; do case "$a" in --junitxml=*) printf '<testsuite><testcase name="a"><error/></testcase></testsuite>' > "\${a#*=}";; esac; done\necho "FAILED a"\nexit 1\n` } });
+  const rig = await unpreparedRig({ files: { ...PROJECT, "t/pytest": `for a; do case "$a" in --junitxml=*) printf '<testsuite><testcase classname="t.broken.sh" name="a"><error/></testcase></testsuite>' > "\${a#*=}";; esac; done\necho "FAILED a"\nexit 1\n` } });
   const r = await rig.verb([String(ISSUE), "--verify-test", "sh t/pytest {file}", "--test-dir", "t", "--test-glob", "*.check.sh"]);
   assert(
     gateOf(r)?.verdict === "unknown" && /not one test passed/.test(gateOf(r)?.reason ?? ""),

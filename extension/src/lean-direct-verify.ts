@@ -289,6 +289,7 @@ export async function directVerifyOutcome(
       unconfirmed: found !== undefined,
       legSeconds: rosterLeg,
       now: ctx.now,
+      remainingMs: left,
     }).catch((err: unknown) => ({
       status: "none" as const,
       reason: (err as Error)?.message ?? String(err),
@@ -309,7 +310,7 @@ export async function directVerifyOutcome(
     } else if (built.status === "red") {
       if (built.record !== undefined) {
         roster = built.record;
-        own = rosterNewlyFailing(built.record);
+        own = rosterNewlyFailing(built.record)?.filter((name) => !built.absent?.includes(name));
       }
       legs.push({ name: "project roster", kind: "judged", reason: built.reason });
     } else if (left() <= 0) legs.push(wallLeg("project roster", built.reason));

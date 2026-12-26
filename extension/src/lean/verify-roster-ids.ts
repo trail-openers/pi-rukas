@@ -1,56 +1,75 @@
 /**
- * lean/verify-roster-ids — asking the BASE checkout's runner for the head's failing tests by name.
+ * lean/verify-roster-ids — which test FILES the base checkout's runner is asked for.
  *
- * The roster's base leg exists to answer two questions about the head run's failing tests: did the
- * base pass them (then this run broke them), and did the base name them at all (then it cannot
- * vouch for them). Both range over the head's own failing ids and nothing else, so the base leg can
- * be asked for exactly those ids instead of paying the whole suite a second time.
+ * The roster's base leg answers for the head's failing tests alone: did the base pass them (then this
+ * run broke them), and did the base name them at all. So a pytest it derived itself is run over the files
+ * those tests live in instead of the whole suite, once, and each outcome is read by name out of that run's
+ * report. A name is never turned back into a node id: the report writes `tests/a.py::T::test_x[a/b]` as
+ * `tests.a.T` + `test_x[a/b]`, which pytest does not accept and which does not say where the file ends.
+ * The file is found among the tracked ones instead, by writing each of them the way the report does.
  *
- * The ask is the project's OWN derived roster command with the node ids appended as operands — the
- * runner's words, its report flag and its tree operand all kept, and the ids sitting after the tree.
- * It is ONE invocation carrying every id: a run per id would pay the runner's start cost (imports,
- * conftest, collection) once per failing test, which on a large failure set costs more than the
- * whole suite the narrowed run replaces.
- *
- * The whole base leg is narrowed or it is the whole suite: never a partial ask. The cap is judged on
- * the head run's UNCAPPED deduped failing list — the recorded list is cut at the same number and
- * would say "at the cap" for a suite that simply had that many failures.
+ * Where a file run could name or configure its tests otherwise than the head's whole-tree run did, the
+ * whole suite answers. A name that fits no tracked file is a refusal, never a guess.
  */
+import path from "node:path";
 import { namesPytest } from "../lean-caller-verify.ts";
 import { ROSTER_NAMES_CAP } from "./state-outcome-maps.ts";
-import type { VerifyRosterConfig } from "./verify-types.ts";
+import { trackedPathsAt } from "./verify-roster-base.ts";
+import type { VerifyExec, VerifyRosterConfig } from "./verify-types.ts";
 
-/** A pytest node id: a file, then one or more `::`-separated names, none of them a path separator or blank. */
-const NODE_ID = /^[^:\s]+(?:::[^:\s/\\]+)+$/;
-
-/**
- * Why this roster's base leg cannot be asked for its tests by node id, or `undefined` when it can.
- *
- * The ask is the DERIVED command's own: `verify.test` with the report pair appended, which is the one
- * invocation this gate knows renders node ids. A configured `verify.roster` is the project's own
- * command — its flags may take a value word, so ids appended after its tree operand could land on an
- * option that swallows them — and a runner that is not pytest has no node-id grammar to speak. Either
- * answer sends the base leg back to the whole suite.
- */
-export function idAskProblem(config: VerifyRosterConfig): string | undefined {
-  if (config.roster !== undefined) return "the project configured its own verify.roster command";
-  if (config.test === undefined) return "no verify.test runner template to derive the ask from";
-  if (!namesPytest(config.test)) return "the derived roster command's runner is not pytest";
-  return undefined;
-}
+/** The files pytest takes its rootdir and options from, when one sits above the files it is given. */
+const PYTEST_CONFIG = /^(?:\.?pytest\.(?:ini|toml)|pyproject\.toml|tox\.ini|setup\.cfg|setup\.py)$/;
 
 /**
- * The base leg's ask, as words beside the roster's rendered command: the head run's failing ids, in
- * its stream order, deduped. `undefined` says the whole leg falls back to the suite — the cap
- * reached, or any single id the template cannot express, which is the fail-closed direction: a run
- * over 199 of 201 ids is a base verdict on a suite nobody watched.
+ * Can the base leg be asked by file? Only the DERIVED command's shape is known (the tree is its last
+ * word), only pytest's report names are, and a template that moves the rootdir moves those names.
  */
-export function failingIdOperands(headFailed: readonly string[]): string[] | undefined {
-  const ids = [...new Set(headFailed.filter((id) => id !== ""))];
-  // The cap is a load rule on what a record may NAME, and its words are 'reach the cap': a failure
-  // set of exactly 200 ids is already a suite this run could not name in full, so it is the whole
-  // suite that answers, and no ask is ever taken down to the cap.
-  if (ids.length >= ROSTER_NAMES_CAP) return undefined;
-  if (!ids.every((id) => NODE_ID.test(id))) return undefined;
-  return ids;
+const asksByFile = ({ roster, test }: VerifyRosterConfig): boolean =>
+  roster === undefined &&
+  test !== undefined &&
+  namesPytest(test) &&
+  !/\s(?:--rootdir|--config-file|-c)/.test(test);
+
+/**
+ * The files of the base commit to run for `failed`, no `files` for the whole suite, or why a name has no file. A
+ * file only the head has is left out: its tests are absent at the base. `passed` are the head's passing
+ * tests when the command needs a witness that it works at the base: the first the base has a file for.
+ */
+export async function baseFilesFor(opts: {
+  exec: VerifyExec;
+  repoRoot: string;
+  wt: string;
+  baseSha: string;
+  config: VerifyRosterConfig;
+  failed: readonly string[];
+  passed: readonly string[];
+}): Promise<{ files?: string[] } | { reason: string }> {
+  const { exec, failed } = opts;
+  // A failure set the record cannot name in full is the whole suite's to answer.
+  if (!asksByFile(opts.config) || failed.length >= ROSTER_NAMES_CAP) return {};
+  const atHead = await trackedPathsAt(exec, opts.wt, "HEAD", ["."]);
+  const atBase = await trackedPathsAt(exec, opts.repoRoot, opts.baseSha, ["."]);
+  if (atHead === undefined || atBase === undefined) return {};
+  const reported = atHead.map((f) => [f, f.replace(/\.py$/, "").replaceAll("/", ".")] as const);
+  // Every file the name fits: one too many costs a file's run, one too few loses the test.
+  const filesOf = (name: string): string[] => {
+    const at = `${name.split("::", 1)[0] ?? ""}.`;
+    return reported.filter(([, as]) => at.startsWith(`${as}.`)).map(([f]) => f);
+  };
+  const lost = failed.find((name) => filesOf(name).length === 0);
+  if (lost !== undefined)
+    return { reason: `no tracked file fits the failing test ${lost}, so the base cannot be asked` };
+  const base = new Set(atBase);
+  const known = (name: string): string[] => filesOf(name).filter((f) => base.has(f));
+  const witness = opts.passed.find((name) => known(name).length > 0);
+  const files = new Set([...failed, ...(witness === undefined ? [] : [witness])].flatMap(known));
+  const nested = atBase.some((f) => {
+    const dir = path.dirname(f);
+    return (
+      dir !== "." &&
+      PYTEST_CONFIG.test(path.basename(f)) &&
+      [...files].some((file) => file.startsWith(`${dir}/`))
+    );
+  });
+  return nested ? {} : { files: [...files] };
 }

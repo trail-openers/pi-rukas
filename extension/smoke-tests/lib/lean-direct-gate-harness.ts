@@ -44,11 +44,11 @@ export interface Answer {
 }
 export type Leg = "roster@head" | "roster@base" | "fast@head" | "full@head" | "full@base";
 
-/** One narrowing shape: the ids the narrowed base run was ASKED to run, as its argv carries them. */
+/** What the base run was ASKED to run, as its argv carries it. */
 export interface NarrowAsk {
   /** The runner words, in order, with the report pair removed by the harness. */
   operands: string[];
-  /** The whole argv, so a row can see WHERE the ids sit beside the report flag. */
+  /** The whole argv, so a row can see WHERE the files sit beside the report flag. */
   argv: string[];
   /** The base checkout's own path, so a row can name where the ask ran. */
   baseTree: string;
@@ -64,12 +64,13 @@ export interface NarrowAsk {
 
 /** The report pair the roster's own rendering appends; not part of a node id, so not an operand. */
 export const REPORT_WORD = /--junit-?xml=/;
-/** A whole-suite ask: no node id anywhere in the argv, and the tree word still there. */
+/** A whole-suite ask: no test file anywhere in the argv. */
 export const WHOLE_SUITE = (argv: readonly string[]): boolean =>
-  argv.length > 0 && !argv.some((w) => w.includes("::"));
+  argv.length > 0 && !argv.some((w) => w.endsWith(".py"));
 
-/** The head run's red test, in the shape a pytest report names it. */
-export const FAILING_ID = "tests/t.py::a";
+/** The head run's red test as a pytest report names it, and the file it is in. */
+export const FAILING_ID = "tests.t::a";
+export const FAILING_FILE = "tests/t.py";
 export const FULL = "pytest -q tests";
 
 export async function gate(
@@ -184,20 +185,18 @@ export async function gate(
       // The failing names as the gate's reader would join them, so a `<testcase>` is marked red by
       // comparing like with like.
       const failing = (answered.failing ?? []).map(gateNamed);
-      // The cases one run's report names, mirroring what a real runner runs. A base run ASKED node
-      // ids names exactly those — the shape a pytest report splits them into, the file in `classname`
-      // and the case in `name`. Every other run is the project's own whole suite and reports every
+      // The cases one run's report names, mirroring what a real runner runs. A base run ASKED for test
+      // files names the row's own tests in them, the file in `classname` and the case in `name`. Every other run is the project's own whole suite and reports every
       // failing name the row gave, beside its two standing cases — which is what makes a head-red row
       // red in the REPORT and not only on the stream, and what keeps a narrowed base run's OWN counts
-      // distinguishable from the whole suite's: the narrowed run names only the ids it was handed.
-      const askedNodeIds =
+      // distinguishable from the whole suite's: the narrowed run names only those files' tests.
+      const askedFiles =
         leg === "roster@base" &&
         answered.ids !== true &&
-        argv?.some((w) => w.includes("::")) === true;
-      const cases = askedNodeIds
-        ? ((argv ?? []).filter(
-            (w) => !w.startsWith("-") && !w.endsWith(".xml") && w !== cwd,
-          ) as string[])
+        argv !== undefined &&
+        !WHOLE_SUITE(argv);
+      const cases = askedFiles
+        ? [...(answers["roster@head"]?.failing ?? []), ...reported]
         : ["a", "b", ...reported];
       const names = [...new Set(cases)];
       const caseOf = (n: string): [string, string] => {
@@ -212,7 +211,8 @@ export async function gate(
           const [classname, name] = caseOf(n);
           return failing.includes(gateNamed(n))
             ? `<testcase classname="${classname}" name="${name}"><failure/></testcase>`
-            : `<testcase classname="${classname}" name="${name}"/>`;
+            : // Closed in full: a name may hold a raw `>`, which ends the reader's tag early.
+              `<testcase classname="${classname}" name="${name}"></testcase>`;
         })
         .join("")}</testsuite>`;
       writeFileSync(path.resolve(cwd, report.replace(/^--junitxml=/, "")), xml);
@@ -253,7 +253,8 @@ export async function gate(
           {},
           ...(opts.fixTurn === undefined ? [] : [opts.fixTurn]),
         ],
-        ...(opts.baseFiles === undefined ? {} : { baseFiles: opts.baseFiles }),
+        // `t.py` is the file of the standing cases, `t::a` and `t::b`.
+        baseFiles: { [FAILING_FILE]: "\n", "t.py": "\n", ...opts.baseFiles },
         directFirst: true,
         ...(opts.buildAttempts === undefined ? {} : { buildAttempts: opts.buildAttempts }),
         telemetryGate: {
