@@ -151,14 +151,12 @@ export const MARKER_CONTRACTS: readonly MarkerContract[] = [
     retired: true,
     // The prose reader died with the classic driver's ci stepback. The event
     // survives as a typed workflow record — `kind: "ci-status"` is carried by
-    // the state schema and routed by `work-driver-context-ci-route.ts` from its
-    // structured `status` field, never from reply prose — so there is no marker
-    // read left to pin, and a stale reply line is inert.
+    // the state schema — so there is no marker read left to pin, and a stale
+    // reply line is inert.
     retiredReason:
-      "RETIRED #2950: the classic ci stepback's reply-text read went with the deleted driver; the ci fact now travels only as the typed ci-status workflow event (workflow-state-events.ts), which work-driver-context-ci-route.ts routes from its structured status field. Nothing calls readMarker with this token; a stale reply line blocks nothing and routes nothing.",
-    consumer: "work-driver-context-ci-route.ts",
-    onAbsence:
-      "nothing routes on the prose either way: the ci route reads the typed event, and executed gh evidence can demote a success, never promote (#553)",
+      "RETIRED #2950: the classic ci stepback's reply-text read went with the deleted driver; the ci fact now travels only as the typed ci-status workflow event (workflow-state-events.ts). Nothing calls readMarker with this token; a stale reply line blocks nothing and routes nothing.",
+    consumer: "workflow-state-events.ts",
+    onAbsence: "nothing routes on the prose either way",
   },
   {
     token: "INTENT-VERDICT",

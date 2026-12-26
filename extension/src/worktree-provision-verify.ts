@@ -309,59 +309,6 @@ export async function anyLinkableSharedSource(
 }
 
 /**
- * #1146 — the expected dependency locations a worktree does NOT have: the
- * source is non-empty but the worktree path does not resolve to a non-empty
- * directory. The develop gate reads this before running the verify command,
- * so a bare worktree fails in seconds with the missing path named instead of
- * stalling until the verify timeout.
- *
- * #1394 — the ignore status is probed HERE, once per candidate, and returned
- * with each entry (`status`, the same `ignoredStatus` the provisioning path
- * uses). The gate used to re-probe every result in its own
- * `checkIgnoreStatus`, which meant two executors, two exit-code tables, and two
- * opinions about what an unknown verdict meant, so the gate reads the verdict
- * this function already computed — and candidates whose probe could not run are
- * returned in `faults` so a gate that used to see "nothing missing" on a broken
- * repo sees the thing that stopped it from knowing.
- */
-export interface MissingDep {
-  rel: string;
-  source: string;
-  /** The probe that decides whether "missing" is a provisioning failure at all. */
-  status: IgnoreVerdict | "unreadable";
-  /** Set only when `status === "unreadable"` — the errno the probe never got past. */
-  fault?: string;
-  /**
-   * Set only when `status === "git-error"` — git's own words, so the gate can
-   * name a failure it has no other way of knowing. Carried through from
-   * `DepLocation`; the gate renders it and decides nothing with it.
-   */
-  detail?: string;
-}
-
-export async function missingDepLocations(
-  repoRoot: string,
-  packageDirs: string[],
-  worktreeAbs: string,
-  execFn: ExecFn,
-): Promise<{ missing: MissingDep[]; faults: string[] }> {
-  const expected = await expectedDepLocations(repoRoot, packageDirs, execFn);
-  const missing: MissingDep[] = [];
-  for (const loc of expected.locations) {
-    const rel = path.join(loc.dirRel, path.basename(loc.source));
-    if (await resolvedNonEmptyDirectory(path.join(worktreeAbs, rel))) continue;
-    missing.push({
-      rel,
-      source: loc.source,
-      status: loc.status,
-      fault: loc.fault,
-      detail: loc.detail,
-    });
-  }
-  return { missing, faults: expected.undetermined };
-}
-
-/**
  * True when the path exists, RESOLVES (a symlink to a since-deleted target
  * does not — `fs.realpath` throws and the check fails), and is a non-empty
  * directory. `dist/` build output is deliberately out of this check's scope:

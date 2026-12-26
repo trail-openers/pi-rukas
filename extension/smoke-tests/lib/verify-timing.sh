@@ -323,9 +323,9 @@ EOF
 # stderr while the verdict stays byte-identical on stdout. Two reasons, both
 # observed on this repo's own consumers rather than argued from theory:
 #
-#   * `extractAttributedTail` (src/work-driver-exec-error.ts) cuts an 800-char
-#     window whose exact bytes are the evidence a downstream reviewer reads, and
-#     `extractSpecificAssertion` names the first `✗` line inside that window.
+#   * A consumer cuts an 800-char window of this stream, whose exact bytes are
+#     the evidence a downstream reviewer reads, and names the first `✗` line
+#     inside that window.
 #     Timing lines carry no marker and no `✗`, so they cannot become the anchor or
 #     the assertion — but they do consume budget: a three-failure run's tail is
 #     682 of the 800 chars available, and three more lines would have displaced the

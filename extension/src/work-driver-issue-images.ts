@@ -27,8 +27,6 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { trace } from "./trace.ts";
 import type { DispatchImage } from "./types.ts";
-import type { DriverContext } from "./work-driver-context.ts";
-import { cycleDispatch } from "./work-driver-cycle-entry.ts";
 
 export interface IssueImage {
   file: string;
@@ -171,8 +169,6 @@ export function issueImagesSection(images: IssueImage[], step: keyof typeof STEP
   ].join("\n");
 }
 
-type DispatchFn = NonNullable<DriverContext["dispatchFn"]>;
-
 /**
  * Wrap a dispatch function so that every spec it sends carries the images,
  * with `section` appended to its prompt (the /plan children, whose prompts are
@@ -192,21 +188,4 @@ export function withIssueImages<
   const parts = toDispatchImages(images);
   return (host, spec, ...rest) =>
     dispatch(host, { ...spec, prompt: spec.prompt + section, images: parts }, ...rest);
-}
-
-/**
- * Both halves for one step: the dispatch function that carries the images and
- * the prompt section that names them. For a step whose file has no room for
- * more than a line (work-driver-plan.ts).
- */
-export async function issueImagesFor(
-  ctx: DriverContext,
-  issues: number[],
-  step: keyof typeof STEP_ASK,
-): Promise<{ dispatch: DispatchFn; section: string }> {
-  const images = await loadIssueImages(issues);
-  return {
-    dispatch: withIssueImages(cycleDispatch(ctx), images),
-    section: issueImagesSection(images, step),
-  };
 }

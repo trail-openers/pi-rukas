@@ -14,10 +14,8 @@
 
 import type { DispatchHost } from "./async-jobs-lifecycle.ts";
 import type { LensReviewSummary } from "./lens-review.ts";
-import { reviewWallClockMs } from "./review-budget.ts";
 import type { OnSlowCallback } from "./slow-notice.ts";
 import type { DispatchResult, DispatchSpec, WriteFenceOpt } from "./types.ts";
-import { routeCiTier } from "./work-driver-context-ci-route.ts";
 import type { DriverPublishContextFields } from "./work-driver-context-publish.ts";
 import type {
   VerifyHeartbeatMs,
@@ -27,31 +25,7 @@ import type { ExploreReaskFn } from "./work-driver-explore-reask.ts";
 import type { VerifyExecFn } from "./work-driver-git.ts";
 import type { DriverHost } from "./work-driver-host.ts";
 import type { EmitSink } from "./work-state-emit.ts";
-import { KNOWN_STATUSES } from "./workflow-state-validate.ts";
-import { WORK_STEPS, type WorkState, type WorkStep } from "./workflow-state.ts";
-
-/**
- * Display ordinal for the user-facing "step N/9" badge in scrollback /
- * widget output.
- * `plan` collapses without a dispatch but still gets a number for
- * consistency. Internal-only steps (handoff / merged / step-back) get
- * sequence numbers past 9 so the badge stays informative without lying
- * about the doctrine's named 9.
- */
-export const STEP_ORDINAL: Record<string, { num: number; total: number }> = {
-  explore: { num: 1, total: 9 },
-  plan: { num: 2, total: 9 },
-  branch: { num: 3, total: 9 },
-  develop: { num: 4, total: 9 },
-  adversarial: { num: 5, total: 9 },
-  "commit-pr": { num: 6, total: 9 },
-  "lens-review": { num: 7, total: 9 },
-  "lens-fix": { num: 7, total: 9 }, // sub-step of 7
-  "step-back": { num: 7, total: 9 }, // sub-step of 7
-  ci: { num: 8, total: 9 },
-  merged: { num: 9, total: 9 },
-  handoff: { num: 9, total: 9 }, // terminal alternative to merged
-};
+import type { WorkState } from "./workflow-state.ts";
 
 /**
  * Maximum review-fix rounds before the driver halts and routes to the
@@ -62,27 +36,6 @@ export const STEP_ORDINAL: Record<string, { num: number; total: number }> = {
  * should look.
  */
 export const MAX_REVIEW_ROUNDS = 2;
-
-/**
- * Maximum CI retry attempts before routing to handoff. Counts ci-status:
- * failure → develop transitions; 2 means up to 3 total CI attempts (the
- * first attempt + 2 retries). Added in PR2 after issue #553's live cycle
- * spun forever in ci → develop → adversarial → lens-review → ci when no
- * PR existed for CI to watch.
- */
-export const MAX_CI_RETRIES = 2;
-
-/**
- * The review-loop time ceilings live in `review-budget.ts` (#1429), which is
- * the only place either ceiling is stated. Re-exported so every existing
- * import path keeps working and `nextStep` below reads the resolved value.
- */
-export {
-  MIN_REVIEW_BUDGET_MS,
-  REVIEW_WALL_CLOCK_ENV,
-  REVIEW_WALL_CLOCK_MS,
-  reviewWallClockMs,
-} from "./review-budget.ts";
 
 /**
  * Headless S4 (#1024) — the context a cycle runs with once `enterCycle` has
@@ -106,9 +59,8 @@ export interface DriverContext extends DriverPublishContextFields {
   /** Project root (NOT a worktree). State file lives here. */
   repoRoot: string;
   /**
-   * S4a (#1162) — this cycle's emit sink, passed to every `writeState`. Created
-   * by `enterCycle` (work-driver-cycle-entry.ts); absent for a direct step call,
-   * in which case persists write without emitting.
+   * S4a (#1162) — this cycle's emit sink, passed to every `writeState`. Absent
+   * for a direct step call, in which case persists write without emitting.
    */
   emitSink?: EmitSink;
   /**
@@ -344,144 +296,4 @@ export interface DriverContext extends DriverPublishContextFields {
    * omit this; the headless runner passes one.
    */
   onFinalState?: (state: WorkState) => void;
-}
-
-/**
- * #533 — the transition table's answer, made total. Pre-#533 an unknown
- * `pipelineState.currentStep` reached the linear table's `Record<WorkStep, …>`
- * lookup, got `undefined`, and the driver loop's 64-iteration safety counter
- * fired with a message naming no field. The unknown case is now its own member:
- * the driver halts naming `pipelineState.currentStep`, and a loop that spins can
- * only do so by repeatedly RUNNING a real step, which the safety counter bounds.
- */
-export type StepDecision =
-  | { kind: "step"; step: WorkStep }
-  | { kind: "done" }
-  | { kind: "unknown-step"; value: unknown };
-
-/**
- * Error thrown by `runStep` when the step's body is staged for a later
- * commit. The smoke test asserts these are thrown for the unimplemented
- * steps; the live /work handler catches them and falls back to legacy
- * PM-driven flow until the step body lands.
- */
-export class DriverNotImplementedError extends Error {
-  constructor(public readonly step: WorkStep) {
-    super(`work-driver: step "${step}" is not yet implemented in this build`);
-    this.name = "DriverNotImplementedError";
-  }
-}
-
-/** Decide the next step from the current step + just-appended events. */
-export function nextStep(state: WorkState): StepDecision {
-  const ps = state.pipelineState;
-  if (ps.status !== "running") return { kind: "done" };
-  const lastEvent = state.eventLog[state.eventLog.length - 1];
-
-  // #533 — the driver's pre-loop validator (validateDiscriminants) refuses to
-  // resume a `running` state on an unknown currentStep/status, so these checks
-  // are the in-memory backstop: an unknown value is a distinct answer, not a
-  // `Record` lookup miss.
-  if (!WORK_STEPS.includes(ps.currentStep as WorkStep)) {
-    return { kind: "unknown-step", value: ps.currentStep };
-  }
-  if (!KNOWN_STATUSES.includes(ps.status)) {
-    return { kind: "unknown-step", value: ps.status };
-  }
-
-  // A cap-hit routes to `handoff`, `step-back` or `ci`, regardless of which
-  // step emitted it: the driver records the decision in the event itself, so
-  // this stays a lookup rather than a second place that can disagree. `ci` is
-  // the round cap's non-critical exit (see `appendReviewCapHit`) — a review
-  // that ran out of rounds with the adversarial gate approving and its residual
-  // findings posted goes on to CI and the merge-authority gate, instead of
-  // parking work a human then judges merge-worthy anyway.
-  //
-  // ORDER IS LOAD-BEARING: this check runs BEFORE the terminal
-  // short-circuits below. runMerged's merge-hold sets currentStep="merged"
-  // and appends `cap-hit{awaiting-human-merge, nextStep:"handoff"}` — with
-  // the old order the short-circuit answered "done" first, the loop exited
-  // with status still "running", and the declared handoff never ran: no
-  // comment, no label, no operator notification, and the queue read the
-  // cycle as "still running". Measured: 25 of 240 cycles (10.4%) on this
-  // host were stuck in exactly that shape, and 0 of 221 post-schema cycles
-  // ever terminalized cleanly through the merge gate.
-  if (lastEvent?.kind === "cap-hit") return { kind: "step", step: lastEvent.nextStep };
-
-  // Terminal short-circuits (genuine terminals only — a trailing cap-hit
-  // always carries its own routing and is handled above).
-  if (ps.currentStep === "merged" || ps.currentStep === "handoff") return { kind: "done" };
-
-  // #1114 — a parsed non-approving verdict routes that workstream back to
-  // develop as a fix pass; the develop step answers with its own gates.
-  if (lastEvent?.kind === "adversarial-fix-requested") return { kind: "step", step: "develop" };
-  // A passing fix pass returns the workstream to the review gate explicitly —
-  // not by falling through the linear table, which keys on currentStep and
-  // would silently change if the fix pass ever left currentStep elsewhere.
-  if (lastEvent?.kind === "adversarial-fix-applied") return { kind: "step", step: "adversarial" };
-
-  // Adversarial verdict routes the next step.
-  if (lastEvent?.kind === "adversarial-approved") {
-    // The post-adversarial transition depends on what step we came FROM,
-    // not what step we ARE — by the time this check fires, `currentStep`
-    // has already been clobbered to "adversarial" by runAdversarial. The
-    // original PR #239 read `ps.currentStep === "develop"` which was
-    // always false here and silently routed every adversarial-approved to
-    // lens-review, skipping commit-pr. PR2 routes on lastCompletedStep:
-    //  - From "develop" → "commit-pr" (the happy path after first dev).
-    //  - From "lens-fix" → "lens-review" (re-verify the fix loop).
-    return ps.lastCompletedStep === "develop"
-      ? { kind: "step", step: "commit-pr" }
-      : { kind: "step", step: "lens-review" };
-  }
-  if (lastEvent?.kind === "adversarial-rejected") {
-    // adversarial_loop already did 3 internal rounds and STILL rejected →
-    // this is a cap-hit. The driver emits the cap-hit event in the same
-    // transition; the cap-hit branch above handles routing.
-    return { kind: "step", step: "handoff" };
-  }
-
-  // Lens-review verdict routes.
-  if (lastEvent?.kind === "lens-approved") return { kind: "step", step: "ci" };
-  if (lastEvent?.kind === "lens-issues-found") {
-    // A capped review never reaches here: `appendReviewCapHit` appends a
-    // cap-hit AFTER the lens-issues-found event, and the cap-hit branch above
-    // is what routes it — including to "ci" for a round cap on a non-critical
-    // verdict whose findings were disclosed on the PR. These two checks are
-    // the uncapped fallback, and both must stay pessimistic: a tail that
-    // somehow reached the cap without a cap-hit recorded has nothing that says
-    // where it should go, and "stop" is the only safe answer to that.
-    if (ps.reviewRound >= MAX_REVIEW_ROUNDS) return { kind: "step", step: "handoff" };
-    if (ps.reviewCapStartedAt && Date.now() - ps.reviewCapStartedAt > reviewWallClockMs()) {
-      return { kind: "step", step: "handoff" };
-    }
-    return { kind: "step", step: "lens-fix" };
-  }
-
-  // Step-back completes → emit handoff with the spec analysis attached.
-  if (lastEvent?.kind === "step-back-completed") return { kind: "step", step: "handoff" };
-
-  // The ci tier's two failure arms live in their own module (#1879 fix round,
-  // §12 size cap): they read the retry count AND the canary marker in the
-  // tier's evidence. `undefined` means "not a ci-tier event — keep going".
-  const ciRoute = routeCiTier(lastEvent, ps, MAX_CI_RETRIES);
-  if (ciRoute !== undefined) return ciRoute;
-
-  // Linear happy-path transitions when no special event fired. The lookup
-  // can no longer miss: `ps.currentStep` was membership-checked above.
-  const linear: Record<WorkStep, WorkStep> = {
-    explore: "plan",
-    plan: "branch",
-    branch: "develop",
-    develop: "adversarial",
-    adversarial: "commit-pr",
-    "commit-pr": "lens-review",
-    "lens-review": "ci",
-    "lens-fix": "adversarial",
-    "step-back": "handoff",
-    handoff: "handoff",
-    ci: "merged",
-    merged: "merged",
-  };
-  return { kind: "step", step: linear[ps.currentStep] };
 }

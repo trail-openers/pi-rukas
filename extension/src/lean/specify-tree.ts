@@ -346,23 +346,3 @@ export async function changedPaths(
   });
   return parsePorcelainZ(stdout ?? "");
 }
-
-/** One record's path plus the criterion that claimed it. */
-export interface DeclaredPath {
-  path: string;
-  criterionId: string;
-}
-
-/** The paths the child submitted and the step kept, deduplicated by path. */
-export function declaredPaths(keptByCriterion: Record<string, string[]>): DeclaredPath[] {
-  const seen = new Set<string>();
-  const out: DeclaredPath[] = [];
-  for (const [criterionId, files] of Object.entries(keptByCriterion)) {
-    for (const p of files) {
-      if (seen.has(p)) continue;
-      seen.add(p);
-      out.push({ path: p, criterionId });
-    }
-  }
-  return out;
-}

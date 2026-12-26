@@ -358,21 +358,3 @@ async function verifyCommit(
       `the frozen tests do not match the record at the build commit: ${mismatched.join(", ")}`,
     );
 }
-
-/** The pre-dispatch preconditions: the run froze tests, and they still match. */
-export async function assertFrozenIntact(
-  exec: BuildExec,
-  wt: string,
-  headBefore: string,
-  frozen: Record<string, string>,
-): Promise<void> {
-  // An empty map is not a mismatch: the step says there is nothing to build against rather than
-  // reporting a hash that failed.
-  if (Object.keys(frozen).length === 0)
-    throw new BuildInfraError("the run froze no tests — build has nothing to build against");
-  const bad = await frozenMatches(exec, wt, headBefore, frozen);
-  if (bad.length > 0)
-    throw new BuildInfraError(
-      `frozen tests do not match the record: ${bad.slice(0, 8).join(", ")}${bad.length > 8 ? ` (+${bad.length - 8} more)` : ""}`,
-    );
-}

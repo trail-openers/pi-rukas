@@ -105,22 +105,21 @@ export const SEAMS: Seam[] = [
         "#2950 \u2014 the classic queue's single-entry reader was its only caller; " +
         "the interrupted status it wrote is still rendered for on-disk state files",
       // The driver's own seam: its classic callers died with the step table.
-      dispatchArtifactPath: "#2950 \u2014 the classic driver's artifact paths were its only caller",
       readState: "#2950 \u2014 the classic driver's cycle reads were its only caller",
-      parkProviderInterrupt: "#2950 \u2014 the classic provider-interrupt park was its only caller",
       writeStateSync: "#2950 \u2014 the classic driver's sync writes were its only caller",
       // #2950 — the classic park record and interrupt handling were the callers.
       workStateDir: "#2950 \u2014 the classic park record was its only caller",
       interruptReasonOf: "#2950 \u2014 the classic interrupt handling was its only caller",
       applyInterrupt: "#2950 \u2014 the classic interrupt handling was its only caller",
-      writeDispatchArtifact: "#2950 \u2014 the classic driver's dispatch artifacts were its only caller",
     },
-    canary: { symbol: "persistCycle", importer: "work-driver-branch-residue.ts" },
+    canary: { symbol: "workStateFile", importer: "lean/legacy-work-state.ts" },
+    locate: (source: { name: string; text: string }) => ({
+      production: source.name === "lean/legacy-work-state.ts",
+      importsSeam: /from "\.\.?\/workflow-state\.ts"/.test(source.text),
+    }),
     testOnly: {
-      writeState:
-        "the write primitive behind persistCycle; driver code persists through persistCycle",
-      drainStateWrites:
-        "the write-chain drain used only by the heartbeat verifier (lib/verify-heartbeat-scheduler.ts)",
+      writeState: "the write primitive behind persistCycle; test-work-state-writes-1162.ts",
+      persistCycle: "the persist call over writeState; test-work-state-writes-1162.ts",
     },
   },
   {
@@ -291,16 +290,16 @@ export const SEAMS: Seam[] = [
   {
     // #1762 — the marker's internal grammar, split out of the table for the
     // 500-line cap. `payloadDetail` is the single judge of the payload shape and
-    // has no production CALLER outside the two modules that wrap it (the table's
-    // shape entry and `isBareFailedMarker`), so the reachability gate needs the
-    // declaration to see it; the shape suite asserts it directly.
+    // has no production CALLER outside the module that wraps it (the table's
+    // shape entry), so the reachability gate needs the declaration to see it;
+    // the shape suite asserts it directly.
     file: "work-driver-verify-marker.ts",
     pending: {},
     testOnly: {
       payloadDetail:
-        "the one judge of what makes a FAILED: marker payload-bearing; the table's shape entry and isBareFailedMarker both wrap it, and test-verify-failure-shapes-g-1762.ts asserts the token, path and count-summary cases directly",
+        "the one judge of what makes a FAILED: marker payload-bearing; the table's shape entry wraps it, and test-verify-failure-shapes-g-1762.ts asserts the token, path and count-summary cases directly",
     },
-    canary: { symbol: "isBareFailedMarker", importer: "work-driver-verify-failures.ts" },
+    canary: { symbol: "FAILED_MARKER_RE", importer: "work-driver-verify-failures.ts" },
   },
   {
     // #1762 — the failure-line TABLE itself (its shape entries, their priority

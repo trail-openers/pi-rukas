@@ -351,10 +351,3 @@ export type WorkCapLiteral =
  * the evidence text.
  */
 export type PlanVerdict = "no-calls" | "all-refused" | "uncovered-deliverables";
-
-/** The runtime list of {@link PlanVerdict}, for validating a persisted value. */
-export const PLAN_VERDICTS: readonly PlanVerdict[] = [
-  "no-calls",
-  "all-refused",
-  "uncovered-deliverables",
-];

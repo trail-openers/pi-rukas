@@ -23,16 +23,6 @@ import {
   terminalProviderClassOnKill,
 } from "./work-driver-failure-terminal.ts";
 
-// #1243 — the provider-class ladder lives in its own module (AGENTS.md §12 size
-// limit). Re-exported so every caller keeps importing the ladder alongside the
-// classifier that produced the cause it keys on — one seam for "what happened"
-// and "how long to wait for it", which is the pairing that was missing before.
-export {
-  providerRetryFloorMs,
-  providerRetryMaxWaitMs,
-  providerRetryWaitMs,
-} from "./work-driver-provider-backoff.ts";
-
 /**
  * #297 — max INFRASTRUCTURE-TRANSIENT retries per step on HALT-class
  * steps. Pre-#297, a single transient (provider error-stop, pi-rukas
@@ -47,16 +37,6 @@ const TRANSIENT_MAX_RETRIES = 2;
 export function transientRetryEnabled(): boolean {
   const v = process.env.PI_ENSEMBLE_TRANSIENT_RETRY;
   return v !== "0" && v !== "false";
-}
-
-/**
- * #297 — backoff between transient retries (ms, scaled by attempt).
- * Overridable so the offline suite doesn't sleep.
- */
-export function transientRetryBackoffMs(): number {
-  const env = Number(process.env.PI_ENSEMBLE_TRANSIENT_RETRY_BACKOFF_MS);
-  if (Number.isFinite(env) && env >= 0) return env;
-  return 5_000;
 }
 
 /**
@@ -442,41 +422,6 @@ export function classifyFailureCause(tail: FailureTail): FailureClass {
 
   // Unexpected kind — treat as crash but don't retry.
   return { cause: "crashed-unknown", shouldRetry: false, maxRetries: 0 };
-}
-
-/**
- * #79 — a provider fault the taxonomy declined to retry (a quota window, a
- * spend cap, an undated 429, a missing model, an error that already repeated).
- * A RETRY_ONCE step must not spend its semantic retry re-dispatching into it.
- */
-export function isFinalProviderFault(cls: { cause: DispatchFailureCause; shouldRetry: boolean }) {
-  if (cls.shouldRetry) return false;
-  return (
-    cls.cause.startsWith("rate-limited:") ||
-    cls.cause === "provider-severed" ||
-    cls.cause === "provider-model-unavailable"
-  );
-}
-
-/**
- * #79 — how many re-dispatches a RETRY_ONCE step may spend on this failure:
- * none for a final provider fault or a kill that replays its own stall (a
- * no-progress child re-emits without progress; a stall child re-hangs in the
- * same model request), the transient budget for infra, else one.
- */
-export function stepRetryBudget(
-  cls: { cause: DispatchFailureCause; shouldRetry: boolean; maxRetries: number },
-  infra: boolean,
-): number {
-  if (
-    isFinalProviderFault(cls) ||
-    cls.cause === "self-killed:no-progress" ||
-    // #2644 — same reason as `no-progress`: the re-spawn sits the whole derived window out again.
-    // `shouldRetry: false` already stops the transient path; this is the RETRY_ONCE router's budget.
-    cls.cause === "self-killed:stall"
-  )
-    return 0;
-  return infra ? cls.maxRetries : 1;
 }
 
 // The two reason renderers live in work-driver-failure-reason.ts (§12 size

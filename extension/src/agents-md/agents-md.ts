@@ -333,22 +333,6 @@ export function checkAgent(
 
 // ---------------------------------------------------------------- helpers
 
-function mergeOmissionRows(
-  merged: LedgerRow[],
-  omitted: { id: string; reason: string }[],
-  today: string,
-): LedgerRow[] {
-  // o.reason comes from the same omissionFor source currentAutoRows uses,
-  // so it is already the current derivation — upsert it by key (an existing
-  // row with the same value is left untouched, a changed value is superseded
-  // in place, a missing key is appended).
-  return omitted.reduce(
-    (out, o) =>
-      upsertRow(out, { key: `omit:${o.id}`, value: o.reason, provenance: "auto", date: today }),
-    merged,
-  );
-}
-
 function omittedSections(facts: DetectedFacts): { id: string; reason: string }[] {
   const out: { id: string; reason: string }[] = [];
   for (const id of ["quality-gates", "commands", "environment"] as const) {

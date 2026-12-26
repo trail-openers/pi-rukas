@@ -70,9 +70,6 @@ import { forgeReadRefusalText, roleKeepsForgeLogin } from "./forge-read-refusal.
 import { bashCommandOf } from "./memory-write-guard.ts";
 import { traceWarn } from "./trace.ts";
 
-/** The log token: the rule's record never carries the path it refused. */
-export const FORGE_READ_LOG_TOKEN = "(forge config read)";
-
 /**
  * The refusal one child sees. `available` is the caller's answer to "does this
  * child have `forge_read`?" — `undefined` asks the child's own env through the

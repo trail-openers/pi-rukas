@@ -40,9 +40,6 @@ export const OUTCOME_KINDS = {
 
 export type OutcomeKind<S extends keyof typeof OUTCOME_KINDS> = (typeof OUTCOME_KINDS)[S][number];
 
-/** The states a run can be driven through: exactly the states with a handler. */
-export const HANDLER_STATES = Object.keys(OUTCOME_KINDS) as (keyof typeof OUTCOME_KINDS)[];
-
 /** What a run exits with. Chosen so a shell can branch on it without parsing. */
 export const EXIT_CODES: Readonly<Record<string, number>> = Object.freeze({
   landed: 0,

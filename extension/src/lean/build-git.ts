@@ -117,29 +117,6 @@ export async function frozenMatches(
 }
 
 /**
- * Which of `frozen`'s committed blobs at `ref` hash differently from their records — and nothing else. A
- * git read that FAILS is not an answer here: {@link blobAt} returning `undefined` is the caller's signal
- * that the probe itself broke.
- *
- * The lean `verify` step needs this split because its `green` is the run's own verdict: reporting a tamper
- * because one `git show` timed out would send a developer to "fix" a contract nobody managed to read.
- */
-export async function frozenTamperedAtHead(
-  exec: BuildExec,
-  wt: string,
-  ref: string,
-  frozen: Record<string, string>,
-): Promise<{ tampered: string[]; unreadable?: string }> {
-  const tampered: string[] = [];
-  for (const [rel, want] of Object.entries(frozen)) {
-    const bytes = await blobAt(exec, wt, ref, rel);
-    if (bytes === undefined) return { tampered, unreadable: rel };
-    if (bytes.length === 0 || sha256(bytes) !== want) tampered.push(rel);
-  }
-  return { tampered };
-}
-
-/**
  * Every path the child left its mark on: tracked edits and deletions against `headBefore` (which covers
  * the child's own commits) plus untracked files. Both are needed: `diff` alone misses a brand-new file the
  * child never staged; `ls-files --others` alone misses its edits and deletions.

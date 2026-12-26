@@ -32,7 +32,6 @@ import { SectionError, findManagedSections, stripLegacyMarkers } from "./section
 export const EXIT_CLEAN = 0;
 export const EXIT_FINDINGS = 1;
 export const EXIT_REFUSE = 2;
-export const EXIT_GATED = 3;
 
 export interface CheckFinding {
   kind:

@@ -14,8 +14,6 @@
  * `PI_ENSEMBLE_CONVENTIONAL_COMMITS` says so.
  */
 
-import type { NormalisedSpec } from "./work-driver-intent.ts";
-
 /** The longest title a model is asked to write, prefix included. */
 export const TITLE_BUDGET = 72;
 
@@ -29,47 +27,6 @@ export function fitsTitle(t: string | undefined, budget = TITLE_BUDGET): t is st
   if (t === undefined) return false;
   const s = t.trim();
   return s !== "" && !s.includes("\n") && s.length <= budget && !/(?:…|\.\.\.)$/.test(s);
-}
-
-/** The title in a model's one-line answer: the first non-empty line, with a list
- * marker, a `Title:` label, bold and wrapping quotes or backticks removed. */
-export function readTitleAnswer(text: string): string | undefined {
-  const line = text
-    .split("\n")
-    .map((l) => l.trim())
-    .find((l) => l !== "");
-  if (line === undefined) return undefined;
-  const s = line
-    .replace(/^(?:[-*]|\d+[.)])\s+/, "")
-    .replace(/^\**title\**\s*:\s*\**/i, "")
-    .replace(/^["'`“*]+|["'`”*]+$/g, "")
-    .trim();
-  return s === "" ? undefined : s;
-}
-
-/** The one follow-up a too-long or missing spec title gets. */
-export function titleReaskPrompt(previous: string | undefined): string {
-  const was =
-    previous === undefined || previous.trim() === ""
-      ? "Your spec had no `### Title`."
-      : `Your spec's title is ${previous.trim().length} characters: ${JSON.stringify(previous.trim())}.`;
-  return `${was} Reply with exactly one line: a complete phrase of at most ${TITLE_BUDGET} characters that says what the change does. No type prefix, no quotes, no trailing ellipsis, nothing else.`;
-}
-
-/**
- * Keep the spec's title when it fits; otherwise ask once more through `ask`.
- * An answer that still does not fit drops the title, and the PR falls back to
- * the whole issue title. `ask` is absent where there is no session to resume.
- */
-export async function settleSpecTitle(
-  spec: NormalisedSpec,
-  ask: ((prompt: string) => Promise<string | undefined>) | undefined,
-): Promise<NormalisedSpec> {
-  if (fitsTitle(spec.title)) return { ...spec, title: spec.title.trim() };
-  const { title: previous, ...rest } = spec;
-  if (ask === undefined) return rest;
-  const answer = readTitleAnswer((await ask(titleReaskPrompt(previous)).catch(() => "")) ?? "");
-  return fitsTitle(answer) ? { ...rest, title: answer } : rest;
 }
 
 /**

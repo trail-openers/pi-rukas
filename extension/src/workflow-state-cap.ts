@@ -2,39 +2,23 @@
  * workflow-state-cap — the #543 dispatch-cap TYPES: the evidence a cap kill
  * fired (`CapEvidence`, F4(j)) and the driver-owned checkpoint record
  * (`CapedPartialState`, F5). Split from workflow-state-schema.ts for AGENTS.md
- * §12 file-size hygiene; #1696 moved the event-log scans and the two verbatim
- * string markers to `workflow-state-cap-helpers.ts` (whose header explains why
- * a VALUE export does not belong in this module), and they are re-exported
- * below so every existing importer keeps its path.
+ * §12 file-size hygiene.
  */
 
 import type { RoleName } from "./roles.ts";
-
-export {
-  type CapHitEvent,
-  FIX_PASS_EVIDENCE_PREFIX,
-  INTEGRATE_CREATE_FAILED_PREFIX,
-  lastCapHit,
-  lastCapHitAny,
-  PR_NOT_OPEN_MARKER,
-} from "./workflow-state-cap-helpers.ts";
 
 /**
  * #543 F4 — the evidence that a dispatch-cap kill fired, rendered by the
  * handoff surfaces so the operator sees WHAT looped (or how much was spent)
  * without opening the transcript. Lives on pipelineState, NOT the event log
- * (#533 tail-invariance rule): it is a snapshot of the most recent kill, and
- * appending a per-kill event instead would change the tail `nextStep()`
- * routes on.
+ * (#533): it is a snapshot of the most recent kill.
  *
- * Optional; absent until a loop/token-budget kill has happened in this
- * cycle. A discriminated union so the TYPE and `validateDiscriminants`
- * (workflow-state-validate.ts) agree by construction: `kind: 'loop'`
- * REQUIRES `count` (the repeat count is the trigger evidence there) and may
- * carry the tool / fingerprint / turn range; `kind: 'token-budget'` REQUIRES
+ * Optional; absent until a loop/token-budget kill has happened in this cycle.
+ * A discriminated union: `kind: 'loop'` REQUIRES `count` (the repeat count is
+ * the trigger evidence there) and may carry the tool / fingerprint / turn
+ * range; `kind: 'token-budget'` REQUIRES
  * the budget arithmetic (budgetTokens + usedTokens — the arithmetic is the
- * whole story there). The validator stays as the runtime canary for
- * disk-read data (the untyped cast in `readState`).
+ * whole story there).
  */
 export type CapEvidence =
   | {

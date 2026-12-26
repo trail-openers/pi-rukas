@@ -94,10 +94,6 @@ export const LENS_REVIEW_DIFF_DESCRIPTION =
 const MAX_LENS_ATTEMPTS = 4;
 export { MAX_LENS_ATTEMPTS };
 
-/** Backoff between retries (ms). Small fixed delay — these failures are
- * usually transient (process spawn pressure, provider-side rate limits). */
-const LENS_RETRY_BACKOFF_MS = 1000;
-
 export async function runLensReview(opts: {
   diff?: string;
   context?: string;

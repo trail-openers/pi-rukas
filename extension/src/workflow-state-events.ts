@@ -117,14 +117,6 @@ export type WorkStep =
  *
  * #1362 — moved verbatim from workflow-state-schema.ts for the 500-line gate;
  * that module re-exports it, so importers keep their path.
- *
- * #1362 (CI fix) — its home is THIS module rather than the validator's cap
- * vocabulary because the union it mirrors lives here, and this module has no
- * value imports. Living in `workflow-state-validate-caps.ts` put a runtime
- * edge through `headless/caps.ts` (which needs `CAP_TEMPLATES`) and back out
- * of the headless package into `workflow-state-schema.ts` — a cycle whose
- * first-entered member left `CAP_TEMPLATES` in the TDZ at
- * `workflow-state-validate-caps.ts:117`.
  */
 export const WORK_STEPS: readonly WorkStep[] = [
   "explore",
@@ -471,6 +463,3 @@ export type WorkEvent =
   | FixPassStraysRevertedEvent
   | LensFixEmptyResendEvent
   | LensFixFenceUnavailableEvent;
-
-/** Discriminator union of event kinds — useful for callers that switch on it. */
-export type WorkEventKind = WorkEvent["kind"];

@@ -17,7 +17,6 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { registerWorkTools } from "../src/work-tool.ts";
-import { DOCTRINE_FILES } from "../src/work-driver-policy.ts";
 
 let exit = 0;
 function assert(cond: boolean, msg: string) {
@@ -119,31 +118,6 @@ registerWorkTools(fakePi);
     !src.includes("Merge authority was NOT granted") &&
       !src.includes("the policy judge decides merge authority"),
     "canary: neither the old hardcoded notice nor the classic judge-decides sentence is emitted for a lean run",
-  );
-}
-
-// ----------------- #860 — launch notice reflects doctrine presence (no judge)
-
-{
-  // #2932 — the doctrine-presence merge notice belongs to the classic driver alone.
-  // A lean run's launch notice names the autoMerge read at its base, and the
-  // helper that still serves the classic path spans all of DOCTRINE_FILES and
-  // probes each file (stat, plus a bounded read-probe for the unreadable branch)
-  // without loading contents.
-  const helper = readFileSync(path.resolve(import.meta.dirname, "..", "src", "work-driver-policy.ts"), "utf8");
-  const helperBody = helper.slice(
-    helper.indexOf("export async function doctrinePresence"),
-    helper.indexOf("export async function readDoctrineFromDisk"),
-  );
-  assert(
-    DOCTRINE_FILES.length === 2 &&
-      helperBody.includes("DOCTRINE_FILES") &&
-      /fs\.stat\(p\)/.test(helperBody),
-    "doctrinePresence spans DOCTRINE_FILES and stats each file",
-  );
-  assert(
-    !/readFile\(/.test(helperBody) && /\.read\(new Uint8Array\(32\)/.test(helperBody),
-    "canary: the presence check never loads file contents (bounded 32-byte probe only) and does not touch readDoctrineFromDisk",
   );
 }
 

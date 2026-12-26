@@ -174,19 +174,6 @@ export function appendOperatorSteer(key: string, label: string, text: string): v
   notifyAppend(key);
 }
 
-/**
- * The newest `n` events of a buffer without copying the whole ring (the
- * overlay renders on the deck's 1 s cadence; copying the full buffer per
- * tick is wasted work when it only reads a 24-line window). `getBuffer`
- * stays for tests.
- */
-export function getBufferTail(key: string, n: number): LiveEvent[] {
-  const buf = buffers.get(key);
-  if (!buf) return [];
-  const start = Math.max(0, buf.length - n);
-  return buf.slice(start);
-}
-
 /** Buffer count for leak assertions (tests). */
 export function bufferCount(): number {
   return buffers.size;

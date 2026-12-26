@@ -1,13 +1,8 @@
 /**
  * process-liveness — the one answer this repo gives to "is that pid there?".
  *
- * Extracted from `work-driver-resume.ts` when the stale-lock sweep needed the
- * same predicate (#1740). It was previously imported out of the resume module,
- * which made a lockfile judge depend on the state-file machinery for a
- * two-syscall question; a leaf with no imports is what both callers should
- * depend on. `work-driver-resume.ts` re-exports it, so existing importers keep
- * working and the resume tests keep naming the module they were written
- * against.
+ * A leaf with no imports (#1740): a lockfile judge must not depend on the
+ * state-file machinery for a two-syscall question.
  *
  * #1871 added the OWNER IDENTITY to the same leaf: `<host> <pidns> <pid>
  * <starttime>`, the body a spawn slot or a path claim is written with. A bare
@@ -95,14 +90,6 @@ export const NO_ID_FIELD = "-";
 
 /** The character set a host name is accepted from; anything else is not a host. */
 const HOST_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$/;
-
-/** The shape of a `WorkState.owner` / `PathClaimEntry` holder record. */
-export interface OwnerRecord {
-  pid: number;
-  host?: string;
-  pidns?: string;
-  startTime?: string;
-}
 
 /** Who owns a slot / claim / state file: where it was written, and by whom. */
 export interface OwnerIdentity {
@@ -238,61 +225,4 @@ export function judgeOwner(
   // asks for, and skipping it here would make every pid-reuse case alive.
   if (holder.startTime === NO_ID_FIELD || self.startTime === NO_ID_FIELD) return "alive";
   return startTimeOf(holder.pid) === holder.startTime ? "alive" : "dead";
-}
-
-/**
- * Judge a state-file owner or a path-claim entry, legacy shape included.
- *
- * A record carrying NO identity field at all is what pre-#1871 processes
- * wrote, and Decision D3 pins its answer: that release's pid-only verdict,
- * unchanged. Calling it "identity unknown" and answering `foreign` would make
- * every pre-upgrade state file unreadable-as-dead, which is the opposite
- * failure — `work-driver-sweep-policy` would sweep live cycles' worktrees on an
- * upgrade. So the legacy branch delegates to `processAlive` directly.
- *
- * A record carrying SOME but not all of `host`/`pidns`/`startTime` is
- * `"foreign"`, and the probe is never reached (Decision D4): a half-written
- * identity is not evidence of anything, and reading it as "no identity" would
- * hand a foreign holder the pid-only verdict this change exists to remove.
- *
- * Pure, and takes `self` as an argument: that is the test seam.
- */
-export function judgeStateOwner(
-  holder: OwnerRecord | undefined,
-  self: OwnerIdentity,
-  startTimeOf: StartTimeReader = startTimeOfPid,
-): OwnerVerdict {
-  if (!holder || !Number.isInteger(holder.pid) || holder.pid <= 0) return "foreign";
-  const fields = [holder.host, holder.pidns, holder.startTime];
-  const present = fields.filter((f) => f !== undefined).length;
-  if (present === 0) return processAlive(holder.pid) ? "alive" : "dead";
-  if (present !== fields.length) return "foreign";
-  return judgeOwner(
-    {
-      host: holder.host as string,
-      pidns: holder.pidns as string,
-      pid: holder.pid,
-      startTime: holder.startTime as string,
-    },
-    self,
-    startTimeOf,
-  );
-}
-
-/**
- * May this process treat a state-file owner / claim entry as GONE?
- *
- * `"foreign"` counts as ALIVE everywhere it is used: a holder this process
- * cannot verify is never reaped, never swept, never deleted, and a resume
- * refuses against it. That is the direction the registry and the worktree
- * sweep both take for an unprovable owner, and the accepted cost — a slot or
- * claim from a dead container stays until someone clears it, or past the lease
- * in `host-spawn-slots.ts` — is documented in docs/headless.md.
- */
-export function ownerIsGone(
-  holder: OwnerRecord | undefined,
-  self: OwnerIdentity,
-  startTimeOf: StartTimeReader = startTimeOfPid,
-): boolean {
-  return judgeStateOwner(holder, self, startTimeOf) === "dead";
 }

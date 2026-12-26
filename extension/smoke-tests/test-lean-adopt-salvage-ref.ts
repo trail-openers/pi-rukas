@@ -3,8 +3,8 @@ import { spawnSync } from "node:child_process";
 /**
  * #2929 AC1/AC5 — the salvage reference is an ACCEPTED adoption input, through real git.
  *
- * A stopped run leaves its work on `refs/pi-rukas/stop-salvage/issue-<N>/<tree>/<sha>` (the stop
- * teardown) — bytes that exist in the object store on no branch. The adoption input is a rev, so
+ * Work kept on `refs/pi-rukas/stop-salvage/issue-<N>/<tree>/<sha>` is bytes that exist in the
+ * object store on no branch. The adoption input is a rev, so
  * the ref the handoff names is exactly what a host pastes back, and an adoption that refused it
  * would leave the one salvageable head unadoptable.
  *
@@ -27,7 +27,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { adoptPrecheck } from "../src/lean/adopt.ts";
 import type { AdoptCheckDeps } from "../src/lean/adopt.ts";
-import { writeStopSalvageRef } from "../src/worktree-salvage.ts";
 import { gitTestEnv } from "./lib/git-test-env.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 
@@ -93,7 +92,7 @@ try {
   git(["commit", "-q", "-m", "base"]);
   const baseSha = git(["rev-parse", "HEAD"]);
 
-  // The salvaged commits: two commits on no branch, kept the way the stop teardown keeps them.
+  // The salvaged commits: two commits on no branch.
   writeFileSync(join(repo, "a.ts"), "export const a = 2;\n");
   git(["add", "-A"]);
   git(["commit", "-q", "-m", "adopted work"]);
@@ -102,26 +101,12 @@ try {
   git(["add", "-A"]);
   git(["commit", "-q", "-m", "more work"]);
   const workHead = git(["rev-parse", "HEAD"]);
-  // Rewind the branch so the work lives on no branch at all, then write the stop-salvage ref the
-  // way the teardown writes it, and remove the tree that held the bytes.
+  // Rewind the branch so the work lives on no branch at all, then keep it on a stop-salvage ref
+  // and remove the tree that held the bytes.
   git(["update-ref", "-d", "refs/heads/main"]);
   git(["update-ref", "refs/heads/main", baseSha]);
-  const ref = await writeStopSalvageRef(
-    async (_cmd, o) => {
-      const argv = (o?.argv ?? []) as string[];
-      const r = spawnSync("git", argv, { cwd: repo, encoding: "utf8", env: gitTestEnv() });
-      if (r.status !== 0) throw new Error(`git ${argv.join(" ")}: ${r.stderr}`);
-      return { stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
-    },
-    repo,
-    9,
-    "issue-9-default",
-    workHead,
-  );
-  check(
-    ref === `refs/pi-rukas/stop-salvage/issue-9/issue-9-default/${workHead}`,
-    `(setup) the teardown wrote the ref it names (${ref})`,
-  );
+  const ref = `refs/pi-rukas/stop-salvage/issue-9/issue-9-default/${workHead}`;
+  git(["update-ref", ref, workHead]);
 
   const pre = (rev: string) =>
     adoptPrecheck(

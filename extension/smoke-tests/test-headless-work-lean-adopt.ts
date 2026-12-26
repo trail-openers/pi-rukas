@@ -31,7 +31,6 @@ import { dirname, join } from "node:path";
 import { isAdoptedRun } from "../src/lean-direct-review-switch.ts";
 import { neededFromLog } from "../src/lean/handback.ts";
 import type { Step } from "../src/lean/state.ts";
-import { writeStopSalvageRef } from "../src/worktree-salvage.ts";
 import { adoptRig } from "./lib/lean-adopt-fixture.ts";
 import { ROW_RUNNER_SCRIPT } from "./lib/lean-adopt-land.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
@@ -171,23 +170,11 @@ const check = (cond: boolean, msg: string): void => assert(cond, `${SELF}: ${msg
 {
   const rig = await adoptRig({ issue: 7 });
   try {
-    // The teardown's own writer, at the head no branch holds once the branch is dropped.
+    // A stop-salvage ref at the head no branch holds once the branch is dropped.
     const head = rig.commits.at(-1) as string;
     spawnSync("git", ["branch", "-D", "lean/issue-7"], { cwd: rig.repoRoot, encoding: "utf8" });
-    const ref = await writeStopSalvageRef(
-      async (_c, o) => {
-        const r = spawnSync("git", (o?.argv ?? []) as string[], {
-          cwd: rig.repoRoot,
-          encoding: "utf8",
-        });
-        if (r.status !== 0) throw new Error(r.stderr);
-        return { stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
-      },
-      rig.repoRoot,
-      7,
-      "lean-7",
-      head,
-    );
+    const ref = `refs/pi-rukas/stop-salvage/issue-7/lean-7/${head}`;
+    spawnSync("git", ["update-ref", ref, head], { cwd: rig.repoRoot, encoding: "utf8" });
     const r = await rig.verb(["7", "--adopt", ref]);
     check(
       r.code === 10 && r.walk.startsWith("ready:adopted"),
