@@ -8,7 +8,7 @@
  * placeholder, so the file holds no host path or account name.
  *
  * Every row drives the ONE judge (`notAnAssertion`, through `proveFinding` / `atBase` /
- * `checkState`) and names the symbol it pins: the assertion pattern (`ASSERTION`), the
+ * the fold of its verdicts) and names the symbol it pins: the assertion pattern (`ASSERTION`), the
  * not-reached pattern (`NOT_REACHED`), or the order of the two inside the judge. Each row carries
  * its own before/after half: `preFixRedNotAnAssertion`,
  * `preFixUnorderedRedNotAnAssertion` and `preFixCrBlindRedNotAnAssertion`
@@ -22,12 +22,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import {
-  type ProofFinding,
-  atBase,
-  checkState,
-  proveFinding,
-} from "../src/lean-direct-proof-review-checks.ts";
+import { type ProofFinding, atBase, proveFinding } from "../src/lean-direct-proof-review-checks.ts";
 import { redNotAnAssertion } from "../src/lean-direct-proof-verdict.ts";
 import { direct, reviewer } from "./lib/lean-direct-proof-fixture.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
@@ -209,16 +204,6 @@ function rigBody(message: string): string {
   );
 }
 
-// (T-STATE-1) the fix loop's re-read counts a cross-mark red as red: the third consumer of the
-// shared judge is pinned by a row, not by the classifier's unit tests alone.
-{
-  const s = await checkState(scratch, check("state-rig.sh", rigBody("still red")), { env: {} });
-  assert(
-    s.state === "red" && preFixRedNotAnAssertion(`\n${MARK} still red\n`) !== undefined,
-    `(T-STATE-1) the fix loop reads a cross-mark red as red on the fix and as neither on the restored pattern (${s.state}: ${s.why})`,
-  );
-}
-
 // (T-RECORDED-*) the six run tails the first lean cycle on #2952 recorded, read through the
 // same judge. Each row states its verdict BEFORE (the restored pattern) and AFTER the fix.
 const recorded = readFileSync(
@@ -333,13 +318,11 @@ for (const row of recorded) {
   );
 }
 
-// (T-DOC-1) the sentence that lists the recognised failure forms names the assert rig's form, and
-// the proof-fix row points at it: the documentation half of #2952 AC5, pinned here rather than left
-// to a reader of two docs.
+// (T-DOC-1) the sentence that lists the recognised failure forms names the assert rig's form: the
+// documentation half of #2952 AC5, pinned here rather than left to a reader of two docs.
 {
   const docs = path.resolve(import.meta.dirname ?? ".", "..", "..", "docs");
   const leanDoc = readFileSync(path.join(docs, "lean.md"), "utf8");
-  const configDoc = readFileSync(path.join(docs, "configuration.md"), "utf8");
   const reviewRow = leanDoc.split("\n").find((l) => l.startsWith("| `review` | driver |")) ?? "";
   assert(
     reviewRow.includes("\u2717") &&
@@ -348,12 +331,6 @@ for (const row of recorded) {
       /expect\(received\)/.test(reviewRow) &&
       /--- FAIL:/.test(reviewRow),
     "(T-DOC-1) the review row of docs/lean.md lists the recognised failure forms and names the cross-mark form with exit code 1",
-  );
-  assert(
-    /failed on an assertion in all three runs at the head \([^)]*cross-mark[^)]*lean\.md\)/.test(
-      configDoc,
-    ),
-    "(T-DOC-1) the proof-fix row of docs/configuration.md points at that list",
   );
 }
 

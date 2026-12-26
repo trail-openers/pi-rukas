@@ -8,7 +8,6 @@
  *  - (P2) a finding over the cap is recorded as not run;
  *  - (P3) a finding the re-ask's answer added is flagged, a first-reply finding is not;
  *  - (P4) a failed write is named on the reason and changes nothing else;
- *  - (P5) the fix loop's rounds are recorded per check, with the head and the runs;
  *  - (P6) an output tail is clipped at 8 KB and the check text at 64 KB, on a character boundary.
  */
 import { mkdirSync } from "node:fs";
@@ -19,12 +18,11 @@ import {
   clipUtf8,
   proofRecordFile,
 } from "../src/lean-direct-proof-record.ts";
-import { put } from "./lib/lean-build-fixture.ts";
-import { ADD, GUARD_CHECK, ISSUE, ON, children } from "./lib/lean-direct-proof-fix-fixture.ts";
+
+import { GUARD_CHECK } from "./lib/lean-direct-proof-fix-fixture.ts";
 import {
   NEW_BEHAVIOUR_CHECK,
   REGRESSION_CHECK,
-  SUBTRACT_CHECK,
   direct,
   reviewer,
 } from "./lib/lean-direct-proof-fixture.ts";
@@ -78,8 +76,7 @@ assert(
       a.verdict === "regression" &&
       a.why === "green at base" &&
       a.checkText === REGRESSION_CHECK &&
-      a.checkTextTruncated === false &&
-      a.fixRounds.length === 0,
+      a.checkTextTruncated === false,
     `(P1) the regression's fields (${JSON.stringify(a)})`,
   );
   assert(
@@ -184,55 +181,6 @@ assert(
       bad.sameHead &&
       bad.sameTree,
     `(P4) the outcome is otherwise unchanged (${okReason} | ${badReason})`,
-  );
-}
-
-// (P5) the fix loop's rounds: the guard reading (round 0) and round 1's re-run, per check.
-{
-  const r = await direct(
-    children(
-      reviewer(
-        { "proof-checks/b.sh": SUBTRACT_CHECK, "proof-checks/g.sh": GUARD_CHECK },
-        [
-          "FINDING: HIGH | proof-checks/b.sh | sh proof-checks/b.sh | add subtracts",
-          "FINDING: LOW | proof-checks/g.sh | sh proof-checks/g.sh | a is 2",
-          "REVIEW: DONE",
-        ].join("\n"),
-      ),
-      [
-        (wt) => {
-          put(wt, "feature.ts", ADD);
-          return "fixed add";
-        },
-      ],
-    ),
-    { fetchIssueBody: async () => ISSUE },
-    () => {},
-    () => {},
-    ON,
-  );
-  const reason = r.outcome?.reason ?? "";
-  const recs = records(r.repoRoot);
-  const b = byCheck(recs, "proof-checks/b.sh");
-  const g = byCheck(recs, "proof-checks/g.sh");
-  assert(
-    /accepted=1/.test(reason) && reason.includes(`checks=${REL}`),
-    `(P5) the loop accepted a round and the reason names the file (${reason})`,
-  );
-  assert(
-    b?.fixRounds.length === 1 &&
-      b.fixRounds[0]?.round === 1 &&
-      b.fixRounds[0].state === "green" &&
-      /^[0-9a-f]{40}$/.test(b.fixRounds[0].head) &&
-      b.fixRounds[0].head !== r.head &&
-      b.fixRounds[0].runs.length === 3 &&
-      b.fixRounds[0].runs.every((x) => x.exit === 0),
-    `(P5) the blocking check's round 1 is recorded green (${JSON.stringify(b?.fixRounds)})`,
-  );
-  assert(
-    g?.fixRounds.map((x) => `${String(x.round)}:${x.state}`).join(",") === "0:green,1:green" &&
-      g.fixRounds[0]?.head === r.head,
-    `(P5) the guard's reading before round 1 and its re-run are recorded (${JSON.stringify(g?.fixRounds)})`,
   );
 }
 

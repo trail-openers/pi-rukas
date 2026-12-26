@@ -114,7 +114,7 @@ function escapingReportProblem(template: string): string | undefined {
  *
  * With `files`, the derived command's last word, the tree, gives way to those files of the other tree
  * (a tree beside them would run the whole suite). With none it is the swap alone, the whole suite. The rendered head command is never
- * mutated: the full-tier rule and the proof-fix gate read it, and a command that grew the base's
+ * mutated: the full-tier rule and the direct gate read it, and a command that grew the base's
  * operands between the head run and those readers would have them compare a suite nobody ran.
  */
 export function retargetRosterCommand(

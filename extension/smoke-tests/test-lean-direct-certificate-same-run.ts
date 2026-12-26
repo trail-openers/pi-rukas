@@ -6,7 +6,7 @@
  *  - (N) a review that throws, and an ordinary run, carry no certificate;
  *  - (I) the invariant: the whole run, with the certificate and with the step as it was before it, ends in
  *    the same state for the same reason, with the same steps, children, handback and git calls but for the
- *    two local reads, on a clean head, a disclosed one, a fixed one and an incomplete one.
+ *    two local reads, on a clean head, a disclosed one and an incomplete one.
  */
 import { certify } from "../src/lean-direct-certificate.ts";
 import type { DirectCertificate } from "../src/lean-direct-certificate.ts";
@@ -15,14 +15,12 @@ import { runLean } from "../src/lean/engine.ts";
 import { handbackOutcome } from "../src/lean/handback.ts";
 import { certifiedReview as reviewOutcome } from "../src/lean-direct-certificate-read.ts";
 import { put } from "./lib/lean-build-fixture.ts";
-import { B_FINDING, G_FINDING } from "./lib/lean-direct-proof-fix-fixture.ts";
+import { G_FINDING } from "./lib/lean-direct-proof-fix-fixture.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import { BRANCH, cleanupRoots, git } from "./lib/lean-review-fixtures.ts";
 import {
   type Ctx,
-  B,
   G,
-  fixAdd,
   gated,
   type Case,
   run,
@@ -173,7 +171,6 @@ async function whole(c: Case, shadow: boolean) {
 for (const [tag, c, moved] of [
   ["clean", {}, false],
   ["disclosed", { checks: G, findings: G_FINDING.replace("LOW", "HIGH") }, false],
-  ["fixed", { checks: B, findings: B_FINDING, fixers: [fixAdd] }, true],
   ["incomplete", { reply: { ok: false, exitCode: 1 } }, false],
 ] as [string, Case, boolean][]) {
   const [on, off] = [await whole(c, true), await whole(c, false)];

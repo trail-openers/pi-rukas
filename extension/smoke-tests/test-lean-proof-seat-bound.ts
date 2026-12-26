@@ -11,14 +11,12 @@
  * disclose-only form, and the completion fact that opens the merge gate stays unset either way.
  *
  * Rows: (S1) the proof-seat dispatch carries the flag, is steered once then ended, and the
- * result it came back on stamps `boundedPartial` with no `killCause`; (S2) the fixer and the
- * witness of the same step carry no flag; (S3) a converging reviewer is neither steered nor
+ * result it came back on stamps `boundedPartial` with no `killCause`; (S3) a converging reviewer is neither steered nor
  * ended; (S4) the bound end keeps its findings, names the bound numerically, and stays
  * fail-closed on the certificate; (S5) `PI_ENSEMBLE_DISPATCH_CAPS=0` builds no detector;
  * (S6) seat identity: spawned as `developer`, billed as `proof-reviewer`, never re-asked.
  */
 import { REGRESSION_CHECK, direct, reviewer } from "./lib/lean-direct-proof-fixture.ts";
-import { ON, children } from "./lib/lean-direct-proof-fix-fixture.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import {
   BRANCH,
@@ -154,56 +152,6 @@ type Dispatch = Parameters<typeof direct>[0];
       else process.env[k] = v;
     }
   }
-}
-
-// ── (S2) the flag belongs to ONE dispatch: with the fix loop ON, the step dispatches its
-// reviewer, its witness and its fixer, and only the reviewer's call carries the seat flag
-// (AC4 arm b, per the resolutions — the mutant is the flag applied to the fixer or witness).
-{
-  const opts: Opts[] = [];
-  const r = await direct(
-    async (spec: DispatchSpec, o) => {
-      opts.push(o);
-      return children(
-        reviewer({ "proof-checks/b.sh": REGRESSION_CHECK }, `${FINDING}\nREVIEW: DONE`),
-        [() => "fixed add()"],
-      )(spec, o);
-    },
-    {},
-    () => {},
-    () => {},
-    ON,
-  );
-  assert(
-    r.children >= 3,
-    `(S2) the fix-loop row bought its reviewer, witness and fixer (${String(r.children)})`,
-  );
-  const marked = opts.filter((o) => o.reviewerSeat === true);
-  assert(
-    marked.length === 1 && opts.length === r.children,
-    `(S2) exactly ONE dispatch of the step carries the seat flag (${String(marked.length)} of ${String(opts.length)})`,
-  );
-  assert(
-    opts.filter((o) => o.reviewerSeat === undefined).length === opts.length - 1,
-    "(S2) the fixer and the witness carry none, and stay outside the bound",
-  );
-  const detector = createRepeatDetector({ steer: 1, kill: 1 });
-  let events = 0;
-  for (let i = 0; i < 8; i++) {
-    const e = {
-      type: "message_end",
-      message: {
-        role: "assistant",
-        stopReason: "endTurn",
-        content: [{ type: "text", text: WANDER }],
-      },
-    } as unknown as PiJsonEvent;
-    if (detector.observe(e) !== null) events++;
-  }
-  assert(
-    events >= 2,
-    "(S2) the wandering shape is the one the bound ends (the detector is not inert)",
-  );
 }
 
 // ── (S3) AC3 — a converging proof reviewer is never steered and never ended.
