@@ -397,7 +397,7 @@ or `ready` refuses the run.
     the operator's to check against their nextest version. The base leg runs in a
     fresh checkout, so it pays a cold build unless the target dir is shared.
 - **`lean.direct`** — optional; the one value is `"attempts"`, and anything else is
-  refused at load. Absent, the `direct` step is one developer session. With it, the
+  refused at load. Absent, the `direct` step is a developer and a finisher. With it, the
   step is [independent attempts](#independent-attempts).
 - **`lean.protectedPaths`** — an array of repo-relative **gitignore-style globs**
   naming the paths *your* project will not let a child's edit survive. The lean
