@@ -8,14 +8,11 @@
  *  - (F3) a module the CHECK could not import is not a launcher failure: no fallback;
  *  - (F4) no usable `verify.test`: the reviewer's command alone, unproven for a reason of its own;
  *  - (F5) a command that starts is never replaced, and one the fallback cannot start either says so;
- *  - (F6) the fix loop's brief and its rounds use the replaced command;
  *  - (F7) after a re-ask the replaced finding is still recorded as the first reply's own;
  *  - (F8) a runner that started, whatever the command's exit code says, is never replaced, and its
  *    reason is not "the runner could not start"; each launcher message that is one, is;
  *  - (F9) a check path the runner cannot be handed as a plain word is refused with that reason; the
  *    template is read word by word, as its argv form is, so the path always reaches the program;
- *  - (F10) a witness check falls back like a reviewer's: one command at the head, the base and in every
- *    round, and the witness brief shows the project's rendered runner;
  *  - (P1) the brief and the path re-ask show the project's rendered runner; without one, or with one
  *    the finding grammar cannot carry, the brief is the one it was.
  */
@@ -25,21 +22,8 @@ import path from "node:path";
 import { runnerCouldNotStart } from "../src/lean-direct-proof-runner.ts";
 import { defaultConfig } from "../src/lean/config.ts";
 import { put } from "./lib/lean-build-fixture.ts";
-import {
-  ADD,
-  HAS_ADD,
-  ISSUE,
-  ON,
-  children,
-  isWitnessBrief,
-} from "./lib/lean-direct-proof-fix-fixture.ts";
-import {
-  REGRESSION_CHECK,
-  SUBTRACT_CHECK,
-  direct,
-  invariants,
-  reviewer,
-} from "./lib/lean-direct-proof-fixture.ts";
+
+import { REGRESSION_CHECK, direct, invariants, reviewer } from "./lib/lean-direct-proof-fixture.ts";
 import { USAGE, seam, withSession } from "./lib/lean-direct-proof-reask-fixture.ts";
 import { records } from "./lib/lean-direct-proof-record-fixture.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
@@ -62,7 +46,7 @@ function stubPython(name: string, body: string) {
   put(bin, "python", `#!/bin/sh\necho x >> ${log}\n${body}\n`);
   chmodSync(path.join(bin, "python"), 0o755);
   return {
-    env: { PATH: `${bin}:${process.env.PATH ?? ""}`, PI_ENSEMBLE_LEAN_DIRECT_PROOF_FIX: "0" },
+    env: { PATH: `${bin}:${process.env.PATH ?? ""}` },
     calls: () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").length : 0),
   };
 }
@@ -116,7 +100,7 @@ const CHECKS = { [CHECK]: REGRESSION_CHECK };
     { [spaced]: REGRESSION_CHECK },
     `FINDING: LOW | ${spaced} | no-such-runner-2751 '${spaced}' | a changed`,
     withRunner("sh {file}"),
-    { PI_ENSEMBLE_LEAN_DIRECT_PROOF_FIX: "0" },
+    {},
   );
   invariants(assert, "F2", r);
   assert(
@@ -156,9 +140,7 @@ for (const test of [undefined, "sh {file} | cat", "sh"]) {
 
 // (F5) a command that starts keeps its place; a fallback that cannot start either says so.
 {
-  const own = await run(CHECKS, finding(`sh ${CHECK}`), withRunner("false {file}"), {
-    PI_ENSEMBLE_LEAN_DIRECT_PROOF_FIX: "0",
-  });
+  const own = await run(CHECKS, finding(`sh ${CHECK}`), withRunner("false {file}"), {});
   assert(
     /provenRegression=1/.test(own.reason) &&
       own.rec?.runnerFallback === false &&
@@ -171,85 +153,6 @@ for (const test of [undefined, "sh {file} | cat", "sh"]) {
   assert(
     /proven=0/.test(both.reason) && /the runner could not start/.test(both.rec?.why ?? ""),
     `(F5) neither runner starts: unproven, and it says why (${both.rec?.why})`,
-  );
-}
-
-// (F6) the fixer is briefed with the replaced command, and the round re-runs it.
-{
-  const py = stubPython("f6", NO_PYTEST);
-  const r = await direct(
-    children(reviewer({ [CHECK]: SUBTRACT_CHECK }, `${finding(BARE, "HIGH")}\nREVIEW: DONE`), [
-      (wt) => {
-        put(wt, "feature.ts", ADD);
-        return "fixed add";
-      },
-    ]),
-    { fetchIssueBody: async () => ISSUE, ...withRunner("sh {file}") },
-    undefined,
-    undefined,
-    { ...ON, PATH: py.env.PATH },
-  );
-  const reason = r.outcome?.reason ?? "";
-  const rec = records(r.repoRoot)[0];
-  assert(
-    /rounds=1 accepted=1 fixed=1/.test(reason) && py.calls() === 1,
-    `(F6) the round is judged by the replaced command (${reason || r.threw?.message})`,
-  );
-  assert(
-    (r.briefs.find((b) => b.cwd === r.wt)?.prompt ?? "").includes(`command: \`sh ${CHECK}\``) &&
-      rec?.fixRounds.some((f) => f.round === 1 && f.state === "green") === true,
-    `(F6) the fixer's brief and the round's record use it (${JSON.stringify(rec?.fixRounds)})`,
-  );
-}
-
-// (F10) the witness child states a bare `python -m pytest`.
-{
-  const W = "proof-witness/w.sh";
-  const py = stubPython("f10", NO_PYTEST);
-  const fixed = (wt: string) => {
-    put(wt, "feature.ts", ADD);
-    return "fixed add";
-  };
-  const asked = async (test: string | undefined, command: string) =>
-    direct(
-      children(
-        reviewer({ [CHECK]: SUBTRACT_CHECK }, `${finding(`sh ${CHECK}`, "HIGH")}\nREVIEW: DONE`),
-        [fixed],
-        [],
-        [
-          (wt) => {
-            put(wt, W, HAS_ADD);
-            return `FINDING: HIGH | ${W} | ${command} | add() is there\nREVIEW: DONE`;
-          },
-        ],
-      ),
-      { fetchIssueBody: async () => ISSUE, ...withRunner(test) },
-      undefined,
-      undefined,
-      { ...ON, PATH: py.env.PATH },
-    );
-  const r = await asked("sh {file}", `python -m pytest -q ${W}`);
-  const rec = records(r.repoRoot).find((x) => x.check === W) as Rec | undefined;
-  const brief = r.briefs.find(isWitnessBrief)?.prompt ?? "";
-  assert(
-    /rounds=1 accepted=1 fixed=1/.test(r.outcome?.reason ?? "") && py.calls() === 1,
-    `(F10) the witness is judged by the project's runner everywhere (${py.calls()}: ${r.outcome?.reason ?? r.threw?.message})`,
-  );
-  assert(
-    rec?.runnerFallback === true &&
-      rec.command === `python -m pytest -q ${W}` &&
-      rec.commandUsed === `sh ${W}` &&
-      rec.headRuns.length === 4 &&
-      rec.baseRun?.exit === 1 &&
-      rec.fixRounds.some((f) => f.round === 1 && f.state === "green"),
-    `(F10) the record holds both commands and the runs (${JSON.stringify(rec)})`,
-  );
-  const bare = (await asked(undefined, `sh ${W}`)).briefs.find(isWitnessBrief)?.prompt ?? "";
-  assert(
-    /runs one test file with `sh [^`]+`/.test(brief) &&
-      /exactly the command you ran/.test(brief) &&
-      !/exactly the command you ran/.test(bare),
-    `(F10) the witness brief shows the rendered runner, and only with one (${brief.slice(0, 80)})`,
   );
 }
 
@@ -284,9 +187,7 @@ for (const test of [undefined, "sh {file} | cat", "sh"]) {
     ["bare 127", "exit 127\n", `sh ${CHECK}`],
     ["bare 126", "exit 126\n", `sh ${CHECK}`],
   ] as const) {
-    const { rec } = await run({ [CHECK]: body }, finding(command), withRunner("sh {file}"), {
-      PI_ENSEMBLE_LEAN_DIRECT_PROOF_FIX: "0",
-    });
+    const { rec } = await run({ [CHECK]: body }, finding(command), withRunner("sh {file}"), {});
     assert(
       rec?.runnerFallback === false &&
         rec.headRuns.length === 1 &&
@@ -330,9 +231,12 @@ for (const test of [undefined, "sh {file} | cat", "sh"]) {
 
 // (F8) exit 126: a program that is there and cannot be executed falls back.
 {
-  const { r, rec } = await run(CHECKS, finding(`/etc/passwd ${CHECK}`), withRunner("sh {file}"), {
-    PI_ENSEMBLE_LEAN_DIRECT_PROOF_FIX: "0",
-  });
+  const { r, rec } = await run(
+    CHECKS,
+    finding(`/etc/passwd ${CHECK}`),
+    withRunner("sh {file}"),
+    {},
+  );
   assert(
     rec?.headRuns[0]?.exit === 126 && rec.runnerFallback === true && rec.verdict === "regression",
     `(F8) exit 126 falls back (${r.outcome?.reason})`,
@@ -348,7 +252,7 @@ for (const [file, quoted] of [
     { [file]: REGRESSION_CHECK },
     `FINDING: LOW | ${file} | no-such-runner-2751 ${quoted} | a changed`,
     withRunner("sh {file}"),
-    { PI_ENSEMBLE_LEAN_DIRECT_PROOF_FIX: "0" },
+    {},
   );
   assert(
     rec?.runnerFallback === false &&
@@ -369,7 +273,7 @@ for (const [file, quoted] of [
     CHECKS,
     finding(`no-such-runner-2751 ${CHECK}`),
     withRunner("needs-file # {file}"),
-    { PATH: `${bin}:${process.env.PATH ?? ""}`, PI_ENSEMBLE_LEAN_DIRECT_PROOF_FIX: "0" },
+    { PATH: `${bin}:${process.env.PATH ?? ""}` },
   );
   assert(
     rec?.runnerFallback === true && rec.verdict === "unproven" && rec.headRuns[1]?.exit === 0,
@@ -379,7 +283,7 @@ for (const [file, quoted] of [
 
 // (P1) what the reviewer is shown.
 {
-  const off = { PI_ENSEMBLE_LEAN_DIRECT_PROOF_FIX: "0" };
+  const off = {};
   const brief = async (test: string | undefined) =>
     ((await run({}, "", withRunner(test), off)).r.briefs[0]?.prompt ?? "").replace(
       /[0-9a-f]{40}/g,

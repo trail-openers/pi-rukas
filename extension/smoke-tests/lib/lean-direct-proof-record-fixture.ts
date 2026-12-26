@@ -32,7 +32,6 @@ export type Rec = {
   baseRun: Run | null;
   checkText: string | null;
   checkTextTruncated: boolean;
-  fixRounds: { round: number; head: string; state: string; why: string; runs: Run[] }[];
 };
 
 /** Every record the review in `repoRoot` wrote, or none. */

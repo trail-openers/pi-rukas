@@ -2,7 +2,7 @@
  * lean-direct-proof-review-arms — the arm state of the direct proof review, and the record it writes.
  *
  * Split from `lean-direct-proof-review.ts` along the seam between *deciding* what a review found and
- * *reporting* it: the step body reads the child, parses replies, runs checks and drives the fix loop;
+ * *reporting* it: the step body reads the child, parses replies and runs checks;
  * this module holds the running answer every arm reports from (findings kept, verdicts reached, what
  * was re-asked, what was laid and normalised), writes the durable per-check record once, and formats
  * the reason's trailing clauses and the engine's error route from that state.

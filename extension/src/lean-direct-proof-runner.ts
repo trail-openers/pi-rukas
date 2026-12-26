@@ -8,8 +8,8 @@
  * LAUNCHER failure ({@link runnerCouldNotStart}) is the check run with the project's runner instead.
  *
  * The replacement is made on the finding itself: every holder (the stated list, the verdicts, the
- * path notes, the evidence) is keyed by that object, and the base run, the fix loop's brief and its
- * rounds all read `finding.command`, so one command is used everywhere. The reviewer's own stays in
+ * path notes, the evidence) is keyed by that object, and the base run and the head runs all read
+ * `finding.command`, so one command is used everywhere. The reviewer's own stays in
  * `reviewerCommand`, which the record keeps as `command` beside `commandUsed` and `runnerFallback`.
  */
 import type { ProofRunRecord } from "./lean-direct-proof-record.ts";

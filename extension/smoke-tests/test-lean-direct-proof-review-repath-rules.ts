@@ -3,9 +3,8 @@
  * path re-ask.
  *
  *  - (Q1/Q2) a command that names the scratch tree's absolute path (`cd <root> &&`) is unproven,
- *    for an absolute and a relative check path alike, and with the fix loop on no fixer runs;
+ *    for an absolute and a relative check path alike;
  *  - (Q3) a ref that moves during the path re-ask is incomplete and still records the findings;
- *  - (Q4) with the fix loop on, a re-pathed HIGH regression reaches the fixer as blocking;
  *  - (Q5-Q7) a CRITICAL, a `missing` and an `outside` refusal are each re-asked and proven;
  *  - (Q8) a re-path onto another finding's path (`./` spelling, or another refused original) and
  *    (Q9) a changed claim are not re-pathed;
@@ -18,11 +17,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { commandNamesRoot } from "../src/lean-direct-proof-review-checks.ts";
 import { put } from "./lib/lean-build-fixture.ts";
-import { ADD, ISSUE, ON, children } from "./lib/lean-direct-proof-fix-fixture.ts";
+import { ISSUE } from "./lib/lean-direct-proof-fix-fixture.ts";
 import {
   NEW_BEHAVIOUR_CHECK,
   REGRESSION_CHECK,
-  SUBTRACT_CHECK,
   direct,
   invariants as holds,
   reviewer,
@@ -56,23 +54,21 @@ const rooted = (line: (cwd: string) => string) => async (spec: DispatchSpec) => 
   return result({ role: "developer", text: `${line(cwd)}\nREVIEW: DONE`, ...withSession });
 };
 
-// (Q1) an absolute check with `cd <scratch> &&`, fix loop ON: unproven, and no fixer runs.
+// (Q1) an absolute check with `cd <scratch> &&` is unproven.
 {
   const r = await direct(
     rooted((c) => `FINDING: HIGH | ${c}/${CHECK} | cd ${c} && sh ${c}/${CHECK} | ${CLAIM}`),
     deps,
     () => {},
     () => {},
-    ON,
   );
   holds(assert, "Q1 rooted absolute", r);
   const reason = r.outcome?.reason ?? "";
   assert(
     r.outcome?.kind === "done" &&
       /proven=0/.test(reason) &&
-      /HIGH unproven \(the command names the scratch tree's absolute path/.test(reason) &&
-      !/proof fix:/.test(reason),
-    `(Q1) a command naming the scratch root is unproven and fixes nothing (${reason})`,
+      /HIGH unproven \(the command names the scratch tree's absolute path/.test(reason),
+    `(Q1) a command naming the scratch root is unproven (${reason})`,
   );
 }
 
@@ -116,36 +112,6 @@ const rooted = (line: (cwd: string) => string) => async (spec: DispatchSpec) => 
       rec.pathRule === "tracked" &&
       rec.repathed === true,
     `(Q3) the re-pathed finding is recorded (${JSON.stringify(rec)})`,
-  );
-}
-
-// (Q4) fix loop ON: a re-pathed HIGH regression reaches the fixer as blocking.
-{
-  const claim = "add subtracts";
-  const s = repath(
-    `FINDING: HIGH | proof-checks/b.sh | sh proof-checks/b.sh | ${claim}\nREVIEW: DONE`,
-    "proof-checks/b.sh",
-    SUBTRACT_CHECK,
-  );
-  const r = await direct(
-    children(reviewer({}, `FINDING: HIGH | a.ts | sh a.ts | ${claim}\nREVIEW: DONE`, withSession), [
-      (wt) => {
-        put(wt, "feature.ts", ADD);
-        return "fixed add";
-      },
-    ]),
-    { ...deps, continueSession: s.fn },
-    () => {},
-    () => {},
-    ON,
-  );
-  const reason = r.outcome?.reason ?? "";
-  assert(
-    r.outcome?.kind === "done" &&
-      /reaskPaths=1 repathed=1/.test(reason) &&
-      /proof fix: rounds=1 accepted=1 fixed=1/.test(reason) &&
-      r.children === 3,
-    `(Q4) the re-pathed blocking finding is fixed (${r.children}: ${reason || r.threw?.message})`,
   );
 }
 
@@ -259,7 +225,7 @@ const rooted = (line: (cwd: string) => string) => async (spec: DispatchSpec) => 
   );
 }
 
-// (Q11) a check FILE that names the scratch root (`cd <scratch>`), fix loop ON: unproven, no fixer.
+// (Q11) a check FILE that names the scratch root (`cd <scratch>`) is unproven.
 {
   const r = await direct(
     async (spec: DispatchSpec) => {
@@ -270,16 +236,14 @@ const rooted = (line: (cwd: string) => string) => async (spec: DispatchSpec) => 
     deps,
     () => {},
     () => {},
-    ON,
   );
   holds(assert, "Q11 rooted check file", r);
   const reason = r.outcome?.reason ?? "";
   assert(
     r.outcome?.kind === "done" &&
       /proven=0/.test(reason) &&
-      /HIGH unproven \(the check file names the scratch tree's absolute path/.test(reason) &&
-      !/proof fix:/.test(reason),
-    `(Q11) a check file naming the scratch root is unproven and fixes nothing (${reason})`,
+      /HIGH unproven \(the check file names the scratch tree's absolute path/.test(reason),
+    `(Q11) a check file naming the scratch root is unproven (${reason})`,
   );
 }
 

@@ -10,7 +10,7 @@
  * ci or land, which do not follow this review (#2751):
  *  - (C1) a reviewer that answers 20 min before the deadline has its checks run; 7 min before, none;
  *  - (C2) a child starts above the line, with its kill outside the allowance, and never at it;
- *  - (C3) the line is read again as the reviewer, and as a fixer, is sent;
+ *  - (C3) the line is read again as the reviewer is sent;
  *  - (C4) the classic review still stops at 23 min;
  *  - (C6) with the caps master switch off the deadline stops nothing, and says nothing;
  *  - (C7) a re-ask is armed from what the deadline leaves when it is sent, not from the reviewer's arm;
@@ -22,7 +22,7 @@ import path from "node:path";
 import { proofClock, proveFinding } from "../src/lean-direct-proof-review-checks.ts";
 import { defaultConfig } from "../src/lean/config.ts";
 import { stepBound } from "../src/lean/review-bound.ts";
-import { ADD, ISSUE, ON, children } from "./lib/lean-direct-proof-fix-fixture.ts";
+import { children } from "./lib/lean-direct-proof-fix-fixture.ts";
 import {
   REGRESSION_CHECK,
   SUBTRACT_CHECK,
@@ -115,7 +115,6 @@ function clockAt(marker: string) {
 
 const MIN = 60_000;
 const DEADLINE = 10 * 60 * MIN;
-const OFF = { PI_ENSEMBLE_LEAN_DIRECT_PROOF_FIX: "0" };
 const DEADLINE_CLAUSE = /the child stopped at the deadline, not its row/;
 type Ctx = Parameters<NonNullable<Parameters<typeof direct>[4]>>[0];
 /** A hand-moved clock: `left` is what the deadline still leaves. */
@@ -147,7 +146,6 @@ for (const left of [20, 7]) {
     {},
     undefined,
     c.on,
-    OFF,
   );
   invariants(assert, `C1 ${left} min`, r);
   const reason = r.outcome?.reason ?? "";
@@ -178,7 +176,6 @@ for (const [left, starts] of [
     {},
     undefined,
     handClock(left).on,
-    OFF,
   );
   const kill = (opts[0]?.childBoundMs ?? Number.NaN) + (opts[0]?.childBoundGraceMs ?? Number.NaN);
   assert(
@@ -201,113 +198,10 @@ for (const [left, starts] of [
     { exec: late((_, argv) => argv.includes("clone")) },
     undefined,
     c.on,
-    OFF,
   );
   assert(
     r.children === 0 && /^review incomplete: review STEP stopped/.test(r.outcome?.reason ?? ""),
     `(C3) no reviewer is sent past the line (${r.children}: ${r.outcome?.reason})`,
-  );
-  c.left = 9 * MIN;
-  const f = await direct(
-    children(reviewer(B, B_REPLY), [
-      (wt) => {
-        writeFileSync(path.join(wt, "feature.ts"), ADD);
-        return "fixed";
-      },
-    ]),
-    {
-      fetchIssueBody: async () => ISSUE,
-      exec: late((cwd, argv) => cwd.endsWith("/lean-7") && argv.includes("reset")),
-    },
-    undefined,
-    c.on,
-    ON,
-  );
-  assert(
-    f.children === 2 &&
-      !f.briefs.some((b) => b.cwd === f.wt) &&
-      /the loop ended: the fixer was not started: review STEP stopped: cycle deadline/.test(
-        f.outcome?.reason ?? "",
-      ),
-    `(C3) no fixer is sent past the line (${f.children}: ${f.outcome?.reason})`,
-  );
-  // The witness child is sent after the review's own trees: the line passes while its tree is readied,
-  // or while the refs are read just before it goes out.
-  for (const [when, hit] of [
-    [
-      "its tree",
-      (cwd: string, argv: string[]) => cwd.includes("-proof-") && argv.includes("reset"),
-    ],
-    ["its refs", (_: string, argv: string[]) => argv.includes("ls-remote")],
-  ] as const) {
-    c.left = 9 * MIN;
-    let reviewed = false;
-    const w = await direct(
-      children(async (spec) => {
-        reviewed = true;
-        return reviewer(B, B_REPLY)(spec);
-      }, []),
-      {
-        fetchIssueBody: async () => ISSUE,
-        // Past the checks' own resets and ref reads: only the witness ask is left to trip it.
-        exec: (() => {
-          let n = 0;
-          return late((cwd, argv) => reviewed && hit(cwd, argv) && ++n === 3);
-        })(),
-      },
-      undefined,
-      c.on,
-      ON,
-    );
-    assert(
-      w.children === 1 &&
-        /UNFIXED, no witness .*the witness child was not started: review STEP stopped: cycle deadline/.test(
-          w.outcome?.reason ?? "",
-        ),
-      `(C3) no witness child is sent past the line, ${when} (${w.children}: ${w.outcome?.reason})`,
-    );
-  }
-}
-
-// (C3) time spent on the refs just before a child goes out is off its bound.
-{
-  const c = handClock(60 * MIN);
-  const bounds: (number | undefined)[] = [];
-  const real = depsWith({}).exec;
-  let reviewed = false;
-  let reads = 0;
-  const kids = children(
-    async (spec) => {
-      reviewed = true;
-      return reviewer(B, B_REPLY)(spec);
-    },
-    [() => ""],
-  );
-  await direct(
-    async (spec, o) => {
-      bounds.push(o?.childBoundMs);
-      return kids(spec, o);
-    },
-    {
-      fetchIssueBody: async () => ISSUE,
-      exec: ((cmd, o) => {
-        // Reads 1 and 2 are the review's own; 3 is the witness child's, 6 the first fixer's.
-        if (reviewed && (o?.argv ?? []).includes("ls-remote")) {
-          reads++;
-          if (reads === 3) c.left = 30 * MIN;
-          if (reads === 6) c.left = 20 * MIN;
-        }
-        return real(cmd, o);
-      }) as typeof real,
-    },
-    undefined,
-    c.on,
-    ON,
-  );
-  assert(
-    (bounds[1] ?? Number.POSITIVE_INFINITY) <= 12 * MIN &&
-      (bounds[2] ?? Number.POSITIVE_INFINITY) <= 11 * MIN,
-    `(C3) the witness child and the fixer are armed as they are sent (${bounds.join(", ")})`,
   );
 }
 
@@ -341,7 +235,7 @@ for (const [left, starts] of [
       { loadConfig: async () => cfg },
       undefined,
       handClock(33 * MIN).on,
-      { ...OFF, ...env },
+      env,
     );
   };
   const clamped = await reviewed({});
@@ -370,35 +264,18 @@ for (const [left, starts] of [
       { continueSession: s.fn },
       undefined,
       handClock(33 * MIN).on,
-      { ...OFF, ...env },
+      env,
     );
     assert(
       DEADLINE_CLAUSE.test(r.outcome?.reason ?? "") === named,
       `(C5) a re-ask ${named ? "the deadline" : "an operator's bound"} ended (${r.outcome?.reason})`,
     );
   }
-  const f = await direct(
-    async (spec, o) =>
-      /-proof-/.test(spec.cwd as string)
-        ? children(reviewer(B, B_REPLY), [])(spec)
-        : killed(25 * MIN, o?.childBoundMs),
-    {},
-    undefined,
-    handClock(33 * MIN).on,
-    ON,
-  );
-  assert(
-    f.outcome?.kind === "done" &&
-      /round 1 rejected: review stopped: minutes budget/.test(f.outcome?.reason ?? "") &&
-      DEADLINE_CLAUSE.test(f.outcome?.reason ?? ""),
-    `(C5) a fixer the deadline ended (${f.outcome?.kind}: ${f.outcome?.reason})`,
-  );
 }
 
 // (C6) PI_ENSEMBLE_DISPATCH_CAPS=0: the review runs, as the classic step does.
 {
   const r = await direct(reviewer(A, A_REPLY), {}, undefined, handClock(7 * MIN).on, {
-    ...OFF,
     PI_ENSEMBLE_DISPATCH_CAPS: "0",
   });
   assert(
@@ -422,7 +299,6 @@ for (const [left, starts] of [
     { continueSession: s.fn },
     undefined,
     c.on,
-    OFF,
   );
   const bound = s.asks[0]?.boundMs ?? Number.POSITIVE_INFINITY;
   assert(

@@ -10,22 +10,13 @@
  *  - (R1) a failed re-ask records the first reply's grammar-valid findings as `not-checked`, with
  *    the check text the reviewer wrote; (R2) a tracked path's text is never read;
  *  - (V1) a check red at the head whose base run is unreadable is `proven-base-unrunnable`;
- *  - (F1) two findings on one check with different commands are each run and keep their own readings;
- *  - (L1) a round whose scratch tree cannot be laid is recorded `lay-failed`.
  */
 import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { execp } from "../src/exec.ts";
-import { put } from "./lib/lean-build-fixture.ts";
-import {
-  ADD,
-  B_FINDING,
-  GUARD_CHECK,
-  ISSUE,
-  ON,
-  children,
-} from "./lib/lean-direct-proof-fix-fixture.ts";
+
+import { ISSUE } from "./lib/lean-direct-proof-fix-fixture.ts";
 import {
   REGRESSION_CHECK,
   SUBTRACT_CHECK,
@@ -213,69 +204,6 @@ function refuseReset(n: number): ReviewDeps["exec"] {
       u.headRuns.length === 3 &&
       /HIGH unproven \(red at head;/.test(r.outcome?.reason ?? ""),
     `(V1) the base-unrunnable verdict matches the disclosure (${JSON.stringify(u)})`,
-  );
-}
-
-// (F1) two findings on one guard check: each command is run, and each reading is its finding's.
-{
-  const g1 = "FINDING: LOW | proof-checks/g.sh | sh proof-checks/g.sh | a is 2";
-  const g2 = "FINDING: LOW | proof-checks/g.sh | sh proof-checks/g.sh && true | a is still 2";
-  const r = await direct(
-    children(
-      reviewer(
-        { ...B, "proof-checks/g.sh": GUARD_CHECK },
-        `${B_FINDING}\n${g1}\n${g2}\nREVIEW: DONE`,
-      ),
-      [
-        (wt) => {
-          put(wt, "feature.ts", ADD);
-          return "fixed add";
-        },
-      ],
-    ),
-    deps,
-    () => {},
-    () => {},
-    ON,
-  );
-  const recs = records(r.repoRoot);
-  const first = recs.find((x) => x.claim === "a is 2");
-  const second = recs.find((x) => x.claim === "a is still 2");
-  assert(
-    /accepted=1/.test(r.outcome?.reason ?? "") &&
-      first?.fixRounds.map((x) => x.round).join(",") === "0,1" &&
-      second?.command === "sh proof-checks/g.sh && true" &&
-      second.fixRounds.map((x) => x.round).join(",") === "0,1",
-    `(F1) fix rounds are kept per finding (${JSON.stringify(recs.map((x) => [x.claim, x.fixRounds.length]))})`,
-  );
-}
-
-// (L1) the guard reading cannot lay the scratch tree: that round is recorded `lay-failed`.
-{
-  const r = await direct(
-    children(
-      reviewer(
-        { ...B, "proof-checks/g.sh": GUARD_CHECK },
-        `${B_FINDING}\nFINDING: LOW | proof-checks/g.sh | sh proof-checks/g.sh | a is 2\nREVIEW: DONE`,
-      ),
-      [],
-    ),
-    { ...deps, exec: refuseReset(2) },
-    () => {},
-    () => {},
-    ON,
-  );
-  const g = byCheck(records(r.repoRoot), "proof-checks/g.sh");
-  const round = g?.fixRounds[0];
-  assert(
-    /the guards could not be read: the scratch tree could not be put at/.test(
-      r.outcome?.reason ?? "",
-    ) &&
-      g?.fixRounds.length === 1 &&
-      round?.round === 0 &&
-      round.state === "lay-failed" &&
-      round.runs.length === 0,
-    `(L1) a round that could not be laid is recorded (${r.outcome?.reason ?? r.threw?.message}; ${JSON.stringify(g?.fixRounds)})`,
   );
 }
 

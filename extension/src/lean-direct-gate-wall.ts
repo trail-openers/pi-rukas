@@ -65,7 +65,7 @@ export interface GateClock {
  * The gate's clock: the tighter of the operator's wall and the host deadline less the handoff
  * allowance and `reserveMs`. The `direct` step passes {@link directGateReserveMs}, so a cut gate still
  * leaves publish and review their room (the engine starts no step inside the allowance alone); a
- * proof-fix round's gate, already inside review, passes 0.
+ * gate already inside review, the adoption's, passes 0.
  */
 export function gateClock(
   deadlineMs: number | undefined,

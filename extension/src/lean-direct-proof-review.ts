@@ -1,6 +1,6 @@
 /**
  * lean-direct-proof-review — on a direct-only run, `review` is ONE test-grounded reviewer whose
- * checks the driver runs. The review itself only discloses; what it proves may go to a fix loop.
+ * checks the driver runs. The review itself only discloses.
  *
  * The review is one reviewer child that writes and runs its own checks, not a panel of text-only lenses:
  * a text-only panel ran no code and cost far more than it caught. On a direct-only run the review is:
@@ -14,7 +14,7 @@
  *     head with only the checks laid back on top;
  *  3. a verdict that itself only DISCLOSES: a mechanical check cannot tell a regression from a change
  *     the issue asked for (an "old behaviour" check is green at the base and red at the head either
- *     way), so a regression is handed to the fix loop below, whose fixer may dispute it. A completed
+ *     way), so a regression is reported for a human to judge. A completed
  *     review is `done` with every finding disclosed on the reason, proven or not, with why; an
  *     unreadable reply, a failed child, a budget or clock stop, or a moved ref is `review
  *     incomplete`, an `error` with a non-empty `reason` — never `done`. An unreadable reply is
@@ -35,10 +35,8 @@
  * on every arm; nothing it holds reaches the branch. Off (`"0"`), `review` runs as before. Only `"0"`
  * turns it off; read when the review step starts.
  *
- * A completed review's proven HIGH/CRITICAL regressions then go to the progress-bounded fix loop
- * (`lean-direct-proof-fix.ts`, `PI_ENSEMBLE_LEAN_DIRECT_PROOF_FIX`), which the shipped default leaves
- * off: with the switch not at `"1"`, or with nothing blocking, the record is the disclose-only one
- * above.
+ * A completed review is disclose-only: its proven HIGH/CRITICAL regressions are reported and the head
+ * is never moved.
  */
 import { preChildReads } from "./lean-direct-adopt-gate.ts";
 import { type ProofFacts, proofReviewRange } from "./lean-direct-certificate-read.ts";
@@ -48,8 +46,7 @@ import {
   budgetStopped,
   failedChild,
 } from "./lean-direct-proof-bound.ts";
-import { directProofClock, unlessStopped } from "./lean-direct-proof-clock.ts";
-import { blockingOf, leanDirectProofFixEnabled, proofFixLoop } from "./lean-direct-proof-fix.ts";
+import { directProofClock } from "./lean-direct-proof-clock.ts";
 import { ProofEvidence } from "./lean-direct-proof-record.ts";
 import {
   newProofReviewState,
@@ -212,8 +209,7 @@ export async function directProofReview(
           writeFence: fixWriteFence(scratch, repoRoot, issue),
           // #2969 — the seat, not the role: this child IS a reviewer, dispatched under
           // `developer` only because it must write its proof checks. This one flag is what puts
-          // it under the repeated-message bound (#2943); the fixer and the witness dispatch
-          // without it and stay unbounded.
+          // it under the repeated-message bound (#2943); no other child the step dispatches has it.
           reviewerSeat: true,
           ...arms,
         },
@@ -224,8 +220,8 @@ export async function directProofReview(
         rows,
       );
     }
-    // Billed under its own label: the seat is a developer child so it can write its checks, but a
-    // reader counting fixer rows as "a fix wave ran" must not count this one.
+    // Billed under its own label: the seat is a developer child so it can write its checks, so a
+    // reader counting developer rows as the direct builder's must not count this one.
     // #3017 AC2 — `dispatchUsageRow` reads `ok`/`killCause`, so the row of a child the inactivity
     // bound ended already carries `ok: false` and the kill attribution: nothing here fabricates a
     // green row for a child the supervisor killed.
@@ -295,8 +291,7 @@ export async function directProofReview(
       // clause and the salvaged count on it. `facts.complete` is set only at the end of the review
       // — never here — so the certificate still raises `review-incomplete` and the host's answer
       // (`reviewComplete`) stays false, exactly as it was for these reviews.
-      // Every salvaged verdict is `notRun`, so nothing here can prove a regression or satisfy a
-      // witness. A salvage with nothing grammar-valid in it is today's `incomplete`, unchanged —
+      // Every salvaged verdict is `notRun`, so nothing here can prove a regression. A salvage with nothing grammar-valid in it is today's `incomplete`, unchanged —
       // the kept COUNT decides, not the disclosure's row list (which is clipped, and a clip is a
       // rule about display), so an all-invalid reply stays an error with its SKIPPED rows. So is
       // every bound the decision excludes (`boundEndIsDone`): a budget breach stays a breach.
@@ -453,36 +448,10 @@ export async function directProofReview(
     if (afterChecks !== undefined) return incomplete(afterChecks);
     // A stop is incomplete and fixes nothing; what was proven before it rides the reason either way.
     if (run.stop !== undefined) return incomplete(run.stop);
-    // #2751: proven HIGH/CRITICAL regressions are fixed in a progress-bounded loop. Nothing blocking,
-    // or the switch at "0", is the disclose-only record byte for byte.
-    const fix =
-      leanDirectProofFixEnabled() && blockingOf(state.judged).length > 0
-        ? await proofFixLoop({
-            ctx,
-            // The loop reads the stop before it readies the worktree; this reads it as a fixer is sent.
-            deps: { ...deps, dispatch: unlessStopped(stopped, deps.dispatch) },
-            arm,
-            config,
-            issueBody,
-            branch,
-            head,
-            scratch,
-            checks,
-            judged: state.judged,
-            env,
-            stopped,
-            rows,
-            gate: directVerify,
-            evidence: state.evidence,
-          })
-        : undefined;
-    facts.fix = fix?.facts;
-    if (fix?.incomplete !== undefined) facts.refMoved = true; // the only thing the loop calls incomplete
-    if (fix?.incomplete !== undefined) return incomplete(`${fix.incomplete}; ${fix.summary}`);
     facts.complete = true;
     return {
       kind: "done",
-      reason: `direct proof review at ${head.slice(0, 12)}, ${fix === undefined ? `disclose-only${ended()}:` : `${fix.summary}${ended()};`} ${numbers()}${tail()}`,
+      reason: `direct proof review at ${head.slice(0, 12)}, disclose-only${ended()}: ${numbers()}${tail()}`,
       ...counts(),
       ...cost(),
     };

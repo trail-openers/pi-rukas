@@ -376,7 +376,7 @@ await windows(3, 2, () => {
   assert(r.ok === true, "(W10) the child still reads as an ordinary end, not a kill");
 });
 
-// (W11) #2969 AC1 / AC4 arm (b) — the flag belongs to ONE dispatch. The fixer and the witness of
+// (W11) #2969 AC1 / AC4 arm (b) — the flag belongs to ONE dispatch. The other developer children of
 // the same step carry the same role and none of the flag, and stay outside the bound entirely.
 await windows(1, 1, () => {
   for (const role of ["developer", FIXER_ROLE]) {

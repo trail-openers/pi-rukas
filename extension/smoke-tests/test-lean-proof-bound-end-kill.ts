@@ -3,13 +3,9 @@
  * smoke-tests/test-lean-proof-bound-end-kill — what an ENDED proof reviewer keeps when its end
  * arrived AS A KILL, the shape the bound-end arm could not see at all.
  *
- * A run bound (`inactivity`, `token-budget`, …) ends the child through the supervisor's kill, so
- * `failedByKill` set `killCause` and collapsed `ok` while `applyRunBoundPartial` stamped the bound
- * record on the SAME result. The step read the failure guard FIRST and returned its incomplete
- * before the salvage ran: the reviewer's last words held grammar-valid findings and the step still
- * said `findings=0`. Every existing bound-end row drove an `ok:true` result with a hand-written
- * bound record, a shape a real silence kill never produces — so the arm's `inactivity` member was
- * dead code against the live spawn and no row noticed.
+ * A run bound (`inactivity`, `token-budget`, …) ends the child through the supervisor's kill: `killCause`
+ * is set, `ok` is false and the bound record is on the SAME result. The findings the reviewer had already
+ * written must still be kept.
  *
  * The rows here differ from those in two ways, and both are the point:
  *
@@ -216,7 +212,9 @@ try {
       `(K1) the reason attributes the end to the kill cause (${reason.slice(0, 160)})`,
     );
     assert(
-      /DISCLOSED: HIGH unproven \(ended by the inactivity bound before its check ran\)/.test(reason),
+      /DISCLOSED: HIGH unproven \(ended by the inactivity bound before its check ran\)/.test(
+        reason,
+      ),
       `(K1) and the kept finding is disclosed on the reason (${reason.slice(-220)})`,
     );
     assert(
@@ -257,8 +255,7 @@ try {
       return result({ role: "developer", text: `${FINDING}\nREVIEW: DONE` });
     });
     assert(
-      genuine.outcome?.kind === "done" &&
-        !/UNVERIFIED-CHECKS/.test(genuine.outcome.reason ?? ""),
+      genuine.outcome?.kind === "done" && !/UNVERIFIED-CHECKS/.test(genuine.outcome.reason ?? ""),
       `(K2) a review that RAN its checks carries no UNVERIFIED-CHECKS clause (${genuine.outcome?.kind}: ${(genuine.outcome?.reason ?? genuine.threw?.message ?? "").slice(-160)})`,
     );
   }
@@ -278,8 +275,7 @@ try {
       `(K3) a killed reviewer that filed nothing hands back with no findings (${r.outcome?.kind}, ${String(r.outcome?.findings)})`,
     );
     assert(
-      /the proof reviewer failed \(inactivity\)/.test(reason) &&
-        /findings=0/.test(reason),
+      /the proof reviewer failed \(inactivity\)/.test(reason) && /findings=0/.test(reason),
       `(K3) the handback names the cause and states no findings (${reason.slice(0, 220)})`,
     );
     assert(
@@ -287,8 +283,7 @@ try {
       // message, which is where `boundClause` lands when the failed arm writes it.
       (r.outcome?.message ?? "").includes(
         `bound=inactivity turns=${String(SUPERVISOR_USAGE.turns)} tokens=${String(SUPERVISOR_USAGE.tokens)}`,
-      ) &&
-        !/said="/.test(r.outcome?.message ?? ""),
+      ) && !/said="/.test(r.outcome?.message ?? ""),
       `(K3) and the reason carries the BOUND's own counters, not the dispatch's totals, with no quote (${r.outcome?.message})`,
     );
     assert(
@@ -410,7 +405,13 @@ try {
       { errorStop: { reason: "error", message: "the provider refused the prompt" } },
     ] satisfies readonly Partial<DispatchResult>[]) {
       const tag = over.killCause ?? "errorStop";
-      const e = result({ role: "developer", text: KILLED_REPLY, ok: false, exitCode: null, ...over });
+      const e = result({
+        role: "developer",
+        text: KILLED_REPLY,
+        ok: false,
+        exitCode: null,
+        ...over,
+      });
       const rr = await stepOver(e);
       const why = over.errorStop?.message ?? tag;
       assert(
@@ -447,7 +448,7 @@ try {
       `(K5) and the ended review kept the finding it filed (${String(premise.outcome?.findings)}, ${JSON.stringify(premise.outcome?.directSalvage)})`,
     );
     // Every verdict the salvage states is never-run — the shape that keeps a kept finding from
-    // certifying or triggering the fix loop, read off the same reader over a killed result.
+    // certifying, read off the same reader over a killed result.
     const kept = await keepBoundEndFindings(depsWith({}), {
       scratch: premise.wt,
       head: premise.head,
@@ -463,9 +464,28 @@ try {
       "(K5) every kept verdict is never-run, so it can certify nothing",
     );
     const steps: Step[] = [
-      { key: "7:direct:0", state: "direct", startedAt: 1, outcome: { kind: "delivered", directHead: premise.head } },
-      { key: "7:publish:0", state: "publish", startedAt: 2, outcome: { kind: "ok", publishedHead: premise.head, prUrl: "https://example.invalid/pull/1" } },
-      { key: "7:review:0", state: "review", startedAt: 3, outcome: { kind: "done", reason: "x", directSalvage: kept.rows } },
+      {
+        key: "7:direct:0",
+        state: "direct",
+        startedAt: 1,
+        outcome: { kind: "delivered", directHead: premise.head },
+      },
+      {
+        key: "7:publish:0",
+        state: "publish",
+        startedAt: 2,
+        outcome: {
+          kind: "ok",
+          publishedHead: premise.head,
+          prUrl: "https://example.invalid/pull/1",
+        },
+      },
+      {
+        key: "7:review:0",
+        state: "review",
+        startedAt: 3,
+        outcome: { kind: "done", reason: "x", directSalvage: kept.rows },
+      },
     ];
     assert(
       reviewCompleteOf(steps) === false,

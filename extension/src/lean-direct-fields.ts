@@ -190,7 +190,7 @@ export function isDirectHead(value: unknown): value is string {
  */
 export interface DirectMoved {
   head: string;
-  /** The fix loop's own gate reading, when it was taken at `head`. */
+  /** A gate reading taken at `head`, when a run recorded one (states from the removed fix loop may carry it). */
   gate?: DirectVerifyRecord["verdict"];
 }
 

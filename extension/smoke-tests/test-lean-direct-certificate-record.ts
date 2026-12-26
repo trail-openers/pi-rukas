@@ -5,8 +5,8 @@
  *    withholds and never reaches the certificate; a full roster is read by its numbers;
  *  - (E) the certificate made in the run is the one made from the same record saved and loaded, and it
  *    loads back as it was written; a record the loader refuses has nothing to compare with, and withholds;
- *  - (F) the fix loop's own reading is held to the same rule;
- *  - (O) `PI_ENSEMBLE_LEAN_DIRECT_CERTIFY=0` withholds, for the direct reading and the loop's.
+ *  - (F) the direct gate reading is held to the same rule;
+ *  - (O) `PI_ENSEMBLE_LEAN_DIRECT_CERTIFY=0` withholds, for the direct reading.
  */
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -57,8 +57,8 @@ const stepsOf = (record: object): Step[] =>
   ) as Step[];
 
 /** The certificate over `steps`; the two git reads answer the delivered head and an empty range. */
-const gather = (steps: Step[], fix?: ProofFacts["fix"]) => {
-  const head = fix?.head ?? X;
+const gather = (steps: Step[]) => {
+  const head = X;
   const facts: ProofFacts = {
     head: X,
     issueBody: body,
@@ -66,7 +66,6 @@ const gather = (steps: Step[], fix?: ProofFacts["fix"]) => {
     origin: X,
     judged: [],
     complete: true,
-    ...(fix === undefined ? {} : { fix }),
   };
   return gatherCertificate(
     { ...ctxFor(root, X, "lean/issue-7"), steps },
@@ -143,39 +142,26 @@ for (const [what, record, causes, load] of ROWS) {
     );
 }
 
-// (F) and (O): a moved head, whose direct sha differs whatever the loop read.
-const loop = (gate: object): ProofFacts["fix"] => ({
-  head: Y,
-  remaining: 0,
-  unfixed: 0,
-  disputed: 0,
-  witnesses: 1,
-  origin: Y,
-  ...{ gate: gate as NonNullable<NonNullable<ProofFacts["fix"]>["gate"]> },
-});
-const AT_Y = { ...GREEN, verifiedHead: Y };
+// (F) the direct gate reading is held to the rules whatever it says: a reading that cannot be read, or whose
+// counts are impossible, withholds the head.
+const AT_X = { ...GREEN, verifiedHead: X };
 for (const [what, gate, causes] of [
-  ["a clean reading", AT_Y, "shas-differ"],
+  ["a clean reading", AT_X, ""],
   [
     "seconds that are NaN",
-    { ...AT_Y, legSeconds: { full: Number.NaN } },
-    "gate-unreadable,roster-missing,command-criterion-not-passed,sha-unread,shas-differ",
+    { ...AT_X, legSeconds: { full: Number.NaN } },
+    "gate-unreadable,roster-missing,command-criterion-not-passed,sha-unread",
   ],
-  ["a negative total", { ...AT_Y, roster: { total: -3 } }, "roster-missing,shas-differ"],
+  ["a negative total", { ...AT_X, roster: { total: -3 } }, "roster-missing"],
 ] as const) {
-  const c = await gather(stepsOf(GREEN), loop(gate));
-  assert(c.causes.join() === causes, `(F) the loop's ${what}: ${causes} (${c.causes.join()})`);
+  const c = await gather(stepsOf(gate));
+  assert(c.causes.join() === causes, `(F) the direct ${what}: ${causes} (${c.causes.join()})`);
 }
 await withEnv({ PI_ENSEMBLE_LEAN_DIRECT_CERTIFY: "0" }, async () => {
   const direct = await gather(stepsOf(GREEN));
   assert(
     direct.causes.join() === "certify-switched-off" && !direct.certified.unprovenDisclosed,
     `(O) a direct green that may not certify is no certificate (${direct.causes.join()})`,
-  );
-  const moved = await gather(stepsOf(GREEN), loop(AT_Y));
-  assert(
-    moved.causes.join() === "certify-switched-off,shas-differ",
-    `(O) nor is the loop's (${moved.causes.join()})`,
   );
 });
 
