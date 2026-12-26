@@ -15,8 +15,14 @@
  * neither case does a round push, bill a second round, or cost the head.
  */
 import { BROKEN, REPAIRED, driveGate } from "./lib/lean-direct-gate-driver.ts";
+import { DIRECT_GATE_FIX_ROUNDS } from "../src/lean-direct-step.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import { cleanupRoots } from "./lib/lean-review-fixtures.ts";
+
+/** The children an attempt buys: the first and the finisher. */
+const ATTEMPT_CHILDREN = 2;
+/** The children an attempt buys when a red buys its fix round: the attempt's, then the round's seat. */
+const WITH_ROUND = ATTEMPT_CHILDREN + DIRECT_GATE_FIX_ROUNDS;
 
 const { assert, failures } = makeAssert();
 
@@ -27,24 +33,24 @@ const { assert, failures } = makeAssert();
   // carried while deciding was the roster's own red (asserted on the brief the seat was handed).
   const r = await driveGate({ turns: [{ writes: REPAIRED }] });
   assert(r.kind === "delivered", "the head ships whatever the round achieves");
-  assert(r.dispatches === 2, "the attempt, then the one round the red bought");
-  assert(r.prompts.length === 2, "a second brief went out");
+  assert(r.dispatches === WITH_ROUND, "the attempt, then the one round the red bought");
+  assert(r.prompts.length === WITH_ROUND, "a second brief went out");
   assert(
     r.newlyFailing === undefined,
     `(1) the record that ships is the GREEN re-gate's, which names nothing (${JSON.stringify(r.newlyFailing)})`,
   );
   assert(
     /project roster: project tests that passed at the base commit now fail/.test(
-      r.prompts[1] ?? "",
+      r.prompts[ATTEMPT_CHILDREN] ?? "",
     ),
     "the seat was told the roster's own newly-failing sentence",
   );
   assert(
-    new Set(r.prompts.map((p) => p.slice(0, 40))).size === 2,
-    "the round's brief is not the attempt's brief repeated",
+    !r.prompts.slice(0, ATTEMPT_CHILDREN).includes(r.prompts[ATTEMPT_CHILDREN] ?? ""),
+    "the round's brief is not any of the attempt's briefs repeated",
   );
   assert(
-    /fixing the direct build of issue/.test(r.prompts[1] ?? ""),
+    /fixing the direct build of issue/.test(r.prompts[ATTEMPT_CHILDREN] ?? ""),
     "the round is briefed as a fix, on the same worktree",
   );
   console.log(
@@ -56,9 +62,9 @@ const { assert, failures } = makeAssert();
 {
   // The seat answers and leaves the marker standing — the round was bought, and it did not help.
   const r = await driveGate({ turns: [{ writes: BROKEN }] });
-  assert(r.dispatches === 2, "the bound is one round, however unhelpful it was");
+  assert(r.dispatches === WITH_ROUND, "the bound is one round, however unhelpful it was");
   assert(r.kind === "delivered", "the head still ships, disclosed as red");
-  assert(r.prompts.length === 2, "no second brief followed the unhelpful round");
+  assert(r.prompts.length === WITH_ROUND, "no second brief followed the unhelpful round");
   console.log("  ✓ a round that did not help is not followed by a second");
 }
 
@@ -81,8 +87,8 @@ const { assert, failures } = makeAssert();
     r.newlyFailing === undefined,
     `a red the roster cannot name names no own-change test (${JSON.stringify(r.newlyFailing)})`,
   );
-  assert(r.dispatches === 1, "a red with no own-change set buys no round");
-  assert(r.prompts.length === 1, "no second brief was sent");
+  assert(r.dispatches === ATTEMPT_CHILDREN, "a red with no own-change set buys no round");
+  assert(r.prompts.length === ATTEMPT_CHILDREN, "no second brief was sent");
   console.log("  ✓ a red the roster cannot name buys nobody and the head ships unchanged");
 }
 

@@ -14,19 +14,21 @@
 import { directTestFileProblem } from "../src/lean-direct-fold.ts";
 import { directDeps, directOutcome } from "../src/lean-direct-handler.ts";
 import type { DirectStepDeps } from "../src/lean-direct-step.ts";
+import { DIRECT_FINISHER_LEAD } from "../src/lean-direct-prompt.ts";
 import type { HandlerCtx } from "../src/lean/engine.ts";
-import { ensureSpecifyWorktreeWithProvision } from "../src/lean/specify-tree.ts";
-import { withEnv } from "./lib/env-scope.ts";
+import {
+  ensureSpecifyWorktreeWithProvision,
+  specifyWorktreePath,
+} from "../src/lean/specify-tree.ts";
 import { FRESH_SPEC_BODY, FRESH_SRC_REL, put } from "./lib/lean-direct-fresh.ts";
 import { gitExec, spawnGit } from "./lib/lean-direct-git.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import { fakeGhDir, originRepo, withStubForge } from "./lib/lean-seed-fixtures.ts";
 
 const { assert, failures } = makeAssert();
-const SWITCH = "PI_ENSEMBLE_LEAN_DIRECT_COMPLETE_FIX";
 
 // ── Part 1: the rule.
-/** Documents the release reverted by name on both arms; the complete-fix arm keeps them. */
+/** Documents the names the fold reverts. */
 const KEPT = [
   "docs/audit-spec.md",
   "docs/spec-agent-surface-baseline.md",
@@ -82,7 +84,7 @@ const REVERTED = [
   "docs/audit-spec.txt",
   "test-notes.txt",
 ];
-/** Reverted by the release only on the complete-fix arm (the directory rule), and still so. */
+/** Reverted by the directory rule. */
 const REVERTED_ON = [
   "specs/login.md",
   "specs/a.md",
@@ -96,55 +98,53 @@ const REVERTED_ON = [
   // A test-support name is one, a document's place or not.
   "docs/login.cy.md",
 ];
-for (const arm of [undefined, "0"])
-  await withEnv({ [SWITCH]: arm }, async () => {
-    const on = arm === undefined;
-    // `testDir: "."` is the prefix of no repo-relative path, so only the glob and name rules judge.
-    for (const loc of [{}, { testDir: ".", testGlob: "test_*.py" }]) {
-      const at = `switch ${String(arm)}, ${JSON.stringify(loc)}`;
-      const reverted = (rel: string) => directTestFileProblem(rel, loc) !== undefined;
-      for (const rel of KEPT)
-        assert(reverted(rel) === !on, `(1) ${rel} is ${on ? "kept" : "reverted, as released"} (${at})`);
-      for (const rel of REVERTED) assert(reverted(rel), `(1) ${rel} is reverted (${at})`);
-      for (const rel of REVERTED_ON)
-        assert(reverted(rel) === on, `(1) ${rel} is judged as the release judged it (${at})`);
-      assert(!reverted("docs/guide/testing.md"), `(1) docs/guide/testing.md is kept (${at})`);
-      assert(!reverted("docs/specs/a.md"), `(1) docs/specs/a.md is kept (${at})`);
-    }
-    // The project's own location comes first, in a documentation directory too.
-    const prose = { testDir: "docs/cases", testGlob: "*-spec.md" };
-    assert(
-      directTestFileProblem("docs/cases/a.md", prose) === "inside the project's test directory",
-      `(1) a .md under the configured testDir is reverted (switch ${String(arm)})`,
-    );
-    // The pattern scopes to the configured directories: outside them a file is judged by name,
-    // never by the pattern — the document rule still exempts it on the complete-fix arm.
-    for (const loc of [prose, { testDir: ".", testGlob: "*-spec.md" }])
+{
+  // `testDir: "."` is the prefix of no repo-relative path, so only the glob and name rules judge.
+  for (const loc of [{}, { testDir: ".", testGlob: "test_*.py" }]) {
+    const reverted = (rel: string) => directTestFileProblem(rel, loc) !== undefined;
+    for (const rel of KEPT) assert(!reverted(rel), `(1) ${rel} is kept (${JSON.stringify(loc)})`);
+    for (const rel of REVERTED)
+      assert(reverted(rel), `(1) ${rel} is reverted (${JSON.stringify(loc)})`);
+    for (const rel of REVERTED_ON)
       assert(
-        directTestFileProblem("docs/audit-spec.md", loc) ===
-          (on ? undefined : "its name reads as a test file"),
-        `(1) a .md the testGlob matches OUTSIDE the test dirs is judged by name, not pattern (${JSON.stringify(loc)}, ${String(arm)})`,
+        reverted(rel),
+        `(1) ${rel} is reverted by the directory rule (${JSON.stringify(loc)})`,
       );
-    // Inside the directories the pattern still answers, including in a package root the
-    // directory rule exempts.
+    assert(!reverted("docs/guide/testing.md"), "(1) docs/guide/testing.md is kept");
+    assert(!reverted("docs/specs/a.md"), "(1) docs/specs/a.md is kept");
+  }
+  // The project's own location comes first, in a documentation directory too.
+  const prose = { testDir: "docs/cases", testGlob: "*-spec.md" };
+  assert(
+    directTestFileProblem("docs/cases/a.md", prose) === "inside the project's test directory",
+    "(1) a .md under the configured testDir is reverted",
+  );
+  // The pattern scopes to the configured directories: outside them a file is judged by name, never by
+  // the pattern — the document rule still exempts it.
+  for (const loc of [prose, { testDir: ".", testGlob: "*-spec.md" }])
     assert(
-      directTestFileProblem("docs/cases/audit-spec.md", prose) ===
-        "inside the project's test directory",
-      `(1) a .md matching the testGlob inside the test dir is reverted (${String(arm)})`,
+      directTestFileProblem("docs/audit-spec.md", loc) === undefined,
+      `(1) a .md the testGlob matches OUTSIDE the test dirs is judged by name, not pattern (${JSON.stringify(loc)})`,
     );
-    assert(
-      directTestFileProblem("docs/cases/audit-spec.md", prose, ["docs/cases"]) ===
-        "matches the project's test name pattern",
-      `(1) in a package-root testDir the pattern still judges (${String(arm)})`,
-    );
-    // A testDir that is also a source package root skips the directory answer, never the name rule.
-    assert(
-      directTestFileProblem("docs/audit-spec.md", { testDir: "docs", testGlob: "*.test.ts" }, [
-        "docs",
-      ]) !== undefined,
-      `(1) a document in a package-root testDir is judged by name (switch ${String(arm)})`,
-    );
-  });
+  // Inside the directories the pattern still answers, including in a package root the directory rule exempts.
+  assert(
+    directTestFileProblem("docs/cases/audit-spec.md", prose) ===
+      "inside the project's test directory",
+    "(1) a .md matching the testGlob inside the test dir is reverted",
+  );
+  assert(
+    directTestFileProblem("docs/cases/audit-spec.md", prose, ["docs/cases"]) ===
+      "matches the project's test name pattern",
+    "(1) in a package-root testDir the pattern still judges",
+  );
+  // A testDir that is also a source package root skips the directory answer, never the name rule.
+  assert(
+    directTestFileProblem("docs/audit-spec.md", { testDir: "docs", testGlob: "*.test.ts" }, [
+      "docs",
+    ]) !== undefined,
+    "(1) a document in a package-root testDir is judged by name",
+  );
+}
 
 // ── Part 2: the direct step, through the real fold.
 const ISSUE = 2779;
@@ -211,8 +211,12 @@ async function runWriting(
     exec: exec as never,
     ensureTree: (o) => ensureSpecifyWorktreeWithProvision(exec as never, o) as never,
     dispatch: (async (spec) => {
-      put(spec.cwd as string, rel, "# Audit\n\nProse.\n");
-      then(spec.cwd as string);
+      // The first child writes; the finisher, which takes over its tree, changes nothing here.
+      if (!spec.prompt.includes(DIRECT_FINISHER_LEAD)) {
+        put(spec.cwd as string, rel, "# Audit\n\nProse.\n");
+        // The history rewrite is the step's own seat's: only the run's tree is the run's branch.
+        if (spec.cwd === specifyWorktreePath(repoRoot, ISSUE)) then(spec.cwd as string);
+      }
       return {
         role: spec.role,
         ok: true,
@@ -231,22 +235,40 @@ async function runWriting(
       outcome.kind === "delivered"
         ? spawnGit(repoRoot, "diff", "--name-only", base, String(outcome.directHead))
         : "";
-    const ahead = spawnGit(repoRoot, "rev-list", "--count", `lean/issue-${String(ISSUE)}`, "--not", base);
+    const ahead = spawnGit(
+      repoRoot,
+      "rev-list",
+      "--count",
+      `lean/issue-${String(ISSUE)}`,
+      "--not",
+      base,
+    );
     return { kind: outcome.kind, files, ahead };
   } finally {
     repository.dispose();
   }
 }
 
-await withEnv({ [SWITCH]: undefined }, async () => {
-  for (const rel of ["docs/audit-spec.md", "docs/test_plan.md", "packages/a/docs/test-plan.md", "SPEC.md"]) {
+{
+  for (const rel of [
+    "docs/audit-spec.md",
+    "docs/test_plan.md",
+    "packages/a/docs/test-plan.md",
+    "SPEC.md",
+  ]) {
     const got = await runWriting(rel);
-    assert(got.kind === "delivered", `(2) a run whose only change is ${rel} delivers (${got.kind})`);
+    assert(
+      got.kind === "delivered",
+      `(2) a run whose only change is ${rel} delivers (${got.kind})`,
+    );
     assert(got.files === rel, `(2) and the head holds exactly that file (${got.files})`);
   }
   for (const rel of ["tests/x.md", "__tests__/note.md", "packages/a/docs/fixtures/audit-spec.md"]) {
     const got = await runWriting(rel);
-    assert(got.kind === "fell-through", `(2) a run that wrote only ${rel} ships nothing (${got.kind})`);
+    assert(
+      got.kind === "fell-through",
+      `(2) a run that wrote only ${rel} ships nothing (${got.kind})`,
+    );
   }
   // A seat that rewrites history cannot be folded. Its commits must not outlive the attempt: a ticket that
   // `specify` then refuses would make the next start refuse too (`lean-refused-tree.ts`).
@@ -267,7 +289,7 @@ await withEnv({ [SWITCH]: undefined }, async () => {
   }
   const gaugeDoc = await runWriting("docs/audit-spec.md", {}, GAUGE);
   assert(gaugeDoc.kind === "delivered", `(2) a Gauge project's document ships (${gaugeDoc.kind})`);
-});
+}
 
 console.log(failures() === 0 ? "✓ test-lean-direct-fold-prose" : "FAILURES");
 process.exit(failures() === 0 ? 0 : 1);

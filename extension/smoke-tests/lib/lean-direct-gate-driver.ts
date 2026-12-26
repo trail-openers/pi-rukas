@@ -96,6 +96,11 @@ export async function driveMutant(o: {
   };
 }
 
+/** The attempt's first child takes the attempt's hand; the finisher, which follows it, changes nothing. */
+function attemptChildren(hand: ChildTurn): ChildTurn[] {
+  return [hand, {}];
+}
+
 /**
  * The gate's leg stub as a telemetry bundle, for a drive that stages a tier-only red — the rig row
  * (4a) of `test-lean-direct-own-gate-fix-round.ts` uses, so the mutant that removes the skip rule is
@@ -180,7 +185,7 @@ async function runDirectCaseMutant(o: {
       // The tier rigs' build attempt writes the harness's own source, as row (4a)'s does, leaving the
       // project's own tests green: the tier alone is the red. The greped rig's attempt leaves the marker
       // standing, which is what makes the tree's own tests red.
-      { writes: tierOnly || o.tierRed === true ? (SOURCE_WRITE as never) : BROKEN },
+      ...attemptChildren({ writes: tierOnly || o.tierRed === true ? SOURCE_WRITE : BROKEN }),
       ...(o.turns ?? []),
     ] as never[],
     directFirst: true,
@@ -279,12 +284,12 @@ export async function driveGate(o: {
     () =>
       runDirectCase({
         turns: [
-          {
+          ...attemptChildren({
             writes: {
               ...BROKEN,
               ...(o.extra === undefined ? {} : { "src/own.ts": o.extra }),
             },
-          },
+          }),
           ...(o.turns ?? []),
         ] as never[],
         directFirst: true,

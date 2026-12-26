@@ -22,7 +22,6 @@
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { leanDirectCompleteFixEnabled } from "./lean-direct-complete-fix-switch.ts";
 import { leanDirectFoldDepGuardEnabled } from "./lean-direct-fold-dep-guard-switch.ts";
 import { BuildInfraError } from "./lean/build-errors.ts";
 import { changedSet } from "./lean/build-git.ts";
@@ -33,9 +32,8 @@ import { globMatches, testLocationOf } from "./lean/config-test-location.ts";
 /** A file whose own name reads as a test, whatever the project configured. */
 const TEST_BASENAME = /(^|[._-])(test|tests|spec|specs)([._-]|$)|\.(test|spec)\.[^/]+$/i;
 
-/** Under the complete-fix brief the seat writes tests of its own, so the source-only rule also
- *  reads a path as a test when a directory on it is a test directory, or its name is a test-only
- *  support file. Off the switch the rule is the release's, byte for byte. */
+/** The child may write tests of its own, so the source-only rule also reads a path as a test when
+ *  a directory on it is a test directory, or its name is a test-only support file. */
 const SELF_TEST_DIR = /(^|\/)(tests?|__tests__|specs?)\//i;
 const SELF_TEST_SUPPORT = /^conftest\.py$|\.snap$|\.cy\.[^/]+$/i;
 
@@ -62,11 +60,10 @@ const PACKAGE_MARKERS = ["__init__.py", "index.ts", "index.js", "index.mjs", "in
 
 /**
  * The configured test directories that are SOURCE PACKAGE roots at `base`: a marker file
- * ({@link PACKAGE_MARKERS}) sits directly in them. Under the complete-fix brief, such a directory
- * does not make every file under it a test, because its tests sit beside the source (pi-ab-bench
- * c39, toqito: `verify.testDir` was the package root and the rule reverted 445 lines of source).
- * The name rules still revert the tests in it. Any other test directory, whatever its name
- * (`e2e`, `integration`, `t`), keeps the strict rule. Off the switch, none.
+ * ({@link PACKAGE_MARKERS}) sits directly in them. Such a directory does not make every file under it
+ * a test, because its tests sit beside the source (pi-ab-bench c39, toqito: `verify.testDir` was the
+ * package root and the rule reverted 445 lines of source). The name rules still revert the tests in
+ * it. Any other test directory, whatever its name (`e2e`, `integration`, `t`), keeps the strict rule.
  */
 export async function directSourceRoots(
   exec: BuildExec,
@@ -75,7 +72,7 @@ export async function directSourceRoots(
   verify: { testDir?: string; testDirs?: readonly string[]; testGlob?: string },
 ): Promise<string[]> {
   const loc = testLocationOf(verify);
-  if (!leanDirectCompleteFixEnabled() || loc === undefined) return [];
+  if (loc === undefined) return [];
   const roots: string[] = [];
   for (const d of loc.testDirs)
     for (const marker of PACKAGE_MARKERS) {
@@ -117,15 +114,11 @@ export function directTestFileProblem(
     )
       return "matches the project's test name pattern";
   }
-  const completeFix = leanDirectCompleteFixEnabled();
   // Precedence: configured testDir/testGlob, then test-data directory, then document, then the rest.
-  const document =
-    completeFix && !loc?.testDirs.some((d) => rel.startsWith(`${d}/`)) && isDocument(rel);
+  const document = !loc?.testDirs.some((d) => rel.startsWith(`${d}/`)) && isDocument(rel);
   if (!document && TEST_BASENAME.test(base)) return "its name reads as a test file";
-  if (completeFix) {
-    if (!document && SELF_TEST_DIR.test(rel)) return "a directory on its path is a test directory";
-    if (SELF_TEST_SUPPORT.test(base)) return "its name is a test-support file";
-  }
+  if (!document && SELF_TEST_DIR.test(rel)) return "a directory on its path is a test directory";
+  if (SELF_TEST_SUPPORT.test(base)) return "its name is a test-support file";
   return undefined;
 }
 
@@ -180,7 +173,10 @@ export function directRevertedReferenceHits(
   verify: Parameters<typeof directTestFileProblem>[1],
 ): Array<{ kept: string; reverted: string }> {
   if (kept.length === 0 || reverted.length === 0) return [];
-  const keptStems = new Set(kept.map((rel) => stemOf(rel).toLowerCase()));
+  // A kept deletion owns no name: its file is gone.
+  const keptStems = new Set(
+    kept.filter((rel) => read(rel) !== undefined).map((rel) => stemOf(rel).toLowerCase()),
+  );
   const texts = new Map<string, string>();
   for (const rel of kept) {
     if (PROSE.test(rel.split("/").pop() ?? "")) continue; // a document may name anything

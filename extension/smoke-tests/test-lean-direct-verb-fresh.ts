@@ -52,6 +52,7 @@ import {
   verbRepo,
 } from "./lib/lean-direct-verb-repo.ts";
 import { STUB_SRC_BYTES, writeVerbStubPi } from "./lib/lean-direct-verb-stub.ts";
+import { DIRECT_PROMPT_LEAD } from "../src/lean-direct-prompt.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 
 const { assert, failures } = makeAssert();
@@ -258,29 +259,32 @@ assert(
   `(d) the delivered commit holds the seat's source (${JSON.stringify(committedSrc)})`,
 );
 
-// ── (e) a real child was dispatched, IN that tree, with the direct brief.
+// ── (e) the direct step dispatched its children as real processes, in the run's own tree (the run's
+// reviewer is another seat).
 const n = seatCount();
-assert(n >= 1, `(e) the run dispatched at least one child process (recorded: ${String(n)})`);
-let directSeat = 0;
-for (let i = 1; i <= n; i++)
-  if (seat(i, "prompt").includes("first attempt at this issue")) directSeat = i;
-assert(directSeat > 0, `(e) one of them got the DIRECT brief (seat ${String(directSeat)})`);
+assert(n >= 1, `(e) the run dispatched the direct child (recorded: ${String(n)})`);
+const allSeats = Array.from({ length: n }, (_, i) => i + 1);
+const directSeat = allSeats.find((i) => seat(i, "cwd").trim() === wt) ?? 0;
 assert(
-  seat(directSeat, "cwd").trim() === wt,
-  `(e) the direct seat's cwd is the lean worktree (got ${JSON.stringify(seat(directSeat, "cwd").trim())})`,
+  directSeat > 0,
+  `(e) the finisher was dispatched into the lean worktree (seat ${String(directSeat)})`,
 );
 assert(
   seat(directSeat, "role").trim() === "developer",
-  `(e) the seat was dispatched as the developer role (got ${JSON.stringify(seat(directSeat, "role").trim())})`,
+  `(e) the finisher was dispatched as the developer role (got ${JSON.stringify(seat(directSeat, "role").trim())})`,
 );
 const prompt = seat(directSeat, "prompt");
-assert(prompt.includes(VERB_CRITERION), "(e) the seat's prompt carries the issue's criterion text");
+assert(prompt.includes(DIRECT_PROMPT_LEAD), "the child was dispatched with the direct brief");
+assert(
+  prompt.includes(VERB_CRITERION),
+  "(e) the finisher's prompt carries the issue's criterion text",
+);
 const leaked = ["frozen", "submit_tests", "report_blocked"].filter((w) =>
-  prompt.toLowerCase().includes(w.toLowerCase()),
+  allSeats.some((i) => seat(i, "prompt").toLowerCase().includes(w.toLowerCase())),
 );
 assert(
   leaked.length === 0,
-  `(e) the direct brief carries NO frozen-tests section and no blocked valve (found ${JSON.stringify(leaked)})`,
+  `(e) no brief carries the frozen-tests section or the blocked valve (found ${JSON.stringify(leaked)})`,
 );
 
 // ── (f) where the offline run stopped, and what `review` said about a delivered direct head.

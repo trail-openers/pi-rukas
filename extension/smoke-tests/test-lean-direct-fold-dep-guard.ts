@@ -55,6 +55,13 @@ assert(
   }),
   "(1) a kept file calling a reverted new file by bare name is a hit",
 );
+// A source file moved into the test directory: its deletion is kept, and does not own the name.
+assert(
+  hit(["src/use.ts", "src/util.ts"], ["tests/util.ts"], {
+    "src/use.ts": 'import { u } from "../tests/util";\n',
+  }),
+  "(1) a file importing a moved and reverted file is a hit, although the old path's deletion is kept",
+);
 // The two specific spellings judge every reverted path.
 assert(
   hit(["src/a.ts"], ["tools/only/newtool.py"], {

@@ -164,10 +164,13 @@ function spawnStatus(cwd: string, ...args: string[]): number {
   resetTree();
   const outcome = await withStubForge(ghDir, () => directOutcome(ctx(""), deps()));
   assert(outcome.kind === "delivered", `(1) a run.branch of "" DELIVERS (${outcome.kind})`);
-  assert(seats.length === 1, `(1) one seat was dispatched (recorded ${String(seats.length)})`);
   assert(
-    seats[0]?.cwd === wt,
-    `(1) the seat worked in the lean worktree (${String(seats[0]?.cwd)})`,
+    seats.length === 2,
+    `(1) the developer child and its finisher were dispatched (recorded ${String(seats.length)})`,
+  );
+  assert(
+    seats.at(-1)?.cwd === wt,
+    `(1) the finisher worked in the lean worktree (${String(seats.at(-1)?.cwd)})`,
   );
   assert(existsSync(wt), "(1) the run created .worktrees/lean-<issue> for a branch-less record");
   assert(

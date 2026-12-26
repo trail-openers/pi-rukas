@@ -25,6 +25,11 @@ import {
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import { cleanupRoots } from "./lib/lean-review-fixtures.ts";
 
+/** The children an attempt buys: the first and the finisher. */
+const ATTEMPT_CHILDREN = 2;
+/** The children an attempt buys when a red buys its fix round: the attempt's, then the round's seat. */
+const WITH_ROUND = ATTEMPT_CHILDREN + DIRECT_GATE_FIX_ROUNDS;
+
 const { assert, failures } = makeAssert();
 
 /** What the project's tier prints when it fails — the tail the brief must carry. */
@@ -77,10 +82,10 @@ const GREEN_ROSTER: Record<string, unknown> = {
     `(1) the roster reds over a hundred unrelated tests (${String(r.newlyFailing?.length)} briefed, cut ${String(r.newlyFailingTruncated)})`,
   );
   assert(
-    r.dispatches === 1 + DIRECT_GATE_FIX_ROUNDS,
+    r.dispatches === WITH_ROUND,
     `(1) a tier red and a hundred ids still buy exactly one round (${String(r.dispatches)} dispatches)`,
   );
-  const brief = r.prompts[1] ?? "";
+  const brief = r.prompts[ATTEMPT_CHILDREN] ?? "";
   const atTier = brief.indexOf("## The project tier that is red");
   const firstId = Math.min(
     ...many.filter((id) => brief.includes(id)).map((id) => brief.indexOf(id)),
@@ -109,11 +114,11 @@ const GREEN_ROSTER: Record<string, unknown> = {
     `(2) a red that names no test and has no roster set (${String(quiet.verdict)}, ${JSON.stringify(quiet.newlyFailing)})`,
   );
   assert(
-    quiet.dispatches === 1 + DIRECT_GATE_FIX_ROUNDS,
+    quiet.dispatches === WITH_ROUND,
     `(2) a tier red with zero newly failing ids still buys the round (${String(quiet.dispatches)})`,
   );
   assert(
-    (quiet.prompts[1] ?? "").includes(TAIL),
+    (quiet.prompts[ATTEMPT_CHILDREN] ?? "").includes(TAIL),
     "(2) and its brief carries the tier's tail with no ids to carry",
   );
 
@@ -122,7 +127,12 @@ const GREEN_ROSTER: Record<string, unknown> = {
   // it, as it refuses one in a roster name. Its words are fenced, so they are bounded but never refused
   // for a backtick run the fence neutralises.
   const tier = { name: "fast", reason: TAIL };
-  const base = { verdict: "red", verifiedHead: "a".repeat(40), reason: "the gate's words", tierRed: tier };
+  const base = {
+    verdict: "red",
+    verifiedHead: "a".repeat(40),
+    reason: "the gate's words",
+    tierRed: tier,
+  };
   assert(
     directVerifyProblem(base) === undefined,
     `(3) the tier a row drives is one the record admits (${String(directVerifyProblem(base))})`,
@@ -142,7 +152,7 @@ const GREEN_ROSTER: Record<string, unknown> = {
     tierGreenAtBase: true,
     fixTurn: { writes: REPAIRED },
   });
-  const fenced = tierRow.prompts[1] ?? "";
+  const fenced = tierRow.prompts[ATTEMPT_CHILDREN] ?? "";
   assert(
     (fenced.match(/^```/gm) ?? []).length === 4 && fenced.includes("shipped as-is"),
     `(3) the tier's own backticks stay inside its fence: four fence lines, payload intact (${String((fenced.match(/^```/gm) ?? []).length)})`,

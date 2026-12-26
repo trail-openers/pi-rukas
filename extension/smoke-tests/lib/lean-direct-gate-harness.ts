@@ -10,8 +10,10 @@
  * row that declares only the head run gets the same answer at the base, because the base leg is the
  * same ask of the same project and what the row asserts is the ASK.
  *
- * One drive answers ONE child, so a row that asks what a fix round did (#2989) states that child's
- * hand too — `fixTurn` — and reads back the gate's leg counts. Those counts, not a stubbed verdict,
+ * The attempt's first child takes the attempt's hand, so a row's
+ * tracked-file edit or cut child lands wherever the step puts a developer; a row that asks what a fix
+ * round did states that child's hand too — `fixTurn`, the round's seat — and reads back the gate's leg
+ * counts. Those counts, not a stubbed verdict,
  * are what distinguishes a re-gate from a re-grade: a round that was followed by a real re-gate paid
  * for the roster's HEAD run again at the new head.
  */
@@ -246,7 +248,9 @@ export async function gate(
     () =>
       runDirectCase({
         turns: [
+          // The attempt's first child, its finisher (which changes nothing), then the fix round's seat.
           opts.turn ?? { writes: SOURCE_WRITE },
+          {},
           ...(opts.fixTurn === undefined ? [] : [opts.fixTurn]),
         ],
         ...(opts.baseFiles === undefined ? {} : { baseFiles: opts.baseFiles }),

@@ -42,9 +42,10 @@ try {
     `(leaf) the production deps delivered on a run with no tree (${String(direct?.outcome?.kind)}: ${String(direct?.outcome?.reason)})`,
   );
   assert(existsSync(c.wt), "(leaf) the production provisioning created the directory");
+  // The children ran in the tree the step made.
   assert(
-    c.cwds.length === 1 && c.cwds[0] === c.wt,
-    `(leaf) the child was dispatched INTO the tree the step made (${String(c.cwds[0])})`,
+    c.cwds.length === 2 && c.cwds.every((d) => d === c.wt),
+    `(leaf) the children were dispatched INTO the tree the step made (${JSON.stringify(c.cwds)})`,
   );
   const at = existsSync(c.wt) ? await headOf(c.wt) : "";
   assert(
@@ -72,7 +73,9 @@ try {
     ((viaExec as { stdout?: string }).stdout ?? "").trim() === at,
     "(leaf) the step's own executor reads the same head",
   );
-  console.log("  ✓ (leaf) the production directDeps provision, dispatch and deliver on a fresh run");
+  console.log(
+    "  ✓ (leaf) the production directDeps provision, dispatch and deliver on a fresh run",
+  );
 } finally {
   c.dispose();
 }

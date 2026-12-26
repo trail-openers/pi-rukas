@@ -72,7 +72,7 @@ export interface WorkConfig {
      */
     protectedPaths?: string[];
     /**
-     * How the `direct` step makes its change. Absent (the shipped default) is one developer session.
+     * How the `direct` step makes its change. Absent (the shipped default) is a developer and a finisher.
      * `attempts` is several blind sessions cross-checked by each other's tests (`lean-direct-attempts.ts`).
      */
     direct?: "attempts";

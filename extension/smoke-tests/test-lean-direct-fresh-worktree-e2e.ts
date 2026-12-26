@@ -20,7 +20,8 @@
  * three calls `runWorkLean` makes, against a scratch repo with a real origin and a `gh` stub — and
  * the direct child is a REAL PROCESS: a stub `pi` selected through `PI_ENSEMBLE_PI_BIN` that writes
  * one source file into the tree its cwd names, records its prompt and cwd, and exits 0. No model, no
- * token, no network. The direct step's own deps come from the production `directDeps`.
+ * token, no network. The direct step's own deps come from the production `directDeps`: its one
+ * developer child runs in the run's tree, and each developer seat is such a process.
  *
  * Where it stops, and why: `direct` DELIVERS, and `publish` — the next step — reaches its own
  * offline wall: it asks the forge whether the run's branch is already in review before it pushes, and
@@ -45,6 +46,7 @@ import { specifyBranch, specifyWorktreePath } from "../src/lean/specify-tree.ts"
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import { headOf, spawnGit } from "./lib/lean-direct-git.ts";
 import { fakeGhDir, originRepo, withStubForge } from "./lib/lean-seed-fixtures.ts";
+import { DIRECT_PROMPT_LEAD } from "../src/lean-direct-prompt.ts";
 import {
   writeStubPi,
   E2E_SRC_REL,
@@ -101,7 +103,6 @@ async function normaliseDirectProbe(): Promise<string> {
     return `threw ${(err as Error).message.slice(0, 160)}`;
   }
 }
-
 
 /** The issue this run is started for — the issue whose defect this row proves fixed. */
 const ISSUE = 2676;
@@ -202,26 +203,28 @@ try {
       {
         // The child binary: our stub, chosen by the production resolver.
         PI_ENSEMBLE_PI_BIN: stubPi,
-        // The stub's own record dir, and what its direct seat writes.
+        // The stub's own record dir, and what its developer seats write into their own trees.
         STUB_DIR: scratch,
         STUB_SRC_REL: E2E_SRC_REL,
         STUB_SRC_BYTES: E2E_SRC_BYTES,
-        // The tree the seat writes into. The spawn hands a child its own per-spawn temp root as
-        // TMPDIR, so the seat cannot resolve a relative path against the worktree it was given.
-        STUB_WT: wt,
       },
       async () =>
         withStubForge(fakeGhDir(SPEC_BODY), async () => {
           // The production start path, call for call as `runWorkLean` makes it.
           const seed = await leanSeed(repoRoot);
-          assert(seed.baseSha !== "", `(seed) the scratch origin resolved a base sha (${seed.baseSha})`);
+          assert(
+            seed.baseSha !== "",
+            `(seed) the scratch origin resolved a base sha (${seed.baseSha})`,
+          );
           const handlers = handlersFor(repoRoot, ISSUE, { headless: true }, seed);
           // One substitution the offline drive cannot avoid: `review` is the step AFTER publish, and the
           // row must hold a model-shaped answer in reserve in case a future route reaches it. Every other
           // handler, the direct step's `directDeps` included, is what the command built.
           handlers.review = e2eReviewHandler();
           assert(
-            handlers.direct !== undefined && handlers.ready !== undefined && handlers.publish !== undefined,
+            handlers.direct !== undefined &&
+              handlers.ready !== undefined &&
+              handlers.publish !== undefined,
             "(start) the production table carries ready, direct and publish",
           );
 
@@ -258,7 +261,7 @@ const decided = (s: Step["state"]): Step | undefined =>
   steps.filter((x) => x.state === s && s !== undefined && x.outcome !== undefined).pop();
 const said = (s: Step | undefined): string =>
   `${String(s?.outcome?.kind)}${
-    s?.outcome?.reason ?? s?.outcome?.message
+    (s?.outcome?.reason ?? s?.outcome?.message)
       ? ` — ${String(s?.outcome?.reason ?? s?.outcome?.message).slice(0, 220)}`
       : ""
   }`;
@@ -276,39 +279,46 @@ assert(dirBefore === false, "(a) no .worktrees/ directory at all before the run"
 assert(existsSync(wt), "(a) the run created .worktrees/lean-<issue>");
 assert(existsSync(join(wt, ".git")), "(a) and it is a real worktree, not a bare directory");
 
-// ── (b) a child was dispatched as a real process, IN that tree, with the direct brief.
+// ── (b) the direct step dispatched its children as real processes, in the run's own tree.
 const n = seatCount();
-assert(n >= 1, `(b) the run dispatched at least one child process (recorded: ${String(n)})`);
-let directSeat = 0;
-for (let i = 1; i <= n; i++) if (seat(i, "prompt").includes("first attempt at this issue")) directSeat = i;
-assert(directSeat > 0, `(b) among them, one child got the DIRECT brief (found seat ${String(directSeat)})`);
+assert(n === 2, `(b) the run dispatched the developer child and its finisher (recorded: ${String(n)})`);
+const allSeats = Array.from({ length: n }, (_, i) => i + 1);
+const directSeat = allSeats.find((i) => seat(i, "cwd").trim() === wt) ?? 0;
 assert(
-  seat(directSeat, "cwd").trim() === wt,
-  `(b) the direct seat's cwd is the lean worktree (got ${JSON.stringify(seat(directSeat, "cwd").trim())})`,
+  directSeat > 0,
+  `(b) the finisher was dispatched into the lean worktree (found seat ${String(directSeat)})`,
 );
 assert(
   seat(directSeat, "role").trim() === "developer",
-  `(b) the direct seat was dispatched as the developer role (got ${JSON.stringify(seat(directSeat, "role").trim())})`,
+  `(b) the finisher was dispatched as the developer role (got ${JSON.stringify(seat(directSeat, "role").trim())})`,
 );
 const prompt = seat(directSeat, "prompt");
-assert(prompt.includes(CRITERION), "(b) the seat's prompt carries the issue's criterion text");
+assert(prompt.includes(DIRECT_PROMPT_LEAD), "the child was dispatched with the direct brief");
+assert(
+  prompt.includes(CRITERION),
+  "(b) the finisher's prompt carries the issue's criterion text",
+);
 const leaked = ["frozen", "submit_tests", "report_blocked"].filter((w) =>
-  prompt.toLowerCase().includes(w.toLowerCase()),
+  allSeats.some((i) => seat(i, "prompt").toLowerCase().includes(w.toLowerCase())),
 );
 assert(
   leaked.length === 0,
-  `(b) the direct brief carries NO frozen-tests section and no blocked valve (found ${JSON.stringify(leaked)})`,
+  `(b) no brief carries the frozen-tests section or the blocked valve (found ${JSON.stringify(leaked)})`,
 );
 // The fold's own account of the tree, asked BEFORE the assertions so a fall-through says which of
 // its four lists the seat's file landed in. `removed[].why` is the capture reader's own verdict.
 const baseCommit = git(repoRoot, "rev-parse", "main");
 const foldAccount = await normaliseDirectProbe();
 const branchHead = git(wt, "rev-parse", "HEAD");
-const childRan = existsSync(join(scratch, "child-1.txt")) ? readFileSync(join(scratch, "child-1.txt"), "utf8") : "";
-const srcInTree = existsSync(join(wt, E2E_SRC_REL)) ? readFileSync(join(wt, E2E_SRC_REL), "utf8") : "";
+const childRan = existsSync(join(scratch, `child-${String(directSeat)}.txt`))
+  ? readFileSync(join(scratch, `child-${String(directSeat)}.txt`), "utf8")
+  : "";
+const srcInTree = existsSync(join(wt, E2E_SRC_REL))
+  ? readFileSync(join(wt, E2E_SRC_REL), "utf8")
+  : "";
 const committedSrc = git(repoRoot, "show", `${BRANCH}:${E2E_SRC_REL}`);
 seatWriteProbe = JSON.stringify({
-  cwd: seat(1, "cwd").trim(),
+  cwd: seat(directSeat, "cwd").trim(),
   wt,
   inTree: srcInTree,
   committed: committedSrc,
@@ -317,7 +327,8 @@ seatWriteProbe = JSON.stringify({
   childRan,
   baseCommit,
   branchHead,
-  seatCommit: branchHead === "" ? "" : git(wt, "rev-list", "--max-count=3", branchHead).replace(/\n/g, " "),
+  seatCommit:
+    branchHead === "" ? "" : git(wt, "rev-list", "--max-count=3", branchHead).replace(/\n/g, " "),
 });
 assert(
   srcInTree === E2E_SRC_BYTES || committedSrc === E2E_SRC_BYTES,
@@ -330,9 +341,15 @@ assert(
   direct !== undefined,
   `(c) the run has a decided direct row (walked: ${JSON.stringify(steps.map((s) => s.state))}; ${runState})`,
 );
-assert(direct?.outcome?.kind === "delivered", `(c) a fresh run's direct attempt DELIVERS rather than crashing (${said(direct)})`);
+assert(
+  direct?.outcome?.kind === "delivered",
+  `(c) a fresh run's direct attempt DELIVERS rather than crashing (${said(direct)})`,
+);
 const directHead = String(direct?.outcome?.directHead ?? "");
-assert(/^[0-9a-f]{40}$/.test(directHead), `(c) the row records a 40-hex directHead (${JSON.stringify(directHead)})`);
+assert(
+  /^[0-9a-f]{40}$/.test(directHead),
+  `(c) the row records a 40-hex directHead (${JSON.stringify(directHead)})`,
+);
 const fileDirect = (stateFile?.steps as Step[] | undefined)
   ?.filter((s) => s.state === "direct" && s.outcome !== undefined)
   .pop();
@@ -357,7 +374,10 @@ assert(
   walked[0] === "ready" && walked[1] === "direct",
   `(d) the run walked ready then direct, with no specify in between (${JSON.stringify(walked)})`,
 );
-assert(walked.includes("publish"), `(d) a delivered head went to publish (${JSON.stringify(walked)})`);
+assert(
+  walked.includes("publish"),
+  `(d) a delivered head went to publish (${JSON.stringify(walked)})`,
+);
 // Publish is where an offline run stops: the step asks the forge whether the branch is already in
 // review before it pushes, and a scratch repo's origin is a directory, not a forge — no adapter
 // resolves, and the step refuses rather than pushing a head it cannot put up for review. That refusal
