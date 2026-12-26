@@ -36,6 +36,7 @@ import {
   recordWhy,
   runnableTest,
   splitChanged,
+  steersChecks,
 } from "./lean-direct-attempts.ts";
 import { directSourceRoots, directTestFileProblem } from "./lean-direct-fold.ts";
 import { directGateReserveMs } from "./lean-direct-gate-wall.ts";
@@ -53,9 +54,10 @@ import {
 import { type DirectVerify, directVerifyDeps, directVerifyOutcome } from "./lean-direct-verify.ts";
 import { personMergedPaths } from "./lean-land-grant.ts";
 import { entryAt } from "./lean/build-capture.ts";
-import { changedSet, fields, headSha, must } from "./lean/build-git.ts";
+import { changedSet, headSha } from "./lean/build-git.ts";
 import { normaliseBuild } from "./lean/build-normalise.ts";
 import { TEST_RUNNER_PLACEHOLDER } from "./lean/config.ts";
+import { handoffAllowanceMs } from "./lean/deadline.ts";
 import { leanIssueSection } from "./lean/issue-prose.ts";
 import { criteriaBlock } from "./lean/spec-blocks.ts";
 import type { PiSpec } from "./lean/spec.ts";
@@ -131,7 +133,8 @@ export function cleanupScratches(
 export function attemptTestTimeoutMs(ctx: DirectCtx): number | undefined {
   if (ctx.run.deadlineMs === undefined) return TEST_TIMEOUT_MS;
   const now = ctx.now();
-  const left = ctx.run.deadlineMs - now - directGateReserveMs(ctx.run.deadlineMs, now);
+  const left =
+    ctx.run.deadlineMs - now - handoffAllowanceMs() - directGateReserveMs(ctx.run.deadlineMs, now);
   if (Number.isNaN(left) || left === Number.NEGATIVE_INFINITY) return undefined;
   if (left === Number.POSITIVE_INFINITY) return TEST_TIMEOUT_MS;
   const whole = Math.floor(left);
@@ -180,28 +183,11 @@ export async function runAttempts(
   try {
     const roots = await directSourceRoots(deps.exec, wt, headBefore, cfg.verify);
     const runs = runnableTest(cfg.verify);
+    const steers = steersChecks(cfg.checkCommands ?? []);
     const template = usableRunner(cfg.testRunner);
     let unverified: string | undefined =
       template === undefined ? "no usable verify.test runner is configured" : undefined;
     let crossStopped = false;
-    // Read the base tree once. If it cannot be read, every non-runnable test-side path is treated
-    // as support and the record also carries an explicit unverified reason.
-    let baseFiles: ReadonlySet<string> | undefined;
-    try {
-      baseFiles = new Set(
-        fields(
-          await must(
-            deps.exec,
-            wt,
-            ["ls-tree", "-r", "--name-only", "-z", base, "--"],
-            "read the base files for test-support classification",
-          ),
-        ),
-      );
-    } catch (err) {
-      unverified ??= "the base files could not be read for test-support classification";
-      trace(`lean/direct attempts: ${errorMessage(err)}`);
-    }
     // The sessions, in parallel. A session that could not be given a tree, or whose dispatch
     // rejected, is not an empty attempt: the record must say that it could not run.
     const attempts = await Promise.all(
@@ -278,7 +264,7 @@ export async function runAttempts(
           isTest: (rel) => directTestFileProblem(rel, cfg.verify, roots) !== undefined,
           runs,
           exists: (rel) => snapshot.has(rel) && snapshot.get(rel) !== null,
-          baseExists: (rel) => baseFiles?.has(rel) ?? true,
+          steers,
         });
         // A session that died (a provider fault, a ceiling) before it changed anything says nothing
         // about the ticket; what one wrote before it died is kept, as the single-session step keeps it.

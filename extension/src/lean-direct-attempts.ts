@@ -60,21 +60,21 @@ export interface AttemptSplit {
   tests: string[];
   other: string[];
   run: string[];
-  /** Test-side support whose alteration needs separate disclosure. */
+  /** Paths that can change what the project's own tests check: test-side paths no run is made of
+   *  (helpers, fixtures) and what steers the runner. A pick that touches one is never a `yes`. */
   support: string[];
 }
 
-/** Names a test-side configuration that a test runner loads without being handed as a test. */
-export function autoLoadedTestConfig(rel: string): boolean {
-  const base = (rel.split("/").pop() ?? "").toLowerCase();
-  return (
-    base === "conftest.py" ||
-    base.endsWith(".cfg") ||
-    base.endsWith(".ini") ||
-    base.endsWith(".toml") ||
-    /^.*\.config\..+$/.test(base) ||
-    base.includes("setup")
+/** Files that a test runner or build tool reads by name, wherever they stand. */
+const RUNNER_CONFIG =
+  /^(conftest\.py|pytest\.ini|\.pytest\.ini|tox\.ini|setup\.(cfg|py)|pyproject\.toml|noxfile\.py|package\.json|(GNU)?[Mm]akefile|\.?[Jj]ustfile|Cargo\.toml|build\.rs|bunfig\.toml|deno\.jsonc?|tsconfig.*\.json|\..*rc(\.[a-z]+)?|.*\.config\.[a-z]+)$/;
+
+/** Whether a path steers the project's checks: a file one of its commands names, or runner configuration. */
+export function steersChecks(commands: readonly string[]): (rel: string) => boolean {
+  const words = new Set(
+    commands.flatMap((c) => c.split(/[\s;&|()"'=]+/)).map((w) => w.replace(/^(\.\/)+/, "")),
   );
+  return (rel) => words.has(rel) || RUNNER_CONFIG.test(rel.slice(rel.lastIndexOf("/") + 1));
 }
 
 /** Split an attempt's changed paths, classifying each path once. */
@@ -84,8 +84,7 @@ export function splitChanged(
     isTest: (rel: string) => boolean;
     runs: (rel: string) => boolean;
     exists: (rel: string) => boolean;
-    /** Unknown base presence is conservatively treated as support. */
-    baseExists?: (rel: string) => boolean;
+    steers?: (rel: string) => boolean;
   },
 ): AttemptSplit {
   const classified = changed.map((rel) => {
@@ -101,10 +100,7 @@ export function splitChanged(
       .filter((p) => p.runnable && p.exists && !p.rel.startsWith("-"))
       .map((p) => p.rel),
     support: classified
-      .filter(
-        (p) =>
-          p.test && !p.runnable && ((o.baseExists?.(p.rel) ?? true) || autoLoadedTestConfig(p.rel)),
-      )
+      .filter((p) => (p.test && !p.runnable) || o.steers?.(p.rel) === true)
       .map((p) => p.rel),
   };
 }
@@ -354,7 +350,7 @@ export function readyVerdict(f: ReadyFacts): Ready {
     );
   if (record.supportFiles > 0)
     unknown.push(
-      `the change touches test support files no check covers, ${named(record.supportFiles, record.supportPaths)}`,
+      `the change touches test support or test configuration no check covers, ${named(record.supportFiles, record.supportPaths)}`,
     );
   if (record.differing > 0)
     unknown.push(

@@ -62,6 +62,8 @@ import type { WriteFence } from "./write-fence-contract.ts";
 export interface DirectConfig {
   /** The project's `verify.test` runner template, quoted in the child's brief. */
   testRunner?: string;
+  /** Every command the project's checks run, for what a change may not steer (`steersChecks`). */
+  checkCommands?: readonly string[];
   /** The project's configured protected globs. */
   protectedPaths?: readonly string[];
   /** The project's test location, for the source-only rule. */

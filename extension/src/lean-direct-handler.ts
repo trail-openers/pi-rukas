@@ -208,6 +208,7 @@ export function directDeps(headless: boolean, repoRoot: string, ctx: HandlerCtx)
         return {
           buildRow: c.budgets.build,
           ...(c.verify.test === undefined ? {} : { testRunner: c.verify.test }),
+          checkCommands: Object.values(c.verify).filter((v) => typeof v === "string"),
           protectedPaths: protectedPathsOf(c),
           ...(c.lean?.direct === "attempts" ? { attempts: true } : {}),
           verify: {

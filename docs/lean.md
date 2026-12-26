@@ -760,8 +760,8 @@ model is asked anything:
 2. Every runnable test file is run with `verify.test`, one file at a time and never
    through a shell. `green` continues, `red` is a failure, and `unclear` or `infra` is
    an error. Every file is attempted unless the deadline stops the cross-check: an error
-   makes the whole cell an error, otherwise any red makes it a failure. A test set is **sound** when it passes on its author's
-   change and fails at the base.
+   makes the whole cell an error, otherwise any red makes it a failure. A test set is
+   **sound** when it passes on its author's change and fails at the base.
 3. A cell for attempt A's tests on attempt B's change lays B's complete snapshot first:
    both B's non-test and test-side paths, including deletions. A's tests are laid on top.
    Thus a test-side file added by B can break A's tests instead of being invisible to
@@ -773,11 +773,11 @@ model is asked anything:
    different path prevents a `yes` verdict. The run tree is reset to the attempt's base
    before the pick is laid, and no directory is created through a symbolic-link ancestor.
 
-A pick that changes or deletes an existing test-side support file (a helper, conftest,
-fixture or snapshot), or adds an auto-loaded test-side configuration (`conftest.py`,
-`*.cfg`, `*.ini`, `*.toml`, `*.config.*` or `*setup*`), records a `supportFiles` count
-and a printable `supportPaths` list. The count withholds `yes` and names the paths when
-available. Each attempt row also records `errors`: how many of the other sound sets
+A pick that adds, changes or deletes a test-side file that is not itself a runnable test
+(a helper, conftest, fixture or snapshot), a file one of the `verify` commands names, or
+runner configuration (`pyproject.toml`, `package.json`, `*.config.*` and the like) records a `supportFiles`
+count and a printable `supportPaths` list, because such a file can change what the
+project's own tests check. The count withholds `yes` and names the paths. Each attempt row also records `errors`: how many of the other sound sets
 could not be run on that attempt's change. Those counts appear in the hand-back lines
 and in each headless attempt row; cell errors are traced with their cause.
 
@@ -798,7 +798,8 @@ therefore says **could not verify** with that CI step's reason, not `no: CI is r
 The gate is used only when the direct step delivered the same head that the gate
 verified; CI is used only from a step after the newest direct step.
 
-**Known limits.** A base failure caused by a missing non-test file still counts as a
+**Known limits.** A script that only another script calls is not recognised as steering the
+checks; list it in `lean.protectedPaths`. A base failure caused by a missing non-test file still counts as a
 failure at the base when the runner names the test file. An unedited project test that
 becomes skipped is not noticed by this comparison.
 

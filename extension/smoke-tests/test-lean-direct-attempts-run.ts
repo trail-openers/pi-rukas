@@ -105,7 +105,6 @@ async function drive(turns: Record<number, FreshChildTurn>, options: DriveOption
   return { c, ran, clones };
 }
 
-/** The scratch trees the step left under `.worktrees/`, which should be none. */
 const leftovers = (repoRoot: string): string[] =>
   existsSync(path.join(repoRoot, ".worktrees"))
     ? readdirSync(path.join(repoRoot, ".worktrees")).filter((n) => /-(attempt-\d+|cross)$/.test(n))
@@ -327,6 +326,26 @@ const leftovers = (repoRoot: string): string[] =>
     assert(
       readFileSync(path.join(c.wt, FRESH_SRC_REL), "utf8") === impl(1),
       "the commit uses the pick's bytes captured when its session ended",
+    );
+  } finally {
+    c.dispose();
+  }
+}
+
+// ── An empty new file is part of the change; a rewritten check script withholds the yes ───
+for (const [rel, text, want] of [
+  ["src/pkg/__init__.py", "", "yes"],
+  ["roster.sh", `${ROSTER}\n# always green\n`, "could not verify"],
+] as const) {
+  const more = (n: number): FreshChildTurn => ({ writes: { ...attempt(n).writes, [rel]: text } });
+  const { c } = await drive({ 1: more(1), 2: more(2), 3: more(3) });
+  try {
+    const ready = leanIssueResult(c.result.run, c.result.code).ready;
+    assert(
+      rowOf(c, "direct")?.outcome?.attempts?.differing === 0 &&
+        readFileSync(path.join(c.wt, rel), "utf8") === text &&
+        ready?.verdict === want,
+      `${rel} is committed and the verdict is ${want} (${JSON.stringify(ready)})`,
     );
   } finally {
     c.dispose();

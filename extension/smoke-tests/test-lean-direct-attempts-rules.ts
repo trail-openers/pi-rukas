@@ -14,6 +14,7 @@ import {
   readyVerdict,
   runnableTest,
   splitChanged,
+  steersChecks,
 } from "../src/lean-direct-attempts.ts";
 import { directGateReserveMs } from "../src/lean-direct-gate-wall.ts";
 /** Offline regression cases for the independent-attempts record, proof loop and log binding. */
@@ -21,6 +22,7 @@ import type { DirectCtx } from "../src/lean-direct-step.ts";
 import { type Proof, TEST_TIMEOUT_MS, runTestFile } from "../src/lean/specify-proof.ts";
 import { outcomeProblem } from "../src/lean/state-outcome.ts";
 import type { Step } from "../src/lean/state.ts";
+import { handoffAllowanceMs } from "../src/lean/deadline.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 
 const { assert, failures } = makeAssert();
@@ -77,23 +79,38 @@ const head = "a".repeat(40);
     },
     runs: configured,
     exists: () => true,
-    baseExists: (rel) => rel === "tests/helper.py",
   });
   assert(
     seen.length === changed.length && new Set(seen).size === changed.length,
     "splitChanged classifies every path once",
   );
   assert(
-    split.support.join() === "tests/helper.py,tests/conftest.py,tests/settings.cfg",
-    `base helpers and auto-loaded configuration are support (${split.support.join()})`,
+    split.support.join() ===
+      "tests/helper.py,tests/conftest.py,tests/settings.cfg,tests/new-helper.py",
+    `every test-side file that is not a runnable test is support, new or not (${split.support.join()})`,
   );
   assert(
-    !split.support.includes("tests/new-helper.py") &&
-      !split.support.includes("tests/test_setup.py") &&
-      split.run.includes("tests/test_setup.py"),
-    "an added ordinary helper is not support, and a runnable setup-named test is still a test",
+    !split.support.includes("tests/test_setup.py") && split.run.includes("tests/test_setup.py"),
+    "a runnable setup-named test is still a test",
   );
   assert(!runnableTest({})("-test.py"), "an option-looking test path is not runnable");
+  const steers = steersChecks(["sh ./ci/roster.sh {report}", "cd web && npm test"]);
+  assert(
+    ["ci/roster.sh", "pyproject.toml", "web/package.json", "jest.config.ts", ".mocharc.json"].every(
+      steers,
+    ) && !["src/a.py", "ci/other.sh", "src/config.ts", "docs/setup.md"].some(steers),
+    "a file a check command names, and runner configuration anywhere, steer the checks",
+  );
+  const rewritten = splitChanged(["src/a.py", "ci/roster.sh"], {
+    isTest: () => false,
+    runs: configured,
+    exists: () => true,
+    steers,
+  });
+  assert(
+    rewritten.support.join() === "ci/roster.sh" && rewritten.other.length === 2,
+    "a rewritten check script travels with the change and withholds the yes",
+  );
 }
 
 // ── Rows, agreement and support verdicts ───────────────────────────────────
@@ -238,12 +255,14 @@ assert(
     "a template without {file} runs nothing",
   );
   const now = 1000;
-  const deadlineMs = 1_000_000;
+  // 20 s above the review's stop line, of which the gate reserves half.
+  const deadlineMs = now + handoffAllowanceMs() + directGateReserveMs(undefined, now) + 20_000;
   const ctx = { run: { deadlineMs }, now: () => now } as unknown as DirectCtx;
   const reserve = directGateReserveMs(deadlineMs, now);
   assert(
-    attemptTestTimeoutMs(ctx) === Math.min(TEST_TIMEOUT_MS, deadlineMs - now - reserve),
-    "the test timeout is clamped to the deadline less the direct-gate reserve",
+    attemptTestTimeoutMs(ctx) ===
+      Math.min(TEST_TIMEOUT_MS, deadlineMs - now - handoffAllowanceMs() - reserve),
+    "the test timeout is clamped to the deadline less the handoff allowance and the direct-gate reserve",
   );
   assert(
     attemptTestTimeoutMs({ run: { deadlineMs: now }, now: () => now } as unknown as DirectCtx) ===

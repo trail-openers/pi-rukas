@@ -35,6 +35,24 @@ try {
   const good = path.join(tree, "tests/good.test.sh");
   writeFileSync(good, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   chmodSync(good, 0o755);
+  {
+    const from = path.join(sandbox, "from");
+    const to = path.join(sandbox, "to");
+    mkdirSync(path.join(from, "conf"), { recursive: true });
+    mkdirSync(to);
+    writeFileSync(path.join(from, "conf/a.txt"), "a\n");
+    writeFileSync(path.join(from, "__init__.py"), "");
+    writeFileSync(path.join(to, "conf"), "was a file\n");
+    const paths = ["__init__.py", "conf/a.txt"];
+    const read = readSnapshot(from, paths, new CaptureBudget());
+    assert(read.problem === undefined, "an empty file is captured, not a refusal");
+    lay(new Map([...(read.snapshot ?? []), ["conf", null]]), to, [...paths, "conf"]);
+    assert(
+      readFileSync(path.join(to, "conf/a.txt"), "utf8") === "a\n" &&
+        readFileSync(path.join(to, "__init__.py")).length === 0,
+      "a file that became a directory is laid, and so is an empty file",
+    );
+  }
   const captured = readSnapshot(
     tree,
     ["tests/good.test.sh", "tests/gone.test.sh"],

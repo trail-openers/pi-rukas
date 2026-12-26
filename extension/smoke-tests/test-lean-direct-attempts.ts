@@ -56,7 +56,6 @@ const record = (runs: AttemptRuns[], extra: Partial<AttemptsRecord> = {}): Attem
       isTest,
       runs: configured,
       exists: (rel) => rel !== "tests/test_gone.py",
-      baseExists: (rel) => rel !== "tests/new-helper.py",
     },
   );
   assert(split.other.join() === "src/a.py,README.md", "non-test paths are the change");

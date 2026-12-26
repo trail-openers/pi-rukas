@@ -37,7 +37,7 @@ export function readSnapshot(
         continue;
       }
       if (budget.stopped) return { problem: `${rel}: ${budget.why}` };
-      const one = readOneDescriptor(path.join(dir, rel));
+      const one = readOneDescriptor(path.join(dir, rel), { empty: true });
       if ("why" in one) return { problem: `${rel} ${one.why}` };
       if (!budget.admit(one.bytes.length)) return { problem: `${rel}: ${budget.why}` };
       out.set(rel, { bytes: one.bytes, exec: one.exec });
@@ -103,10 +103,17 @@ export function lay(
     if (!snapshot.has(rel)) throw new Error(`attempt path was not captured: ${rel}`);
     return { rel, to: relativeTarget(root, rel) };
   });
+  // Deletions first, so a file that became a directory is out of the way of the paths inside it.
+  for (const { rel, to } of targets) {
+    if (snapshot.get(rel) !== null) continue;
+    parents(root, to, false);
+    rmSync(to, { recursive: true, force: true });
+  }
   // Preflight every existing ancestor before the first mkdir. The second pass checks again after
   // each creation, so a missing directory can never hide a link from the first pass.
-  for (const { to } of targets) parents(root, to, false);
-  for (const { rel, to } of targets) {
+  const written = targets.filter(({ rel }) => snapshot.get(rel) !== null);
+  for (const { to } of written) parents(root, to, false);
+  for (const { rel, to } of written) {
     parents(root, to, true);
     rmSync(to, { recursive: true, force: true });
     const one = snapshot.get(rel);
@@ -148,7 +155,7 @@ export function differingPaths(
       if (expected === null) same = actual.kind === "absent";
       else if (expected === undefined || actual.kind !== "file") same = false;
       else {
-        const one = readOneDescriptor(path.join(wt, rel));
+        const one = readOneDescriptor(path.join(wt, rel), { empty: true });
         same = !("why" in one) && one.bytes.equals(expected.bytes) && one.exec === expected.exec;
       }
     }
