@@ -207,7 +207,7 @@ function unfenced(ls: string[], heading: string): boolean {
   assert(r.forge.prCreateCalls.length === 0, "(e) nothing was created on a list that failed");
   assert(
     originHead(r.origin, "lean/issue-405") === r.head,
-    "(e) the branch is still pushed — the refusal is about the PR, not the push",
+    "(e) the head origin already held stays there — the refusal is about the PR",
   );
 }
 

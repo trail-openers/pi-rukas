@@ -23,8 +23,6 @@ import { reproductionProblem } from "./review-findings-reproduction.ts";
 import { trace } from "./trace.ts";
 import { looksLikeSecret } from "./vipune.ts";
 
-export type RowStatus = "open" | "accepted" | "resolved";
-
 /** Who accepted a finding, when, and against which snippet of code. */
 export interface Acceptance {
   by: string;

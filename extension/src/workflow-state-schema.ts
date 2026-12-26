@@ -10,11 +10,7 @@ import type { NormalisedSpec } from "./work-driver-intent.ts";
 import type { PipelineStateReviewTail } from "./workflow-state-schema-lens-fix.ts";
 // #679/#728 — workstream shape + consolidation record, split for the 500-line gate.
 // Re-exported so existing importers keep their paths.
-export type {
-  Workstream,
-  WorkstreamBaseShas,
-  FenceView,
-} from "./workflow-state-schema-workstreams.ts";
+export type { Workstream, WorkstreamBaseShas } from "./workflow-state-schema-workstreams.ts";
 export type { ConsolidationCompleteness } from "./workflow-state-schema-consolidation-completeness.ts";
 export type { ConvergeEvidence } from "./workflow-state-schema-converge.ts";
 // #814 — FenceViolation lives with the other verifyEvidence shapes.
@@ -42,11 +38,9 @@ import type { LensFixFenceSnapshot } from "./workflow-state-schema-lens-fix-fenc
 // 500-line gate; re-exported so importers reach them from the schema module.
 export type { GatePass, WorkstreamGreen } from "./workflow-state-schema-gate-reuse.ts";
 import type { GatePass, WorkstreamGreen } from "./workflow-state-schema-gate-reuse.ts";
-export {
-  filesPresentFromConsolidation,
-  type IncompleteConsolidation,
-  type ConsolidationVerdict,
-  missingWorkstreamsFromConsolidation,
+export type {
+  IncompleteConsolidation,
+  ConsolidationVerdict,
 } from "./workflow-state-consolidation.ts";
 import type { IncompleteConsolidation } from "./workflow-state-consolidation.ts";
 
@@ -59,12 +53,8 @@ export { WORK_STEPS } from "./workflow-state-events.ts";
 
 export type { CommitPrRootState } from "./workflow-state-schema-commitpr-root.ts";
 import type { CommitPrRootState } from "./workflow-state-schema-commitpr-root.ts";
-export { prDraftFindings } from "./workflow-state-schema-pr-draft.ts";
 // #1362 — cycle-start exempt-untracked baseline: type + #533 validator in workflow-state-dirty-root.ts (#540/#861 seam).
-export {
-  type DirtyRootExemptBaseline,
-  dirtyRootExemptBaselineFindings,
-} from "./workflow-state-dirty-root.ts";
+export type { DirtyRootExemptBaseline } from "./workflow-state-dirty-root.ts";
 import type { IssueClosedState } from "./workflow-state-schema-issue-closed.ts";
 // #1292 / #1421 / #814 — the verify-gate record shapes (and the PR-draft
 // record they sit beside) live in workflow-state-schema-gates.ts (the 500-line
@@ -486,11 +476,6 @@ export interface PipelineState extends IssueClosedState, PipelineStateReviewTail
   handoffDeliveredAt?: string;
 }
 
-// #1362 — WORK_STEPS' home is workflow-state-events.ts (its own note there
-// explains why); it and WorkState (workflow-state-schema-workstate.ts, with
-// #1454's single terminal-status notion) left this module for the 500-line gate
-// and are re-exported so every importer keeps its path.
-export { TERMINAL_STATUSES, isTerminalState } from "./workflow-state-schema-workstate.ts";
 export type { WorkState } from "./workflow-state-schema-workstate.ts";
 // The constructors/mutators (`initialState`, `appendEvent`, `detectInconsistencies`)
 // live in `workflow-state-update.ts`; `workflow-state.ts` re-exports them.

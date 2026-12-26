@@ -10,21 +10,15 @@
  */
 
 import type { ResourceReport } from "../resource-budget.ts";
-import { type UsageTotals, foldUsage } from "../usage-fold.ts";
-import type { CauseVerdict } from "../work-driver-cause-class.ts";
-import { causeForCycle } from "../work-driver-cause-for.ts";
+import type { UsageTotals } from "../usage-fold.ts";
 import type { CauseClass } from "../work-driver-cause-table.ts";
 import { handoffMarker, parseHandoffMarker } from "../work-driver-handoff-channel.ts";
-import { withoutRemovedTrees } from "../work-driver-handoff-snapshot.ts";
-import { type CommentsReport, commentsReport } from "../work-driver-issue-comments.ts";
-import { resumeEnabled } from "../work-driver-resume.ts";
+import type { CommentsReport } from "../work-driver-issue-comments.ts";
 import type { WorkStep } from "../workflow-state-events.ts";
 import type { WorkState } from "../workflow-state.ts";
 import { type HeadlessCap, capStep } from "./caps.ts";
-import { EXIT, exitCodeForState, lastCap, lastCapIndex, lastEvent } from "./exit-code.ts";
-import { failedStepOf } from "./failed-step.ts";
-import { type ResultFailure, failureOf } from "./failure.ts";
-import { recordedPrUrl } from "./pr-url.ts";
+import { lastEvent } from "./exit-code.ts";
+import type { ResultFailure } from "./failure.ts";
 import type { GatesResult } from "./work-lean-gates.ts";
 
 /**
@@ -161,7 +155,7 @@ export interface IssueResult {
   userAction?: string | null;
   branch?: string;
   prNumber?: number;
-  /** The PR's web URL, only when it is unambiguous (pr-url.ts). */
+  /** The PR's web URL, only when it is unambiguous. */
   prUrl?: string;
   /**
    * #1920 — is the PR ready, a draft, or is there no PR at all? OPTIONAL, and
@@ -289,171 +283,6 @@ export function notStartedResult(
     resumable: false,
     ...extra,
   };
-}
-
-/**
- * #1743 — the projection of a start the repeat-park guard refused.
- *
- * The guard fires before the driver persists anything, so the state file on
- * disk still belongs to the EARLIER cycle: projecting it would hand the host
- * that cycle's cap, handoff, usage and branch as if this start had produced
- * them — and its exit code, not 40. So this refusal is projected from an empty
- * state instead: `not-started`, `cap: "repeat-park"`, the guard's own sentence
- * as the failure, and NO `handoff` field (this start delivered nothing).
- */
-export function repeatParkRefusalResult(
-  issue: number,
-  stateFile: string,
-  detail: string,
-  /** Set for a group sibling: it was never evaluated, so no `repeat-park` cap. */
-  opts: { notEvaluated?: boolean } = {},
-): IssueResult {
-  const failure: ResultFailure = { kind: "cap", message: detail };
-  const result = notStartedResult(issue, stateFile, EXIT.refused, {
-    ...(opts.notEvaluated ? {} : { cap: "repeat-park" as const }),
-    failure,
-  });
-  if (!opts.notEvaluated) {
-    // The `repeat-park` verdict straight from the cause table: two earlier
-    // cycles already parked this issue for this reason against the same issue
-    // text, so a third report says nothing new.
-    result.causeClass = "issue";
-    result.causeReason =
-      "two earlier cycles already parked this issue for this reason against the same issue text, so a third report says nothing new";
-    result.causeEvidence = [];
-    result.userAction = `revise the body of #${String(issue)} (any substantive edit clears the guard), or run once with PI_ENSEMBLE_REPEAT_PARK=0`;
-  } else {
-    // No `repeat-park` cause for a sibling: the cause table would tell the host
-    // THIS issue parked twice, which nothing ever checked. It is the group's
-    // problem, attributed to the issue that armed the guard — whose number the
-    // failure message already names.
-    result.causeClass = "issue";
-    result.causeReason = detail;
-    result.userAction = null;
-  }
-  return result;
-}
-
-/**
- * Sum the usage of every dispatch event in the log, in total and per role.
- *
- * The fold itself is `usage-fold.ts`'s `foldUsage`, which lean's `leanUsage`
- * calls with its own rows: a host comparing the two engines' cost is comparing
- * one definition, and a failed dispatch counts in both (see that module). The
- * flat `{...total, byRole}` shape this function has always returned is rebuilt
- * here rather than in the shared fold, because that shape is the host contract
- * and the fold's `{total, byRole}` is lean's.
- */
-export function usageOf(state: WorkState): ResultUsage {
-  const { total, byRole } = foldUsage(
-    state.eventLog
-      .filter(
-        (e) =>
-          e.kind === "dispatch-completed" ||
-          e.kind === "dispatch-failed" ||
-          e.kind === "dispatch-failed-provider",
-      )
-      .map((e) => ({ role: e.role, usage: e.usage })),
-  );
-  return { ...total, byRole };
-}
-
-/** `- item` bullet lines of a cap's evidence, in order. */
-function bulletsOf(evidence: string | undefined): string[] {
-  if (!evidence) return [];
-  return evidence
-    .split("\n")
-    .map((l) => l.match(/^\s*[-*]\s+(.+?)\s*$/)?.[1])
-    .filter((x): x is string => typeof x === "string" && x.length > 0);
-}
-
-/** Open questions for an exit-11 handoff, numbered q1, q2… */
-export function questionsOf(state: WorkState): string[] {
-  const cap = lastEvent(state, "cap-hit");
-  const scrubbed = cap?.evidence && withoutRemovedTrees(state.pipelineState, cap.evidence);
-  return bulletsOf(scrubbed).map((q, n) => `q${n + 1}: ${q}`);
-}
-
-/** #1675 — the cause fields, set only when the verdict has them. */
-function applyCause(result: IssueResult, cause: CauseVerdict): void {
-  if (cause.causeClass !== undefined) result.causeClass = cause.causeClass;
-  result.causeReason = cause.causeReason;
-  if (cause.causeEvidence.length > 0) result.causeEvidence = cause.causeEvidence;
-  result.userAction = cause.userAction;
-}
-
-/** Project one state file into the JSON result for its issue. */
-export function projectIssue(state: WorkState, stateFile: string): IssueResult {
-  const log = state.eventLog;
-  const first = log[0]?.at;
-  const last = log[log.length - 1]?.at;
-  const durationMs = typeof first === "number" && typeof last === "number" ? last - first : 0;
-  const steps: StepTiming[] = [];
-  const starts = log.filter((e) => e.kind === "step-started");
-  starts.forEach((e, i) => {
-    if (e.kind !== "step-started") return;
-    const next = starts[i + 1];
-    const endAt = next && next.kind === "step-started" ? next.at : (last ?? e.at);
-    steps.push({
-      step: e.step,
-      startedAt: new Date(e.at).toISOString(),
-      endedAt: new Date(endAt).toISOString(),
-    });
-  });
-  const merged = lastEvent(state, "merged");
-  const exitCode = exitCodeForState(state);
-  const cap = lastCap(state);
-  const result: IssueResult = {
-    issue: state.issue,
-    status: state.pipelineState.status,
-    stateFile,
-    durationMs,
-    steps,
-    exitCode,
-    driver: "classic",
-    usage: usageOf(state),
-    // An interrupted cycle re-enters as running; a running one resumes (#382).
-    resumable:
-      exitCode !== EXIT.refused &&
-      resumeEnabled() &&
-      (state.pipelineState.status === "running" || state.pipelineState.status === "interrupted"),
-  };
-  if (cap !== undefined) result.cap = cap;
-  const failedStep = failedStepOf(state);
-  if (failedStep !== undefined) result.failedStep = failedStep;
-  const failure = failureOf(state, cap, failedStep);
-  if (failure) result.failure = failure;
-  const terminal = state.pipelineState.status;
-  if (cap !== undefined || terminal === "handoff" || terminal === "aborted") {
-    const cause = causeForCycle(state);
-    if (cause) applyCause(result, cause);
-  }
-  if (state.pipelineState.branchName !== undefined) result.branch = state.pipelineState.branchName;
-  const prNumber = merged
-    ? merged.prNumber
-    : (state.pipelineState.prNumber ?? state.pipelineState.existingPr?.number);
-  if (prNumber !== undefined) {
-    result.prNumber = prNumber;
-    const url = recordedPrUrl(state, prNumber);
-    if (url) result.prUrl = url;
-  }
-  const cp = state.pipelineState.continuedPr;
-  if (cp) {
-    const { number, headRefName, headSha: startHeadSha, mainlineSha } = cp;
-    result.continuedPr = { number, headRefName, startHeadSha, mainlineSha };
-  }
-  const comments = lastEvent(state, "issue-comments");
-  if (comments) result.comments = commentsReport(comments);
-  if (exitCode === 11) result.questions = questionsOf(state);
-  const capHit = lastEvent(state, "cap-hit");
-  const parkReason = capHit?.parkReason ?? state.pipelineState.normalisedSpec?.parkReason;
-  if (parkReason && cap === "intent-park") result.parkReason = parkReason;
-  // #1743 — a plan park's machine reason is its verdict, and a host switching
-  // on `parkReason` had only the intent park to switch on. Additive.
-  if (cap === "plan-spec-mismatch" && capHit?.planVerdict) result.parkReason = capHit.planVerdict;
-  const handoff = handoffOf(state, cap);
-  if (handoff) result.handoff = handoff;
-  return result;
 }
 
 /** The marker the body actually carries, so the two can never disagree. */

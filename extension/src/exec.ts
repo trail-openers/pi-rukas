@@ -57,12 +57,6 @@ export interface ExecOpts {
 
 export type ExecResult = { stdout: string; stderr: string };
 
-/** The shell-only executor shape: no `argv`, so an argv-form call on it is a compile error. */
-export type ShellExecFn = (
-  cmd: string,
-  opts?: { cwd?: string; timeout?: number; maxBuffer?: number },
-) => Promise<{ stdout: string; stderr?: string }>;
-
 /** #1095 — spawn detached, kill the process group on timeout or overflow. */
 function execGroup(cmd: string, argv: string[] | undefined, opts: ExecOpts): Promise<ExecResult> {
   const maxBuffer = opts.maxBuffer ?? 1024 * 1024;
@@ -81,8 +75,7 @@ function execGroup(cmd: string, argv: string[] | undefined, opts: ExecOpts): Pro
     // A group kill carries the exec error shape: execFile's timeout error has
     // `killed` and `signal`, and every rejection carries the captured output.
     //
-    // #1414 round 3 — the two kill paths are distinguished the way
-    // `exec-tree.ts` distinguishes them: `killed` says the group was
+    // #1414 round 3 — the two kill paths are distinguished: `killed` says the group was
     // signalled, `timedOutKill` says the WALL CLOCK is what signalled it, and
     // `overflow` names the stream that broke its bound. Stamping `killed`
     // alone on the overflow path let every consumer read a chatty run as a

@@ -179,7 +179,7 @@ export const HEADLESS_INPUTS_B: readonly HostInput[] = [
   ms("LENS_BOUND_MS", null),
   int("LENS_CONCURRENCY", null),
   flag("LENS_EVIDENCE", true),
-  // #1742 — caller ceiling on ONE lens-fix dispatch (review-budget.ts), so a
+  // #1742 — caller ceiling on ONE lens-fix dispatch, so a
   // single fixer cannot outlive the loop even when the wall clock leaves more.
   ms("LENS_FIX_BOUND_MS", 2_700_000),
   // #1779 — the escape hatch for the lens-fix partial-fix conversion: a bound

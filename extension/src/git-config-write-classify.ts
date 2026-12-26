@@ -66,7 +66,7 @@ import { decodedBodies, execBodies } from "./headless-driver-bodies.ts";
 import type { Word } from "./write-fence-bash-lex.ts";
 import { lex } from "./write-fence-bash-lex.ts";
 import { stripPrefix } from "./write-fence-bash-split.ts";
-import { operandsWith, optionValues, simpleCommands } from "./write-fence-bash-split.ts";
+import { operandsWith, simpleCommands } from "./write-fence-bash-split.ts";
 
 /** How this module reads one `git` invocation. */
 export type GitConfigWriteVerdict = "write" | "read" | "unreadable";
@@ -484,9 +484,4 @@ function gitInvocation(args: Word[], assigned: Record<string, Word> = {}): GitCa
     rest.push(a);
   }
   return { args: rest, chdir: dirs, env, dyn: args.some((w) => w.dyn), unlexable: false };
-}
-
-/** The value(s) of `--file` / `-f` in a `git config` argument list, as words. */
-export function configFileTargets(args: readonly Word[]): Word[] {
-  return optionValues([...args], ["--file", "-f"]);
 }

@@ -126,12 +126,6 @@ function namesHostedRepo(t: RepoTarget, host: string | undefined): boolean {
 export type VisibilityFn = (target: RepoTarget) => Promise<boolean>;
 
 /**
- * The process-wide visibility cache, keyed on `host` plus `OWNER/REPO`, held in
- * the one place two module instances of this file can both reach.
- */
-const CACHE_KEY = Symbol.for("pi-rukas.publicHygiene.visibility");
-
-/**
  * Where the table actually lives: a PLAIN named global, not `Symbol.for`.
  *
  * The table used to hang off a `Symbol.for` key on the theory that two copies of

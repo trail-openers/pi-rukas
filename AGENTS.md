@@ -52,7 +52,7 @@ pi-rukas has **distinct codebases** that need different handling. Misidentifying
 
 **Slash-command bodies (`pi-prompts/*.md`).** Read at runtime, no build; effective on the next command invocation.
 
-**Path D — Sandbox image (`.devcontainer/`).** Built and published to GHCR by CI after a green push to main; `install.sh` pulls it. Contributors never `docker build` and push by hand. Layer order in the Dockerfile is a cost decision: anything after the repo `COPY` rebuilds per architecture on every merge, so steps that do not read the checkout go above it.
+**Path D — Sandbox image (`.devcontainer/`).** Built and published to GHCR by CI after a green push to main; `docker pull` fetches it (README). Contributors never `docker build` and push by hand. Layer order in the Dockerfile is a cost decision: anything after the repo `COPY` rebuilds per architecture on every merge, so steps that do not read the checkout go above it.
 
 ---
 
@@ -106,7 +106,7 @@ Don't assume these are stable across Pi versions — verify when bumping:
 1. Read the Pi changelog: `gh api repos/badlogic/pi-mono/releases --jq '.[0:5][] | "\(.tag_name): \(.body[0:200])"'`.
 2. Bump `pi-coding-agent` and `pi-tui` **together** in `extension/package.json`; the drift gate fails on a one-sided bump.
 3. Run the **live** smoke tests — the offline ones cannot see a shape change: `test-pi-shape-live.ts` (event shapes + tool-roster integrity), `test-progress-live.ts`, `test-lens-review-live.ts`, `test-codemode-reviewer-rejection.ts`.
-4. Update the "Last verified against" line in [docs/pi-compatibility.md](docs/pi-compatibility.md) **and** the restating line in this section; the drift gate cross-checks both against the pins. The install floor (`MIN_PI_VERSION` in `install-preflight.sh`) is a **minimum** and is never equalised with the verified line. Never edit a released CHANGELOG entry.
+4. Update the "Last verified against" line in [docs/pi-compatibility.md](docs/pi-compatibility.md) **and** the restating line in this section; the drift gate cross-checks both against the pins. The floor (`MIN_PI_VERSION` in `docs/pi-compatibility.md`) is a **minimum** and is never equalised with the verified line. Never edit a released CHANGELOG entry.
 5. PR with the bump + smoke-test evidence.
 
 ---
@@ -348,7 +348,7 @@ Ops must detect the mainline, verify a clean working tree, and fast-forward via 
 
 ## 14. Quick commands reference
 
-The authoritative set is §1. One-offs: `./install.sh` (install), `cd extension && bun run smoke-tests/<test>.ts` (one offline test).
+The authoritative set is §1. One-offs: `bun run build` (prompts), `cd extension && bun run smoke-tests/<test>.ts` (one offline test).
 
 ---
 

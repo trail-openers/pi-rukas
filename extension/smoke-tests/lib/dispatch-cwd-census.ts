@@ -36,6 +36,7 @@ export const AUDITED: Record<string, number> = {
   // #2676 — the direct attempt's seat, and #2989's one fix round on the head's own red gate: two seats
   // in this step, both in the run's own specify worktree, because the round repairs what the attempt wrote.
   "lean-direct-step.ts": 1, // every child the direct step buys (first, finisher, fix round) goes through `child()`; cwd is the tree it was given
+  "lean-direct-attempts-step.ts": 1, // the independent seat — cwd: dir, its own scratch worktree
   // The direct proof review's one reviewer: the spec (cwd included) is built HERE, at the scratch
   // worktree detached at the reviewed head — never the run's worktree.
   "lean-direct-proof-review.ts": 1, // the proof reviewer — cwd: scratch
@@ -64,14 +65,10 @@ export const SEAM_PLUMBING = new Set([
   // #2019 — the operator-config guard: it takes an opaque `runChild` callback and calls it once, so
   // it adds no site and its census stays 0.
   "spawn-operator-config.ts",
-  // #1024 — enterCycle binds the default dispatch to the cycle's AbortSignal; it forwards each
-  // caller's spec (and cwd) unchanged.
-  "work-driver-cycle-entry.ts",
   "work-driver-issue-images.ts",
   // issue-spec.ts wires the spec check's dispatch to spawnSpecialist; the spec, cwd included, is
   // built by issue-spec-check.ts, declared above.
   "issue-spec.ts",
-  "work-driver-resume.ts",
   // #1789 — runSingleDispatch moved here and still DEFINES the seam.
   "work-driver-merged.ts",
   "work-driver-dispatch-seam.ts",

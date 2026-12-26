@@ -57,3 +57,10 @@ exports.withForge = (file, edit) => {
     fs.rmSync(lock, { force: true });
   }
 };
+
+/** Replace the state in one step: a case reads it without the lock while a client may still be running. */
+exports.saveForge = (file, state) => {
+  const next = `${file}.${process.pid}.next`;
+  fs.writeFileSync(next, JSON.stringify(state));
+  fs.renameSync(next, file);
+};

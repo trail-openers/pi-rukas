@@ -117,8 +117,8 @@ function assertSeeded(seededSha: string | undefined, label: string): void {
     `(o) a push that did not move origin is refused by the post-push read (got ${r.threw?.name}: ${r.threw?.message})`,
   );
   assert(
-    r.forge.prCreateCalls.length === 0 && r.forge.prListCalls === 0,
-    "(o) a refused push opens no PR",
+    r.forge.prCreateCalls.length === 0 && r.forge.prListCalls === 1,
+    "(o) a refused push opens no PR: the forge was asked once, before the push",
   );
 }
 
