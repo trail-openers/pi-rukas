@@ -24,6 +24,7 @@ import { directVerifyOutcome } from "../../src/lean-direct-verify.ts";
 import { loadWorkConfig } from "../../src/lean/config.ts";
 import { specifyWorktreePath } from "../../src/lean/specify-tree.ts";
 import { withEnv } from "./env-scope.ts";
+import { gitTestEnv } from "./git-test-env.ts";
 import { tempGitRepo, worktreeCommit } from "./lean-spec-intake-fixtures.ts";
 
 export const bin = mkdtempSync(path.join(tmpdir(), "pytest-gate-"));
@@ -99,7 +100,11 @@ export async function gate(
   const baseSha = worktreeCommit(dir, { README: "x\n", ...base });
   const wt = specifyWorktreePath(dir, 7);
   const branch = "lean/issue-7";
-  await execp("git", { argv: ["worktree", "add", "-q", "-b", branch, wt, baseSha], cwd: dir });
+  await execp("git", {
+    argv: ["worktree", "add", "-q", "-b", branch, wt, baseSha],
+    cwd: dir,
+    env: gitTestEnv(),
+  });
   worktreeCommit(wt, { note: "the change\n", ...head });
   rmSync(log, { force: true });
   try {
@@ -125,7 +130,11 @@ export async function gate(
             fetchIssueBody: async () => opts.body ?? "",
           },
         );
-        const { stdout } = await execp("git", { argv: ["status", "--porcelain"], cwd: wt });
+        const { stdout } = await execp("git", {
+          argv: ["status", "--porcelain"],
+          cwd: wt,
+          env: gitTestEnv(),
+        });
         const ran = existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [];
         return { v, ran, dirt: stdout, said: `${v.verdict}: ${v.reason}` };
       },
