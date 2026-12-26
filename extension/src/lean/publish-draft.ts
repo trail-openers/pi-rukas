@@ -36,14 +36,15 @@ export async function createdDraftState(
  *
  * Whether a refusal is fatal depends on what the run still has to DECIDE with the answer. A not-green run
  * must choose between leaving a ready PR behind an unverified head and drafting one already a draft; made
- * blind, both are observations this step did not make, so it asks and refuses. A run with nothing to decide
+ * blind, both are observations this step did not make, so it asks and refuses. `--continue-pr` passes `draft`
+ * for every new head, green or not, because no review follows its push. A run with nothing to decide
  * may publish: the unread state costs the record its `draft` field, not the run.
  *
  * A reused PR keeps whatever state the PREVIOUS run left it, so a not-green run finding it ready puts it back
  * to draft — and a `prDraft` that fails is infrastructure, never a no-op.
  */
 export async function reusedDraftState(
-  f: PublishForge,
+  f: Pick<PublishForge, "prView" | "prDraft">,
   found: NormalizedPullRequest,
   draft: boolean,
 ): Promise<NormalizedPullRequest> {
@@ -72,7 +73,7 @@ export async function reusedDraftState(
     });
   if (after !== true)
     throw new PublishInfraError(
-      `the reused PR #${found.number} does not report itself a draft after prDraft, and a not-green run must not leave it ready${why === undefined ? "" : ` (${why})`}`,
+      `the reused PR #${found.number} does not report itself a draft after prDraft, and this run must not leave it ready${why === undefined ? "" : ` (${why})`}`,
     );
   return { ...found, isDraft: after };
 }
@@ -84,7 +85,10 @@ export async function reusedDraftState(
  * Throws when neither reply said. Deciding "already a draft" without evidence is what leaves an unverified PR
  * mergeable, so a caller with a decision to make lets the refusal stand.
  */
-async function draftStateOf(f: PublishForge, pr: NormalizedPullRequest): Promise<boolean> {
+async function draftStateOf(
+  f: Pick<PublishForge, "prView">,
+  pr: NormalizedPullRequest,
+): Promise<boolean> {
   if (pr.isDraft !== undefined) return pr.isDraft;
   // The rejection message is kept, not swallowed: the reader of the handoff must tell an unreachable forge
   // from one that answered with neither field.

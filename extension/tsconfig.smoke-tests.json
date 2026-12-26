@@ -183,6 +183,7 @@
     "smoke-tests/test-lean-publish-body.ts",
     "smoke-tests/test-lean-publish-push-env.ts",
     "smoke-tests/test-lean-publish-draft-before-push.ts",
+    "smoke-tests/test-lean-continue-pr-draft-before-push.ts",
     "smoke-tests/test-headless-work-lean.ts",
     "smoke-tests/test-headless-work-lean-lock.ts",
     "smoke-tests/test-headless-work-lean-delivery.ts",

@@ -5,13 +5,16 @@
  * back up to date and re-verified without building anything.
  *
  * It is the ENTRY path, so the whole routine is deterministic git/gh: read the PR branch, merge the
- * base, run the gates, push. No model is dispatched and the run's step log is never written — a
- * refresh is not a new attempt, and the record the last cycle left is not this operation's to rewrite.
+ * base, run the gates, set a ready PR back to draft, push. No review follows a refresh, so the PR stays
+ * a draft until a person or a later run marks it ready. No model is dispatched and the run's step log is
+ * never written — a refresh is not a new attempt, and the record the last cycle left is not this
+ * operation's to rewrite.
  * The three failure kinds are the entry's own words (`no-open-pr-for-issue`, `branch-gone`,
  * `base-conflict`); a gate that judges the merged head red is the ordinary `verify` kind, which is
  * already published. Anything the routine could not OBSERVE (a forge that would not answer, an
- * unreadable origin, a push that did not land) THROWS — the verb turns a throw into its crash document
- * rather than guessing at a cause it never read, because silence is never a pass.
+ * unreadable origin, a PR that does not read back as a draft, a push that did not land) THROWS — the verb
+ * turns a throw into its crash document rather than guessing at a cause it never read, because silence is
+ * never a pass.
  *
  * Every git call is argv form and every ref from the forge is put through `netRefProblem` before git
  * sees it: the PR's head and base names are untrusted bytes, and git parses `+x`, `a:b` and `-f` as a
@@ -22,6 +25,7 @@ import type { Forge } from "../forge-types.ts";
 import { directVerifyDeps, directVerifyOutcome } from "../lean-direct-verify.ts";
 import { netGitEnv, netRefProblem } from "../work-driver-net-git.ts";
 import { forgeFor } from "./io.ts";
+import { reusedDraftState } from "./publish-draft.ts";
 import { NO_HOOKS } from "./specify-reset.ts";
 import { ensureSpecifyWorktreeWithProvision, specifyBranch } from "./specify-tree.ts";
 import type { VerifyExec } from "./verify-types.ts";
@@ -48,7 +52,7 @@ export interface ContinuePrOk {
   verifyVerdict: "green" | "unknown";
   /** The gate's reason, carried for the host's disclosure. */
   verifyReason?: string;
-  /** The PR's draft state as the forge last reported it, when it said. */
+  /** The PR's draft state as the forge reported it just before the push, when it said. */
   draft?: boolean;
 }
 
@@ -67,7 +71,9 @@ export type ContinuePrVerify = (o: {
 export interface ContinuePrDeps {
   exec: VerifyExec;
   /** The forge adapter, or `undefined` when the clone has none. A throwing resolution is infrastructure. */
-  forge: (repoRoot: string) => PromiseLike<Pick<Forge, "prList"> | undefined>;
+  forge: (
+    repoRoot: string,
+  ) => PromiseLike<Pick<Forge, "prList" | "prView" | "prDraft"> | undefined>;
   now: () => number;
   verify: ContinuePrVerify;
   /**
@@ -283,8 +289,8 @@ export async function continuePrAdopt(
   if (!/^[0-9a-f]{40}$/.test(head))
     throw new Error(`the merged head is not a commit (${head.slice(0, 40)})`);
 
-  // 4. The gates, then the push. A red verdict keeps the refresh from publishing a head the project's
-  //    own gate called broken; a `green`/`unknown` head is pushed under a lease bound to the sha read
+  // 4. The gates, the draft state, then the push. A red verdict keeps the refresh from publishing a head
+  //    the project's own gate called broken; a `green`/`unknown` head is pushed under a lease bound to the sha read
   //    from origin above, so a rival's move between the read and the push is refused rather than clobbered.
   const v = await deps.verify({
     repoRoot,
@@ -299,6 +305,11 @@ export async function continuePrAdopt(
       kind: "verify",
       message: `the merged head did not pass its own verify gate: ${v.reason}`.slice(0, 500),
     };
+  // A new head on a ready PR is one the repository can merge by itself without a review, so the PR is a
+  // draft first, whatever the gate said. The list row was read before the gates ran, and a PR can be marked
+  // ready in the meantime, so its `isDraft` is dropped and the forge is asked now. When origin already
+  // holds this head the push publishes nothing, and the state is only read.
+  const { isDraft } = await reusedDraftState(f, { ...pr, isDraft: undefined }, head !== remote);
   await pushMergedHead(deps, wt, head, branch, remote, repoRoot);
 
   return {
@@ -308,7 +319,7 @@ export async function continuePrAdopt(
     head,
     verifyVerdict: v.verdict,
     ...(v.reason === "" ? {} : { verifyReason: v.reason.slice(0, 500) }),
-    ...(pr.isDraft === undefined ? {} : { draft: pr.isDraft }),
+    ...(isDraft === undefined ? {} : { draft: isDraft }),
   };
 }
 

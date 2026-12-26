@@ -27,6 +27,9 @@ of its own, `--adopt <branch-or-commit>`, which seeds a run from an existing
 head (a stop-salvage ref or a branch) and enters the walk at the review side,
 never the `direct` build step
 ([headless.md → `--adopt` for hosts](headless.md#--adopt-for-hosts)).
+`--continue-pr` merges the base into that PR, runs the verify gate and pushes. No review follows, so
+before it pushes a new head it sets a ready PR back to draft and reads it back; if that fails,
+nothing is pushed. The PR stays a draft until a person or a later run marks it ready.
 A host detects the lean roster with
 `verbs.work.flags` and `features.workLeanVerb`.
 
