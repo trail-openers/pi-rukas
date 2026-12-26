@@ -461,9 +461,6 @@ export function feedSlowProgress(id: string, s: RunningState): void {
   deliver(w, { ...s, elapsedMs: wall }, triggered, excluded);
 }
 
-/** Test-only: empty the pending buffer (all cycles). */
-export { clearSlowEventsForTesting } from "./slow-events.ts";
-
 /** Test-only: clear all watch state (the module-level map is a singleton
  * across the test process, and the suite shares one module graph). */
 export function clearSlowWatchesForTesting(): void {

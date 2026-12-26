@@ -90,6 +90,8 @@ export interface FreshChildTurn {
   writes?: Record<string, string>;
   /** Answer without writing anything. */
   emptyAnswer?: boolean;
+  /** The session died: its result is not ok. */
+  died?: boolean;
   /** Write the frozen acceptance test too — what a specify child does, and the fold must not keep. */
   frozen?: boolean;
   /** Declare the `submit_tests` call a specify child makes for the frozen file. */
@@ -151,6 +153,15 @@ type Scripted = Partial<Record<Step["state"], Outcome>>;
  */
 export async function runFreshCase(opts: {
   turns?: FreshChildTurn[];
+  /** What the child dispatched with this spec does, in place of `turns`: for a step whose children run
+   * in parallel, where dispatch order names nobody. */
+  child?: (spec: DispatchSpec) => FreshChildTurn;
+  /** Told every command the default `direct` deps execute, before it runs. */
+  onExec?: (cmd: string, o?: Record<string, unknown>) => void;
+  /** More files for the base commit. */
+  files?: Record<string, string>;
+  /** The `lean` block of the committed `.pi/work.json`. */
+  lean?: Record<string, unknown>;
   /** Replace the `direct` step's deps whole (the leaf row wires `directDeps` itself). */
   direct?: (ctx: Parameters<NonNullable<LeanHandlers["direct"]>>[0]) => DirectStepDeps;
   /** Scripted verdicts beyond the defaults below. */
@@ -181,8 +192,9 @@ export async function runFreshCase(opts: {
             testDir: FRESH_TEST_DIR,
             testGlob: FRESH_TEST_GLOB,
           },
+          ...(opts.lean === undefined ? {} : { lean: opts.lean }),
         },
-        files: { [FRESH_SRC_REL]: FRESH_SRC_BYTES },
+        files: { [FRESH_SRC_REL]: FRESH_SRC_BYTES, ...opts.files },
       })
     : undefined;
   const repoRoot = opts.resumeFrom?.repoRoot ?? (repository as { repoRoot: string }).repoRoot;
@@ -221,7 +233,8 @@ export async function runFreshCase(opts: {
 
   let turn = 0;
   const dispatch = async (spec: DispatchSpec): Promise<DispatchResult> => {
-    const t = (opts.turns ?? [])[Math.min(turn, (opts.turns ?? []).length - 1)] ?? {};
+    const t =
+      opts.child?.(spec) ?? (opts.turns ?? [])[Math.min(turn, (opts.turns ?? []).length - 1)] ?? {};
     turn++;
     const tree = spec.cwd ?? "";
     // A child only ever writes where a tree EXISTS. If the step under test dispatched into a directory
@@ -251,7 +264,7 @@ export async function runFreshCase(opts: {
       });
     return {
       role: "developer",
-      ok: true,
+      ok: t.died !== true,
       // An empty text is what `emptyAnswer` means; a seat that answered says so in one word.
       text: t.emptyAnswer === true ? "" : "done",
       toolUses,
@@ -323,7 +336,10 @@ export async function runFreshCase(opts: {
               ctx,
               {
                 ...(directDeps(false, repoRoot, ctx) as DirectStepDeps),
-                exec: (cmd, o) => gitExec(cmd, { ...(o ?? {}) }) as never,
+                exec: (cmd, o) => {
+                  opts.onExec?.(cmd, o);
+                  return gitExec(cmd, { ...(o ?? {}) }) as never;
+                },
                 // The tree primitive is the production one AND runs through the fixture's git view, so a
                 // case can watch the argv the step's own provisioning issued rather than reason about
                 // source it cannot execute.

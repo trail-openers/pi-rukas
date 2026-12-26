@@ -26,20 +26,6 @@
  * all read it without a cycle.
  */
 
-import {
-  LENS_FIX_BOUND_DEFAULT_MS,
-  LENS_FIX_BOUND_ENV,
-  REVIEW_WALL_CLOCK_ENV,
-} from "./review-budget.ts";
-
-/** The cycle-deadline knob. Spelled here rather than imported from the caller
- *  contract's module so this stays a leaf with no runtime imports at all. */
-export const CYCLE_DEADLINE_ENV = "PI_ENSEMBLE_CYCLE_DEADLINE";
-
-/** The spawn backstop — the only knob the generic kill wording may name for a
- *  fixer, and then only when NOTHING above it armed the bound. */
-export const SPAWN_BACKSTOP_ENV = "PI_ENSEMBLE_SPAWN_TIMEOUT_MS";
-
 /**
  * Which clock armed a fixer dispatch. Exactly one value is recorded per armed
  * dispatch, at the moment the bound is resolved:
@@ -65,49 +51,3 @@ const _fixerBoundSourceExhaustive: [FixerBoundSource] extends [(typeof FIXER_BOU
   ? true
   : FixerBoundSource = true;
 void _fixerBoundSourceExhaustive;
-
-/** A fixer's resolved bound: the duration AND which clock set it. The pair
- *  travels together from `reviewFixDispatchBound` to the completion event,
- *  which is where a kill learns the knob to name. */
-export type FixerBound = { boundMs: number; source: FixerBoundSource };
-
-/** The knob an operator raises for one source. Never the backstop: that is the
- *  fallback for a kill NO source claims, and naming it for a fixer's own bound
- *  is the misattribution this union exists to end. */
-export function fixerBoundEnv(source: FixerBoundSource): string {
-  switch (source) {
-    case "fixer-bound":
-      return LENS_FIX_BOUND_ENV;
-    case "review-clock":
-      return REVIEW_WALL_CLOCK_ENV;
-    case "cycle-deadline":
-      return CYCLE_DEADLINE_ENV;
-  }
-}
-
-/** One bounded clause naming a source and its knob. The builder renders it
- *  into the kill's `errorTail`; the classifier reads the SAME strings back out
- *  of the tail, so this is the only site that may spell them. */
-export function fixerBoundClause(source: FixerBoundSource, boundMs: number): string {
-  return `pi-rukas's own ${source} bound of ${Math.round(boundMs / 60_000)}m (${fixerBoundEnv(source)})`;
-}
-
-/**
- * The operator sentence for a lens-fix step that halted on a kill pi-rukas's
- * own clock produced (#1798). No provider, no host, no "clear the deadline":
- * the child was doing its job and ran out of the time the harness gave it, so
- * the only actions are the bound that fired and re-running the step.
- */
-/** The default minutes of the fixer's own ceiling, spelled from the constant
- *  the resolver uses (#1798 round 3): the sentence below used to hard-code
- *  "45 min", and the day the default moves the handoff would keep sending the
- *  operator to raise a knob to a number the driver never applies. */
-const FIXER_BOUND_DEFAULT_MINUTES = Math.round(LENS_FIX_BOUND_DEFAULT_MS / 60_000);
-
-export function lensFixBoundKillAction(source: FixerBoundSource, issue: number): string {
-  const minutes =
-    source === "fixer-bound"
-      ? ` (the fixer's own ceiling, ${FIXER_BOUND_DEFAULT_MINUTES} min by default)`
-      : "";
-  return `raise ${fixerBoundEnv(source)}${minutes} and re-run \`/work ${issue}\` — the PR is still open and the review findings are posted to it, and the fixer's commits, if it made any, are already landed by the partial-fix path`;
-}

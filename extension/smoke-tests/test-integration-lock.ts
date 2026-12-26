@@ -22,7 +22,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { existsSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { ensureGitExclude } from "../src/work-driver-branch-mechanized.ts";
+import { ensureGitExclude } from "../src/work-driver-git-exclude.ts";
 import { __resetIntegrationLock, setIntegrationLockWriteFaultForTests, withIntegrationLock } from "../src/work-driver-lock.ts";
 
 let exit = 0;

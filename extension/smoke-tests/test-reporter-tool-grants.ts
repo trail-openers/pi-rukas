@@ -2,7 +2,7 @@
 /**
  * Every companion reporter tool is ALLOWED for the role that dispatches it.
  *
- * The reporters (`report_workstream`, `report_finding`, `report_policy`, ...) are
+ * The reporters (`report_finding`, `report_policy`, ...) are
  * schema-validated tools registered into a child by a companion extension. In
  * headless mode (`pi-rukas-headless`, `pi -p`) the subagent guard resolves every
  * child tool call against agents.json, and a tool with no rule resolves to `ask`,
@@ -51,11 +51,10 @@ const agents = JSON.parse(readFileSync(path.resolve(here, "..", "..", "agents.js
 /**
  * The role each reporter's child is dispatched under. Lens children run as
  * code-review-specialist; every other reporter child is an explore dispatch
- * (plan, policy judge, plan investigation, research angles, facts).
+ * (policy judge, plan investigation, research angles, facts).
  */
 const DISPATCH_ROLE: Partial<Record<string, string>> = {
   report_finding: "code-review-specialist",
-  report_workstream: "explore",
   report_policy: "explore",
   report_plan_item: "explore",
   report_research_claim: "explore",

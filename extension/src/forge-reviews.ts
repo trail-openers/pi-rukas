@@ -14,7 +14,6 @@
  * (who, and when).
  */
 
-import * as cmds from "./forge-commands.ts";
 import type { ForgeType } from "./forge-detect.ts";
 import { asRecord } from "./forge-mapping.ts";
 
@@ -74,6 +73,3 @@ export function mapReviews(forge: ForgeType, stdout: string): NormalizedReview[]
   const rows = forge === "github" ? ghRows(raw) : glRows(raw);
   return rows.map((row) => (forge === "github" ? mapGhReview(row) : mapGlReview(row)));
 }
-
-/** The command the read runs — exported for the argv-pinning tests. */
-export const prReviewsCmd = cmds.prReviewsCmd;

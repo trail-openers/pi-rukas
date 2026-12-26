@@ -145,18 +145,25 @@ export async function runTestFile(
   exec: VerifyExecFn,
   opts: { wt: string; template: string; file: string; limits?: TestRunLimits },
 ): Promise<Proof> {
-  const cmd = renderTestCommand(opts.template, opts.file);
   const timeout = opts.limits?.timeoutMs ?? TEST_TIMEOUT_MS;
-  // argv form: the template is read as the executable plus its arguments, so the project's
-  // runner never reaches a shell that would re-parse the worktree's path.
-  const [bin, ...args] = cmd.split(/\s+/).filter((w) => w !== "");
-  if (bin === undefined || args.length === 0) {
+  // Split the template BEFORE substituting the path. A path containing whitespace is one argv
+  // word, not a new command line for the runner to parse.
+  const words = opts.template.split(/\s+/).filter((w) => w !== "");
+  const rendered = words.map((word) => word.split(TEST_RUNNER_PLACEHOLDER).join(opts.file));
+  const [bin, ...args] = rendered;
+  const cmd = renderTestCommand(opts.template, opts.file);
+  const namesFile = words.some((word) => word.includes(TEST_RUNNER_PLACEHOLDER));
+  if (opts.file.startsWith("-") || !namesFile || bin === undefined || args.length === 0) {
     // A template with no arguments cannot name a file to run; config.ts rejects the shape at
     // load and this refuses it at the run.
     return {
       kind: "infra",
       cmd,
-      detail: `runner template has nothing to run: ${cmd}`,
+      detail: opts.file.startsWith("-")
+        ? `test path is an option, not a runnable file: ${opts.file}`
+        : !namesFile
+          ? `runner template does not name the test file: ${cmd}`
+          : `runner template has nothing to run: ${cmd}`,
       infraShape: "nothing-to-run",
     };
   }

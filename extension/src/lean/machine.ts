@@ -1,3 +1,4 @@
+import { attemptsOf } from "../lean-direct-attempts-ready.ts";
 import { leanDirectLandEnabled } from "../lean-direct-land-switch.ts";
 import { certifiedHead } from "../lean-direct-land.ts";
 import { isUnprepared } from "../lean-unprepared.ts";
@@ -39,9 +40,6 @@ export const OUTCOME_KINDS = {
 } as const satisfies Partial<Record<LeanState, readonly string[]>>;
 
 export type OutcomeKind<S extends keyof typeof OUTCOME_KINDS> = (typeof OUTCOME_KINDS)[S][number];
-
-/** The states a run can be driven through: exactly the states with a handler. */
-export const HANDLER_STATES = Object.keys(OUTCOME_KINDS) as (keyof typeof OUTCOME_KINDS)[];
 
 /** What a run exits with. Chosen so a shell can branch on it without parsing. */
 export const EXIT_CODES: Readonly<Record<string, number>> = Object.freeze({
@@ -121,7 +119,9 @@ export function next(run: LeanRun, outcome: Outcome): Transition {
 
     case "publish":
       // Publish is reached once per round: from `direct` before review, and from a CI fix round after it.
-      if (outcome.kind === "ok") return to(run, c.reviewDone ? "ci" : "review");
+      // A run of the `attempts` mode has no review: its head was cross-checked, and `ci` is what is left.
+      if (outcome.kind === "ok")
+        return to(run, c.reviewDone || attemptsOf(run.steps) !== undefined ? "ci" : "review");
       break;
 
     case "review":
@@ -140,7 +140,8 @@ export function next(run: LeanRun, outcome: Outcome): Transition {
       switch (outcome.kind) {
         case "green":
           // The only edge into `land`. The certificate's clean read is asked by `land`, not here.
-          return to(run, "land");
+          // A run of the `attempts` mode reports its verdict and never merges.
+          return to(run, attemptsOf(run.steps) === undefined ? "land" : "handback");
         case "red":
           // The run's own CI judged the head red: hand back, there is no rebuild.
           return to(run, "handback");

@@ -106,14 +106,3 @@ export function registerDeveloperPushGuard(pi: ExtensionAPI): void {
     };
   });
 }
-
-/**
- * Whether a bash command that merely EMBEDS a script body would run `git push`
- * from inside it. `bash -c 'git push'` hides the verb from a quoted-stripping
- * matcher (the payload is quoted, so stripping removes it), so the quoted
- * bodies are decoded and asked with `pushesRemote`. Exported for the table
- * test; the guard reads `pushesRemote` for the visible forms.
- */
-export function embeddedPush(command: string): string | undefined {
-  return pushRunsCommand(command);
-}

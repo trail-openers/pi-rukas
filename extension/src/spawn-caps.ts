@@ -291,7 +291,7 @@ export function createCapSession(opts: CapSessionOpts): CapSession {
   // land is outcome-changing, the child keeps spending against a budget that
   // already fired while `killCause()` still reports "token-budget", which is
   // what makes `work-driver-adversarial-capkill.ts` park a cycle on a child
-  // nobody killed. Same reasoning as `review-budget.ts`'s silent-reject fix.
+  // nobody killed.
   const budgetKill = () => {
     if (opts.childExited()) return; // H1 — the child is already gone
     try {

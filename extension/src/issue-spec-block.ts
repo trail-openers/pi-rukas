@@ -50,37 +50,6 @@ function outsideFences(text: string): string[] {
   return out;
 }
 
-/**
- * `body` ready for one block to be appended: each closed block outside a fence
- * is removed, a stray open or close line is dropped alone (the lines after an
- * unclosed open are kept), and a fence still open at the end is closed, so the
- * appended block is the only one a host reads and never sits inside a fence.
- */
-export function withoutSpecBlocks(body: string): string {
-  const kept: string[] = [];
-  let fence: Fence | undefined;
-  let inBlock: string[] | undefined;
-  for (const line of body.split("\n")) {
-    const into = inBlock ?? kept;
-    const t = line.trim();
-    if (fence) {
-      into.push(line);
-      if (closesFenceLine(line, fence.char, fence.len)) fence = undefined;
-    } else if (t === SPEC_OPEN) {
-      kept.push(...(inBlock ?? []));
-      inBlock = [];
-    } else if (t === SPEC_CLOSE) inBlock = undefined;
-    else {
-      const run = FENCE_OPEN.exec(line)?.[1];
-      if (run !== undefined) fence = fenceOf(run);
-      into.push(line);
-    }
-  }
-  kept.push(...(inBlock ?? []));
-  if (fence) kept.push(fence.char.repeat(fence.len));
-  return kept.join("\n");
-}
-
 // An id at line start, after an optional list marker, heading, table pipe, emphasis or bracket:
 // R1, FR-3, NFR-12, REQ-001, R1.2 — followed by a delimiter, never by more of a word.
 const ID_LINE =

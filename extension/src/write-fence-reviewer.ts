@@ -95,9 +95,6 @@ function usableRoot(raw: string | undefined): { label: string; real: string } | 
   return real === undefined ? undefined : { label: raw, real };
 }
 
-/** The env name that says this reviewer was left in the reviewed tree (#2352 C2). */
-export const REVIEWER_UNISOLATED_ENV = UNISOLATED_CHILD_ENV;
-
 /**
  * The roots a confined child may write into: its own cwd (the reviewer tree, or the
  * caller's cwd when isolation fell back) and its per-spawn dir, which holds the

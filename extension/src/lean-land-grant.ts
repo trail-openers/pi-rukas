@@ -236,6 +236,33 @@ function targetProblem(ev: MergeEvidence, mainline: string | undefined): string 
 }
 
 /**
+ * Which of `paths` a person has to merge: the documents and the files that define permission, review
+ * and verification, or a path the project protects. Throws when the root documents cannot be read.
+ */
+export async function personMergedPaths(
+  repoRoot: string,
+  baseSha: string,
+  paths: readonly string[],
+  protectedPaths: readonly string[],
+): Promise<string[]> {
+  const linked = await linkedDoctrine(repoRoot, baseSha);
+  return paths.filter(
+    (p) =>
+      isRootDoctrine(p) ||
+      linked.includes(p.toLowerCase()) ||
+      // The second spelling is the protected directory itself, replaced by a file or a link.
+      isProtectedPath(p) ||
+      isProtectedPath(`${p}/x`) ||
+      // In any case, as the two above: here a match holds a merge and reverts nothing.
+      protectedPaths.some(
+        (glob) =>
+          protectedGlobMatches(glob, p) ||
+          protectedGlobMatches(glob.toLowerCase(), p.toLowerCase()),
+      ),
+  );
+}
+
+/**
  * Why a person merges this change whatever was granted, or `undefined`: the PR does not merge this
  * repository's branch into the mainline, or it touches the documents or the files that define permission,
  * review and verification, or a path the project protects. The mainline is the branch the changed paths
@@ -257,30 +284,19 @@ export async function landHold(
   const target = read.ok ? targetProblem(ev, read.mainline) : undefined;
   if (target !== undefined)
     return hold(`a person merges this PR: ${await published(repoRoot, target)}`);
-  let linked: string[];
+  let held: string[];
   try {
-    linked = await linkedDoctrine(repoRoot, run.baseSha);
+    held = await personMergedPaths(
+      repoRoot,
+      run.baseSha,
+      read.ok ? read.paths : [],
+      protectedPaths,
+    );
   } catch (err) {
     return hold(
       `a person merges this PR: the root documents at the run's base could not be read (${messageOf(err)})`,
     );
   }
-  const held = read.ok
-    ? read.paths.filter(
-        (p) =>
-          isRootDoctrine(p) ||
-          linked.includes(p.toLowerCase()) ||
-          // The second spelling is the protected directory itself, replaced by a file or a link.
-          isProtectedPath(p) ||
-          isProtectedPath(`${p}/x`) ||
-          // In any case, as the two above: here a match holds a merge and reverts nothing.
-          protectedPaths.some(
-            (glob) =>
-              protectedGlobMatches(glob, p) ||
-              protectedGlobMatches(glob.toLowerCase(), p.toLowerCase()),
-          ),
-      )
-    : [];
   if (read.ok && held.length === 0) return undefined;
   const what = await published(
     repoRoot,

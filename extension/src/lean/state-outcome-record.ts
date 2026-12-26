@@ -1,3 +1,4 @@
+import type { AttemptsRecord } from "../lean-direct-attempts.ts";
 import type { DirectReviewFields } from "../lean-direct-certificate.ts";
 import type { DirectFellCause } from "../lean-direct-fell-cause.ts";
 import type { DirectVerifyRecord } from "../lean-direct-fields.ts";
@@ -40,6 +41,9 @@ export interface Outcome extends DirectReviewFields, RefusalFields, UnpreparedFi
   /** `direct` only, on a fold-arm fall-through: which fold arm dropped the work, the reverted test
    *  paths it named, how many non-test files had changed, and the throw's message. `lean-direct-fell-cause.ts`. */
   directFellCause?: DirectFellCause;
+  /** `direct` only, in the `attempts` mode: what the cross-check of the attempts returned and which
+   *  attempt the step committed. Its presence is what marks the run as one of that mode. `lean-direct-attempts.ts`. */
+  attempts?: AttemptsRecord;
   /** The two fields `ready` owns and the engine copies onto the RUN (`applyReadyFacts`): the commit the config was read at, and — for a `derive` run — the contract the engine drafted, which is durable because a derived one exists nowhere else. Checked on load against the contract's own rules. */
   baseSha?: string;
   derivedSpec?: DerivedSpec;
@@ -60,6 +64,8 @@ export interface Outcome extends DirectReviewFields, RefusalFields, UnpreparedFi
   channel?: HandoffChannel;
   /** `verify`/`ci` only, on a RED step: the failing tier(s) and the criterion ids the failing checks answer for — the two things a triaging host asks that the clipped first-failure `reason` cannot say. Absent on a green, and on a red whose gate could not name them. */
   red?: RedRecord;
+  /** `ci` only, on a RED: the CI checks themselves did not run (no full tier or no forge rows). The kind stays red for routing, but attempt readiness reads this as unverified. */
+  ciNotRun?: true;
   /** `ci` only, on a GREEN: the full tier it excused over the base commit — the failures the base run also printed, and the base sha. Absent on every other outcome. */
   preexistingFailures?: Record<string, PreexistingTierRecord>;
   /** `handback` only: the head origin's branch holds once this step finished — the verified one it moved back to, or the unverified one it left standing. Without it a run whose `fixed` review pushed and never re-verified reports a head no gate certified. Absent means nothing was moved and no head needed naming. */

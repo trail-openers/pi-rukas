@@ -219,12 +219,6 @@ function hereStringGroups(toks: Tok[]): Word[][] {
   return groups;
 }
 
-/** The `NAME=` head of a `key=VALUE` word, lower-cased, or the word itself. */
-function keyOf(text: string): string {
-  const eq = text.indexOf("=");
-  return eq > 0 && /^[A-Za-z_][A-Za-z0-9_]*=/.test(text) ? text.slice(0, eq).toLowerCase() : text;
-}
-
 /**
  * The non-option operands of a simple command: everything after `--` counts, and
  * before it a word starting with `-` is an option rather than an operand (`-` alone
@@ -357,7 +351,6 @@ export {
   candidateWords,
   chdirTargetOf,
   hereStringGroups,
-  keyOf,
   namesForgeConfigDir,
   namesHomeConfigDir,
   nonOptionWords,

@@ -42,22 +42,11 @@ const SEPARATOR_LEN = STREAM_SEPARATOR_LEN;
 const COLON_SCAN_MAX = 16;
 
 /**
- * The harness's own wrapper sentence, recognised. Exported so every reader agrees
- * on what a wrapper IS: `work-driver-verify-record.ts` used to keep its own copy of
- * this regex, and a reader that disagrees about the wrapper disagrees about which
- * lines a developer can act on.
- */
-export function isHarnessWrapper(line: string): boolean {
-  return HARNESS_PROSE.test(line);
-}
-
-/**
  * Where this line's deps hint begins, or `undefined` when it carries none.
  *
  * The hint is what `provisionDepsHint` appends to the harness's own sentence before
  * `formatExecError` appends the gate's tail, and each of its shapes opens with one
- * of `DEPS_HINT_STARTS` — the same phrase list `work-driver-cause-scrub.ts` strips,
- * so the cut and the scrub agree on what the hint is instead of each guessing.
+ * of `DEPS_HINT_STARTS`, so every reader of the hint agrees on what it is.
  *
  * Exported because the reader that must not mistake the harness's diagnosis for the
  * gate's output is a different function from the one that cuts: a wrapper whose

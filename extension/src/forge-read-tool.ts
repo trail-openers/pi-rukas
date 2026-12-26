@@ -35,8 +35,6 @@ export const FORGE_READ_VERBS = [
   "repo_settings",
 ] as const;
 
-export type ForgeReadVerb = (typeof FORGE_READ_VERBS)[number];
-
 /** Every verb that writes — refused, and named so the refusal is checkable. */
 export const FORGE_WRITE_WORDS = [
   "create",
@@ -104,11 +102,6 @@ export interface ForgeReadResponse {
   ok: boolean;
   output?: string;
   reason?: string;
-}
-
-/** Why a request was refused, in one line. */
-function refusal(reason: string): ForgeReadResponse {
-  return { type: "forge-read-response", ok: false, reason };
 }
 
 /**
@@ -218,5 +211,3 @@ export function parseForgeReadRequest(line: string): ForgeReadRequest | undefine
   if (typeof raw.allStates === "boolean") req.allStates = raw.allStates;
   return req;
 }
-
-export { refusal as forgeReadRefusal };

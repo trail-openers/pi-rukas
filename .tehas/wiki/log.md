@@ -116,3 +116,24 @@ Unknown:
 - why: issue #3097, review. Once the image's install succeeds it registers the bundle, and pi then exited at startup on that import.
 - tests: `test-child-extension-load.ts` fails on a bundle import pi does not supply. `test-install-in-place.ts` now fails when the image's install step discards the installer's exit status. Both observed red on a mutant.
 - docs: docs/troubleshooting.md (the load failure, and the `--edge` line).
+
+## [2026-12-25] a PR that waits only for an approval is left to a person | trail-openers/pi-rukas lean
+
+- what: `ci` no longer counts GitHub's `BLOCKED` as red when every check the target branch requires is among the passing rows. `land` asks the same again and leaves the merge to a person, granted or not, so the run ends `awaiting-human-merge` with `prState: ready`. A required check without a row, a rule no row answers for and an unreadable answer stay red.
+- why: issue #3137. A certified run whose PR lacked only an approval was handed back as a failed verify.
+- tests: `test-lean-ci-blocked.ts` (the evidence), `test-lean-blocked-pr-state.ts` (the whole run).
+- docs: docs/lean.md, docs/headless.md.
+
+## [2026-12-25] publish sets a ready pull request back to draft before it pushes | trail-openers/pi-rukas work-lean
+
+- what: `publish` drafts the open PR its push will land on, and reads it back as a draft, before the push. If that fails, or the open PRs cannot be listed, nothing is pushed. `pushLeaseTarget` returns the PR it cleared, so a PR the rewrite check refuses is never touched. The check after the push stays.
+- why: issue #3138. The push went first, so an unreviewed head stood on a ready PR until the draft call, and stayed there if that call failed.
+- tests: `test-lean-publish-draft-before-push.ts` compares the whole order of forge calls and push, with the refusals.
+- docs: docs/lean.md (republishing to the run's own PR).
+
+## [2026-12-26] --continue-pr sets a ready pull request back to draft before it pushes | trail-openers/pi-rukas work-lean
+
+- what: `continuePrAdopt` asks the forge for the PR's draft state after the gate, sets a ready PR back to draft and reads it back, then pushes. This holds for a green and an `unknown` gate. If it fails, nothing is pushed. A red gate, a base conflict and a head origin already holds leave the state alone. It uses publish's `reusedDraftState`. `prState` reports what was read just before the push.
+- why: issue #3147. No review follows a refresh, so a new head on a ready PR could be merged by itself without one.
+- tests: `test-lean-continue-pr-draft-before-push.ts` compares the order of forge calls, gate and push, with the refusals. Observed red before the fix.
+- docs: docs/lean.md, docs/headless.md (`--continue-pr` for hosts).

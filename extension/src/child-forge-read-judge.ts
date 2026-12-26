@@ -325,30 +325,3 @@ export function firstForgeReadInToolCall(
     hits(expandReadPath(args.path), cwd, dirs, homes, args.path)
   );
 }
-
-/**
- * The wrapper's own question: does this argv name a protected path anywhere?
- * The `gh`/`glab` wrapper answers its refusal when it does — a CLI invoked with
- * an operator config path in its arguments is the read, whatever it execs next.
- */
-export function firstForgeReadInArgv(
-  argv: readonly string[],
-  cwd: string,
-  dirs: readonly ProtectedDir[],
-): ForgeReadHit | undefined {
-  if (dirs.length === 0) return undefined;
-  for (const word of argv) {
-    if (word === "") continue;
-    const hit = hits(word, cwd, dirs);
-    if (hit !== undefined) return hit;
-  }
-  return undefined;
-}
-/**
- * Does this command word name the named CLI? (`/usr/bin/gh`, `./gh`, `gh`) The
- * wrapper asks it before judging an argv, so the rule that a program's BASE NAME
- * is what identifies it has one spelling.
- */
-export function namesCli(word: string, cli: string): boolean {
-  return commandName(word) === cli;
-}

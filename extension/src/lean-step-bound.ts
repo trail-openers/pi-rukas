@@ -40,7 +40,6 @@
 import { leanStepDeadlineBoundEnabled } from "./lean-step-deadline-bound-switch.ts";
 import type { Budget } from "./lean/config.ts";
 import { REVIEW_DEADLINE_RESERVE_MS } from "./lean/review-bound.ts";
-import type { Outcome } from "./lean/state.ts";
 import { type BudgetArms, armBudget } from "./lean/step-budget.ts";
 import type { StallArms } from "./request-stall-policy.ts";
 import { capsEnabled, childBoundGraceMs } from "./spawn-child-bound.ts";
@@ -220,15 +219,6 @@ export function deadlineTrace(bound: StepBound): string | undefined {
     : undefined;
 }
 
-/** The clause a stopped step's verdict reason carries when the DEADLINE set the bound, so a
- *  handback names the deadline and not only the ceiling (`#2660` AC3): only when the DEADLINE,
- *  not the configured row, set it — a clamp is what makes a ceiling worth naming. */
-export function deadlineReasonClause(bound: StepBound | undefined): string | undefined {
-  return bound?.clamped === true
-    ? `the step stopped at the deadline, not its row (${bound.sentence})`
-    : undefined;
-}
-
 /** One write to the trace sink, caught: a sink that throws must never cost a child its bound. */
 function traceOnce(msg: string): void {
   try {
@@ -278,13 +268,6 @@ function stepEntry(ctx: StepArmsCtx): {
 function dispatchArms(ctx: StepArmsCtx): StepBoundArms {
   const { deadlineMs } = stepEntry(ctx);
   return { ...(deadlineMs === undefined ? {} : { deadlineMs }), now: ctx.now() };
-}
-
-/** The bound a step's LAST arm would have been given, re-derived from the same log and the
- *  run's clock — the same instants the arming itself used, so the reason a stopped step prints
- *  describes the bound that child actually carried. */
-export function stepBoundOf(ctx: StepArmsCtx, state: string, full: number): StepBound | undefined {
-  return stepChildBound(ctx, full, state);
 }
 
 export function stepChildBound(
@@ -344,12 +327,4 @@ export function armsStepBudget(
   levers: { stall?: StallArms; bound?: StepBound },
 ): BudgetArms {
   return armBudget(b, levers.stall, levers.bound);
-}
-
-/** The deadline's own words for a stopped step's reason: only when the DEADLINE, not the
- *  configured row, set the bound — a clamp is what makes a ceiling worth naming. Composes
- *  {@link deadlineReasonClause}; the reason it writes is pinned by the site tests' verdict text. */
-export function verdictReasonClause(verdict: Outcome, bound: StepBound | undefined): Outcome {
-  const clause = deadlineReasonClause(bound);
-  return clause === undefined ? verdict : { ...verdict, reason: `${verdict.reason}; ${clause}` };
 }

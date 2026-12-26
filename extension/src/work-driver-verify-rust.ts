@@ -36,43 +36,6 @@
  * one is.
  */
 
-import {
-  RUST_PANIC_GLOBAL_RE,
-  rustPanicHeaderIn,
-  rustPanicTestName,
-} from "./work-driver-verify-header-leaf.ts";
-
-/**
- * #2341 round 1 — libtest's own verdict lines, the two forms it prints: the
- * per-test `test <name> ... ok` / `... FAILED` and the per-target tally
- * `test result: ok. N passed; M failed` / `test result: FAILED. …`. Asked by
- * {@link isLibtestVerdictLine} as the join guard. The per-target tally is not
- * asked by {@link panicIsCapturedPrint} at all: it reports on a whole TARGET
- * and has no authority over one header's test, so the veto's only evidence is
- * the per-test line for the header's exact name.
- * PER-TEST form deliberately spells no name matcher of its own here: a second
- * `\S+`-shaped arm drifted from the decorated (`test a::t - should panic ... ok`)
- * and spaced-doctest (`test src/lib.rs - f (line 3) ... FAILED`) prints the
- * per-test reader already sees, and the join guard answered `false` for exactly
- * the verdict lines it exists to refuse (#2372 round 1). It asks
- * {@link perTestVerdictLine} instead, so the two cannot disagree about what a
- * verdict line is.
- */
-const LIBTEST_TALLY_RE = /^test\s+result:\s*(?:ok|FAILED)\b/;
-
-/**
- * True when `line` is one of libtest's own verdict lines. Asked by the
- * extractor so a verdict line is never JOINED into an assertion the way a
- * panic MESSAGE is: a verdict the success veto has just cleared is invisible
- * to `classifyFailureLine`, so the join guard cannot rely on the table alone.
- * Both of libtest's forms are asked through the SAME readers the vetoes use —
- * {@link perTestVerdictLine} for the per-test line (decoration folded, spaced
- * doctest path matched), {@link LIBTEST_TALLY_RE} for the tally.
- */
-export function isLibtestVerdictLine(line: string): boolean {
-  return perTestVerdictLine(line) !== undefined || LIBTEST_TALLY_RE.test(line);
-}
-
 /**
  * libtest's per-test verdict line, with the test NAME and its verdict both
  * captured. The name group is the WHOLE span between `test ` and ` ... `,
@@ -137,49 +100,6 @@ function perTestVerdictFor(stream: string, name: string): "ok" | "FAILED" | unde
     verdict ??= "FAILED";
   }
   return verdict;
-}
-
-/** What the per-test verdict lines of one stream reported for ONE name. */
-export type PerTestVerdicts = { ok: boolean; failed: boolean };
-
-/**
- * The NON-MONOTONE view of the same evidence: for every test name the stream's
- * per-test verdict lines mention, whether an `ok` and/or a `FAILED` was seen —
- * the SET of verdicts, one pass per stream, so a caller can ask whether a name
- * was reported BOTH ways. {@link perTestVerdictFor} answers "which verdict wins"
- * (any `ok` does); this answers "what was printed at all", which is the
- * question a PERMISSIVE decision — one that drops evidence instead of refusing
- * on it — must ask: any-`ok`-wins is sound when the cost of over-answering is a
- * loud refusal, and inverted when the cost is silently excusing a real failure
- * printed beside the ok (#2341 review wave HIGH: a change-added panic hidden by
- * a same-named `ok` from a sibling crate or an earlier phase was skipped, never
- * asked). Answers agree with the monotone probe at every name: `ok === ("ok" ===
- * monotone)` and `failed && !ok === ("FAILED" === monotone)`.
- *
- * A `Map`, not an object literal: a test named `__proto__` or `constructor` is
- * an ordinary key here, where on a plain object it would sit off the prototype
- * chain and be invisible to the very gate reading it.
- */
-function perTestVerdictIndex(stream: string): Map<string, PerTestVerdicts> {
-  const index = new Map<string, PerTestVerdicts>();
-  for (const raw of stream.split("\n")) {
-    const seen = perTestVerdictLine(raw);
-    if (seen === undefined) continue;
-    const entry = index.get(seen.name) ?? { ok: false, failed: false };
-    if (seen.ok) entry.ok = true;
-    else entry.failed = true;
-    index.set(seen.name, entry);
-  }
-  return index;
-}
-
-/**
- * The non-monotone probe of one name in one stream — the exported form of the
- * index above, for callers (and pins) that ask a single name rather than the
- * whole stream. A name no verdict line mentions reports neither verdict.
- */
-export function perTestVerdictsFor(stream: string, name: string): PerTestVerdicts {
-  return perTestVerdictIndex(stream).get(name) ?? { ok: false, failed: false };
 }
 
 /**
@@ -255,113 +175,6 @@ export function panicIsCapturedPrint(stream: string, name: string | undefined): 
 }
 
 /**
- * The excuse gate for a Rust-legible base assertion, and the only one: a panic
- * header excuses a change-added failure ONLY when the base run's OWN per-test
- * verdict line reports its exact test name as `FAILED`. Nothing else is
- * admissible — not an `ok`, not an unobserved name, not the target-level
- * `test result:` tally, not a `---- <name> stdout ----` block label. Text that
- * is not a panic header is not this rule's to refuse, so it answers `true` and
- * the classic containment rule decides. {@link panicIsCapturedPrint} is the
- * quote's only gate: the two ask different questions of the same lines, and they
- * fail in opposite directions — this one refuses to excuse, that one never
- * refuses to quote.
- */
-export function panicCanExcuseChange(stream: string, assertion: string): boolean {
-  const header = rustPanicHeaderIn(assertion);
-  if (header === undefined) return true;
-  const name = rustPanicTestName(header);
-  return name !== undefined && perTestVerdictFor(stream, name) === "FAILED";
-}
-
-/**
- * #2341 fix wave (HIGH 3, and the SECURITY MEDIUM beside it) — the change side of
- * the excuse, asked PER FAILING TEST.
- *
- * The defect. The develop gate hands `baselineExplainsChange` ONE entry whose text
- * is the whole consolidated failure output, and `sharesAssertion` is substring
- * containment over it: the base's single assertion matching anywhere in that blob
- * excused EVERY failure inside it, including a different Rust panic the change
- * introduced below it. The base side pays a real question
- * ({@link panicCanExcuseChange} demands the base run's own per-test `FAILED` line)
- * while the change side paid nothing but containment over its own UNTRUSTED text.
- * So this asks the SAME predicate of BOTH runs, for EVERY header the enumerated
- * text carries and not merely the first — that text may be one flattened line:
- *
- *   - the BASE run must have reported that test as `FAILED`, or the panic is
- *     evidence about a failure only the change has;
- *   - the CHANGE's own run must report that test as `FAILED` too, or nothing in
- *     it says the panic is a failure of this run rather than text the record
- *     quoted;
- *   - a header whose own test the CHANGE run reports `ok` and NEVER `FAILED` is
- *     that test's `#[should_panic]` captured print and is SKIPPED, never asked:
- *     the base prints no verdict line for a test that passes there, so an asked
- *     capture answers "not a base failure" and refuses an excuse the flaky test
- *     earned. The skip is what makes the enumeration over the whole run safe —
- *     and it is NON-MONOTONE (#2341 review wave HIGH): a name the run reports
- *     BOTH ways was not merely captured, it also failed, so the skip does not
- *     apply and the asks below decide. Answering the skip with the monotone
- *     any-`ok`-wins verdict silently excused a change-added panic whose name an
- *     earlier phase or a sibling crate's passing test printed `ok` beside it.
- *     The accepted cost: a flaky test whose retried phase prints `ok` AND
- *     `FAILED` for its own name now falls through the skip into the asks, whose
- *     monotone change-side question answers `ok` — it loses the excuse and
- *     costs the loud round, never the silent one.
- *
- * `record` is the published text being excused and `changeStream` the run's OWN
- * output, which is the only text that can answer the second question: a
- * per-worktree record is a clipped, formatted tail whose elision sits above the
- * name's verdict line, and asking a clipped record to speak for its own stream
- * judges bytes the clipping edited — the defect the record publishers already
- * thread the raw run against. The headers are therefore enumerated over BOTH: the
- * record's, because a header it QUOTES that the run never printed is the
- * untrusted-text case this predicate exists for, and the run's, because the
- * identical clipping that hides the verdict line also hides a second panic's
- * HEADER — a header the clip dropped was never asked, so the change-added
- * regression read as no failure at all and the known flaky's excuse covered it.
- * Enumerating the whole run is what makes a passing test's captured print have to
- * be skipped below rather than left to the clip to hide.
- *
- * The direction is the loud one, and it is the accepted cost: a change run that
- * prints a panic header for a name it reports no verdict for loses the excuse and
- * the cycle parks as an ordinary `verify-failed:develop`, which is one round.
- */
-export function changePanicsAreBaseFailures(
-  record: string,
-  changeStream: string,
-  baseStream: string,
-): boolean {
-  const seen = new Set<string>();
-  // ONE pass per stream over the verdict lines; every per-header question below —
-  // the skip and both asks — is answered from these maps. The asks read
-  // `failed && !ok`, which is exactly what {@link panicCanExcuseChange}'s
-  // monotone `perTestVerdictFor(...) === "FAILED"` returns: the same evidence,
-  // indexed, never re-decided.
-  const changeVerdicts = perTestVerdictIndex(changeStream);
-  const baseVerdicts = perTestVerdictIndex(baseStream);
-  // EVERY header either text raises: the record's, because a header it QUOTES that
-  // the run never printed is the untrusted-text case this predicate exists for,
-  // and the run's, because the record's clip drops headers entirely.
-  for (const text of [record, changeStream]) {
-    for (const match of text.matchAll(RUST_PANIC_GLOBAL_RE)) {
-      const header = match[0];
-      if (seen.has(header)) continue;
-      seen.add(header);
-      // The rule above: this run reports the header's own test `ok` and never
-      // `FAILED`, so the header is that test's `#[should_panic]` captured print
-      // and asks no question.
-      const name = rustPanicTestName(header);
-      if (name === undefined) return false; // an unnameable header fails both asks today
-      const change = changeVerdicts.get(name);
-      if (change?.ok === true && change.failed === false) continue;
-      const base = baseVerdicts.get(name);
-      if (!(base?.failed && !base.ok)) return false;
-      if (!(change?.failed && !change.ok)) return false;
-    }
-  }
-  return true;
-}
-
-/**
  * #2341 — cargo's TARGET-LEVEL `error:` lines: the lines cargo prints about a
  * whole target or a whole test process, byte-identical across the different
  * tests that failed inside it (`error: test failed, to rerun pass \`--bin
@@ -415,17 +228,6 @@ export const DIAGNOSTIC_IDENTITY_SRC = String.raw`error\[E\d+\]|\bTS\d{4,}\b`;
 export const CARGO_TARGET_SUMMARY_RE = new RegExp(
   String.raw`^error:?\s+(?![^\r\n]*(?:${FILE_LOCATION_SRC}))(?!(?:${DIAGNOSTIC_IDENTITY_SRC}))`,
 );
-
-/**
- * The ONE predicate for cargo's target-level summaries (#2341) — asked by the
- * table's shape entry AND by every sameness reader, so the two cannot disagree
- * about which lines are too generic to buy a "SAME assertion" claim. Exported
- * through `work-driver-verify-failures.ts` with the rest of the failure-line
- * vocabulary.
- */
-export function isCargoTargetSummaryLine(line: string): boolean {
-  return CARGO_TARGET_SUMMARY_RE.test(line);
-}
 
 /**
  * #2341 fix wave (H2) / fix wave 4 (H4) — an identity-code diagnostic line

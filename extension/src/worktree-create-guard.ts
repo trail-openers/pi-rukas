@@ -1,7 +1,7 @@
 /**
  * worktree-create-guard — the pre-add guards of `worktreeCreate` (split
  * from worktree.ts for the AGENTS.md §12 500-line cap; same seam as
- * worktree-provision.ts / worktree-salvage.ts: a focused helper module
+ * worktree-provision.ts: a focused helper module
  * that worktree.ts calls and re-exports nothing from).
  *
  * Two guards, deliberately split (the six-lens #753 review found the
