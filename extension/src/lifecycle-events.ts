@@ -182,14 +182,9 @@ export interface LifecycleDetails {
 }
 
 /**
- * How many cycles are currently live. Set by the work-widget, which already
- * tracks exactly this; lifecycle lines only need the count to decide whether
- * disambiguation is worth the width.
- */
-/**
  * How many cycles are currently live. The renderer (lifecycle-scrollback.ts)
  * owns the count that decides whether the `#N ` tag is worth its width; this
- * is the entry point callers (the work-widget) use to update it.
+ * is the entry point that updates it.
  */
 export function setLiveCycleCount(n: number): void {
   scrollback.setLiveCycleCount(n);
@@ -391,69 +386,6 @@ export function emitStepRetry(
     stepTotal,
     round: attempt,
     reason,
-  });
-}
-
-/**
- * #1403 — an in-step operator notice. NOT a `step-failed`: the router emits
- * that for the cap at the boundary, and two failure lines would double-report
- * one event. Carries prose only, so a handler can say what it saw while it
- * still knows which workstream died and what it left behind.
- */
-export function emitStepNotice(step: string, message: string, issue?: number): void {
-  emit({ kind: "step-notice", issue, jobId: step, label: step, reason: message });
-}
-
-/**
- * #1415 — the driver's verify gate is about to execute `command`. Emitted
- * BEFORE the exec so the console carries a line for the whole duration of a
- * multi-minute gate, not only after it returns.
- *
- * `jobId` is the step: the gate has no dispatch of its own (it is driver
- * code, not a child), so the step is the only correlation key that exists.
- */
-export function emitVerifyStarted(args: {
-  step: string;
-  command: string;
-  target: string;
-  tier?: string;
-  issue?: number;
-}): void {
-  emit({
-    kind: "verify-started",
-    jobId: args.step,
-    label: args.step,
-    role: args.step,
-    command: args.command,
-    target: args.target,
-    tier: args.tier,
-    issue: args.issue,
-  });
-}
-
-/** #1415 — the gate returned from `command` after `ms`. See `emitVerifyStarted`. */
-export function emitVerifyCompleted(args: {
-  step: string;
-  command: string;
-  target: string;
-  tier?: string;
-  status: "success" | "failure" | "skipped" | "timeout";
-  ms: number;
-  reused?: boolean;
-  issue?: number;
-}): void {
-  emit({
-    kind: "verify-completed",
-    jobId: args.step,
-    label: args.step,
-    role: args.step,
-    command: args.command,
-    target: args.target,
-    tier: args.tier,
-    status: args.status,
-    elapsedMs: args.ms,
-    reused: args.reused,
-    issue: args.issue,
   });
 }
 

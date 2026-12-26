@@ -142,37 +142,3 @@ export async function countWriteFenceRefusals(scratch: string): Promise<WriteFen
   }
   return { count, unreadable };
 }
-
-/**
- * Remove the logs and markers a previous cycle left behind. Only the fence's own
- * files are touched. Returns how many could not be removed, so the caller can
- * mark the new cycle's count unknown rather than start it at a false zero.
- */
-export async function clearWriteFenceLogs(scratch: string): Promise<number> {
-  let names: string[];
-  try {
-    names = await fs.readdir(scratch);
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return 0;
-    trace(`write-fence: could not list ${scratch} to clear the count: ${(err as Error).message}`);
-    return 1;
-  }
-  const stale = names.filter((n) => LOG_NAME.test(n) || UNACCOUNTED_NAME.test(n));
-  const failures = await Promise.all(
-    stale.map((n) =>
-      fs.rm(path.join(scratch, n), { force: true }).then(
-        () => 0,
-        (err: unknown) => {
-          trace(`write-fence: could not clear ${n} from ${scratch}: ${(err as Error).message}`);
-          return 1;
-        },
-      ),
-    ),
-  );
-  return failures.reduce<number>((a, b) => a + b, 0);
-}
-
-/** Record that the count cannot account for `n` logs a restart could not remove. Never throws. */
-export function markCountUnknown(scratch: string, n: number): void {
-  for (let k = 0; k < n; k++) markUnaccounted(scratch, `restart-${k}`);
-}

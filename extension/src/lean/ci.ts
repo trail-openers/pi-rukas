@@ -7,7 +7,8 @@
  *   1. the forge's own required-check verdict — `gh pr view`'s `mergeStateStatus`
  *      (which already encodes the repo's required-check rules) plus `gh pr checks`'
  *      rows, both read at the PR head, and both re-read every minute while a row is
- *      still running: an unfinished check is not a failed one;
+ *      still running: an unfinished check is not a failed one. A `BLOCKED` with every
+ *      required check passed is no red: it waits for a person, and `land` leaves it to one;
  *   2. the project's FULL-tier verify command, run locally in the run's own worktree
  *      at the head the run's gate certified.
  *
@@ -31,12 +32,13 @@
  * against the direct head the review certified, HEAD must still sit on the
  * run's branch, and the tree must pass lean's clean-tree gate (`assertTreeClean`).
  */
+import { attemptsHead } from "../lean-direct-attempts-ready.ts";
 import { landableHead } from "../lean-direct-land.ts";
 import type { CiDeps } from "./ci-deps.ts";
 import { CI_FULL_TIER, fullTierExcuse } from "./ci-excuse.ts";
 import type { GlForge } from "./ci-forge-gl.ts";
 import { ciTierBudgetMs } from "./ci-tier-budget.ts";
-import { checksRedReason, ciConfig, tierFailure } from "./ci-tier.ts";
+import { NO_CHECKS_REASON, checksRedReason, ciConfig, tierFailure } from "./ci-tier.ts";
 import { DEFAULT_BUDGETS, type WorkConfig } from "./config.ts";
 import type { HandlerCtx } from "./engine.ts";
 import { prNumberFromLog } from "./review-log.ts";
@@ -140,10 +142,15 @@ const EXCUSE_WHY_CHARS = 400;
  * what it ran. The tier's name is `ci`'s own constant; it names no criteria, since the run
  * keeps no criterion→files map to read them from.
  */
-function ciRed(opts: { reason: string; tiers: readonly string[] }): Outcome & { red: RedRecord } {
+function ciRed(opts: {
+  reason: string;
+  tiers: readonly string[];
+  ciNotRun?: true;
+}): Outcome & { red: RedRecord } {
   return {
     kind: "red",
     reason: opts.reason,
+    ...(opts.ciNotRun === true ? { ciNotRun: true } : {}),
     red: {
       tiers: clipNames(opts.tiers, RED_TIERS_MAX, RED_TIER_MAX_CHARS),
       criteria: [],
@@ -170,7 +177,7 @@ function guardsNeedTier(ctx: HandlerCtx): string {
  */
 export async function ciOutcome(ctx: HandlerCtx, deps: CiDeps): Promise<Outcome> {
   // The head the direct certificate covers, which is what CI must run against.
-  const verified = landableHead(ctx.steps);
+  const verified = landableHead(ctx.steps) ?? attemptsHead(ctx.steps);
   if (verified === undefined)
     throw new VerifyInfraError("the step log records no verified head to run CI against");
   const prNumber = prNumberFromLog(ctx.steps);
@@ -198,6 +205,7 @@ export async function ciOutcome(ctx: HandlerCtx, deps: CiDeps): Promise<Outcome>
       reason: `no full verify tier is configured (.pi/work.json verify.full, or .pi/verify-cmd at ${verified.slice(0, 12)}): a run must not land on the fast tier plus the frozen tests alone${guardsNeedTier(ctx)}`,
       // The tier this step was owed and never got is the fact a host triages the run on.
       tiers: [CI_FULL_TIER],
+      ciNotRun: true,
     });
 
   // The forge is resolved by the SAME detection `publish` and `land` obey, so the
@@ -242,6 +250,7 @@ export async function ciOutcome(ctx: HandlerCtx, deps: CiDeps): Promise<Outcome>
       // The checks the run's own contract exercises are the ones a red pipeline answers
       // for; which single row refused is the forge's sentence, not a criterion.
       tiers: [CI_FULL_TIER],
+      ...(checks === NO_CHECKS_REASON ? { ciNotRun: true as const } : {}),
     });
 
   // The disk is read AGAIN, immediately before the tier, because the tier runs
@@ -261,7 +270,7 @@ export async function ciOutcome(ctx: HandlerCtx, deps: CiDeps): Promise<Outcome>
   if (tier === undefined)
     return {
       kind: "green",
-      reason: `required checks CLEAN and the full verify tier passed at ${verified}`,
+      reason: `the checks passed and the full verify tier passed at ${verified}`,
     };
   // A red full tier stands unless the base commit already printed every failure line the head printed: the
   // excuse is judged on the tier's own output, and it is recorded so the green says what it excused. The base
@@ -287,7 +296,7 @@ export async function ciOutcome(ctx: HandlerCtx, deps: CiDeps): Promise<Outcome>
   const record = excuse.record;
   return {
     kind: "green",
-    reason: `required checks CLEAN at ${verified}: the full verify tier was red, and the base commit ${record.baseSha.slice(0, 12)} already printed all ${String(record.total)} of its failure line(s) (excused)`,
+    reason: `the checks passed at ${verified}: the full verify tier was red, and the base commit ${record.baseSha.slice(0, 12)} already printed all ${String(record.total)} of its failure line(s) (excused)`,
     preexistingFailures: { [CI_FULL_TIER]: record },
   };
 }

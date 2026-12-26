@@ -356,11 +356,6 @@ const CANARY_CACHE_MAX_AGE_MS = 10 * 60_000;
 /** Process-lifetime cache: compiler identity → what the canary observed, and when. */
 const cache = new Map<string, { at: number; outcome: CanaryOutcome }>();
 
-/** Drops every cached verdict. Test seam for the cache, not a production hook. */
-export function resetToolchainCanaryCache(): void {
-  cache.clear();
-}
-
 /**
  * Ask the compiler, once per identity per {@link CANARY_CACHE_MAX_AGE_MS},
  * whether it still compiles. `now` is injectable so the age bound is testable
@@ -422,10 +417,6 @@ export async function toolchainCanary(
 /** The failure string a guarded tier appends for an unsound compiler. */
 export function toolchainUnsoundFailure(where: string, why: string): string {
   return `${TOOLCHAIN_UNSOUND_LABEL} the pinned type-checker (${LOCAL_TSC_CMD}) in ${where} is not sound: ${why}. ${TOOLCHAIN_UNSOUND_ADVICE}`;
-}
-/** True for a failure string this module produced. */
-export function isToolchainUnsoundFailure(failure: string): boolean {
-  return failure.includes(TOOLCHAIN_UNSOUND_LABEL);
 }
 
 /**

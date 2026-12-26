@@ -16,8 +16,6 @@
  * additive (older readers ignore the kind; the schema validator knows it).
  */
 
-import type { AlreadyVerifiedTree } from "./work-driver-verify-tree.ts";
-
 export type VerifyFlakeRecoveredEvent = {
   /**
    * Emitted by the consolidated-tree verify gate when the first run failed
@@ -120,40 +118,3 @@ export type ConsolidatedVerifyPreExistingEvent = {
   /** The base commit they were measured against. */
   baseSha: string;
 };
-
-/**
- * Build the #1404 pre-existing-failures event. A factory for the same reason
- * as the skip's: one place owns `step` and stamps `at` at the decision.
- */
-export function makeConsolidatedVerifyPreExistingEvent(
-  failures: readonly string[],
-  baseSha: string,
-): ConsolidatedVerifyPreExistingEvent {
-  return {
-    kind: "consolidated-verify-pre-existing",
-    at: Date.now(),
-    step: "commit-pr",
-    failures: [...failures],
-    baseSha,
-  };
-}
-
-/**
- * Build the #1240 skip event. A factory (rather than a literal at each call
- * site) so the two seams cannot drift on `step`, and so `at` is stamped at
- * the moment of the decision rather than whenever the caller appends.
- */
-export function makeConsolidatedVerifySkippedEvent(
-  step: "develop" | "commit-pr",
-  skipped: AlreadyVerifiedTree,
-  workstreamCount: number,
-): ConsolidatedVerifySkippedEvent {
-  return {
-    kind: "consolidated-verify-skipped",
-    at: Date.now(),
-    step,
-    treeHash: skipped.treeHash,
-    worktree: skipped.worktree,
-    workstreamCount,
-  };
-}

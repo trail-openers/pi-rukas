@@ -12,7 +12,7 @@
  *
  * It lives here rather than in `plan-provenance.ts` because the companion is
  * loaded into the plan child with `--extension` and its graph must stay this
- * file plus TypeBox and `plan-path-shape.ts`; pulling the issue-filing module
+ * file plus TypeBox; pulling the issue-filing module
  * into that child for a five-line type guard is the cost the leaf removes.
  */
 

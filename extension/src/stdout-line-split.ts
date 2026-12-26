@@ -27,8 +27,7 @@
  *     stateful decoder per reader carries a partial sequence to the next chunk, which is what
  *     `readline`'s own decoder did;
  *   - **the buffer is bounded.** What is bounded is the UNTERMINATED remainder — the text after the
- *     last `\n` the reader has SCANNED — measured in UTF-16 code units, the same bound the one-shot
- *     pump puts on its own scanner. The clip runs after the scan, so a line the child terminated is
+ *     last `\n` the reader has SCANNED — measured in UTF-16 code units. The clip runs after the scan, so a line the child terminated is
  *     handed over whole however big it is: the bound is a MEMORY rule and is never a line-length
  *     limit. Past it the newest bound-worth of the remainder is kept and the older bytes are given
  *     up, so a stream that never emits a newline cannot grow the parent for as long as the child

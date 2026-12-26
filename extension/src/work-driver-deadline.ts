@@ -17,17 +17,6 @@ import {
   timeoutFlagPrecedenceEnabled,
 } from "./work-driver-timeout-flag-precedence-switch.ts";
 
-const MINUTE_MS = 60_000;
-
-/** #1742 — one lens round's floor, stated ONCE: a round shorter than this is
- *  not worth starting. */
-export const LENS_REVIEW_MIN_USEFUL_MS = 10 * MINUTE_MS;
-
-/** The floor a step must have left to be worth starting, per step. */
-export const MIN_USEFUL_MS: Partial<Record<string, number>> = {
-  "lens-review": LENS_REVIEW_MIN_USEFUL_MS,
-};
-
 /** Epoch-ms floor: a smaller number is not an epoch (a seconds-epoch is caught
  *  here and reported as the operator error it is). */
 const EPOCH_MS_FLOOR = 1e12;

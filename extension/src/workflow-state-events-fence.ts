@@ -17,7 +17,7 @@
  */
 
 /** #849 — one workstream's fence-recovery discard + re-dispatch is underway. */
-export type FenceRecoveryStartedEvent = {
+type FenceRecoveryStartedEvent = {
   kind: "fence-recovery-started";
   at: number;
   workstreamId: string;
@@ -38,7 +38,7 @@ export type FenceRecoveryStartedEvent = {
  * issue's Test surface names it. Recorded so a lifted fence is explainable from
  * the state file: the admitted path and the bullet that justified it.
  */
-export type FenceLiftedEvent = {
+type FenceLiftedEvent = {
   kind: "fence-lifted";
   at: number;
   workstreamId: string;

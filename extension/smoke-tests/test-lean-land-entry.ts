@@ -100,6 +100,7 @@ async function drive(
         ? ok({ headOid: head, mergeStateStatus: "CLEAN" })
         : opts.ev(head);
     },
+    blocked: () => Promise.reject(new Error("this case is not BLOCKED")),
     openPr: async () => 42,
     merge: async (_repo, call) => {
       d.calls.push(call);

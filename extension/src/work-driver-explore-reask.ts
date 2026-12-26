@@ -77,22 +77,6 @@ export const EXPLORE_REASK_SOURCE_TAG = "work-driver-explore-reask";
 
 /** An answer costs one short reply; a wedged provider must not hold explore open. */
 const EXPLORE_REASK_BOUND_MS = 180_000;
-/**
- * The ONE prompt the re-ask child is given. It names the two artefacts and no
- * verdict VALUE — a prompt that listed `proceed` / `park` would hand a model
- * asked for a spec block a menu to recite, and the reader downstream cannot tell
- * a recited value from a decided one.
- */
-export function exploreReaskPrompt(): string {
-  return [
-    "Your previous reply ended on a status line: it said it was about to write the spec and did not.",
-    "Do not investigate further and do not make any more tool calls.",
-    "Reply now, in this message, with the two things your reply contract requires:",
-    "1. the `INTENT-VERDICT:` line, with the verdict you reached;",
-    "2. a `## Spec` block with its subsections (Intent, Deliverables, Acceptance criteria).",
-    "Write them from what you already verified. Nothing else.",
-  ].join("\n");
-}
 
 /** How a re-ask failed, for the trace line. Every one of these means the same thing to the step:
  * today's behaviour follows unchanged. The reason is what tells a wedged provider from no session. */

@@ -32,11 +32,6 @@ import type { DispatchUsageRow } from "./step-budget.ts";
 import { checkoutHolds } from "./submodule-verify.ts";
 export { SpecifyResetError } from "../lean-tree-inputs.ts";
 
-/** A commit the step cannot verify. Same treatment. */
-export class SpecifyCommitError extends Error {
-  override readonly name = "SpecifyCommitError";
-}
-
 // `NO_HOOKS`, the flags every lean git call carries, arrives from `submodule-reads.ts` — a leaf — so the
 // submodule modules carry it without importing the reset back. Re-exported for call sites outside `lean/`.
 import { NO_HOOKS } from "./submodule-reads.ts";

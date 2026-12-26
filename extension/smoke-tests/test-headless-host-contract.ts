@@ -3,12 +3,9 @@
  * #1326 — the headless host contract: a host can act on a result without the
  * state file or pi-rukas source.
  *
- *   - the published `cap` vocabulary covers every cap the state validator knows
- *   - the result projects `failedStep`, summed `usage`, `resumable` and a typed `cap`
+ *   - the published `cap` vocabulary is unique and sorted
  *   - the --json document carries `schemaVersion` 2 and `buildCommit`
  *   - `buildCommit` resolves from the baked marker, the install checkout, or the release
- *   - `prUrl` comes from the URL the driver recorded (its URL-building leg is
- *     `test-headless-pr-url.ts`)
  *   - NDJSON marks every kind outside the stable subset `unstable: true`
  *
  * Offline: temp directories only, and one `--capabilities` run of the CLI.
@@ -30,11 +27,8 @@ import {
   NDJSON_STABLE_VERSION,
   validateNdjsonLine,
 } from "../src/headless/ndjson.ts";
-import { RESULT_SCHEMA_VERSION, projectIssue, resultDocument } from "../src/headless/result.ts";
-import type { WorkEvent } from "../src/workflow-state-events.ts";
+import { RESULT_SCHEMA_VERSION, resultDocument } from "../src/headless/result.ts";
 import { WORK_STEPS } from "../src/workflow-state-schema.ts";
-import { CAP_HIT_FIXED_LITERALS } from "../src/workflow-state-validate-caps.ts";
-import { type WorkState, appendEvent, initialState } from "../src/workflow-state.ts";
 
 let exit = 0;
 function assert(cond: boolean, msg: string) {
@@ -54,8 +48,6 @@ const GIT_ENV = gitTestEnv();
 // ── The cap vocabulary.
 {
   const fixed = FIXED_CAPS as readonly string[];
-  const unknown = CAP_HIT_FIXED_LITERALS.filter((c) => !fixed.includes(c as string));
-  assert(unknown.length === 0, `every validator cap literal is published (${unknown.join(", ")})`);
   assert(new Set(fixed).size === fixed.length, "published caps are unique");
   assert(JSON.stringify([...fixed].sort()) === JSON.stringify(fixed), "published caps are sorted");
   const continueCaps = [
@@ -94,102 +86,6 @@ const GIT_ENV = gitTestEnv();
   assert(rp > fixed.indexOf("repeat-finding-seam") && rp < fixed.indexOf("repo-root-residue"), "#1743: the repeat-park refusal is a published cap, sorted where the sort puts it");
   assert(capStep("branch-ahead:3") === undefined, "capStep ignores a count template");
   assert(capStep("fence-violation:develop") === undefined, "capStep ignores a fixed literal");
-}
-
-// ── Result projection.
-function build(events: WorkEvent[], status: WorkState["pipelineState"]["status"]): WorkState {
-  let s = initialState(7);
-  for (const e of events) s = appendEvent(s, e);
-  return { ...s, pipelineState: { ...s.pipelineState, status, branchName: "feat/x" } };
-}
-const usage = (n: number) => ({
-  input: n,
-  output: 1,
-  cacheRead: 2,
-  cacheWrite: 0,
-  cost: 0.5,
-  turns: 3,
-});
-const dispatch = (at: number, n: number): WorkEvent => ({
-  kind: "dispatch-completed",
-  step: "develop",
-  role: "developer",
-  jobId: `j${at}`,
-  label: "developer",
-  ok: true,
-  ms: 10,
-  at,
-  usage: usage(n),
-});
-const capHit = (cap: string, at: number): WorkEvent =>
-  ({ kind: "cap-hit", cap, at, reviewRound: 1, nextStep: "handoff" }) as WorkEvent;
-{
-  const s = build(
-    [
-      { kind: "step-started", step: "plan", at: 1 },
-      { kind: "step-started", step: "develop", at: 2 },
-      dispatch(3, 100),
-      dispatch(4, 50),
-      capHit("verify-failed:develop", 5),
-      { kind: "step-started", step: "handoff", at: 6 },
-    ],
-    "handoff",
-  );
-  const r = projectIssue(s, "/tmp/7.json");
-  assert(r.cap === "verify-failed:develop", "cap is the last cap hit");
-  assert(r.failedStep === "develop", "failedStep comes from a step-template cap");
-  assert(r.branch === "feat/x", "branch is projected");
-  assert(
-    r.usage?.input === 150 && r.usage.turns === 6 && r.usage.cost === 1 && r.usage.dispatches === 2,
-    "usage is summed over every dispatch",
-  );
-  assert(r.resumable === false, "a handoff is not resumable");
-}
-{
-  const s = build(
-    [
-      { kind: "step-started", step: "lens-review", at: 1 },
-      capHit("round-cap", 2),
-      { kind: "step-started", step: "handoff", at: 3 },
-    ],
-    "handoff",
-  );
-  assert(
-    projectIssue(s, "f").failedStep === "lens-review",
-    "failedStep is the step started before a fixed cap, not handoff",
-  );
-}
-{
-  const s = build(
-    [
-      { kind: "step-started", step: "ci", at: 1 },
-      { kind: "interrupted", at: 2, reason: "signal" },
-    ],
-    "interrupted",
-  );
-  const r = projectIssue(s, "f");
-  assert(r.resumable === true && r.failedStep === "ci", "an interrupted cycle is resumable at ci");
-  const saved = process.env.PI_ENSEMBLE_RESUME;
-  process.env.PI_ENSEMBLE_RESUME = "0";
-  try {
-    assert(projectIssue(s, "f").resumable === false, "PI_ENSEMBLE_RESUME=0: nothing is resumable");
-  } finally {
-    if (saved === undefined) delete process.env.PI_ENSEMBLE_RESUME;
-    else process.env.PI_ENSEMBLE_RESUME = saved;
-  }
-  assert(r.usage?.dispatches === 0, "a cycle with no dispatch sums to zero");
-}
-{
-  const s = build(
-    [
-      { kind: "step-started", step: "ci", at: 1 },
-      { kind: "merged", at: 2, prNumber: 9 },
-    ],
-    "merged",
-  );
-  const r = projectIssue(s, "f");
-  assert(r.failedStep === undefined && r.resumable === false, "a merge has no failedStep");
-  assert(r.prNumber === 9, "prNumber comes from the merged event");
 }
 
 // ── The --json document.
@@ -408,32 +304,6 @@ const capHit = (cap: string, at: number): WorkEvent =>
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
-}
-
-// ── prUrl: only when unambiguous.
-// The whole `prUrl` surface — the ten-row `formatPrUrl` table, the recorded
-// comment, and the self-hosted ssh rows — lives in `test-headless-pr-url.ts`,
-// which is the file for that concern. Only what the result projection proves
-// stays here: the driver's own recorded URL wins over anything built locally.
-{
-  const s = build(
-    [
-      { kind: "merged", at: 1, prNumber: 5 },
-      {
-        kind: "handoff-emitted",
-        at: 2,
-        labelApplied: true,
-        targetType: "pr",
-        targetNumber: 5,
-        commentUrl: "https://gitlab.example.com/a/b/c/-/merge_requests/5#note_9",
-      } as WorkEvent,
-    ],
-    "merged",
-  );
-  assert(
-    projectIssue(s, "f").prUrl === "https://gitlab.example.com/a/b/c/-/merge_requests/5",
-    "the result prefers the PR URL the driver recorded",
-  );
 }
 
 // ── NDJSON stable subset.

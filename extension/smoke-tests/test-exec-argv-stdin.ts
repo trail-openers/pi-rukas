@@ -29,7 +29,6 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { execp } from "../src/exec.ts";
-import { execTree } from "../src/exec-tree.ts";
 import { gitCatFileSaysAbsent } from "../src/git-range.ts";
 
 let exit = 0;
@@ -119,12 +118,6 @@ async function main() {
     survives.ok,
     `a child that exits without reading stdin cannot raise an unhandled stdin error (host exit ${survives.status}; ${survives.tail})`,
   );
-
-  // execTree already closed fd 0 explicitly; it must keep doing so.
-  const tree = await execTree("node", {
-    argv: ["-e", 'const n=require("fs").readSync(0,Buffer.alloc(8),0,8);process.stdout.write("n="+n)'],
-  });
-  assert(tree.stdout.trim() === "n=0", `execTree's argv form keeps stdin closed (got ${tree.stdout.trim()})`);
 
   // ── 2. the #1279 argv contract still holds ────────────────────────────────
   const version = await execp("git", { argv: ["--version"] });

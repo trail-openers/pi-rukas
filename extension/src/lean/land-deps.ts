@@ -19,6 +19,10 @@ import type { MergeEvidence } from "../work-driver-merge-evidence.ts";
 import { gatherMergeEvidence } from "../work-driver-merge-evidence.ts";
 import { type PolicyJudgeFn, judgePolicy } from "../work-driver-policy.ts";
 import { leanChildOpts } from "./child-opts.ts";
+import { ciDeps } from "./ci-deps.ts";
+import type { GlForge } from "./ci-forge-gl.ts";
+import { checksRedReason } from "./ci-tier.ts";
+import type { HandlerCtx } from "./engine.ts";
 import { forgeFor } from "./io.ts";
 import { reusedDraftState } from "./publish-draft.ts";
 
@@ -34,6 +38,8 @@ export interface MergeCall {
 export interface LandDeps {
   /** The executed merge evidence for a PR, or `undefined` when it could not be read. */
   evidence: (repoRoot: string, prNumber: number) => PromiseLike<MergeEvidence | undefined>;
+  /** Why a PR the forge calls BLOCKED lacks more than what a person gives, or `undefined`. A throw is no answer. */
+  blocked: (ctx: HandlerCtx, prNumber: number, head: string) => PromiseLike<string | undefined>;
   /** The open PR standing on a branch, or `undefined` when there is none. */
   openPr: (repoRoot: string, branch: string) => PromiseLike<number | undefined>;
   /** Perform the merge pinned to `headOid`. */
@@ -75,6 +81,10 @@ export function landDeps(headless = false): LandDeps {
     // CI verdict, not a forge fault nothing else here would hit. `undefined` falls through to its refusal.
     evidence: async (repoRoot, prNumber) =>
       gatherMergeEvidence(execp, repoRoot, prNumber, (await adapter(repoRoot))?.forge),
+    // `ci`'s own judgement, read afresh with no wait: a check still running is a throw. Only GitHub says
+    // BLOCKED, so the GitLab seam is never touched.
+    blocked: (ctx, prNumber, head) =>
+      checksRedReason(ciDeps(), ctx, ctx.repoRoot, prNumber, head, 0, false, {} as GlForge),
     openPr: async (repoRoot, branch) => {
       const f = await adapter(repoRoot);
       if (f === undefined) return undefined;

@@ -42,23 +42,6 @@ import { flattenAndClip } from "./text-flatten.ts";
 export const DROPPED_DISCLOSURE_FRAME = "- dropped:  — [ / ] ".length;
 
 /**
- * Never emit a lone high surrogate at the cut. `clipItem` slices by UTF-16 code
- * unit, so a clip landing between the halves of an astral character (an emoji,
- * many CJK-extension glyphs) leaves a dangling half — which renders as `?` and
- * which `String.prototype.isWellFormed()` reports as malformed. Dropping the
- * orphan unit is cheaper than a surrogate-pair-aware scan and loses one
- * character. Environment guard: `isWellFormed` is ES2024, and a renderer that
- * throws on an old host would take the whole pipeline down for cosmetics.
- */
-function wellFormed(s: string): string {
-  // Structured call, not `s.isWellFormed()`: `lib` is ES2022 here and the
-  // method is ES2024, so the type has no declaration for it. The runtime check
-  // above is what makes the cast safe — Bun and modern Node both have it.
-  const probe = s as string & { isWellFormed?: () => boolean };
-  return probe.isWellFormed?.() === false ? s.slice(0, -1) : s;
-}
-
-/**
  * The disclosure bullet for one dropped item (rendered in the filed body).
  *
  * #1383 lens round 2: EVERY interpolable slot is clipped. Round 1 clipped only
@@ -281,10 +264,4 @@ export function repointDroppedOmission(
   if (!current.includes("further dropped item(s) not shown")) return body;
   const count = omittedCount ?? Number(/^_… (\d+) further/.exec(current.slice(4))?.[1] ?? "0");
   return `${body.slice(0, start)}${omissionLine(count, { reopened, artifactFile })}${body.slice(end + 1)}`;
-}
-
-/** The heading bytes the section emits, so the note's room is computed the same
- * way the renderer's is. */
-function frameOf(): number {
-  return droppedSectionFrameChars();
 }

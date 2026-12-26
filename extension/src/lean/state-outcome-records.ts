@@ -1,3 +1,4 @@
+import { attemptsProblem } from "../lean-direct-attempts.ts";
 import { directFellCauseProblem } from "../lean-direct-fell-cause.ts";
 import { directMovedProblem, directVerifyProblem } from "../lean-direct-fields.ts";
 import { prReadBackProblem } from "../lean-pr-read-back.ts";
@@ -30,6 +31,7 @@ export const RECORD_RULES: Readonly<Record<string, RecordRule>> = {
   directVerify: directVerifyProblem,
   directMoved: directMovedProblem,
   directFellCause: directFellCauseProblem,
+  attempts: attemptsProblem,
   prReadBack: prReadBackProblem,
   projectRoster: projectRosterProblem,
   preexistingFailures: preexistingFailuresProblem,

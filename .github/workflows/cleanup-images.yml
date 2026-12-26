@@ -5,7 +5,7 @@ name: cleanup-images
 # nothing ever removed one: the package held ~1,450 versions after a few weeks.
 #
 # Kept forever: `latest` and every release tag (`v*`). Those are what
-# install.sh, bin/pi-rukas and downstream pins (`:vX.Y.Z@sha256:…`) resolve.
+# the sandbox launcher bin/pi-rukas and downstream pins (`:vX.Y.Z@sha256:…`) resolve.
 # Pruned: `sha-*` images and untagged versions older than the window below.
 #
 # A pruned image is NOT bit-for-bit rebuildable from its commit: the

@@ -216,11 +216,6 @@ const waiting: Array<() => void> = [];
 // Marks the async context of a run that holds a slot.
 const holding = new AsyncLocalStorage<true>();
 
-/** Observability for tests. */
-export function verifySlotStats(): { active: number; queued: number } {
-  return { active, queued: waiting.length };
-}
-
 /**
  * Run one verify command holding a slot, queueing FIFO at the ceiling. Wrap
  * only the leaf exec of the command — a slot holder must never wait on

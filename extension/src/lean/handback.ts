@@ -9,6 +9,7 @@ import { execp } from "../exec.ts";
  * It NEVER throws: a comment that failed to post is information in the record, not a reason to change the
  * verdict.
  */
+import { readyFromLog, readyLines } from "../lean-direct-attempts-ready.ts";
 import { directReviewCause } from "../lean-direct-review-switch.ts";
 import {
   directFellCause,
@@ -84,7 +85,10 @@ export function neededFromLog(steps: Step[], onOrigin?: string): string {
     .filter((s): s is string => s !== undefined)
     .map((s) => (s.length > REASON_CLIP ? `${s.slice(0, REASON_CLIP)}…` : s))
     .join("; ");
+  const ready = readyFromLog(steps);
   const reason =
+    // A run of the `attempts` mode ends on its verdict, whatever step ended it.
+    (ready === undefined ? undefined : readyLines(ready).join("\n")) ??
     directReviewCause(steps, onOrigin) ??
     landHeldCause(steps, newestDecidedWorkStep(steps)) ??
     endedBy(steps) ??

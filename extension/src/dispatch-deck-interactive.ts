@@ -20,12 +20,8 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import type { ExtensionContext, ExtensionUIContext } from "@earendil-works/pi-coding-agent";
-import type { DeckEntry } from "./dispatch-deck.ts";
+import type { ExtensionUIContext } from "@earendil-works/pi-coding-agent";
 import type { SteerSource } from "./dispatch-steer.ts";
-import { trace } from "./trace.ts";
-
-const TRANSCRIPT_TITLE_MAX = 60;
 
 // d2 surface (transcript viewer below) — retained for the /runs
 // finished-run integration (#836); see `openTranscriptViewer`.
@@ -140,31 +136,4 @@ export async function steerFromDeck(
     );
   }
   return result;
-}
-
-/**
- * d2. Open the read-only transcript viewer for a settled job. Builds the
- * viewer text (or the "no transcript" note) and shows it via ctx.ui.editor.
- * Lazy-imports runs.ts so the deck module graph stays light; file I/O happens
- * only on row confirm, never on deck render.
- */
-export async function openTranscriptViewer(ctx: ExtensionContext, entry: DeckEntry): Promise<void> {
-  if (process.env.PI_ENSEMBLE_QUIET_STATUS === "1") {
-    trace("dispatch-deck-interactive: quiet mode - ignoring viewer request");
-    return;
-  }
-  try {
-    const text = await buildViewerText(entry.key, entry.label, {
-      role: entry.state.role,
-      sizeBytes: 0,
-    });
-    await ctx.ui.editor(viewerTitle(entry), text);
-  } catch (err) {
-    trace(`dispatch-deck-interactive: viewer failed for ${entry.key}: ${(err as Error).message}`);
-  }
-}
-
-function viewerTitle(entry: DeckEntry): string {
-  const t = `Transcript - ${entry.label} (${entry.key})`;
-  return t.length > TRANSCRIPT_TITLE_MAX ? `${t.slice(0, TRANSCRIPT_TITLE_MAX - 1)}...` : t;
 }

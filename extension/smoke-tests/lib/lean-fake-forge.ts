@@ -13,7 +13,7 @@ import { runWorkLeanVerb } from "../../src/headless/work-lean.ts";
 import { phase1Handlers } from "../../src/lean/command.ts";
 import { type LeanHandlers, runLean } from "../../src/lean/engine.ts";
 import { withEnv } from "./env-scope.ts";
-import { withForge } from "./fake-forge-lock.cjs";
+import { saveForge, withForge } from "./fake-forge-lock.cjs";
 import { gitTestEnv } from "./git-test-env.ts";
 import { tempGitRepo, worktreeCommit } from "./lean-spec-intake-fixtures.ts";
 
@@ -69,7 +69,7 @@ FAKE_FORGE='${file}' FAKE_FORGE_AS=${bin} exec '${process.execPath}' '${cli}' "$
     chmodSync(at, 0o755);
   }
   const read = (): ForgeState => JSON.parse(readFileSync(file, "utf8")) as ForgeState;
-  const write = (state: ForgeState): void => writeFileSync(file, JSON.stringify(state));
+  const write = (state: ForgeState): void => saveForge(file, state);
   // Under the clients' own lock: a run may leave a read running past its end.
   const set = (over: Partial<ForgeState>): void =>
     withForge(file, () => write({ ...read(), ...over }));

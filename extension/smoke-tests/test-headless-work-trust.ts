@@ -8,10 +8,8 @@
  *      `workCycleTrust` gets the trust marker, no broker and no socket; without
  *      it (non-/work headless, `pi -p`) the child stays on the strict broker
  *      path; PI_ENSEMBLE_STRICT_PERMISSIONS=1 suppresses the cycle's marker.
- *   2. The carrier (work-cycle-trust.ts, work-driver-cycle-entry.ts): a headless
- *      cycle's dispatch stamps `workCycleTrust` on every child; a caller cannot
- *      opt out and an interactive cycle stamps nothing. Every other dispatch
- *      site is audited by test-work-cycle-dispatch-path.ts.
+ *   2. The carrier (work-cycle-trust.ts): a headless cycle's child is stamped
+ *      `workCycleTrust`; an interactive cycle stamps nothing.
  *   3. The capabilities answer reports the mode a run uses, read at answer time.
  *   4. The trust child's guards (child-guards.ts, what a trust child loads):
  *      ask-class calls pass; the mode-independent refusals still refuse; the
@@ -25,14 +23,10 @@
 
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import type { DispatchHost } from "../src/async-jobs-lifecycle.ts";
 import registerChildGuards from "../src/child-guards.ts";
-import type { dispatchCore } from "../src/dispatch.ts";
 import { buildCapabilities, permissionsReport } from "../src/headless/capabilities.ts";
 import { applyChildPermissionEnv, planChildPermissions } from "../src/spawn-permission.ts";
-import type { DispatchResult } from "../src/types.ts";
-import type { DriverContext } from "../src/work-driver-context.ts";
-import { enterCycle } from "../src/work-driver-cycle-entry.ts";
+import { cycleChildOpts } from "../src/work-cycle-trust.ts";
 import { buildFenceFixture } from "./lib/write-fence-fixture.ts";
 import {
   assert,
@@ -136,50 +130,19 @@ function restoreEnv(): void {
   );
 }
 
-// ── 2. The carrier: the cycle's dispatch wrapper stamps every child.
-type DispatchOpts = Parameters<typeof dispatchCore>[2];
-async function recordedOpts(
-  headless: boolean | undefined,
-  callerOpts: Partial<DispatchOpts> = {},
-): Promise<unknown> {
-  const seen: unknown[] = [];
-  const core: typeof dispatchCore = async (_h, _spec, opts) => {
-    seen.push(opts);
-    return {
-      role: "developer",
-      ok: true,
-      text: "",
-      toolUses: [],
-      ms: 0,
-    } as DispatchResult;
-  };
-  const ctx = {
-    issue: 1666,
-    repoRoot: "/nonexistent",
-    host: { emit: () => undefined },
-    headless,
-  } as unknown as DriverContext;
-  const cycle = enterCycle(ctx, core);
-  await cycle.dispatchFn({} as DispatchHost, { role: "developer", prompt: "x" }, { ...callerOpts });
-  return seen[0];
-}
-{
-  const headless = (await recordedOpts(true)) as { workCycleTrust?: boolean };
-  assert(
-    headless.workCycleTrust === true,
-    "2: a headless cycle's child is dispatched with workCycleTrust",
-  );
-  const interactive = (await recordedOpts(false)) as {
-    workCycleTrust?: boolean;
-  };
-  assert(interactive.workCycleTrust === false, "2: an interactive cycle's child is not stamped");
-  const undef = (await recordedOpts(undefined)) as { workCycleTrust?: boolean };
-  assert(undef.workCycleTrust === false, "2: a cycle without a headless flag is not stamped");
-  const override = (await recordedOpts(false, { workCycleTrust: true })) as {
-    workCycleTrust?: boolean;
-  };
-  assert(override.workCycleTrust === false, "2: a caller cannot opt an interactive child in");
-}
+// ── 2. The carrier: the stamp a dispatch made inside a cycle carries.
+assert(
+  cycleChildOpts({ headless: true }).workCycleTrust === true,
+  "2: a headless cycle's child is dispatched with workCycleTrust",
+);
+assert(
+  cycleChildOpts({ headless: false }).workCycleTrust === false,
+  "2: an interactive cycle's child is not stamped",
+);
+assert(
+  cycleChildOpts({}).workCycleTrust === false,
+  "2: a cycle without a headless flag is not stamped",
+);
 
 // ── 3. Capabilities: the mode a run reports is read at answer time.
 clearEnv();

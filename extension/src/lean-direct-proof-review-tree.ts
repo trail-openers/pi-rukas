@@ -123,7 +123,7 @@ export function refsMoved(
  * could not make it.
  */
 export async function openScratch(
-  deps: ReviewDeps,
+  deps: Pick<ReviewDeps, "exec">,
   repoRoot: string,
   dir: string,
   ref: string,

@@ -11,33 +11,13 @@
  * the wrong party, so those paths throw and never red.
  */
 import { porcelain } from "./build-git.ts";
-import { NO_HOOKS } from "./specify-reset.ts";
-import { oneLine } from "./text-fence.ts";
-import { commandCriteriaTouched } from "./verify-commands.ts";
-import type { CommandCriteriaOutcome } from "./verify-commands.ts";
 import { type VerifyExec, VerifyInfraError } from "./verify-types.ts";
-
-/** What a post-run re-read concluded: a verdict, or nothing to report. */
-type RecheckVerdict = { kind: "red"; reason: string } | { kind: "clean" };
 
 /** A git read whose failure must not be blamed on the work. */
 function unreadable(what: string, err: unknown): VerifyInfraError {
   return new VerifyInfraError(
     `could not re-check ${what}: ${(err as Error)?.message ?? String(err)}`,
   );
-}
-
-/** `git rev-parse HEAD`, or a throw — never an empty string read as "unchanged". */
-async function headNow(exec: VerifyExec, wt: string, when: string): Promise<string> {
-  const ran = await exec("git", {
-    argv: [...NO_HOOKS, "rev-parse", "HEAD"],
-    cwd: wt,
-    timeout: 30_000,
-    maxBuffer: 1024 * 1024,
-  }).catch((err: unknown) => {
-    throw unreadable(`HEAD after ${when}`, err);
-  });
-  return (ran?.stdout ?? "").trim();
 }
 
 /**
@@ -73,91 +53,4 @@ export async function assertTreeClean(exec: VerifyExec, wt: string, who: string)
     throw new VerifyInfraError(
       `${who} found the worktree ${wt} dirty — refusing to run on uncommitted bytes: ${dirty.slice(0, 500)}`,
     );
-}
-
-/**
- * Re-read every licence the tiers were trusted with, in the order a reader would ask about them: the tree,
- * the head.
- *
- * `who` names the party a handback should blame, and the gate calls this TWICE — once after the project's own
- * tiers, once after the spec's preservation runs — because a generic verify error here would send a developer
- * to fix code nobody had touched. The second pass adds the case the first cannot see.
- *
- * `when` is only the moment named in a "could not re-check X" message and is deliberately not derived from
- * `who`.
- */
-export async function recheckAfterRuns(opts: {
-  exec: VerifyExec;
-  wt: string;
-  head: string;
-  branch: string;
-  baseSha: string;
-  commands: CommandCriteriaOutcome;
-  who: string;
-  /** The moment named in an unreadable-read message; defaults to "the tiers". */
-  when?: string;
-}): Promise<RecheckVerdict> {
-  const { exec, wt, head, branch, baseSha, commands } = opts;
-  // The subject of every message below: naming the wrong party is how a developer spends a build round on
-  // code nobody touched.
-  const who = opts.who;
-  // The moment named in an unreadable-read message; deliberately NOT `who` — see the header.
-  const when = opts.when ?? "the tiers";
-  const dirty = await porcelainNow(exec, wt, when);
-  if (dirty !== "")
-    throw new VerifyInfraError(`${who} left the worktree dirty: ${dirty.slice(0, 500)}`);
-
-  if ((await headNow(exec, wt, when)) !== head) throw new VerifyInfraError(`${who} moved HEAD`);
-
-  // A tier may move HEAD without moving a commit: `git checkout --detach` leaves the same sha on no branch,
-  // which the read above cannot see. The run owns a branch, not a sha.
-  //
-  // `symbolic-ref -q` EXITs 1 when HEAD is detached and its answer is silence: empty stdout/stderr on that
-  // status is git saying "no branch". Any OTHER exit-1 failure is a machine that could not reply.
-  const symbolic = await exec("git", {
-    argv: [...NO_HOOKS, "symbolic-ref", "--short", "-q", "HEAD"],
-    cwd: wt,
-    timeout: 30_000,
-    maxBuffer: 1024 * 1024,
-  }).catch((err: unknown) => {
-    const e = err as { code?: unknown; stderr?: unknown };
-    if (e?.code === 1 && String(e.stderr ?? "").trim() === "") return { stdout: "" };
-    throw unreadable("the branch after the tiers", err);
-  });
-  // Compared against the branch THIS step owns — the ref everything after this step pushes.
-  if ((symbolic?.stdout ?? "").trim() !== branch)
-    throw new VerifyInfraError(`${who} detached HEAD from the run's branch`);
-
-  // The command tier runs TEST CODE, and test code writes: a criterion whose own script rewrote the file it
-  // was named for must be audited against what the gate saw BEFORE the runner started.
-  const touched = await commandCriteriaTouched(commands.executed, wt, baseSha, exec);
-  if (touched !== undefined) return { kind: "red", reason: touched };
-
-  const dirtyAfterCommands = await porcelainNow(exec, wt, "the command criteria");
-  if (dirtyAfterCommands !== "")
-    // A durable record that reaches the PR body, quoting bytes a test wrote: clipped with the untrusted-text
-    // renderer.
-    throw new VerifyInfraError(
-      `${who} left the worktree dirty after the command criteria: ${oneLine(dirtyAfterCommands, 200)}`,
-    );
-
-  if ((await headNow(exec, wt, "the command criteria")) !== head)
-    throw new VerifyInfraError(`${who} moved HEAD after the command criteria`);
-
-  const detachedAfterCommands = await exec("git", {
-    argv: [...NO_HOOKS, "symbolic-ref", "--short", "-q", "HEAD"],
-    cwd: wt,
-    timeout: 30_000,
-    maxBuffer: 1024 * 1024,
-  }).catch((err: unknown) => {
-    const e = err as { code?: unknown; stderr?: unknown };
-    if (e?.code === 1 && String(e.stderr ?? "").trim() === "") return { stdout: "" };
-    throw unreadable("the branch after the command criteria", err);
-  });
-  if ((detachedAfterCommands?.stdout ?? "").trim() !== branch)
-    throw new VerifyInfraError(
-      `${who} detached HEAD from the run's branch after the command criteria`,
-    );
-
-  return { kind: "clean" };
 }

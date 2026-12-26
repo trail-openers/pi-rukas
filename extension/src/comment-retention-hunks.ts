@@ -94,14 +94,6 @@ export function hasWord(s: string): boolean {
   return /[\p{L}\p{N}]/u.test(s);
 }
 
-/** Lowercased word tokens, punctuation collapsed. */
-export function wordsOf(s: string): string[] {
-  return s
-    .toLowerCase()
-    .split(/[^\p{L}\p{N}]+/u)
-    .filter(Boolean);
-}
-
 /** `--- a/x` / `+++ b/x` → `x`; `/dev/null` is kept as-is. */
 function diffPath(s: string): string {
   const p = (s.split("\t")[0] ?? "").trim();
