@@ -116,7 +116,7 @@ function escapingReportProblem(template: string): string | undefined {
  * command, its report flag and tree operand kept, the ids after the tree, where a runner that takes a
  * tree and node ids takes them too. With none it is the swap alone — the whole-suite base run, byte
  * for byte what it was before the base leg could be narrowed. The rendered head command is never
- * mutated: the full-tier rule and the proof-fix gate read it, and a command that grew the base's
+ * mutated: the full-tier rule and the direct gate read it, and a command that grew the base's
  * operands between the head run and those readers would have them compare a suite nobody ran.
  */
 export function retargetRosterCommand(

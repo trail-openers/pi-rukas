@@ -36,8 +36,7 @@ const gateCtx = (ctx: HandlerCtx) => ({
     notConfigured: isUnprepared(ctx.steps),
   },
   now: ctx.now,
-  // Already inside review, and the handback is all that follows: the allowance alone — the same
-  // reserve a proof-fix round's gate takes, for the same reason.
+  // Already inside review, and the handback is all that follows: the allowance alone.
   reserveMs: 0,
 });
 

@@ -11,9 +11,8 @@
  *
  * The rows live together because they share a reader convention as well as a
  * prefix: each is one exported predicate in `extension/src/lean/`, read at CALL
- * time, whose only off value is the literal `"0"` (two are off by default and on only at
- * `"1"`: `LEAN_DETECT_VERIFY`, and `LEAN_DIRECT_PROOF_FIX`, whose fix loop moves the head and is
- * bought deliberately). A name goes here when its
+ * time, whose only off value is the literal `"0"` (`LEAN_DETECT_VERIFY` is off by default and on only
+ * at `"1"`). A name goes here when its
  * reader lives under `lean/`; the builders are `entry.ts`'s.
  */
 
@@ -49,19 +48,6 @@ export const HEADLESS_INPUTS_LEAN: readonly HostInput[] = [
   // which merges the certified head. Only the literal `1` turns it on. The reader is
   // `leanDirectLandEnabled` in lean-direct-land-switch.ts.
   flag("LEAN_DIRECT_LAND", false),
-  // After the direct proof review, its proven HIGH/CRITICAL
-  // regressions (red at the head, green at the base) are fixed (red at the base too is disclosed) in
-  // a loop bounded by progress: a witness child first writes checks of the behaviour the issue asks for
-  // (red at the base, green at the head; with none the head is not moved), then one fixer per round in
-  // the run's worktree, a round kept only when a blocking check turns green, no witness, green check or
-  // guard turns red and the direct gate is no worse; a `DISPUTE:` quoting one complete sentence of the
-  // issue takes a finding out. The second round in a row without progress ends it. OFF by default, the
-  // shipped behaviour being the disclose-only review: only the literal `1` buys the witness and fixer
-  // children, and with the variable absent, `0`, `""`, `true` or any other spelling the head is never
-  // moved. The reader is `leanDirectProofFixEnabled` in
-  // lean-direct-proof-fix.ts.
-  flag("LEAN_DIRECT_PROOF_FIX", false),
-
   // How wide the roster's head run reaches over the project's `verify.full` tier: on, the tier may end in
   // one directory of the tree the roster scanned, sparing a duplicate whole-suite run. The reader is
   // lean/full-tier-operand-switch.ts; the comparison is lean/verify-suite-command.ts.

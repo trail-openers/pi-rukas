@@ -96,9 +96,8 @@ export function isReviewerRole(role: string): boolean {
  * WRITE its proof checks in the scratch tree — it is a reviewer in every other
  * way, and the wanderer shape the repeat bound exists for is on record against
  * precisely that seat (one held one line for ~380 turns and ~59M cached tokens and
- * filed nothing). Widening the role list would put the bound on the fixer and the
- * witness, which share the role and the step and legitimately run one long command
- * between two different sentences; a registered role ALIAS would be a new gate-file
+ * filed nothing). Widening the role list would put the bound on every developer child, which
+ * legitimately runs one long command between two different sentences; a registered role ALIAS would be a new gate-file
  * entry in `agents.json`. So the CALLER that knows it is dispatching a reviewer
  * names the seat with `reviewerSeat` and this is the single predicate that reads it
  * — one owner of the question again, so the role list and the seat flag cannot

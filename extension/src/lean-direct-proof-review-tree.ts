@@ -55,16 +55,10 @@ export async function refsSnapshot(
  * run with a `--base <branch>` watches THAT branch, not main), the base's remote-tracking ref (a
  * fetch inside the bracket is the one ordinary mover of it), `refs/stash` and the run worktree's
  * HEAD. A ref of the run that is not one of these — a sibling lane's branch, any tag, a tracking
- * ref of another branch — is noise, watched nowhere. `exclude` drops the keys this bracket cannot
- * hold still — a fixer's commit legitimately moves the run's own branch and the worktree's HEAD,
- * which the fold then judges on its own; a fixer passes {@link fixerDependentRefKeys}.
+ * ref of another branch — is noise, watched nowhere.
  */
-export function dependentRefKeys(
-  branch: string,
-  baseRef = "main",
-  exclude: readonly string[] = [],
-): Set<string> {
-  const keys = [
+export function dependentRefKeys(branch: string, baseRef = "main"): Set<string> {
+  return new Set([
     `local refs/heads/${branch}`,
     `local refs/remotes/origin/${branch}`,
     `origin refs/heads/${branch}`,
@@ -73,43 +67,20 @@ export function dependentRefKeys(
     `local refs/remotes/origin/${baseRef}`,
     "local refs/stash",
     "worktree HEAD",
-  ];
-  return new Set(keys.filter((k) => !exclude.includes(k)));
-}
-
-/**
- * The dependent set a fix round compares, from the tree module itself: no call site re-spells key
- * strings. It excludes the run's own local branch and the worktree's HEAD — what the round's
- * commit and the fold move — and keeps everything else watched, `refs/stash` included: the brief
- * forbids the fixer from stashing, and the relabel that names it needs the key to stay watched.
- */
-export function fixerDependentRefKeys(branch: string, baseRef = "main"): Set<string> {
-  return dependentRefKeys(branch, baseRef, [`local refs/heads/${branch}`, "worktree HEAD"]);
+  ]);
 }
 
 /**
  * The dependent set of a run, from what the run itself recorded: the one place the base is read,
- * so the reviewer's bracket, the witness bracket and the fix loop watch the same refs a step later.
+ * so the reviewer's bracket and the fold watch the same refs a step later.
  * `baseRef` is the ref the seed read the frozen base from (`lean/seed.ts`) — always `origin/<name>`,
  * the `--base` branch for a stacked run; a run whose record carries none (one written before the
  * pair existed) keeps the default: main.
  */
-export function runDependentRefKeys(
-  branch: string,
-  run: { baseRef?: string },
-  exclude: readonly string[] = [],
-): Set<string> {
+export function runDependentRefKeys(branch: string, run: { baseRef?: string }): Set<string> {
   const ref = run.baseRef ?? "";
   const name = ref.startsWith("origin/") ? ref.slice("origin/".length) : ref;
-  return dependentRefKeys(branch, name === "" ? "main" : name, exclude);
-}
-
-/**
- * The fix round's dependent set of a run: the fixer's exclude over {@link runDependentRefKeys}.
- * One call site, no re-spelled keys, no re-spelled base.
- */
-export function runFixerDependentRefKeys(branch: string, run: { baseRef?: string }): Set<string> {
-  return runDependentRefKeys(branch, run, [`local refs/heads/${branch}`, "worktree HEAD"]);
+  return dependentRefKeys(branch, name === "" ? "main" : name);
 }
 
 /** The head's own keys, of the dependent set: their move is the head moving, not any other ref. */

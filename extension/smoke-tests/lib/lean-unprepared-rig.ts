@@ -62,8 +62,6 @@ export async function unpreparedRig(opts: {
   edits?: boolean;
   /** The proof reviewer's one HIGH finding: the check file it writes, its text and its command. */
   finding?: { check: string; text: string; command: string; claim?: string };
-  /** What the fixer of the review's fix loop writes into `a.ts`. */
-  fix?: string;
 }): Promise<UnpreparedRig> {
   const { repoRoot, origin } = makeRepo();
   for (const [file, text] of Object.entries(opts.files ?? {})) put(repoRoot, file, text);
@@ -82,11 +80,9 @@ export async function unpreparedRig(opts: {
   if (opts.edits === false) writeFileSync(path.join(bin, "no-edits"), "");
   const { check = "", text = "", command = "", claim = "it broke" } = opts.finding ?? {};
   writeFileSync(path.join(bin, "check"), text);
-  writeFileSync(path.join(bin, "fix"), opts.fix ?? "");
-  const said = opts.finding === undefined ? "" : `FINDING: HIGH | ${check} | ${command} | ${claim}\n`;
+  const said =
+    opts.finding === undefined ? "" : `FINDING: HIGH | ${check} | ${command} | ${claim}\n`;
   writeFileSync(path.join(bin, "reply"), `${e2eAgentEndLine(`${said}REVIEW: DONE`)}\n`);
-  const witness = "FINDING: HIGH | witness_new.sh | sh witness_new.sh | it has the 2\nREVIEW: DONE";
-  writeFileSync(path.join(bin, "witness"), `${e2eAgentEndLine(witness)}\n`);
   const pi = path.join(bin, "pi-stub");
   writeFileSync(
     pi,
@@ -98,13 +94,6 @@ export async function unpreparedRig(opts: {
       'if printf "%s" "$KICKOFF" | grep -qF -e "You implement this issue on your own" -e "You take over and finish it"; then',
       '[ -e "$RIG_DIR/no-edits" ] || printf "export const a = 2;\\n" > "$PWD/a.ts"',
       `printf '%s\\n' '${e2eAgentEndLine("done")}'`,
-      'elif printf "%s" "$KICKOFF" | grep -qF "You work on the implementation of issue"; then',
-      'cat "$RIG_DIR/fix" > "$PWD/a.ts"',
-      `printf '%s\\n' '${e2eAgentEndLine("done")}'`,
-      'elif printf "%s" "$KICKOFF" | grep -qF "You write witness checks for issue"; then',
-      // Green at the head, an assertion failure at the base: the behaviour the issue asks for.
-      `printf 'grep -q 2 a.ts || { echo "AssertionError: no 2"; exit 1; }\\n' > "$PWD/witness_new.sh"`,
-      `cat "$RIG_DIR/witness"`,
       "else",
       // The file a finding's check names: a reviewer's own, untracked.
       '[ ! -s "$RIG_DIR/check" ] || cat "$RIG_DIR/check" > "$PWD/$RIG_CHECK"',
@@ -117,7 +106,9 @@ export async function unpreparedRig(opts: {
   chmodSync(pi, 0o755);
   const lines = (file: string): string[] =>
     existsSync(path.join(bin, file))
-      ? readFileSync(path.join(bin, file), "utf8").split("\n").filter((l) => l !== "")
+      ? readFileSync(path.join(bin, file), "utf8")
+          .split("\n")
+          .filter((l) => l !== "")
       : [];
   const base: Record<string, string | undefined> = {
     ...gitEnv(),
@@ -139,9 +130,6 @@ export async function unpreparedRig(opts: {
     PI_ENSEMBLE_HANDOFF_CHANNEL: undefined,
     PI_ENSEMBLE_LEAN_DETECT_VERIFY: undefined,
     PI_ENSEMBLE_LEAN_DIRECT_FIRST: undefined,
-    // The review's own fix loop: these suites grade what the loop does to the head, and the shipped
-    // default leaves the review disclose-only (`lean-direct-proof-fix.ts`).
-    PI_ENSEMBLE_LEAN_DIRECT_PROOF_FIX: "1",
     PI_ENSEMBLE_LEAN_SPEC_INTAKE: undefined,
   };
   return {
@@ -168,15 +156,22 @@ export async function unpreparedRig(opts: {
       }) as typeof process.stderr.write;
       set(env);
       try {
-        const ctx = { repoRoot, host: { sendUserMessage: (t: string) => void said.push(t) } } as never;
+        const ctx = {
+          repoRoot,
+          host: { sendUserMessage: (t: string) => void said.push(t) },
+        } as never;
         const out = await runWorkLeanVerb(argv, ctx);
-        const run = (existsSync(leanStateFile(repoRoot, ISSUE)) ? loadRun(repoRoot, ISSUE) : undefined) as LeanRun;
+        const run = (
+          existsSync(leanStateFile(repoRoot, ISSUE)) ? loadRun(repoRoot, ISSUE) : undefined
+        ) as LeanRun;
         return {
           code: out.exitCode,
           doc: out.doc,
           issue: ((out.doc.issues as unknown[] | undefined)?.[0] ?? {}) as Record<string, unknown>,
           run,
-          walk: (run?.steps ?? []).map((s) => `${s.state}:${s.outcome?.kind ?? "pending"}`).join(" "),
+          walk: (run?.steps ?? [])
+            .map((s) => `${s.state}:${s.outcome?.kind ?? "pending"}`)
+            .join(" "),
           stderr,
           said: said.join("\n"),
         };

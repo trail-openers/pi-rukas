@@ -78,12 +78,11 @@ const PATHS_MAX = 50;
 const PATH_MAX_CHARS = 300;
 
 export interface CertificateFacts {
-  /** The head the step delivers: the direct head, or the newest one the fix loop accepted. */
+  /** The head the step delivers: the direct head (a head an older proof-fix loop moved to is recorded as it was). */
   head: string | null;
   /**
-   * The gate's reading and the commit it was taken at: the `direct` step's record, or, once the fix loop
-   * moved the head, the loop's own reading of the head it ended on. The first is never evidence about a
-   * moved head. `unreadable` is a record the state loader would refuse: nothing else of it is carried.
+   * The gate's reading and the commit it was taken at: the `direct` step's record. The first is never
+   * evidence about a moved head. `unreadable` is a record the state loader would refuse: nothing else of it is carried.
    * `certifySwitchedOff`: `PI_ENSEMBLE_LEAN_DIRECT_CERTIFY` was `0`, so no direct green certifies a head.
    */
   gate: {
