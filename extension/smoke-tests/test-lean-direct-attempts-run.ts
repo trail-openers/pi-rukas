@@ -481,10 +481,10 @@ for (const [rel, text, want] of [
   );
   try {
     assert(
-      c.cwds.length === 1 &&
-        c.cwds[0] === c.wt &&
+      c.cwds.length === 2 &&
+        c.cwds.every((cwd) => cwd === c.wt) &&
         rowOf(c, "direct")?.outcome?.attempts === undefined,
-      "without the setting the step is the one session in the run's own tree, and records no attempts",
+      "without the setting the step is the developer and the finisher in the run's own tree, and records no attempts",
     );
     assert(
       stepsOf(c).join(" ") === "ready direct publish review handback" &&
