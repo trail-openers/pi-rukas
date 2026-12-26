@@ -149,7 +149,11 @@ function fakeDeps(
   over: Partial<ContinuePrDeps> & { exec: ContinuePrDeps["exec"] },
 ): ContinuePrDeps {
   return {
-    forge: async () => ({ prList: async () => [pr()] }),
+    forge: async () => ({
+      prList: async () => [pr()],
+      prView: async () => pr({ isDraft: true }),
+      prDraft: async () => {},
+    }),
     now,
     verify: async () => ({ verdict: "green", reason: "" }),
     ...over,

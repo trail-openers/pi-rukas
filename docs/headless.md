@@ -768,7 +768,7 @@ Use `--restart` only when a person, or the host acting on a person's answer, has
 
 ## `--continue-pr` for hosts
 
-`work <issue> --continue-pr` (#1468) continues the issue's open pull request instead of stopping on `existing-pr-detected`. A host uses it to refresh a PR that has fallen behind or conflicts with the mainline. The flag is additive: without it, nothing changes. On the lean `work` / `work-lean` verb it is an entry path rather than a run: it adopts the issue's open PR, and is refused at exit 40 together with `--restart`, which it excludes.
+`work <issue> --continue-pr` (#1468) continues the issue's open pull request instead of stopping on `existing-pr-detected`. A host uses it to refresh a PR that has fallen behind or conflicts with the mainline. The flag is additive: without it, nothing changes. On the lean `work` / `work-lean` verb it is an entry path rather than a run: it adopts the issue's open PR, and is refused at exit 40 together with `--restart`, which it excludes. Before it pushes a new head, whether the verify gate answered green or `unknown`, it sets a ready PR back to draft and reads it back as one. The PR stays a draft (`prState: "draft"`) until a person or a later run marks it ready. If the draft state cannot be read or set, nothing is pushed and the call exits 30. A red gate, a base conflict or an unchanged head leaves the draft state alone.
 
 What it does:
 
