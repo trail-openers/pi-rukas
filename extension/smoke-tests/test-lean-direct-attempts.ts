@@ -335,15 +335,15 @@ const agreed = [
       ),
     "the printed lines carry the verdict and each attempt's results",
   );
-  const inertLines = readyLines({
-    verdict: "no",
-    reasons: ["a person has to merge a change to src/@someone/x.ts and a#123.md"],
-    record: rec,
-  });
+  const named = { ...rec, personPaths: ["src/@someone/x.ts", "a#123.md"] };
+  const inertly = readyFromLog([
+    step("direct", { kind: "delivered", directHead: head, attempts: named }),
+  ])?.reasons.join("\n");
   assert(
-    inertLines.some((l) => l.includes("src/＠someone/x.ts") && l.includes("a＃123.md")) &&
-      !inertLines.some((l) => l.includes("@someone") || l.includes("#123")),
-    "published reasons cannot contain a live mention or issue reference",
+    inertly?.includes("src/＠someone/x.ts") === true &&
+      inertly.includes("a＃123.md") &&
+      !/@someone|#123/.test(inertly),
+    "the reasons every reader gets cannot contain a live mention or issue reference",
   );
 }
 

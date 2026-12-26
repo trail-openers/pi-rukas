@@ -103,6 +103,9 @@ const head = "a".repeat(40);
     "sh runtests {report}",
     "sh $ROOT/ci/all.sh",
     "python3 ci/pkg/",
+    'sh "ci/my script.sh"',
+    "cd ci && sh smoke",
+    "node $ROOT/lib/start",
     "python -m pytest -q tests/{file}",
   ]);
   assert(
@@ -113,13 +116,15 @@ const head = "a".repeat(40);
       "scripts/run-tests.js",
       "run.sh",
       "runtests",
+      "ci/my script.sh",
+      "ci/smoke",
+      "lib/start.js",
       "ci/all.sh",
       "ci/pkg/__main__.py",
       "jest.setup.js",
       ".cargo/config.toml",
       "vitest.workspace.ts",
-    ].every(steers) &&
-      !["tests/test_a.py", "src/test.ts", "src/roster.py", "src/runtests"].some(steers),
+    ].every(steers) && !["tests/test_a.py", "src/test.ts", "src/roster.py"].some(steers),
     "a script named from another directory, as a module or without its extension is recognised",
   );
   assert(
@@ -177,6 +182,18 @@ const head = "a".repeat(40);
     unverified.verdict === "could not verify" &&
       unverified.reasons.includes("the cross-check was cut"),
     "an unverified record never becomes yes",
+  );
+  const none = agreed.map((r) => ({ ...r, changed: false, own: undefined, atBase: undefined }));
+  const contradicted = record(agreed);
+  const facts = { gate: "green", ci: "green" } as const;
+  assert(
+    readyVerdict({ record: record(none, { unverified: "no runner" }), ...facts }).verdict ===
+      "could not verify" &&
+      readyVerdict({
+        record: { ...contradicted, rows: contradicted.rows.map((r) => ({ ...r, errors: 1 })) },
+        ...facts,
+      }).verdict === "could not verify",
+    "no runner is not proof of an empty change, and a run that errored is not agreement",
   );
   const support = readyVerdict({
     record: record(agreed, { supportFiles: 1, supportPaths: ["tests/conftest.py"] }),

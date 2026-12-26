@@ -32,19 +32,18 @@ export function readyFromLog(
   // After the newest `direct` row, decided or not: a restarted step makes an older CI answer stale.
   const at = steps.map((s) => s.state).lastIndexOf("direct");
   const ci = newestDecided(steps.slice(at + 1), "ci")?.outcome;
-  return {
-    ...readyVerdict({
-      record,
-      gate: bound ? gate.verdict : "unknown",
-      ...(gate === undefined ? {} : { gateReason: gate.reason }),
-      ...(gate?.roster === undefined ? {} : { baseVersionRed: gate.roster.baseVersionRed }),
-      ...((ci?.kind === "green" || ci?.kind === "red") && ci.ciNotRun !== true
-        ? { ci: ci.kind }
-        : {}),
-      ...(ci?.ciNotRun === true && ci.reason !== undefined ? { ciReason: ci.reason } : {}),
-    }),
+  const ready = readyVerdict({
     record,
-  };
+    gate: bound ? gate.verdict : "unknown",
+    ...(gate === undefined ? {} : { gateReason: gate.reason }),
+    ...(gate?.roster === undefined ? {} : { baseVersionRed: gate.roster.baseVersionRed }),
+    ...((ci?.kind === "green" || ci?.kind === "red") && ci.ciNotRun !== true
+      ? { ci: ci.kind }
+      : {}),
+    ...(ci?.ciNotRun === true && ci.reason !== undefined ? { ciReason: ci.reason } : {}),
+  });
+  // Reasons carry repository paths, and every reader prints them: made inert once, here.
+  return { ...ready, reasons: ready.reasons.map(inert), record };
 }
 
 /** The head `ci` judges for a run in this mode: the one its direct step committed. */
@@ -57,7 +56,7 @@ export function attemptsHead(steps: readonly Step[]): string | undefined {
 export function readyLines(ready: Ready & { record: AttemptsRecord }): string[] {
   return [
     `Ready: ${ready.verdict}`,
-    ...ready.reasons.map((r) => `- ${inert(r)}`),
+    ...ready.reasons.map((r) => `- ${r}`),
     ...ready.record.rows.map(
       (r) =>
         `- attempt ${String(r.n)}${r.n === ready.record.pick ? " (published)" : ""}: ${

@@ -65,7 +65,7 @@ import { CaptureBudget } from "./lean/specify-capture.ts";
 import { type Proof, TEST_TIMEOUT_MS, runTestFile } from "./lean/specify-proof.ts";
 import { resetWorktreeToBase } from "./lean/specify-reset.ts";
 import { type DispatchUsageRow, dispatchUsageRow } from "./lean/step-budget.ts";
-import { trace } from "./trace.ts";
+import { trace, traceWarn } from "./trace.ts";
 
 /** Why the step fell through when no attempt left a non-test change. */
 export const ATTEMPTS_FELL_EMPTY = "no attempt left a change";
@@ -112,12 +112,14 @@ interface Attempt extends AttemptSplit {
 
 const errorMessage = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
-/** A cleanup refusal is traced and never prevents the remaining scratch trees being removed. */
+/** A cleanup refusal is warned about and never prevents the remaining scratch trees being removed. */
 export function cleanupScratch(dir: string, close: (dir: string) => void = closeScratch): void {
   try {
     close(dir);
   } catch (err) {
-    trace(`lean/direct attempts: scratch tree ${dir} could not be removed: ${errorMessage(err)}`);
+    traceWarn(
+      `lean/direct attempts: scratch tree ${dir} could not be removed: ${errorMessage(err)}`,
+    );
   }
 }
 

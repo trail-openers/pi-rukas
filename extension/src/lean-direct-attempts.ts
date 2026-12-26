@@ -77,6 +77,9 @@ const RUNNER_CONFIG = new RegExp(
   ].join("|")})$|(^|/)\\.cargo/config(\\.toml)?$`,
 );
 
+/** A word after one of these names a file or a module, whatever it looks like. */
+const INTERPRETER = /^(-m|(.*\/)?(ba|da|z)?sh|(.*\/)?(python[\d.]*|node|bun|deno|ruby|perl))$/;
+
 const bare = (p: string): string => p.replace(/\.[^./]+$/, "");
 
 /**
@@ -85,14 +88,14 @@ const bare = (p: string): string => p.replace(/\.[^./]+$/, "");
  * a path that ENDS in the named one counts: too wide withholds a yes, too narrow gives a false one.
  */
 export function steersChecks(commands: readonly string[]): (rel: string) => boolean {
+  const texts = commands.map((c) => c.replace(/\\(.)/g, "$1"));
   const words = new Set<string>();
   const named = new Set<string>();
-  for (const command of commands) {
+  for (const command of texts) {
     const said = command.split(/[\s;&|()"'`=]+/).filter((w) => w !== "");
     for (const [i, word] of said.entries()) {
       words.add(word);
-      const module = said[i - 1] === "-m";
-      if (!module && !/[./]/.test(word)) continue;
+      if (!INTERPRETER.test(said[i - 1] ?? "") && !/[./]/.test(word)) continue;
       const file = path.posix.normalize(word).replace(/^(\.\.?\/|\/)+|\/$/g, "");
       for (const name of [file, bare(file), word.replaceAll(".", "/")])
         if (/\w/.test(name)) named.add(name);
@@ -102,9 +105,13 @@ export function steersChecks(commands: readonly string[]): (rel: string) => bool
   return (rel) =>
     RUNNER_CONFIG.test(rel.slice(rel.lastIndexOf("/") + 1)) ||
     RUNNER_CONFIG.test(rel) ||
-    words.has(rel) ||
-    names.some((n) => n.endsWith(`/${rel}`)) ||
-    [rel, bare(rel)].some((p) => names.some((n) => p === n || p.endsWith(`/${n}`)));
+    [rel, bare(rel)].some(
+      (p) =>
+        words.has(p) ||
+        // The command's own text, so a quoted path with a space in it is found too.
+        (/[/\s]/.test(p) && texts.some((t) => t.includes(p))) ||
+        names.some((n) => p === n || p.endsWith(`/${n}`) || n.endsWith(`/${p}`)),
+    );
 }
 
 /** Split an attempt's changed paths, classifying each path once. */
@@ -172,7 +179,7 @@ function agreementOf(rows: readonly AttemptRow[], of: AttemptRow): Agreement {
   const others = rows.filter((r) => r.sound && r.n !== of.n).length;
   if (others < AGREEMENT_MIN) return "unknown";
   if (of.failed > 0) return "disagreed";
-  return of.passed === others ? "agreed" : "unknown";
+  return of.errors === 0 && of.passed === others ? "agreed" : "unknown";
 }
 
 /** Soundness, agreement and the pick, from the runs alone. */
@@ -361,6 +368,7 @@ export function readyVerdict(f: ReadyFacts): Ready {
   const notRan = record.rows.filter((r) => !r.ran).length;
   if (notRan > 0)
     unknown.push(`${String(notRan)} of ${String(ATTEMPT_COUNT)} sessions could not run`);
+  if (record.unverified !== undefined) unknown.push(record.unverified);
   const row = record.rows.find((r) => r.n === record.pick);
   if (row === undefined) {
     const none = "no attempt left a change";
@@ -370,7 +378,6 @@ export function readyVerdict(f: ReadyFacts): Ready {
   }
   const said = `attempt ${String(row.n)} passes ${String(row.passed)} and fails ${String(row.failed)} of the other attempts' sound test sets`;
   const agreement = agreementOf(record.rows, row);
-  if (record.unverified !== undefined) unknown.push(record.unverified);
   if (agreement !== record.agreement)
     unknown.push("the recorded agreement contradicts the attempts' results");
   if (agreement === "disagreed") no.push(`no agreement: ${said}`);
