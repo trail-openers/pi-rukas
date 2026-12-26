@@ -37,7 +37,6 @@ import { type ProvisionResult, provisionWorktree } from "./worktree-provision.ts
 export type { ProvisionResult } from "./worktree-provision.ts";
 export { DirtyWorktreeError, inspectWorktreeForLoss, WorktreeScanError };
 export type { DirtyWorktreeFinding };
-export { salvageUncommittedWork, salvageDirtyWorktree } from "./worktree-salvage.ts";
 
 /** Shell executor, matching `DriverContext.verifyExecFn`. The optional
  * `argv` form (#1005) runs the command without a shell re-parse: `cmd`
@@ -249,36 +248,9 @@ export async function worktreeRemove(
 }
 
 /**
- * #1396 — the one rejection shape that means "there is no git here": `ENOENT`
- * from `execFile`/`exec` (no binary, directory gone). Everything else — a
- * timeout, a kill, a signal, a lock — is "could not answer", and a caller that
- * reads that as an absence is the fail-open this discriminates against.
- *
- * "Genuinely absent git" is decided on the CODE, never on the message: a test
- * fake (or a wrapper that folds stderr into `message`) can put the words
- * "not a git repository" in a rejection that is otherwise unremarkable, and an
- * error-text match would then degrade a real refusal to silence.
- */
-export function isMissingGit(err: unknown): boolean {
-  const code = (err as { code?: unknown } | null)?.code;
-  return code === "ENOENT" || code === "enoent";
-}
-
-/** Drop administrative records for worktrees whose directories are gone. */
-export async function worktreePrune(execFn: ExecFn, repoRoot: string): Promise<void> {
-  await execFn("git worktree prune", { cwd: repoRoot, maxBuffer: 256 * 1024 });
-}
-
-/**
  * #1396 (round 3) — the read side of `git worktree list` lives in
  * `worktree-listing.ts` (split for the AGENTS.md §12 line cap). Re-exported here
  * so every caller — production and smoke test — keeps importing from this module:
  * the split is a file-seam, not an API change.
  */
-export {
-  findDirtySameIssueLeftover,
-  listWorktreeStrict,
-  scanWorktrees,
-  sweepBranchHolders,
-  worktreeList,
-} from "./worktree-listing.ts";
+export { findDirtySameIssueLeftover, listWorktreeStrict } from "./worktree-listing.ts";

@@ -13,9 +13,9 @@ import type { WorktreeProvisionedEvent } from "./workflow-state-events-provision
 import type { WorkState } from "./workflow-state.ts";
 
 /**
- * The opening phrase of every hint this module builds. Exported so the
- * cause-class scrub (work-driver-cause-scrub.ts) strips exactly the text this
- * module writes, with no copied phrase list that can drift from it.
+ * The opening phrase of every hint this module builds. Exported so a reader
+ * that must recognise the hint uses the same phrases, with no copied list that
+ * can drift.
  */
 export const DEPS_HINT_OPENERS = {
   generic: " — this looks like missing dependencies",

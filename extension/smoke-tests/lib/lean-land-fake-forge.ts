@@ -10,7 +10,7 @@
  */
 import { chmodSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { withForge } from "./fake-forge-lock.cjs";
+import { saveForge, withForge } from "./fake-forge-lock.cjs";
 import { LEAN_FIXTURE_AUTHOR } from "./lean-gh-payloads.ts";
 
 export interface FakeForgeState {
@@ -28,6 +28,11 @@ export interface FakeForgeState {
   /** What GitHub answers differently from the second merge-evidence read on: `ci` takes the first, `land` the
    *  next. `bucket` is the check's. */
   late?: Record<string, unknown>;
+  /** The rows GitHub's `pr checks` answers with, when not the one passing `ci`. */
+  checks?: Record<string, unknown>[];
+  /** What GitHub answers for the target branch and its rules; without them both reads fail. */
+  branchRow?: unknown;
+  rules?: unknown;
   /** The head a merge was pinned to, as the command carried it. */
   mergedAt?: string;
   /** The description the PR/MR was created with. */
@@ -46,10 +51,11 @@ const path = require("node:path");
 const file = path.join(__dirname, "state.json");
 const cli = path.basename(process.argv[1]);
 const a = process.argv.slice(2);
-require(${JSON.stringify(path.join(import.meta.dirname, "fake-forge-lock.cjs"))}).holdForge(file);
+const { holdForge, saveForge } = require(${JSON.stringify(path.join(import.meta.dirname, "fake-forge-lock.cjs"))});
+holdForge(file);
 const s = JSON.parse(fs.readFileSync(file, "utf8"));
 s.calls.push([cli, ...a]);
-const save = () => fs.writeFileSync(file, JSON.stringify(s));
+const save = () => saveForge(file, s);
 const out = (v) => { save(); process.stdout.write(typeof v === "string" ? v : JSON.stringify(v)); process.exit(0); };
 const fail = (m) => { save(); process.stderr.write(m); process.exit(1); };
 if (s.issueBody === "__issueFails" && a[0] === "issue" && a[1] === "view")
@@ -79,7 +85,9 @@ if (cli === "gh") {
   // As gh does: only the fields the command names.
   if (k === "pr view" && s.viewFails && val("--json").includes("isDraft")) fail("view refused");
   if (k === "pr view") { const row = pr(); out(Object.fromEntries(val("--json").split(",").filter((f) => f in row).map((f) => [f, row[f]]))); }
-  if (k === "pr checks") out([{ name: "ci", state: "SUCCESS", bucket: late.bucket || "pass" }]);
+  if (a[0] === "api" && /\/rules\/branches\/main\?/.test(a[1]) && s.rules !== undefined) out(s.rules);
+  if (a[0] === "api" && /\/branches\/main$/.test(a[1]) && s.branchRow !== undefined) out(s.branchRow);
+  if (k === "pr checks") out(s.checks || [{ name: "ci", state: "SUCCESS", bucket: late.bucket || "pass" }]);
   if (k === "pr merge") { s.merged = true; s.mergedAt = val("--match-head-commit"); out(""); }
   if (k === "pr ready") { if (s.draftFails) fail("draft refused"); s.draft = has("--undo"); out(""); }
   if (k === "issue comment" || k === "pr comment") { s.comments.push(body()); out("https://github.com/o/r/issues/7#issuecomment-1\n"); }
@@ -118,7 +126,7 @@ export function writeFakeForge(
 ): { read: () => FakeForgeState; patch: (over: Partial<FakeForgeState>) => void } {
   const file = path.join(dir, "state.json");
   const read = (): FakeForgeState => JSON.parse(readFileSync(file, "utf8")) as FakeForgeState;
-  const write = (s: FakeForgeState): void => writeFileSync(file, JSON.stringify(s));
+  const write = (s: FakeForgeState): void => saveForge(file, s);
   write({ opened: false, draft: false, merged: false, comments: [], calls: [], ...init });
   for (const name of ["gh", "glab"]) {
     writeFileSync(path.join(dir, name), `#!/usr/bin/env node\n${SCRIPT}`);

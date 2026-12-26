@@ -40,16 +40,6 @@ export const OPEN_POINTS_HEADING = "Open points (unresolved at the gap-gate cap)
 export const OPEN_POINTS_INTRO =
   "The gap gate reached its iteration cap with these CRITICAL points still unresolved. The issue is filed so they are visible; the /work intent gate decides whether it is buildable.";
 
-/** The severity tag of a bullet that gates the intent resolver. */
-export const CRITICAL_SEVERITY = "CRITICAL";
-
-/**
- * Every severity word a bullet may lead with. Only {@link CRITICAL_SEVERITY} gates;
- * the others are read and set aside (#1187). Declared next to the tag that gates so
- * the reader's near-miss rule and the writer's vocabulary cannot drift apart.
- */
-export const SEVERITY_WORDS: readonly string[] = [CRITICAL_SEVERITY, "HIGH", "MEDIUM", "LOW"];
-
 /**
  * Escape a literal for embedding in a RegExp source.
  *
@@ -61,20 +51,6 @@ export const SEVERITY_WORDS: readonly string[] = [CRITICAL_SEVERITY, "HIGH", "ME
  */
 export function escapeRegExpLiteral(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-/**
- * The source of the ATX matcher for the exact {@link OPEN_POINTS_HEADING}.
- *
- * Derived from the constant, never a copy of it: a rename on the writer's side changes
- * the matcher the reader uses, so the two cannot silently disagree (a copied literal
- * is how the reader kept matching a heading the contract no longer wrote). Leading
- * spaces, any `#` count and trailing hashes are tolerated; nothing else is, so the
- * settlement's "no cross-section scan" holds exactly — a near-miss heading opens no
- * section.
- */
-export function openPointsHeadingPattern(): string {
-  return `^ {0,3}#{1,6}[ \t]+${escapeRegExpLiteral(OPEN_POINTS_HEADING)}[ \t]*#*[ \t]*$`;
 }
 
 /**

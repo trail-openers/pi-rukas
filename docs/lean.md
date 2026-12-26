@@ -41,7 +41,7 @@ ready, the run goes to `ci`, and `land` merges the certified head.
 | `ready` | driver | Proves the run's base is a commit, then judges the **repository's setup** there before the issue is read or any model is called: `.pi/work.json` present and loadable **at that sha**, `verify.test` set, and a roster that can get a report. A setup fault is the `setup` outcome: the run ends `handed-back` (exit 10) with no reporting step, so nothing is posted on the issue, and the headless result carries `failure.kind: "setup"` ([headless.md → The `failure` object](headless.md#the-failure-object)). Then it fetches the issue, parses its `pi-spec v1` block and judges readiness; a failure there, or a base that is not a commit, is a `fail` outcome. |
 | `direct` | builder (`developer` children) | **A first developer child, then a finisher, in the run's own worktree.** `ready`'s `ok` comes here. Provisioning puts the run's worktree at its base, and a developer child works in it from a brief close to the bare issue: the problem and the criteria, tests welcome, and the rules it works to (a complete change, every way the repository uses the feature, the existing tests run before and after, no undefined name set aside as pre-existing). The first child may take 60% of the time the host's deadline leaves for children, so the finisher has the rest; when that would leave either of them under 5 minutes, the first child gets all of it. A finisher then takes over the same tree, from a brief that says a developer has worked on the issue, nobody has checked it, and it must list every requirement, run the code for each one and repair what is wrong. It runs when the clock has room, whether the first child kept a change, died or was cut. A first child that committed its own work has that commit undone into the index before the finisher starts, so the finisher sees all of it as uncommitted work. The same work is saved on the private ref `refs/pi-rukas/lean-keep/lean-<issue>`: when the finisher leaves nothing to ship, or is cut after it lost that work, the first child's work is put back and folded. The ref is opened when the step starts and deleted when it has answered, so a run that starts and finds one continues the work of a visit that was cut: it goes straight to the finisher. When both children have ended, the step folds the tree once, under the source-only rule: a test file either child wrote is reverted by the fold, so it checks the change and never ships, and the source change is what counts. A configured test directory that is a source package root at the base (an `__init__.py` or `index.{ts,js,mjs,tsx}` directly in it) keeps its source, and a document in the repository root or under a documentation directory is not a test because of its name (`lean-direct-fold.ts`). A child that died with work on its tree still counts with whatever it left. The attempt's own gate runs as **telemetry on the step** and never routes: an unreadable tree, a toolchain canary that no longer judges, a roster that declines to grade or comes back red, a roster in which no test passed at head (`unknown`, never green, even when the base failed every one of the same tests: such a roster proves nothing about the head; the record counts the passing tests, and a stored green that cannot show one, including an older record whose failures reach the 200-name cap, certifies nothing, withholds the direct certificate under `roster-no-pass` and is shown to the proof reviewer as `unknown`; the certificate's schema is 4, and a certificate stored under an older schema is dropped on load, never refused; in the proof-fix loop such a gate is read again for its test ids, and a round passes only when no id is new and every other leg says what it said before), a tier it could not start, a base probe it calls unusable and a command leg that could not run are each recorded with the leg's own words under `outcome.directVerify`, and the head is never discarded, never handed back, and never bills a builder for a red the mainline authored. Nothing kept — neither child keeps a source change — **hands back** as `direct-empty`, or as `crashed` with the error when a child could not run (exit 10, [headless.md](headless.md)). The visit is billed as the one build round it is (the edge entering `direct` spends `buildAttempts`, because a developer went on the wire): the first child is that round, and a child that ended mid-flight counts with whatever it left on its tree. The finisher and the gate-fix round are the only other children the step buys. Submodules the base carries are populated after every reset (`clean -fdx` de-populates them), and by default they come from the SUPERPROJECT — its module store under `.git/modules/<path>`, else its populated checkout — with the source computed by the harness and never read from the base's `.gitmodules`, so an offline host is not a reason to hand back; only the first level is seeded, a deeper one is used only where the superproject already holds it, and a submodule this host never had is not fetched but disclosed by path in the step's reason — bounded to eight paths with the rest collapsed to `(+N more)` so a long list cannot push the disclosure off the end of a clipped reason, worded as what the superproject itself holds, and marking separately the case where the state could not be read at all (an unreadable read is a failure disclosed as one, never the clean answer an empty one would be). A submodule the step was ASKED to populate and could not is the same hand-back. |
 | `review` | driver | The proof review of the delivered direct head (`lean-direct-proof-review.ts`): one independent reviewer writes a check per finding, each check is run three times at the head (and at the base for a proven finding), and the certificate is written. The forms a red run must hold to count as an assertion failure, the only red that proves anything, are `AssertionError` / `assertion failed` / `assertion \`…\` failed` / `expect(received)` / a pytest `E   assert` line / Go's `--- FAIL:` / `ComparisonFailure`, or this repository's own assert-rig form — a line starting with the cross mark `✗`, then blanks and the message naming the row that failed, with exit code 1 (`lean-direct-proof-verdict.ts`). A check red at the head and green at the base proves only that behaviour changed, so the reviewer's brief counts a regression only for behaviour the problem and criteria neither ask to change nor make obsolete, and rules out a check that demands behaviour the issue does not ask for; each claim names the criterion or the out-of-scope behaviour its check protects. A clean certificate with `PI_ENSEMBLE_LEAN_DIRECT_LAND=1` goes to `ci`; any other verdict hands back. |
-| `ci` | driver | Observes the pipeline: the forge's required-check verdict (`mergeStateStatus` + `gh pr checks`) read at the PR head, and the project's full tier run in the run's worktree — both about the direct head `review` certified, which the disk is re-read against immediately before the tier. The forge is **polled**, not read once: both reads re-issue every 60 s while any row is still running (`pending`/`queued`/`in_progress`/`waiting`, or a state this step has never seen), because a check that has not finished is not a check that failed and grading one red hands the run back on code that is not broken. `green` needs `mergeStateStatus` `CLEAN` with every row passing; `red` names the rows that actually failed or came in `skipped`/`neutral`, or reports a PR that is not `OPEN`, no rows at all, or a head that moved off the verified one — the head is re-read on every poll and the poll that sees the move settles the step. The wait is bounded by `budgets.ci.minutes` (the tier keeps its own separate bound of the same size afterwards), and a wait that expires — or reaches the run's cycle deadline — **throws** `VerifyInfraError` naming the checks that never finished, so the run hands back; a worktree that has moved off that head throws too.  A red full tier is excused only when the base commit failed the same way: the same output lines both ways and the same exit code. `ci` runs the same tier once more in a throwaway checkout of the run's `baseSha`, under the tier's own bound as the cycle deadline leaves it (so the step can take up to twice the tier budget), and excuses the red only when that probe ran to the head's own exit code and every line either run printed (apart from the command echo, and with the runner's clock blanked on the summary lines it prints itself (pytest's tally, mocha's tally rows, jest's `Time:` line), and the interpreter's object addresses inside Python's object notation (`<… object at 0x…>`) blanked too; a per-test line or a failure message is compared as printed, durations included) is also in the other's output (`lean/ci-excuse.ts`). When the excuse refuses, the red reason ends with one line `base excuse refused: <why>` (the probe's own status, or the rule that refused, quoting the first line that differs). Everything else stays red: a probe that was killed, overflowed or never started; a head line the base did not print; a base line the head did not print (a head that stopped early hides the checks it never ran); a different exit code; a head run that printed no failure line; a head run that was killed or overflowed. The green records the excuse as `preexistingFailures.full` (at most 20 names of at most 200 characters, the true total and the base sha) and its reason names it. The certificate is judged before `ci` and is unchanged, so no excuse turns a withheld head into a landable one. |
+| `ci` | driver | Observes the pipeline: the forge's required-check verdict (`mergeStateStatus` + `gh pr checks`) read at the PR head, and the project's full tier run in the run's worktree — both about the direct head `review` certified, which the disk is re-read against immediately before the tier. The forge is **polled**, not read once: both reads re-issue every 60 s while any row is still running (`pending`/`queued`/`in_progress`/`waiting`, or a state this step has never seen), because a check that has not finished is not a check that failed and grading one red hands the run back on code that is not broken. `green` needs every row passing and `mergeStateStatus` `CLEAN`, or GitHub's `BLOCKED` where no check is what is missing ([below](#a-pr-that-waits-only-for-an-approval)); `red` names the rows that actually failed or came in `skipped`/`neutral`, or reports a PR that is not `OPEN`, no rows at all, or a head that moved off the verified one — the head is re-read on every poll and the poll that sees the move settles the step. The wait is bounded by `budgets.ci.minutes` (the tier keeps its own separate bound of the same size afterwards), and a wait that expires — or reaches the run's cycle deadline — **throws** `VerifyInfraError` naming the checks that never finished, so the run hands back; a worktree that has moved off that head throws too.  A red full tier is excused only when the base commit failed the same way: the same output lines both ways and the same exit code. `ci` runs the same tier once more in a throwaway checkout of the run's `baseSha`, under the tier's own bound as the cycle deadline leaves it (so the step can take up to twice the tier budget), and excuses the red only when that probe ran to the head's own exit code and every line either run printed (apart from the command echo, and with the runner's clock blanked on the summary lines it prints itself (pytest's tally, mocha's tally rows, jest's `Time:` line), and the interpreter's object addresses inside Python's object notation (`<… object at 0x…>`) blanked too; a per-test line or a failure message is compared as printed, durations included) is also in the other's output (`lean/ci-excuse.ts`). When the excuse refuses, the red reason ends with one line `base excuse refused: <why>` (the probe's own status, or the rule that refused, quoting the first line that differs). Everything else stays red: a probe that was killed, overflowed or never started; a head line the base did not print; a base line the head did not print (a head that stopped early hides the checks it never ran); a different exit code; a head run that printed no failure line; a head run that was killed or overflowed. The green records the excuse as `preexistingFailures.full` (at most 20 names of at most 200 characters, the true total and the base sha) and its reason names it. The certificate is judged before `ci` and is unchanged, so no excuse turns a withheld head into a landable one. |
 | `land` | driver | The one irreversible act. Refuses unless the run may merge ([below](#who-may-say-that-a-run-merges)), no path a person has to merge changed, the direct head's certificate is clean for that exact head (no withholding cause, `lean-direct-certificate.ts`) with direct landing on, the forge's merge evidence is clean, and the merge is pinned to the certified head; then merges squashed through the adapter, pinned to that head, and reads the result back. `merged` or `refused`; it never throws. |
 | `handback` | driver | Ships the head the run delivered, unverified, then posts one issue comment saying what the run still needs and ends the run. |
 
@@ -401,6 +401,9 @@ or `ready` refuses the run.
     A custom `store.dir` or `CARGO_TARGET_DIR` moves that file; the path is
     the operator's to check against their nextest version. The base leg runs in a
     fresh checkout, so it pays a cold build unless the target dir is shared.
+- **`lean.direct`** — optional; the one value is `"attempts"`, and anything else is
+  refused at load. Absent, the `direct` step is one developer session. With it, the
+  step is [independent attempts](#independent-attempts).
 - **`lean.protectedPaths`** — an array of repo-relative **gitignore-style globs**
   naming the paths *your* project will not let a child's edit survive. The lean
   folds already revert edits to a fixed built-in list (`.pi/`, `.github/`,
@@ -686,7 +689,8 @@ head the PR stood on (`Outcome.prReadBack`). That record answers while no `publi
 names the published head, and `land` did not put the PR back to draft. A `land` that refused because the
 forge no longer holds what was judged (another head, a failing check, a conflict, a closed PR) or could not
 be read also answers `draft`: only a refusal that leaves the merge to a person (the merge permission, the
-merge-author list, a protected path; `Outcome.personMerges`) keeps `ready`. A read-back the forge did not answer
+merge-author list, a protected path, a [`BLOCKED` no check explains](#a-pr-that-waits-only-for-an-approval);
+`Outcome.personMerges`) keeps `ready`. A read-back the forge did not answer
 does not stop the run, but nothing is recorded and `prState` stays `draft`. So does a red `ci`, although the
 PR itself is still marked ready on the forge. The handback comment follows the same record: it says the head
 stays a draft unless the forge was read to say otherwise, and then gives what `ci` or `land` answered.
@@ -741,6 +745,69 @@ holder this process can **prove dead** is reclaimed; a live, foreign,
 unjudgeable or unreadable owner all refuse rather than risk driving one issue
 twice. A refusal is `LeanLockError`, which is what the
 headless verb maps to exit 40.
+
+## Independent attempts
+
+With `lean.direct: "attempts"` the `direct` step runs three plain sessions in parallel.
+Each gets the ticket and the code at the run's base in a tree of its own, is told
+nothing of the others, and is asked for the change and tests for it. After that no
+model is asked anything:
+
+1. Each attempt's changed paths are split into test-side paths and the rest (by
+   `verify.testDir`, `testDirs` and `testGlob`, or by name where those are not set).
+   Rename detection is disabled for the path reads, so a rename is a deletion plus an
+   addition and the deleted side cannot disappear from the record.
+2. Every runnable test file is run with `verify.test`, one file at a time and never
+   through a shell. `green` continues, `red` is a failure, and `unclear` or `infra` is
+   an error. Every file is attempted unless the deadline stops the cross-check: an error
+   makes the whole cell an error, otherwise any red makes it a failure. A test set is
+   **sound** when it passes on its author's change and fails at the base.
+3. A cell for attempt A's tests on attempt B's change lays B's complete snapshot first:
+   both B's non-test and test-side paths, including deletions. A's tests are laid on top.
+   Thus a test-side file added by B can break A's tests instead of being invisible to
+   the cross-check. A change **agrees** only when at least two other attempts left a
+   sound set and it passes all of them; an unreadable cell is not a pass or a failure.
+4. The attempt that passes the most sound sets of the others is committed with its own
+   tests and published as a draft; a tie goes to the lowest number. The commit must contain
+   exactly the pick's captured paths, bytes and executable bits; a missing, extra or
+   different path prevents a `yes` verdict. The run tree is reset to the attempt's base
+   before the pick is laid, and no directory is created through a symbolic-link ancestor.
+
+A pick that adds, changes or deletes a test-side file that is not itself a runnable test
+(a helper, conftest, fixture or snapshot), a file one of the `verify` commands names, or
+runner configuration (`pyproject.toml`, `package.json`, `*.config.*` and the like) records a `supportFiles`
+count and a printable `supportPaths` list, because such a file can change what the
+project's own tests check. The count withholds `yes` and names the paths. Each attempt row also records `errors`: how many of the other sound sets
+could not be run on that attempt's change. Those counts appear in the hand-back lines
+and in each headless attempt row; cell errors are traced with their cause.
+
+The run goes `publish` → `ci` → `handback`: there is no review step, and it never
+merges, whatever `autoMerge` says. It ends with a **ready verdict**, in the hand-back
+comment and in the headless result as `issues[].ready`
+(`verdict`, `reasons`, `pick`, `attempts`):
+
+| Verdict | When |
+|---|---|
+| `yes` | the rows independently establish agreement (the pick has no failures, passes every other sound set, and at least two such sets exist), the published change equals the pick's captured bytes, no support file needs disclosure, no project test that passed at the base fails, no edited existing test's base version is reported red at the head, CI is green on that exact head, and no path a person has to merge changed |
+| `no` | every session ran and no attempt left a change, or a project test, an actual red CI check or a person-path check was observed and failed |
+| `could not verify` | a part could not run or a record is inconsistent: fewer than two other sound sets, no usable `verify.test`, an unclear/infra cell, a session or capture could not run, the deadline left no room, support paths changed, the commit differs from the pick, an edited test's base version is red at the head, the gate is not bound to the delivered head, or CI did not run |
+
+A CI `red` caused only by no configured full verify tier or by the forge reporting no
+checks retains kind `red` for routing, but carries `ciNotRun: true`. Attempt readiness
+therefore says **could not verify** with that CI step's reason, not `no: CI is red`.
+The gate is used only when the direct step delivered the same head that the gate
+verified; CI is used only from a step after the newest direct step.
+
+**Known limits.** A script that only another script or `.pi/verify-cmd` calls (or that a
+command reaches through a directory or a wildcard) is not recognised as steering the checks,
+and the list of runner configuration names cannot be complete; list such files in
+`lean.protectedPaths`. An attempt that replaces a file with a directory of the same name
+ends as `could not verify`. A base failure caused by a missing non-test file still counts as
+a failure at the base when the runner names the test file. An unedited project test that
+becomes skipped is not noticed by this comparison.
+
+The PR body states the verdict as it stood at publication, before CI had run. The trees
+are separate, but they are not a security boundary between the sessions.
 
 ## What you get back
 
@@ -816,6 +883,15 @@ whose `headRefName` is this branch. It is a re-push, not a re-open: the PR is re
 its body re-attested. The push remains `--force-with-lease=<branch>:<sha read before the
 forge was asked>`, so a move in that window is refused by the lease rather than
 overwritten.
+
+A PR that will carry the pushed head is a draft before the push. If it is ready, `publish`
+sets it back to draft and reads it back first, so a repository that merges by itself never
+sees an unreviewed head on a ready PR. If the forge refuses, or does not report a draft,
+nothing is pushed and the run is handed back. The same goes for a list of open PRs that
+cannot be read, also when origin does not hold the branch yet, and for a branch that more
+than one open PR stands on, since the push would reach them all. The state is read once more
+after the push, for a PR that was opened or marked ready in between. Pinned by
+`test-lean-publish-draft-before-push.ts`.
 
 Each side of the comparison fails closed on its own: a record missing `publishedHead` or
 `prUrl`, a forge listing two unsettled rows, a row whose url or head branch is not this
@@ -1084,7 +1160,7 @@ itself then merges only when each check below passes, in this order (`extension/
 1. **A certified head.** `PI_ENSEMBLE_LEAN_DIRECT_LAND=1` must be set and the run direct-only; the head is the one `direct` delivered (`landableHead`). Otherwise nothing lands.
 2. **The grant.** `landGrant`, as [above](#who-may-say-that-a-run-merges).
 3. **The certificate.** The newest `review` step must be `done`, and its direct certificate (`lean-direct-certificate.ts`) must carry no cause and cover that head (`landReviewRefusal`, `directLandRefusal`). A refusal puts the PR back to draft and hands the run back at exit 10, naming the cause.
-4. **The forge evidence and the head pin.** The PR must be open and its merge evidence readable, and the forge must answer `mergeStateStatus` `CLEAN` with no failing, still-running (pending, queued, in progress, waiting) or `skipped`/`neutral` required check. The PR head must equal the certified head, and the merge is pinned to it.
+4. **The forge evidence and the head pin.** The PR must be open and its merge evidence readable, and the forge must answer `mergeStateStatus` `CLEAN` with no failing, still-running (pending, queued, in progress, waiting) or `skipped`/`neutral` required check. The PR head must equal the certified head, and the merge is pinned to it. A `BLOCKED` PR is never merged, whatever the grant says.
 5. **The merge-author gate.** `.pi/merge-authors`, when present, is read at the run's base.
 6. **The landing hold** (`landHold`). A change to a root or linked rules file, or to a protected path, and a PR not into the mainline, are held for a person whatever the grant says.
 7. **The certificate again**, asked against the head the forge answered, with nothing between that answer and the merge.
@@ -1097,7 +1173,26 @@ Three things follow:
 - **Direct landing is off by default.** Without `PI_ENSEMBLE_LEAN_DIRECT_LAND=1` a delivered head is reviewed and handed back as a draft; nothing lands.
 - **The classic switches do not reach lean.** `PI_ENSEMBLE_ALLOW_UNREVIEWED_MERGE` is read only by the classic merge guard (`merge-guard*.ts`); the one switch `land` reads is `PI_ENSEMBLE_LEAN_DIRECT_LAND`. `PI_ENSEMBLE_MERGE_AUTHORITY=0` grants nothing here (`lean-land-grant.ts`).
 
-Pinned by the `test-lean-land-*`, `test-lean-direct-land.ts` and `test-lean-direct-land-switch.ts` smoke tests.
+### A PR that waits only for an approval
+
+Where branch protection asks for an approval, GitHub answers `BLOCKED` although every check passed. It
+answers the same for a required check that never reported, and such a check has no row in `gh pr checks`. So
+over passing rows the driver reads which checks the target branch requires, from classic branch protection
+(`GET /repos/{owner}/{repo}/branches/{branch}`) and from rulesets (`…/rules/branches/{branch}`); read access
+is enough for both.
+
+- **Every required check is among the passing rows:** `ci` goes on to the full tier, and `land` asks the same
+  questions again and leaves the merge to a person, with or without a grant. The run ends at exit 10 with
+  `prState: ready` and `awaiting-human-merge`, and the reason says that the forge still asks for something.
+- **Anything else stays a red `ci`,** and the reason says which: a required check with no row, a ruleset rule
+  that may want a verdict no row shows (a required workflow, code scanning, a deployment, a rule this build
+  does not know), or a read that did not answer.
+
+Checks are matched by name. A classic "require deployments" setting is in neither answer, so a run can also
+leave a PR that waits for a deployment to a person. GitLab has no `BLOCKED`: its composed readiness decides
+as before.
+
+Pinned by `test-lean-ci-blocked.ts`, `test-lean-blocked-pr-state.ts`, the `test-lean-land-*`, `test-lean-direct-land.ts` and `test-lean-direct-land-switch.ts` smoke tests.
 
 ## Limits today
 

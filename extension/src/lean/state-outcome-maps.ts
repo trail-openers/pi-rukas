@@ -367,33 +367,3 @@ export function projectRosterProblem(value: unknown): string | undefined {
     return "outcome projectRoster.fileCount must be an integer at least the list it sits beside";
   return undefined;
 }
-
-/**
- * The roster, rebuilt from the entries this module checked.
- *
- * Rebuilt rather than cast, for the reason {@link validatedCommandCriteria} gives: each list is
- * re-derived from its own validation, so the object the caller receives was produced by the check
- * rather than asserted past it. `undefined` is what a roster that failed any rule becomes — a
- * dropped roster is the same refusal as a missing one.
- */
-export function validatedProjectRoster(value: unknown): ProjectRosterRecord | undefined {
-  if (projectRosterProblem(value) !== undefined) return undefined;
-  const r = value as Record<string, unknown>;
-  return {
-    baseSha: r.baseSha as string,
-    files: [...(r.files as string[])],
-    passed: [...(r.passed as string[])],
-    failed: [...(r.failed as string[])],
-    baseFailed: [...(r.baseFailed as string[])],
-    total: r.total as number,
-    baseTotal: r.baseTotal as number,
-    ...(r.fileCount === undefined ? {} : { fileCount: r.fileCount as number }),
-    ...(r.baseSkipped === undefined ? {} : { baseSkipped: r.baseSkipped as boolean }),
-    ...(r.headExit === undefined ? {} : { headExit: r.headExit as number }),
-    ...(r.fullSatisfied === true && r.headExit === 0 ? { fullSatisfied: true } : {}),
-    ...(r.editedFiles === undefined ? {} : { editedFiles: [...(r.editedFiles as string[])] }),
-    ...(r.baseVersionRed === undefined
-      ? {}
-      : { baseVersionRed: [...(r.baseVersionRed as string[])] }),
-  };
-}

@@ -21,15 +21,6 @@
  * never silently re-derived, never silently lost.
  */
 
-import type { LedgerRow } from "./ledger.ts";
-import { parseLedger } from "./ledger.ts";
-import { SectionError } from "./section-detect.ts";
-
-// Pre-#681 M2 this was `MarkerError` (imported from the now-deleted
-// markers.ts). The sidecar's corruption-refusal error type was renamed to
-// `SectionError`; it is the same class the sidecar validation throws.
-const MarkerError = SectionError;
-
 export const SIDECAR_RELATIVE_PATH = ".pi/agents-md-state.json";
 
 /** Resolve the sidecar's absolute path from the repo root. */
@@ -52,43 +43,4 @@ export interface SidecarPlan {
   newBytes: string;
   /** True when newBytes !== oldBytes. */
   wouldWrite: boolean;
-}
-
-/**
- * Read and parse the sidecar at `path`, or `null` when it is absent.
- *
- * Throws `MarkerError` when the sidecar exists but is not valid JSON or has
- * a malformed row shape — the caller (checkAgent / updateAgent) maps that to
- * a defined refusal state (exit 2), never silently re-deriving or dropping
- * an operator's `asked` row.
- */
-export function readSidecar(
-  path: string,
-  read: (p: string) => string,
-  stat: (p: string) => boolean,
-): LedgerRow[] | null {
-  if (!stat(path)) return null;
-  const raw = read(path);
-  // A malformed sidecar throws; the caller catches and refuses.
-  return parseLedger(raw);
-}
-
-/**
- * Read the sidecar, returning `null` for the absent case AND for the corrupt
- * case — the caller must distinguish them by also checking `stat` first
- * (see checkAgent). Kept simple: `null` is "no usable rows", and the
- * caller's `stat`-first flow is what maps corrupt → refuse.
- */
-export function readSidecarSafe(
-  path: string,
-  read: (p: string) => string,
-  stat: (p: string) => boolean,
-): { rows: LedgerRow[] | null; corrupt: boolean } {
-  if (!stat(path)) return { rows: null, corrupt: false };
-  try {
-    return { rows: parseLedger(read(path)), corrupt: false };
-  } catch (e) {
-    if (e instanceof MarkerError) return { rows: null, corrupt: true };
-    throw e;
-  }
 }

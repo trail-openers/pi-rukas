@@ -212,8 +212,6 @@ const WRAPPED = /\brunNetGit\(/g;
 // Pinned per-file call counts of runNetGit. Adding a network git call site
 // means adding a row here — deliberately, so it cannot skip the wrapper.
 const EXPECTED: Record<string, number> = {
-  "work-driver-branch-mechanized.ts": 2,
-  "work-driver-git.ts": 2,
   // #1529 — the merge-time protected read fetches `<remote>/<branch>` and
   // `<remote>/<mainline>` before it trusts a diff, and the guard's own fetch now
   // lives in merge-guard-reads-git.ts (split from merge-guard.ts for the

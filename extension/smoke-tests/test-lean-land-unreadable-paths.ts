@@ -61,6 +61,7 @@ async function landWith(
   const calls: MergeCall[] = [];
   const deps: LandDeps = {
     evidence: async () => evidence({ headOid: f.head, mergeStateStatus: "CLEAN" }),
+    blocked: () => Promise.reject(new Error("this case is not BLOCKED")),
     openPr: async () => 42,
     merge: async (_repo, call) => {
       calls.push(call);

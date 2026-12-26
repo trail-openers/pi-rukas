@@ -10,6 +10,7 @@
  * wrong shape is a record that reads as evidence and never matches.
  */
 import { isFullCommitSha } from "../commit-sha.ts";
+import { attemptsField } from "../lean-direct-attempts.ts";
 import { directCertificateField, directSalvageField } from "../lean-direct-certificate.ts";
 import { directFellCauseField } from "../lean-direct-fell-cause.ts";
 import { buildDirectVerify, directMovedField, isDirectHead } from "../lean-direct-fields.ts";
@@ -17,7 +18,6 @@ import { prReadBackField } from "../lean-pr-read-back.ts";
 import { refusalFields } from "../lean-refusal-fields.ts";
 import { unpreparedFields } from "../lean-unprepared.ts";
 import { HANDOFF_CHANNELS } from "../work-driver-handoff-channel.ts";
-import { normaliseRelPath, pathProblem } from "./specify-path.ts";
 import { derivedSpecProblem } from "./state-derived-spec.ts";
 import { validatedDispatches } from "./state-dispatches.ts";
 import { buildRedRecord } from "./state-outcome-gates.ts";
@@ -34,30 +34,6 @@ import type { DispatchUsageRow } from "./step-budget.ts";
  * `test-lean-state-outcome.ts` pins the two equal.
  */
 export const REPORTING_STATES: readonly LeanState[] = ["handback", "decline"];
-
-/** A path is data here, not prose: refuse a key that would print as a heading. */
-const CONTROL_CHARS = /\p{Cc}/u;
-
-/**
- * Why a `frozen` key is not a path this run may hold tamper evidence for.
- *
- * A frozen key is looked up by exact string against the bytes at HEAD, so one that is
- * absolute, traverses, or differs from its normalised form can never match a real blob:
- * the record reads as evidence and compares unequal forever. A control character is refused
- * because the key is printed into a report verbatim — a `\n### heading` inside it is an
- * injection into the comment. The rules are `specify-path`'s own, plus the absolute and
- * non-normalised forms its callers reject earlier.
- *
- * Exported so a caller judges the same rule before it spends a runner on the entry.
- */
-export function frozenKeyProblem(key: string): string | undefined {
-  if (key === "") return "empty path";
-  if (CONTROL_CHARS.test(key)) return "path contains a control character";
-  if (key.startsWith("/") || key.startsWith("\\") || /^[a-zA-Z]:[\\/]/.test(key))
-    return "path is absolute";
-  if (normaliseRelPath(key) !== key) return "path is not in normalised git-relative form";
-  return pathProblem(key);
-}
 
 /**
  * A publish step's PR URL: https text, no whitespace, bounded in length.
@@ -149,6 +125,7 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   // The fold-arm fall-through cause the `direct` step's own fold produced; elsewhere it would be a
   // cause some other step never observed.
   directFellCause: "direct",
+  attempts: "direct",
   directMoved: "review",
   // The forge's answer after the mark; `review` is the only step that marks a PR ready.
   prReadBack: "review",
@@ -165,6 +142,7 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   // and no other: `handback` printing a tier nobody ran would send a host to a check this
   // run never made.
   red: "ci",
+  ciNotRun: "ci",
   // The full tier `ci` excused over the base commit: it licenses a GREEN over a tier that exited non-zero, so
   // only the step that ran that tier may carry the record.
   preexistingFailures: "ci",
@@ -261,6 +239,8 @@ export function outcomeProblem(oc: Record<string, unknown>, state?: LeanState): 
     return "outcome posted must be a boolean";
   if (oc.personMerges !== undefined && oc.personMerges !== true)
     return "outcome personMerges must be true or absent";
+  if (oc.ciNotRun !== undefined && (oc.ciNotRun !== true || oc.kind !== "red"))
+    return "outcome ciNotRun must be true only on a red ci outcome";
   // `channel` is one of the two the contract publishes or nothing: a hand-edited `"hostt"`
   // would read as a forge post and drop the body the host was owed.
   if (oc.channel !== undefined && !HANDOFF_CHANNELS.some((channel) => channel === oc.channel))
@@ -333,6 +313,7 @@ export function buildOutcome(oc: Record<string, unknown>, state?: LeanState): Ou
     ...(typeof oc.shippedVerified === "boolean" ? { shippedVerified: oc.shippedVerified } : {}),
     ...(typeof oc.draft === "boolean" ? { draft: oc.draft } : {}),
     ...(oc.personMerges === true ? { personMerges: true } : {}),
+    ...(oc.ciNotRun === true ? { ciNotRun: true } : {}),
     ...(typeof oc.posted === "boolean" ? { posted: oc.posted } : {}),
     // Rebuilt beside `posted`, because the two are ONE fact — who owns the channel, and did
     // anything reach them. Dropping `channel` would read as a forge post the forge refused.
@@ -351,6 +332,7 @@ export function buildOutcome(oc: Record<string, unknown>, state?: LeanState): Ou
     ...directMovedField(oc),
     ...prReadBackField(oc.prReadBack),
     ...directFellCauseField(oc),
+    ...attemptsField(oc),
     ...proofCountsField(oc),
     ...(oc.red === undefined ? {} : { red: buildRedRecord(oc.red) }),
     ...preexistingField(oc),

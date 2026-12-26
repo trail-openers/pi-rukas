@@ -71,6 +71,11 @@ export interface WorkConfig {
      * the run's base commit, and never again from the working tree.
      */
     protectedPaths?: string[];
+    /**
+     * How the `direct` step makes its change. Absent (the shipped default) is one developer session.
+     * `attempts` is several blind sessions cross-checked by each other's tests (`lean-direct-attempts.ts`).
+     */
+    direct?: "attempts";
   };
 }
 
@@ -343,6 +348,8 @@ export function validate(obj: unknown): string | undefined {
       (typeof l.specIntake !== "string" || !SPEC_INTAKE_VALUES.includes(l.specIntake as SpecIntake))
     )
       return `.pi/work.json lean.specIntake must be one of ${SPEC_INTAKE_VALUES.join(", ")}`;
+    if (l.direct !== undefined && l.direct !== "attempts")
+      return '.pi/work.json lean.direct must be "attempts" when set';
     // Each entry is judged by the SAME module that later decides whether a path matches it,
     // so a config cannot carry a pattern the fold reads as other than what the author meant
     // — a typo'd entry is a rule that silently protects nothing, which this loader refuses.
@@ -452,7 +459,7 @@ async function committedConfig(
     // key is an own property of the parsed object, and spreading it would put it on the result
     // rather than refuse it.
     budgets: mergeBudgets(o.budgets),
-    // Built field by field for the same reason: the two keys below are all the schema
+    // Built field by field for the same reason: the three keys below are all the schema
     // admits under `lean`, and the glob list is copied rather than aliased to the parsed
     // document a fold will later match against.
     ...(o.lean === undefined
@@ -468,6 +475,9 @@ async function committedConfig(
                     ...(o.lean as { protectedPaths: readonly string[] }).protectedPaths,
                   ],
                 }
+              : {}),
+            ...((o.lean as { direct?: unknown }).direct === "attempts"
+              ? { direct: "attempts" }
               : {}),
           },
         }),

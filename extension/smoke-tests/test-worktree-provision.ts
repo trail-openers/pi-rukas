@@ -10,10 +10,9 @@ import fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { mechanizedBranchSetup } from "../src/work-driver-branch-mechanized.ts";
 import { SHAREABLE_DEPS } from "../src/worktree-dep-contract.ts";
 import { NEVER_SHARED, looksLikeMissingDeps, provisionWorktree } from "../src/worktree-provision.ts";
-import type { ExecFn } from "../src/worktree.ts";
+import { type ExecFn, WorktreeScanError, findDirtySameIssueLeftover } from "../src/worktree.ts";
 import { commandOf } from "./lib/argv-shell.ts";
 import { realExec } from "./lib/exec-fake.ts";
 
@@ -408,93 +407,28 @@ async function makeWorktreeFixture(root: string, name: string): Promise<string> 
   }
 }
 
-// --------------------- #533: a failed fetch must not abandon the mechanized path
+// --------------------- #1396: an unreadable listing is a refusal, not "no siblings"
 {
-  // Live #533: a failed `git fetch` must not abandon the mechanized path.
-  // Local mainline created explicitly (init's default is runner-defined).
-  const root = mkdtempSync(path.join(tmpdir(), "wt-provision-"));
-  try {
-    await initRepo(root, "node_modules/\n", { "package.json": "{}\n" });
-    await pexec("git checkout -q -B main", { cwd: root, env: { ...process.env, HOME: root } });
-    const runs: string[] = [];
-    const execFn: ExecFn = async (cmd, opts) => {
-      runs.push(commandOf(cmd, opts));
-      if (commandOf(cmd, opts).startsWith("git fetch")) throw new Error("Permission denied (publickey)");
-      return realExec(cmd, opts);
-    };
-    const setup = await mechanizedBranchSetup(
-      execFn,
-      root,
-      533,
-      [533],
-      ["task-a"],
-      "title",
-    );
-    assert(
-      runs.some((c) => c.startsWith("git fetch")),
-      "the fetch is attempted (a fresh origin/main is still preferred)",
-    );
-    assert(
-      setup.baseSha.length === 40,
-      "a failed fetch falls back to the LOCAL mainline ref — the mechanized path survives an SSH window instead of handing the branch step to ops",
-    );
-    assert(
-      Object.values(setup.worktrees).length === 1,
-      "...and the worktree is created by worktreeCreate, which provisions it (the hook/symlink path that the ops fallback skips)",
-    );
-    // #536 — provisions map is populated alongside worktrees.
-    assert(
-      ["hook", "symlink", "none"].includes(setup.provisions["task-a"]?.via ?? ""),
-      "#536: mechanizedBranchSetup populates provisions with a valid via value",
-    );
-    // Neither resolvable: stub returns empty stdout for
-    // `rev-parse --verify --quiet` (the code's contract for a missing ref).
-    // No local `main`: switch to `trunk`, then `update-ref -d refs/heads/main`
-    // (no-op if already absent — 32817064150 made this explicit). Self-asserted.
-    const root2 = mkdtempSync(path.join(tmpdir(), "wt-provision-"));
-    try {
-      await initRepo(root2, "", {});
-      const env2 = { ...process.env, HOME: root2 };
-      await pexec("git checkout -q -b trunk HEAD", { cwd: root2, env: env2 });
-      await pexec("git update-ref -d refs/heads/main", { cwd: root2, env: env2 });
-      const mainRef = await pexec("git rev-parse --verify --quiet refs/heads/main", {
-        cwd: root2,
-        env: env2,
-      })
-        .then(() => "present")
-        .catch(() => "absent");
-      assert(
-        mainRef === "absent",
-        "fixture precondition: refs/heads/main is absent after the branch switch",
-      );
-      let threw = "";
-      try {
-        await mechanizedBranchSetup(
-          (async (cmd, opts) => {
-            const line = commandOf(cmd, opts);
-            if (line.startsWith("git fetch")) throw new Error("Permission denied (publickey)");
-            if (line.includes("rev-parse --verify --quiet")) return { stdout: "" };
-            return realExec(cmd, opts);
-          }) satisfies ExecFn,
-          root2,
-          533,
-          [533],
-          ["task-a"],
-          "title",
-        );
-      } catch (e) {
-        threw = (e as Error).message;
-      }
-      assert(
-        threw.includes("could not resolve"),
-        "no local mainline AND failed fetch: the throw is legible, not a raw git error",
-      );
-    } finally {
-      rmSync(root2, { recursive: true, force: true });
-    }
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+  let attempts = 0;
+  const hung: ExecFn = async () => {
+    attempts++;
+    throw Object.assign(new Error("Command failed: git worktree list --porcelain"), { killed: true });
+  };
+  const thrown = await findDirtySameIssueLeftover(
+    hung,
+    "/nonexistent",
+    "main",
+    "issue-7",
+    "issue-7-default",
+    [],
+    true,
+  ).then(
+    () => undefined,
+    (err: unknown) => err,
+  );
+  assert(thrown instanceof WorktreeScanError, "a strict scan throws when the listing cannot be read");
+  assert(attempts === 2, `...after one retry (${attempts} attempts)`);
 }
+
 console.log(`\nexit ${exit}`);
 process.exit(exit);

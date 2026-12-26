@@ -1,7 +1,6 @@
 /**
  * work-driver-git-exclude — `.git/info/exclude` bookkeeping.
  *
- * Extracted verbatim from work-driver-branch-mechanized.ts (500-line gate).
  * Owns the serialised read-modify-write that keeps driver-managed paths
  * (`.worktrees/`, `tmp/`) out of the project's `git status` without touching
  * committed shape.
@@ -9,23 +8,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { trace } from "./trace.ts";
-import type { ExecFn } from "./worktree.ts";
-
-/**
- * Keep `.worktrees/` out of the repo's own `git status`.
- *
- * Written to `.git/info/exclude` (per-clone) rather than `.gitignore`
- * (committed) so the driver never alters the project's tracked shape — the
- * same convention this module keeps for `.worktrees/`.
- *
- * Not cosmetic: without it, the very worktrees this step creates read as
- * untracked residue at repoRoot, and `integrate()`'s dirty-root preflight
- * refuses to run — every cycle, forever. Caught by the real-git test, missed
- * by the mocked one, which is the whole argument for having both.
- */
-export async function ensureWorktreesExcluded(_execFn: ExecFn, repoRoot: string): Promise<void> {
-  await ensureGitExclude(repoRoot, [".worktrees/"]);
-}
 
 /**
  * Add lines to `.git/info/exclude` as ONE atomic read-modify-write.

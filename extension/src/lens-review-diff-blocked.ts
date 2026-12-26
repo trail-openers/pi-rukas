@@ -57,8 +57,7 @@ export function blockedRowsForRoster(roster: RosterEntry[], problem: string): Le
 }
 
 /**
- * The single blocked-review summary for an unresolvable diff: dedup the
- * extra findings against the expected roster, score the verdict with the
+ * The single blocked-review summary for an unresolvable diff: score the verdict with the
  * resolved threshold, and bump the deck's batch row once per blocked lens so
  * the pass shows as finished (no spawn happened — the lens "completed" as a
  * block). Keeping the shape here (rather than in runLensReview) is what keeps
@@ -66,7 +65,6 @@ export function blockedRowsForRoster(roster: RosterEntry[], problem: string): Le
  */
 export function blockedReviewSummary(
   runId: string,
-  extraFindings: Finding[] | undefined,
   roster: RosterEntry[],
   blockRows: LensRunResult[],
   threshold: Severity,
@@ -87,16 +85,10 @@ export function blockedReviewSummary(
     dispatchDeck.updateBatchProgress(batchKey, i);
   }
   dispatchDeck.clearBatchEntry(batchKey);
-  const all = [...(extraFindings ?? [])];
-  // The same merge the normal path uses — dedup plus the severity caps — so a
-  // HIGH claim about a test file, and a HIGH whose reproduction nobody ran
-  // (#2040), is capped on this exit too. The evidence is built from THESE rows:
-  // no lens child ran anything on this exit, so every lens's entry is empty and
-  // a HIGH carried by an extra finding is judged against nothing — the honest
-  // answer, and the same shape the normal path builds rather than a special case
-  // that could drift from it. It is a merge exit like any other and must not be
-  // the one shape that skips the cap.
-  const deduped = mergeLensFindings(all, roster, evidenceByLens(blockRows));
+  // The same merge the normal path uses, over no findings: no lens child ran on
+  // this exit, so there is nothing to dedup or cap. Going through the merge keeps
+  // this exit the same shape as the normal path rather than a special case.
+  const deduped = mergeLensFindings([], roster, evidenceByLens(blockRows));
   return {
     verdict: computeVerdict(deduped, blockRows, threshold),
     totalFindings: deduped.length,

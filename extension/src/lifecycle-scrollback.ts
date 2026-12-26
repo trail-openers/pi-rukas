@@ -18,9 +18,8 @@
 import type { LifecycleDetails } from "./lifecycle-events.ts";
 import { formatTokens } from "./progress.ts";
 
-/** How many cycles are currently live. Set by the work-widget, which already
- * tracks exactly this; lifecycle lines only need the count to decide whether
- * disambiguation is worth the width.
+/** How many cycles are currently live; lifecycle lines only need the count to
+ * decide whether disambiguation is worth the width.
  */
 let liveCycleCount = 0;
 export function setLiveCycleCount(n: number): void {
