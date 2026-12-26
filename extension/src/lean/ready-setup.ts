@@ -48,15 +48,14 @@ export async function readySetup(
     if (!(err instanceof LeanConfigError)) throw err;
     return { rule: `.pi/work.json at the run's base is unusable: ${oneLine(err.message, 200)}` };
   }
-  const why = config.detection === undefined ? "" : `; ${config.detection}`;
   if (config.verify.test === undefined) {
     const admitted = admitUnprepared(run, config);
     if (admitted === true) return { config, notConfigured: true };
-    return { rule: setupRule(`${NO_TEST_RUNNER_RULE}${why}${admitted}`) };
+    return { rule: setupRule(`${NO_TEST_RUNNER_RULE}${admitted}`) };
   }
   if (skipRosterRule) return { config };
   const roster = rosterStartProblem(config.verify);
-  if (roster !== undefined) return { rule: setupRule(`${roster}${why}`) };
+  if (roster !== undefined) return { rule: setupRule(roster) };
   const caller = await callerSetupProblem(config);
   return caller === undefined ? { config } : { rule: caller };
 }

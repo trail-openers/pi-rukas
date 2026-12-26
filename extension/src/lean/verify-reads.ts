@@ -2,10 +2,8 @@
  * The reads a verify run makes OUTSIDE its own verdict, extracted from `verify.ts` so the
  * gate's control flow stays the biggest thing in its file.
  *
- * Three things live here and none of them decides a colour:
+ * Two things live here and none of them decides a colour:
  *
- * - `verifyCmdAtHead` reads the project's committed `.pi/verify-cmd`, where an absent file is
- *   "the project configured nothing" and any other failed read is infrastructure.
  * - `specCriteriaFor` reads the issue's `pi-spec` block for the `command` criteria, where a spec
  *   the gate cannot read is infrastructure and a block with no `command` criterion is an
  *   ordinary run that asked for nothing.

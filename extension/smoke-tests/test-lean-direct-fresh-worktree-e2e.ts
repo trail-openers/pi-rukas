@@ -126,7 +126,6 @@ const ENV: Record<string, string | undefined> = {
   PI_ENSEMBLE_LEAN_PROJECT_ROSTER: "0",
   PI_ENSEMBLE_LEAN_DIRECT_FIRST: undefined,
   PI_ENSEMBLE_QUIET_STATUS: "1",
-  PI_ENSEMBLE_LEAN_DETECT_VERIFY: "0",
   PI_ENSEMBLE_HANDOFF_CHANNEL: "host",
   // The identity the fold's own `git commit` signs with. The step's executor is the production
   // `execp`, which hands a git child the AMBIENT env, so the row sets it here rather than per call:

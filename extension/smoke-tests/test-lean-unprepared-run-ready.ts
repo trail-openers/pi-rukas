@@ -12,7 +12,7 @@ import { DRAFT } from "./lib/lean-unprepared-text.ts";
 
 const { assert, failures } = makeAssert();
 
-// ── the setup of every language passes ready, and nothing of the project runs ──────────────────────
+// ── the setup of every language passes ready; only a detected pytest is started ─────────────────────
 for (const [name, files] of [
   ["go", { "go.mod": "module x\n", "main.go": "package main\n", "main_test.go": "package main\n" }],
   ["rust", { "Cargo.toml": '[package]\nname = "x"\n', "src/lib.rs": "\n" }],
@@ -24,9 +24,11 @@ for (const [name, files] of [
   const rig = await unpreparedRig({ files });
   const r = await rig.verb(DRAFT);
   const f = rig.forge.read();
+  const ran = rig.ranProject();
   assert(
-    r.code === 10 && f.draft && !f.merged && rig.ranProject().length === 0 && rig.status() === "",
-    `${name}: a draft, no project command (${r.code} ${r.walk} ${rig.ranProject().join()} ${rig.status()})`,
+    r.code === 10 && f.draft && !f.merged && rig.status() === "" &&
+      (name === "python" ? ran.length === 1 && ran[0]?.startsWith("pytest -q --junitxml=") : ran.length === 0),
+    `${name}: a draft, ${name === "python" ? "one pytest run" : "no project command"} (${r.code} ${r.walk} ${rig.ranProject().join()} ${rig.status()})`,
   );
 }
 

@@ -10,8 +10,9 @@
  *   - `ready` decides once and records `notConfigured` on its step. Every later reader asks that record
  *     ({@link isUnprepared}), never the config again: a detection switched on between two visits would
  *     otherwise hand a half-done run a test command, and with it the road to `land`;
- *   - an unprepared run runs no project test command and cannot land. Its direct gate grades nothing
- *     (`lean-direct-verify.ts`), and `landEarned` refuses its record whatever else is on it.
+ *   - an unprepared run cannot land: `landEarned` refuses its record whatever else is on it. Its direct
+ *     gate (`lean-direct-verify.ts`) only compares the project's own tests at the head with the base, by a
+ *     pytest detected at the base commit (`lean/config-detect.ts`). What cannot be compared is `unknown`.
  *
  * "No verify settings" is a base that states no test command at all. One that states some, and not what
  * lean needs, is half configured: that stays a setup fault a person fixes in the file. A leaf.
@@ -71,7 +72,7 @@ export function admitUnprepared(run: UnpreparedRun, { verify }: WorkConfig): tru
   if ([verify.fast, verify.full, verify.roster].some((cmd) => cmd !== undefined))
     return "; --unprepared draft is for a base with no test command at all, and this one states some";
   traceWarn(
-    `no verify settings at base ${run.baseSha ?? ""}: lean will run no project test command; this run can end only as a draft.`,
+    `no verify settings at base ${run.baseSha ?? ""}: lean will at most compare the project's tests with the base, by a pytest detected there; this run can end only as a draft.`,
   );
   return true;
 }
@@ -95,6 +96,29 @@ export const UNPREPARED_SENTENCE =
 /** The sentence as lines of the handback comment; none for any other run. */
 export const unpreparedLines = (steps: readonly Step[]): string[] =>
   isUnprepared(steps) ? [UNPREPARED_SENTENCE, ""] : [];
+
+/** What the direct gate's reason adds when it compared the tests by a detected command. */
+export function detectedNote(
+  from: string,
+  verdict: string,
+  roster?: { baseSkipped?: boolean; baseVersionRed?: readonly string[] },
+): string {
+  if (verdict === "unknown") return "; the project's tests are not verified";
+  const red = roster?.baseVersionRed ?? [];
+  return [
+    `; pytest was detected from ${from}, nobody confirmed it`,
+    ...(roster?.baseSkipped === true
+      ? [
+          "no test failed at the head, so the base was not run and a missing or skipped test is not seen",
+        ]
+      : []),
+    ...(red.length === 0
+      ? []
+      : [
+          `the base version of ${String(red.length)} edited test file(s) fails: ${red.slice(0, 5).join(", ")}`,
+        ]),
+  ].join("; ");
+}
 
 /** Why the direct gate of such a run graded nothing. */
 export const UNPREPARED_GATE =

@@ -124,6 +124,7 @@ export function validateTestGlob(glob: string): string | undefined {
  * declaration, not an executable test module.
  */
 export function globNamesPythonFiles(glob: string): boolean {
+  if (glob.includes("|")) return glob.split("|").every(globNamesPythonFiles);
   const star = glob.indexOf("*");
   if (star < 0) return false;
   // Folded once, here, so the comparison below has one spelling to mean.
@@ -169,10 +170,10 @@ function globToRegex(pattern: string): RegExp {
 
 /**
  * Does `verify.testGlob` match the basename `name`? The one matcher, because `specify-preflight.ts` has to
- * ask the same question the boundary asks.
+ * ask the same question the boundary asks. `|` separates alternatives (`PYTEST_DEFAULT_GLOB`).
  */
 export function globMatches(pattern: string, name: string): boolean {
-  return globToRegex(pattern).test(name);
+  return pattern.split("|").some((one) => globToRegex(one).test(name));
 }
 
 /**
