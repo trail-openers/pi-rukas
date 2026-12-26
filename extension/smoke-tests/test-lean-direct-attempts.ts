@@ -39,6 +39,7 @@ const record = (runs: AttemptRuns[], extra: Partial<AttemptsRecord> = {}): Attem
     rows: j.rows,
     agreement: j.agreement,
     differing: 0,
+    supportFiles: 0,
     ...(j.pick === undefined ? {} : { pick: j.pick }),
     personPaths: [],
     ...extra,
@@ -51,7 +52,12 @@ const record = (runs: AttemptRuns[], extra: Partial<AttemptsRecord> = {}): Attem
   const isTest = (rel: string): boolean => rel.startsWith("tests/");
   const split = splitChanged(
     ["src/a.py", "tests/test_a.py", "tests/helper.py", "tests/test_gone.py", "README.md"],
-    { isTest, runs: configured, exists: (rel) => rel !== "tests/test_gone.py" },
+    {
+      isTest,
+      runs: configured,
+      exists: (rel) => rel !== "tests/test_gone.py",
+      baseExists: (rel) => rel !== "tests/new-helper.py",
+    },
   );
   assert(split.other.join() === "src/a.py,README.md", "non-test paths are the change");
   assert(
@@ -175,7 +181,7 @@ const agreed = [
   const notRun = readyVerdict({ record: died, gate: "green", ci: "green" });
   assert(
     notRun.verdict === "could not verify" &&
-      notRun.reasons.join() === "1 of 3 sessions could not run and no attempt left a change",
+      notRun.reasons.join() === "1 of 3 sessions could not run,no attempt left a change",
     "a session that could not run is not proof of an empty change",
   );
   assert(
@@ -289,7 +295,7 @@ const agreed = [
     kind: "delivered",
     directHead: head,
     attempts: rec,
-    directVerify: { verdict: "green", reason: "ok" },
+    directVerify: { verdict: "green", verifiedHead: head, reason: "ok" },
   });
   assert(
     readyFromLog([step("direct", { kind: "delivered" })]) === undefined,

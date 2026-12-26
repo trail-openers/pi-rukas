@@ -753,16 +753,33 @@ Each gets the ticket and the code at the run's base in a tree of its own, is tol
 nothing of the others, and is asked for the change and tests for it. After that no
 model is asked anything:
 
-1. Each attempt's changed paths are split into test files (by `verify.testDir`,
-   `testDirs` and `testGlob`, or by name where those are not set) and the rest.
-2. Its tests run with `verify.test`, one file at a time and never through a shell. A
-   test set is **sound** when it passes on its author's change and fails at the base.
-3. Every sound set runs on each other attempt's change. A change **agrees** when at
-   least two other attempts left a sound set and it passes all of them.
+1. Each attempt's changed paths are split into test-side paths and the rest (by
+   `verify.testDir`, `testDirs` and `testGlob`, or by name where those are not set).
+   Rename detection is disabled for the path reads, so a rename is a deletion plus an
+   addition and the deleted side cannot disappear from the record.
+2. Every runnable test file is run with `verify.test`, one file at a time and never
+   through a shell. `green` continues, `red` is a failure, and `unclear` or `infra` is
+   an error. Every file is attempted unless the deadline stops the cross-check: an error
+   makes the whole cell an error, otherwise any red makes it a failure. A test set is **sound** when it passes on its author's
+   change and fails at the base.
+3. A cell for attempt A's tests on attempt B's change lays B's complete snapshot first:
+   both B's non-test and test-side paths, including deletions. A's tests are laid on top.
+   Thus a test-side file added by B can break A's tests instead of being invisible to
+   the cross-check. A change **agrees** only when at least two other attempts left a
+   sound set and it passes all of them; an unreadable cell is not a pass or a failure.
 4. The attempt that passes the most sound sets of the others is committed with its own
    tests and published as a draft; a tie goes to the lowest number. The commit must contain
-   exactly the pick's captured paths and bytes; a missing, extra or different path prevents a
-   `yes` verdict.
+   exactly the pick's captured paths, bytes and executable bits; a missing, extra or
+   different path prevents a `yes` verdict. The run tree is reset to the attempt's base
+   before the pick is laid, and no directory is created through a symbolic-link ancestor.
+
+A pick that changes or deletes an existing test-side support file (a helper, conftest,
+fixture or snapshot), or adds an auto-loaded test-side configuration (`conftest.py`,
+`*.cfg`, `*.ini`, `*.toml`, `*.config.*` or `*setup*`), records a `supportFiles` count
+and a printable `supportPaths` list. The count withholds `yes` and names the paths when
+available. Each attempt row also records `errors`: how many of the other sound sets
+could not be run on that attempt's change. Those counts appear in the hand-back lines
+and in each headless attempt row; cell errors are traced with their cause.
 
 The run goes `publish` → `ci` → `handback`: there is no review step, and it never
 merges, whatever `autoMerge` says. It ends with a **ready verdict**, in the hand-back
@@ -771,9 +788,19 @@ comment and in the headless result as `issues[].ready`
 
 | Verdict | When |
 |---|---|
-| `yes` | the published change agrees and equals the pick's captured bytes, no project test that passed at the base fails, no edited existing test's base version is reported red at the head, CI is green on that head, and no path a person has to merge changed |
-| `no` | every session ran and no attempt left a change, or a project test, CI or person-path check was observed and failed |
-| `could not verify` | nothing failed, but a part could not run: fewer than two other sound sets, no usable `verify.test`, tests that could not be compared, a session could not run, the commit differs from the pick, an edited test's base version is red at the head, or no CI |
+| `yes` | the rows independently establish agreement (the pick has no failures, passes every other sound set, and at least two such sets exist), the published change equals the pick's captured bytes, no support file needs disclosure, no project test that passed at the base fails, no edited existing test's base version is reported red at the head, CI is green on that exact head, and no path a person has to merge changed |
+| `no` | every session ran and no attempt left a change, or a project test, an actual red CI check or a person-path check was observed and failed |
+| `could not verify` | a part could not run or a record is inconsistent: fewer than two other sound sets, no usable `verify.test`, an unclear/infra cell, a session or capture could not run, the deadline left no room, support paths changed, the commit differs from the pick, an edited test's base version is red at the head, the gate is not bound to the delivered head, or CI did not run |
+
+A CI `red` caused only by no configured full verify tier or by the forge reporting no
+checks retains kind `red` for routing, but carries `ciNotRun: true`. Attempt readiness
+therefore says **could not verify** with that CI step's reason, not `no: CI is red`.
+The gate is used only when the direct step delivered the same head that the gate
+verified; CI is used only from a step after the newest direct step.
+
+**Known limits.** A base failure caused by a missing non-test file still counts as a
+failure at the base when the runner names the test file. An unedited project test that
+becomes skipped is not noticed by this comparison.
 
 The PR body states the verdict as it stood at publication, before CI had run. The trees
 are separate, but they are not a security boundary between the sessions.

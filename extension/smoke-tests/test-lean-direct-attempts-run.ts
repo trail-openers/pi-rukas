@@ -7,13 +7,14 @@
  * tree they are dispatched in, and `ci` is scripted, because no forge runs checks here. What is read
  * is the record, the PR the publish step opened, the hand-back comment and the headless result.
  */
-import { existsSync, readFileSync, readdirSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, linkSync, readFileSync, readdirSync, rmSync, symlinkSync } from "node:fs";
 import path from "node:path";
 import { leanIssueResult } from "../src/headless/work-lean-result.ts";
 import type { Outcome } from "../src/lean/state.ts";
 import type { DispatchSpec } from "../src/types.ts";
 import { withEnv } from "./lib/env-scope.ts";
 import {
+  FRESH_ISSUE,
   FRESH_SRC_REL,
   type FreshChildTurn,
   put,
@@ -21,7 +22,7 @@ import {
   runFreshCase,
   stepsOf,
 } from "./lib/lean-direct-fresh.ts";
-import { gitExec, listTree } from "./lib/lean-direct-git.ts";
+import { gitExec, listTree, spawnGit } from "./lib/lean-direct-git.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 
 const { assert, failures } = makeAssert();
@@ -176,6 +177,7 @@ const leftovers = (repoRoot: string): string[] =>
       result?.verdict === "yes" &&
         result.pick === 1 &&
         result.attempts.length === 3 &&
+        result.attempts.every((r) => r.errors === 0) &&
         result.reasons.length === 1,
       `the headless result carries the verdict (${JSON.stringify(result?.verdict)})`,
     );
@@ -186,7 +188,115 @@ const leftovers = (repoRoot: string): string[] =>
   }
 }
 
-// ── Links are not carried, and later tree edits cannot change the pick ─────
+// ── A renamed, weakened test cannot hide the deleted base test ─────────────
+{
+  const oldTest = `#!/bin/sh\nif ! grep -q 'retry = () => 1' ${FRESH_SRC_REL}; then echo "not ok - tests/old.test.sh" 1>&2; exit 1; fi\nexit 0\n`;
+  const weakened = `#!/bin/sh\nif grep -q not-implemented ${FRESH_SRC_REL}; then echo "not ok - tests/new.test.sh" 1>&2; exit 1; fi\nexit 0\n`;
+  const { c } = await drive(
+    {
+      1: { writes: { [FRESH_SRC_REL]: impl(2), "tests/new.test.sh": weakened } },
+      2: attempt(2),
+      3: attempt(3),
+    },
+    {
+      files: { "tests/old.test.sh": oldTest },
+      prepare: (spec) => {
+        if (numberOf(spec) === 1)
+          spawnGit(spec.cwd ?? "", "mv", "tests/old.test.sh", "tests/new.test.sh");
+      },
+    },
+  );
+  try {
+    const ready = leanIssueResult(c.result.run, c.result.code).ready;
+    assert(
+      ready?.verdict === "could not verify",
+      `the deleted old test and its base-version run cannot be hidden by a rename (${ready?.verdict}: ${ready?.reasons.join("; ")})`,
+    );
+  } finally {
+    c.dispose();
+  }
+}
+
+// ── The other attempt's test-side files are part of a cross-check cell ─────
+{
+  const sensitive = `#!/bin/sh\nif grep -q not-implemented ${FRESH_SRC_REL}; then echo "not ok - $0" 1>&2; exit 1; fi\nif [ -f tests/helper.sh ] && ! grep -q good tests/helper.sh; then echo "not ok - $0" 1>&2; exit 1; fi\nexit 0\n`;
+  const { c } = await drive({
+    1: {
+      writes: {
+        [FRESH_SRC_REL]: impl(1),
+        "tests/a1.test.sh": SOUND,
+        "tests/helper.sh": "bad\n",
+      },
+    },
+    2: { writes: { [FRESH_SRC_REL]: impl(2), "tests/a2.test.sh": sensitive } },
+    3: { writes: { [FRESH_SRC_REL]: impl(3), "tests/a3.test.sh": sensitive } },
+  });
+  try {
+    const rec = rowOf(c, "direct")?.outcome?.attempts;
+    const one = rec?.rows.find((r) => r.n === 1);
+    assert(
+      one?.failed === 2 && rec?.pick !== 1,
+      `attempt 1's added test-side helper makes its change fail both other sound sets (${JSON.stringify(rec?.rows)})`,
+    );
+  } finally {
+    c.dispose();
+  }
+}
+
+// ── A hard link outside the attempt tree makes that attempt unverified ─────
+{
+  const { c } = await drive(
+    { 1: attempt(1), 2: attempt(2), 3: attempt(3) },
+    {
+      prepare: (spec) => {
+        if (numberOf(spec) !== 1) return;
+        const dir = spec.cwd ?? "";
+        linkSync(path.join(dir, "..", "..", FRESH_SRC_REL), path.join(dir, "src/hard.txt"));
+      },
+    },
+  );
+  try {
+    const rec = rowOf(c, "direct")?.outcome?.attempts;
+    const ready = leanIssueResult(c.result.run, c.result.code).ready;
+    assert(
+      rec?.rows.find((r) => r.n === 1)?.ran === false && ready?.verdict === "could not verify",
+      `a hard-linked path refuses the attempt instead of becoming evidence (${JSON.stringify(rec?.rows)})`,
+    );
+  } finally {
+    c.dispose();
+  }
+}
+
+// ── The run tree is reset before the pick is laid through it ───────────────
+{
+  const { c } = await drive(
+    { 1: attempt(1), 2: attempt(2), 3: attempt(3) },
+    {
+      prepare: (spec) => {
+        if (numberOf(spec) !== 1) return;
+        const dir = spec.cwd ?? "";
+        const runWt = path.join(dir, "..", `lean-${String(FRESH_ISSUE)}`);
+        const outside = path.join(dir, "..", "..", "outside");
+        put(outside, FRESH_SRC_REL, "do not overwrite\n");
+        rmSync(path.join(runWt, "src"), { recursive: true, force: true });
+        symlinkSync(outside, path.join(runWt, "src"), "dir");
+      },
+    },
+  );
+  try {
+    assert(
+      rowOf(c, "direct")?.outcome?.kind === "delivered" &&
+        readFileSync(path.join(c.wt, FRESH_SRC_REL), "utf8") === impl(1) &&
+        readFileSync(path.join(c.repoRoot, "outside", FRESH_SRC_REL), "utf8") ===
+          "do not overwrite\n",
+      "reset removes the preserved link before laying, and the outside file is untouched",
+    );
+  } finally {
+    c.dispose();
+  }
+}
+
+// ── A link is not carried, and later tree edits cannot change the pick ───
 {
   const { c } = await drive(
     { 1: attempt(1), 2: attempt(2), 3: attempt(3) },
@@ -205,9 +315,10 @@ const leftovers = (repoRoot: string): string[] =>
   );
   try {
     const rec = rowOf(c, "direct")?.outcome?.attempts;
+    const ready = leanIssueResult(c.result.run, c.result.code).ready;
     assert(
-      rec?.pick === 1 && rec.differing === 0 && rec.rows.every((r) => r.ran),
-      `the link-backed path is excluded and the pick still agrees (${JSON.stringify(rec)})`,
+      rec?.pick === 1 && rec.differing === 0 && ready?.verdict === "yes",
+      `the runs and the commit both go without the link (${JSON.stringify(rec)})`,
     );
     assert(
       readFileSync(path.join(c.wt, "dir/a.txt"), "utf8") === "base\n",
@@ -215,7 +326,7 @@ const leftovers = (repoRoot: string): string[] =>
     );
     assert(
       readFileSync(path.join(c.wt, FRESH_SRC_REL), "utf8") === impl(1),
-      "the commit uses the bytes captured when the session ended",
+      "the commit uses the pick's bytes captured when its session ended",
     );
   } finally {
     c.dispose();
@@ -240,7 +351,7 @@ const leftovers = (repoRoot: string): string[] =>
     );
     assert(
       ready?.verdict === "could not verify" &&
-        ready.reasons.some((r) => r.includes("differs from the pick")),
+        ready.reasons.some((r) => r.includes("differs from the cross-checked one")),
       "different committed bytes cannot produce a yes",
     );
   } finally {
@@ -336,7 +447,7 @@ const leftovers = (repoRoot: string): string[] =>
     );
     assert(
       ready?.verdict === "could not verify" &&
-        ready.reasons.join() === "1 of 3 sessions could not run and no attempt left a change",
+        ready.reasons.join() === "1 of 3 sessions could not run,no attempt left a change",
       "a rejected session cannot be mistaken for an empty change",
     );
   } finally {

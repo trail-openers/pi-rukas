@@ -2,7 +2,7 @@
  * lean-direct-attempts — the rules of the `attempts` direct mode (`.pi/work.json` `lean.direct`), pure.
  *
  * Several mutually blind sessions each make the change and write tests for it. No model judges the
- * result: each attempt's own tests are run against the other attempts' non-test changes, and what
+ * result: each attempt's own tests are run against the other attempts' complete changes, and what
  * this module reads is only what those runs returned.
  *
  *   - a test set is SOUND when it passes on its author's change and fails at the base;
@@ -48,6 +48,7 @@ export function runnableTest(verify: {
 }): (rel: string) => boolean {
   const loc = testLocationOf(verify);
   return (rel) => {
+    if (rel.startsWith("-")) return false;
     const base = rel.split("/").pop() ?? "";
     if (loc === undefined) return RUNS_BY_NAME.test(base);
     return loc.testDirs.some((d) => rel.startsWith(`${d}/`)) && globMatches(loc.testGlob, base);
@@ -59,22 +60,52 @@ export interface AttemptSplit {
   tests: string[];
   other: string[];
   run: string[];
+  /** Test-side support whose alteration needs separate disclosure. */
+  support: string[];
 }
 
-/** Split an attempt's changed paths. A deleted test file travels with the tests and is not run. */
+/** Names a test-side configuration that a test runner loads without being handed as a test. */
+export function autoLoadedTestConfig(rel: string): boolean {
+  const base = (rel.split("/").pop() ?? "").toLowerCase();
+  return (
+    base === "conftest.py" ||
+    base.endsWith(".cfg") ||
+    base.endsWith(".ini") ||
+    base.endsWith(".toml") ||
+    /^.*\.config\..+$/.test(base) ||
+    base.includes("setup")
+  );
+}
+
+/** Split an attempt's changed paths, classifying each path once. */
 export function splitChanged(
   changed: readonly string[],
   o: {
     isTest: (rel: string) => boolean;
     runs: (rel: string) => boolean;
     exists: (rel: string) => boolean;
+    /** Unknown base presence is conservatively treated as support. */
+    baseExists?: (rel: string) => boolean;
   },
 ): AttemptSplit {
-  const tests = changed.filter((p) => o.isTest(p));
+  const classified = changed.map((rel) => {
+    const test = o.isTest(rel);
+    const runnable = test && o.runs(rel);
+    return { rel, test, runnable, exists: runnable && o.exists(rel) };
+  });
+  const tests = classified.filter((p) => p.test).map((p) => p.rel);
   return {
     tests,
-    other: changed.filter((p) => !o.isTest(p)),
-    run: tests.filter((p) => o.runs(p) && o.exists(p)),
+    other: classified.filter((p) => !p.test).map((p) => p.rel),
+    run: classified
+      .filter((p) => p.runnable && p.exists && !p.rel.startsWith("-"))
+      .map((p) => p.rel),
+    support: classified
+      .filter(
+        (p) =>
+          p.test && !p.runnable && ((o.baseExists?.(p.rel) ?? true) || autoLoadedTestConfig(p.rel)),
+      )
+      .map((p) => p.rel),
   };
 }
 
@@ -105,7 +136,17 @@ export interface AttemptRow {
   /** Sound test sets of the others its change passes, and fails. */
   passed: number;
   failed: number;
+  /** Sound sets of the others whose cell on this change could not be run. */
+  errors: number;
   tokens: number;
+}
+
+/** What the other attempts' sound test sets say of one change, from the rows alone. */
+function agreementOf(rows: readonly AttemptRow[], of: AttemptRow): Agreement {
+  const others = rows.filter((r) => r.sound && r.n !== of.n).length;
+  if (others < AGREEMENT_MIN) return "unknown";
+  if (of.failed > 0) return "disagreed";
+  return of.passed === others ? "agreed" : "unknown";
 }
 
 /** Soundness, agreement and the pick, from the runs alone. */
@@ -125,6 +166,7 @@ export function judgeAttempts(runs: readonly AttemptRuns[]): {
       sound: sound.includes(r),
       passed: others.filter((s) => s.on[r.n] === "pass").length,
       failed: others.filter((s) => s.on[r.n] === "fail").length,
+      errors: others.filter((s) => s.on[r.n] === "error").length,
       tokens: r.tokens,
     };
   });
@@ -132,16 +174,7 @@ export function judgeAttempts(runs: readonly AttemptRuns[]): {
   for (const row of [...rows].sort((a, b) => a.n - b.n))
     if (row.ran && row.changed && (best === undefined || row.passed > best.passed)) best = row;
   if (best === undefined) return { rows, agreement: "unknown" };
-  const others = sound.filter((s) => s.n !== best.n).length;
-  const agreement =
-    others < AGREEMENT_MIN
-      ? "unknown"
-      : best.failed > 0
-        ? "disagreed"
-        : best.passed === others
-          ? "agreed"
-          : "unknown";
-  return { rows, pick: best.n, agreement };
+  return { rows, pick: best.n, agreement: agreementOf(rows, best) };
 }
 
 /** What a `direct` step of this mode records, beside its head. */
@@ -157,6 +190,10 @@ export interface AttemptsRecord {
   differing: number;
   /** Printable paths among those differences; the count is authoritative when this is cut. */
   differs?: string[];
+  /** Test-side support files whose change could not be verified by the attempt tests. */
+  supportFiles: number;
+  /** Printable support paths; the count is authoritative when this list is cut. */
+  supportPaths?: string[];
   /** Why the cross-check did not run, when it did not. */
   unverified?: string;
 }
@@ -180,12 +217,16 @@ export function attemptsProblem(value: unknown): string | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value))
     return "outcome attempts must be an object";
   const v = value as Record<string, unknown>;
-  if (!Array.isArray(v.rows) || v.rows.length > ATTEMPT_COUNT)
-    return `outcome attempts.rows must hold at most ${String(ATTEMPT_COUNT)} rows`;
+  if (!Array.isArray(v.rows) || v.rows.length !== ATTEMPT_COUNT)
+    return `outcome attempts.rows must hold exactly ${String(ATTEMPT_COUNT)} rows`;
+  const numbers = new Set<number>();
   for (const raw of v.rows as unknown[]) {
     const r = (typeof raw === "object" && raw !== null ? raw : {}) as Record<string, unknown>;
-    if (![r.n, r.passed, r.failed, r.tokens].every(isCount))
-      return "outcome attempts.rows entries need non-negative integers n, passed, failed and tokens";
+    if (![r.n, r.passed, r.failed, r.errors, r.tokens].every(isCount))
+      return "outcome attempts.rows entries need non-negative integers n, passed, failed, errors and tokens";
+    if ((r.n as number) < 1 || (r.n as number) > ATTEMPT_COUNT || numbers.has(r.n as number))
+      return `outcome attempts.rows must name each attempt 1..${String(ATTEMPT_COUNT)} exactly once`;
+    numbers.add(r.n as number);
     if (
       typeof r.ran !== "boolean" ||
       typeof r.changed !== "boolean" ||
@@ -201,16 +242,20 @@ export function attemptsProblem(value: unknown): string | undefined {
   if (!AGREEMENTS.includes(v.agreement))
     return "outcome attempts.agreement must be agreed, disagreed or unknown";
   if (!isCount(v.differing)) return "outcome attempts.differing must be a non-negative integer";
-  if (v.pick === undefined && v.differing !== 0)
-    return "outcome attempts.differing must be 0 without a pick";
-  for (const key of ["personPaths", "differs"] as const)
+  if (!isCount(v.supportFiles))
+    return "outcome attempts.supportFiles must be a non-negative integer";
+  if (v.pick === undefined && (v.differing !== 0 || v.supportFiles !== 0))
+    return "outcome attempts counts must be 0 without a pick";
+  for (const key of ["personPaths", "differs", "supportPaths"] as const)
     if (v[key] !== undefined && !isPaths(v[key]))
       return `outcome attempts.${key} must be at most ${String(ATTEMPT_PATHS_MAX)} printable paths`;
+  if (v.supportFiles === 0 && Array.isArray(v.supportPaths) && v.supportPaths.length > 0)
+    return "outcome attempts.supportPaths contradicts supportFiles";
   if (v.unverified !== undefined)
     if (
       typeof v.unverified !== "string" ||
       v.unverified.length > WHY_MAX ||
-      /\p{Cc}/u.test(v.unverified)
+      /[\p{Cc}\u2028\u2029]/u.test(v.unverified)
     )
       return `outcome attempts.unverified must be one line of at most ${String(WHY_MAX)} characters`;
   return undefined;
@@ -223,7 +268,7 @@ export function recordPaths(paths: readonly string[]): string[] {
 
 /** One line as the record may carry it. */
 export function recordWhy(why: string): string {
-  return why.replace(/\p{Cc}+/gu, " ").slice(0, WHY_MAX);
+  return why.replace(/[\p{Cc}\u2028\u2029]+/gu, " ").slice(0, WHY_MAX);
 }
 
 /** The record rebuilt from validated fields only, or nothing: the `buildOutcome` discipline. */
@@ -232,20 +277,23 @@ export function attemptsField(oc: Record<string, unknown>): { attempts?: Attempt
   const v = oc.attempts as AttemptsRecord;
   return {
     attempts: {
-      rows: v.rows.map(({ n, ran, changed, sound, passed, failed, tokens }) => ({
+      rows: v.rows.map(({ n, ran, changed, sound, passed, failed, errors, tokens }) => ({
         n,
         ran,
         changed,
         sound,
         passed,
         failed,
+        errors,
         tokens,
       })),
       ...(v.pick === undefined ? {} : { pick: v.pick }),
       agreement: v.agreement,
       differing: v.differing,
+      supportFiles: v.supportFiles,
       ...(v.personPaths === undefined ? {} : { personPaths: [...v.personPaths] }),
       ...(v.differs === undefined ? {} : { differs: [...v.differs] }),
+      ...(v.supportPaths === undefined ? {} : { supportPaths: [...v.supportPaths] }),
       ...(v.unverified === undefined ? {} : { unverified: v.unverified }),
     },
   };
@@ -256,8 +304,12 @@ export interface ReadyFacts {
   record: AttemptsRecord;
   /** The head's own gate: project tests that passed at the base, run again at the head. */
   gate?: "green" | "red" | "unknown";
-  /** The `ci` step's answer for that head; absent when it did not run. */
+  /** The `ci` step's answer for that head; absent when no check ran there. */
   ci?: "green" | "red";
+  /** Why no check ran, in the `ci` step's words. */
+  ciReason?: string;
+  /** The gate's own reason, used when it is neither green nor red. */
+  gateReason?: string;
   /** Existing test files edited by the change whose base version fails at the head. */
   baseVersionRed?: number;
 }
@@ -267,53 +319,61 @@ export interface Ready {
   reasons: string[];
 }
 
+/** A count of paths with the printable ones among them. */
+const named = (count: number, paths: readonly string[] | undefined): string =>
+  `${String(count)} path(s)${(paths ?? []).length === 0 ? "" : `: ${(paths ?? []).join(", ")}`}`;
+
 /**
  * The ready verdict. A part that ran and failed is `no`; otherwise a part that could not run is
- * `could not verify`; `yes` is what is left when every part ran and passed.
+ * `could not verify`; `yes` is what is left when every part ran and passed. The record's shape is
+ * `attemptsProblem`'s; the agreement is read from the rows again, never taken from the record alone.
  */
 export function readyVerdict(f: ReadyFacts): Ready {
   const { record } = f;
-  if (record.pick === undefined) {
-    const notRan = record.rows.filter((r) => !r.ran).length;
-    return notRan === 0
-      ? { verdict: "no", reasons: ["no attempt left a change"] }
-      : {
-          verdict: "could not verify",
-          reasons: [
-            `${String(notRan)} of ${String(ATTEMPT_COUNT)} sessions could not run and no attempt left a change`,
-          ],
-        };
-  }
-  const row = record.rows.find((r) => r.n === record.pick);
   const no: string[] = [];
   const unknown: string[] = [];
-  const said = `attempt ${String(record.pick)} passes ${String(row?.passed ?? 0)} and fails ${String(row?.failed ?? 0)} of the other attempts' sound test sets`;
-  if (row === undefined) unknown.push("the picked attempt's result could not be read");
-  if (record.agreement === "disagreed") no.push(`no agreement: ${said}`);
-  if (record.agreement === "unknown")
-    unknown.push(
-      `agreement needs ${String(AGREEMENT_MIN)} other sound test sets: ${record.unverified ?? said}`,
-    );
   const notRan = record.rows.filter((r) => !r.ran).length;
   if (notRan > 0)
     unknown.push(`${String(notRan)} of ${String(ATTEMPT_COUNT)} sessions could not run`);
-  if (!Number.isSafeInteger(record.differing) || record.differing < 0)
-    unknown.push("the committed change could not be compared with the pick");
-  else if (record.differing > 0)
+  const row = record.rows.find((r) => r.n === record.pick);
+  if (row === undefined) {
+    const none = "no attempt left a change";
+    return unknown.length === 0
+      ? { verdict: "no", reasons: [none] }
+      : { verdict: "could not verify", reasons: [...unknown, none] };
+  }
+  const said = `attempt ${String(row.n)} passes ${String(row.passed)} and fails ${String(row.failed)} of the other attempts' sound test sets`;
+  const agreement = agreementOf(record.rows, row);
+  if (record.unverified !== undefined) unknown.push(record.unverified);
+  if (agreement !== record.agreement)
+    unknown.push("the recorded agreement contradicts the attempts' results");
+  if (agreement === "disagreed") no.push(`no agreement: ${said}`);
+  if (agreement === "unknown")
     unknown.push(
-      `the committed change differs from the pick in ${String(record.differing)} path(s)${
-        (record.differs ?? []).length === 0 ? "" : `: ${record.differs?.join(", ")}`
-      }`,
+      `agreement needs ${String(AGREEMENT_MIN)} other sound test sets that all ran and passed: ${said}, and ${String(row.errors)} could not run`,
     );
-  if (f.baseVersionRed !== undefined && f.baseVersionRed > 0)
+  if (record.supportFiles > 0)
+    unknown.push(
+      `the change touches test support files no check covers, ${named(record.supportFiles, record.supportPaths)}`,
+    );
+  if (record.differing > 0)
+    unknown.push(
+      `the committed change differs from the cross-checked one in ${named(record.differing, record.differs)}`,
+    );
+  if ((f.baseVersionRed ?? 0) > 0)
     unknown.push(
       `the change edits ${String(f.baseVersionRed)} existing test file(s) whose version at the base fails at the head`,
     );
   if (f.gate === "red") no.push("a project test that passed at the base fails at the head");
-  if (f.gate !== "red" && f.gate !== "green")
-    unknown.push("the project's tests could not be compared between the base and the head");
+  else if (f.gate !== "green")
+    unknown.push(
+      `the project's tests could not be compared between the base and the head${f.gateReason === undefined ? "" : `: ${recordWhy(f.gateReason)}`}`,
+    );
   if (f.ci === "red") no.push("CI is red on the head");
-  if (f.ci === undefined) unknown.push("CI did not run on the head");
+  else if (f.ci !== "green")
+    unknown.push(
+      `CI did not run on the head${f.ciReason === undefined ? "" : `: ${recordWhy(f.ciReason)}`}`,
+    );
   if (record.personPaths === undefined)
     unknown.push("the paths a person has to merge could not be read");
   else if (record.personPaths.length > 0)

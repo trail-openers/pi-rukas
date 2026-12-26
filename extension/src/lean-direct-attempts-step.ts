@@ -6,7 +6,7 @@
  * no remote), is given the ticket and nothing of the others, and is asked for the change and tests
  * for it. Then no model is asked anything: every attempt's test files are run with the project's
  * `verify.test` runner, in argv form, at the base, on the attempt's own change and on each other
- * attempt's non-test change (`runTestFile`), in a fresh scratch clone for every cell.
+ * attempt's complete change (`runTestFile`), in a fresh scratch clone for every cell.
  * `lean-direct-attempts.ts` reads those runs for soundness, agreement and the pick.
  *
  * The pick's files, its tests included, are laid into the run's worktree and committed by the build
@@ -17,16 +17,14 @@
  * The sessions are not walled from each other's trees by more than their write fence and their
  * ignorance of the paths: this is a guardrail against a session copying, not a security boundary.
  */
-import {
-  chmodSync,
-  lstatSync,
-  mkdirSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
 import path from "node:path";
+import {
+  type AttemptSnapshot,
+  differingPaths,
+  lay,
+  layCell,
+  readSnapshot,
+} from "./lean-direct-attempts-tree.ts";
 import {
   ATTEMPT_COUNT,
   type AttemptRuns,
@@ -55,13 +53,15 @@ import {
 import { type DirectVerify, directVerifyDeps, directVerifyOutcome } from "./lean-direct-verify.ts";
 import { personMergedPaths } from "./lean-land-grant.ts";
 import { entryAt } from "./lean/build-capture.ts";
-import { changedSet, headSha } from "./lean/build-git.ts";
+import { changedSet, fields, headSha, must } from "./lean/build-git.ts";
 import { normaliseBuild } from "./lean/build-normalise.ts";
 import { TEST_RUNNER_PLACEHOLDER } from "./lean/config.ts";
 import { leanIssueSection } from "./lean/issue-prose.ts";
 import { criteriaBlock } from "./lean/spec-blocks.ts";
 import type { PiSpec } from "./lean/spec.ts";
-import { runTestFile } from "./lean/specify-proof.ts";
+import { CaptureBudget } from "./lean/specify-capture.ts";
+import { type Proof, TEST_TIMEOUT_MS, runTestFile } from "./lean/specify-proof.ts";
+import { resetWorktreeToBase } from "./lean/specify-reset.ts";
 import { type DispatchUsageRow, dispatchUsageRow } from "./lean/step-budget.ts";
 import { trace } from "./trace.ts";
 
@@ -99,9 +99,6 @@ export function attemptPrompt(o: {
   ].join("\n");
 }
 
-type SnapshotEntry = { bytes: Buffer; mode: number };
-type AttemptSnapshot = Map<string, SnapshotEntry | null>;
-
 /** One attempt after its session: its tree, its captured bytes, and what it changed there. */
 interface Attempt extends AttemptSplit {
   n: number;
@@ -113,83 +110,52 @@ interface Attempt extends AttemptSplit {
 
 const errorMessage = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
-/** Capture the changed paths before another step can read or change the session's tree. */
-function readSnapshot(dir: string, paths: readonly string[]): AttemptSnapshot | undefined {
-  const out: AttemptSnapshot = new Map();
+/** A cleanup refusal is traced and never prevents the remaining scratch trees being removed. */
+export function cleanupScratch(dir: string, close: (dir: string) => void = closeScratch): void {
   try {
-    for (const rel of paths) {
-      const entry = entryAt(dir, rel);
-      if (entry.kind === "other") return undefined;
-      if (entry.kind === "absent") {
-        out.set(rel, null);
-        continue;
-      }
-      const abs = path.join(dir, rel);
-      const st = lstatSync(abs);
-      if (!st.isFile()) return undefined;
-      out.set(rel, { bytes: readFileSync(abs), mode: st.mode });
-    }
-  } catch {
-    return undefined;
+    close(dir);
+  } catch (err) {
+    trace(`lean/direct attempts: scratch tree ${dir} could not be removed: ${errorMessage(err)}`);
   }
-  return out;
 }
 
-/** Put captured `paths` in `dst`, or remove them where the snapshot says `null`. A path whose
- *  directory resolves outside `dst` (through a provisioned link) is left alone. */
-function lay(
-  snapshot: ReadonlyMap<string, SnapshotEntry | null>,
-  dst: string,
-  paths: readonly string[],
+/** Remove every tree even when an earlier removal fails. */
+export function cleanupScratches(
+  dirs: readonly string[],
+  close: (dir: string) => void = closeScratch,
 ): void {
-  const top = realpathSync(dst);
-  for (const rel of paths) {
-    const to = path.resolve(dst, rel);
-    if (to === top || !to.startsWith(`${top}${path.sep}`) || !snapshot.has(rel)) continue;
-    mkdirSync(path.dirname(to), { recursive: true });
-    const dir = realpathSync(path.dirname(to));
-    if (dir !== top && !dir.startsWith(`${top}${path.sep}`)) continue;
-    rmSync(to, { recursive: true, force: true });
-    const one = snapshot.get(rel);
-    if (one === null || one === undefined) continue;
-    writeFileSync(to, one.bytes);
-    chmodSync(to, one.mode & 0o777);
-  }
+  for (const dir of dirs) cleanupScratch(dir, close);
 }
 
-/** Paths whose committed presence, bytes or executable bit differ from the pick's snapshot. */
-function differingPaths(
-  wt: string,
-  wanted: readonly string[],
-  kept: readonly string[],
-  snapshot: ReadonlyMap<string, SnapshotEntry | null>,
-): string[] {
-  const wantedSet = new Set(wanted);
-  const keptSet = new Set(kept);
-  const differs: string[] = [];
-  for (const rel of new Set([...wanted, ...kept])) {
-    let same = wantedSet.has(rel) && keptSet.has(rel) && snapshot.has(rel);
-    const expected = snapshot.get(rel);
-    if (same) {
-      const actual = entryAt(wt, rel);
-      if (expected === null) same = actual.kind === "absent";
-      else if (expected === undefined || actual.kind !== "file") same = false;
-      else {
-        try {
-          const abs = path.join(wt, rel);
-          const st = lstatSync(abs);
-          same =
-            st.isFile() &&
-            readFileSync(abs).equals(expected.bytes) &&
-            (st.mode & 0o111) === (expected.mode & 0o111);
-        } catch {
-          same = false;
-        }
-      }
+/** The normal per-file bound, further cut to the room left outside the direct gate's reserve. */
+export function attemptTestTimeoutMs(ctx: DirectCtx): number | undefined {
+  if (ctx.run.deadlineMs === undefined) return TEST_TIMEOUT_MS;
+  const now = ctx.now();
+  const left = ctx.run.deadlineMs - now - directGateReserveMs(ctx.run.deadlineMs, now);
+  if (Number.isNaN(left) || left === Number.NEGATIVE_INFINITY) return undefined;
+  if (left === Number.POSITIVE_INFINITY) return TEST_TIMEOUT_MS;
+  const whole = Math.floor(left);
+  return whole <= 0 ? undefined : Math.min(TEST_TIMEOUT_MS, whole);
+}
+
+/** Run every file in a set. An unreadable proof is an error; a real red is a failure. */
+export async function runAttemptFiles(
+  files: readonly string[],
+  run: (file: string) => Promise<Proof>,
+  onError: (file: string, proof: Proof) => void,
+): Promise<Cell> {
+  let result: Cell = "pass";
+  for (const file of files) {
+    const proof = await run(file);
+    if (proof.kind === "green") continue;
+    if (proof.kind === "red") {
+      if (result !== "error") result = "fail";
+      continue;
     }
-    if (!same) differs.push(rel);
+    result = "error";
+    onError(file, proof);
   }
-  return differs;
+  return result;
 }
 
 /** Run the `attempts` mode's direct step. Called by `runDirectAttempt` once the purse and the config allow a child. */
@@ -214,6 +180,28 @@ export async function runAttempts(
   try {
     const roots = await directSourceRoots(deps.exec, wt, headBefore, cfg.verify);
     const runs = runnableTest(cfg.verify);
+    const template = usableRunner(cfg.testRunner);
+    let unverified: string | undefined =
+      template === undefined ? "no usable verify.test runner is configured" : undefined;
+    let crossStopped = false;
+    // Read the base tree once. If it cannot be read, every non-runnable test-side path is treated
+    // as support and the record also carries an explicit unverified reason.
+    let baseFiles: ReadonlySet<string> | undefined;
+    try {
+      baseFiles = new Set(
+        fields(
+          await must(
+            deps.exec,
+            wt,
+            ["ls-tree", "-r", "--name-only", "-z", base, "--"],
+            "read the base files for test-support classification",
+          ),
+        ),
+      );
+    } catch (err) {
+      unverified ??= "the base files could not be read for test-support classification";
+      trace(`lean/direct attempts: ${errorMessage(err)}`);
+    }
     // The sessions, in parallel. A session that could not be given a tree, or whose dispatch
     // rejected, is not an empty attempt: the record must say that it could not run.
     const attempts = await Promise.all(
@@ -226,6 +214,7 @@ export async function runAttempts(
           tests: [],
           other: [],
           run: [],
+          support: [],
           ran: false,
           snapshot: new Map(),
         };
@@ -268,74 +257,104 @@ export async function runAttempts(
         if (result === undefined) return none;
         const row = dispatchUsageRow(result);
         rows.push(row);
-        const changed = await changedSet(deps.exec, dir, base).catch((err: unknown) => {
+        const found = await changedSet(deps.exec, dir, base).catch((err: unknown) => {
           trace(
             `lean/direct attempts: attempt ${String(n)} paths could not be read: ${errorMessage(err)}`,
           );
           return undefined;
         });
-        if (changed === undefined) return none;
-        const carried = changed.filter((rel) => entryAt(dir, rel).kind !== "other");
-        const snapshot = readSnapshot(dir, carried);
-        if (snapshot === undefined) return none;
-        const split = splitChanged(carried, {
+        if (found === undefined) return none;
+        // A link or a directory is not carried: the runs and the commit both go without it.
+        const changed = found.filter((rel) => entryAt(dir, rel).kind !== "other");
+        const captured = readSnapshot(dir, changed, new CaptureBudget());
+        if (captured.problem !== undefined || captured.snapshot === undefined) {
+          trace(
+            `lean/direct attempts: attempt ${String(n)} could not be captured: ${captured.problem ?? "unknown capture refusal"}`,
+          );
+          return { ...none, tokens: row.usage.output };
+        }
+        const snapshot = captured.snapshot;
+        const split = splitChanged(changed, {
           isTest: (rel) => directTestFileProblem(rel, cfg.verify, roots) !== undefined,
           runs,
           exists: (rel) => snapshot.has(rel) && snapshot.get(rel) !== null,
+          baseExists: (rel) => baseFiles?.has(rel) ?? true,
         });
         // A session that died (a provider fault, a ceiling) before it changed anything says nothing
         // about the ticket; what one wrote before it died is kept, as the single-session step keeps it.
-        const ran = result.ok || carried.length > 0;
+        const ran = result.ok || changed.length > 0;
         return { ...none, ...split, snapshot, tokens: row.usage.output, ran };
       }),
     );
 
     // The cross-check: every cell gets a fresh clone, so no earlier cell's bytes or outputs remain.
-    const template = usableRunner(cfg.testRunner);
-    let unverified: string | undefined;
-    if (template === undefined) unverified = "no usable verify.test runner is configured";
     const cell = async (tests: Attempt, change?: Attempt): Promise<Cell> => {
-      if (template === undefined || unverified !== undefined) return "error";
+      if (template === undefined || crossStopped) return "error";
+      const where =
+        change === undefined ? "base" : `attempt ${String(tests.n)} on attempt ${String(change.n)}`;
       try {
-        if (!(await openScratch(deps, ctx.repoRoot, cross, base))) return "error";
-        if (change !== undefined) lay(change.snapshot, cross, change.other);
-        lay(tests.snapshot, cross, tests.tests);
-        for (const file of tests.run) {
-          const proof = await runTestFile(deps.exec, { wt: cross, template, file });
-          if (proof.kind === "infra") return "error";
-          if (proof.kind !== "green") return "fail";
+        if (!(await openScratch(deps, ctx.repoRoot, cross, base))) {
+          trace(`lean/direct attempts: ${where} cell could not make its scratch tree`);
+          return "error";
         }
-        return "pass";
+        // The other attempt contributes its complete change, including its test-side files. The
+        // tests being judged are then overlaid, so a shared path has the intended bytes.
+        layCell(cross, tests, change);
+        return await runAttemptFiles(
+          tests.run,
+          async (file) => {
+            const timeoutMs = attemptTestTimeoutMs(ctx);
+            if (timeoutMs === undefined) {
+              crossStopped = true;
+              unverified ??=
+                "the cross-check ran out of time before the direct gate's deadline reserve";
+              throw new Error("no deadline room remains for the cross-check");
+            }
+            return await runTestFile(deps.exec, {
+              wt: cross,
+              template,
+              file,
+              limits: { timeoutMs },
+            });
+          },
+          (file, proof) =>
+            trace(
+              `lean/direct attempts: ${where} cell error on ${file}: ${proof.kind} — ${proof.detail}`,
+            ),
+        );
       } catch (err) {
-        trace(`lean/direct attempts: a cross-check cell could not run: ${errorMessage(err)}`);
+        trace(`lean/direct attempts: ${where} cell could not run: ${errorMessage(err)}`);
         return "error";
       } finally {
-        closeScratch(cross);
+        cleanupScratch(cross);
       }
     };
-    const observed: AttemptRuns[] = [];
+    const observed: Array<AttemptRuns & { on: Record<number, Cell> }> = attempts.map((a) => ({
+      n: a.n,
+      ran: a.ran,
+      changed: a.ran && a.other.length > 0,
+      on: {},
+      tokens: a.tokens,
+    }));
     for (const a of attempts) {
-      const seen: AttemptRuns & { on: Record<number, Cell> } = {
-        n: a.n,
-        ran: a.ran,
-        changed: a.ran && a.other.length > 0,
-        on: {},
-        tokens: a.tokens,
-      };
-      observed.push(seen);
-      if (!seen.ran || !seen.changed || a.run.length === 0) continue;
+      const seen = observed[a.n - 1];
+      if (seen === undefined || crossStopped || !seen.ran || !seen.changed || a.run.length === 0)
+        continue;
       seen.own = await cell(a, a);
-      if (seen.own !== "pass") continue;
+      if (seen.own !== "pass" || crossStopped) continue;
       seen.atBase = await cell(a);
-      if (seen.atBase !== "fail") continue;
-      for (const b of attempts)
+      if (seen.atBase !== "fail" || crossStopped) continue;
+      for (const b of attempts) {
+        if (crossStopped) break;
         if (b.ran && b.n !== a.n && b.other.length > 0) seen.on[b.n] = await cell(a, b);
+      }
     }
     const judged = judgeAttempts(observed);
     const record: AttemptsRecord = {
       rows: judged.rows,
       agreement: judged.agreement,
       differing: 0,
+      supportFiles: 0,
       ...(unverified === undefined ? {} : { unverified }),
     };
     const pick = attempts.find((a) => a.n === judged.pick);
@@ -344,10 +363,21 @@ export async function runAttempts(
     );
     if (pick === undefined) return fell(ATTEMPTS_FELL_EMPTY, record);
     record.pick = pick.n;
+    record.supportFiles = pick.support.length;
+    if (pick.support.length > 0) record.supportPaths = recordPaths(pick.support);
 
-    // The pick becomes the run's commit, through the fold every other build goes through.
+    // The pick becomes the run's commit, through the fold every other build goes through. Reset
+    // first: an interrupted visit may have preserved files that are not part of this pick.
     const wanted = [...pick.other, ...pick.tests];
-    lay(pick.snapshot, wt, wanted);
+    try {
+      await resetWorktreeToBase(deps.exec, wt, headBefore, ctx.run.branch);
+      lay(pick.snapshot, wt, wanted);
+    } catch (err) {
+      trace(`lean/direct attempts: the pick could not be laid after reset (${errorMessage(err)})`);
+      record.differing = wanted.length;
+      if (wanted.length > 0) record.differs = recordPaths(wanted);
+      return fell(DIRECT_FELL_NO_HEAD, record);
+    }
     const fold = await normaliseBuild({
       exec: deps.exec,
       wt,
@@ -399,7 +429,6 @@ export async function runAttempts(
     }
     return { kind: "delivered", head, verify, dispatches: rows, attempts: record };
   } finally {
-    for (const dir of [cross, ...numbers.map((n) => tree(`attempt-${String(n)}`))])
-      closeScratch(dir);
+    cleanupScratches([cross, ...numbers.map((n) => tree(`attempt-${String(n)}`))]);
   }
 }

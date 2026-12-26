@@ -14,22 +14,34 @@ export function attemptsOf(steps: readonly Step[]): AttemptsRecord | undefined {
   return newestDecided([...steps], "direct")?.outcome?.attempts;
 }
 
-/** The verdict of a run in this mode, read from its step log; `undefined` for every other run. */
+/**
+ * The verdict of a run in this mode, read from its step log; `undefined` for every other run. The gate
+ * counts only at the head the step delivered, and `ci` only when it answered after that step.
+ */
 export function readyFromLog(
   steps: readonly Step[],
 ): (Ready & { record: AttemptsRecord }) | undefined {
   const direct = newestDecided([...steps], "direct")?.outcome;
   const record = direct?.attempts;
   if (record === undefined) return undefined;
-  const ci = newestDecided([...steps], "ci")?.outcome?.kind;
+  const gate = direct?.directVerify;
+  const bound =
+    direct?.kind === "delivered" &&
+    gate?.verifiedHead !== undefined &&
+    gate.verifiedHead === direct.directHead;
+  // After the newest `direct` row, decided or not: a restarted step makes an older CI answer stale.
+  const at = steps.map((s) => s.state).lastIndexOf("direct");
+  const ci = newestDecided(steps.slice(at + 1), "ci")?.outcome;
   return {
     ...readyVerdict({
       record,
-      ...(direct?.directVerify === undefined ? {} : { gate: direct.directVerify.verdict }),
-      ...(ci === "green" || ci === "red" ? { ci } : {}),
-      ...(direct?.directVerify?.roster?.baseVersionRed === undefined
-        ? {}
-        : { baseVersionRed: direct.directVerify.roster.baseVersionRed }),
+      gate: bound ? gate.verdict : "unknown",
+      ...(gate === undefined ? {} : { gateReason: gate.reason }),
+      ...(gate?.roster === undefined ? {} : { baseVersionRed: gate.roster.baseVersionRed }),
+      ...((ci?.kind === "green" || ci?.kind === "red") && ci.ciNotRun !== true
+        ? { ci: ci.kind }
+        : {}),
+      ...(ci?.ciNotRun === true && ci.reason !== undefined ? { ciReason: ci.reason } : {}),
     }),
     record,
   };
@@ -54,7 +66,7 @@ export function readyLines(ready: Ready & { record: AttemptsRecord }): string[] 
             : r.changed
               ? `test set ${r.sound ? "sound" : "not sound"}, passed ${String(r.passed)}, failed ${String(r.failed)}`
               : "no change"
-        }, ${String(r.tokens)} output tokens`,
+        }, ${String(r.tokens)} output tokens, ${String(r.errors)} cross-check error(s)`,
     ),
   ];
 }

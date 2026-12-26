@@ -36,6 +36,7 @@ export const AUDITED: Record<string, number> = {
   // #2676 — the direct attempt's seat, and #2989's one fix round on the head's own red gate: two seats
   // in this step, both in the run's own specify worktree, because the round repairs what the attempt wrote.
   "lean-direct-step.ts": 2, // the direct seat + the own-gate fix round — cwd: wt, the run's specify worktree
+  "lean-direct-attempts-step.ts": 1, // the independent seat — cwd: dir, its own scratch worktree
   // The direct proof review's one reviewer: the spec (cwd included) is built HERE, at the scratch
   // worktree detached at the reviewed head — never the run's worktree.
   "lean-direct-proof-review.ts": 1, // the proof reviewer — cwd: scratch
