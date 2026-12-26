@@ -10,9 +10,10 @@
  * and `failure.kind` from the entry's three words (`no-open-pr-for-issue`, `branch-gone`,
  * `base-conflict`) — plus the ordinary `verify` when the merged head failed its own gate — on a refusal.
  *
- * A refresh that landed is not a merge: the PR was brought up to date, verified and pushed, and still
- * stands for review. So it exits 0 (the operation completed) with `status: "handoff"` and a typed
- * `prState`, and a refresh that could not adopt anything is refused at 40 with its entry `failure`.
+ * A refresh that landed is not a merge: the PR was brought up to date, verified and pushed, and a new
+ * head leaves it a draft until a person or a later run marks it ready. So it exits 0 (the operation
+ * completed) with `status: "handoff"` and a typed `prState`, and a refresh that could not adopt anything
+ * is refused at 40 with its entry `failure`.
  */
 import { publicWords } from "../lean-public-words.ts";
 import { type ContinuePrResult, continuePrAdopt, continuePrDeps } from "../lean/continue-pr.ts";
