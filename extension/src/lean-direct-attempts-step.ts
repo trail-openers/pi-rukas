@@ -12,7 +12,7 @@
  * The pick's files, its tests included, are laid into the run's worktree and committed by the build
  * fold (`normaliseBuild`), so a protected path is reverted exactly as in every other fold; any path
  * the commit does not match is counted, because the cross-check then ran on other bytes than the commit.
- * The head's own gate is asked as the single-session step asks it.
+ * The head's own gate is asked as the default step asks it.
  *
  * The sessions are not walled from each other's trees by more than their write fence and their
  * ignorance of the paths: this is a guardrail against a session copying, not a security boundary.
@@ -269,7 +269,7 @@ export async function runAttempts(
           steers,
         });
         // A session that died (a provider fault, a ceiling) before it changed anything says nothing
-        // about the ticket; what one wrote before it died is kept, as the single-session step keeps it.
+        // about the ticket; what one wrote before it died is kept, as the default step keeps it.
         const ran = result.ok || changed.length > 0;
         return { ...none, ...split, snapshot, tokens: row.usage.output, ran };
       }),
