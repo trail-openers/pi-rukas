@@ -8,6 +8,22 @@ After v0.1.0, version bumps are driven automatically by
 [release-please](https://github.com/googleapis/release-please) from
 [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [3.0.0](https://github.com/trail-openers/pi-rukas/compare/v2.3.0...v3.0.0) (2026-12-26)
+
+
+### ⚠ BREAKING CHANGES
+
+* **lean:** use the project's own test command when it has no setup file ([#3141](https://github.com/trail-openers/pi-rukas/issues/3141))
+
+### Features
+
+* **lean:** use the project's own test command when it has no setup file ([#3141](https://github.com/trail-openers/pi-rukas/issues/3141)) ([741b153](https://github.com/trail-openers/pi-rukas/commit/741b153b01a444258f2daccf4371e7cc0c9e7cfe))
+
+
+### Bug Fixes
+
+* **lean:** judge a broken pytest test by names the base accepts ([#3142](https://github.com/trail-openers/pi-rukas/issues/3142)) ([12e19aa](https://github.com/trail-openers/pi-rukas/commit/12e19aa463afc6537f176361565f60529d89b2fc))
+
 ## [2.3.0](https://github.com/trail-openers/pi-rukas/compare/v2.2.1...v2.3.0) (2026-12-26)
 
 
