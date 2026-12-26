@@ -36,7 +36,16 @@ export async function editedTestFiles(
   preexisting: readonly string[],
 ): Promise<string[] | undefined> {
   const ran = await exec("git", {
-    argv: [...NO_HOOKS, "diff", "--name-only", "-z", "--end-of-options", baseSha, "HEAD"],
+    argv: [
+      ...NO_HOOKS,
+      "diff",
+      "--no-renames",
+      "--name-only",
+      "-z",
+      "--end-of-options",
+      baseSha,
+      "HEAD",
+    ],
     cwd: wt,
     timeout: 30_000,
     maxBuffer: 4 * 1024 * 1024,

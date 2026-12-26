@@ -129,7 +129,7 @@ export async function changedSet(
   const tracked = await must(
     exec,
     wt,
-    ["diff", "--name-only", "-z", headBefore],
+    ["diff", "--no-renames", "--name-only", "-z", headBefore],
     "read the tracked changes against the head",
   );
   const others = await must(

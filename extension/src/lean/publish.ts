@@ -35,6 +35,7 @@ import { existsSync } from "node:fs";
 import type { NormalizedPullRequest } from "../forge-types.ts";
 import { specBlockProblem } from "../issue-spec-block.ts";
 import { type CommandRecord, certification, directGreenAt } from "../lean-certified-head.ts";
+import { readyFromLog, readyLines } from "../lean-direct-attempts-ready.ts";
 import { isUnprepared } from "../lean-unprepared.ts";
 import { netRefProblem } from "../work-driver-net-git.ts";
 import type { HandlerCtx } from "./engine.ts";
@@ -313,6 +314,7 @@ export async function publishOutcome(ctx: HandlerCtx, deps: PublishDeps): Promis
       // The host's block: each requirement judged at this head by one read-only child.
       const block = approved?.block === 1 ? await deps.specBlock(approved, wt, head) : undefined;
       dispatches.push(...(block?.dispatches ?? []));
+      const ready = readyFromLog(ctx.steps);
       const text = publishBody({
         issue,
         spec,
@@ -329,6 +331,7 @@ export async function publishOutcome(ctx: HandlerCtx, deps: PublishDeps): Promis
         // The readers' objects are WRAPPED here, never spread: spreading would hand `publishBody`
         // fields it never reads and drop the line without a sound.
         notConfigured: isUnprepared(ctx.steps),
+        ...(ready === undefined ? {} : { ready: readyLines(ready) }),
         draft,
         version: ctx.run.version,
         models: ctx.run.models,

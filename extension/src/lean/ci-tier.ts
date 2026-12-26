@@ -314,6 +314,9 @@ async function requiredCheckGap(
   return `required checks not reported: ${shown.join(", ")}`;
 }
 
+export const NO_CHECKS_REASON =
+  "no checks reported — refusing to read the absence of evidence as green";
+
 /**
  * The forge's required-check verdict for this PR, POLLED until the checks are terminal, the bound
  * expires, or the run's cycle deadline arrives.
@@ -369,8 +372,7 @@ export async function checksRedReason(
       );
     if (read.prHead !== verified)
       return `the PR head ${read.prHead.slice(0, 12)} is not the verified head ${verified.slice(0, 12)}`;
-    if (read.rows === undefined || read.rows.length === 0)
-      return "no checks reported — refusing to read the absence of evidence as green";
+    if (read.rows === undefined || read.rows.length === 0) return NO_CHECKS_REASON;
     const red = [
       ...namesOf(read.rows, "red", gitlab),
       ...namesOf(read.rows, "not-passing", gitlab),

@@ -62,6 +62,8 @@ export interface PublishBodyInput {
    * difference between an issue to fix and a step to re-run.
    */
   commandNotRunnable?: Record<string, string>;
+  /** An `attempts` run's verdict as this step can state it (`readyLines`): CI has not run yet. */
+  ready?: readonly string[];
   /** The run is unprepared: the sentence under "Verification" says so. */
   notConfigured?: boolean;
   draft: boolean;
@@ -149,6 +151,8 @@ export function publishBody(o: PublishBodyInput): string {
     `- head: not verified (draft)${o.directGreen === undefined ? "" : `: ${o.directGreen}`}`,
   );
   if (o.notConfigured === true) lines.push(`- ${UNPREPARED_SENTENCE}`);
+  if (o.ready !== undefined)
+    lines.push("", "## Independent attempts", ...o.ready.map((l) => oneLine(l, 400)));
   lines.push("", "## Run");
   lines.push(`- pi-rukas ${oneLine(o.version, 40)}`);
   if (FULL_SHA.test(o.baseSha)) lines.push(`- base \`${o.baseSha}\``);

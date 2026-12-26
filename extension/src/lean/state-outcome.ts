@@ -10,6 +10,7 @@
  * wrong shape is a record that reads as evidence and never matches.
  */
 import { isFullCommitSha } from "../commit-sha.ts";
+import { attemptsField } from "../lean-direct-attempts.ts";
 import { directCertificateField, directSalvageField } from "../lean-direct-certificate.ts";
 import { directFellCauseField } from "../lean-direct-fell-cause.ts";
 import { buildDirectVerify, directMovedField, isDirectHead } from "../lean-direct-fields.ts";
@@ -124,6 +125,7 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   // The fold-arm fall-through cause the `direct` step's own fold produced; elsewhere it would be a
   // cause some other step never observed.
   directFellCause: "direct",
+  attempts: "direct",
   directMoved: "review",
   // The forge's answer after the mark; `review` is the only step that marks a PR ready.
   prReadBack: "review",
@@ -140,6 +142,7 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   // and no other: `handback` printing a tier nobody ran would send a host to a check this
   // run never made.
   red: "ci",
+  ciNotRun: "ci",
   // The full tier `ci` excused over the base commit: it licenses a GREEN over a tier that exited non-zero, so
   // only the step that ran that tier may carry the record.
   preexistingFailures: "ci",
@@ -236,6 +239,8 @@ export function outcomeProblem(oc: Record<string, unknown>, state?: LeanState): 
     return "outcome posted must be a boolean";
   if (oc.personMerges !== undefined && oc.personMerges !== true)
     return "outcome personMerges must be true or absent";
+  if (oc.ciNotRun !== undefined && (oc.ciNotRun !== true || oc.kind !== "red"))
+    return "outcome ciNotRun must be true only on a red ci outcome";
   // `channel` is one of the two the contract publishes or nothing: a hand-edited `"hostt"`
   // would read as a forge post and drop the body the host was owed.
   if (oc.channel !== undefined && !HANDOFF_CHANNELS.some((channel) => channel === oc.channel))
@@ -308,6 +313,7 @@ export function buildOutcome(oc: Record<string, unknown>, state?: LeanState): Ou
     ...(typeof oc.shippedVerified === "boolean" ? { shippedVerified: oc.shippedVerified } : {}),
     ...(typeof oc.draft === "boolean" ? { draft: oc.draft } : {}),
     ...(oc.personMerges === true ? { personMerges: true } : {}),
+    ...(oc.ciNotRun === true ? { ciNotRun: true } : {}),
     ...(typeof oc.posted === "boolean" ? { posted: oc.posted } : {}),
     // Rebuilt beside `posted`, because the two are ONE fact — who owns the channel, and did
     // anything reach them. Dropping `channel` would read as a forge post the forge refused.
@@ -326,6 +332,7 @@ export function buildOutcome(oc: Record<string, unknown>, state?: LeanState): Ou
     ...directMovedField(oc),
     ...prReadBackField(oc.prReadBack),
     ...directFellCauseField(oc),
+    ...attemptsField(oc),
     ...proofCountsField(oc),
     ...(oc.red === undefined ? {} : { red: buildRedRecord(oc.red) }),
     ...preexistingField(oc),
