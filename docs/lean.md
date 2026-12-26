@@ -283,6 +283,13 @@ read off the record (so a resumed run still says it), which is how a reviewer te
 the body travels with the result instead, as with the two reporting steps. A comment
 that cannot be posted is traced, not fatal.
 
+**The reviewed commit.** The PR body's Verification section prints a `review:` line:
+`reviewed <sha>, head <sha>`, where the first is the commit the branch's latest
+completed lens review covered (its review-ledger row's `headSha`) and the second is the
+commit `publish` pushed. When the two differ the line is marked **stale** (`head-moved`,
+the ledger binding's word for the same condition); with no completed lens review on
+file it says so.
+
 **An approved spec.** When the issue's manifest names an approved spec, every step reads
 it after the issue body, and with `spec.block: 1` the PR body ends in a `tehas:spec v1`
 block with one `met` / `not met` line per requirement; see

@@ -19,6 +19,9 @@
  *       criterion's text does
  *   (g) a created PR carries the issue's WHOLE title: never cut, no `…`, no
  *       markdown escape
+ *   (r) the review line: the commit the latest completed lens review covered
+ *       beside the head published, `stale (head-moved)` when they differ, read by
+ *       the step off the review ledger
  */
 
 import { publishBody } from "../src/lean/publish-body.ts";
@@ -78,6 +81,7 @@ function bodyOf(o: Omit<Partial<PublishBodyInput>, "spec"> & { spec: PiSpec }): 
     version: "1.2.3",
     models: {},
     baseSha: "a".repeat(40),
+    head: "b".repeat(40),
     ...o,
   });
 }
@@ -160,6 +164,76 @@ function bodyOf(o: Omit<Partial<PublishBodyInput>, "spec"> & { spec: PiSpec }): 
     got === `work-lean #434: ${title}`,
     `(g) a ${title.length}-char issue title reaches the PR title whole (got ${got ?? r.threw?.message})`,
   );
+}
+
+// --------------------- (r) the reviewed commit beside the head
+{
+  const head = "b".repeat(40);
+  const reviewLine = (b: string) => lines(b).find((l) => l.startsWith("- review:"));
+  assert(
+    reviewLine(bodyOf({ spec: spec("test"), reviewedHead: head })) ===
+      `- review: reviewed \`${head}\`, head \`${head}\``,
+    "(r) a review of the published head prints both shas and no stale mark",
+  );
+  const old = "c".repeat(40);
+  assert(
+    reviewLine(bodyOf({ spec: spec("test"), reviewedHead: old })) ===
+      `- review: reviewed \`${old}\`, head \`${head}\` — **stale** (head-moved)`,
+    "(r) a review of another commit is marked stale with the binding's head-moved word",
+  );
+  assert(
+    reviewLine(bodyOf({ spec: spec("test") })) ===
+      `- review: no lens review on file, head \`${head}\``,
+    "(r) no review on file says so rather than leaving the line out",
+  );
+  assert(
+    reviewLine(bodyOf({ spec: spec("test"), reviewedHead: "main" })) ===
+      `- review: no lens review on file, head \`${head}\``,
+    "(r) a reviewed head that is not a full sha is never printed as one",
+  );
+}
+
+// --------------------- (r2) the step reads the reviewed head off the review ledger
+{
+  const { mkdtempSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const pathMod = await import("node:path");
+  const dir = mkdtempSync(pathMod.join(tmpdir(), "lean-publish-ledger-"));
+  ROOTS.push(dir);
+  const file = pathMod.join(dir, "review-ledger.json");
+  const old = "c".repeat(40);
+  const row = (o: Record<string, unknown>) => ({
+    branch: "lean/issue-436",
+    kind: "lens",
+    patchId: "p",
+    passed: true,
+    detail: "APPROVED",
+    ...o,
+  });
+  writeFileSync(
+    file,
+    JSON.stringify({
+      entries: [
+        row({ at: 1, headSha: old }),
+        // A newer round that reviewed nothing must not stand in for the review.
+        row({ at: 2, detail: "REVIEW_INCOMPLETE", passed: false, headSha: "d".repeat(40) }),
+        row({ at: 3, branch: "lean/issue-999", headSha: "e".repeat(40) }),
+      ],
+    }),
+  );
+  const prev = process.env.PI_ENSEMBLE_REVIEW_LEDGER_FILE;
+  process.env.PI_ENSEMBLE_REVIEW_LEDGER_FILE = file;
+  try {
+    const r = await runPublish({ issue: 436 });
+    const line = lines(r.body).find((l) => l.startsWith("- review:"));
+    assert(
+      line === `- review: reviewed \`${old}\`, head \`${r.head}\` — **stale** (head-moved)`,
+      `(r2) publish prints the branch's last completed lens review beside the pushed head (got ${line ?? r.threw?.message})`,
+    );
+  } finally {
+    if (prev === undefined) delete process.env.PI_ENSEMBLE_REVIEW_LEDGER_FILE;
+    else process.env.PI_ENSEMBLE_REVIEW_LEDGER_FILE = prev;
+  }
 }
 
 for (const dir of ROOTS) {

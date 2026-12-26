@@ -103,6 +103,13 @@ export interface LensReviewSummary {
    */
   deltaReview?: { since: string; head: string; auto?: boolean; fallback?: string };
   /**
+   * The full commit SHA this round reviewed — the same `headSha` its ledger row
+   * records. Absent when the round reviewed no commit (blocked, no review,
+   * incomplete) or the head could not be resolved: an absent head is never a
+   * reviewed one.
+   */
+  reviewedHead?: string;
+  /**
    * #1832 — this review ran FULL although an automatic delta was available,
    * because an open CRITICAL row is pending (`open-critical`) or the findings
    * store could not be read (`findings-unreadable`, with `detail` saying why the

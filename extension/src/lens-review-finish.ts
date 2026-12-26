@@ -145,6 +145,11 @@ async function finish(
     // recorded against.
     ledger.identity,
   );
+  // The commit the row testifies about, on the result too, so a caller can print it beside
+  // the head it is about to ship. An incomplete round reviewed nothing (its row carries the
+  // last completed head instead, review-ledger-round.ts), so it names none.
+  if (ledger.headSha !== undefined && !summary.verdict.startsWith("REVIEW_INCOMPLETE"))
+    summary.reviewedHead = ledger.headSha;
   // #973 — the residual-findings disclosure: posted ONLY when the verdict is
   // ISSUES_FOUND AND the branch's PR/MR resolves (see postLensResidual for
   // the trigger, the marker, and the fail-closed semantics). Awaited so the

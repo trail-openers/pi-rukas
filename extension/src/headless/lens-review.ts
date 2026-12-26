@@ -136,6 +136,7 @@ export async function runLensReviewVerb(
             forcedFullText: forcedFullText(summary.forcedFull),
           }
         : {}),
+      ...(summary.reviewedHead ? { reviewedHead: summary.reviewedHead } : {}),
       ...(summary.deltaReview ? { deltaReview: summary.deltaReview } : {}),
       ...(summary.usage ? { usage: summary.usage } : {}),
       ...(ledger ? { ledger } : {}),
