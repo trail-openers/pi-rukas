@@ -32,6 +32,7 @@
  * against the direct head the review certified, HEAD must still sit on the
  * run's branch, and the tree must pass lean's clean-tree gate (`assertTreeClean`).
  */
+import { attemptsHead } from "../lean-direct-attempts-ready.ts";
 import { landableHead } from "../lean-direct-land.ts";
 import type { CiDeps } from "./ci-deps.ts";
 import { CI_FULL_TIER, fullTierExcuse } from "./ci-excuse.ts";
@@ -171,7 +172,7 @@ function guardsNeedTier(ctx: HandlerCtx): string {
  */
 export async function ciOutcome(ctx: HandlerCtx, deps: CiDeps): Promise<Outcome> {
   // The head the direct certificate covers, which is what CI must run against.
-  const verified = landableHead(ctx.steps);
+  const verified = landableHead(ctx.steps) ?? attemptsHead(ctx.steps);
   if (verified === undefined)
     throw new VerifyInfraError("the step log records no verified head to run CI against");
   const prNumber = prNumberFromLog(ctx.steps);

@@ -115,6 +115,7 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
       // `lean-handback-cause.ts`.
       ...(verdict.fellCause === undefined ? {} : { directFellCause: verdict.fellCause }),
       ...(verdict.dispatches === undefined ? {} : { dispatches: verdict.dispatches }),
+      ...(verdict.attempts === undefined ? {} : { attempts: verdict.attempts }),
     };
 
   const v = verdict.verify;
@@ -129,6 +130,7 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
     // The direct gate's reading, recorded on THIS step as disclosure. `verifiedHead` is
     // deliberately NOT set: that field is the land gate's certificate and only `verify` issues it.
     ...(v === undefined ? {} : { directVerify: buildDirectVerify(v) }),
+    ...(verdict.attempts === undefined ? {} : { attempts: verdict.attempts }),
   };
 }
 
@@ -207,6 +209,7 @@ export function directDeps(headless: boolean, repoRoot: string, ctx: HandlerCtx)
           buildRow: c.budgets.build,
           ...(c.verify.test === undefined ? {} : { testRunner: c.verify.test }),
           protectedPaths: protectedPathsOf(c),
+          ...(c.lean?.direct === "attempts" ? { attempts: true } : {}),
           verify: {
             ...(c.verify.testDir === undefined ? {} : { testDir: c.verify.testDir }),
             ...(c.verify.testDirs === undefined ? {} : { testDirs: c.verify.testDirs }),

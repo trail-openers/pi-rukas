@@ -401,6 +401,9 @@ or `ready` refuses the run.
     A custom `store.dir` or `CARGO_TARGET_DIR` moves that file; the path is
     the operator's to check against their nextest version. The base leg runs in a
     fresh checkout, so it pays a cold build unless the target dir is shared.
+- **`lean.direct`** — optional; the one value is `"attempts"`, and anything else is
+  refused at load. Absent, the `direct` step is one developer session. With it, the
+  step is [independent attempts](#independent-attempts).
 - **`lean.protectedPaths`** — an array of repo-relative **gitignore-style globs**
   naming the paths *your* project will not let a child's edit survive. The lean
   folds already revert edits to a fixed built-in list (`.pi/`, `.github/`,
@@ -742,6 +745,38 @@ holder this process can **prove dead** is reclaimed; a live, foreign,
 unjudgeable or unreadable owner all refuse rather than risk driving one issue
 twice. A refusal is `LeanLockError`, which is what the
 headless verb maps to exit 40.
+
+## Independent attempts
+
+With `lean.direct: "attempts"` the `direct` step runs three plain sessions in parallel.
+Each gets the ticket and the code at the run's base in a tree of its own, is told
+nothing of the others, and is asked for the change and tests for it. After that no
+model is asked anything:
+
+1. Each attempt's changed paths are split into test files (by `verify.testDir`,
+   `testDirs` and `testGlob`, or by name where those are not set) and the rest.
+2. Its tests run with `verify.test`, one file at a time and never through a shell. A
+   test set is **sound** when it passes on its author's change and fails at the base.
+3. Every sound set runs on each other attempt's change. A change **agrees** when at
+   least two other attempts left a sound set and it passes all of them.
+4. The attempt that passes the most sound sets of the others is committed with its own
+   tests and published as a draft; a tie goes to the lowest number. The commit must contain
+   exactly the pick's captured paths and bytes; a missing, extra or different path prevents a
+   `yes` verdict.
+
+The run goes `publish` → `ci` → `handback`: there is no review step, and it never
+merges, whatever `autoMerge` says. It ends with a **ready verdict**, in the hand-back
+comment and in the headless result as `issues[].ready`
+(`verdict`, `reasons`, `pick`, `attempts`):
+
+| Verdict | When |
+|---|---|
+| `yes` | the published change agrees and equals the pick's captured bytes, no project test that passed at the base fails, no edited existing test's base version is reported red at the head, CI is green on that head, and no path a person has to merge changed |
+| `no` | every session ran and no attempt left a change, or a project test, CI or person-path check was observed and failed |
+| `could not verify` | nothing failed, but a part could not run: fewer than two other sound sets, no usable `verify.test`, tests that could not be compared, a session could not run, the commit differs from the pick, an edited test's base version is red at the head, or no CI |
+
+The PR body states the verdict as it stood at publication, before CI had run. The trees
+are separate, but they are not a security boundary between the sessions.
 
 ## What you get back
 

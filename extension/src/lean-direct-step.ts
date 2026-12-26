@@ -1,4 +1,6 @@
 import path from "node:path";
+import { runAttempts } from "./lean-direct-attempts-step.ts";
+import type { AttemptsRecord } from "./lean-direct-attempts.ts";
 import { directFold } from "./lean-direct-fell-fold.ts";
 import type { DirectFellCause, DirectFoldOutcome } from "./lean-direct-fell-fold.ts";
 import { directSourceRoots, directTestFileProblem } from "./lean-direct-fold.ts";
@@ -67,6 +69,8 @@ export interface DirectConfig {
   /** The run's `build` budget row, as the loader validated it (see `lean/config.ts`): the arms
    *  this step's child is bought with. */
   buildRow?: Partial<Record<"turns" | "tokens" | "minutes", number>>;
+  /** `lean.direct` is `attempts`: the step is `lean-direct-attempts-step.ts`. */
+  attempts?: boolean;
 }
 
 /** Why the attempt fell through, in the words the step log and the report carry. */
@@ -163,6 +167,8 @@ export interface DirectVerdict {
   verify?: DirectVerify;
   /** The dispatch rows this step bought, for the outcome's `dispatches`. */
   dispatches?: DispatchUsageRow[];
+  /** The `attempts` mode's record, when that mode ran the step. */
+  attempts?: AttemptsRecord;
 }
 
 /**
@@ -217,6 +223,7 @@ export async function runDirectAttempt(
   // Named once, past the refusal above: `foldTo` is declared below and TypeScript cannot carry the
   // narrowing of `config.ok` into it.
   const cfg = config.config;
+  if (cfg.attempts === true) return runAttempts(ctx, deps, { wt, headBefore, spec, cfg });
   let prompt = directPrompt({
     issue: ctx.issue,
     spec,

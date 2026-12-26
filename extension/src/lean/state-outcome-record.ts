@@ -1,3 +1,4 @@
+import type { AttemptsRecord } from "../lean-direct-attempts.ts";
 import type { DirectReviewFields } from "../lean-direct-certificate.ts";
 import type { DirectFellCause } from "../lean-direct-fell-cause.ts";
 import type { DirectVerifyRecord } from "../lean-direct-fields.ts";
@@ -40,6 +41,9 @@ export interface Outcome extends DirectReviewFields, RefusalFields, UnpreparedFi
   /** `direct` only, on a fold-arm fall-through: which fold arm dropped the work, the reverted test
    *  paths it named, how many non-test files had changed, and the throw's message. `lean-direct-fell-cause.ts`. */
   directFellCause?: DirectFellCause;
+  /** `direct` only, in the `attempts` mode: what the cross-check of the attempts returned and which
+   *  attempt the step committed. Its presence is what marks the run as one of that mode. `lean-direct-attempts.ts`. */
+  attempts?: AttemptsRecord;
   /** The two fields `ready` owns and the engine copies onto the RUN (`applyReadyFacts`): the commit the config was read at, and — for a `derive` run — the contract the engine drafted, which is durable because a derived one exists nowhere else. Checked on load against the contract's own rules. */
   baseSha?: string;
   derivedSpec?: DerivedSpec;
