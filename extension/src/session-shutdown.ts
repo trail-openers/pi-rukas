@@ -52,14 +52,3 @@ export function killedBy(signal: AbortSignal | undefined): string {
   if (sessionShutdownReason() !== undefined) return "session shutdown";
   return signal?.aborted ? "dispatch_kill (or session shutdown)" : "the harness";
 }
-
-/** The origin of the shutdown (`stdin-eof`, `signal:SIGTERM`, `unknown`), or undefined. */
-export function sessionShutdownOrigin(): ExitOrigin | undefined {
-  return origin;
-}
-
-/** Test-only: the offline suite shares one module instance across cases. */
-export function clearSessionShutdownForTesting(): void {
-  reason = undefined;
-  origin = undefined;
-}

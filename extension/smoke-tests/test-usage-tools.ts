@@ -8,13 +8,12 @@
  *   - the fold sums them; a dispatch with no usage adds none; one whose usage
  *     lacks them makes the total unknown (absent), never low
  *   - lean's step log keeps them through the loader, and an old row without them loads
- *   - `work` names `driver: "classic"`, `work-lean` names `driver: "lean"`
+ *   - `work-lean` names `driver: "lean"`
  *   - `--capabilities` publishes `usageTools`
  *
  * Offline and pure.
  */
 import { buildCapabilities } from "../src/headless/capabilities.ts";
-import { projectIssue } from "../src/headless/result.ts";
 import { leanIssueResult } from "../src/headless/work-lean-result.ts";
 import { dispatchesProblem, validatedDispatches } from "../src/lean/state-dispatches.ts";
 import { createRun } from "../src/lean/state.ts";
@@ -22,8 +21,6 @@ import { leanUsage } from "../src/lean/usage-sum.ts";
 import { emptyRunningState, ingestEvent } from "../src/progress.ts";
 import { reconcileObservedCounts } from "../src/spawn-support.ts";
 import { foldUsage } from "../src/usage-fold.ts";
-import type { WorkEvent } from "../src/workflow-state-events.ts";
-import { appendEvent, initialState } from "../src/workflow-state.ts";
 
 let exit = 0;
 function assert(cond: boolean, msg: string) {
@@ -98,32 +95,6 @@ const usage = (calls?: number, errors?: number) => ({
     unknown.total.toolCalls === undefined &&
       !("toolCalls" in JSON.parse(JSON.stringify(unknown.total))),
     "one uncounted child makes the total absent from the document, not low",
-  );
-}
-
-// ── `work`'s result: the counts per role, and the driver.
-{
-  let s = initialState(7);
-  const events: WorkEvent[] = [
-    { kind: "step-started", step: "develop", at: 1 },
-    {
-      kind: "dispatch-completed",
-      step: "develop",
-      role: "developer",
-      jobId: "j2",
-      label: "developer",
-      ms: 10,
-      at: 2,
-      ok: true,
-      usage: usage(5, 2),
-    },
-  ];
-  for (const e of events) s = appendEvent(s, e);
-  const r = projectIssue(s, "f");
-  assert(r.driver === "classic", `work names driver classic (got ${r.driver})`);
-  assert(
-    r.usage?.toolCalls === 5 && r.usage?.byRole.developer?.toolErrors === 2,
-    "work's usage and byRole carry the counts",
   );
 }
 

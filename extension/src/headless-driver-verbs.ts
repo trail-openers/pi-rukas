@@ -33,11 +33,6 @@
  */
 import { isDriverVerb } from "./headless-driver-command.ts";
 
-/** The switches that name a read rather than a run. Only `--capabilities`
- *  dispatches before the verb (see the module header); `--help`/`-h` have no
- *  dispatch of their own and take a verb behind them. */
-export const READ_FLAGS = new Set(["--capabilities", "--help", "-h"]);
-
 /**
  * The driver's own operand-taking flags — the words that can never be a verb.
  *

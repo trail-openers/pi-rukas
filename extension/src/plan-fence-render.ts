@@ -2,13 +2,6 @@
  * plan-fence-render — how a bounded `outOfScope` entry is ALLOWED TO BE SAID,
  * in a developer prompt or in a trace line (#1744).
  *
- * Split out of plan-fence-bound.ts by the section 12 file-size cap: that module
- * decides WHAT a fence list is (clip, split, cap, record); this one decides what
- * one of its entries may CONTAIN once it leaves the driver. The dependency runs
- * ONE way — plan-fence-bound imports `neutraliseFenceEntry` from here for its
- * trace line, and this module imports no value from it — so there is no cycle,
- * and a caller that only renders a fence never pulls the bound.
- *
  * Why neutralisation is not optional: an `outOfScope` entry is planner-derived
  * text. It arrives from a tool call the model wrote, and pi-rukas's own history
  * is full of prompt-injection classes where derived text reached a prompt or a
@@ -16,10 +9,6 @@
  * `WARN work-driver:` line; one that ends with the driver's own clip marker can
  * forge the disclosure ` …[clipped]` exists to make true. Neither is a plausible
  * fence, which is exactly why neither is allowed to survive here.
- *
- * Importers: `plan-fence-bound.ts` (the trace line and the prompt fence),
- * `work-driver-plan-steers.ts` (a fence quoted in a steered message), and the
- * two #1744 smoke tests.
  */
 
 import { FENCE_CLIP_MARKER, WORKSTREAM_FENCE_MAX } from "./plan-workstream-schema.ts";
@@ -80,24 +69,4 @@ export function neutraliseFenceEntry(entry: string): string {
   // end between the halves of a surrogate pair, and a lone half in a prompt is
   // noise the developer reads as part of the fence.
   return Array.from(cleaned).slice(0, WORKSTREAM_FENCE_MAX).join("");
-}
-
-/**
- * Text that a caller is about to wrap in a backtick code span, made safe to wrap.
- *
- * `neutraliseMarkdownField` collapses runs of THREE or more backticks (a code
- * fence) and leaves a single one alone — which is right for a bullet, where a lone
- * backtick is inert, and wrong for a span, where it closes the span the driver
- * opened. A path named `` a`b.ts `` printed inside `\`…\`` therefore let the
- * developer's own backtick end the code span and turned the remainder of the
- * driver's line into prose the model reads as instruction.
- *
- * Replacing every backtick with `'` is what `neutraliseFenceEntry` already does
- * for a declared path (#1744), for exactly this reason; the two sites share the
- * rule rather than each re-deriving it. A path is the only content that reaches
- * these spans, and no real path contains a backtick, so the substitution costs no
- * information the operator needed.
- */
-export function tickSafe(s: string): string {
-  return s.replace(/`/g, "'");
 }

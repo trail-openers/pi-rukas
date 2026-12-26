@@ -2,15 +2,14 @@
 /**
  * The verify gate's heartbeat switch: `PI_ENSEMBLE_VERIFY_HEARTBEAT_MS`.
  *
- * The behaviour of the beat itself is `test-verify-heartbeat.ts`'s; this file
- * owns the three things a knob must hold so it stays usable and discoverable:
- * the reader's own truth table, its registration in the headless input
+ * This file owns what a knob must hold so it stays usable and discoverable:
+ * its registration in the headless input
  * inventory (which is also what scrubs it from a project's verify command), and
  * the documentation rows an operator actually reads — `docs/configuration.md`
  * for the switch, the stable-subset table in `docs/headless.md` for the line
  * the knob writes, and the troubleshooting entry for the failure it exists to
- * answer. A documented default that drifts from the resolver, or a row that no
- * longer describes the switch, fails here rather than in a host that stopped
+ * answer. A row that no
+ * longer describes the switch fails here rather than in a host that stopped
  * trusting the progress stream.
  *
  * Run: bun smoke-tests/test-verify-heartbeat-switch.ts
@@ -22,7 +21,6 @@ import { buildCapabilities } from "../src/headless/capabilities.ts";
 import { HEADLESS_INPUTS } from "../src/headless/inputs.ts";
 import { isStableKind, NDJSON_STABLE_FIELDS } from "../src/headless/ndjson.ts";
 import { verifyChildEnv } from "../src/work-driver-verify-cmd.ts";
-import { verifyHeartbeatMs } from "../src/work-driver-verify-heartbeat.ts";
 
 let exit = 0;
 function assert(cond: boolean, msg: string) {
@@ -35,73 +33,6 @@ function assert(cond: boolean, msg: string) {
 
 const KNOB = "PI_ENSEMBLE_VERIFY_HEARTBEAT_MS";
 const DEFAULT_MS = 300_000;
-
-// ── the reader's truth table ─────────────────────────────────────────────────
-{
-  const saved = process.env[KNOB];
-  try {
-    delete process.env[KNOB];
-    assert(
-      verifyHeartbeatMs() === DEFAULT_MS,
-      `reader: unset reads the shipped 5-minute interval (got ${verifyHeartbeatMs()})`,
-    );
-    process.env[KNOB] = "";
-    assert(verifyHeartbeatMs() === DEFAULT_MS, "reader: an empty value is the default, not off");
-    process.env[KNOB] = "0";
-    assert(verifyHeartbeatMs() === 0, "reader: an explicit 0 is the off switch");
-    process.env[KNOB] = "45000";
-    assert(verifyHeartbeatMs() === 45_000, "reader: an explicit interval is honoured");
-    process.env[KNOB] = "45_000";
-    assert(verifyHeartbeatMs() === 45_000, "reader: a digit-grouped value reads as its number");
-    process.env[KNOB] = "1500.7";
-    assert(
-      verifyHeartbeatMs() === 1500,
-      `reader: a fractional value is floored, never left as a float (got ${verifyHeartbeatMs()})`,
-    );
-    // Every beat rewrites the whole state file, so a sub-second interval is a
-    // write-storm on the file the driver's own persists share. The floor is the
-    // operator's guard against that, and `0` stays the ONLY off value — a floor
-    // that swallowed 0 would turn the off switch into a 1 Hz writer.
-    process.env[KNOB] = "1";
-    assert(
-      verifyHeartbeatMs() === 1_000,
-      `reader: a positive value under the floor reads as the floor, not as itself (got ${verifyHeartbeatMs()})`,
-    );
-    process.env[KNOB] = "999";
-    assert(
-      verifyHeartbeatMs() === 1_000,
-      `reader: the value just below the floor still reads as the floor (got ${verifyHeartbeatMs()})`,
-    );
-    process.env[KNOB] = "0.5";
-    assert(
-      verifyHeartbeatMs() === 1_000,
-      `reader: a positive value that floors to nothing is still the floor, never a sub-second writer (got ${verifyHeartbeatMs()})`,
-    );
-    process.env[KNOB] = "-0";
-    assert(
-      verifyHeartbeatMs() === 0,
-      `reader: a signed zero is the off switch like any other zero (got ${verifyHeartbeatMs()})`,
-    );
-    process.env[KNOB] = "1000";
-    assert(
-      verifyHeartbeatMs() === 1_000,
-      "reader: the floor itself is honoured exactly, not rounded up",
-    );
-    process.env[KNOB] = "abc";
-    assert(
-      verifyHeartbeatMs() === DEFAULT_MS,
-      "reader: a value that is not a number is the shipped default, never an accidental off",
-    );
-    process.env[KNOB] = "-1";
-    assert(
-      verifyHeartbeatMs() === DEFAULT_MS,
-      "reader: a negative value is the default — only 0 means off",
-    );
-  } finally {
-    if (saved === undefined) delete process.env[KNOB];
-    else process.env[KNOB] = saved;
-  }
-}
 
 // ── registered, listed, and scrubbed from project commands ───────────────────
 {

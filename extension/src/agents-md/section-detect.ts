@@ -87,16 +87,6 @@ export const MANAGED_HEADING_TEXT: Record<string, string> = {
   "operator-choices": "## Operator choices",
 };
 
-/** All managed section ids (the 5 fact + 7 scaffold + operator-choices). */
-export const MANAGED_IDS: string[] = Object.keys(MANAGED_HEADING_TEXT);
-
-/** The heading level (1-based # count) a managed id renders at. */
-export function headingLevelFor(id: string): number {
-  const text = MANAGED_HEADING_TEXT[id];
-  if (!text) return 2;
-  return (text.match(/^#+/) ?? ["##"])[0].length;
-}
-
 const HEADING_RE = /^(#{1,6})\s+(.*)$/;
 
 /** The parsed form of a heading line, or undefined when the line is not a heading. */

@@ -10,7 +10,6 @@
  * Ask {@link readDispatched} BEFORE a caller's infra throw, so a stop is never read as a failure.
  */
 import { type StepBound, deadlineTrace } from "../lean-step-bound.ts";
-import type { LensRunResult } from "../lens-review-types.ts";
 import type { RunningState } from "../progress.ts";
 import type { BudgetLimit, StallArms, StallFired, StallOpts } from "../request-stall-policy.ts";
 import { inertWarning, requestStallUnarmed, stallLever } from "../request-stall-policy.ts";
@@ -293,23 +292,7 @@ const ZERO_DISPATCH_USAGE: DispatchUsage = {
   toolErrors: 0,
 };
 
-/** The lens children's role and the fixer's role — the values `leanUsage` folds `byRole` on. */
-export const LENS_ROLE = "code-review-specialist";
 export const FIXER_ROLE = "developer";
-
-/**
- * One six-lens round's cost, as one row per lens child that ran — NOT one synthetic row for the round,
- * which would lose five children's wall clock and halve the child count a host compares against.
- */
-export function lensRows(lenses: LensRunResult[]): DispatchUsageRow[] {
-  return lenses.map((lens) => ({
-    role: LENS_ROLE,
-    ms: lens.ms,
-    // `blocked` is a lens that never ran; `killCause` is the dispatch-cap kill.
-    ok: lens.ok && lens.blocked !== true && lens.killCause === undefined,
-    usage: lens.usage ?? ZERO_DISPATCH_USAGE,
-  }));
-}
 
 /** The one budget sentence, rendered from the typed trio. Every surface prints it from here. */
 export function budgetSentence(state: LeanState, fired: BudgetFired): string {

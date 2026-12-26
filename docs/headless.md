@@ -506,22 +506,11 @@ and the child gets `PI_ENSEMBLE_TRUST_MODE=1` and no broker socket. The runner
 process's own env never carries the marker, and co-resident non-/work dispatches
 are unaffected.
 
-One path, one source. Every dispatch a cycle makes goes through `cycleDispatch(ctx)`
-(`extension/src/work-driver-cycle-entry.ts`), which stamps after the caller's options
-so a caller cannot opt a child out. The few sites that call `spawnSpecialist`
-directly (the adversarial loop's inner child, the lens child, the policy judge) take
-the stamp from `cycleChildOpts(ctx)` at the cycle's call site. `spawn-permission.ts`
-is the one predicate that reads the stamp, and `--capabilities` reads the same
-`strictOptIn()`. `test-work-cycle-dispatch-path.ts` audits the driver's import
-closure: it fails if a `dispatchCore` or `spawnSpecialist` site is not in its
-registry with the stamp it carries, or if any site hand-computes the stamp from
-`ctx.headless`.
-
-Every dispatch a cycle makes goes through `cycleDispatch(ctx)` or `cycleChildOpts(ctx)`,
-and `extension/smoke-tests/test-work-cycle-dispatch-path.ts` holds the audited list of
-every site that spawns a child, with the stamp it carries. A new site fails that gate
-until it is registered. The PM's `dispatch_specialist` and `dispatch_parallel` tools are
-not cycle children and carry no stamp, by design.
+One path, one source. The stamp is decided by `cycleChildOpts` and nothing else: a lean
+run's children carry it through `leanChildOpts(headless)`. `spawn-permission.ts` is the
+one predicate that reads it, and `--capabilities` reads the same `strictOptIn()`. The
+PM's `dispatch_specialist` and `dispatch_parallel` tools are not cycle children and carry
+no stamp, by design.
 
 What each child may do, with the write, edit and multiedit tools, with bash, and in
 which permission shape:

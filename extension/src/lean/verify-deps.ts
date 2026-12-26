@@ -1,17 +1,3 @@
-/**
- * lean/verify-deps — what the verify gate reaches outside itself.
- *
- * `verifyOutcome` decides colours; this module is the seam through which it sees anything else. Each
- * is a SEAM rather than a direct call because the production form reads repository state at a
- * particular commit, and a case that wants a tier to exit 1 must not rewrite the commit its frozen
- * records were hashed at to ask for one.
- *
- * It also holds the bound a red reason carries out of the gate and the clip that applies it, so the
- * step record and the build prompt read one truth.
- */
-import { execp } from "../exec.ts";
-import { loadWorkConfig } from "./config.ts";
-import { fetchIssueBody } from "./io.ts";
 import type { VerifyExec, VerifyRosterConfig, VerifyTiers } from "./verify-types.ts";
 
 /**
@@ -63,13 +49,4 @@ export function clipReason(reason: string): string {
   if (reason.length <= RED_REASON_CLIP) return reason;
   const head = RED_REASON_CLIP - RED_REASON_TAIL_CLIP - 1;
   return `${reason.slice(0, head)}…${reason.slice(reason.length - RED_REASON_TAIL_CLIP)}`;
-}
-
-/** `verify`'s dependencies in production form: the real executor and config read. */
-export function verifyDeps(): VerifyDeps {
-  return {
-    exec: (cmd, opts) => execp(cmd, opts ?? {}),
-    loadConfig: (repoRoot, baseSha) => loadWorkConfig(execp, repoRoot, baseSha),
-    fetchIssueBody,
-  };
 }

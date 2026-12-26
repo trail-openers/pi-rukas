@@ -148,19 +148,6 @@ export const SEAMS_CONTINUATION: import("./seams-registry.ts").Seam[] = [
       // are separate constants and a change to one must show up as a red assertion.
       MIN_KILL_GRACE_MS:
         "the floor a deadline-derived grace never sits below; test-lean-deadline-step-bound.ts (a) pins it by literal beside its sibling",
-      // The deadline's own words, reached only through `verdictReasonClause`.
-      deadlineReasonClause:
-        "the clause a stopped step prints; test-lean-deadline-step-bound.ts (c) pins build's verdict, test-lean-step-deadline-bound-reasons.ts pins the other three callers",
-      // The reason wrapper every stopped site calls; it composes the clause above. Each caller is
-      // pinned at its own site — build by (c), challenge and both specify arms by the reasons suite
-      // — so no caller is claimed on another's strength.
-      verdictReasonClause:
-        "the wrapper the build/challenge/specify stop arms call; the reasons suite pins the clause in each site's reason",
-      // Re-derives the site's bound for the reason wrapper, clock-free. Its one production caller
-      // is challenge's stop arm, reached only through the reason that round prints — no case calls
-      // it directly, which is why the claim names the reason rather than a call.
-      stepBoundOf:
-        "the arm site's bound re-read for the stop reason; pinned through the site tests' verdict text",
       // The arm sites' entry: both levers from one read of the step log.
       stepDispatchArms:
         "the single arms call every dispatching site makes; test-lean-deadline-step-bound.ts (a)/(b) pin what it hands the spawn",

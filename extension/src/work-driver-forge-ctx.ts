@@ -42,14 +42,6 @@ import type { VerifyExecFn } from "./work-driver-git.ts";
 type DetectForgeExecFn = NonNullable<Parameters<typeof detectForge>[1]>["execFn"];
 
 /**
- * The module's executor type — the seam the adapter is bound to. Structurally
- * identical to `VerifyExecFn` (and to `forge.ts`'s own `ForgeExecFn`); named
- * once here so the driver's eight former `gh` exec sites have one seam to
- * talk to instead of three locally-declared copies.
- */
-export type ForgeDriverExecFn = VerifyExecFn;
-
-/**
  * The ONE guarded forge detection the classic driver and its sibling resolvers
  * share (F7): the same question, answered the same way, from the same repo.
  *

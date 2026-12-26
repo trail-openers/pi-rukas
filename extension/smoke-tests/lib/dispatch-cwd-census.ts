@@ -69,14 +69,10 @@ export const SEAM_PLUMBING = new Set([
   // #2019 — the operator-config guard: it takes an opaque `runChild` callback and calls it once, so
   // it adds no site and its census stays 0.
   "spawn-operator-config.ts",
-  // #1024 — enterCycle binds the default dispatch to the cycle's AbortSignal; it forwards each
-  // caller's spec (and cwd) unchanged.
-  "work-driver-cycle-entry.ts",
   "work-driver-issue-images.ts",
   // issue-spec.ts wires the spec check's dispatch to spawnSpecialist; the spec, cwd included, is
   // built by issue-spec-check.ts, declared above.
   "issue-spec.ts",
-  "work-driver-resume.ts",
   // #1789 — runSingleDispatch moved here and still DEFINES the seam.
   "work-driver-merged.ts",
   "work-driver-dispatch-seam.ts",

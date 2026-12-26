@@ -53,11 +53,6 @@ export function workPathStdout(s: string): void {
   process.stdout.write(s);
 }
 
-/** @internal Test-only: has a document already gone out from this process? */
-export function isWorkPathStdoutArmed(): boolean {
-  return written;
-}
-
 /**
  * @internal Test-only. Redirects the refusal notice, so a test can observe the
  * refusal instead of matching on a `trace` line that `captureStrayOutput`

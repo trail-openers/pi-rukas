@@ -19,7 +19,6 @@ import {
 } from "./host-resources.ts";
 import { hostSpawnCap, hostSpawnDegraded } from "./host-spawn-slots.ts";
 import { spawnCap } from "./spawn-semaphore.ts";
-import { trace } from "./trace.ts";
 import { effectiveMaxWorkstreams, maxWorkstreams } from "./work-driver-plan-workstreams.ts";
 
 type Source = "env" | "budget" | "default";
@@ -83,26 +82,6 @@ function effectiveParallelGroupsFor(): { value: number; resolved: number } {
   };
 }
 
-/**
- * The concurrency in force: the env setting or the default, lowered so cycles
- * × the workstream ceiling fits the host's workstream slots. The single
- * reader of that figure — the capabilities report and the headless input
- * inventory's `PI_ENSEMBLE_PARALLEL_GROUPS` row.
- */
-export function effectiveParallelGroups(): number {
-  return effectiveParallelGroupsFor().value;
-}
-
-/**
- * The setting as configured — the declared default or an explicit env value,
- * before the host budget lowers it. The headless input inventory lists a
- * setting's DEFAULT, which is the configured value; the budget-lowered figure
- * is `effectiveParallelGroups()`.
- */
-export function resolvedParallelGroups(): number {
-  return effectiveParallelGroupsFor().resolved;
-}
-
 function fromEnv(key: string, value: number): Source {
   return process.env[key] !== undefined && Number(process.env[key]) === value ? "env" : "default";
 }
@@ -148,16 +127,4 @@ export function resourceReport(): ResourceReport {
       },
     },
   };
-}
-
-/** One trace line naming the budget and the limits it produced. */
-export function traceResourceBudget(issue: number): void {
-  const r = resourceReport();
-  const gib = (r.host.memoryBytes / 1024 ** 3).toFixed(1);
-  const l = r.limits;
-  const pids = r.host.pidsMax ?? "unlimited";
-  const degraded = l.hostSpawnCap.degraded ? ` [DEGRADED: ${l.hostSpawnCap.degraded.reason}]` : "";
-  trace(
-    `work-driver: #${issue} resource budget — ${r.host.cpus} cpu (${r.host.cpuSource}), ${gib} GiB (${r.host.memorySource}), pids ${pids}, cgroup ${r.host.cgroup}; groups ${l.parallelGroups.value} (${l.parallelGroups.source}), workstreams ${l.maxWorkstreams.value} (${l.maxWorkstreams.source}), verify ${l.verifyConcurrency.value || "unbounded"} (${l.verifyConcurrency.source}), lenses ${l.lensConcurrency.value || "unbounded"} (${l.lensConcurrency.source}), children ${l.spawnCap.value || "unbounded"} per process / ${l.hostSpawnCap.value || "unbounded"} host-wide${degraded}`,
-  );
 }

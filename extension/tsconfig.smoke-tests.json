@@ -21,7 +21,6 @@
   "include": [
     "src/**/*",
     "scripts/**/*",
-    "smoke-tests/test-lens-fix-fence-round-tip.ts",
     "smoke-tests/test-issues-rest-quoted-endpoint.ts",
     "smoke-tests/test-issues-rest-bypasses.ts",
     "smoke-tests/test-issues-rest-golden-table.ts",
@@ -29,7 +28,6 @@
     "smoke-tests/test-doctrine-issues-rest-collection.ts",
     "smoke-tests/test-issues-rest-prefilter-control-words.ts",
     "smoke-tests/lib/headless-contract-git.ts",
-    "smoke-tests/test-headless-pr-url.ts",
     "smoke-tests/lib/merge-allowlist-target.ts",
     "smoke-tests/lib/bun-test.d.ts",
     "smoke-tests/test-merge-size-bound.ts",
@@ -112,15 +110,10 @@
     "smoke-tests/test-forge-post-neutralised.ts",
     
     
-    "smoke-tests/lib/fold-two-helpers.ts",
-    "smoke-tests/test-workstream-fold-self-fence-1862.ts",
-    
-    "smoke-tests/test-plan-fence-array-1862.ts",
-    "smoke-tests/test-plan-fence-prose-1862.ts",
     
     
     
-    "smoke-tests/test-plan-fence-note-neutralise-1862.ts",
+    
     "smoke-tests/test-work-driver-adversarial-exit-await.ts",
     "smoke-tests/test-spawn-exit-await-kill-paths.ts",
     "smoke-tests/test-process-identity.ts",
@@ -400,10 +393,8 @@
     "smoke-tests/test-verify-loop-forge-isolation-classification.ts",
     "smoke-tests/test-verify-loop-forge-isolation-writes.ts",
     
-    "smoke-tests/lib/verify-heartbeat-arm.ts",
     
     "smoke-tests/test-verify-heartbeat-switch.ts",
-    "smoke-tests/test-verify-heartbeat-repeat.ts",
     
     "smoke-tests/lib/verify-rust-sweep-corpus.ts",
     

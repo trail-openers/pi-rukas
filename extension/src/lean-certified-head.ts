@@ -92,23 +92,6 @@ export function certification(
   return { absent: "none" };
 }
 
-/** What every executed row reads when no gate certified a head. "pass" with no head attached is the
- * one word the acceptance table exists to license, and the review step's entry guard refuses such a
- * log before pass 1; the renderer still refuses to print it, so no caller hands a seat an unanchored
- * `pass`. Exported so the suites pin this wording rather than a copy of it. */
-export const NO_GREEN_VERIFY_CELL =
-  "could-not-run — no decided green verify of this run covers a head";
-
-/** The anchors a seat reads when no certification names a head — three facts, and the direct route
- * never borrows the no-gate sentence: a `verify` that ran and FAILED, no gate at all, and the direct
- * attempt's own gate, which looked at these bytes and named one. */
-export const RED_VERIFY_ANCHOR =
-  "Verified head: none — the newest decided `verify` of this run came back RED, so no green gate covers these rows.";
-export const NO_GATE_ANCHOR =
-  "Verified head: none — no decided green `verify` step of this run named one.";
-export const DIRECT_VERIFY_ANCHOR =
-  "Verified head: none — no `verify` step judged this run, and its direct gate has no green for this head.";
-
 /**
  * The one sentence about a head only the direct gate came back green at. A direct green is not a verified
  * head, so every surface that mentions it (the acceptance table, the PR body, the handback) quotes this.
@@ -132,11 +115,3 @@ const HEAD_CLIP = 12;
  */
 export const noGateCertified = (printedBranch: string, onOrigin: string): string =>
   `no decided green verify of this run named a verified head, and origin/${printedBranch} holds ${onOrigin.slice(0, HEAD_CLIP)} — the review cannot print results at a head no gate certified`;
-
-export const movedHead = (
-  certified: string,
-  printedBranch: string,
-  onOrigin: string,
-  resolved: string,
-): string =>
-  `the branch moved since the gate certified it: the newest green verify covers ${certified.slice(0, HEAD_CLIP)} but origin/${printedBranch} holds ${onOrigin.slice(0, HEAD_CLIP)} and the step resolved ${resolved} — those bytes have never been verified, and reviewing them is not verifying them`;

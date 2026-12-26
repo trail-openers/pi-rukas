@@ -52,8 +52,7 @@ export const RUST_GOLDEN_ENV: readonly string[] = [
 /**
  * The stream a production reader is handed: the WHOLE stdout block, then the
  * WHOLE stderr block, joined the way the exec layer joins a failed gate's output
- * — `stdout + "\n" + stderr`, the same join
- * `work-driver-verify-develop-helpers.ts` asks before it extracts a tail.
+ * — `stdout + "\n" + stderr`.
  *
  * Keeping the two blocks separate above and the join here is the point: cargo
  * prints its per-target banners (`     Running unittests …`, `   Doc-tests …`) to

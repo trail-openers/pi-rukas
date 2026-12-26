@@ -17,7 +17,6 @@ import { prReadBackField } from "../lean-pr-read-back.ts";
 import { refusalFields } from "../lean-refusal-fields.ts";
 import { unpreparedFields } from "../lean-unprepared.ts";
 import { HANDOFF_CHANNELS } from "../work-driver-handoff-channel.ts";
-import { normaliseRelPath, pathProblem } from "./specify-path.ts";
 import { derivedSpecProblem } from "./state-derived-spec.ts";
 import { validatedDispatches } from "./state-dispatches.ts";
 import { buildRedRecord } from "./state-outcome-gates.ts";
@@ -34,30 +33,6 @@ import type { DispatchUsageRow } from "./step-budget.ts";
  * `test-lean-state-outcome.ts` pins the two equal.
  */
 export const REPORTING_STATES: readonly LeanState[] = ["handback", "decline"];
-
-/** A path is data here, not prose: refuse a key that would print as a heading. */
-const CONTROL_CHARS = /\p{Cc}/u;
-
-/**
- * Why a `frozen` key is not a path this run may hold tamper evidence for.
- *
- * A frozen key is looked up by exact string against the bytes at HEAD, so one that is
- * absolute, traverses, or differs from its normalised form can never match a real blob:
- * the record reads as evidence and compares unequal forever. A control character is refused
- * because the key is printed into a report verbatim — a `\n### heading` inside it is an
- * injection into the comment. The rules are `specify-path`'s own, plus the absolute and
- * non-normalised forms its callers reject earlier.
- *
- * Exported so a caller judges the same rule before it spends a runner on the entry.
- */
-export function frozenKeyProblem(key: string): string | undefined {
-  if (key === "") return "empty path";
-  if (CONTROL_CHARS.test(key)) return "path contains a control character";
-  if (key.startsWith("/") || key.startsWith("\\") || /^[a-zA-Z]:[\\/]/.test(key))
-    return "path is absolute";
-  if (normaliseRelPath(key) !== key) return "path is not in normalised git-relative form";
-  return pathProblem(key);
-}
 
 /**
  * A publish step's PR URL: https text, no whitespace, bounded in length.

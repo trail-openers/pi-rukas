@@ -80,36 +80,3 @@ export function compareAdversarialIdentity(
   }
   return { ok: true, patchId: adv.patchId };
 }
-
-/** What `compareReviewedHead` can say about two commits. */
-export type ReviewedHeadVerdict =
-  /** Same patch identity at both commits: the head moved only by taking main in. */
-  | { ok: true }
-  /** The patch identity differs: the branch changed content after the review. */
-  | { ok: false; cause: "patch-changed" };
-
-/**
- * The driver's rule (#1533, round-1 decision): given the OID the cycle's lens
- * review recorded, does the head still carry the reviewed patch identity?
- *
- * The caller supplies BOTH patch ids because it owns the network half: it
- * fetches the refs and computes the identity at the reviewed/verified commit
- * and at the commit the branch actually points at. Equal ids mean the only move
- * was merging the mainline in — the case patch identity exists to forgive, and
- * the reason a SHA comparison would have parked every cycle whose base moved.
- *
- * Pure, and deliberately so: no ledger, no git, no branch-name lookup, so the
- * rule is testable without either caller's machinery.
- */
-export function compareReviewedHead(
-  _reviewedHead: string,
-  reviewedPatchId: string,
-  currentPatchId: string,
-): ReviewedHeadVerdict {
-  // `_reviewedHead` is part of the signature for the same reason the guard's
-  // version names its branch: the refusal the caller renders quotes the OID, and
-  // a rule that took only the two ids could be handed a pair that has nothing to
-  // do with the commit it claims to describe. The caller resolved it from the
-  // lens row and passes it through unchanged.
-  return reviewedPatchId === currentPatchId ? { ok: true } : { ok: false, cause: "patch-changed" };
-}

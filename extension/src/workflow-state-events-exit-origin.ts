@@ -52,8 +52,3 @@ const KNOWN_EXIT_ORIGINS: readonly ExitOrigin[] = [
 type MissingOrigins = Exclude<ExitOrigin, (typeof KNOWN_EXIT_ORIGINS)[number]>;
 const _originExhaustive: [MissingOrigins] extends [never] ? true : MissingOrigins = true;
 void _originExhaustive;
-
-/** True for a value the schema accepts as an origin (the validator's check). */
-export function isKnownExitOrigin(value: unknown): value is ExitOrigin {
-  return (KNOWN_EXIT_ORIGINS as readonly unknown[]).includes(value);
-}

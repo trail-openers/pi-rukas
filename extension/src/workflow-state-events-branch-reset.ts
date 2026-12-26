@@ -2,7 +2,7 @@
  * /work workflow state — branch-reset event type.
  *
  * Issue #844 — the branch step's stale-branch reconciliation
- * (work-driver-branch-mechanized.ts) records, when a local branch of the
+ * records, when a local branch of the
  * resolved name is force-moved to the freshly-fetched base, BOTH the old
  * tip and the new one: the old SHA is the recovery handle (the operator
  * can `git checkout <oldSha>` to inspect the stale work) and the event is
