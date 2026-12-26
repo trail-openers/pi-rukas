@@ -103,17 +103,10 @@ export function lay(
     if (!snapshot.has(rel)) throw new Error(`attempt path was not captured: ${rel}`);
     return { rel, to: relativeTarget(root, rel) };
   });
-  // Deletions first, so a file that became a directory is out of the way of the paths inside it.
-  for (const { rel, to } of targets) {
-    if (snapshot.get(rel) !== null) continue;
-    parents(root, to, false);
-    rmSync(to, { recursive: true, force: true });
-  }
   // Preflight every existing ancestor before the first mkdir. The second pass checks again after
   // each creation, so a missing directory can never hide a link from the first pass.
-  const written = targets.filter(({ rel }) => snapshot.get(rel) !== null);
-  for (const { to } of written) parents(root, to, false);
-  for (const { rel, to } of written) {
+  for (const { to } of targets) parents(root, to, false);
+  for (const { rel, to } of targets) {
     parents(root, to, true);
     rmSync(to, { recursive: true, force: true });
     const one = snapshot.get(rel);

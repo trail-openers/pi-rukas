@@ -17,6 +17,7 @@
  * The sessions and the runs are `lean-direct-attempts-step.ts`; the readers of a run's log are
  * `lean-direct-attempts-ready.ts`.
  */
+import path from "node:path";
 import { globMatches, testLocationOf } from "./lean/config-test-location.ts";
 import { ROSTER_PATH_MAX_CHARS } from "./lean/state-outcome-maps.ts";
 
@@ -66,15 +67,40 @@ export interface AttemptSplit {
 }
 
 /** Files that a test runner or build tool reads by name, wherever they stand. */
-const RUNNER_CONFIG =
-  /^(conftest\.py|pytest\.ini|\.pytest\.ini|tox\.ini|setup\.(cfg|py)|pyproject\.toml|noxfile\.py|package\.json|(GNU)?[Mm]akefile|\.?[Jj]ustfile|Cargo\.toml|build\.rs|bunfig\.toml|deno\.jsonc?|tsconfig.*\.json|\..*rc(\.[a-z]+)?|.*\.config\.[a-z]+)$/;
+const RUNNER_CONFIG = new RegExp(
+  `^(${[
+    "conftest\\.py|\\.?pytest\\.(ini|toml)|tox\\.ini|setup\\.(cfg|py)|pyproject\\.toml|noxfile\\.py|sitecustomize\\.py",
+    "package\\.json|bunfig\\.toml|deno\\.jsonc?|tsconfig.*\\.json|\\..*rc(\\.[a-z]+)?|\\.rspec",
+    ".*\\.(config|conf|setup|workspace)\\.[a-z]+|phpunit\\.xml(\\.dist)?",
+    "(GNU)?[Mm]akefile|\\.?[Jj]ustfile|Rakefile|Taskfile\\.ya?ml|CMakeLists\\.txt",
+    "Cargo\\.toml|build\\.rs|go\\.(mod|work)|pom\\.xml|.*\\.gradle(\\.kts)?",
+  ].join("|")})$|(^|/)\\.cargo/config(\\.toml)?$`,
+);
 
-/** Whether a path steers the project's checks: a file one of its commands names, or runner configuration. */
+const bare = (p: string): string => p.replace(/\.[^./]+$/, "");
+
+/**
+ * Whether a path steers the project's checks: runner configuration, or a file one of its commands
+ * names. A command can name a file from another directory, without its extension or as a module, so
+ * a path that ENDS in the named one counts: too wide withholds a yes, too narrow gives a false one.
+ */
 export function steersChecks(commands: readonly string[]): (rel: string) => boolean {
-  const words = new Set(
-    commands.flatMap((c) => c.split(/[\s;&|()"'=]+/)).map((w) => w.replace(/^(\.\/)+/, "")),
-  );
-  return (rel) => words.has(rel) || RUNNER_CONFIG.test(rel.slice(rel.lastIndexOf("/") + 1));
+  const named = new Set<string>();
+  for (const command of commands) {
+    const words = command.split(/[\s;&|()"'`=]+/).filter((w) => w !== "");
+    for (const [i, word] of words.entries()) {
+      const module = words[i - 1] === "-m";
+      if (!module && !/[./]/.test(word)) continue;
+      const file = path.posix.normalize(word).replace(/^(\.\.?\/|\/)+/, "");
+      for (const name of [file, bare(file), word.replaceAll(".", "/")])
+        if (/\w/.test(name)) named.add(name);
+    }
+  }
+  const names = [...named].flatMap((n) => [n, `${n}/__main__`, `${n}/index`]);
+  return (rel) =>
+    RUNNER_CONFIG.test(rel.slice(rel.lastIndexOf("/") + 1)) ||
+    RUNNER_CONFIG.test(rel) ||
+    [rel, bare(rel)].some((p) => names.some((n) => p === n || p.endsWith(`/${n}`)));
 }
 
 /** Split an attempt's changed paths, classifying each path once. */

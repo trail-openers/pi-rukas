@@ -94,7 +94,27 @@ const head = "a".repeat(40);
     "a runnable setup-named test is still a test",
   );
   assert(!runnableTest({})("-test.py"), "an option-looking test path is not runnable");
-  const steers = steersChecks(["sh ./ci/roster.sh {report}", "cd web && npm test"]);
+  const steers = steersChecks([
+    "sh ./ci/roster.sh {report}",
+    "cd web && npm test && sh check.sh",
+    "python3 -m tools.roster {report}",
+    "node scripts/run-tests",
+    "sh ./a/../run.sh",
+    "python -m pytest -q tests/{file}",
+  ]);
+  assert(
+    [
+      "web/check.sh",
+      "tools/roster.py",
+      "tools/roster/__main__.py",
+      "scripts/run-tests.js",
+      "run.sh",
+      "jest.setup.js",
+      ".cargo/config.toml",
+      "vitest.workspace.ts",
+    ].every(steers) && !["tests/test_a.py", "src/test.ts", "src/roster.py"].some(steers),
+    "a script named from another directory, as a module or without its extension is recognised",
+  );
   assert(
     ["ci/roster.sh", "pyproject.toml", "web/package.json", "jest.config.ts", ".mocharc.json"].every(
       steers,

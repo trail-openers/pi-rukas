@@ -38,20 +38,13 @@ try {
   {
     const from = path.join(sandbox, "from");
     const to = path.join(sandbox, "to");
-    mkdirSync(path.join(from, "conf"), { recursive: true });
+    mkdirSync(from);
     mkdirSync(to);
-    writeFileSync(path.join(from, "conf/a.txt"), "a\n");
     writeFileSync(path.join(from, "__init__.py"), "");
-    writeFileSync(path.join(to, "conf"), "was a file\n");
-    const paths = ["__init__.py", "conf/a.txt"];
-    const read = readSnapshot(from, paths, new CaptureBudget());
+    const read = readSnapshot(from, ["__init__.py"], new CaptureBudget());
     assert(read.problem === undefined, "an empty file is captured, not a refusal");
-    lay(new Map([...(read.snapshot ?? []), ["conf", null]]), to, [...paths, "conf"]);
-    assert(
-      readFileSync(path.join(to, "conf/a.txt"), "utf8") === "a\n" &&
-        readFileSync(path.join(to, "__init__.py")).length === 0,
-      "a file that became a directory is laid, and so is an empty file",
-    );
+    lay(read.snapshot ?? new Map(), to, ["__init__.py"]);
+    assert(readFileSync(path.join(to, "__init__.py")).length === 0, "and an empty file is laid");
   }
   const captured = readSnapshot(
     tree,
