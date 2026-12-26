@@ -147,7 +147,7 @@ function classify(
       report.removed.push({ path: rel, why: `not captured: ${budget.why}` });
       continue;
     }
-    const one = readOneDescriptor(path.join(wt, rel));
+    const one = readOneDescriptor(path.join(wt, rel), { empty: true });
     if ("why" in one) {
       report.removed.push({ path: rel, why: one.why });
       continue;

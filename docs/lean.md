@@ -401,6 +401,9 @@ or `ready` refuses the run.
     A custom `store.dir` or `CARGO_TARGET_DIR` moves that file; the path is
     the operator's to check against their nextest version. The base leg runs in a
     fresh checkout, so it pays a cold build unless the target dir is shared.
+- **`lean.direct`** — optional; the one value is `"attempts"`, and anything else is
+  refused at load. Absent, the `direct` step is one developer session. With it, the
+  step is [independent attempts](#independent-attempts).
 - **`lean.protectedPaths`** — an array of repo-relative **gitignore-style globs**
   naming the paths *your* project will not let a child's edit survive. The lean
   folds already revert edits to a fixed built-in list (`.pi/`, `.github/`,
@@ -742,6 +745,69 @@ holder this process can **prove dead** is reclaimed; a live, foreign,
 unjudgeable or unreadable owner all refuse rather than risk driving one issue
 twice. A refusal is `LeanLockError`, which is what the
 headless verb maps to exit 40.
+
+## Independent attempts
+
+With `lean.direct: "attempts"` the `direct` step runs three plain sessions in parallel.
+Each gets the ticket and the code at the run's base in a tree of its own, is told
+nothing of the others, and is asked for the change and tests for it. After that no
+model is asked anything:
+
+1. Each attempt's changed paths are split into test-side paths and the rest (by
+   `verify.testDir`, `testDirs` and `testGlob`, or by name where those are not set).
+   Rename detection is disabled for the path reads, so a rename is a deletion plus an
+   addition and the deleted side cannot disappear from the record.
+2. Every runnable test file is run with `verify.test`, one file at a time and never
+   through a shell. `green` continues, `red` is a failure, and `unclear` or `infra` is
+   an error. Every file is attempted unless the deadline stops the cross-check: an error
+   makes the whole cell an error, otherwise any red makes it a failure. A test set is
+   **sound** when it passes on its author's change and fails at the base.
+3. A cell for attempt A's tests on attempt B's change lays B's complete snapshot first:
+   both B's non-test and test-side paths, including deletions. A's tests are laid on top.
+   Thus a test-side file added by B can break A's tests instead of being invisible to
+   the cross-check. A change **agrees** only when at least two other attempts left a
+   sound set and it passes all of them; an unreadable cell is not a pass or a failure.
+4. The attempt that passes the most sound sets of the others is committed with its own
+   tests and published as a draft; a tie goes to the lowest number. The commit must contain
+   exactly the pick's captured paths, bytes and executable bits; a missing, extra or
+   different path prevents a `yes` verdict. The run tree is reset to the attempt's base
+   before the pick is laid, and no directory is created through a symbolic-link ancestor.
+
+A pick that adds, changes or deletes a test-side file that is not itself a runnable test
+(a helper, conftest, fixture or snapshot), a file one of the `verify` commands names, or
+runner configuration (`pyproject.toml`, `package.json`, `*.config.*` and the like) records a `supportFiles`
+count and a printable `supportPaths` list, because such a file can change what the
+project's own tests check. The count withholds `yes` and names the paths. Each attempt row also records `errors`: how many of the other sound sets
+could not be run on that attempt's change. Those counts appear in the hand-back lines
+and in each headless attempt row; cell errors are traced with their cause.
+
+The run goes `publish` → `ci` → `handback`: there is no review step, and it never
+merges, whatever `autoMerge` says. It ends with a **ready verdict**, in the hand-back
+comment and in the headless result as `issues[].ready`
+(`verdict`, `reasons`, `pick`, `attempts`):
+
+| Verdict | When |
+|---|---|
+| `yes` | the rows independently establish agreement (the pick has no failures, passes every other sound set, and at least two such sets exist), the published change equals the pick's captured bytes, no support file needs disclosure, no project test that passed at the base fails, no edited existing test's base version is reported red at the head, CI is green on that exact head, and no path a person has to merge changed |
+| `no` | every session ran and no attempt left a change, or a project test, an actual red CI check or a person-path check was observed and failed |
+| `could not verify` | a part could not run or a record is inconsistent: fewer than two other sound sets, no usable `verify.test`, an unclear/infra cell, a session or capture could not run, the deadline left no room, support paths changed, the commit differs from the pick, an edited test's base version is red at the head, the gate is not bound to the delivered head, or CI did not run |
+
+A CI `red` caused only by no configured full verify tier or by the forge reporting no
+checks retains kind `red` for routing, but carries `ciNotRun: true`. Attempt readiness
+therefore says **could not verify** with that CI step's reason, not `no: CI is red`.
+The gate is used only when the direct step delivered the same head that the gate
+verified; CI is used only from a step after the newest direct step.
+
+**Known limits.** A script that only another script or `.pi/verify-cmd` calls (or that a
+command reaches through a directory or a wildcard) is not recognised as steering the checks,
+and the list of runner configuration names cannot be complete; list such files in
+`lean.protectedPaths`. An attempt that replaces a file with a directory of the same name
+ends as `could not verify`. A base failure caused by a missing non-test file still counts as
+a failure at the base when the runner names the test file. An unedited project test that
+becomes skipped is not noticed by this comparison.
+
+The PR body states the verdict as it stood at publication, before CI had run. The trees
+are separate, but they are not a security boundary between the sessions.
 
 ## What you get back
 

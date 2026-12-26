@@ -60,7 +60,7 @@ function assert(cond: boolean, msg: string): void {
   const r = await run({});
   assert(r.outcome?.kind === "red", `(b) no full tier -> red (${JSON.stringify(r.outcome ?? r.threw?.message)})`);
   assert(
-    (r.outcome?.reason ?? "").includes("no full verify tier"),
+    (r.outcome?.reason ?? "").includes("no full verify tier") && r.outcome?.ciNotRun === true,
     `(b) the red names the missing full tier (${r.outcome?.reason})`,
   );
   assert(
@@ -84,7 +84,10 @@ function assert(cond: boolean, msg: string): void {
 {
   const r = await run({ full: "true", checks: [{ name: "test", bucket: "fail" }] });
   assert(r.outcome?.kind === "red", `(d) a failing check -> red (${JSON.stringify(r.outcome)})`);
-  assert((r.outcome?.reason ?? "").includes("test"), "(d) the red names the failing check");
+  assert(
+    (r.outcome?.reason ?? "").includes("test") && r.outcome?.ciNotRun === undefined,
+    "(d) the red names the failing check and is not marked ciNotRun",
+  );
   assert(!r.cmds.includes("true"), "(d) the tier was not run over a red CI");
 }
 
@@ -105,7 +108,9 @@ function assert(cond: boolean, msg: string): void {
     ],
   });
   assert(
-    none.outcome?.kind === "red" && (none.outcome.reason ?? "").startsWith("no checks reported"),
+    none.outcome?.kind === "red" &&
+      (none.outcome.reason ?? "").startsWith("no checks reported") &&
+      none.outcome.ciNotRun === true,
     `(e) an empty board is a red that says so, not an unreadable forge (${none.outcome?.reason ?? none.threw?.message})`,
   );
 }

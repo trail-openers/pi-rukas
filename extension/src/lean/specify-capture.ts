@@ -89,7 +89,7 @@ type OneRead = { bytes: Buffer; exec: boolean } | { why: string };
  * the step family: a refusal is a verdict on the child's file (the caller drops it and says why), never an
  * exception.
  */
-export function readOneDescriptor(abs: string): OneRead {
+export function readOneDescriptor(abs: string, opts: { empty?: boolean } = {}): OneRead {
   let fd: number;
   try {
     fd = openSync(abs, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
@@ -107,8 +107,8 @@ export function readOneDescriptor(abs: string): OneRead {
     if (first.nlink !== 1)
       return { why: `has ${first.nlink} hard links — not a file of this worktree` };
     // Zero bytes is never a test: a frozen empty file hashes to the empty digest and passes as a test that
-    // tests nothing.
-    if (first.size === 0) return { why: "is empty" };
+    // tests nothing. A build may keep one (`empty`): a package marker is an empty file by convention.
+    if (first.size === 0 && opts.empty !== true) return { why: "is empty" };
     if (first.size > MAX_CAPTURE_BYTES)
       return { why: `is ${first.size} bytes, over the ${MAX_CAPTURE_BYTES}-byte capture ceiling` };
 
