@@ -2,13 +2,9 @@
  * lens-test-path — is the code a finding cites a test file?
  *
  * The one predicate the severity cap asks before it caps. It is lens-specific
- * on purpose: neither existing test-path predicate is this question.
- * `work-driver-plan-paths.ts`'s `isTestPath` is the write-fence/coupling notion
- * (TS-centric basenames, no directory segments, and its jsdoc scopes it to that
- * role), and the plan-time "should this fence have
- * been written" question and its jsdoc explicitly declines a wider role. A cap
- * that borrowed either would change the behaviour of a fence or a planner as a
- * side effect of calibrating a severity.
+ * on purpose: a cap that borrowed a write-fence or planner notion of "test path"
+ * would change the behaviour of that fence or planner as a side effect of
+ * calibrating a severity.
  *
  * The shape: a directory segment of `tests`/`test`/`smoke-tests`/`__tests__`,
  * or a basename of `test_*`, `*_test`, `*.test`, `*.spec` with a test-capable

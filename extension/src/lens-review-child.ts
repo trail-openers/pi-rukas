@@ -94,7 +94,7 @@ export async function runLensChild(opts: {
   const skillPath = path.join(skillsDir, lens.skill);
   // #872 — executed evidence the skill exists BEFORE spending a spawn on it.
   // `statSync` follows symlinks (the real skills dir holds symlinks into the
-  // repo's skill/ per install.sh), so a dangling symlink throws ENOENT and
+  // repo's skill/ per pi install), so a dangling symlink throws ENOENT and
   // counts as missing. A missing skill is a setup failure, not a transient
   // one — spawning 4x would just burn timeouts on the same dead path.
   try {

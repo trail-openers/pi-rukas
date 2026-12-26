@@ -24,9 +24,8 @@
 # The ✗ line-start anchor is the one shared, pinned filter rule (see the
 # header of verify-loop.sh); the rest of this file is implementation-local.
 #
-# The `…and <m> more` collapse and the 780-char budget exist because the
-# driver's extractAttributedTail window is 800 chars at its tightest call site;
-# the sizing rationale lives with the call sites in work-driver-exec-error.ts.
+# The `…and <m> more` collapse and the 780-char budget keep the line inside an
+# 800-char evidence tail.
 
 # emit_tally <pass-count> <fail-count> — the pass/fail line, the one emitter
 # for both digest paths (failure and all-pass).
@@ -161,9 +160,8 @@ report_results() {
   fi
 
   echo "$summary"
-  # #827 — repeat each failing test's `✗` lines AFTER the summary. WHY: the
-  # driver's marker-anchored tail window (extractAttributedTail in
-  # work-driver-exec-error.ts, maxLen=800 — the smallest of its call sites)
+  # #827 — repeat each failing test's `✗` lines AFTER the summary. WHY: a
+  # marker-anchored tail window of 800 chars
   # keeps only what comes at/after the LAST `FAILED:` marker, so with per-test
   # output first and the summary last, a failing test's real `✗` assertion
   # lines sat thousands of chars BEFORE the summary and were elided out of

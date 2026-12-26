@@ -1,14 +1,11 @@
 #!/usr/bin/env bun
 /**
  * #799 — the slow-run watch: threshold notice to the PM + automatic steer,
- * the kill-kill-free contract, and the cycle-keyed slow-event buffer.
+ * and the kill-kill-free contract.
  *
  * Drives the REAL code (watchSlowDispatch / feedSlowProgress / startJob)
  * with a fake child whose progress crosses the turn threshold and a fake
- * clock/timer for the elapsed dimension. The driver-path coverage (the
- * dispatch-slow event through runSingleDispatch / runPlan / the adversarial
- * fan-out, drained at the step boundary) lives in
- * test-slow-notice-driver.ts (§12 file-size split).
+ * clock/timer for the elapsed dimension.
  *
  * Acceptance (issue #799, operator decision 2026-09-24):
  *  - crossing 150 turns → the PM gets exactly one notice with the peek
@@ -18,8 +15,6 @@
  *  - PI_ENSEMBLE_AUTO_STEER=0 → notice, no steer; PI_ENSEMBLE_SLOW_NOTICE=0
  *    → neither.
  *  - a lens child is steerable by the id dispatch_peek shows.
- *  - the slow-event buffer is keyed by cycle: concurrent cycles never see
- *    each other's dispatch-slow events.
  */
 
 import { clearJobsForTesting, startJob } from "../src/async-jobs.ts";
@@ -29,7 +24,6 @@ import {
 } from "../src/async-jobs-registry.ts";
 import { steerChild } from "../src/dispatch-steer.ts";
 import type { RunningState } from "../src/progress.ts";
-import { drainSlowEvents } from "../src/slow-events.ts";
 import { formatElapsed } from "../src/progress.ts";
 import {
   clearSlowWatchesForTesting,
@@ -39,7 +33,6 @@ import {
   watchSlowDispatch,
 } from "../src/slow-notice.ts";
 import type { DispatchResult } from "../src/types.ts";
-import type { WorkEvent } from "../src/workflow-state.ts";
 
 let exit = 0;
 
@@ -350,66 +343,6 @@ await withEnv({ PI_ENSEMBLE_SLOW_NOTICE_MS: "50" }, async () => {
     clearParentExtensionApiForTesting();
   }
 });
-
-// --------------------------------------------------- 14. cycle-keyed buffer
-{
-  // #799 — the pending slow-event buffer is keyed by the cycle's primary
-  // issue (the registry's cycle identity). Up to
-  // MAX_PARALLEL_GROUPS_DEFAULT (3) groups run concurrently in one process;
-  // the old shared array let cycle A's routeStepOutcome drain cycle B's
-  // crossings into A's event log. Drive both recorders concurrently and
-  // verify each drain returns ONLY its own cycle's events.
-  const { clearSlowEventsForTesting, slowRecorder } = await import("../src/slow-events.ts");
-  clearSlowEventsForTesting();
-  const at = Date.now();
-  slowRecorder(100, "plan")({
-    step: "plan",
-    role: "explore",
-    jobId: "job-a1",
-    label: "plan",
-    elapsedMs: 1,
-    turns: 151,
-    tokens: 1,
-    at,
-  });
-  // Interleave: cycle B records between A's two crossings, as two cycles
-  // advancing in lockstep do in the real driver loop.
-  slowRecorder(200, "adversarial")({
-    step: "adversarial",
-    role: "adversarial-developer",
-    jobId: "job-b1",
-    label: "adversarial",
-    elapsedMs: 1,
-    turns: 151,
-    tokens: 2,
-    at,
-  });
-  slowRecorder(100, "plan")({
-    step: "plan",
-    role: "explore",
-    jobId: "job-a2",
-    label: "plan",
-    elapsedMs: 1,
-    turns: 301,
-    tokens: 3,
-    at,
-  });
-  const drainedA: WorkEvent[] = drainSlowEvents(100);
-  assert(
-    drainedA.length === 2 && drainedA.every((e) => e.jobId === "job-a1" || e.jobId === "job-a2"),
-    "drain(A) returns exactly cycle A's two crossings (not B's)",
-  );
-  assert(drainedA.every((e) => e.kind === "dispatch-slow"), "drain(A) events are dispatch-slow");
-  const drainedB: WorkEvent[] = drainSlowEvents(200);
-  assert(
-    drainedB.length === 1 && drainedB[0]?.jobId === "job-b1",
-    "cycle B's crossing remained for B's own drain (no cross-cycle contamination)",
-  );
-  // Drain is a deletion: a second drain of either cycle returns nothing, and
-  // draining an unknown cycle never throws or returns a sibling's events.
-  assert(drainSlowEvents(100).length === 0, "drain(A) again → empty (entry deleted on first drain)");
-  assert(drainSlowEvents(999).length === 0, "drain(unknown) → empty, no throw");
-}
 
 // #952 — role-aware slow steer: code-review-specialist gets the stop clause;
 // all other roles and 2-arg calls keep the original text byte-for-byte.

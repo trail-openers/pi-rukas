@@ -181,8 +181,8 @@ export function reviewerScratchHomeEnv(
   // pi-rukas's name for the same tree, read by the transcript path, the findings
   // store and extension forwarding.
   out.PI_AGENT_DIR = env.PI_AGENT_DIR ?? path.join(homedir(), ".pi", "agent");
-  out.PI_ENSEMBLE_SKILLS_DIR =
-    env.PI_ENSEMBLE_SKILLS_DIR ?? path.join(homedir(), ".pi", "agent", "skills");
+  // Unset stays unset: the default is the package's own tree, not a `HOME` path.
+  if (env.PI_ENSEMBLE_SKILLS_DIR) out.PI_ENSEMBLE_SKILLS_DIR = env.PI_ENSEMBLE_SKILLS_DIR;
   out.VIPUNE_DATABASE_PATH =
     env.VIPUNE_DATABASE_PATH ?? path.join(homedir(), ".vipune", "memories.db");
   return out;

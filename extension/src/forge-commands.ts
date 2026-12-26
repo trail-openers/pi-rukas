@@ -197,11 +197,6 @@ function ciId(id: number, what: string): number {
   return id;
 }
 
-/** Watch a GitHub Actions run (the CLI does the polling). */
-export function ciWatchCmd(runId: number): string {
-  return `gh run watch ${ciId(runId, "run id")}`;
-}
-
 /**
  * Fetch one GitLab pipeline by id (the GitLab watch is a 30s polling loop;
  * this is one iteration of it). `:id` is the *project* id — glab expands it.

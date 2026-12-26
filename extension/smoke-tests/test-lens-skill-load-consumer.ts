@@ -392,7 +392,7 @@ const FINDING_CALL = {
 
 // (J) The symlinked skills dir, end to end: the driver passes the symlink and
 // the child read through it. Blocked here would be the round-2 bug in
-// production — install.sh symlinks skill/* into the skills dir.
+// production — pi install symlinks skill/* into the skills dir.
 {
   const symRoot = mkdtempSync(path.join(os.tmpdir(), "lens1530-sym-child-"));
   const realSkills = path.join(symRoot, "real");
@@ -420,7 +420,7 @@ const FINDING_CALL = {
   });
   const r = await runChild(linkedSkills);
   // Why this case must not warn (the point of the whole shadow decision): the
-  // real install.sh tree has NO symlink at the skills-dir level — it puts real
+  // real pi install tree has NO symlink at the skills-dir level — it puts real
   // `SKILL.md` files in real dirs under `$TMPDIR`-style paths, and on macOS
   // `/var` → `/private/var` is a symlink. A check that canonicalised the
   // CHILD's path (the pre-round-3 shape) turned every honest child into a

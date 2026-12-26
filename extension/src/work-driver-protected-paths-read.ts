@@ -52,14 +52,6 @@ import { errText } from "./protected-paths-text.ts";
 import type { DriverContext } from "./work-driver-context.ts";
 
 /**
- * Byte ceiling on the uncommitted read. An overflow must reject, not truncate
- * silently, and `-uall` is the one that can genuinely reach it: it lists every
- * untracked file in the worktree, one token each, so a worktree the developer
- * filled with build output is a real (if unwelcome) shape.
- */
-export const PROTECTED_READ_MAX_BUFFER = 64 * 1024 * 1024;
-
-/**
  * Byte ceiling on the committed read. Separate from and smaller than the status
  * read's: this one reads NUL-separated name-status records for commits ahead of
  * the base, bounded by what a developer can plausibly commit in one cycle.
@@ -170,13 +162,6 @@ export interface Unreadable {
   ok: false;
   unreadable: string;
 }
-
-/**
- * The uncommitted change set: every path plus the rename sides, together.
- * Discriminated on `ok` — a caller that forgets to narrow gets a compile error
- * rather than `undefined` out of `paths`.
- */
-export type StatusRead = { ok: true; paths: string[] } | Unreadable;
 
 /**
  * The committed change set: the parsed `diff -z --name-status` records. The

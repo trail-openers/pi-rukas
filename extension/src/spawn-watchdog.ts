@@ -40,7 +40,6 @@ import type { SteerSource } from "./dispatch-steer.ts";
 import type { RunningState } from "./progress.ts";
 import type { RoleName } from "./roles.ts";
 import { type CapSession, createCapSession } from "./spawn-caps.ts";
-import { killProcessTree } from "./spawn-kill.ts";
 import { capKillGraceMs } from "./spawn-support.ts";
 
 /**
@@ -189,50 +188,6 @@ export function armCapSession(
     boundArmed: session.boundArmed,
     budgetProgressActive: () => session.budgetProgressActive?.() === true,
   });
-}
-
-/**
- * The wall-clock backstop: always armed, always capped. A stalled child without
- * a timeout hangs the parent indefinitely (observed in the wild: overnight
- * stuck session). The backstop only catches runaway loops; the inactivity
- * watchdog in spawn.ts is what detects true hangs, and it does so without a
- * view on how fast the child's model happens to be.
- *
- * Sets the `timedOut` flag BEFORE the kill so the report tail can attribute the
- * death, then group-kills: SIGTERM, then SIGKILL if the tree ignores SIGTERM
- * (#1024).
- */
-export function armWallClockBackstop(child: ChildProcess, flags: KillFlags, timeoutMs: number) {
-  return setTimeout(() => {
-    flags.setTimedOut(true);
-    // Group kill: SIGTERM, then SIGKILL if the tree ignores SIGTERM (#1024).
-    killProcessTree(child);
-  }, timeoutMs);
-}
-
-/**
- * Propagate Pi's user-cancel (Esc) signal: kill the child so the tool
- * execute promise resolves and Pi un-stuck immediately.
- *
- * Returns the detach half of the caller's `finally` block. An already-aborted
- * signal kills immediately, matching the pre-extraction inline arm.
- */
-export function armAbortSignal(
-  child: ChildProcess,
-  flags: KillFlags,
-  signal: AbortSignal | undefined,
-): () => void {
-  if (!signal) return () => undefined;
-  const onAbort = () => {
-    flags.setAborted(true);
-    killProcessTree(child);
-  };
-  if (signal.aborted) {
-    onAbort();
-  } else {
-    signal.addEventListener("abort", onAbort, { once: true });
-  }
-  return () => signal.removeEventListener("abort", onAbort);
 }
 
 /**

@@ -74,14 +74,13 @@ import { renameSync, rmSync, writeFileSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { type EmitSink, emitPersisted } from "./work-state-emit.ts";
-import type { InterruptReason, WorkEvent, WorkStep } from "./workflow-state-events.ts";
+import type { InterruptReason, WorkStep } from "./workflow-state-events.ts";
 import { WORK_STATE_SCHEMA_VERSION, type WorkState } from "./workflow-state-schema.ts";
-import { appendEvent, detectInconsistencies, initialState } from "./workflow-state-update.ts";
+import { appendEvent, initialState } from "./workflow-state-update.ts";
 
 export type {
   WorkStep,
   WorkEvent,
-  WorkEventKind,
   CommitPrFallbackCause,
   DispatchSlowEvent,
 } from "./workflow-state-events.ts";
@@ -93,15 +92,9 @@ export type {
 export type { CommitPrRootState } from "./workflow-state-schema.ts";
 export type { CapEvidence, CapedPartialState } from "./workflow-state-schema.ts";
 export type { PipelineState, WorkState } from "./workflow-state-schema.ts";
-export { TERMINAL_STATUSES, isTerminalState } from "./workflow-state-schema.ts";
 export type { InterruptReason } from "./workflow-state-events.ts";
-export { isProviderPark } from "./workflow-state-events-interrupted.ts";
-export {
-  filesPresentFromConsolidation,
-  missingWorkstreamsFromConsolidation,
-  WORK_STEPS,
-} from "./workflow-state-schema.ts";
-export { appendEvent, detectInconsistencies, initialState } from "./workflow-state-update.ts";
+export { WORK_STEPS } from "./workflow-state-schema.ts";
+export { appendEvent, initialState } from "./workflow-state-update.ts";
 /**
  * Resolve the project-local state directory. We anchor on `cwd` rather than
  * the worktree path because state must live at the project root so
@@ -119,11 +112,6 @@ export function workStateDir(repoRoot: string): string {
 /** Resolve the state file path for an issue. */
 export function workStateFile(repoRoot: string, issue: number): string {
   return path.join(workStateDir(repoRoot), `${issue}.json`);
-}
-
-/** Resolve the claim-check artifact path for a dispatch. */
-export function dispatchArtifactPath(repoRoot: string, issue: number, dispatchId: string): string {
-  return path.join(workStateDir(repoRoot), String(issue), `${dispatchId}.txt`);
 }
 
 /**
@@ -172,33 +160,6 @@ function assertSchemaVersion(raw: Record<string, unknown>, file: string): WorkSt
  * land after a newer one and the emit watermark sees persists in call order.
  */
 const writeChains = new Map<string, Promise<void>>();
-
-/**
- * Await every write queued for one state file — including writes queued while this
- * call was in flight — and return once its queue is empty.
- *
- * The queue is per-file and private, so a caller outside it has no handle on a write
- * it merely *triggered*: the verify heartbeat's pump calls its registered callback
- * with `void beat().catch(…)`, which hands a test nothing to await. Polling the file
- * is not a substitute — a write queued moments ago is not yet ATTACHED to the chain,
- * and an idle file looks identical to a write about to arrive — so only the queue
- * that orders the write can say it has landed. `tick` is the caller's yield; it runs
- * between rounds so a write queued during the await attaches before the next look.
- */
-export async function drainStateWrites(
-  repoRoot: string,
-  issue: number,
-  tick: () => Promise<void>,
-  rounds = 200,
-): Promise<void> {
-  const file = workStateFile(repoRoot, issue);
-  for (let round = 0; round < rounds; round++) {
-    const chain = writeChains.get(file);
-    if (chain === undefined) return;
-    await chain;
-    await tick();
-  }
-}
 
 function enqueue<T>(file: string, task: () => Promise<T>): Promise<T> {
   const prev = writeChains.get(file) ?? Promise.resolve();
@@ -275,47 +236,6 @@ export async function persistCycle(
   return snapshot;
 }
 
-/**
- * Append events to the CURRENTLY PERSISTED log inside the file's write slot,
- * the read-modify-write shape `markInterrupted` uses for the same reason: a
- * caller's in-memory snapshot can predate writes that landed since it was
- * taken, and `persistCycle` of that snapshot rewrites the whole file and rolls
- * them back. The events are appended at write time, so whatever is on disk
- * first always keeps its entries and the new ones land after them.
- *
- * The one caller is the verify gate's heartbeat: its beat fires on a timer while
- * the driver keeps persisting between beats, so the beat is the writer in this
- * codebase that most needs the append rather than the rewrite. It shares the
- * file's `enqueue` slot with every other write, so no beat can interleave with a
- * driver persist; an in-flight write that outlives the beat's stop() is still
- * safe for the same reason.
- *
- * Returns undefined when no state file exists (a cycle that persisted nothing
- * yet has no log to append to — a beat then writes nothing).
- */
-export function appendBeat(
-  repoRoot: string,
-  issue: number,
-  sink: EmitSink,
-  signal: AbortSignal | undefined,
-  ...events: WorkEvent[]
-): Promise<WorkState | undefined> {
-  const file = workStateFile(repoRoot, issue);
-  return enqueue(file, async () => {
-    const state = await readState(repoRoot, issue);
-    if (!state) return undefined;
-    // The same abort rule `persistCycle` enforces: a snapshot that still reads
-    // `running` on a fired signal is written as `interrupted` with its interrupt
-    // event, so a late beat can never write a dead cycle back to `running`.
-    // `applyInterrupt` is a no-op on a log that already ends on that interrupt.
-    const snapshot =
-      signal?.aborted === true
-        ? applyInterrupt(state, interruptReasonOf(signal), Date.now())
-        : state;
-    return writeSnapshot(file, appendEvent(snapshot, ...events), sink);
-  });
-}
-
 /** The interrupt reason an aborted cycle signal carries (`timeout`, else `signal`). */
 export function interruptReasonOf(signal: AbortSignal): InterruptReason {
   return signal.reason === "timeout" ? "timeout" : "signal";
@@ -367,31 +287,6 @@ export function applyInterrupt(
 }
 
 /**
- * #1243 — park a cycle whose step died of the model ENDPOINT, once its handoff
- * was delivered.
- *
- * A `handoff` status is TERMINAL: `runWorkDriverInner` refuses to re-enter it
- * without `--restart`, which wipes the state file and rebuilds steps that are
- * all still there to resume from. That is the wrong shape for a park the
- * endpoint caused — nothing in the cycle's code was judged, there is no defect
- * for a person to inspect, and the whole point of the `provider-unavailable`
- * cap is that the caller re-queues it when the endpoint answers again. So the
- * park reuses the one status the driver already re-enters without a fight:
- * `interrupted`, with reason `provider` and the halted step named.
- *
- * Every property that made `handoff` the right status is kept: the event log
- * ends on the same `cap-hit` it did before (this appends nothing when the log
- * already ends on an interrupted event, and the caller persists AFTER the
- * handoff wrote its record), the handoff comment and label are already out, and
- * the host's exit code is unchanged (see `headless/exit-code.ts`, which maps
- * `interrupted` + this reason to `EXIT.handoff`). What changes is only that
- * `/work N` re-enters at the halted step instead of refusing.
- */
-export function parkProviderInterrupt(state: WorkState, step: WorkStep, at: number): WorkState {
-  return applyInterrupt(state, "provider", at, step);
-}
-
-/**
  * S4a (#1162) — record an interrupt (SIGTERM / SIGINT) on disk. This is the
  * fallback for a driver that can no longer persist its own interrupt (the
  * process is exiting): the live driver normally checks its AbortSignal at a
@@ -402,8 +297,6 @@ export function parkProviderInterrupt(state: WorkState, step: WorkStep, at: numb
  * (`merged`, `handoff`, `aborted`) is never rewritten, and an already
  * `interrupted` cycle gets no second event. Returns the state as it stands
  * when nothing was written; undefined when no state file exists.
- *
- * Re-entry resumes the cycle (see reenterInterrupted in work-driver-resume.ts).
  */
 export function markInterrupted(
   repoRoot: string,
@@ -448,22 +341,4 @@ export function writeStateSync(repoRoot: string, state: WorkState): void {
     }
     throw err;
   }
-}
-
-/**
- * Persist a claim-check artifact (large subagent output) and return the
- * path. Used by the driver when a dispatch result's `text` exceeds a
- * threshold — keeping the state file small lets the driver stay fast on
- * reads.
- */
-export async function writeDispatchArtifact(
-  repoRoot: string,
-  issue: number,
-  dispatchId: string,
-  body: string,
-): Promise<string> {
-  const file = dispatchArtifactPath(repoRoot, issue, dispatchId);
-  await fs.mkdir(path.dirname(file), { recursive: true });
-  await fs.writeFile(file, body, "utf8");
-  return file;
 }

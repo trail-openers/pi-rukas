@@ -71,7 +71,7 @@ export type VerifyTier = "full" | "fast" | "full-second-tier";
  * holds — a hand-typed target is how a duration gets attributed to the wrong
  * tree, which is worse than no duration at all.
  */
-export type VerifyTarget =
+type VerifyTarget =
   /** One workstream's own worktree — the per-worktree leg of the develop gate. */
   | { kind: "worktree"; id: string; path: string }
   /** The consolidated probe the develop gate builds at repoRoot, or the
@@ -79,7 +79,7 @@ export type VerifyTarget =
   | { kind: "consolidated" };
 
 /** The verdict of one gate run. */
-export type VerifyStatus = "success" | "failure" | "skipped" | "timeout";
+type VerifyStatus = "success" | "failure" | "skipped" | "timeout";
 
 /**
  * The gate is about to execute the project's verify command.
@@ -134,7 +134,7 @@ export type VerifyStartedEvent = {
  * completion says so, and a fast `develop` is explained from the log rather
  * than inferred from a missing run.
  */
-export type VerifyCompletedEvent = {
+type VerifyCompletedEvent = {
   kind: "verify-completed";
   at: number;
   /** The step whose gate ran — matches its `verify-started`. */
@@ -185,9 +185,7 @@ export type VerifyCompletedEvent = {
  * bracket owns. Each beat is a separate event with its own `at`, so the emit
  * watermark (`index|kind|at`) treats repeated beats as the distinct events
  * they are. Beats are progress, not verdicts: no reader may infer a result,
- * or the run's end, from one, and `pendingVerifyRun` deliberately does not
- * know this kind — a beat does not close a run any more than its absence
- * opens one.
+ * or the run's end, from one.
  */
 export type VerifyHeartbeatEvent = {
   kind: "verify-heartbeat";
@@ -202,87 +200,3 @@ export type VerifyHeartbeatEvent = {
 
 /** The verify-run event kinds, referenced by name in the composed union's doc. */
 export type VerifyRunEventFragment = VerifyStartedEvent | VerifyCompletedEvent;
-
-/** The arguments both halves of the pair share — the identity a reader joins them on. */
-export type VerifyRunArgs = {
-  step: WorkStep;
-  command: string;
-  target: VerifyTarget;
-  /** The commit whose content the run judged — see `VerifyStartedEvent.commit`. */
-  commit?: string;
-  /** The tree object id the probe proved — see `VerifyStartedEvent.tree`. */
-  tree?: string;
-  tier?: VerifyTier;
-  retried?: boolean;
-};
-
-/**
- * Build the pair for one executed run, given the run's outcome.
- *
- * A factory (rather than two literals at each emit site) so a `started` and
- * its `completed` can never disagree on `step`, `command`, `target`, `tier`,
- * `retried`, `commit` or `tree` — the fields a reader matches them on, the
- * last two bound once from the probe's proof so a commit made during the run
- * cannot retag its result — and so the optional fields stay ABSENT rather than
- * `undefined`-present, which is what lets a pre-#1415 reader and a post-#1415
- * reader render the same object byte-for-byte. `ms` is supplied by the caller
- * that timed the exec.
- */
-export function makeVerifyRunEvents(
-  args: VerifyRunArgs & {
-    status: VerifyStatus;
-    ms?: number;
-    reused?: boolean;
-    evidenceTail?: string;
-  },
-): { started: VerifyStartedEvent; completed: VerifyCompletedEvent } {
-  const at = Date.now();
-  const shared = {
-    step: args.step,
-    command: args.command,
-    target: args.target,
-    ...(args.commit !== undefined ? { commit: args.commit } : {}),
-    ...(args.tree !== undefined ? { tree: args.tree } : {}),
-    ...(args.tier !== undefined ? { tier: args.tier } : {}),
-    ...(args.retried === true ? { retried: true } : {}),
-  };
-  return {
-    started: { kind: "verify-started", at, ...shared },
-    completed: {
-      kind: "verify-completed",
-      at,
-      ...shared,
-      status: args.status,
-      ok: args.status === "success",
-      ...(args.ms !== undefined ? { ms: args.ms } : {}),
-      ...(args.reused === true ? { reused: true } : {}),
-      ...(args.evidenceTail !== undefined ? { evidenceTail: args.evidenceTail } : {}),
-    },
-  };
-}
-
-/** The basename a console or status line shows for one target. */
-export function verifyTargetLabel(target: VerifyTarget): string {
-  return target.kind === "worktree" ? (target.path.split("/").pop() ?? target.id) : "consolidated";
-}
-
-/**
- * The `verify-started` awaiting its `verify-completed`, if any — a gate the
- * cycle died inside. `appendEvent` is the only writer of the log, so a started
- * with no completion after it is a run that never returned, and renderers use
- * this to say WHERE the kill landed instead of leaving the last word to a
- * step boundary that never came.
- */
-export function pendingVerifyRun(
-  events: readonly { kind: string; step?: string }[],
-): { step?: string } | undefined {
-  let open: { step?: string } | undefined;
-  for (const e of events) {
-    // `verify-heartbeat` is not a branch here on purpose: a beat says the run
-    // is still open, which is what `open` already means. Reading it as an end
-    // would make a long gate look like a closed one.
-    if (e.kind === "verify-started") open = { step: e.step };
-    else if (e.kind === "verify-completed") open = undefined;
-  }
-  return open;
-}

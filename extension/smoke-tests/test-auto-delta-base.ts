@@ -104,7 +104,6 @@ const branch = "feature/work";
       cwd: r.dir,
       runId: "run-973-delta",
       roster: [],
-      extraFindings: undefined,
       threshold: "MEDIUM",
     });
     assert(d.kind === "ok", "delta review resolves to ok");
@@ -179,7 +178,6 @@ const branch = "feature/work";
       cwd: r.dir,
       runId: "run-973-delta",
       roster: [],
-      extraFindings: undefined,
       threshold: "MEDIUM",
     });
     assert(d.kind === "noReview", "headSha == HEAD → no-review outcome");
@@ -261,7 +259,6 @@ const branch = "feature/work";
       cwd: r.dir,
       runId: "run-973-delta",
       roster: [],
-      extraFindings: undefined,
       threshold: "MEDIUM",
     });
     assert(d.kind === "ok", "full: true → full review resolves to ok");
@@ -324,7 +321,6 @@ const branch = "feature/work";
       cwd: r.dir,
       runId: "run-973-delta",
       roster: [],
-      extraFindings: undefined,
       threshold: "MEDIUM",
     });
     assert(d.kind === "ok", "explicit since → delta review resolves to ok");

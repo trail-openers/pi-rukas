@@ -193,7 +193,7 @@ The handoff still surfaces to the user — the step-back doesn't remove human-in
 
 <!-- AGENT-CAPABILITIES-START -->
 <!-- Auto-generated from agents.json — do NOT hand-edit. -->
-<!-- Run `bun run build` (or `./install.sh`) to regenerate the live matrix into dist/prompts/standard/project-manager.md. -->
+<!-- Run `bun run build` to regenerate the live matrix into dist/prompts/standard/project-manager.md. -->
 <!-- AGENT-CAPABILITIES-END -->
 
 **Common Mistakes to AVOID**:

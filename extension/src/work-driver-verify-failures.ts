@@ -4,10 +4,10 @@
  *
  * The defect this closes. Four recognisers each hardwired the same two shapes
  * — `FAILED: <x>` and `✗ <x>` (plus the driver's own tsc/biome dialect):
- * `FAILED_MARKER_RE` (work-driver-exec-error.ts), `IS_ASSERTION_LINE`
+ * `FAILED_MARKER_RE`, `IS_ASSERTION_LINE`
  * (work-driver-consolidation-classify.ts), `NAMED_FAILURE_LINE`
  * (work-driver-commit-verify-evidence.ts) and `ERROR_MARK` / `tailLines`
- * (work-driver-cause-class.ts). A project whose gate is not this repo's
+ * (the cause classifier). A project whose gate is not this repo's
  * `smoke-tests/lib/verify-loop.sh` matched none of them, so on project-runner v0.14.2
  * nine verify parks named no failing assertion and the quoted evidence pointed
  * at a stage that had PASSED — the runner's own `test.sh: failed checks (1)`
@@ -127,85 +127,22 @@ export interface FailureLine {
 
 /**
  * The shape vocabulary every verify reader shares, re-exported so a reader imports
- * it from ONE module and cannot keep a private copy of it. `FAILED_MARKER_RE` is
- * what the evidence-tail anchor in `work-driver-exec-error.ts` and the assertion
- * veto in `work-driver-consolidation-classify.ts` test a line against; the two
- * marker predicates are what every veto site asks in place of the old blanket
- * `/^FAILED:/` (#1762 — the blanket vetoed the payload-bearing form with the bare
- * one, which is how a worktree whose gate printed only
- * `FAILED: test/a_test.sh: … expected '0', got '1'` parked blind and spent the
- * cycle's one corrective round on nothing); `scriptTallyCount` is the ONE reader of
- * a tally's N, asked by the consolidated harvest in `work-driver-verify-tally.ts`.
- * The marker's INTERNAL grammar (bare vs payload-bearing, the count summary, the
- * tally count) lives in `work-driver-verify-marker.ts`, the #1762 size split, and
- * is re-exported through this module so every reader keeps importing the
- * failure-line vocabulary from ONE place instead of keeping a private copy of it —
- * the #1762 round-1 defect was readers that disagreed about what a marker or a
- * wrapper IS, and so disagreed about which lines a developer may act on.
+ * it from ONE module and cannot keep a private copy of it.
  */
-export {
-  FAILED_MARKER_RE,
-  isBareFailedMarker,
-  scriptTallyCount,
-} from "./work-driver-verify-marker.ts";
+export { FAILED_MARKER_RE } from "./work-driver-verify-marker.ts";
 
-// #2341 — the cargo target-summary predicate, the location-less
-// identity-code diagnostic test (rustc bracket and tsc `TS\d{4,}`, one shared
-// source),
-// the Rust panic sameness key and the libtest verdict vocabulary are
-// failure-line vocabulary: the table's own entries and every sameness/extractor
-// reader (`sharesAssertion`, `extractSpecificAssertion`) and the evidence-anchor
-// walk (`work-driver-exec-error.ts`) must ask the SAME predicates, so they are
-// re-exported here like the marker vocabulary above — the three HEADER readers
-// from `work-driver-verify-header-leaf.ts` (the one file that spells a panic
-// header) and the stream-scanning predicates from `work-driver-verify-rust.ts`.
-// The two name-correlated panic predicates travel together: one asks the
-// QUOTE, its mirror asks the EXCUSE, and the two may never disagree about what
-// the stream said about a name. `rustPanicHeaderIn` is the ONE recognizer they
-// both ask, and `changePanicsAreBaseFailures` is that same excuse asked of every
-// failing test the change's own record reports, not of the record as a blob.
-export {
-  opensLikePanicHeader,
-  rustPanicHeaderIn,
-  rustPanicSamenessKey,
-  rustPanicTestName,
-  stripRustPanicThreadIds,
-} from "./work-driver-verify-header-leaf.ts";
-export {
-  changePanicsAreBaseFailures,
-  isCargoTargetSummaryLine,
-  isLibtestVerdictLine,
-  isLocationlessCodeDiagnostic,
-  panicCanExcuseChange,
-  panicIsCapturedPrint,
-} from "./work-driver-verify-rust.ts";
+// #2341 — the Rust panic and location-less diagnostic predicates are failure-line
+// vocabulary too, so they are re-exported here like the marker.
+export { rustPanicTestName } from "./work-driver-verify-header-leaf.ts";
+export { isLocationlessCodeDiagnostic, panicIsCapturedPrint } from "./work-driver-verify-rust.ts";
 
-import { FAILED_MARKER_RE, isBareFailedMarker } from "./work-driver-verify-marker.ts";
+import { FAILED_MARKER_RE } from "./work-driver-verify-marker.ts";
 import {
   SHAPES,
   SUCCESS_LINE,
   type ShapeEntry,
   matchPreVetoShapes,
 } from "./work-driver-verify-shapes.ts";
-
-/**
- * The harness's OWN kill/echo lines — `Command failed: …`, `Exit code: N`, the
- * driver's own `killed` verdict and an echoed `$ ` command. These are what the
- * executor prints when a run died; on a stream that says nothing else they are all
- * there is, so a last-resort reader may keep them. They are never evidence about
- * the project, so a recognised failure line always outranks them.
- *
- * EXPORTED (#1762 round 1) because a second reader kept its own copy of this list
- * and the two drifted: `work-driver-cause-class.ts` had the same words, and its
- * unanchored `killed` also vetoed any gate line that merely USED the word (a test
- * named `test-killed-child.ts: 1 failed` is a failure line, not the harness). The
- * `killed` branch is therefore anchored to the harness's own sentence — the whole
- * line, or the line opening with `killed by signal` — and a line about a killed
- * process is left to the table.
- */
-export function isHarnessEchoLine(line: string): boolean {
-  return /^\s*(?:Command failed:|Exit code:|\$\s|killed(?:\s+by\s+signal\b)?)/i.test(line);
-}
 
 /**
  * A NON-ZERO failure count in a status position: right after the file's colon
@@ -328,15 +265,6 @@ export function isSuccessLine(line: string): boolean {
 }
 
 /**
- * The harness's own wrapper sentence — owned by `work-driver-verify-inner-line.ts`
- * and re-exported here so every verify reader imports the failure-line vocabulary
- * from ONE module and cannot keep a private copy of it (the #1762 round-1 defect was
- * readers that disagreed about what a wrapper IS, and so disagreed about which lines
- * a developer may act on).
- */
-export { isHarnessWrapper } from "./work-driver-verify-inner-line.ts";
-
-/**
  * Classify one line. `undefined` when the line neither reports a failure nor
  * names one, and ALWAYS `undefined` for a line that reports success.
  *
@@ -432,33 +360,6 @@ function firstInnerFailure(stream: string): FailureLine | undefined {
     if (inner !== undefined) return inner;
   }
   return undefined;
-}
-
-/**
- * The gate's own output behind a harness wrapper, or `undefined` when `line`
- * is not a wrapper. `""` means the wrapper carries no stream that reports a
- * failure.
- *
- * Exported for the readers that must judge WHAT the line says, not merely
- * whether it reports a failure: `extractSpecificAssertion` asks whether a line
- * is a `FAILED:` marker, and a marker wrapped by the harness is still a marker
- * - judging the wrapper instead lets the harness sentence be returned as "the
- * specific assertion" and spend the cycle's one corrective round (#798's
- * shape, revived through the wrapper). Same rule `classifyFailureLine` follows;
- * one owner for both, and one text: this is {@link harnessVerifyStream}'s cut
- * verbatim, with the harness's residue removed at the cut and the result clipped to
- * the scan window — see {@link scanWindow} for the two-stage order.
- */
-export function harnessInnerLine(line: string): string | undefined {
-  // The cut is asked over the UNCLIPPED line, for the classifier's own reason: the
-  // wrapper's end is not a function of the judge's budget. The view is then clipped to
-  // the same window the classifier judges, so reader and classifier cannot disagree.
-  const found = harnessVerifyStream(line);
-  if (found === undefined) return undefined;
-  const view = scanWindow(found.stream);
-  // An empty view is the same answer as no stream at all: a reader must never be shown
-  // the harness's own sentence, which is the defect this window work exists to close.
-  return view.length === 0 ? undefined : view;
 }
 
 /** The lines of `text` that report a failure, in stream order, trimmed. */

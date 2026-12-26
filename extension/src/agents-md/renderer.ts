@@ -33,15 +33,6 @@
 import type { DetectedFacts } from "./detect.ts";
 import { renderHeadingFor } from "./section-detect.ts";
 
-/** The fixed section order. Omitted sections leave a gap, not a reflow. */
-const SECTION_ORDER = [
-  "quality-gates",
-  "commands",
-  "environment",
-  "code-style",
-  "architecture-notes",
-] as const;
-
 /**
  * The single source of truth for omission reasons, keyed by managed section
  * id. Both the section bodies below and the decision-ledger omission rows

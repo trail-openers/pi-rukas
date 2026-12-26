@@ -29,14 +29,6 @@ export const LEAN_ISSUE_LEAD =
   "The issue text below is the authority on everything the criteria do not state, so an acceptance test that contradicts it is wrong. A constraint stated in prose is a constraint.";
 
 /**
- * The same sentence for the builder's seat, worded for what a builder is doing. The oracle lead tells an
- * adversary it is holding AUTHORITY; the builder may not touch the frozen tests, so telling it the prose is
- * "the authority" invites it to reconcile a test it cannot edit.
- */
-export const LEAN_BUILD_ISSUE_LEAD =
-  "The issue text below is what the acceptance criteria summarise. Where the criteria are silent it states what to build; it never overrides a frozen test.";
-
-/**
  * The issue section of a lean prompt, or "" when it has nothing to say.
  *
  * Two answers of "nothing" belong to every seat: the body is blank once its `pi-spec` block is stripped, or a

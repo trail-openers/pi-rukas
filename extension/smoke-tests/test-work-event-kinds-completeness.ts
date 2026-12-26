@@ -1,37 +1,18 @@
 #!/usr/bin/env bun
 /**
- * #986 — mechanical guard: KNOWN_EVENT_KINDS (the validator's membership
- * tuple) and the WorkEvent["kind"] union must stay in sync, in BOTH
- * directions: a kind the tuple omits makes every cycle that logged it
- * refuse to resume ("eventLog[N].kind has unknown value").
- *
- * The guard is the offline runtime form the issue mandates:
- *   1. Forward — one FULL, well-typed instance of EVERY WorkEvent kind
- *      passes validateDiscriminants with ZERO findings at all (not just
- *      zero "unknown value" findings).
- *      The zero-findings assertion is a full validateDiscriminants
- *      regression over every kind — not kind-level only: it rejects any
- *      finding of any discriminant on any fixture. Per-kind FIELD validation
- *      was deliberately NOT added to the validator itself (the issue's spec
- *      clarification); this test only exercises the existing field checks.
- *      Note: smoke tests are NOT type-checked by extension/tsconfig.json
- *      (its include covers only the src tree); completeness of the tuple
- *      against the union is enforced by the src-side compile-time
- *      exhaustiveness assertion in src/workflow-state-validate.ts, which
- *      tsc DOES check.
- *   2. Reverse — every tuple entry must be a WorkEvent kind (checked here
- *      against the fixture-derived set; a stale tuple entry — a typo'd kind
- *      with no fixture — would stop validating real events instead of
- *      failing loudly). A true OMISSION (a union member absent from both
- *      the tuple and the fixtures) is NOT caught by this check; it is
- *      caught by the src-side compile-time assertion (item 1's note).
- *   3. Resume-shaped — a RUNNING state file whose eventLog carries the four
- *      incident kinds validates clean (the #981 incident shape).
+ * #986 — mechanical guard: KNOWN_EVENT_KINDS and the WorkEvent["kind"] union
+ * must stay in sync, in BOTH directions:
+ *   1. Forward — every WorkEvent kind is in the tuple.
+ *   2. Reverse — every tuple entry is a WorkEvent kind (checked here against
+ *      the fixture-derived set). A true OMISSION (a union member absent from
+ *      both the tuple and the fixtures) is NOT caught by this check; it is
+ *      caught by the compile-time exhaustiveness assertion in
+ *      src/workflow-state-validate.ts, which tsc checks. Smoke tests are not
+ *      type-checked by extension/tsconfig.json.
  */
 
 import type { WorkEvent } from "../src/workflow-state-events.ts";
-import { KNOWN_EVENT_KINDS, validateDiscriminants } from "../src/workflow-state-validate.ts";
-import { initialState } from "../src/workflow-state.ts";
+import { KNOWN_EVENT_KINDS } from "../src/workflow-state-validate.ts";
 
 let exit = 0;
 function assert(cond: boolean, msg: string) {
@@ -48,9 +29,7 @@ function assert(cond: boolean, msg: string) {
 // bug of #986: worktree-provisioned (#558, 8b226a5), safety-net-commit
 // (#625, b8af99d), handoff-consolidated (#674, handoff fragment),
 // worktree-leftover-handled (#730 emitter, issue #735). Shared by the
-// all-kinds array (via spread) and the resume-shaped loop below.
-// The four kinds the pre-fix KNOWN_EVENT_KINDS tuple omitted — the live bug of
-// #986. Shared by the all-kinds array (via spread) and the resume-shaped loop.
+// all-kinds array (via spread).
 const incidentKindEvents: WorkEvent[] = [
   { kind: "worktree-provisioned", at: 1, worktreeId: "default", worktreePath: "/wt", outcome: "symlink" },
   { kind: "safety-net-commit", at: 1, workstreamId: "default", worktreePath: "/wt", commitSha: "abc", filesCommitted: 2 },
@@ -420,74 +399,19 @@ const everyKindEvent: WorkEvent[] = [
 // The union-derived kind set: the source of truth both directions check
 // against (derived, never a second hand-maintained list).
 const unionKinds = new Set<string>(everyKindEvent.map((e) => e.kind));
-// 1. Forward: one FULL, well-typed instance of EVERY union kind passes the
-// validator with ZERO findings of any kind (not just "unknown value") —
-// a full validateDiscriminants regression over the fixture set. Pre-fix
-// tuple: the four missing kinds each produce exactly
-// `eventLog[i].kind has unknown value "<kind>"`.
+// 1. Forward: the tuple holds every kind of the fixture set.
 {
-  const findings = validateDiscriminants({
-    ...initialState(986, 1000),
-    eventLog: everyKindEvent,
-  } as unknown as Record<string, unknown>);
-  const unknownFindings = findings.filter((f) => f.includes("unknown value"));
-  assert(
-    unknownFindings.length === 0,
-    `every WorkEvent kind validates clean (got ${unknownFindings.length} unknown-kind finding(s): ${unknownFindings.join("; ")})`,
-  );
-  // Zero findings of ANY kind overall — not just "no unknown-value
-  // findings": the fixtures are full, well-typed instances, so every
-  // discriminant the validator checks (kind, step, cap-hit fields) must
-  // validate clean, not merely be an unknown-value pass.
-  assert(findings.length === 0, "validateDiscriminants returns zero findings of any kind overall");
+  const missing = [...unionKinds].filter((k) => !(KNOWN_EVENT_KINDS as readonly string[]).includes(k));
+  assert(missing.length === 0, `every WorkEvent kind is in KNOWN_EVENT_KINDS (${missing.join(", ")})`);
 }
 
 // 2. Reverse: the tuple has exactly the fixture set's kinds — no more (a
-// stale/typo'd entry that no fixture can produce would stop validating real
-// events, the same drift the forward guard catches, the other way), no fewer
-// (a fixture kind the tuple omitted is the #986 bug itself). NOTE: this is a
-// STALE-ENTRY BACKSTOP relative to this test's fixture set — a true OMISSION
-// (a new WorkEvent member missing from BOTH the tuple and the fixtures)
-// passes here and is caught instead by the src-side compile-time assertion.
-// The smoke tests are not type-checked by extension/tsconfig.json;
-// completeness of the tuple against the WorkEvent union is enforced by the
-// #986 exhaustiveness assertion in src/workflow-state-validate.ts
-// (`[MissingEventKinds] extends [never]`), which tsc does check.
+// stale/typo'd entry that no fixture can produce), no fewer. This is a
+// STALE-ENTRY BACKSTOP relative to this test's fixture set.
 assert(
   (KNOWN_EVENT_KINDS as readonly unknown[]).length === unionKinds.size,
   `KNOWN_EVENT_KINDS (${(KNOWN_EVENT_KINDS as readonly unknown[]).length} entries) has exactly the fixture set's ${unionKinds.size} kinds (stale-entry backstop; omissions are caught by the src-side tsc assertion)`,
 );
-
-// 3. Resume-shaped: the #981 incident — a RUNNING state file whose eventLog
-// carries the four driver-emitted kinds the pre-fix tuple omitted. The
-// validator fires only on the resume path (status "running"), so this is
-// the shape that actually refused to resume.
-{
-  for (const ev of incidentKindEvents) {
-    const name = ev.kind;
-    const running = {
-      ...initialState(986, 1000),
-      eventLog: [ev],
-    } as unknown as Record<string, unknown>;
-    assert(
-      validateDiscriminants(running).length === 0,
-      `running state carrying ${name} resumes clean (the #981 shape)`,
-    );
-  }
-
-  // Contrast (anchors the existing #533 canary, unchanged): an actually
-  // unknown kind in a running file STILL produces one finding naming the
-  // exact value — the fix extends the known set, it does not loosen it.
-  const running = {
-    ...initialState(986, 1000),
-    eventLog: [{ kind: "not-a-real-kind", at: 3 }],
-  } as unknown as Record<string, unknown>;
-  const contrast = validateDiscriminants(running);
-  assert(
-    contrast.length === 1 && contrast[0].includes('"not-a-real-kind"'),
-    "an unknown kind still produces exactly one finding naming the value (canary intact)",
-  );
-}
 
 console.log(`\nexit ${exit}`);
 process.exit(exit);

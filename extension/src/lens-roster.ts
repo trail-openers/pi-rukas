@@ -10,7 +10,7 @@
  *
  * The scan is ONE pass over the top-level entries of ONE dir, selecting
  * `code-review-*` entries whose SKILL.md stats (symlinks followed —
- * install.sh symlinks skill/* into the installed dir, and the pre-spawn
+ * pi install symlinks skill/* into the installed dir, and the pre-spawn
  * stat in lens-review-child.ts counts a dangling symlink as missing).
  * Everything else in the dir (vipune, api-design, …) is ignored.
  *

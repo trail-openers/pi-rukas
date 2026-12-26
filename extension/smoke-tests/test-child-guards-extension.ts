@@ -303,8 +303,8 @@ const stubExec = async (cmd: string): Promise<{ stdout: string }> => {
     "canary: the named error format is `child-guards extension unavailable at <path>: <reason>`",
   );
   assert(
-    guardsSrc.includes("run ./install.sh"),
-    "canary: the named error carries the remedy (run ./install.sh)",
+    guardsSrc.includes("run pi update --extensions"),
+    "canary: the named error carries the remedy (run pi update --extensions)",
   );
   // ANY stat failure throws: no filtering by error code (ENOENT, EACCES, …).
   const helper = guardsSrc.slice(guardsSrc.indexOf("export function preflightChildGuards"));

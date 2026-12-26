@@ -5,7 +5,7 @@ Specifications + policy docs for `/audit` (Epic #31) plus a troubleshooting guid
 ## Operator docs
 
 ### [troubleshooting.md](troubleshooting.md)
-Symptom → cause → fix entries for the most common `pi-rukas` sandbox issues: `MCP: 0/N servers`, `gh` 401 inside container, custom LLM endpoints unreachable, custom provider missing from `/ensemble-model`, vipune embedding 404, fd/rg auto-download at boot, session-resume picker failures, named-volume cleanup. Each entry links the PR that addressed it. First stop when something weird happens — usually `./install.sh` fixes it.
+Symptom → cause → fix entries for the most common `pi-rukas` sandbox issues: `MCP: 0/N servers`, `gh` 401 inside container, custom LLM endpoints unreachable, custom provider missing from `/ensemble-model`, vipune embedding 404, fd/rg auto-download at boot, session-resume picker failures, named-volume cleanup. Each entry links the PR that addressed it. First stop when something weird happens — usually `pi update --extensions` fixes it.
 
 ### [configuration.md](configuration.md)
 Full reference for the `PI_ENSEMBLE_*` environment variables (main, outcome-verification, and sandbox-mode tables) plus the Configuration & paths table of repo-internal and per-host file locations.

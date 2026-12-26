@@ -1,6 +1,6 @@
 # pi-rukas troubleshooting
 
-Symptoms → causes → fixes. Most issues here come from running an older sandbox image; the first move on anything weird is usually `./install.sh` from the pi-rukas repo to rebuild + refresh.
+Symptoms → causes → fixes. Most issues here come from running an older sandbox image; the first move on anything weird is usually `pi update --extensions`, then pulling the image again.
 
 ## Verify commands and the driver's environment
 
@@ -208,28 +208,13 @@ cycle that mounts only the repository writable cannot create anything there.
 
 ## Platform support
 
-### `./install.sh` fails on Windows — bash parse errors, or a half-finished install
-
-**Symptom:** you read the platform line ("Tested on macOS; should work on Linux"), run `./install.sh` from a Windows terminal, and get either a bash parse error (`command not found`, `/usr/bin/env: 'bash'` not found) or a partially completed install — a symlink or two landed, then the script died — with no indication of what went wrong or what would actually work.
-
-**Cause:** native Windows is not supported. Every entrypoint is a bash script, the install works by symlinking skills / the extension / the CLI, and the sandbox bind-mounts the project at its host **absolute** path (Pi buckets sessions by absolute `cwd`) — a `C:\` path cannot satisfy that inside a Linux container. This is a structural mismatch, not a missing flag, so no Windows setting fixes it. (`install.sh` now refuses to proceed early on a non-Linux/non-Darwin kernel and points at WSL2 instead of proceeding to a partial install — see the fix below if you are on a newer checkout.)
-
-**Fix:**
-
-- **Use WSL2.** WSL2 (Windows Subsystem for Linux 2) is **expected to work but untested** — do not treat it as supported until someone has verified it end to end. The one real condition: **sandbox mode needs a Docker daemon reachable from WSL2** (Docker Desktop with WSL2 integration enabled, or an equivalent Docker Engine) to pull the published image. Without a Docker daemon you can still run **host mode** (`pi`) inside WSL2, which does not need the sandbox image.
-- **Do not attempt a native-Windows install.** There is no supported path.
-
-**Verification (the "expected to work" bar).** WSL2 is upgraded from "expected to work" to "supported" only once someone records a clean run: `./install.sh` completes, one sandbox image pull succeeds, one subagent dispatch runs, and `/mcp` shows the `codebase_memory` server. Record the configuration — repo location (`/home/...` vs `/mnt/c/...`, which interacts with the absolute-path mount premise) and the Docker variant.
-
-**Note on the prerequisites:** several tools have no native-Windows install path, which is part of why the platform is unsupported — `codebase-memory-mcp` installs by curl-to-bash, `parallel-cli` by a Homebrew tap, and `vipune` / `oo` by cargo from source. Under WSL2 (a Linux kernel running inside a Windows VM) all of these install normally.
-
 ### `docker` / the sandbox image is unreachable from inside WSL2
 
-**Symptom:** on a WSL2 host, `./install.sh` gets past OS detection but the sandbox image pull fails, or `pi-rukas` launches and the container can't start — `docker` commands report the daemon is unreachable.
+**Symptom:** on a WSL2 host, the install gets past OS detection but the sandbox image pull fails, or `pi-rukas` launches and the container can't start — `docker` commands report the daemon is unreachable.
 
 **Cause:** WSL2 is a separate Linux VM; the Docker daemon you want it to talk to lives on the Windows host (Docker Desktop) or must be its own Engine. A bare WSL2 distro has no Docker daemon, so the sandbox — which is a Docker container — has nothing to run in.
 
-**Fix:** enable Docker Desktop's **WSL2 integration** (Settings → Resources → Integrations → enable your distro), or run a Docker Engine inside the distro and start its daemon. Verify from inside WSL2: `docker version` shows both client and server, then `./install.sh` again so the image pull succeeds.
+**Fix:** enable Docker Desktop's **WSL2 integration** (Settings → Resources → Integrations → enable your distro), or run a Docker Engine inside the distro and start its daemon. Verify from inside WSL2: `docker version` shows both client and server, then pull the image again (`docker pull ghcr.io/trail-openers/pi-rukas:latest`).
 
 ## A strict or headless child dies with `Tool "forge_read" conflicts with …child-guards.ts`
 
@@ -275,66 +260,7 @@ The child compiles the pi-rukas TypeScript from scratch: jiti's compile cache li
 
 ### Fix
 
-Set `PI_ENSEMBLE_CHILD_EXTENSION_LOAD=warm` to reuse the parent's cache, or `aot` after `cd extension && bun run build:aot` to load prebuilt bundles ([configuration](configuration.md#child-extension-load)). If the delay stays, look for a `child-extension-load: … not used/linked (…)` warning: it names why the child fell back to `source`, most often bundles older than the sources after a pull. A bare `pi -p` (a sandboxed factory worker) or an interactive pi has no such warning to look for: it pays the compile for the copy Pi discovers in its agent dir, which no `--extension` argument or mode controls. `./install.sh` registers the bundles when `bun run build:aot` completed, so re-run it (with bun available) — a hand-run `build:aot` after a pull does not move the registration, and a stale registered bundle runs silently. `PI_ENSEMBLE_REGISTER=source` keeps the registration on the TypeScript deliberately; unset it if a sandbox image carried it.
-
-## `./install.sh` stops before building anything
-
-### Symptom
-
-`./install.sh` prints `!! release refused: …` followed by
-`Install stopped before any change was made`, and exits before the prompt build.
-The checkout is where it was and nothing under `~/.pi/agent/` changed.
-
-### Cause
-
-The installer's first step moves the checkout onto its install channel, and that
-step refuses rather than installing an arbitrary commit. The refusals, each
-named on stderr by the message it printed (the first is common to both channels,
-the next four are the release channel's;
-`refs/remotes/origin/<branch> does not name a commit` and
-`HEAD is not … after the move` are the edge channel's):
-
-- **`not a git repository, nothing to move`** — the tree has no `.git`: a source
-  tarball, `git archive` output or a Docker build context.
-- **`no release tag (v<MAJOR>.<MINOR>.<PATCH>) is reachable`** — the fetch
-  succeeded and brought back no tag git could read as a release. Tags outside
-  that grammar are hand-added and are never installed.
-- **`'git fetch --tags' failed against …`** — the remote or the network is
-  unreachable, including a fetch that asked for credentials or hung past its
-  bound. An empty tag list and a broken fetch are different failures and print
-  different messages, so a network fault is never read as "no releases".
-- **`the checkout holds tracked changes or an unfinished operation`** — the tree
-  has a modification or a staged change the move would strand (the message lists
-  the files), or git is mid-merge, mid-cherry-pick, mid-revert or mid-rebase.
-  Untracked build output (`dist/prompts/`, `extension/aot/`) is not dirt and
-  never refuses.
-- **`this checkout has no 'origin' remote`** — a vendored copy has nothing to
-  fetch from.
-- **`refs/remotes/origin/<branch> does not name a commit`** — the edge channel's
-  branch was not resolved; fetch it and re-run.
-- **`HEAD is not … after the move`** — the checkout did not land on the commit
-  the step resolved, so the step reports that nothing was installed rather than
-  calling whatever is checked out a success.
-
-### Fix
-
-Act on the cause the message names, then re-run `./install.sh` — it fetches and
-resolves the commit itself, so there is no `git pull` step to run first.
-
-To install the branch tip instead of a release:
-
-```bash
-./install.sh --edge
-```
-
-For a tree without `.git`, or one that must stay on the commit it is at, install
-it as it stands. No git command runs, so updating the tree is yours to do, and the
-flag cannot be combined with `--edge`:
-
-```bash
-./install.sh --in-place
-```
-
+Set `PI_ENSEMBLE_CHILD_EXTENSION_LOAD=warm` to reuse the parent's cache, or `aot` after `cd extension && bun run build:aot` to load prebuilt bundles ([configuration](configuration.md#child-extension-load)). If the delay stays, look for a `child-extension-load: … not used/linked (…)` warning: it names why the child fell back to `source`, most often bundles older than the sources after a pull. A bare `pi -p` (a sandboxed factory worker) or an interactive pi has no such warning to look for: it pays the compile for the copy Pi discovers in its agent dir, which no `--extension` argument or mode controls. 
 ## A sandbox run fails with `ENOENT …/dist/prompts/standard/<role>.md`
 
 ### Symptom
@@ -349,10 +275,9 @@ context has no `.git`) and the build carried on.
 
 ### Fix
 
-Pull or build a current image: re-run `./install.sh`, or `pi-rukas rebuild` for a
-local build. The image build installs with `--in-place` and fails when the prompts
-are missing. An image of your own that runs the installer needs
-`./install.sh --in-place`, with its exit status left to fail the build.
+Pull or build a current image: rebuild with `docker build` (README optional steps), or `pi-rukas rebuild`
+for a local build. The image build fails when the prompts are missing:
+`bash build.sh standard` runs in the Dockerfile and its exit status fails the build.
 
 ## pi exits with `Cannot find module '@earendil-works/pi-tui/…'`
 
@@ -367,8 +292,7 @@ that pi does not supply to extensions.
 
 ### Fix
 
-Update pi-rukas and re-run `./install.sh`. To start pi before you can update,
-register the TypeScript instead: `PI_ENSEMBLE_REGISTER=source ./install.sh`.
+Update pi-rukas with `pi update --extensions`.
 
 ## Subagents fail to start after updating pi-rukas
 
@@ -378,15 +302,14 @@ After updating pi-rukas (the 1.0.0-upgrade line, #959), every `dispatch_speciali
 
 ### Cause
 
-Your global `pi` is below 1.0.0: the new subagent spawn path passes `-e builtin:mcp` (and, unless `PI_ENSEMBLE_CHILD_CODEMODE=0`, `-e builtin:codemode`, issue #1030 — re-enabling the MCP built-in that `--no-extensions` also disables under Pi 1.0.0), and pi < 1.0.0 does not know those flags. `./install.sh`'s preflight refuses the install on old pi and prints the exact upgrade command (`npm install -g --ignore-scripts @earendil-works/pi-coding-agent@1.0.0`).
-
+Your global `pi` is below 1.0.0: the new subagent spawn path passes `-e builtin:mcp` (and, unless `PI_ENSEMBLE_CHILD_CODEMODE=0`, `-e builtin:codemode`, issue #1030 — re-enabling the MCP built-in that `--no-extensions` also disables under Pi 1.0.0), and pi < 1.0.0 does not know those flags. 
 ### Fix
 
-Upgrade pi first, then re-run `./install.sh`:
+Upgrade pi first, then update pi-rukas:
 
 ```bash
 npm install -g --ignore-scripts @earendil-works/pi-coding-agent@1.0.0
-./install.sh
+pi update --extensions
 ```
 
 PR: [#959](https://github.com/trail-openers/pi-rukas/issues/959)
@@ -464,10 +387,10 @@ This is **independent of the LLM backend**: across recent runs on more than one 
 ### Fix
 
 ```bash
-cd ~/.config/opencode/pi-rukas && ./install.sh
+pi update --extensions
 ```
 
-Post-#236 (retuned by #295), `install.sh` writes `retry.provider` defaults into `~/.pi/agent/settings.json` (10 min per request, 3 retries with backoff), plus the top-level `httpIdleTimeoutMs` (300000). If you have non-default settings you want to keep, they're preserved — install.sh only writes the retry block when it's missing, with these exceptions, all our own footprints: the old #236 value of exactly `180000` (3 min) is repaired to the new default, a `maxRetryDelayMs` of exactly `10000` is repaired to `60000`, and a `retry.provider.httpIdleTimeoutMs` (a key Pi never reads, #1347) is removed, its value moved to the top level unless it is our old `120000`.
+Post-#236 (retuned by #295), the retry defaults are set by hand in `~/.pi/agent/settings.json` (README optional steps: `retry.provider` 10 min per request and 3 retries with backoff, plus the top-level `httpIdleTimeoutMs` 300000), with these exceptions, all our own footprints: the old #236 value of exactly `180000` (3 min) is repaired to the new default, a `maxRetryDelayMs` of exactly `10000` is repaired to `60000`, and a `retry.provider.httpIdleTimeoutMs` (a key Pi never reads, #1347) is removed, its value moved to the top level unless it is our old `120000`.
 
 The dispatch report also now distinguishes the failure mode visually:
 
@@ -498,8 +421,7 @@ Keep `maxRetries * timeoutMs` comfortably below the per-role wall-clock caps in 
 
 **Do not lower `maxRetryDelayMs`.** It is a *ceiling* on a provider's `retry-after`, not a delay we add. Pi's own backoff is `min(0.5 * 2 ** i, 8) * 1000`, capped at 8s, so raising the ceiling costs no wall-clock unless a provider explicitly asks us to wait longer. Its only effect is deciding which provider instructions to discard — and when it discards one, **nothing waits at all**: the throw happens inside `getRetryDelayMs` while computing the next delay, before any sleep, so the `maxRetries` budget is never even consumed.
 
-pi-rukas shipped `10000` here for several releases on the mistaken reasoning that it "added 3 x 60s of backoff". Providers routinely ask for 59-60s, so every real throttle became a hard failure. Measured on one run: three parallel `/research` children and two `/work` developers all died on `Server requested 59s retry delay (max: 10s). 429 status code`, having gathered ~305k characters of research between them, all discarded. `install.sh` now repairs a value of exactly `10000` on sight — including on hosts where `timeoutMs` was already set, which previously skipped the whole block and so were never fixed.
-
+pi-rukas shipped `10000` here for several releases on the mistaken reasoning that it "added 3 x 60s of backoff". Providers routinely ask for 59-60s, so every real throttle became a hard failure. Measured on one run: three parallel `/research` children and two `/work` developers all died on `Server requested 59s retry delay (max: 10s). 429 status code`, having gathered ~305k characters of research between them, all discarded. 
 If you have deliberately chosen a value below 60s, it is preserved; the extension traces a warning at startup instead, visible in `/ensemble-debug`.
 
 PRs: [#236](https://github.com/trail-openers/pi-rukas/pull/236), [#295](https://github.com/trail-openers/pi-rukas/issues/295)
@@ -998,12 +920,6 @@ Two refusals stay refusals on a correctly-detected GitLab project, and both are 
 
 The branch step recorded whatever branch `repoRoot` was on, and that value becomes the branch the cycle force-pushes to. If an ops child creates the branch and then returns `repoRoot` to `main`, the cycle would have adopted `main`. It now halts. Re-run with `--restart` after checking `git -C <repo> branch --show-current`.
 
-### A merged PR reported a failed cycle
-
-**Symptom:** `gh` shows the PR merged, the driver shows `step-failed:merged` and hands off; the worktree is not torn down and the checkout is not restored.
-
-**Cause (fixed):** after a successful mechanized merge the driver dispatched role `driver`, which is not a spawnable role, so `spawn.ts` threw `Unknown role: driver`. Work the driver performs itself is now recorded directly via `work-driver-events.ts` rather than dispatched.
-
 ### `/work` hit the adversarial cap and handed off with no PR
 
 **Symptom:** the cycle reaches step 5, the adversarial loop runs its three rounds, and the run parks with *"could not reach APPROVED"* — no commit, no branch pushed, nothing on GitHub. The diff is left unstaged in `.worktrees/issue-<n>-*/`, often with green tests.
@@ -1232,7 +1148,7 @@ the line it cites to see what matched.
 **Setting the list up (the one-time step the installer only points at).** Nothing creates the file
 for you, and nothing should — an installer writing into a personal config tree would be doing the
 thing the guard exists to prevent, and a cycle that could edit the list could delete its own entry.
-So `install.sh` prints one informational line naming the path when the file is absent and moves on;
+So pi-rukas prints one informational line naming the path when the file is absent and moves on;
 absent is a supported state. To create it:
 
 ```bash
@@ -1464,25 +1380,9 @@ hands it to a `pre-push` hook, and it prints locations, never terms.
 
 ## Image acquisition
 
-### `./install.sh` takes 10+ minutes (cold local build)
-
-**Symptom:** Running `./install.sh` on a fresh host (or after `docker system prune`) takes 10-30 minutes. Output shows `cargo install vipune`, `cargo install double-o`, `npm install -g ...`, the Rust toolchain compiling.
-
-**Cause:** You're on an `install.sh` from before #219 — pre-#219 the script always built the image locally. Post-#219 it pulls a pre-built multi-arch image from `ghcr.io/trail-openers/pi-rukas:latest`, which publish-image rebuilds on every merge to main — but a build that fails leaves `latest` on its previous image rather than publishing anything, so `latest` can be older than the merge you expect (see the next entry).
-
-**Fix:** Pull the latest pi-rukas repo + rerun install.
-
-```bash
-cd ~/.config/opencode/pi-rukas && ./install.sh
-```
-
-The pull should finish in ~10-20s on broadband. If it falls back to a local build, see the next entry.
-
-PR: [#219](https://github.com/trail-openers/pi-rukas/pull/219)
-
 ### `ghcr.io/trail-openers/pi-rukas:latest` is stale — installs pull an old image
 
-**Symptom:** A fresh `./install.sh` pulls an image that lacks something recent — `docker run --rm ghcr.io/trail-openers/pi-rukas:latest vipune --version`, or `pip3 show huggingface_hub`, or any file you expect, says it predates the merge you installed from. On GitHub, the `publish-image` runs for those merges are red, while the `gate` job beside them is green.
+**Symptom:** A fresh `docker pull` of the image that lacks something recent — `docker run --rm ghcr.io/trail-openers/pi-rukas:latest vipune --version`, or `pip3 show huggingface_hub`, or any file you expect, says it predates the merge you installed from. On GitHub, the `publish-image` runs for those merges are red, while the `gate` job beside them is green.
 
 **Cause:** publish-image pushes only when its build succeeds, and the image build is one step of that job. Any step before the push failing — the vipune build smoke among them — leaves `latest` on the last good image, and every install keeps pulling that one. A green `gate` says nothing about this: the gate never builds the image.
 
@@ -1490,7 +1390,7 @@ PR: [#219](https://github.com/trail-openers/pi-rukas/pull/219)
 
 ### `docker pull ghcr.io/trail-openers/pi-rukas:latest` returns `denied`
 
-**Symptom:** `./install.sh` reports `Pull failed; building locally from this checkout instead.` Inside that pull attempt: `Error response from daemon: denied` — or `unauthorized`, the daemon's other error string for the same private-package cause.
+**Symptom:** `docker pull ghcr.io/trail-openers/pi-rukas:latest` reports `Error response from daemon: denied` — or `unauthorized`, the daemon's other error string for the same private-package cause.
 
 **Cause:** The GHCR package is private. GHCR container packages default to private regardless of repo visibility — a public GitHub repo does **not** make its package public.
 
@@ -1500,39 +1400,27 @@ PR: [#219](https://github.com/trail-openers/pi-rukas/pull/219)
 
 ```bash
 gh auth token | docker login ghcr.io -u USERNAME --password-stdin
-./install.sh
+docker pull ghcr.io/trail-openers/pi-rukas:latest
 ```
 
 PR: [#219](https://github.com/trail-openers/pi-rukas/pull/219)
-
-### Forcing a local build (Dockerfile development)
-
-**When:** You're iterating on `.devcontainer/Dockerfile` and want to test changes before they're merged + republished.
-
-**How:** Pass `--build` to install.sh.
-
-```bash
-./install.sh --build
-```
-
-Skips the registry pull, builds directly from your checkout. Takes 10-30 minutes cold; uses Docker layer cache on subsequent runs.
 
 ## Sandbox launch
 
 ### `pi-rukas --help` (or any subcommand) fails: `line N: <dir>/lib-pi-rukas-shell.sh: No such file or directory`
 
-**Symptom:** Invoking `pi-rukas` through a symlink — e.g. the `~/.local/bin/pi-rukas` link that `install.sh` creates, or any other link to `bin/pi-rukas` — fails immediately for **every** subcommand including `--help`:
+**Symptom:** Invoking `pi-rukas` through a symlink — e.g. the `~/.local/bin/pi-rukas` link from the README's optional steps, or any other link to `bin/pi-rukas` — fails immediately for **every** subcommand including `--help`:
 
 ```
 line 36: /Users/you/.local/bin/lib-pi-rukas-shell.sh: No such file or directory
 ```
 
-**Cause:** `install.sh` symlinks only `bin/pi-rukas` into `~/.local/bin` — the helper `bin/lib-pi-rukas-shell.sh` (a real file in this repo's `bin/` directory, sourced by `bin/pi-rukas`) is not linked. The pre-fix source line (`source "${BASH_SOURCE[0]%/*}/lib-pi-rukas-shell.sh"`) resolved the helper relative to the **unresolved** `BASH_SOURCE[0]`, so via a symlink it looked for the helper next to the link (e.g. `~/.local/bin/`) instead of next to the real script. Under `set -euo pipefail` the failed `source` aborts the script on line 36 before any command runs.
+**Cause:** A symlink to `bin/pi-rukas` alone (the README's optional step links only it into `~/.local/bin`) — the helper `bin/lib-pi-rukas-shell.sh` (a real file in this repo's `bin/` directory, sourced by `bin/pi-rukas`) is not linked. The pre-fix source line (`source "${BASH_SOURCE[0]%/*}/lib-pi-rukas-shell.sh"`) resolved the helper relative to the **unresolved** `BASH_SOURCE[0]`, so via a symlink it looked for the helper next to the link (e.g. `~/.local/bin/`) instead of next to the real script. Under `set -euo pipefail` the failed `source` aborts the script on line 36 before any command runs.
 
-**Fix:** Pull the latest pi-rukas and re-run `./install.sh`. The script now resolves its own real directory once near the top — following any chain of symlinks (absolute or relative targets, builtins + `readlink` + `cd -P`, macOS-portable) — and sources the helper from that resolved directory; `ensure_image` / `rebuild` reuse the same resolution instead of ad-hoc `readlink -f` blocks. Covered by the offline smoke test `extension/smoke-tests/test-pi-rukas-symlink.ts` — absolute symlink, two-level relative chain, direct invocation, and a canary proving the pre-fix line still fails.
+**Fix:** Pull the latest pi-rukas and run `pi update --extensions`. The script now resolves its own real directory once near the top — following any chain of symlinks (absolute or relative targets, builtins + `readlink` + `cd -P`, macOS-portable) — and sources the helper from that resolved directory; `ensure_image` / `rebuild` reuse the same resolution instead of ad-hoc `readlink -f` blocks. Covered by the offline smoke test `extension/smoke-tests/test-pi-rukas-symlink.ts` — absolute symlink, two-level relative chain, direct invocation, and a canary proving the pre-fix line still fails.
 
 ```bash
-cd ~/projects/pi-rukas && ./install.sh
+pi update --extensions
 pi-rukas --help   # exits 0, no "No such file or directory"
 ```
 
@@ -1548,9 +1436,9 @@ Issue: [#978](https://github.com/trail-openers/pi-rukas/issues/978)
 
 **Symptom:** Inside `pi-rukas`, the bottom status line shows `MCP: 0/1 servers` (or 0/N). `/mcp` reports no servers connected. Subagents fail any `mcp__codebase_memory__*` tool call.
 
-**Cause:** Pi 1.0.0's built-in MCP reads `~/.pi/agent/mcp.json` (user-level) and `.pi/mcp.json` (project-level, after trust). `install.sh` writes the `codebase_memory` entry into `~/.pi/agent/mcp.json` with `exposure: "direct"` (the seven read-side tools are declared to the model) and `autoEnableCodemode: false` (so the MCP extension does not auto-activate the codemode built-in when a server with codemode exposure connects). If you never ran `./install.sh` (or ran it before pi-rukas shipped the native-MCP wiring in issue #959), the file is missing or empty.
+**Cause:** Pi 1.0.0's built-in MCP reads `~/.pi/agent/mcp.json` (user-level) and `.pi/mcp.json` (project-level, after trust). The `codebase_memory` entry in `~/.pi/agent/mcp.json` (written by hand, see docs/mcp.md) with `exposure: "direct"` (the seven read-side tools are declared to the model) and `autoEnableCodemode: false` (so the MCP extension does not auto-activate the codemode built-in when a server with codemode exposure connects). If you never added the entry by hand (or set up pi-rukas before the native-MCP wiring in issue #959), the file is missing or empty.
 
-**Fix:** `cd ~/projects/pi-rukas && ./install.sh`. Validate with `jq '.mcpServers | keys' ~/.pi/agent/mcp.json` — should list `codebase_memory`. Also confirm no installed extension registers the `/mcp` command (a lingering pi-mcp-adapter would replace the built-in MCP and silently disable it — `install.sh` now removes the adapter from both `~/.pi/agent/npm/node_modules/` and `~/.pi/agent/extensions/` on re-run). Restart Pi.
+**Fix:** Add the entry as docs/mcp.md describes. Validate with `jq '.mcpServers | keys' ~/.pi/agent/mcp.json` — should list `codebase_memory`. Also confirm no installed extension registers the `/mcp` command (a lingering pi-mcp-adapter would replace the built-in MCP and silently disable it — remove the adapter by hand from both `~/.pi/agent/npm/node_modules/` and `~/.pi/agent/extensions/` on re-run). Restart Pi.
 
 PR: [#196](https://github.com/trail-openers/pi-rukas/pull/196)
 
@@ -1606,7 +1494,7 @@ PR: [#204](https://github.com/trail-openers/pi-rukas/pull/204)
 
 **Cause:** Wrapper bind-mounts `~/.pi/agent/models.json:ro` (post-#205). If you're on an older wrapper version, custom providers aren't visible inside the container.
 
-**Fix:** `./install.sh` from pi-rukas repo to refresh the wrapper. If after that the provider's API requests fail with `401`, check that the api key env var is exported in your shell rc — post-#228 the wrapper forwards the full host shell env, so any exported var (regardless of name) reaches the container.
+**Fix:** Re-link the launcher (README optional steps) and rerun `pi update --extensions`. If after that the provider's API requests fail with `401`, check that the api key env var is exported in your shell rc — post-#228 the wrapper forwards the full host shell env, so any exported var (regardless of name) reaches the container.
 
 PR: [#205](https://github.com/trail-openers/pi-rukas/pull/205), [#228](https://github.com/trail-openers/pi-rukas/pull/228)
 
@@ -1627,7 +1515,7 @@ If empty: the var isn't reaching the sandbox.
 **Fix:** Refresh.
 
 ```bash
-cd ~/.config/opencode/pi-rukas && ./install.sh
+pi update --extensions
 ```
 
 Post-#228 the wrapper forwards the entire host shell env (less a small conflict-blocklist — see [docs/configuration.md](configuration.md), env-vars table). Any var you `export` in your shell rc reaches the sandbox. Verify post-refresh: `pi-rukas shell` → `echo "$SOME_DB_URI"` prints the URI.
@@ -1640,7 +1528,7 @@ PR: [#228](https://github.com/trail-openers/pi-rukas/pull/228)
 
 **Cause:** vipune downloads the embedding model on first semantic-search call. Its HTTP client 404s on the pinned revision (URLs work via `curl` — likely a redirect/User-Agent quirk), so the image pre-fetches it at build time and the entrypoint copies that seed into the cache volume. Both halves of that can go missing: a pre-fetch that fails silently ships an image with no seed, and a named volume mounted over `~/.cache` masks whatever the image did have.
 
-**Fix:** The image pre-fetches the model with `hf download` into `/opt/hf-cache-seed/` and asserts, in the same build step, the files vipune actually opens: `snapshots/<revision>/onnx/model.onnx` and `snapshots/<revision>/tokenizer.json` (each as `test -f` and `test -s`, so a dangling symlink fails) and the `refs/<revision>` file vipune's resolver reads to resolve the pinned revision. A pre-fetch that cannot fetch — or that downloads through the xet transport, whose blobs are symlinks living outside `hub/` — fails the image build rather than shipping an image without a usable model. The entrypoint then copies the seed with `cp -a` into the named cache volume on first start and asserts the same files, each naming the path it could not find, so a seed that will not satisfy an offline search fails the container's boot with a reason instead of surfacing later as this 404. If you're seeing it, your image predates that: `./install.sh` to refresh. Verify the seed is present:
+**Fix:** The image pre-fetches the model with `hf download` into `/opt/hf-cache-seed/` and asserts, in the same build step, the files vipune actually opens: `snapshots/<revision>/onnx/model.onnx` and `snapshots/<revision>/tokenizer.json` (each as `test -f` and `test -s`, so a dangling symlink fails) and the `refs/<revision>` file vipune's resolver reads to resolve the pinned revision. A pre-fetch that cannot fetch — or that downloads through the xet transport, whose blobs are symlinks living outside `hub/` — fails the image build rather than shipping an image without a usable model. The entrypoint then copies the seed with `cp -a` into the named cache volume on first start and asserts the same files, each naming the path it could not find, so a seed that will not satisfy an offline search fails the container's boot with a reason instead of surfacing later as this 404. If you're seeing it, your image predates that: pull the image again. Verify the seed is present:
 
 ```bash
 docker run --rm ghcr.io/trail-openers/pi-rukas:latest ls /opt/hf-cache-seed/hub/models--BAAI--bge-small-en-v1.5/snapshots
@@ -1656,7 +1544,7 @@ PR: [#205](https://github.com/trail-openers/pi-rukas/pull/205)
 
 **Cause:** vipune sets no thread count, so onnxruntime sizes its pool to the host's physical cores and pins each thread to one. In a container limited by a cgroup cpuset most of those CPUs are not the container's, and each pin fails. A CPU quota alone (`docker run --cpus`) does not trigger it.
 
-**Fix:** The image sets `ORT_INTRA_OP_NUM_THREADS=1`, which onnxruntime reads itself; an explicit count sets no affinity. Its build smoke step judges vipune by exit status and treats stderr as an error except for onnxruntime's `cpuid_info warning: Unknown CPU vendor. cpuinfo_vendor value: <n>` line, which QEMU emulation makes unavoidable — the tolerance is the whole line, so an error that merely quotes that warning is still an error, and an affinity line reaching that step still fails the build, as does a vipune that exits non-zero whatever it printed. It applies to every onnxruntime program in the container, so product code that needs more threads sets its own count. Outside the image, including images that build vipune from their own recipe, export the same variable. If you see it inside `pi-rukas`, your image predates this: `./install.sh` to refresh.
+**Fix:** The image sets `ORT_INTRA_OP_NUM_THREADS=1`, which onnxruntime reads itself; an explicit count sets no affinity. Its build smoke step judges vipune by exit status and treats stderr as an error except for onnxruntime's `cpuid_info warning: Unknown CPU vendor. cpuinfo_vendor value: <n>` line, which QEMU emulation makes unavoidable — the tolerance is the whole line, so an error that merely quotes that warning is still an error, and an affinity line reaching that step still fails the build, as does a vipune that exits non-zero whatever it printed. It applies to every onnxruntime program in the container, so product code that needs more threads sets its own count. Outside the image, including images that build vipune from their own recipe, export the same variable. If you see it inside `pi-rukas`, your image predates this: pull the image again.
 
 ### "fd not found. Downloading..." / "ripgrep not found. Downloading..." at startup
 
@@ -1664,7 +1552,7 @@ PR: [#205](https://github.com/trail-openers/pi-rukas/pull/205)
 
 **Cause:** Image is stale (pre-#203). Modern image bakes both binaries in via apt.
 
-**Fix:** `./install.sh` to rebuild. Verify: `docker run --rm trail-openers/pi-rukas:latest which fd rg` → `/usr/local/bin/fd` + `/usr/bin/rg`.
+**Fix:** `docker build` the image again (README optional steps). Verify: `docker run --rm trail-openers/pi-rukas:latest which fd rg` → `/usr/local/bin/fd` + `/usr/bin/rg`.
 
 PR: [#203](https://github.com/trail-openers/pi-rukas/pull/203)
 
@@ -1679,7 +1567,7 @@ PR: [#203](https://github.com/trail-openers/pi-rukas/pull/203)
 **Fix:** Refresh.
 
 ```bash
-cd ~/.config/opencode/pi-rukas && ./install.sh
+pi update --extensions
 ```
 
 Then relaunch `pi-rukas` (no env vars) and `/mcp` should show the docker-based MCP servers connected. Spawned MCP containers are siblings on the host's daemon — visible in the host's `docker ps`.
@@ -1695,7 +1583,7 @@ PR: [#220](https://github.com/trail-openers/pi-rukas/pull/220)
 **Fix:** Rebuild the image.
 
 ```bash
-cd ~/.config/opencode/pi-rukas && ./install.sh
+pi update --extensions
 ```
 
 Verify post-rebuild: `pi-rukas shell` → `ls -la /var/run/docker.sock` shows `srw-rw-rw-`.
@@ -1730,8 +1618,8 @@ Outbound `ssh` then fails with `Permission denied (publickey,...)` even though y
 
 **Cause:** Two sub-cases:
 
-1. **Stale wrapper (pre-#220).** The wrapper didn't bind-mount `~/.ssh/` or forward `$SSH_AUTH_SOCK`. Fix: `cd ~/.config/opencode/pi-rukas && ./install.sh`.
-2. **Broken agent forward (pre-#227).** Wrapper attempted the forward but Docker created an empty **directory** at `/run/host-ssh-auth.sock` instead of a usable socket — common on macOS Docker Desktop where the host's `$SSH_AUTH_SOCK` is a launchd-managed path Docker can't bind-mount cleanly. SSH then loops on "Error connecting to agent" even though on-disk keys at `~/.ssh/` would work. **Post-#227 the entrypoint detects this and unsets `SSH_AUTH_SOCK`** so SSH falls back to your on-disk keys cleanly. Refresh with `./install.sh`.
+1. **Stale wrapper (pre-#220).** The wrapper didn't bind-mount `~/.ssh/` or forward `$SSH_AUTH_SOCK`. Fix: `pi update --extensions`.
+2. **Broken agent forward (pre-#227).** Wrapper attempted the forward but Docker created an empty **directory** at `/run/host-ssh-auth.sock` instead of a usable socket — common on macOS Docker Desktop where the host's `$SSH_AUTH_SOCK` is a launchd-managed path Docker can't bind-mount cleanly. SSH then loops on "Error connecting to agent" even though on-disk keys at `~/.ssh/` would work. **Post-#227 the entrypoint detects this and unsets `SSH_AUTH_SOCK`** so SSH falls back to your on-disk keys cleanly. Refresh the image with `docker pull`.
 
 **Diagnose your case (inside the sandbox):**
 
@@ -1744,7 +1632,7 @@ ls -la ~/.ssh/                              # on-disk keys + known_hosts + confi
 **Fix:**
 
 ```bash
-cd ~/.config/opencode/pi-rukas && ./install.sh
+pi update --extensions
 ```
 
 Then relaunch `pi-rukas`. Inside, `ssh-add -l` either lists your forwarded identities (working forward) or reports "Could not open a connection to your authentication agent" CLEANLY (broken forward → fell back to disk keys). `ssh remote-host` should succeed via one path or the other.
@@ -1794,7 +1682,7 @@ PR: [#220](https://github.com/trail-openers/pi-rukas/pull/220)
 **Fix:** Rebuild the image.
 
 ```bash
-cd ~/.config/opencode/pi-rukas && ./install.sh
+pi update --extensions
 ```
 
 Verify post-rebuild: `pi-rukas shell` → `which parallel-cli` returns a path; `parallel-cli --version` prints; `parallel-cli search "test"` returns structured results (requires `PARALLEL_API_KEY` exported on host — auto-forwarded by the wrapper).
@@ -1878,7 +1766,7 @@ That prints the brief the session should have shown. A clone with no state root 
 
 **Cause (pre-#207):** Pi keys sessions by absolute `cwd`. The old wrapper mounted projects at `/workspace`, so sandbox sessions for ALL projects co-mingled in a single `~/.pi/agent/sessions/--workspace--/` bucket. Selecting a session whose original `cwd` was a host path (`/Users/…/projects/foo`) failed to load because that path didn't exist inside the container.
 
-**Fix:** `./install.sh` to refresh the wrapper. Post-#207, the wrapper mounts your project at its host absolute path inside the container — same `cwd` as host mode, so session buckets align. `pi-rukas -r` from any project shows sessions for that project only, and host-mode `pi -r` sessions are visible too (and vice versa).
+**Fix:** Re-link the launcher (README optional steps). Post-#207, the wrapper mounts your project at its host absolute path inside the container — same `cwd` as host mode, so session buckets align. `pi-rukas -r` from any project shows sessions for that project only, and host-mode `pi -r` sessions are visible too (and vice versa).
 
 **Pre-fix sessions:** anything written to `~/.pi/agent/sessions/--workspace--/` before #207 is orphaned in that bucket. To resume one you specifically need, `pi --session <uuid>` from inside the container (it will search across scopes).
 
@@ -1898,7 +1786,7 @@ PR: [#207](https://github.com/trail-openers/pi-rukas/pull/207)
 
 **Cause:** Pre-#217 the container name was deterministic per project, so two concurrent sessions in the same project collided on `docker run --name`.
 
-**Fix:** Re-install — `cd ~/.config/opencode/pi-rukas && ./install.sh` (it fetches and moves the checkout itself; no `git pull` first). Post-#217 each `pi-rukas` invocation gets a unique 8-hex run-suffix; concurrent sessions in the same project Just Work.
+**Fix:** Re-install — `pi update --extensions` (it fetches and moves the checkout itself; no `git pull` first). Post-#217 each `pi-rukas` invocation gets a unique 8-hex run-suffix; concurrent sessions in the same project Just Work.
 
 PR: [#217](https://github.com/trail-openers/pi-rukas/pull/217)
 
@@ -1918,7 +1806,7 @@ PR: [#217](https://github.com/trail-openers/pi-rukas/pull/217)
 
 **Cause:** This shouldn't happen — the image's `vscode` user has UID 1000, the wrapper does NOT use `--user root`. If you see this, you're likely running an old image (pre-#200) or a custom Dockerfile derivative that switched users.
 
-**Fix:** `./install.sh` to rebuild the official image. Verify: `docker run --rm trail-openers/pi-rukas:latest id` → `uid=1000(vscode)`.
+**Fix:** `docker pull ghcr.io/trail-openers/pi-rukas:latest` to refresh the official image. Verify: `docker run --rm trail-openers/pi-rukas:latest id` → `uid=1000(vscode)`.
 
 ### First sandbox run crashes with `EACCES: permission denied, mkdir '.../.pi/agent/sessions/...'`
 
@@ -1926,7 +1814,7 @@ PR: [#217](https://github.com/trail-openers/pi-rukas/pull/217)
 
 **Cause:** When a host directory is missing, the launcher (`bin/pi-rukas` `build_mounts()`) falls back to a named volume (`pi-ensemble-sessions`, `pi-ensemble-runs`, `pi-ensemble-vipune`). If the image doesn't contain the mount point, Docker creates the new volume owned by `root:root` (mode 755); the entrypoint then drops privileges to `vscode` (UID 1000), which can't write into it. Same class hits the always-on cache volumes (`~/.cache`, `~/.bun`, `~/.cargo`, `/commandhistory`) when the mount point is absent.
 
-**Fix:** `./install.sh` to pull the rebuilt image (v0.12.68+). The image now bakes the mount points in as `vscode`-owned, and the entrypoint repairs an existing root-owned named volume (`chown vscode:vscode`) at boot — but only for targets the launcher passes via `PI_ENSEMBLE_VOLUME_MOUNTS`, so a bind-mounted host directory is never touched. One-time manual repair if you can't upgrade: `docker volume rm pi-ensemble-sessions pi-ensemble-runs pi-ensemble-vipune` (destroys only container-scoped state) and/or `mkdir -p ~/.pi/agent/sessions ~/.pi/agent/ensemble-runs ~/.vipune` on the host so the launcher uses bind mounts instead.
+**Fix:** `docker pull ghcr.io/trail-openers/pi-rukas:latest` to pull the rebuilt image (v0.12.68+). The image now bakes the mount points in as `vscode`-owned, and the entrypoint repairs an existing root-owned named volume (`chown vscode:vscode`) at boot — but only for targets the launcher passes via `PI_ENSEMBLE_VOLUME_MOUNTS`, so a bind-mounted host directory is never touched. One-time manual repair if you can't upgrade: `docker volume rm pi-ensemble-sessions pi-ensemble-runs pi-ensemble-vipune` (destroys only container-scoped state) and/or `mkdir -p ~/.pi/agent/sessions ~/.pi/agent/ensemble-runs ~/.vipune` on the host so the launcher uses bind mounts instead.
 
 ## The operator's git or gh config was changed by a child (#2019)
 
@@ -2143,14 +2031,9 @@ cat ~/.pi/agent/mcp.json          # native MCP server config
 
 ## When in doubt
 
-`./install.sh` is the right first move for almost everything. It:
+`pi update --extensions` is the first move for the package and the launcher. The image is separate: `docker pull ghcr.io/trail-openers/pi-rukas:latest`, or build it as in the README's optional steps. The launcher symlink is `~/.local/bin/pi-rukas`.
 
-- Rebuilds the image (cache-fast unless prereqs changed)
-- Refreshes the `~/.local/bin/pi-rukas` symlink
-- Re-writes `~/.pi/agent/mcp.json` with the current codebase-memory-mcp native-MCP wiring (issue #959: key-level replace of `.mcpServers.codebase_memory`, `exposure: "direct"` for the seven read-side tools, `autoEnableCodemode: false`); also removes any lingering `codebase_memory` key from `~/.config/mcp/mcp.json` and removes any lingering pi-mcp-adapter install
-- Validates that codebase-memory-mcp is reachable on PATH
-
-If after `./install.sh` something still doesn't work, capture:
+If after `pi update --extensions` something still doesn't work, capture:
 
 1. `pi-rukas --version` (or the wrapper file path: `which pi-rukas`)
 2. `docker images trail-openers/pi-rukas --format '{{.Repository}}:{{.Tag}} {{.CreatedSince}} {{.Size}}'`
@@ -3566,7 +3449,7 @@ If the smoke command exits non-zero, the gate fails with a `smoke:`-prefixed fai
 
 #### `fork: Resource temporarily unavailable` after a gate timed out
 
-**A timed-out gate no longer leaves its children running.** The driver's verify, smoke and `verify-cmd-full` runs used `child_process.exec`, whose timeout signals the shell alone — the test runner and everything under it kept running, holding pids and the worktree for the rest of the cycle. They now run in their own process group and the whole group gets SIGTERM at the timeout, then SIGKILL 5 s later (`extension/src/exec-tree.ts`). A command that leaves its group on purpose (`setsid`, GNU `timeout` without `--foreground`) is out of reach; the driver no longer waits on it, but it is not killed.
+**A timed-out gate no longer leaves its children running.** The driver's verify, smoke and `verify-cmd-full` runs used `child_process.exec`, whose timeout signals the shell alone — the test runner and everything under it kept running, holding pids and the worktree for the rest of the cycle. They now run in their own process group and the whole group gets SIGKILL at the timeout. A command that leaves its group on purpose (`setsid`, GNU `timeout` without `--foreground`) is out of reach; the driver no longer waits on it, but it is not killed.
 
 **Killing a tree does not reap it — that needs an init.** If `pi` is PID 1 of its container, every orphaned process is reparented to it and stays a zombie when it exits, because node only waits for children it spawned itself. Measured on `node:22-alpine`: 20 orphans killed under node-as-PID-1 leave 20 zombies; under `docker run --init`, none. Zombies count against the cgroup's `pids.max`, so the symptom is `pids.current` at the limit with a near-zero load average, and every later command failing to fork. The published image now does this itself: its ENTRYPOINT is `tini`, so `pi` is never PID 1 (check with `cat /proc/1/comm` inside the container — it must say `tini`). tini runs with `-s` (child subreaper), so it still reaps when a host adds `docker run --init`: `/proc/1/comm` then says `docker-init`, and that is fine. An image built before that change, or a launch that overrides `--entrypoint`, needs `docker run --init` (or another reaper as PID 1). The same applies to a gate a child agent's own bash tool timed out: Pi kills that process group itself, and the corpses still need reaping.
 
@@ -4092,7 +3975,7 @@ Pre-fix (2026-09-09) driver bug: `nextStep()` answered "done" on `currentStep: "
 
 ### Re-entering a crashed cycle no longer duplicates PRs or handoff comments
 
-Resume re-enters at the STEP, and the mechanized seams are now explicitly idempotent: `commit-pr` checks for an open PR already heading the cycle's exact branch (`findOpenPrForBranch`) and short-circuits with its number instead of resetting the branch and creating a duplicate (fails open on an unreadable `gh` — the push rejection remains the backstop); the handoff writer reuses a previously delivered comment URL from the `handoff-emitted` event instead of posting a second comment (the label re-applies — server-side idempotent). Mechanized driver events carry unique jobIds via `synthesizeDriverCompletion` (the old literal `"mechanized"` made the id useless as a correlation key).
+Resume re-enters at the STEP, and the mechanized seams are now explicitly idempotent: `commit-pr` checks for an open PR already heading the cycle's exact branch (`findOpenPrForBranch`) and short-circuits with its number instead of resetting the branch and creating a duplicate (fails open on an unreadable `gh` — the push rejection remains the backstop); the handoff writer reuses a previously delivered comment URL from the `handoff-emitted` event instead of posting a second comment (the label re-applies — server-side idempotent).
 
 ### Accepting a review finding (#1105)
 
@@ -4217,7 +4100,7 @@ The second line means a findings file **exists** at the store's location and can
 
 **Why it happened:** a workstream's `outOfScope` is free text and it is copied from the plan into the merge untouched, so the sibling half's exclusions land on the survivor. Three shapes survived the fold, each for its own reason: a **path-shaped** entry (`tests/`) was compared against the merged `paths` by raw string equality, so a trailing separator or a `(new)` annotation meant no match; a **prose** entry names a directory and no file, so set membership could not see it at all; and an **array written as one string** (`'["docs/","tests/"]'`) was neither split nor understood, then clipped as long text. The develop gate's #784 self-fence demotion then turned every fence hit on a self-declared file into a warning, which is the right fallback for a plan that was never normalised and the wrong answer for a plan that was.
 
-**The rule now — the FOLD is the one site that opens a fence.** A fold happens when two workstreams merge (the `MAX_WORKSTREAMS` ceiling fold, the plan-time coupling merge, or the develop merge-and-retry), and it unions both halves' `outOfScope`. It then drops an entry that covers the MERGED workstream's OWN declared paths, judged by the one containment predicate the plan-quality gate already uses (`findFenceContradictions`) plus the whole-token rule for prose (`pathTokenIn`). Nothing else removes a plan fence: a self-contradiction a planner wrote on a **single** workstream stays exactly as written, so the `contradictory-fence` plan-quality corrective (#1167) can still see it and steer the planner on it — a fence deleted where that gate could not see it is a fence nobody gets corrected for. Three shapes survived the fold before #1862 and each now goes: a **path-shaped** entry (`tests/`, `tests/**`, `tests/x.ts (new)`) is judged by containment rather than raw string equality; a **prose** entry is read token by token (`Every file under agents/ and tests/ — …`), which is what set membership could not see; and a **JSON array written as one string** (`'["docs/","tests/"]'`) is split into its members by `plan-fence-array.ts` before any clip or comma-split sees it, so the fence means what it says. A leading `new ` (or `added `, optionally preceded by `a`/`an`/`the`) is stripped from a declared path by `declared-path-annotation.ts`, so `new tests/test_x*.py` names the file the diff actually contains.
+**The rule now — the FOLD is the one site that opens a fence.** A fold happens when two workstreams merge (the `MAX_WORKSTREAMS` ceiling fold, the plan-time coupling merge, or the develop merge-and-retry), and it unions both halves' `outOfScope`. It then drops an entry that covers the MERGED workstream's OWN declared paths, judged by the one containment predicate the plan-quality gate already uses (`findFenceContradictions`) plus the whole-token rule for prose (`pathTokenIn`). Nothing else removes a plan fence: a self-contradiction a planner wrote on a **single** workstream stays exactly as written, so the `contradictory-fence` plan-quality corrective (#1167) can still see it and steer the planner on it — a fence deleted where that gate could not see it is a fence nobody gets corrected for. Three shapes survived the fold before #1862 and each now goes: a **path-shaped** entry (`tests/`, `tests/**`, `tests/x.ts (new)`) is judged by containment rather than raw string equality; a **prose** entry is read token by token (`Every file under agents/ and tests/ — …`), which is what set membership could not see; and a **JSON array written as one string** (`'["docs/","tests/"]'`) is split into its members before any clip or comma-split sees it, so the fence means what it says. A leading `new ` (or `added `, optionally preceded by `a`/`an`/`the`) is stripped from a declared path, so `new tests/test_x*.py` names the file the diff actually contains.
 
 **What is never dropped:** a **sibling's** fence — the #572 cross-declaration contract. The test is per entry, not per granted path: if ANY path token a prose entry names, or any path an entry covers, belongs to a workstream that is not part of the merge, the whole entry is kept (own paths `src/`, entry `"src/a.ts and src/c.ts"`, a sibling owns `src/c.ts` → the entry is kept). Prose that names no path is kept; a fence naming a **protected** path (`.github/`, `.pi/`, `CODEOWNERS`, `agents.json`) survives whatever else it names, because those are guarded by their own gate; and a path-shaped entry is judged only by `fenceMatches`, never twice. A dropped entry's clip record goes with it — a record describing a vanished entry would hang a ` …[clipped]` marker on nothing.
 

@@ -147,7 +147,7 @@ function mutatedFlagData(
 
 /** The floor, asserted once: the literal lives in the data file's header, the prose
  *  lives in the docs, and the two must name the same version. Same pattern as the Pi
- *  install floor (`install-preflight.sh`'s `MIN_PI_VERSION`, read by
+ *  install floor (`docs/pi-compatibility.md`'s `MIN_PI_VERSION`, read by
  *  `test-pi-min-version.ts`): an edit to either side that drifts is reported here
  *  rather than left to a reader comparing two files. */
 export function glabFloorCanaries(

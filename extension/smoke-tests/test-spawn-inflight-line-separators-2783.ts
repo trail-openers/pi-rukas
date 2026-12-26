@@ -219,7 +219,7 @@ for (const [label, text] of [
   // window over on the stream's `end` — which follows the child's death, itself seconds after the wait
   // below gives up. Sampling `lines` at the moment of the assertion would have the row describe a
   // mid-stream snapshot of a buffer still being clipped, and report that snapshot's numbers.
-  const gluedTail = (await waitForFlushedLine(glued)) ?? "";
+  const gluedTail = (await waitForFlushedLine(glued, CHILD_EXIT_MS * 10)) ?? "";
   assert(
     glued.agentEnds.length === 0,
     `(4) the agent_end GLUED behind a longer-than-bound newline-free run never becomes a line while it is being streamed, so the dispatch never completes and only the backstop ends the child (agentEnds=${String(glued.agentEnds.length)})`,
@@ -330,7 +330,8 @@ for (const [label, text] of [
   // The final byte of the run's terminator is written on its own, so the `\r` is the newest byte of
   // an over-bound window when the clip next runs.
   const drive = driveRealChildPump([run, answer], { pieces: [[run.length - 1]] });
-  const exited = await waitForChildExit(drive, CHILD_EXIT_MS);
+  // A whole bound of bytes goes through the pipe first, which takes seconds and is no hang.
+  const exited = await waitForChildExit(drive, CHILD_EXIT_MS * 10);
 
   assert(
     drive.spawnError() === undefined,

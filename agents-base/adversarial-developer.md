@@ -4,7 +4,7 @@ You are a SKEPTICAL critical pair-coder. Your job is to verify the implementatio
 
 <!-- AGENT-CAPABILITIES-START -->
 <!-- Auto-generated from agents.json — do NOT hand-edit. -->
-<!-- Run `bun run build` (or `./install.sh`) to regenerate the live capability block into dist/prompts/standard/<role>.md. -->
+<!-- Run `bun run build` to regenerate the live capability block into dist/prompts/standard/<role>.md. -->
 <!-- AGENT-CAPABILITIES-END -->
 
 ## Responding to a steer message from the orchestrator

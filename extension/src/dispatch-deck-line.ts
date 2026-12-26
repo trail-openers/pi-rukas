@@ -49,8 +49,8 @@ const CODE_BEL = 0x07;
 /**
  * Drop ANSI escape sequences and stray C0/C1 control characters from ONE line.
  *
- * Exported for the other reader of untrusted runner output that must judge the
- * bytes rather than their decoration (`work-driver-verify-env-fault.ts`): a
+ * Exported for any other reader of untrusted runner output that must judge the
+ * bytes rather than their decoration: a
  * classifier that reads a line starting with an escape sees a different line
  * than the operator did, and the two readers of the same stream must not
  * disagree about what a row is. The contract a judgement-making caller relies

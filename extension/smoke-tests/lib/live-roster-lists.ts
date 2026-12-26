@@ -55,6 +55,5 @@ export const COMPANION_TOOLS = new Set([
   "report_facts",
   "report_plan_item",
   "report_research_claim",
-  "report_workstream",
   "forge_read",
 ]);

@@ -24,12 +24,6 @@ export const SEAMS_1454: Seam[] = [
     testOnly: {
       splitLines:
         'the one line-break split (\r\n, \r, \n) every verify reader shares; test-verify-failure-shapes-b-1762.ts pins the \r case that split("\\n") used to miss',
-      // #1762 round 2 (B3) — the offsets variant, and the reason `splitLines`
-      // cannot serve a reader that keeps its own offset: it discards the separator,
-      // so the caller cannot see that `\r\n` is two characters and an advance of
-      // one drifts a character per line.
-      splitLinesWithOffsets:
-        "splitLines plus each piece's offset in the original text, asked by lastFailureIndex in work-driver-exec-error.ts and pinned directly by test-verify-failure-shapes-d-1762.ts (the \r\n drift case that anchored a tail one character early)",
       LEADING_SEPARATOR:
         "the stream-separator padding both the cut and the residue strip remove; pinned by test-verify-failure-shapes-b-1762.ts (the `: : : ` padding case)",
     },

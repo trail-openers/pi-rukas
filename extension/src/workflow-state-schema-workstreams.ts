@@ -36,10 +36,7 @@
  * prompt FROM this record, and the record is what makes the bound said out loud.
  *
  * Declared here, beside `Workstream`, so the field and its record shape cannot
- * drift. Its importers are `plan-fence-bound.ts` (which writes it),
- * `workstream-fold.ts` and `work-driver-plan-fence.ts` (which carry it across
- * the two passes that rebuild a fence list); `plan-workstream-schema.ts` — the
- * companion the plan child loads — imports neither this module nor the record.
+ * drift.
  */
 export type OutOfScopeClip =
   | {
@@ -108,15 +105,6 @@ export interface Workstream {
    */
   consumes?: string[];
 }
-
-/**
- * #1744 — the two fence fields a PROMPT needs from a workstream: the entries and
- * the record of what the driver had to bound. Declared once so the develop
- * prompt, the corrective prompt and the commit prompt cannot disagree about
- * which fields carry a fence, and cannot render a clipped entry without saying
- * it was clipped just because one of them forgot the second field.
- */
-export type FenceView = Pick<Workstream, "outOfScope" | "outOfScopeClipped">;
 
 /**
  * #679 — the per-workstream EFFECTIVE BASE: the commit the workstream's

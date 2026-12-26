@@ -21,20 +21,13 @@
   "include": [
     "src/**/*",
     "scripts/**/*",
-    "smoke-tests/lib/install-channel-fixture.ts",
-    "smoke-tests/test-lens-fix-fence-round-tip.ts",
     "smoke-tests/test-issues-rest-quoted-endpoint.ts",
     "smoke-tests/test-issues-rest-bypasses.ts",
     "smoke-tests/test-issues-rest-golden-table.ts",
     "smoke-tests/test-issue-creation-guard.ts",
     "smoke-tests/test-doctrine-issues-rest-collection.ts",
     "smoke-tests/test-issues-rest-prefilter-control-words.ts",
-    "smoke-tests/test-install-channel.ts",
-    "smoke-tests/test-install-channel-refusals.ts",
-    "smoke-tests/test-install-channel-select.ts",
-    "smoke-tests/test-install-channel-wiring.ts",
     "smoke-tests/lib/headless-contract-git.ts",
-    "smoke-tests/test-headless-pr-url.ts",
     "smoke-tests/lib/merge-allowlist-target.ts",
     "smoke-tests/lib/bun-test.d.ts",
     "smoke-tests/test-merge-size-bound.ts",
@@ -117,15 +110,10 @@
     "smoke-tests/test-forge-post-neutralised.ts",
     
     
-    "smoke-tests/lib/fold-two-helpers.ts",
-    "smoke-tests/test-workstream-fold-self-fence-1862.ts",
-    
-    "smoke-tests/test-plan-fence-array-1862.ts",
-    "smoke-tests/test-plan-fence-prose-1862.ts",
     
     
     
-    "smoke-tests/test-plan-fence-note-neutralise-1862.ts",
+    
     "smoke-tests/test-work-driver-adversarial-exit-await.ts",
     "smoke-tests/test-spawn-exit-await-kill-paths.ts",
     "smoke-tests/test-process-identity.ts",
@@ -194,6 +182,7 @@
     "smoke-tests/lib/lean-publish-fixture.ts",
     "smoke-tests/test-lean-publish-body.ts",
     "smoke-tests/test-lean-publish-push-env.ts",
+    "smoke-tests/test-lean-publish-draft-before-push.ts",
     "smoke-tests/test-headless-work-lean.ts",
     "smoke-tests/test-headless-work-lean-lock.ts",
     "smoke-tests/test-headless-work-lean-delivery.ts",
@@ -222,6 +211,7 @@
     "smoke-tests/lib/lean-gh-payloads.ts",
     "smoke-tests/test-lean-ci.ts",
     "smoke-tests/test-lean-ci-gh.ts",
+    "smoke-tests/test-lean-ci-blocked.ts",
     "smoke-tests/lib/lean-ci-gl.ts",
     "smoke-tests/test-lean-ci-gl.ts",
     "smoke-tests/test-forge-gl-grade.ts",
@@ -403,10 +393,8 @@
     "smoke-tests/test-verify-loop-forge-isolation-classification.ts",
     "smoke-tests/test-verify-loop-forge-isolation-writes.ts",
     
-    "smoke-tests/lib/verify-heartbeat-arm.ts",
     
     "smoke-tests/test-verify-heartbeat-switch.ts",
-    "smoke-tests/test-verify-heartbeat-repeat.ts",
     
     "smoke-tests/lib/verify-rust-sweep-corpus.ts",
     

@@ -131,7 +131,7 @@ function assert(cond: boolean, msg: string) {
   // `reporterMissingError(PLAN_REPORTER_PATH)`, `allAnglesFailedSpec`'s exact
   // `every()` would start matching findings for children that demonstrably ran,
   // and an all-degraded or all-reporter-missing run would file "No angles were
-  // dispatched" — sending the operator to `./install.sh` for a fault in the
+  // dispatched" — sending the operator to `./pi install` for a fault in the
   // child. Pinned on the bytes the BARRIER wrote, not on a local copy.
   const barrierBytes = String(barrierMissing[0]?.failure);
   const preflightBytes: string = reporterMissingError(PLAN_REPORTER_PATH);

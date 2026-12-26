@@ -25,7 +25,7 @@ export const HEADLESS_INPUTS_D: readonly HostInput[] = [
   flag("SESSION_REATTACH", false),
   // #1521 — how long a child that reported may linger before it is reaped.
   ms("SETTLED_REAP_MS", 60_000),
-  dir("SKILLS_DIR", "~/.pi/agent/skills"),
+  dir("SKILLS_DIR", "<package>/skill"),
   flag("SLOW_NOTICE", true),
   ms("SLOW_NOTICE_MS", 1_200_000),
   int("SLOW_NOTICE_TOKENS", 20_000_000, "cycle", { unit: "tokens" }),

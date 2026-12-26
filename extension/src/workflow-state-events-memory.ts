@@ -18,7 +18,7 @@ import type { WorkStep } from "./workflow-state-events.ts";
  * the refusals are the interesting half, and a silent refusal is how the
  * write path would go dead without anyone noticing.
  */
-export type MemoryWriteEvent = {
+type MemoryWriteEvent = {
   kind: "memory-write";
   at: number;
   outcome: "written" | "cap" | "refused" | "conflict" | "error";
@@ -37,7 +37,7 @@ export type MemoryWriteEvent = {
  * shipped once — a 100% empty rate was invisible for the whole life of the
  * feature because nothing recorded it.
  */
-export type MemoryInjectEvent = {
+type MemoryInjectEvent = {
   kind: "memory-inject";
   at: number;
   step: WorkStep;

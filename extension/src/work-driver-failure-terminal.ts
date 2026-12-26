@@ -3,7 +3,7 @@
  * one place a KILLED dispatch is allowed to read them (#1798 rounds 3 + 4).
  *
  * Split out of `work-driver-failure-taxonomy.ts` (AGENTS.md §12 file-size
- * limit), following the same seam as `work-driver-provider-backoff.ts`: the
+ * limit): the
  * taxonomy stays the single classifier and the owner of every `cause` name;
  * this module answers one question — *does this provider text name an outage
  * that waiting cannot clear?* — and both of the classifier's terminal call

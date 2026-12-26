@@ -96,7 +96,7 @@ function claimCall(kind: string, text: string, source: string, sourceKind: strin
 
   const expected = reporterMissingError("/some/path.ts");
   assert(
-    expected === "reporter extension missing: /some/path.ts — run ./install.sh",
+    expected === "reporter extension missing: /some/path.ts — run pi update --extensions",
     `reporterMissingError produces the exact named string (got "${expected}")`,
   );
 

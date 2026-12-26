@@ -117,9 +117,9 @@ RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
 # -----------------------------------------------------------------------------
 
 # Pi (per https://pi.dev/docs/latest/quickstart)
-# Pinned to the install floor 1.0.0 (install-preflight.sh MIN_PI_VERSION).
-# The floor (install-preflight.sh) and this line are cross-checked by
-# test-prerequisite-drift.ts; the separate "last verified" claim in
+# Pinned to the install floor 1.0.0 (docs/pi-compatibility.md MIN_PI_VERSION).
+# The floor (docs/pi-compatibility.md) and this line are cross-checked by
+# test-dockerfile-pins.ts; the separate "last verified" claim in
 # docs/pi-compatibility.md is cross-checked by test-pi-version-drift.ts —
 # re-run the relevant gate when the built image's pi changes.
 # 1.0.0 is the first release with native MCP (mcp.json) and the `-e
@@ -143,7 +143,7 @@ RUN cargo install vipune \
     && rm -rf /usr/local/cargo/registry
 
 # oo (double-o) — context-efficient wrapper for chatty CLIs
-# Pinned to the install floor 0.5.0 (install-preflight.sh MIN_OO_VERSION, #715).
+# Pinned at 0.5.0 (#715).
 RUN cargo install double-o --version 0.5.0 \
     && install -m 0755 /usr/local/cargo/bin/oo /usr/local/bin/oo \
     && rm -rf /usr/local/cargo/registry
@@ -291,7 +291,7 @@ RUN set -e; cp -a /home/vscode/.cache/huggingface /opt/hf-cache-seed \
     && test -s /opt/hf-cache-seed/hub/models--BAAI--bge-small-en-v1.5/snapshots/5c38ec7c405ec4b44b94cc5a9bb96e735b38267a/tokenizer.json
 
 # -----------------------------------------------------------------------------
-# 7. Copy pi-rukas repo + run install.sh
+# 7. Copy pi-rukas repo + pi install it
 #    Layout chosen so the repo is read-only image content; user state lives
 #    in volumes (bind-mounted by the wrapper / devcontainer.json).
 # -----------------------------------------------------------------------------
@@ -311,9 +311,8 @@ RUN set -e; if printf '%s' "$GITHUB_SHA" | grep -Eq '^[0-9a-f]{40}$'; then \
       && printf '%s\n' "$GITHUB_SHA" > ${PI_ENSEMBLE_DIR}/.pi/pi-rukas-commit; \
     fi
 
-# Drop to vscode user for state setup — install.sh creates symlinks under
-# ~/.pi/agent/ + writes the codebase_memory MCP entry into ~/.pi/agent/mcp.json
-# (native MCP, user's home, not root).
+# Drop to vscode user for state setup: `pi install` and the MCP and retry
+# settings below live under ~/.pi/agent (the user's home, not root).
 USER vscode
 ENV PATH=/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     HOME=/home/vscode
@@ -321,37 +320,37 @@ ENV PATH=/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:
 # Bring extension deps into the image (no network at runtime needed for `bun install`).
 RUN cd ${PI_ENSEMBLE_DIR}/extension && bun install --frozen-lockfile
 
-# Build per-role prompts + symlink extension + skills + write the codebase_memory
-# MCP entry into ~/.pi/agent/mcp.json (native MCP, issue #959). install.sh is
-# idempotent — safe to also run at container start if a bind-mounted state
-# volume needs re-wiring. It also removes any lingering pi-mcp-adapter install
-# (the adapter's /mcp extension would replace native MCP and silently disable
-# it — see docs/mcp.md → Security notes).
-#
-# --in-place: the build context has no .git, and the image must hold the tree it
-# was given rather than the newest release.
-#
-# A failed install fails the build. install.sh only warns about what the image
-# can do without (a missing CLI, the aot bundles, the MCP entry, no docker
-# daemon), so a non-zero exit means prompts, skills or the extension is missing.
-# The prompt is tested by name because no role starts without one.
-RUN cd ${PI_ENSEMBLE_DIR} && ./install.sh --in-place \
+# Register the repo as a pi package. A local-path install does not run the
+# package's postinstall, so the prompt build is explicit here. The build
+# context has no .git: the image holds the tree it was given.
+RUN cd ${PI_ENSEMBLE_DIR} && bash build.sh standard \
+    && pi install ${PI_ENSEMBLE_DIR} \
     && test -s dist/prompts/standard/developer.md
 
-# Fail the build if pi cannot load the extension from where install.sh registered
-# it: the install itself never runs it. The throwaway agent dir and TMPDIR keep
-# the auth, session and compile-cache files a pi start writes out of the image.
-RUN d="$(mktemp -d)" && ln -s "$HOME/.pi/agent/extensions" "$d/extensions" \
-    && echo '{"type":"get_commands"}' \
-       | TMPDIR="$d" PI_CODING_AGENT_DIR="$d" timeout 300 pi --mode rpc > "$d/out" \
-    && grep -q '"name":"work-lean"' "$d/out" \
-    && rm -rf "$d"
+# The codebase_memory MCP entry (native MCP, docs/mcp.md), and the provider
+# retry defaults (docs/configuration.md): without them Pi makes no request-level retry.
+RUN mkdir -p "$HOME/.pi/agent" \
+    && printf '%s\n' '{"mcpServers":{"codebase_memory":{"command":"codebase-memory-mcp","args":[],"exposure":"direct"}},"autoEnableCodemode":false}' > "$HOME/.pi/agent/mcp.json" \
+    && chmod 600 "$HOME/.pi/agent/mcp.json" \
+    && S="$HOME/.pi/agent/settings.json" \
+    && { [ -f "$S" ] || echo '{}' > "$S"; } \
+    && jq '.retry.provider.timeoutMs = 600000 | .retry.provider.maxRetries = 3 | .httpIdleTimeoutMs = 300000' "$S" > "$S.tmp" && mv "$S.tmp" "$S"
+
+# Fail the build if pi cannot load the extension from the package it registered:
+# the install itself never runs it. The package path in settings.json is relative
+# to the agent dir, so the check runs in the real agent dir, and the files that
+# start writes (auth, sessions, caches) are deleted again afterwards.
+RUN touch /tmp/rpc-mark \
+    && { echo '{"type":"get_commands"}' | timeout 300 pi --mode rpc > /tmp/rpc-out 2>/dev/null; true; } \
+    && grep -q '"name":"work-lean"' /tmp/rpc-out \
+    && find "$HOME/.pi/agent" -newer /tmp/rpc-mark -type f ! -name settings.json ! -name mcp.json -delete \
+    && rm -f /tmp/rpc-mark /tmp/rpc-out
 
 # Fail the build if pi-mcp-adapter survived the install (both layouts —
 # npm + extensions). A lingering adapter registers /mcp and REPLACES native
 # MCP for the whole session, so its presence in the image would silently
-# disable the mcp.json wiring install.sh just wrote. install.sh does not check
-# the removal itself; this step makes the adapter-absence contract a hard gate.
+# disable the mcp.json wiring written above. This step makes the adapter-absence
+# contract a hard gate.
 RUN test ! -e "$HOME/.pi/agent/npm/node_modules/pi-mcp-adapter" \
     && test ! -e "$HOME/.pi/agent/extensions/pi-mcp-adapter" \
     && echo "pi-mcp-adapter absent in both layouts (native MCP active)"

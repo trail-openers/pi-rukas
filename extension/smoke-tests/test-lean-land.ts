@@ -107,6 +107,7 @@ async function run(
 				evidence({ headOid: head, mergeStateStatus: "CLEAN", baseBranch: c.baseBranch ?? "main" })
 			);
 		},
+		blocked: () => Promise.reject(new Error("this case is not BLOCKED")),
 		openPr: async () => (c.noPr === true ? undefined : (c.prNumber ?? 42)),
 		merge: async (_repo, call) => {
 			calls.push(call);

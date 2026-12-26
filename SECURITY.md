@@ -23,7 +23,7 @@ If the button is missing or the report is rejected, private vulnerability report
 **In scope (please report here):**
 
 - The pi-rukas extension (`extension/`): the `/work` driver, dispatch/spawn paths, permission guards, sandbox wiring.
-- The install and runtime chain: `install.sh`, `bin/pi-rukas`, `.devcontainer/` sandbox image, `build.sh`, `build-prompts.sh`.
+- The install and runtime chain: the root `package.json` `postinstall`, `bin/pi-rukas`, `.devcontainer/` sandbox image, `build.sh`, `build-prompts.sh`.
 - Supply chain: `extension/package.json`, `bun.lock`, `.npmrc` / `bunfig.toml` embargo config, release tooling (release-please, `RELEASE_PAT` handling).
 - The prompt layer shipped to agents (`agents-base/`, `modules/`, `manifests/`, `pi-prompts/`) where a defect could cause unsafe agent behaviour (e.g. an injected instruction that weakens a safety gate).
 - A subagent or the orchestrator bypassing a documented safety gate (permission guard, scope fence, merge-authority check) by a defect in pi-rukas code.

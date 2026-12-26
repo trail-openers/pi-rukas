@@ -29,7 +29,7 @@
  */
 
 /** What the selector decided for one develop verify. */
-export type VerifySelectMode = "selected" | "full";
+type VerifySelectMode = "selected" | "full";
 
 /**
  * Why a develop verify ran the whole suite instead of a selection. The
@@ -57,30 +57,3 @@ export type VerifySelectEvent = {
   /** The always-run set computed for this tree, merged into every selection. */
   alwaysRun: number;
 };
-
-/** The arguments the verdict is built from, all four read off one `VerifySelection`. */
-export type VerifySelectArgs = {
-  mode: VerifySelectMode;
-  fallbackReason?: string;
-  selected: number;
-  alwaysRun: number;
-};
-
-/**
- * Build the verdict event from the selector's own answer. A factory rather than a
- * literal at the emit site so `selected` and `alwaysRun` are counts of what the
- * selection actually contained, and so `fallbackReason` stays ABSENT on a
- * `selected` verdict instead of arriving as `undefined`-present — the same reason
- * `makeVerifyRunEvents` exists for the run pair.
- */
-export function makeVerifySelectEvent(args: VerifySelectArgs): VerifySelectEvent {
-  return {
-    kind: "verify-select",
-    at: Date.now(),
-    step: "develop",
-    mode: args.mode,
-    ...(args.fallbackReason !== undefined ? { fallbackReason: args.fallbackReason } : {}),
-    selected: args.selected,
-    alwaysRun: args.alwaysRun,
-  };
-}

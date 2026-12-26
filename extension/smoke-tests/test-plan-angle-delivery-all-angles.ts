@@ -21,7 +21,7 @@
  *   - an all-degraded run halts with `skipped-all-angles-failed` and the
  *     generic dispatched-angles spec, NOT the preflight's "No angles were
  *     dispatched" text — the children ran, and the preflight text would send
- *     the operator to `./install.sh` for a fault in the child;
+ *     the operator to `./pi install` for a fault in the child;
  *   - an angle that DELIVERED items which the operator's NEVER CLAIM block then
  *     emptied still reads as delivered, so it must NOT halt (the investigation
  *     produced content and the operator removed it — not the no-content
