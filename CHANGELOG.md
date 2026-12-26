@@ -8,6 +8,18 @@ After v0.1.0, version bumps are driven automatically by
 [release-please](https://github.com/googleapis/release-please) from
 [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [2.3.0](https://github.com/trail-openers/pi-rukas/compare/v2.2.1...v2.3.0) (2026-12-26)
+
+
+### Features
+
+* **lean:** independent attempts with an agreement check, behind a setting ([#3146](https://github.com/trail-openers/pi-rukas/issues/3146)) ([#3148](https://github.com/trail-openers/pi-rukas/issues/3148)) ([d164bde](https://github.com/trail-openers/pi-rukas/commit/d164bdec5eab1838f30f2fea1a1f929ba21880d3))
+
+
+### Bug Fixes
+
+* **lean:** set a ready PR back to draft before a refresh push ([#3151](https://github.com/trail-openers/pi-rukas/issues/3151)) ([9346756](https://github.com/trail-openers/pi-rukas/commit/9346756e594421bb84658d82810599b94807de2d))
+
 ## [2.2.1](https://github.com/trail-openers/pi-rukas/compare/v2.2.0...v2.2.1) (2026-12-25)
 
 
