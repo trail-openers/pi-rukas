@@ -1,7 +1,7 @@
 name: publish-image
 
 # Builds + publishes the pi-rukas sandbox image to GHCR so users running
-# `./install.sh` on fresh hosts can pull a pre-built image instead of
+# `docker pull` (README → optional steps) can fetch a pre-built image instead of
 # rebuilding from scratch (rebuild on a slow host: 10–30 min; pull on
 # broadband: ~10–20s).
 #
