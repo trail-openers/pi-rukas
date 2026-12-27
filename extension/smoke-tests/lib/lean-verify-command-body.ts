@@ -47,6 +47,7 @@ export function commandBody(o: CommandBodyOpts): string {
     version: "1.2.3",
     models: {},
     baseSha: "b".repeat(40),
+    head: "a".repeat(40),
     draft: o.draft ?? false,
     ...(o.commandCriteria === undefined ? {} : { commandCriteria: o.commandCriteria }),
     ...(o.commandNotRunnable === undefined ? {} : { commandNotRunnable: o.commandNotRunnable }),

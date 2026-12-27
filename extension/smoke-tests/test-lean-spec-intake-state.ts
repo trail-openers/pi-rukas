@@ -262,6 +262,7 @@ function runWith(derived?: DerivedSpec) {
     verifiedHead: "0".repeat(40),
     version: "0.0.0",
     baseSha: "1".repeat(40),
+    head: "0".repeat(40),
     models: { build: "m" },
     draft: false,
   };

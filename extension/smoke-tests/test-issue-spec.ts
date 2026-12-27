@@ -362,6 +362,7 @@ const read = async (manifest: unknown, files: Record<string, Buffer> = { "spec.m
     version: "0.0.0",
     models: { developer: "m" },
     baseSha: "a".repeat(40),
+    head: "b".repeat(40),
   };
   const block = renderSpecBlock({ link: LINK, sha256: sha(SPEC) }, ["- R1 met: src/a.ts"]);
   const body = publishBody({ ...input, specBlock: block });
