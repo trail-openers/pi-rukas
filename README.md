@@ -12,7 +12,7 @@ Is it a backronym? Technically, Pie Is Ready — Users Keep Adding Steps. But ho
 
 A multi-specialist orchestrator extension for [Pi](https://pi.dev) — the terminal AI coding agent. Spawns role-specialised child Pi processes in parallel, isolates them in git worktrees, runs a mandatory adversarial gate before commit (`/work`, `/do`), and gates merge on review evidence: the lean `/work` engine lands only a head whose proof-review certificate is clean and whose CI is green.
 
-> **Status: 1.0.** The interfaces are stable within 1.x; a breaking change moves the major version. Run whatever Pi version you like — [docs/pi-compatibility.md](docs/pi-compatibility.md) carries the single maintained "last verified against" line (the version to fall back to if you hit trouble on a newer Pi) and the full list of version-claim sites.
+> **Status: 3.0.** The interfaces are stable within 3.x; a breaking change moves the major version. Run whatever Pi version you like — [docs/pi-compatibility.md](docs/pi-compatibility.md) carries the single maintained "last verified against" line (the version to fall back to if you hit trouble on a newer Pi) and the full list of version-claim sites.
 
 ## What you get
 
