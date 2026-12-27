@@ -9,6 +9,9 @@
  *
  * Lives in its own file (moved out of test-lens-kill-ledger.ts) to stay
  * under the 500-line file gate without condensing the other file's header.
+ * Also: a completed round's result names the commit it reviewed — the SAME
+ * `headSha` its ledger row records — and an incomplete round's names none.
+ *
  * Uses the REAL ledger write (no mock — `finishLensReview` swallows write
  * failures via catch(trace), so the await always resolves) in a temp repo
  * whose git common dir receives the ledger file.
@@ -89,11 +92,14 @@ function setupRepo(): { repo: string; branch: string; cleanup: () => void } {
     ],
     findings: [],
   };
+  // A resolved head is handed in: an incomplete round must still not name it.
   const r = await finishLensReview(blockedSummary, "MEDIUM", repo.repo, repo.branch, {
     hasCritical: false,
+    headSha: execSync("git rev-parse HEAD", { cwd: repo.repo }).toString().trim(),
   });
   try {
     eq(r.summary.verdict, "REVIEW_INCOMPLETE", "(2e) finish returns REVIEW_INCOMPLETE");
+    eq(r.summary.reviewedHead, undefined, "(2e) an incomplete round names no reviewed commit");
     // #1537 review — the row records the bar its counts were scored at, taken
     // from the SAME resolved threshold `lensPassed` used (not a bar a later
     // process re-reads from the environment), and every rank is a non-negative
@@ -127,6 +133,31 @@ function setupRepo(): { repo: string; branch: string; cleanup: () => void } {
     // #973 — the disclosure note fires ONLY on ISSUES_FOUND; this run is
     // REVIEW_INCOMPLETE, so no note is set (finish's single note site).
     assert(r.summary.note === undefined, "(2e) a non-ISSUES_FOUND run carries no note");
+  } finally {
+    repo.cleanup();
+  }
+}
+
+{
+  const repo = setupRepo();
+  const head = execSync("git rev-parse HEAD", { cwd: repo.repo }).toString().trim();
+  const approved = {
+    verdict: "APPROVED" as const,
+    totalFindings: 0,
+    bySeverity: { CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 0 },
+    lenses: [],
+    findings: [],
+  };
+  const r = await finishLensReview(approved, "MEDIUM", repo.repo, repo.branch, {
+    hasCritical: false,
+    headSha: head,
+  });
+  try {
+    await r.ledgerWrite;
+    const ledgerFile = path.join(repo.repo, ".git", "review-ledger.json");
+    const written = latestEntry(readLedgerAt(ledgerFile), repo.branch, "lens");
+    eq(r.summary.reviewedHead, head, "a completed round's result names the commit it reviewed");
+    eq(written?.headSha, head, "the ledger row records the same reviewed commit");
   } finally {
     repo.cleanup();
   }

@@ -15,6 +15,7 @@
  * Every line is emitted unconditionally except where stated: a reader must tell "not
  * run" apart from "not applicable".
  */
+import type { BindingRefusalPrefix } from "../adversarial-ledger-binding.ts";
 import { UNPREPARED_SENTENCE } from "../lean-unprepared.ts";
 import type { SpecSource } from "./spec-for.ts";
 import type { PiSpec } from "./spec.ts";
@@ -70,6 +71,13 @@ export interface PublishBodyInput {
   version: string;
   models: Record<string, string>;
   baseSha: string;
+  /** The commit this step publishes. */
+  head: string;
+  /**
+   * The commit the branch's latest completed lens review covered, read off the review
+   * ledger. Absent when no completed lens review is on file for the branch.
+   */
+  reviewedHead?: string;
   /** A host's `tehas:spec v1` block (`issue-spec-block.ts`), printed last. */
   specBlock?: string;
 }
@@ -114,6 +122,25 @@ function resultCell(
 /** The why-not-run is prose out of a path check; it must not widen the row freely. */
 const COMMAND_NOT_RUNNABLE_MAX_CHARS = 90;
 
+/**
+ * The ledger binding's word for a review whose head has since moved: the same refusal the
+ * adversarial row's head check records, so the body and the ledger name one condition one way.
+ */
+const HEAD_MOVED: BindingRefusalPrefix = "head-moved";
+
+/**
+ * The review line: the commit the lens review covered beside the commit published. A review
+ * of any other commit is stale, and says so; a head or reviewed sha that is not a full commit
+ * id is not printed as one.
+ */
+function reviewLine(head: string, reviewedHead: string | undefined): string {
+  const headCell = FULL_SHA.test(head) ? `\`${head}\`` : "unknown";
+  if (reviewedHead === undefined || !FULL_SHA.test(reviewedHead))
+    return `- review: no lens review on file, head ${headCell}`;
+  const line = `- review: reviewed \`${reviewedHead}\`, head ${headCell}`;
+  return reviewedHead === head ? line : `${line} — **stale** (${HEAD_MOVED})`;
+}
+
 /** The models the run dispatched with, as `role = model` pairs. */
 function modelsLine(models: Record<string, string>): string {
   const pairs = Object.entries(models).map(
@@ -150,6 +177,7 @@ export function publishBody(o: PublishBodyInput): string {
   lines.push(
     `- head: not verified (draft)${o.directGreen === undefined ? "" : `: ${o.directGreen}`}`,
   );
+  lines.push(reviewLine(o.head, o.reviewedHead));
   if (o.notConfigured === true) lines.push(`- ${UNPREPARED_SENTENCE}`);
   if (o.ready !== undefined)
     lines.push("", "## Independent attempts", ...o.ready.map((l) => oneLine(l, 400)));

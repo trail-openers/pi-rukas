@@ -239,6 +239,7 @@ assert(next(runAt("direct", []), { kind: "fell-through" }).state === "handback",
     version: "1",
     models: {},
     baseSha: SHA,
+    head: "b".repeat(40),
   } as unknown as Parameters<typeof publishBody>[0];
   const plain = publishBody(input);
   const marked = publishBody({ ...input, notConfigured: true } as typeof input);

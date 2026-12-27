@@ -37,6 +37,9 @@ import { specBlockProblem } from "../issue-spec-block.ts";
 import { type CommandRecord, certification, directGreenAt } from "../lean-certified-head.ts";
 import { readyFromLog, readyLines } from "../lean-direct-attempts-ready.ts";
 import { isUnprepared } from "../lean-unprepared.ts";
+import { ledgerPathFor } from "../review-ledger-path.ts";
+import { readLedgerAt } from "../review-ledger-read.ts";
+import { incompleteHeadSha } from "../review-ledger-round.ts";
 import { netRefProblem } from "../work-driver-net-git.ts";
 import type { HandlerCtx } from "./engine.ts";
 import { publishBody } from "./publish-body.ts";
@@ -65,6 +68,21 @@ async function gitIn(
       throw new PublishInfraError(`${why}: ${(err as Error)?.message ?? String(err)}`);
     });
   return (ran?.stdout ?? "").trim();
+}
+
+/**
+ * The commit the branch's latest COMPLETED lens review covered, off the review ledger. The
+ * ledger's own rule picks it (`incompleteHeadSha`: carried and incomplete rows reviewed nothing).
+ * A ledger that cannot be located or read is no review on file — the body then says so; it
+ * never borrows a head.
+ */
+async function lensReviewedHead(
+  deps: PublishDeps,
+  repoRoot: string,
+  branch: string,
+): Promise<string | undefined> {
+  const file = await ledgerPathFor(deps.exec, repoRoot).catch(() => undefined);
+  return file === undefined ? undefined : incompleteHeadSha(readLedgerAt(file), branch);
 }
 
 /** The run's head, and the claims the tree must satisfy before anything is pushed. */
@@ -315,6 +333,7 @@ export async function publishOutcome(ctx: HandlerCtx, deps: PublishDeps): Promis
       const block = approved?.block === 1 ? await deps.specBlock(approved, wt, head) : undefined;
       dispatches.push(...(block?.dispatches ?? []));
       const ready = readyFromLog(ctx.steps);
+      const reviewedHead = await lensReviewedHead(deps, repoRoot, branch);
       const text = publishBody({
         issue,
         spec,
@@ -336,6 +355,8 @@ export async function publishOutcome(ctx: HandlerCtx, deps: PublishDeps): Promis
         version: ctx.run.version,
         models: ctx.run.models,
         baseSha: ctx.run.baseSha,
+        head,
+        ...(reviewedHead === undefined ? {} : { reviewedHead }),
         ...(block === undefined ? {} : { specBlock: block.text }),
       });
       const problem = block && specBlockProblem(text);

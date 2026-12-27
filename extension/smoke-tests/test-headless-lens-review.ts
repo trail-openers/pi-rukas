@@ -114,6 +114,16 @@ for (const [name, s, code] of cases) {
 }
 
 {
+  const sha = "a".repeat(40);
+  next = summary("APPROVED", { reviewedHead: sha });
+  const r = await runVerb("lens-review", ["--base", "main", "--head", sha], REPO, lens);
+  assert(r.doc.reviewedHead === sha, "the JSON names the commit the round reviewed");
+  next = summary("APPROVED");
+  const none = await runVerb("lens-review", [], REPO, lens);
+  assert(!("reviewedHead" in none.doc), "a round with no reviewed commit names none");
+}
+
+{
   admitted = false;
   ran = [];
   const r = await runVerb("lens-review", [], REPO, lens);
