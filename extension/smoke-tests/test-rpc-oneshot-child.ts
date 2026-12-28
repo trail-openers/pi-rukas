@@ -198,6 +198,19 @@ const { assert, failures } = makeAssert();
   );
 }
 
+// ── (6) A LONG TURN'S ANSWER: ITS `agent_end` CARRIES EVERY MESSAGE ─────────
+{
+  const c = fakeChild();
+  const pump = attachAgentEndStdinClose(c.child);
+  const line = Buffer.from(`${agentEnd("read ".repeat(1_600_000))}\n`, "utf8");
+  for (let at = 0; at < line.length; at += 65_536) c.out.write(line.subarray(at, at + 65_536));
+  await drain();
+  assert(
+    pump.answered() && c.stdinEnded() && pump.rawStdout().length === line.length,
+    `(6) an answer line of ${String(line.length)} bytes ends its child and is kept whole`,
+  );
+}
+
 console.log(
   `\nrpc oneshot child ${failures() === 0 ? "green" : "RED"} (${String(failures())} failing)`,
 );

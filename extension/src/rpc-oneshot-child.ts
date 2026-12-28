@@ -33,7 +33,7 @@
  *     the line scan does not stop, because the close is what ends an answered child.
  *
  * What the run hands back for stdout is the whole stream up to {@link ONE_SHOT_MAX_STDOUT_BYTES}
- * — the 4 MiB cap, below which the ring evicts nothing — and past that cap a tail of the newest
+ * — the 32 MiB cap, below which the ring evicts nothing — and past that cap a tail of the newest
  * bytes, bounded by {@link ONE_SHOT_STDOUT_TAIL_BYTES}. Eviction is whole-chunk, so the retained
  * bytes may exceed that bound by up to one chunk, and a single read larger than it is trimmed to
  * its newest bound-worth. The bound is sized so one realistic final `agent_end` line survives
@@ -90,7 +90,7 @@ export function oneShotFailureDetail(run: OneShotFailureFields): string {
  *  scanned for the closing `agent_end`, and only a tail of the newest bytes — bounded by
  *  {@link ONE_SHOT_STDOUT_TAIL_BYTES} — stays retained: what a failure row keeps of a
  *  huge stream is a tail, not the reply. */
-export const ONE_SHOT_MAX_STDOUT_BYTES = 4 * 1024 * 1024;
+export const ONE_SHOT_MAX_STDOUT_BYTES = 32 * 1024 * 1024;
 
 /** How much of a PAST-CAP stream the pump retains: the newest bytes, whole chunks
  *  evicted oldest-first, so the kept bytes may exceed the bound by up to one chunk, and
@@ -99,10 +99,10 @@ export const ONE_SHOT_MAX_STDOUT_BYTES = 4 * 1024 * 1024;
  *  evicts nothing — the whole stream is retained there. It is a separate
  *  bound from {@link ONE_SHOT_MAX_STDOUT_BYTES} because the two guard different things —
  *  that one is when the pump stops keeping the stream, this one is how much of it it
- *  keeps. It is sized so one realistic final `agent_end` line survives whole, since a
- *  tail that cut that line mid-object is unreadable to the callers' readers and reads
- *  as no answer. */
-export const ONE_SHOT_STDOUT_TAIL_BYTES = 1024 * 1024;
+ *  keeps. It is sized so one realistic final `agent_end` line survives whole: that line
+ *  carries every message of the turn, 1 to 6 MiB for a long review, and one longer than
+ *  this bound is never seen, so its child sits to the caller's bound. */
+export const ONE_SHOT_STDOUT_TAIL_BYTES = 16 * 1024 * 1024;
 
 /** What the parent writes as its single rpc command. */
 function promptLine(prompt: string): string {

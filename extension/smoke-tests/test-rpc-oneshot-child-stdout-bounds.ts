@@ -312,7 +312,8 @@ const CHUNKS_PAST_CAP = Math.ceil(ONE_SHOT_MAX_STDOUT_BYTES / CHUNK_BYTES) + 1;
   // Buffer.byteLength, because a two-byte character doubles a character count.
   const mbHeavy = fakeChild();
   const mbHeavyPump = attachAgentEndStdinClose(mbHeavy.child);
-  for (let i = 0; i < 1400; i += 1) mbHeavy.out.write(Buffer.from("é".repeat(4000), "utf8"));
+  for (let seen = 0; seen <= ONE_SHOT_MAX_STDOUT_BYTES; seen += 8000)
+    mbHeavy.out.write(Buffer.from("é".repeat(4000), "utf8"));
   await drain();
   assert(
     mbHeavyPump.stdoutSize() > ONE_SHOT_MAX_STDOUT_BYTES &&
