@@ -245,6 +245,9 @@ async function configuredVerifyScripts(tree: MergedTree): Promise<Set<string>> {
   }
   const scripts = new Set<string>();
   for (const command of commands) {
+    // A name with spaces or odd signs is no token: look for every tracked path in the unquoted text too.
+    const unquoted = command.replace(/["'\\]/g, "");
+    for (const file of files) if (file.includes("/") && unquoted.includes(file)) scripts.add(file);
     const words = commandWords(command);
     const directories = ["", ...words.filter((_, at) => words[at - 1] === "cd")];
     for (const word of words)
