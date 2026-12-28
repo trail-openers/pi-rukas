@@ -293,7 +293,7 @@ export async function reportMergeFaults(
       const body = `commit ${sha}\n${facts
         .map((fact) => `${fact.name}: ${oneLine(fact.why)}`)
         .join("\n")}\n${marker}`;
-      await forge.labelCreate("merge-fault", "#b60205").catch(() => undefined);
+      await forge.labelCreate("merge-fault", "b60205").catch(() => undefined);
       const issue = await forge.issueCreate(`merge-fault ${sha.slice(0, 12)}`, body, {
         labels: ["merge-fault"],
       });
@@ -304,7 +304,7 @@ export async function reportMergeFaults(
     const recent = recentFaultCount(issues, since, now) + created.length;
     const paused = pauses.some((issue) => issue.state === "OPEN");
     if (recent >= mergePauseAt && !paused) {
-      await forge.labelCreate("merge-paused", "#b60205").catch(() => undefined);
+      await forge.labelCreate("merge-paused", "b60205").catch(() => undefined);
       const issue = await forge.issueCreate(
         "merge-paused",
         `Merging paused: ${recent} merge-fault issues were opened in the last 14 days.`,
