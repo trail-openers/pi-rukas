@@ -372,6 +372,14 @@ const cases: Case[] = [
     text: "on: push\npermissions:\n  contents: write\n",
   },
   {
+    name: "a changed step in a workflow with secrets",
+    expected: "hold",
+    rule: "verify-script",
+    baseFiles: { ".github/workflows/r.yml": "on: push\nenv: ${{ secrets.KEY }}\nrun: a\n" },
+    file: ".github/workflows/r.yml",
+    text: "on: push\nenv: ${{ secrets.KEY }}\nrun: b\n",
+  },
+  {
     name: "a workflow that decides no merge",
     expected: "ok",
     file: ".github/workflows/nightly.yml",

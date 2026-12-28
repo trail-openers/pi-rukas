@@ -7,7 +7,6 @@ interface Change {
   path: string;
   status: string;
   added: string[];
-  removed: string[];
 }
 
 interface Rule {
@@ -138,7 +137,7 @@ function statusOf(status: string): "added" | "deleted" | "changed" {
   return "changed";
 }
 
-function changedLines(diff: string, sign: "+" | "-"): string[] {
+function addedLines(diff: string): string[] {
   const lines: string[] = [];
   let inHunk = false;
   for (const line of diff.split(/\r?\n/)) {
@@ -146,8 +145,8 @@ function changedLines(diff: string, sign: "+" | "-"): string[] {
       inHunk = true;
       continue;
     }
-    // Once a hunk starts, every signed line is content, including +++ and ---.
-    if (inHunk && line.startsWith(sign)) lines.push(line.slice(1));
+    // Once a hunk starts, every plus-prefixed line is content, including +++.
+    if (inHunk && line.startsWith("+")) lines.push(line.slice(1));
   }
   return lines;
 }
@@ -171,7 +170,7 @@ async function changes(tree: MergedTree): Promise<{ rows: Change[]; diff: string
     const file = fields[i + 1];
     if (status === undefined || file === undefined)
       throw new Error("could not parse the changed-path list");
-    rows.push({ path: file, status: statusOf(status), added: [], removed: [] });
+    rows.push({ path: file, status: statusOf(status), added: [] });
   }
   const output: string[] = [];
   // Each path is read separately so literal pathspecs and hunk parsing stay exact.
@@ -191,8 +190,7 @@ async function changes(tree: MergedTree): Promise<{ rows: Change[]; diff: string
           "--",
           row.path,
         ]);
-        row.added = changedLines(diff.stdout, "+");
-        row.removed = changedLines(diff.stdout, "-");
+        row.added = addedLines(diff.stdout);
         return diff.stdout;
       }),
     );
@@ -252,23 +250,22 @@ async function configuredVerifyScripts(tree: MergedTree): Promise<Set<string>> {
   return scripts;
 }
 
-/** What gives a workflow other people's secrets or more rights. */
-const WORKFLOW_RIGHTS =
-  /\bsecrets\b|\bpermissions\b|\bpull_request_target\b|\bworkflow_run\b|:\s*write\b|\benvironment\s*:|GITHUB_TOKEN|github\.token/i;
+/** A workflow whose result a merge waits for: it runs for PRs, or another workflow calls it. */
+const CHECKS_PRS = /\b(?:pull_request|merge_group|workflow_call)\b/;
+/** A workflow that holds credentials or may write: any changed step of it could use them. */
+const HOLDS_RIGHTS =
+  /\bsecrets\s*[.:[]|:\s*["']?write\b|\bwrite-all\b|\bpull_request_target\b|\bworkflow_run\b/;
 
-/** The changed workflows that decide a merge: they check PRs on the base, or the change touches rights. */
+/** The changed workflows a person is asked about, read whole on both sides of the change. */
 async function decidingWorkflows(tree: MergedTree, rows: readonly Change[]): Promise<string[]> {
+  const show = async (sha: string, file: string) =>
+    (await git(tree.scratchRepo, ["show", `${sha}:${file}`])).stdout;
   const deciding: string[] = [];
   for (const row of rows) {
     if (!row.path.startsWith(".github/workflows/")) continue;
-    const before =
-      row.status === "added"
-        ? ""
-        : (await git(tree.scratchRepo, ["show", `${tree.baseSha}:${row.path}`])).stdout;
-    if (
-      /\b(?:pull_request|merge_group)\b/.test(before) ||
-      [...row.added, ...row.removed].some((line) => WORKFLOW_RIGHTS.test(line))
-    )
+    const before = row.status === "added" ? "" : await show(tree.baseSha, row.path);
+    const after = row.status === "deleted" ? "" : await show(tree.mergedSha, row.path);
+    if (CHECKS_PRS.test(before) || HOLDS_RIGHTS.test(`${before}\n${after}`))
       deciding.push(row.path);
   }
   return deciding;
