@@ -54,6 +54,7 @@ export function unquotedPayloadRows(): RefuseRow[] {
   for (const [verb, arg] of [
     ["work", "5"],
     ["plan", "4"],
+    ["merge-audit", "--branch main --limit 2"],
     ["merge-check", "--base main --head feature"],
   ] as const) {
     for (const [wrapperLabel, wrapper] of UNQUOTED_WRAPPERS) {

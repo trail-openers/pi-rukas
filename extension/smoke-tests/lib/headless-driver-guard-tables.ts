@@ -91,6 +91,7 @@ function wrapperBodyRows(): RefuseRow[] {
   for (const [verb, arg] of [
     ["work", "5"],
     ["plan", "4"],
+    ["merge-audit", "--branch main --limit 2"],
     ["merge-check", "--base main --head feature"],
   ] as const) {
     for (const [label, prefix] of WRAPPERS) {
@@ -132,6 +133,7 @@ export const REFUSED: RefuseRow[] = [
   ["bin alone, no issue number", `${HEADLESS_BIN} plan`, "plan"],
   ["bin + research", `${HEADLESS_BIN} research 7`, "research"],
   ["bin + work-lean", `${HEADLESS_BIN} work-lean 42`, "work-lean"],
+  ["bin + merge-audit", `${HEADLESS_BIN} merge-audit --branch main --limit 2`, "merge-audit"],
   ["bin + merge-check", `${HEADLESS_BIN} merge-check --base main --head feature`, "merge-check"],
   // #2837 — the guard refuses every published driver verb: `work` runs lean now, and
   // the bridge verb is a driver run like any other.
@@ -396,7 +398,7 @@ export const PASSED: Array<[label: string, command: string]> = [
   ["bash -c a read of the driver source", `bash -c cat ${CLI_PATH}`],
 ];
 
-/** Every verb's refusal names a real route; wiki and merge-check name none. */
+/** Every verb's refusal names a real route; wiki and the merge verbs name none. */
 export const ROUTES: Record<string, string> = {
   // #2837: `work` runs the lean engine, so its refusal opens the lean tool; the
   // bridge verb is the one that still starts the classic driver.
@@ -408,5 +410,6 @@ export const ROUTES: Record<string, string> = {
   // the classic driver has no PM tool to route to and an operator types the verb.
   "agents-md": "agents_md_run",
   "lens-review": "dispatch_lens_review",
+  "merge-audit": "",
   "merge-check": "",
 };

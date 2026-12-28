@@ -24,6 +24,7 @@ import {
 import { SUBCOMMANDS } from "../src/headless/cli.ts";
 import { EXIT } from "../src/headless/exit-code.ts";
 import { LENS_REVIEW_FLAGS } from "../src/headless/lens-review.ts";
+import { MERGE_AUDIT_FLAGS } from "../src/headless/merge-audit.ts";
 import { NDJSON_VERSION } from "../src/headless/ndjson.ts";
 import { PLAN_FLAGS } from "../src/headless/plan.ts";
 import { RESEARCH_FLAGS } from "../src/headless/research.ts";
@@ -80,15 +81,16 @@ assert(
 );
 assert(caps.contracts.exitCodes.values.merged === 0, "merged → 0");
 assert(caps.contracts.exitCodes.values.handoff === 10, "handoff → 10");
+assert(caps.contracts.exitCodes.values.unchecked === 20, "unchecked → 20");
 assert(caps.contracts.exitCodes.values.clarification === 11, "clarification → 11");
-// The classic driver's signal codes (20 aborted, 21 interrupted) left the
-// published set; the contract version moved to 2 with them.
+// The classic driver's signal meanings (20 aborted, 21 interrupted) left the
+// published set; 20 is now merge-audit's unchecked code and 21 remains absent.
 assert(
   !("aborted" in caps.contracts.exitCodes.values) &&
     !("interrupted" in caps.contracts.exitCodes.values),
   "aborted and interrupted are absent from the published exit-code set",
 );
-assert(caps.contracts.exitCodes.version === 2, "exit-code contract version is 2");
+assert(caps.contracts.exitCodes.version === 3, "exit-code contract version is 3");
 assert(caps.contracts.exitCodes.values.crash === 30, "crash → 30");
 assert(caps.contracts.exitCodes.values.refused === 40, "refused → 40");
 
@@ -128,6 +130,7 @@ for (const [verb, flags] of [
   ["research", RESEARCH_FLAGS],
   ["agents-md", AGENTS_MD_FLAGS],
   ["lens-review", LENS_REVIEW_FLAGS],
+  ["merge-audit", MERGE_AUDIT_FLAGS],
   ["work-lean", WORK_LEAN_FLAGS],
   ["wiki", WIKI_FLAGS],
 ] as const) {
@@ -192,8 +195,8 @@ assert(
   "features.repeatParkGuard is true (#1743: parks are remembered and a third identical start is refused)",
 );
 assert(
-  CAPABILITIES_VERSION === 4,
-  "CAPABILITIES_VERSION is 4: the work-classic verb key was removed with the classic driver (#2950), which is a shape change",
+  CAPABILITIES_VERSION === 5,
+  "CAPABILITIES_VERSION is 5: merge-audit added a verb key and the unchecked exit code",
 );
 // #1883 — the `work-lean` verb is additive too: its flags and feature appear
 // under the same keys, and its children carry the /work-cycle trust stamp.
@@ -227,7 +230,7 @@ assert(
   caps.contracts.resultSchema.version === caps.features.workLeanResultSchema,
   "the lean result feature and the result schema contract name the same version",
 );
-// #1666 — `permissions` is additive (CAPABILITIES_VERSION stays 2) and reports the mode read at answer time.
+// #1666 — `permissions` is additive and reports the mode read at answer time.
 assert(
   caps.permissions.workCycles === "trust" || caps.permissions.workCycles === "strict",
   "permissions.workCycles is trust or strict",

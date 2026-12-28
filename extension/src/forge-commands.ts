@@ -142,12 +142,20 @@ export function issueSearchCmd(
  * them differ (`--search` versus a bare `--state`), and a caller that wanted
  * both would get the wrong one from a shared builder.
  */
-export function issueListCmd(forge: ForgeType, opts: { state?: string } = {}): string {
+export function issueListCmd(
+  forge: ForgeType,
+  opts: { state?: string; label?: string } = {},
+): string {
   const state = opts.state ? ` --state ${shq(opts.state)}` : "";
-  if (forge === "github")
-    return `gh issue list${state} ${forgeListPageFlag(forge)} --json number,title,state,url`;
+  const label = labelFlags(forge, opts.label ? [opts.label] : []);
+  if (forge === "github") {
+    const fields = opts.label
+      ? "number,title,body,state,url,author,labels,createdAt,updatedAt"
+      : "number,title,state,url";
+    return `gh issue list${state}${label} ${forgeListPageFlag(forge)} --json ${fields}`;
+  }
   const all = opts.state === "all" ? " --all" : "";
-  return `glab issue list${all} ${forgeListPageFlag(forge)} --output json`;
+  return `glab issue list${all}${label} ${forgeListPageFlag(forge)} --output json`;
 }
 
 /**

@@ -33,7 +33,12 @@ import {
   ticketRecentCmd,
   ticketViewCmd,
 } from "./forge-tehas-commands.ts";
-import type { NormalizedComment, NormalizedIssue, NormalizedLabel } from "./forge-types.ts";
+import type {
+  IssueListOpts,
+  NormalizedComment,
+  NormalizedIssue,
+  NormalizedLabel,
+} from "./forge-types.ts";
 
 /** The seams the issue family runs through — the adapter's own closures. */
 export interface TehasIssueDeps {
@@ -150,12 +155,16 @@ export function tehasIssueMethods(deps: TehasIssueDeps) {
         "blueprint search",
       ),
 
-    issueList: async (listOpts?: { state?: string }): Promise<NormalizedIssue[]> =>
-      mapTehasIssueRows(
+    issueList: async (listOpts?: IssueListOpts): Promise<NormalizedIssue[]> => {
+      // Answering with unfiltered rows would read as "no issue has this label".
+      if (listOpts?.label !== undefined)
+        throw new Error("ticket recent cannot list issues by label");
+      return mapTehasIssueRows(
         await runData(ticketRecentCmd(listOpts?.state), "ticket recent"),
         ["issues", "tickets"],
         "ticket recent",
-      ),
+      );
+    },
 
     // Raw twins: the SAME builders, answering the whole envelope text as
     // printed — the mapped rows cannot show page-boundary truncation, the

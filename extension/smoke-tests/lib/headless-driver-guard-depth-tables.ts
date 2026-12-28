@@ -33,6 +33,11 @@ const DEPTH_FORMS: ReadonlyArray<[label: string, front: string, verb: string]> =
   ["entry", `bun ${CLI_PATH} plan 4`, "plan"],
   ["run", `${PI_RUKAS_BIN} run research 2`, "research"],
   [
+    "merge-audit",
+    `${HEADLESS_BIN} merge-audit --branch main --limit 2`,
+    "merge-audit",
+  ],
+  [
     "merge-check",
     `${HEADLESS_BIN} merge-check --base main --head feature`,
     "merge-check",
@@ -133,6 +138,7 @@ export const DRIVER_FLAGS = {
     "--start",
     "--retry",
     "--confirm",
+    "--report",
   ],
   values: [
     "--timeout",
@@ -156,6 +162,12 @@ const FLAG_FRONTS: readonly FlagFront[] = [
   ["bin", (flags) => `${HEADLESS_BIN} ${flags} work 5`, "work"],
   ["entry", (flags) => `bun ${CLI_PATH} ${flags} plan 4`, "plan"],
   ["run", (flags) => `${PI_RUKAS_BIN} run ${flags} research 2`, "research"],
+  [
+    "merge-audit",
+    (flags) => `${HEADLESS_BIN} ${flags} merge-audit --branch main --limit 2`,
+    "merge-audit",
+    (args) => `${HEADLESS_BIN} merge-audit --branch main --limit 2 ${args}`,
+  ],
   [
     "merge-check",
     (flags) => `${HEADLESS_BIN} ${flags} merge-check --base main --head feature`,
@@ -280,6 +292,11 @@ export function execWrapperRows(): Array<[label: string, command: string, verb: 
           "plan",
         ]);
         rows.push([
+          `find ${action} § ${label} § ${terminator} § merge-audit`,
+          `find . ${action} ${prefix} ${HEADLESS_BIN} merge-audit --branch main --limit 2 ${terminator}`,
+          "merge-audit",
+        ]);
+        rows.push([
           `find ${action} § ${label} § ${terminator} § merge-check`,
           `find . ${action} ${prefix} ${HEADLESS_BIN} merge-check --base main --head feature ${terminator}`,
           "merge-check",
@@ -296,7 +313,7 @@ export function execWrapperRows(): Array<[label: string, command: string, verb: 
 }
 
 /** How many cells {@link execWrapperRows} must produce (A8 asserts it). */
-export const EXEC_WRAPPER_ROW_COUNT = EXEC_ACTIONS.length * EXEC_TERMINATORS.length * 25;
+export const EXEC_WRAPPER_ROW_COUNT = EXEC_ACTIONS.length * EXEC_TERMINATORS.length * 33;
 
 /**
  * A driver-looking program word past the cap: built by the same generator as the

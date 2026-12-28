@@ -47,6 +47,12 @@ export interface FileIssueOpts {
   claimSuffix?: string;
 }
 
+export interface IssueListOpts {
+  state?: string;
+  /** Only issues with this label, and then with body, labels and timestamps; the plain list stays light. */
+  label?: string;
+}
+
 /**
  * A normalized issue. Field names follow the GitHub `gh --json` convention
  * (which is also git-pkgs/forge's normalized vocabulary); the GitLab side
@@ -286,7 +292,7 @@ export interface Forge {
    * `forge_read` tool's `issue_list` verb — the list read `issueSearch` never
    * covered, because "what is open" is not the same question as a search.
    */
-  issueList(opts?: { state?: string }): Promise<NormalizedIssue[]>;
+  issueList(opts?: IssueListOpts): Promise<NormalizedIssue[]>;
   /**
    * The SAME command as `issueList`, answering the forge's own bytes rather
    * than mapped rows. The `forge_read` list verbs need both: the rows to hand
@@ -294,7 +300,7 @@ export interface Forge {
    * FULL (`gh`/`glab` stop at the page size, and the mapped rows cannot show
    * that). One command string runs on both paths, from one builder.
    */
-  issueListRaw(opts?: { state?: string }): Promise<string>;
+  issueListRaw(opts?: IssueListOpts): Promise<string>;
   /** The raw-bytes twin of `issueSearch`; see `issueListRaw`. */
   issueSearchRaw(query: string, opts?: { allStates?: boolean }): Promise<string>;
 
