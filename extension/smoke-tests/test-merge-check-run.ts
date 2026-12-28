@@ -233,12 +233,16 @@ try {
   }
 
   {
-    const f = fake(async () => "RUN: NONE | no real executable here");
+    const none = async () => "RUN: NONE | no real executable here";
+    const f = fake(none, none);
     const r = await realRun(input, tree, ctx, f.seams);
     assert(
-      r.state === "unavailable" && r.why.includes("no real executable here"),
-      "NONE is honest and unavailable",
+      r.state === "unavailable" && r.why.includes("no real executable here") && f.asks() === 1,
+      "NONE is asked back once, and then stands as unavailable",
     );
+    const g = fake(none, writeScript(good));
+    const second = await realRun(input, tree, ctx, g.seams);
+    assert(second.state === "ok" && g.asks() === 1, "a script given after NONE is run");
   }
 
   {

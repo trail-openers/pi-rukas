@@ -72,4 +72,57 @@ for (const [i, [file, text, rule]] of CASES.entries()) {
     `${file} (${(text ?? "deleted").trim().slice(0, 40)}): ${rule ?? "ok"} (${fact.state}: ${fact.why})`,
   );
 }
+// A list of test files that a verify command names changes with every test.
+git("checkout", "-q", "main");
+const list = (...files: string[]) => `${JSON.stringify({ strict: true, files }, null, 2)}\n`;
+put(".pi/work.json", JSON.stringify({ verify: { full: "tsc -p ext/tests.json" } }));
+put("ext/tests.json", list("t/a.ts", "t/b.ts"));
+for (const file of ["a", "b"]) put(`ext/t/${file}.ts`, "1;\n");
+git("add", "-A");
+git("commit", "-qm", "list");
+const LISTS: readonly (readonly [name: string, change: () => void, held: boolean])[] = [
+  [
+    "a listed new file",
+    () => (put("ext/t/c.ts", "1;\n"), put("ext/tests.json", list("t/a.ts", "t/b.ts", "t/c.ts"))),
+    false,
+  ],
+  [
+    "a file deleted and unlisted",
+    () => (git("rm", "-q", "ext/t/b.ts"), put("ext/tests.json", list("t/a.ts"))),
+    false,
+  ],
+  ["a file unlisted but kept", () => put("ext/tests.json", list("t/a.ts")), true],
+  [
+    "an entry that names no new file",
+    () => put("ext/tests.json", list("t/a.ts", "t/b.ts", "t/no.ts")),
+    true,
+  ],
+  [
+    "a setting beside the list",
+    () => (
+      put("ext/t/c.ts", "1;\n"),
+      put("ext/tests.json", list("t/a.ts", "t/b.ts", "t/c.ts").replace("true", "false"))
+    ),
+    true,
+  ],
+];
+for (const [i, [name, change, held]] of LISTS.entries()) {
+  git("checkout", "-q", "-b", `list-${String(i)}`, "main");
+  change();
+  git("add", "-A");
+  git("commit", "-qm", "change");
+  const merged = await makeMergedTree({
+    repoRoot: repo,
+    base: "main",
+    head: `list-${String(i)}`,
+    ticket: "",
+  });
+  if (merged.tree === undefined) throw new Error(merged.fact.why);
+  const fact = await personFact(merged.tree);
+  closeScratchTree(merged.tree);
+  assert(
+    (fact.state === "hold") === held,
+    `${name}: ${held ? "asks" : "asks nobody"} (${fact.state}: ${fact.why})`,
+  );
+}
 process.exit(exit);
