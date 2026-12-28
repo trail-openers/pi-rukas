@@ -254,7 +254,7 @@ async function configuredVerifyScripts(tree: MergedTree): Promise<Set<string>> {
 const CHECKS_PRS = /\b(?:pull_request|merge_group|workflow_call)\b/;
 /** A workflow that holds credentials or may write: any changed step of it could use them. */
 const HOLDS_RIGHTS =
-  /\bsecrets\s*[.:[]|:\s*["']?write\b|\bwrite-all\b|\bpull_request_target\b|\bworkflow_run\b/;
+  /\bsecrets\b|:\s*["']?write\b|\bwrite-all\b|\bpull_request_target\b|\bworkflow_run\b|\benvironment\s*:|GITHUB_TOKEN|github\.token/i;
 
 /** The changed workflows a person is asked about, read whole on both sides of the change. */
 async function decidingWorkflows(tree: MergedTree, rows: readonly Change[]): Promise<string[]> {
@@ -265,7 +265,9 @@ async function decidingWorkflows(tree: MergedTree, rows: readonly Change[]): Pro
     if (!row.path.startsWith(".github/workflows/")) continue;
     const before = row.status === "added" ? "" : await show(tree.baseSha, row.path);
     const after = row.status === "deleted" ? "" : await show(tree.mergedSha, row.path);
-    if (CHECKS_PRS.test(before) || HOLDS_RIGHTS.test(`${before}\n${after}`))
+    // Without its own `permissions` a workflow gets the repository's default rights, which may write.
+    const defaultRights = row.status !== "deleted" && !/^permissions\s*:/m.test(after);
+    if (CHECKS_PRS.test(before) || HOLDS_RIGHTS.test(`${before}\n${after}`) || defaultRights)
       deciding.push(row.path);
   }
   return deciding;

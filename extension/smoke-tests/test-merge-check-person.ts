@@ -365,6 +365,13 @@ const cases: Case[] = [
     text: "on: push\n",
   },
   {
+    name: "a workflow with default rights",
+    expected: "hold",
+    rule: "verify-script",
+    file: ".github/workflows/nightly.yml",
+    text: "on: push\n",
+  },
+  {
     name: "a workflow that gains rights",
     expected: "hold",
     rule: "verify-script",
@@ -383,7 +390,7 @@ const cases: Case[] = [
     name: "a workflow that decides no merge",
     expected: "ok",
     file: ".github/workflows/nightly.yml",
-    text: "on: push\n",
+    text: "on: push\npermissions:\n  contents: read\n",
   },
   {
     name: "a project merge rule",
