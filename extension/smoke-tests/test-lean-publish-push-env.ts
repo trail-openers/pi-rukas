@@ -21,6 +21,9 @@ import { netGitEnv } from "../src/work-driver-net-git.ts";
 import { fakePr } from "./lib/lean-publish-forge.ts";
 import { ROOTS, originHead, runPublish } from "./lib/lean-publish-fixture.ts";
 
+// Lean gives project commands `GIT_SSH_COMMAND=false`; this file asks what is built without one.
+Reflect.deleteProperty(process.env, "GIT_SSH_COMMAND");
+
 let exit = 0;
 function assert(cond: boolean, msg: string): void {
   if (cond) console.log(`✓ ${msg}`);

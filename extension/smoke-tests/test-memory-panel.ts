@@ -226,7 +226,7 @@ const stats = (o: Partial<MemoryStats>): MemoryStats => ({
   );
   process.env.VIPUNE_PROJECT = "";
   const repo = mkdtempSync(path.join(tmpdir(), "memory-panel-remote-"));
-  const git = (...args: string[]) => execFileSync("git", args, { cwd: repo });
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, env: process.env });
   git("init", "-q");
   git("remote", "add", "origin", "https://github.com/owner/repo.git");
   const fromGit = await resolveProject(repo);

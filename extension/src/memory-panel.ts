@@ -29,7 +29,10 @@ export async function resolveProject(repoRoot: string): Promise<string | undefin
   const explicit = process.env.VIPUNE_PROJECT?.trim();
   if (explicit) return explicit;
   try {
-    const { stdout } = await execp("git config --get remote.origin.url", { cwd: repoRoot });
+    const { stdout } = await execp("git config --get remote.origin.url", {
+      cwd: repoRoot,
+      env: process.env, // Bun starts a child with the environment of its own start otherwise.
+    });
     const url = stdout.trim();
     if (!url) return undefined;
     // `git@github.com:owner/repo.git` and `https://…/owner/repo.git` both
