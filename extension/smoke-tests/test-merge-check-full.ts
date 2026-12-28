@@ -29,10 +29,13 @@ function commit(repo: string): void {
 async function fixture(
   headFile?: string,
   full?: string,
+  checkScript = false,
 ): Promise<{ repo: string; tree: MergedTree }> {
   const repo = trackedTempDir("merge-check-full-test-");
   git(repo, ["init", "-q", "-b", "main"]);
   writeFileSync(path.join(repo, "base.txt"), "base\n");
+  if (checkScript)
+    writeFileSync(path.join(repo, "check.sh"), 'touch "$2"\ntest -d "$1"\n');
   if (full !== undefined) {
     mkdirSync(path.join(repo, ".pi"), { recursive: true });
     writeFileSync(
@@ -69,8 +72,12 @@ async function run(command: string, headFile?: string): Promise<Fact> {
     closeScratchTree(tree);
   }
 }
-async function configuredRun(command: string, headFile?: string): Promise<Fact> {
-  const { repo, tree } = await fixture(headFile, command);
+async function configuredRun(
+  command: string,
+  headFile?: string,
+  checkScript = false,
+): Promise<Fact> {
+  const { repo, tree } = await fixture(headFile, command, checkScript);
   try {
     return await fullFact({ repoRoot: repo, base: "main", head: "feature", ticket: "" }, tree);
   } finally {
@@ -114,4 +121,22 @@ assert(
   output?.includes("[merged 1]") && output?.includes("[base 1]"),
   "full fact retains complete attempt output",
 );
+
+{
+  const oldTmp = process.env.TMPDIR;
+  const parent = trackedTempDir("merge-check-full-space-");
+  const scratch = path.join(parent, "scratch with spaces");
+  mkdirSync(scratch, { recursive: true });
+  process.env.TMPDIR = scratch;
+  try {
+    const spaced = await configuredRun("sh check.sh {dir} {report}", undefined, true);
+    assert(
+      spaced.state === "ok",
+      `both placeholders survive a scratch path containing spaces (${spaced.why})`,
+    );
+  } finally {
+    if (oldTmp === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = oldTmp;
+  }
+}
 process.exit(exit);

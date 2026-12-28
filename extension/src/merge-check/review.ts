@@ -19,10 +19,11 @@ import {
   layChecks,
   openScratch,
   readChecks,
+  trackedAt,
 } from "../lean-direct-proof-review-tree.ts";
 import { fenceText } from "../lean/text-fence.ts";
 import { type ChildSeams, type ChildSession, dispatchChild } from "./child.ts";
-import { proofDeps as deps } from "./deps.ts";
+import { proofDeps as deps, insideGitDir } from "./deps.ts";
 import { saveEvidence } from "./evidence.ts";
 import { type PromiseHit, promiseHits } from "./promise.ts";
 import type { Fact, FactState, MergeCheckInput, MergedTree } from "./types.ts";
@@ -162,11 +163,18 @@ export async function provenReview(
       });
     const wrongDetail = wrong === undefined ? {} : { ticketWrong: wrong };
     const findings = reply.findings.map((f) => treeRelative(scratch, f));
-    // Only the check files leave the reviewer's tree: its git dir is untrusted, so a fresh clone takes its place.
+    // Only new check files leave the reviewer's tree: its git dir is untrusted, so a fresh clone takes
+    // its place, and a tracked path or one inside `.git` is refused before anything is laid.
     const checks = readChecks(
       scratch,
       findings.map((f) => f.check),
     );
+    for (const rel of [...checks.keys()])
+      if (
+        insideGitDir(rel) ||
+        (await trackedAt(deps, source, [tree.mergedSha, tree.baseSha], path.posix.normalize(rel)))
+      )
+        checks.delete(rel);
     closeScratch(scratch);
     if (
       !(await openScratch(deps, source, scratch, tree.mergedSha)) ||
@@ -174,7 +182,9 @@ export async function provenReview(
     )
       throw new Error("could not lay the checks on a fresh tree");
     const refusals = await pathRefusals(deps, scratch, [tree.mergedSha, tree.baseSha], findings);
-    for (const f of refusals.keys()) checks.delete(f.check);
+    for (const f of findings)
+      if (!checks.has(f.check) && !refusals.has(f))
+        refusals.set(f, { rule: "outside", why: "the check path is not a new file of the tree" });
     findings.forEach((f, i) => {
       const bytes = checks.get(f.check);
       if (bytes !== undefined) save(`review-check-${String(i)}.txt`, bytes);

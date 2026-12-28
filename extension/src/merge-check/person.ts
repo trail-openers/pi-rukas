@@ -1,4 +1,5 @@
 /** Deterministic person-review holds for destructive or governance-sensitive diffs. */
+import path from "node:path";
 import { git } from "./merge.ts";
 import type { Fact, MergedTree } from "./types.ts";
 
@@ -13,7 +14,7 @@ interface Rule {
   why: string;
   path?: RegExp;
   added?: RegExp;
-  /** Reject a matched target when it is temporary, a test, or an ordinary word. */
+  /** Reject only the matched target when it is temporary, a test, or an ordinary word. */
   allowTarget?: (value: string) => boolean;
   status?: "added" | "deleted";
   shippedOnly?: boolean;
@@ -25,7 +26,7 @@ const RULES: readonly Rule[] = [
   {
     id: "merge-rules",
     why: "merge/governance rules",
-    path: /^(?:\.github|\.pi)(?:\/|$)|^(?:CODEOWNERS|agents\.json|AGENTS\.md)$|(?:^|\/)CODEOWNERS$|(?:^|\/)AGENTS\.md$/,
+    path: /^(?:\.github|\.pi)(?:\/|$)|^(?:CODEOWNERS|agents\.json|AGENTS\.md)$|(?:^|\/)CODEOWNERS$|(?:^|\/)AGENTS\.md$|(?:^|\/)\.gitattributes$/,
   },
   {
     id: "migration",
@@ -64,14 +65,16 @@ const RULES: readonly Rule[] = [
     id: "credential-read",
     why: "reading a credential file",
     added:
-      /\b(?:readFile|readFileSync|load|require|import)\b[^\n]*["'](?:[^"']*\/)?(?:\.env(?:\..+)?|(?:secret|token|credential|password|api[_-]?key)(?:\.[A-Za-z0-9_-]+)?)["']/i,
+      /\b(?:readFile|readFileSync|load|require|import)\b[^\n]*?["']((?:[^"']*\/)?(?:\.env(?:\.[A-Za-z0-9_-]+)?|(?:secret|token|credential|password|api[_-]?key)(?:\.[A-Za-z0-9_-]+)?))["']/i,
+    allowTarget: exemptPath,
     shippedOnly: true,
   },
   {
     id: "credential-read-shell",
     why: "reading a credential file",
     added:
-      /\b(?:cat|type|source)\s+["']?(?:[^"'\s]*\/)?(?:\.env(?:\..+)?|(?:secret|token|credential|password|api[_-]?key)\.[A-Za-z0-9_-]+)["']?(?:\s|$)/i,
+      /\b(?:cat|type|source)\s+["']?((?:[^"'\s]*\/)?(?:\.env(?:\.[A-Za-z0-9_-]+)?|(?:secret|token|credential|password|api[_-]?key)\.[A-Za-z0-9_-]+))["']?(?=\s|$|[;&|<>()])/i,
+    allowTarget: exemptPath,
     shippedOnly: true,
   },
   {
@@ -86,7 +89,7 @@ const RULES: readonly Rule[] = [
     id: "data-directory-delete-go",
     why: "recursive data-directory deletion in code",
     added:
-      /\bfs\.rm\s*\(\s*["'`]([^"'`]*(?:data|store|db|backup|home)[^"'`]*)["'`][^\n]*\brecursive\s*[:=]\s*true\b/i,
+      /\bfs\.rm\s*\(\s*["'`]([^"'`]*(?:data|store|db|backup|home)[^"'`]*)["'`](?:(?!\bfs\.rm\s*\()[^\n])*\brecursive\s*[:=]\s*true\b/i,
     allowTarget: exemptPath,
     shippedOnly: true,
   },
@@ -103,9 +106,10 @@ const RULES: readonly Rule[] = [
 
 function exemptPath(value: string): boolean {
   const normalized = value.replaceAll("\\", "/");
+  const name = normalized.split("/").at(-1) ?? "";
   return (
     /(?:^|\/)(?:tmp|temp|tmpdir|tempdir|tests?|__tests__|fixtures?)(?:\/|$)/i.test(normalized) ||
-    /\.(?:test|spec)\.[^.]+$/i.test(normalized)
+    /(?:^|[._-])(?:test|spec)(?:[._-]|$)/i.test(name)
   );
 }
 
@@ -130,45 +134,124 @@ function statusOf(status: string): "added" | "deleted" | "changed" {
   return "changed";
 }
 
+function addedLines(diff: string): string[] {
+  const added: string[] = [];
+  let inHunk = false;
+  for (const line of diff.split(/\r?\n/)) {
+    if (line.startsWith("@@")) {
+      inHunk = true;
+      continue;
+    }
+    // Once a hunk starts, every plus-prefixed line is content, including +++.
+    if (inHunk && line.startsWith("+")) added.push(line.slice(1));
+  }
+  return added;
+}
+
 async function changes(tree: MergedTree): Promise<{ rows: Change[]; diff: string }> {
   const names = await git(tree.scratchRepo, [
+    "--literal-pathspecs",
     "diff",
     "--name-status",
+    "-z",
     "--no-renames",
     tree.baseSha,
     tree.mergedSha,
     "--",
   ]);
-  const diff = await git(tree.scratchRepo, [
-    "diff",
-    "--no-color",
-    "--unified=0",
-    tree.baseSha,
-    tree.mergedSha,
-    "--",
-  ]);
-  const rows: Change[] = names.stdout
-    .split(/\r?\n/)
-    .filter(Boolean)
-    .map((line) => {
-      const [status = "", file = ""] = line.split("\t");
-      return { path: file, status: statusOf(status), added: [] };
-    });
-  let current = "";
-  for (const line of diff.stdout.split(/\r?\n/)) {
-    if (line.startsWith("+++ ")) {
-      current = line.slice(4).replace(/^b\//, "");
+  const fields = names.stdout.split("\0").filter((field) => field !== "");
+  if (fields.length % 2 !== 0) throw new Error("could not parse the changed-path list");
+  const rows: Change[] = [];
+  for (let i = 0; i < fields.length; i += 2) {
+    const status = fields[i];
+    const file = fields[i + 1];
+    if (status === undefined || file === undefined)
+      throw new Error("could not parse the changed-path list");
+    rows.push({ path: file, status: statusOf(status), added: [] });
+  }
+  const output: string[] = [];
+  // Each path is read separately so literal pathspecs and hunk parsing stay exact.
+  for (let start = 0; start < rows.length; start += 8) {
+    const batch = await Promise.all(
+      rows.slice(start, start + 8).map(async (row) => {
+        const diff = await git(tree.scratchRepo, [
+          "--literal-pathspecs",
+          "diff",
+          "--text",
+          "--no-ext-diff",
+          "--no-textconv",
+          "--no-color",
+          "--unified=0",
+          tree.baseSha,
+          tree.mergedSha,
+          "--",
+          row.path,
+        ]);
+        row.added = addedLines(diff.stdout);
+        return diff.stdout;
+      }),
+    );
+    output.push(...batch);
+  }
+  return { rows, diff: output.join("\n") };
+}
+
+function commandWords(command: string): string[] {
+  const words: string[] = [];
+  let word = "";
+  let quote = "";
+  const flush = () => {
+    if (word !== "") {
+      words.push(word);
+      word = "";
+    }
+  };
+  for (let i = 0; i < command.length; i++) {
+    const char = command[i] ?? "";
+    if (quote !== "") {
+      if (char === quote) quote = "";
+      else if (char === "\\" && quote === '"' && i + 1 < command.length) word += command[++i] ?? "";
+      else word += char;
       continue;
     }
-    if (!line.startsWith("+") || line.startsWith("+++") || current === "") continue;
-    const row = rows.find((candidate) => candidate.path === current);
-    if (row !== undefined) row.added.push(line.slice(1));
+    if (char === "'" || char === '"') {
+      quote = char;
+      continue;
+    }
+    if (char === "\\" && i + 1 < command.length) {
+      word += command[++i] ?? "";
+      continue;
+    }
+    if (/\s/.test(char)) {
+      flush();
+      continue;
+    }
+    if (";&|<>".includes(char)) {
+      flush();
+      if ((char === "&" || char === "|") && command[i + 1] === char) {
+        words.push(char + char);
+        i++;
+      } else words.push(char);
+      continue;
+    }
+    word += char;
   }
-  return { rows, diff: diff.stdout };
+  flush();
+  return words;
 }
 
 async function configuredVerifyScripts(tree: MergedTree): Promise<Set<string>> {
-  const scripts = new Set<string>();
+  const listing = await git(tree.scratchRepo, [
+    "ls-tree",
+    "-r",
+    "--name-only",
+    "-z",
+    tree.baseSha,
+    "--",
+  ]);
+  const files = listing.stdout.split("\0").filter((file) => file !== "");
+  const tracked = new Set(files);
+  const commands: string[] = [];
   const read = async (file: string): Promise<string | undefined> => {
     try {
       return (await git(tree.scratchRepo, ["show", `${tree.baseSha}:${file}`])).stdout;
@@ -181,33 +264,48 @@ async function configuredVerifyScripts(tree: MergedTree): Promise<Set<string>> {
     try {
       const config = JSON.parse(raw) as { verify?: Record<string, unknown> };
       for (const command of Object.values(config.verify ?? {})) {
-        if (typeof command !== "string") continue;
-        for (const word of command.split(/\s+/)) {
-          const file = word.replace(/^["']|["']$/g, "").replace(/^\.\//, "");
-          if (
-            file.includes("/") &&
-            !file.startsWith("/") &&
-            !file.includes("://") &&
-            !file.includes("{")
-          )
-            scripts.add(file);
-        }
+        if (typeof command === "string") commands.push(command);
       }
     } catch {
       // A malformed config is handled by the full-check fact, not by a person hold.
     }
   }
-  const legacy = await read(".pi/verify-cmd");
-  if (legacy !== undefined) {
-    for (const word of legacy.split(/\s+/)) {
-      const file = word.replace(/^["']|["']$/g, "").replace(/^\.\//, "");
-      if (
-        file.includes("/") &&
-        !file.startsWith("/") &&
-        !file.includes("://") &&
-        !file.includes("{")
-      )
-        scripts.add(file);
+  for (const file of files) {
+    if (!/^\.pi\/verify-cmd[^/]*$/.test(file)) continue;
+    const legacy = await read(file);
+    if (legacy !== undefined)
+      commands.push(
+        legacy
+          .split(/\r?\n/)
+          .filter((line) => line.trim() !== "" && !line.trimStart().startsWith("#"))
+          .join("\n"),
+      );
+  }
+  const scripts = new Set<string>();
+  for (const command of commands) {
+    const words = commandWords(command);
+    let directory = "";
+    let start = 0;
+    if (words[0] === "cd" && words[2] === "&&" && words.length > 3) {
+      directory = words[1] ?? "";
+      start = 3;
+    }
+    for (const word of words.slice(start)) {
+      if (["&&", "||", ";", "&", "|", "<", ">"].includes(word)) continue;
+      if (word === "") continue;
+      const candidates =
+        directory === ""
+          ? [word, path.posix.normalize(word)]
+          : [
+              word,
+              path.posix.normalize(word),
+              ...(word.startsWith("/")
+                ? []
+                : [path.posix.normalize(path.posix.join(directory, word))]),
+            ];
+      for (const candidate of candidates) {
+        if (tracked.has(candidate)) scripts.add(candidate);
+      }
     }
   }
   return scripts;
@@ -238,14 +336,12 @@ export async function personFact(tree: MergedTree): Promise<Fact> {
         if (rule.added === undefined || (rule.shippedOnly === true && !shipped(change.path)))
           continue;
         for (const line of change.added) {
-          const targets = [...line.matchAll(/["'`]([^"'`]*)["'`]/g)];
-          if (targets.some((match) => match[1] !== undefined && exemptPath(match[1]))) continue;
-          const match = rule.added.exec(line);
-          if (match === null) continue;
-          const target = match[1];
-          if (rule.allowTarget !== undefined && (target === undefined || rule.allowTarget(target)))
-            continue;
-          hits.push({ path: change.path, rule: rule.id, why: rule.why, line });
+          const flags = rule.added.flags.includes("g") ? rule.added.flags : `${rule.added.flags}g`;
+          for (const match of line.matchAll(new RegExp(rule.added.source, flags))) {
+            const target = match[1];
+            if (target !== undefined && rule.allowTarget?.(target) === true) continue;
+            hits.push({ path: change.path, rule: rule.id, why: rule.why, line });
+          }
         }
       }
     }

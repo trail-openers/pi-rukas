@@ -41,6 +41,7 @@ put("base.txt", "base\n");
 commit("base");
 git(repo, ["checkout", "-q", "-b", "feature"]);
 put("feature.txt", "feature\n");
+put("tab\tname.txt", "tab\n");
 commit("feature");
 git(repo, ["checkout", "-q", "main"]);
 put("main.txt", "main\n");
@@ -51,6 +52,7 @@ assert(merged.fact.state === "ok", `clean refs merge (${merged.fact.why})`);
 assert(merged.tree !== undefined, "a clean merge returns its tree");
 if (merged.tree !== undefined) {
   assert(merged.tree.changed.includes("feature.txt"), "changed paths are relative to the base");
+  assert(merged.tree.changed.includes("tab\tname.txt"), "changed paths preserve literal names");
   assert(
     git(merged.tree.scratchRepo, ["rev-parse", "HEAD"]) === merged.tree.mergedSha,
     "scratch HEAD is the merged commit",

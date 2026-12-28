@@ -3,7 +3,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { execp } from "../exec.ts";
-import { closeScratch, openScratch } from "../lean-direct-proof-review-tree.ts";
+import { closeScratch } from "../lean-direct-proof-review-tree.ts";
 import { provisionWorktree } from "../lean-project-provision.ts";
 import { traceWarn } from "../trace.ts";
 import type { Fact, MergeCheckInput, MergedTree } from "./types.ts";
@@ -16,7 +16,6 @@ export interface MergedTreeResult {
 const GIT_TIMEOUT_MS = 600_000;
 /** A scratch repo's private parent, retained until its owner closes the tree. */
 const scratchRoots = new Map<string, string>();
-const scratchSources = new Map<string, string>();
 
 /** The shared argv executor keeps refs and paths out of a shell. */
 export async function git(
@@ -59,33 +58,37 @@ async function resolveCommit(repo: string, ref: string): Promise<string> {
 export function closeScratchTree(tree: Pick<MergedTree, "scratchRepo">): void {
   const root = scratchRoots.get(tree.scratchRepo);
   scratchRoots.delete(tree.scratchRepo);
-  scratchSources.delete(tree.scratchRepo);
   closeScratch(root ?? tree.scratchRepo);
 }
 
 /**
  * Open an independent, provisioned clone at `at`. The commit can exist only in
  * the merge clone, while dependencies come from the caller's repository.
+ * The caller's repoRoot is required so provisioning never defaults to that clone.
  */
 export async function openScratchTree(
   tree: MergedTree,
   label: string,
-  at: string = tree.mergedSha,
-  repoRoot: string = tree.scratchRepo,
+  at: string,
+  repoRoot: string,
 ): Promise<MergedTree> {
   const root = await mkdtemp(path.join(tmpdir(), `merge-check-${label}-`));
   const scratchRepo = path.join(root, "repo");
-  const source = scratchSources.get(tree.scratchRepo) ?? tree.scratchRepo;
   let opened = false;
   try {
-    if (!(await openScratch({ exec: execp }, source, scratchRepo, at)))
-      throw new Error(`could not clone the ${label} scratch tree`);
-    // openScratch provisions from its clone source. Provision again from the
-    // caller's root: the merge clone has the commit, not the caller's dependencies.
+    await git(tree.scratchRepo, [
+      "clone",
+      "--quiet",
+      "--shared",
+      "--no-checkout",
+      tree.scratchRepo,
+      scratchRepo,
+    ]);
+    await git(scratchRepo, ["checkout", "--quiet", "--detach", at]);
+    await git(scratchRepo, ["remote", "remove", "origin"]);
     const provision = await provisionWorktree(execp, repoRoot, scratchRepo);
     if (provision.problem !== undefined) traceWarn(`merge-check: ${provision.problem}`);
     scratchRoots.set(scratchRepo, root);
-    scratchSources.set(scratchRepo, source);
     opened = true;
     return { ...tree, scratchRepo, mergedSha: at };
   } finally {
@@ -148,9 +151,18 @@ export async function makeMergedTree(input: MergeCheckInput): Promise<MergedTree
     stage = "checkout";
     await git(scratchRepo, ["checkout", "--quiet", "--detach", mergedSha]);
     const changed = (
-      await git(scratchRepo, ["diff", "--name-only", baseSha, mergedSha, "--"])
+      await git(scratchRepo, [
+        "--literal-pathspecs",
+        "diff",
+        "--name-only",
+        "-z",
+        "--no-renames",
+        baseSha,
+        mergedSha,
+        "--",
+      ])
     ).stdout
-      .split(/\r?\n/)
+      .split("\0")
       .filter((p) => p !== "");
     const tree: MergedTree = { scratchRepo, baseSha, headSha, mergedSha, changed };
     scratchRoots.set(scratchRepo, root);

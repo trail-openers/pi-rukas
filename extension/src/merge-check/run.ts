@@ -15,7 +15,7 @@ import {
 import { NO_HOOKS } from "../lean/submodule-reads.ts";
 import { fenceText } from "../lean/text-fence.ts";
 import { type ChildSeams, type ChildSession, dispatchChild } from "./child.ts";
-import { proofDeps as deps } from "./deps.ts";
+import { proofDeps as deps, insideGitDir } from "./deps.ts";
 import { saveEvidence } from "./evidence.ts";
 import type { Fact, FactState, MergeCheckInput, MergedTree } from "./types.ts";
 
@@ -234,7 +234,14 @@ async function readScript(
     .normalize(path.isAbsolute(raw) ? path.relative(scratch, raw) : raw)
     .split(path.sep)
     .join("/");
-  if (path.isAbsolute(rel) || rel === "" || rel === "." || rel === ".." || rel.startsWith("../"))
+  if (
+    path.isAbsolute(rel) ||
+    rel === "" ||
+    rel === "." ||
+    rel === ".." ||
+    rel.startsWith("../") ||
+    insideGitDir(rel)
+  )
     return { ok: false, kind: "refused", why: "the script path leaves the scratch tree" };
   const checks = readChecks(scratch, [rel]);
   const bytes = checks.get(rel);
@@ -251,9 +258,10 @@ async function readScript(
 /** Whether a tree still holds the bytes of `at`, read with the driver's own git dir: the tree's is untrusted. */
 async function treeProblem(source: string, cwd: string, at: string): Promise<string | undefined> {
   const own = mkdtempSync(path.join(tmpdir(), "merge-check-index-"));
+  const clean = proofCheckEnv();
   try {
     const env = {
-      ...process.env,
+      ...clean.env,
       GIT_DIR: path.join(source, ".git"),
       GIT_WORK_TREE: cwd,
       GIT_INDEX_FILE: path.join(own, "index"),
@@ -265,6 +273,7 @@ async function treeProblem(source: string, cwd: string, at: string): Promise<str
       ? undefined
       : "the script edits tracked files";
   } finally {
+    clean.dispose();
     rmSync(own, { recursive: true, force: true });
   }
 }

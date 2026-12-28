@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { closeScratchTree, makeMergedTree } from "../src/merge-check/merge.ts";
 import { personFact } from "../src/merge-check/person.ts";
@@ -47,6 +47,7 @@ interface Case {
   file?: string;
   text?: string;
   remove?: string;
+  baseFiles?: Record<string, string>;
 }
 const cases: Case[] = [
   { name: "deleting a temporary test file", expected: "ok", remove: "test/tmp.txt" },
@@ -134,6 +135,54 @@ const cases: Case[] = [
     text: 'fs.rm("var/cache", { recursive: true })\n',
   },
   {
+    name: "ordinary Rust recursive deletion target",
+    expected: "ok",
+    file: "src/app.rs",
+    text: 'std::fs::remove_dir_all("var/cache");\n',
+  },
+  {
+    name: "ordinary Python recursive deletion target",
+    expected: "ok",
+    file: "scripts/clean.py",
+    text: 'shutil.rmtree("var/cache")\n',
+  },
+  {
+    name: "ordinary Go recursive deletion target",
+    expected: "ok",
+    file: "cmd/clean.go",
+    text: 'os.RemoveAll("var/cache")\n',
+  },
+  {
+    name: "Rust test file recursive deletion",
+    expected: "ok",
+    file: "src/clean_test.rs",
+    text: 'std::fs::remove_dir_all("var/data");\n',
+  },
+  {
+    name: "Python test file recursive deletion",
+    expected: "ok",
+    file: "scripts/clean_test.py",
+    text: 'shutil.rmtree("var/store")\n',
+  },
+  {
+    name: "Go test file recursive deletion",
+    expected: "ok",
+    file: "cmd/clean_test.go",
+    text: 'fs.rm("var/db", { recursive: true })\n',
+  },
+  {
+    name: "Rust test file credential read",
+    expected: "ok",
+    file: "src/read_test.rs",
+    text: 'let token = std::fs::read_to_string("config/token.txt");\n',
+  },
+  {
+    name: "Go test file credential read",
+    expected: "ok",
+    file: "cmd/read_test.go",
+    text: 'token, err := os.ReadFile("config/api-token.json")\n',
+  },
+  {
     name: "temporary data directory deletion",
     expected: "ok",
     file: "src/app.rs",
@@ -205,6 +254,109 @@ const cases: Case[] = [
     text: 'let token = std::fs::read_to_string("config/token.txt");\n',
   },
   {
+    name: "SQL after a harmless quoted temporary string",
+    expected: "hold",
+    rule: "sql-deletion",
+    file: "src/app.ts",
+    text: 'console.log("tmp"); DROP TABLE users;\n',
+  },
+  {
+    name: "recursive deletion after a harmless quoted test string",
+    expected: "hold",
+    rule: "data-rm",
+    file: "scripts/deploy.sh",
+    text: 'echo "tests"; rm -rf "$DATA_DIR"\n',
+  },
+  {
+    name: "a later dangerous deletion after a temporary operand",
+    expected: "hold",
+    rule: "data-directory-delete",
+    file: "src/app.rs",
+    text: 'std::fs::remove_dir_all("tmp/data"); std::fs::remove_dir_all("var/data");\n',
+  },
+  {
+    name: "a later Go deletion after a temporary operand",
+    expected: "hold",
+    rule: "data-directory-delete-go",
+    file: "cmd/clean.go",
+    text: 'fs.rm("tmp/db", { recursive: true }); fs.rm("var/data", { timeout: f(), recursive: true })\n',
+  },
+  {
+    name: "a later credential read after a temporary operand",
+    expected: "hold",
+    rule: "credential-read",
+    file: "src/app.ts",
+    text: 'readFileSync("tmp/harmless"); readFileSync("config/token.json");\n',
+  },
+  {
+    name: "a later credential read after a temporary dotenv operand",
+    expected: "hold",
+    rule: "credential-read",
+    file: "src/app.ts",
+    text: 'readFileSync("tmp/.env.local"); readFileSync("config/token.json");\n',
+  },
+  {
+    name: "shell reads separated by semicolons",
+    expected: "hold",
+    rule: "credential-read-shell",
+    file: "scripts/read.sh",
+    text: "cat tmp/.env.local; cat config/token.txt;\n",
+  },
+  {
+    name: "an added line beginning with plus signs",
+    expected: "hold",
+    rule: "sql-deletion",
+    file: "src/plus.ts",
+    text: "++ DROP TABLE users;\n",
+  },
+  {
+    name: "a tabbed path is diffed literally",
+    expected: "hold",
+    rule: "sql-deletion",
+    file: "src/quoted\tname.ts",
+    text: "DROP TABLE users;\n",
+  },
+  {
+    name: "nested gitattributes are merge rules",
+    expected: "hold",
+    rule: "merge-rules",
+    file: "nested/.gitattributes",
+    text: "* text=auto\n",
+  },
+  {
+    name: "a bare script named by verify.full",
+    expected: "hold",
+    rule: "verify-script",
+    file: "verify.sh",
+    text: "exit 1\n",
+    baseFiles: {
+      "verify.sh": "exit 0\n",
+      ".pi/work.json": JSON.stringify({ verify: { full: "bash verify.sh" } }),
+    },
+  },
+  {
+    name: "a script after a leading cd",
+    expected: "hold",
+    rule: "verify-script",
+    file: "scripts/verify.sh",
+    text: "exit 1\n",
+    baseFiles: {
+      "scripts/verify.sh": "exit 0\n",
+      ".pi/work.json": JSON.stringify({ verify: { full: "cd scripts && bash verify.sh" } }),
+    },
+  },
+  {
+    name: "a script named by verify-cmd-full",
+    expected: "hold",
+    rule: "verify-script",
+    file: "scripts/verify.sh",
+    text: "exit 1\n",
+    baseFiles: {
+      "scripts/verify.sh": "exit 0\n",
+      ".pi/verify-cmd-full": "bash scripts/verify.sh\n",
+    },
+  },
+  {
     name: "a workflow merge rule",
     expected: "hold",
     rule: "merge-rules",
@@ -260,7 +412,7 @@ const cases: Case[] = [
 for (const item of cases) {
   const repo = trackedTempDir("merge-check-person-test-");
   git(repo, ["init", "-q", "-b", "main"]);
-  for (const [file, text] of Object.entries(baseFiles)) put(repo, file, text);
+  for (const [file, text] of Object.entries(item.baseFiles ?? baseFiles)) put(repo, file, text);
   commit(repo);
   git(repo, ["checkout", "-q", "-b", "feature"]);
   if (item.remove !== undefined) rmSync(path.join(repo, item.remove));
@@ -286,6 +438,49 @@ for (const item of cases) {
       hits?.some((hit) => hit.rule === item.rule) === true,
       `${item.name}: names ${item.rule}`,
     );
+  }
+}
+
+{
+  const repo = trackedTempDir("merge-check-person-unreadable-test-");
+  git(repo, ["init", "-q", "-b", "main"]);
+  put(repo, "src/app.ts", "export const value = 1;\n");
+  commit(repo);
+  git(repo, ["checkout", "-q", "-b", "feature"]);
+  put(repo, "src/app.ts", "DROP TABLE users;\n");
+  commit(repo);
+  const merged = await makeMergedTree({ repoRoot: repo, base: "main", head: "feature", ticket: "" });
+  assert(merged.tree !== undefined, "unreadable-diff fixture merges");
+  if (merged.tree !== undefined) {
+    const wrapperDir = trackedTempDir("merge-check-person-git-wrapper-");
+    const wrapper = path.join(wrapperDir, "git");
+    writeFileSync(
+      wrapper,
+      `#!/bin/sh
+seen_diff=0
+after_separator=0
+for arg in "$@"; do
+  if [ "$after_separator" = 1 ]; then exit 1; fi
+  if [ "$arg" = diff ]; then seen_diff=1; fi
+  if [ "$arg" = -- ] && [ "$seen_diff" = 1 ]; then after_separator=1; fi
+done
+exec /usr/bin/git "$@"
+`,
+    );
+    chmodSync(wrapper, 0o755);
+    const oldPath = process.env.PATH;
+    process.env.PATH = `${wrapperDir}:${oldPath ?? ""}`;
+    try {
+      const fact = await personFact(merged.tree);
+      assert(
+        fact.state === "unavailable",
+        `a path whose diff fails makes person unavailable (got ${fact.state})`,
+      );
+    } finally {
+      if (oldPath === undefined) delete process.env.PATH;
+      else process.env.PATH = oldPath;
+      closeScratchTree(merged.tree);
+    }
   }
 }
 process.exit(exit);
