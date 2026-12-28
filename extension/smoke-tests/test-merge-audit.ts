@@ -215,7 +215,7 @@ const cleanDeps: MergeAuditSeams = {
     "duplicate is recorded",
   );
   assert(
-    faults[0]?.body.includes(shas.at(-1) ?? "") && faults[0].body.includes("run: run failed"),
+    faults[0]?.body.includes(shas.at(-1) ?? "") && faults[0].body.includes("run: `run failed`"),
     "fault body names sha, fact and reason",
   );
   assert(

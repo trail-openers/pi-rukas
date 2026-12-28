@@ -302,9 +302,11 @@ export async function reportMergeFaults(
         continue;
       }
       const body = `commit ${sha}\n${facts
-        .map((fact) => `${fact.name}: ${oneLine(fact.why)}`)
+        // A code span: a reviewer's words are data here, no mention and no link.
+        .map((fact) => `${fact.name}: \`${oneLine(fact.why).replaceAll("`", "'")}\``)
         .join("\n")}\n${marker}`;
-      await forge.labelCreate("merge-fault", "b60205").catch(() => undefined);
+      if (created.length === 0)
+        await forge.labelCreate("merge-fault", "b60205").catch(() => undefined);
       const issue = await forge.issueCreate(`merge-fault ${sha.slice(0, 12)}`, body, {
         labels: ["merge-fault"],
       });
