@@ -24,6 +24,9 @@ export interface ChildSession {
   close: () => void;
 }
 
+/** A session is told to wrap up at this point, and ended ten minutes later (`childBoundGraceMs`). */
+const WRAP_UP_AT_MS = 20 * 60_000;
+
 /** Dispatch in the scratch cwd; the continuation resumes this same session. */
 export async function dispatchChild(
   prompt: string,
@@ -41,10 +44,11 @@ export async function dispatchChild(
         writeFence,
         processGroup: true,
         reviewerSeat: true,
+        childBoundMs: WRAP_UP_AT_MS,
         ...permission,
       },
     );
-    const boundMs = adversarialChildBoundMs() ?? 30 * 60_000;
+    const boundMs = adversarialChildBoundMs() ?? WRAP_UP_AT_MS;
     return {
       result,
       continue: async (next) => {
