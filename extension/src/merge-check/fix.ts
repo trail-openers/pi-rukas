@@ -52,12 +52,12 @@ export function priorRound(dir: string): PriorRound {
   return { from: fix.from, sha: fix.sha, findings: provenFindings(dir, facts) };
 }
 
-function prompt(ticket: string, faults: readonly string[]): string {
+function prompt(ticket: string, base: string, faults: readonly string[]): string {
   return [
-    "Fix the proven faults of this change. Your cwd is a clone at the change merged with current main.",
+    `Fix the proven faults of this change. Your cwd is a clone at the change merged with current main; the change itself is git diff ${base}..HEAD.`,
     `Ticket:\n${fenceText(ticket, 12_000)}`,
     ...faults,
-    "Each fault was shown by a run, not by an opinion. Make the smallest change to the product that removes it, keep everything the ticket asks for, and touch nothing else. Change behaviour, never recognise a check. Do not edit, delete or weaken a check file or an existing test; add or extend a project test where the fault had none. Run the checks and the tests near your change before you finish. Do not commit.",
+    "Each fault was shown by a run, not by an opinion. Make the smallest change to the product that removes it, keep everything the ticket asks for, and touch nothing else. Change behaviour, never recognise a check. Do not edit a check file, and do not edit, delete or weaken a test that was there before this change; a test this change itself added may be corrected where it contradicts the ticket. Add or extend a project test where the fault had none. Run the checks and the tests near your change before you finish. Do not commit.",
     "End with FIX: DONE on the last line, or FIX: NONE | <why> when the change is right as it is or the fault cannot be removed without breaking the ticket.",
   ].join("\n\n");
 }
@@ -151,7 +151,7 @@ export async function fixRound(
           path.basename(finding.check),
           bytes,
         );
-    const brief = prompt(input.ticket, faults);
+    const brief = prompt(input.ticket, tree.baseSha, faults);
     saveEvidence(dir, "fix-prompt.txt", brief);
     session = await dispatchChild(brief, child.scratchRepo, input.repoRoot, seams);
     const reply = session.result.text ?? "";
