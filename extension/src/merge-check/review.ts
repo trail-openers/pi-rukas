@@ -7,13 +7,14 @@ import { ProofEvidence } from "../lean-direct-proof-record.ts";
 import {
   type ProofFinding,
   type ProofVerdict,
+  checkPathRule,
   parseProofReply,
   proofCheckEnv,
   treeRelative,
 } from "../lean-direct-proof-review-checks.ts";
 import { judgeFindings } from "../lean-direct-proof-review-judge.ts";
 import { PROOF_REASK_PROMPT } from "../lean-direct-proof-review-reask.ts";
-import { pathRefusals } from "../lean-direct-proof-review-repath.ts";
+import { pathRefusals, readAnswer, repathPrompt } from "../lean-direct-proof-review-repath.ts";
 import {
   closeScratch,
   layChecks,
@@ -61,14 +62,6 @@ function prompt(ticket: string, tree: MergedTree): string {
     "TICKET: WRONG is an opinion and does not block by itself. It blocks only when its reason quotes two contradictory promises, one verbatim from the ticket and one from an unchanged base document, help comment or test; otherwise it is logged in detail.ticketWrong and any findings are judged as usual. End with one line per finding, then REVIEW: DONE as the last line:",
     "FINDING: <CRITICAL|HIGH|MEDIUM|LOW> | <new check path> | <command> | <one-line claim>",
     "With no findings and no TICKET: WRONG, reply with REVIEW: DONE alone on its last line.",
-  ].join("\n\n");
-}
-
-function moveChecksPrompt(scratch: string, strays: readonly string[]): string {
-  return [
-    `These check files are outside the tree and cannot be run:\n${fenceText(strays.join("\n"), 4_000)}`,
-    `Move each one to a new file under ${CHECK_DIR}/ in ${scratch}, make its command run from the tree root, and run it once there.`,
-    "Then repeat your whole final answer: every FINDING line with its new path and command, a TICKET line if you had one, and REVIEW: DONE as the last line.",
   ].join("\n\n");
 }
 
@@ -153,25 +146,6 @@ export async function provenReview(
         "unavailable",
         `review reply was unreadable after one re-ask: ${reply.why}`,
       );
-    // A check beside the tree can never be laid: the reviewer gets one chance to move it.
-    const strays = reply.findings
-      .map((f) => treeRelative(scratch, f).check)
-      .filter((rel) => path.isAbsolute(rel) || path.posix.normalize(rel).startsWith("../"));
-    if (strays.length > 0) {
-      const again = await session.continue(moveChecksPrompt(scratch, strays));
-      save("review-move-reply.txt", again.ok ? again.text : JSON.stringify(again));
-      const moved = again.ok ? parseProofReply(again.text) : undefined;
-      if (again.ok && moved?.ok) {
-        // The second answer moves checks; it cannot take back a finding or the ticket line.
-        const kept = reply.findings.filter(
-          (f) =>
-            !strays.includes(treeRelative(scratch, f).check) &&
-            !moved.findings.some((m) => m.check === f.check),
-        );
-        reply = { ...moved, findings: [...kept, ...moved.findings] };
-        if (ticketWrong(text) === undefined) text = again.text;
-      }
-    }
     const wrong = ticketWrong(text);
     if (wrong === null) return fact(started, "unavailable", "the ticket-wrong line was unreadable");
     const wrongHits =
@@ -192,7 +166,28 @@ export async function provenReview(
         ...(reasked ? { reask: true } : {}),
       });
     const wrongDetail = wrong === undefined ? {} : { ticketWrong: wrong };
-    const findings = reply.findings.map((f) => treeRelative(scratch, f));
+    let findings = reply.findings.map((f) => treeRelative(scratch, f));
+    // A check that is no new file of the tree cannot be laid: the reviewer gets one chance to move it.
+    // The answer can change only the refused findings' path and command (`readAnswer`).
+    const misplaced = new Map(
+      findings.flatMap((f) => {
+        const refusal = checkPathRule(scratch, f.check);
+        return refusal === undefined ? [] : [[f, refusal] as const];
+      }),
+    );
+    if (misplaced.size > 0) {
+      const again = await session.continue(repathPrompt([...misplaced]));
+      save("review-move-reply.txt", again.ok ? again.text : JSON.stringify(again));
+      if (again.ok) {
+        const refused = [...misplaced.keys()];
+        const others = findings.filter((f) => !misplaced.has(f));
+        const answers = readAnswer(parseProofReply(again.text), scratch, refused, others);
+        findings = findings.map((f) => {
+          const answer = answers[refused.indexOf(f)];
+          return answer === undefined || typeof answer === "string" ? f : answer;
+        });
+      }
+    }
     // Only new check files leave the reviewer's tree: its git dir is untrusted, so a fresh clone takes
     // its place, and a tracked path or one inside `.git` is refused before anything is laid.
     const checks = readChecks(

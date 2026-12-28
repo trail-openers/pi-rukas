@@ -86,7 +86,7 @@ export function repathPrompt(
  * Read the answer against the refused findings: a replacement finding per position, or why that one
  * was not re-pathed. A wrong count or an unreadable answer re-paths none.
  */
-function readAnswer(
+export function readAnswer(
   reply: ProofReply,
   cwd: string,
   refused: readonly ProofFinding[],
