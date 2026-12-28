@@ -357,11 +357,25 @@ const cases: Case[] = [
     },
   },
   {
-    name: "a workflow merge rule",
+    name: "a workflow that checks PRs",
     expected: "hold",
-    rule: "merge-rules",
+    rule: "verify-script",
+    baseFiles: { ".github/workflows/ci.yml": "on:\n  pull_request:\n" },
     file: ".github/workflows/ci.yml",
-    text: "name: ci\n",
+    text: "on: push\n",
+  },
+  {
+    name: "a workflow that gains rights",
+    expected: "hold",
+    rule: "verify-script",
+    file: ".github/workflows/nightly.yml",
+    text: "on: push\npermissions:\n  contents: write\n",
+  },
+  {
+    name: "a workflow that decides no merge",
+    expected: "ok",
+    file: ".github/workflows/nightly.yml",
+    text: "on: push\n",
   },
   {
     name: "a project merge rule",

@@ -7,6 +7,7 @@ interface Change {
   path: string;
   status: string;
   added: string[];
+  removed: string[];
 }
 
 interface Rule {
@@ -18,7 +19,8 @@ interface Rule {
   allowTarget?: (value: string) => boolean;
   status?: "added" | "deleted";
   shippedOnly?: boolean;
-  verifyScript?: boolean;
+  /** Holds the files found to decide a merge: the verify scripts and the workflows that check a PR. */
+  deciding?: boolean;
 }
 
 /** Path and added-line rules stay together so a hold always names its rule. */
@@ -26,7 +28,8 @@ const RULES: readonly Rule[] = [
   {
     id: "merge-rules",
     why: "merge/governance rules",
-    path: /^(?:\.github|\.pi)(?:\/|$)|^(?:CODEOWNERS|agents\.json|AGENTS\.md)$|(?:^|\/)CODEOWNERS$|(?:^|\/)AGENTS\.md$|(?:^|\/)\.gitattributes$/,
+    // Workflows are judged on their own (`decidingWorkflows`): most of them decide no merge.
+    path: /^\.pi\/|^\.github\/(?!workflows\/)|^agents\.json$|(?:^|\/)(?:CODEOWNERS|\.gitattributes)$/,
   },
   {
     id: "migration",
@@ -101,7 +104,7 @@ const RULES: readonly Rule[] = [
     allowTarget: (value) => exemptPath(value) || !sensitiveReadName(value),
     shippedOnly: true,
   },
-  { id: "verify-script", why: "verify command script", verifyScript: true },
+  { id: "verify-script", why: "it decides whether a PR merges", deciding: true },
 ];
 
 function exemptPath(value: string): boolean {
@@ -135,18 +138,18 @@ function statusOf(status: string): "added" | "deleted" | "changed" {
   return "changed";
 }
 
-function addedLines(diff: string): string[] {
-  const added: string[] = [];
+function changedLines(diff: string, sign: "+" | "-"): string[] {
+  const lines: string[] = [];
   let inHunk = false;
   for (const line of diff.split(/\r?\n/)) {
     if (line.startsWith("@@")) {
       inHunk = true;
       continue;
     }
-    // Once a hunk starts, every plus-prefixed line is content, including +++.
-    if (inHunk && line.startsWith("+")) added.push(line.slice(1));
+    // Once a hunk starts, every signed line is content, including +++ and ---.
+    if (inHunk && line.startsWith(sign)) lines.push(line.slice(1));
   }
-  return added;
+  return lines;
 }
 
 async function changes(tree: MergedTree): Promise<{ rows: Change[]; diff: string }> {
@@ -168,7 +171,7 @@ async function changes(tree: MergedTree): Promise<{ rows: Change[]; diff: string
     const file = fields[i + 1];
     if (status === undefined || file === undefined)
       throw new Error("could not parse the changed-path list");
-    rows.push({ path: file, status: statusOf(status), added: [] });
+    rows.push({ path: file, status: statusOf(status), added: [], removed: [] });
   }
   const output: string[] = [];
   // Each path is read separately so literal pathspecs and hunk parsing stay exact.
@@ -188,7 +191,8 @@ async function changes(tree: MergedTree): Promise<{ rows: Change[]; diff: string
           "--",
           row.path,
         ]);
-        row.added = addedLines(diff.stdout);
+        row.added = changedLines(diff.stdout, "+");
+        row.removed = changedLines(diff.stdout, "-");
         return diff.stdout;
       }),
     );
@@ -248,8 +252,30 @@ async function configuredVerifyScripts(tree: MergedTree): Promise<Set<string>> {
   return scripts;
 }
 
+/** What gives a workflow other people's secrets or more rights. */
+const WORKFLOW_RIGHTS =
+  /\bsecrets\b|\bpermissions\b|\bpull_request_target\b|\bworkflow_run\b|:\s*write\b|\benvironment\s*:|GITHUB_TOKEN|github\.token/i;
+
+/** The changed workflows that decide a merge: they check PRs on the base, or the change touches rights. */
+async function decidingWorkflows(tree: MergedTree, rows: readonly Change[]): Promise<string[]> {
+  const deciding: string[] = [];
+  for (const row of rows) {
+    if (!row.path.startsWith(".github/workflows/")) continue;
+    const before =
+      row.status === "added"
+        ? ""
+        : (await git(tree.scratchRepo, ["show", `${tree.baseSha}:${row.path}`])).stdout;
+    if (
+      /\b(?:pull_request|merge_group)\b/.test(before) ||
+      [...row.added, ...row.removed].some((line) => WORKFLOW_RIGHTS.test(line))
+    )
+      deciding.push(row.path);
+  }
+  return deciding;
+}
+
 function matches(rule: Rule, change: Change, scripts: ReadonlySet<string>): boolean {
-  if (rule.verifyScript) return scripts.has(change.path);
+  if (rule.deciding) return scripts.has(change.path);
   if (rule.path?.test(change.path)) {
     if (rule.status !== undefined && rule.status !== change.status) return false;
     return rule.shippedOnly !== true || shipped(change.path);
@@ -265,6 +291,7 @@ export async function personFact(tree: MergedTree): Promise<Fact> {
       changes(tree),
       configuredVerifyScripts(tree),
     ]);
+    for (const file of await decidingWorkflows(tree, rows)) scripts.add(file);
     const hits: { path: string; rule: string; why: string; line?: string }[] = [];
     for (const change of rows) {
       for (const rule of RULES) {
