@@ -29,6 +29,8 @@ export interface Budget {
 export interface WorkConfig {
   version: 1;
   autoMerge: boolean;
+  /** Recent merge-fault issues that make merge-audit --report open a pause issue. */
+  mergePauseAt?: number;
   /**
    * `test` is the per-file runner template the `verify` step uses to run a test file: it must
    * contain exactly one whole-word `{file}`. It is executed as an executable plus argv, never through a shell.
@@ -219,6 +221,8 @@ export const DEFAULT_BUDGETS: Readonly<Record<string, Budget>> = Object.freeze({
   derive: DERIVE_DEFAULT_BUDGET,
 });
 
+export const DEFAULT_MERGE_PAUSE_AT = 2;
+
 /** Defaults for a repo with no `.pi/work.json`: nothing enabled, nothing generous. */
 export function defaultConfig(verifyFull?: string): WorkConfig {
   return {
@@ -284,6 +288,11 @@ export function validate(obj: unknown): string | undefined {
   if (o.version !== 1) return ".pi/work.json version must be 1";
   if (o.autoMerge !== undefined && typeof o.autoMerge !== "boolean")
     return ".pi/work.json autoMerge must be a boolean";
+  if (
+    o.mergePauseAt !== undefined &&
+    (typeof o.mergePauseAt !== "number" || !Number.isInteger(o.mergePauseAt) || o.mergePauseAt <= 0)
+  )
+    return ".pi/work.json mergePauseAt must be a positive integer";
   if (o.verify !== undefined) {
     if (typeof o.verify !== "object" || o.verify === null || Array.isArray(o.verify))
       return ".pi/work.json verify must be an object";
@@ -443,6 +452,7 @@ async function committedConfig(
   return {
     version: 1,
     autoMerge: o.autoMerge ?? false,
+    ...(o.mergePauseAt === undefined ? {} : { mergePauseAt: o.mergePauseAt }),
     verify: { ...(o.verify ?? {}) },
     // Built from the validated own keys only, never spread wholesale: a prototype-polluting
     // key is an own property of the parsed object, and spreading it would put it on the result

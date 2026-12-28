@@ -79,6 +79,7 @@ const UNKNOWN_OPERAND_FLAGS: Array<[flag: string, operand: string]> = [
 const VERB_ARGS = [
   ["work", "5"],
   ["plan", "4"],
+  ["merge-audit", "--branch main --limit 2"],
   ["merge-check", "--base main --head feature"],
 ] as const;
 

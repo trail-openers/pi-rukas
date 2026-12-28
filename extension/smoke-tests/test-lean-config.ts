@@ -45,6 +45,7 @@ const VALID = JSON.stringify(
   {
     version: 1,
     autoMerge: true,
+    mergePauseAt: 3,
     verify: { fast: "bun run check", full: "bash verify-loop.sh" },
     budgets: { build: { turns: 7, tokens: 100, minutes: 3 } },
   },
@@ -66,6 +67,7 @@ const VALID = JSON.stringify(
     );
     const cfg = await loadWorkConfig(execp, repoRoot, baseSha);
     assert(cfg.autoMerge === true, "the committed autoMerge wins over an edited working tree");
+    assert(cfg.mergePauseAt === 3, "the committed mergePauseAt is read");
     assert(cfg.verify.full === "bash verify-loop.sh", "the committed verify.full wins");
     assert(cfg.budgets.build?.turns === 7, "the committed budget wins over the working tree's");
     assert(
@@ -130,6 +132,16 @@ const invalidCases: Array<[string, string, string]> = [
     "bad autoMerge",
     JSON.stringify({ version: 1, autoMerge: "yes" }),
     "autoMerge must be a boolean",
+  ],
+  [
+    "bad mergePauseAt",
+    JSON.stringify({ version: 1, mergePauseAt: 0 }),
+    "mergePauseAt must be a positive integer",
+  ],
+  [
+    "fractional mergePauseAt",
+    JSON.stringify({ version: 1, mergePauseAt: 1.5 }),
+    "mergePauseAt must be a positive integer",
   ],
   ["verify not object", JSON.stringify({ version: 1, verify: "x" }), "verify must be an object"],
   [

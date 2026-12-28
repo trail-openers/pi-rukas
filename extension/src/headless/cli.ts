@@ -61,6 +61,7 @@ import { EXIT } from "./exit-code.ts";
 import { createVerbHost } from "./host.ts";
 import { leanRun } from "./lean-run.ts";
 import { runLensReviewVerb } from "./lens-review.ts";
+import { runMergeAuditVerb } from "./merge-audit.ts";
 import { runMergeCheckVerb } from "./merge-check.ts";
 import { runPlanVerb } from "./plan.ts";
 import { runResearchVerb } from "./research.ts";
@@ -88,6 +89,7 @@ export const SUBCOMMANDS: Record<string, Subcommand> = {
   research: runResearchVerb,
   "agents-md": runAgentsMdHeadless,
   "lens-review": runLensReviewVerb,
+  "merge-audit": runMergeAuditVerb,
   "merge-check": runMergeCheckVerb,
   wiki: runWikiVerb,
 };

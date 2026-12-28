@@ -71,8 +71,8 @@ assert(
 );
 assert(!("work-classic" in caps.verbs), 'no "work-classic" key in `verbs`');
 assert(
-  CAPABILITIES_VERSION === 4 && caps.schemaVersion === 4,
-  `CAPABILITIES_VERSION is 4 for the removed classic verb key (got ${CAPABILITIES_VERSION})`,
+  CAPABILITIES_VERSION === 5 && caps.schemaVersion === 5,
+  `CAPABILITIES_VERSION is 5 for the merge-audit verb key (got ${CAPABILITIES_VERSION})`,
 );
 const capsSource = readFileSync(
   path.resolve(import.meta.dirname, "..", "src", "headless", "capabilities.ts"),
@@ -105,8 +105,8 @@ assert(
     "the contract publishes no aborted/interrupted code (20/21 left with the classic driver)",
   );
   assert(
-    !Object.values(EXIT).includes(20 as never) && !Object.values(EXIT).includes(21 as never),
-    "no published code is 20 or 21",
+    !Object.values(EXIT).includes(21 as never) && EXIT.unchecked === 20,
+    "21 stays unpublished; 20 is merge-audit's unchecked code",
   );
 }
 

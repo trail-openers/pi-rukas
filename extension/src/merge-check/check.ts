@@ -70,7 +70,7 @@ function withoutOutput(value: Record<string, unknown>): Record<string, unknown> 
   return Object.fromEntries(Object.entries(value).filter(([key]) => key !== "output"));
 }
 
-function publicFact(fact: Fact): Fact {
+export function publicFact(fact: Fact): Fact {
   if (fact.detail === undefined) return fact;
   const detail = withoutOutput(fact.detail);
   if (Array.isArray(detail.attempts))

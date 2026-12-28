@@ -38,6 +38,7 @@ import { EXIT, EXIT_CODE_VERSION } from "./exit-code.ts";
 import { FAILURE_KINDS } from "./failure.ts";
 import { HEADLESS_FILES, HEADLESS_INPUTS } from "./inputs.ts";
 import { LENS_REVIEW_FLAGS } from "./lens-review.ts";
+import { MERGE_AUDIT_FLAGS } from "./merge-audit.ts";
 import { MERGE_CHECK_FLAGS } from "./merge-check.ts";
 import { NDJSON_STABLE_FIELDS, NDJSON_STABLE_VERSION, NDJSON_VERSION } from "./ndjson.ts";
 import { PLAN_FLAGS } from "./plan.ts";
@@ -56,11 +57,12 @@ import { WORK_LEAN_FLAGS } from "./work-lean.ts";
  * field, so the version moves rather than rides the additive rule below.
  * v4 (#2950): the classic driver is deleted — its verb key and its two signal
  * exit codes leave the published set (exit-code contract v2).
+ * v5: merge-audit adds its verb key and the unchecked exit code.
  * Additive, no bump (docs/headless.md versioning rule): `resources` (#1325),
  * `contracts.resultSchema.failureKinds` (#1367), the S6 verbs (#1021),
  * `features.issueSpec`, the `wiki` verb (#2456).
  */
-export const CAPABILITIES_VERSION = 4 as const;
+export const CAPABILITIES_VERSION = 5 as const;
 
 export { HEADLESS_FILES, HEADLESS_INPUTS } from "./inputs.ts";
 export { readBakedCommit, readBuildVersion } from "./build.ts";
@@ -228,6 +230,7 @@ export interface Capabilities {
     research: { flags: (typeof RESEARCH_FLAGS)[number][] };
     "agents-md": { flags: (typeof AGENTS_MD_FLAGS)[number][] };
     "lens-review": { flags: (typeof LENS_REVIEW_FLAGS)[number][] };
+    "merge-audit": { flags: (typeof MERGE_AUDIT_FLAGS)[number][] };
     "merge-check": { flags: (typeof MERGE_CHECK_FLAGS)[number][] };
     "work-lean": { flags: (typeof WORK_LEAN_FLAGS)[number][] };
     wiki: { flags: (typeof WIKI_FLAGS)[number][] };
@@ -281,6 +284,7 @@ export function buildCapabilities(installRoot: string = INSTALL_ROOT): Capabilit
       research: { flags: [...RESEARCH_FLAGS] },
       "agents-md": { flags: [...AGENTS_MD_FLAGS] },
       "lens-review": { flags: [...LENS_REVIEW_FLAGS] },
+      "merge-audit": { flags: [...MERGE_AUDIT_FLAGS] },
       "merge-check": { flags: [...MERGE_CHECK_FLAGS] },
       "work-lean": { flags: [...WORK_LEAN_FLAGS] },
       wiki: { flags: [...WIKI_FLAGS] },

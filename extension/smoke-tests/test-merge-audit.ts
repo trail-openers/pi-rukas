@@ -1,0 +1,305 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import type { FileIssueOpts, NormalizedIssue } from "../src/forge-types.ts";
+import { createVerbHost } from "../src/headless/host.ts";
+import { type MergeAuditSeams, runMergeAuditVerb } from "../src/headless/merge-audit.ts";
+import type { VerbContext } from "../src/headless/verb.ts";
+import { mergingPaused } from "../src/merge-check/audit.ts";
+import type { FactRunner } from "../src/merge-check/check.ts";
+import type { Fact, FactName } from "../src/merge-check/types.ts";
+import { assert, exit } from "./lib/assert-rig.ts";
+import { gitTestEnv, trackedTempDir } from "./lib/git-test-env.ts";
+
+const env = gitTestEnv();
+const NOW = Date.parse("2026-02-01T00:00:00Z");
+
+function git(repo: string, args: string[]): string {
+  return execFileSync("git", ["-C", repo, ...args], { env, encoding: "utf8" }).trim();
+}
+
+function fixture(messages: string[], workJson?: string): { repo: string; shas: string[] } {
+  const repo = trackedTempDir("merge-audit-test-");
+  git(repo, ["init", "-q", "-b", "main"]);
+  for (const [index, message] of messages.entries()) {
+    if (index === messages.length - 1 && workJson !== undefined) {
+      mkdirSync(path.join(repo, ".pi"), { recursive: true });
+      writeFileSync(path.join(repo, ".pi", "work.json"), workJson);
+    }
+    writeFileSync(path.join(repo, "history.txt"), `${message}\n`);
+    git(repo, ["add", "-A"]);
+    git(repo, [
+      "-c",
+      "user.name=fixture",
+      "-c",
+      "user.email=fixture@example.invalid",
+      "commit",
+      "-q",
+      "-m",
+      message,
+    ]);
+  }
+  const shas = git(repo, ["rev-list", "--reverse", "HEAD"]).split("\n");
+  return { repo, shas };
+}
+
+function fact(name: FactName, state: Fact["state"] = "ok", why = `${name} ${state}`): Fact {
+  return { name, state, why, seconds: 0, detail: { output: "raw fact output" } };
+}
+
+function runner(name: FactName, state: Fact["state"] = "ok", why?: string): FactRunner {
+  return async () => fact(name, state, why);
+}
+
+function context(repo: string): VerbContext {
+  return { repoRoot: repo, host: createVerbHost(() => undefined) };
+}
+
+async function verb(
+  repo: string,
+  seams: MergeAuditSeams,
+  extra: string[] = [],
+): ReturnType<typeof runMergeAuditVerb> {
+  return await runMergeAuditVerb(
+    ["--branch", "main", "--limit", "1", ...extra],
+    context(repo),
+    seams,
+  );
+}
+
+function issue(
+  number: number,
+  labels: string[],
+  state: "OPEN" | "CLOSED" = "OPEN",
+  body = "",
+  createdAt = new Date(NOW).toISOString(),
+): NormalizedIssue {
+  return {
+    number,
+    title: `issue ${number}`,
+    body,
+    state,
+    url: `https://example.invalid/issues/${number}`,
+    author: undefined,
+    labels: labels.map((name) => ({
+      name,
+      id: undefined,
+      color: undefined,
+      description: undefined,
+    })),
+    createdAt,
+    updatedAt: undefined,
+  };
+}
+
+class FakeForge {
+  readonly created: { title: string; body: string; labels: string[] }[] = [];
+  unreadable = false;
+
+  constructor(readonly issues: NormalizedIssue[] = []) {}
+
+  async issueList(): Promise<NormalizedIssue[]> {
+    if (this.unreadable) throw new Error("forge unavailable");
+    return this.issues;
+  }
+
+  async issueCreate(
+    title: string,
+    body: string,
+    opts: FileIssueOpts = {},
+  ): Promise<NormalizedIssue> {
+    const labels = opts.labels ?? [];
+    const created = issue(this.issues.length + 1, labels, "OPEN", body);
+    created.title = title;
+    this.issues.push(created);
+    this.created.push({ title, body, labels });
+    return created;
+  }
+}
+
+const cleanDeps: MergeAuditSeams = {
+  run: runner("run"),
+  review: runner("review"),
+  fullFact: async () => fact("full"),
+};
+
+// Clean: newest first, the root is named and skipped, and only the tip gets full.
+{
+  const { repo, shas } = fixture(["root", "middle", "tip"]);
+  const tickets: string[] = [];
+  let fullCalls = 0;
+  const out = await verb(
+    repo,
+    {
+      run: async (input) => {
+        tickets.push(input.ticket);
+        return fact("run");
+      },
+      review: runner("review"),
+      fullFact: async (input) => {
+        fullCalls++;
+        assert(input.head === shas.at(-1), "full check receives the newest commit");
+        return fact("full");
+      },
+    },
+    ["--limit", "3"],
+  );
+  assert(out.exitCode === 0, "clean audit exits 0");
+  assert((out.doc?.commits as { sha: string }[]).length === 2, "two non-root commits are audited");
+  assert(
+    (out.doc?.skipped as { sha: string }[])[0]?.sha === shas[0],
+    "root commit is named as skipped",
+  );
+  assert(
+    fullCalls === 1 && tickets.every((ticket) => ticket.endsWith("\n")),
+    "full runs once and tickets are commit messages",
+  );
+  assert(!JSON.stringify(out.doc).includes("raw fact output"), "printed facts omit raw output");
+}
+
+// A red mainline is a fault, not an unchecked fact.
+{
+  const { repo } = fixture(["root", "tip"]);
+  const out = await verb(repo, {
+    ...cleanDeps,
+    fullFact: async () => fact("full", "unavailable", "main is red already"),
+  });
+  const faults = out.doc?.faults as { fact: Fact }[];
+  assert(
+    out.exitCode === 10 && faults[0]?.fact.name === "full",
+    "mainline red exits 10 as a full fault",
+  );
+  assert(
+    faults[0]?.fact.state === "failed" && faults[0].fact.why.includes("mainline"),
+    "mainline red is named as a fault",
+  );
+}
+
+// An unavailable fact is reported separately from a fault.
+{
+  const { repo } = fixture(["root", "tip"]);
+  const out = await verb(repo, {
+    ...cleanDeps,
+    review: runner("review", "unavailable", "review unread"),
+  });
+  assert(out.exitCode === 20, "unchecked fact exits 20");
+  assert(
+    (out.doc?.unchecked as { fact: Fact }[])[0]?.fact.name === "review",
+    "unchecked fact is named",
+  );
+  assert((out.doc?.faults as unknown[]).length === 0, "unchecked fact is not a fault");
+}
+
+// A repeated report does not duplicate a commit's open or closed fault issue.
+{
+  const { repo, shas } = fixture(["root", "tip"]);
+  const forge = new FakeForge();
+  const seams: MergeAuditSeams = {
+    ...cleanDeps,
+    run: runner("run", "failed", "run failed"),
+    resolveForge: async () => forge,
+    now: () => NOW,
+  };
+  const first = await verb(repo, seams, ["--report"]);
+  const second = await verb(repo, seams, ["--report"]);
+  const faults = forge.created.filter((row) => row.labels.includes("merge-fault"));
+  assert(first.exitCode === 10 && second.exitCode === 10, "reporting a fault preserves exit 10");
+  assert(faults.length === 1, "repeated report opens no second fault issue");
+  assert(
+    (second.doc?.report as { duplicates: string[] }).duplicates.includes(shas.at(-1) ?? ""),
+    "duplicate is recorded",
+  );
+  assert(
+    faults[0]?.body.includes(shas.at(-1) ?? "") && faults[0].body.includes("run: run failed"),
+    "fault body names sha, fact and reason",
+  );
+  assert(
+    faults[0]?.body.includes(`<!-- pi-rukas:merge-fault ${shas.at(-1)} -->`),
+    "fault body carries its marker",
+  );
+}
+
+// The threshold counts recent closed issues too and opens one pause issue.
+{
+  const { repo } = fixture(["root", "tip"], '{"version":1,"mergePauseAt":2}');
+  const old = issue(
+    1,
+    ["merge-fault"],
+    "CLOSED",
+    "old fault",
+    new Date(NOW - 86_400_000).toISOString(),
+  );
+  const forge = new FakeForge([old]);
+  const out = await verb(
+    repo,
+    {
+      ...cleanDeps,
+      run: runner("run", "failed", "run failed"),
+      resolveForge: async () => forge,
+      now: () => NOW,
+    },
+    ["--report"],
+  );
+  assert(out.exitCode === 10, "threshold report still reports its fault");
+  assert(
+    forge.created.some((row) => row.labels.includes("merge-paused")),
+    "threshold opens merge-paused",
+  );
+  assert((await mergingPaused(forge)).paused, "open pause issue pauses merging");
+  old.state = "CLOSED";
+  for (const row of forge.issues)
+    if (row.labels.some((label) => label.name === "merge-paused")) row.state = "CLOSED";
+  assert(!(await mergingPaused(forge)).paused, "closed pause issue does not pause merging");
+  const before = forge.created.length;
+  await verb(repo, { ...cleanDeps, resolveForge: async () => forge, now: () => NOW + 60_000 }, [
+    "--report",
+  ]);
+  assert(forge.created.length === before, "faults of a pause a person closed do not pause again");
+}
+
+// An unreadable forge fails closed, including an explicitly requested report.
+{
+  const { repo } = fixture(["root", "tip"]);
+  const forge = new FakeForge();
+  forge.unreadable = true;
+  assert((await mergingPaused(undefined)).paused, "missing forge is paused");
+  assert((await mergingPaused(forge)).paused, "unreadable forge is paused");
+  const out = await verb(repo, { ...cleanDeps, resolveForge: async () => undefined }, ["--report"]);
+  assert(
+    out.exitCode === 20 && (out.doc?.report as { error?: string }).error !== undefined,
+    "unresolved report forge exits 20",
+  );
+}
+
+// Bad arguments are refused before any repository work.
+{
+  const { repo } = fixture(["root"]);
+  for (const args of [
+    [],
+    ["--branch", "main"],
+    ["--branch", "main", "--limit", "0"],
+    ["--unknown"],
+  ]) {
+    const out = await runMergeAuditVerb(args, context(repo));
+    assert(out.exitCode === 40, `bad arguments ${JSON.stringify(args)} exit 40`);
+  }
+}
+
+// Git read failures are unchecked; an unexpected host failure is a crash.
+{
+  const { repo } = fixture(["root"]);
+  const missing = await runMergeAuditVerb(
+    ["--branch", "missing", "--limit", "1"],
+    context(repo),
+    cleanDeps,
+  );
+  assert(missing.exitCode === 20, "an unreadable branch exits 20");
+  const ctx = context(repo);
+  ctx.host.sendUserMessage = () => {
+    throw new Error("host crashed");
+  };
+  const crashed = await runMergeAuditVerb(["--branch", "main", "--limit", "1"], ctx, cleanDeps);
+  assert(crashed.exitCode === 30, "an unexpected host failure exits 30");
+}
+
+process.exit(exit);

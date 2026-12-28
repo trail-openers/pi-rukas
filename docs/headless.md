@@ -13,6 +13,7 @@ pi-rukas-headless research <topic> [--tier quick|standard|deep|adoption] [--cont
 pi-rukas-headless agents-md <create|update|check> [root] [file] [--deep] [--json]
 pi-rukas-headless lens-review [--base <ref> --head <ref>] [--since <ref>] [--full] [--context <text>] [--pr <n>] [--json]
 pi-rukas-headless merge-check --base <ref> --head <ref> [--pr <n>] [--ticket <file>] [--ci green|red|pending] [--check <cmd>] [--evidence <dir>] [--fix-round <dir> | --recheck <dir>] [--json]
+pi-rukas-headless merge-audit --branch <name> --limit <n> [--report] [--json]
 pi-rukas-headless wiki --raw <dir> --out <dir> [--full] [--json]
 pi-rukas-headless --capabilities
 ```
@@ -22,6 +23,7 @@ pi-rukas-headless --capabilities
 - **`plan`, `research`, `agents-md`, `lens-review`** — run the compiled /plan and /research pipelines, the agents-md verbs and the six-pass review once, on the same headless host. See [Subcommands](#subcommands).
 - **`work-lean`** — runs one issue through the lean engine's phase-1 pipeline once and exits with the code that run's own step log stamped. `--spec-intake require|derive` overrides, for this run only, both `PI_ENSEMBLE_LEAN_SPEC_INTAKE` and the repo's committed `lean.specIntake`: `derive` lets an issue with no `pi-spec v1` block in by deriving one; `require` is the shipped default and behaves as every run before the knob did. An invalid value is a bad-arguments refusal (exit 40), never a fallback. See [lean.md → Spec intake](lean.md#spec-intake). `--merge allowed|never` is the caller's word on whether this run may merge and needs no project file; unset is "not stated", another value is exit 40. See [lean.md → Who may say that a run merges](lean.md#who-may-say-that-a-run-merges). `--base <branch>` stacks the run on the branch the caller names instead of the default one: it seeds from the fetched `origin/<branch>` only, review measures against that fetched tip, and the PR opens against that branch — so one run's work lands on the pull request it belongs to. A branch the remote does not hold refuses the start before any step of work, naming it; a name git will not take as a ref is exit 40. `--unprepared draft` runs a repository that has no verify settings as a draft that says it was not verified locally; the default `refuse` is the setup refusal below ([lean.md → A repository with no verify settings](lean.md#a-repository-with-no-verify-settings)). `--verify-full`, `--verify-test`, `--verify-roster`, `--test-dir` and `--test-glob` give the run the test commands the base commit does not state; they never replace a committed one ([lean.md → Test commands from the caller](lean.md#test-commands-from-the-caller)). A repository whose setup cannot run lean (no usable `.pi/work.json`, no `verify.test`, a roster with no report) ends at exit 10 with `issues[].failure.kind: "setup"` before any model call, posting nothing — the signal a host falls back on ([The `failure` object](#the-failure-object)). An issue with no `pi-spec v1` block ends `not-ready` at exit 11 with `issues[].failure.kind: "no-spec"`: lean takes a finished ticket, and the plan driver (`/plan`) writes one. What every unusable ticket ends in is one table: [Bad tickets for hosts](#bad-tickets-for-hosts). See [Subcommands](#subcommands).
 - **`merge-check`** — runs the deterministic merge, person, CI, full-check, run and review facts on scratch clones and reports `pass`, `no` or `hold`; it never merges, comments or pushes. See [merge-check](#merge-check).
+- **`merge-audit`** — audits the newest first-parent commits with the run, review and tip full-check facts; `--report` files fault and pause issues without merging anything. See [merge-audit](#merge-audit).
 - **`wiki`** — brings a product wiki in `--out` up to date with the code in the working directory and the sources in `--raw`. See [Subcommands](#subcommands).
 - **`--capabilities`** — prints one versioned JSON object describing what *this* build supports and exits 0. It starts no cycle, reads no project repository, and makes no network call.
 
@@ -39,6 +41,7 @@ A headless caller calls `--capabilities` once per image build and once before ea
 | `lens-review` | `APPROVED`, or no review (`"noReview": true` — an empty delta, not an approval) | `ISSUES_FOUND` | | `CRITICAL_ISSUES_FOUND` | `REVIEW_INCOMPLETE` | the round budget refused the run (`ROUND_CAP_REACHED`) |
 | `work` / `work-lean` | the run landed (`state: "landed"`) | the run handed back (`state: "handed-back"`), a setup refusal included (`failure.kind: "setup"`), and an empty `direct` attempt (`failure.kind: "direct-empty"`) | the issue's spec was refused (`state: "not-ready"`), a missing block (`failure.kind: "no-spec"`) and an open question in the issue (`failure.kind: "needs-decision"`) included | | the run threw (`error.code: "crash"`) | bad arguments, more than one positional issue, or a live run already holds this issue's lock (`error.code: "refused"`) |
 | `merge-check` | every fact passes or is not needed | any fact failed or unavailable | person hold with no other problem | the verb crashed | bad arguments |
+| `merge-audit` | clean | faulty commit | | something could not be checked | the verb crashed | bad arguments |
 | `wiki` | written (`status: "written"`) | handed off (`status: "handed-off"`, with `reason`) | | | | bad arguments, or `--raw`, `--out` or `--out/SCHEMA.md` missing |
 
 - **`plan`** files only with `--file`; a dry run reports a `reviewedDigest`, and `--file --reviewed-digest <d>` with the same inputs files that reviewed spec verbatim. The document carries the pipeline's whole result (`spec`, `gaps`, `status`, `mode`). With `--start` or `--resume` it is a planning session instead: see [Planning sessions](#planning-sessions). A bug/feature plan needs a non-fallback Acceptance criteria section to file: supply it in `--context` as an `ACCEPTANCE CRITERIA` directive block or as an outcome heading with bullets (`Done when:`, #1855 — its bullets become the section verbatim, with the same authority as the directive form), otherwise the run exits 40 with `failure.reason: "draft-invalid"`. Every filing measures the description in UTF-8 bytes against `PI_ENSEMBLE_PLAN_BODY_BYTES` (integer, default `4000`, scope `cycle`, added in 1.1.0): under it the body is filed whole; over it the description becomes the compact body — the `pi-spec v1` block, the first five acceptance criteria, the scope section and a pointer line — and the full drafted spec becomes the issue's first comment, its spec fence relabelled to a plain text fence (`PI_SPEC_OVERFLOW_INFO` in `extension/src/lean/spec.ts`) so the comment opens no second live block. That is deliberate: lean counts live `pi-spec v1` blocks over the body and the comments and refuses more than one, so the compact body keeps the one live block lean reads. The default sits under the size a proxy in front of a forge has been seen to refuse, so an ordinary filing needs no configuration. A budget too small to hold even the smallest legitimate contract is refused outright — nothing is filed, and the report names both numbers — and a value that is not a positive integer is ignored. The budget is a transport bound and is independent of the forge's own character-counted field limit, which still applies; the full rule: [configuration.md](configuration.md#environment-variables).
@@ -59,6 +62,18 @@ The check runs the change itself, its tests and scripts written by child session
 The reviewer is asked once more after its first answer, as somebody who will use the change tomorrow; both answers count. More than 24 findings make the review `unavailable`.
 
 A change that fails on a proven fault gets one fix round, in two more steps. `--fix-round <dir>` reads the evidence of the first check, gives its proven faults to one session and commits the result on top of the merged change; the document's `fix` holds `state` (`fixed`, `none`, or `ticket` when the fault lies in the ticket, with `why`) and, when fixed, the commit `sha`, which is in the caller's repository without a branch. `--recheck <dir>` with that commit as `--head` runs the whole check again: every earlier proof must now pass, and the review looks only at the fix. A second round for the same evidence is refused.
+
+### merge-audit
+
+`merge-audit --branch <name> --limit <n>` reads the newest `n` first-parent commits, newest first, and audits each non-root commit `C` against its first parent `C^1`. The commit message is the ticket. `run` and `review` run in parallel on separate scratch trees; commits run one after another. The newest commit also gets one `fullFact` run on its tree. A root commit is named in `skipped` and is not audited.
+
+A fact with state `failed` is a fault; `unavailable` is listed separately as `unchecked`, never as clean or as a fault. A tip full check that reports `main is red already` is a fault of the mainline. The JSON result contains the commits, skipped commits, faults, unchecked facts and any report. The verb only prints and records that result: it never merges, comments or pushes.
+
+With `--report`, one issue labelled `merge-fault` is opened per faulty commit unless an open or closed issue already carries `<!-- pi-rukas:merge-fault <sha> -->`. The issue body names the commit sha, the failed fact(s) and their one-line reasons, plus that marker. When the number of `merge-fault` issues opened in the last 14 days reaches `.pi/work.json` `mergePauseAt` (a positive integer, default `2`), not counting faults older than the last pause issue, one issue labelled `merge-paused` is opened unless an open pause issue already exists. A person closes the pause issue. `mergePauseAt` is read at the audited tip; an unreadable or invalid config is reported rather than defaulted.
+
+`mergingPaused(...)` is the exported fail-closed query for a future merge reader: an open `merge-paused` issue, or a forge that cannot be read, means paused. No merge path reads it yet, so today's merging is unchanged.
+
+Exit codes are **0** clean, **10** faults, **20** something could not be checked (including an unreadable report forge), **30** crash and **40** bad arguments. `--json` is accepted and changes nothing.
 
 ### Planning sessions
 
@@ -107,10 +122,10 @@ The headless runner's contract with its caller is four independent surfaces, eac
 
 | Contract | Version constant | Module | Description |
 |---|---|---|---|
-| Exit codes | `EXIT` object (`exit-code.ts`) | `extension/src/headless/exit-code.ts` | The process exit code. 9 named values: `merged` (0), `handoff` (10), `clarification` (11), `shown` (12), `crash` (30), `refused` (40), `lost` (41). `shown` and `lost` come only from `plan` turns. |
+| Exit codes | `EXIT` object (`exit-code.ts`) | `extension/src/headless/exit-code.ts` | The process exit code. 8 named values: `merged` (0), `handoff` (10), `unchecked` (20), `clarification` (11), `shown` (12), `crash` (30), `refused` (40), `lost` (41). `shown` and `lost` come only from `plan` turns; `unchecked` is used by `merge-audit`. |
 | `--json` result schema | `RESULT_SCHEMA_VERSION` (5) | `extension/src/headless/result.ts` | The JSON document on stdout when `--json` is used. See below. Its `cap` values come from a published vocabulary (`extension/src/headless/caps.ts`). |
 | NDJSON progress | `NDJSON_VERSION` (1); stable subset `NDJSON_STABLE_VERSION` (1) | `extension/src/headless/ndjson.ts` | One JSON object per line on stderr. Every line carries `v` (1), `kind`, `at` (ISO-8601). Driver event lines additionally carry `issue` and `key` (idempotency key `<issue>:<index>:<at>`). Only a declared subset of kinds is stable; every other line is marked `unstable: true`. |
-| Capabilities | `CAPABILITIES_VERSION` (3) | `extension/src/headless/capabilities.ts` | The JSON object `--capabilities` prints. See below. |
+| Capabilities | `CAPABILITIES_VERSION` (5) | `extension/src/headless/capabilities.ts` | The JSON object `--capabilities` prints. See below. |
 
 ### Exit codes
 
@@ -120,11 +135,12 @@ The headless runner's contract with its caller is four independent surfaces, eac
 | 10 | `handoff` | Handoff for any cap other than the clarification caps, awaiting-human-merge, or lean's `review-incomplete` (a `ready` PR whose newest review did not finish on the head it stands on — the same exit, a different cap) |
 | 11 | `clarification` | Handoff whose cap is `intent-park` or `explore-needs-clarification` |
 | 12 | `shown` | `plan` turns only: a drafted plan waits for the operator's confirm ([Planning sessions](#planning-sessions)) |
+| 20 | `unchecked` | `merge-audit` could not establish a fact or complete its requested forge report |
 | 30 | `crash` | The driver threw, or interrupted by the runner's own `--timeout`, or a cycle left running after the driver returned, or the runner process died without writing its result. A child the supervisor had to **kill** (a signal) or could not start is a crash whatever it printed: a dead process's own document is never forwarded. For the lean verbs this is also the code a projection answers with when the run's `.pi/lean-state/` record is non-terminal or unreadable, and when one issue carries records of both engines. |
 | 40 | `refused` | Refused to start (claimed by a live cycle, `needs-human-attention` without `--restart`, a third identical park (`cap: repeat-park`, #1743), bad arguments, unknown flag); for `plan`, any filing failure including `draft-invalid`, whose `failure.detail` names the Acceptance-criteria sources it tried — the `ACCEPTANCE CRITERIA` directive block, the `Done when:` / `Acceptance:` outcome heading with bullets (#1855), and the chartered `test-surface` angle |
 | 41 | `lost` | `plan` turns only: the session to resume does not exist |
 
-The lean `work` / `work-lean` verb publishes the set **{0, 10, 11, 30, 40}**: its three terminal engine codes, the crash the verb reports when the run threw, and the refusal. The classic driver's signal codes 20 and 21 left the published set when the driver was deleted (#2950): an interrupting signal reaches a lean run's children the way any child's does and the run answers with its own code.
+The lean `work` / `work-lean` verb publishes the set **{0, 10, 11, 30, 40}**: its three terminal engine codes, the crash the verb reports when the run threw, and the refusal. The classic driver's signal meanings 20 and 21 left the published set when the driver was deleted (#2950): 20 is now `merge-audit`'s `unchecked` code, while 21 remains unpublished. An interrupting signal reaches a lean run's children the way any child's does and the run answers with its own code.
 
 A `provider-unavailable` park on a `work` cycle (#1243 — the model endpoint, not the code) reports `issues[].failure.kind: "provider"` and exits as `handoff` (10): nothing was cut off and the handoff was delivered, so the host's contract for a park the endpoint caused is the handoff code, and a host re-queues on the failure kind. A lean run has no classic state file to resume — the lean record answers from the state the machine reached, and `--restart` supersedes a terminal one ([`--restart` for hosts](#--restart-for-hosts)).
 
@@ -840,12 +856,12 @@ Any other failure in this mode stops on `step-failed:branch` or `step-failed:com
 
 ```
 {
-  "schemaVersion": 4,          // the version of the capabilities object itself
+  "schemaVersion": 5,          // the version of the capabilities object itself
   "version": "0.12.79",        // the pi-rukas build version (extension/package.json)
   "commit": "abc1234…" | null, // the commit the build was made from; null when nothing records it
   "contracts": {
     "exitCodes": {
-      "version": 2,             // the exit-code contract version
+      "version": 3,             // the exit-code contract version
       "values": { "merged": 0, "handoff": 10, … }  // the full EXIT object
     },
     "resultSchema": {
@@ -865,6 +881,7 @@ Any other failure in this mode stops on `step-failed:branch` or `step-failed:com
     "research": { "flags": ["--tier", "--context", "--json"] },
     "agents-md": { "flags": ["--deep", "--json"] },
     "lens-review": { "flags": ["--base", "--head", "--since", "--full", "--context", "--pr", "--json"] },
+    "merge-audit": { "flags": ["--branch", "--limit", "--report", "--json"] },
     "merge-check": { "flags": ["--base", "--head", "--pr", "--ticket", "--ci", "--check", "--evidence", "--fix-round", "--recheck", "--json"] },
     "wiki": { "flags": ["--raw", "--out", "--full", "--json"] }
   },
@@ -915,10 +932,10 @@ Any other failure in this mode stops on `step-failed:branch` or `step-failed:com
 
 | Field | Source | Meaning |
 |---|---|---|
-| `schemaVersion` | `CAPABILITIES_VERSION` constant | Version of the capabilities object shape. Bump when the shape changes. Version 2 (#1326) gave each `inputs[]` entry a `type`, `default` and `scope`, dropped `readBy`, and added `files`. Version 3 (#2837) added the classic bridge's verb key and moved `verbs.work.flags` to the lean list — a key added to `verbs` is a shape change, not an addition to one field. Version 4 (#2950) removed that key and the classic driver with it — a key removed from `verbs` is the same kind of shape change. |
+| `schemaVersion` | `CAPABILITIES_VERSION` constant | Version of the capabilities object shape. Bump when the shape changes. Version 2 (#1326) gave each `inputs[]` entry a `type`, `default` and `scope`, dropped `readBy`, and added `files`. Version 3 (#2837) added the classic bridge's verb key and moved `verbs.work.flags` to the lean list — a key added to `verbs` is a shape change, not an addition to one field. Version 4 (#2950) removed that key and the classic driver with it — a key removed from `verbs` is the same kind of shape change. Version 5 added the `merge-audit` verb key and the `unchecked` exit code. |
 | `version` | `extension/package.json` `version` | The pi-rukas version of the build. |
 | `commit` | `.pi/pi-rukas-commit` (baked by the image), else the pi-rukas checkout's HEAD | The git commit the build was made from. `null` when neither exists (e.g. an install copied without `.git`). |
-| `contracts.exitCodes.version` | Named constant in `exit-code.ts` | Version of the exit-code contract. The 7 named values are stable within a version. |
+| `contracts.exitCodes.version` | Named constant in `exit-code.ts` | Version of the exit-code contract. The 8 named values are stable within a version. |
 | `contracts.exitCodes.values` | The `EXIT` object | The complete mapping of exit-code names to values. A caller can check for the presence of a named code. |
 | `contracts.resultSchema.version` | Named constant in `result.ts` | Version of the `--json` result schema. |
 | `contracts.resultSchema.caps` | `caps.ts` | Every value the result's `cap` can take (see "The `cap` vocabulary"). |
@@ -927,7 +944,7 @@ Any other failure in this mode stops on `step-failed:branch` or `step-failed:com
 | `contracts.ndjson.stable` | `NDJSON_STABLE_VERSION`, `NDJSON_STABLE_FIELDS` | The stable kinds and their guaranteed `event` fields (see "The stable subset"). |
 | `verbs.work.flags` | `WORK_LEAN_FLAGS` array | The flags the lean `work` verb accepts, in the order its parser accepts them (#2837: `work` runs the lean engine, so it publishes the lean list). An unknown flag in a caller's argv means "not supported" and is refused with exit 40. `--restart` and `--continue-pr` are accepted here (`--adopt` is accepted on this verb only); on the lean verb they are the entry flags, the restart of a terminal record, the adoption of the issue's open PR, and the adoption of an existing head or stop-salvage ref ([`--adopt` for hosts](#--adopt-for-hosts)). |
 | `features.workLeanVerb` | Constant `true` | `true` for as long as ANY verb dispatches the lean engine (#1883, #2837). In this build `work` and `work-lean` are that verb — two published keys, one entry (`runWorkLean`), one document. Its presence is what lets a host read `verbs.work.flags` as the lean list; a build without it has no verb that runs lean and lists the classic flags for `work`. |
-| `verbs.<subcommand>.flags` | `PLAN_FLAGS`, `RESEARCH_FLAGS`, `AGENTS_MD_FLAGS`, `LENS_REVIEW_FLAGS`, `WORK_LEAN_FLAGS` | The flags each subcommand accepts (#1021, and #1883 for `work-lean`). A subcommand absent from `verbs` is not in this build. |
+| `verbs.<subcommand>.flags` | `PLAN_FLAGS`, `RESEARCH_FLAGS`, `AGENTS_MD_FLAGS`, `LENS_REVIEW_FLAGS`, `MERGE_AUDIT_FLAGS`, `MERGE_CHECK_FLAGS`, `WORK_LEAN_FLAGS` | The flags each subcommand accepts (#1021, and #1883 for `work-lean`). A subcommand absent from `verbs` is not in this build. |
 | `inputs[].name` | `HEADLESS_INPUTS` (`inputs.ts`) | An environment variable the build reads. A name with `<ROLE>`, `<SEAM>` or `<LENS>` is a family: `<ROLE>` is a role name, `<SEAM>` a decision-seam id and `<LENS>` a code-review lens name, upper-cased with `-` → `_` (e.g. `PI_ENSEMBLE_MODEL_DEVELOPER`). |
 | `inputs[].members` | The role list (`roles.ts`), the seam registry (`decision-seam-registry.ts`) and the bundled lens roster (`lens-roster.ts`) | Present on every family: the ids its placeholder takes in this build. A name with any other id, such as the typo `PI_ENSEMBLE_MODEL_REVIEWER`, is read by nothing and leaves the default in place. `<ROLE>` lists the spawned roles (the parent session has no per-role variable). `<SEAM>` lists the seams that read env config; the grandfathered policy judge does not. `<LENS>` lists the lenses shipped with the build; a lens added to the installed skills dir is not listed. Independent of `values`: `PI_ENSEMBLE_DECISION_MODE_<SEAM>` has both. |
 | `inputs[].type` | Hardcoded | `boolean` (`1` on, `0` off), `integer`, `number` (see `unit`), `duration-ms`, `string`, `path`, `list` (joined by `separator`) or `enum` (one of `values`). |
