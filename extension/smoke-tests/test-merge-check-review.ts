@@ -224,7 +224,7 @@ try {
   }
 
   {
-    const f = fake(finding(`ticket says ${quote}`), red);
+    const f = fake(finding(`ticket says ${quote}`), regression);
     const r = await provenReview(input, tree, ctx, f.seams);
     assert(
       r.state === "failed" &&
@@ -234,12 +234,21 @@ try {
     );
   }
 
+  {
+    const f = fake(finding(`ticket says ${quote}`), red);
+    const r = await provenReview(input, tree, ctx, f.seams);
+    assert(
+      r.state === "ok" && rows(r, "logged")?.[0]?.regression === false,
+      "a check that is red on the base too is logged: nobody has seen it pass",
+    );
+  }
+
   for (const [claim, file] of [
     [`document says ${documentQuote}`, "README.md"],
     ['help says "The help comment promises stable saves."', "help.js"],
     ['test says "The test promise requires stable saves."', "tests/check.test.ts"],
   ] as const) {
-    const f = fake(finding(claim), red);
+    const f = fake(finding(claim), regression);
     const r = await provenReview(input, tree, ctx, f.seams);
     assert(
       r.state === "failed" && promiseOf(r)?.file === file,
@@ -253,7 +262,7 @@ try {
     "old behaviour broke",
     'short "not long enough"',
   ]) {
-    const f = fake(finding(claim), red);
+    const f = fake(finding(claim), regression);
     const r = await provenReview(input, tree, ctx, f.seams);
     assert(
       r.state === "ok" && rows(r, "logged")?.length === 1,
@@ -279,7 +288,7 @@ try {
   {
     const f = fake(
       `TICKET: WRONG | this is only an opinion\n${finding("old behaviour broke")}`,
-      red,
+      regression,
     );
     const r = await provenReview(input, tree, ctx, f.seams);
     assert(
@@ -291,7 +300,7 @@ try {
   {
     const f = fake(
       `TICKET: WRONG | this is only an opinion\n${finding(`ticket says ${quote}`)}`,
-      red,
+      regression,
     );
     const r = await provenReview(input, tree, ctx, f.seams);
     assert(

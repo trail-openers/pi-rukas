@@ -69,8 +69,8 @@ function prompt(
           "An earlier review covered the whole change. You see only the fix made after it: look for what the fix itself breaks, and report nothing older.",
         ]),
     `Your whole scope is ${range}. Read it with git diff ${range}; changed paths:\n${fenceText(changed.join("\n"), 8_000)}`,
-    `For each defect, write a NEW check file under ${CHECK_DIR}/ in this tree, never in a temporary directory, and never edit a tracked file. Each check is ONE self-contained file: no helper file of yours is carried along. Its command runs from the tree root. When the defect is present it prints a line starting with 'AssertionError: ' that names what was expected and what happened, and exits 1; without the defect it exits 0. Any other failure counts as a broken check and drops the finding. Exercise the behaviour; do not search the source for words. The driver runs the check three times on the merged tree and once on the base; only three assertion failures count as red.`,
-    "For each finding, quote a promise of at least 20 characters verbatim in double quotes in the claim. A finding without such a quote is only logged. Quotes from the ticket, project documents, help comments and tests on the unchanged base count; a check that demands old behaviour the ticket asks to change is not a finding. The driver blocks only after three red merged runs and a quote found in one of those places.",
+    `For each defect, write a NEW check file under ${CHECK_DIR}/ in this tree, never in a temporary directory, and never edit a tracked file. Each check is ONE self-contained file: no helper file of yours is carried along. Its command runs from the tree root. When the defect is present it prints a line starting with 'AssertionError: ' that names what was expected and what happened, and exits 1; without the defect it exits 0. Any other failure counts as a broken check and drops the finding. Exercise the behaviour; do not search the source for words. The driver runs the check three times on the merged tree and once on the base, without network or git transports; only three assertion failures count as red.`,
+    "For each finding, quote a promise of at least 20 characters verbatim in double quotes in the claim. A finding without such a quote is only logged. Quotes from the ticket, project documents, help comments and tests on the unchanged base count; a check that demands old behaviour the ticket asks to change is not a finding. The driver blocks only after three red merged runs, a green run on the base and a quote found in one of those places.",
     "If the ticket itself is wrong, add one line TICKET: WRONG | <reason>. That is an opinion: it blocks nothing, it is logged, and with a proven finding it sends the change back to its ticket. End with one line per finding, then REVIEW: DONE as the last line:",
     "FINDING: <CRITICAL|HIGH|MEDIUM|LOW> | <new check path> | <command> | <one-line claim>",
     "With no findings and no TICKET: WRONG, reply with REVIEW: DONE alone on its last line.",
@@ -275,7 +275,8 @@ export async function provenReview(
         const blocking = earlier.includes(finding)
           ? !evidence.headRuns(finding).some((run) => run.exit === 0) ||
             evidence.headRuns(finding).some((run) => run.exit !== 0)
-          : verdict.proven && promise !== undefined;
+          : // A check nobody has seen pass may only be broken: it has to be green on the base.
+            verdict.proven && verdict.regression === true && promise !== undefined;
         return { index, finding, verdict, promise, blocking };
       }),
     );
