@@ -162,6 +162,19 @@ try {
   }
 
   {
+    // A link of the branch on the check's path must not turn the finding into a clean review.
+    git(repo, "checkout", "-q", "--detach");
+    await fs.symlink("/nowhere", path.join(repo, "proofs"));
+    git(repo, "add", "proofs");
+    git(repo, "commit", "-qm", "link");
+    const linked = git(repo, "rev-parse", "HEAD");
+    const f = fake("FINDING: HIGH | proofs/check.sh | bash proofs/check.sh | broke\nREVIEW: DONE");
+    const r = await provenReview(input, { ...tree, mergedSha: linked, headSha: linked }, ctx, f.seams);
+    assert(r.state === "unavailable", `a linked check path is no clean review (got ${r.state})`);
+    git(repo, "checkout", "-q", "-");
+  }
+
+  {
     const f = fake(finding("the old workflow broke"), regression);
     const r = await provenReview(input, tree, ctx, f.seams);
     assert(

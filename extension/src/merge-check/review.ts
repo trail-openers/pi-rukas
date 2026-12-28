@@ -172,14 +172,14 @@ export async function provenReview(
     closeScratch(scratch);
     if (!(await openScratch(deps, source, scratch, tree.mergedSha)))
       throw new Error("could not open a fresh tree for the checks");
-    for (const rel of [...checks.keys()]) {
+    for (const rel of new Set(findings.map((f) => f.check))) {
       const known = await trackedAt(
         deps,
         source,
         [tree.mergedSha, tree.baseSha],
         path.posix.normalize(rel),
       );
-      if (!known && !insideGitDir(rel) && !layable(scratch, rel))
+      if (!known && !insideGitDir(rel) && !path.isAbsolute(rel) && !layable(scratch, rel))
         // The branch put a link in the way: dropping the finding would let the branch silence it.
         return fact(started, "unavailable", `a check could not be laid at ${rel}`);
       if (known || insideGitDir(rel)) checks.delete(rel);

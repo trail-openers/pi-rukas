@@ -197,11 +197,6 @@ async function changes(tree: MergedTree): Promise<{ rows: Change[]; diff: string
   return { rows, diff: output.join("\n") };
 }
 
-/** Every path-like token, whatever quoting or nesting surrounds it: a wrong hold is cheap, a miss is not. */
-function commandWords(command: string): string[] {
-  return command.split(/[^\p{L}\p{N}._/+@-]+/u).filter((word) => word !== "");
-}
-
 async function configuredVerifyScripts(tree: MergedTree): Promise<Set<string>> {
   const listing = await git(tree.scratchRepo, [
     "ls-tree",
@@ -212,7 +207,6 @@ async function configuredVerifyScripts(tree: MergedTree): Promise<Set<string>> {
     "--",
   ]);
   const files = listing.stdout.split("\0").filter((file) => file !== "");
-  const tracked = new Set(files);
   const commands: string[] = [];
   const read = async (file: string): Promise<string | undefined> => {
     try {
@@ -245,16 +239,11 @@ async function configuredVerifyScripts(tree: MergedTree): Promise<Set<string>> {
   }
   const scripts = new Set<string>();
   for (const command of commands) {
-    // A name with spaces or odd signs is no token: look for every tracked path in the unquoted text too.
-    const unquoted = command.replace(/["'\\]/g, "");
-    for (const file of files) if (file.includes("/") && unquoted.includes(file)) scripts.add(file);
-    const words = commandWords(command);
-    const directories = ["", ...words.filter((_, at) => words[at - 1] === "cd")];
-    for (const word of words)
-      for (const directory of directories) {
-        const candidate = path.posix.normalize(path.posix.join(directory, word));
-        if (tracked.has(candidate)) scripts.add(candidate);
-      }
+    // No shell parsing: a script counts as named when every part of its path is in the text, whatever
+    // quoting, nesting or `cd` surrounds it. A wrong hold is cheap, a miss is not.
+    const text = command.replace(/["'\\]/g, "");
+    for (const file of files)
+      if (file.split("/").every((part) => text.includes(part))) scripts.add(file);
   }
   return scripts;
 }

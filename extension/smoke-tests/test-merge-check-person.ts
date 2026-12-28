@@ -382,10 +382,11 @@ const cases: Case[] = [
     expected: "hold",
     rule: "verify-script",
     baseFiles: {
-      ".pi/work.json": '{"version":1,"verify":{"full":"bash -c \'cd scripts && ./gate.sh\'"}}\n',
-      "scripts/gate.sh": "exit 1\n",
+      ".pi/work.json":
+        '{"version":1,"verify":{"full":"bash -c \'cd scripts && cd \\"my gates\\" && ./a=b.sh\'"}}\n',
+      "scripts/my gates/a=b.sh": "exit 1\n",
     },
-    file: "scripts/gate.sh",
+    file: "scripts/my gates/a=b.sh",
     text: "exit 0\n",
   },
   {
