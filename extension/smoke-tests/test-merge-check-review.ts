@@ -170,6 +170,17 @@ try {
   }
 
   {
+    // Asked to move one check, the reviewer cannot drop another finding.
+    const f = fake(
+      `FINDING: LOW | /tmp/x.sh | bash /tmp/x.sh | small\n${finding(`broke ${quote}`)}`,
+      regression,
+      "REVIEW: DONE",
+    );
+    const r = await provenReview(input, tree, ctx, f.seams);
+    assert(r.state === "failed", `a finding in the tree survives the move (got ${r.state})`);
+  }
+
+  {
     // A link of the branch on the check's path must not turn the finding into a clean review.
     git(repo, "checkout", "-q", "--detach");
     await fs.symlink("/nowhere", path.join(repo, "proofs"));

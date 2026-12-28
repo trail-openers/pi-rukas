@@ -162,8 +162,14 @@ export async function provenReview(
       save("review-move-reply.txt", again.ok ? again.text : JSON.stringify(again));
       const moved = again.ok ? parseProofReply(again.text) : undefined;
       if (again.ok && moved?.ok) {
-        text = again.text;
-        reply = moved;
+        // The second answer moves checks; it cannot take back a finding or the ticket line.
+        const kept = reply.findings.filter(
+          (f) =>
+            !strays.includes(treeRelative(scratch, f).check) &&
+            !moved.findings.some((m) => m.check === f.check),
+        );
+        reply = { ...moved, findings: [...kept, ...moved.findings] };
+        if (ticketWrong(text) === undefined) text = again.text;
       }
     }
     const wrong = ticketWrong(text);
@@ -207,7 +213,7 @@ export async function provenReview(
       if (!known && inside && !insideGitDir(rel) && !layable(scratch, rel))
         // The branch put a link in the way: dropping the finding would let the branch silence it.
         return fact(started, "unavailable", `a check could not be laid at ${rel}`);
-      if (known || insideGitDir(rel)) checks.delete(rel);
+      if (known || !inside || insideGitDir(rel)) checks.delete(rel);
     }
     if (!(await layChecks(deps, source, scratch, tree.mergedSha, checks)))
       throw new Error("could not lay the checks on a fresh tree");
