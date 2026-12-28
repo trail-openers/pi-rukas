@@ -61,7 +61,7 @@ The check runs the change itself, its tests and scripts written by child session
 
 The reviewer is asked once more after its first answer, as somebody who will use the change tomorrow; both answers count, and without a second one within 30 minutes the review is `unavailable`. More than 24 findings make the review `unavailable`.
 
-A change that fails on a proven fault gets one fix round, in two more steps. `--fix-round <dir>` reads the evidence of the first check, gives its proven faults to one session and commits the result on top of the merged change; the document's `fix` holds `state` (`fixed`, `none`, or `ticket` when the fault lies in the ticket, with `why`) and, when fixed, the commit `sha`, which is in the caller's repository without a branch. `--recheck <dir>` with that commit as `--head` runs the whole check again: every earlier proof must now pass, and the review looks only at the fix. A second round for the same evidence is refused.
+A change that fails on a proven fault gets one fix round, in two more steps. `--fix-round <dir>` reads the evidence of the first check, gives its proven faults to one session and commits the result on top of the merged change; the document's `fix` holds `state` (`fixed`, `none`, or `ticket` when the reviewer doubted the ticket and the session could not fix the fault either, with `why`) and, when fixed, the commit `sha`, which is in the caller's repository without a branch. `--recheck <dir>` with that commit as `--head` runs the whole check again: every earlier proof must now pass, and the review looks only at the fix. A second round for the same evidence is refused.
 
 ### merge-audit
 
