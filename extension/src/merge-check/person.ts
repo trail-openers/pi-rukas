@@ -336,15 +336,24 @@ async function onlyListsFiles(
   };
   try {
     const [base, merged] = [await at(tree.baseSha), await at(tree.mergedSha)];
-    const names = (entry: string, status: Change["status"]) =>
+    const place = (entry: string) => path.posix.join(path.posix.dirname(file), entry);
+    const has = (entry: string, status: Change["status"]) =>
+      rows.some((row) => row.status === status && row.path === place(entry));
+    const dropped = base.files.filter((entry) => !merged.files.includes(entry));
+    const listed = new Set(merged.files.map(place));
+    // A renamed test that leaves the list would stop running unseen.
+    const unlisted = (entry: string) =>
       rows.some(
         (row) =>
-          row.status === status && row.path === path.posix.join(path.posix.dirname(file), entry),
+          row.status === "added" &&
+          path.posix.dirname(row.path) === path.posix.dirname(place(entry)) &&
+          path.posix.extname(row.path) === path.posix.extname(entry) &&
+          !listed.has(row.path),
       );
     return (
       base.rest === merged.rest &&
-      merged.files.every((entry) => base.files.includes(entry) || names(entry, "added")) &&
-      base.files.every((entry) => merged.files.includes(entry) || names(entry, "deleted"))
+      merged.files.every((entry) => base.files.includes(entry) || has(entry, "added")) &&
+      dropped.every((entry) => has(entry, "deleted") && !unlisted(entry))
     );
   } catch {
     return false;

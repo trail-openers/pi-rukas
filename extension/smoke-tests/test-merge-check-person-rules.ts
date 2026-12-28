@@ -111,6 +111,18 @@ const LISTS: readonly (readonly [name: string, change: () => void, held: boolean
     ),
     true,
   ],
+  [
+    "a renamed file listed again",
+    () => (
+      git("mv", "ext/t/b.ts", "ext/t/c.ts"), put("ext/tests.json", list(["t/a.ts", "t/c.ts"]))
+    ),
+    false,
+  ],
+  [
+    "a renamed file left out",
+    () => (git("mv", "ext/t/b.ts", "ext/t/c.ts"), put("ext/tests.json", list(["t/a.ts"]))),
+    true,
+  ],
   ["a list that cannot be parsed", () => put("ext/tests.json", "// x\n"), true],
   [
     "a setting beside the list",
