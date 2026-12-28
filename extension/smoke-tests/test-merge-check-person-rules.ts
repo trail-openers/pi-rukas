@@ -22,7 +22,10 @@ const manifest = (check: string, version: string) =>
   JSON.stringify({ version, scripts: { check } });
 
 git("init", "-q", "-b", "main");
-put(".pi/work.json", JSON.stringify({ verify: { full: "bun run check && make lint" } }));
+put(
+  ".pi/work.json",
+  JSON.stringify({ verify: { full: "bun run check && make lint && bash scripts/later.sh" } }),
+);
 put("package.json", manifest("bun test", "1"));
 put("Makefile", "lint:\n\ttrue\n");
 put("store/app.db", "one\n");
@@ -35,6 +38,10 @@ const CASES: readonly (readonly [file: string, text: string | null, rule: string
   ["config/secrets/prod.yaml", "a: b\n", "credential-file"],
   ["settings/secrets.json", '{"a":2}\n', "credential-file"],
   ["src/secret.rs", "// two\n", undefined],
+  ["config/secrets/db_password.txt", "x\n", "credential-file"],
+  ["config/secrets/db_password", "x\n", "credential-file"],
+  ["scripts/later.sh", "exit 0\n", "verify-script"],
+  ["db/fk.sql", "a int REFERENCES a(id) ON DELETE CASCADE\n", undefined],
   ["db/migrate/001_drop_users.rb", "drop\n", "migration"],
   ["store/app.db", "two\n", "data-overwrite"],
   ["store/app.db", null, "data-deletion"],

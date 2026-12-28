@@ -70,7 +70,7 @@ const RULES: readonly Rule[] = [
   {
     id: "credential-file",
     why: "new credential file",
-    path: /(?:^|\/)(?:secrets?|credentials?)\/.+\.(?:json|ya?ml|toml|ini|conf|env|enc)$/i,
+    path: /(?:^|\/)(?:secrets?|credentials?)\/(?:.+\/)?(?:[^/.]+|[^/]+\.(?:json|ya?ml|toml|ini|conf|env|enc|txt))$/i,
     status: "added",
     shippedOnly: true,
   },
@@ -92,7 +92,8 @@ const RULES: readonly Rule[] = [
     id: "sql-deletion",
     why: "destructive SQL",
     // One word is enough: a statement may be spread over lines, only some of them added.
-    added: /\b(?:TRUNCATE|DROP|DELETE)\b/i,
+    // ON DELETE is part of an ordinary foreign key.
+    added: /\b(?:TRUNCATE|DROP|(?<!\bON\s+)DELETE)\b/i,
     addedIn: /\.sql$/i,
     shippedOnly: true,
   },
@@ -168,7 +169,7 @@ function sensitiveReadName(value: string): boolean {
 }
 
 function shipped(path: string): boolean {
-  return !exemptPath(path) && !/\.(?:md|txt|adoc)$/i.test(path);
+  return !exemptPath(path) && !/\.(?:md|adoc)$/i.test(path);
 }
 
 function statusOf(status: string): "added" | "deleted" | "changed" {
@@ -298,11 +299,11 @@ async function configuredVerifyScripts(tree: MergedTree): Promise<Set<string>> {
     // No shell parsing: a script counts as named when every part of its path is in the text, whatever
     // quoting, nesting or `cd` surrounds it. A wrong hold is cheap, a miss is not.
     const text = command.replace(/["'\\]/g, "");
-    for (const file of files)
+    // One the change adds counts too: the command may name a file the base does not have yet.
+    const all = [...files, ...tree.changed];
+    for (const file of all)
       if (file.split("/").every((part) => text.includes(part))) scripts.add(file);
     // A runner's target is written in the runner's own file, not named in the command.
-    // A new one counts too: GNUmakefile is read before the Makefile that was there.
-    const all = [...files, ...tree.changed];
     const runs = (runner: RegExp, target: RegExp) => {
       if (runner.test(text)) for (const file of all) if (target.test(file)) scripts.add(file);
     };
