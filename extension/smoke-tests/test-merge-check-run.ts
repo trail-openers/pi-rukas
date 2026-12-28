@@ -138,6 +138,28 @@ try {
   }
 
   {
+    const own = 'd=$(mktemp -d)\ngit -C "$d" init -q && git -C "$d" clean -fd && rm -rf "$d"\n';
+    const f = fake(writeScript(own + good));
+    const r = await realRun(input, tree, ctx, f.seams);
+    assert(r.state === "ok", `a script may work on a repository of its own (${r.why})`);
+  }
+
+  {
+    const f = fake(async () => "I ran it and it works.", writeScript(good));
+    const r = await realRun(input, tree, ctx, f.seams);
+    assert(
+      r.state === "ok" && f.asks() === 1,
+      "an answer without a RUN line is asked for once more",
+    );
+  }
+
+  {
+    const f = fake(writeScript("git checkout -q HEAD~1 -- app.js\nexit 0\n"));
+    const r = await realRun(input, tree, ctx, f.seams);
+    assert(r.state === "unavailable", "a tracked file changed through git is still noticed");
+  }
+
+  {
     const f = fake(writeScript(bad), writeScript(bad));
     const r = await realRun(input, tree, ctx, f.seams);
     assert(r.state === "failed" && f.asks() === 1, "a still-red correction fails");

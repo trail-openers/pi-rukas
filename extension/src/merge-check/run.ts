@@ -206,8 +206,6 @@ function scriptRefusal(text: string, scratch: string): string | undefined {
   const words = shellWords(text);
   if (words.some((word) => /^PATH(?:=|\+=)/.test(word)) && writesOwnExecutable(text))
     return "the script puts an executable of its own on PATH";
-  if (/\bgit\s+(?:checkout|restore|reset|clean|commit|rm|mv)\b/.test(text))
-    return "the script edits tracked files through git";
   const written = writtenPaths(text, scratch);
   for (const word of words) {
     if (!fakePath(word)) continue;
@@ -348,6 +346,13 @@ export async function realRun(
     if ((await treeProblem(source, scratch, tree.mergedSha)) !== undefined)
       return fact(started, "unavailable", "the child edited tracked files");
     let read = await readScript(session.result.text ?? "", scratch, source, tree);
+    if (!read.ok && read.kind === "invalid") {
+      const again = await session.continue(
+        `Your answer could not be used: ${read.why}. Reply with exactly one line, RUN: <script path> | <what it shows>, or RUN: NONE | <why>.`,
+      );
+      save("run-reply-2.txt", again.ok ? again.text : JSON.stringify(again));
+      if (again.ok) read = await readScript(again.text, scratch, source, tree);
+    }
     if (!read.ok) return fact(started, "unavailable", read.why);
     let script = read.script;
     save("run-script.sh", script.text);
