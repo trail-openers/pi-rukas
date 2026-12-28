@@ -6,6 +6,7 @@ import type { VerbContext } from "../headless/verb.ts";
 import { ProofEvidence } from "../lean-direct-proof-record.ts";
 import {
   PROOF_RUNS,
+  type PathRefusal,
   type ProofFinding,
   type ProofVerdict,
   checkPathRule,
@@ -16,7 +17,12 @@ import {
 } from "../lean-direct-proof-review-checks.ts";
 import { judgeFindings } from "../lean-direct-proof-review-judge.ts";
 import { PROOF_REASK_PROMPT } from "../lean-direct-proof-review-reask.ts";
-import { pathRefusals, readAnswer, repathPrompt } from "../lean-direct-proof-review-repath.ts";
+import {
+  TRACKED,
+  pathRefusals,
+  readAnswer,
+  repathPrompt,
+} from "../lean-direct-proof-review-repath.ts";
 import {
   closeScratch,
   layChecks,
@@ -120,8 +126,11 @@ async function readFindings(
   text: string,
   name: string,
   save: (name: string, data: string) => void,
+  keep: (findings: readonly ProofFinding[]) => void,
 ): Promise<{ findings: ProofFinding[]; text: string; reasked: boolean } | { unread: string }> {
   const reply = parseProofReply(text);
+  const { valid, shaped } = proofReplyEvidence(text);
+  keep(reply.ok ? reply.findings : valid);
   if (reply.ok) return { findings: reply.findings, text, reasked: false };
   save(`${name}-reask-prompt.txt`, PROOF_REASK_PROMPT);
   const again = await session.continue(PROOF_REASK_PROMPT);
@@ -130,7 +139,7 @@ async function readFindings(
   const answer = parseProofReply(again.text);
   if (!answer.ok) return { unread: `still after one re-ask: ${answer.why}` };
   // What the reply already wrote in the right form stands as written, and the answer may only add to it.
-  const { valid, shaped } = proofReplyEvidence(text);
+  keep(answer.findings);
   const named = new Set(valid.map((f) => f.check));
   const findings = [...valid, ...answer.findings.filter((f) => !named.has(f.check))];
   return findings.length < shaped
@@ -164,10 +173,17 @@ export async function provenReview(
         : (await git(source, ["diff", "--name-only", prior.from, tree.headSha])).stdout.split("\n");
     const brief = prompt(input.ticket, tree, prior, changed);
     save("review-prompt.txt", brief);
+    // A check counts as it was when its finding was first reported: a later turn cannot rewrite it.
+    const reported = new Map<string, Buffer>();
+    const keep = (some: readonly ProofFinding[]) => {
+      const rels = some.map((f) => treeRelative(scratch, f).check);
+      for (const [rel, bytes] of readChecks(scratch, rels))
+        if (!reported.has(rel)) reported.set(rel, bytes);
+    };
     session = await dispatchChild(brief, scratch, input.repoRoot, seams);
     save("review-reply.txt", session.result.text ?? "");
     if (!session.result.ok) return fact(started, "unavailable", "the review child failed");
-    const first = await readFindings(session, session.result.text ?? "", "review", save);
+    const first = await readFindings(session, session.result.text ?? "", "review", save, keep);
     if (!("findings" in first))
       return fact(started, "unavailable", `review reply was unreadable: ${first.unread}`);
     const { reasked } = first;
@@ -178,7 +194,7 @@ export async function provenReview(
       const more = await session.continue(SECOND_LOOK);
       save("review-second-reply.txt", more.ok ? more.text : JSON.stringify(more));
       const second = more.ok
-        ? await readFindings(session, more.text, "review-second", save)
+        ? await readFindings(session, more.text, "review-second", save, keep)
         : { unread: more.reason };
       lookedTwice = "findings" in second;
       if ("findings" in second) {
@@ -194,12 +210,13 @@ export async function provenReview(
     let findings = found.map((f) => treeRelative(scratch, f));
     // A check that is no new file of the tree cannot be laid: the reviewer gets one chance to move it.
     // The answer can change only the refused findings' path and command (`readAnswer`).
-    const misplaced = new Map(
-      findings.flatMap((f) => {
-        const refusal = checkPathRule(scratch, f.check);
-        return refusal === undefined ? [] : [[f, refusal] as const];
-      }),
-    );
+    const misplaced = new Map<ProofFinding, PathRefusal>();
+    for (const f of findings) {
+      const known = await trackedAt(deps, source, [tree.mergedSha, tree.baseSha], f.check);
+      const gone = reported.has(f.check) ? undefined : checkPathRule(scratch, f.check);
+      const refusal = known ? TRACKED : gone;
+      if (refusal !== undefined) misplaced.set(f, refusal);
+    }
     if (misplaced.size > 0) {
       const again = await session.continue(repathPrompt([...misplaced]));
       save("review-move-reply.txt", again.ok ? again.text : JSON.stringify(again));
@@ -219,6 +236,10 @@ export async function provenReview(
       scratch,
       findings.map((f) => f.check),
     );
+    for (const { check } of findings) {
+      const bytes = reported.get(check);
+      if (bytes !== undefined) checks.set(check, bytes);
+    }
     // The first round's proofs come first and keep their paths; the reviewer cannot replace one.
     const earlier = (prior?.findings ?? []).map((p) => p.finding);
     const taken = new Set(earlier.map((f) => path.posix.normalize(f.check)));

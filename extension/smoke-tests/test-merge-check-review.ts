@@ -194,6 +194,30 @@ try {
     assert(r.state === "failed", `one check cannot heal the tree for the next (got ${r.state})`);
   }
 
+  for (const later of ["echo ok\nexit 0\n", undefined]) {
+    // A later turn can neither rewrite nor remove the check of a finding already reported.
+    const f = fake(finding(`broke ${quote}`), regression);
+    const go = f.seams.continueSession as NonNullable<ChildSeams["continueSession"]>;
+    f.seams.continueSession = async (o) => {
+      const check = path.join(f.cwds[0] ?? "", "check.sh");
+      await (later === undefined ? fs.rm(check) : fs.writeFile(check, later));
+      return await go(o);
+    };
+    const r = await provenReview(input, tree, ctx, f.seams);
+    assert(r.state === "failed", `a reported check stays as it was (got ${r.state})`);
+  }
+
+  {
+    // A check put into a tracked file is asked for as a new one, not dropped.
+    const f = fake(
+      finding(`broke ${quote}`).replaceAll("check.sh", "app.js"),
+      regression,
+      finding(`broke ${quote}`),
+    );
+    const r = await provenReview(input, tree, ctx, f.seams);
+    assert(r.state === "failed" && f.asks() === 1, `a tracked check is moved (got ${r.state})`);
+  }
+
   {
     // Asked to restate a second look that has a finding, the reviewer may not answer with none.
     const f = fake(

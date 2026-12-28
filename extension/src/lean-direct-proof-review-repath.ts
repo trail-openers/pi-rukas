@@ -37,7 +37,7 @@ import type { ReviewDeps } from "./lean/review-args.ts";
  *  a re-ask re-pathed it, and why not when it was refused and not re-pathed. */
 export type PathNote = { rule: PathRefusal["rule"]; repathed: boolean; miss?: string };
 
-const TRACKED: PathRefusal = {
+export const TRACKED: PathRefusal = {
   rule: "tracked",
   why: "the check path is tracked at the head or the base, not a check",
 };
