@@ -41,6 +41,8 @@ const SECRET = "FAKESECRET";
 const root = mkdtempSync(path.join(tmpdir(), "lean-project-env-"));
 const dumps = path.join(root, "dumps");
 const realHome = path.join(root, "home");
+// A caller that itself runs in lean's project environment has this set, and it would lead past `realHome`.
+Reflect.deleteProperty(process.env, "XDG_CACHE_HOME");
 const pathMark = path.join(root, "path-mark");
 const tmpMark = path.join(root, "tmp-mark");
 for (const d of [dumps, pathMark, tmpMark, path.join(realHome, ".cache", "faketool")])

@@ -12,28 +12,12 @@
  */
 
 import { Database } from "bun:sqlite";
-import { exec } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { promisify } from "node:util";
 import { renderMemoryPanel, resolveProject } from "../src/memory-panel.ts";
 import { type MemoryStats, readMemoryStats } from "../src/memory-stats.ts";
-
-const execp = promisify(exec);
-
-/** The owner/repo slug the current git remote reduces to, or nothing. */
-async function expectedSlugFromRemote(): Promise<string | undefined> {
-  try {
-    const { stdout } = await execp("git config --get remote.origin.url", { cwd: process.cwd() });
-    const url = stdout.trim();
-    if (!url) return undefined;
-    const match = url.match(/[:/]([^/:]+\/[^/]+?)(?:\.git)?$/);
-    return match?.[1];
-  } catch {
-    return undefined;
-  }
-}
 
 let exit = 0;
 function assert(cond: boolean, msg: string) {
@@ -237,15 +221,15 @@ const stats = (o: Partial<MemoryStats>): MemoryStats => ({
     "VIPUNE_PROJECT wins — an operator who set it meant it",
   );
   process.env.VIPUNE_PROJECT = "";
-  const fromGit = await resolveProject(process.cwd());
-  // The slug is derived from the ACTUAL git remote rather than hardcoded, so
-  // the test passes whether the remote is still `randomm/pi-ensemble` (the
-  // GitHub transfer has not happened yet) or has become `trail-openers/pi-rukas`.
-  // Both reduce to `owner/repo` via the same regex `resolveProject` uses.
-  const expectedSlug = await expectedSlugFromRemote();
+  const repo = mkdtempSync(path.join(tmpdir(), "memory-panel-remote-"));
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: repo });
+  git("init", "-q");
+  git("remote", "add", "origin", "https://github.com/owner/repo.git");
+  const fromGit = await resolveProject(repo);
+  rmSync(repo, { recursive: true, force: true });
   assert(
-    expectedSlug !== undefined && fromGit === expectedSlug,
-    `falls back to the git remote, reduced to owner/repo (got ${fromGit}, expected ${expectedSlug})`,
+    fromGit === "owner/repo",
+    `falls back to the git remote, reduced to owner/repo (got ${fromGit})`,
   );
   assert(
     (await resolveProject("/")) === undefined,
