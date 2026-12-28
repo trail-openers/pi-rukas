@@ -1,0 +1,275 @@
+#!/usr/bin/env bun
+/** Real-git proof checks with fake reviewer sessions. */
+import { execFileSync } from "node:child_process";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import type { VerbContext } from "../src/headless/verb.ts";
+import type { ChildSeams } from "../src/merge-check/child.ts";
+import { provenReview } from "../src/merge-check/review.ts";
+import type { Fact, MergeCheckInput, MergedTree } from "../src/merge-check/types.ts";
+import { assert, exit } from "./lib/assert-rig.ts";
+
+const root = await fs.mkdtemp(path.join(os.tmpdir(), "test-merge-check-review-"));
+const repo = path.join(root, "repo");
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+const exists = async (p: string) =>
+  fs.access(p).then(
+    () => true,
+    () => false,
+  );
+const regression = `if grep -q '^new$' app.js; then\n  echo AssertionError: wrong\n  exit 1\nfi\nexit 0\n`;
+const red = "echo AssertionError: wrong\nexit 1\n";
+const green = "echo ok\nexit 0\n";
+const ticket =
+  "The program must preserve\nthe existing user workflow when saving. Saving must never lose user data.";
+const quote = '"The program must preserve the existing user workflow when saving."';
+const secondQuote = '"Saving must never lose user data."';
+const documentQuote = '"The base document promises stable saves."';
+const rows = (r: Fact, key: string) =>
+  r.detail?.[key] as
+    | Array<{
+        claim?: string;
+        why?: string;
+        regression?: boolean;
+        promise?: Record<string, unknown>;
+        promiseLocation?: string;
+      }>
+    | undefined;
+const promiseOf = (r: Fact) => rows(r, "blocking")?.[0]?.promise;
+
+function fake(reply: string, script?: string, again?: string) {
+  const cwds: string[] = [];
+  let asks = 0;
+  const seams: ChildSeams = {
+    spawn: async (spec) => {
+      cwds.push(spec.cwd);
+      if (script !== undefined) await fs.writeFile(path.join(spec.cwd, "check.sh"), script);
+      return {
+        role: "developer",
+        ok: true,
+        text: reply,
+        toolUses: [],
+        ms: 1,
+        exitCode: 0,
+        transcriptPath: path.join(root, "session.json"),
+      };
+    },
+    continueSession: async () => {
+      asks++;
+      if (again === undefined) throw new Error("unexpected re-ask");
+      return { ok: true, text: again };
+    },
+  };
+  return { seams, cwds, asks: () => asks };
+}
+
+const finding = (claim: string) =>
+  `FINDING: HIGH | check.sh | bash check.sh | ${claim}\nREVIEW: DONE`;
+
+try {
+  await fs.mkdir(repo);
+  git(repo, "init", "-q");
+  git(repo, "config", "user.email", "test@example.invalid");
+  git(repo, "config", "user.name", "Test");
+  await fs.writeFile(path.join(repo, "app.js"), "old\n");
+  await fs.writeFile(
+    path.join(repo, "README.md"),
+    "The base document promises stable saves.\nThe old base line promised stable saves.\n",
+  );
+  await fs.writeFile(
+    path.join(repo, "help.js"),
+    '// The help comment promises stable saves.\nconst text = "The code line is not a promise.";\n',
+  );
+  await fs.mkdir(path.join(repo, "tests"));
+  await fs.writeFile(
+    path.join(repo, "tests", "check.test.ts"),
+    "The test promise requires stable saves.\n",
+  );
+  git(repo, "add", ".");
+  git(repo, "commit", "-qm", "base");
+  const base = git(repo, "rev-parse", "HEAD");
+  await fs.writeFile(path.join(repo, "app.js"), "new\n");
+  await fs.writeFile(
+    path.join(repo, "README.md"),
+    "The base document promises stable saves.\nThe new merged line promises different saves.\n",
+  );
+  git(repo, "commit", "-qam", "head");
+  const head = git(repo, "rev-parse", "HEAD");
+  await fs.writeFile(path.join(root, "session.json"), "{}\n");
+  const tree: MergedTree = {
+    scratchRepo: repo,
+    baseSha: base,
+    headSha: head,
+    mergedSha: head,
+    changed: ["app.js", "README.md"],
+  };
+  const input: MergeCheckInput = {
+    repoRoot: repo,
+    base: "base",
+    head: "head",
+    ticket,
+    evidenceDir: path.join(root, "evidence"),
+  };
+  const ctx = {
+    repoRoot: repo,
+    host: { sendUserMessage: () => undefined, emit: () => undefined },
+  } as VerbContext;
+
+  {
+    const f = fake("REVIEW: DONE");
+    const r = await provenReview(input, tree, ctx, f.seams);
+    assert(r.state === "ok" && f.asks() === 0, "a readable clean review passes");
+    const brief = await fs.readFile(path.join(input.evidenceDir, "review-prompt.txt"), "utf8");
+    assert(
+      brief.includes(`${base}..${head}`) &&
+        brief.includes("only logged") &&
+        brief.includes("project documents") &&
+        brief.includes("TICKET: WRONG"),
+      "the prompt carries the range and the promise rules",
+    );
+    assert(!(await exists(f.cwds[0] ?? "")), "the review scratch tree is removed");
+  }
+
+  {
+    const f = fake(finding("the old workflow broke"), regression);
+    const r = await provenReview(input, tree, ctx, f.seams);
+    assert(
+      r.state === "ok" && rows(r, "logged")?.[0]?.regression === true,
+      "a green-base regression without a promise is logged",
+    );
+    assert(
+      await exists(path.join(input.evidenceDir, "review-check-0-base-0.out")),
+      "base check output is evidence",
+    );
+  }
+
+  {
+    const f = fake(finding(`document says ${documentQuote}`), regression);
+    const r = await provenReview(input, tree, ctx, f.seams);
+    assert(r.state === "failed", "a green-base regression with a document promise blocks");
+    assert(
+      promiseOf(r)?.source === "file" &&
+        promiseOf(r)?.file === "README.md" &&
+        promiseOf(r)?.line === 1 &&
+        rows(r, "blocking")?.[0]?.promiseLocation === "README.md:1",
+      "the blocking row names the base document line",
+    );
+  }
+
+  {
+    const f = fake(finding(`ticket says ${quote}`), red);
+    const r = await provenReview(input, tree, ctx, f.seams);
+    assert(
+      r.state === "failed" &&
+        promiseOf(r)?.source === "ticket" &&
+        rows(r, "blocking")?.[0]?.promiseLocation === "ticket",
+      "a verbatim ticket quote blocks and names the ticket",
+    );
+  }
+
+  for (const [claim, file] of [
+    [`document says ${documentQuote}`, "README.md"],
+    ['help says "The help comment promises stable saves."', "help.js"],
+    ['test says "The test promise requires stable saves."', "tests/check.test.ts"],
+  ] as const) {
+    const f = fake(finding(claim), red);
+    const r = await provenReview(input, tree, ctx, f.seams);
+    assert(
+      r.state === "failed" && promiseOf(r)?.file === file,
+      `${file} supplies a blocking promise`,
+    );
+  }
+
+  for (const claim of [
+    'edited says "The old base line promised stable saves."',
+    'code says "The code line is not a promise."',
+    "old behaviour broke",
+    'short "not long enough"',
+  ]) {
+    const f = fake(finding(claim), red);
+    const r = await provenReview(input, tree, ctx, f.seams);
+    assert(
+      r.state === "ok" && rows(r, "logged")?.length === 1,
+      `no unchanged eligible promise means logged: ${claim}`,
+    );
+  }
+
+  {
+    const f = fake(finding(`ticket says ${quote}`), green);
+    const r = await provenReview(input, tree, ctx, f.seams);
+    assert(r.state === "ok", "a green merged check never blocks");
+  }
+
+  {
+    const f = fake("TICKET: WRONG | this is only an opinion\nREVIEW: DONE");
+    const r = await provenReview(input, tree, ctx, f.seams);
+    assert(
+      r.state === "ok" && r.detail?.ticketWrong === "this is only an opinion",
+      "an unquoted ticket-wrong opinion is logged",
+    );
+  }
+
+  {
+    const f = fake(
+      `TICKET: WRONG | this is only an opinion\n${finding("old behaviour broke")}`,
+      red,
+    );
+    const r = await provenReview(input, tree, ctx, f.seams);
+    assert(
+      r.state === "ok" && r.detail?.ticketWrong !== undefined && rows(r, "logged")?.length === 1,
+      "ticket-wrong is allowed beside an ordinary logged finding",
+    );
+  }
+
+  {
+    const f = fake(
+      `TICKET: WRONG | this is only an opinion\n${finding(`ticket says ${quote}`)}`,
+      red,
+    );
+    const r = await provenReview(input, tree, ctx, f.seams);
+    assert(
+      r.state === "failed" &&
+        rows(r, "blocking")?.length === 1 &&
+        r.detail?.ticketWrong !== undefined,
+      "ticket-wrong does not suppress a blocking finding",
+    );
+  }
+
+  {
+    const reason = `Ticket says ${quote} but the base says ${documentQuote}`;
+    const f = fake(`TICKET: WRONG | ${reason}\nREVIEW: DONE`);
+    const r = await provenReview(input, tree, ctx, f.seams);
+    assert(
+      r.state === "failed" &&
+        r.why.startsWith("ticket: ") &&
+        (r.detail?.ticketWrongPromises as unknown[] | undefined)?.length === 2,
+      "two quoted promises, one ticket and one base, substantiate ticket-wrong",
+    );
+  }
+
+  {
+    const f = fake(`TICKET: WRONG | ${quote} and ${secondQuote}\nREVIEW: DONE`);
+    const r = await provenReview(input, tree, ctx, f.seams);
+    assert(
+      r.state === "ok" && r.detail?.ticketWrong !== undefined,
+      "two ticket quotes are not enough",
+    );
+  }
+
+  {
+    const f = fake("not a review", regression, finding("old workflow broke"));
+    const r = await provenReview(input, tree, ctx, f.seams);
+    assert(r.state === "ok" && f.asks() === 1, "one re-ask can rescue a readable reply");
+  }
+
+  {
+    const f = fake("not a review", regression, "still not a review");
+    const r = await provenReview(input, tree, ctx, f.seams);
+    assert(r.state === "unavailable" && f.asks() === 1, "an unreadable re-ask is unavailable");
+  }
+} finally {
+  await fs.rm(root, { recursive: true, force: true });
+}
+process.exit(exit);
