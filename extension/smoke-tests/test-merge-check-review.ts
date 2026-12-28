@@ -220,6 +220,18 @@ try {
     assert(r.state === "failed", `one check, however it is spelled (got ${r.state})`);
   }
 
+  for (const late of [true, false]) {
+    // Out of time, the reviewer is asked for what it has; only no answer at all leaves the review open.
+    const f = fake("REVIEW: DONE", regression);
+    f.seams.continueSession = async ({ prompt }) =>
+      late && prompt.startsWith("Time is up")
+        ? { ok: true, text: finding(`broke ${quote}`) }
+        : { ok: false, reason: "timeout" };
+    const r = await provenReview(input, tree, ctx, f.seams);
+    const want = late ? "failed" : "unavailable";
+    assert(r.state === want, `a second look out of time ends ${want} (got ${r.state})`);
+  }
+
   {
     // A check put into a tracked file is asked for as a new one, not dropped.
     const f = fake(
