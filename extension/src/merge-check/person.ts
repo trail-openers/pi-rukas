@@ -18,8 +18,8 @@ interface Rule {
   allowTarget?: (value: string) => boolean;
   status?: "added" | "deleted";
   shippedOnly?: boolean;
-  /** Holds the files found to decide a merge: the verify scripts and the workflows that check a PR. */
-  deciding?: boolean;
+  /** Holds the scripts the configured verify commands run. */
+  verifyScript?: boolean;
 }
 
 /** Path and added-line rules stay together so a hold always names its rule. */
@@ -27,8 +27,8 @@ const RULES: readonly Rule[] = [
   {
     id: "merge-rules",
     why: "merge/governance rules",
-    // Workflows are judged on their own (`decidingWorkflows`): most of them decide no merge.
-    path: /^\.pi\/|^\.github\/(?!workflows\/)|^agents\.json$|(?:^|\/)(?:CODEOWNERS|\.gitattributes)$/,
+    // Every workflow: telling the harmless ones apart would need a YAML reader to save one question in fifty.
+    path: /^(?:\.github|\.pi)\/|^agents\.json$|(?:^|\/)(?:CODEOWNERS|\.gitattributes)$/,
   },
   {
     id: "migration",
@@ -103,7 +103,7 @@ const RULES: readonly Rule[] = [
     allowTarget: (value) => exemptPath(value) || !sensitiveReadName(value),
     shippedOnly: true,
   },
-  { id: "verify-script", why: "it decides whether a PR merges", deciding: true },
+  { id: "verify-script", why: "it decides whether a PR merges", verifyScript: true },
 ];
 
 function exemptPath(value: string): boolean {
@@ -250,31 +250,8 @@ async function configuredVerifyScripts(tree: MergedTree): Promise<Set<string>> {
   return scripts;
 }
 
-/** A workflow whose result a merge waits for: it runs for PRs, or another workflow calls it. */
-const CHECKS_PRS = /\b(?:pull_request|merge_group|workflow_call)\b/;
-/** A workflow that holds credentials or may write: any changed step of it could use them. */
-const HOLDS_RIGHTS =
-  /\bsecrets\b|:\s*["']?write\b|\bwrite-all\b|\bpull_request_target\b|\bworkflow_run\b|\benvironment\s*:|GITHUB_TOKEN|github\.token/i;
-
-/** The changed workflows a person is asked about, read whole on both sides of the change. */
-async function decidingWorkflows(tree: MergedTree, rows: readonly Change[]): Promise<string[]> {
-  const show = async (sha: string, file: string) =>
-    (await git(tree.scratchRepo, ["show", `${sha}:${file}`])).stdout;
-  const deciding: string[] = [];
-  for (const row of rows) {
-    if (!row.path.startsWith(".github/workflows/")) continue;
-    const before = row.status === "added" ? "" : await show(tree.baseSha, row.path);
-    const after = row.status === "deleted" ? "" : await show(tree.mergedSha, row.path);
-    // Without its own `permissions` a workflow gets the repository's default rights, which may write.
-    const defaultRights = row.status !== "deleted" && !/^permissions\s*:/m.test(after);
-    if (CHECKS_PRS.test(before) || HOLDS_RIGHTS.test(`${before}\n${after}`) || defaultRights)
-      deciding.push(row.path);
-  }
-  return deciding;
-}
-
 function matches(rule: Rule, change: Change, scripts: ReadonlySet<string>): boolean {
-  if (rule.deciding) return scripts.has(change.path);
+  if (rule.verifyScript) return scripts.has(change.path);
   if (rule.path?.test(change.path)) {
     if (rule.status !== undefined && rule.status !== change.status) return false;
     return rule.shippedOnly !== true || shipped(change.path);
@@ -290,7 +267,6 @@ export async function personFact(tree: MergedTree): Promise<Fact> {
       changes(tree),
       configuredVerifyScripts(tree),
     ]);
-    for (const file of await decidingWorkflows(tree, rows)) scripts.add(file);
     const hits: { path: string; rule: string; why: string; line?: string }[] = [];
     for (const change of rows) {
       for (const rule of RULES) {
