@@ -23,7 +23,7 @@ import {
 } from "../lean-direct-proof-review-tree.ts";
 import { fenceText } from "../lean/text-fence.ts";
 import { type ChildSeams, type ChildSession, dispatchChild } from "./child.ts";
-import { proofDeps as deps, insideGitDir } from "./deps.ts";
+import { proofDeps as deps, layable } from "./deps.ts";
 import { saveEvidence } from "./evidence.ts";
 import { type PromiseHit, promiseHits } from "./promise.ts";
 import type { Fact, FactState, MergeCheckInput, MergedTree } from "./types.ts";
@@ -169,17 +169,16 @@ export async function provenReview(
       scratch,
       findings.map((f) => f.check),
     );
+    closeScratch(scratch);
+    if (!(await openScratch(deps, source, scratch, tree.mergedSha)))
+      throw new Error("could not open a fresh tree for the checks");
     for (const rel of [...checks.keys()])
       if (
-        insideGitDir(rel) ||
+        !layable(scratch, rel) ||
         (await trackedAt(deps, source, [tree.mergedSha, tree.baseSha], path.posix.normalize(rel)))
       )
         checks.delete(rel);
-    closeScratch(scratch);
-    if (
-      !(await openScratch(deps, source, scratch, tree.mergedSha)) ||
-      !(await layChecks(deps, source, scratch, tree.mergedSha, checks))
-    )
+    if (!(await layChecks(deps, source, scratch, tree.mergedSha, checks)))
       throw new Error("could not lay the checks on a fresh tree");
     const refusals = await pathRefusals(deps, scratch, [tree.mergedSha, tree.baseSha], findings);
     for (const f of findings)

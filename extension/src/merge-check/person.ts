@@ -65,7 +65,7 @@ const RULES: readonly Rule[] = [
     id: "credential-read",
     why: "reading a credential file",
     added:
-      /\b(?:readFile|readFileSync|load|require|import)\b[^\n]*?["']((?:[^"']*\/)?(?:\.env(?:\.[A-Za-z0-9_-]+)?|(?:secret|token|credential|password|api[_-]?key)(?:\.[A-Za-z0-9_-]+)?))["']/i,
+      /\b(?:readFile|readFileSync|load|require|import)\b[^\n]*?["']((?:[^"']*\/)?(?:\.env(?:\.[A-Za-z0-9_-]+)*|(?:secret|token|credential|password|api[_-]?key)(?:\.[A-Za-z0-9_-]+)?))["']/i,
     allowTarget: exemptPath,
     shippedOnly: true,
   },
@@ -73,7 +73,7 @@ const RULES: readonly Rule[] = [
     id: "credential-read-shell",
     why: "reading a credential file",
     added:
-      /\b(?:cat|type|source)\s+["']?((?:[^"'\s]*\/)?(?:\.env(?:\.[A-Za-z0-9_-]+)?|(?:secret|token|credential|password|api[_-]?key)\.[A-Za-z0-9_-]+))["']?(?=\s|$|[;&|<>()])/i,
+      /\b(?:cat|type|source)\s+["']?((?:[^"'\s]*\/)?(?:\.env(?:\.[A-Za-z0-9_-]+)*|(?:secret|token|credential|password|api[_-]?key)\.[A-Za-z0-9_-]+))["']?(?=\s|$|[;&|<>()])/i,
     allowTarget: exemptPath,
     shippedOnly: true,
   },
@@ -109,7 +109,8 @@ function exemptPath(value: string): boolean {
   const name = normalized.split("/").at(-1) ?? "";
   return (
     /(?:^|\/)(?:tmp|temp|tmpdir|tempdir|tests?|__tests__|fixtures?)(?:\/|$)/i.test(normalized) ||
-    /(?:^|[._-])(?:test|spec)(?:[._-]|$)/i.test(name)
+    /[._](?:test|spec)\.(?:[cm]?[jt]sx?|rs|py|go|sh)$/i.test(name) ||
+    /^test[_-][^/]*\.(?:[cm]?[jt]s|py|sh)$/i.test(name)
   );
 }
 
@@ -196,48 +197,9 @@ async function changes(tree: MergedTree): Promise<{ rows: Change[]; diff: string
   return { rows, diff: output.join("\n") };
 }
 
+/** Every path-like token, whatever quoting or nesting surrounds it: a wrong hold is cheap, a miss is not. */
 function commandWords(command: string): string[] {
-  const words: string[] = [];
-  let word = "";
-  let quote = "";
-  const flush = () => {
-    if (word !== "") {
-      words.push(word);
-      word = "";
-    }
-  };
-  for (let i = 0; i < command.length; i++) {
-    const char = command[i] ?? "";
-    if (quote !== "") {
-      if (char === quote) quote = "";
-      else if (char === "\\" && quote === '"' && i + 1 < command.length) word += command[++i] ?? "";
-      else word += char;
-      continue;
-    }
-    if (char === "'" || char === '"') {
-      quote = char;
-      continue;
-    }
-    if (char === "\\" && i + 1 < command.length) {
-      word += command[++i] ?? "";
-      continue;
-    }
-    if (/\s/.test(char)) {
-      flush();
-      continue;
-    }
-    if (";&|<>".includes(char)) {
-      flush();
-      if ((char === "&" || char === "|") && command[i + 1] === char) {
-        words.push(char + char);
-        i++;
-      } else words.push(char);
-      continue;
-    }
-    word += char;
-  }
-  flush();
-  return words;
+  return command.split(/[^\p{L}\p{N}._/+@-]+/u).filter((word) => word !== "");
 }
 
 async function configuredVerifyScripts(tree: MergedTree): Promise<Set<string>> {
@@ -284,29 +246,12 @@ async function configuredVerifyScripts(tree: MergedTree): Promise<Set<string>> {
   const scripts = new Set<string>();
   for (const command of commands) {
     const words = commandWords(command);
-    let directory = "";
-    let start = 0;
-    if (words[0] === "cd" && words[2] === "&&" && words.length > 3) {
-      directory = words[1] ?? "";
-      start = 3;
-    }
-    for (const word of words.slice(start)) {
-      if (["&&", "||", ";", "&", "|", "<", ">"].includes(word)) continue;
-      if (word === "") continue;
-      const candidates =
-        directory === ""
-          ? [word, path.posix.normalize(word)]
-          : [
-              word,
-              path.posix.normalize(word),
-              ...(word.startsWith("/")
-                ? []
-                : [path.posix.normalize(path.posix.join(directory, word))]),
-            ];
-      for (const candidate of candidates) {
+    const directories = ["", ...words.filter((_, at) => words[at - 1] === "cd")];
+    for (const word of words)
+      for (const directory of directories) {
+        const candidate = path.posix.normalize(path.posix.join(directory, word));
         if (tracked.has(candidate)) scripts.add(candidate);
       }
-    }
   }
   return scripts;
 }

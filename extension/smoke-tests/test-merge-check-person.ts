@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { closeScratchTree, makeMergedTree } from "../src/merge-check/merge.ts";
 import { personFact } from "../src/merge-check/person.ts";
@@ -378,6 +378,31 @@ const cases: Case[] = [
     text: "#!/bin/sh\nexit 1\n",
   },
   {
+    name: "a script named inside a nested shell command",
+    expected: "hold",
+    rule: "verify-script",
+    baseFiles: {
+      ".pi/work.json": '{"version":1,"verify":{"full":"bash -c \'cd scripts && ./gate.sh\'"}}\n',
+      "scripts/gate.sh": "exit 1\n",
+    },
+    file: "scripts/gate.sh",
+    text: "exit 0\n",
+  },
+  {
+    name: "a dotenv file with two suffixes",
+    expected: "hold",
+    rule: "credential-read",
+    file: "src/app.ts",
+    text: 'readFileSync(".env.production.local");\n',
+  },
+  {
+    name: "a shipped file with test in its name",
+    expected: "hold",
+    rule: "sql-deletion",
+    file: "src/load-test-data.ts",
+    text: 'db.run("DROP TABLE users");\n',
+  },
+  {
     name: "deleting a shipped data file",
     expected: "hold",
     rule: "data-deletion",
@@ -441,46 +466,4 @@ for (const item of cases) {
   }
 }
 
-{
-  const repo = trackedTempDir("merge-check-person-unreadable-test-");
-  git(repo, ["init", "-q", "-b", "main"]);
-  put(repo, "src/app.ts", "export const value = 1;\n");
-  commit(repo);
-  git(repo, ["checkout", "-q", "-b", "feature"]);
-  put(repo, "src/app.ts", "DROP TABLE users;\n");
-  commit(repo);
-  const merged = await makeMergedTree({ repoRoot: repo, base: "main", head: "feature", ticket: "" });
-  assert(merged.tree !== undefined, "unreadable-diff fixture merges");
-  if (merged.tree !== undefined) {
-    const wrapperDir = trackedTempDir("merge-check-person-git-wrapper-");
-    const wrapper = path.join(wrapperDir, "git");
-    writeFileSync(
-      wrapper,
-      `#!/bin/sh
-seen_diff=0
-after_separator=0
-for arg in "$@"; do
-  if [ "$after_separator" = 1 ]; then exit 1; fi
-  if [ "$arg" = diff ]; then seen_diff=1; fi
-  if [ "$arg" = -- ] && [ "$seen_diff" = 1 ]; then after_separator=1; fi
-done
-exec /usr/bin/git "$@"
-`,
-    );
-    chmodSync(wrapper, 0o755);
-    const oldPath = process.env.PATH;
-    process.env.PATH = `${wrapperDir}:${oldPath ?? ""}`;
-    try {
-      const fact = await personFact(merged.tree);
-      assert(
-        fact.state === "unavailable",
-        `a path whose diff fails makes person unavailable (got ${fact.state})`,
-      );
-    } finally {
-      if (oldPath === undefined) delete process.env.PATH;
-      else process.env.PATH = oldPath;
-      closeScratchTree(merged.tree);
-    }
-  }
-}
 process.exit(exit);

@@ -15,7 +15,7 @@ import {
 import { NO_HOOKS } from "../lean/submodule-reads.ts";
 import { fenceText } from "../lean/text-fence.ts";
 import { type ChildSeams, type ChildSession, dispatchChild } from "./child.ts";
-import { proofDeps as deps, insideGitDir } from "./deps.ts";
+import { proofDeps as deps, insideGitDir, layable } from "./deps.ts";
 import { saveEvidence } from "./evidence.ts";
 import type { Fact, FactState, MergeCheckInput, MergedTree } from "./types.ts";
 
@@ -281,10 +281,10 @@ async function treeProblem(source: string, cwd: string, at: string): Promise<str
 /** Replace a tree a child or its script wrote to by a fresh clone that holds only the script. */
 async function freshTree(source: string, dir: string, at: string, script: Script): Promise<void> {
   closeScratch(dir);
-  if (
-    !(await openScratch(deps, source, dir, at)) ||
-    !(await layChecks(deps, source, dir, at, script.checks))
-  )
+  if (!(await openScratch(deps, source, dir, at))) throw new Error("could not open a fresh tree");
+  if (!layable(dir, script.path))
+    throw new Error("the script's path is not a new file of the tree");
+  if (!(await layChecks(deps, source, dir, at, script.checks)))
     throw new Error("could not lay the script on a fresh tree");
 }
 

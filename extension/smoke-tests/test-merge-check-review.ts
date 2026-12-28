@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import type { VerbContext } from "../src/headless/verb.ts";
 import type { ChildSeams } from "../src/merge-check/child.ts";
+import { layable } from "../src/merge-check/deps.ts";
 import { provenReview } from "../src/merge-check/review.ts";
 import type { Fact, MergeCheckInput, MergedTree } from "../src/merge-check/types.ts";
 import { assert, exit } from "./lib/assert-rig.ts";
@@ -150,6 +151,14 @@ try {
       "a check inside the git dir is refused and never laid",
     );
     assert(!(await exists(marker)), "the child's git config runs nothing");
+  }
+
+  {
+    await fs.symlink(".git", path.join(repo, "link"));
+    assert(!layable(repo, "link/config"), "a link into the git dir carries no check");
+    assert(!layable(repo, "app.js"), "an existing file is not replaced");
+    assert(layable(repo, "new/deep/check.sh"), "a new file is laid");
+    await fs.rm(path.join(repo, "link"));
   }
 
   {
