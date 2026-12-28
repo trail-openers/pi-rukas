@@ -74,34 +74,49 @@ for (const [i, [file, text, rule]] of CASES.entries()) {
 }
 // A list of test files that a verify command names changes with every test.
 git("checkout", "-q", "main");
-const list = (...files: string[]) => `${JSON.stringify({ strict: true, files }, null, 2)}\n`;
+const list = (files: string[], exclude: string[] = ["t/x.ts"]) =>
+  `${JSON.stringify({ strict: true, exclude, files }, null, 2)}\n`;
 put(".pi/work.json", JSON.stringify({ verify: { full: "tsc -p ext/tests.json" } }));
-put("ext/tests.json", list("t/a.ts", "t/b.ts"));
+put("ext/tests.json", list(["t/a.ts", "t/b.ts"]));
 for (const file of ["a", "b"]) put(`ext/t/${file}.ts`, "1;\n");
 git("add", "-A");
 git("commit", "-qm", "list");
 const LISTS: readonly (readonly [name: string, change: () => void, held: boolean])[] = [
   [
     "a listed new file",
-    () => (put("ext/t/c.ts", "1;\n"), put("ext/tests.json", list("t/a.ts", "t/b.ts", "t/c.ts"))),
+    () => (put("ext/t/c.ts", "1;\n"), put("ext/tests.json", list(["t/a.ts", "t/b.ts", "t/c.ts"]))),
     false,
   ],
   [
     "a file deleted and unlisted",
-    () => (git("rm", "-q", "ext/t/b.ts"), put("ext/tests.json", list("t/a.ts"))),
+    () => (git("rm", "-q", "ext/t/b.ts"), put("ext/tests.json", list(["t/a.ts"]))),
     false,
   ],
-  ["a file unlisted but kept", () => put("ext/tests.json", list("t/a.ts")), true],
+  ["a file unlisted but kept", () => put("ext/tests.json", list(["t/a.ts"])), true],
   [
     "an entry that names no new file",
-    () => put("ext/tests.json", list("t/a.ts", "t/b.ts", "t/no.ts")),
+    () => put("ext/tests.json", list(["t/a.ts", "t/b.ts", "t/no.ts"])),
     true,
   ],
+  [
+    "an entry moved to another list",
+    () => put("ext/tests.json", list(["t/a.ts"], ["t/x.ts", "t/b.ts"])),
+    true,
+  ],
+  [
+    "a new file listed as left out",
+    () => (
+      put("ext/t/c.ts", "1;\n"),
+      put("ext/tests.json", list(["t/a.ts", "t/b.ts"], ["t/x.ts", "t/c.ts"]))
+    ),
+    true,
+  ],
+  ["a list that cannot be parsed", () => put("ext/tests.json", "// x\n"), true],
   [
     "a setting beside the list",
     () => (
       put("ext/t/c.ts", "1;\n"),
-      put("ext/tests.json", list("t/a.ts", "t/b.ts", "t/c.ts").replace("true", "false"))
+      put("ext/tests.json", list(["t/a.ts", "t/b.ts", "t/c.ts"]).replace("true", "false"))
     ),
     true,
   ],

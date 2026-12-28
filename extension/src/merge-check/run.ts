@@ -62,7 +62,7 @@ function nothingToRun(changed: readonly string[]): boolean {
 
 /** What still counts as a real run when the whole program needs a service that is not here. */
 const REACH = [
-  "The driver runs your script outside your session: a command your session refuses can work in the script, so put it there. The script gets no credentials and may get no network; a bare repository it creates is a real git remote.",
+  "The driver runs your script outside your session, so the limits of a child session (it may not start the project's own drivers, for example) say nothing about the script. The script gets no credentials and may get no network; a bare repository it creates is a real git remote.",
   "When the whole program needs an outside service that is not here, start at the smallest real entry that reaches the changed code: a subcommand, another option, or a call of the changed function from the built or imported module, with real files, git and processes around it. What is out of reach stays out and is printed; it is never replaced. NONE is right only when no changed line can run without that service.",
 ].join(" ");
 

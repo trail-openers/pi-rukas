@@ -7,7 +7,6 @@ interface Change {
   path: string;
   status: string;
   added: string[];
-  removed: string[];
 }
 
 interface Rule {
@@ -179,7 +178,7 @@ function statusOf(status: string): "added" | "deleted" | "changed" {
   return "changed";
 }
 
-function signedLines(diff: string, sign: "+" | "-"): string[] {
+function addedLines(diff: string): string[] {
   const lines: string[] = [];
   let inHunk = false;
   for (const line of diff.split(/\r?\n/)) {
@@ -187,8 +186,8 @@ function signedLines(diff: string, sign: "+" | "-"): string[] {
       inHunk = true;
       continue;
     }
-    // Once a hunk starts, every line with the sign is content, including +++ and ---.
-    if (inHunk && line.startsWith(sign)) lines.push(line.slice(1));
+    // Once a hunk starts, every plus-prefixed line is content, including +++.
+    if (inHunk && line.startsWith("+")) lines.push(line.slice(1));
   }
   return lines;
 }
@@ -212,7 +211,7 @@ async function changes(tree: MergedTree): Promise<{ rows: Change[]; diff: string
     const file = fields[i + 1];
     if (status === undefined || file === undefined)
       throw new Error("could not parse the changed-path list");
-    rows.push({ path: file, status: statusOf(status), added: [], removed: [] });
+    rows.push({ path: file, status: statusOf(status), added: [] });
   }
   const output: string[] = [];
   // Each path is read separately so literal pathspecs and hunk parsing stay exact.
@@ -232,8 +231,7 @@ async function changes(tree: MergedTree): Promise<{ rows: Change[]; diff: string
           "--",
           row.path,
         ]);
-        row.added = signedLines(diff.stdout, "+");
-        row.removed = signedLines(diff.stdout, "-");
+        row.added = addedLines(diff.stdout);
         return diff.stdout;
       }),
     );
@@ -320,36 +318,41 @@ async function configuredVerifyScripts(tree: MergedTree): Promise<Set<string>> {
 }
 
 /**
- * Whether a JSON file changed only as a list of files: every new entry names a file this change adds,
- * every dropped one a file it deletes. A project that lists its tests changes that list with each test.
+ * Whether a JSON file changed only in its top-level `files` list: every new entry names a file this
+ * change adds, every dropped one a file it deletes. A project that lists its tests changes that list
+ * with each test. Anything else, also a file that cannot be parsed, is not that.
  */
-function onlyListsFiles(change: Change, rows: readonly Change[]): boolean {
-  if (change.status !== "changed" || !change.path.endsWith(".json")) return false;
-  const entries = (lines: readonly string[]) =>
-    lines.map((line) => /^\s*"([^"\\]+)",?\s*$/.exec(line)?.[1]);
-  const [added, removed] = [entries(change.added), entries(change.removed)];
-  const names = (entry: string | undefined, status: Change["status"], other: typeof added) =>
-    entry !== undefined &&
-    (other.includes(entry) ||
+async function onlyListsFiles(
+  tree: MergedTree,
+  file: string,
+  rows: readonly Change[],
+): Promise<boolean> {
+  const at = async (sha: string) => {
+    const { stdout } = await git(tree.scratchRepo, ["show", `${sha}:${file}`]);
+    const { files, ...rest } = JSON.parse(stdout) as { files?: unknown };
+    if (!Array.isArray(files) || !files.every((entry) => typeof entry === "string"))
+      throw new Error("no list of files");
+    return { files: files as string[], rest: JSON.stringify(rest) };
+  };
+  try {
+    const [base, merged] = [await at(tree.baseSha), await at(tree.mergedSha)];
+    const names = (entry: string, status: Change["status"]) =>
       rows.some(
         (row) =>
-          row.status === status &&
-          row.path === path.posix.join(path.posix.dirname(change.path), entry),
-      ));
-  return (
-    added.length + removed.length > 0 &&
-    added.every((entry) => names(entry, "added", removed)) &&
-    removed.every((entry) => names(entry, "deleted", added))
-  );
+          row.status === status && row.path === path.posix.join(path.posix.dirname(file), entry),
+      );
+    return (
+      base.rest === merged.rest &&
+      merged.files.every((entry) => base.files.includes(entry) || names(entry, "added")) &&
+      base.files.every((entry) => merged.files.includes(entry) || names(entry, "deleted"))
+    );
+  } catch {
+    return false;
+  }
 }
 
-function matches(
-  rule: Rule,
-  change: Change,
-  scripts: ReadonlySet<string>,
-  rows: readonly Change[],
-): boolean {
-  if (rule.verifyScript) return scripts.has(change.path) && !onlyListsFiles(change, rows);
+function matches(rule: Rule, change: Change, scripts: ReadonlySet<string>): boolean {
+  if (rule.verifyScript) return scripts.has(change.path);
   if (rule.path?.test(change.path)) {
     if (rule.status !== undefined && rule.status !== change.status) return false;
     return rule.shippedOnly !== true || shipped(change.path);
@@ -366,9 +369,11 @@ export async function personFact(tree: MergedTree): Promise<Fact> {
       configuredVerifyScripts(tree),
     ]);
     const hits: { path: string; rule: string; why: string; line?: string }[] = [];
+    for (const file of scripts)
+      if (file.endsWith(".json") && (await onlyListsFiles(tree, file, rows))) scripts.delete(file);
     for (const change of rows) {
       for (const rule of RULES) {
-        if (matches(rule, change, scripts, rows))
+        if (matches(rule, change, scripts))
           hits.push({ path: change.path, rule: rule.id, why: rule.why });
         if (rule.added === undefined || (rule.shippedOnly === true && !shipped(change.path)))
           continue;
