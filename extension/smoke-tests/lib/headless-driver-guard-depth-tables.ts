@@ -27,11 +27,16 @@ export type DepthRow = [
   verb: string,
 ];
 
-/** The three fronts a nested body can carry, each with the verb it carries. */
+/** The fronts a nested body can carry, each with the verb it carries. */
 const DEPTH_FORMS: ReadonlyArray<[label: string, front: string, verb: string]> = [
   ["bin", `${HEADLESS_BIN} work 5`, "work"],
   ["entry", `bun ${CLI_PATH} plan 4`, "plan"],
   ["run", `${PI_RUKAS_BIN} run research 2`, "research"],
+  [
+    "merge-check",
+    `${HEADLESS_BIN} merge-check --base main --head feature`,
+    "merge-check",
+  ],
 ];
 
 /**
@@ -75,7 +80,7 @@ export function nestedDriverCall(
   return s;
 }
 
-/** N = 0 … cap+2, three fronts × three wrapper styles. */
+/** N = 0 … cap+2, every front × three wrapper styles. */
 export function depthRows(): DepthRow[] {
   const rows: DepthRow[] = [];
   for (const [formLabel, front, verb] of DEPTH_FORMS) {
@@ -140,13 +145,24 @@ export const DRIVER_FLAGS = {
   ],
 } as const;
 
-/** The three fronts, each with the builder that puts `flags` in front of its verb. */
-const FLAG_FRONTS: ReadonlyArray<[label: string, build: (flags: string) => string, verb: string]> =
+/** Each front builds a call with flags before its verb, and optionally after its arguments. */
+type FlagFront = [
+  label: string,
+  build: (flags: string) => string,
+  verb: string,
+  after?: (args: string) => string,
+];
+const FLAG_FRONTS: readonly FlagFront[] = [
+  ["bin", (flags) => `${HEADLESS_BIN} ${flags} work 5`, "work"],
+  ["entry", (flags) => `bun ${CLI_PATH} ${flags} plan 4`, "plan"],
+  ["run", (flags) => `${PI_RUKAS_BIN} run ${flags} research 2`, "research"],
   [
-    ["bin", (flags) => `${HEADLESS_BIN} ${flags} work 5`, "work"],
-    ["entry", (flags) => `bun ${CLI_PATH} ${flags} plan 4`, "plan"],
-    ["run", (flags) => `${PI_RUKAS_BIN} run ${flags} research 2`, "research"],
-  ];
+    "merge-check",
+    (flags) => `${HEADLESS_BIN} ${flags} merge-check --base main --head feature`,
+    "merge-check",
+    (args) => `${HEADLESS_BIN} merge-check --base main --head feature ${args}`,
+  ],
+];
 
 /**
  * Every flag spelling the finder must step over: bare, with its operand, `=`-joined, `--`.
@@ -174,14 +190,14 @@ export function flagSpellings(): Array<[label: string, spelling: string]> {
 export function flagBeforeVerbRows(): Array<[label: string, command: string, verb: string]> {
   const rows: Array<[label: string, command: string, verb: string]> = [];
   for (const [label, spelling] of flagSpellings()) {
-    for (const [frontLabel, build, verb] of FLAG_FRONTS) {
+    for (const [frontLabel, build, verb, after] of FLAG_FRONTS) {
       rows.push([`flag ${label} ‖ ${frontLabel}`, build(spelling), verb]);
-      // The same flag AFTER the verb and its issue number — the spelling a caller
-      // actually types (`work-lean 7 --verify-test 'sh {file}'`). The operand must
-      // hold a word that is no verb, so a value read as positional cannot fake one.
+      // The same flag AFTER the verb and its arguments — the spelling a caller
+      // actually types. The operand must hold a word that is no verb, so a value
+      // read as positional cannot fake one.
       rows.push([
         `flag ${label} after the issue ‖ ${frontLabel}`,
-        build(`${verb} 7 ${spelling} not-a-verb`),
+        after?.(`${spelling} not-a-verb`) ?? build(`${verb} 7 ${spelling} not-a-verb`),
         verb,
       ]);
     }
@@ -199,12 +215,13 @@ export function flagBeforeVerbRows(): Array<[label: string, command: string, ver
 /**
  * How many cells {@link flagBeforeVerbRows} must produce (A10 asserts it): the
  * per-spelling refusals in each of their two placements (before the verb, and
- * after the verb and its issue number) — (10 bools + 22 values × 2 spellings +
- * `--`) — on each of the three fronts, plus the two-flag and unknown-flag cells
- * on each front, plus the three read-flag rows. A flag added to
- * {@link DRIVER_FLAGS} must come with its share of rows.
+ * after the verb and its issue number) — (10 bools + 27 values × 2 spellings +
+ * `--`) — on each front, plus the two-flag and unknown-flag cells on each front,
+ * plus the three read-flag rows. A flag added to {@link DRIVER_FLAGS} must come
+ * with its share of rows.
  */
-export const FLAG_ROW_COUNT = 2 * (10 + 23 * 2 + 1) * 3 + 2 * 3 + 3;
+export const FLAG_ROW_COUNT =
+  2 * flagSpellings().length * FLAG_FRONTS.length + 2 * FLAG_FRONTS.length + 3;
 
 /** The reads that stay open whatever follows them: the FIRST word is the read. */
 export const FLAG_PASSES: Array<[label: string, command: string]> = [
@@ -262,6 +279,11 @@ export function execWrapperRows(): Array<[label: string, command: string, verb: 
           `find . ${action} ${prefix} bun ${CLI_PATH} plan 4 ${terminator}`,
           "plan",
         ]);
+        rows.push([
+          `find ${action} § ${label} § ${terminator} § merge-check`,
+          `find . ${action} ${prefix} ${HEADLESS_BIN} merge-check --base main --head feature ${terminator}`,
+          "merge-check",
+        ]);
       }
       rows.push([
         `find ${action} § sudo sudo § ${terminator}`,
@@ -274,7 +296,7 @@ export function execWrapperRows(): Array<[label: string, command: string, verb: 
 }
 
 /** How many cells {@link execWrapperRows} must produce (A8 asserts it). */
-export const EXEC_WRAPPER_ROW_COUNT = EXEC_ACTIONS.length * EXEC_TERMINATORS.length * 17;
+export const EXEC_WRAPPER_ROW_COUNT = EXEC_ACTIONS.length * EXEC_TERMINATORS.length * 25;
 
 /**
  * A driver-looking program word past the cap: built by the same generator as the

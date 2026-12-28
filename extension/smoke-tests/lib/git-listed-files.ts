@@ -15,11 +15,14 @@
  */
 
 import { execFileSync } from "node:child_process";
+import { lstatSync } from "node:fs";
+import path from "node:path";
 
 import { gitTestEnv } from "./git-test-env.ts";
 
 /**
- * Every path git considers part of `repoRoot`, repo-relative and sorted.
+ * Every existing worktree path git considers part of `repoRoot`, repo-relative and sorted.
+ * Deleted index entries are omitted; other filesystem faults remain fatal.
  *
  * No shell: an argv array to `execFileSync`, so the root is never parsed, and a
  * failed `ls-files` throws out of it rather than passing. `env: gitTestEnv()` is
@@ -53,8 +56,24 @@ export function gitListedFiles(repoRoot: string): string[] {
       `git ls-files at ${repoRoot} returned no paths — refusing to judge an empty roster`,
     );
   }
-  return listed
+  const files = listed
     .split("\u0000")
-    .filter((relative) => relative !== "")
+    .filter((relative) => {
+      if (relative === "") return false;
+      try {
+        lstatSync(path.join(repoRoot, relative));
+        return true;
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException).code;
+        if (code === "ENOENT" || code === "ENOTDIR") return false;
+        throw err;
+      }
+    })
     .sort();
+  if (files.length === 0) {
+    throw new Error(
+      `git ls-files at ${repoRoot} returned no existing paths — refusing to judge an empty roster`,
+    );
+  }
+  return files;
 }

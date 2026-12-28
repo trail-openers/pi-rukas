@@ -37,7 +37,7 @@ import type { ReviewDeps } from "./lean/review-args.ts";
  *  a re-ask re-pathed it, and why not when it was refused and not re-pathed. */
 export type PathNote = { rule: PathRefusal["rule"]; repathed: boolean; miss?: string };
 
-const TRACKED: PathRefusal = {
+export const TRACKED: PathRefusal = {
   rule: "tracked",
   why: "the check path is tracked at the head or the base, not a check",
 };
@@ -86,7 +86,7 @@ export function repathPrompt(
  * Read the answer against the refused findings: a replacement finding per position, or why that one
  * was not re-pathed. A wrong count or an unreadable answer re-paths none.
  */
-function readAnswer(
+export function readAnswer(
   reply: ProofReply,
   cwd: string,
   refused: readonly ProofFinding[],

@@ -13,6 +13,7 @@
  */
 import { AGENTS_MD_FLAGS } from "../../src/headless/agents-md.ts";
 import { LENS_REVIEW_FLAGS } from "../../src/headless/lens-review.ts";
+import { MERGE_CHECK_FLAGS } from "../../src/headless/merge-check.ts";
 import { PLAN_FLAGS } from "../../src/headless/plan.ts";
 import { RESEARCH_FLAGS } from "../../src/headless/research.ts";
 import { WIKI_FLAGS } from "../../src/headless/wiki.ts";
@@ -25,6 +26,7 @@ export const VERB_FLAGS: Record<string, readonly string[]> = {
   research: RESEARCH_FLAGS,
   "agents-md": AGENTS_MD_FLAGS,
   "lens-review": LENS_REVIEW_FLAGS,
+  "merge-check": MERGE_CHECK_FLAGS,
   "work-lean": WORK_LEAN_FLAGS,
   wiki: WIKI_FLAGS,
 };
@@ -32,8 +34,8 @@ export const VERB_FLAGS: Record<string, readonly string[]> = {
 /**
  * The operand-taking flags: the ones whose NEXT word is the flag's value and so
  * can never be the verb. `work`'s `--timeout` (parseHeadlessArgs), `work-lean`'s
- * published value list, and every `plan` / `research` / `lens-review` / `wiki`
- * flag that is not a published boolean — an unknown flag is skipped as a flag
+ * published value list, and every `plan` / `research` / `lens-review` / `wiki` /
+ * `merge-check` flag that is not a published boolean — an unknown flag is skipped as a flag
  * either way, so over-listing a switch costs nothing and under-listing one hides
  * the call behind its operand. Every name here is a word the guard's own
  * `CLI_VALUE_FLAGS` (`src/headless-driver-verbs.ts`) steps over — A10 of
@@ -52,6 +54,7 @@ export const VERB_VALUE_FLAGS: readonly string[] = [
     ...PLAN_FLAGS.filter((f) => isValue(f, ["--dry-run", "--json", ...TURN_FLAG_NAMES])),
     ...RESEARCH_FLAGS.filter((f) => isValue(f, ["--json"])),
     ...LENS_REVIEW_FLAGS.filter((f) => isValue(f, ["--json", "--full"])),
+    ...MERGE_CHECK_FLAGS.filter((f) => isValue(f, ["--json"])),
     ...WIKI_FLAGS.filter((f) => isValue(f, ["--json", "--full", "--raw"])),
   ]),
 ];

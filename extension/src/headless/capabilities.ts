@@ -38,6 +38,7 @@ import { EXIT, EXIT_CODE_VERSION } from "./exit-code.ts";
 import { FAILURE_KINDS } from "./failure.ts";
 import { HEADLESS_FILES, HEADLESS_INPUTS } from "./inputs.ts";
 import { LENS_REVIEW_FLAGS } from "./lens-review.ts";
+import { MERGE_CHECK_FLAGS } from "./merge-check.ts";
 import { NDJSON_STABLE_FIELDS, NDJSON_STABLE_VERSION, NDJSON_VERSION } from "./ndjson.ts";
 import { PLAN_FLAGS } from "./plan.ts";
 import { RESEARCH_FLAGS } from "./research.ts";
@@ -227,6 +228,7 @@ export interface Capabilities {
     research: { flags: (typeof RESEARCH_FLAGS)[number][] };
     "agents-md": { flags: (typeof AGENTS_MD_FLAGS)[number][] };
     "lens-review": { flags: (typeof LENS_REVIEW_FLAGS)[number][] };
+    "merge-check": { flags: (typeof MERGE_CHECK_FLAGS)[number][] };
     "work-lean": { flags: (typeof WORK_LEAN_FLAGS)[number][] };
     wiki: { flags: (typeof WIKI_FLAGS)[number][] };
   };
@@ -279,6 +281,7 @@ export function buildCapabilities(installRoot: string = INSTALL_ROOT): Capabilit
       research: { flags: [...RESEARCH_FLAGS] },
       "agents-md": { flags: [...AGENTS_MD_FLAGS] },
       "lens-review": { flags: [...LENS_REVIEW_FLAGS] },
+      "merge-check": { flags: [...MERGE_CHECK_FLAGS] },
       "work-lean": { flags: [...WORK_LEAN_FLAGS] },
       wiki: { flags: [...WIKI_FLAGS] },
     },

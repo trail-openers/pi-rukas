@@ -165,6 +165,9 @@ if (process.env.PI_ENSEMBLE_SIZE_RATCHET === "0") {
   gitIn(fixtureRoot, ["init", "-q"]);
   try {
     writeFileSync(path.join(fixtureRoot, "fine.ts"), "x\n".repeat(10));
+    writeFileSync(path.join(fixtureRoot, "deleted.ts"), "x\n".repeat(HARD_LIMIT + 1));
+    gitIn(fixtureRoot, ["add", "deleted.ts"]);
+    rmSync(path.join(fixtureRoot, "deleted.ts"));
     writeFileSync(path.join(fixtureRoot, "toolong.sh"), "echo x\n".repeat(HARD_LIMIT + 1));
     // Extensionless, shebang'd, oversized — the #493 gap class: an executable
     // that the extension-matched scan was blind to.
@@ -172,6 +175,12 @@ if (process.env.PI_ENSEMBLE_SIZE_RATCHET === "0") {
     writeFileSync(extensionless, "#!/bin/sh\n".repeat(HARD_LIMIT + 1));
     // Extensionless, no shebang — must NOT be in scope (data, not logic).
     writeFileSync(path.join(fixtureRoot, "data-blob"), "x\n".repeat(HARD_LIMIT + 1));
+    // A tracked path deleted in the worktree is still in --cached, but is not
+    // a source file that can be read or measured.
+    writeFileSync(path.join(fixtureRoot, "deleted.ts"), "x\n".repeat(HARD_LIMIT + 1));
+    gitIn(fixtureRoot, ["add", "deleted.ts"]);
+    gitIn(fixtureRoot, ["commit", "-qm", "track deleted fixture"]);
+    rmSync(path.join(fixtureRoot, "deleted.ts"));
     const found = findOversized(fixtureRoot);
     const foundFiles = found.map((f) => f.file);
     assert(
@@ -183,6 +192,10 @@ if (process.env.PI_ENSEMBLE_SIZE_RATCHET === "0") {
     assert(
       !foundFiles.includes("data-blob"),
       "...and an extensionless non-shebang file is out of scope (data, not logic)",
+    );
+    assert(
+      !foundFiles.includes("deleted.ts"),
+      "...and a tracked file deleted in the worktree is skipped",
     );
     const byFile = new Map(found.map((f) => [f.file, f.lines]));
     assert(
