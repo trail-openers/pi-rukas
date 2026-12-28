@@ -180,6 +180,30 @@ try {
   }
 
   {
+    // The first check repairs the program on its way; the second must still see the change as it is.
+    const f = fake(
+      `FINDING: LOW | first.sh | bash first.sh | small\n${finding(`broke ${quote}`)}`,
+      regression,
+    );
+    const spawn = f.seams.spawn;
+    f.seams.spawn = async (spec, opts) => {
+      await fs.writeFile(path.join(spec.cwd, "first.sh"), "echo old > app.js\nexit 0\n");
+      return await (spawn as NonNullable<typeof spawn>)(spec, opts);
+    };
+    const r = await provenReview(input, tree, ctx, f.seams);
+    assert(r.state === "failed", `one check cannot heal the tree for the next (got ${r.state})`);
+  }
+
+  {
+    const f = fake("REVIEW: DONE", undefined, "still nothing readable", "let me think");
+    const r = await provenReview(input, tree, ctx, f.seams);
+    assert(
+      r.state === "unavailable",
+      `a second look without an answer is no pass (got ${r.state})`,
+    );
+  }
+
+  {
     const many = Array.from({ length: 25 }, (_, i) => `FINDING: LOW | c${String(i)}.sh | sh x | y`);
     const f = fake([...many, "REVIEW: DONE"].join("\n"));
     const r = await provenReview(input, tree, ctx, f.seams);

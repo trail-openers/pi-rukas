@@ -5,7 +5,6 @@ import path from "node:path";
 import type { VerbContext } from "../headless/verb.ts";
 import { ProofEvidence } from "../lean-direct-proof-record.ts";
 import {
-  PROOF_MAX_FINDINGS,
   PROOF_RUNS,
   type ProofFinding,
   type ProofVerdict,
@@ -55,7 +54,7 @@ function fact(
 const CHECK_DIR = "merge-check-proofs";
 
 /** Every finding's check is run, so their number is what bounds the time a review may take. */
-const MAX_FINDINGS = 4 * PROOF_MAX_FINDINGS;
+const MAX_FINDINGS = 24;
 
 const SECOND_LOOK = [
   "Look once more, now as the person who will use this change tomorrow. Take the ticket's main purpose and each of its examples and walk them from start to end through the real program: ordinary input, a second run, a failure half way, two at once, large or odd data, an existing installation. Read the callers of what changed, and what the change stopped doing.",
@@ -171,8 +170,12 @@ export async function provenReview(
     let lookedTwice = true;
     if (prior === undefined) {
       // The first look stops early: on past changes it missed faults that the same reviewer found when asked on.
-      const more = await session.continue(SECOND_LOOK);
+      let more = await session.continue(SECOND_LOOK);
       save("review-second-reply.txt", more.ok ? more.text : JSON.stringify(more));
+      if (more.ok && !parseProofReply(more.text).ok) {
+        more = await session.continue(PROOF_REASK_PROMPT);
+        save("review-second-reask-reply.txt", more.ok ? more.text : JSON.stringify(more));
+      }
       const second = more.ok ? parseProofReply(more.text) : undefined;
       lookedTwice = second?.ok === true;
       if (second?.ok) {
@@ -247,14 +250,14 @@ export async function provenReview(
     checkEnv = proofCheckEnv();
     const evidence = new ProofEvidence();
     const env = checkEnv.env;
-    const judgeSome = async (some: ProofFinding[]) =>
+    const judgeOne = async (finding: ProofFinding) =>
       (
         await judgeFindings(deps, {
           repoRoot: source,
           scratch,
           head: tree.mergedSha,
           base: tree.baseSha,
-          findings: some,
+          findings: [finding],
           checks,
           refusals,
           refused: (f) => ({
@@ -268,11 +271,10 @@ export async function provenReview(
           evidence,
         })
       ).judged;
-    // One call runs a capped number of checks: groups of that size leave no finding unread.
+    // Each finding gets the tree put back first: what one check leaves behind must not decide the next.
     const judge = async (some: readonly ProofFinding[]) => {
-      const verdicts: Awaited<ReturnType<typeof judgeSome>> = [];
-      for (let i = 0; i < some.length; i += PROOF_MAX_FINDINGS)
-        verdicts.push(...(await judgeSome(some.slice(i, i + PROOF_MAX_FINDINGS))));
+      const verdicts: Awaited<ReturnType<typeof judgeOne>> = [];
+      for (const finding of some) verdicts.push(...(await judgeOne(finding)));
       return verdicts;
     };
     // An earlier proof was red three times, so it has to pass as often; one call stops at the first pass.
@@ -336,13 +338,19 @@ export async function provenReview(
             blocking: blocking.map((r) => row(r.index, r.finding, r.verdict, r.promise)),
           }),
       ...(reasked ? { reask: true } : {}),
-      ...(lookedTwice ? {} : { secondLook: "failed" }),
     };
     if (blocking.length > 0)
       return fact(
         started,
         "failed",
         `review: ${blocking[0]?.finding.claim ?? "a finding blocked"}`,
+        detail,
+      );
+    if (!lookedTwice)
+      return fact(
+        started,
+        "unavailable",
+        "the reviewer's second look gave no readable answer",
         detail,
       );
     return fact(started, "ok", "review completed with no blocking finding", detail);

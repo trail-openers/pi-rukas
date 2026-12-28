@@ -167,7 +167,7 @@ export async function fixRound(
     if (!session.result.ok) return finish({ state: "none", why: "the fix session failed" });
     const none = /^\s*FIX:\s*NONE\b[\s|:.-]*(.*)$/m.exec(reply);
     if (none !== null) return finish({ state: "none", why: `not fixed: ${none[1] ?? ""}` });
-    if (!/^\s*FIX:\s*DONE\s*$/m.test(reply))
+    if (!/(?:^|\n)\s*FIX:\s*DONE\s*$/.test(reply))
       return finish({ state: "none", why: "the fix session ended without saying it was done" });
     const checks = findings.map((f) => f.finding.check);
     const sha = await commitFix(tree.scratchRepo, child.scratchRepo, checks, tree.mergedSha);

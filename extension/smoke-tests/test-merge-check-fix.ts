@@ -186,6 +186,7 @@ try {
   for (const [name, reply, work] of [
     ["declined", "FIX: NONE | right as it is", edit("x\n")],
     ["unchanged", "FIX: DONE", async () => undefined],
+    ["went on", "FIX: DONE\nWait, there is more to do", edit("half\n")],
     ["unfinished", "I changed it and will now", edit("half\n")],
     ["link", "FIX: DONE", (cwd: string) => fs.symlink("/etc", path.join(cwd, "out"))],
   ] as const) {
