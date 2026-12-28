@@ -46,7 +46,7 @@ function prompt(ticket: string, tree: MergedTree): string {
   return [
     "You are the one reviewer of this change. Do not fix anything; write checks for real defects.",
     `Ticket:\n${fenceText(ticket, 12_000)}`,
-    `Your whole scope is ${range}. Read it with git diff ${range}; changed paths: ${tree.changed.join(", ") || "none"}.`,
+    `Your whole scope is ${range}. Read it with git diff ${range}; changed paths:\n${fenceText(tree.changed.join("\n"), 8_000)}`,
     "For each defect, write a NEW check file in this scratch tree, never edit a tracked file. Its command must run from the tree root and fail on an assertion when the defect is present. The driver runs it three times on the merged tree and once on the base; only three assertion failures count as red.",
     "For each finding, quote a promise of at least 20 characters verbatim in double quotes in the claim. A finding without such a quote is only logged. Quotes from the ticket, project documents, help comments and tests on the unchanged base count; a check that demands old behaviour the ticket asks to change is not a finding. The driver blocks only after three red merged runs and a quote found in one of those places.",
     "TICKET: WRONG is an opinion and does not block by itself. It blocks only when its reason quotes two contradictory promises, one verbatim from the ticket and one from an unchanged base document, help comment or test; otherwise it is logged in detail.ticketWrong and any findings are judged as usual. End with one line per finding, then REVIEW: DONE as the last line:",

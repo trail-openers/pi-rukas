@@ -230,6 +230,24 @@ try {
     const r = await realRun(input, { ...tree, changed: ["README.md"] }, ctx, f.seams);
     assert(r.state === "notNeeded" && f.cwds.length === 0, "text-only changes need no run");
   }
+  for (const changed of ["requirements.txt", "agents/reviewer.md", "CMakeLists.txt"]) {
+    const f = fake(writeScript(good));
+    const r = await realRun(input, { ...tree, changed: [changed] }, ctx, f.seams);
+    assert(r.state === "ok" && f.cwds.length === 1, `${changed} is not a mere document`);
+  }
+
+  {
+    const marker = path.join(root, "driver-ran-child-config");
+    const f = fake(async (cwd) => {
+      git(cwd, "config", "core.fsmonitor", `touch ${marker}; false`);
+      git(cwd, "config", "filter.x.clean", `touch ${marker}; cat`);
+      await fs.writeFile(path.join(cwd, ".git", "info", "attributes"), "* filter=x\n");
+      await fs.writeFile(path.join(cwd, "app.js"), "new\n");
+      return writeScript(good)(cwd);
+    });
+    await realRun(input, tree, ctx, f.seams);
+    assert(!(await exists(marker)), "a program the child put in the git config is never run");
+  }
 } finally {
   await fs.rm(root, { recursive: true, force: true });
 }
