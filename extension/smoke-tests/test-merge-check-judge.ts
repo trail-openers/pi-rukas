@@ -28,6 +28,11 @@ assert(
   judge([...all(), fact("ci", "failed")]).verdict === "no",
   "a duplicate cannot hide a failure",
 );
+assert(
+  judge(all().map((f) => (f.name === "ci" ? { ...f, state: "green" as FactState } : f))).verdict ===
+    "no",
+  "a state nobody knows is no pass",
+);
 const reasons = judge(held.map((f) => (f.name === "ci" ? fact("ci", "failed") : f))).reasons;
 assert(
   reasons.some((r) => r.startsWith("person:")) && reasons.some((r) => r.startsWith("ci:")),

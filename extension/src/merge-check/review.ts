@@ -26,7 +26,7 @@ import {
 } from "../lean-direct-proof-review-tree.ts";
 import { fenceText } from "../lean/text-fence.ts";
 import { type ChildSeams, type ChildSession, dispatchChild } from "./child.ts";
-import { proofDeps as deps, insideGitDir, layable } from "./deps.ts";
+import { proofDeps as deps, insideGitDir, layable, trustSetup } from "./deps.ts";
 import { saveEvidence } from "./evidence.ts";
 import { git } from "./merge.ts";
 import { type PromiseHit, promiseHits } from "./promise.ts";
@@ -53,6 +53,14 @@ function fact(
 
 /** Where the reviewer puts its check files, relative to the tree root. */
 const CHECK_DIR = "merge-check-proofs";
+
+/** Every finding's check is run, so their number is what bounds the time a review may take. */
+const MAX_FINDINGS = 4 * PROOF_MAX_FINDINGS;
+
+const SECOND_LOOK = [
+  "Look once more, now as the person who will use this change tomorrow. Take the ticket's main purpose and each of its examples and walk them from start to end through the real program: ordinary input, a second run, a failure half way, two at once, large or odd data, an existing installation. Read the callers of what changed, and what the change stopped doing.",
+  "Report only NEW defects that would make a careful owner hold the merge, each with its own new check file under a name you have not used, in the same format and with a quoted promise. End with REVIEW: DONE. If there are none, reply with REVIEW: DONE alone.",
+].join("\n\n");
 
 function prompt(
   ticket: string,
@@ -121,6 +129,7 @@ export async function provenReview(
   const save = (name: string, data: string | Buffer) => saveEvidence(input.evidenceDir, name, data);
   try {
     ctx.host.sendUserMessage("merge-check: proven review", { deliverAs: "steer" });
+    trustSetup(source, input.repoRoot);
     if (!(await openScratch(deps, source, scratch, tree.mergedSha)))
       throw new Error("could not open the review scratch tree");
     const { prior } = input;
@@ -158,9 +167,25 @@ export async function provenReview(
         "unavailable",
         `review reply was unreadable after one re-ask: ${reply.why}`,
       );
+    let found = reply.findings;
+    let lookedTwice = true;
+    if (prior === undefined) {
+      // The first look stops early: on past changes it missed faults that the same reviewer found when asked on.
+      const more = await session.continue(SECOND_LOOK);
+      save("review-second-reply.txt", more.ok ? more.text : JSON.stringify(more));
+      const second = more.ok ? parseProofReply(more.text) : undefined;
+      lookedTwice = second?.ok === true;
+      if (second?.ok) {
+        const seen = new Set(found.map((f) => f.check));
+        found = [...found, ...second.findings.filter((f) => !seen.has(f.check))];
+        text = `${text}\n${more.ok ? more.text : ""}`;
+      }
+    }
+    if (found.length > MAX_FINDINGS)
+      return fact(started, "unavailable", `${String(found.length)} findings are too many to run`);
     const wrong = ticketWrong(text);
     const wrongDetail = wrong === undefined ? {} : { ticketWrong: wrong };
-    let findings = reply.findings.map((f) => treeRelative(scratch, f));
+    let findings = found.map((f) => treeRelative(scratch, f));
     // A check that is no new file of the tree cannot be laid: the reviewer gets one chance to move it.
     // The answer can change only the refused findings' path and command (`readAnswer`).
     const misplaced = new Map(
@@ -311,6 +336,7 @@ export async function provenReview(
             blocking: blocking.map((r) => row(r.index, r.finding, r.verdict, r.promise)),
           }),
       ...(reasked ? { reask: true } : {}),
+      ...(lookedTwice ? {} : { secondLook: "failed" }),
     };
     if (blocking.length > 0)
       return fact(

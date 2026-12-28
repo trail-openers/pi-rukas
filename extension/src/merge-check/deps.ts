@@ -1,10 +1,23 @@
-import { lstatSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import { execp } from "../exec.ts";
 import type { ReviewDeps } from "../lean/review-args.ts";
 
 // The proof helpers read only exec here; the remaining ReviewDeps belong to a lean run.
 export const proofDeps = { exec: execp } as ReviewDeps;
+
+/**
+ * The clone that `openScratch` copies from also names the project's worktree setup, and the driver runs it.
+ * It has to be the caller's: the reviewed branch may bring its own.
+ */
+export function trustSetup(source: string, repoRoot: string): void {
+  const rel = path.join(".pi", "worktree-setup");
+  rmSync(path.join(source, ".pi"), { recursive: true, force: true });
+  if (existsSync(path.join(repoRoot, rel))) {
+    mkdirSync(path.join(source, ".pi"));
+    copyFileSync(path.join(repoRoot, rel), path.join(source, rel));
+  }
+}
 
 /** A child may name any path; one inside a git dir would let its bytes configure the driver's git. */
 export const insideGitDir = (rel: string): boolean => /(?:^|[\\/])\.git(?:[\\/]|$)/i.test(rel);

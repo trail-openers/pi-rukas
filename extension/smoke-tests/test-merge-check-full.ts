@@ -89,8 +89,11 @@ function attempts(fact: Fact): unknown[] {
 
 const green = await run("true");
 assert(green.state === "ok" && attempts(green).length === 1, "a green full check runs once");
-const retry = await run("if test -f .retry; then exit 0; else touch .retry; exit 1; fi");
+const mark = path.join(trackedTempDir("merge-check-full-retry-"), "mark");
+const retry = await run(`if test -f ${mark}; then exit 0; else touch ${mark}; exit 1; fi`);
 assert(retry.state === "ok" && attempts(retry).length === 2, "a red full check is retried once");
+const stale = await run("if test -f .retry; then exit 0; else touch .retry; exit 1; fi");
+assert(stale.state !== "ok", "what the first run left in its tree does not make the retry pass");
 const regression = await run("test ! -f regression.txt", "regression.txt");
 assert(
   regression.state === "failed" && attempts(regression).length === 3,

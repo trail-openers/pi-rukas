@@ -148,15 +148,27 @@ export async function fullFact(
         detail: detail(command, attempts),
       };
     }
-    const second = await runOne(
-      exec,
-      renderCommand(command, tree.scratchRepo),
-      tree.scratchRepo,
-      timeoutMs,
-      "merged",
-      2,
-      attempts,
+    // A fresh clone: what the first run left behind must not make the second one pass.
+    const again = await (deps.openScratchTree ?? openScratchTree)(
+      tree,
+      "full-retry",
+      tree.mergedSha,
+      input.repoRoot,
     );
+    let second: Awaited<ReturnType<typeof runOne>>;
+    try {
+      second = await runOne(
+        exec,
+        renderCommand(command, again.scratchRepo),
+        again.scratchRepo,
+        timeoutMs,
+        "merged",
+        2,
+        attempts,
+      );
+    } finally {
+      closeScratchTree(again);
+    }
     if (second === "infra") {
       return {
         name: "full",

@@ -15,7 +15,7 @@ import {
 import { NO_HOOKS } from "../lean/submodule-reads.ts";
 import { fenceText } from "../lean/text-fence.ts";
 import { type ChildSeams, type ChildSession, dispatchChild } from "./child.ts";
-import { proofDeps as deps, insideGitDir, layable } from "./deps.ts";
+import { proofDeps as deps, insideGitDir, layable, trustSetup } from "./deps.ts";
 import { saveEvidence } from "./evidence.ts";
 import type { Fact, FactState, MergeCheckInput, MergedTree } from "./types.ts";
 
@@ -332,6 +332,7 @@ export async function realRun(
   const save = (name: string, data: string | Buffer) => saveEvidence(input.evidenceDir, name, data);
   try {
     ctx.host.sendUserMessage("merge-check: real run", { deliverAs: "steer" });
+    trustSetup(source, input.repoRoot);
     if (!(await openScratch(deps, source, scratch, tree.mergedSha)))
       throw new Error("could not open the merged scratch tree");
     const diff = await execp("git", {

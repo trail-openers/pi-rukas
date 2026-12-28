@@ -29,7 +29,9 @@ const read = (dir: string, name: string): string | undefined => {
 function recordedFacts(dir: string): Map<string, Fact> {
   const text = read(dir, "result.json");
   if (text === undefined) throw new Error(`no result.json in ${dir}`);
-  return new Map((JSON.parse(text) as { facts: Fact[] }).facts.map((f) => [f.name, f]));
+  const { facts } = JSON.parse(text) as { facts?: Fact[] };
+  if (!Array.isArray(facts)) throw new Error(`no facts in ${dir}/result.json`);
+  return new Map(facts.map((f) => [f.name, f]));
 }
 
 function provenFindings(dir: string, facts: Map<string, Fact>): PriorRound["findings"] {
@@ -43,13 +45,18 @@ function provenFindings(dir: string, facts: Map<string, Fact>): PriorRound["find
 /** The first round as the second check needs it: its proofs, and the commit the fix started from. */
 export function priorRound(dir: string): PriorRound {
   const fix = JSON.parse(read(dir, "fix.json") ?? "{}") as Partial<FixOutcome>;
-  if (fix.state !== "fixed" || fix.from === undefined || fix.sha === undefined)
+  // Both go into git commands, and the file is the caller's: nothing but a commit id is taken.
+  const commit = /^[0-9a-f]{40,64}$/;
+  if (fix.state !== "fixed" || !commit.test(fix.from ?? "") || !commit.test(fix.sha ?? ""))
     throw new Error(`no finished fix in ${dir}`);
   const facts = recordedFacts(dir);
   // Without a finished first review nobody has looked at the whole change, and the second sees the fix alone.
   if (!["ok", "failed"].includes(facts.get("review")?.state ?? ""))
     throw new Error("the first review was never finished");
-  return { from: fix.from, sha: fix.sha, findings: provenFindings(dir, facts) };
+  const findings = provenFindings(dir, facts);
+  if (facts.get("review")?.state === "failed" && findings.length === 0)
+    throw new Error("the first review failed, but its proofs are missing");
+  return { from: String(fix.from), sha: String(fix.sha), findings };
 }
 
 function prompt(ticket: string, base: string, faults: readonly string[]): string {
@@ -160,6 +167,8 @@ export async function fixRound(
     if (!session.result.ok) return finish({ state: "none", why: "the fix session failed" });
     const none = /^\s*FIX:\s*NONE\b[\s|:.-]*(.*)$/m.exec(reply);
     if (none !== null) return finish({ state: "none", why: `not fixed: ${none[1] ?? ""}` });
+    if (!/^\s*FIX:\s*DONE\s*$/m.test(reply))
+      return finish({ state: "none", why: "the fix session ended without saying it was done" });
     const checks = findings.map((f) => f.finding.check);
     const sha = await commitFix(tree.scratchRepo, child.scratchRepo, checks, tree.mergedSha);
     if (sha === undefined) return finish({ state: "none", why: "the fix session changed nothing" });

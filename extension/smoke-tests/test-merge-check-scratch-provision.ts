@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { trustSetup } from "../src/merge-check/deps.ts";
 import { closeScratchTree, makeMergedTree, openScratchTree } from "../src/merge-check/merge.ts";
 import { assert, exit } from "./lib/assert-rig.ts";
 import { gitTestEnv, trackedTempDir } from "./lib/git-test-env.ts";
@@ -48,6 +49,11 @@ if (merged.tree !== undefined) {
     try {
       const log = readFileSync(path.join(own.scratchRepo, "provisioning.log"), "utf8");
       assert(log === "caller\n", `only the caller provisions once (got ${JSON.stringify(log)})`);
+      // The run and the review clone from this tree, where the branch's hook is checked out.
+      put(".pi/worktree-setup", "#!/bin/sh\ntrue\n", true);
+      trustSetup(own.scratchRepo, repo);
+      const hook = readFileSync(path.join(own.scratchRepo, ".pi/worktree-setup"), "utf8");
+      assert(hook === "#!/bin/sh\ntrue\n", "nested trees are set up by the caller's hook");
     } finally {
       closeScratchTree(own);
     }

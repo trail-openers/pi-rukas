@@ -39,7 +39,7 @@ const rows = (r: Fact, key: string) =>
     | undefined;
 const promiseOf = (r: Fact) => rows(r, "blocking")?.[0]?.promise;
 
-function fake(reply: string, script?: string, again?: string) {
+function fake(reply: string, script?: string, again?: string, second = "REVIEW: DONE") {
   const cwds: string[] = [];
   let asks = 0;
   const seams: ChildSeams = {
@@ -56,7 +56,8 @@ function fake(reply: string, script?: string, again?: string) {
         transcriptPath: path.join(root, "session.json"),
       };
     },
-    continueSession: async () => {
+    continueSession: async ({ prompt }) => {
+      if (prompt.startsWith("Look once more")) return { ok: true, text: second };
       asks++;
       if (again === undefined) throw new Error("unexpected re-ask");
       return { ok: true, text: again };
@@ -166,6 +167,26 @@ try {
     );
     const r = await provenReview(input, tree, ctx, f.seams);
     assert(r.state === "failed" && f.asks() === 1, `a moved check is judged (got ${r.state})`);
+  }
+
+  {
+    // What only the second look finds counts as much, and it cannot replace a check of the first.
+    const f = fake("REVIEW: DONE", regression, undefined, finding(`broke ${quote}`));
+    const r = await provenReview(input, tree, ctx, f.seams);
+    assert(r.state === "failed", `a fault of the second look blocks (got ${r.state})`);
+    const g = fake(finding(`broke ${quote}`), regression, undefined, finding("other"));
+    const twice = await provenReview(input, tree, ctx, g.seams);
+    assert(rows(twice, "blocking")?.length === 1, "a second finding on the same check is dropped");
+  }
+
+  {
+    const many = Array.from({ length: 25 }, (_, i) => `FINDING: LOW | c${String(i)}.sh | sh x | y`);
+    const f = fake([...many, "REVIEW: DONE"].join("\n"));
+    const r = await provenReview(input, tree, ctx, f.seams);
+    assert(
+      r.state === "unavailable" && r.why.includes("too many"),
+      "the number of checks is bounded",
+    );
   }
 
   {

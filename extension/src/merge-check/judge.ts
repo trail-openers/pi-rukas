@@ -26,6 +26,9 @@ export function judge(facts: readonly Fact[]): Judgement {
     } else if (fact.state === "hold") {
       held = true;
       reasons.push(`${name}: ${fact.why}`);
+    } else if (fact.state !== "ok" && fact.state !== "notNeeded") {
+      blocked = true;
+      reasons.push(`${name}: unknown state ${String(fact.state)}`);
     }
   }
   const verdict: MergeVerdict = blocked ? "no" : held ? "hold" : "pass";

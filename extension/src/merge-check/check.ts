@@ -78,6 +78,9 @@ function publicFact(fact: Fact): Fact {
       if (typeof attempt !== "object" || attempt === null || Array.isArray(attempt)) return attempt;
       return withoutOutput(attempt as Record<string, unknown>);
     });
+  // A matched line of the change may hold the very secret that made the rule fire: it stays in the log.
+  if (Array.isArray(detail.hits))
+    detail.hits = detail.hits.map((hit: Record<string, unknown>) => ({ ...hit, line: undefined }));
   return { ...fact, detail };
 }
 
