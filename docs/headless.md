@@ -54,6 +54,8 @@ A headless caller calls `--capabilities` once per image build and once before ea
 
 Use `--pr <n>` to read checks for the exact head from the forge, or `--ci green|red|pending` to supply the caller's status. `--ticket <file>` supplies the ticket text, `--check <cmd>` overrides the project's `verify.full`, and `--evidence <dir>` writes each fact's complete output as `<fact>.log` and `<fact>.json`, plus `result.json`. The verb prints one JSON document and exits **0** for pass, **10** for no, **20** for hold, **30** for a crash and **40** for bad arguments. It does not merge, comment or push.
 
+The check runs the change itself, its tests and scripts written by child sessions as ordinary processes: scratch clones keep results apart, they are no security boundary. Run the verb where that code may run, for example in a container without credentials or access to other repositories.
+
 A change that fails on a proven fault gets one fix round, in two more steps. `--fix-round <dir>` reads the evidence of the first check, gives its proven faults to one session and commits the result on top of the merged change; the document's `fix` holds `state` (`fixed`, `none`, or `ticket` when the fault lies in the ticket, with `why`) and, when fixed, the commit `sha`, which is in the caller's repository without a branch. `--recheck <dir>` with that commit as `--head` runs the whole check again: every earlier proof must now pass, and the review looks only at the fix. A second round for the same evidence is refused.
 
 ### Planning sessions

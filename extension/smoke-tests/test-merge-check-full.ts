@@ -34,8 +34,7 @@ async function fixture(
   const repo = trackedTempDir("merge-check-full-test-");
   git(repo, ["init", "-q", "-b", "main"]);
   writeFileSync(path.join(repo, "base.txt"), "base\n");
-  if (checkScript)
-    writeFileSync(path.join(repo, "check.sh"), 'touch "$2"\ntest -d "$1"\n');
+  if (checkScript) writeFileSync(path.join(repo, "check.sh"), 'touch "$2"\ntest -d "$1"\n');
   if (full !== undefined) {
     mkdirSync(path.join(repo, ".pi"), { recursive: true });
     writeFileSync(

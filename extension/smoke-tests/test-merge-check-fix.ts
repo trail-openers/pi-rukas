@@ -124,6 +124,11 @@ try {
     good.brief.includes(`${fixed.from}..${fixed.sha}`) && good.brief.includes("only the fix"),
     "the second review is asked about the fix alone",
   );
+  const runs = await fs.readdir(path.join(root, `recheck-${fixed.sha.slice(0, 8)}`));
+  assert(
+    runs.filter((name) => name.startsWith("review-check-0-head-")).length === 3,
+    "an earlier proof has to pass three times, not once",
+  );
   const still = await recheck(head, base, quiet);
   assert(still.fact.state === "failed", "a proof that is still red blocks again");
   const other = await recheck(head, base, quiet, fixed.sha);

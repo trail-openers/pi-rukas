@@ -40,7 +40,12 @@ function commit(repo: string): void {
   git(repo, ["checkout", "-q", "-b", "feature"]);
   put(repo, "src/app.ts", "DROP TABLE users;\n");
   commit(repo);
-  const merged = await makeMergedTree({ repoRoot: repo, base: "main", head: "feature", ticket: "" });
+  const merged = await makeMergedTree({
+    repoRoot: repo,
+    base: "main",
+    head: "feature",
+    ticket: "",
+  });
   assert(merged.tree !== undefined, "unreadable-diff fixture merges");
   if (merged.tree !== undefined) {
     const wrapperDir = trackedTempDir("merge-check-person-git-wrapper-");

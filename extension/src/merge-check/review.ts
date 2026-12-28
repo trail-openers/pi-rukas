@@ -5,6 +5,8 @@ import path from "node:path";
 import type { VerbContext } from "../headless/verb.ts";
 import { ProofEvidence } from "../lean-direct-proof-record.ts";
 import {
+  PROOF_MAX_FINDINGS,
+  PROOF_RUNS,
   type ProofFinding,
   type ProofVerdict,
   checkPathRule,
@@ -220,7 +222,7 @@ export async function provenReview(
     checkEnv = proofCheckEnv();
     const evidence = new ProofEvidence();
     const env = checkEnv.env;
-    const judge = async (some: ProofFinding[]) =>
+    const judgeSome = async (some: ProofFinding[]) =>
       (
         await judgeFindings(deps, {
           repoRoot: source,
@@ -241,11 +243,17 @@ export async function provenReview(
           evidence,
         })
       ).judged;
-    // Two calls, so that neither the earlier proofs nor the new findings use up the other's cap.
-    const judged = [
-      ...(earlier.length === 0 ? [] : await judge(earlier)),
-      ...(await judge(findings.slice(earlier.length))),
-    ];
+    // One call runs a capped number of checks: groups of that size leave no finding unread.
+    const judge = async (some: readonly ProofFinding[]) => {
+      const verdicts: Awaited<ReturnType<typeof judgeSome>> = [];
+      for (let i = 0; i < some.length; i += PROOF_MAX_FINDINGS)
+        verdicts.push(...(await judgeSome(some.slice(i, i + PROOF_MAX_FINDINGS))));
+      return verdicts;
+    };
+    // An earlier proof was red three times, so it has to pass as often; one call stops at the first pass.
+    const judged: Awaited<ReturnType<typeof judge>> = [];
+    for (let round = 0; round < PROOF_RUNS; round++) judged.push(...(await judge(earlier)));
+    judged.push(...(await judge(findings.slice(earlier.length))));
     findings.forEach((f, i) => {
       for (const [kind, runs] of [
         ["head", evidence.headRuns(f)],
@@ -273,7 +281,7 @@ export async function provenReview(
         const promise = hits.find((hit) => hit.source === "ticket") ?? hits[0];
         // An earlier proof is settled only by a clean pass: one that no longer runs shows nothing.
         const blocking = earlier.includes(finding)
-          ? !evidence.headRuns(finding).some((run) => run.exit === 0) ||
+          ? evidence.headRuns(finding).length < PROOF_RUNS ||
             evidence.headRuns(finding).some((run) => run.exit !== 0)
           : // A check nobody has seen pass may only be broken: it has to be green on the base.
             verdict.proven && verdict.regression === true && promise !== undefined;

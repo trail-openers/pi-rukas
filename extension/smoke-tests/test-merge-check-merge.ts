@@ -3,8 +3,8 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import {
   closeScratchTree,
-  git as mergeGit,
   makeMergedTree,
+  git as mergeGit,
   openScratchTree,
 } from "../src/merge-check/merge.ts";
 import { assert, exit } from "./lib/assert-rig.ts";

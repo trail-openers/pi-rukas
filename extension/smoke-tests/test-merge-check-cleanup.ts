@@ -2,11 +2,7 @@ import { execFileSync } from "node:child_process";
 import { readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { runMergeCheck } from "../src/merge-check/check.ts";
-import {
-  closeScratchTree,
-  makeMergedTree,
-  openScratchTree,
-} from "../src/merge-check/merge.ts";
+import { closeScratchTree, makeMergedTree, openScratchTree } from "../src/merge-check/merge.ts";
 import type { Fact, FactName } from "../src/merge-check/types.ts";
 import { assert, exit } from "./lib/assert-rig.ts";
 import { gitTestEnv, trackedTempDir } from "./lib/git-test-env.ts";

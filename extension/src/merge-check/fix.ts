@@ -10,7 +10,7 @@ import { type ChildSeams, type ChildSession, dispatchChild } from "./child.ts";
 import { layable } from "./deps.ts";
 import { saveEvidence } from "./evidence.ts";
 import { closeScratchTree, git, makeMergedTree, openScratchTree } from "./merge.ts";
-import type { Fact, MergeCheckInput, PriorRound } from "./types.ts";
+import type { Fact, MergeCheckInput, MergedTree, PriorRound } from "./types.ts";
 
 export type FixOutcome =
   | { state: "fixed"; sha: string; from: string }
@@ -136,9 +136,10 @@ export async function fixRound(
     closeScratchTree(tree);
     return finish({ state: "none", why: "the evidence belongs to another head" });
   }
-  const child = await openScratchTree(tree, "fix", tree.mergedSha, input.repoRoot);
+  let child: MergedTree | undefined;
   let session: ChildSession | undefined;
   try {
+    child = await openScratchTree(tree, "fix", tree.mergedSha, input.repoRoot);
     // Taken before the session starts: it names the dependency links that are no part of a fix.
     const excludes = path.join(".git", "info", "exclude");
     if (existsSync(path.join(child.scratchRepo, excludes)))
@@ -174,7 +175,7 @@ export async function fixRound(
     return finish({ state: "none", why: err instanceof Error ? err.message : String(err) });
   } finally {
     session?.close();
-    closeScratchTree(child);
+    if (child !== undefined) closeScratchTree(child);
     closeScratchTree(tree);
   }
 }

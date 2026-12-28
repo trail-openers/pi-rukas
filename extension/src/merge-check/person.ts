@@ -16,7 +16,7 @@ interface Rule {
   added?: RegExp;
   /** Reject only the matched target when it is temporary, a test, or an ordinary word. */
   allowTarget?: (value: string) => boolean;
-  status?: "added" | "deleted";
+  status?: "added" | "changed" | "deleted";
   shippedOnly?: boolean;
   /** Holds the scripts the configured verify commands run. */
   verifyScript?: boolean;
@@ -33,7 +33,7 @@ const RULES: readonly Rule[] = [
   {
     id: "migration",
     why: "migration",
-    path: /(?:^|\/)(?:migrations?|alembic\/versions)\//,
+    path: /(?:^|\/)(?:migrations?|migrate|alembic\/versions)\//,
     shippedOnly: true,
   },
   {
@@ -44,6 +44,13 @@ const RULES: readonly Rule[] = [
     shippedOnly: true,
   },
   {
+    id: "data-overwrite",
+    why: "a stored database or dump is replaced",
+    path: /\.(?:db|sqlite3?|dump|bak)$/i,
+    status: "changed",
+    shippedOnly: true,
+  },
+  {
     id: "credential-file",
     why: "new credential file",
     path: /(?:^|\/)(?:\.env(?:\..+)?|credentials?(?:\..+)?|secrets?(?:\..+)?|id_rsa|[^/]+\.(?:pem|key|p12|pfx)|(?:token|secret|credential)\.(?:json|ya?ml|txt|env))$/i,
@@ -51,9 +58,31 @@ const RULES: readonly Rule[] = [
     shippedOnly: true,
   },
   {
+    id: "credential-file",
+    why: "credential file",
+    // Edits too, and by what holds a value: a source file named after secrets is code, not a secret.
+    path: /(?:^|\/)(?:\.env(?:\..+)?|id_rsa|[^/]+\.(?:pem|key|p12|pfx)|(?:tokens?|secrets?|credentials?)(?:\/.+)?\.(?:json|ya?ml|toml|ini|conf|env|enc))$/i,
+    status: "changed",
+    shippedOnly: true,
+  },
+  {
+    id: "credential-file",
+    why: "new credential file",
+    path: /(?:^|\/)(?:secrets?|credentials?)\/.+\.(?:json|ya?ml|toml|ini|conf|env|enc)$/i,
+    status: "added",
+    shippedOnly: true,
+  },
+  {
     id: "sql-deletion",
     why: "destructive SQL",
-    added: /\b(?:DROP\s+TABLE|DELETE\s+FROM|TRUNCATE\s+TABLE|DROP\s+DATABASE)\b/i,
+    added: /\b(?:DROP\s+(?:TABLE|DATABASE|SCHEMA|COLUMN)|DELETE\s+FROM|TRUNCATE\s+TABLE)\b/i,
+    shippedOnly: true,
+  },
+  {
+    id: "sql-deletion",
+    why: "destructive SQL",
+    // In capitals only: without TABLE the word is ordinary prose.
+    added: /\bTRUNCATE\s+[\w."`]+\s*(?:;|CASCADE\b|RESTART\b)/,
     shippedOnly: true,
   },
   {
@@ -199,6 +228,20 @@ async function changes(tree: MergedTree): Promise<{ rows: Change[]; diff: string
   return { rows, diff: output.join("\n") };
 }
 
+/** Whether a package.json changed its `scripts`; a dependency bump leaves them alone. */
+async function scriptsDiffer(tree: MergedTree, file: string): Promise<boolean> {
+  const scriptsAt = async (sha: string) => {
+    const { stdout } = await git(tree.scratchRepo, ["show", `${sha}:${file}`]);
+    return JSON.stringify((JSON.parse(stdout) as { scripts?: unknown }).scripts ?? null);
+  };
+  if (!tree.changed.includes(file)) return false;
+  try {
+    return (await scriptsAt(tree.baseSha)) !== (await scriptsAt(tree.mergedSha));
+  } catch {
+    return true;
+  }
+}
+
 async function configuredVerifyScripts(tree: MergedTree): Promise<Set<string>> {
   const listing = await git(tree.scratchRepo, [
     "ls-tree",
@@ -246,6 +289,16 @@ async function configuredVerifyScripts(tree: MergedTree): Promise<Set<string>> {
     const text = command.replace(/["'\\]/g, "");
     for (const file of files)
       if (file.split("/").every((part) => text.includes(part))) scripts.add(file);
+    // A runner's target is written in the runner's own file, not named in the command.
+    const runs = (runner: RegExp, target: RegExp) => {
+      if (runner.test(text)) for (const file of files) if (target.test(file)) scripts.add(file);
+    };
+    runs(/\bmake\b/, /(?:^|\/)(?:GNU)?[Mm]akefile$|\.mk$/);
+    runs(/\bjust\b/, /(?:^|\/)\.?justfile$/i);
+    if (/\b(?:npm|pnpm|yarn|bun)\b/.test(text))
+      for (const file of files)
+        if (/(?:^|\/)package\.json$/.test(file) && (await scriptsDiffer(tree, file)))
+          scripts.add(file);
   }
   return scripts;
 }
