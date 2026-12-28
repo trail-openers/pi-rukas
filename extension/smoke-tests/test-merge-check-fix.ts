@@ -206,10 +206,22 @@ try {
   }
   assert(halfRefused.includes("never finished"), "nor one whose second look gave no answer");
   const wrong = await evidence("ticket", { ticketWrong: "it asks for the opposite" });
-  const back = await fixRound(input, wrong, ctx, none);
+  const back = await fixRound(
+    input,
+    wrong,
+    ctx,
+    session("FIX: NONE | it needs a decision", async () => undefined),
+  );
   assert(
-    back.state === "ticket" && back.why === "it asks for the opposite",
-    "a proven fault in a wrong ticket goes back with the reason",
+    back.state === "ticket" &&
+      back.why === "it asks for the opposite Not fixed: it needs a decision",
+    "a fault nobody can fix under a doubted ticket goes back with both reasons",
+  );
+  const doubted = await evidence("doubted", { ticketWrong: "it names an old file" });
+  const despite = await fixRound(input, doubted, ctx, session("FIX: DONE", edit("good again\n")));
+  assert(
+    despite.state === "fixed",
+    "a doubt about the ticket alone keeps no fault from being fixed",
   );
   for (const [name, reply, work] of [
     ["declined", "FIX: NONE | right as it is", edit("x\n")],

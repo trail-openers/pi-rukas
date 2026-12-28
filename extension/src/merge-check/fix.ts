@@ -113,6 +113,9 @@ export async function fixRound(
   const findings = provenFindings(dir, facts);
   const wrong = facts.get("review")?.detail?.ticketWrong;
   const failed = (name: string) => facts.get(name)?.state === "failed";
+  // One reviewer's opinion sends nothing back: the ticket is at fault only when the fix fails on it too.
+  // The session is not told, so that it drops no requirement because of a doubt.
+  const doubt = typeof wrong === "string" ? wrong : undefined;
   const faults = findings.map(
     ({ finding: f }) =>
       `Fault (run: ${f.command}; check file: ${f.check}):\n${fenceText(f.claim, 4_000)}`,
@@ -133,7 +136,6 @@ export async function fixRound(
     return outcome;
   };
   if (faults.length === 0) return finish({ state: "none", why: "no proven fault to fix" });
-  if (typeof wrong === "string") return finish({ state: "ticket", why: wrong });
   const merged = await makeMergedTree(input);
   if (merged.tree === undefined) return finish({ state: "none", why: merged.fact.why });
   const { tree } = merged;
@@ -164,7 +166,12 @@ export async function fixRound(
     saveEvidence(dir, "fix-reply.txt", reply);
     if (!session.result.ok) return finish({ state: "none", why: "the fix session failed" });
     const none = /^\s*FIX:\s*NONE\b[\s|:.-]*(.*)$/m.exec(reply);
-    if (none !== null) return finish({ state: "none", why: `not fixed: ${none[1] ?? ""}` });
+    if (none !== null)
+      return finish(
+        doubt === undefined
+          ? { state: "none", why: `not fixed: ${none[1] ?? ""}` }
+          : { state: "ticket", why: `${doubt} Not fixed: ${none[1] ?? ""}` },
+      );
     if (!/(?:^|\n)\s*FIX:\s*DONE\s*$/.test(reply))
       return finish({ state: "none", why: "the fix session ended without saying it was done" });
     const checks = findings.map((f) => f.finding.check);
