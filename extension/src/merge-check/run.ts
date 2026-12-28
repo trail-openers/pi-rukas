@@ -1,5 +1,5 @@
 /** Run one child-written script against the merged and base trees. */
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { execp } from "../exec.ts";
@@ -215,7 +215,12 @@ function scriptRefusal(text: string, scratch: string): string | undefined {
   return undefined;
 }
 
-async function readScript(reply: string, scratch: string, tree: MergedTree): Promise<ScriptRead> {
+async function readScript(
+  reply: string,
+  scratch: string,
+  source: string,
+  tree: MergedTree,
+): Promise<ScriptRead> {
   const lines = reply
     .split(/\r?\n/)
     .map((l) => l.trim())
@@ -235,7 +240,7 @@ async function readScript(reply: string, scratch: string, tree: MergedTree): Pro
   const bytes = checks.get(rel);
   if (bytes === undefined)
     return { ok: false, kind: "invalid", why: "the named script is not a readable file" };
-  if (await trackedAt(deps, scratch, [tree.mergedSha, tree.baseSha], rel))
+  if (await trackedAt(deps, source, [tree.mergedSha, tree.baseSha], rel))
     return { ok: false, kind: "refused", why: "the script is tracked at the merged or base tree" };
   const text = bytes.toString("utf8");
   const refused = scriptRefusal(text, scratch);
@@ -243,28 +248,35 @@ async function readScript(reply: string, scratch: string, tree: MergedTree): Pro
   return { ok: true, script: { path: rel, checks, text } };
 }
 
-/** The child could write the tree's own git config, so git runs with hooks and monitors off, no secrets in its env. */
-async function treeProblem(
-  cwd: string,
-  expected: string,
-  config: Buffer,
-): Promise<string | undefined> {
-  // Filter drivers live in the config too: put the driver's own bytes back before git reads it.
-  const file = path.join(cwd, ".git", "config");
-  rmSync(file, { force: true });
-  writeFileSync(file, config);
-  const { env, dispose } = proofCheckEnv();
+/** Whether a tree still holds the bytes of `at`, read with the driver's own git dir: the tree's is untrusted. */
+async function treeProblem(source: string, cwd: string, at: string): Promise<string | undefined> {
+  const own = mkdtempSync(path.join(tmpdir(), "merge-check-index-"));
   try {
+    const env = {
+      ...process.env,
+      GIT_DIR: path.join(source, ".git"),
+      GIT_WORK_TREE: cwd,
+      GIT_INDEX_FILE: path.join(own, "index"),
+    };
     const git = async (...argv: string[]) =>
-      (await execp("git", { argv: [...NO_HOOKS, ...argv], cwd, env })).stdout.trim();
-    if ((await git("rev-parse", "HEAD")) !== expected)
-      return "the child changed the scratch tree's HEAD";
-    return (await git("status", "--porcelain", "--untracked-files=no")) === ""
+      (await execp("git", { argv: [...NO_HOOKS, ...argv], cwd: own, env })).stdout.trim();
+    await git("read-tree", at);
+    return (await git("diff", "--name-only", "--no-ext-diff", "--ignore-submodules=all")) === ""
       ? undefined
       : "the script edits tracked files";
   } finally {
-    dispose();
+    rmSync(own, { recursive: true, force: true });
   }
+}
+
+/** Replace a tree a child or its script wrote to by a fresh clone that holds only the script. */
+async function freshTree(source: string, dir: string, at: string, script: Script): Promise<void> {
+  closeScratch(dir);
+  if (
+    !(await openScratch(deps, source, dir, at)) ||
+    !(await layChecks(deps, source, dir, at, script.checks))
+  )
+    throw new Error("could not lay the script on a fresh tree");
 }
 
 async function runScript(cwd: string, script: string, env: NodeJS.ProcessEnv): Promise<ScriptRun> {
@@ -311,7 +323,6 @@ export async function realRun(
     ctx.host.sendUserMessage("merge-check: real run", { deliverAs: "steer" });
     if (!(await openScratch(deps, source, scratch, tree.mergedSha)))
       throw new Error("could not open the merged scratch tree");
-    const gitConfig = readFileSync(path.join(scratch, ".git", "config"));
     const diff = await execp("git", {
       argv: ["diff", "--no-ext-diff", tree.baseSha, tree.mergedSha],
       cwd: source,
@@ -321,18 +332,17 @@ export async function realRun(
     session = await dispatchChild(brief, scratch, input.repoRoot, seams);
     save("run-reply.txt", session.result.text ?? "");
     if (!session.result.ok) return fact(started, "unavailable", "the run child failed");
-    if ((await treeProblem(scratch, tree.mergedSha, gitConfig)) !== undefined)
+    if ((await treeProblem(source, scratch, tree.mergedSha)) !== undefined)
       return fact(started, "unavailable", "the child edited tracked files");
-    let read = await readScript(session.result.text ?? "", scratch, tree);
+    let read = await readScript(session.result.text ?? "", scratch, source, tree);
     if (!read.ok) return fact(started, "unavailable", read.why);
     let script = read.script;
     save("run-script.sh", script.text);
     checkEnv = proofCheckEnv();
-    if (!(await layChecks(deps, source, scratch, tree.mergedSha, script.checks)))
-      throw new Error("could not lay the script on the merged tree");
+    await freshTree(source, scratch, tree.mergedSha, script);
     let merged = await runScript(scratch, script.path, checkEnv.env);
     save("run-merged-1.out", output(merged));
-    if ((await treeProblem(scratch, tree.mergedSha, gitConfig)) !== undefined)
+    if ((await treeProblem(source, scratch, tree.mergedSha)) !== undefined)
       return fact(started, "unavailable", "the script edits tracked files");
     if (merged.timedOut || merged.code === null)
       return fact(started, "unavailable", "the merged script did not produce an exit code");
@@ -351,7 +361,7 @@ export async function realRun(
           "failed",
           `the merged script failed and correction failed: ${again.reason}`,
         );
-      read = await readScript(again.text, scratch, tree);
+      read = await readScript(again.text, scratch, source, tree);
       if (!read.ok) {
         if (read.kind === "invalid")
           return fact(
@@ -364,13 +374,12 @@ export async function realRun(
       script = read.script;
       corrected = true;
       save("run-script-corrected.sh", script.text);
-      if ((await treeProblem(scratch, tree.mergedSha, gitConfig)) !== undefined)
+      if ((await treeProblem(source, scratch, tree.mergedSha)) !== undefined)
         return fact(started, "unavailable", "the correction edited tracked files");
-      if (!(await layChecks(deps, source, scratch, tree.mergedSha, script.checks)))
-        throw new Error("could not lay the corrected script");
+      await freshTree(source, scratch, tree.mergedSha, script);
       merged = await runScript(scratch, script.path, checkEnv.env);
       save("run-merged-2.out", output(merged));
-      if ((await treeProblem(scratch, tree.mergedSha, gitConfig)) !== undefined)
+      if ((await treeProblem(source, scratch, tree.mergedSha)) !== undefined)
         return fact(started, "unavailable", "the corrected script edits tracked files");
       if (merged.timedOut || merged.code === null)
         return fact(started, "unavailable", "the corrected script did not produce an exit code");
@@ -381,13 +390,10 @@ export async function realRun(
         corrected,
       });
     baseScratch = `${scratch}-base`;
-    if (!(await openScratch(deps, source, baseScratch, tree.baseSha)))
-      throw new Error("could not open the base scratch tree");
-    if (!(await layChecks(deps, source, baseScratch, tree.baseSha, script.checks)))
-      throw new Error("could not lay the script on the base tree");
+    await freshTree(source, baseScratch, tree.baseSha, script);
     const base = await runScript(baseScratch, script.path, checkEnv.env);
     save("run-base.out", output(base));
-    if ((await treeProblem(baseScratch, tree.baseSha, gitConfig)) !== undefined)
+    if ((await treeProblem(source, baseScratch, tree.baseSha)) !== undefined)
       return fact(started, "unavailable", "the script edits tracked files at base");
     if (base.timedOut || base.code === null)
       return fact(started, "unavailable", "the base script did not produce an exit code");

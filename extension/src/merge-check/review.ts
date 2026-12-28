@@ -14,7 +14,12 @@ import {
 import { judgeFindings } from "../lean-direct-proof-review-judge.ts";
 import { PROOF_REASK_PROMPT } from "../lean-direct-proof-review-reask.ts";
 import { pathRefusals } from "../lean-direct-proof-review-repath.ts";
-import { closeScratch, openScratch, readChecks } from "../lean-direct-proof-review-tree.ts";
+import {
+  closeScratch,
+  layChecks,
+  openScratch,
+  readChecks,
+} from "../lean-direct-proof-review-tree.ts";
 import { fenceText } from "../lean/text-fence.ts";
 import { type ChildSeams, type ChildSession, dispatchChild } from "./child.ts";
 import { proofDeps as deps } from "./deps.ts";
@@ -157,11 +162,19 @@ export async function provenReview(
       });
     const wrongDetail = wrong === undefined ? {} : { ticketWrong: wrong };
     const findings = reply.findings.map((f) => treeRelative(scratch, f));
-    const refusals = await pathRefusals(deps, scratch, [tree.mergedSha, tree.baseSha], findings);
+    // Only the check files leave the reviewer's tree: its git dir is untrusted, so a fresh clone takes its place.
     const checks = readChecks(
       scratch,
-      findings.filter((f) => !refusals.has(f)).map((f) => f.check),
+      findings.map((f) => f.check),
     );
+    closeScratch(scratch);
+    if (
+      !(await openScratch(deps, source, scratch, tree.mergedSha)) ||
+      !(await layChecks(deps, source, scratch, tree.mergedSha, checks))
+    )
+      throw new Error("could not lay the checks on a fresh tree");
+    const refusals = await pathRefusals(deps, scratch, [tree.mergedSha, tree.baseSha], findings);
+    for (const f of refusals.keys()) checks.delete(f.check);
     findings.forEach((f, i) => {
       const bytes = checks.get(f.check);
       if (bytes !== undefined) save(`review-check-${String(i)}.txt`, bytes);
