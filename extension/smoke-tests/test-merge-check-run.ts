@@ -273,7 +273,8 @@ try {
     const f = fake(async (cwd) => {
       git(cwd, "config", "core.fsmonitor", `touch ${marker}; false`);
       git(cwd, "config", "filter.x.clean", `touch ${marker}; cat`);
-      await fs.writeFile(path.join(cwd, ".git", "info", "attributes"), "* filter=x\n");
+      const at = git(cwd, "rev-parse", "--path-format=absolute", "--git-path", "info/attributes");
+      await fs.writeFile(String(at).trim(), "* filter=x\n");
       await fs.writeFile(path.join(cwd, "app.js"), "new\n");
       return writeScript(good)(cwd);
     });

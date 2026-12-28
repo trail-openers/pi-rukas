@@ -137,7 +137,7 @@ try {
     // The reviewer names its own git config as a check: its bytes must never reach a driver's clone.
     const marker = path.join(root, "driver-ran-child-config");
     const f = fake(
-      'FINDING: HIGH | .git/config | bash .git/config | "The base document promises stable saves." broke\nREVIEW: DONE',
+      'FINDING: HIGH | .git | bash .git | "The base document promises stable saves." broke\nREVIEW: DONE',
     );
     const spawn = f.seams.spawn;
     f.seams.spawn = async (spec, opts) => {

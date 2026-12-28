@@ -148,9 +148,10 @@ export async function fixRound(
   try {
     child = await openScratchTree(tree, "fix", tree.mergedSha, input.repoRoot);
     // Taken before the session starts: it names the dependency links that are no part of a fix.
-    const excludes = path.join(".git", "info", "exclude");
-    if (existsSync(path.join(child.scratchRepo, excludes)))
-      copyFileSync(path.join(child.scratchRepo, excludes), path.join(tree.scratchRepo, excludes));
+    const excludes = (repo: string) =>
+      git(repo, ["rev-parse", "--path-format=absolute", "--git-path", "info/exclude"]);
+    const own = (await excludes(child.scratchRepo)).stdout.trim();
+    if (existsSync(own)) copyFileSync(own, (await excludes(tree.scratchRepo)).stdout.trim());
     ctx.host.sendUserMessage("merge-check: fix round", { deliverAs: "steer" });
     for (const { finding, bytes } of findings)
       if (layable(child.scratchRepo, finding.check))
