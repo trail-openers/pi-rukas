@@ -136,10 +136,13 @@ try {
   const weakened = await recheck(
     head,
     base,
-    session(`FINDING: LOW | ${CHECK} | bash ${CHECK} | ${claim}\nREVIEW: DONE`, async (cwd) => {
-      await fs.mkdir(path.join(cwd, "merge-check-proofs"));
-      await fs.writeFile(path.join(cwd, CHECK), "exit 0\n");
-    }),
+    session(
+      `${[CHECK, `./${CHECK}`].map((c) => `FINDING: LOW | ${c} | bash ${c} | ${claim}`).join("\n")}\nREVIEW: DONE`,
+      async (cwd) => {
+        await fs.mkdir(path.join(cwd, "merge-check-proofs"));
+        await fs.writeFile(path.join(cwd, CHECK), "exit 0\n");
+      },
+    ),
   );
   assert(weakened.fact.state === "failed", "the reviewer cannot replace an earlier proof");
   git("checkout", "-q", "--detach", head);

@@ -175,11 +175,11 @@ export async function provenReview(
     save("review-prompt.txt", brief);
     // A check counts as it was when its finding was first reported: a later turn cannot rewrite it.
     const reported = new Map<string, Buffer>();
-    const plain = path.posix.normalize;
+    const file = (rel: string) => path.resolve(scratch, rel);
     const keep = (some: readonly ProofFinding[]) => {
       const rels = some.map((f) => treeRelative(scratch, f).check);
       for (const [rel, bytes] of readChecks(scratch, rels))
-        if (!reported.has(plain(rel))) reported.set(plain(rel), bytes);
+        if (!reported.has(file(rel))) reported.set(file(rel), bytes);
     };
     session = await dispatchChild(brief, scratch, input.repoRoot, seams);
     save("review-reply.txt", session.result.text ?? "");
@@ -214,7 +214,7 @@ export async function provenReview(
     const misplaced = new Map<ProofFinding, PathRefusal>();
     for (const f of findings) {
       const known = await trackedAt(deps, source, [tree.mergedSha, tree.baseSha], f.check);
-      const gone = reported.has(plain(f.check)) ? undefined : checkPathRule(scratch, f.check);
+      const gone = reported.has(file(f.check)) ? undefined : checkPathRule(scratch, f.check);
       const refusal = known ? TRACKED : gone;
       if (refusal !== undefined) misplaced.set(f, refusal);
     }
@@ -233,19 +233,26 @@ export async function provenReview(
     }
     // Only new check files leave the reviewer's tree: its git dir is untrusted, so a fresh clone takes
     // its place, and a tracked path or one inside `.git` is refused before anything is laid.
-    const checks = readChecks(
+    // One file has one content, however its path is spelled, and the earliest wins: the first round's
+    // proofs, then a check as it was first reported, then one that was moved.
+    const contents = new Map((prior?.findings ?? []).map((p) => [file(p.finding.check), p.bytes]));
+    const moved = readChecks(
       scratch,
       findings.map((f) => f.check),
     );
+    for (const [at, bytes] of [
+      ...reported,
+      ...[...moved].map(([rel, bytes]) => [file(rel), bytes] as const),
+    ])
+      if (!contents.has(at)) contents.set(at, bytes);
+    const earlier = (prior?.findings ?? []).map((p) => p.finding);
+    const taken = new Set(earlier.map((f) => file(f.check)));
+    findings = [...earlier, ...findings.filter((f) => !taken.has(file(f.check)))];
+    const checks = new Map<string, Buffer>();
     for (const { check } of findings) {
-      const bytes = reported.get(plain(check));
+      const bytes = contents.get(file(check));
       if (bytes !== undefined) checks.set(check, bytes);
     }
-    // The first round's proofs come first and keep their paths; the reviewer cannot replace one.
-    const earlier = (prior?.findings ?? []).map((p) => p.finding);
-    const taken = new Set(earlier.map((f) => path.posix.normalize(f.check)));
-    findings = [...earlier, ...findings.filter((f) => !taken.has(path.posix.normalize(f.check)))];
-    for (const p of prior?.findings ?? []) checks.set(p.finding.check, p.bytes);
     closeScratch(scratch);
     if (!(await openScratch(deps, source, scratch, tree.mergedSha)))
       throw new Error("could not open a fresh tree for the checks");
