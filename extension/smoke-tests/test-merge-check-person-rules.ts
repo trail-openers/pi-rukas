@@ -40,7 +40,7 @@ const CASES: readonly (readonly [file: string, text: string | null, rule: string
   ["store/app.db", null, "data-deletion"],
   ["src/cleanup.sql", "TRUNCATE users;\n", "sql-deletion"],
   ["src/lower.sql", "truncate users\n", "sql-deletion"],
-  ["src/alter.sql", "alter table users drop email;\n", "sql-deletion"],
+  ["src/alter.sql", "alter table users\n  drop email;\n", "sql-deletion"],
   ["src/query.ts", 'run("TRUNCATE users, teams");\n', "sql-deletion"],
   ["GNUmakefile", "lint:\n\texit 0\n", "verify-script"],
   ["src/schema.ts", "ALTER TABLE users DROP COLUMN email\n", "sql-deletion"],

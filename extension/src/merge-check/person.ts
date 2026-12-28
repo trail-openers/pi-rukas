@@ -91,7 +91,8 @@ const RULES: readonly Rule[] = [
   {
     id: "sql-deletion",
     why: "destructive SQL",
-    added: /\bTRUNCATE\b|\bALTER\s+TABLE\b.*\bDROP\b/i,
+    // One word is enough: a statement may be spread over lines, only some of them added.
+    added: /\b(?:TRUNCATE|DROP|DELETE)\b/i,
     addedIn: /\.sql$/i,
     shippedOnly: true,
   },
