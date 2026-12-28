@@ -65,9 +65,6 @@ const SECOND_LOOK = [
   "Report only NEW defects that would make a careful owner hold the merge, each with its own new check file under a name you have not used, in the same format and with a quoted promise. End with REVIEW: DONE. If there are none, reply with REVIEW: DONE alone.",
 ].join("\n\n");
 
-const TIME_UP =
-  "Time is up. Run and write nothing more. Report the new defects for which you have already written a check file, one finding line each in the same format, then REVIEW: DONE. If there are none, reply with REVIEW: DONE alone.";
-
 function prompt(
   ticket: string,
   tree: MergedTree,
@@ -193,8 +190,7 @@ export async function provenReview(
     let lookedTwice = true;
     if (prior === undefined) {
       // The first look stops early: on past changes it missed faults that the same reviewer found when asked on.
-      let more = await session.continue(SECOND_LOOK);
-      if (!more.ok && more.reason === "timeout") more = await session.continue(TIME_UP);
+      const more = await session.continue(SECOND_LOOK);
       save("review-second-reply.txt", more.ok ? more.text : JSON.stringify(more));
       const second = more.ok
         ? await readFindings(session, more.text, "review-second", save, keep)
