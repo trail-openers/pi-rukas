@@ -283,7 +283,8 @@ export function runLoop(
     cwd: REPO,
     encoding: "utf8",
     timeout: 240_000,
-    env: env({ ...extraEnv, ...armed }),
+    // `lean-roster.sh` exports its own window; without this the default can never be tested under it.
+    env: env({ PI_ENSEMBLE_VERIFY_TIMING_TOP_N: undefined, ...extraEnv, ...armed }),
   });
   return { status: r.status ?? -1, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
 }
