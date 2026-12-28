@@ -31,13 +31,17 @@ function session(text: string, work: (cwd: string) => Promise<void>): ChildSeams
   };
 }
 
+let headSha = "";
 async function evidence(name: string, extra: Record<string, unknown> = {}): Promise<string> {
   const dir = path.join(root, name);
   await fs.mkdir(dir, { recursive: true });
   const blocking = [
     { index: 0, severity: "HIGH", check: CHECK, command: `bash ${CHECK}`, claim, why: "red" },
   ];
-  const facts = [{ name: "review", state: "failed", detail: { blocking, ...extra } }];
+  const facts = [
+    { name: "merge", state: "ok", detail: { headSha: extra.headSha ?? headSha } },
+    { name: "review", state: extra.state ?? "failed", detail: { blocking, ...extra } },
+  ];
   await fs.writeFile(path.join(dir, "result.json"), JSON.stringify({ facts }));
   await fs.writeFile(path.join(dir, "review-check-0.txt"), proof);
   return dir;
@@ -55,6 +59,7 @@ try {
   await fs.writeFile(path.join(repo, "app.txt"), "bad\n");
   git("commit", "-qam", "head");
   const head = git("rev-parse", "HEAD");
+  headSha = head;
   const input: MergeCheckInput = { repoRoot: repo, base, head, ticket };
   const ctx = {
     repoRoot: repo,
@@ -90,11 +95,11 @@ try {
   const second = await fixRound(input, dir, ctx, session("FIX: DONE", edit("again\n")));
   assert(second.state === "none", "a second round for the same evidence is refused");
 
-  const recheck = async (sha: string, from: string, seams: ChildSeams) => {
+  const recheck = async (sha: string, from: string, seams: ChildSeams, ancestor = sha) => {
     const merged = await makeMergedTree({ ...input, head: sha });
     if (merged.tree === undefined) throw new Error(merged.fact.why);
     const evidenceDir = path.join(root, `recheck-${sha.slice(0, 8)}`);
-    const prior = { ...priorRound(dir), from };
+    const prior = { ...priorRound(dir), from, sha: ancestor };
     try {
       const fact = await provenReview(
         { ...input, head: sha, prior, evidenceDir },
@@ -104,7 +109,9 @@ try {
       );
       return {
         fact,
-        brief: await fs.readFile(path.join(evidenceDir, "review-prompt.txt"), "utf8"),
+        brief: await fs
+          .readFile(path.join(evidenceDir, "review-prompt.txt"), "utf8")
+          .catch(() => ""),
       };
     } finally {
       closeScratchTree(merged.tree);
@@ -119,6 +126,8 @@ try {
   );
   const still = await recheck(head, base, quiet);
   assert(still.fact.state === "failed", "a proof that is still red blocks again");
+  const other = await recheck(head, base, quiet, fixed.sha);
+  assert(other.fact.state === "unavailable", "a head without the recorded fix is not re-checked");
   const weakened = await recheck(
     head,
     base,
@@ -139,7 +148,7 @@ try {
   const finding = priorRound(dir).findings[0]?.finding;
   if (finding === undefined) throw new Error("no recorded finding");
   const broken = await provenReview(
-    { ...input, prior: { from: head, findings: [{ finding, bytes: priorBytes }] } },
+    { ...input, prior: { from: head, sha: head, findings: [{ finding, bytes: priorBytes }] } },
     moved.tree,
     ctx,
     quiet,
@@ -147,12 +156,24 @@ try {
   closeScratchTree(moved.tree);
   assert(broken.state === "failed", "an earlier proof that no longer runs does not count as fixed");
 
-  const wrong = await evidence("ticket", { ticketWrong: "it asks for the opposite" });
-  const back = await fixRound(input, wrong, ctx, {
+  const none: ChildSeams = {
     spawn: async () => {
       throw new Error("no session may start");
     },
-  });
+  };
+  const foreign = await fixRound(input, await evidence("other", { headSha: base }), ctx, none);
+  assert(foreign.state === "none", "evidence of another head is refused");
+  const unread = await evidence("unread", { state: "unavailable" });
+  await fs.copyFile(path.join(dir, "fix.json"), path.join(unread, "fix.json"));
+  let refused = "";
+  try {
+    priorRound(unread);
+  } catch (err) {
+    refused = String(err);
+  }
+  assert(refused.includes("never finished"), "a fix without a finished first review is refused");
+  const wrong = await evidence("ticket", { ticketWrong: "it asks for the opposite" });
+  const back = await fixRound(input, wrong, ctx, none);
   assert(
     back.state === "ticket" && back.why === "it asks for the opposite",
     "a proven fault in a wrong ticket goes back with the reason",

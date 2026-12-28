@@ -42,9 +42,14 @@ function provenFindings(dir: string, facts: Map<string, Fact>): PriorRound["find
 
 /** The first round as the second check needs it: its proofs, and the commit the fix started from. */
 export function priorRound(dir: string): PriorRound {
-  const fix = JSON.parse(read(dir, "fix.json") ?? "{}") as Partial<FixOutcome & { from: string }>;
-  if (fix.state !== "fixed" || fix.from === undefined) throw new Error(`no finished fix in ${dir}`);
-  return { from: fix.from, findings: provenFindings(dir, recordedFacts(dir)) };
+  const fix = JSON.parse(read(dir, "fix.json") ?? "{}") as Partial<FixOutcome>;
+  if (fix.state !== "fixed" || fix.from === undefined || fix.sha === undefined)
+    throw new Error(`no finished fix in ${dir}`);
+  const facts = recordedFacts(dir);
+  // Without a finished first review nobody has looked at the whole change, and the second sees the fix alone.
+  if (!["ok", "failed"].includes(facts.get("review")?.state ?? ""))
+    throw new Error("the first review was never finished");
+  return { from: fix.from, sha: fix.sha, findings: provenFindings(dir, facts) };
 }
 
 function prompt(ticket: string, faults: readonly string[]): string {
@@ -127,6 +132,10 @@ export async function fixRound(
   const merged = await makeMergedTree(input);
   if (merged.tree === undefined) return finish({ state: "none", why: merged.fact.why });
   const { tree } = merged;
+  if (facts.get("merge")?.detail?.headSha !== tree.headSha) {
+    closeScratchTree(tree);
+    return finish({ state: "none", why: "the evidence belongs to another head" });
+  }
   const child = await openScratchTree(tree, "fix", tree.mergedSha, input.repoRoot);
   let session: ChildSession | undefined;
   try {

@@ -122,6 +122,8 @@ export async function provenReview(
     if (!(await openScratch(deps, source, scratch, tree.mergedSha)))
       throw new Error("could not open the review scratch tree");
     const { prior } = input;
+    if (prior !== undefined)
+      await git(source, ["merge-base", "--is-ancestor", prior.sha, tree.headSha]);
     const changed =
       prior === undefined
         ? tree.changed
@@ -217,24 +219,33 @@ export async function provenReview(
     });
     checkEnv = proofCheckEnv();
     const evidence = new ProofEvidence();
-    const judged = await judgeFindings(deps, {
-      repoRoot: source,
-      scratch,
-      head: tree.mergedSha,
-      base: tree.baseSha,
-      findings,
-      checks,
-      refusals,
-      refused: (f) => ({
-        proven: false,
-        refused: true,
-        why: refusals.get(f)?.why ?? "the check path was refused",
-      }),
-      testRunner: undefined,
-      env: checkEnv.env,
-      clock: { stop: () => undefined },
-      evidence,
-    });
+    const env = checkEnv.env;
+    const judge = async (some: ProofFinding[]) =>
+      (
+        await judgeFindings(deps, {
+          repoRoot: source,
+          scratch,
+          head: tree.mergedSha,
+          base: tree.baseSha,
+          findings: some,
+          checks,
+          refusals,
+          refused: (f) => ({
+            proven: false,
+            refused: true,
+            why: refusals.get(f)?.why ?? "the check path was refused",
+          }),
+          testRunner: undefined,
+          env,
+          clock: { stop: () => undefined },
+          evidence,
+        })
+      ).judged;
+    // Two calls, so that neither the earlier proofs nor the new findings use up the other's cap.
+    const judged = [
+      ...(earlier.length === 0 ? [] : await judge(earlier)),
+      ...(await judge(findings.slice(earlier.length))),
+    ];
     findings.forEach((f, i) => {
       for (const [kind, runs] of [
         ["head", evidence.headRuns(f)],
@@ -247,7 +258,7 @@ export async function provenReview(
     const rows = await Promise.all(
       findings.map(async (finding, index) => {
         const verdict =
-          judged.judged.find((j) => j.finding === finding)?.verdict ??
+          judged.find((j) => j.finding === finding)?.verdict ??
           ({ proven: false, why: "the check was not judged" } satisfies ProofVerdict);
         const hits =
           verdict.proven === true
@@ -262,7 +273,8 @@ export async function provenReview(
         const promise = hits.find((hit) => hit.source === "ticket") ?? hits[0];
         // An earlier proof is settled only by a clean pass: one that no longer runs shows nothing.
         const blocking = earlier.includes(finding)
-          ? evidence.headRuns(finding).at(-1)?.exit !== 0
+          ? !evidence.headRuns(finding).some((run) => run.exit === 0) ||
+            evidence.headRuns(finding).some((run) => run.exit !== 0)
           : verdict.proven && promise !== undefined;
         return { index, finding, verdict, promise, blocking };
       }),

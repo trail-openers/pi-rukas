@@ -39,8 +39,9 @@ export interface MergeCheckInput {
 
 /** What the check after a fix holds the change to: every proof of the first round must now pass. */
 export interface PriorRound {
-  /** The commit the fix was made on. */
+  /** The commit the fix was made on, and the fix itself. */
   from: string;
+  sha: string;
   findings: { finding: ProofFinding; bytes: Buffer }[];
 }
 
