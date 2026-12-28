@@ -77,6 +77,11 @@ export const CLI_VALUE_FLAGS = new Set([
   "--since",
   "--pr",
   "--out",
+  // merge-check operand flags not already listed above.
+  "--ticket",
+  "--ci",
+  "--check",
+  "--evidence",
 ]);
 
 /** The word position the driver's verb sits in, after the program's own flags. */

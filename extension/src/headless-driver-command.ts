@@ -119,8 +119,9 @@ export const DRIVER_ROUTES: Record<string, string> = {
   "work-lean": "start_lean_driver",
   "agents-md": "agents_md_run",
   "lens-review": "dispatch_lens_review",
-  // `wiki` has no project-manager tool, so the refusal for it names no route.
+  // `wiki` and the deterministic merge check have no project-manager tool.
   wiki: "",
+  "merge-check": "",
 };
 
 /** Is this word one of the published driver verbs? */

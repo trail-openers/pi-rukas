@@ -80,11 +80,10 @@ const BODY_FORMS = (verb: string, arg: string): Array<[string, string]> => [
 
 /**
  * The wrapper / shell-body cross product: every wrapper above, every shell and
- * command flag above, every body form, for the two verbs whose shells the
+ * command flag above, every body form, for the three verbs whose shells the
  * adversarial battery covered (#2797 review, hole 1). Generated rather than
  * hand-written: the whole point of the row set is that no cell of this product
- * is a special case, and a hand-written list is how the first version missed all
- * 126 of them. The multiplication itself is asserted in `test-headless-driver-
+ * is a special case. The multiplication itself is asserted in `test-headless-driver-
  * guard.ts` (A6), where a thrown error fails a row instead of the file.
  */
 function wrapperBodyRows(): RefuseRow[] {
@@ -92,6 +91,7 @@ function wrapperBodyRows(): RefuseRow[] {
   for (const [verb, arg] of [
     ["work", "5"],
     ["plan", "4"],
+    ["merge-check", "--base main --head feature"],
   ] as const) {
     for (const [label, prefix] of WRAPPERS) {
       for (const [shell, flag] of SHELL_FLAGS) {
@@ -132,7 +132,8 @@ export const REFUSED: RefuseRow[] = [
   ["bin alone, no issue number", `${HEADLESS_BIN} plan`, "plan"],
   ["bin + research", `${HEADLESS_BIN} research 7`, "research"],
   ["bin + work-lean", `${HEADLESS_BIN} work-lean 42`, "work-lean"],
-  // #2837 — the guard refuses ALL THREE driver verbs: `work` runs lean now, and
+  ["bin + merge-check", `${HEADLESS_BIN} merge-check --base main --head feature`, "merge-check"],
+  // #2837 — the guard refuses every published driver verb: `work` runs lean now, and
   // the bridge verb is a driver run like any other.
   ["bin + agents-md", `${HEADLESS_BIN} agents-md`, "agents-md"],
   ["bin + lens-review", `${HEADLESS_BIN} lens-review 5`, "lens-review"],
@@ -395,7 +396,7 @@ export const PASSED: Array<[label: string, command: string]> = [
   ["bash -c a read of the driver source", `bash -c cat ${CLI_PATH}`],
 ];
 
-/** Every verb's refusal must name a real route, and `wiki` must name none. */
+/** Every verb's refusal names a real route; wiki and merge-check name none. */
 export const ROUTES: Record<string, string> = {
   // #2837: `work` runs the lean engine, so its refusal opens the lean tool; the
   // bridge verb is the one that still starts the classic driver.
@@ -407,4 +408,5 @@ export const ROUTES: Record<string, string> = {
   // the classic driver has no PM tool to route to and an operator types the verb.
   "agents-md": "agents_md_run",
   "lens-review": "dispatch_lens_review",
+  "merge-check": "",
 };

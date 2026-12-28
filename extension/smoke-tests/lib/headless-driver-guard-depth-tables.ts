@@ -199,12 +199,12 @@ export function flagBeforeVerbRows(): Array<[label: string, command: string, ver
 /**
  * How many cells {@link flagBeforeVerbRows} must produce (A10 asserts it): the
  * per-spelling refusals in each of their two placements (before the verb, and
- * after the verb and its issue number) — (10 bools + 22 values × 2 spellings +
+ * after the verb and its issue number) — (10 bools + 27 values × 2 spellings +
  * `--`) — on each of the three fronts, plus the two-flag and unknown-flag cells
  * on each front, plus the three read-flag rows. A flag added to
  * {@link DRIVER_FLAGS} must come with its share of rows.
  */
-export const FLAG_ROW_COUNT = 2 * (10 + 23 * 2 + 1) * 3 + 2 * 3 + 3;
+export const FLAG_ROW_COUNT = 2 * (10 + 27 * 2 + 1) * 3 + 2 * 3 + 3;
 
 /** The reads that stay open whatever follows them: the FIRST word is the read. */
 export const FLAG_PASSES: Array<[label: string, command: string]> = [
