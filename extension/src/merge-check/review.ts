@@ -59,30 +59,19 @@ function prompt(ticket: string, tree: MergedTree): string {
     `Your whole scope is ${range}. Read it with git diff ${range}; changed paths:\n${fenceText(tree.changed.join("\n"), 8_000)}`,
     `For each defect, write a NEW check file under ${CHECK_DIR}/ in this tree, never in a temporary directory, and never edit a tracked file. Each check is ONE self-contained file: no helper file of yours is carried along. Its command runs from the tree root. When the defect is present it prints a line starting with 'AssertionError: ' that names what was expected and what happened, and exits 1; without the defect it exits 0. Any other failure counts as a broken check and drops the finding. Exercise the behaviour; do not search the source for words. The driver runs the check three times on the merged tree and once on the base; only three assertion failures count as red.`,
     "For each finding, quote a promise of at least 20 characters verbatim in double quotes in the claim. A finding without such a quote is only logged. Quotes from the ticket, project documents, help comments and tests on the unchanged base count; a check that demands old behaviour the ticket asks to change is not a finding. The driver blocks only after three red merged runs and a quote found in one of those places.",
-    "TICKET: WRONG is an opinion and does not block by itself. It blocks only when its reason quotes two contradictory promises, one verbatim from the ticket and one from an unchanged base document, help comment or test; otherwise it is logged in detail.ticketWrong and any findings are judged as usual. End with one line per finding, then REVIEW: DONE as the last line:",
+    "If the ticket itself is wrong, add one line TICKET: WRONG | <reason>. That is an opinion: it blocks nothing, it is logged, and with a proven finding it sends the change back to its ticket. End with one line per finding, then REVIEW: DONE as the last line:",
     "FINDING: <CRITICAL|HIGH|MEDIUM|LOW> | <new check path> | <command> | <one-line claim>",
     "With no findings and no TICKET: WRONG, reply with REVIEW: DONE alone on its last line.",
   ].join("\n\n");
 }
 
-function ticketWrong(text: string): string | undefined | null {
-  const lines = text
+/** The reviewer's reason for calling the ticket wrong. An opinion in an odd layout is still only one. */
+function ticketWrong(text: string): string | undefined {
+  const reasons = text
     .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => l.startsWith("TICKET:"));
-  if (lines.length === 0) return undefined;
-  if (lines.length !== 1) return null;
-  const m = /^TICKET: WRONG \| (.+)$/.exec(lines[0] ?? "");
-  return m === null ? null : (m[1] ?? "").trim();
-}
-
-function substantiatedTicketWrong(hits: readonly PromiseHit[]): boolean {
-  const ticketQuotes = new Set(
-    hits.filter((hit) => hit.source === "ticket").map((hit) => hit.quote),
-  );
-  return hits.some(
-    (hit) => hit.source === "file" && [...ticketQuotes].some((quote) => quote !== hit.quote),
-  );
+    .map((l) => /^\s*TICKET:\s*WRONG\b[\s|:.-]*(.*)$/.exec(l)?.[1]?.trim())
+    .filter((r) => r !== undefined);
+  return reasons.length === 0 ? undefined : reasons.join(" ");
 }
 
 function row(finding: ProofFinding, verdict: ProofVerdict, promise?: PromiseHit) {
@@ -147,24 +136,6 @@ export async function provenReview(
         `review reply was unreadable after one re-ask: ${reply.why}`,
       );
     const wrong = ticketWrong(text);
-    if (wrong === null) return fact(started, "unavailable", "the ticket-wrong line was unreadable");
-    const wrongHits =
-      wrong === undefined
-        ? []
-        : await promiseHits({
-            cwd: source,
-            base: tree.baseSha,
-            merged: tree.mergedSha,
-            ticket: input.ticket,
-            claim: wrong,
-          });
-    const wrongProven = wrong !== undefined && substantiatedTicketWrong(wrongHits);
-    if (wrongProven)
-      return fact(started, "failed", `ticket: ${wrong}`, {
-        ticketWrong: wrong,
-        ticketWrongPromises: wrongHits,
-        ...(reasked ? { reask: true } : {}),
-      });
     const wrongDetail = wrong === undefined ? {} : { ticketWrong: wrong };
     let findings = reply.findings.map((f) => treeRelative(scratch, f));
     // A check that is no new file of the tree cannot be laid: the reviewer gets one chance to move it.

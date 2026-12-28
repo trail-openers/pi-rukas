@@ -26,7 +26,6 @@ const green = "echo ok\nexit 0\n";
 const ticket =
   "The program must preserve\nthe existing user workflow when saving. Saving must never lose user data.";
 const quote = '"The program must preserve the existing user workflow when saving."';
-const secondQuote = '"Saving must never lose user data."';
 const documentQuote = '"The base document promises stable saves."';
 const rows = (r: Fact, key: string) =>
   r.detail?.[key] as
@@ -304,23 +303,13 @@ try {
   }
 
   {
-    const reason = `Ticket says ${quote} but the base says ${documentQuote}`;
-    const f = fake(`TICKET: WRONG | ${reason}\nREVIEW: DONE`);
-    const r = await provenReview(input, tree, ctx, f.seams);
-    assert(
-      r.state === "failed" &&
-        r.why.startsWith("ticket: ") &&
-        (r.detail?.ticketWrongPromises as unknown[] | undefined)?.length === 2,
-      "two quoted promises, one ticket and one base, substantiate ticket-wrong",
+    const f = fake(
+      `TICKET: WRONG: ticket says ${quote}, the base says ${documentQuote}\nREVIEW: DONE`,
     );
-  }
-
-  {
-    const f = fake(`TICKET: WRONG | ${quote} and ${secondQuote}\nREVIEW: DONE`);
     const r = await provenReview(input, tree, ctx, f.seams);
     assert(
-      r.state === "ok" && r.detail?.ticketWrong !== undefined,
-      "two ticket quotes are not enough",
+      r.state === "ok" && String(r.detail?.ticketWrong).startsWith("ticket says"),
+      "quotes in an odd layout are still an opinion, logged",
     );
   }
 
