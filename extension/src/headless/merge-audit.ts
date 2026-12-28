@@ -86,11 +86,14 @@ export async function runMergeAuditVerb(
 
   if (parsed.bool.has("--report")) {
     try {
-      const mergePauseAt =
+      // A config nobody can read must not keep a fault from being filed.
+      const config =
         result.tip === undefined
-          ? DEFAULT_MERGE_PAUSE_AT
-          : ((await (seams.loadConfig ?? loadWorkConfig)(execp, ctx.repoRoot, result.tip))
-              .mergePauseAt ?? DEFAULT_MERGE_PAUSE_AT);
+          ? undefined
+          : await (seams.loadConfig ?? loadWorkConfig)(execp, ctx.repoRoot, result.tip).catch(
+              () => undefined,
+            );
+      const mergePauseAt = config?.mergePauseAt ?? DEFAULT_MERGE_PAUSE_AT;
       const forge = await (
         seams.resolveForge ?? (() => resolveCycleForge(ctx.repoRoot, { traceLabel: "merge-audit" }))
       )();

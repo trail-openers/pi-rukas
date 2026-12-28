@@ -103,6 +103,10 @@ class FakeForge {
     return this.issues;
   }
 
+  async labelCreate(): Promise<undefined> {
+    return undefined;
+  }
+
   async issueCreate(
     title: string,
     body: string,

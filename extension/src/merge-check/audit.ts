@@ -47,7 +47,7 @@ export interface AuditResult {
   report?: AuditReport;
 }
 
-export type AuditForge = Pick<Forge, "issueList" | "issueCreate">;
+export type AuditForge = Pick<Forge, "issueList" | "issueCreate" | "labelCreate">;
 type IssueReader = Pick<Forge, "issueList">;
 
 /** A branch or commit that git could not read; the verb reports this as unchecked. */
@@ -225,9 +225,10 @@ function labelled(issue: NormalizedIssue, name: string): boolean {
 async function issuesWith(
   forge: IssueReader | undefined,
   label: string,
+  state = "all",
 ): Promise<NormalizedIssue[]> {
   if (forge === undefined) throw new Error("the forge could not be resolved");
-  return (await forge.issueList({ state: "all", label })).filter((i) => labelled(i, label));
+  return (await forge.issueList({ state, label })).filter((i) => labelled(i, label));
 }
 
 /** Open pause issue, or an unreadable forge: merging is paused. Not wired into merging yet. */
@@ -235,7 +236,7 @@ export async function mergingPaused(
   forge: IssueReader | undefined,
 ): Promise<{ paused: boolean; why: string }> {
   try {
-    const open = (await issuesWith(forge, "merge-paused")).find((i) => i.state === "OPEN");
+    const open = (await issuesWith(forge, "merge-paused", "open")).find((i) => i.state === "OPEN");
     return open === undefined
       ? { paused: false, why: "no open merge-paused issue" }
       : { paused: true, why: `open merge-paused issue #${open.number}` };
@@ -245,7 +246,8 @@ export async function mergingPaused(
 }
 
 function oneLine(text: string): string {
-  return text.replace(/\s*\r?\n\s*/g, " ");
+  // No comment markers: a reviewer's words must not pass for the marker of another commit.
+  return text.replace(/\s*\r?\n\s*/g, " ").replace(/<!--|-->/g, "");
 }
 
 function openedAt(issue: NormalizedIssue): number {
@@ -284,13 +286,14 @@ export async function reportMergeFaults(
     }
     for (const [sha, facts] of byCommit) {
       const marker = `<!-- pi-rukas:merge-fault ${sha} -->`;
-      if (issues.some((issue) => issue.body.includes(marker))) {
+      if (issues.some((issue) => issue.body.trimEnd().endsWith(marker))) {
         duplicates.push(sha);
         continue;
       }
       const body = `commit ${sha}\n${facts
         .map((fact) => `${fact.name}: ${oneLine(fact.why)}`)
         .join("\n")}\n${marker}`;
+      await forge.labelCreate("merge-fault", "b60205");
       const issue = await forge.issueCreate(`merge-fault ${sha.slice(0, 12)}`, body, {
         labels: ["merge-fault"],
       });
@@ -301,6 +304,7 @@ export async function reportMergeFaults(
     const recent = recentFaultCount(issues, since, now) + created.length;
     const paused = pauses.some((issue) => issue.state === "OPEN");
     if (recent >= mergePauseAt && !paused) {
+      await forge.labelCreate("merge-paused", "b60205");
       const issue = await forge.issueCreate(
         "merge-paused",
         `Merging paused: ${recent} merge-fault issues were opened in the last 14 days.`,
