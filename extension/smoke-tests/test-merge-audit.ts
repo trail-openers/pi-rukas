@@ -103,8 +103,9 @@ class FakeForge {
     return this.issues;
   }
 
+  /** As GitLab answers for a label that is there: no reason to file nothing. */
   async labelCreate(): Promise<undefined> {
-    return undefined;
+    throw new Error("label already exists");
   }
 
   async issueCreate(
