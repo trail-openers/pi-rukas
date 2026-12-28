@@ -283,7 +283,7 @@ export function runLoop(
     cwd: REPO,
     encoding: "utf8",
     timeout: 240_000,
-    env: env({ ...extraEnv, ...armed }),
+    env: env({ PI_ENSEMBLE_VERIFY_TIMING_TOP_N: undefined, ...extraEnv, ...armed }), // lean-roster.sh sets it
   });
   return { status: r.status ?? -1, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
 }
