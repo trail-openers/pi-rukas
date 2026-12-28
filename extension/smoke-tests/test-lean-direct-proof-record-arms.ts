@@ -42,13 +42,15 @@ function clockAt(marker: string) {
   };
 }
 
-/** An exec that refuses the `n`th (1-based) `reset --hard` in the review's own scratch tree. */
+/** An exec that refuses the `n`th (1-based) time the review's scratch tree is made anew. */
 function refuseReset(n: number): ReviewDeps["exec"] {
   let seen = 0;
   return (cmd, o) => {
-    if ((o?.argv ?? []).includes("--hard") && /-proof-1$/.test(String(o?.cwd ?? ""))) {
+    const argv = o?.argv ?? [];
+    if (argv.includes("clone") && /-proof-1\.main$/.test(String(argv.at(-1)))) {
       seen++;
-      if (seen === n) return Promise.reject(new Error("reset refused by the row"));
+      // The first clone is the reviewer's own tree.
+      if (seen === n + 1) return Promise.reject(new Error("reset refused by the row"));
     }
     return execp(cmd, { ...(o ?? {}), env: { ...stepGitEnv(), ...(o?.env ?? {}) } });
   };
