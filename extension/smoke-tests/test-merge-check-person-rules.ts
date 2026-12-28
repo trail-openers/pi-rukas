@@ -31,13 +31,18 @@ put("src/secret.rs", "// one\n");
 git("add", "-A");
 git("commit", "-qm", "base");
 
-const CASES: readonly (readonly [file: string, text: string, rule: string | undefined])[] = [
+const CASES: readonly (readonly [file: string, text: string | null, rule: string | undefined])[] = [
   ["config/secrets/prod.yaml", "a: b\n", "credential-file"],
   ["settings/secrets.json", '{"a":2}\n', "credential-file"],
   ["src/secret.rs", "// two\n", undefined],
   ["db/migrate/001_drop_users.rb", "drop\n", "migration"],
   ["store/app.db", "two\n", "data-overwrite"],
+  ["store/app.db", null, "data-deletion"],
   ["src/cleanup.sql", "TRUNCATE users;\n", "sql-deletion"],
+  ["src/lower.sql", "truncate users\n", "sql-deletion"],
+  ["src/alter.sql", "alter table users drop email;\n", "sql-deletion"],
+  ["src/query.ts", 'run("TRUNCATE users, teams");\n', "sql-deletion"],
+  ["GNUmakefile", "lint:\n\texit 0\n", "verify-script"],
   ["src/schema.ts", "ALTER TABLE users DROP COLUMN email\n", "sql-deletion"],
   ["package.json", manifest("exit 0", "1"), "verify-script"],
   ["Makefile", "lint:\n\texit 0\n", "verify-script"],
@@ -46,7 +51,8 @@ const CASES: readonly (readonly [file: string, text: string, rule: string | unde
 ];
 for (const [i, [file, text, rule]] of CASES.entries()) {
   git("checkout", "-q", "-b", `case-${String(i)}`, "main");
-  put(file, text);
+  if (text === null) git("rm", "-q", file);
+  else put(file, text);
   git("add", "-A");
   git("commit", "-qm", "change");
   const head = `case-${String(i)}`;
@@ -56,7 +62,7 @@ for (const [i, [file, text, rule]] of CASES.entries()) {
   closeScratchTree(merged.tree);
   assert(
     rule === undefined ? fact.state === "ok" : fact.state === "hold" && fact.why.includes(rule),
-    `${file} (${text.trim().slice(0, 40)}): ${rule ?? "ok"} (${fact.state}: ${fact.why})`,
+    `${file} (${(text ?? "deleted").trim().slice(0, 40)}): ${rule ?? "ok"} (${fact.state}: ${fact.why})`,
   );
 }
 process.exit(exit);

@@ -14,6 +14,8 @@ interface Rule {
   why: string;
   path?: RegExp;
   added?: RegExp;
+  /** The files whose added lines count; every file when absent. */
+  addedIn?: RegExp;
   /** Reject only the matched target when it is temporary, a test, or an ordinary word. */
   allowTarget?: (value: string) => boolean;
   status?: "added" | "changed" | "deleted";
@@ -39,7 +41,7 @@ const RULES: readonly Rule[] = [
   {
     id: "data-deletion",
     why: "data deletion",
-    path: /(?:^|\/)(?:data|database|db|backups?)(?:\/|$)|\.(?:sql|sqlite3?|dump|bak)$/i,
+    path: /(?:^|\/)(?:data|database|db|backups?)(?:\/|$)|\.(?:sql|db|sqlite3?|dump|bak)$/i,
     status: "deleted",
     shippedOnly: true,
   },
@@ -82,7 +84,15 @@ const RULES: readonly Rule[] = [
     id: "sql-deletion",
     why: "destructive SQL",
     // In capitals only: without TABLE the word is ordinary prose.
-    added: /\bTRUNCATE\s+[\w."`]+\s*(?:;|CASCADE\b|RESTART\b)/,
+    added:
+      /\bTRUNCATE\s+(?:ONLY\s+)?["`]?[\w.]+["`]?(?:\s*,\s*["`]?[\w.]+["`]?)*\s*(?:[;"'`]|$|CASCADE\b|RESTART\b)/,
+    shippedOnly: true,
+  },
+  {
+    id: "sql-deletion",
+    why: "destructive SQL",
+    added: /\bTRUNCATE\b|\bALTER\s+TABLE\b.*\bDROP\b/i,
+    addedIn: /\.sql$/i,
     shippedOnly: true,
   },
   {
@@ -290,8 +300,10 @@ async function configuredVerifyScripts(tree: MergedTree): Promise<Set<string>> {
     for (const file of files)
       if (file.split("/").every((part) => text.includes(part))) scripts.add(file);
     // A runner's target is written in the runner's own file, not named in the command.
+    // A new one counts too: GNUmakefile is read before the Makefile that was there.
+    const all = [...files, ...tree.changed];
     const runs = (runner: RegExp, target: RegExp) => {
-      if (runner.test(text)) for (const file of files) if (target.test(file)) scripts.add(file);
+      if (runner.test(text)) for (const file of all) if (target.test(file)) scripts.add(file);
     };
     runs(/\bmake\b/, /(?:^|\/)(?:GNU)?[Mm]akefile$|\.mk$/);
     runs(/\bjust\b/, /(?:^|\/)\.?justfile$/i);
@@ -327,6 +339,7 @@ export async function personFact(tree: MergedTree): Promise<Fact> {
           hits.push({ path: change.path, rule: rule.id, why: rule.why });
         if (rule.added === undefined || (rule.shippedOnly === true && !shipped(change.path)))
           continue;
+        if (rule.addedIn?.test(change.path) === false) continue;
         for (const line of change.added) {
           const flags = rule.added.flags.includes("g") ? rule.added.flags : `${rule.added.flags}g`;
           for (const match of line.matchAll(new RegExp(rule.added.source, flags))) {
