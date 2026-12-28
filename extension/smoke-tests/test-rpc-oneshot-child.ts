@@ -19,6 +19,7 @@
  *   (4) the bound is the backstop: a child that never answers is still ended, and the
  *       run reports the timeout without claiming an exit the child never gave
  *   (5) a child that never started carries its spawn error and no status
+ *   (6) a long turn: an `agent_end` of 8 MB, which carries every message, still ends its child
  *
  * The pump is driven with `PassThrough` streams, so these rows are about the line rule
  * and the run, not about a process. The bytes the pump RETAINS past the stdout cap —
@@ -195,6 +196,19 @@ const { assert, failures } = makeAssert();
   assert(
     run.stderrTail === undefined && run.exit === undefined,
     `(5) and a silent child's row carries no empty stderr and no status nobody reported (${JSON.stringify(run)})`,
+  );
+}
+
+// ── (6) A LONG TURN'S ANSWER: ITS `agent_end` CARRIES EVERY MESSAGE ─────────
+{
+  const c = fakeChild();
+  const pump = attachAgentEndStdinClose(c.child);
+  const line = Buffer.from(`${agentEnd("read ".repeat(1_600_000))}\n`, "utf8");
+  for (let at = 0; at < line.length; at += 65_536) c.out.write(line.subarray(at, at + 65_536));
+  await drain();
+  assert(
+    pump.answered() && c.stdinEnded() && pump.rawStdout().length === line.length,
+    `(6) an answer line of ${String(line.length)} bytes ends its child and is kept whole`,
   );
 }
 
