@@ -227,10 +227,20 @@ try {
 
   {
     const f = fake(writeScript(good));
-    const r = await realRun(input, { ...tree, changed: ["README.md"] }, ctx, f.seams);
-    assert(r.state === "notNeeded" && f.cwds.length === 0, "text-only changes need no run");
+    const r = await realRun(
+      input,
+      { ...tree, changed: ["README.md", "a/tests/x.rs", "b/y.test.ts"] },
+      ctx,
+      f.seams,
+    );
+    assert(r.state === "notNeeded" && f.cwds.length === 0, "documents and tests need no run");
   }
-  for (const changed of ["requirements.txt", "agents/reviewer.md", "CMakeLists.txt"]) {
+  for (const changed of [
+    "requirements.txt",
+    "agents/reviewer.md",
+    "CMakeLists.txt",
+    "src/load-test-data.ts",
+  ]) {
     const f = fake(writeScript(good));
     const r = await realRun(input, { ...tree, changed: [changed] }, ctx, f.seams);
     assert(r.state === "ok" && f.cwds.length === 1, `${changed} is not a mere document`);

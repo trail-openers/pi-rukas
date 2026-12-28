@@ -47,17 +47,28 @@ function fact(
   };
 }
 
+/** Where the reviewer puts its check files, relative to the tree root. */
+const CHECK_DIR = "merge-check-proofs";
+
 function prompt(ticket: string, tree: MergedTree): string {
   const range = `${tree.baseSha}..${tree.mergedSha}`;
   return [
     "You are the one reviewer of this change. Do not fix anything; write checks for real defects.",
     `Ticket:\n${fenceText(ticket, 12_000)}`,
     `Your whole scope is ${range}. Read it with git diff ${range}; changed paths:\n${fenceText(tree.changed.join("\n"), 8_000)}`,
-    "For each defect, write a NEW check file in this scratch tree, never edit a tracked file. Its command must run from the tree root and fail on an assertion when the defect is present. The driver runs it three times on the merged tree and once on the base; only three assertion failures count as red.",
+    `For each defect, write a NEW check file under ${CHECK_DIR}/ in this tree, never in a temporary directory, and never edit a tracked file. Its command must run from the tree root and fail on an assertion when the defect is present. The driver runs it three times on the merged tree and once on the base; only three assertion failures count as red.`,
     "For each finding, quote a promise of at least 20 characters verbatim in double quotes in the claim. A finding without such a quote is only logged. Quotes from the ticket, project documents, help comments and tests on the unchanged base count; a check that demands old behaviour the ticket asks to change is not a finding. The driver blocks only after three red merged runs and a quote found in one of those places.",
     "TICKET: WRONG is an opinion and does not block by itself. It blocks only when its reason quotes two contradictory promises, one verbatim from the ticket and one from an unchanged base document, help comment or test; otherwise it is logged in detail.ticketWrong and any findings are judged as usual. End with one line per finding, then REVIEW: DONE as the last line:",
     "FINDING: <CRITICAL|HIGH|MEDIUM|LOW> | <new check path> | <command> | <one-line claim>",
     "With no findings and no TICKET: WRONG, reply with REVIEW: DONE alone on its last line.",
+  ].join("\n\n");
+}
+
+function moveChecksPrompt(scratch: string, strays: readonly string[]): string {
+  return [
+    `These check files are outside the tree and cannot be run:\n${fenceText(strays.join("\n"), 4_000)}`,
+    `Move each one to a new file under ${CHECK_DIR}/ in ${scratch}, make its command run from the tree root, and run it once there.`,
+    "Then repeat your whole final answer: every FINDING line with its new path and command, a TICKET line if you had one, and REVIEW: DONE as the last line.",
   ].join("\n\n");
 }
 
@@ -142,6 +153,19 @@ export async function provenReview(
         "unavailable",
         `review reply was unreadable after one re-ask: ${reply.why}`,
       );
+    // A check beside the tree can never be laid: the reviewer gets one chance to move it.
+    const strays = reply.findings
+      .map((f) => treeRelative(scratch, f).check)
+      .filter((rel) => path.isAbsolute(rel) || path.posix.normalize(rel).startsWith("../"));
+    if (strays.length > 0) {
+      const again = await session.continue(moveChecksPrompt(scratch, strays));
+      save("review-move-reply.txt", again.ok ? again.text : JSON.stringify(again));
+      const moved = again.ok ? parseProofReply(again.text) : undefined;
+      if (again.ok && moved?.ok) {
+        text = again.text;
+        reply = moved;
+      }
+    }
     const wrong = ticketWrong(text);
     if (wrong === null) return fact(started, "unavailable", "the ticket-wrong line was unreadable");
     const wrongHits =
@@ -179,7 +203,8 @@ export async function provenReview(
         [tree.mergedSha, tree.baseSha],
         path.posix.normalize(rel),
       );
-      if (!known && !insideGitDir(rel) && !path.isAbsolute(rel) && !layable(scratch, rel))
+      const inside = !path.isAbsolute(rel) && !path.posix.normalize(rel).startsWith("../");
+      if (!known && inside && !insideGitDir(rel) && !layable(scratch, rel))
         // The branch put a link in the way: dropping the finding would let the branch silence it.
         return fact(started, "unavailable", `a check could not be laid at ${rel}`);
       if (known || insideGitDir(rel)) checks.delete(rel);

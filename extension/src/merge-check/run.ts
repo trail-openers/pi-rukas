@@ -46,14 +46,18 @@ function fact(
   };
 }
 
-/** Documents a host never executes or reads as input: prompts and requirement lists elsewhere do count. */
-function textOnly(changed: readonly string[]): boolean {
-  const image = /\.(?:png|jpe?g|gif|svg|webp|bmp|avif|tiff?|ico)$/i;
-  const rootDoc = /^(?:README|CHANGELOG|CONTRIBUTING|SECURITY|LICENSE)(?:\.(?:md|txt|adoc))?$/i;
-  const docs = /^docs\/.+\.(?:md|adoc)$/i;
-  return changed.every(
-    (p) => (image.test(p) && p.startsWith("docs/")) || rootDoc.test(p) || docs.test(p),
-  );
+/**
+ * Files whose change leaves nothing to run: documents a host never reads as input (prompts and
+ * requirement lists elsewhere do count), and test files, which the full check has just run for real.
+ */
+function nothingToRun(changed: readonly string[]): boolean {
+  const kinds = [
+    /^docs\/.+\.(?:md|adoc|png|jpe?g|gif|svg|webp|bmp|avif|tiff?|ico)$/i,
+    /^(?:README|CHANGELOG|CONTRIBUTING|SECURITY|LICENSE)(?:\.(?:md|txt|adoc))?$/i,
+    /[._](?:test|spec)\.(?:[cm]?[jt]sx?|rs|py|go|sh)$/i,
+    /(?:^|\/)(?:tests|__tests__)\/.+\.(?:[cm]?[jt]sx?|rs|py|go)$/i,
+  ];
+  return changed.every((file) => kinds.some((kind) => kind.test(file)));
 }
 
 function prompt(ticket: string, diff: string, tree: MergedTree): string {
@@ -320,8 +324,8 @@ export async function realRun(
   seams: ChildSeams = {},
 ): Promise<Fact> {
   const started = Date.now();
-  if (textOnly(tree.changed))
-    return fact(started, "notNeeded", "only documentation or images changed");
+  if (nothingToRun(tree.changed))
+    return fact(started, "notNeeded", "only documents, images or tests changed");
   const source = tree.scratchRepo;
   const scratch = mkdtempSync(path.join(tmpdir(), "merge-check-run-"));
   let baseScratch: string | undefined;

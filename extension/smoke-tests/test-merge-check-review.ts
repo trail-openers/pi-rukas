@@ -152,13 +152,21 @@ try {
     );
     assert(!(await exists(marker)), "the child's git config runs nothing");
   }
+  await fs.symlink(".git", path.join(repo, "link"));
+  assert(!layable(repo, "link/config"), "a link into the git dir carries no check");
+  assert(!layable(repo, "app.js"), "an existing file is not replaced");
+  assert(layable(repo, "new/deep/check.sh"), "a new file is laid");
+  await fs.rm(path.join(repo, "link"));
 
   {
-    await fs.symlink(".git", path.join(repo, "link"));
-    assert(!layable(repo, "link/config"), "a link into the git dir carries no check");
-    assert(!layable(repo, "app.js"), "an existing file is not replaced");
-    assert(layable(repo, "new/deep/check.sh"), "a new file is laid");
-    await fs.rm(path.join(repo, "link"));
+    // A check left in a temporary directory is moved into the tree once, then judged.
+    const f = fake(
+      `FINDING: HIGH | /tmp/elsewhere/check.sh | bash /tmp/elsewhere/check.sh | broke ${quote}\nREVIEW: DONE`,
+      regression,
+      finding(`broke ${quote}`),
+    );
+    const r = await provenReview(input, tree, ctx, f.seams);
+    assert(r.state === "failed" && f.asks() === 1, `a moved check is judged (got ${r.state})`);
   }
 
   {
@@ -169,7 +177,12 @@ try {
     git(repo, "commit", "-qm", "link");
     const linked = git(repo, "rev-parse", "HEAD");
     const f = fake("FINDING: HIGH | proofs/check.sh | bash proofs/check.sh | broke\nREVIEW: DONE");
-    const r = await provenReview(input, { ...tree, mergedSha: linked, headSha: linked }, ctx, f.seams);
+    const r = await provenReview(
+      input,
+      { ...tree, mergedSha: linked, headSha: linked },
+      ctx,
+      f.seams,
+    );
     assert(r.state === "unavailable", `a linked check path is no clean review (got ${r.state})`);
     git(repo, "checkout", "-q", "-");
   }
