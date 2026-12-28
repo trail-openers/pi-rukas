@@ -20,6 +20,7 @@ import type { ReviewDeps } from "./lean/review-args.ts";
 import { gitQuiet } from "./lean/specify-reset.ts";
 import { specifyWorktreePath } from "./lean/specify-tree.ts";
 import { traceWarn } from "./trace.ts";
+import { linkShareableDeps } from "./worktree-provision.ts";
 import { worktreePath } from "./worktree.ts";
 
 /** Every ref of the run repo, origin's heads, and the run worktree's HEAD: name -> object. */
@@ -116,34 +117,47 @@ export function refsMoved(
     : `a ref of the run repo moved (${list(changed.filter((k) => !inHead(k)))})`;
 }
 
+/** The private clone a scratch tree is a worktree of. */
+const mainOf = (dir: string): string => `${dir}.main`;
+
 /**
- * Make (or remake) a scratch tree at `dir`: a shared local clone of the run repo detached at `ref`,
- * its `origin` removed, provisioned the way the review fixer's tree is (`provisionWorktree`: the
- * project's linked dependencies) so a check that imports the project can resolve it. `false` when git
- * could not make it.
+ * Make (or remake) a scratch tree at `dir`: a worktree, detached at `ref`, of a shared local clone of
+ * `from` that nothing else uses, its `origin` removed. The clone carries links to the dependencies of
+ * `setupRoot`, because a project's `.pi/worktree-setup` finds them in the checkout its worktree belongs
+ * to; the tree itself is provisioned like the review fixer's (`provisionWorktree`), so a check that
+ * imports the project can resolve it. `false` when git could not make it.
  */
 export async function openScratch(
   deps: Pick<ReviewDeps, "exec">,
-  repoRoot: string,
+  from: string,
   dir: string,
   ref: string,
+  setupRoot: string = from,
 ): Promise<boolean> {
-  rmSync(dir, { recursive: true, force: true });
+  closeScratch(dir);
+  const main = mainOf(dir);
   const steps: [string, string[]][] = [
-    [repoRoot, ["clone", "-q", "--shared", "--no-checkout", repoRoot, dir]],
-    [dir, ["checkout", "-q", "--detach", ref]],
-    [dir, ["remote", "remove", "origin"]],
+    [from, ["clone", "-q", "--shared", "--no-checkout", from, main]],
+    [main, ["checkout", "-q", "--detach", ref]],
+    [main, ["remote", "remove", "origin"]],
+    [main, ["worktree", "add", "-q", "--detach", dir, ref]],
   ];
   for (const [cwd, argv] of steps)
-    if ((await gitQuiet(deps.exec, cwd, argv)) === undefined) return false;
-  const provision = await provisionWorktree(deps.exec, repoRoot, dir);
-  if (provision.problem !== undefined) traceWarn(`lean proof review: ${provision.problem}`);
+    if ((await gitQuiet(deps.exec, cwd, argv)) === undefined) {
+      traceWarn(`scratch tree: git ${argv[0] ?? ""} failed at ${ref}`);
+      return false;
+    }
+  const links = await linkShareableDeps(deps.exec, setupRoot, main);
+  const setup = await provisionWorktree(deps.exec, setupRoot, dir);
+  for (const { problem } of [links, setup])
+    if (problem !== undefined) traceWarn(`scratch tree: ${problem}`);
   return true;
 }
 
-/** Remove a scratch tree; it is a plain directory, registered nowhere. */
+/** Remove a scratch tree and its private clone; neither is registered anywhere else. */
 export function closeScratch(dir: string): void {
   rmSync(dir, { recursive: true, force: true });
+  rmSync(mainOf(dir), { recursive: true, force: true });
 }
 
 /** The named check files' bytes, read only where each is a regular file inside `root`. */
@@ -156,11 +170,11 @@ export function readChecks(root: string, rels: readonly string[]): Map<string, B
 }
 
 /**
- * Put `wt` at `ref` exactly as committed — reset, then `git clean -fdx`, so nothing the reviewer
- * left (an untracked helper, a conftest, an ignored build output) shapes a run — re-provision what
- * the clean removed, and lay the named checks back. A check is written only where its directory
+ * Open `wt` anew at `ref` and lay the named checks in it. Nothing the reviewer left (an untracked
+ * helper, a conftest, an ignored build output) shapes a run, and git never runs in a tree a child
+ * could write to: its git dir may name programs. A check is written only where its directory
  * resolves inside the tree, so a provisioned link cannot carry a write out of it. `false` when git
- * could not put the tree back.
+ * could not make the tree.
  */
 export async function layChecks(
   deps: ReviewDeps,
@@ -169,10 +183,7 @@ export async function layChecks(
   ref: string,
   checks: ReadonlyMap<string, Buffer>,
 ): Promise<boolean> {
-  if ((await gitQuiet(deps.exec, wt, ["reset", "-q", "--hard", ref])) === undefined) return false;
-  if ((await gitQuiet(deps.exec, wt, ["clean", "-q", "-fdx"])) === undefined) return false;
-  const provision = await provisionWorktree(deps.exec, repoRoot, wt);
-  if (provision.problem !== undefined) traceWarn(`lean proof review: ${provision.problem}`);
+  if (!(await openScratch(deps, repoRoot, wt, ref))) return false;
   const top = realpathSync(wt);
   for (const [rel, bytes] of checks) {
     const abs = path.resolve(wt, rel);
@@ -214,7 +225,7 @@ export async function sweepScratch(
   stamp: number,
 ): Promise<void> {
   const parent = path.dirname(worktreePath(repoRoot, "x"));
-  const shape = new RegExp(`^lean-${String(issue)}-proof-(\\d+)(?:-base)?$`);
+  const shape = new RegExp(`^lean-${String(issue)}-proof-(\\d+)(?:-base)?(?:\\.main)?$`);
   let names: string[];
   try {
     names = readdirSync(parent);

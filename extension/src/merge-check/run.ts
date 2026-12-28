@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { execp } from "../exec.ts";
 import type { VerbContext } from "../headless/verb.ts";
-import { proofCheckEnv } from "../lean-direct-proof-review-checks.ts";
+import { insideGitDir, proofCheckEnv } from "../lean-direct-proof-review-checks.ts";
 import {
   closeScratch,
   layChecks,
@@ -15,7 +15,7 @@ import {
 import { NO_HOOKS } from "../lean/submodule-reads.ts";
 import { fenceText } from "../lean/text-fence.ts";
 import { type ChildSeams, type ChildSession, dispatchChild } from "./child.ts";
-import { proofDeps as deps, insideGitDir, layable, trustSetup } from "./deps.ts";
+import { proofDeps as deps, layable, trustSetup } from "./deps.ts";
 import { saveEvidence } from "./evidence.ts";
 import type { Fact, FactState, MergeCheckInput, MergedTree } from "./types.ts";
 

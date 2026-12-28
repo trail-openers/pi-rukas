@@ -331,6 +331,9 @@ export const ROOTED_CHECK =
 export type PathRule = "absolute" | "missing" | "outside" | "tracked";
 export type PathRefusal = { rule: PathRule; why: string };
 
+/** A child may name any path; one inside a git dir would let its bytes configure the driver's git. */
+export const insideGitDir = (rel: string): boolean => /(?:^|[\\/])\.git(?:[\\/]|$)/i.test(rel);
+
 /** Which rule refuses `rel` as a check file inside `root`, or `undefined` when it is one. */
 export function checkPathRule(root: string, rel: string): PathRefusal | undefined {
   if (path.isAbsolute(rel))
@@ -342,6 +345,8 @@ export function checkPathRule(root: string, rel: string): PathRefusal | undefine
   const top = realpathSync(root);
   if (real !== top && !real.startsWith(`${top}${path.sep}`))
     return { rule: "outside", why: "the check path leaves the scratch tree" };
+  if (insideGitDir(path.relative(top, real)))
+    return { rule: "outside", why: "the check path is git's own" };
   return undefined;
 }
 

@@ -77,7 +77,9 @@ try {
     session("FIX: DONE", async (cwd) => {
       sawProof = (await fs.readFile(path.join(cwd, CHECK), "utf8")) === proof;
       await fs.writeFile(path.join(cwd, "app.txt"), "better\n");
-      await fs.writeFile(path.join(cwd, ".git", "hooks", "pre-commit"), "exit 1\n");
+      const hooks = path.join(`${cwd}.main`, ".git", "hooks");
+      await fs.mkdir(hooks, { recursive: true });
+      await fs.writeFile(path.join(hooks, "pre-commit"), "exit 1\n", { mode: 0o755 });
     }),
   );
   assert(fixed.state === "fixed" && sawProof, "the session gets the proof and its change is kept");

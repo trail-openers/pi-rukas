@@ -3,9 +3,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { execp } from "../exec.ts";
-import { closeScratch } from "../lean-direct-proof-review-tree.ts";
-import { provisionWorktree } from "../lean-project-provision.ts";
-import { traceWarn } from "../trace.ts";
+import { closeScratch, openScratch } from "../lean-direct-proof-review-tree.ts";
 import type { Fact, MergeCheckInput, MergedTree } from "./types.ts";
 
 export interface MergedTreeResult {
@@ -76,18 +74,8 @@ export async function openScratchTree(
   const scratchRepo = path.join(root, "repo");
   let opened = false;
   try {
-    await git(tree.scratchRepo, [
-      "clone",
-      "--quiet",
-      "--shared",
-      "--no-checkout",
-      tree.scratchRepo,
-      scratchRepo,
-    ]);
-    await git(scratchRepo, ["checkout", "--quiet", "--detach", at]);
-    await git(scratchRepo, ["remote", "remove", "origin"]);
-    const provision = await provisionWorktree(execp, repoRoot, scratchRepo);
-    if (provision.problem !== undefined) traceWarn(`merge-check: ${provision.problem}`);
+    if (!(await openScratch({ exec: execp }, tree.scratchRepo, scratchRepo, at, repoRoot)))
+      throw new Error("could not open a scratch tree");
     scratchRoots.set(scratchRepo, root);
     opened = true;
     return { ...tree, scratchRepo, mergedSha: at };

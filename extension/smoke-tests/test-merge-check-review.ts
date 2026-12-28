@@ -136,9 +136,9 @@ try {
   {
     // The reviewer names its own git config as a check: its bytes must never reach a driver's clone.
     const marker = path.join(root, "driver-ran-child-config");
-    const f = fake(
-      'FINDING: HIGH | .git/config | bash .git/config | "The base document promises stable saves." broke\nREVIEW: DONE',
-    );
+    const own =
+      'FINDING: HIGH | .git | bash .git | "The base document promises stable saves." broke\nREVIEW: DONE';
+    const f = fake(own, undefined, own);
     const spawn = f.seams.spawn;
     f.seams.spawn = async (spec, opts) => {
       git(spec.cwd, "config", "core.fsmonitor", `touch ${marker}; false`);
@@ -147,7 +147,7 @@ try {
     };
     const r = await provenReview(input, tree, ctx, f.seams);
     assert(
-      r.state === "ok" && String(rows(r, "logged")?.[0]?.why).includes("not a new file"),
+      r.state === "ok" && String(rows(r, "logged")?.[0]?.why).includes("git's own"),
       "a check inside the git dir is refused and never laid",
     );
     assert(!(await exists(marker)), "the child's git config runs nothing");
