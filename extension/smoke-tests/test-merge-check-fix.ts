@@ -131,6 +131,22 @@ try {
   );
   const still = await recheck(head, base, quiet);
   assert(still.fact.state === "failed", "a proof that is still red blocks again");
+  // The reviewer does not know the names of the earlier proofs, so it may pick one of them for a new fault.
+  const reused = await recheck(
+    fixed.sha,
+    fixed.from,
+    session(
+      `FINDING: HIGH | ${CHECK} | bash ${CHECK} new | ${claim}\nREVIEW: DONE`,
+      async (cwd) => {
+        await fs.mkdir(path.join(cwd, "merge-check-proofs"));
+        await fs.writeFile(path.join(cwd, CHECK), "exit 1\n");
+      },
+    ),
+  );
+  assert(
+    reused.fact.state === "unavailable",
+    "a new finding on an earlier proof's path is no pass",
+  );
   const other = await recheck(head, base, quiet, fixed.sha);
   assert(other.fact.state === "unavailable", "a head without the recorded fix is not re-checked");
   const weakened = await recheck(

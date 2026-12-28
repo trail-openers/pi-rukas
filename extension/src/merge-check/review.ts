@@ -57,8 +57,6 @@ function fact(
   };
 }
 
-/** Where the reviewer puts its check files, relative to the tree root. */
-
 /** Every finding's check is run, so their number is what bounds the time a review may take. */
 const MAX_FINDINGS = 24;
 
@@ -211,11 +209,13 @@ export async function provenReview(
     let findings = found.map((f) => treeRelative(scratch, f));
     // A check that is no new file of the tree cannot be laid: the reviewer gets one chance to move it.
     // The answer can change only the refused findings' path and command (`readAnswer`).
+    const earlier = (prior?.findings ?? []).map((p) => p.finding);
+    const taken = new Set(earlier.map((f) => file(f.check)));
     const misplaced = new Map<ProofFinding, PathRefusal>();
     for (const f of findings) {
       const known = await trackedAt(deps, source, [tree.mergedSha, tree.baseSha], f.check);
       const gone = reported.has(file(f.check)) ? undefined : checkPathRule(scratch, f.check);
-      const refusal = known ? TRACKED : gone;
+      const refusal = known || taken.has(file(f.check)) ? TRACKED : gone;
       if (refusal !== undefined) misplaced.set(f, refusal);
     }
     if (misplaced.size > 0) {
@@ -245,9 +245,8 @@ export async function provenReview(
       ...[...moved].map(([rel, bytes]) => [file(rel), bytes] as const),
     ])
       if (!contents.has(at)) contents.set(at, bytes);
-    const earlier = (prior?.findings ?? []).map((p) => p.finding);
-    const taken = new Set(earlier.map((f) => file(f.check)));
-    findings = [...earlier, ...findings.filter((f) => !taken.has(file(f.check)))];
+    const unjudged = findings.filter((f) => taken.has(file(f.check)));
+    findings = [...earlier, ...findings.filter((f) => !unjudged.includes(f))];
     const checks = new Map<string, Buffer>();
     for (const { check } of findings) {
       const bytes = contents.get(file(check));
@@ -382,6 +381,13 @@ export async function provenReview(
         started,
         "failed",
         `review: ${blocking[0]?.finding.claim ?? "a finding blocked"}`,
+        detail,
+      );
+    if (unjudged.length > 0)
+      return fact(
+        started,
+        "unavailable",
+        `a new finding has the path of an earlier proof: ${unjudged[0]?.claim ?? ""}`,
         detail,
       );
     if (!lookedTwice)
