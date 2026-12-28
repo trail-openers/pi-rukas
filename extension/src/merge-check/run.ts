@@ -66,7 +66,7 @@ function prompt(ticket: string, diff: string, tree: MergedTree): string {
     `Ticket:\n${fenceText(ticket, 12_000)}`,
     `Range: ${tree.baseSha}..${tree.mergedSha}. Changed paths:\n${fenceText(tree.changed.join("\n"), 8_000)}`,
     `Read the complete diff with git diff ${tree.baseSha}..${tree.mergedSha}. Diff supplied here:\n${fenceText(diff, 30_000)}`,
-    "Run the real built program, tool, image or service that the change touches, the way a user or host would, and check what the ticket promises. When it needs an instance or a configuration, create one through the project's own setup with values of your own: that is real. Never use a fake, stub or mock path or a project unit test. PATH may name real project tools, but do not put an executable of your own on PATH. Do not edit tracked files.",
+    "Run the real built program, tool, image or service that the change touches, the way a user or host would, and check what the ticket promises. When it needs an instance or a configuration, let the project's own setup command create it, with values of your own; never write a program that stands in for one of the project's or the host's. Never use a fake, stub or mock path or a project unit test. PATH may name real project tools, but do not put an executable of your own on PATH. Do not edit tracked files.",
     "Print what was observed. Exit non-zero when the behaviour is wrong. NONE is an honest answer when the real thing cannot run here.",
     "End with exactly one line: RUN: <relative script path> | <what it runs>, or RUN: NONE | <why it cannot be run here>.",
   ].join("\n\n");
