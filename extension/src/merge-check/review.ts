@@ -175,10 +175,11 @@ export async function provenReview(
     save("review-prompt.txt", brief);
     // A check counts as it was when its finding was first reported: a later turn cannot rewrite it.
     const reported = new Map<string, Buffer>();
+    const plain = path.posix.normalize;
     const keep = (some: readonly ProofFinding[]) => {
       const rels = some.map((f) => treeRelative(scratch, f).check);
       for (const [rel, bytes] of readChecks(scratch, rels))
-        if (!reported.has(rel)) reported.set(rel, bytes);
+        if (!reported.has(plain(rel))) reported.set(plain(rel), bytes);
     };
     session = await dispatchChild(brief, scratch, input.repoRoot, seams);
     save("review-reply.txt", session.result.text ?? "");
@@ -213,7 +214,7 @@ export async function provenReview(
     const misplaced = new Map<ProofFinding, PathRefusal>();
     for (const f of findings) {
       const known = await trackedAt(deps, source, [tree.mergedSha, tree.baseSha], f.check);
-      const gone = reported.has(f.check) ? undefined : checkPathRule(scratch, f.check);
+      const gone = reported.has(plain(f.check)) ? undefined : checkPathRule(scratch, f.check);
       const refusal = known ? TRACKED : gone;
       if (refusal !== undefined) misplaced.set(f, refusal);
     }
@@ -237,7 +238,7 @@ export async function provenReview(
       findings.map((f) => f.check),
     );
     for (const { check } of findings) {
-      const bytes = reported.get(check);
+      const bytes = reported.get(plain(check));
       if (bytes !== undefined) checks.set(check, bytes);
     }
     // The first round's proofs come first and keep their paths; the reviewer cannot replace one.

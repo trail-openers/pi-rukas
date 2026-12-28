@@ -208,6 +208,19 @@ try {
   }
 
   {
+    // Nor under another spelling of its path.
+    const second = finding("harmless").replaceAll("check.sh", "./check.sh");
+    const f = fake(finding(`broke ${quote}`), regression, undefined, second);
+    const go = f.seams.continueSession as NonNullable<ChildSeams["continueSession"]>;
+    f.seams.continueSession = async (o) => {
+      await fs.writeFile(path.join(f.cwds[0] ?? "", "check.sh"), "echo ok\nexit 0\n");
+      return await go(o);
+    };
+    const r = await provenReview(input, tree, ctx, f.seams);
+    assert(r.state === "failed", `one check, however it is spelled (got ${r.state})`);
+  }
+
+  {
     // A check put into a tracked file is asked for as a new one, not dropped.
     const f = fake(
       finding(`broke ${quote}`).replaceAll("check.sh", "app.js"),
