@@ -1,13 +1,12 @@
 /** The one fix round: proven faults go to one session, and its change becomes one commit. */
 import { copyFileSync, existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { execp } from "../exec.ts";
 import type { VerbContext } from "../headless/verb.ts";
 import type { ProofFinding } from "../lean-direct-proof-review-checks.ts";
 import { NO_HOOKS } from "../lean/submodule-reads.ts";
 import { fenceText } from "../lean/text-fence.ts";
 import { type ChildSeams, type ChildSession, dispatchChild } from "./child.ts";
-import { layable } from "./deps.ts";
+import { CHECK_DIR, layable } from "./deps.ts";
 import { saveEvidence } from "./evidence.ts";
 import { closeScratchTree, git, makeMergedTree, openScratchTree } from "./merge.ts";
 import type { Fact, MergeCheckInput, MergedTree, PriorRound } from "./types.ts";
@@ -51,7 +50,8 @@ export function priorRound(dir: string): PriorRound {
     throw new Error(`no finished fix in ${dir}`);
   const facts = recordedFacts(dir);
   // Without a finished first review nobody has looked at the whole change, and the second sees the fix alone.
-  if (!["ok", "failed"].includes(facts.get("review")?.state ?? ""))
+  const review = facts.get("review");
+  if (!["ok", "failed"].includes(review?.state ?? "") || review?.detail?.secondLook !== undefined)
     throw new Error("the first review was never finished");
   const findings = provenFindings(dir, facts);
   if (facts.get("review")?.state === "failed" && findings.length === 0)
@@ -78,24 +78,22 @@ async function commitFix(clean: string, child: string, checks: readonly string[]
       `--work-tree=${child}`,
       ...args,
     ]);
-  await at("add", "-A", "--", ".", ...checks.map((check) => `:(exclude,literal)${check}`));
+  await at(
+    "add",
+    "-A",
+    "--",
+    ".",
+    ...[...checks, CHECK_DIR].map((rel) => `:(exclude,literal)${rel}`),
+  );
   const staged = (await at("diff", "--cached", "--raw", "--no-renames", from)).stdout;
   if (staged.trim() === "") return undefined;
   if (/^:\d+ (?:160000|120000) /m.test(staged))
     throw new Error("the fix adds or changes a link or a submodule");
   const treeOid = (await at("write-tree")).stdout.trim();
-  const who = { NAME: "merge-check", EMAIL: "merge-check@invalid" };
-  const { stdout } = await execp("git", {
-    argv: ["commit-tree", treeOid, "-p", from, "-m", "fix: proven faults from the merge check"],
-    cwd: clean,
-    env: {
-      ...process.env,
-      GIT_AUTHOR_NAME: who.NAME,
-      GIT_AUTHOR_EMAIL: who.EMAIL,
-      GIT_COMMITTER_NAME: who.NAME,
-      GIT_COMMITTER_EMAIL: who.EMAIL,
-    },
-  });
+  const { stdout } = await git(clean, [
+    ...["-c", "user.name=merge-check", "-c", "user.email=merge-check@invalid"],
+    ...["commit-tree", treeOid, "-p", from, "-m", "fix: proven faults from the merge check"],
+  ]);
   return stdout.trim();
 }
 

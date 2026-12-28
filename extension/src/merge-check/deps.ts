@@ -3,6 +3,9 @@ import path from "node:path";
 import { execp } from "../exec.ts";
 import type { ReviewDeps } from "../lean/review-args.ts";
 
+/** Where a reviewer puts its checks; nothing below it belongs to a change. */
+export const CHECK_DIR = "merge-check-proofs";
+
 // The proof helpers read only exec here; the remaining ReviewDeps belong to a lean run.
 export const proofDeps = { exec: execp } as ReviewDeps;
 

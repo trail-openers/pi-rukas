@@ -11,6 +11,7 @@ import {
   checkPathRule,
   parseProofReply,
   proofCheckEnv,
+  proofReplyEvidence,
   treeRelative,
 } from "../lean-direct-proof-review-checks.ts";
 import { judgeFindings } from "../lean-direct-proof-review-judge.ts";
@@ -25,7 +26,7 @@ import {
 } from "../lean-direct-proof-review-tree.ts";
 import { fenceText } from "../lean/text-fence.ts";
 import { type ChildSeams, type ChildSession, dispatchChild } from "./child.ts";
-import { proofDeps as deps, insideGitDir, layable, trustSetup } from "./deps.ts";
+import { CHECK_DIR, proofDeps as deps, insideGitDir, layable, trustSetup } from "./deps.ts";
 import { saveEvidence } from "./evidence.ts";
 import { git } from "./merge.ts";
 import { type PromiseHit, promiseHits } from "./promise.ts";
@@ -51,7 +52,6 @@ function fact(
 }
 
 /** Where the reviewer puts its check files, relative to the tree root. */
-const CHECK_DIR = "merge-check-proofs";
 
 /** Every finding's check is run, so their number is what bounds the time a review may take. */
 const MAX_FINDINGS = 24;
@@ -114,6 +114,30 @@ function row(index: number, finding: ProofFinding, verdict: ProofVerdict, promis
   };
 }
 
+/** The findings of one reply. An unreadable one is asked for once more, and that answer may not drop a finding. */
+async function readFindings(
+  session: ChildSession,
+  text: string,
+  name: string,
+  save: (name: string, data: string) => void,
+): Promise<{ findings: ProofFinding[]; text: string; reasked: boolean } | { unread: string }> {
+  const reply = parseProofReply(text);
+  if (reply.ok) return { findings: reply.findings, text, reasked: false };
+  save(`${name}-reask-prompt.txt`, PROOF_REASK_PROMPT);
+  const again = await session.continue(PROOF_REASK_PROMPT);
+  save(`${name}-reask-reply.txt`, again.ok ? again.text : JSON.stringify(again));
+  if (!again.ok) return { unread: `re-ask failed: ${again.reason}` };
+  const answer = parseProofReply(again.text);
+  if (!answer.ok) return { unread: `still after one re-ask: ${answer.why}` };
+  // What the reply already wrote in the right form stands as written, and the answer may only add to it.
+  const { valid, shaped } = proofReplyEvidence(text);
+  const named = new Set(valid.map((f) => f.check));
+  const findings = [...valid, ...answer.findings.filter((f) => !named.has(f.check))];
+  return findings.length < shaped
+    ? { unread: `${String(shaped)} findings became ${String(findings.length)} in the re-ask` }
+    : { findings, text: `${text}\n${again.text}`, reasked: true };
+}
+
 export async function provenReview(
   input: MergeCheckInput,
   tree: MergedTree,
@@ -143,45 +167,24 @@ export async function provenReview(
     session = await dispatchChild(brief, scratch, input.repoRoot, seams);
     save("review-reply.txt", session.result.text ?? "");
     if (!session.result.ok) return fact(started, "unavailable", "the review child failed");
-    let text = session.result.text ?? "";
-    let reply = parseProofReply(text);
-    let reasked = false;
-    if (!reply.ok) {
-      reasked = true;
-      save("review-reask-prompt.txt", PROOF_REASK_PROMPT);
-      const again = await session.continue(PROOF_REASK_PROMPT);
-      save("review-reask-reply.txt", again.ok ? again.text : JSON.stringify(again));
-      if (!again.ok)
-        return fact(
-          started,
-          "unavailable",
-          `review reply was unreadable; re-ask failed: ${again.reason}`,
-        );
-      text = again.text;
-      reply = parseProofReply(text);
-    }
-    if (!reply.ok)
-      return fact(
-        started,
-        "unavailable",
-        `review reply was unreadable after one re-ask: ${reply.why}`,
-      );
-    let found = reply.findings;
+    const first = await readFindings(session, session.result.text ?? "", "review", save);
+    if (!("findings" in first))
+      return fact(started, "unavailable", `review reply was unreadable: ${first.unread}`);
+    const { reasked } = first;
+    let { text, findings: found } = first;
     let lookedTwice = true;
     if (prior === undefined) {
       // The first look stops early: on past changes it missed faults that the same reviewer found when asked on.
-      let more = await session.continue(SECOND_LOOK);
+      const more = await session.continue(SECOND_LOOK);
       save("review-second-reply.txt", more.ok ? more.text : JSON.stringify(more));
-      if (more.ok && !parseProofReply(more.text).ok) {
-        more = await session.continue(PROOF_REASK_PROMPT);
-        save("review-second-reask-reply.txt", more.ok ? more.text : JSON.stringify(more));
-      }
-      const second = more.ok ? parseProofReply(more.text) : undefined;
-      lookedTwice = second?.ok === true;
-      if (second?.ok) {
+      const second = more.ok
+        ? await readFindings(session, more.text, "review-second", save)
+        : { unread: more.reason };
+      lookedTwice = "findings" in second;
+      if ("findings" in second) {
         const seen = new Set(found.map((f) => f.check));
         found = [...found, ...second.findings.filter((f) => !seen.has(f.check))];
-        text = `${text}\n${more.ok ? more.text : ""}`;
+        text = `${text}\n${second.text}`;
       }
     }
     if (found.length > MAX_FINDINGS)
@@ -271,10 +274,15 @@ export async function provenReview(
           evidence,
         })
       ).judged;
-    // Each finding gets the tree put back first: what one check leaves behind must not decide the next.
+    // Each finding gets a new clone: neither files nor git settings one check leaves may reach the next.
     const judge = async (some: readonly ProofFinding[]) => {
       const verdicts: Awaited<ReturnType<typeof judgeOne>> = [];
-      for (const finding of some) verdicts.push(...(await judgeOne(finding)));
+      for (const finding of some) {
+        closeScratch(scratch);
+        if (!(await openScratch(deps, source, scratch, tree.mergedSha)))
+          throw new Error("could not open a fresh tree for a check");
+        verdicts.push(...(await judgeOne(finding)));
+      }
       return verdicts;
     };
     // An earlier proof was red three times, so it has to pass as often; one call stops at the first pass.
@@ -338,6 +346,7 @@ export async function provenReview(
             blocking: blocking.map((r) => row(r.index, r.finding, r.verdict, r.promise)),
           }),
       ...(reasked ? { reask: true } : {}),
+      ...(lookedTwice ? {} : { secondLook: "failed" }),
     };
     if (blocking.length > 0)
       return fact(

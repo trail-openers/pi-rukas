@@ -177,6 +177,15 @@ try {
     refused = String(err);
   }
   assert(refused.includes("never finished"), "a fix without a finished first review is refused");
+  const half = await evidence("half", { secondLook: "failed" });
+  await fs.copyFile(path.join(dir, "fix.json"), path.join(half, "fix.json"));
+  let halfRefused = "";
+  try {
+    priorRound(half);
+  } catch (err) {
+    halfRefused = String(err);
+  }
+  assert(halfRefused.includes("never finished"), "nor one whose second look gave no answer");
   const wrong = await evidence("ticket", { ticketWrong: "it asks for the opposite" });
   const back = await fixRound(input, wrong, ctx, none);
   assert(

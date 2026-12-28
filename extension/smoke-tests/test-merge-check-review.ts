@@ -195,6 +195,18 @@ try {
   }
 
   {
+    // Asked to restate a second look that has a finding, the reviewer may not answer with none.
+    const f = fake(
+      "REVIEW: DONE",
+      regression,
+      "REVIEW: DONE",
+      finding(`broke ${quote}`).replace("\nREVIEW: DONE", ""),
+    );
+    const r = await provenReview(input, tree, ctx, f.seams);
+    assert(r.state === "failed", `a re-ask cannot drop a finding (got ${r.state})`);
+  }
+
+  {
     const f = fake("REVIEW: DONE", undefined, "still nothing readable", "let me think");
     const r = await provenReview(input, tree, ctx, f.seams);
     assert(
