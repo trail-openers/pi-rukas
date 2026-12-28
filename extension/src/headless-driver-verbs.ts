@@ -82,6 +82,8 @@ export const CLI_VALUE_FLAGS = new Set([
   "--ci",
   "--check",
   "--evidence",
+  "--fix-round",
+  "--recheck",
 ]);
 
 /** The word position the driver's verb sits in, after the program's own flags. */

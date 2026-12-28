@@ -12,7 +12,7 @@ pi-rukas-headless plan --resume <session> (--answer <file> | --retry | --confirm
 pi-rukas-headless research <topic> [--tier quick|standard|deep|adoption] [--context <text>] [--json]
 pi-rukas-headless agents-md <create|update|check> [root] [file] [--deep] [--json]
 pi-rukas-headless lens-review [--base <ref> --head <ref>] [--since <ref>] [--full] [--context <text>] [--pr <n>] [--json]
-pi-rukas-headless merge-check --base <ref> --head <ref> [--pr <n>] [--ticket <file>] [--ci green|red|pending] [--check <cmd>] [--evidence <dir>] [--json]
+pi-rukas-headless merge-check --base <ref> --head <ref> [--pr <n>] [--ticket <file>] [--ci green|red|pending] [--check <cmd>] [--evidence <dir>] [--fix-round <dir> | --recheck <dir>] [--json]
 pi-rukas-headless wiki --raw <dir> --out <dir> [--full] [--json]
 pi-rukas-headless --capabilities
 ```
@@ -53,6 +53,8 @@ A headless caller calls `--capabilities` once per image build and once before ea
 `merge-check --base <ref> --head <ref>` merges the head into the base in a scratch clone and evaluates six facts: `merge`, `person`, `ci`, `full`, `run` and `review`. The first three run in order. A failed or unavailable first fact stops the remaining facts as `not reached`; a person `hold` does not stop them. `full`, `run` and `review` then run in parallel, each in its own scratch clone. The result is `pass` only when all six facts are present and each is `ok` or `notNeeded`; any failed or unavailable fact gives `no`, and otherwise a person hold gives `hold`.
 
 Use `--pr <n>` to read checks for the exact head from the forge, or `--ci green|red|pending` to supply the caller's status. `--ticket <file>` supplies the ticket text, `--check <cmd>` overrides the project's `verify.full`, and `--evidence <dir>` writes each fact's complete output as `<fact>.log` and `<fact>.json`, plus `result.json`. The verb prints one JSON document and exits **0** for pass, **10** for no, **20** for hold, **30** for a crash and **40** for bad arguments. It does not merge, comment or push.
+
+A change that fails on a proven fault gets one fix round, in two more steps. `--fix-round <dir>` reads the evidence of the first check, gives its proven faults to one session and commits the result on top of the merged change; the document's `fix` holds `state` (`fixed`, `none`, or `ticket` when the fault lies in the ticket, with `why`) and, when fixed, the commit `sha`, which is in the caller's repository without a branch. `--recheck <dir>` with that commit as `--head` runs the whole check again: every earlier proof must now pass, and the review looks only at the fix. A second round for the same evidence is refused.
 
 ### Planning sessions
 
@@ -859,7 +861,7 @@ Any other failure in this mode stops on `step-failed:branch` or `step-failed:com
     "research": { "flags": ["--tier", "--context", "--json"] },
     "agents-md": { "flags": ["--deep", "--json"] },
     "lens-review": { "flags": ["--base", "--head", "--since", "--full", "--context", "--pr", "--json"] },
-    "merge-check": { "flags": ["--base", "--head", "--pr", "--ticket", "--ci", "--check", "--evidence", "--json"] },
+    "merge-check": { "flags": ["--base", "--head", "--pr", "--ticket", "--ci", "--check", "--evidence", "--fix-round", "--recheck", "--json"] },
     "wiki": { "flags": ["--raw", "--out", "--full", "--json"] }
   },
   "inputs": [                  // every PI_ENSEMBLE_* input this build or its wrapper reads

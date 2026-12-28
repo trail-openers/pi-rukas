@@ -5,6 +5,8 @@
  * that could not be established is `unavailable`, which does not pass.
  */
 
+import type { ProofFinding } from "../lean-direct-proof-review-checks.ts";
+
 export const FACT_NAMES = ["merge", "person", "ci", "full", "run", "review"] as const;
 export type FactName = (typeof FACT_NAMES)[number];
 export type FactState = "ok" | "failed" | "unavailable" | "hold" | "notNeeded";
@@ -29,8 +31,17 @@ export interface MergeCheckInput {
   ticket: string;
   /** The project's full check, in place of its configured `verify.full`. */
   checkCommand?: string;
+  /** The first round, when this is the check after the one fix round. */
+  prior?: PriorRound;
   /** Where the logs and scripts behind the facts are kept. */
   evidenceDir?: string;
+}
+
+/** What the check after a fix holds the change to: every proof of the first round must now pass. */
+export interface PriorRound {
+  /** The commit the fix was made on. */
+  from: string;
+  findings: { finding: ProofFinding; bytes: Buffer }[];
 }
 
 /** The change merged into the base, as a commit in a scratch clone. Every later fact runs on it. */

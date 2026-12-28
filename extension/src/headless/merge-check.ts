@@ -8,6 +8,7 @@ import {
   runMergeCheck,
 } from "../merge-check/check.ts";
 import type { CiStatus, MergeCheckCiInput } from "../merge-check/ci.ts";
+import { fixRound, priorRound } from "../merge-check/fix.ts";
 import { provenReview } from "../merge-check/review.ts";
 import { realRun } from "../merge-check/run.ts";
 import type { MergeCheckInput } from "../merge-check/types.ts";
@@ -22,10 +23,13 @@ export const MERGE_CHECK_FLAGS = [
   "--ci",
   "--check",
   "--evidence",
+  "--fix-round",
+  "--recheck",
   "--json",
 ] as const;
 
 export interface MergeCheckSeams extends Partial<MergeCheckDeps> {
+  fix?: typeof fixRound;
   check?: (input: MergeCheckCiInput, deps: MergeCheckDeps) => Promise<MergeCheckResult>;
 }
 
@@ -44,7 +48,17 @@ export async function runMergeCheckVerb(
 ): Promise<VerbOutcome> {
   const parsed = parseFlags(argv, {
     bool: ["--json"],
-    value: ["--base", "--head", "--pr", "--ticket", "--ci", "--check", "--evidence"],
+    value: [
+      "--base",
+      "--head",
+      "--pr",
+      "--ticket",
+      "--ci",
+      "--check",
+      "--evidence",
+      "--fix-round",
+      "--recheck",
+    ],
   });
   if ("error" in parsed) return badArguments(parsed.error);
   if (parsed.positional.length > 0)
@@ -83,6 +97,27 @@ export async function runMergeCheckVerb(
     ...(pr === undefined ? {} : { pr }),
     ...(ciText === undefined ? {} : { ci: ciText as CiStatus }),
   };
+  const fixDir = parsed.value.get("--fix-round");
+  const recheckDir = parsed.value.get("--recheck");
+  if (fixDir !== undefined && recheckDir !== undefined)
+    return badArguments("--fix-round and --recheck are two separate steps");
+  if (fixDir !== undefined) {
+    try {
+      const fix = await (seams.fix ?? fixRound)(input, path.resolve(ctx.repoRoot, fixDir), ctx);
+      const exitCode = fix.state === "fixed" ? EXIT.merged : EXIT.handoff;
+      ctx.host.sendUserMessage(`merge-check: fix round ${fix.state}`, { deliverAs: "steer" });
+      return { exitCode, doc: { subcommand: "merge-check", exitCode, fix } };
+    } catch (err) {
+      return crash(err instanceof Error ? err.message : String(err));
+    }
+  }
+  if (recheckDir !== undefined) {
+    try {
+      input.prior = priorRound(path.resolve(ctx.repoRoot, recheckDir));
+    } catch (err) {
+      return badArguments(`--recheck: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
   const deps: MergeCheckDeps = {
     run: seams.run ?? ((i: MergeCheckInput, t) => realRun(i, t, ctx)),
     review: seams.review ?? ((i: MergeCheckInput, t) => provenReview(i, t, ctx)),

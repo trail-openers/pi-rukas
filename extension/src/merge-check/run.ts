@@ -371,7 +371,7 @@ export async function realRun(
       if (!again.ok)
         return fact(
           started,
-          "failed",
+          "unavailable",
           `the merged script failed and correction failed: ${again.reason}`,
         );
       read = await readScript(again.text, scratch, source, tree);
