@@ -290,9 +290,12 @@ export function validate(obj: unknown): string | undefined {
     return ".pi/work.json autoMerge must be a boolean";
   if (
     o.mergePauseAt !== undefined &&
-    (typeof o.mergePauseAt !== "number" || !Number.isInteger(o.mergePauseAt) || o.mergePauseAt <= 0)
+    (typeof o.mergePauseAt !== "number" ||
+      !Number.isInteger(o.mergePauseAt) ||
+      o.mergePauseAt < 1 ||
+      o.mergePauseAt > 50)
   )
-    return ".pi/work.json mergePauseAt must be a positive integer";
+    return ".pi/work.json mergePauseAt must be a whole number from 1 to 50";
   if (o.verify !== undefined) {
     if (typeof o.verify !== "object" || o.verify === null || Array.isArray(o.verify))
       return ".pi/work.json verify must be an object";

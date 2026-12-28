@@ -136,12 +136,17 @@ const invalidCases: Array<[string, string, string]> = [
   [
     "bad mergePauseAt",
     JSON.stringify({ version: 1, mergePauseAt: 0 }),
-    "mergePauseAt must be a positive integer",
+    "mergePauseAt must be a whole number from 1 to 50",
+  ],
+  [
+    "a mergePauseAt no list page can reach",
+    JSON.stringify({ version: 1, mergePauseAt: 120 }),
+    "mergePauseAt must be a whole number from 1 to 50",
   ],
   [
     "fractional mergePauseAt",
     JSON.stringify({ version: 1, mergePauseAt: 1.5 }),
-    "mergePauseAt must be a positive integer",
+    "mergePauseAt must be a whole number from 1 to 50",
   ],
   ["verify not object", JSON.stringify({ version: 1, verify: "x" }), "verify must be an object"],
   [

@@ -470,10 +470,10 @@ or `ready` refuses the run.
   is yes, `false` is no, absent says nothing. `land` reads it at the run's base
   sha. An unreadable config refuses, naming the read rather than pretending the
   project declined. See [Who may say that a run merges](#who-may-say-that-a-run-merges).
-- **`mergePauseAt`** — positive integer, optional, default `2`. `merge-audit
+- **`mergePauseAt`** — 1 to 50, optional, default `2`. `merge-audit
   --report` opens a `merge-paused` issue when this many `merge-fault` issues
-  were opened in the last 14 days. It is read at the audited tip; an unreadable
-  or invalid value is reported, never treated as the default.
+  were opened in the last 14 days. It is read at the audited tip; with an
+  unreadable or invalid file the first fault pauses.
 - **`budgets`** — per state, each `{turns, tokens, minutes}`, non-negative
   integers (`0` is unbounded for turns and tokens; `minutes` absent or `0` is
   no minute bound, never "no time left"), merged

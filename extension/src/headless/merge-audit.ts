@@ -86,12 +86,12 @@ export async function runMergeAuditVerb(
 
   if (parsed.bool.has("--report")) {
     try {
-      // A config nobody can read must not keep a fault from being filed.
+      // A config nobody can read must not keep a fault from being filed, and gets the strictest threshold.
       const config =
         result.tip === undefined
           ? undefined
           : await (seams.loadConfig ?? loadWorkConfig)(execp, ctx.repoRoot, result.tip).catch(
-              () => undefined,
+              () => ({ mergePauseAt: 1 }),
             );
       const mergePauseAt = config?.mergePauseAt ?? DEFAULT_MERGE_PAUSE_AT;
       const forge = await (

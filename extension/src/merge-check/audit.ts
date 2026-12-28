@@ -183,8 +183,16 @@ export async function auditMainline(input: AuditInput, deps: AuditDeps): Promise
   const shas = await commitsOf(input);
   const commits: AuditCommit[] = [];
   const skipped: AuditResult["skipped"] = [];
+  const unread: AuditFinding[] = [];
   for (const [index, sha] of shas.entries()) {
-    const commit = await commitOf(input.repoRoot, sha);
+    let commit: Awaited<ReturnType<typeof commitOf>>;
+    try {
+      commit = await commitOf(input.repoRoot, sha);
+    } catch (err) {
+      // One unreadable commit must not lose the faults of the others.
+      unread.push({ sha, fact: unavailable("merge", errorText(err)) });
+      continue;
+    }
     const base = commit.parents[0];
     if (base === undefined) {
       skipped.push({ sha, why: "commit has no parent" });
@@ -199,7 +207,7 @@ export async function auditMainline(input: AuditInput, deps: AuditDeps): Promise
     commits.push(await auditCommit(checkInput, sha, base, index === 0, deps));
   }
   const faults: AuditFinding[] = [];
-  const unchecked: AuditFinding[] = [];
+  const unchecked: AuditFinding[] = [...unread];
   for (const commit of commits) {
     for (const fact of commit.facts) {
       if (fact.state === "failed") faults.push({ sha: commit.sha, fact });
@@ -278,6 +286,9 @@ export async function reportMergeFaults(
     if (forge === undefined) throw new Error("the forge could not be resolved");
     const issues = await issuesWith(forge, "merge-fault");
     const pauses = await issuesWith(forge, "merge-paused");
+    // Faults that a person has seen in an earlier pause do not pause again. Read before anything is filed.
+    const since = Math.max(now - 14 * 24 * 60 * 60 * 1000, ...pauses.map(openedAt));
+    const before = recentFaultCount(issues, since, now);
     const byCommit = new Map<string, Fact[]>();
     for (const finding of result.faults) {
       const facts = byCommit.get(finding.sha) ?? [];
@@ -286,7 +297,7 @@ export async function reportMergeFaults(
     }
     for (const [sha, facts] of byCommit) {
       const marker = `<!-- pi-rukas:merge-fault ${sha} -->`;
-      if (issues.some((issue) => issue.body.trimEnd().endsWith(marker))) {
+      if (issues.some((issue) => issue.body.split(/\r?\n/).includes(marker))) {
         duplicates.push(sha);
         continue;
       }
@@ -299,9 +310,7 @@ export async function reportMergeFaults(
       });
       created.push(issue);
     }
-    // Faults that a person has seen in an earlier pause do not pause again.
-    const since = Math.max(now - 14 * 24 * 60 * 60 * 1000, ...pauses.map(openedAt));
-    const recent = recentFaultCount(issues, since, now) + created.length;
+    const recent = before + created.length;
     const paused = pauses.some((issue) => issue.state === "OPEN");
     if (recent >= mergePauseAt && !paused) {
       await forge.labelCreate("merge-paused", "b60205").catch(() => undefined);
