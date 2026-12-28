@@ -16,8 +16,12 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { scrubGitLocation } from "../src/git-env.ts";
 import { renderMemoryPanel, resolveProject } from "../src/memory-panel.ts";
 import { type MemoryStats, readMemoryStats } from "../src/memory-stats.ts";
+
+// An inherited GIT_DIR would point the repository made below at the caller's own.
+scrubGitLocation(process.env);
 
 let exit = 0;
 function assert(cond: boolean, msg: string) {
@@ -222,7 +226,7 @@ const stats = (o: Partial<MemoryStats>): MemoryStats => ({
   );
   process.env.VIPUNE_PROJECT = "";
   const repo = mkdtempSync(path.join(tmpdir(), "memory-panel-remote-"));
-  const git = (...args: string[]) => execFileSync("git", args, { cwd: repo });
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, env: process.env });
   git("init", "-q");
   git("remote", "add", "origin", "https://github.com/owner/repo.git");
   const fromGit = await resolveProject(repo);
