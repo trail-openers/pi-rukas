@@ -114,6 +114,7 @@ export async function fixRound(
   const wrong = facts.get("review")?.detail?.ticketWrong;
   const failed = (name: string) => facts.get(name)?.state === "failed";
   // One reviewer's opinion sends nothing back: the ticket is at fault only when the fix fails on it too.
+  // The session is not told, so that it drops no requirement because of a doubt.
   const doubt = typeof wrong === "string" ? wrong : undefined;
   const faults = findings.map(
     ({ finding: f }) =>
@@ -158,16 +159,7 @@ export async function fixRound(
           path.basename(finding.check),
           bytes,
         );
-    const brief = prompt(
-      input.ticket,
-      tree.baseSha,
-      doubt === undefined
-        ? faults
-        : [
-            ...faults,
-            `The reviewer doubts the ticket itself. Weigh it, it may be mistaken:\n${fenceText(doubt, 4_000)}`,
-          ],
-    );
+    const brief = prompt(input.ticket, tree.baseSha, faults);
     saveEvidence(dir, "fix-prompt.txt", brief);
     session = await dispatchChild(brief, child.scratchRepo, input.repoRoot, seams);
     const reply = session.result.text ?? "";
