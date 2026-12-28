@@ -143,10 +143,14 @@ export async function openScratch(
     [main, ["worktree", "add", "-q", "--detach", dir, ref]],
   ];
   for (const [cwd, argv] of steps)
-    if ((await gitQuiet(deps.exec, cwd, argv)) === undefined) return false;
-  await linkShareableDeps(deps.exec, setupRoot, main);
-  const provision = await provisionWorktree(deps.exec, setupRoot, dir);
-  if (provision.problem !== undefined) traceWarn(`scratch tree: ${provision.problem}`);
+    if ((await gitQuiet(deps.exec, cwd, argv)) === undefined) {
+      traceWarn(`scratch tree: git ${argv[0] ?? ""} failed at ${ref}`);
+      return false;
+    }
+  const links = await linkShareableDeps(deps.exec, setupRoot, main);
+  const setup = await provisionWorktree(deps.exec, setupRoot, dir);
+  for (const { problem } of [links, setup])
+    if (problem !== undefined) traceWarn(`scratch tree: ${problem}`);
   return true;
 }
 
@@ -166,11 +170,11 @@ export function readChecks(root: string, rels: readonly string[]): Map<string, B
 }
 
 /**
- * Put `wt` at `ref` exactly as committed — reset, then `git clean -fdx`, so nothing the reviewer
- * left (an untracked helper, a conftest, an ignored build output) shapes a run — re-provision what
- * the clean removed, and lay the named checks back. A check is written only where its directory
+ * Open `wt` anew at `ref` and lay the named checks in it. Nothing the reviewer left (an untracked
+ * helper, a conftest, an ignored build output) shapes a run, and git never runs in a tree a child
+ * could write to: its git dir may name programs. A check is written only where its directory
  * resolves inside the tree, so a provisioned link cannot carry a write out of it. `false` when git
- * could not put the tree back.
+ * could not make the tree.
  */
 export async function layChecks(
   deps: ReviewDeps,
@@ -179,10 +183,7 @@ export async function layChecks(
   ref: string,
   checks: ReadonlyMap<string, Buffer>,
 ): Promise<boolean> {
-  if ((await gitQuiet(deps.exec, wt, ["reset", "-q", "--hard", ref])) === undefined) return false;
-  if ((await gitQuiet(deps.exec, wt, ["clean", "-q", "-fdx"])) === undefined) return false;
-  const provision = await provisionWorktree(deps.exec, repoRoot, wt);
-  if (provision.problem !== undefined) traceWarn(`lean proof review: ${provision.problem}`);
+  if (!(await openScratch(deps, repoRoot, wt, ref))) return false;
   const top = realpathSync(wt);
   for (const [rel, bytes] of checks) {
     const abs = path.resolve(wt, rel);

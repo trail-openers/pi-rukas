@@ -10,6 +10,7 @@ import {
   type ProofFinding,
   type ProofVerdict,
   checkPathRule,
+  insideGitDir,
   parseProofReply,
   proofCheckEnv,
   proofReplyEvidence,
@@ -32,7 +33,7 @@ import {
 } from "../lean-direct-proof-review-tree.ts";
 import { fenceText } from "../lean/text-fence.ts";
 import { type ChildSeams, type ChildSession, dispatchChild } from "./child.ts";
-import { CHECK_DIR, proofDeps as deps, insideGitDir, layable, trustSetup } from "./deps.ts";
+import { CHECK_DIR, proofDeps as deps, layable, trustSetup } from "./deps.ts";
 import { saveEvidence } from "./evidence.ts";
 import { git } from "./merge.ts";
 import { type PromiseHit, promiseHits } from "./promise.ts";
@@ -302,15 +303,10 @@ export async function provenReview(
           evidence,
         })
       ).judged;
-    // Each finding gets a new clone: neither files nor git settings one check leaves may reach the next.
+    // Each finding gets a new tree (`layChecks`): nothing one check leaves may reach the next.
     const judge = async (some: readonly ProofFinding[]) => {
       const verdicts: Awaited<ReturnType<typeof judgeOne>> = [];
-      for (const finding of some) {
-        closeScratch(scratch);
-        if (!(await openScratch(deps, source, scratch, tree.mergedSha)))
-          throw new Error("could not open a fresh tree for a check");
-        verdicts.push(...(await judgeOne(finding)));
-      }
+      for (const finding of some) verdicts.push(...(await judgeOne(finding)));
       return verdicts;
     };
     // An earlier proof was red three times, so it has to pass as often; one call stops at the first pass.

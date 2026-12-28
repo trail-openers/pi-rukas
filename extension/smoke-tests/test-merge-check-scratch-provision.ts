@@ -100,6 +100,21 @@ try {
   const laid = new Map([["check.sh", Buffer.from("true\n")]]);
   assert(await layChecks(proofDeps, outer.scratchRepo, inner, at, laid), "a check can be laid");
   assert(dep(inner), "and the dependencies are back after the tree was cleaned");
+  // A child that points its tree's git at a repository of its own must not have a program of it run.
+  const evil = trackedTempDir("merge-check-evil-test-");
+  const ran = path.join(evil, "ran");
+  git(evil, ["clone", "-q", pkg, "repo"]);
+  git(path.join(evil, "repo"), ["config", "filter.x.smudge", `touch ${ran}; cat`]);
+  git(path.join(evil, "repo"), ["config", "core.fsmonitor", `touch ${ran}; false`]);
+  writeFileSync(path.join(evil, "repo/.git/info/attributes"), "* filter=x\n");
+  writeFileSync(path.join(inner, ".git"), `gitdir: ${path.join(evil, "repo/.git")}\n`);
+  writeFileSync(path.join(inner, "lib/package.json"), "changed\n");
+  assert(await layChecks(proofDeps, outer.scratchRepo, inner, at, laid), "the tree is made anew");
+  assert(!existsSync(ran), "and the child's git settings ran nothing");
+  assert(
+    readFileSync(path.join(inner, "lib/package.json"), "utf8") === "{}\n",
+    "nor does its edit stay",
+  );
 } finally {
   closeScratch(inner);
   closeScratchTree(outer);

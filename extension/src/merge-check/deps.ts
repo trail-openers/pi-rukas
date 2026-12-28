@@ -1,6 +1,7 @@
 import { copyFileSync, existsSync, lstatSync, mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import { execp } from "../exec.ts";
+import { insideGitDir } from "../lean-direct-proof-review-checks.ts";
 import type { ReviewDeps } from "../lean/review-args.ts";
 
 /** Where a reviewer puts its checks; nothing below it belongs to a change. */
@@ -21,9 +22,6 @@ export function trustSetup(source: string, repoRoot: string): void {
     copyFileSync(path.join(repoRoot, rel), path.join(source, rel));
   }
 }
-
-/** A child may name any path; one inside a git dir would let its bytes configure the driver's git. */
-export const insideGitDir = (rel: string): boolean => /(?:^|[\\/])\.git(?:[\\/]|$)/i.test(rel);
 
 /**
  * Whether a child's file may be laid at `rel` in a fresh clone: no link on the way, which the reviewed
