@@ -281,6 +281,18 @@ export async function provenReview(
       }),
     );
     const blocking = rows.filter((r) => r.blocking);
+    const untried = rows.find(
+      (r) =>
+        r.promise !== undefined &&
+        r.verdict.regression === undefined &&
+        evidence.baseRuns(r.finding).length === 0,
+    );
+    if (blocking.length === 0 && untried !== undefined)
+      return fact(
+        started,
+        "unavailable",
+        `a red check was never tried on the base: ${untried.verdict.why}`,
+      );
     const logged = rows.filter((r) => !r.blocking).map((r) => row(r.index, r.finding, r.verdict));
     const detail = {
       ...wrongDetail,

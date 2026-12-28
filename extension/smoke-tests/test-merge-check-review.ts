@@ -243,6 +243,20 @@ try {
     );
   }
 
+  {
+    // Git reads this commit but refuses to check it out: it holds a file named .git.
+    const blob = git(repo, "rev-parse", `${base}:app.js`);
+    const mktree = { cwd: repo, input: `100644 blob ${blob}\t.git\n`, encoding: "utf8" } as const;
+    const treeOid = execFileSync("git", ["mktree"], mktree).trim();
+    const baseSha = git(repo, "commit-tree", treeOid, "-m", "unusable");
+    const f = fake(finding(`ticket says ${quote}`), red);
+    const r = await provenReview(input, { ...tree, baseSha }, ctx, f.seams);
+    assert(
+      r.state === "unavailable" && r.why.includes("never tried on the base"),
+      `a base nobody could try is no clean review (${r.state}: ${r.why})`,
+    );
+  }
+
   for (const [claim, file] of [
     [`document says ${documentQuote}`, "README.md"],
     ['help says "The help comment promises stable saves."', "help.js"],
