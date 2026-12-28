@@ -67,7 +67,7 @@ that never got its turn costs), then reports `reason: "timeout"` with 0 bytes of
 child had already answered: its final `agent_end` is in the stream, and nothing read it.
 
 **Cause:** the shared one-shot protocol module bounds the stdout it accumulates
-(`rpc-oneshot-child.ts`, a 32 MiB cap — a chatty resumed session held whole is the parent's OOM).
+(`rpc-oneshot-child.ts`, an 18 MiB cap — a chatty resumed session held whole is the parent's OOM).
 Past that cap the pump used to drop what it had kept and return before scanning the chunk, so it
 stopped seeing lines entirely: the final `agent_end` never closed stdin, the child stayed open on
 the belief its parent would end it, and the caller's bound was the only thing left to end it. Each
@@ -78,7 +78,7 @@ most often.
 **Fix:** the pump now drains and scans past the cap and retains a bounded TAIL of the newest bytes
 (16 MiB, `ONE_SHOT_STDOUT_TAIL_BYTES`), so the `agent_end` that ends an answered child is read
 whatever came before it, and the caller's reader still finds the reply. Below the cap nothing is
-given up: the whole stream is retained there, up to 32 MiB, and only past the cap are the retained
+given up: the whole stream is retained there, up to 18 MiB, and only past the cap are the retained
 bytes bounded to about 16 MiB (eviction is whole-chunk, so the kept bytes may run over that bound by
 up to one chunk). With `PI_ENSEMBLE_DEBUG=1`
 the parent logs `rpc-oneshot-child: the child's stdout passed its cap; a bounded tail of its newest

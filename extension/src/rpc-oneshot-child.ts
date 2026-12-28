@@ -33,7 +33,7 @@
  *     the line scan does not stop, because the close is what ends an answered child.
  *
  * What the run hands back for stdout is the whole stream up to {@link ONE_SHOT_MAX_STDOUT_BYTES}
- * — the 32 MiB cap, below which the ring evicts nothing — and past that cap a tail of the newest
+ * — the 18 MiB cap, below which the ring evicts nothing — and past that cap a tail of the newest
  * bytes, bounded by {@link ONE_SHOT_STDOUT_TAIL_BYTES}. Eviction is whole-chunk, so the retained
  * bytes may exceed that bound by up to one chunk, and a single read larger than it is trimmed to
  * its newest bound-worth. The bound is sized so one realistic final `agent_end` line survives
@@ -90,7 +90,7 @@ export function oneShotFailureDetail(run: OneShotFailureFields): string {
  *  scanned for the closing `agent_end`, and only a tail of the newest bytes — bounded by
  *  {@link ONE_SHOT_STDOUT_TAIL_BYTES} — stays retained: what a failure row keeps of a
  *  huge stream is a tail, not the reply. */
-export const ONE_SHOT_MAX_STDOUT_BYTES = 32 * 1024 * 1024;
+export const ONE_SHOT_MAX_STDOUT_BYTES = 18 * 1024 * 1024;
 
 /** How much of a PAST-CAP stream the pump retains: the newest bytes, whole chunks
  *  evicted oldest-first, so the kept bytes may exceed the bound by up to one chunk, and

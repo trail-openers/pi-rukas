@@ -19,6 +19,7 @@
  *   (4) the bound is the backstop: a child that never answers is still ended, and the
  *       run reports the timeout without claiming an exit the child never gave
  *   (5) a child that never started carries its spawn error and no status
+ *   (6) a long turn: an `agent_end` of 8 MB, which carries every message, still ends its child
  *
  * The pump is driven with `PassThrough` streams, so these rows are about the line rule
  * and the run, not about a process. The bytes the pump RETAINS past the stdout cap —
