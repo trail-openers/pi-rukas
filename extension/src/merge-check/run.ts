@@ -60,6 +60,12 @@ function nothingToRun(changed: readonly string[]): boolean {
   return changed.every((file) => kinds.some((kind) => kind.test(file)));
 }
 
+/** What still counts as a real run when the whole program needs a service that is not here. */
+const REACH = [
+  "The driver runs your script itself, outside your session. The script gets no credentials and may get no network; a bare repository it creates is a real git remote.",
+  "When the whole program needs an outside service that is not here, start at the smallest real entry that reaches the changed code: a subcommand, another option, or a call of the changed function from the built or imported module, with real files, git and processes around it. What is out of reach stays out and is printed; it is never replaced. NONE is right only when no changed line can run without that service.",
+].join(" ");
+
 function prompt(ticket: string, diff: string, tree: MergedTree): string {
   return [
     "Write ONE new shell script for a real merge-check run. Your cwd is a scratch clone at the merged commit.",
@@ -67,7 +73,8 @@ function prompt(ticket: string, diff: string, tree: MergedTree): string {
     `Range: ${tree.baseSha}..${tree.mergedSha}. Changed paths:\n${fenceText(tree.changed.join("\n"), 8_000)}`,
     `Read the complete diff with git diff ${tree.baseSha}..${tree.mergedSha}. Diff supplied here:\n${fenceText(diff, 30_000)}`,
     "Run the real built program, tool, image or service that the change touches, the way a user or host would, and check what the ticket promises. When it needs an instance or a configuration, let the project's own setup command create it, with values of your own; never write a program that stands in for one of the project's or the host's. Never use a fake, stub or mock path or a project unit test. PATH may name real project tools, but do not put an executable of your own on PATH. Do not edit tracked files.",
-    "Print what was observed. Exit non-zero when the behaviour is wrong. NONE is an honest answer when the real thing cannot run here.",
+    REACH,
+    "Print what was observed. Exit non-zero when the behaviour is wrong.",
     "End with exactly one line: RUN: <relative script path> | <what it runs>, or RUN: NONE | <why it cannot be run here>.",
   ].join("\n\n");
 }
@@ -352,6 +359,13 @@ export async function realRun(
         `Your answer could not be used: ${read.why}. Reply with exactly one line, RUN: <script path> | <what it shows>, or RUN: NONE | <why>.`,
       );
       save("run-reply-2.txt", again.ok ? again.text : JSON.stringify(again));
+      if (again.ok) read = await readScript(again.text, scratch, source, tree);
+    }
+    if (!read.ok && read.kind === "none") {
+      const again = await session.continue(
+        `You answered that nothing can run here: ${read.why}. ${REACH} Write that script now and reply with its RUN line. If truly no changed line can run, reply RUN: NONE | <which lines, and what each needs>.`,
+      );
+      save("run-reply-3.txt", again.ok ? again.text : JSON.stringify(again));
       if (again.ok) read = await readScript(again.text, scratch, source, tree);
     }
     if (!read.ok) return fact(started, "unavailable", read.why);

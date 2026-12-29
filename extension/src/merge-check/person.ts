@@ -317,6 +317,62 @@ async function configuredVerifyScripts(tree: MergedTree): Promise<Set<string>> {
   return scripts;
 }
 
+/**
+ * Whether a JSON file changed only in its top-level `files` and `include` lists: every new entry
+ * names a file of the merged tree, every dropped one a file this change deletes. A project that lists its tests
+ * changes that list with each test. Anything else, also a file that cannot be parsed, is not that.
+ */
+async function onlyListsFiles(
+  tree: MergedTree,
+  file: string,
+  rows: readonly Change[],
+): Promise<boolean> {
+  const at = async (sha: string) => {
+    const { stdout } = await git(tree.scratchRepo, ["show", `${sha}:${file}`]);
+    // Comment lines go first, as in a tsconfig; no JSON string spans lines, so no value is lost.
+    const text = stdout.replace(/^\s*\/\/.*$/gm, "");
+    // Of two equal keys JSON.parse shows the last one only; another reader may take the first.
+    if (/"(files|include)"[\s\S]*"\1"|\\/.test(text)) throw new Error("it can be read in two ways");
+    const doc = JSON.parse(text) as Record<string, unknown>;
+    const lists = ["files", "include"].map((key) => {
+      if (doc[key] === undefined && text.includes(`"${key}"`))
+        throw new Error("a list below the top level");
+      const list = doc[key] ?? [];
+      if (!Array.isArray(list) || !list.every((entry) => typeof entry === "string"))
+        throw new Error("no list of files");
+      return list as string[];
+    });
+    // The text around the lists, so that nothing a parser drops or merges goes unseen.
+    const rest = text.replace(/"(files|include)"\s*:\s*\[[^\]]*\]/g, '"$1"');
+    return { lists, rest };
+  };
+  try {
+    const [base, merged] = [await at(tree.baseSha), await at(tree.mergedSha)];
+    if (base.rest !== merged.rest) return false;
+    const place = (entry: string) => path.posix.join(path.posix.dirname(file), entry);
+    const deleted = (entry: string) =>
+      rows.some((row) => row.status === "deleted" && row.path === place(entry));
+    const names = ["ls-tree", "-r", "--name-only", "-z", tree.mergedSha];
+    const tracked = new Set((await git(tree.scratchRepo, names)).stdout.split("\0"));
+    // A moved test that leaves the list would stop running unseen.
+    const moves = ["diff", "--name-status", "-z", "-M", "-l0", "--diff-filter=R"];
+    const { stdout } = await git(tree.scratchRepo, [...moves, tree.baseSha, tree.mergedSha]);
+    const fields = stdout.split("\0");
+    return base.lists.every((before, k) => {
+      const after = merged.lists[k] ?? [];
+      const listed = new Set(after.map(place));
+      const unlisted = (entry: string) =>
+        fields.some((to, i) => i % 3 === 2 && fields[i - 1] === place(entry) && !listed.has(to));
+      return (
+        after.every((entry) => before.includes(entry) || tracked.has(place(entry))) &&
+        before.every((entry) => after.includes(entry) || (deleted(entry) && !unlisted(entry)))
+      );
+    });
+  } catch {
+    return false;
+  }
+}
+
 function matches(rule: Rule, change: Change, scripts: ReadonlySet<string>): boolean {
   if (rule.verifyScript) return scripts.has(change.path);
   if (rule.path?.test(change.path)) {
@@ -335,6 +391,8 @@ export async function personFact(tree: MergedTree): Promise<Fact> {
       configuredVerifyScripts(tree),
     ]);
     const hits: { path: string; rule: string; why: string; line?: string }[] = [];
+    for (const file of scripts)
+      if (file.endsWith(".json") && (await onlyListsFiles(tree, file, rows))) scripts.delete(file);
     for (const change of rows) {
       for (const rule of RULES) {
         if (matches(rule, change, scripts))

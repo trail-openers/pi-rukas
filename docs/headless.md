@@ -57,6 +57,10 @@ A headless caller calls `--capabilities` once per image build and once before ea
 
 Use `--pr <n>` to read checks for the exact head from the forge, or `--ci green|red|pending` to supply the caller's status. `--ticket <file>` supplies the ticket text, `--check <cmd>` overrides the project's `verify.full`, and `--evidence <dir>` writes each fact's complete output as `<fact>.log` and `<fact>.json`, plus `result.json`. The verb prints one JSON document and exits **0** for pass, **10** for no, **20** for hold, **30** for a crash and **40** for bad arguments. It does not merge, comment or push.
 
+`run` needs the changed code to have run for real once. When the whole program needs a service that is not there, the script may start at the smallest real entry that reaches the change, and it prints what stayed out of reach; nothing is ever replaced by a stand-in. When no changed line can run without the service, the fact is `unavailable`.
+
+A file that a verify command names asks for a person, because it decides whether a PR merges. The top-level `files` and `include` lists of a JSON file (comment lines allowed) are the exception: when nothing else in the file differs, new entries that name files of the merged tree, and dropped entries of files it deletes, ask nobody. An entry dropped because its file moved, without listing the new place, still asks.
+
 The check runs the change itself, its tests and scripts written by child sessions as ordinary processes: scratch clones keep results apart, they are no security boundary. Run the verb where that code may run, for example in a container without credentials or access to other repositories.
 
 The reviewer is asked once more after its first answer, as somebody who will use the change tomorrow; both answers count, and without a second one within 30 minutes the review is `unavailable`. More than 24 findings make the review `unavailable`.

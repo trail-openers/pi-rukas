@@ -72,4 +72,164 @@ for (const [i, [file, text, rule]] of CASES.entries()) {
     `${file} (${(text ?? "deleted").trim().slice(0, 40)}): ${rule ?? "ok"} (${fact.state}: ${fact.why})`,
   );
 }
+// A list of test files that a verify command names changes with every test.
+git("checkout", "-q", "main");
+const list = (files: string[], exclude: string[] = ["t/x.ts"]) =>
+  `${JSON.stringify({ strict: true, exclude, files }, null, 2)}\n`;
+put(
+  ".pi/work.json",
+  JSON.stringify({
+    verify: { full: "tsc -p ext/tests.json && tsc -p ext/more.json && x ext/deep.json" },
+  }),
+);
+put("ext/tests.json", list(["t/a.ts", "t/b.ts"]));
+const more = (...include: string[]) =>
+  `{\n  // the tests\n  "strict": true,\n  "include": [${["src/**/*", ...include].map((x) => JSON.stringify(x)).join(",\n    // next\n    ")}]\n}\n`;
+put("ext/more.json", more("t/a.ts"));
+const deep = (...include: string[]) => `${JSON.stringify({ watch: { include } })}\n`;
+put("ext/deep.json", deep("t/a.ts", "t/b.ts"));
+for (const file of ["a", "b"]) put(`ext/t/${file}.ts`, `export const ${file} = "${file}";\n`);
+git("add", "-A");
+git("commit", "-qm", "list");
+const LISTS: readonly (readonly [name: string, change: () => void, held: boolean])[] = [
+  [
+    "a listed new file",
+    () => (put("ext/t/c.ts", "1;\n"), put("ext/tests.json", list(["t/a.ts", "t/b.ts", "t/c.ts"]))),
+    false,
+  ],
+  [
+    "a file deleted and unlisted",
+    () => (git("rm", "-q", "ext/t/b.ts"), put("ext/tests.json", list(["t/a.ts"]))),
+    false,
+  ],
+  ["a file unlisted but kept", () => put("ext/tests.json", list(["t/a.ts"])), true],
+  [
+    "an entry that names no new file",
+    () => put("ext/tests.json", list(["t/a.ts", "t/b.ts", "t/no.ts"])),
+    true,
+  ],
+  [
+    "an entry moved to another list",
+    () => put("ext/tests.json", list(["t/a.ts"], ["t/x.ts", "t/b.ts"])),
+    true,
+  ],
+  [
+    "a new file listed as left out",
+    () => (
+      put("ext/t/c.ts", "1;\n"),
+      put("ext/tests.json", list(["t/a.ts", "t/b.ts"], ["t/x.ts", "t/c.ts"]))
+    ),
+    true,
+  ],
+  [
+    "a renamed file listed again",
+    () => (
+      git("mv", "ext/t/b.ts", "ext/t/c.ts"), put("ext/tests.json", list(["t/a.ts", "t/c.ts"]))
+    ),
+    false,
+  ],
+  [
+    "a renamed file left out",
+    () => (git("mv", "ext/t/b.ts", "ext/t/c.ts"), put("ext/tests.json", list(["t/a.ts"]))),
+    true,
+  ],
+  [
+    "a file moved away and left out",
+    () => (
+      mkdirSync(path.join(repo, "ext/u"), { recursive: true }),
+      git("mv", "ext/t/b.ts", "ext/u/c.js"),
+      put("ext/tests.json", list(["t/a.ts"]))
+    ),
+    true,
+  ],
+  [
+    "a file deleted beside an unrelated new one",
+    () => (
+      git("rm", "-q", "ext/t/b.ts"),
+      put("ext/t/help.ts", "export const help = (n: number) => n * 7;\n"),
+      put("ext/tests.json", list(["t/a.ts"]))
+    ),
+    false,
+  ],
+  [
+    "a commented include list",
+    () => (put("ext/t/c.ts", "1;\n"), put("ext/more.json", more("t/a.ts", "t/c.ts"))),
+    false,
+  ],
+  ["a commented include list cut short", () => put("ext/more.json", more()), true],
+  [
+    "a setting put behind a comment",
+    () => put("ext/more.json", more("t/a.ts").replace('"strict"', '// "strict"')),
+    true,
+  ],
+  [
+    "a file that was there before is listed too",
+    () => put("ext/more.json", more("t/a.ts", "t/b.ts")),
+    false,
+  ],
+  ["an entry that takes files out", () => put("ext/more.json", more("t/a.ts", "!t/b.ts")), true],
+  [
+    "a first list where there was none",
+    () =>
+      put(
+        "ext/more.json",
+        more("t/a.ts").replace('"strict": true,', '"strict": true,\n  "files": ["t/a.ts"],'),
+      ),
+    true,
+  ],
+  [
+    "a list named twice",
+    () =>
+      put("ext/tests.json", list(["t/a.ts", "t/b.ts"]).replace("{", '{\n  "files": ["t/a.ts"],')),
+    true,
+  ],
+  [
+    "a setting named twice",
+    () => (
+      put("ext/t/c.ts", "1;\n"),
+      put(
+        "ext/tests.json",
+        list(["t/a.ts", "t/b.ts", "t/c.ts"]).replace("{", '{\n  "strict": false,'),
+      )
+    ),
+    true,
+  ],
+  ["a list below the top level", () => put("ext/deep.json", deep("t/a.ts")), true],
+  [
+    "blanks in a setting",
+    () => (
+      put("ext/t/c.ts", "1;\n"),
+      put("ext/more.json", more("t/a.ts", "t/c.ts").replace('"strict": true', '"strict":  true'))
+    ),
+    true,
+  ],
+  ["a list that cannot be parsed", () => put("ext/tests.json", "// x\n"), true],
+  [
+    "a setting beside the list",
+    () => (
+      put("ext/t/c.ts", "1;\n"),
+      put("ext/tests.json", list(["t/a.ts", "t/b.ts", "t/c.ts"]).replace("true", "false"))
+    ),
+    true,
+  ],
+];
+for (const [i, [name, change, held]] of LISTS.entries()) {
+  git("checkout", "-q", "-b", `list-${String(i)}`, "main");
+  change();
+  git("add", "-A");
+  git("commit", "-qm", "change");
+  const merged = await makeMergedTree({
+    repoRoot: repo,
+    base: "main",
+    head: `list-${String(i)}`,
+    ticket: "",
+  });
+  if (merged.tree === undefined) throw new Error(merged.fact.why);
+  const fact = await personFact(merged.tree);
+  closeScratchTree(merged.tree);
+  assert(
+    (fact.state === "hold") === held,
+    `${name}: ${held ? "asks" : "asks nobody"} (${fact.state}: ${fact.why})`,
+  );
+}
 process.exit(exit);
