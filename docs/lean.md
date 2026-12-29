@@ -341,9 +341,19 @@ or `ready` refuses the run.
   invalid.
 - **`verify.fast` / `verify.full`** — shell strings run with `cwd` at the
   worktree root, fast before full — the first red tier ends the loop, each under its own
-  30-minute bound. A committed `.pi/verify-cmd` is the fallback for the full
+  bound, 30 minutes unless `verify.tierMinutes` says otherwise. A committed `.pi/verify-cmd` is the fallback for the full
   tier **only when `work.json` is absent** — the loader's answer, which a lean
   run never reaches, since `ready` refuses an absent `work.json`.
+- **`verify.tierMinutes`** — how many minutes one run of `verify.fast`, of `verify.full` or of
+  the project roster may take in the `direct` step's gate: a whole number from 1 to 1440, 30 when absent.
+  A run that is cut makes that gate `unknown`, which withholds the certificate, so a project whose suite
+  needs longer sets this. Two limits stay above it. With a deadline
+  from the host, 23 minutes of what is left when the gate starts are kept for the review and the handoff; one
+  run of a check gets at most half of the rest, and the roster half of that. And a headless run ends as `driver-wedged` after 6 hours,
+  which no setting moves. The `ci` step runs `verify.full`
+  once more under `budgets.ci.minutes`, so raise that as well. Nothing is written to the progress stream
+  while a check runs: a host that stops a silent run needs a longer limit too. An older pi-rukas ignores
+  the field and gives 30 minutes.
 - **`verify.test`** — the per-file runner template: argv form, never through a shell, exactly one whole-word `{file}`. `ready` requires it, whatever the spec's criteria. A project with no test runner points it at the file itself — `"verify": { "test": "sh {file}" }` — which needs no runner. `verify` runs the spec's `command` criteria through it, and with the roster on it is the source of the derived roster command.
   A `command` criterion is run through the template in **argv form**, and `command` is itself accepted only as a plain repo-relative file path: anything else (a command line, a metacharacter, a path outside the normalised repo-relative form, a file that changed since the base) is recorded as *not runnable* — never red, never passed — and `publish` keeps the PR a draft. And `sh {file}` executes the file, so a criterion's file must be a script `sh` can run and must exit **0** to count as held.
   With the roster on (the default), that setup also needs a `verify.testDir` (or `verify.testDirs`) + `verify.testGlob` pair to enumerate, and a `verify.roster` that reports on it; a roster with no pair to enumerate hands back at every `verify`.
