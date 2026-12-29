@@ -80,6 +80,7 @@ export const CLI_VALUE_FLAGS = new Set([
   // merge-audit / merge-check operand flags not already listed above.
   "--branch",
   "--limit",
+  "--from",
   "--ticket",
   "--ci",
   "--check",

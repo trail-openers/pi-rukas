@@ -1,4 +1,5 @@
 /** Audit merged first-parent commits with merge-check facts and optional forge reporting. */
+import { readFileSync } from "node:fs";
 import type { Forge, NormalizedIssue } from "../forge.ts";
 import { type FactRunner, publicFact } from "./check.ts";
 import { fullFact } from "./full.ts";
@@ -49,6 +50,8 @@ export interface AuditResult {
 
 export type AuditForge = Pick<Forge, "issueList" | "issueCreate" | "labelCreate">;
 type IssueReader = Pick<Forge, "issueList">;
+
+const FACTS: readonly FactName[] = ["merge", "run", "review", "full"];
 
 /** A branch or commit that git could not read; the verb reports this as unchecked. */
 export class AuditReadError extends Error {
@@ -223,6 +226,51 @@ export async function auditMainline(input: AuditInput, deps: AuditDeps): Promise
     faults,
     unchecked,
   });
+}
+
+/** More findings than this in one result file is no audit of a day's merges. */
+const FINDINGS_MAX = 100;
+
+/**
+ * Read the result an earlier run printed, so that run needs no forge login. It ran the audited
+ * commits' own code, so nothing in the file is trusted beyond "these commits of this branch failed".
+ */
+export async function readAudit(
+  repoRoot: string,
+  branch: string,
+  file: string,
+): Promise<AuditResult> {
+  try {
+    const doc = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+    const { stdout } = await git(repoRoot, [
+      "rev-list",
+      "--first-parent",
+      "--end-of-options",
+      branch,
+      "--",
+    ]);
+    const shas = stdout.split(/\r?\n/).filter((line) => line !== "");
+    const known = new Set(shas);
+    const findings = (value: unknown, state: Fact["state"]): AuditFinding[] => {
+      if (!Array.isArray(value) || value.length > FINDINGS_MAX) throw new Error("no audit result");
+      return value.map((row: { sha?: unknown; fact?: Partial<Fact> } | null) => {
+        const { name, why } = row?.fact ?? {};
+        if (typeof row?.sha !== "string" || !known.has(row.sha))
+          throw new Error(`a finding names no commit of ${branch}`);
+        if (typeof why !== "string" || !FACTS.some((fact) => fact === name))
+          throw new Error("a finding names no fact");
+        return {
+          sha: row.sha,
+          fact: { name: name as FactName, state, why: why.slice(0, 1_000), seconds: 0 },
+        };
+      });
+    };
+    const faults = findings(doc.faults, "failed");
+    const unchecked = findings(doc.unchecked, "unavailable");
+    return { branch, limit: 0, tip: shas[0], commits: [], skipped: [], faults, unchecked };
+  } catch (err) {
+    throw new AuditReadError(`could not read ${file}: ${errorText(err)}`);
+  }
 }
 
 function labelled(issue: NormalizedIssue, name: string): boolean {

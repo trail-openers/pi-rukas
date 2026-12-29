@@ -224,6 +224,46 @@ const cleanDeps: MergeAuditSeams = {
   );
 }
 
+// A result printed without a login is reported by a second call, which runs none of the audited code.
+{
+  const { repo, shas } = fixture(["root", "tip"]);
+  const forge = new FakeForge();
+  const never: FactRunner = async () => {
+    throw new Error("the second call ran a fact");
+  };
+  const audited = await verb(repo, { ...cleanDeps, run: runner("run", "failed", "run failed") });
+  const file = path.join(trackedTempDir("merge-audit-result-"), "result.json");
+  const report = async (doc: unknown, extra: string[] = ["--report"]) => {
+    writeFileSync(file, typeof doc === "string" ? doc : JSON.stringify(doc));
+    return await runMergeAuditVerb(["--branch", "main", "--from", file, ...extra], context(repo), {
+      run: never,
+      review: never,
+      resolveForge: async () => forge,
+      now: () => NOW,
+    });
+  };
+  const out = await report(audited.doc);
+  assert(
+    out.exitCode === 10 && forge.created.length === 1,
+    `the earlier fault is filed (${String(out.exitCode)})`,
+  );
+  assert(forge.created[0]?.body.includes(shas.at(-1) ?? "none") === true, "for its own commit");
+  assert((await report(audited.doc)).exitCode === 10 && forge.created.length === 1, "and once");
+  const finding = { sha: "0".repeat(40), fact: { name: "run", state: "failed", why: "x" } };
+  const tip = { ...finding, sha: shas.at(-1) };
+  for (const [name, doc] of [
+    ["a commit the branch does not have", { faults: [finding], unchecked: [] }],
+    ["an unknown fact", { faults: [{ ...tip, fact: { name: "x", why: "x" } }], unchecked: [] }],
+    ["too many findings", { faults: Array(101).fill(tip), unchecked: [] }],
+    ["a crashed audit", { error: { code: "crash" } }],
+    ["no JSON", "{"],
+  ] as const) {
+    const refused = await report(doc);
+    assert(refused.exitCode === 20 && forge.created.length === 1, `${name} is refused`);
+  }
+  assert((await report(audited.doc, [])).exitCode === 40, "--from without --report is refused");
+}
+
 // The threshold counts recent closed issues too and opens one pause issue.
 {
   const { repo } = fixture(["root", "tip"], '{"version":1,"mergePauseAt":2}');
@@ -282,6 +322,7 @@ const cleanDeps: MergeAuditSeams = {
   for (const args of [
     [],
     ["--branch", "main"],
+    ["--branch", "main", "--limit", "1", "--from", "x", "--report"],
     ["--branch", "main", "--limit", "0"],
     ["--unknown"],
   ]) {
