@@ -37,7 +37,7 @@ import { CHECK_DIR, proofDeps as deps, layable, trustSetup } from "./deps.ts";
 import { saveEvidence } from "./evidence.ts";
 import { git } from "./merge.ts";
 import { type PromiseHit, promiseHits } from "./promise.ts";
-import type { Fact, FactState, MergeCheckInput, MergedTree, PriorRound } from "./types.ts";
+import type { Fact, FactState, MergeCheckInput, MergedTree } from "./types.ts";
 
 function message(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -66,24 +66,31 @@ const SECOND_LOOK = [
   "Report only NEW defects that would make a careful owner hold the merge, each with its own new check file under a name you have not used, in the same format and with a quoted promise. End with REVIEW: DONE. If there are none, reply with REVIEW: DONE alone.",
 ].join("\n\n");
 
-function prompt(
-  ticket: string,
-  tree: MergedTree,
-  prior: PriorRound | undefined,
-  changed: readonly string[],
-): string {
-  const range =
-    prior === undefined ? `${tree.baseSha}..${tree.mergedSha}` : `${prior.from}..${tree.headSha}`;
+const QUOTE_ASK =
+  'These checks of yours are proven: red with the change, green without it. Yet none blocks, because no quote in its claim stands word for word in the ticket, or in a line of a document, help comment or test that was there before the change and still is. For each one reply with a line QUOTE: <number> | "<at least 20 characters copied from such a place>" when the check shows that very promise broken, or QUOTE: <number> | NONE when there is none, above all when the ticket asks for the new behaviour. End with REVIEW: DONE.';
+
+/** What the reviewer quotes, by finding, when asked once for the promise behind its proven checks. */
+async function askQuotes(
+  session: ChildSession,
+  open: readonly { index: number; finding: ProofFinding }[],
+  save: (name: string, data: string) => void,
+): Promise<Map<number, string>> {
+  const list = open.map((r) => `${String(r.index)}. ${r.finding.check}: ${r.finding.claim}`);
+  const reply = await session
+    .continue(`${QUOTE_ASK}\n\n${fenceText(list.join("\n"), 12_000)}`)
+    .catch((err: unknown) => ({ ok: false as const, reason: message(err) }));
+  save("review-quote-reply.txt", reply.ok ? reply.text : JSON.stringify(reply));
+  const lines = reply.ok ? reply.text.matchAll(/^\s*QUOTE:\s*(\d+)\s*\|(.*)$/gm) : [];
+  return new Map([...lines].map((m) => [Number(m[1]), m[2] ?? ""]));
+}
+
+function prompt(ticket: string, tree: MergedTree): string {
+  const range = `${tree.baseSha}..${tree.mergedSha}`;
   return [
     "You are the one reviewer of this change. Do not fix anything; write checks for real defects.",
     `Ticket:\n${fenceText(ticket, 12_000)}`,
-    ...(prior === undefined
-      ? []
-      : [
-          "An earlier review covered the whole change. You see only the fix made after it: look for what the fix itself breaks, and report nothing older.",
-        ]),
-    `Your whole scope is ${range}. Read it with git diff ${range}; changed paths:\n${fenceText(changed.join("\n"), 8_000)}`,
-    `For each defect, write a NEW check file under ${CHECK_DIR}/ in this tree, never in a temporary directory, and never edit a tracked file. Each check is ONE self-contained file: no helper file of yours is carried along. Its command runs from the tree root. When the defect is present it prints a line starting with 'AssertionError: ' that names what was expected and what happened, and exits 1; without the defect it exits 0. Any other failure counts as a broken check and drops the finding. Exercise the behaviour; do not search the source for words. The driver runs the check three times on the merged tree and once on the base, without network or git transports; only three assertion failures count as red.`,
+    `Your whole scope is ${range}. Read it with git diff ${range}; changed paths:\n${fenceText(tree.changed.join("\n"), 8_000)}`,
+    `For each defect, write a NEW check file under ${CHECK_DIR}/ in this tree, never in a temporary directory, and never edit a tracked file. Each check is ONE self-contained file: no helper file of yours is carried along. Its command runs from the tree root. When the defect is present it prints a line starting with 'AssertionError: ' that names what was expected and what happened, and exits 1; without the defect it exits 0. Any other failure counts as a broken check and drops the finding. Exercise the behaviour; do not search the source for words. The driver runs the check three times on the merged tree and once on the base, without network; git reaches only repositories your check makes itself; only three assertion failures count as red.`,
     "For each finding, quote a promise of at least 20 characters verbatim in double quotes in the claim. A finding without such a quote is only logged. Quotes from the ticket, project documents, help comments and tests on the unchanged base count; a check that demands old behaviour the ticket asks to change is not a finding. The driver blocks only after three red merged runs, a green run on the base and a quote found in one of those places.",
     "If the ticket itself is wrong, add one line TICKET: WRONG | <reason>. That is an opinion: it blocks nothing and is logged; when a proven fault cannot be fixed either, the change goes back with it. End with one line per finding, then REVIEW: DONE as the last line:",
     "FINDING: <CRITICAL|HIGH|MEDIUM|LOW> | <new check path> | <command> | <one-line claim>",
@@ -164,14 +171,9 @@ export async function provenReview(
     if (!(await openScratch(deps, source, scratch, tree.mergedSha)))
       throw new Error("could not open the review scratch tree");
     const { prior } = input;
-    if (prior !== undefined)
-      await git(source, ["merge-base", "--is-ancestor", prior.sha, tree.headSha]);
-    const changed =
-      prior === undefined
-        ? tree.changed
-        : (await git(source, ["diff", "--name-only", prior.from, tree.headSha])).stdout.split("\n");
-    const brief = prompt(input.ticket, tree, prior, changed);
-    save("review-prompt.txt", brief);
+    // Nobody reads the fix, so nothing else may ride on it.
+    if (prior !== undefined && prior.sha !== tree.headSha)
+      return fact(started, "unavailable", "the head is not the recorded fix");
     // A check counts as it was when its finding was first reported: a later turn cannot rewrite it.
     const reported = new Map<string, Buffer>();
     const file = (rel: string) => path.resolve(scratch, rel);
@@ -180,16 +182,22 @@ export async function provenReview(
       for (const [rel, bytes] of readChecks(scratch, rels))
         if (!reported.has(file(rel))) reported.set(file(rel), bytes);
     };
-    session = await dispatchChild(brief, scratch, input.repoRoot, seams);
-    save("review-reply.txt", session.result.text ?? "");
-    if (!session.result.ok) return fact(started, "unavailable", "the review child failed");
-    const first = await readFindings(session, session.result.text ?? "", "review", save, keep);
-    if (!("findings" in first))
-      return fact(started, "unavailable", `review reply was unreadable: ${first.unread}`);
-    const { reasked } = first;
-    let { text, findings: found } = first;
+    let text = "";
+    let found: ProofFinding[] = [];
+    let reasked = false;
     let lookedTwice = true;
+    // After a fix nobody looks for new faults: on past changes such late findings were small, and they
+    // held up what the first round had already settled. Its proofs, the real run and the full check decide.
     if (prior === undefined) {
+      const brief = prompt(input.ticket, tree);
+      save("review-prompt.txt", brief);
+      session = await dispatchChild(brief, scratch, input.repoRoot, seams);
+      save("review-reply.txt", session.result.text ?? "");
+      if (!session.result.ok) return fact(started, "unavailable", "the review child failed");
+      const first = await readFindings(session, session.result.text ?? "", "review", save, keep);
+      if (!("findings" in first))
+        return fact(started, "unavailable", `review reply was unreadable: ${first.unread}`);
+      ({ text, findings: found, reasked } = first);
       // The first look stops early: on past changes it missed faults that the same reviewer found when asked on.
       const more = await session.continue(SECOND_LOOK);
       save("review-second-reply.txt", more.ok ? more.text : JSON.stringify(more));
@@ -211,15 +219,14 @@ export async function provenReview(
     // A check that is no new file of the tree cannot be laid: the reviewer gets one chance to move it.
     // The answer can change only the refused findings' path and command (`readAnswer`).
     const earlier = (prior?.findings ?? []).map((p) => p.finding);
-    const taken = new Set(earlier.map((f) => file(f.check)));
     const misplaced = new Map<ProofFinding, PathRefusal>();
     for (const f of findings) {
       const known = await trackedAt(deps, source, [tree.mergedSha, tree.baseSha], f.check);
       const gone = reported.has(file(f.check)) ? undefined : checkPathRule(scratch, f.check);
-      const refusal = known || taken.has(file(f.check)) ? TRACKED : gone;
+      const refusal = known ? TRACKED : gone;
       if (refusal !== undefined) misplaced.set(f, refusal);
     }
-    if (misplaced.size > 0) {
+    if (session !== undefined && misplaced.size > 0) {
       const again = await session.continue(repathPrompt([...misplaced]));
       save("review-move-reply.txt", again.ok ? again.text : JSON.stringify(again));
       if (again.ok) {
@@ -246,8 +253,7 @@ export async function provenReview(
       ...[...moved].map(([rel, bytes]) => [file(rel), bytes] as const),
     ])
       if (!contents.has(at)) contents.set(at, bytes);
-    const unjudged = findings.filter((f) => taken.has(file(f.check)));
-    findings = [...earlier, ...findings.filter((f) => !unjudged.includes(f))];
+    findings = [...earlier, ...findings];
     const checks = new Map<string, Buffer>();
     for (const { check } of findings) {
       const bytes = contents.get(file(check));
@@ -280,6 +286,8 @@ export async function provenReview(
       if (bytes !== undefined) save(`review-check-${String(i)}.txt`, bytes);
     });
     checkEnv = proofCheckEnv();
+    // As in the real run: a check may make a repository of its own and push to it.
+    checkEnv.env.GIT_ALLOW_PROTOCOL = "file";
     const evidence = new ProofEvidence();
     const env = checkEnv.env;
     const judgeOne = async (finding: ProofFinding) =>
@@ -322,31 +330,35 @@ export async function provenReview(
           save(`review-check-${String(i)}-${kind}-${String(j)}.out`, JSON.stringify(r, null, 2)),
         );
     });
+    const promised = async (claim: string) => {
+      const { baseSha, mergedSha } = tree;
+      const at = { cwd: source, base: baseSha, merged: mergedSha, ticket: input.ticket };
+      const hits = await promiseHits({ ...at, claim });
+      return hits.find((hit) => hit.source === "ticket") ?? hits[0];
+    };
     const rows = await Promise.all(
       findings.map(async (finding, index) => {
         const verdict =
           judged.find((j) => j.finding === finding)?.verdict ??
           ({ proven: false, why: "the check was not judged" } satisfies ProofVerdict);
-        const hits =
-          verdict.proven === true
-            ? await promiseHits({
-                cwd: source,
-                base: tree.baseSha,
-                merged: tree.mergedSha,
-                ticket: input.ticket,
-                claim: finding.claim,
-              })
-            : [];
-        const promise = hits.find((hit) => hit.source === "ticket") ?? hits[0];
-        // An earlier proof is settled only by a clean pass: one that no longer runs shows nothing.
-        const blocking = earlier.includes(finding)
-          ? evidence.headRuns(finding).length < PROOF_RUNS ||
-            evidence.headRuns(finding).some((run) => run.exit !== 0)
-          : // A check nobody has seen pass may only be broken: it has to be green on the base.
-            verdict.proven && verdict.regression === true && promise !== undefined;
-        return { index, finding, verdict, promise, blocking };
+        const promise = verdict.proven === true ? await promised(finding.claim) : undefined;
+        return { index, finding, verdict, promise, blocking: false };
       }),
     );
+    const open = rows.filter(
+      (r) => r.verdict.proven && r.verdict.regression === true && r.promise === undefined,
+    );
+    if (session !== undefined && open.length > 0) {
+      const quoted = await askQuotes(session, open, save);
+      for (const r of open) r.promise = await promised(quoted.get(r.index) ?? "");
+    }
+    // An earlier proof is settled only by a clean pass: one that no longer runs shows nothing.
+    for (const r of rows)
+      r.blocking = earlier.includes(r.finding)
+        ? evidence.headRuns(r.finding).length < PROOF_RUNS ||
+          evidence.headRuns(r.finding).some((run) => run.exit !== 0)
+        : // A check nobody has seen pass may only be broken: it has to be green on the base.
+          r.verdict.proven && r.verdict.regression === true && r.promise !== undefined;
     const blocking = rows.filter((r) => r.blocking);
     const untried = rows.find(
       (r) =>
@@ -379,13 +391,6 @@ export async function provenReview(
         `review: ${blocking[0]?.finding.claim ?? "a finding blocked"}`,
         detail,
       );
-    if (unjudged.length > 0)
-      return fact(
-        started,
-        "unavailable",
-        `a new finding has the path of an earlier proof: ${unjudged[0]?.claim ?? ""}`,
-        detail,
-      );
     if (!lookedTwice)
       return fact(
         started,
@@ -393,7 +398,11 @@ export async function provenReview(
         "the reviewer's second look gave no readable answer",
         detail,
       );
-    return fact(started, "ok", "review completed with no blocking finding", detail);
+    const why =
+      prior === undefined
+        ? "review completed with no blocking finding"
+        : `${String(earlier.length)} earlier proofs pass; nobody read the fix`;
+    return fact(started, "ok", why, detail);
   } catch (err) {
     return fact(started, "unavailable", `review could not be established: ${message(err)}`);
   } finally {

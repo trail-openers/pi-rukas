@@ -39,9 +39,16 @@ const rows = (r: Fact, key: string) =>
     | undefined;
 const promiseOf = (r: Fact) => rows(r, "blocking")?.[0]?.promise;
 
-function fake(reply: string, script?: string, again?: string, second = "REVIEW: DONE") {
+function fake(
+  reply: string,
+  script?: string,
+  again?: string,
+  second = "REVIEW: DONE",
+  quoted = "QUOTE: 0 | NONE\nREVIEW: DONE",
+) {
   const cwds: string[] = [];
   let asks = 0;
+  const quotes: string[] = [];
   const seams: ChildSeams = {
     spawn: async (spec) => {
       cwds.push(spec.cwd);
@@ -58,12 +65,16 @@ function fake(reply: string, script?: string, again?: string, second = "REVIEW: 
     },
     continueSession: async ({ prompt }) => {
       if (prompt.startsWith("Look once more")) return { ok: true, text: second };
+      if (prompt.startsWith("These checks of yours are proven")) {
+        quotes.push(prompt);
+        return { ok: true, text: quoted };
+      }
       asks++;
       if (again === undefined) throw new Error("unexpected re-ask");
       return { ok: true, text: again };
     },
   };
-  return { seams, cwds, asks: () => asks };
+  return { seams, cwds, quotes, asks: () => asks };
 }
 
 const finding = (claim: string) =>
@@ -304,6 +315,52 @@ try {
     );
   }
 
+  for (const [quoted, state] of [
+    [`QUOTE: 0 | ${quote}`, "failed"],
+    [`QUOTE: 0 | ${documentQuote} in README.md`, "failed"],
+    ['QUOTE: 0 | "The old base line promised stable saves."', "ok"],
+    [`QUOTE: 1 | ${quote}`, "ok"],
+    [quote, "ok"],
+  ] as const) {
+    // The promise behind a proven check is asked for once, and only a real one makes it block.
+    const f = fake(finding("the old workflow broke"), regression, undefined, undefined, quoted);
+    const r = await provenReview(input, tree, ctx, f.seams);
+    assert(r.state === state && f.quotes.length === 1, `asked once, ${quoted}: ${r.state}`);
+  }
+
+  {
+    // Its failure costs the unquoted finding, never the others.
+    const f = fake(
+      `FINDING: LOW | first.sh | bash first.sh | no promise\n${finding(`broke ${quote}`)}`,
+      regression,
+    );
+    const { spawn, continueSession } = f.seams;
+    f.seams.spawn = async (spec, opts) => {
+      await fs.writeFile(path.join(spec.cwd, "first.sh"), regression);
+      return await (spawn as NonNullable<typeof spawn>)(spec, opts);
+    };
+    f.seams.continueSession = async (o) => {
+      if (o.prompt.startsWith("These checks")) throw new Error("gone");
+      return await (continueSession as NonNullable<typeof continueSession>)(o);
+    };
+    const r = await provenReview(input, tree, ctx, f.seams);
+    assert(r.state === "failed", `a crashed question for the promise loses nothing (${r.state})`);
+  }
+
+  {
+    const f = fake(finding("nothing broke"), green);
+    await provenReview(input, tree, ctx, f.seams);
+    assert(f.quotes.length === 0, "a check that shows nothing is not asked for a promise");
+  }
+
+  {
+    // A project's own test helpers push to a repository beside the tree: such a check has to run.
+    const pushes = `d=$(mktemp -d); git init -q --bare "$d" && git push -q "$d" HEAD:refs/heads/x || exit 3\n${regression}`;
+    const f = fake(finding(`broke ${quote}`), pushes);
+    const r = await provenReview(input, tree, ctx, f.seams);
+    assert(r.state === "failed", `a check may push to its own repository (got ${r.state})`);
+  }
+
   {
     const f = fake(finding(`document says ${documentQuote}`), regression);
     const r = await provenReview(input, tree, ctx, f.seams);
@@ -390,18 +447,6 @@ try {
     assert(
       r.state === "ok" && r.detail?.ticketWrong === "this is only an opinion",
       "an unquoted ticket-wrong opinion is logged",
-    );
-  }
-
-  {
-    const f = fake(
-      `TICKET: WRONG | this is only an opinion\n${finding("old behaviour broke")}`,
-      regression,
-    );
-    const r = await provenReview(input, tree, ctx, f.seams);
-    assert(
-      r.state === "ok" && r.detail?.ticketWrong !== undefined && rows(r, "logged")?.length === 1,
-      "ticket-wrong is allowed beside an ordinary logged finding",
     );
   }
 

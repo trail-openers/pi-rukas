@@ -107,72 +107,45 @@ try {
   const second = await fixRound(input, dir, ctx, session("FIX: DONE", edit("again\n")));
   assert(second.state === "none", "a second round for the same evidence is refused");
 
-  const recheck = async (sha: string, from: string, seams: ChildSeams, ancestor = sha) => {
+  const none: ChildSeams = {
+    spawn: async () => {
+      throw new Error("no session may start");
+    },
+  };
+  // Nobody looks for new faults after a fix: the proofs of the first round decide.
+  const recheck = async (sha: string, from: string, ancestor = sha) => {
     const merged = await makeMergedTree({ ...input, head: sha });
     if (merged.tree === undefined) throw new Error(merged.fact.why);
     const evidenceDir = path.join(root, `recheck-${sha.slice(0, 8)}`);
     const prior = { ...priorRound(dir), from, sha: ancestor };
     try {
-      const fact = await provenReview(
+      return await provenReview(
         { ...input, head: sha, prior, evidenceDir },
         merged.tree,
         ctx,
-        seams,
+        none,
       );
-      return {
-        fact,
-        brief: await fs
-          .readFile(path.join(evidenceDir, "review-prompt.txt"), "utf8")
-          .catch(() => ""),
-      };
     } finally {
       closeScratchTree(merged.tree);
     }
   };
-  const quiet = session("REVIEW: DONE", async () => undefined);
-  const good = await recheck(fixed.sha, fixed.from, quiet);
-  assert(good.fact.state === "ok", `a fix that turns the proof green passes (${good.fact.why})`);
-  assert(
-    good.brief.includes(`${fixed.from}..${fixed.sha}`) && good.brief.includes("only the fix"),
-    "the second review is asked about the fix alone",
-  );
+  const good = await recheck(fixed.sha, fixed.from);
+  assert(good.state === "ok", `a fix that turns the proof green passes, unread (${good.why})`);
   const runs = await fs.readdir(path.join(root, `recheck-${fixed.sha.slice(0, 8)}`));
   assert(
     runs.filter((name) => name.startsWith("review-check-0-head-")).length === 3,
     "an earlier proof has to pass three times, not once",
   );
-  const still = await recheck(head, base, quiet);
-  assert(still.fact.state === "failed", "a proof that is still red blocks again");
-  // The reviewer does not know the names of the earlier proofs, so it may pick one of them for a new fault.
-  const reused = await recheck(
-    fixed.sha,
-    fixed.from,
-    session(
-      `FINDING: HIGH | ${CHECK} | bash ${CHECK} new | ${claim}\nREVIEW: DONE`,
-      async (cwd) => {
-        await fs.mkdir(path.join(cwd, "merge-check-proofs"));
-        await fs.writeFile(path.join(cwd, CHECK), "exit 1\n");
-      },
-    ),
-  );
-  assert(
-    reused.fact.state === "unavailable",
-    "a new finding on an earlier proof's path is no pass",
-  );
-  const other = await recheck(head, base, quiet, fixed.sha);
-  assert(other.fact.state === "unavailable", "a head without the recorded fix is not re-checked");
-  const weakened = await recheck(
-    head,
-    base,
-    session(
-      `${[CHECK, `./${CHECK}`].map((c) => `FINDING: LOW | ${c} | bash ${c} | ${claim}`).join("\n")}\nREVIEW: DONE`,
-      async (cwd) => {
-        await fs.mkdir(path.join(cwd, "merge-check-proofs"));
-        await fs.writeFile(path.join(cwd, CHECK), "exit 0\n");
-      },
-    ),
-  );
-  assert(weakened.fact.state === "failed", "the reviewer cannot replace an earlier proof");
+  const still = await recheck(head, base);
+  assert(still.state === "failed", "a proof that is still red blocks again");
+  git("checkout", "-q", "--detach", fixed.sha);
+  await fs.writeFile(path.join(repo, "more.txt"), "unread\n");
+  git("add", "more.txt");
+  git("commit", "-qm", "on top");
+  const onTop = await recheck(git("rev-parse", "HEAD"), fixed.from, fixed.sha);
+  assert(onTop.state === "unavailable", "a commit on top of the fix is not let through unread");
+  const other = await recheck(head, base, fixed.sha);
+  assert(other.state === "unavailable", "a head without the recorded fix is not re-checked");
   git("checkout", "-q", "--detach", head);
   git("rm", "-q", "app.txt");
   await fs.writeFile(path.join(repo, "app.txt.moved"), "bad\n");
@@ -184,19 +157,17 @@ try {
   const finding = priorRound(dir).findings[0]?.finding;
   if (finding === undefined) throw new Error("no recorded finding");
   const broken = await provenReview(
-    { ...input, prior: { from: head, sha: head, findings: [{ finding, bytes: priorBytes }] } },
+    {
+      ...input,
+      prior: { from: head, sha: moved.tree.headSha, findings: [{ finding, bytes: priorBytes }] },
+    },
     moved.tree,
     ctx,
-    quiet,
+    none,
   );
   closeScratchTree(moved.tree);
   assert(broken.state === "failed", "an earlier proof that no longer runs does not count as fixed");
 
-  const none: ChildSeams = {
-    spawn: async () => {
-      throw new Error("no session may start");
-    },
-  };
   const foreign = await fixRound(input, await evidence("other", { headSha: base }), ctx, none);
   assert(foreign.state === "none", "evidence of another head is refused");
   const unread = await evidence("unread", { state: "unavailable" });
