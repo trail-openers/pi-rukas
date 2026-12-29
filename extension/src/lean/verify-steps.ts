@@ -17,10 +17,8 @@ import { projectCommandEnv } from "../lean-project-env.ts";
  */
 import { guardCompilerIntegrity, packageDirFor } from "../work-driver-toolchain-canary.ts";
 import { neverStarted, wasKilled } from "./specify-proof.ts";
+import { TIER_TIMEOUT_MS } from "./tier-minutes.ts";
 import { type VerifyExec, VerifyInfraError, type VerifyTiers } from "./verify-types.ts";
-
-/** A tier gets half an hour; a suite that needs longer is a project bug. */
-export const TIER_TIMEOUT_MS = 30 * 60_000;
 
 /** The last lines of a tier's output — the part that says what actually broke. */
 export const TIER_TAIL_LINES = 40;

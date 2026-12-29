@@ -1,0 +1,77 @@
+#!/usr/bin/env bun
+/**
+ * lean/tier-minutes — `verify.tierMinutes` bounds each run of the project's own checks.
+ *
+ * What is read is the timeout the executor is GIVEN: a test that waited for a tier to be killed
+ * would take the smallest bound the setting allows, a minute, and say no more.
+ */
+import { execp } from "../src/exec.ts";
+import { loadWorkConfig } from "../src/lean/config.ts";
+import { assert, exit } from "./lib/assert-rig.ts";
+import { withEnv } from "./lib/env-scope.ts";
+import { makeRepo } from "./lib/lean-config-fixture.ts";
+import { ON_SPEC_BODY, runDirectCase } from "./lib/lean-direct-on-arm.ts";
+import { gitExec } from "./lib/lean-direct-git.ts";
+import { PROJECT_SUITE, SOURCE_WRITE, suiteFilesOf } from "./lib/lean-direct-rows.ts";
+
+const MINUTE = 60_000;
+type Options = { timeout?: number };
+const SUITE = { ...PROJECT_SUITE, full: "sh ./run-all.sh" };
+
+// ── the field ──────────────────────────────────────────────────────────────
+const load = async (tierMinutes: unknown): Promise<string> => {
+  const file = JSON.stringify({ version: 1, verify: { full: "true", tierMinutes } });
+  const { repoRoot, baseSha, cleanup } = makeRepo({ ".pi/work.json": file });
+  try {
+    return `loaded ${(await loadWorkConfig(execp, repoRoot, baseSha)).verify.tierMinutes}`;
+  } catch (err) {
+    return (err as Error).message;
+  } finally {
+    cleanup();
+  }
+};
+for (const good of [1, 90, 1440])
+  assert((await load(good)) === `loaded ${good}`, `verify.tierMinutes ${good} loads`);
+for (const bad of [0, -5, 1.5, 1441, "90", null])
+  assert(
+    /verify\.tierMinutes must be a whole number from 1 to 1440/.test(await load(bad)),
+    `verify.tierMinutes ${JSON.stringify(bad)} is refused by name, never read as the default`,
+  );
+
+// ── the direct step's gate: both tiers and the roster ──────────────────────
+async function gateBounds(verify: Record<string, unknown>): Promise<Map<string, number>> {
+  const seen = new Map<string, number>();
+  const exec = (cmd: string, o?: Options) => {
+    for (const [leg, words] of [
+      ["fast", SUITE.fast],
+      ["full", SUITE.full],
+    ] as const)
+      if (cmd === words) seen.set(leg, o?.timeout ?? -1);
+    if (cmd === "bash") seen.set("roster", o?.timeout ?? -1);
+    return gitExec(cmd, o as never);
+  };
+  await withEnv(
+    { PI_ENSEMBLE_LEAN_DIRECT_FIRST: "1", PI_ENSEMBLE_LEAN_PROJECT_ROSTER: "1" },
+    () =>
+      runDirectCase({
+        turns: [{ writes: SOURCE_WRITE }],
+        directFirst: true,
+        telemetryGate: { verify: verify as Record<string, string>, testDir: "tests" },
+        telemetry: {
+          exec,
+          loadConfig: (root: string, base: string) => loadWorkConfig(execp, root, base),
+          fetchIssueBody: async () => ON_SPEC_BODY,
+        },
+        suiteFiles: suiteFilesOf("tests/retry_test.ts"),
+      }),
+  );
+  return seen;
+}
+const wide = await gateBounds({ ...SUITE, tierMinutes: 90 });
+const plain = await gateBounds(SUITE);
+for (const leg of ["fast", "full", "roster"]) {
+  assert(wide.get(leg) === 90 * MINUTE, `the gate gives ${leg} the project's 90 minutes (got ${wide.get(leg)})`);
+  assert(plain.get(leg) === 30 * MINUTE, `without the setting ${leg} has 30 minutes (got ${plain.get(leg)})`);
+}
+
+process.exit(exit);
