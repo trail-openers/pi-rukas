@@ -76,8 +76,14 @@ for (const [i, [file, text, rule]] of CASES.entries()) {
 git("checkout", "-q", "main");
 const list = (files: string[], exclude: string[] = ["t/x.ts"]) =>
   `${JSON.stringify({ strict: true, exclude, files }, null, 2)}\n`;
-put(".pi/work.json", JSON.stringify({ verify: { full: "tsc -p ext/tests.json" } }));
+put(
+  ".pi/work.json",
+  JSON.stringify({ verify: { full: "tsc -p ext/tests.json && tsc -p ext/more.json" } }),
+);
 put("ext/tests.json", list(["t/a.ts", "t/b.ts"]));
+const more = (...include: string[]) =>
+  `{\n  // the tests\n  "strict": true,\n  "include": [${["src/**/*", ...include].map((x) => JSON.stringify(x)).join(",\n    // next\n    ")}]\n}\n`;
+put("ext/more.json", more("t/a.ts"));
 for (const file of ["a", "b"]) put(`ext/t/${file}.ts`, `export const ${file} = "${file}";\n`);
 git("add", "-A");
 git("commit", "-qm", "list");
@@ -141,6 +147,23 @@ const LISTS: readonly (readonly [name: string, change: () => void, held: boolean
     ),
     false,
   ],
+  [
+    "a commented include list",
+    () => (put("ext/t/c.ts", "1;\n"), put("ext/more.json", more("t/a.ts", "t/c.ts"))),
+    false,
+  ],
+  ["a commented include list cut short", () => put("ext/more.json", more()), true],
+  [
+    "a setting put behind a comment",
+    () => put("ext/more.json", more("t/a.ts").replace('"strict"', '// "strict"')),
+    true,
+  ],
+  [
+    "a file that was there before is listed too",
+    () => put("ext/more.json", more("t/a.ts", "t/b.ts")),
+    false,
+  ],
+  ["an entry that takes files out", () => put("ext/more.json", more("t/a.ts", "!t/b.ts")), true],
   ["a list that cannot be parsed", () => put("ext/tests.json", "// x\n"), true],
   [
     "a setting beside the list",
