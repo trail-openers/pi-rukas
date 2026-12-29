@@ -296,7 +296,7 @@ function oneLine(text: string): string {
   // No line break of any kind and no markup: the words must not leave their code span or pass for the
   // marker of another commit.
   return text
-    .replace(/[\p{Cc}\p{Zl}\p{Zp}\s]+/gu, " ")
+    .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\s]+/gu, " ")
     .replace(/</g, "‹")
     .replace(/>/g, "›");
 }
