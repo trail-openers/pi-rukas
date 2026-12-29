@@ -155,6 +155,22 @@ function escapeRegExp(text: string): string {
  */
 export const ROSTER_REPORT_FILE = JUNIT_REPORT_FILE;
 
+/** Fill placeholders as literal text: how a value is escaped depends on the quotes the template put around it. */
+function fillShellTemplate(template: string, values: Record<string, string>): string {
+  let open = "";
+  return template.replace(/\{dir\}|\{report\}|\\["'\\]|["']/g, (token) => {
+    const value = values[token];
+    if (value !== undefined) {
+      if (open === '"') return value.replace(/[\\"$`]/g, "\\$&");
+      return open === "'" ? value.replaceAll("'", "'\\''") : shq(value);
+    }
+    // A backslash escapes a quote everywhere but inside single quotes, where it is a plain character.
+    const quote = token.length === 1 ? token : open === "'" && token[1] === "'" ? "'" : "";
+    if (quote !== "") open = open === "" ? quote : open === quote ? "" : open;
+    return token;
+  });
+}
+
 /**
  * Run a shell tier with the roster's placeholders filled for its own tree.
  * The report is removed before and after the run so it is not tree dirt.
@@ -169,11 +185,7 @@ export async function withShellTier<T>(
   const hasReport = template.includes("{report}");
   if (hasReport) rmSync(report, { force: true });
   try {
-    return await run(
-      template.replace(/\{dir\}|\{report\}/g, (word) =>
-        word === "{dir}" ? shq(tree) : shq(report),
-      ),
-    );
+    return await run(fillShellTemplate(template, { "{dir}": tree, "{report}": report }));
   } finally {
     if (hasReport) rmSync(report, { force: true });
   }
