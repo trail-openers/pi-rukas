@@ -337,9 +337,7 @@ async function openSession(
   });
   const brief = prompt(input.ticket, `${diff.stdout}\n${diff.stderr}`, tree);
   save("run-prompt.txt", brief);
-  const session = await dispatchChild(brief, scratch, input.repoRoot, seams);
-  save("run-reply.txt", session.result.text ?? "");
-  return session;
+  return dispatchChild(brief, scratch, input.repoRoot, seams);
 }
 
 /** The script of a new session, which is asked again once for an unreadable answer and once after NONE. */
@@ -350,6 +348,7 @@ async function firstScript(
   save: Save,
 ): Promise<ScriptRead> {
   const source = tree.scratchRepo;
+  save("run-reply.txt", session.result.text ?? "");
   if (!session.result.ok) return { ok: false, kind: "refused", why: "the run child failed" };
   if ((await treeProblem(source, scratch, tree.mergedSha)) !== undefined)
     return { ok: false, kind: "refused", why: "the child edited tracked files" };
