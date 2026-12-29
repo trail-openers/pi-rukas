@@ -1,4 +1,5 @@
 /** Audit merged first-parent commits with merge-check facts and optional forge reporting. */
+import { readFileSync } from "node:fs";
 import type { Forge, NormalizedIssue } from "../forge.ts";
 import { type FactRunner, publicFact } from "./check.ts";
 import { fullFact } from "./full.ts";
@@ -225,6 +226,44 @@ export async function auditMainline(input: AuditInput, deps: AuditDeps): Promise
   });
 }
 
+/**
+ * Read the result an earlier run printed, so that run needs no forge login. It ran the audited
+ * commits' own code, so the file must cover exactly the commits this call reads from the branch.
+ */
+export async function readAudit(input: AuditInput, file: string): Promise<AuditResult> {
+  const shas = await commitsOf(input);
+  const window: string[] = [];
+  for (const sha of shas)
+    if ((await commitOf(input.repoRoot, sha)).parents.length > 0) window.push(sha);
+  try {
+    const doc = JSON.parse(readFileSync(file, "utf8")) as { commits?: unknown };
+    if (!Array.isArray(doc.commits)) throw new Error("no audit result");
+    const rows = doc.commits as ({ sha?: unknown; facts?: unknown } | null)[];
+    const faults: AuditFinding[] = [];
+    const unchecked: AuditFinding[] = [];
+    if (rows.length !== window.length) throw new Error("it covers other commits");
+    for (const [index, sha] of window.entries()) {
+      const row = rows[index];
+      if (row?.sha !== sha || !Array.isArray(row.facts)) throw new Error("it covers other commits");
+      const facts = row.facts as (Partial<Record<keyof Fact, unknown>> | null)[];
+      // As the audit itself: the full check runs on the tip alone.
+      for (const name of (sha === shas[0]
+        ? ["run", "review", "full"]
+        : ["run", "review"]) as FactName[]) {
+        const fact = facts.find((one) => one?.name === name);
+        const why = typeof fact?.why === "string" ? fact.why.slice(0, 1_000) : "no such fact";
+        if (fact?.state === "failed")
+          faults.push({ sha, fact: { name, state: "failed", why, seconds: 0 } });
+        else if (fact?.state !== "ok" && fact?.state !== "notNeeded")
+          unchecked.push({ sha, fact: unavailable(name, why) });
+      }
+    }
+    return { ...input, tip: shas[0], commits: [], skipped: [], faults, unchecked };
+  } catch (err) {
+    throw new AuditReadError(`could not use ${file}: ${errorText(err)}`);
+  }
+}
+
 function labelled(issue: NormalizedIssue, name: string): boolean {
   return issue.labels.some((label) => label.name === name);
 }
@@ -254,8 +293,12 @@ export async function mergingPaused(
 }
 
 function oneLine(text: string): string {
-  // No comment markers: a reviewer's words must not pass for the marker of another commit.
-  return text.replace(/\s*\r?\n\s*/g, " ").replace(/<!--|-->/g, "");
+  // No line break of any kind and no markup: the words must not leave their code span or pass for the
+  // marker of another commit.
+  return text
+    .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\s]+/gu, " ")
+    .replace(/</g, "‹")
+    .replace(/>/g, "›");
 }
 
 function openedAt(issue: NormalizedIssue): number {

@@ -7,6 +7,7 @@ import {
   AuditReadError,
   type AuditResult,
   auditMainline,
+  readAudit,
   reportMergeFaults,
 } from "../merge-check/audit.ts";
 import { provenReview } from "../merge-check/review.ts";
@@ -16,7 +17,7 @@ import { resolveCycleForge } from "../work-driver-forge-ctx.ts";
 import { EXIT } from "./exit-code.ts";
 import { type VerbContext, type VerbOutcome, badArguments, parseFlags } from "./verb.ts";
 
-export const MERGE_AUDIT_FLAGS = ["--branch", "--limit", "--report", "--json"] as const;
+export const MERGE_AUDIT_FLAGS = ["--branch", "--limit", "--report", "--from", "--json"] as const;
 
 export interface MergeAuditSeams extends Partial<AuditDeps> {
   resolveForge?: () => Promise<AuditForge | undefined>;
@@ -47,7 +48,7 @@ export async function runMergeAuditVerb(
 ): Promise<VerbOutcome> {
   const parsed = parseFlags(argv, {
     bool: ["--report", "--json"],
-    value: ["--branch", "--limit"],
+    value: ["--branch", "--limit", "--from"],
   });
   if ("error" in parsed) return badArguments(parsed.error);
   if (parsed.positional.length > 0)
@@ -55,8 +56,11 @@ export async function runMergeAuditVerb(
   const branch = parsed.value.get("--branch");
   const limitText = parsed.value.get("--limit");
   const limit = limitText === undefined ? Number.NaN : Number(limitText);
+  const from = parsed.value.get("--from");
   if (branch === undefined || branch === "" || limitText === undefined)
     return badArguments("merge-audit needs --branch and --limit");
+  if (from !== undefined && !parsed.bool.has("--report"))
+    return badArguments("--from only reports an earlier result: it needs --report");
   if (!Number.isInteger(limit) || limit <= 0)
     return badArguments("--limit must be a positive integer");
 
@@ -67,9 +71,10 @@ export async function runMergeAuditVerb(
     openScratchTree: seams.openScratchTree,
     fullFact: seams.fullFact,
   };
+  const input = { repoRoot: ctx.repoRoot, branch, limit };
   let result: AuditResult;
   try {
-    result = await auditMainline({ repoRoot: ctx.repoRoot, branch, limit }, deps);
+    result = from === undefined ? await auditMainline(input, deps) : await readAudit(input, from);
   } catch (err) {
     if (err instanceof AuditReadError) {
       return {
