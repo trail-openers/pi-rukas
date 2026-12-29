@@ -84,7 +84,7 @@ async function verdict(c: Case): Promise<{ said: string | undefined; cmds: strin
 
 for (const [name, c] of [
   ["only an approval is asked for", {}],
-  ["no protection in the branch answer", { branch: { protected: true } }],
+  ["no protection in the answer for an unprotected branch", { branch: { protected: false } }],
   ["null branch protection", { branch: { protection: null } }],
   ["no classic required status checks", { branch: { protection: {} } }],
   [
@@ -110,6 +110,7 @@ for (const [name, c, why] of [
   ["a rule never seen before", { rules: [{ type: "new_gate" }] }, /the rule new_gate may want/],
   ["classic protection unreadable", { branch: null }, /BLOCKED \(the checks release\/1 requires/],
   ["rulesets unreadable", { rules: null }, /BLOCKED \(the checks release\/1 requires could not/],
+  ["protected by what the answer leaves out", { branch: { protected: true } }, /not be read\)$/],
   ["branch reply is not an object", { branch: "not an object" }, /could not be read\)$/],
   [
     "contexts are not a list",
@@ -123,7 +124,11 @@ for (const [name, c, why] of [
   ],
   ["rules that are no list", { rules: { message: "?" } }, /could not be read\)$/],
   ["a full page of rules", { rules: Array(100).fill(APPROVAL) }, /could not be read\)$/],
-  ["a checks rule without its list", { rules: [{ type: "required_status_checks" }] }, /not be read/],
+  [
+    "a checks rule without its list",
+    { rules: [{ type: "required_status_checks" }] },
+    /not be read/,
+  ],
   ["a required check without a name", { rules: [requires(null as never)] }, /not reported: null/],
   ["no target branch", { view: { baseRefName: undefined } }, /named no target branch/],
   ["zero checks", { checks: [] }, /^no checks reported/],

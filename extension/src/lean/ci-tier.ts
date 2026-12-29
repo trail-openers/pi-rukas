@@ -296,6 +296,8 @@ async function requiredCheckGap(
   }
   // A read that shows no protection, or none that names checks, requires none. An unknown form is no answer.
   if (!isRecord(branch)) return why;
+  // Protected, but by what is left out: that is a reader who may not see it, not a branch that asks for nothing.
+  if (branch.protected === true && !isRecord(branch.protection)) return why;
   const protection = branch.protection ?? {};
   if (!isRecord(protection)) return why;
   const classic = protection.required_status_checks ?? { contexts: [] };
