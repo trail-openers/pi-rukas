@@ -50,12 +50,13 @@ import {
 } from "./lean/specify-tree.ts";
 import type { ProjectRosterRecord } from "./lean/state-outcome-maps.ts";
 import { rosterNewlyFailing } from "./lean/state-outcome-maps.ts";
+import { tierTimeoutMs } from "./lean/tier-minutes.ts";
 import { confirmTierRedFrom, probeTierAtBase } from "./lean/verify-baseline.ts";
 import type { VerifyDeps } from "./lean/verify-deps.ts";
 import { commandsFailedAsExecuted, specCriteriaFor } from "./lean/verify-reads.ts";
 import { renderRosterCommand } from "./lean/verify-roster-command.ts";
 import { buildProjectRoster } from "./lean/verify-roster.ts";
-import { TIER_TIMEOUT_MS, canaryFailure, runTier, tiersOf } from "./lean/verify-steps.ts";
+import { canaryFailure, runTier, tiersOf } from "./lean/verify-steps.ts";
 import { tierRunStream } from "./lean/verify-tier-rerun.ts";
 import { VerifyInfraError } from "./lean/verify-types.ts";
 import { trace } from "./trace.ts";
@@ -210,7 +211,7 @@ export async function directVerifyOutcome(
   if (config === undefined)
     return refusal("could not load the project config at the run's base", head);
 
-  const timeoutMs = deps.timeoutMs ?? TIER_TIMEOUT_MS;
+  const timeoutMs = deps.timeoutMs ?? tierTimeoutMs(config.verify);
   // The gate's clock (`lean-direct-gate-wall.ts`): the host deadline and any operator wall. Every
   // leg's timeout is what is left of it, and a leg that would start past it records a refusal naming it.
   const clock = gateClock(ctx.run.deadlineMs, ctx.now, ctx.reserveMs);
