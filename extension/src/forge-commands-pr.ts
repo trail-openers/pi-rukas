@@ -181,9 +181,9 @@ export function prCreateCmd(
   const draftFlag = opts.draft ? " --draft" : "";
   const baseBranch = opts.baseBranch;
   if (forge === "github") {
-    const head = baseBranch ? `${shq(baseBranch)}...${shq(headBranch)}` : shq(headBranch);
+    const base = baseBranch ? ` --base ${shq(baseBranch)}` : "";
     return {
-      cmd: `gh pr create --title ${shq(title)} --head ${head} --body-file ${shq(body)}${draftFlag}`,
+      cmd: `gh pr create --title ${shq(title)} --head ${shq(headBranch)}${base} --body-file ${shq(body)}${draftFlag}`,
     };
   }
   if (!glabMrCreateArgvEnabled()) {

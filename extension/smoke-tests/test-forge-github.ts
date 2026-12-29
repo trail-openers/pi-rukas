@@ -56,16 +56,22 @@ async function main() {
     const cmd = forgeCommands.prMergeCmd("github", 17, "b".repeat(40), "squash");
     assert(cmd.startsWith("gh pr merge 17 --squash --delete-branch"), `got ${cmd}`);
   });
-  await check("prCreateCmd uses --head", () => {
+  await check("prCreateCmd uses separate --base and --head", () => {
     const cmd = forgeCommands.prCreateCmd("github", "T", "branch", "/tmp/b", { baseBranch: "main" }).cmd;
-    assert(cmd.includes("--head main...branch"), `got ${cmd}`);
+    assert(cmd === "gh pr create --title T --head branch --base main --body-file /tmp/b", `got ${cmd}`);
   });
-  // #776 — an absent/blank base branch must produce a plain `--head <branch>`,
-  // never a ref range (the #753 "...mech-pr-body.md...feature/…" GraphQL shape).
-  await check("prCreateCmd without a baseBranch uses a plain --head (no '...')", () => {
+  await check("prCreateCmd quotes a base with a slash as its own argument", () => {
+    const cmd = forgeCommands.prCreateCmd("github", "T", "feature/issue;3195", "/tmp/b", {
+      baseBranch: "release/v1;main",
+    }).cmd;
+    assert(
+      cmd === "gh pr create --title T --head 'feature/issue;3195' --base 'release/v1;main' --body-file /tmp/b",
+      `got ${cmd}`,
+    );
+  });
+  await check("prCreateCmd without a baseBranch is unchanged", () => {
     const cmd = forgeCommands.prCreateCmd("github", "T", "branch", "/tmp/b", {}).cmd;
-    assert(cmd.includes("--head branch"), `got ${cmd}`);
-    assert(!cmd.includes("..."), `ref range leaked: ${cmd}`);
+    assert(cmd === "gh pr create --title T --head branch --body-file /tmp/b", `got ${cmd}`);
   });
   await check("labelCreateCmd uses gh label create --force", () => {
     const cmd = forgeCommands.labelCreateCmd("github", "needs-human-attention", "FFAA00");
@@ -372,23 +378,21 @@ async function main() {
       "gh pr create": { stdout: JSON.stringify(GH_PR) },
     });
     const forge = createForge(det, { execFn: fn });
-    await check("prCreate passes --head base...branch and --body-file", async () => {
+    await check("prCreate passes separate --base and --head and --body-file", async () => {
       const pr = await forge.prCreate("A PR", "feature/issue-17-x", "the PR body", { baseBranch: "main" });
       assert(pr.number === 17, "round-tripped");
       const cmd = calls.find((c) => c.includes("gh pr create"));
       assert(cmd !== undefined, `no create cmd: ${calls}`);
-      assert(cmd!.includes("--head main...feature/issue-17-x"), `--head: ${cmd}`);
+      assert(cmd!.includes("--base main"), `--base: ${cmd}`);
+      assert(cmd!.includes("--head feature/issue-17-x"), `--head: ${cmd}`);
       const file = cmd!.replace(/.*--body-file\s+/, "");
       assert(file.startsWith("/"), `not a temp path: ${file}`);
     });
-    // #776 — the 4th arg of prCreate is the base branch, the 3rd the body
-    // STRING; a path in the 4th slot is the #776 construction bug. With no
-    // baseBranch the adapter must emit a plain --head.
-    await check("prCreate without a baseBranch emits a plain --head (no ref range)", async () => {
+    await check("prCreate without a baseBranch omits --base", async () => {
       const pr = await forge.prCreate("A PR", "feature/issue-17-x", "the PR body");
       assert(pr.number === 17, "round-tripped");
-      const cmd = calls.find((c) => c.includes("gh pr create") && !c.includes("..."));
-      assert(cmd !== undefined, `no plain-head create cmd: ${calls}`);
+      const cmd = calls.find((c) => c.includes("gh pr create") && !c.includes("--base"));
+      assert(cmd !== undefined, `no no-base create cmd: ${calls}`);
       assert(cmd!.includes("--head feature/issue-17-x"), `--head: ${cmd}`);
     });
   }
