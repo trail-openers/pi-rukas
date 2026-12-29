@@ -164,6 +164,21 @@ const LISTS: readonly (readonly [name: string, change: () => void, held: boolean
     false,
   ],
   ["an entry that takes files out", () => put("ext/more.json", more("t/a.ts", "!t/b.ts")), true],
+  [
+    "a first list where there was none",
+    () =>
+      put(
+        "ext/more.json",
+        more("t/a.ts").replace('"strict": true,', '"strict": true,\n  "files": ["t/a.ts"],'),
+      ),
+    true,
+  ],
+  [
+    "a list named twice",
+    () =>
+      put("ext/tests.json", list(["t/a.ts", "t/b.ts"]).replace("{", '{\n  "files": ["t/a.ts"],')),
+    true,
+  ],
   ["a list that cannot be parsed", () => put("ext/tests.json", "// x\n"), true],
   [
     "a setting beside the list",

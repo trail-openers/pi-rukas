@@ -332,8 +332,12 @@ async function onlyListsFiles(
     // Comment lines go first, as in a tsconfig; no JSON string spans lines, so no value is lost.
     const doc = JSON.parse(stdout.replace(/^\s*\/\/.*$/gm, "")) as Record<string, unknown>;
     const lists = ["files", "include"].map((key) => {
+      // Of two equal keys JSON.parse shows the last one only; another reader may take the first.
+      if (stdout.split(`"${key}"`).length > 2 || stdout.includes("\\"))
+        throw new Error("a list that can be read in two ways");
       const list = doc[key] ?? [];
-      delete doc[key];
+      // Whether there is a list at all still counts: without one, a tsconfig takes every file.
+      doc[key] = doc[key] !== undefined;
       if (!Array.isArray(list) || !list.every((entry) => typeof entry === "string"))
         throw new Error("no list of files");
       return list as string[];
