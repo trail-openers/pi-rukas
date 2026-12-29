@@ -84,6 +84,13 @@ async function verdict(c: Case): Promise<{ said: string | undefined; cmds: strin
 
 for (const [name, c] of [
   ["only an approval is asked for", {}],
+  ["no protection in the branch answer", { branch: { protected: true } }],
+  ["null branch protection", { branch: { protection: null } }],
+  ["no classic required status checks", { branch: { protection: {} } }],
+  [
+    "null classic required status checks",
+    { branch: { protection: { required_status_checks: null } } },
+  ],
   ["classic protection requires a check that passed", { branch: classic("ci") }],
   ["a ruleset requires a check that passed", { rules: [APPROVAL, requires("ci")] }],
 ] as [string, Case][]) {
@@ -94,11 +101,26 @@ for (const [name, c] of [
 for (const [name, c, why] of [
   ["a classic check never reported", { branch: classic("ci", "scan") }, /not reported: scan\)$/],
   ["a ruleset check never reported", { rules: [requires("scan")] }, /not reported: scan\)$/],
+  [
+    "rulesets still judged without classic protection",
+    { branch: { protected: false }, rules: [requires("scan")] },
+    /not reported: scan\)$/,
+  ],
   ["a required workflow", { rules: [{ type: "workflows" }] }, /the rule workflows may want/],
   ["a rule never seen before", { rules: [{ type: "new_gate" }] }, /the rule new_gate may want/],
   ["classic protection unreadable", { branch: null }, /BLOCKED \(the checks release\/1 requires/],
   ["rulesets unreadable", { rules: null }, /BLOCKED \(the checks release\/1 requires could not/],
-  ["no contexts in the answer", { branch: { protected: true } }, /could not be read\)$/],
+  ["branch reply is not an object", { branch: "not an object" }, /could not be read\)$/],
+  [
+    "contexts are not a list",
+    { branch: { protection: { required_status_checks: { contexts: "ci" } } } },
+    /could not be read\)$/,
+  ],
+  [
+    "required status checks have unknown form",
+    { branch: { protection: { required_status_checks: "ci" } } },
+    /could not be read\)$/,
+  ],
   ["rules that are no list", { rules: { message: "?" } }, /could not be read\)$/],
   ["a full page of rules", { rules: Array(100).fill(APPROVAL) }, /could not be read\)$/],
   ["a checks rule without its list", { rules: [{ type: "required_status_checks" }] }, /not be read/],

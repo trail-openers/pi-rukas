@@ -265,6 +265,9 @@ interface RulesetRule {
   parameters?: { required_status_checks?: unknown } | null;
 }
 
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
 /**
  * Why a BLOCKED PR whose every row passed may still lack a check, or `undefined` when every check its target
  * branch requires is among those rows.
@@ -283,18 +286,23 @@ async function requiredCheckGap(
     return "the forge named no target branch, so its required checks are not known";
   const why = `the checks ${oneLine(base, HANDBACK_NAME_CHARS)} requires could not be read`;
   const reads = ghRequiredReads(base);
-  let branch: { protection?: { required_status_checks?: { contexts?: unknown } } } | null;
+  let branch: unknown;
   let rules: unknown;
   try {
-    branch = json(await cli(deps, repoRoot, reads.branch, why), why) as typeof branch;
+    branch = json(await cli(deps, repoRoot, reads.branch, why), why);
     rules = json(await cli(deps, repoRoot, reads.rules, why), why);
   } catch (err) {
     return (err as Error).message;
   }
-  const required: unknown = branch?.protection?.required_status_checks?.contexts;
+  // A read that shows no protection, or none that names checks, requires none. An unknown form is no answer.
+  if (!isRecord(branch)) return why;
+  const protection = branch.protection ?? {};
+  if (!isRecord(protection)) return why;
+  const classic = protection.required_status_checks ?? { contexts: [] };
+  if (!isRecord(classic) || !Array.isArray(classic.contexts)) return why;
   // A full page may not be the whole list.
-  if (!Array.isArray(required) || !Array.isArray(rules) || rules.length >= RULES_PAGE) return why;
-  const names: unknown[] = [...required];
+  if (!Array.isArray(rules) || rules.length >= RULES_PAGE) return why;
+  const names: unknown[] = [...classic.contexts];
   for (const rule of rules as (RulesetRule | null)[]) {
     const type = String(rule?.type);
     if (type === "required_status_checks") {
