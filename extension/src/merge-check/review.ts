@@ -76,7 +76,9 @@ async function askQuotes(
   save: (name: string, data: string) => void,
 ): Promise<Map<number, string>> {
   const list = open.map((r) => `${String(r.index)}. ${r.finding.check}: ${r.finding.claim}`);
-  const reply = await session.continue(`${QUOTE_ASK}\n\n${fenceText(list.join("\n"), 12_000)}`);
+  const reply = await session
+    .continue(`${QUOTE_ASK}\n\n${fenceText(list.join("\n"), 12_000)}`)
+    .catch((err: unknown) => ({ ok: false as const, reason: message(err) }));
   save("review-quote-reply.txt", reply.ok ? reply.text : JSON.stringify(reply));
   const lines = reply.ok ? reply.text.matchAll(/^\s*QUOTE:\s*(\d+)\s*\|(.*)$/gm) : [];
   return new Map([...lines].map((m) => [Number(m[1]), m[2] ?? ""]));
@@ -169,8 +171,9 @@ export async function provenReview(
     if (!(await openScratch(deps, source, scratch, tree.mergedSha)))
       throw new Error("could not open the review scratch tree");
     const { prior } = input;
-    if (prior !== undefined)
-      await git(source, ["merge-base", "--is-ancestor", prior.sha, tree.headSha]);
+    // Nobody reads the fix, so nothing else may ride on it.
+    if (prior !== undefined && prior.sha !== tree.headSha)
+      return fact(started, "unavailable", "the head is not the recorded fix");
     // A check counts as it was when its finding was first reported: a later turn cannot rewrite it.
     const reported = new Map<string, Buffer>();
     const file = (rel: string) => path.resolve(scratch, rel);
@@ -395,7 +398,11 @@ export async function provenReview(
         "the reviewer's second look gave no readable answer",
         detail,
       );
-    return fact(started, "ok", "review completed with no blocking finding", detail);
+    const why =
+      prior === undefined
+        ? "review completed with no blocking finding"
+        : `${String(earlier.length)} earlier proofs pass; nobody read the fix`;
+    return fact(started, "ok", why, detail);
   } catch (err) {
     return fact(started, "unavailable", `review could not be established: ${message(err)}`);
   } finally {

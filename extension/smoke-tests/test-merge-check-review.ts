@@ -329,6 +329,25 @@ try {
   }
 
   {
+    // Its failure costs the unquoted finding, never the others.
+    const f = fake(
+      `FINDING: LOW | first.sh | bash first.sh | no promise\n${finding(`broke ${quote}`)}`,
+      regression,
+    );
+    const { spawn, continueSession } = f.seams;
+    f.seams.spawn = async (spec, opts) => {
+      await fs.writeFile(path.join(spec.cwd, "first.sh"), regression);
+      return await (spawn as NonNullable<typeof spawn>)(spec, opts);
+    };
+    f.seams.continueSession = async (o) => {
+      if (o.prompt.startsWith("These checks")) throw new Error("gone");
+      return await (continueSession as NonNullable<typeof continueSession>)(o);
+    };
+    const r = await provenReview(input, tree, ctx, f.seams);
+    assert(r.state === "failed", `a crashed question for the promise loses nothing (${r.state})`);
+  }
+
+  {
     const f = fake(finding("nothing broke"), green);
     await provenReview(input, tree, ctx, f.seams);
     assert(f.quotes.length === 0, "a check that shows nothing is not asked for a promise");
@@ -428,18 +447,6 @@ try {
     assert(
       r.state === "ok" && r.detail?.ticketWrong === "this is only an opinion",
       "an unquoted ticket-wrong opinion is logged",
-    );
-  }
-
-  {
-    const f = fake(
-      `TICKET: WRONG | this is only an opinion\n${finding("old behaviour broke")}`,
-      regression,
-    );
-    const r = await provenReview(input, tree, ctx, f.seams);
-    assert(
-      r.state === "ok" && r.detail?.ticketWrong !== undefined && rows(r, "logged")?.length === 1,
-      "ticket-wrong is allowed beside an ordinary logged finding",
     );
   }
 

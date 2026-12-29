@@ -138,6 +138,12 @@ try {
   );
   const still = await recheck(head, base);
   assert(still.state === "failed", "a proof that is still red blocks again");
+  git("checkout", "-q", "--detach", fixed.sha);
+  await fs.writeFile(path.join(repo, "more.txt"), "unread\n");
+  git("add", "more.txt");
+  git("commit", "-qm", "on top");
+  const onTop = await recheck(git("rev-parse", "HEAD"), fixed.from, fixed.sha);
+  assert(onTop.state === "unavailable", "a commit on top of the fix is not let through unread");
   const other = await recheck(head, base, fixed.sha);
   assert(other.state === "unavailable", "a head without the recorded fix is not re-checked");
   git("checkout", "-q", "--detach", head);
@@ -151,7 +157,10 @@ try {
   const finding = priorRound(dir).findings[0]?.finding;
   if (finding === undefined) throw new Error("no recorded finding");
   const broken = await provenReview(
-    { ...input, prior: { from: head, sha: head, findings: [{ finding, bytes: priorBytes }] } },
+    {
+      ...input,
+      prior: { from: head, sha: moved.tree.headSha, findings: [{ finding, bytes: priorBytes }] },
+    },
     moved.tree,
     ctx,
     none,
