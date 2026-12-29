@@ -99,6 +99,23 @@ try {
     return writeScript(script)(cwd);
   };
 
+  // After a fix the script of the first round runs again, and nobody writes another.
+  const nobody: ChildSeams = {
+    spawn: async () => {
+      throw new Error("no session may start");
+    },
+  };
+  for (const [run, state] of [
+    [{ path: "deep/run.sh", text: good }, "ok"],
+    [{ path: "deep/run.sh", text: bad }, "failed"],
+    [{ path: "../run.sh", text: good }, "unavailable"],
+    [{ path: ".git/run.sh", text: good }, "unavailable"],
+  ] as const) {
+    const prior = { from: base, sha: head, findings: [], run };
+    const r = await realRun({ ...input, prior }, tree, ctx, nobody);
+    assert(r.state === state, `repeated ${run.path}: ${r.state} (${r.why})`);
+  }
+
   {
     const f = fake(writeScript(good, "not laid back"));
     const r = await realRun(input, tree, ctx, f.seams);

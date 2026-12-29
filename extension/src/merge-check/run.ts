@@ -322,6 +322,55 @@ function output(run: ScriptRun): string {
   return `exit=${String(run.code)} timedOut=${String(run.timedOut)}\n${run.output}`;
 }
 
+type Save = (name: string, data: string | Buffer) => void;
+
+async function openSession(
+  input: MergeCheckInput,
+  tree: MergedTree,
+  scratch: string,
+  seams: ChildSeams,
+  save: Save,
+): Promise<ChildSession> {
+  const diff = await execp("git", {
+    argv: ["diff", "--no-ext-diff", tree.baseSha, tree.mergedSha],
+    cwd: tree.scratchRepo,
+  });
+  const brief = prompt(input.ticket, `${diff.stdout}\n${diff.stderr}`, tree);
+  save("run-prompt.txt", brief);
+  const session = await dispatchChild(brief, scratch, input.repoRoot, seams);
+  save("run-reply.txt", session.result.text ?? "");
+  return session;
+}
+
+/** The script of a new session, which is asked again once for an unreadable answer and once after NONE. */
+async function firstScript(
+  session: ChildSession,
+  scratch: string,
+  tree: MergedTree,
+  save: Save,
+): Promise<ScriptRead> {
+  const source = tree.scratchRepo;
+  if (!session.result.ok) return { ok: false, kind: "refused", why: "the run child failed" };
+  if ((await treeProblem(source, scratch, tree.mergedSha)) !== undefined)
+    return { ok: false, kind: "refused", why: "the child edited tracked files" };
+  let read = await readScript(session.result.text ?? "", scratch, source, tree);
+  if (!read.ok && read.kind === "invalid") {
+    const again = await session.continue(
+      `Your answer could not be used: ${read.why}. Reply with exactly one line, RUN: <script path> | <what it shows>, or RUN: NONE | <why>.`,
+    );
+    save("run-reply-2.txt", again.ok ? again.text : JSON.stringify(again));
+    if (again.ok) read = await readScript(again.text, scratch, source, tree);
+  }
+  if (!read.ok && read.kind === "none") {
+    const again = await session.continue(
+      `You answered that nothing can run here: ${read.why}. ${REACH} Write that script now and reply with its RUN line. If truly no changed line can run, reply RUN: NONE | <which lines, and what each needs>.`,
+    );
+    save("run-reply-3.txt", again.ok ? again.text : JSON.stringify(again));
+    if (again.ok) read = await readScript(again.text, scratch, source, tree);
+  }
+  return read;
+}
+
 export async function realRun(
   input: MergeCheckInput,
   tree: MergedTree,
@@ -342,34 +391,18 @@ export async function realRun(
     trustSetup(source, input.repoRoot);
     if (!(await openScratch(deps, source, scratch, tree.mergedSha)))
       throw new Error("could not open the merged scratch tree");
-    const diff = await execp("git", {
-      argv: ["diff", "--no-ext-diff", tree.baseSha, tree.mergedSha],
-      cwd: source,
-    });
-    const brief = prompt(input.ticket, `${diff.stdout}\n${diff.stderr}`, tree);
-    save("run-prompt.txt", brief);
-    session = await dispatchChild(brief, scratch, input.repoRoot, seams);
-    save("run-reply.txt", session.result.text ?? "");
-    if (!session.result.ok) return fact(started, "unavailable", "the run child failed");
-    if ((await treeProblem(source, scratch, tree.mergedSha)) !== undefined)
-      return fact(started, "unavailable", "the child edited tracked files");
-    let read = await readScript(session.result.text ?? "", scratch, source, tree);
-    if (!read.ok && read.kind === "invalid") {
-      const again = await session.continue(
-        `Your answer could not be used: ${read.why}. Reply with exactly one line, RUN: <script path> | <what it shows>, or RUN: NONE | <why>.`,
-      );
-      save("run-reply-2.txt", again.ok ? again.text : JSON.stringify(again));
-      if (again.ok) read = await readScript(again.text, scratch, source, tree);
+    const { path: again, text } = input.prior?.run ?? { path: undefined, text: "" };
+    let script: Script;
+    if (again !== undefined) {
+      if (inside(scratch, again) !== again || insideGitDir(again))
+        return fact(started, "unavailable", "the script of the first run has no usable path");
+      script = { path: again, text, checks: new Map([[again, Buffer.from(text)]]) };
+    } else {
+      session = await openSession(input, tree, scratch, seams, save);
+      const read = await firstScript(session, scratch, tree, save);
+      if (!read.ok) return fact(started, "unavailable", read.why);
+      script = read.script;
     }
-    if (!read.ok && read.kind === "none") {
-      const again = await session.continue(
-        `You answered that nothing can run here: ${read.why}. ${REACH} Write that script now and reply with its RUN line. If truly no changed line can run, reply RUN: NONE | <which lines, and what each needs>.`,
-      );
-      save("run-reply-3.txt", again.ok ? again.text : JSON.stringify(again));
-      if (again.ok) read = await readScript(again.text, scratch, source, tree);
-    }
-    if (!read.ok) return fact(started, "unavailable", read.why);
-    let script = read.script;
     save("run-script.sh", script.text);
     checkEnv = proofCheckEnv();
     // A repository the script makes for itself is a real remote; every other transport stays refused.
@@ -382,7 +415,7 @@ export async function realRun(
     if (merged.timedOut || merged.code === null)
       return fact(started, "unavailable", "the merged script did not produce an exit code");
     let corrected = false;
-    if (merged.code !== 0) {
+    if (merged.code !== 0 && session !== undefined) {
       const correction = [
         `The merged run exited ${String(merged.code)}. Observed output:\n${fenceText(merged.output, 12_000)}`,
         "Correct your script ONCE. It must still run the real changed behaviour, print observations, and exit non-zero when wrong. Do not edit tracked files or use fake paths. Reply with exactly one RUN line for the corrected script, or RUN: NONE | <why>.",
@@ -396,7 +429,7 @@ export async function realRun(
           "unavailable",
           `the merged script failed and correction failed: ${again.reason}`,
         );
-      read = await readScript(again.text, scratch, source, tree);
+      const read = await readScript(again.text, scratch, source, tree);
       if (!read.ok) {
         if (read.kind === "invalid")
           return fact(
