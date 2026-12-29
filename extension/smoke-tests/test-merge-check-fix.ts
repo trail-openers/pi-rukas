@@ -22,11 +22,21 @@ const proof =
 const ticket = "The app file must never say that it is bad to anyone.";
 const claim = '"The app file must never say that it is bad to anyone." is broken';
 
-function session(text: string, work: (cwd: string) => Promise<void>): ChildSeams {
+function session(text: string, work: (cwd: string) => Promise<void>, second?: string): ChildSeams {
   return {
+    continueSession: async () =>
+      second === undefined ? { ok: false, reason: "no-session" } : { ok: true, text: second },
     spawn: async (spec) => {
       await work(spec.cwd);
-      return { role: "developer", ok: true, text, toolUses: [], ms: 1, exitCode: 0 };
+      return {
+        role: "developer",
+        ok: true,
+        text,
+        toolUses: [],
+        ms: 1,
+        exitCode: 0,
+        transcriptPath: "s",
+      };
     },
   };
 }
@@ -225,6 +235,13 @@ try {
     despite.state === "fixed",
     "a doubt about the ticket alone keeps no fault from being fixed",
   );
+  const silent = await fixRound(
+    input,
+    await evidence("silent"),
+    ctx,
+    session("All checks pass.", edit("good once more\n"), "FIX: DONE"),
+  );
+  assert(silent.state === "fixed", "a session that left out its last line is asked for it once");
   for (const [name, reply, work] of [
     ["declined", "FIX: NONE | right as it is", edit("x\n")],
     ["unchanged", "FIX: DONE", async () => undefined],

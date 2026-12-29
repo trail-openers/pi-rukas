@@ -59,6 +59,8 @@ export function priorRound(dir: string): PriorRound {
   return { from: String(fix.from), sha: String(fix.sha), findings };
 }
 
+const DONE = /(?:^|\n)\s*FIX:\s*DONE\s*$/;
+
 function prompt(ticket: string, base: string, faults: readonly string[]): string {
   return [
     `Fix the proven faults of this change. Your cwd is a clone at the change merged with current main; the change itself is git diff ${base}..HEAD.`,
@@ -163,9 +165,16 @@ export async function fixRound(
     const brief = prompt(input.ticket, tree.baseSha, faults);
     saveEvidence(dir, "fix-prompt.txt", brief);
     session = await dispatchChild(brief, child.scratchRepo, input.repoRoot, seams);
-    const reply = session.result.text ?? "";
+    let reply = session.result.text ?? "";
     saveEvidence(dir, "fix-reply.txt", reply);
     if (!session.result.ok) return finish({ state: "none", why: "the fix session failed" });
+    if (!/^\s*FIX:\s*NONE\b/m.test(reply) && !DONE.test(reply)) {
+      const again = await session.continue(
+        "Your answer has no last line FIX: DONE or FIX: NONE | <why>. If something is unfinished, finish it first. Then end with that line.",
+      );
+      reply = again.ok ? again.text : reply;
+      saveEvidence(dir, "fix-reply-2.txt", again.ok ? again.text : JSON.stringify(again));
+    }
     const none = /^\s*FIX:\s*NONE\b[\s|:.-]*(.*)$/m.exec(reply);
     if (none !== null)
       return finish(
@@ -173,7 +182,7 @@ export async function fixRound(
           ? { state: "none", why: `not fixed: ${none[1] ?? ""}` }
           : { state: "ticket", why: `${doubt} Not fixed: ${none[1] ?? ""}` },
       );
-    if (!/(?:^|\n)\s*FIX:\s*DONE\s*$/.test(reply))
+    if (!DONE.test(reply))
       return finish({ state: "none", why: "the fix session ended without saying it was done" });
     const checks = findings.map((f) => f.finding.check);
     const sha = await commitFix(tree.scratchRepo, child.scratchRepo, checks, tree.mergedSha);
