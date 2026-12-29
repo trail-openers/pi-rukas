@@ -342,7 +342,7 @@ async function onlyListsFiles(
     const dropped = base.files.filter((entry) => !merged.files.includes(entry));
     const listed = new Set(merged.files.map(place));
     // A moved test that leaves the list would stop running unseen.
-    const moves = ["diff", "--name-status", "-z", "-M", "--diff-filter=R"];
+    const moves = ["diff", "--name-status", "-z", "-M", "-l0", "--diff-filter=R"];
     const { stdout } = await git(tree.scratchRepo, [...moves, tree.baseSha, tree.mergedSha]);
     const fields = stdout.split("\0");
     const unlisted = (entry: string) =>
