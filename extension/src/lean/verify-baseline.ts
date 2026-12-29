@@ -22,6 +22,7 @@ import { linkShareableDeps } from "../worktree-provision.ts";
 import { worktreePath } from "../worktree.ts";
 import { neverStarted, wasKilled } from "./specify-proof.ts";
 import { NO_HOOKS } from "./specify-reset.ts";
+import { withShellTier } from "./verify-roster-command.ts";
 import type { VerifyExec } from "./verify-types.ts";
 
 /** A base probe's answer: a colour, or the reason it has none. */
@@ -128,7 +129,7 @@ export async function probeTierAtBase(opts: {
     // `provisionWorktree`): the project's `.pi/worktree-setup` is arbitrary code.
     await linkShareableDeps(exec, repoRoot, abs).catch(() => undefined);
     trace(`lean/verify: baseline probe — running \`${cmd}\` at base ${baseSha.slice(0, 12)}`);
-    const ran = await tierCode(exec, cmd, abs, timeoutMs);
+    const ran = await withShellTier(cmd, abs, (command) => tierCode(exec, command, abs, timeoutMs));
     const verdict = classifyBaseRun(ran);
     const caller = callerTierAtBase(cmd, verdict.status);
     if (caller !== undefined) return caller;

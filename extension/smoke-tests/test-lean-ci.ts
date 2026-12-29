@@ -34,8 +34,16 @@
  * tier is an `sh` command the recorder runs, and no PR or merge exists.
  */
 
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import { cleanUp, run, viewAt } from "./lib/lean-ci-recorder.ts";
+import { gitTestEnv, trackedTempDir } from "./lib/git-test-env.ts";
+import { ciDeps } from "../src/lean/ci-deps.ts";
+import { tierFailure } from "../src/lean/ci-tier.ts";
 import { VerifyInfraError } from "../src/lean/verify-types.ts";
+import { probeTierAtBase } from "../src/lean/verify-baseline.ts";
+import { ROSTER_REPORT_FILE } from "../src/lean/verify-roster-command.ts";
 
 let exit = 0;
 function assert(cond: boolean, msg: string): void {
@@ -49,16 +57,28 @@ function assert(cond: boolean, msg: string): void {
 // ── (a) both halves observed -> green, and BOTH commands really ran ────────
 {
   const r = await run({ full: "true" });
-  assert(r.outcome?.kind === "green", `(a) both halves observed -> green (${JSON.stringify(r.outcome ?? r.threw?.message)})`);
-  assert(r.cmds.some((c) => c.startsWith("gh pr view ")), "(a) the forge's merge verdict was read");
-  assert(r.cmds.some((c) => c.startsWith("gh pr checks ")), "(a) the check rows were read");
+  assert(
+    r.outcome?.kind === "green",
+    `(a) both halves observed -> green (${JSON.stringify(r.outcome ?? r.threw?.message)})`,
+  );
+  assert(
+    r.cmds.some((c) => c.startsWith("gh pr view ")),
+    "(a) the forge's merge verdict was read",
+  );
+  assert(
+    r.cmds.some((c) => c.startsWith("gh pr checks ")),
+    "(a) the check rows were read",
+  );
   assert(r.cmds.includes("true"), "(a) the full tier actually ran");
 }
 
 // ── (b) no full tier -> red naming the gap, and the tier never ran ─────────
 {
   const r = await run({});
-  assert(r.outcome?.kind === "red", `(b) no full tier -> red (${JSON.stringify(r.outcome ?? r.threw?.message)})`);
+  assert(
+    r.outcome?.kind === "red",
+    `(b) no full tier -> red (${JSON.stringify(r.outcome ?? r.threw?.message)})`,
+  );
   assert(
     (r.outcome?.reason ?? "").includes("no full verify tier") && r.outcome?.ciNotRun === true,
     `(b) the red names the missing full tier (${r.outcome?.reason})`,
@@ -72,7 +92,10 @@ function assert(cond: boolean, msg: string): void {
 // ── (c) the tier fails -> red carrying its tail ───────────────────────────
 {
   const r = await run({ full: "tier", tierExit: 3 });
-  assert(r.outcome?.kind === "red", `(c) a failing full tier -> red (${JSON.stringify(r.outcome ?? r.threw?.message)})`);
+  assert(
+    r.outcome?.kind === "red",
+    `(c) a failing full tier -> red (${JSON.stringify(r.outcome ?? r.threw?.message)})`,
+  );
   assert(
     (r.outcome?.reason ?? "").includes("boom from the full tier"),
     `(c) the red carries the tier's own output (${r.outcome?.reason})`,
@@ -117,8 +140,14 @@ function assert(cond: boolean, msg: string): void {
 
 // ── (f) the PR moved off the verified head -> red, tier not run ───────────
 {
-  const r = await run({ full: "true", view: { state: "OPEN", mergeStateStatus: "CLEAN", headRefOid: "c".repeat(40) } });
-  assert(r.outcome?.kind === "red", `(f) a moved head -> red (${JSON.stringify(r.outcome ?? r.threw?.message)})`);
+  const r = await run({
+    full: "true",
+    view: { state: "OPEN", mergeStateStatus: "CLEAN", headRefOid: "c".repeat(40) },
+  });
+  assert(
+    r.outcome?.kind === "red",
+    `(f) a moved head -> red (${JSON.stringify(r.outcome ?? r.threw?.message)})`,
+  );
   assert(
     (r.outcome?.reason ?? "").includes("is not the verified head"),
     `(f) the red names both heads (${r.outcome?.reason})`,
@@ -150,22 +179,34 @@ function assert(cond: boolean, msg: string): void {
 // ── (h) `gh` did not run -> infrastructure, never a routed red ────────────
 {
   const r = await run({ full: "true", ghFails: true });
-  assert(r.threw instanceof VerifyInfraError, `(h) an unreadable forge THROWS (${String(r.threw?.message)})`);
-  assert(r.outcome === undefined, "(h) and produces no verdict the machine could route to a fix round");
+  assert(
+    r.threw instanceof VerifyInfraError,
+    `(h) an unreadable forge THROWS (${String(r.threw?.message)})`,
+  );
+  assert(
+    r.outcome === undefined,
+    "(h) and produces no verdict the machine could route to a fix round",
+  );
 }
 
 // ── (i) the tier killed at its bound -> infrastructure, not a red ─────────
 {
   const killed = Object.assign(new Error("was killed"), { killed: true });
   const r = await run({ full: "true", tierFails: killed });
-  assert(r.threw instanceof VerifyInfraError, `(i) a killed tier THROWS (${String(r.threw?.message)})`);
+  assert(
+    r.threw instanceof VerifyInfraError,
+    `(i) a killed tier THROWS (${String(r.threw?.message)})`,
+  );
 }
 
 // ── (j) the tier could not be started -> infrastructure ──────────────────
 {
   const enoent = Object.assign(new Error("spawn ENOENT"), { code: "ENOENT" });
   const r = await run({ full: "true", tierFails: enoent });
-  assert(r.threw instanceof VerifyInfraError, `(j) an un-startable tier THROWS (${String(r.threw?.message)})`);
+  assert(
+    r.threw instanceof VerifyInfraError,
+    `(j) an un-startable tier THROWS (${String(r.threw?.message)})`,
+  );
 }
 
 // ── (k) no verified head -> nothing to observe, so it throws ─────────────
@@ -195,7 +236,6 @@ function assert(cond: boolean, msg: string): void {
   );
   assert(r.cmds.includes("true"), "(m) and that command is the one that ran");
 }
-
 
 // ── (w7) a row that says nothing is not a passing row ───────────────────
 {
@@ -242,6 +282,86 @@ function assert(cond: boolean, msg: string): void {
     );
     assert(ok.cmds.includes("true"), `(w7) and "${word}" still runs the tier`);
   }
+}
+
+// ── (n) verify.full placeholders reach a REAL shell, at head and base ─────
+{
+  const repo = trackedTempDir("lean-ci-3193 '\"$(exit 9)`exit 9` ");
+  const script = path.join(repo, "extension/smoke-tests/lib/lean-roster.sh");
+  mkdirSync(path.dirname(script), { recursive: true });
+  writeFileSync(
+    script,
+    `#!/usr/bin/env bash
+set -eu
+tree="$1"
+report="$2"
+if [ "$tree" != "$PWD" ]; then
+  echo "wrong tree: $tree != $PWD" >&2
+  exit 3
+fi
+if [ "$report" != "$tree/${ROSTER_REPORT_FILE}" ]; then
+  echo "wrong report: $report" >&2
+  exit 4
+fi
+[ -d "$tree/extension" ] || exit 5
+printf '<testsuite/>\\n' >"$report"
+`,
+    { mode: 0o755 },
+  );
+  const env = gitTestEnv();
+  const git = (...args: string[]): void => {
+    execFileSync("git", ["-C", repo, ...args], { env, stdio: "ignore" });
+  };
+  git("init", "-q", "-b", "main");
+  git("add", "-A");
+  git(
+    "-c",
+    "user.name=fixture",
+    "-c",
+    "user.email=fixture@example.invalid",
+    "commit",
+    "-q",
+    "-m",
+    "base",
+  );
+  const baseSha = execFileSync("git", ["-C", repo, "rev-parse", "HEAD"], {
+    env,
+    encoding: "utf8",
+  }).trim();
+  const configured = "bash extension/smoke-tests/lib/lean-roster.sh {dir} {report}";
+  const deps = ciDeps();
+  const head = await tierFailure(deps, configured, repo, 10_000);
+  assert(
+    head === undefined,
+    `(n) the full tier fills and quotes both placeholders (${head?.reason ?? "pass"})`,
+  );
+  assert(
+    !existsSync(path.join(repo, ROSTER_REPORT_FILE)),
+    "(n) the full tier removes its report from the tree",
+  );
+  for (const form of [
+    `bash extension/smoke-tests/lib/lean-roster.sh "{dir}" "{report}"`,
+    `bash extension/smoke-tests/lib/lean-roster.sh '{dir}' '{report}'`,
+    `echo \\" && : 'a\\' && bash extension/smoke-tests/lib/lean-roster.sh {dir} "{report}"`,
+  ]) {
+    const quoted = await tierFailure(deps, form, repo, 10_000);
+    assert(
+      quoted === undefined,
+      `(n) the template's own quotes hold: ${form} (${quoted?.reason ?? "pass"})`,
+    );
+  }
+  const base = await probeTierAtBase({
+    repoRoot: repo,
+    baseSha,
+    issue: 77,
+    cmd: configured,
+    timeoutMs: 10_000,
+    exec: deps.exec,
+  });
+  assert(
+    base.status === "green",
+    `(n) the base probe fills placeholders for its own tree (${JSON.stringify(base)})`,
+  );
 }
 
 cleanUp();
