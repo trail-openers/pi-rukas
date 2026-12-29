@@ -247,6 +247,7 @@ try {
       `a script's own bare repository is a remote, the network is not (${r.why})`,
     );
   }
+
   {
     const none = async () => "RUN: NONE | no real executable here";
     const f = fake(none, none);
