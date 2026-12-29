@@ -51,8 +51,6 @@ export interface AuditResult {
 export type AuditForge = Pick<Forge, "issueList" | "issueCreate" | "labelCreate">;
 type IssueReader = Pick<Forge, "issueList">;
 
-const FACTS: readonly FactName[] = ["merge", "run", "review", "full"];
-
 /** A branch or commit that git could not read; the verb reports this as unchecked. */
 export class AuditReadError extends Error {
   override readonly name = "AuditReadError";
@@ -228,48 +226,41 @@ export async function auditMainline(input: AuditInput, deps: AuditDeps): Promise
   });
 }
 
-/** More findings than this in one result file is no audit of a day's merges. */
-const FINDINGS_MAX = 100;
-
 /**
  * Read the result an earlier run printed, so that run needs no forge login. It ran the audited
- * commits' own code, so nothing in the file is trusted beyond "these commits of this branch failed".
+ * commits' own code, so the file must cover exactly the commits this call reads from the branch.
  */
-export async function readAudit(
-  repoRoot: string,
-  branch: string,
-  file: string,
-): Promise<AuditResult> {
+export async function readAudit(input: AuditInput, file: string): Promise<AuditResult> {
+  const shas = await commitsOf(input);
+  const window: string[] = [];
+  for (const sha of shas)
+    if ((await commitOf(input.repoRoot, sha)).parents.length > 0) window.push(sha);
   try {
-    const doc = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
-    const { stdout } = await git(repoRoot, [
-      "rev-list",
-      "--first-parent",
-      "--end-of-options",
-      branch,
-      "--",
-    ]);
-    const shas = stdout.split(/\r?\n/).filter((line) => line !== "");
-    const known = new Set(shas);
-    const findings = (value: unknown, state: Fact["state"]): AuditFinding[] => {
-      if (!Array.isArray(value) || value.length > FINDINGS_MAX) throw new Error("no audit result");
-      return value.map((row: { sha?: unknown; fact?: Partial<Fact> } | null) => {
-        const { name, why } = row?.fact ?? {};
-        if (typeof row?.sha !== "string" || !known.has(row.sha))
-          throw new Error(`a finding names no commit of ${branch}`);
-        if (typeof why !== "string" || !FACTS.some((fact) => fact === name))
-          throw new Error("a finding names no fact");
-        return {
-          sha: row.sha,
-          fact: { name: name as FactName, state, why: why.slice(0, 1_000), seconds: 0 },
-        };
-      });
-    };
-    const faults = findings(doc.faults, "failed");
-    const unchecked = findings(doc.unchecked, "unavailable");
-    return { branch, limit: 0, tip: shas[0], commits: [], skipped: [], faults, unchecked };
+    const doc = JSON.parse(readFileSync(file, "utf8")) as { commits?: unknown };
+    if (!Array.isArray(doc.commits)) throw new Error("no audit result");
+    const rows = doc.commits as ({ sha?: unknown; facts?: unknown } | null)[];
+    const faults: AuditFinding[] = [];
+    const unchecked: AuditFinding[] = [];
+    if (rows.length !== window.length) throw new Error("it covers other commits");
+    for (const [index, sha] of window.entries()) {
+      const row = rows[index];
+      if (row?.sha !== sha || !Array.isArray(row.facts)) throw new Error("it covers other commits");
+      const facts = row.facts as (Partial<Record<keyof Fact, unknown>> | null)[];
+      // As the audit itself: the full check runs on the tip alone.
+      for (const name of (sha === shas[0]
+        ? ["run", "review", "full"]
+        : ["run", "review"]) as FactName[]) {
+        const fact = facts.find((one) => one?.name === name);
+        const why = typeof fact?.why === "string" ? fact.why.slice(0, 1_000) : "no such fact";
+        if (fact?.state === "failed")
+          faults.push({ sha, fact: { name, state: "failed", why, seconds: 0 } });
+        else if (fact?.state !== "ok" && fact?.state !== "notNeeded")
+          unchecked.push({ sha, fact: unavailable(name, why) });
+      }
+    }
+    return { ...input, tip: shas[0], commits: [], skipped: [], faults, unchecked };
   } catch (err) {
-    throw new AuditReadError(`could not read ${file}: ${errorText(err)}`);
+    throw new AuditReadError(`could not use ${file}: ${errorText(err)}`);
   }
 }
 
@@ -302,8 +293,12 @@ export async function mergingPaused(
 }
 
 function oneLine(text: string): string {
-  // No comment markers: a reviewer's words must not pass for the marker of another commit.
-  return text.replace(/\s*\r?\n\s*/g, " ").replace(/<!--|-->/g, "");
+  // No line break of any kind and no markup: the words must not leave their code span or pass for the
+  // marker of another commit.
+  return text
+    .replace(/[\p{Cc}\p{Zl}\p{Zp}\s]+/gu, " ")
+    .replace(/</g, "‹")
+    .replace(/>/g, "›");
 }
 
 function openedAt(issue: NormalizedIssue): number {

@@ -235,12 +235,16 @@ const cleanDeps: MergeAuditSeams = {
   const file = path.join(trackedTempDir("merge-audit-result-"), "result.json");
   const report = async (doc: unknown, extra: string[] = ["--report"]) => {
     writeFileSync(file, typeof doc === "string" ? doc : JSON.stringify(doc));
-    return await runMergeAuditVerb(["--branch", "main", "--from", file, ...extra], context(repo), {
-      run: never,
-      review: never,
-      resolveForge: async () => forge,
-      now: () => NOW,
-    });
+    return await runMergeAuditVerb(
+      ["--branch", "main", "--limit", "1", "--from", file, ...extra],
+      context(repo),
+      {
+        run: never,
+        review: never,
+        resolveForge: async () => forge,
+        now: () => NOW,
+      },
+    );
   };
   const out = await report(audited.doc);
   assert(
@@ -249,12 +253,18 @@ const cleanDeps: MergeAuditSeams = {
   );
   assert(forge.created[0]?.body.includes(shas.at(-1) ?? "none") === true, "for its own commit");
   assert((await report(audited.doc)).exitCode === 10 && forge.created.length === 1, "and once");
-  const finding = { sha: "0".repeat(40), fact: { name: "run", state: "failed", why: "x" } };
-  const tip = { ...finding, sha: shas.at(-1) };
+  const facts = [
+    { name: "run", state: "ok", why: "" },
+    { name: "review", state: "ok", why: "" },
+  ];
+  const full = { name: "full", state: "ok", why: "" };
+  const tip = shas.at(-1);
   for (const [name, doc] of [
-    ["a commit the branch does not have", { faults: [finding], unchecked: [] }],
-    ["an unknown fact", { faults: [{ ...tip, fact: { name: "x", why: "x" } }], unchecked: [] }],
-    ["too many findings", { faults: Array(101).fill(tip), unchecked: [] }],
+    ["a commit the branch does not have", { commits: [{ sha: "0".repeat(40), facts }] }],
+    ["a result that leaves the commit out", { commits: [] }],
+    ["a result that names one commit twice", { commits: Array(2).fill({ sha: tip, facts }) }],
+    ["a missing full check", { commits: [{ sha: tip, facts }] }],
+    ["an unknown state", { commits: [{ sha: tip, facts: [...facts, { ...full, state: "x" }] }] }],
     ["a crashed audit", { error: { code: "crash" } }],
     ["no JSON", "{"],
   ] as const) {
@@ -262,6 +272,18 @@ const cleanDeps: MergeAuditSeams = {
     assert(refused.exitCode === 20 && forge.created.length === 1, `${name} is refused`);
   }
   assert((await report(audited.doc, [])).exitCode === 40, "--from without --report is refused");
+  const clean = await report({ commits: [{ sha: tip, facts: [...facts, full] }] });
+  assert(clean.exitCode === 0 && forge.created.length === 1, "a clean result files nothing");
+  forge.issues.length = 0;
+  const why = `a\r\r@someone \`x\` <!<!----\u2028${"y".repeat(5_000)}`;
+  await report({
+    commits: [{ sha: tip, facts: [...facts, { name: "full", state: "failed", why }] }],
+  });
+  const said = forge.created.at(-1)?.body.split("\n")[1] ?? "";
+  assert(
+    /^full: `a @someone 'x' [^`<>\r\u2028]+`$/.test(said) && said.length < 1_100,
+    `foreign words stay in one short code span (${said.slice(0, 60)})`,
+  );
 }
 
 // The threshold counts recent closed issues too and opens one pause issue.
@@ -322,7 +344,7 @@ const cleanDeps: MergeAuditSeams = {
   for (const args of [
     [],
     ["--branch", "main"],
-    ["--branch", "main", "--limit", "1", "--from", "x", "--report"],
+    ["--branch", "main", "--from", "x", "--report"],
     ["--branch", "main", "--limit", "0"],
     ["--unknown"],
   ]) {

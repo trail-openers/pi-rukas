@@ -57,11 +57,11 @@ export async function runMergeAuditVerb(
   const limitText = parsed.value.get("--limit");
   const limit = limitText === undefined ? Number.NaN : Number(limitText);
   const from = parsed.value.get("--from");
-  if (branch === undefined || branch === "" || (limitText === undefined) !== (from !== undefined))
-    return badArguments("merge-audit needs --branch and one of --limit and --from");
+  if (branch === undefined || branch === "" || limitText === undefined)
+    return badArguments("merge-audit needs --branch and --limit");
   if (from !== undefined && !parsed.bool.has("--report"))
     return badArguments("--from only reports an earlier result: it needs --report");
-  if (from === undefined && (!Number.isInteger(limit) || limit <= 0))
+  if (!Number.isInteger(limit) || limit <= 0)
     return badArguments("--limit must be a positive integer");
 
   const deps: AuditDeps = {
@@ -71,12 +71,10 @@ export async function runMergeAuditVerb(
     openScratchTree: seams.openScratchTree,
     fullFact: seams.fullFact,
   };
+  const input = { repoRoot: ctx.repoRoot, branch, limit };
   let result: AuditResult;
   try {
-    result =
-      from === undefined
-        ? await auditMainline({ repoRoot: ctx.repoRoot, branch, limit }, deps)
-        : await readAudit(ctx.repoRoot, branch, from);
+    result = from === undefined ? await auditMainline(input, deps) : await readAudit(input, from);
   } catch (err) {
     if (err instanceof AuditReadError) {
       return {

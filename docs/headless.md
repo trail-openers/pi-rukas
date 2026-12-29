@@ -14,7 +14,7 @@ pi-rukas-headless agents-md <create|update|check> [root] [file] [--deep] [--json
 pi-rukas-headless lens-review [--base <ref> --head <ref>] [--since <ref>] [--full] [--context <text>] [--pr <n>] [--json]
 pi-rukas-headless merge-check --base <ref> --head <ref> [--pr <n>] [--ticket <file>] [--ci green|red|pending] [--check <cmd>] [--evidence <dir>] [--fix-round <dir> | --recheck <dir>] [--json]
 pi-rukas-headless merge-audit --branch <name> --limit <n> [--report] [--json]
-pi-rukas-headless merge-audit --branch <name> --from <result.json> --report [--json]
+pi-rukas-headless merge-audit --branch <name> --limit <n> --from <result.json> --report [--json]
 pi-rukas-headless wiki --raw <dir> --out <dir> [--full] [--json]
 pi-rukas-headless --capabilities
 ```
@@ -78,7 +78,7 @@ With `--report`, one issue labelled `merge-fault` is opened per faulty commit un
 
 `mergingPaused(...)` is the exported fail-closed query for a future merge reader: an open `merge-paused` issue, or a forge that cannot be read, means paused. No merge path reads it yet, so today's merging is unchanged.
 
-Like `merge-check`, it runs the code of the commits it audits, and reads their messages as tickets, as the calling user: run it only on a branch whose code may run there. On a schedule, run it without `--report` in a container without credentials and save its output; `--from <result.json> --report` then files the faults outside and runs none of that code. A finding there must name a commit of the branch, and a file that is no complete audit result gives exit **20**.
+Like `merge-check`, it runs the code of the commits it audits, and reads their messages as tickets, as the calling user: run it only on a branch whose code may run there. On a schedule, run it without `--report` in a container without credentials and save its output; `--from <result.json> --report` then files the faults outside and runs none of that code. Give both calls the same commit id as `--branch` and the same `--limit`: a result that does not cover exactly those commits gives exit **20** and files nothing. The container ran foreign code, so a forged clean result stays possible.
 
 Exit codes are **0** clean, **10** faults, **20** something could not be checked (including an unreadable report forge), **30** crash and **40** bad arguments. `--json` is accepted and changes nothing.
 
