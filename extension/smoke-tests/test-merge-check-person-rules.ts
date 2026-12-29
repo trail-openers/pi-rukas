@@ -78,7 +78,7 @@ const list = (files: string[], exclude: string[] = ["t/x.ts"]) =>
   `${JSON.stringify({ strict: true, exclude, files }, null, 2)}\n`;
 put(".pi/work.json", JSON.stringify({ verify: { full: "tsc -p ext/tests.json" } }));
 put("ext/tests.json", list(["t/a.ts", "t/b.ts"]));
-for (const file of ["a", "b"]) put(`ext/t/${file}.ts`, "1;\n");
+for (const file of ["a", "b"]) put(`ext/t/${file}.ts`, `export const ${file} = "${file}";\n`);
 git("add", "-A");
 git("commit", "-qm", "list");
 const LISTS: readonly (readonly [name: string, change: () => void, held: boolean])[] = [
@@ -122,6 +122,24 @@ const LISTS: readonly (readonly [name: string, change: () => void, held: boolean
     "a renamed file left out",
     () => (git("mv", "ext/t/b.ts", "ext/t/c.ts"), put("ext/tests.json", list(["t/a.ts"]))),
     true,
+  ],
+  [
+    "a file moved away and left out",
+    () => (
+      mkdirSync(path.join(repo, "ext/u"), { recursive: true }),
+      git("mv", "ext/t/b.ts", "ext/u/c.js"),
+      put("ext/tests.json", list(["t/a.ts"]))
+    ),
+    true,
+  ],
+  [
+    "a file deleted beside an unrelated new one",
+    () => (
+      git("rm", "-q", "ext/t/b.ts"),
+      put("ext/t/help.ts", "export const help = (n: number) => n * 7;\n"),
+      put("ext/tests.json", list(["t/a.ts"]))
+    ),
+    false,
   ],
   ["a list that cannot be parsed", () => put("ext/tests.json", "// x\n"), true],
   [

@@ -341,15 +341,12 @@ async function onlyListsFiles(
       rows.some((row) => row.status === status && row.path === place(entry));
     const dropped = base.files.filter((entry) => !merged.files.includes(entry));
     const listed = new Set(merged.files.map(place));
-    // A renamed test that leaves the list would stop running unseen.
+    // A moved test that leaves the list would stop running unseen.
+    const moves = ["diff", "--name-status", "-z", "-M", "--diff-filter=R"];
+    const { stdout } = await git(tree.scratchRepo, [...moves, tree.baseSha, tree.mergedSha]);
+    const fields = stdout.split("\0");
     const unlisted = (entry: string) =>
-      rows.some(
-        (row) =>
-          row.status === "added" &&
-          path.posix.dirname(row.path) === path.posix.dirname(place(entry)) &&
-          path.posix.extname(row.path) === path.posix.extname(entry) &&
-          !listed.has(row.path),
-      );
+      fields.some((to, i) => i % 3 === 2 && fields[i - 1] === place(entry) && !listed.has(to));
     return (
       base.rest === merged.rest &&
       merged.files.every((entry) => base.files.includes(entry) || has(entry, "added")) &&

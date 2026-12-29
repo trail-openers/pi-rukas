@@ -59,7 +59,7 @@ Use `--pr <n>` to read checks for the exact head from the forge, or `--ci green|
 
 `run` needs the changed code to have run for real once. When the whole program needs a service that is not there, the script may start at the smallest real entry that reaches the change, and it prints what stayed out of reach; nothing is ever replaced by a stand-in. When no changed line can run without the service, the fact is `unavailable`.
 
-A file that a verify command names asks for a person, because it decides whether a PR merges. The top-level `files` list of a JSON file is the exception: when nothing else in the file differs, new entries that name files the change adds, and dropped entries of files it deletes, ask nobody. An entry dropped while a new file beside it stays unlisted still asks.
+A file that a verify command names asks for a person, because it decides whether a PR merges. The top-level `files` list of a JSON file is the exception: when nothing else in the file differs, new entries that name files the change adds, and dropped entries of files it deletes, ask nobody. An entry dropped because its file moved, without listing the new place, still asks.
 
 The check runs the change itself, its tests and scripts written by child sessions as ordinary processes: scratch clones keep results apart, they are no security boundary. Run the verb where that code may run, for example in a container without credentials or access to other repositories.
 
