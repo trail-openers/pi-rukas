@@ -79,8 +79,14 @@ const CHILD_EXIT_MS = 2000;
     byteAt(SEPARATORS.NEL) + 1, // inside U+0085 (c2 85)
   ].sort((a, b) => a - b);
 
-  const drive = driveRealChildPump([line], { pieces: [cuts] });
-  const exited = await waitForChildExit(drive, CHILD_EXIT_MS);
+  let drive = driveRealChildPump([line], { pieces: [cuts] });
+  let exited = await waitForChildExit(drive, CHILD_EXIT_MS);
+  // On a busy machine one read can collect every write; that drive tested nothing, so take another.
+  for (let more = 9; more > 0 && exited && drive.lineByteLengths().length === 1; more--) {
+    drive.stop();
+    drive = driveRealChildPump([line], { pieces: [cuts] });
+    exited = await waitForChildExit(drive, CHILD_EXIT_MS);
+  }
 
   assert(
     drive.spawnError() === undefined,
