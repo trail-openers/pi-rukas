@@ -304,6 +304,16 @@ const cleanDeps: MergeAuditSeams = {
   );
   await verb(repo, found, ["--report"]);
   assert(forge.created.length === 1, "a finding is reported once");
+  const later = new FakeForge([...forge.issues]);
+  await verb(
+    repo,
+    { ...found, run: runner("run", "failed", "it broke"), resolveForge: async () => later },
+    ["--report"],
+  );
+  assert(
+    later.created.map((row) => row.labels.join()).join() === "merge-fault,merge-paused",
+    "a fault on a commit with a finding is filed and counts",
+  );
   for (const row of forge.issues) row.labels = issue(1, ["merge-fault"]).labels;
   await verb(repo, found, ["--report"]);
   assert(forge.created[1]?.labels.join() === "merge-paused", "relabelled as a fault it counts");

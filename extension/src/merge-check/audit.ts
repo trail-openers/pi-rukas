@@ -345,7 +345,9 @@ export async function reportMergeFaults(
     }
     for (const [sha, facts] of byCommit) {
       const marker = `<!-- pi-rukas:merge-fault ${sha} -->`;
-      if (known.some((issue) => issue.body.split(/\r?\n/).includes(marker))) {
+      const fault = facts.some((fact) => fact.name !== "review");
+      // A fault is filed even where an earlier audit had only a finding.
+      if ((fault ? issues : known).some((issue) => issue.body.split(/\r?\n/).includes(marker))) {
         duplicates.push(sha);
         continue;
       }
@@ -353,7 +355,6 @@ export async function reportMergeFaults(
         // A code span: a reviewer's words are data here, no mention and no link.
         .map((fact) => `${fact.name}: \`${oneLine(fact.why).replaceAll("`", "'")}\``)
         .join("\n")}\n${marker}`;
-      const fault = facts.some((fact) => fact.name !== "review");
       const label = fault ? "merge-fault" : "merge-finding";
       await forge.labelCreate(label, fault ? "b60205" : "fbca04").catch(() => undefined);
       const issue = await forge.issueCreate(`${label} ${sha.slice(0, 12)}`, body, {
