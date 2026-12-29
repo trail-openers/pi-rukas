@@ -1,8 +1,9 @@
 /** Run the project's full check with the merged/base attribution rule. */
 import { execp } from "../exec.ts";
 import { loadWorkConfig } from "../lean/config.ts";
+import { TIER_TIMEOUT_MS, tierTimeoutMs } from "../lean/tier-minutes.ts";
 import { renderRosterCommand } from "../lean/verify-roster-command.ts";
-import { TIER_TIMEOUT_MS, runTier } from "../lean/verify-steps.ts";
+import { runTier } from "../lean/verify-steps.ts";
 import type { VerifyExec } from "../lean/verify-types.ts";
 import { closeScratchTree, openScratchTree } from "./merge.ts";
 import type { Fact, MergeCheckInput, MergedTree } from "./types.ts";
@@ -104,13 +105,14 @@ export async function fullFact(
   const attempts: Attempt[] = [];
   let command = "";
   const exec = deps.exec ?? execp;
-  const timeoutMs = deps.timeoutMs ?? TIER_TIMEOUT_MS;
+  let timeoutMs = deps.timeoutMs ?? TIER_TIMEOUT_MS;
   try {
     if (input.checkCommand !== undefined) {
       command = input.checkCommand.trim();
     } else {
       const config = await loadWorkConfig(execp, tree.scratchRepo, tree.baseSha);
       command = (config.verify.full ?? "").trim();
+      timeoutMs = deps.timeoutMs ?? tierTimeoutMs(config.verify);
     }
     if (command === "") {
       return {

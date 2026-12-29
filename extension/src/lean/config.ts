@@ -18,6 +18,7 @@ import { validateTestDir, validateTestGlob } from "./config-test-location.ts";
 import { DERIVE_DEFAULT_BUDGET } from "./derive-budget.ts";
 import { protectedPathProblem } from "./protected-globs.ts";
 import { SPEC_INTAKE_VALUES, type SpecIntake } from "./spec-intake-switch.ts";
+import { tierMinutesProblem } from "./tier-minutes.ts";
 
 export interface Budget {
   turns: number;
@@ -46,6 +47,8 @@ export interface WorkConfig {
     testDir?: string;
     testDirs?: string[];
     testGlob?: string;
+    /** Minutes one run of a tier or of the roster may take (`lean/tier-minutes.ts`); absent is 30. */
+    tierMinutes?: number;
     /**
      * The runner's per-test report command, which the project roster (`lean/verify-roster.ts`) runs at
      * head and at base to record WHICH tests ran and failed. Argv form like `test`, with `{dir}` naming
@@ -304,6 +307,8 @@ export function validate(obj: unknown): string | undefined {
       if (v[key] !== undefined && typeof v[key] !== "string")
         return `.pi/work.json verify.${key} must be a string`;
     }
+    const tierMinutes = tierMinutesProblem(v.tierMinutes);
+    if (tierMinutes !== undefined) return tierMinutes;
     if (v.testDirs !== undefined) {
       if (v.testDir !== undefined)
         return ".pi/work.json verify.testDir and verify.testDirs are exclusive: set one or the other";
