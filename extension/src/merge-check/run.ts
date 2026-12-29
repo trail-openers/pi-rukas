@@ -372,6 +372,8 @@ export async function realRun(
     let script = read.script;
     save("run-script.sh", script.text);
     checkEnv = proofCheckEnv();
+    // A repository the script makes for itself is a real remote; every other transport stays refused.
+    checkEnv.env.GIT_ALLOW_PROTOCOL = "file";
     await freshTree(source, scratch, tree.mergedSha, script);
     let merged = await runScript(scratch, script.path, checkEnv.env);
     save("run-merged-1.out", output(merged));

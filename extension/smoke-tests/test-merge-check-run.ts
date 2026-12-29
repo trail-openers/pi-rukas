@@ -233,6 +233,21 @@ try {
   }
 
   {
+    const push = [
+      "set -e",
+      'git init -q --bare "$TMPDIR/o.git"',
+      'git push -q "$TMPDIR/o.git" HEAD:refs/heads/main',
+      'if git ls-remote https://example.invalid/x.git 2>"$TMPDIR/e"; then exit 3; fi',
+      `grep -q "'https' not allowed" "$TMPDIR/e"`,
+    ].join("\n");
+    const f = fake(writeScript(push));
+    const r = await realRun(input, tree, ctx, f.seams);
+    assert(
+      r.state === "ok",
+      `a script's own bare repository is a remote, the network is not (${r.why})`,
+    );
+  }
+  {
     const none = async () => "RUN: NONE | no real executable here";
     const f = fake(none, none);
     const r = await realRun(input, tree, ctx, f.seams);
