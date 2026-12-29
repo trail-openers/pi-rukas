@@ -335,13 +335,15 @@ async function onlyListsFiles(
     if (/"(files|include)"[\s\S]*"\1"|\\/.test(text)) throw new Error("it can be read in two ways");
     const doc = JSON.parse(text) as Record<string, unknown>;
     const lists = ["files", "include"].map((key) => {
+      if (doc[key] === undefined && text.includes(`"${key}"`))
+        throw new Error("a list below the top level");
       const list = doc[key] ?? [];
       if (!Array.isArray(list) || !list.every((entry) => typeof entry === "string"))
         throw new Error("no list of files");
       return list as string[];
     });
     // The text around the lists, so that nothing a parser drops or merges goes unseen.
-    const rest = text.replace(/"(files|include)"\s*:\s*\[[^\]]*\]/g, '"$1"').replace(/\s+/g, " ");
+    const rest = text.replace(/"(files|include)"\s*:\s*\[[^\]]*\]/g, '"$1"');
     return { lists, rest };
   };
   try {
