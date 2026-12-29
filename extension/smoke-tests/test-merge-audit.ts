@@ -286,6 +286,29 @@ const cleanDeps: MergeAuditSeams = {
   );
 }
 
+// What only the review holds against a commit is reported once, and it never pauses.
+{
+  const { repo } = fixture(["root", "tip"], '{"version":1,"mergePauseAt":1}');
+  const forge = new FakeForge();
+  const found: MergeAuditSeams = {
+    ...cleanDeps,
+    review: runner("review", "failed", "a small fault"),
+    now: () => NOW,
+    resolveForge: async () => forge,
+  };
+  const first = await verb(repo, found, ["--report"]);
+  assert(
+    first.exitCode === 10 &&
+      forge.created.map((row) => row.labels.join()).join() === "merge-finding",
+    `a review finding is no merge fault (${JSON.stringify(forge.created)})`,
+  );
+  await verb(repo, found, ["--report"]);
+  assert(forge.created.length === 1, "a finding is reported once");
+  for (const row of forge.issues) row.labels = issue(1, ["merge-fault"]).labels;
+  await verb(repo, found, ["--report"]);
+  assert(forge.created[1]?.labels.join() === "merge-paused", "relabelled as a fault it counts");
+}
+
 // The threshold counts recent closed issues too and opens one pause issue.
 {
   const { repo } = fixture(["root", "tip"], '{"version":1,"mergePauseAt":2}');

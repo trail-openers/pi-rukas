@@ -316,7 +316,10 @@ function recentFaultCount(issues: NormalizedIssue[], cutoff: number, now: number
   return count;
 }
 
-/** Report faults once each, then pause at the configured recent-fault threshold. */
+/**
+ * Report each faulty commit once, then pause at the configured recent-fault threshold. What only the
+ * review holds against a commit is a finding: proven, but on past changes mostly too small to stop merging.
+ */
 export async function reportMergeFaults(
   forge: AuditForge | undefined,
   result: AuditResult,
@@ -328,10 +331,12 @@ export async function reportMergeFaults(
   try {
     if (forge === undefined) throw new Error("the forge could not be resolved");
     const issues = await issuesWith(forge, "merge-fault");
+    const known = [...issues, ...(await issuesWith(forge, "merge-finding"))];
     const pauses = await issuesWith(forge, "merge-paused");
     // Faults that a person has seen in an earlier pause do not pause again. Read before anything is filed.
     const since = Math.max(now - 14 * 24 * 60 * 60 * 1000, ...pauses.map(openedAt));
     const before = recentFaultCount(issues, since, now);
+    let faults = 0;
     const byCommit = new Map<string, Fact[]>();
     for (const finding of result.faults) {
       const facts = byCommit.get(finding.sha) ?? [];
@@ -340,7 +345,7 @@ export async function reportMergeFaults(
     }
     for (const [sha, facts] of byCommit) {
       const marker = `<!-- pi-rukas:merge-fault ${sha} -->`;
-      if (issues.some((issue) => issue.body.split(/\r?\n/).includes(marker))) {
+      if (known.some((issue) => issue.body.split(/\r?\n/).includes(marker))) {
         duplicates.push(sha);
         continue;
       }
@@ -348,14 +353,16 @@ export async function reportMergeFaults(
         // A code span: a reviewer's words are data here, no mention and no link.
         .map((fact) => `${fact.name}: \`${oneLine(fact.why).replaceAll("`", "'")}\``)
         .join("\n")}\n${marker}`;
-      if (created.length === 0)
-        await forge.labelCreate("merge-fault", "b60205").catch(() => undefined);
-      const issue = await forge.issueCreate(`merge-fault ${sha.slice(0, 12)}`, body, {
-        labels: ["merge-fault"],
+      const fault = facts.some((fact) => fact.name !== "review");
+      const label = fault ? "merge-fault" : "merge-finding";
+      await forge.labelCreate(label, fault ? "b60205" : "fbca04").catch(() => undefined);
+      const issue = await forge.issueCreate(`${label} ${sha.slice(0, 12)}`, body, {
+        labels: [label],
       });
+      if (fault) faults++;
       created.push(issue);
     }
-    const recent = before + created.length;
+    const recent = before + faults;
     const paused = pauses.some((issue) => issue.state === "OPEN");
     if (recent >= mergePauseAt && !paused) {
       await forge.labelCreate("merge-paused", "b60205").catch(() => undefined);
