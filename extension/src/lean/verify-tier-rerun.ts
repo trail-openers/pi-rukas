@@ -9,6 +9,7 @@
  * `verify-baseline.ts` so a kill cannot mean two different things in one pipeline.
  */
 import { projectCommandEnv } from "../lean-project-env.ts";
+import { withShellTier } from "./verify-roster-command.ts";
 import type { VerifyExec } from "./verify-types.ts";
 
 /**
@@ -23,13 +24,15 @@ export async function tierRunStream(
   cwd: string,
   timeoutMs: number,
 ): Promise<{ ran: unknown; stream: string }> {
-  const ran = await exec(cmd, {
-    cwd,
-    timeout: timeoutMs,
-    maxBuffer: 16 * 1024 * 1024,
-    killGroup: true,
-    env: projectCommandEnv(),
-  }).catch((err: unknown) => err);
+  const ran = await withShellTier(cmd, cwd, (command) =>
+    exec(command, {
+      cwd,
+      timeout: timeoutMs,
+      maxBuffer: 16 * 1024 * 1024,
+      killGroup: true,
+      env: projectCommandEnv(),
+    }),
+  ).catch((err: unknown) => err);
   const e = ran as { stdout?: string; stderr?: string; message?: string } | undefined;
   const stream = [e?.stdout, e?.stderr, e?.message].filter((s) => typeof s === "string").join("\n");
   return { ran, stream };

@@ -18,6 +18,7 @@ import { projectCommandEnv } from "../lean-project-env.ts";
 import { guardCompilerIntegrity, packageDirFor } from "../work-driver-toolchain-canary.ts";
 import { neverStarted, wasKilled } from "./specify-proof.ts";
 import { TIER_TIMEOUT_MS } from "./tier-minutes.ts";
+import { withShellTier } from "./verify-roster-command.ts";
 import { type VerifyExec, VerifyInfraError, type VerifyTiers } from "./verify-types.ts";
 
 /** The last lines of a tier's output — the part that says what actually broke. */
@@ -111,13 +112,15 @@ export async function runTier(
   exec: VerifyExec,
   timeoutMs: number = TIER_TIMEOUT_MS,
 ): Promise<Executed> {
-  const ran = await exec(cmd, {
-    cwd: wt,
-    timeout: timeoutMs,
-    maxBuffer: 16 * 1024 * 1024,
-    killGroup: true,
-    env: projectCommandEnv(),
-  }).catch((err: unknown) => ({ __err: err }) as never);
+  const ran = await withShellTier(cmd, wt, (command) =>
+    exec(command, {
+      cwd: wt,
+      timeout: timeoutMs,
+      maxBuffer: 16 * 1024 * 1024,
+      killGroup: true,
+      env: projectCommandEnv(),
+    }),
+  ).catch((err: unknown) => ({ __err: err }) as never);
   const err = (ran as { __err?: unknown })?.__err;
   if (err === undefined) return { kind: "pass" };
   const e = err as {

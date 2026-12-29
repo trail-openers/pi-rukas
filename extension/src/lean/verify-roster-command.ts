@@ -7,6 +7,7 @@
  */
 import { lstatSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
+import { shq } from "../forge-commands.ts";
 import { namesPytest } from "../lean-caller-verify.ts";
 import { projectCommandEnv } from "../lean-project-env.ts";
 import { failureLines } from "../work-driver-verify-failures.ts";
@@ -153,6 +154,30 @@ function escapeRegExp(text: string): string {
  * the same file, and a second copy of the string is a second thing that can disagree with the first.
  */
 export const ROSTER_REPORT_FILE = JUNIT_REPORT_FILE;
+
+/**
+ * Run a shell tier with the roster's placeholders filled for its own tree.
+ * The report is removed before and after the run so it is not tree dirt.
+ */
+export async function withShellTier<T>(
+  template: string,
+  tree: string,
+  run: (command: string) => Promise<T>,
+): Promise<T> {
+  if (!template.includes("{dir}") && !template.includes("{report}")) return await run(template);
+  const report = `${tree}/${ROSTER_REPORT_FILE}`;
+  const hasReport = template.includes("{report}");
+  if (hasReport) rmSync(report, { force: true });
+  try {
+    return await run(
+      template.replace(/\{dir\}|\{report\}/g, (word) =>
+        word === "{dir}" ? shq(tree) : shq(report),
+      ),
+    );
+  } finally {
+    if (hasReport) rmSync(report, { force: true });
+  }
+}
 
 /**
  * `<testcase>` verdicts out of a JUnit XML report: each name (its `classname` prefixed when

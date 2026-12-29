@@ -20,6 +20,7 @@ import type { HandlerCtx } from "./engine.ts";
 import { neverStarted, wasKilled } from "./specify-proof.ts";
 import { oneLine } from "./text-fence.ts";
 import { clipReason } from "./verify-deps.ts";
+import { withShellTier } from "./verify-roster-command.ts";
 import { TIER_TAIL_LINES, tailLines } from "./verify-steps.ts";
 import { VerifyInfraError } from "./verify-types.ts";
 
@@ -47,19 +48,26 @@ export async function tierFailure(
   wt: string,
   timeoutMs: number,
 ): Promise<{ reason: string; stream: string; ran: unknown } | undefined> {
-  const ran = await deps
-    .exec(cmd, {
+  let rendered = cmd;
+  const ran = await withShellTier(cmd, wt, (command) => {
+    rendered = command;
+    return deps.exec(command, {
       cwd: wt,
       timeout: timeoutMs,
       maxBuffer: 16 * 1024 * 1024,
       killGroup: true,
       env: projectCommandEnv(),
-    })
+    });
+  })
     .then((r) => ({ err: undefined as unknown, out: r }))
     .catch((err: unknown) => ({ err, out: undefined as unknown }));
   if (ran.err === undefined) return undefined;
   const e = ran.err as { code?: unknown; stdout?: string; stderr?: string; message?: string };
-  const out = [e.stdout, e.stderr, e.message].filter(Boolean).join("\n");
+  // Keep the executor's echoed command comparable with the configured tier at base.
+  const out = [e.stdout, e.stderr, e.message]
+    .filter(Boolean)
+    .join("\n")
+    .replaceAll(`Command failed: ${rendered}`, () => `Command failed: ${cmd}`);
   if (wasKilled(ran.err))
     throw new VerifyInfraError(
       `the ci full tier was killed or timed out at ${timeoutMs}ms: ${cmd}`,

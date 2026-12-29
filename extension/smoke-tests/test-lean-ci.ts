@@ -34,8 +34,16 @@
  * tier is an `sh` command the recorder runs, and no PR or merge exists.
  */
 
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import { cleanUp, run, viewAt } from "./lib/lean-ci-recorder.ts";
+import { gitTestEnv, trackedTempDir } from "./lib/git-test-env.ts";
+import { ciDeps } from "../src/lean/ci-deps.ts";
+import { tierFailure } from "../src/lean/ci-tier.ts";
 import { VerifyInfraError } from "../src/lean/verify-types.ts";
+import { probeTierAtBase } from "../src/lean/verify-baseline.ts";
+import { ROSTER_REPORT_FILE } from "../src/lean/verify-roster-command.ts";
 
 let exit = 0;
 function assert(cond: boolean, msg: string): void {
@@ -242,6 +250,72 @@ function assert(cond: boolean, msg: string): void {
     );
     assert(ok.cmds.includes("true"), `(w7) and "${word}" still runs the tier`);
   }
+}
+
+// ── (n) verify.full placeholders reach a REAL shell, at head and base ─────
+{
+  const repo = trackedTempDir("lean-ci-3193 space '");
+  const script = path.join(repo, "extension/smoke-tests/lib/lean-roster.sh");
+  mkdirSync(path.dirname(script), { recursive: true });
+  writeFileSync(
+    script,
+    `#!/usr/bin/env bash
+set -eu
+tree="$1"
+report="$2"
+if [ "$tree" != "$PWD" ]; then
+  echo "wrong tree: $tree != $PWD" >&2
+  exit 3
+fi
+if [ "$report" != "$tree/${ROSTER_REPORT_FILE}" ]; then
+  echo "wrong report: $report" >&2
+  exit 4
+fi
+[ -d "$tree/extension" ] || exit 5
+printf '<testsuite/>\\n' >"$report"
+`,
+    { mode: 0o755 },
+  );
+  const env = gitTestEnv();
+  const git = (...args: string[]): void => {
+    execFileSync("git", ["-C", repo, ...args], { env, stdio: "ignore" });
+  };
+  git("init", "-q", "-b", "main");
+  git("add", "-A");
+  git(
+    "-c",
+    "user.name=fixture",
+    "-c",
+    "user.email=fixture@example.invalid",
+    "commit",
+    "-q",
+    "-m",
+    "base",
+  );
+  const baseSha = execFileSync("git", ["-C", repo, "rev-parse", "HEAD"], {
+    env,
+    encoding: "utf8",
+  }).trim();
+  const configured = "bash extension/smoke-tests/lib/lean-roster.sh {dir} {report}";
+  const deps = ciDeps();
+  const head = await tierFailure(deps, configured, repo, 10_000);
+  assert(head === undefined, `(n) the full tier fills and quotes both placeholders (${head?.reason ?? "pass"})`);
+  assert(
+    !existsSync(path.join(repo, ROSTER_REPORT_FILE)),
+    "(n) the full tier removes its report from the tree",
+  );
+  const base = await probeTierAtBase({
+    repoRoot: repo,
+    baseSha,
+    issue: 77,
+    cmd: configured,
+    timeoutMs: 10_000,
+    exec: deps.exec,
+  });
+  assert(
+    base.status === "green",
+    `(n) the base probe fills placeholders for its own tree (${JSON.stringify(base)})`,
+  );
 }
 
 cleanUp();

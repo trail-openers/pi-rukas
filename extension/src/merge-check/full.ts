@@ -2,7 +2,6 @@
 import { execp } from "../exec.ts";
 import { loadWorkConfig } from "../lean/config.ts";
 import { TIER_TIMEOUT_MS, tierTimeoutMs } from "../lean/tier-minutes.ts";
-import { renderRosterCommand } from "../lean/verify-roster-command.ts";
 import { runTier } from "../lean/verify-steps.ts";
 import type { VerifyExec } from "../lean/verify-types.ts";
 import { closeScratchTree, openScratchTree } from "./merge.ts";
@@ -32,25 +31,6 @@ function text(err: unknown): string {
 
 function elapsed(start: number): number {
   return Math.round((Date.now() - start) / 100) / 10;
-}
-
-const SHELL_SYNTAX = /[;&|`$<>"'\\\n\r]/;
-
-function shellQuote(word: string): string {
-  return `'${word.replaceAll("'", `'\\''`)}'`;
-}
-
-/** Render placeholders with lean's roster renderer, without losing argv or shell quoting. */
-function renderCommand(template: string, cwd: string): string {
-  if (!template.includes("{dir}") && !template.includes("{report}")) return template;
-  const rendered = renderRosterCommand({ roster: template }, cwd);
-  if ("reason" in rendered) throw new Error(rendered.reason);
-  if (SHELL_SYNTAX.test(template)) {
-    // verify.full is a shell tier when it carries shell syntax. The roster
-    // renderer still supplies the same report path for this substitution.
-    return template.split("{dir}").join(cwd).split("{report}").join(rendered.report);
-  }
-  return [rendered.bin, ...rendered.args].map(shellQuote).join(" ");
 }
 
 async function runOne(
@@ -123,15 +103,7 @@ export async function fullFact(
         detail: detail("", attempts),
       };
     }
-    const first = await runOne(
-      exec,
-      renderCommand(command, tree.scratchRepo),
-      tree.scratchRepo,
-      timeoutMs,
-      "merged",
-      1,
-      attempts,
-    );
+    const first = await runOne(exec, command, tree.scratchRepo, timeoutMs, "merged", 1, attempts);
     if (first === "infra") {
       return {
         name: "full",
@@ -159,15 +131,7 @@ export async function fullFact(
     );
     let second: Awaited<ReturnType<typeof runOne>>;
     try {
-      second = await runOne(
-        exec,
-        renderCommand(command, again.scratchRepo),
-        again.scratchRepo,
-        timeoutMs,
-        "merged",
-        2,
-        attempts,
-      );
+      second = await runOne(exec, command, again.scratchRepo, timeoutMs, "merged", 2, attempts);
     } finally {
       closeScratchTree(again);
     }
@@ -198,7 +162,7 @@ export async function fullFact(
     try {
       const baseResult = await runOne(
         exec,
-        renderCommand(command, base.scratchRepo),
+        command,
         base.scratchRepo,
         timeoutMs,
         "base",
