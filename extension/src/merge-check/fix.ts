@@ -56,7 +56,18 @@ export function priorRound(dir: string): PriorRound {
   const findings = provenFindings(dir, facts);
   if (facts.get("review")?.state === "failed" && findings.length === 0)
     throw new Error("the first review failed, but its proofs are missing");
-  return { from: String(fix.from), sha: String(fix.sha), findings };
+  const { state, detail } = facts.get("run") ?? {};
+  const text = read(dir, detail?.corrected === true ? "run-script-corrected.sh" : "run-script.sh");
+  const run =
+    state === "ok" && typeof detail?.script === "string" && text !== undefined
+      ? { path: detail.script, text }
+      : undefined;
+  return {
+    from: String(fix.from),
+    sha: String(fix.sha),
+    findings,
+    ...(run === undefined ? {} : { run }),
+  };
 }
 
 const DONE = /(?:^|\n)\s*FIX:\s*DONE\s*$/;

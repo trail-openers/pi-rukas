@@ -136,6 +136,21 @@ try {
     runs.filter((name) => name.startsWith("review-check-0-head-")).length === 3,
     "an earlier proof has to pass three times, not once",
   );
+  const recorded = JSON.parse(await fs.readFile(path.join(dir, "result.json"), "utf8"));
+  const again = async (state: string, corrected: boolean) => {
+    const facts = [
+      ...recorded.facts,
+      { name: "run", state, detail: { script: "r.sh", corrected } },
+    ];
+    await fs.writeFile(path.join(dir, "result.json"), JSON.stringify({ facts }));
+    return priorRound(dir).run?.text;
+  };
+  await fs.writeFile(path.join(dir, "run-script.sh"), "first\n");
+  await fs.writeFile(path.join(dir, "run-script-corrected.sh"), "corrected\n");
+  assert((await again("ok", false)) === "first\n", "the script that passed runs again");
+  assert((await again("ok", true)) === "corrected\n", "its corrected version, if there was one");
+  assert((await again("failed", false)) === undefined, "a red run gets a new script");
+  await fs.writeFile(path.join(dir, "result.json"), JSON.stringify(recorded));
   const still = await recheck(head, base);
   assert(still.state === "failed", "a proof that is still red blocks again");
   git("checkout", "-q", "--detach", fixed.sha);

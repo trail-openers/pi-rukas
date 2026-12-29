@@ -43,6 +43,8 @@ export interface PriorRound {
   from: string;
   sha: string;
   findings: { finding: ProofFinding; bytes: Buffer }[];
+  /** The script of a real run that passed: it runs again on the fix, and no session writes another. */
+  run?: { path: string; text: string };
 }
 
 /** The change merged into the base, as a commit in a scratch clone. Every later fact runs on it. */
