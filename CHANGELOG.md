@@ -8,6 +8,30 @@ After v0.1.0, version bumps are driven automatically by
 [release-please](https://github.com/googleapis/release-please) from
 [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [3.1.0](https://github.com/trail-openers/pi-rukas/compare/v3.0.0...v3.1.0) (2026-12-29)
+
+
+### Features
+
+* **headless:** merge-audit checks the mainline and pauses merging when faults get through ([#3163](https://github.com/trail-openers/pi-rukas/issues/3163)) ([6624ebb](https://github.com/trail-openers/pi-rukas/commit/6624ebb96c5aa4bf8b3f7bb01643cd077bf61567))
+* **headless:** merge-check gives the second look and the real run what they need ([#3165](https://github.com/trail-openers/pi-rukas/issues/3165)) ([1810499](https://github.com/trail-openers/pi-rukas/commit/18104993d7d24fac71fad60df27a1e593a0fabaf))
+* **headless:** merge-check says pass, no or hold from facts ([#3159](https://github.com/trail-openers/pi-rukas/issues/3159)) ([529e656](https://github.com/trail-openers/pi-rukas/commit/529e656b1dc720475b48d687597f2c476f3c2789))
+* **merge-audit:** report an earlier result with --from ([#3184](https://github.com/trail-openers/pi-rukas/issues/3184)) ([ad3622e](https://github.com/trail-openers/pi-rukas/commit/ad3622ed85566cf6825572d25898e812b4c04d9f))
+* **review:** name the reviewed commit beside the published head ([#3155](https://github.com/trail-openers/pi-rukas/issues/3155)) ([fff56d1](https://github.com/trail-openers/pi-rukas/commit/fff56d125fedee18dffaf041949458b7c67e8e4f))
+
+
+### Bug Fixes
+
+* **headless:** merge-check tries the fix before it sends a ticket back ([#3167](https://github.com/trail-openers/pi-rukas/issues/3167)) ([4609c9f](https://github.com/trail-openers/pi-rukas/commit/4609c9f669c286020f623d2c6163d4e5b5665c16))
+* **headless:** scratch trees satisfy a project's worktree setup ([#3170](https://github.com/trail-openers/pi-rukas/issues/3170)) ([7e7735b](https://github.com/trail-openers/pi-rukas/commit/7e7735b2ef80ff56f15bd603ef5d1e264f5a2cd5))
+* **merge-audit:** report review findings without pausing merges ([#3190](https://github.com/trail-openers/pi-rukas/issues/3190)) ([ba6032f](https://github.com/trail-openers/pi-rukas/commit/ba6032ffcc769ab8af7a5d097d9b401d862a6b97))
+* **merge-check:** ask a fix session once for its missing last line ([#3186](https://github.com/trail-openers/pi-rukas/issues/3186)) ([7a9eac7](https://github.com/trail-openers/pi-rukas/commit/7a9eac784e41b91341ee632fcfa797cc7b030a16))
+* **merge-check:** keep the review's proven faults and stop after the fix round ([#3188](https://github.com/trail-openers/pi-rukas/issues/3188)) ([78f6a9b](https://github.com/trail-openers/pi-rukas/commit/78f6a9b037b5e7a5a1ed4c7828579ea8124e7d2b))
+* **merge-check:** let the real run use a repository of its own as remote ([#3183](https://github.com/trail-openers/pi-rukas/issues/3183)) ([1f98057](https://github.com/trail-openers/pi-rukas/commit/1f9805780a997a93f875babee8173764db0c3551))
+* **merge-check:** reach the changed code for the real run, and ask nobody about a list of tests ([#3178](https://github.com/trail-openers/pi-rukas/issues/3178)) ([504010b](https://github.com/trail-openers/pi-rukas/commit/504010b73746aae97c00a7402192085e89f77fd6))
+* **merge-check:** repeat the passed real run after a fix ([#3192](https://github.com/trail-openers/pi-rukas/issues/3192)) ([7c41a78](https://github.com/trail-openers/pi-rukas/commit/7c41a7891b3002c30851030efa721f12920534ca))
+* **spawn:** see the answer of a long continued session ([#3172](https://github.com/trail-openers/pi-rukas/issues/3172)) ([c2e0a00](https://github.com/trail-openers/pi-rukas/commit/c2e0a00f01fa6e313a58f0ad42e788d81dbbb88a))
+
 ## [3.0.0](https://github.com/trail-openers/pi-rukas/compare/v2.3.0...v3.0.0) (2026-12-26)
 
 
