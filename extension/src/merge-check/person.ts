@@ -330,19 +330,19 @@ async function onlyListsFiles(
   const at = async (sha: string) => {
     const { stdout } = await git(tree.scratchRepo, ["show", `${sha}:${file}`]);
     // Comment lines go first, as in a tsconfig; no JSON string spans lines, so no value is lost.
-    const doc = JSON.parse(stdout.replace(/^\s*\/\/.*$/gm, "")) as Record<string, unknown>;
+    const text = stdout.replace(/^\s*\/\/.*$/gm, "");
+    // Of two equal keys JSON.parse shows the last one only; another reader may take the first.
+    if (/"(files|include)"[\s\S]*"\1"|\\/.test(text)) throw new Error("it can be read in two ways");
+    const doc = JSON.parse(text) as Record<string, unknown>;
     const lists = ["files", "include"].map((key) => {
-      // Of two equal keys JSON.parse shows the last one only; another reader may take the first.
-      if (stdout.split(`"${key}"`).length > 2 || stdout.includes("\\"))
-        throw new Error("a list that can be read in two ways");
       const list = doc[key] ?? [];
-      // Whether there is a list at all still counts: without one, a tsconfig takes every file.
-      doc[key] = doc[key] !== undefined;
       if (!Array.isArray(list) || !list.every((entry) => typeof entry === "string"))
         throw new Error("no list of files");
       return list as string[];
     });
-    return { lists, rest: JSON.stringify(doc) };
+    // The text around the lists, so that nothing a parser drops or merges goes unseen.
+    const rest = text.replace(/"(files|include)"\s*:\s*\[[^\]]*\]/g, '"$1"').replace(/\s+/g, " ");
+    return { lists, rest };
   };
   try {
     const [base, merged] = [await at(tree.baseSha), await at(tree.mergedSha)];
