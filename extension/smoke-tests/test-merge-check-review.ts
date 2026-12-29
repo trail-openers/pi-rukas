@@ -39,9 +39,16 @@ const rows = (r: Fact, key: string) =>
     | undefined;
 const promiseOf = (r: Fact) => rows(r, "blocking")?.[0]?.promise;
 
-function fake(reply: string, script?: string, again?: string, second = "REVIEW: DONE") {
+function fake(
+  reply: string,
+  script?: string,
+  again?: string,
+  second = "REVIEW: DONE",
+  quoted = "QUOTE: 0 | NONE\nREVIEW: DONE",
+) {
   const cwds: string[] = [];
   let asks = 0;
+  const quotes: string[] = [];
   const seams: ChildSeams = {
     spawn: async (spec) => {
       cwds.push(spec.cwd);
@@ -58,12 +65,16 @@ function fake(reply: string, script?: string, again?: string, second = "REVIEW: 
     },
     continueSession: async ({ prompt }) => {
       if (prompt.startsWith("Look once more")) return { ok: true, text: second };
+      if (prompt.startsWith("These checks of yours are proven")) {
+        quotes.push(prompt);
+        return { ok: true, text: quoted };
+      }
       asks++;
       if (again === undefined) throw new Error("unexpected re-ask");
       return { ok: true, text: again };
     },
   };
-  return { seams, cwds, asks: () => asks };
+  return { seams, cwds, quotes, asks: () => asks };
 }
 
 const finding = (claim: string) =>
@@ -302,6 +313,33 @@ try {
       await exists(path.join(input.evidenceDir, "review-check-0-base-0.out")),
       "base check output is evidence",
     );
+  }
+
+  for (const [quoted, state] of [
+    [`QUOTE: 0 | ${quote}`, "failed"],
+    [`QUOTE: 0 | ${documentQuote} in README.md`, "failed"],
+    ['QUOTE: 0 | "The old base line promised stable saves."', "ok"],
+    [`QUOTE: 1 | ${quote}`, "ok"],
+    [quote, "ok"],
+  ] as const) {
+    // The promise behind a proven check is asked for once, and only a real one makes it block.
+    const f = fake(finding("the old workflow broke"), regression, undefined, undefined, quoted);
+    const r = await provenReview(input, tree, ctx, f.seams);
+    assert(r.state === state && f.quotes.length === 1, `asked once, ${quoted}: ${r.state}`);
+  }
+
+  {
+    const f = fake(finding("nothing broke"), green);
+    await provenReview(input, tree, ctx, f.seams);
+    assert(f.quotes.length === 0, "a check that shows nothing is not asked for a promise");
+  }
+
+  {
+    // A project's own test helpers push to a repository beside the tree: such a check has to run.
+    const pushes = `d=$(mktemp -d); git init -q --bare "$d" && git push -q "$d" HEAD:refs/heads/x || exit 3\n${regression}`;
+    const f = fake(finding(`broke ${quote}`), pushes);
+    const r = await provenReview(input, tree, ctx, f.seams);
+    assert(r.state === "failed", `a check may push to its own repository (got ${r.state})`);
   }
 
   {
