@@ -33,12 +33,23 @@ export interface PiSpec {
   criteria: Criterion[];
   scope?: SpecScope;
   size: SpecSize;
+  /** The person's original request in the same body, by its `pi-original v1` block's id and hash. */
+  original?: { id: string; sha256: string };
 }
 
 export type ParseResult = { ok: true; spec: PiSpec } | { ok: false; reason: string };
 
 /** The exact info string a spec block must declare. */
 export const SPEC_INFO = "pi-spec v1";
+
+/** The info string of the original request's block, alone or followed by a space and its id and hash. */
+export const ORIGINAL_INFO = "pi-original v1";
+
+/** Whether a fence's info string opens the person's original request (`pi-original v1`). */
+export function opensOriginalFence(info: string): boolean {
+  const t = info.trim();
+  return t === ORIGINAL_INFO || t.startsWith(`${ORIGINAL_INFO} `);
+}
 
 /** The parse reason for a body with no block: `derive` stands in for it, a host falls back on it. */
 export const NO_BLOCK_RULE = "no pi-spec v1 block";

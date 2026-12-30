@@ -14,6 +14,7 @@ import type { OperatorDirectives } from "./plan-directives.ts";
 import type { AngleFindings } from "./plan-draft.ts";
 import { draftSpec } from "./plan-draft.ts";
 import { haltResult } from "./plan-driver-halt.ts";
+import { type PlanOriginal, originalReservation } from "./plan-original.ts";
 import { PI_SPEC_MAX_CRITERIA, piSpecReservation } from "./plan-pi-spec.ts";
 import { type PlanProvenance, provenanceReservation } from "./plan-provenance.ts";
 import { type PlanTemplate, templateReservation } from "./plan-template.ts";
@@ -36,6 +37,8 @@ export interface Phase3Args {
   provenance?: PlanProvenance;
   /** The caller's layout (`plan --template`): its text is reserved out of the budget too. */
   template?: PlanTemplate;
+  /** The person's request kept verbatim (`plan --original`): its folded width is reserved too. */
+  original?: PlanOriginal;
   /** Only for the halt result's shape. */
   priorContext: { source: string; fact: string }[];
   failedAngles: { name: string; detail: string }[];
@@ -98,9 +101,13 @@ export function codeAppendReservation(
   provenance: PlanProvenance | undefined,
   type: PlanType,
   template?: PlanTemplate,
+  original?: PlanOriginal,
 ): number {
   return (
-    provenanceReservation(provenance) + piSpecReservation(type) + templateReservation(template)
+    provenanceReservation(provenance) +
+    piSpecReservation(type) +
+    templateReservation(template) +
+    originalReservation(original)
   );
 }
 
@@ -127,7 +134,7 @@ export function phase3Draft(args: Phase3Args): Phase3Outcome {
     // the spec block) are reserved before drafting runs. The block's reservation
     // is a constant per plan type — 0 for an epic or a spike — so it needs no
     // render to measure, and an under-count is structurally impossible.
-    codeAppendReservation(args.provenance, args.type, args.template),
+    codeAppendReservation(args.provenance, args.type, args.template, args.original),
   );
   if ("tooLarge" in fitted) {
     trace(`plan-driver: body too large even after compaction (${fitted.size} chars) — halting`);

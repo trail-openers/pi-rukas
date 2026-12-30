@@ -19,7 +19,8 @@
  *   - `out_of_scope`   the `## Out of scope` section
  *   - `open_questions` the `## Open Questions` section
  *   - `contract`       the `## Spec (pi-spec v1)` section; REQUIRED
- *   - `original`       nothing until the caller can hand the original request over
+ *   - `original`       the person's request kept verbatim (`plan --original`,
+ *                      plan-original.ts): its `pi-original v1` block, bare
  *   - `rest`           every other section the planner writes, in its own order
  *                      (images, dropped items, exclusions, sub-issues, a spike's
  *                      deliverable, disclosures), any named section whose slot the
@@ -65,6 +66,11 @@ import type { PiSpec } from "./lean/spec.ts";
 import { type PlanBodyLayout, disclosedWithoutBlock, joinSections } from "./plan-body-layout.ts";
 import { takeParagraphs } from "./plan-body-readers.ts";
 import { DRIVER_NOTE_PREFIXES } from "./plan-dropped-artifact.ts";
+import {
+  neutraliseDraftedOriginalFences,
+  renderOriginalBlock,
+  withOriginalReadBack,
+} from "./plan-original.ts";
 import {
   PI_SPEC_OMISSION_PREFIX,
   placePiSpecSection,
@@ -280,7 +286,7 @@ function fill(template: PlanTemplate, parts: Record<TemplateSlot, string>): stri
 }
 
 /** The slot names a template uses. */
-function slotsOf(template: PlanTemplate): Set<TemplateSlot> {
+export function slotsOf(template: PlanTemplate): Set<TemplateSlot> {
   const shape = templateShape(template.text);
   return new Set("error" in shape ? [] : shape.slots.values());
 }
@@ -312,13 +318,18 @@ function wrapped(filled: string, provenance: PlanProvenance | undefined): string
  */
 export function templateLayout(template: PlanTemplate): PlanBodyLayout {
   return (parts) => {
-    const assembled = joinSections([parts.drafted, ...parts.disclosures]) + parts.images;
+    const { original } = parts;
+    const assembled = neutraliseDraftedOriginalFences(
+      joinSections([parts.drafted, ...parts.disclosures]) + parts.images,
+      original,
+    );
     let prose = assembled;
     let contract = "";
     let spec: PiSpec | undefined;
     if (parts.contract) {
       const { type, title } = parts.contract;
-      const placed = placePiSpecSection(assembled, type, title);
+      const ref = original ? { id: original.id, sha256: original.sha256 } : undefined;
+      const placed = placePiSpecSection(assembled, type, title, undefined, ref);
       const section = placed.spec ? renderPiSpecSection(placed.spec) : "";
       if (placed.omitted === undefined && section !== "" && placed.body.startsWith(section)) {
         contract = section;
@@ -338,15 +349,19 @@ export function templateLayout(template: PlanTemplate): PlanBodyLayout {
       ...named,
       rest: joinSections([named.rest, ...notes.taken]),
       contract,
-      original: "",
+      original: original ? renderOriginalBlock(original) : "",
     };
     const body = wrapped(fill(template, slotted), parts.provenance);
-    if (spec === undefined) return body;
+    if (spec === undefined) return withOriginalReadBack(body, original);
     const back = parsePiSpec(body);
-    if (back.ok && JSON.stringify(back.spec) === JSON.stringify(spec)) return body;
+    if (back.ok && JSON.stringify(back.spec) === JSON.stringify(spec))
+      return withOriginalReadBack(body, original);
     const reason = back.ok ? "the block read back different from the one embedded" : back.reason;
     traceWarn(`plan-template: block omitted after the template was filled — ${reason}`);
     const line = `${PI_SPEC_OMISSION_PREFIX} ${reason}`;
-    return wrapped(fill(template, { ...slotted, contract: line }), parts.provenance);
+    return withOriginalReadBack(
+      wrapped(fill(template, { ...slotted, contract: line }), parts.provenance),
+      original,
+    );
   };
 }

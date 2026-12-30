@@ -21,6 +21,8 @@ export function assembleFinalBody(args: {
   piSpec: { type: PlanType; title: string };
   /** The caller's layout (`plan --template`); absent = the default. */
   template: PlanDriverInput["template"];
+  /** The person's request kept verbatim (`plan --original`); absent = none. */
+  original: PlanDriverInput["original"];
 }): string {
   return finalDraftBody(
     args.body,
@@ -32,5 +34,6 @@ export function assembleFinalBody(args: {
     args.duplicate,
     args.piSpec,
     args.template,
+    args.original,
   );
 }

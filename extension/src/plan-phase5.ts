@@ -23,6 +23,8 @@ export interface Phase5Args {
   finalBody: string;
   /** The operator context: its NEVER CLAIM block is re-checked on the final body (#1043). */
   context?: string;
+  /** The hash of the original request kept in the body (`plan --original`); absent = none. */
+  originalSha256?: string;
   repoRoot: string;
   rawUnparsedHead?: string;
   /**
@@ -81,7 +83,7 @@ export async function phase5FilingFailure(args: Phase5Args): Promise<Phase5Resul
   } else {
     // #1043: the final-spec checks run on every path that would file, a dry run
     // included, so a dry run's fileability already reflects them.
-    const check = validateFinalSpec(args.title, args.finalBody, args.context);
+    const check = validateFinalSpec(args.title, args.finalBody, args.context, args.originalSha256);
     if (!check.ok) {
       filingFailure = {
         reason: "draft-invalid",

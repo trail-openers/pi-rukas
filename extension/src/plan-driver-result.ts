@@ -32,12 +32,14 @@ export interface FinalPlanResultArgs extends PlanResultFields {
   provenance?: PlanProvenance;
   /** The caller's template hash — a digest input too. */
   template?: string;
+  /** The original request's hash — a digest input too. */
+  original?: string;
   /** True when this run is a dry run (explicit, or a held re-draft). */
   asDryRun: boolean;
 }
 
 export function buildFinalPlanResult(a: FinalPlanResultArgs): PlanResult {
-  const { targetIdentity, labels, provenance, template, asDryRun, ...fields } = a;
+  const { targetIdentity, labels, provenance, template, original, asDryRun, ...fields } = a;
   return buildPlanResult({
     ...fields,
     ...(targetIdentity ? { targetRepository: targetIdentity } : {}),
@@ -48,6 +50,7 @@ export function buildFinalPlanResult(a: FinalPlanResultArgs): PlanResult {
             provenance,
             ...(targetIdentity ? { target: targetIdentity } : {}),
             template,
+            original,
           })
         : undefined,
   });

@@ -11,6 +11,7 @@ import { duplicateExclusionSection } from "./plan-duplicate-disclosure.ts";
 import { GAP_RESOLUTION_PLACEHOLDER } from "./plan-gap-parse.ts";
 import { planImageLinksSection } from "./plan-images.ts";
 import type { DuplicateRisk } from "./plan-investigate.ts";
+import type { PlanOriginal } from "./plan-original.ts";
 import { type PlanTemplate, templateLayout } from "./plan-template.ts";
 import type { PlanDriverInput, PlanGap, PlanType } from "./plan-types.ts";
 import type { IssueImage } from "./work-driver-issue-images.ts";
@@ -177,6 +178,8 @@ export function finalDraftBody(
   piSpec?: { type: PlanType; title: string },
   // The caller's layout (`plan --template`); absent = the default, byte for byte.
   template?: PlanTemplate,
+  // The person's request kept verbatim (`plan --original`); absent = none.
+  original?: PlanOriginal,
 ): string {
   return (template ? templateLayout(template) : DEFAULT_PLAN_LAYOUT)({
     drafted: body,
@@ -189,5 +192,6 @@ export function finalDraftBody(
     images: planImageLinksSection(images),
     contract: piSpec,
     provenance,
+    ...(original ? { original } : {}),
   });
 }

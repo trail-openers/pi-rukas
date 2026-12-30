@@ -71,18 +71,29 @@ export function depthZeroLines(lines: readonly string[]): boolean[] {
 }
 
 /**
- * The body with every line that OPENS a fence of info `from` relabelled to `to`.
+ * The body with every line that OPENS a fence of info `from` relabelled to `to`. With
+ * `withArgs`, an info string that is `from` followed by a space and more is relabelled
+ * too, and what follows `from` is kept.
  *
  * Fence-aware: only an opener at depth 0 ({@link depthZeroLines}) is rewritten, so a
  * `from` line quoted INSIDE another fence's content passes through verbatim, inert as
  * the readers already see it. A closing fence and every other byte are kept verbatim.
  */
-export function neutraliseFenceInfo(body: string, from: string, to: string): string {
+export function neutraliseFenceInfo(
+  body: string,
+  from: string,
+  to: string,
+  withArgs = false,
+): string {
   const lines = body.split("\n");
   const top = depthZeroLines(lines);
   return lines
-    .map((line, i) =>
-      top[i] === true && opensFenceWith(line, from) ? `${fencePrefix(line)}${to}` : line,
-    )
+    .map((line, i) => {
+      if (top[i] !== true) return line;
+      const rest = openingFence(line)?.rest;
+      if (rest === undefined) return line;
+      const opens = rest === from || (withArgs && rest.startsWith(`${from}${SP}`));
+      return opens ? `${fencePrefix(line)}${to}${rest.slice(from.length)}` : line;
+    })
     .join("\n");
 }

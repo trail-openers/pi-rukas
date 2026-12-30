@@ -133,6 +133,8 @@ export interface CacheInputs {
    * one layout never answers a confirm in another. Absent = the default layout.
    */
   template?: string;
+  /** The SHA-256 of the original request (`plan --original`); absent = none. */
+  original?: string;
 }
 
 export interface CachedInvestigation {
@@ -178,6 +180,8 @@ export interface ReviewedDryRun {
   target?: string;
   /** The SHA-256 of the template the dry run was filled in; absent = the default layout. */
   template?: string;
+  /** The SHA-256 of the original request the dry run kept; absent = none. */
+  original?: string;
 }
 
 export interface InvestigationCacheEntry extends CachedInvestigation {
@@ -307,6 +311,7 @@ function lineageOf(i: Omit<CacheInputs, "keySha">): string {
     i.target ?? "",
     // The template, only when there is one, so a default-layout lineage keeps its key.
     ...(i.template === undefined ? [] : [`template:${i.template}`]),
+    ...(i.original === undefined ? [] : [`original:${i.original}`]),
   ]);
 }
 

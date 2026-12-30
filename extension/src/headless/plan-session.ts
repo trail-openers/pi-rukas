@@ -72,6 +72,12 @@ export interface PlanSession {
    * Absent → the default layout.
    */
   template?: string;
+  /**
+   * The person's original request (`--original` at `--start`), its text with LF line
+   * breaks. Every turn and the confirm mint its id from the issue or this session and
+   * hash it again (plan-original.ts). Absent → none.
+   */
+  original?: string;
   /** The number of turns run so far. */
   turn: number;
   /** Every answer the operator gave, in order, with what it answered. */
@@ -115,6 +121,7 @@ export function newSession(
   context?: string,
   sourceIssue?: number,
   template?: string,
+  original?: string,
 ): PlanSession {
   const now = new Date().toISOString();
   return {
@@ -127,6 +134,7 @@ export function newSession(
     context,
     sourceIssue,
     ...(template !== undefined ? { template } : {}),
+    ...(original !== undefined ? { original } : {}),
     turn: 0,
     answers: [],
   };
@@ -153,7 +161,8 @@ export async function readSession(
       typeof s.descriptor === "string" &&
       typeof s.turn === "number" &&
       Array.isArray(s.answers) &&
-      (s.template === undefined || typeof s.template === "string");
+      (s.template === undefined || typeof s.template === "string") &&
+      (s.original === undefined || typeof s.original === "string");
     return ok ? s : "corrupt";
   } catch {
     return "corrupt";

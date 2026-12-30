@@ -2,6 +2,7 @@
  * headless/plan-turn — `pi-rukas-headless plan` as a session of turns (#1471).
  *
  *   plan <descriptor> --start [--type <t>] [--context <text>] [--issue <N>] [--template <file>]
+ *        [--original <file>]
  *   plan --resume <session> --answer <file>
  *   plan --resume <session> --retry
  *   plan --resume <session> --confirm
@@ -24,6 +25,7 @@ import type { Forge } from "../forge.ts";
 import { runPlanPipeline } from "../plan-driver.ts";
 import { reviewedDigestOf } from "../plan-filing-claim.ts";
 import { fileIssue, getPlanForge, planForgeFor } from "../plan-filing.ts";
+import { type PlanOriginal, planOriginal } from "../plan-original.ts";
 import { precheckDescriptor } from "../plan-precheck.ts";
 import { markerLineOf } from "../plan-provenance.ts";
 import { type PlanTemplate, parsePlanTemplate } from "../plan-template.ts";
@@ -57,6 +59,8 @@ export type TurnArgs =
       sourceIssue?: number;
       /** The caller's checked template (`--template`), kept in the session. */
       template?: PlanTemplate;
+      /** The person's original request (`--original`); the session keeps its text. */
+      original?: PlanOriginal;
     }
   | { kind: "answer"; id: string; answer: string }
   | { kind: "retry"; id: string }
@@ -123,7 +127,14 @@ export async function runPlanTurn(args: TurnArgs, ctx: VerbContext): Promise<Ver
   }
   const fresh =
     args.kind === "start"
-      ? newSession(args.descriptor, args.type, args.context, args.sourceIssue, args.template?.text)
+      ? newSession(
+          args.descriptor,
+          args.type,
+          args.context,
+          args.sourceIssue,
+          args.template?.text,
+          args.original?.text,
+        )
       : undefined;
   const sessionId = fresh ? fresh.id : (args as { id: string }).id;
   ctx.host.sendUserMessage(
@@ -177,11 +188,22 @@ function sessionTemplate(s: PlanSession): PlanTemplate | undefined | { error: st
   return s.template === undefined ? undefined : parsePlanTemplate(s.template);
 }
 
+/** The session's original request, its id minted from the issue or the session; undefined for none. */
+function sessionOriginal(s: PlanSession): PlanOriginal | undefined | { error: string } {
+  return s.original === undefined
+    ? undefined
+    : planOriginal(s.original, { issue: s.sourceIssue, session: s.id });
+}
+
 /** Run one turn: a dry run of the pipeline with every answer so far. */
 async function turn(dir: string, s: PlanSession, ctx: VerbContext): Promise<VerbOutcome> {
   const template = sessionTemplate(s);
   if (template && "error" in template) {
     return refused("template-invalid", template.error, { session: { id: s.id } });
+  }
+  const original = sessionOriginal(s);
+  if (original && "error" in original) {
+    return refused("original-invalid", original.error, { session: { id: s.id } });
   }
   s.turn += 1;
   s.shown = undefined;
@@ -199,6 +221,7 @@ async function turn(dir: string, s: PlanSession, ctx: VerbContext): Promise<Verb
       // #1856: the issue this session plans is not its own duplicate.
       ...(s.sourceIssue !== undefined ? { sourceIssue: s.sourceIssue } : {}),
       ...(template ? { template } : {}),
+      ...(original ? { original } : {}),
     },
     ctx.repoRoot,
   );
@@ -296,16 +319,21 @@ async function confirm(dir: string, s: PlanSession, ctx: VerbContext): Promise<V
   if (template && "error" in template) {
     return refused("template-invalid", template.error, { session });
   }
+  const original = sessionOriginal(s);
+  if (original && "error" in original) {
+    return refused("original-invalid", original.error, { session });
+  }
   const digest = reviewedDigestOf(shown.title, shown.spec, {
     provenance: sessionProvenance(s.id),
     template: template?.sha256,
+    original: original?.sha256,
   });
   if (digest !== shown.digest) {
     return refused("shown-plan-changed", "the recorded plan no longer matches what was shown", {
       session,
     });
   }
-  const check = validateFinalSpec(shown.title, shown.spec, sessionContext(s));
+  const check = validateFinalSpec(shown.title, shown.spec, sessionContext(s), original?.sha256);
   if (!check.ok) {
     return failedOutcome(s, { reason: "draft-invalid", detail: check.problems.join("; ") });
   }
