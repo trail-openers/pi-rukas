@@ -1,6 +1,7 @@
 import { buildFixPrompt, fencedIssueBody } from "./adversarial-prompts.ts";
 import { inert } from "./lean-derive-inert.ts";
 import { TICKET_REVIEW_LEFT_MAX, type TicketReviewRecord } from "./lean-direct-fields.ts";
+import { TESTS_LEFT_OUT } from "./lean-direct-proof-review-prompt.ts";
 import type { DirectVerify } from "./lean-direct-verify.ts";
 import { clip, reviewData, whyOf } from "./lean-ticket-reviewers.ts";
 import type { TicketReviewRequest, TicketReviewRoundResult } from "./lean-ticket-reviewers.ts";
@@ -34,8 +35,6 @@ export interface TicketReviewDeliveredOptions {
 
 const REQUIREMENTS =
   "Check every requirement of the issue against the change; a requirement that is not met is CRITICAL.";
-const ROUTE =
-  "On this route test files are dropped from the change by the driver on purpose, so a missing test is never a finding.";
 const CORRECTION =
   "The change was corrected once after these findings. Read the whole change again, the correction included. For each finding say whether it is completely fixed; a finding fixed only in part is CRITICAL. Check every requirement of the issue against the change; a requirement that is not met is CRITICAL. Also look for what the correction itself broke.";
 
@@ -66,12 +65,12 @@ function contextOf(
   const issue =
     o.issueBody?.trim() === undefined ? "" : `\n\nIssue:\n${fencedIssueBody(o.issueBody)}`;
   const criteria = o.criteria === "" ? "" : `\n\nAcceptance criteria:\n${reviewData(o.criteria)}`;
-  const firstRound = `\n\n${ROUTE} ${REQUIREMENTS}`;
+  const firstRound = `\n\n${TESTS_LEFT_OUT} ${REQUIREMENTS}`;
   const correction =
     round === 1
       ? ""
       : `\n\nFindings from round 1:\n${reviewData(first.join("\n\n"))}\n\n${CORRECTION}`;
-  return `Review the whole change for issue #${String(o.issue)}.${issue}${criteria}${round === 1 ? firstRound : `\n\n${ROUTE}`}${correction}`;
+  return `Review the whole change for issue #${String(o.issue)}.${issue}${criteria}${round === 1 ? firstRound : `\n\n${TESTS_LEFT_OUT}`}${correction}`;
 }
 
 function boundOf(room: () => number, round: 1 | 2): number | undefined {
