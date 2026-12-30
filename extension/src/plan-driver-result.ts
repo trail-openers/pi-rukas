@@ -20,7 +20,14 @@ import { type PlanResultFields, buildPlanResult } from "./plan-driver-halt.ts";
  */
 import { reviewedDigestOf } from "./plan-filing-claim.ts";
 import type { PlanProvenance } from "./plan-provenance.ts";
-import type { PlanResult } from "./plan-types.ts";
+import {
+  type PlanDriverInput,
+  type PlanPhaseTiming,
+  type PlanResult,
+  type PlanType,
+  isStubTitle,
+  planTitle,
+} from "./plan-types.ts";
 
 /** The driver's final-return inputs, plus the two the builder does not decide. */
 export interface FinalPlanResultArgs extends PlanResultFields {
@@ -36,6 +43,28 @@ export interface FinalPlanResultArgs extends PlanResultFields {
   original?: string;
   /** True when this run is a dry run (explicit, or a held re-draft). */
   asDryRun: boolean;
+}
+
+/** Refuse a type-only title before precheck or any investigation dispatch. */
+export function stubTitleHalt(
+  input: PlanDriverInput,
+  type: PlanType,
+  timings: PlanPhaseTiming[],
+): PlanResult | undefined {
+  const title = planTitle(input.descriptor, type, input.title);
+  if (!isStubTitle(title)) return undefined;
+  return buildPlanResult({
+    type,
+    title,
+    spec: "(not filed — stub title)\n\nProvide a descriptive descriptor or title before filing.",
+    gaps: [],
+    priorContext: [],
+    filingFailure: {
+      reason: "stub-title",
+      detail: `refusing to file a stub issue title ${JSON.stringify(title)} for descriptor ${JSON.stringify(input.descriptor)}`,
+    },
+    timings,
+  });
 }
 
 export function buildFinalPlanResult(a: FinalPlanResultArgs): PlanResult {

@@ -5,10 +5,7 @@
 import { execp } from "./exec.ts";
 import type { Forge } from "./forge-types.ts";
 import { forgeFor } from "./lean/io.ts";
-import {
-  deriveConsolidationSubject,
-  parseConventionalTitle,
-} from "./work-driver-handoff-subject.ts";
+import { deriveConsolidationSubject, deriveTitleText } from "./work-driver-handoff-subject.ts";
 import { usesConventionalCommits } from "./work-title.ts";
 
 /**
@@ -32,12 +29,12 @@ export const mergeSubjectFor = (repoRoot: string, issue: number): string | undef
 /**
  * Read the issue's title and cache the squash subject its merge carries.
  *
- * Called once per run at wiring time, because the seam returning it is sync. The subject is the WHOLE issue
- * title, never cut: a cut subject is a sentence that stops, and it is the permanent record on main. The
- * `type(scope):` prefix is added only when the repository writes conventional subjects, through the same
- * `usesConventionalCommits` and `deriveConsolidationSubject` the classic commit-pr title uses; otherwise the
- * subject is the title's own text. An absent forge, unreadable issue or empty title caches `undefined`: no
- * flag, not a blank subject.
+ * Called once per run at wiring time, because the seam returning it is sync. The subject is derived from
+ * the WHOLE issue title, never cut: a cut subject is a sentence that stops, and it is the permanent record
+ * on main. The `type(scope):` prefix is added only when the repository writes conventional subjects, through
+ * the same `usesConventionalCommits` and `deriveConsolidationSubject` the classic commit-pr title uses;
+ * otherwise the subject is the title's derived text. A stub becomes its issue reference. An absent forge,
+ * unreadable issue or empty title caches `undefined`: no flag, not a blank subject.
  *
  * GitLab caches `undefined` on purpose: `glab mr merge` has no `--subject` (it takes `-m/--message` or
  * `--squash-message`), so a subject reaching that builder is refused by name rather than silently dropped.
@@ -65,10 +62,9 @@ export async function primeMergeSubject(
     subjectCache.set(key, undefined);
     return undefined;
   }
-  const text = parseConventionalTitle(title).description || title;
   const value = (await usesConventionalCommits(repoRoot, undefined, execp))
-    ? deriveConsolidationSubject(title, text)
-    : text;
+    ? deriveConsolidationSubject(title, undefined, issue)
+    : deriveTitleText(title, undefined, issue);
   subjectCache.set(key, value);
   return value;
 }

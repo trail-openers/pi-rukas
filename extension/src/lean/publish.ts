@@ -40,6 +40,7 @@ import { isUnprepared } from "../lean-unprepared.ts";
 import { ledgerPathFor } from "../review-ledger-path.ts";
 import { readLedgerAt } from "../review-ledger-read.ts";
 import { incompleteHeadSha } from "../review-ledger-round.ts";
+import { deriveTitleText } from "../work-driver-handoff-subject.ts";
 import { netRefProblem } from "../work-driver-net-git.ts";
 import type { HandlerCtx } from "./engine.ts";
 import { publishBody } from "./publish-body.ts";
@@ -194,9 +195,8 @@ async function pushHead(
 /**
  * Reuse an open PR on the branch, or create one. Never both.
  *
- * A created PR is titled with the issue's WHOLE title, never cut, as the classic driver's PR and the lean
- * squash subject are: a cut title is a sentence that stops. It is an argv value, not markdown, so nothing in
- * it is escaped; only whitespace runs fold, because a title is one line.
+ * A created PR uses the issue title's derived description, never a stub and never cut. It is an argv value,
+ * not markdown, so nothing in it is escaped; only whitespace runs fold, because a title is one line.
  *
  * `baseBranch` is present only for a run started with `--base`: the PR then opens against that
  * branch, stacking the work on the pull request it belongs to. A run nobody gave a base passes no
@@ -213,8 +213,9 @@ async function openPr(
   const open = await listOpenPrs(f, branch);
   const found = open.find((pr) => pr.headRefName === branch);
   if (found === undefined) {
-    const title = (await f.issueView(issue)).title.replace(/\s+/g, " ").trim();
-    if (title === "")
+    const issueTitle = (await f.issueView(issue)).title.replace(/\s+/g, " ").trim();
+    const title = deriveTitleText(issueTitle, undefined, issue);
+    if (title === undefined)
       throw new PublishInfraError(`issue #${issue} has no title to open the PR with`);
     const created = await f.prCreate(
       `work-lean #${issue}: ${title}`,

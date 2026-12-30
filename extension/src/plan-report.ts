@@ -140,6 +140,7 @@ export function renderPlanResult(r: PlanResult, dryRun: boolean): string {
     if (
       f.reason === "gate-unavailable" ||
       f.reason === "needs-clarification" ||
+      f.reason === "stub-title" ||
       f.reason === "draft-invalid" ||
       f.reason === "duplicate-risk" ||
       f.reason === "review-unparseable" ||

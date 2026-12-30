@@ -1,4 +1,4 @@
-import { overflowComment, overflowMarker } from "./forge-overflow.ts";
+import { overflowMarker } from "./forge-overflow.ts";
 /**
  * plan-filing — Phase 5 of the compiled /plan pipeline.
  *
@@ -42,11 +42,10 @@ import { overflowComment, overflowMarker } from "./forge-overflow.ts";
  */
 import {
   type ForgeRefusal,
-  classifyForgeRejection,
   refusalDetailLines,
   retryableRefusal,
 } from "./forge-refusal-classify.ts";
-import type { FileIssueOpts, NormalizedIssue } from "./forge-types.ts";
+import type { FileIssueOpts } from "./forge-types.ts";
 import type { Forge } from "./forge.ts";
 import {
   type CompactBodies,
@@ -58,7 +57,9 @@ import {
   utf8Bytes,
 } from "./plan-body-budget.ts";
 import { provenanceMarkerAt, provenanceWrapper } from "./plan-body-readers.ts";
+import { type CreateAttempt, tryComment, tryCreate } from "./plan-filing-create.ts";
 import { discardKeptSpec, planRunSuffix, writeKeptClaim, writeKeptSpec } from "./plan-kept-spec.ts";
+import { isStubTitle } from "./plan-types.ts";
 import { trace } from "./trace.ts";
 import { resolveCycleForge } from "./work-driver-forge-ctx.ts";
 
@@ -75,7 +76,10 @@ import { resolveCycleForge } from "./work-driver-forge-ctx.ts";
  * body failed mechanical validation (plan-validate.ts) before the gap gate
  * ever saw it. Both are policy skips, not failures.
  *
- * `label-missing` (#1377) is a third deterministic skip: a caller asked for
+ * `stub-title` is another deterministic skip: the derived title contains only
+ * a type word, so no issue is created and the descriptor is named in the detail.
+ *
+ * `label-missing` (#1377) is another deterministic skip: a caller asked for
  * labels the target repo does not have. Nothing is filed and no label is
  * created — the detail names the missing ones.
  *
@@ -119,6 +123,7 @@ export interface FilingFailure {
     | "filing-in-progress"
     | "label-missing"
     | "label-list-unreadable"
+    | "stub-title"
     | "cancelled";
   detail?: string;
   /** The issue that exists despite the failure, when one does. */
@@ -145,37 +150,6 @@ export interface FilingResult {
   keptSpec?: string;
   /** How many acceptance criteria moved to the overflow comment (0 = unsplit filing). */
   criteriaMoved?: number;
-}
-
-/** One create attempt's outcome, kept rather than thrown so the caller chooses the reason. */
-type CreateAttempt = { ok: true; issue: NormalizedIssue } | { ok: false; refusal: ForgeRefusal };
-
-/** The create call, classified: the issue, or the refusal and any issue it left behind. */
-async function tryCreate(
-  forge: Forge,
-  title: string,
-  body: string,
-  opts: FileIssueOpts,
-): Promise<CreateAttempt> {
-  let issue: NormalizedIssue;
-  try {
-    issue = await forge.issueCreate(title, body, opts);
-  } catch (err) {
-    return { ok: false, refusal: classifyForgeRejection(err, utf8Bytes(body)) };
-  }
-  // An empty url is a create that answered nothing usable. It is reported here
-  // rather than thrown so the caller keeps the bytes it sent for the report.
-  return { ok: true, issue };
-}
-
-/** Post the full text as the issue's first comment. Failure is the caller's to classify. */
-async function tryComment(forge: Forge, number: number, full: string): Promise<string | undefined> {
-  try {
-    await forge.issueComment(number, overflowComment(full));
-    return undefined;
-  } catch (err) {
-    return err instanceof Error ? err.message : String(err);
-  }
 }
 
 /**
@@ -210,7 +184,16 @@ export async function fileIssue(
   body: string,
   resolveForge: () => Promise<Forge | undefined>,
   opts: FileIssueOpts = {},
+  descriptor = "",
 ): Promise<FilingResult> {
+  if (isStubTitle(title)) {
+    return {
+      failure: {
+        reason: "stub-title",
+        detail: `refusing to file a stub issue title ${JSON.stringify(title)} for descriptor ${JSON.stringify(descriptor)}`,
+      },
+    };
+  }
   const resolved = await resolveForge();
   if (!resolved) {
     trace("plan-driver: no forge resolved — issue filing skipped");

@@ -296,7 +296,7 @@ export function classifyPlanType(descriptor: string, param?: PlanType): PlanType
   return "feature";
 }
 
-const TITLE_PREFIX: Record<PlanType, string> = {
+export const TITLE_PREFIX: Record<PlanType, string> = {
   bug: "Bug: ",
   feature: "feat: ",
   epic: "EPIC: ",
@@ -304,32 +304,133 @@ const TITLE_PREFIX: Record<PlanType, string> = {
   spike: "research: ",
 };
 
-/** The forge's own title limit (GitHub: 256). The one length a title is ever cut to. */
-const FORGE_TITLE_LIMIT = 256;
+/** The total title budget, prefix included. */
+export const TOTAL_TITLE_BUDGET = 72;
+
+const TITLE_PREFIX_RE =
+  /^(?:feat|fix|perf|refactor|docs|build|style|test|ci|chore|revert|bug|feature|epic|research|spike)(?:\([^)]*\))?!?\s*:\s*/i;
+const TRAILING_FRAGMENT_RE = /\s+(?:and|or|with|to|the|a|an|of|for|in|on|at|by)$/i;
+const STUB_TITLE_WORDS = new Set([
+  "bug",
+  "fix",
+  "feature",
+  "feat",
+  "chore",
+  "spike",
+  "research",
+  "epic",
+]);
+
+/** Remove every recognized conventional or plan prefix at the start of a title. */
+export function stripTitlePrefix(title: string): string {
+  let summary = title.trim();
+  for (;;) {
+    const match = TITLE_PREFIX_RE.exec(summary);
+    if (match === null) return summary;
+    summary = summary.slice(match[0].length).trim();
+  }
+}
+
+/** Whether a title carries no description beyond a type word (or no text at all). */
+export function isStubTitle(title: string): boolean {
+  const text = stripTitlePrefix(title)
+    .replace(/^[^a-z]+|[^a-z]+$/gi, "")
+    .trim()
+    .toLowerCase();
+  return text === "" || STUB_TITLE_WORDS.has(text);
+}
+
+/** Keep the first sentence or clause, excluding its delimiter. */
+function firstClause(summary: string): string {
+  const delimiter = /[.!?]\s+| — |; |: |…|\.\.\./.exec(summary);
+  return delimiter === null ? summary : summary.slice(0, delimiter.index);
+}
+
+/** Drop an unmatched delimiter and everything after it, including a stray closer. */
+function dropUnclosed(summary: string): string {
+  const openings: { char: string; index: number }[] = [];
+  const cuts: number[] = [];
+  let backtick = -1;
+  for (let i = 0; i < summary.length; i++) {
+    const char = summary[i];
+    if (char === "`") {
+      backtick = backtick < 0 ? i : -1;
+      continue;
+    }
+    if (backtick >= 0) continue;
+    if (char === "(" || char === "[") {
+      openings.push({ char, index: i });
+    } else if (char === ")" || char === "]") {
+      const expected = char === ")" ? "(" : "[";
+      const opening = openings.at(-1);
+      if (opening?.char !== expected) cuts.push(i);
+      else openings.pop();
+    }
+  }
+  cuts.push(...openings.map((opening) => opening.index));
+  if (backtick >= 0) cuts.push(backtick);
+  return cuts.length === 0 ? summary : summary.slice(0, Math.min(...cuts)).trim();
+}
+
+function closesBalancedPair(summary: string, open: string, close: string): boolean {
+  let depth = 0;
+  for (const char of summary) {
+    if (char === open) depth++;
+    else if (char === close) {
+      if (depth === 0) return false;
+      depth--;
+    }
+  }
+  return true;
+}
+
+function stripTrailingPunctuation(summary: string): string {
+  let cleaned = summary;
+  for (;;) {
+    cleaned = cleaned.replace(/[.,;:!?…\-–—]+$/g, "").trim();
+    const last = cleaned.at(-1);
+    if (last === ")" && !closesBalancedPair(cleaned, "(", ")")) {
+      cleaned = cleaned.slice(0, -1).trim();
+      continue;
+    }
+    if (last === "]" && !closesBalancedPair(cleaned, "[", "]")) {
+      cleaned = cleaned.slice(0, -1).trim();
+      continue;
+    }
+    return cleaned;
+  }
+}
+
+/** Clean a summary without turning a balanced pair into an unmatched one. */
+function cleanSummary(summary: string): string {
+  let cleaned = dropUnclosed(summary);
+  cleaned = stripTrailingPunctuation(cleaned);
+  cleaned = cleaned.replace(TRAILING_FRAGMENT_RE, "").trim();
+  cleaned = stripTrailingPunctuation(cleaned);
+  return dropUnclosed(cleaned);
+}
+
+/** Cut at the last space inside the budget; a hyphen is never a boundary. */
+function clipSummary(summary: string, budget: number): string {
+  if (summary.length <= budget) return summary;
+  const cut = summary.slice(0, budget);
+  const boundary = cut.lastIndexOf(" ");
+  // There is no readable word-boundary cut when the first word fills the budget.
+  return boundary > 0 ? summary.slice(0, boundary) : "";
+}
 
 /**
- * The filed issue title: the type prefix and a complete summary, never cut to
- * the budget. The summary is the caller's `title` when it gave one (plan-tool.ts
- * checks the length and asks once more), else the descriptor's first sentence,
- * whole. A summary that already opens with the prefix carries it once. Only a
- * title over the forge's own limit, which the forge would refuse, is cut there.
+ * Derive a bounded, readable issue title from the descriptor or caller title.
+ * Existing prefixes are removed before the plan's own prefix is added.
  */
 export function planTitle(descriptor: string, type: PlanType, title?: string): string {
   const prefix = TITLE_PREFIX[type] ?? "";
   const given = title?.trim().replace(/\s+/g, " ");
-  let summary =
-    given ||
-    (
-      descriptor
-        .trim()
-        .replace(/\s+/g, " ")
-        .split(/(?<=[.!?])\s+/)[0] ?? ""
-    ).replace(/\.$/, "");
-  const own = prefix.trim().toLowerCase();
-  while (own !== "" && summary.toLowerCase().startsWith(own))
-    summary = summary.slice(own.length).trim();
-  const full = `${prefix}${summary}`;
-  if (full.length <= FORGE_TITLE_LIMIT) return full;
-  const cut = full.slice(0, FORGE_TITLE_LIMIT);
-  return cut.slice(0, Math.max(cut.lastIndexOf(" "), prefix.length + 1)).trim();
+  const source = given || descriptor.trim().replace(/\s+/g, " ");
+  const stripped = stripTitlePrefix(source);
+  const summaryBudget = TOTAL_TITLE_BUDGET - prefix.length;
+  const summary = cleanSummary(
+    clipSummary(given ? stripped : firstClause(stripped), summaryBudget),
+  );
+  return summary === "" ? prefix.trimEnd() : `${prefix}${summary}`;
 }

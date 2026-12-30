@@ -14,12 +14,14 @@ import {
   planForgeFor,
 } from "./plan-filing.ts";
 import { labelGate } from "./plan-labels.ts";
+import type { PlanDriverInput, PlanResult } from "./plan-types.ts";
 import { validateFinalSpec } from "./plan-validate.ts";
 
 export interface Phase5Args {
   capReason: string | undefined;
   dryRun?: boolean;
   title: string;
+  descriptor?: string;
   finalBody: string;
   /** The operator context: its NEVER CLAIM block is re-checked on the final body (#1043). */
   context?: string;
@@ -35,6 +37,32 @@ export interface Phase5Args {
    */
   labels?: string[];
   timed: <T>(phase: string, fn: () => Promise<T>) => Promise<T>;
+}
+
+/** Map the driver's inputs to the filing phase without leaking pipeline state into it. */
+export async function fileDriverPhase5(
+  input: PlanDriverInput,
+  title: string,
+  finalBody: string,
+  capReason: PlanResult["capReason"],
+  asDryRun: boolean,
+  repoRoot: string,
+  rawUnparsedHead: string | undefined,
+  timed: Phase5Args["timed"],
+): Promise<Phase5Result> {
+  return phase5FilingFailure({
+    capReason,
+    dryRun: asDryRun,
+    title,
+    descriptor: input.descriptor,
+    finalBody,
+    context: input.context,
+    originalSha256: input.original?.sha256,
+    repoRoot,
+    rawUnparsedHead,
+    labels: input.labels,
+    timed,
+  });
 }
 
 export interface Phase5Result {
@@ -112,9 +140,14 @@ export async function phase5FilingFailure(args: Phase5Args): Promise<Phase5Resul
         }
         const gate = await labelGate(labels, forge);
         if (gate) return { failure: gate };
-        return fileIssue(args.repoRoot, args.title, args.finalBody, () => Promise.resolve(forge), {
-          labels,
-        });
+        return fileIssue(
+          args.repoRoot,
+          args.title,
+          args.finalBody,
+          () => Promise.resolve(forge),
+          { labels },
+          args.descriptor,
+        );
       });
       issueUrl = fr.url;
       issueNumber = fr.number;

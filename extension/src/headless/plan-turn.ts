@@ -15,8 +15,8 @@
  * and it files the bytes the last turn showed, exactly once: a write-ahead
  * marker makes a confirm after a cut-off filing look for the issue first.
  *
- * Exit codes: 0 filed (or already filed), 10 duplicate-risk, 11 questions,
- * 12 shown, 40 refused or failed (`error.code` or `failure.reason`),
+ * Exit codes: 0 filed (or already filed), 10 duplicate-risk, 11 questions or
+ * a stub title, 12 shown, 40 refused or failed (`error.code` or `failure.reason`),
  * 41 the session is gone (`"lost": true`).
  */
 
@@ -70,6 +70,7 @@ const TURN_EXIT: Record<TurnStatus, number> = {
   question: EXIT.clarification,
   shown: EXIT.shown,
   "duplicate-risk": EXIT.handoff,
+  "stub-title": EXIT.clarification,
   // #2940: an issue exists and only the overflow comment is missing — a handoff,
   // not a refusal: the remedy is to post the kept spec, never to re-file.
   "filed-comment-failed": EXIT.handoff,
@@ -267,6 +268,7 @@ function outcomeOf(
     return { status: "question", questions: numbered(pre.questions.map((q) => ({ question: q }))) };
   }
   if (reason === "duplicate-risk") return { status: "duplicate-risk", questions: [] };
+  if (reason === "stub-title") return { status: "stub-title", questions: [] };
   // #2940: the filing that filed the issue and lost the comment is its own status.
   if (reason === "created-comment-failed") {
     return { status: "filed-comment-failed", questions: [] };
@@ -300,6 +302,8 @@ function textOf(status: TurnStatus, r: PlanResult, questions: PlanQuestion[]): s
       return `The plan was filed as ${r.issueUrl ?? "an issue"} but its full-text comment could not be posted${
         r.keptSpec ? `; the complete spec is kept at ${r.keptSpec}` : ""
       }. Do not file it again — post the kept spec as a comment on the issue.`;
+    case "stub-title":
+      return `The plan title is only a type word (${r.title}). Provide a descriptive title or descriptor before filing.`;
     case "failed":
       return `The turn failed (${r.filingFailure?.reason ?? "no reviewed spec"}). Run it again with --retry.`;
   }
@@ -374,7 +378,14 @@ async function confirm(dir: string, s: PlanSession, ctx: VerbContext): Promise<V
   }
   s.filing = { startedAt: new Date().toISOString(), digest };
   await writeSession(dir, s);
-  const r = await fileIssue(ctx.repoRoot, shown.title, shown.spec, () => Promise.resolve(forge));
+  const r = await fileIssue(
+    ctx.repoRoot,
+    shown.title,
+    shown.spec,
+    () => Promise.resolve(forge),
+    {},
+    s.descriptor,
+  );
   if (r.url) {
     s.filed = { url: r.url, number: r.number, at: new Date().toISOString(), digest };
     s.filing = undefined;
@@ -435,13 +446,15 @@ function filedOutcome(s: PlanSession, extra: Record<string, unknown>): VerbOutco
 }
 
 function failedOutcome(s: PlanSession, failure: { reason: string; detail?: string }): VerbOutcome {
+  const stub = failure.reason === "stub-title";
+  const exitCode = stub ? EXIT.clarification : EXIT.refused;
   return {
-    exitCode: EXIT.refused,
+    exitCode,
     doc: {
       subcommand: "plan",
       mode: "turn",
-      exitCode: EXIT.refused,
-      status: "failed",
+      exitCode,
+      status: stub ? "stub-title" : "failed",
       filed: false,
       session: { id: s.id, turn: s.turn },
       failure,

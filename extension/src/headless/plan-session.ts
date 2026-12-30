@@ -41,6 +41,7 @@ export type TurnStatus =
   | "question"
   | "shown"
   | "duplicate-risk"
+  | "stub-title"
   | "failed"
   /**
    * #2940: the issue was filed and its full-text comment was not. An issue

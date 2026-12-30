@@ -26,6 +26,8 @@
  * not `chore`.
  */
 
+import { isStubTitle, stripTitlePrefix } from "./plan-types.ts";
+
 /** The conventional-commit types release-please actually bumps for. */
 const BUMP_TYPES = new Set(["feat", "fix", "perf", "refactor", "docs", "build"]);
 
@@ -72,8 +74,9 @@ const PLAN_DRIVER_PREFIXES: Record<string, string> = {
  * The conventional-commit prefix at the START of an issue title.
  *
  * Matches the shape AGENTS.md §9 requires for commit subjects —
- * `type:`, `type!:` and `type(scope):` — so `fix(work): restore …` in a
- * title maps to `fix`/`work` and `feat: add …` maps to `feat`. A title that
+ * `type:`, `type!:`, `type(scope):` and `type(scope)!:` — so
+ * `fix(work): restore …` in a title maps to `fix`/`work` and `feat: add …`
+ * maps to `feat`. A title that
  * does not begin with a recognized prefix (a typo, a question, prose)
  * returns `{ type: null, raw: title }` so the caller falls back to an
  * honest `chore` rather than inventing a `fix:` to satisfy release-please.
@@ -101,15 +104,35 @@ export function parseConventionalTitle(title: string): {
   // conventional type or a known plan-driver prefix; anything else (a
   // `spike:`-ish typo, a question, prose) returns `{ type: null, raw }`.
   const m = title.match(
-    /^(feat|fix|perf|refactor|docs|build|style|test|ci|chore|revert|bug|feature|epic|research|spike)(!)?(\(([^)]*)\))?:\s*(.+)$/i,
+    /^(feat|fix|perf|refactor|docs|build|style|test|ci|chore|revert|bug|feature|epic|research|spike)(!)?(?:\(([^)]*)\))?(!)?:\s*(.*)$/i,
   );
   if (!m) {
     return { type: null, scope: undefined, description: "", breaking: false, raw: title.trim() };
   }
   const type = m[1]?.toLowerCase() ?? null;
-  const scope = m[4]?.trim() || undefined;
+  const scope = m[3]?.trim() || undefined;
   const description = (m[5] ?? "").trim();
-  return { type, scope, description, breaking: m[2] === "!", raw: title.trim() };
+  return {
+    type,
+    scope,
+    description,
+    breaking: m[2] === "!" || m[4] === "!",
+    raw: title.trim(),
+  };
+}
+
+/** The description shared by PR, commit and squash-subject derivation, with stubs replaced by their issue reference. */
+export function deriveTitleText(
+  title: string,
+  description?: string,
+  issueNumber?: number,
+): string | undefined {
+  if (!title.trim()) return undefined;
+  const parsed = parseConventionalTitle(title);
+  const candidate = description ?? (parsed.description || parsed.raw);
+  const stub = isStubTitle(candidate) || (description === undefined && isStubTitle(title));
+  if (stub) return issueNumber === undefined ? undefined : `issue #${issueNumber}`;
+  return stripTitlePrefix(candidate);
 }
 
 /**
@@ -146,11 +169,13 @@ export function parseConventionalTitle(title: string): {
  *
  * @param title the issue's title (fetched verbatim; may be empty or malformed)
  * @param description replaces the title's own description (a spec-written PR title)
+ * @param issueNumber supplies the `issue #N` fallback for a stub title
  * @returns the subject for `git commit -m <subject>` — a `type(scope): description`
  */
 export function deriveConsolidationSubject(
   title: string,
   description?: string,
+  issueNumber?: number,
 ): string | undefined {
   // Nothing to describe — a caller that reaches this with an empty title has
   // no usable subject and keeps the old `chore(handoff):` line rather than
@@ -184,9 +209,9 @@ export function deriveConsolidationSubject(
   scope = scope ?? "work";
 
   // Description: the conventional description, or the raw title when there
-  // is no prefix. A cycle that reaches this point has an issue number to
-  // name, so the subject is never a bare `type(scope):`.
-  const text = description ?? (parsed.description || parsed.raw);
+  // is no prefix. Strip any remaining plan prefix and never propagate a stub.
+  const text = deriveTitleText(title, description, issueNumber);
+  if (text === undefined) return undefined;
 
   return `${type}${breaking ? "!" : ""}(${scope}): ${text}`;
 }

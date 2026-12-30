@@ -40,7 +40,7 @@ import {
   needsClarificationHalt,
 } from "./plan-driver-phases.ts";
 import { correctiveRedraft } from "./plan-driver-redraft.ts";
-import { buildFinalPlanResult } from "./plan-driver-result.ts";
+import { buildFinalPlanResult, stubTitleHalt } from "./plan-driver-result.ts";
 import {
   type PlanDispatchFn,
   getPlanDispatchOverride,
@@ -61,7 +61,7 @@ import {
   runInvestigation,
 } from "./plan-investigate.ts";
 import { readInvestigationCache } from "./plan-investigation-cache.ts";
-import { phase5FilingFailure } from "./plan-phase5.ts";
+import { fileDriverPhase5 } from "./plan-phase5.ts";
 import { precheckDescriptor } from "./plan-precheck.ts";
 import { assemblePriorContext } from "./plan-prior-context-assembly.ts";
 import { withProvenance } from "./plan-provenance.ts";
@@ -141,6 +141,8 @@ async function runPipelineOn(
   const targetIdentity = planTargetFacts(input.targetRepository, opts.target).targetIdentity;
   // Per-phase wall-clock record (research next-step #1: measure, then cut).
   const { timed, finishTimings } = phaseTimer();
+  const stub = stubTitleHalt(input, type, finishTimings());
+  if (stub) return stub;
 
   // #1043 — the cache lineage at the run's base (the whole protocol lives in
   // plan-driver-cache.ts). A dry run never READS the investigation cache (it is the
@@ -417,18 +419,16 @@ async function runPipelineOn(
   // does NOT file. D7: the filing failure is DISCRIMINATED and carried on the result, and
   // the operator-visible text (plan-tool.ts) surfaces the reason including the forge
   // stderr without requiring PI_ENSEMBLE_DEBUG. Cap-skip and filing: plan-phase5.ts.
-  const { issueUrl, issueNumber, filingFailure, keptSpec } = await phase5FilingFailure({
-    capReason,
-    dryRun: asDryRun,
+  const { issueUrl, issueNumber, filingFailure, keptSpec } = await fileDriverPhase5(
+    input,
     title,
     finalBody,
-    context,
-    originalSha256: input.original?.sha256,
+    capReason,
+    asDryRun,
     repoRoot,
     rawUnparsedHead,
-    labels: input.labels,
     timed,
-  });
+  );
 
   // #1043: every dry run that reached the end is cached with its reviewed spec
   // (the earlier "successful dry run only" rule was superseded); a filed run

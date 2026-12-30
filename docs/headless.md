@@ -169,7 +169,7 @@ The headless runner's contract with its caller is four independent surfaces, eac
 |---|---|---|
 | 0 | `merged` | Merged, or completed with nothing to merge |
 | 10 | `handoff` | Handoff for any cap other than the clarification caps, awaiting-human-merge, or lean's `review-incomplete` (a `ready` PR whose newest review did not finish on the head it stands on — the same exit, a different cap) |
-| 11 | `clarification` | Handoff whose cap is `intent-park` or `explore-needs-clarification` |
+| 11 | `clarification` | Handoff whose cap is `intent-park` or `explore-needs-clarification`; a `plan` run that refuses a `stub-title` issue before filing also exits here |
 | 12 | `shown` | `plan` turns only: a drafted plan waits for the operator's confirm ([Planning sessions](#planning-sessions)) |
 | 20 | `unchecked` | `merge-audit` could not establish a fact or complete its requested forge report |
 | 30 | `crash` | The driver threw, or interrupted by the runner's own `--timeout`, or a cycle left running after the driver returned, or the runner process died without writing its result. A child the supervisor had to **kill** (a signal) or could not start is a crash whatever it printed: a dead process's own document is never forwarded. For the lean verbs this is also the code a projection answers with when the run's `.pi/lean-state/` record is non-terminal or unreadable, and when one issue carries records of both engines. |
