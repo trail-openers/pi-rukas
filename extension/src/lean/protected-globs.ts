@@ -19,11 +19,13 @@
  * the author never named, on a case-sensitive filesystem. The landing hold reverts nothing, so
  * `lean-land-grant.ts` asks a second time in lower case.
  *
- * What the regex costs is bounded by what {@link protectedPathProblem} admits, not by the
- * compiler: a regex over unbounded wildcards backtracks, so a non-matching path can cost depth to
- * the power of the entry's doublestar count and its LENGTH to the power of its TOTAL wildcard
- * count. The entry is therefore normalised before it is compiled (a spelling change, never a
- * meaning change) and four counts of it are capped: 256 characters, two `**` SEGMENTS, four `*`/`?`
+ * The default is a memoised linear segment walk; `PI_ENSEMBLE_LEAN_GLOB_LINEAR=0`
+ * selects the regex compatibility arm below. Both arms share normalisation, validity and the
+ * input limits. What the regex arm costs is bounded by what {@link protectedPathProblem} admits,
+ * not by the compiler: a regex over unbounded wildcards backtracks, so a non-matching path can
+ * cost depth to the power of the entry's doublestar count and its LENGTH to the power of its
+ * TOTAL wildcard count. The entry is therefore normalised before it is compiled (a spelling change,
+ * never a meaning change) and four counts of it are capped: 256 characters, two `**` SEGMENTS, four `*`/`?`
  * wildcards in one segment, and four wildcards in TOTAL (a `**` segment counting one). Position
  * decides what a shape costs where counts cannot see it, so {@link wildcardBesideDoublestar} refuses
  * the wildcards a doublestar would retry at every offset. The rows of
@@ -32,8 +34,9 @@
  *
  * The other half of that bound is the INPUT, and it belongs to the filesystem rather than the
  * config: {@link SEGMENT_CEILING} and {@link PATH_CEILING}. A path past either cannot exist on
- * disk, so the matcher is never asked to backtrack over it — and a path that arrives past them
- * is answered as PROTECTED, because one this module cannot read is not one it can vouch for.
+ * disk, so the regex arm is never asked to backtrack over it — and a path that arrives past them
+ * is answered as PROTECTED without running either matcher, because one this module cannot read is
+ * not one it can vouch for.
  */
 /**
  * Characters no entry may contain: shell metacharacters, quotes, and the INVISIBLE class —
@@ -44,6 +47,9 @@
  * is the whole point of the field. A property class is used rather than an enumerated range list so
  * the invisible class cannot silently omit a block.
  */
+import { leanGlobLinearEnabled } from "./protected-glob-linear-switch.ts";
+import { linearProtectedGlobMatches } from "./protected-glob-linear.ts";
+
 const FORBIDDEN = /[;&|`$<>"'\\\n\r]|\p{Cc}|\p{Cf}|\u0085|\u2028|\u2029/u;
 
 /** How long one entry may run: long enough for a rule, short enough to read in a refusal. */
@@ -338,9 +344,10 @@ function compiled(entry: string): RegExp {
 
 /** Does `entry` (validated or not — an entry the loader would refuse simply matches
  *  nothing) name `file`? A path past {@link PATH_CEILING} or {@link SEGMENT_CEILING} is answered
- *  PROTECTED without running the regex: no real changed path is that shape, and for one that
+ *  PROTECTED without running either matcher: no real changed path is that shape, and for one that
  *  somehow is, reverting it is the direction that cannot lose the child's work. */
 export function protectedGlobMatches(entry: string, file: string): boolean {
   if (!pathWithinLimits(file)) return true;
+  if (leanGlobLinearEnabled()) return linearProtectedGlobMatches(normaliseEntry(entry), file);
   return compiled(entry).test(file);
 }

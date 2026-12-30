@@ -438,6 +438,9 @@ or `ready` refuses the run.
   directory *and everything under it*, so `theme/` names every file beneath it and
   never a file called `theme`. Matching is case-sensitive for the revert; `land` also
   holds a path that matches in another case, as it does for the built-in list.
+  The default matcher is a memoised linear segment walk. `PI_ENSEMBLE_LEAN_GLOB_LINEAR=0`
+  restores the regex compatibility arm; only that literal value turns it off, and the switch is
+  read at call time.
   **Validity** — an entry is refused at load with `LeanConfigError`, which quotes
   it: absolute, a `..` or `.` segment, empty or whitespace-padded, a backslash, a
   leading `!`, a doubled slash, or any shell metacharacter or invisible / control /
@@ -446,20 +449,22 @@ or `ready` refuses the run.
   separators. A pattern is a rule, not a document, so four counts are
   capped too: 256 characters, two `**` segments, four `*`/`?` wildcards in one
   segment, and **four wildcards in total** across all segments (each `**` counting
-  one) — the matcher is a compiled regex whose cost grows like the depth of a
+  one) — the regex compatibility arm is a compiled regex whose cost grows like the depth of a
   path that does *not* match to the power of its `**` count AND like that path's
   length to the power of its total wildcard count, so past those the cost
   of a non-match is chosen by a project's own config file. Every rule a project
-  actually writes sits at three wildcards or under. **A `*`/`?` beside a `**` segment with only
-  literals between them is refused by shape, whatever its counts** — that wildcard is
+  actually writes sits at three wildcards or under. The ceilings and positional refusals are
+  retained unchanged on both arms; the linear arm does not pay regex backtracking costs.
+  **A `*`/`?` beside a `**` segment with only
+  literals between them is refused by shape, whatever its counts** — on the regex arm the wildcard is
   retried at every offset the neighbouring `**` can absorb, so its cost carries a
   length term on top of the depth term, and the counts cannot see position: entries at every ceiling
   cost ~2.8 s (ahead of the first `**`) and 0.8–2.7 s (wedged between two of them) on the longest
   legal path. The refusal names the segment; a leading `**` itself is allowed, and so is a
   wildcard after the last one, which is where `src/**/*.vue` and `**/*.lock` put
   them, and a **bare** `*` or `?` as a whole segment is allowed beside a `**` — one `[^/]*` the
-  doublestar swallows whole, starting no retry of its own, which is what keeps `**/*/**/dir`
-  at ~13 ms where the same rule with `*q*` in that slot costs 800 ms. `dir/**/` is refused as
+  doublestar swallows whole, starting no retry of its own. On the regex arm, this is what keeps
+  `**/*/**/dir` at ~13 ms where the same rule with `*q*` in that slot costs 800 ms. `dir/**/` is refused as
   the same rule as `dir/**` written twice: the `**` already takes everything under
   `dir` and the trailing `/` then asks for one more segment below that, so the
   refusal points at `dir/**` — the spelling that says what it means. `*`, `?` and `**` are

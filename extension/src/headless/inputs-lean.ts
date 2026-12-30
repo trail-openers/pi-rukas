@@ -47,6 +47,9 @@ export const HEADLESS_INPUTS_LEAN: readonly HostInput[] = [
   // one directory of the tree the roster scanned, sparing a duplicate whole-suite run. The reader is
   // lean/full-tier-operand-switch.ts; the comparison is lean/verify-suite-command.ts.
   flag("LEAN_FULL_TIER_OPERAND", true),
+  // The protected-path matcher uses its memoised linear segment walk by default. The literal `0`
+  // restores the regex arm; the reader is leanGlobLinearEnabled in protected-glob-linear-switch.ts.
+  flag("LEAN_GLOB_LINEAR", true),
   // The caller's word on whether this `work-lean` run may merge, for a host that cannot pass `--merge`. Unset
   // is "not stated". The verb takes it out of its environment before anything starts. The reader is
   // `takeCallerMerge` in lean-caller-merge.ts.
