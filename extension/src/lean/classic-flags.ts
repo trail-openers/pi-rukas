@@ -44,6 +44,10 @@ export function classifyWorkArgs(args: string): { classic?: string; unknown?: st
 }
 
 /** The answer both entries give an argument no driver implements. It names only
- * the lean call form — there is no other verb to send an operator to. */
-export const classicFlagRefusal = (flag: string, args: string): string =>
-  `${flag} no longer exists — run /work ${args.trim()} (the lean /work takes one issue number and --timeout <minutes>)`;
+ * the lean call form, built from the arguments that form takes. */
+export const classicFlagRefusal = (flag: string, args: string): string => {
+  const timeout = /(?:^|\s)--timeout\s+\d+(?!\S)/.exec(args)?.[0] ?? "";
+  const issue = /(?:^|\s)(\d+)(?!\S)/.exec(args.replace(timeout, " "))?.[1] ?? "<issue>";
+  const call = `/work ${issue}${timeout === "" ? "" : ` ${timeout.trim()}`}`;
+  return `${flag} no longer exists — run ${call} (the lean /work takes one issue number and --timeout <minutes>)`;
+};
