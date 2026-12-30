@@ -282,6 +282,7 @@ export function walkGitGlobals(words: readonly string[]): GitGlobalWalk {
 const GIT_GLOBAL_VALUE_FLAGS = new Set([
   "-C",
   "-c",
+  "--config-env",
   "--exec-path",
   "--git-dir",
   "--namespace",
