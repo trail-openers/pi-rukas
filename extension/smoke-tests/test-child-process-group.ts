@@ -13,13 +13,14 @@
  *    launching job's), so `killAllJobs` / `dispatch_kill` reach the cycle.
  * 4. The single-issue and tool entry paths forward the job signal.
  */
+import { execFileSync, spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { DispatchHost } from "../src/async-jobs-lifecycle.ts";
 import { clearJobsForTesting, killAllJobs } from "../src/async-jobs.ts";
 import { dispatchCore } from "../src/dispatch.ts";
-import { leadsProcessGroup } from "../src/spawn-kill.ts";
+import { leadsProcessGroup, reapProcessGroup, registerChild } from "../src/spawn-kill.ts";
 
 let exit = 0;
 function assert(cond: boolean, msg: string) {
@@ -45,6 +46,18 @@ function alive(pid: number): boolean {
   } catch {
     return false;
   }
+}
+function sessionPids(sid: number): number[] {
+  const out = execFileSync("ps", ["-eo", "pid=,sid=,stat="], {
+    encoding: "utf8",
+    maxBuffer: 10_000_000,
+  });
+  return out.split("\n").flatMap((line) => {
+    const match = line.match(/^\s*(\d+)\s+(\d+)\s+(\S+)/);
+    return match && Number(match[2]) === sid && !match[3]?.startsWith("Z")
+      ? [Number(match[1])]
+      : [];
+  });
 }
 function setStdinTTY(value: boolean | undefined): void {
   Object.defineProperty(process.stdin, "isTTY", { value, configurable: true, writable: true });
@@ -118,16 +131,57 @@ try {
   if (ttyRun.pid > 0 && alive(ttyRun.pid)) process.kill(ttyRun.pid, "SIGKILL");
   setStdinTTY(undefined);
 
-  // ── 3. the lean start path forwards the job signal to the engine ───
+  // ── 3. #3200 — timeout changes group, not the detached child's session ──
+  for (const [name, command, members] of [
+    ["the leader still runs", "timeout 60 sleep 60; true", 3],
+    ["the leader has ended", "timeout 60 sleep 60 & sleep 0.3", 2],
+  ] as const) {
+    const child = spawn("bash", ["-c", command], {
+      detached: true,
+      stdio: "ignore",
+    });
+    const unrelated = spawn("sleep", ["60"], { detached: true, stdio: "ignore" });
+    const childPid = child.pid ?? -1;
+    const unrelatedPid = unrelated.pid ?? -1;
+    registerChild(child, true);
+    try {
+      assert(
+        await waitFor(() => sessionPids(childPid).length === members, 5_000),
+        `3 premise: ${members} processes in the child's session (${name})`,
+      );
+      const reaped = await reapProcessGroup(child);
+      assert(reaped, `3: the reap reports that the child's tree is gone (${name})`);
+      assert(
+        sessionPids(childPid).length === 0,
+        `3: timeout and its command were reaped too (${name})`,
+      );
+      assert(alive(unrelatedPid), "3: an unrelated process in another session survives");
+    } finally {
+      for (const pid of sessionPids(childPid)) {
+        try {
+          process.kill(pid, "SIGKILL");
+        } catch {
+          /* already gone */
+        }
+      }
+      for (const pid of [childPid, unrelatedPid]) {
+        if (pid <= 0) continue;
+        try {
+          process.kill(pid, "SIGKILL");
+        } catch {
+          /* already gone */
+        }
+      }
+    }
+  }
+
+  // ── 4. the lean start path forwards the job signal to the engine ───
   const SRC = path.join(import.meta.dirname, "..", "src");
   // #2932 — the tool's classic launch path is gone, so the signal contract lives on
   // the ONE lean start both agent entries share: the job's signal reaches the engine
   // through `startLeanRun`, and work-tool.ts no longer calls `runDriver` at all.
   const tool = readFileSync(path.join(SRC, "work-tool.ts"), "utf8");
-  assert(
-    !/runDriver\(/.test(tool),
-    "4: start_work_driver no longer reaches the classic driver",
-  );
+  assert(!/runDriver\(/.test(tool), "4: start_work_driver no longer reaches the classic driver");
   const leanTool = readFileSync(path.join(SRC, "lean-tool.ts"), "utf8");
   assert(
     /work: async \(signal\) => \{[\s\S]{0,200}engine\(repoRoot, issue, \{ \.\.\.opts, signal \}\)/.test(

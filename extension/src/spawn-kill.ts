@@ -45,7 +45,7 @@
  * Normal exit is untouched: nothing here runs unless a kill was requested.
  */
 
-import type { ChildProcess } from "node:child_process";
+import { type ChildProcess, execFileSync } from "node:child_process";
 import { traceWarn } from "./trace.ts";
 
 /** Grace between SIGTERM and SIGKILL for a process group (headless). */
@@ -300,6 +300,45 @@ function groupAlive(pid: number): boolean {
 }
 
 /**
+ * The running processes of the session a detached child leads. A command under GNU `timeout` is in a
+ * group of its own but keeps the session, also once it is re-parented. Empty where `ps` has no `sid`.
+ */
+function sessionPids(pid: number): number[] {
+  try {
+    const out = execFileSync("ps", ["-eo", "pid=,sid=,stat="], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 5_000,
+      maxBuffer: 8 * 1024 * 1024,
+    });
+    const rows = out.split("\n").map((line) => line.trim().split(/\s+/));
+    return rows
+      .filter(([, sid, stat]) => Number(sid) === pid && stat?.startsWith("Z") === false)
+      .map(([member]) => Number(member));
+  } catch {
+    return [];
+  }
+}
+
+/** SIGKILL what the child's group left behind in its session, and wait until it is gone. */
+async function reapSession(pid: number): Promise<boolean> {
+  const deadline = Date.now() + GROUP_REAP_WAIT_MS;
+  for (;;) {
+    const left = sessionPids(pid);
+    if (left.length === 0) return true;
+    if (Date.now() >= deadline) return false;
+    for (const member of left) {
+      try {
+        process.kill(member, "SIGKILL");
+      } catch {
+        /* already gone */
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, GROUP_REAP_POLL_MS));
+  }
+}
+
+/**
  * Kill a child's process group and WAIT until the group is gone.
  *
  * Same decision and escalation as `killProcessTree` (SIGTERM, then SIGKILL
@@ -319,7 +358,9 @@ function groupAlive(pid: number): boolean {
  * A child that never leads a group gets `false` without being signalled: this
  * function is the group reap, and a non-group child has no tree to reap.
  *
- * `true` = the group is gone. `false` = it survived SIGKILL within the wait:
+ * Once the group is done, the rest of the child's session goes too (`reapSession`).
+ *
+ * `true` = the group and its session are gone. `false` = it survived SIGKILL within the wait:
  * SIGKILL is uncatchable, so a group that answers to a signal 0 that far past
  * the arm is only answerable by a membership no live process may join — the
  * zombie or stopped members a `ps -eo stat` probe shows, for which waiting
@@ -337,16 +378,17 @@ export async function reapProcessGroup(child: ChildProcess): Promise<boolean> {
   // jsdoc): without this, a child that beat the first probe by a few ms reads
   // as a live group and the reaper declares health it did not verify.
   await new Promise((resolve) => setTimeout(resolve, GROUP_REAP_SETTLE_MS));
-  if (!groupAlive(pid)) return true;
-  killProcessTree(child);
-  const deadline = Date.now() + KILL_GRACE_MS + GROUP_REAP_WAIT_MS;
-  while (groupAlive(pid)) {
-    if (Date.now() >= deadline) break;
-    await new Promise((resolve) => setTimeout(resolve, GROUP_REAP_POLL_MS));
-  }
   if (groupAlive(pid)) {
+    killProcessTree(child);
+    const deadline = Date.now() + KILL_GRACE_MS + GROUP_REAP_WAIT_MS;
+    while (groupAlive(pid) && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, GROUP_REAP_POLL_MS));
+    }
+  }
+  const sessionGone = await reapSession(pid);
+  if (groupAlive(pid) || !sessionGone) {
     traceWarn(
-      `spawn-kill: process group of child ${pid} survived SIGKILL — recorded and left behind; its scratch directory is deleted anyway`,
+      `spawn-kill: process group or session of child ${pid} survived SIGKILL — recorded and left behind; its scratch directory is deleted anyway`,
     );
     return false;
   }
