@@ -30,7 +30,7 @@ import { confirmVerbatim, heldForReview, settlePlanCache } from "./plan-confirm.
 import { codeIdentifiersIn, mechanicalInventory } from "./plan-draft.ts";
 import { cacheLineage, openRunCache } from "./plan-driver-cache.ts";
 import { cancelledResult } from "./plan-driver-cancel.ts";
-import { assembleFinalBody } from "./plan-driver-final-body.ts";
+import { assembleFinalBody, proseRefusedHalt } from "./plan-driver-final-body.ts";
 import { gapGateApplies, phase4GapGate } from "./plan-driver-gate.ts";
 import { allAnglesFailedHalt, haltResult, phaseTimer } from "./plan-driver-halt.ts";
 import { phase3Draft } from "./plan-driver-phase3.ts";
@@ -391,7 +391,7 @@ async function runPipelineOn(
   // #1383: plan-dropped-artifact.ts decides where the omitted items live.
   const dl = await finalizeDroppedDisclosure({ repoRoot, descriptor, type, openPoints });
   if (dl.omitted) body = dl.repoint(body);
-  // The filed/shown body, at its ONE home (plan-gap-disclosure.ts; §12 seam).
+  // The filed/shown body, at its ONE home (plan-gap-disclosure.ts; §12 seam); a refused prose halts.
   const finalBody = assembleFinalBody({
     body,
     residual: residualForDisclosure,
@@ -405,17 +405,18 @@ async function runPipelineOn(
     template: input.template,
     original: input.original,
   });
+  if (typeof finalBody !== "string")
+    return proseRefusedHalt(finalBody.refused, type, title, priorContext, finishTimings());
 
   const resolvedGaps = gateRan ? gaps : [];
   const held = heldForReview(input, confirmed.missReason, title, finalBody, targetIdentity);
   const asDryRun = dryRun || !!held;
 
-  // Phase 5 — file (unless dryRun OR the cap routed to surface). D2: the
-  // cap-routing to "surface" (a CRITICAL remains — the CRITICAL-only terminal rule,
-  // #664 transposed) does NOT file. D7: the filing failure is DISCRIMINATED and
-  // carried on the result, and the operator-visible text (plan-tool.ts) surfaces the
-  // reason including the forge stderr without requiring PI_ENSEMBLE_DEBUG. The
-  // cap-skip routing and the single filing pass live in plan-phase5.ts.
+  // Phase 5 — file (unless dryRun OR the cap routed to surface). D2: the cap-routing to
+  // "surface" (a CRITICAL remains — the CRITICAL-only terminal rule, #664 transposed)
+  // does NOT file. D7: the filing failure is DISCRIMINATED and carried on the result, and
+  // the operator-visible text (plan-tool.ts) surfaces the reason including the forge
+  // stderr without requiring PI_ENSEMBLE_DEBUG. Cap-skip and filing: plan-phase5.ts.
   const { issueUrl, issueNumber, filingFailure, keptSpec } = await phase5FilingFailure({
     capReason,
     dryRun: asDryRun,
@@ -452,8 +453,7 @@ async function runPipelineOn(
     target: targetIdentity,
   });
 
-  // #633: angles AND how many produced structured items (the line lives in
-  // plan-dropped-artifact.ts, which is where the driver's size seam sits).
+  // #633: angles AND how many produced structured items (plan-dropped-artifact.ts).
   tracePlanRun({ type, findings, gaps, issueUrl, dryRun: !!dryRun, capReason });
 
   return buildFinalPlanResult({

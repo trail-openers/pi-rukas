@@ -65,18 +65,22 @@ const FENCE_LINE = /^(?: {0,3})(?<run>`{3,}|~{3,})(?<rest>.*)$/;
 
 /**
  * Whether the whole LINE `line` closes a sample opened by `char`/`len`: up to 3 leading spaces, a run of the
- * same character at least as long as the opener's, and NOTHING but whitespace after the run.
+ * same character at least as long as the opener's, and NOTHING but spaces and tabs after the run.
  *
  * The one closing rule every reader of a drafted or filed body shares — `fencedBlocks`, `stripPiSpecBlocks` and
  * the `/plan` section walker all decide boundaries with it, and where they disagree the same body reads two
  * ways. The whole-line shape is the predicate: two spellings of the "nothing but the run" condition are not
- * equivalent, because JS treats U+2028 and U+2029 as line terminators. The tail test here is a trimmed
- * comparison for exactly that reason.
+ * equivalent, because JS treats U+2028 and U+2029 as line terminators (`.` in `FENCE_LINE` stops before one,
+ * so a line holding one is no closer at all). The tail is spaces and tabs only, as CommonMark has it: a
+ * trimmed tail took NBSP, a form feed, a vertical tab, U+FEFF and the other Unicode spaces too, and closed a
+ * fence that GitHub shows open. Every caller hands in a line without its CR.
  */
 export function closesFenceLine(line: string, char: string, len: number): boolean {
   const g = FENCE_LINE.exec(line)?.groups;
   const run = g?.run as string | undefined;
-  return run !== undefined && run[0] === char && run.length >= len && (g?.rest ?? "").trim() === "";
+  return (
+    run !== undefined && run[0] === char && run.length >= len && /^[ \t]*$/.test(g?.rest ?? "")
+  );
 }
 
 /**
