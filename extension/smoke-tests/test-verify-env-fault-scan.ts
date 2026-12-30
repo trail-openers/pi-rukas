@@ -64,9 +64,9 @@ function sliceStripEscapes(text: string): string {
   // only on the shape of each pass: a growth ratio across two sizes is a load
   // measurement whose distributions overlap, so either bar can be tripped by
   // another process while both strips are exactly as they are. Best of five inside
-  // each time keeps a scheduler spike out of the smaller reading, and n is the
-  // smallest size where the shipped reading sits well above the clock's resolution.
-  const CANARY_N = 6_000;
+  // each time keeps a scheduler spike out of the smaller reading. The ratio grows with n, so n is
+  // large enough to leave the bar far below it: a busy runner read 27x at 6,000 escapes.
+  const CANARY_N = 18_000;
   const SAME_INPUT_RATIO_BAR = 30;
   const canaryInput = `${E}[0m`.repeat(CANARY_N);
   const [canaryQuadraticOut, canaryShippedOut] = bothStrips(canaryInput);
