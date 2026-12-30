@@ -16,6 +16,7 @@
  *     differently on the next start;
  *   - the refusal's message: it names the classic file and the `/work <issue>`
  *     form, and names no other command;
+ *   - the headless verb answers the same refusal at 40, with its text and file;
  *   - a legacy file for a DIFFERENT issue is ignored: issue 2002 starts while
  *     `.pi/work-state/2001.json` sits on disk;
  *   - the projection's collision arm is that refusal: with a legacy record the
@@ -28,7 +29,9 @@ import os from "node:os";
 import path from "node:path";
 import { EXIT } from "../src/headless/exit-code.ts";
 import { projectIssueFromRecords } from "../src/headless/lean-crash-projection.ts";
+import { runWorkLeanVerb } from "../src/headless/work-lean.ts";
 import { runWorkLean } from "../src/lean/command.ts";
+import { runVerb } from "./headless-verb-harness.ts";
 
 let exit = 0;
 function assert(cond: boolean, msg: string, actual?: unknown) {
@@ -79,21 +82,14 @@ try {
       !existsSync(path.join(repo, ".pi", "lean-state", `${issue}.json`)),
       "the refusal writes NO lean record — the legacy file is never adopted or resumed",
     );
-    assert(
-      existsSync(file),
-      "the refusal removes nothing: the operator decides what to delete",
-    );
+    assert(existsSync(file), "the refusal removes nothing: the operator decides what to delete");
     const reason = result.run.result?.reason ?? "";
     assert(
       reason.includes(file),
       `the refusal names the legacy file to remove (${JSON.stringify(file)})`,
       reason,
     );
-    assert(
-      reason.includes(`/work ${issue}`),
-      "the refusal names the lean call form",
-      reason,
-    );
+    assert(reason.includes(`/work ${issue}`), "the refusal names the lean call form", reason);
     assert(
       summary.includes(file),
       "the summary line carries the same refusal — the host reads the one line",
@@ -103,10 +99,34 @@ try {
     // still says the same thing, so a second start cannot drift into a resume.
     const again = await runWorkLean(repo, issue);
     assert(
-      again.result.code === EXIT.refused &&
-        (again.result.run.result?.reason ?? "").includes(file),
+      again.result.code === EXIT.refused && (again.result.run.result?.reason ?? "").includes(file),
       "a second start answers the same refusal, never a resume of the legacy record",
       again.result.code,
+    );
+  }
+
+  // ── The headless verb reports the refusal, rather than rejecting its outcome.
+  {
+    const issue = 2005;
+    const file = seedLegacy(repo, issue);
+    const r = await runVerb("work-lean", [String(issue)], repo, (argv, ctx) =>
+      runWorkLeanVerb(argv, ctx),
+    );
+    const error = r.doc.error as { code?: string; message?: string } | undefined;
+    assert(r.code === EXIT.refused, `the headless verb exits with the refusal (${r.code})`, r.doc);
+    assert(
+      error?.code === "refused",
+      `the headless verb carries the refusal (${String(error?.code)})`,
+      r.doc,
+    );
+    assert(
+      error?.message?.includes(path.relative(repo, file)) === true,
+      "the headless refusal names the legacy file",
+      error?.message,
+    );
+    assert(
+      r.violations.length === 0,
+      `the headless output contract holds (${r.violations.join("; ")})`,
     );
   }
 

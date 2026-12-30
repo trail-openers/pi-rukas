@@ -32,8 +32,8 @@
  *  11   `not-ready`
  *  30   the run threw for any reason other than a held lock, with `error.code:
  *       "crash"`
- *  40   bad arguments, or a live run already holds this issue's lock
- *       (`error.code: "refused"`) — the same answer `work` gives a cycle it
+ *  40   bad arguments, an old `.pi/work-state` file for the issue, or a live run
+ *       already holds its lock (`error.code: "refused"`) — the same answer `work` gives a cycle it
  *       could not enter, and for the same reason: re-running it now only
  *       collides again.
  */
@@ -59,6 +59,7 @@ import {
 export { MESSAGE_MAX, NAME_MAX, TRACE_MAX } from "./work-lean-trace.ts";
 import { LeanAdoptRefusal } from "../lean/adopt.ts";
 import type { RunLeanResult } from "../lean/engine.ts";
+import { refuseLegacyWorkState } from "../lean/legacy-work-state.ts";
 import { LeanLockError, acquireLock } from "../lean/lock.ts";
 import { EXIT_CODES, exitCodeFor } from "../lean/machine.ts";
 import { LeanRestartRefusal } from "../lean/restart.ts";
@@ -373,6 +374,9 @@ async function runLeanPlan(
     // the refusal would see a reordering as a changed contract).
     return { exitCode, doc: leanFailureDocument(issue, refused, message) };
   };
+  // The engine refuses this start too, but its answer is a run that handed back, not the verb's refusal.
+  const legacy = refuseLegacyWorkState(ctx.repoRoot, issue);
+  if (legacy !== undefined) return fail(new Error(legacy.reason), true);
   try {
     // #1883 — this run's children carry the /work-cycle trust stamp, or the
     // headless permission path hard-denies their tool calls. Passed per run
