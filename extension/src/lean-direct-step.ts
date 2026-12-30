@@ -9,7 +9,7 @@ import { directGateReserveMs, gateClock, gateWasCut } from "./lean-direct-gate-w
 import { directFinisherPrompt, directPrompt } from "./lean-direct-prompt.ts";
 import { directVerifyDeps, directVerifyOutcome } from "./lean-direct-verify.ts";
 import type { DirectVerify } from "./lean-direct-verify.ts";
-import { reviewDirect } from "./lean-ticket-review.ts";
+import { type TicketReviewRecord, reviewDirect } from "./lean-ticket-review.ts";
 /**
  * lean-direct-step — the `direct` step: a first developer child, a finisher, one fold, one telemetry gate.
  *
@@ -156,7 +156,7 @@ export interface DirectVerdict {
   /** The `attempts` mode's record, when that mode ran the step. */
   attempts?: AttemptsRecord;
   /** The whole-change reviews and any findings left after their one fix round. */
-  ticketReview?: import("./lean-ticket-review.ts").TicketReviewRecord;
+  ticketReview?: TicketReviewRecord;
 }
 
 /**
@@ -218,7 +218,7 @@ export async function runDirectAttempt(
 
   /** One developer child in the run's own tree. A child that throws died without an answer; what it
    *  left on the tree is still folded. False for a child that died or was cut. */
-  async function child(prompt: string, share?: number): Promise<boolean> {
+  async function child(prompt: string, share?: number, bound?: number): Promise<boolean> {
     const budget = deps.arm(cfg.buildRow, share);
     try {
       const result = await deps.dispatch(
@@ -226,6 +226,7 @@ export async function runDirectAttempt(
         {
           writeFence: directWriteFence(wt, ctx.repoRoot, ctx.issue),
           ...budget.opts,
+          ...(bound === undefined ? {} : { childBoundMs: bound }),
           extraArgs: ["--no-skills"],
         },
       );
@@ -450,7 +451,7 @@ export async function runDirectAttempt(
     verify = await askGate();
     trace(`lean/direct: fix round delivered ${at.slice(0, 8)} (${verify.verdict} on its own gate)`);
   }
-  let ticketReview: import("./lean-ticket-review.ts").TicketReviewRecord | undefined;
+  let ticketReview: TicketReviewRecord | undefined;
   if (deps.review !== undefined && ctx.run.notConfigured !== true) {
     const reviewed = await reviewDirect({
       issue: ctx.issue,
@@ -469,9 +470,7 @@ export async function runDirectAttempt(
       readHead,
       askGate,
     });
-    head = reviewed.head;
-    verify = reviewed.verify;
-    ticketReview = reviewed.record;
+    ({ head, verify, record: ticketReview } = reviewed);
     rows.push(...reviewed.rows);
   }
   return {

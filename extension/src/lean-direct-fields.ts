@@ -207,13 +207,13 @@ export function ticketReviewProblem(value: unknown): string | undefined {
   for (const row of v.left as unknown[]) {
     if (typeof row !== "string" || row.trim() === "")
       return "outcome ticketReview.left entries must be non-empty strings";
-    if (row.length > TICKET_REVIEW_ROW_MAX || /\p{Cc}/u.test(row))
+    if (Array.from(row).length > TICKET_REVIEW_ROW_MAX || /\p{Cc}/u.test(row))
       return "outcome ticketReview.left entries must be one bounded line";
   }
   if (v.why !== undefined) {
     if (typeof v.why !== "string" || v.why.trim() === "")
       return "outcome ticketReview.why must be a non-empty string";
-    if (v.why.length > TICKET_REVIEW_ROW_MAX || /\p{Cc}/u.test(v.why))
+    if (Array.from(v.why).length > TICKET_REVIEW_ROW_MAX || /\p{Cc}/u.test(v.why))
       return "outcome ticketReview.why must be one bounded line";
   }
   return undefined;

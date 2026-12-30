@@ -179,7 +179,39 @@ function options(
   );
 }
 
-// Overflow is disclosed in the same capped list sent to both consumers and persisted.
+// The record's limits count what the cut counts, and a secret is taken out before the cut.
+{
+  const token = `ghp_${"a1B2".repeat(9)}`;
+  const emoji = `HIGH src/a.ts:1 ${"😀".repeat(200)}`;
+  const cut = `${"x".repeat(TICKET_REVIEW_ROW_MAX - 12)} ${token}`;
+  const result = await reviewDelivered(
+    options(async () => ({ complete: true, findings: [emoji, cut], why: cut })),
+  );
+  assert(ticketReviewProblem(result.record) === undefined, "(units) 200 emoji still load");
+  assert(
+    result.record.left[0] === emoji && !JSON.stringify(result.record).includes("ghp_"),
+    "(secret) no part of a token cut at the limit stays in the record",
+  );
+}
+
+// A diff nobody could read buys no fixer.
+{
+  let fixes = 0;
+  const o = options(
+    async () => ({ complete: true, findings: [finding] }),
+    async () => {
+      fixes++;
+      return { head: NEXT, verify };
+    },
+  );
+  const result = await reviewDelivered({ ...o, diff: () => Promise.reject(new Error("no diff")) });
+  assert(
+    fixes === 0 && result.record.left[0] === finding && result.record.why?.includes("no diff"),
+    "(diff) an unreadable diff keeps the finding and says why",
+  );
+}
+
+// Both consumers get every finding; the capped record names how many it does not list.
 {
   const many = Array.from({ length: 25 }, (_, i) => `finding-${String(i)}`);
   const requests: TicketReviewRequest[] = [];
@@ -197,9 +229,9 @@ function options(
     ),
   );
   assert(
-    fixPrompt.includes("6 findings not listed") &&
-      requests[1]?.context.includes("6 findings not listed"),
-    "(overflow) the fix and round-two lists disclose the omitted findings",
+    !fixPrompt.includes("not listed") &&
+      many.every((f) => fixPrompt.includes(f) && requests[1]?.context.includes(f) === true),
+    "(overflow) the fixer and round two get every finding",
   );
   assert(
     result.record.left.length === TICKET_REVIEW_LEFT_MAX &&

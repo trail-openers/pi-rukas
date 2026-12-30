@@ -334,6 +334,7 @@ export async function publishOutcome(ctx: HandlerCtx, deps: PublishDeps): Promis
       dispatches.push(...(block?.dispatches ?? []));
       const ready = readyFromLog(ctx.steps);
       const reviewedHead = await lensReviewedHead(deps, repoRoot, branch);
+      const directTicketReview = newestDecided(ctx.steps, "direct")?.outcome?.ticketReview;
       const text = publishBody({
         issue,
         spec,
@@ -351,9 +352,7 @@ export async function publishOutcome(ctx: HandlerCtx, deps: PublishDeps): Promis
         // fields it never reads and drop the line without a sound.
         notConfigured: isUnprepared(ctx.steps),
         ...(ready === undefined ? {} : { ready: readyLines(ready) }),
-        ...(newestDecided(ctx.steps, "direct")?.outcome?.ticketReview === undefined
-          ? {}
-          : { ticketReview: newestDecided(ctx.steps, "direct")?.outcome?.ticketReview }),
+        ...(directTicketReview === undefined ? {} : { ticketReview: directTicketReview }),
         draft,
         version: ctx.run.version,
         models: ctx.run.models,
