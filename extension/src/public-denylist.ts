@@ -62,7 +62,7 @@ import path from "node:path";
 import { blankEmailTokens } from "./public-hygiene-email.ts";
 import { traceWarn } from "./trace.ts";
 
-/** The env var naming the file (the `memory-stats.ts` `VIPUNE_DB_PATH` idiom). */
+/** The env var naming the file (the `memory-stats.ts` `VIPUNE_DATABASE_PATH` idiom). */
 export const PUBLIC_DENYLIST_PATH_ENV = "PI_ENSEMBLE_PUBLIC_DENYLIST";
 
 /** The operator's file, when no env override is set. */
