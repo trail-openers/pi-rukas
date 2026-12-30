@@ -1,13 +1,13 @@
 #!/usr/bin/env bun
 /**
- * test-lean-ready-pr-state-log — a PR the run marked ready is reported ready, and only then: a closed PR
- * without a grant, the saved-log rows, and the adopted head.
+ * test-lean-ready-pr-state-log — a PR the run marked ready is reported ready, and only then: the saved-log
+ * rows, and the adopted head.
  *
  * The rows drive the production verb, engine, handlers and forge adapter over the fake forge CLIs, and what
  * the run says (`prState`, `cap`, the handback comment) is held against what the forge holds. The saved-log
  * rows take one clean run's own log and edit one missing half of its evidence at a time, so this file makes
  * its own clean run for them. The adopted-head row runs last: its rig leaves its own stub `pi` cached.
- * The other rows are in the files beside it.
+ * The other rows are in the files beside it (the closed PR without a grant is in `-closed`).
  */
 import { chmodSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -17,20 +17,11 @@ import { type LeanRun, type Outcome, type Step, loadRun, saveRun } from "../src/
 import { adoptRig } from "./lib/lean-adopt-fixture.ts";
 import { GATE_WORK_JSON, ROW_RUNNER_SCRIPT } from "./lib/lean-adopt-land.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
-import { DRAFT_WORDS, LAND, OTHER, direct, refusedLate } from "./lib/lean-ready-pr-rig.ts";
+import { DRAFT_WORDS, LAND, OTHER, direct } from "./lib/lean-ready-pr-rig.ts";
 import { cleanupRoots } from "./lib/lean-review-fixtures.ts";
 import { cleanupUnprepared } from "./lib/lean-unprepared-rig.ts";
 
 const { assert, failures } = makeAssert();
-
-// ── and with no grant: the closed PR is named too.
-await refusedLate(
-  assert,
-  "a closed PR and no grant",
-  { state: "CLOSED" },
-  /autoMerge: false.*CLOSED/,
-  false,
-);
 
 // ── one half of the evidence taken from a clean run's own saved log. This file makes its own clean run
 // (a direct run with autoMerge false, the same as the first clean row of the other file).

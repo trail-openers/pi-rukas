@@ -1,13 +1,13 @@
 /**
  * lib/lean-caller-verify-fixture — the project a caller-verify row runs inside.
  *
- * The caller-verify rows are one suite split in two (#2892): `test-lean-caller-verify-run.ts`
- * drives the rows whose repository holds no `.pi/work.json`, and
- * `test-lean-caller-verify-run-committed.ts` drives the rows whose commands the BASE COMMIT
- * states. Both halves judge the same project — the same eight shell scripts, the same runner
- * templates — and a row that read a different fixture in the other file would be a different
- * assertion wearing the same name. So the fixture lives here, beside the rig it is handed to, and
- * neither file restates it.
+ * The caller-verify rows are one suite split in three (#2892, #3252): `test-lean-caller-verify-run.ts`
+ * drives the runs whose repository holds no `.pi/work.json`, `test-lean-caller-verify-run-record.ts`
+ * the rows about a run's own record and its resume, and `test-lean-caller-verify-run-committed.ts`
+ * the rows whose commands the BASE COMMIT states. All three judge the same project — the same eight
+ * shell scripts, the same runner templates — and a row that read a different fixture in another file
+ * would be a different assertion wearing the same name. So the fixture lives here, beside the rig it
+ * is handed to, and no file restates it.
  *
  * `MIXED`'s two-report join is the part worth reading: a committed roster whose every test failed
  * is no colour at all (#2812), so the committed rows need a roster that reports one passing case
