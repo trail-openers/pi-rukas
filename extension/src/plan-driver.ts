@@ -28,7 +28,7 @@ import { dispatchCore } from "./dispatch.ts";
 import { type PlanBase, withPlanBase } from "./plan-base-tree.ts";
 import { confirmVerbatim, heldForReview, settlePlanCache } from "./plan-confirm.ts";
 import { codeIdentifiersIn, mechanicalInventory } from "./plan-draft.ts";
-import { cacheLineage, openRunCache } from "./plan-driver-cache.ts";
+import { cacheLineage, filingCache, openRunCache } from "./plan-driver-cache.ts";
 import { cancelledResult } from "./plan-driver-cancel.ts";
 import { assembleFinalBody, proseRefusedHalt } from "./plan-driver-final-body.ts";
 import { gapGateApplies, phase4GapGate } from "./plan-driver-gate.ts";
@@ -141,7 +141,6 @@ async function runPipelineOn(
   const targetIdentity = planTargetFacts(input.targetRepository, opts.target).targetIdentity;
   // Per-phase wall-clock record (research next-step #1: measure, then cut).
   const { timed, finishTimings } = phaseTimer();
-
   // #1043 — the cache lineage at the run's base (the whole protocol lives in
   // plan-driver-cache.ts). A dry run never READS the investigation cache (it is the
   // thing confirmed); it DROPS the lineage first, so a halting dry run leaves no
@@ -427,6 +426,7 @@ async function runPipelineOn(
     repoRoot,
     rawUnparsedHead,
     labels: input.labels,
+    cache: filingCache(gitState, cacheInputs),
     timed,
   });
 

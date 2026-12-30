@@ -185,6 +185,23 @@ export function haltResult(args: {
   });
 }
 
+/** A marker that cannot be read is a filing guard, not a cache miss. */
+export function unreadableFiledMarkerResult(
+  inputs: CacheInputs,
+  finishTimings: () => PlanPhaseTiming[],
+  err: unknown,
+): PlanResult {
+  const detail = `the filed marker could not be read (${err instanceof Error ? err.message : String(err)}); refusing to run the filing pipeline again`;
+  return haltResult({
+    type: inputs.type,
+    title: planTitle(inputs.descriptor, inputs.type),
+    spec: `(not filed — ${detail})`,
+    priorContext: [],
+    failure: { reason: "filing-in-progress", detail },
+    timings: finishTimings(),
+  });
+}
+
 /**
  * The all-angles-failed spec text (#893). When EVERY failed angle carries
  * the named reporter-missing error, the preflight failed: nothing was

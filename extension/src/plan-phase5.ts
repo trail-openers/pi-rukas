@@ -6,6 +6,7 @@
  * code only, the comments verbatim, so the driver keeps the Phase 5
  * section header as the orchestration-visible seam.
  */
+import { withFiledMarkerOnCreate } from "./plan-filing-claim.ts";
 import {
   type FilingFailure,
   type FilingResult,
@@ -13,6 +14,7 @@ import {
   getPlanForge,
   planForgeFor,
 } from "./plan-filing.ts";
+import type { CacheInputs } from "./plan-investigation-cache.ts";
 import { labelGate } from "./plan-labels.ts";
 import { validateFinalSpec } from "./plan-validate.ts";
 
@@ -34,6 +36,8 @@ export interface Phase5Args {
    * its first moment. Empty/absent → the pre-#1377 code path exactly.
    */
   labels?: string[];
+  /** Cache lineage whose create must be recorded before later filing work. */
+  cache?: { cacheDir: string; inputs: CacheInputs };
   timed: <T>(phase: string, fn: () => Promise<T>) => Promise<T>;
 }
 
@@ -112,9 +116,16 @@ export async function phase5FilingFailure(args: Phase5Args): Promise<Phase5Resul
         }
         const gate = await labelGate(labels, forge);
         if (gate) return { failure: gate };
-        return fileIssue(args.repoRoot, args.title, args.finalBody, () => Promise.resolve(forge), {
-          labels,
-        });
+        const filingForge = args.cache
+          ? withFiledMarkerOnCreate(forge, args.cache.cacheDir, args.cache.inputs)
+          : forge;
+        return fileIssue(
+          args.repoRoot,
+          args.title,
+          args.finalBody,
+          () => Promise.resolve(filingForge),
+          { labels },
+        );
       });
       issueUrl = fr.url;
       issueNumber = fr.number;

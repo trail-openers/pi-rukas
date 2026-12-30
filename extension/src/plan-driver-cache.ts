@@ -1,5 +1,6 @@
 import type { PlanBase } from "./plan-base-tree.ts";
 import type { MechanicalInventory } from "./plan-draft.ts";
+import { writeFiledMarker } from "./plan-filing-claim.ts";
 import type { FilingFailure } from "./plan-filing.ts";
 import type { InvestigationResult } from "./plan-investigate.ts";
 /**
@@ -82,6 +83,14 @@ export interface RunCacheState {
   inputs: CacheInputs | undefined;
   /** The previous dry run's findings, seeding this run's gap gate. */
   settled: PlanGap[];
+}
+
+/** The cache context needed to record a Phase 5 create immediately. */
+export function filingCache(
+  git: PlanGitState | undefined,
+  inputs: CacheInputs | undefined,
+): { cacheDir: string; inputs: CacheInputs } | undefined {
+  return git && inputs ? { cacheDir: git.cacheDir, inputs } : undefined;
 }
 
 /**
@@ -183,6 +192,15 @@ export async function settlePlanCache(
       },
     });
   } else if (run.issueUrl) {
-    await dropInvestigationCache(cacheDir, inputs);
+    const keptSpec = run.filingFailure?.keptSpecFile;
+    const details =
+      run.filingFailure?.reason === "created-comment-failed"
+        ? { failure: run.filingFailure, ...(keptSpec ? { keptSpec } : {}) }
+        : undefined;
+    // Keep the cache entry if the durable guard could not be written: dropping
+    // it would discard the remaining duplicate protection.
+    if (await writeFiledMarker(cacheDir, inputs, run.issueUrl, Date.now(), details)) {
+      await dropInvestigationCache(cacheDir, inputs);
+    }
   }
 }

@@ -38,7 +38,12 @@
  */
 import { stat as fsStat } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { alreadyFiledResult, buildPlanResult, haltResult } from "./plan-driver-halt.ts";
+import {
+  alreadyFiledResult,
+  buildPlanResult,
+  haltResult,
+  unreadableFiledMarkerResult,
+} from "./plan-driver-halt.ts";
 export { settlePlanCache } from "./plan-driver-cache.ts";
 export type { SettleRun } from "./plan-driver-cache.ts";
 import {
@@ -47,13 +52,13 @@ import {
   concurrentFilingOf,
   filedMarkerInfo,
   reviewedDigestOf,
+  withFiledMarkerOnCreate,
   writeFiledMarker,
 } from "./plan-filing-claim.ts";
 import { fileIssue, getPlanForge, planForgeFor } from "./plan-filing.ts";
 import {
   type CacheInputs,
   type PlanGitState,
-  RECENT_FILING_WINDOW_MS,
   entryFile,
   investigationCacheKey,
   readEntryAt,
@@ -89,8 +94,13 @@ export async function confirmVerbatim(
   targetIdentity?: string,
 ): Promise<{ result?: PlanResult; missReason?: string }> {
   if (git && inputs) {
-    const filed = await filedMarkerInfo(git.cacheDir, inputs);
-    if (filed && (input.dryRun || !filedMarkerIsRecent(filed))) {
+    let filed: Awaited<ReturnType<typeof filedMarkerInfo>>;
+    try {
+      filed = await filedMarkerInfo(git.cacheDir, inputs);
+    } catch (err) {
+      return { result: unreadableFiledMarkerResult(inputs, finishTimings, err) };
+    }
+    if (filed) {
       return {
         result: alreadyFiledResult(
           inputs,
@@ -141,7 +151,13 @@ export async function confirmVerbatim(
       }
       if (entry) return undefined;
     }
-    const kept = await fileKeptSpec(input, repoRoot, finishTimings, targetIdentity);
+    const kept = await fileKeptSpec(
+      input,
+      repoRoot,
+      finishTimings,
+      targetIdentity,
+      git && inputs ? { cacheDir: git.cacheDir, inputs } : undefined,
+    );
     if (kept?.issueUrl && git && inputs) {
       const details =
         kept.filingFailure?.reason === "created-comment-failed"
@@ -175,11 +191,6 @@ export async function confirmVerbatim(
   const kept = await keptWhenCacheAbsent();
   if (kept) return { result: kept };
   return { missReason: await verbatimMissReason(git.cacheDir, inputs, digest, targetIdentity) };
-}
-
-/** Recent markers keep the original concurrent-filing refusal; older ones are durable answers. */
-function filedMarkerIsRecent(filed: { at: number }): boolean {
-  return Math.abs(Date.now() - filed.at) <= RECENT_FILING_WINDOW_MS;
 }
 
 /**
@@ -352,23 +363,31 @@ export async function fileReviewedDryRun(
    */
   currentTarget?: string,
 ): Promise<PlanResult | undefined> {
-  const filed = await filedMarkerInfo(cacheDir, inputs);
-  if (filed && !filedMarkerIsRecent(filed)) {
+  let filed: Awaited<ReturnType<typeof filedMarkerInfo>>;
+  try {
+    filed = await filedMarkerInfo(cacheDir, inputs);
+  } catch (err) {
+    return unreadableFiledMarkerResult(inputs, finishTimings, err);
+  }
+  if (filed) {
     return alreadyFiledResult(inputs, filed.url, finishTimings, undefined, currentTarget, filed);
   }
   if (reviewedDigest !== undefined) {
     const claimed = await claimVerbatim(cacheDir, inputs, reviewedDigest);
-    if (claimed) return fileClaimed(claimed, inputs, repoRoot, finishTimings, currentTarget);
+    if (claimed)
+      return fileClaimed(claimed, cacheDir, inputs, repoRoot, finishTimings, currentTarget);
   }
   // A miss runs the pipeline. An identical confirm that is already filing (or
   // just filed) must NOT: the pipeline would re-investigate and could file a
-  // second issue before the first one is visible to its duplicate check. A recent
-  // filed marker keeps that refusal; an older marker was answered above.
+  // second issue before the first one is visible to its duplicate check. A marker
+  // that appears during this check is answered as already filed below.
   const busy = await concurrentFilingOf(cacheDir, inputs);
+  if (busy?.url) {
+    return alreadyFiledResult(inputs, busy.url, finishTimings, undefined, currentTarget, busy);
+  }
   if (!busy) return undefined;
-  const detail = busy.url
-    ? `an identical confirm filed this dry run as ${busy.url} moments ago — refusing a second copy`
-    : "an identical confirm is already filing this dry run — refusing a concurrent second copy; re-call once it has finished";
+  const detail =
+    "an identical confirm is already filing this dry run — refusing a concurrent second copy; re-call once it has finished";
   return haltResult({
     type: inputs.type,
     title: planTitle(inputs.descriptor, inputs.type),
@@ -382,6 +401,7 @@ export async function fileReviewedDryRun(
 /** File a claimed entry's reviewed bytes; a failed forge call keeps the entry. */
 async function fileClaimed(
   claimed: ClaimedDryRun,
+  cacheDir: string,
   inputs: CacheInputs,
   repoRoot: string,
   finishTimings: () => PlanPhaseTiming[],
@@ -406,18 +426,19 @@ async function fileClaimed(
   // fileable unless every label existed), but a filing that resolved its forge
   // per call would pay the detection read again for no benefit.
   const forge = (await (getPlanForge() ?? (() => planForgeFor(repoRoot)))()) ?? undefined;
+  const filingForge = forge ? withFiledMarkerOnCreate(forge, cacheDir, inputs) : undefined;
   // A throw from the forge releases the claim before propagating.
   const {
     url,
     number: issueNumber,
     failure,
     keptSpec,
-  } = await fileIssue(repoRoot, title, spec, () => Promise.resolve(forge), {
-    labels,
-  }).catch(async (err: unknown) => {
-    await claimed.release();
-    throw err;
-  });
+  } = await fileIssue(repoRoot, title, spec, () => Promise.resolve(filingForge), { labels }).catch(
+    async (err: unknown) => {
+      await claimed.release();
+      throw err;
+    },
+  );
   // Consume only once the forge answered: a failed filing keeps the entry.
   if (url) {
     const details =

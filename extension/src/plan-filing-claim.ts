@@ -17,6 +17,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
+import type { Forge } from "./forge-types.ts";
 import type { FilingFailure } from "./plan-filing.ts";
 import {
   type CacheInputs,
@@ -193,10 +194,22 @@ export interface FiledMarkerDetails {
 type FiledMarker = FiledMarkerDetails & { at?: unknown; url?: unknown; keySha?: unknown };
 
 async function readFiledMarker(file: string): Promise<FiledMarker | undefined> {
-  return fs
-    .readFile(file, "utf8")
-    .then((text) => JSON.parse(text) as FiledMarker)
-    .catch(() => undefined);
+  let text: string;
+  try {
+    text = await fs.readFile(file, "utf8");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw new Error(`filed marker ${file} could not be read: ${(err as Error).message}`);
+  }
+  try {
+    const marker = JSON.parse(text) as FiledMarker | null;
+    if (!marker || typeof marker !== "object" || Array.isArray(marker)) {
+      throw new Error("not an object");
+    }
+    return marker;
+  } catch (err) {
+    throw new Error(`filed marker ${file} could not be parsed: ${(err as Error).message}`);
+  }
 }
 
 /** The issue and any incomplete-filing remedy recorded for this lineage and HEAD. */
@@ -207,14 +220,25 @@ export async function filedMarkerInfo(
 ): Promise<(FiledMarkerDetails & { url: string; at: number }) | undefined> {
   const file = markerOf(entryFile(cacheDir, inputs));
   const marker = await readFiledMarker(file);
-  if (marker?.keySha !== inputs.keySha) return undefined;
-  if (typeof marker?.url !== "string" || marker.url.length === 0) return undefined;
+  if (marker === undefined) return undefined;
+  if (typeof marker.keySha !== "string") {
+    throw new Error(`filed marker ${file} has no valid keySha`);
+  }
+  if (marker.keySha !== inputs.keySha) return undefined;
+  if (typeof marker.url !== "string" || marker.url.length === 0) {
+    throw new Error(`filed marker ${file} has no valid issue url`);
+  }
+  if (marker.at !== undefined && (typeof marker.at !== "number" || !Number.isFinite(marker.at))) {
+    throw new Error(`filed marker ${file} has no valid timestamp`);
+  }
   const modified = await fs.stat(file).then(
     (st) => st.mtimeMs,
-    () => undefined,
+    (err) => {
+      throw new Error(`filed marker ${file} could not be inspected: ${(err as Error).message}`);
+    },
   );
-  const at = typeof marker.at === "number" ? Math.min(marker.at, modified ?? marker.at) : modified;
-  if (at === undefined || !withinPlanCacheTtl(now - at)) return undefined;
+  const at = typeof marker.at === "number" ? Math.min(marker.at, modified) : modified;
+  if (!withinPlanCacheTtl(now - at)) return undefined;
   const failure =
     marker.failure?.reason === "created-comment-failed" && typeof marker.failure.detail === "string"
       ? marker.failure
@@ -244,17 +268,37 @@ export async function writeFiledMarker(
   now: number = Date.now(),
   details: FiledMarkerDetails = {},
 ): Promise<boolean> {
+  const file = markerOf(entryFile(cacheDir, inputs));
+  const tmp = `${file}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
   try {
     await fs.mkdir(cacheDir, { recursive: true });
-    await fs.writeFile(
-      markerOf(entryFile(cacheDir, inputs)),
-      JSON.stringify({ at: now, url, keySha: inputs.keySha, ...details }),
-    );
+    await fs.writeFile(tmp, JSON.stringify({ at: now, url, keySha: inputs.keySha, ...details }));
+    await fs.rename(tmp, file);
     return true;
   } catch (err) {
+    await fs.rm(tmp, { force: true }).catch(() => undefined);
     trace(`plan-filing-claim: filed-marker write failed (${(err as Error).message})`);
     return false;
   }
+}
+
+/**
+ * Record a create before fileIssue can await an overflow comment or any later
+ * filing work. The claim remains until commit; this marker is the durable record
+ * if the process stops in that later work.
+ */
+export function withFiledMarkerOnCreate(
+  forge: Forge,
+  cacheDir: string,
+  inputs: CacheInputs,
+): Forge {
+  const wrapped = Object.create(forge) as Forge;
+  wrapped.issueCreate = async (title, body, opts) => {
+    const issue = await forge.issueCreate(title, body, opts);
+    if (issue.url) await writeFiledMarker(cacheDir, inputs, issue.url);
+    return issue;
+  };
+  return wrapped;
 }
 
 /**
@@ -359,7 +403,13 @@ export async function concurrentFilingOf(
   const file = entryFile(cacheDir, inputs);
   // A filed marker is the durable answer for the lineage at its recorded HEAD,
   // not a ten-minute notification. The cache entry may be gone; the issue exists.
-  const filed = await filedMarkerInfo(cacheDir, inputs, now);
+  const filed = await filedMarkerInfo(cacheDir, inputs, now).catch((err: unknown) => {
+    trace(
+      `plan-filing-claim: filed marker could not be read (${(err as Error).message}) — refusing the pipeline`,
+    );
+    return null;
+  });
+  if (filed === null) return {};
   if (filed) return filed;
   const prefix = `${path.basename(file)}.`;
   const names = await fs.readdir(cacheDir).catch(() => [] as string[]);

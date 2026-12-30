@@ -24,7 +24,9 @@
 import { stat as fsStat, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { buildPlanResult, haltResult } from "./plan-driver-halt.ts";
+import { withFiledMarkerOnCreate } from "./plan-filing-claim.ts";
 import { type FilingFailure, fileIssue, getPlanForge, planForgeFor } from "./plan-filing.ts";
+import type { CacheInputs } from "./plan-investigation-cache.ts";
 import {
   CLAIM_PREFIX,
   claimKeptSpec,
@@ -76,6 +78,7 @@ export async function fileKeptSpec(
   repoRoot: string,
   finishTimings: () => PlanPhaseTiming[],
   currentTarget?: string,
+  cache?: { cacheDir: string; inputs: CacheInputs },
 ): Promise<PlanResult | undefined> {
   const title = planTitle(
     input.descriptor,
@@ -119,6 +122,8 @@ export async function fileKeptSpec(
     );
   }
   const forge = (await (getPlanForge() ?? (() => planForgeFor(repoRoot)))()) ?? undefined;
+  const filingForge =
+    forge && cache ? withFiledMarkerOnCreate(forge, cache.cacheDir, cache.inputs) : forge;
   const labels = input.labels ?? [];
   if (forge) {
     const gate = await labelGate(labels, forge);
@@ -134,7 +139,7 @@ export async function fileKeptSpec(
     url,
     number: issueNumber,
     failure,
-  } = await fileIssue(repoRoot, kept.title, kept.spec, () => Promise.resolve(forge), {
+  } = await fileIssue(repoRoot, kept.title, kept.spec, () => Promise.resolve(filingForge), {
     labels,
     claimSuffix: suffix,
   });
