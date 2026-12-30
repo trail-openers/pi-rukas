@@ -402,11 +402,13 @@ function stripTrailingPunctuation(summary: string): string {
 }
 
 /** Clean a summary without turning a balanced pair into an unmatched one. */
-function cleanSummary(summary: string): string {
+function cleanSummary(summary: string, clipped: boolean): string {
   let cleaned = dropUnclosed(summary);
   cleaned = stripTrailingPunctuation(cleaned);
-  cleaned = cleaned.replace(TRAILING_FRAGMENT_RE, "").trim();
-  cleaned = stripTrailingPunctuation(cleaned);
+  if (clipped) {
+    cleaned = cleaned.replace(TRAILING_FRAGMENT_RE, "").trim();
+    cleaned = stripTrailingPunctuation(cleaned);
+  }
   return dropUnclosed(cleaned);
 }
 
@@ -429,8 +431,8 @@ export function planTitle(descriptor: string, type: PlanType, title?: string): s
   const source = given || descriptor.trim().replace(/\s+/g, " ");
   const stripped = stripTitlePrefix(source);
   const summaryBudget = TOTAL_TITLE_BUDGET - prefix.length;
-  const summary = cleanSummary(
-    clipSummary(given ? stripped : firstClause(stripped), summaryBudget),
-  );
+  const derived = given ? stripped : firstClause(stripped);
+  const clipped = clipSummary(derived, summaryBudget);
+  const summary = cleanSummary(clipped, clipped !== derived);
   return summary === "" ? prefix.trimEnd() : `${prefix}${summary}`;
 }
