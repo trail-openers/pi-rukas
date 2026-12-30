@@ -284,6 +284,9 @@ export const HEADLESS_INPUTS_B: readonly HostInput[] = [
   // Sorted here because the name comparator folds `_` to a space, so "PUBLIC "
   // (space, not underscore) sorts after every "PROVIDER_" prefix.
   flag("PUBLIC_HYGIENE", true),
+  // Key each TOML array by the key that opened it. Only literal 0 selects the
+  // legacy walker; the reader checks the environment on every predicate call.
+  flag("PYPROJECT_KEYED_WALK", true),
   flag("QUIET_LIFECYCLE", false, "interactive"),
   flag("QUIET_STATUS", false, "interactive"),
   input("RATE_LIMIT_BURST_MAX_S", "number", 300, "cycle", { unit: "s" }),

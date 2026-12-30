@@ -3454,7 +3454,8 @@ Precedence (PR18 shape):
 2. **`package.json` `typecheck` script** — an intentional project-level signal; wins even next to a `Cargo.toml`. Runner detected from the lockfile (`bun.lock`/`bun.lockb` → `bun run`, `pnpm-lock.yaml` → `pnpm run`, `yarn.lock` → `yarn`, else `npm run`).
 3. **`Cargo.toml`** → `cargo check --quiet`. Beats a bare `package.json` `test` script — a Rust repo with a tooling package.json (docs build, hooks) must not run `npm run test` as its gate. (Pre-PR18 package.json won unconditionally, producing spurious verify-failures on Rust projects.)
 4. **`package.json` `test` script** (non-Rust repos only).
-5. Nothing found → the gate checks diff/commit/PR evidence only and notes the absence.
+5. **A Python repo** — a `pyproject.toml` that declares pytest as a dependency or configures `[tool.pytest…]`, or has a root `pytest.ini` / `conftest.py`, yields `python3 -m pytest -q` (`uv run pytest -q` with `uv.lock`), prefixed by `ruff check . && ` / `uv run ruff check . && ` when ruff is configured. Metadata mentions and `[build-system] requires` do not count. `PI_ENSEMBLE_VERIFY_PYTEST=0` removes this arm.
+6. Nothing found → the gate checks diff/commit/PR evidence only and notes the absence.
 
 The command is capped at 10 minutes (`PI_ENSEMBLE_VERIFY_TIMEOUT_MS` to override).
 

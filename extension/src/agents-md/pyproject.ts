@@ -115,6 +115,8 @@ const TABLE_HEADER = /^[ \t]*\[{1,2}[^\]]*\]{1,2}[ \t]*$/;
 /** `[[table]]` — an array of tables, whose string fields are that table's own
  * metadata even when the header names "dependenc" (`[[tool.uv.dependency-metadata]]`). */
 const ARRAY_OF_TABLES_HEADER = /^[ \t]*\[\[[^\]]*\]\][ \t]*$/;
+/** uv's dependency metadata is prose, whether written as a table or an array of tables. */
+const UV_DEPENDENCY_METADATA_HEADER = /^[ \t]*\[tool\.uv\.dependency-metadata\][ \t]*$/;
 /** A key or table header declaring a dependency section: `dependencies =`,
  * `[dependency-groups]`, `[project.optional-dependencies]`,
  * `[tool.poetry.group.dev.dependencies]`. */
@@ -133,6 +135,43 @@ const specOf = (tool: string) =>
 const pinOf = (tool: string) =>
   new RegExp(`^[ \\t]*["']?${tool}["']?[ \\t]*=[ \\t]*["'][^"']*["'][ \\t]*$`);
 
+/** Metadata fields are prose even when a dependency table happens to be current. */
+const NON_DEPENDENCY_KEY =
+  /^(?:name|version|description|keywords|classifiers|readme|authors?|maintainers?|license|license-files?|urls?|scripts?|entry-points?|gui-scripts|requires-python|dynamic)$/i;
+/** A dependency list key, as opposed to a build requirement or a prose field. */
+const DEPENDENCY_KEY = /^(?:optional-|dev-)?dependencies$/i;
+
+/** Count array brackets and inline tables only in TOML code, not in strings. */
+function arrayShape(value: string): {
+  opened: number;
+  closed: number;
+  inlineTableOpened: number;
+  inlineTableClosed: number;
+} {
+  let quote: string | null = null;
+  let opened = 0;
+  let closed = 0;
+  let inlineTableOpened = 0;
+  let inlineTableClosed = 0;
+  for (let i = 0; i < value.length; i++) {
+    const c = value[i] ?? "";
+    if (quote !== null) {
+      if (c === "\\") i++;
+      else if (c === quote) quote = null;
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      quote = c;
+      continue;
+    }
+    if (c === "[") opened++;
+    else if (c === "]") closed++;
+    else if (c === "{") inlineTableOpened++;
+    else if (c === "}") inlineTableClosed++;
+  }
+  return { opened, closed, inlineTableOpened, inlineTableClosed };
+}
+
 /**
  * Does this manifest list `tool` as a dependency? An entry counts only where a
  * dependency list can sit: an element of a `dependencies`/`requires` array (the
@@ -141,7 +180,7 @@ const pinOf = (tool: string) =>
  * `readme`, `name`, `classifiers`, an author's name — is the manifest talking
  * about itself and never counts.
  */
-function manifestListsTool(pyprojectContent: string, tool: string): boolean {
+function manifestListsToolLegacy(pyprojectContent: string, tool: string): boolean {
   const spec = specOf(tool);
   const pin = pinOf(tool);
   let inDependencyTable = false;
@@ -178,6 +217,83 @@ function manifestListsTool(pyprojectContent: string, tool: string): boolean {
     arrayDepth = Math.max(0, arrayDepth + opened - closed);
   }
   return false;
+}
+
+/**
+ * Keyed walker: a continuation line belongs to the key that opened its array,
+ * not to whichever dependency-looking string happens to occur next. Only a
+ * real dependency key can open such an array. In a dependency table, known
+ * metadata keys remain prose; other keys are group or package names.
+ */
+function manifestListsToolKeyed(pyprojectContent: string, tool: string): boolean {
+  const spec = specOf(tool);
+  const pin = pinOf(tool);
+  let inDependencyTable = false;
+  let inNonDependencyTable = false;
+  let arrayDepth = 0;
+  let arrayIsDependency = false;
+  let inlineTableDepth = 0;
+  for (const line of stripTomlComments(pyprojectContent).split(/\r?\n/)) {
+    if (TABLE_HEADER.test(line)) {
+      inNonDependencyTable =
+        ARRAY_OF_TABLES_HEADER.test(line) || UV_DEPENDENCY_METADATA_HEADER.test(line);
+      inDependencyTable = DEPENDENCY_DECL.test(line) && !inNonDependencyTable;
+      arrayDepth = 0;
+      arrayIsDependency = false;
+      inlineTableDepth = 0;
+      continue;
+    }
+    const eq = assignmentOffset(line);
+    const key = eq < 0 ? "" : line.slice(0, eq);
+    const value = eq < 0 ? line : line.slice(eq + 1);
+    const segment = keySegment(key);
+    const continuingArray = arrayDepth > 0;
+    const metadataKey = NON_DEPENDENCY_KEY.test(segment);
+    const dependencyKey =
+      eq >= 0 &&
+      !continuingArray &&
+      !inNonDependencyTable &&
+      !metadataKey &&
+      (inDependencyTable || DEPENDENCY_KEY.test(segment));
+    const shape = arrayShape(value);
+    const continuingInlineTable = inlineTableDepth > 0;
+    const judgeEntries =
+      !continuingInlineTable &&
+      shape.inlineTableOpened === 0 &&
+      (continuingArray ? arrayIsDependency : dependencyKey && shape.opened > 0);
+    if (judgeEntries) {
+      for (const body of stringBodies(value)) if (spec.test(body.trim())) return true;
+    }
+    // Poetry/PDM package pins are the other valid dependency-table form.
+    if (
+      eq >= 0 &&
+      !continuingArray &&
+      inDependencyTable &&
+      !metadataKey &&
+      !continuingInlineTable &&
+      shape.inlineTableOpened === 0 &&
+      shape.opened === 0 &&
+      arrayDepth === 0 &&
+      pin.test(line)
+    ) {
+      return true;
+    }
+    arrayDepth = Math.max(0, arrayDepth + shape.opened - shape.closed);
+    inlineTableDepth = Math.max(
+      0,
+      inlineTableDepth + shape.inlineTableOpened - shape.inlineTableClosed,
+    );
+    if (!continuingArray) arrayIsDependency = dependencyKey && shape.opened > 0;
+  }
+  return false;
+}
+
+/** The switch is read for every predicate call; only literal 0 selects legacy. */
+function manifestListsTool(pyprojectContent: string, tool: string): boolean {
+  if (process.env.PI_ENSEMBLE_PYPROJECT_KEYED_WALK === "0") {
+    return manifestListsToolLegacy(pyprojectContent, tool);
+  }
+  return manifestListsToolKeyed(pyprojectContent, tool);
 }
 
 /**
