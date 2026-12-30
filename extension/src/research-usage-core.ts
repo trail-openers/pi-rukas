@@ -22,10 +22,23 @@ export interface ResearchDispatchRecord {
   spawned?: boolean;
   /** False for a dispatch refused before a child spawned. */
   started: boolean;
+  /** A standard-tier fallback was selected but its retry has not dispatched. */
+  fallbackPending?: boolean;
 }
 
 export function researchDispatchLabel(angleName: string): string {
   return `research-${angleName}`.slice(0, 24);
+}
+
+/** Remember a selected fallback so a halt can account for its pending retry. */
+export function markResearchFallbackPending(
+  records: readonly ResearchDispatchRecord[],
+  angleName: string,
+): void {
+  const label = researchDispatchLabel(angleName);
+  for (const record of records) {
+    if (record.label === label && record.kind === "retrieve") record.fallbackPending = true;
+  }
 }
 
 /** Placeholders for dispatches that a halted run never reached. */
@@ -37,13 +50,21 @@ export function plannedResearchDispatches(
   const planned: ResearchDispatchRecord[] = [];
   for (const angle of angleSpecs) {
     const label = researchDispatchLabel(angle.name);
-    if (!records.some((record) => record.label === label)) {
+    const angleRecords = records.filter((record) => record.label === label);
+    if (!angleRecords.some((record) => record.kind === "retrieve")) {
       planned.push({
         label,
         role: "explore",
         kind: "retrieve",
         started: false,
       });
+    }
+    if (
+      tier === "standard" &&
+      angleRecords.some((record) => record.fallbackPending) &&
+      !angleRecords.some((record) => record.kind === "wigolo")
+    ) {
+      planned.push({ label, role: "explore", kind: "wigolo", started: false });
     }
   }
   if (tier === "deep" && !records.some((record) => record.kind === "entail")) {
@@ -77,7 +98,7 @@ export async function hasResearchTranscriptEvidence(
   records: readonly ResearchDispatchRecord[],
 ): Promise<boolean> {
   for (const record of records) {
-    if (!record.started || record.spawned || record.reportedTranscriptPath) return true;
+    if (record.started || record.spawned || record.reportedTranscriptPath) return true;
     if (record.transcriptPath && (await pathExists(record.transcriptPath))) return true;
   }
   return false;
@@ -104,7 +125,8 @@ export async function collectResearchUsage(
     // A stub can reject after writing a transcript. The pinned path is unique
     // to this dispatch, so its presence is evidence that a child did start.
     const pinnedExists = record.transcriptPath ? await pathExists(record.transcriptPath) : false;
-    const started = record.started || pinnedExists;
+    const started =
+      record.started || record.spawned || record.reportedTranscriptPath || pinnedExists;
     if (!started) {
       dispatches.push({
         label: record.label,

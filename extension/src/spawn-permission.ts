@@ -407,7 +407,8 @@ export function planChildPermissions(opts: {
     process.env.PI_ENSEMBLE_DISABLE_SUBAGENT_GUARD !== "1" && !trustChild;
   if (!subagentGuardEnabled)
     return { subagentGuardEnabled, trustChild, forge, ready, stopForgeBroker };
-  const permSocketPath = path.join(os.tmpdir(), `pi-rukas-perm-${opts.runId}-${opts.role}.sock`);
+  const socketRunId = opts.runId.replace(/[\/\\\0]/g, "_");
+  const permSocketPath = path.join(os.tmpdir(), `pi-rukas-perm-${socketRunId}-${opts.role}.sock`);
   const deps = makeBrokerDeps();
   if (!deps) {
     trace(

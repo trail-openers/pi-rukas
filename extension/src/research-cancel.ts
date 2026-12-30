@@ -26,7 +26,6 @@ import type { AngleRun, ResearchResult, ResearchTier } from "./research-types.ts
 import {
   type ResearchDispatchRecord,
   collectResearchUsage,
-  hasResearchTranscriptEvidence,
   plannedResearchDispatches,
 } from "./research-usage-core.ts";
 import { killedBy } from "./session-shutdown.ts";
@@ -133,18 +132,15 @@ export async function reporterMissingResearchResult(
       outcome: "skipped",
       detail: "reporter preflight failed — nothing to remember",
     },
-    forceUsage: true,
   });
 }
 
-/** Add usage provenance to a verdict halt when a child session exists. */
+/** Add usage provenance and not-started placeholders to every verdict halt. */
 export async function haltedResearchResult(
   args: ResearchUsageContext & {
     base: Omit<ResearchResult, "halt" | "memory">;
     halt: NonNullable<ResearchResult["halt"]>;
     memory: ResearchResult["memory"];
-    /** Preserve not-started placeholders even when no child wrote a session. */
-    forceUsage?: boolean;
   },
 ): Promise<ResearchResult> {
   const result: ResearchResult = {
@@ -153,6 +149,5 @@ export async function haltedResearchResult(
     halt: args.halt,
     timings: args.timings,
   };
-  if (!args.forceUsage && !(await hasResearchTranscriptEvidence(args.records))) return result;
   return withResearchUsage(result, args);
 }

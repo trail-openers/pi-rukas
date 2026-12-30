@@ -228,6 +228,7 @@ export function buildCwdHint(cwd: string | undefined): string {
  * to replay or just open the JSON.
  */
 export function transcriptPathFor(role: string, runId: string, seq?: number, tag?: string): string {
+  if (!runId || /[\/\\\0]/.test(runId)) throw new Error("Invalid runId for transcript path");
   const piAgentDir = process.env.PI_AGENT_DIR ?? path.join(os.homedir(), ".pi", "agent");
   const date = new Date().toISOString().slice(0, 10); // YYYY-MM-DD
   const parts = [role];
@@ -242,6 +243,7 @@ export function resolveTranscriptPath(
   opts: SpawnOptions,
 ): { runId: string; transcriptPath: string } {
   const runId = opts.runId ?? spec.runId ?? makeRunId();
+  if (!runId || /[\/\\\0]/.test(runId)) throw new Error("Invalid runId for transcript path");
   return {
     runId,
     transcriptPath: path.resolve(

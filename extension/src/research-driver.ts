@@ -68,7 +68,11 @@ import {
   type ResearchTier,
   extractResearchClaims,
 } from "./research-types.ts";
-import { type ResearchDispatchRecord, collectResearchUsage } from "./research-usage-core.ts";
+import {
+  type ResearchDispatchRecord,
+  collectResearchUsage,
+  markResearchFallbackPending,
+} from "./research-usage-core.ts";
 import {
   type FetchLike,
   entailableClaims,
@@ -207,17 +211,18 @@ export async function runResearchPipeline(
       : "";
 
   // Phase 2 prep — the dispatch-time fallback line (#773). Read HOST-side:
-  // unset = enabled, `0` = disabled. Never forwarded to the sandbox (the
+  // standard: unset = enabled, `0` = disabled; other tiers never fall back.
+  // Never forwarded to the sandbox (the
   // PI_ENSEMBLE_* pattern is blocklisted in bin/pi-rukas), so the explore
   // recipe stays static and this single line is the only per-run difference.
-  const fallbackEnabled = process.env.PI_ENSEMBLE_RESEARCH_FALLBACK !== "0";
+  const fallbackEnabled = tier === "standard" && process.env.PI_ENSEMBLE_RESEARCH_FALLBACK !== "0";
   const fallbackLine = researchFallbackLine(fallbackEnabled);
 
   // Phase 2 — one parallel retrieval barrier. Fail-closed per angle: an
   // angle is ok only when the dispatch succeeded AND produced ≥1 structured
   // claim (the plan driver's D8 rule). A failed angle whose child classified
   // the Parallel failure as retryable (credit/auth/network) is re-dispatched
-  // ONCE, wigolo-framed (#773) — never more, and never for an empty result.
+  // ONCE in standard tier, wigolo-framed (#773) — never for an empty result.
   // #893 — pre-spawn stat of the reporter extension. Every angle child
   // carries RESEARCH_EXTRA_ARGS, so the check runs once before the fan-out
   // and fails the whole retrieval phase with the named error when the path
@@ -255,6 +260,7 @@ export async function runResearchPipeline(
           const outcome: ParallelOutcome = classifyParallelOutcome(run.fullText);
           const decision = selectFallback(outcome, surfaceForAngle(a.name), fallbackEnabled);
           if (decision === "fall-back-to-wigolo") {
+            markResearchFallbackPending(dispatchRecords, a.name);
             // Re-dispatch ONCE: a second failure is not retried — the angle
             // stays failed and its summary carries both attempts' text.
             const retry = await runResearchAngle(dispatch, pi, a, "wigolo", outcome, ctx);
@@ -449,7 +455,6 @@ export async function runResearchPipeline(
       base: { ...base, claims: verified, pinnedCommit: commit, abstained, entailment },
       halt: { reason: "artifact-write-failed", detail: (err as Error).message },
       memory: { outcome: "skipped", detail: "artifact write failed — nothing durable to point at" },
-      forceUsage: true,
       topic,
       tier,
       date,

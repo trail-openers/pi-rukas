@@ -218,7 +218,9 @@ export async function readTranscriptUsage(file: string): Promise<TranscriptUsage
     if (!line.trim()) continue;
     let ev: UsageSessionEvent;
     try {
-      ev = JSON.parse(line) as UsageSessionEvent;
+      const parsed: unknown = JSON.parse(line);
+      if (!parsed || typeof parsed !== "object") continue;
+      ev = parsed as UsageSessionEvent;
     } catch {
       continue;
     }

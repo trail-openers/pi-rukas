@@ -49,16 +49,19 @@ const MAX_PARALLEL = 10;
 // longer declare a `model` field, but a misaligned client could still pass
 // one; strip it explicitly before the spec reaches spawnSpecialist. `lens`
 // (#1348) selects the per-lens model tier, so it is stripped too: only the
-// lens fan-out, which calls spawnSpecialist directly, may set it.
+// lens fan-out, which calls spawnSpecialist directly, may set it. `runId` is
+// internal too: tool boundaries strip it, while dispatchCore captures its value.
 export function stripModelOverride(spec: DispatchSpec): DispatchSpec {
-  if ("model" in spec || "lens" in spec) {
+  if ("model" in spec || "lens" in spec || "runId" in spec) {
     const {
       model: _m,
       lens: _l,
+      runId: _r,
       ...rest
     } = spec as DispatchSpec & {
       model?: unknown;
       lens?: unknown;
+      runId?: unknown;
     };
     return rest as DispatchSpec;
   }
@@ -177,6 +180,7 @@ export function dispatchCore(
     workCycleTrust?: boolean;
   } = {},
 ): Promise<DispatchResult> {
+  const runId = spec.runId ?? makeRunId();
   const stripped = stripModelOverride(spec);
   // #1541 — an already-aborted job never gets a child. The pipeline's
   // phase-boundary checks catch a kill between awaits, but a barrier's legs
@@ -204,7 +208,6 @@ export function dispatchCore(
   // locate the surviving session file. The driver calls beginDispatch with
   // this path; the spawn-side runId (from spec.runId or freshly minted) is
   // what actually determines the file that Pi writes.
-  const runId = stripped.runId ?? makeRunId();
   const transcriptPath = opts.transcriptPath ?? transcriptPathFor(stripped.role, runId);
   // #838 lens fix — the JOB label stays `opts.label ?? role`: the driver's
   // events (dispatch-started/completed/failed/slow) and the cap checkpoint's
