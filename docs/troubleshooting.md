@@ -323,6 +323,20 @@ PI_CODING_AGENT_DIR="$HOME/.pi/agent" pi-rukas-headless --capabilities | head -1
 
 If read-only children work with the variable exported and die without it, the defect is this one. Turning the redirect off (`PI_ENSEMBLE_REVIEWER_SCRATCH_HOME=0`) also restores them, and is the operator's escape hatch for the isolation itself — but it puts the child's bash back on your real `$HOME`, which is what the redirect exists to prevent, so prefer the fix.
 
+## A subagent has pi-parley messaging tools or messages other sessions
+
+### Symptom
+
+A child shows pi-parley's `send`, `ask`, or `broadcast` tools, or sends a message to a live session outside its dispatch.
+
+### Cause
+
+pi-parley was auto-forwarded into the child from an installed extension or a declared package. Children must not be able to message other sessions, so this extension is excluded from child forwarding for every role.
+
+### Fix
+
+Nothing to do after the forwarding fix: pi-parley is not passed to child processes, while the parent session keeps its own tools. If the symptom remains, update the checkout containing `extension/src/spawn-extension-forward.ts`. Detected by `extension/smoke-tests/test-discover-extensions.ts`.
+
 ## pi-lens is missing from a subagent, or does not format a developer's writes
 
 ### Symptom
