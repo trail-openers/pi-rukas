@@ -126,7 +126,13 @@ export async function landRig(opts: {
       stepKey: `${String(ISSUE)}:land:0`,
       now: () => 1,
     };
-    return withEnv(() => landOutcome(ctx, { ...landDeps(true), ...deps }));
+    return withEnv(() =>
+      landOutcome(ctx, {
+        ...landDeps(true),
+        paused: async () => ({ paused: false, why: "no open merge-paused issue" }),
+        ...deps,
+      }),
+    );
   };
   return rig;
 }

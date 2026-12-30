@@ -109,6 +109,7 @@ async function run(
 		},
 		blocked: () => Promise.reject(new Error("this case is not BLOCKED")),
 		openPr: async () => (c.noPr === true ? undefined : (c.prNumber ?? 42)),
+		paused: async () => ({ paused: false, why: "no open merge-paused issue" }),
 		merge: async (_repo, call) => {
 			calls.push(call);
 			if (c.mergeThrows === true)
@@ -360,6 +361,7 @@ for (const [name, c, left] of [
 			reachedForge = true;
 			return 42;
 		},
+		paused: async () => ({ paused: false, why: "no open merge-paused issue" }),
 		merge: async () => {},
 		stateAfter: async () => "MERGED",
 		changedPaths: async () => ({ ok: true, paths: ["src/a.ts"], mainline: "main" }),
@@ -404,6 +406,7 @@ for (const [name, c, left] of [
 	const deps = {
 		evidence: async () => evidence({ headOid: f.head }),
 		openPr: async () => 42,
+		paused: async () => ({ paused: false, why: "no open merge-paused issue" }),
 		merge: async () => {},
 		stateAfter: async () => "MERGED",
 		changedPaths: async () => ({ ok: true, paths: ["src/a.ts"], mainline: "main" }),

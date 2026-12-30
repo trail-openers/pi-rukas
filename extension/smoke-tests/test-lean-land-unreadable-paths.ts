@@ -63,6 +63,7 @@ async function landWith(
     evidence: async () => evidence({ headOid: f.head, mergeStateStatus: "CLEAN" }),
     blocked: () => Promise.reject(new Error("this case is not BLOCKED")),
     openPr: async () => 42,
+    paused: async () => ({ paused: false, why: "no open merge-paused issue" }),
     merge: async (_repo, call) => {
       calls.push(call);
     },

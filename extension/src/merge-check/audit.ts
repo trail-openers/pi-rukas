@@ -278,7 +278,7 @@ async function issuesWith(
   return (await forge.issueList({ state, label })).filter((i) => labelled(i, label));
 }
 
-/** Open pause issue, or an unreadable forge: merging is paused. Not wired into merging yet. */
+/** Open pause issue, or an unreadable forge: merging is paused. */
 export async function mergingPaused(
   forge: IssueReader | undefined,
 ): Promise<{ paused: boolean; why: string }> {

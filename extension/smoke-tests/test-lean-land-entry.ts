@@ -35,7 +35,8 @@ import {
   mergeEvidenceGlMrCmd,
   mergeEvidenceGlPipelinesCmd,
 } from "../src/forge-commands-gl-evidence.ts";
-import type { Forge } from "../src/forge-types.ts";
+import type { Forge, NormalizedIssue } from "../src/forge-types.ts";
+import { mergingPaused } from "../src/merge-check/audit.ts";
 import type { HandlerCtx } from "../src/lean/engine.ts";
 import type { LandDeps, MergeCall } from "../src/lean/land-deps.ts";
 import { landOutcome } from "../src/lean/land.ts";
@@ -64,6 +65,20 @@ function ok(over: Partial<MergeEvidence> = {}): MergeEvidence {
   };
 }
 
+function pauseIssue(state: "OPEN" | "CLOSED"): NormalizedIssue {
+  return {
+    number: 321,
+    title: "merge-paused",
+    body: "",
+    state,
+    url: "https://example.invalid/issues/321",
+    author: undefined,
+    labels: [{ name: "merge-paused", id: undefined, color: undefined, description: undefined }],
+    createdAt: undefined,
+    updatedAt: undefined,
+  };
+}
+
 interface Drive {
   calls: MergeCall[];
   statesRead: number;
@@ -88,6 +103,9 @@ async function drive(
     mergeThrows?: boolean;
     subject?: string;
     noVerifiedHead?: boolean;
+    pauseIssues?: NormalizedIssue[];
+    pauseForgeThrows?: boolean;
+    pauseThrows?: boolean;
   } = {},
 ): Promise<{ outcome?: Outcome; threw?: Error; d: Drive; head: string }> {
   const f = ciLandLog(issue, opts.noVerifiedHead === true ? { noVerifiedHead: true } : {});
@@ -102,6 +120,15 @@ async function drive(
     },
     blocked: () => Promise.reject(new Error("this case is not BLOCKED")),
     openPr: async () => 42,
+    paused: async () => {
+      if (opts.pauseThrows === true) throw new Error("pause seam unavailable");
+      return mergingPaused({
+        issueList: async () => {
+          if (opts.pauseForgeThrows === true) throw new Error("forge unavailable");
+          return opts.pauseIssues ?? [];
+        },
+      });
+    },
     merge: async (_repo, call) => {
       d.calls.push(call);
       if (opts.mergeThrows === true) throw new Error("branch protection refused it");
@@ -249,6 +276,7 @@ async function drive(
     typeof landDeps().mergeSubject === "function",
     "(l8) production wiring supplies mergeSubject",
   );
+  assert(typeof landDeps().paused === "function", "(l8) production wiring supplies paused");
 }
 
 // ── (l9) #2226 — the evidence seam the land wiring uses is forge-aware ───
@@ -365,6 +393,57 @@ async function drive(
       Reflect.deleteProperty(process.env, "PI_ENSEMBLE_CONVENTIONAL_COMMITS");
     else process.env.PI_ENSEMBLE_CONVENTIONAL_COMMITS = saved;
   }
+}
+
+const pauseCases: {
+  name: string;
+  opts: Parameters<typeof drive>[1];
+  merged: boolean;
+  why: RegExp;
+}[] = [
+  {
+    name: "open pause issue",
+    opts: { pauseIssues: [pauseIssue("OPEN")] },
+    merged: false,
+    why: /open merge-paused issue #321/,
+  },
+  {
+    name: "unreadable forge",
+    opts: { pauseForgeThrows: true },
+    merged: false,
+    why: /forge unavailable/,
+  },
+  {
+    name: "throwing pause seam",
+    opts: { pauseThrows: true },
+    merged: false,
+    why: /pause seam unavailable/,
+  },
+  { name: "no pause issue", opts: {}, merged: true, why: /merged PR/ },
+  {
+    name: "closed pause issue",
+    opts: { pauseIssues: [pauseIssue("CLOSED")] },
+    merged: true,
+    why: /merged PR/,
+  },
+];
+for (const [index, c] of pauseCases.entries()) {
+  const r = await drive(608 + index, c.opts);
+  const reason = r.outcome?.reason ?? "";
+  assert(
+    r.outcome?.kind === (c.merged ? "merged" : "refused"),
+    `(pause) ${c.name}: outcome (${JSON.stringify(r.outcome)})`,
+  );
+  if (!c.merged)
+    assert(
+      r.outcome?.personMerges === true,
+      `(pause) ${c.name}: a refused pause leaves the PR to a person`,
+    );
+  assert(
+    r.d.calls.length === (c.merged ? 1 : 0),
+    `(pause) ${c.name}: merge calls=${r.d.calls.length}`,
+  );
+  assert(c.why.test(reason), `(pause) ${c.name}: reason names the cause (${reason})`);
 }
 
 for (const dir of ROOTS) rmSync(dir, { recursive: true, force: true });

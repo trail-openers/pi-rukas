@@ -147,6 +147,13 @@ export async function landOutcome(ctx: HandlerCtx, deps: LandDeps): Promise<Outc
     // Asked again of the head the forge answered, with nothing left between the answer and the merge.
     const late = landReviewRefusal(ctx.steps, head);
     if (late !== undefined) return await heldForReview(deps, ctx.repoRoot, branch, late);
+    let pause: { paused: boolean; why: string };
+    try {
+      pause = await deps.paused(ctx.repoRoot);
+    } catch (err) {
+      pause = { paused: true, why: (err as Error)?.message ?? String(err) };
+    }
+    if (pause.paused) return leave(`merging is paused — ${pause.why}`);
     await deps.merge(ctx.repoRoot, {
       number,
       headOid: head,

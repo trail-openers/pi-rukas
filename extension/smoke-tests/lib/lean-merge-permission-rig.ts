@@ -51,6 +51,7 @@ export async function drive(forge: Forge, c: Case) {
     ...(c.caller === undefined ? {} : { callerMerge: c.caller }),
     deps: {
       ...landDeps(),
+      paused: async () => ({ paused: false, why: "no open merge-paused issue" }),
       judge: () => async (prompt: string) => {
         judged.push(prompt);
         return (c.judge ?? (() => Promise.reject(new Error("no judge in this row"))))(prompt);
