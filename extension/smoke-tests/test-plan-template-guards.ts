@@ -12,6 +12,8 @@
  *   the allow-list            → a line that is not a slot, a fold line, a blank or
  *                               plain text (no `<`, no block opener) is refused, as
  *                               are a lone CR, control and format characters
+ *                               and a run of 3+ backticks or tildes anywhere on a
+ *                               line (a footnote's fence, a run in a sentence)
  *   <details>, comments       → fold markup only as whole lines from the strict
  *                               set; `<!` (a comment) anywhere, mixed case, other
  *                               attributes and the forms that slipped past a
@@ -196,11 +198,23 @@ const parts = (title = "Plan body: a caller's layout") => ({
     ["text glued above a slot", "{{contract}}\n\ntext\n{{rest}}\n"],
     ["a slot glued to a fold", "<details>\n{{contract}}\n</details>\n\n{{rest}}\n"],
     ["a fold after a comment", "<!-- x --> <details>\n{{contract}}\n</details>\n{{rest}}\n"],
+    // A fence run anywhere on a template line (R13): a footnote's own line opens a fence on
+    // GitHub, and a `\` or `&` in its label is decoded there; a layout needs no fence.
+    ["a footnote fence, t_fn_bs", "{{contract}}\n\nTRAILER[^1]\n\n[^1]: ```pi\\-spec v1\n\n{{rest}}\n"],
+    ["a footnote fence, entity", "{{contract}}\n\n[^1]: ````pi&#x2d;original v1 id=x\n\n{{rest}}\n"],
+    ["a footnote fence, tildes", "{{contract}}\n\n   [^1]: ~~~pi-spec v1\n\n{{rest}}\n"],
+    ["a fence run in a sentence", "{{contract}}\n\nsee ```rust here\n\n{{rest}}\n"],
+    ["a tilde run in a sentence", "{{contract}}\n\nsee ~~~ here\n\n{{rest}}\n"],
   ];
   for (const [name, text] of refusals) {
     const t = parsePlanTemplate(text);
     assert("error" in t, `refused: ${name} (${"error" in t ? t.error : "accepted"})`);
   }
+  const twoTicks = parsePlanTemplate("{{contract}}\n\nuse ``x`` and ~~y~~ here\n\n{{rest}}\n");
+  assert(
+    !("error" in twoTicks),
+    `accepted: a plain text line with two backticks or two tildes (${"error" in twoTicks ? twoTicks.error : "ok"})`,
+  );
   const strict = parsePlanTemplate(
     '<details data-pi="spec" data-id="spec-1">\n<summary>Machine contract</summary>\n\n{{contract}}\n\n</details>\n\n<details>\n<summary>Notes</summary>\n\n{{rest}}\n\n</details>  \n',
   );

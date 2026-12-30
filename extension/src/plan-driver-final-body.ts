@@ -1,6 +1,14 @@
+import { haltResult } from "./plan-driver-halt.ts";
 import { finalDraftBody } from "./plan-gap-disclosure.ts";
 import type { DuplicateRisk } from "./plan-investigate.ts";
-import type { PlanDriverInput, PlanGap, PlanType } from "./plan-types.ts";
+import { PlanProseRefused } from "./plan-template.ts";
+import type {
+  PlanDriverInput,
+  PlanGap,
+  PlanPhaseTiming,
+  PlanResult,
+  PlanType,
+} from "./plan-types.ts";
 import type { IssueImage } from "./work-driver-issue-images.ts";
 
 /**
@@ -9,6 +17,9 @@ import type { IssueImage } from "./work-driver-issue-images.ts";
  * ticket TYPE and the filed TITLE are the last two inputs, and both are what the
  * `pi-spec v1` block is derived from — a call site that passes neither files the
  * pre-#1883 body, which is the safe direction).
+ *
+ * A caller's template whose prose leaves a fence open comes back as
+ * `{ refused }` (plan-template.ts), never as a body: the driver halts on it.
  */
 export function assembleFinalBody(args: {
   body: string;
@@ -23,17 +34,40 @@ export function assembleFinalBody(args: {
   template: PlanDriverInput["template"];
   /** The person's request kept verbatim (`plan --original`); absent = none. */
   original: PlanDriverInput["original"];
-}): string {
-  return finalDraftBody(
-    args.body,
-    args.residual,
-    args.openPoints,
-    args.baseFallback,
-    args.images,
-    args.provenance,
-    args.duplicate,
-    args.piSpec,
-    args.template,
-    args.original,
-  );
+}): string | { refused: string } {
+  try {
+    return finalDraftBody(
+      args.body,
+      args.residual,
+      args.openPoints,
+      args.baseFallback,
+      args.images,
+      args.provenance,
+      args.duplicate,
+      args.piSpec,
+      args.template,
+      args.original,
+    );
+  } catch (err) {
+    if (err instanceof PlanProseRefused) return { refused: err.message };
+    throw err;
+  }
+}
+
+/** The halt for a plan whose prose was refused (a fence, a block count, a read-back): nothing filed, the reason named. */
+export function proseRefusedHalt(
+  refused: string,
+  type: PlanType,
+  title: string,
+  priorContext: { source: string; fact: string }[],
+  timings: PlanPhaseTiming[],
+): PlanResult {
+  return haltResult({
+    type,
+    title,
+    priorContext,
+    timings,
+    spec: `(spec not filed — ${refused})\n\nThe plan's prose was refused for the reason above, and nothing was filed. Re-run start_plan_driver to draft it again.`,
+    failure: { reason: "draft-invalid", detail: refused },
+  });
 }

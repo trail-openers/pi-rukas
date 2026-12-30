@@ -12,9 +12,14 @@
  * side, so no template text glues onto what the slot holds. The slots and what fills
  * them:
  *
- *   - `summary`        the `## Context & motivation` section
- *   - `size`           nothing yet: the size in words comes with the prose slots
- *   - `done_when`      the `## Acceptance criteria` section
+ *   - `summary`        `## Summary` with the contract's `problem` alone (a drafted
+ *                      `## Summary` or `## Context & motivation` is dropped); without
+ *                      a contract, the first of those two sections
+ *   - `size`           `Size: small|medium|large`, the contract's `size` in words
+ *   - `done_when`      the `## Acceptance criteria` section, its bullets the contract's
+ *                      criteria, one each with the same text, neutralised as the
+ *                      summary is (status notes kept, and a count of the drafted
+ *                      criteria the block does not hold)
  *   - `where`          the `## References` section
  *   - `out_of_scope`   the `## Out of scope` section
  *   - `open_questions` the `## Open Questions` section
@@ -27,6 +32,21 @@
  *                      template leaves out, then the driver's `> ` notes (the
  *                      compaction note, the NEVER CLAIM block); REQUIRED, so
  *                      nothing vanishes
+ *
+ * With a contract the prose is rendered from it, wherever its section lands, so the
+ * folded contract and what a person reads never differ; the drafted sections it
+ * replaces are not filed beside it; the contract's `problem` and each criterion go in as
+ * plain text, their markup neutralised. A heading drafted twice is written once (the repeat's lines under
+ * the first, a part already there dropped), and a heading with nothing under it is left
+ * out. Every CR is LF, and the hidden characters stripped, before the prose is read;
+ * then every drafted fence labelled `pi-spec` or `pi-original`, at any depth, takes its
+ * `-example` form, and the filled body must hold exactly the planner's live blocks
+ * (`finalBodyInvariant`, plan-template-final.ts) or the plan is refused.
+ * In every drafted section each `<` outside fenced code, code spans included, is written
+ * `&lt;` (`escapeProse`), so no HTML block, comment, fold or tag forms from the prose and
+ * none hides a fence. Before any part is placed, each prose slot is checked for a fence
+ * left open, one a list may end elsewhere, or one opened inside a list item or a quote
+ * (`proseFences`): such a plan is refused (`PlanProseRefused`) and nothing is filed.
  *
  * A slot whose part is empty is left out with its line, and a `<details>` fold whose
  * slots are all empty is left out whole. The provenance is wrapped around the filled
@@ -49,7 +69,9 @@
  *     indented code (`BLOCK_START`).
  *
  * A lone CR (a line break to markdown, not to this check), a BOM, and any control or
- * format character (tab, bidi, zero-width) are refused anywhere. So is a template that
+ * format character (tab, bidi, zero-width) are refused anywhere, and so is a run of 3+
+ * backticks or tildes anywhere on any line (`FENCE_RUN`: a footnote definition's
+ * `[^1]: ```pi\-spec v1` opens a fence on GitHub; a layout needs none). So is a template that
  * lacks the `contract` or the `rest` slot, names an unknown slot or repeats one, puts a
  * prose slot above a machine slot (`contract`, `original`), or has a line that starts as
  * a driver note (`DRIVER_NOTE_PREFIXES`), which a compaction would carry as the
@@ -61,23 +83,23 @@
  */
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { outsideFences, parsePiSpec } from "./lean/spec.ts";
 import type { PiSpec } from "./lean/spec.ts";
 import { type PlanBodyLayout, disclosedWithoutBlock, joinSections } from "./plan-body-layout.ts";
 import { takeParagraphs } from "./plan-body-readers.ts";
 import { DRIVER_NOTE_PREFIXES } from "./plan-dropped-artifact.ts";
+import { renderOriginalBlock } from "./plan-original.ts";
+import { criteriaBullets } from "./plan-pi-spec-descriptor.ts";
 import {
-  neutraliseDraftedOriginalFences,
-  renderOriginalBlock,
-  withOriginalReadBack,
-} from "./plan-original.ts";
-import {
+  PI_SPEC_CRITERION_MAX_CHARS,
+  PI_SPEC_MAX_CRITERIA,
   PI_SPEC_OMISSION_PREFIX,
+  PI_SPEC_PROBLEM_MAX_CHARS,
   placePiSpecSection,
   renderPiSpecSection,
 } from "./plan-pi-spec.ts";
 import { type PlanProvenance, renderProvenance } from "./plan-provenance.ts";
-import { traceWarn } from "./trace.ts";
+import { finalBodyInvariant, renameDraftedPiFences } from "./plan-template-final.ts";
+import { escapeProse, plainLine, proseFences, stripHidden } from "./plan-template-plain.ts";
 
 export const TEMPLATE_SLOTS = [
   "summary",
@@ -105,8 +127,14 @@ export interface PlanTemplate {
   sha256: string;
 }
 
+/** A plan whose prose cannot be placed: the reason names the slot. Nothing is filed. */
+export class PlanProseRefused extends Error {}
+/** A filled body whose live blocks are not the planner's (`finalBodyInvariant`): the prose broke it. */
+const refused = (why: string) => new PlanProseRefused(`the plan's prose is refused: ${why}`);
+
 /** The drafted section a named slot takes, by its heading. */
 const HEADING_SLOT: Record<string, TemplateSlot> = {
+  "## Summary": "summary",
   "## Context & motivation": "summary",
   "## Acceptance criteria": "done_when",
   "## References": "where",
@@ -117,6 +145,8 @@ const HEADING_SLOT: Record<string, TemplateSlot> = {
 const SLOT_LINE = /^\{\{([A-Za-z0-9_-]*)\}\} *$/;
 const ANY_SLOT = new RegExp(`\\{\\{(?:${TEMPLATE_SLOTS.join("|")})\\}\\}`);
 const BLANK = /^ *$/;
+/** A run of 3+ backticks or tildes anywhere on a template line: a fence (a footnote's too). */
+const FENCE_RUN = /`{3,}|~{3,}/;
 /** A CommonMark block a plain text line may not open: quote, heading, fence, list, table, setext, indented code. */
 const BLOCK_START = /^(?: {0,3}(?:[>#=|+*-]|```|~~~|\d+[.)])| {4})/;
 /** Control and format characters (Cc, Cf: tab, bidi, zero-width, BOM), and U+2060-U+206F whole. */
@@ -167,6 +197,11 @@ function templateShape(text: string): TemplateShape | { error: string } {
     }
     if (DRIVER_NOTE_PREFIXES.some((p) => line.startsWith(p)))
       return { error: `line ${n} starts as a driver note, which a compaction would carry as one` };
+    // A run that opens the line is named below as the markdown block it opens.
+    if (FENCE_RUN.test(line) && !BLOCK_START.test(line))
+      return {
+        error: `line ${n} holds a run of three or more backticks or tildes, which can open a fence (a footnote's too); a layout needs no fence`,
+      };
     const name = SLOT_LINE.exec(line)?.[1];
     if (name !== undefined) {
       if (!isSlot(name)) return { error: `line ${n} names an unknown slot {{${name}}}` };
@@ -230,28 +265,101 @@ export async function readPlanTemplate(file: string): Promise<PlanTemplate | { e
   return parsePlanTemplate(raw);
 }
 
-/** The body's chunks (any text above the first heading, then each `## ` section) given to the slots. */
-function slotParts(body: string, has: ReadonlySet<TemplateSlot>): Record<TemplateSlot, string> {
+const SIZE_WORDS: Record<PiSpec["size"], string> = { S: "small", M: "medium", L: "large" };
+
+/**
+ * A drafted section as the contract says it: the criteria; any other as drafted. A status
+ * note is a line outside fenced code that starts with `_`: a fenced line is code, which
+ * placed outside its fence would be read as markup. Its `<` is `&lt;` (as `escapeProse`
+ * left it, and once more where a repeat joined under the first copy read its fences
+ * otherwise).
+ */
+function fromContract(heading: string, text: string, spec: PiSpec): string {
+  if (heading !== "## Acceptance criteria") return text;
+  const lines = text.split("\n");
+  const { fenced } = proseFences(lines);
+  const notes = lines
+    .filter((l, i) => !fenced[i] && l.trim().startsWith("_"))
+    .map((l) => l.replaceAll("<", "&lt;"));
+  const more = criteriaBullets(text).length - spec.criteria.length;
+  if (more > 0)
+    notes.push(`_${more} more drafted criteria are not in the contract and not listed here._`);
+  const bullets = spec.criteria.map((c) => `- ${plainLine(c.text)}`);
+  return joinSections([heading, bullets.join("\n"), ...notes]);
+}
+
+/**
+ * Sections by heading (trimmed; "" for the text above the first): a repeat's lines go
+ * under the first copy, a part equal to one already there adds nothing, and a heading
+ * with nothing under it is left out.
+ */
+function once(texts: readonly string[]): Map<string, string> {
+  const unders = new Map<string, string[]>();
+  for (const text of texts) {
+    const [first = "", ...after] = text.split("\n");
+    const heading = /^##\s/.test(first) ? first.trim() : "";
+    const under = (heading === "" ? text : after.join("\n")).trim();
+    const seen = unders.get(heading) ?? [];
+    if (under !== "" && !seen.includes(under)) unders.set(heading, [...seen, under]);
+  }
+  return new Map([...unders].map(([h, u]) => [h, joinSections(h === "" ? u : [h, ...u])] as const));
+}
+
+/**
+ * The body's chunks (any text above the first heading, then each `## ` section) given to
+ * the slots, each escaped (`escapeProse`), a heading written once (`once`). With `spec` the
+ * prose is rendered from it after the repeats are joined, so a repeated section's criteria are counted, and the
+ * summary is the problem alone, first, the drafted sections that map to it dropped. A
+ * slot takes the first section that maps to it; any other goes to `rest`.
+ */
+function slotParts(
+  body: string,
+  has: ReadonlySet<TemplateSlot>,
+  spec: PiSpec | undefined,
+): Record<TemplateSlot, string> {
   const parts = Object.fromEntries(TEMPLATE_SLOTS.map((s) => [s, ""])) as Record<
     TemplateSlot,
     string
   >;
   const chunks: string[][] = [[]];
   const lines = body.split("\n");
-  const outside = outsideFences(lines);
+  const { fenced } = proseFences(lines);
   for (const [i, line] of lines.entries()) {
-    if (outside[i] && /^##\s/.test(line)) chunks.push([]);
+    if (!fenced[i] && /^##\s/.test(line)) chunks.push([]);
     chunks[chunks.length - 1]?.push(line);
   }
+  const drafted = [...once(chunks.map((c) => escapeProse(c.join("\n").trim())))];
+  const rendered: (readonly [string, string])[] = spec
+    ? [
+        ["## Summary", `## Summary\n\n${plainLine(spec.problem)}`],
+        ...drafted
+          .filter(([h]) => HEADING_SLOT[h] !== "summary")
+          .map(([h, t]) => [h, fromContract(h, t, spec)] as const),
+      ]
+    : drafted;
   const rest: string[] = [];
-  for (const chunk of chunks) {
-    const text = chunk.join("\n").trim();
-    const slot = HEADING_SLOT[chunk[0]?.trim() ?? ""];
+  for (const [heading, text] of rendered) {
+    const slot = HEADING_SLOT[heading];
     if (slot && has.has(slot) && parts[slot] === "") parts[slot] = text;
     else rest.push(text);
   }
   parts.rest = joinSections(rest);
+  parts.size = spec ? `Size: ${SIZE_WORDS[spec.size]}` : "";
   return parts;
+}
+
+/**
+ * Why a prose part cannot be placed: a fence it leaves open, one a list may end
+ * elsewhere, or one opened inside a list item or a quote.
+ */
+function unbalanced(text: string): string | undefined {
+  const { open, ambiguous, contained } = proseFences(text.split("\n"));
+  if (open !== undefined) return `leaves the fence on its line ${open} open`;
+  if (ambiguous !== undefined)
+    return `has an indented fence on its line ${ambiguous} that holds a line indented less or an indented fence run, or whose closer is indented less, so a list may end or close it elsewhere`;
+  if (contained !== undefined)
+    return `has a fence on its line ${contained} that opens inside a list item or a quote, or is indented four spaces or more, which this reading does not follow`;
+  return undefined;
 }
 
 /**
@@ -285,6 +393,17 @@ function fill(template: PlanTemplate, parts: Record<TemplateSlot, string>): stri
   return `${out.join("\n").trim()}\n`;
 }
 
+/**
+ * The most the prose rendered from the contract adds over the drafted sections it
+ * replaces: the problem with every character escaped (`&` → `&amp;`, five), each
+ * criterion's escapes over the drafted bullet it replaces (four a character and a
+ * line-start backslash), and 200.
+ */
+const CONTRACT_PROSE =
+  5 * PI_SPEC_PROBLEM_MAX_CHARS +
+  PI_SPEC_MAX_CRITERIA * (4 * PI_SPEC_CRITERION_MAX_CHARS + 1) +
+  200;
+
 /** The slot names a template uses. */
 export function slotsOf(template: PlanTemplate): Set<TemplateSlot> {
   const shape = templateShape(template.text);
@@ -292,12 +411,13 @@ export function slotsOf(template: PlanTemplate): Set<TemplateSlot> {
 }
 
 /**
- * What the body fitter holds back for a template (plan-driver-phase3.ts): its whole text
- * and two line breaks a slot, more than the filled template can add to the default body's
- * width. 0 without a template.
+ * What the body fitter holds back for a template (plan-driver-phase3.ts): its whole text,
+ * two line breaks a slot and the prose rendered from the contract (a summary as long as the
+ * longest problem escaped, the size line, the count of criteria the block does not hold), more
+ * than the filled template can add to the default body's width. 0 without a template.
  */
 export function templateReservation(template: PlanTemplate | undefined): number {
-  return template ? template.text.length + 2 * TEMPLATE_SLOTS.length : 0;
+  return template ? template.text.length + 2 * TEMPLATE_SLOTS.length + CONTRACT_PROSE : 0;
 }
 
 /** The filled body with the provenance around it: the italic line first, the marker LAST. */
@@ -313,16 +433,21 @@ function wrapped(filled: string, provenance: PlanProvenance | undefined): string
  * slot. The driver's notes (the compaction note, the NEVER CLAIM block) go to `rest`,
  * after its sections. The template is then filled, the provenance wrapped around the whole
  * with the marker as its last line (a `> ` line in the template or the prose cannot move
- * it), and the block read back once more from that final body. A final read-back that
- * fails files the body with the omission line in the contract slot.
+ * it). Every drafted `pi-spec`/`pi-original` fence line is renamed to its `-example`
+ * form first (`renameDraftedPiFences`), and the last step is `finalBodyInvariant`: the
+ * filled body holds exactly the planner's live blocks, each read back, or the plan is
+ * refused (`PlanProseRefused`); nothing files it otherwise. A prose slot that leaves a
+ * fence open (`unbalanced`) throws `PlanProseRefused` before anything is placed.
  */
 export function templateLayout(template: PlanTemplate): PlanBodyLayout {
   return (parts) => {
     const { original } = parts;
-    const assembled = neutraliseDraftedOriginalFences(
-      joinSections([parts.drafted, ...parts.disclosures]) + parts.images,
-      original,
-    );
+    // Every CR is LF (a lone CR breaks a line on GitHub), and the hidden characters go
+    // before anything reads the drafted text: the neutraliser, the placer, the prose checks
+    // and GitHub read the same fences. The original is not in it: rendered apart, verbatim.
+    // Then no drafted fence keeps a block's label, at any depth, original or not.
+    const drafted = joinSections([parts.drafted, ...parts.disclosures]) + parts.images;
+    const assembled = renameDraftedPiFences(stripHidden(drafted.replace(/\r\n?/g, "\n")), refused);
     let prose = assembled;
     let contract = "";
     let spec: PiSpec | undefined;
@@ -330,7 +455,11 @@ export function templateLayout(template: PlanTemplate): PlanBodyLayout {
       const { type, title } = parts.contract;
       const ref = original ? { id: original.id, sha256: original.sha256 } : undefined;
       const placed = placePiSpecSection(assembled, type, title, undefined, ref);
-      const section = placed.spec ? renderPiSpecSection(placed.spec) : "";
+      // As the placer writes it: its blank-line runs folded to one, so a section with a
+      // readiness line (a size-L or not-ready contract) is still found at the top.
+      const section = placed.spec
+        ? renderPiSpecSection(placed.spec).replace(/\n{3,}(?=\S)/g, "\n\n")
+        : "";
       if (placed.omitted === undefined && section !== "" && placed.body.startsWith(section)) {
         contract = section;
         prose = placed.body.slice(section.length);
@@ -344,24 +473,25 @@ export function templateLayout(template: PlanTemplate): PlanBodyLayout {
       }
     }
     const notes = takeParagraphs(prose, DRIVER_NOTE_PREFIXES);
-    const named = slotParts(notes.text, slotsOf(template));
+    const has = slotsOf(template);
+    const named = slotParts(notes.text, has, spec);
     const slotted = {
       ...named,
-      rest: joinSections([named.rest, ...notes.taken]),
+      // A driver note is escaped as the prose is: a real one holds no `<`.
+      rest: joinSections([named.rest, ...notes.taken.map(escapeProse)]),
       contract,
       original: original ? renderOriginalBlock(original) : "",
     };
-    const body = wrapped(fill(template, slotted), parts.provenance);
-    if (spec === undefined) return withOriginalReadBack(body, original);
-    const back = parsePiSpec(body);
-    if (back.ok && JSON.stringify(back.spec) === JSON.stringify(spec))
-      return withOriginalReadBack(body, original);
-    const reason = back.ok ? "the block read back different from the one embedded" : back.reason;
-    traceWarn(`plan-template: block omitted after the template was filled — ${reason}`);
-    const line = `${PI_SPEC_OMISSION_PREFIX} ${reason}`;
-    return withOriginalReadBack(
-      wrapped(fill(template, { ...slotted, contract: line }), parts.provenance),
+    for (const slot of has) {
+      const why = MACHINE_SLOTS.includes(slot) ? undefined : unbalanced(slotted[slot]);
+      if (why)
+        throw new PlanProseRefused(`the plan's prose is refused: the {{${slot}}} section ${why}`);
+    }
+    return finalBodyInvariant(
+      wrapped(fill(template, slotted), parts.provenance),
+      spec,
       original,
+      refused,
     );
   };
 }

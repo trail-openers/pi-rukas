@@ -168,9 +168,16 @@ export function keptOriginalInfo(body: string, sha256: string | undefined): stri
   return kept.test(block.info) && originalSha256(block.content) === sha256 ? block.info : undefined;
 }
 
-/** The final body, or a thrown error when the original did not read back whole: it is never filed cut. */
-export function withOriginalReadBack(body: string, o: PlanOriginal | undefined): string {
+/**
+ * The final body, or a thrown error (`refuse`'s) when the original did not read back
+ * whole: it is never filed cut.
+ */
+export function withOriginalReadBack(
+  body: string,
+  o: PlanOriginal | undefined,
+  refuse: (why: string) => Error = (why) => new Error(why),
+): string {
   const fault = o ? originalReadBack(body, o) : undefined;
-  if (fault !== undefined) throw new Error(`plan-original: the original request ${fault}`);
+  if (fault !== undefined) throw refuse(`plan-original: the original request ${fault}`);
   return body;
 }

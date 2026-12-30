@@ -191,8 +191,8 @@ function headings(body: string): string[] {
     at("<details>") < at("```pi-spec v1") &&
       at("```pi-spec v1") < at("</details>") &&
       at("</details>") < at("TEMPLATE-LAID-OUT") &&
-      at("TEMPLATE-LAID-OUT") < at("## Context & motivation") &&
-      at("## Context & motivation") < at("## Acceptance criteria") &&
+      at("TEMPLATE-LAID-OUT") < at("## Summary") &&
+      at("## Summary") < at("## Acceptance criteria") &&
       at("## Acceptance criteria") < at("## References") &&
       at("## Out of scope") < at("## Open Questions") &&
       at("## Open Questions") < at("## Test surface"),
@@ -204,7 +204,13 @@ function headings(body: string): string[] {
     "folded: the provenance wrapped around the whole, the marker last",
   );
   assert(
-    JSON.stringify(headings(laid).sort()) === JSON.stringify(headings(plain).sort()),
+    // The summary the contract states stands in for the drafted context section.
+    JSON.stringify(headings(laid).sort()) ===
+      JSON.stringify(
+        headings(plain)
+          .map((h) => (h === "## Context & motivation" ? "## Summary" : h))
+          .sort(),
+      ),
     `folded: every section of the default body is kept once (${headings(laid).join(" | ")})`,
   );
   assert(!laid.includes("{{"), "folded: no slot is left in the body");

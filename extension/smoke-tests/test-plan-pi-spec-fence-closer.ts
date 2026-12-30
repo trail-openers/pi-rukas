@@ -14,16 +14,15 @@
  *
  * Split from `test-plan-pi-spec-problem.ts` by the AGENTS.md §12 file-size cap.
  */
-import { closesFenceLine, stripPiSpecBlocks } from "../src/lean/spec.ts";
+import { NO_BLOCK_RULE, closesFenceLine, parsePiSpec, stripPiSpecBlocks } from "../src/lean/spec.ts";
 import { descriptorProblem, sectionLines } from "../src/plan-pi-spec-descriptor.ts";
 import { piSpecFromDraft } from "../src/plan-pi-spec.ts";
 import { assert, specExit } from "./lib/plan-pi-spec-fixture.ts";
 
-// A closer's trailing whitespace is stripped by CommonMark, so a tab after the run
-// is as much a closer as a space — the rule `lean/spec.ts`'s `closesFenceLine`
-// applies (it TRIMS everything after the run, so a tab-closed pi-spec block is a
-// block there and is stripped from what the oracle seat is
-// shown). The tails sit at column 0 deliberately: an INDENTED closer is the
+// CommonMark lets spaces and tabs follow a closing run, so a tab after the run is as
+// much a closer as a space — the rule `lean/spec.ts`'s `closesFenceLine` applies (it
+// takes a tail of spaces and tabs, so a tab-closed pi-spec block is a block there and
+// is stripped from what the oracle seat is shown). The tails sit at column 0 deliberately: an INDENTED closer is the
 // separate 0–3 bound (pinned in the sibling file), and a tab is whitespace, so an
 // indented tab would test that rule and not this one.
 for (const [name, closer] of [
@@ -102,6 +101,14 @@ for (const [name, opener, closer, wantCloses] of [
   // spellings, which is exactly why this row is here.
   ["U+2028 after the run", "```md", "```" + "\u2028", false],
   ["U+2029 after the run", "~~~md", "~~~" + "\u2029", false],
+  // CommonMark lets only spaces and tabs follow a closing run, and GitHub keeps the
+  // fence open on any other character. Each of these is whitespace to JS's `trim()`,
+  // which the rule used to take for the tail, so each closed a sample GitHub showed open.
+  ["NBSP after the run", "```md", "```" + "\u00A0", false],
+  ["form feed after the run", "```md", "```" + "\f", false],
+  ["vertical tab after the run", "~~~md", "~~~" + "\v", false],
+  ["BOM after the run", "```md", "```" + "\uFEFF", false],
+  ["ideographic space after the run", "```md", "```" + "\u3000", false],
 ] as const) {
   const body = [
     "## Context & motivation",
@@ -160,6 +167,28 @@ for (const [name, opener, closer, wantCloses] of [
       `cross-reader: stripPiSpecBlocks refuses the ${name} closer too, so a block closed only by that line survives in the oracle seat rather than being stripped by one reader and kept by the other (got ${JSON.stringify(stripPiSpecBlocks(specBody))})`,
     );
   }
+}
+
+// A contract block closed only by a run and an NBSP is no block: GitHub shows that fence
+// open to the end of the body, so the readers no longer find a contract the page does not
+// close. pi-rukas writes its own closer bare (`renderPiSpecSection`), so only a hand-edited
+// or drafted closer can carry the NBSP.
+{
+  const json = JSON.stringify({
+    problem: "p",
+    criteria: [{ id: "AC1", text: "t", verify: "manual" }],
+    size: "S",
+  });
+  const filed = ["prose", "", "```pi-spec v1", json, "```" + "\u00A0", "", "after"].join("\n");
+  const read = parsePiSpec(filed);
+  assert(
+    !read.ok && read.reason === NO_BLOCK_RULE,
+    `contract: a pi-spec block closed by "\`\`\`" and an NBSP is no block (got ${JSON.stringify(read)})`,
+  );
+  assert(
+    parsePiSpec(filed.replace("\u00A0", " \t")).ok,
+    "contract: the same block closed by spaces and a tab is read",
+  );
 }
 
 process.exit(specExit());
