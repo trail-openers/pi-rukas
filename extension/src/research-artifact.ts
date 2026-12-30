@@ -106,6 +106,8 @@ export interface ArtifactArgs {
   angles: AngleRun[];
   claims: ResearchClaim[];
   abstained: boolean;
+  /** Completed retrieval with no claims after a final timeout-caused angle. */
+  status?: "completed-empty";
   provenanceBasename: string;
   /** Deep tier: whether the entailment pass ran. */
   entailment?: "ran" | "unavailable";
@@ -259,11 +261,12 @@ function headerBlock(a: ArtifactArgs, title: string): string {
     a.rawClaimCount !== undefined && a.rawClaimCount > a.claims.length
       ? `\n**Claims:** ${a.rawClaimCount} reported, ${a.claims.length} unique after deduplication`
       : "";
+  const status = a.status ? `\n**Status:** ${a.status}` : "";
   const metrics = runMetricsSection(a);
   return `# ${title}: ${a.topic}
 
 **Date:** ${a.date} · **Tier:** ${a.tier} · **Pinned commit:** ${a.pinnedCommit}
-**Provenance:** ${a.provenanceBasename}${claimsCount}
+**Provenance:** ${a.provenanceBasename}${claimsCount}${status}
 ${abstention}${entail}${metrics}${"\n"}`;
 }
 

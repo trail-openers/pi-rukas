@@ -41,8 +41,6 @@ export async function runResearchAngle(
     /** #1541 — the async job's signal, so dispatch_kill SIGTERMs a live angle
      *  instead of only refusing the next phase. */
     signal?: AbortSignal;
-    /** Angle names whose dispatch saw a timeout, including a superseded attempt. */
-    timeoutSeen?: Set<string>;
   },
 ): Promise<AngleRun & { fullText: string }> {
   const prompt =
@@ -62,7 +60,6 @@ export async function runResearchAngle(
     for (let attempt = 0; attempt < 2; attempt++) {
       r = await dispatch(pi, spec, opts);
       if (r.killCause === "timeout") {
-        ctx.timeoutSeen?.add(a.name);
         if (attempt === 0 && !ctx.signal?.aborted) {
           retried = true;
           // A fresh dispatch with the identical prompt and bound, inside this
@@ -85,7 +82,10 @@ export async function runResearchAngle(
       fullText: `dispatch rejected: ${msg}`,
     };
   }
-  const claims: ResearchClaim[] = extractResearchClaims(r.toolUses, a.name);
+  // A killed attempt can retain tool uses from its partial stream. They are
+  // diagnostics, not claims contributed by a successful angle.
+  const claims: ResearchClaim[] =
+    r.killCause === "timeout" ? [] : extractResearchClaims(r.toolUses, a.name);
   // #893 — raw count of report_research_claim toolUses (schema-valid or not),
   // keyed off `name` only, distinct from the post-extraction `claims.length`.
   // Zero raw calls = the reporter tool was never called (possibly never

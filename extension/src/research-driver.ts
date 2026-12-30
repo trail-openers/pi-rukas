@@ -238,16 +238,13 @@ export async function runResearchPipeline(
       };
     }
   }
-  // A retry can replace the result's killCause; retain the timeout evidence
-  // for the whole-run empty outcome without parsing failure text.
-  const timeoutAngles = new Set<string>();
   const angles: AngleRun[] = await timed("retrieve", () =>
     Promise.all(
       angleSpecs.map(async (a) => {
         // Built once: both legs (the primary and the wigolo re-dispatch) take the
         // same prior block, fallback line, cwd and signal — a second literal copy
         // is a second chance for the two to drift.
-        const ctx = { priorBlock, fallbackLine, repoRoot, signal, timeoutSeen: timeoutAngles };
+        const ctx = { priorBlock, fallbackLine, repoRoot, signal };
         let run = await runResearchAngle(dispatch, pi, a, "parallel", undefined, ctx);
         // #1541 review (MEDIUM) — one re-dispatch per angle, and each is a full
         // child. A kill mid-barrier must not spend the second one.
@@ -294,9 +291,7 @@ export async function runResearchPipeline(
     pinnedCommit: "unknown",
     timings: [],
   };
-  const completedEmpty =
-    claims.length === 0 &&
-    (timeoutAngles.size > 0 || angles.some((angle) => angle.cause === "timeout"));
+  const completedEmpty = claims.length === 0 && angles.some((angle) => angle.cause === "timeout");
   if (claims.length === 0 && !completedEmpty) {
     // #893 — whole-run signal: distinguish "every angle was silent" (0 raw
     // report_research_claim calls from every dispatched angle → the
@@ -420,6 +415,7 @@ export async function runResearchPipeline(
           entailment,
           memo,
           rawClaimCount,
+          ...(completedEmpty ? { status: "completed-empty" as const } : {}),
           timings: timer.finish(),
         },
         p,
