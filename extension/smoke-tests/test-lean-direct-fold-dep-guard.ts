@@ -170,6 +170,7 @@ async function runWriting(
   };
   const deps: DirectStepDeps = {
     ...directDeps(true, repoRoot, ctx),
+    review: undefined,
     exec: exec as never,
     ensureTree: (o) => ensureSpecifyWorktreeWithProvision(exec as never, o) as never,
     dispatch: (async (spec) => {

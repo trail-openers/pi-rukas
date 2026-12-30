@@ -28,6 +28,7 @@ import { DIRECT_FELL_EMPTY, runDirectAttempt } from "./lean-direct-step.ts";
 import type { DirectStepDeps } from "./lean-direct-step.ts";
 import { directVerifyDeps } from "./lean-direct-verify.ts";
 import { armsStepBudget, stepDispatchArms } from "./lean-step-bound.ts";
+import { runTicketReviewRound, ticketReviewDisclosure } from "./lean-ticket-review.ts";
 import { isUnprepared, noRunnerReason, runConfig } from "./lean-unprepared.ts";
 import { headSha } from "./lean/build-git.ts";
 import type { BuildExec } from "./lean/build-types.ts";
@@ -40,7 +41,11 @@ import { closeVisit, openVisit, restoreWork, saveInterrupted } from "./lean/keep
 import { MAX_BUILD_ATTEMPTS } from "./lean/machine.ts";
 import { rereadSpec } from "./lean/spec-for.ts";
 import { SpecifyResetError } from "./lean/specify-reset.ts";
-import { ensureSpecifyWorktreeWithProvision, specifyBranch } from "./lean/specify-tree.ts";
+import {
+  ensureSpecifyWorktreeWithProvision,
+  specifyBranch,
+  specifyWorktreePath,
+} from "./lean/specify-tree.ts";
 import type { Outcome } from "./lean/state.ts";
 import { spawnSpecialist } from "./spawn.ts";
 import { traceWarn } from "./trace.ts";
@@ -126,9 +131,11 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
     };
 
   const v = verdict.verify;
+  const ticketNote =
+    verdict.ticketReview === undefined ? "" : ticketReviewDisclosure(verdict.ticketReview);
   return {
     kind: "delivered",
-    reason: `direct attempt delivered ${verdict.head?.slice(0, 12)} — ${v?.verdict ?? "unknown"} on its own gate`,
+    reason: `direct attempt delivered ${verdict.head?.slice(0, 12)} — ${v?.verdict ?? "unknown"} on its own gate${ticketNote === "" ? "" : `; ${ticketNote}`}`,
     // The commit this step's fold made. Three head fields exist on a record and each belongs to the
     // step that earned it: `verify`'s certificate, `publish`'s pushed head, and this — the commit a
     // fold made and delivered without any gate having judged it.
@@ -137,6 +144,7 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
     // The direct gate's reading, recorded on THIS step as disclosure. `verifiedHead` is
     // deliberately NOT set: that field is the land gate's certificate and only `verify` issues it.
     ...(v === undefined ? {} : { directVerify: buildDirectVerify(v) }),
+    ...(verdict.ticketReview === undefined ? {} : { ticketReview: verdict.ticketReview }),
     ...(verdict.attempts === undefined ? {} : { attempts: verdict.attempts }),
   };
 }
@@ -229,6 +237,15 @@ export function directDeps(headless: boolean, repoRoot: string, ctx: HandlerCtx)
     buildAttempts: ctx.run.counters.buildAttempts,
     maxBuildAttempts: MAX_BUILD_ATTEMPTS,
     verifyDeps: directVerifyDeps(),
+    review: (request) =>
+      runTicketReviewRound({
+        ...request,
+        repoRoot,
+        ledgerCwd: specifyWorktreePath(repoRoot, ctx.issue),
+        issue: ctx.issue,
+        exec: execp,
+        headless,
+      }),
     // The config is read ONCE per visit, at the run's base commit: one read arms the child, names
     // the protected globs, quotes the runner and locates the project's tests, so the prompt's rule
     // and the fold's rule cannot disagree about what counts as a test in this project.

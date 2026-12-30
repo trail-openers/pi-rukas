@@ -15,7 +15,7 @@ import { runWorkLeanVerb } from "../../src/headless/work-lean.ts";
 import { renderPiSpec } from "../../src/lean/spec.ts";
 import { type LeanRun, leanStateFile, loadRun } from "../../src/lean/state.ts";
 import { put } from "./lean-build-fixture.ts";
-import { e2eAgentEndLine } from "./lean-direct-e2e-seats.ts";
+import { E2E_VERDICT_TEXT, e2eAgentEndLine } from "./lean-direct-e2e-seats.ts";
 import { writeFakeForge } from "./lean-land-fake-forge.ts";
 import { git, gitEnv, makeRepo } from "./lean-review-fixtures.ts";
 
@@ -94,6 +94,9 @@ export async function unpreparedRig(opts: {
       'if printf "%s" "$KICKOFF" | grep -qF -e "You implement this issue on your own" -e "You take over and finish it"; then',
       '[ -e "$RIG_DIR/no-edits" ] || printf "export const a = 2;\\n" > "$PWD/a.ts"',
       `printf '%s\\n' '${e2eAgentEndLine("done")}'`,
+      // The ticket reviewers of the direct step: the proof reviewer is the seat told to end on a marker.
+      'elif ! printf "%s" "$KICKOFF" | grep -qF "REVIEW: DONE"; then',
+      `printf '%s\\n' '${e2eAgentEndLine(E2E_VERDICT_TEXT)}'`,
       "else",
       // The file a finding's check names: a reviewer's own, untracked.
       '[ ! -s "$RIG_DIR/check" ] || cat "$RIG_DIR/check" > "$PWD/$RIG_CHECK"',

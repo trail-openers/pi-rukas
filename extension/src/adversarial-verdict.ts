@@ -341,11 +341,32 @@ export function toRoundRecords(
   }));
 }
 
-/**
- * One line of what a round objected to, for the next round's fixer. The full
- * text is the reviewer's entire reply (narration included); replaying it all
- * every round would crowd out the round's actual findings.
- */
+/** Numbered findings from the adversarial role's CRITICAL ISSUES section. */
+export function adversarialFindingRows(text: string): string[] {
+  const lines = text.split("\n");
+  const start = lines.findIndex((line) => line.trim().toUpperCase() === "CRITICAL ISSUES:");
+  if (start < 0) return [];
+  const rows: string[][] = [];
+  let current: string[] | undefined;
+  const finish = (): void => {
+    if (current !== undefined && current.length > 0) rows.push(current);
+    current = undefined;
+  };
+  for (const line of lines.slice(start + 1)) {
+    if (/^[A-Z][A-Z ]+:\s*$/.test(line.trim())) {
+      finish();
+      break;
+    }
+    if (/^\s*\d+[.)]\s+/.test(line)) {
+      finish();
+      current = [line];
+    } else if (current !== undefined && line.trim() !== "") current.push(line);
+  }
+  finish();
+  return rows.map((row) => `CRITICAL ${row.join(" ")}`);
+}
+
+/** One line of what a round objected to, for the next round's fixer. */
 export function summariseFindings(findings: string): string {
   return (
     findings

@@ -22,6 +22,7 @@ import { leanDirectCertifyEnabled } from "./lean-direct-certify-switch.ts";
 import {
   type DirectVerifyRecord,
   buildDirectVerify,
+  buildTicketReview,
   directVerifyProblem,
   isDirectHead,
 } from "./lean-direct-fields.ts";
@@ -30,6 +31,7 @@ import { certifiedHead } from "./lean-direct-land.ts";
 import type { ProofFinding, ProofVerdict } from "./lean-direct-proof-review-checks.ts";
 import { directProofReview } from "./lean-direct-proof-review.ts";
 import type { PrReadBack } from "./lean-pr-read-back.ts";
+import { isUnprepared } from "./lean-unprepared.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
 import { ReviewInfraError } from "./lean/review-errors.ts";
@@ -157,6 +159,9 @@ export async function gatherCertificate(
   // comes from its delivered step alone; the two heads never coexist on one log.
   const runHead = direct?.directHead ?? newestDecided(ctx.steps, "ready")?.outcome?.adoptedHead;
   const { judged = [] } = facts;
+  const ticket = direct === undefined ? undefined : buildTicketReview(direct.ticketReview);
+  const ticketRequired =
+    direct?.kind === "delivered" && direct.directHead !== undefined && !isUnprepared(ctx.steps);
   const head = shaOrNull(facts.head);
   // The direct record is about the direct head alone. An adopted run brings no
   // direct record at all: what it has is the gate this review EXECUTED over the head it judged
@@ -187,11 +192,11 @@ export async function gatherCertificate(
     review: {
       // Kept in the certificate's shape for records written while the review could be switched off.
       switchedOff: false,
-      complete: facts.complete === true,
+      complete: facts.complete === true && (!ticketRequired || ticket?.complete === true),
       refMoved: facts.refMoved === true,
       blocking,
-      // No repair loop runs, so nothing is unfixed or disputed and no witness is asked for.
-      unfixed: 0,
+      // The proof reviewer discloses; the ticket reviewers own the one correction round.
+      unfixed: ticket?.left.length ?? 0,
       disputed: 0,
       unproven: severe.filter((j) => !j.verdict.proven).length,
       refused: judged.filter((j) => j.verdict.refused === true).length,

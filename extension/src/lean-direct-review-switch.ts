@@ -4,6 +4,7 @@ import type { DirectMoved } from "./lean-direct-fields.ts";
 import { leanDirectLandEnabled } from "./lean-direct-land-switch.ts";
 import { BOUND_END_DISCLOSURE_ROWS } from "./lean-direct-proof-review-bound-end.ts";
 import { prReadBackReady } from "./lean-pr-read-back.ts";
+import { ticketReviewDisclosure } from "./lean-ticket-review.ts";
 import { type Step, newestDecided } from "./lean/state.ts";
 /**
  * lean-direct-review-switch — the ONE reader of the switch that lets `review` judge a delivered
@@ -107,8 +108,11 @@ export function directReviewCause(steps: readonly Step[], onOrigin?: string): st
       : "review approved the direct head and its PR is marked ready; the run stopped before `ci` judged it";
   const reason = review?.outcome?.reason ?? "";
   const withheld = review?.outcome?.directCertificate?.causes ?? [];
+  const ticket = newestDecided([...steps], "direct")?.outcome?.ticketReview;
+  const ticketNote = ticket === undefined ? "" : ticketReviewDisclosure(ticket);
+  const ticketSuffix = ticketNote === "" ? "" : `; ${ticketNote}`;
   if (leanDirectLandEnabled() && withheld.length > 0)
-    return `review's certificate withholds the direct head (${withheld.join(", ")}); it stays a draft`;
+    return `review's certificate withholds the direct head (${withheld.join(", ")})${ticketSuffix}; it stays a draft`;
   // #2996: a review the bound ended mid-work is `done`, and it names on its own record the findings
   // the reviewer had reached — `directSalvage`, which nothing but the cut arm writes. The handback
   // says which bound, how many turns it ran, and lists them; the clipped `said=` clause is the
@@ -127,10 +131,10 @@ export function directReviewCause(steps: readonly Step[], onOrigin?: string): st
       const dropped = rows.length - shown.length;
       const list =
         dropped > 0 ? `${shown.join("; ")} / +${String(dropped)} more` : shown.join("; ");
-      return `review ended at its ${bound} bound after ${turns} turns with ${String(rows.length)} salvaged finding${rows.length === 1 ? "" : "s"}: ${list}; the head stays a draft because ${directUnverifiedReason(steps, onOrigin)}`;
+      return `review ended at its ${bound} bound after ${turns} turns with ${String(rows.length)} salvaged finding${rows.length === 1 ? "" : "s"}: ${list}${ticketSuffix}; the head stays a draft because ${directUnverifiedReason(steps, onOrigin)}`;
     }
   }
   if (kind === "done")
-    return `${movedOf(steps, onOrigin) === undefined ? "review approved the direct head; it" : "review ended done; the shipped head"} stays a draft because ${directUnverifiedReason(steps, onOrigin)}`;
+    return `${movedOf(steps, onOrigin) === undefined ? "review approved the direct head; it" : "review ended done; the shipped head"}${ticketSuffix} stays a draft because ${directUnverifiedReason(steps, onOrigin)}`;
   return undefined;
 }

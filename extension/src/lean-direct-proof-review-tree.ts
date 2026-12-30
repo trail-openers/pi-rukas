@@ -215,8 +215,9 @@ export async function trackedAt(
 
 /**
  * Remove the scratch trees an earlier attempt of this issue's review left — a crash or a kill skips
- * the step's `finally` — named `lean-<issue>-proof-<stamp>` (and `-base`) with a stamp older than
- * this step's. A tree an older release registered as a worktree is unregistered first.
+ * the step's `finally` — named `lean-<issue>-proof-<stamp>` (and `-base`) or this step's
+ * `lean-<issue>-ticket-<reviewer>-<stamp>-<round>`, with a stamp older than this step's. A tree an
+ * older release registered as a worktree is unregistered first.
  */
 export async function sweepScratch(
   deps: ReviewDeps,
@@ -225,7 +226,10 @@ export async function sweepScratch(
   stamp: number,
 ): Promise<void> {
   const parent = path.dirname(worktreePath(repoRoot, "x"));
-  const shape = new RegExp(`^lean-${String(issue)}-proof-(\\d+)(?:-base)?(?:\\.main)?$`);
+  const proof = new RegExp(`^lean-${String(issue)}-proof-(\\d+)(?:-base)?(?:\\.main)?$`);
+  const ticket = new RegExp(
+    `^lean-${String(issue)}-ticket-(?:adversarial|lens)-(\\d+)-\\d+(?:\\.main)?$`,
+  );
   let names: string[];
   try {
     names = readdirSync(parent);
@@ -234,11 +238,16 @@ export async function sweepScratch(
   }
   let swept = false;
   for (const name of names) {
-    const m = shape.exec(name);
-    if (m === null || Number(m[1]) >= stamp) continue;
+    const proofMatch = proof.exec(name);
+    const ticketMatch = ticket.exec(name);
+    const at = Number(proofMatch?.[1] ?? ticketMatch?.[1]);
+    if (!Number.isFinite(at) || at >= stamp) continue;
     const dir = path.join(parent, name);
-    await gitQuiet(deps.exec, repoRoot, ["worktree", "remove", "--force", dir]);
-    rmSync(dir, { recursive: true, force: true });
+    const tree = dir.replace(/\.main$/, "");
+    if (!name.endsWith(".main"))
+      await gitQuiet(deps.exec, repoRoot, ["worktree", "remove", "--force", tree]);
+    rmSync(tree, { recursive: true, force: true });
+    rmSync(`${tree}.main`, { recursive: true, force: true });
     swept = true;
   }
   if (swept) await gitQuiet(deps.exec, repoRoot, ["worktree", "prune"]);

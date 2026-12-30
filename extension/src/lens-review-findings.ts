@@ -91,6 +91,8 @@ export async function resolveReportedFindings(opts: {
   lensResults: readonly LensRunResult[];
   delta: AutoDeltaInfo | undefined;
   cwd: string | undefined;
+  /** The checkout that owns findings memory and its ledger. */
+  ledgerCwd?: string;
   base: string | undefined;
   branchResolved: string | undefined;
   headSha: string | undefined;
@@ -128,7 +130,7 @@ export async function resolveReportedFindings(opts: {
   // round acted on and the rows it recorded against cannot come from different
   // reads of the store. `undefined` when there is no branch/head to key on.
   const recorded = await recordRound({
-    cwd: opts.cwd ?? process.cwd(),
+    cwd: opts.ledgerCwd ?? opts.cwd ?? process.cwd(),
     branch: branchResolved,
     headSha,
     findings: deduped,

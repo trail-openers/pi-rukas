@@ -9,6 +9,7 @@ import { directGateReserveMs, gateClock, gateWasCut } from "./lean-direct-gate-w
 import { directFinisherPrompt, directPrompt } from "./lean-direct-prompt.ts";
 import { directVerifyDeps, directVerifyOutcome } from "./lean-direct-verify.ts";
 import type { DirectVerify } from "./lean-direct-verify.ts";
+import { type TicketReviewRecord, reviewDirect } from "./lean-ticket-review.ts";
 /**
  * lean-direct-step — the `direct` step: a first developer child, a finisher, one fold, one telemetry gate.
  *
@@ -31,6 +32,7 @@ import { lostWork, restoreWork, saveWork } from "./lean/keep-work.ts";
 import type { ensureSpecifyWorktreeWithProvision } from "./lean/specify-tree.ts";
 import { type BudgetArms, type DispatchUsageRow, dispatchUsageRow } from "./lean/step-budget.ts";
 import { NO_HOOKS } from "./lean/submodule-reads.ts";
+import { tighterBound } from "./spawn-child-bound.ts";
 import { trace, traceWarn } from "./trace.ts";
 import type { WriteFence } from "./write-fence-contract.ts";
 
@@ -121,6 +123,8 @@ export interface DirectStepDeps {
   issueBody?: string;
   /** The direct gate's deps; production is `directVerifyDeps()`. */
   verifyDeps?: ReturnType<typeof directVerifyDeps>;
+  /** One whole-change review round; older deps omit it and keep the old behaviour. */
+  review?: import("./lean-ticket-review.ts").TicketReviewDeliveredOptions["review"];
 }
 
 /** The direct seat's write fence: the same three paths the build seat gets, rooted at `wt`. */
@@ -152,6 +156,8 @@ export interface DirectVerdict {
   dispatches?: DispatchUsageRow[];
   /** The `attempts` mode's record, when that mode ran the step. */
   attempts?: AttemptsRecord;
+  /** The whole-change reviews and any findings left after their one fix round. */
+  ticketReview?: TicketReviewRecord;
 }
 
 /**
@@ -213,7 +219,7 @@ export async function runDirectAttempt(
 
   /** One developer child in the run's own tree. A child that throws died without an answer; what it
    *  left on the tree is still folded. False for a child that died or was cut. */
-  async function child(prompt: string, share?: number): Promise<boolean> {
+  async function child(prompt: string, share?: number, bound?: number): Promise<boolean> {
     const budget = deps.arm(cfg.buildRow, share);
     try {
       const result = await deps.dispatch(
@@ -221,6 +227,7 @@ export async function runDirectAttempt(
         {
           writeFence: directWriteFence(wt, ctx.repoRoot, ctx.issue),
           ...budget.opts,
+          childBoundMs: tighterBound(budget.opts.childBoundMs, bound),
           extraArgs: ["--no-skills"],
         },
       );
@@ -445,11 +452,33 @@ export async function runDirectAttempt(
     verify = await askGate();
     trace(`lean/direct: fix round delivered ${at.slice(0, 8)} (${verify.verdict} on its own gate)`);
   }
-
+  let ticketReview: TicketReviewRecord | undefined;
+  if (deps.review !== undefined && ctx.run.notConfigured !== true) {
+    const reviewed = await reviewDirect({
+      issue: ctx.issue,
+      base: ctx.run.baseSha,
+      head,
+      verify,
+      branch: ctx.run.branch,
+      ...(deps.issueBody === undefined ? {} : { issueBody: deps.issueBody }),
+      spec,
+      review: deps.review,
+      room: childRoom,
+      exec: deps.exec,
+      wt,
+      child,
+      foldAt,
+      readHead,
+      askGate,
+    });
+    ({ head, verify, record: ticketReview } = reviewed);
+    rows.push(...reviewed.rows);
+  }
   return {
     kind: "delivered",
     head,
     verify,
+    ...(ticketReview === undefined ? {} : { ticketReview }),
     ...(rows.length === 0 ? {} : { dispatches: rows }),
   };
 }

@@ -13,7 +13,12 @@ import { isFullCommitSha } from "../commit-sha.ts";
 import { attemptsField } from "../lean-direct-attempts.ts";
 import { directCertificateField, directSalvageField } from "../lean-direct-certificate.ts";
 import { directFellCauseField } from "../lean-direct-fell-cause.ts";
-import { buildDirectVerify, directMovedField, isDirectHead } from "../lean-direct-fields.ts";
+import {
+  buildDirectVerify,
+  buildTicketReview,
+  directMovedField,
+  isDirectHead,
+} from "../lean-direct-fields.ts";
 import { prReadBackField } from "../lean-pr-read-back.ts";
 import { refusalFields } from "../lean-refusal-fields.ts";
 import { unpreparedFields } from "../lean-unprepared.ts";
@@ -114,6 +119,7 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   notConfigured: "ready",
   // Both recorded by the `direct` step alone.
   directVerify: "direct",
+  ticketReview: "direct",
   directHead: "direct",
   // #2929 — `--adopt`: the one seeded direct outcome. The verb's entry check resolved the head and
   // checked it against the base BEFORE the record existed; `ready` carries the verdict the check
@@ -327,6 +333,7 @@ export function buildOutcome(oc: Record<string, unknown>, state?: LeanState): Ou
       ? { adoptedHead: oc.adoptedHead }
       : {}),
     ...(oc.directVerify === undefined ? {} : { directVerify: buildDirectVerify(oc.directVerify) }),
+    ...(oc.ticketReview === undefined ? {} : { ticketReview: buildTicketReview(oc.ticketReview) }),
     ...directCertificateField(oc, state),
     ...directSalvageField(oc, state),
     ...directMovedField(oc),

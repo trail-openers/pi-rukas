@@ -44,7 +44,12 @@ const stepsOf = (record: object): Step[] =>
       state: "direct",
       startedAt: 1,
       // The types forbid what these rows are about.
-      outcome: { kind: "delivered", directHead: X, directVerify: JSON.parse("{}") },
+      outcome: {
+        kind: "delivered",
+        directHead: X,
+        directVerify: JSON.parse("{}"),
+        ticketReview: { rounds: 1, complete: true, left: [] },
+      },
     },
     {
       key: "7:publish:0",

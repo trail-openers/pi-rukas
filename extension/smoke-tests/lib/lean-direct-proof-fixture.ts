@@ -177,6 +177,7 @@ export async function direct(
         kind: "delivered",
         directHead: head,
         directVerify: { verdict: "green", reason: "tier unit: green at head" },
+        ticketReview: { rounds: 1, complete: true, left: [] },
       },
     },
     {
