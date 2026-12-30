@@ -337,6 +337,20 @@ Deliberate. pi-lens rewrites files and runs tests through the filesystem, not th
 
 Nothing to do. To confirm, run with `PI_ENSEMBLE_DEBUG=1`: the pi-lens `auto-forward --extension <path>` trace line (tagged `(pi-lens)` from `extensions/`, `(package)` from `settings.json`) appears on `spawn[developer]` lines only. Detected by `extension/smoke-tests/test-discover-extensions.ts`.
 
+## A subagent has pi-parley messaging tools
+
+### Symptom
+
+A child shows pi-parley's send, ask or broadcast tools, or messages other live Pi sessions. The parent session's tool roster is not the problem.
+
+### Cause
+
+Children start with `--no-extensions`, and the extension forwarding module adds installed extensions back. pi-parley was missing from that module's package-name skip list, so both the installed-extension scan and the declared-package scan could reach every child role. Children must not be able to message other sessions.
+
+### Fix
+
+Nothing to do after updating. pi-parley is excluded by its package name in the shared skip predicate, covering both discovery sources and every role; forwarding of other extensions is unchanged. Detected by `extension/smoke-tests/test-discover-extensions.ts` and `extension/smoke-tests/test-role-tools.ts`.
+
 ## Subagent provider requests fail while the parent's succeed
 
 ### Symptom

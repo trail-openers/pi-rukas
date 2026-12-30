@@ -60,6 +60,11 @@ const PI_ENSEMBLE_PACKAGE_NAME = "@trail-openers/pi-rukas";
 // ~/.pi/agent/extensions/.
 const PI_MCP_ADAPTER_PACKAGE_NAME = "pi-mcp-adapter";
 
+// Children must not be able to message other sessions. pi-parley provides
+// inter-session messaging tools; forwarding it would expose send, ask and
+// broadcast to every child role.
+const PI_PARLEY_PACKAGE_NAME = "pi-parley";
+
 // pi-lens rewrites files on its own (autoformat, autofix) and runs tests on
 // write, through the filesystem rather than a tool call, so neither
 // `--exclude-tools` nor the write fence sees it. It is forwarded to the
@@ -80,6 +85,7 @@ export interface ForwardedExtension {
 const isSkippedPackage = (name: string | undefined, role: string) =>
   name === PI_ENSEMBLE_PACKAGE_NAME ||
   name === PI_MCP_ADAPTER_PACKAGE_NAME ||
+  name === PI_PARLEY_PACKAGE_NAME ||
   (name === PI_LENS_PACKAGE_NAME && role !== PI_LENS_ROLE);
 
 /** Child argv for the forwarded extensions, plus pi-lens's flags when it is among them. */
