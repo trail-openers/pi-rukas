@@ -35,8 +35,8 @@
  * on every arm; nothing it holds reaches the branch. Off (`"0"`), `review` runs as before. Only `"0"`
  * turns it off; read when the review step starts.
  *
- * A completed review is disclose-only: its proven HIGH/CRITICAL regressions are reported and the head
- * is never moved.
+ * A completed review is disclose-only: its proven HIGH/CRITICAL findings are reported and the head is
+ * never moved; the certificate treats every one as blocking, whatever the base says.
  */
 import { preChildReads } from "./lean-direct-adopt-gate.ts";
 import { type ProofFacts, proofReviewRange } from "./lean-direct-certificate-read.ts";

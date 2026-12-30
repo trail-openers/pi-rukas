@@ -33,7 +33,7 @@ import { compactPassedNothing } from "./lean-roster-no-pass.ts";
 import type { LeanState } from "./lean/state.ts";
 
 /** Raised whenever the rule or the shape changes, so an older record is not read as a newer one's. */
-const SCHEMA = 4;
+const SCHEMA = 5;
 
 /** Every reason a head gets no certificate, in the order `causes` lists them. */
 export const CERTIFICATE_CAUSES = [
@@ -102,10 +102,10 @@ export interface CertificateFacts {
     test: number;
   } | null;
   /**
-   * `blocking`: proven HIGH/CRITICAL regressions left. `unfixed`: those of them no witness covers.
-   * `disputed`: findings the fixer disputed. `unproven`: HIGH/CRITICAL findings no check proved, the
-   * refused ones and the ones whose check passed included. `refused`: checks of any severity the driver
-   * would not run. `witnesses`: `null` when nobody was asked for one.
+   * `blocking`: proven HIGH/CRITICAL findings left, whatever the base run says. `unfixed`: those of
+   * them no witness covers. `disputed`: findings the fixer disputed. `unproven`: HIGH/CRITICAL findings
+   * no check proved, the refused ones and the ones whose check passed included; disjoint from `blocking`.
+   * `refused`: checks of any severity the driver would not run. `witnesses`: `null` when nobody was asked.
    */
   review: Record<(typeof REVIEW_FLAGS)[number], boolean> &
     Record<(typeof REVIEW_COUNTS)[number], number> & { witnesses: number | null };

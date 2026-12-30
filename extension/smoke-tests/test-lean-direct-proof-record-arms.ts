@@ -204,7 +204,7 @@ function refuseReset(n: number): ReviewDeps["exec"] {
     u?.verdict === "proven-base-unrunnable" &&
       u.baseRun?.exit === 3 &&
       u.headRuns.length === 3 &&
-      /HIGH unproven \(red at head;/.test(r.outcome?.reason ?? ""),
+      /HIGH proven at the head, base unread/.test(r.outcome?.reason ?? ""),
     `(V1) the base-unrunnable verdict matches the disclosure (${JSON.stringify(u)})`,
   );
 }

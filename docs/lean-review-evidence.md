@@ -48,9 +48,9 @@ earns its place only if it moves one of those two numbers without breaking the l
 1. **A review fix must not ship unchecked.** On a direct head, review reports and does not push.
    A fixer returns only after it is shown precise, and
    only behind a regression gate.
-2. **A finding should be grounded in execution where it can be.** A check counts as proof only when it is
-   red at the head and green at the base, so it shows a regression. Unproven findings are disclosed and do
-   not block.
+2. **A finding should be grounded in execution where it can be.** A check that is red at the head
+   three times proves the finding, whatever the base says; green at the base also shows a regression. A
+   proven CRITICAL or HIGH finding withholds the certificate, and so does an unproven one.
 3. **The six-lens structure stays on trial.** An offline replay compares lean's current review with a
    single general reviewer and a single precision-first reviewer. The patches are the bench's stored
    direct-head patches, whose hidden-test results are known, and each reviewer judges them blind to those

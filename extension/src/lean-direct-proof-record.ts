@@ -103,7 +103,7 @@ export function proofRecordFile(repoRoot: string, issue: number, stamp: number):
  * The verdict as a word a reader can count, one word per meaning: `not-run` is over the cap,
  * `not-reached` a finding the step stopped before (`not-checked`, set by the review, one stated in
  * a reply the review ended on before any check ran), and `proven-base-unrunnable` a check red at the
- * head whose base run could not be read (the disclosure's "unproven (red at head; ...)").
+ * head whose base run could not be read (the disclosure's "proven at the head, base unread").
  */
 function verdictWord(v: ProofVerdict): string {
   if (v.notRun === true) return "not-run";

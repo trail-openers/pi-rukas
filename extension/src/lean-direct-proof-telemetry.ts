@@ -57,7 +57,7 @@ export function disclosure(judged: readonly Judged[]): string {
     if (!v.proven) return `${f.severity} unproven (${v.why}): ${what}`;
     if (v.regression === true) return `${f.severity} proven regression: ${what}`;
     if (v.regression === false) return `${f.severity} red at base too: ${what}`;
-    return `${f.severity} unproven (red at head; ${v.why}): ${what}`;
+    return `${f.severity} proven at the head, base unread (${v.why}): ${what}`;
   });
   // Each row is neutralised (and clipped) on its own, so one long claim cannot push the rest off.
   return `; DISCLOSED: ${rows.map(neutraliseEvidence).join(" / ").slice(0, DISCLOSURE_MAX)}`;
