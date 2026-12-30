@@ -63,6 +63,8 @@ const PARALLEL_VALUE_OPTIONS = new Set([
   "-T",
   "--termseq",
   "--timeout",
+  "-r",
+  "--results",
 ]);
 
 /** The actual `find` actions, skipping words inside an earlier action's body. */
@@ -114,34 +116,56 @@ const RUNUSER_VALUE_OPTIONS = new Set([
   "--supplementary-group",
   "-s",
   "--shell",
+  "-w",
+  "--whitelist-environment",
 ]);
+const COMMAND_BODY_OPTIONS = new Set(["--command", "--session-command"]);
+const COMMAND_BODY_INLINE = /^(?:--command|--session-command)=(.*)$/;
+const SHORT_COMMAND_OPTION = /^-[a-zA-Z]*c[a-zA-Z]*$/;
+
+function isCommandBodyOption(word: string): boolean {
+  return (
+    COMMAND_BODY_OPTIONS.has(word) ||
+    COMMAND_BODY_INLINE.test(word) ||
+    SHORT_COMMAND_OPTION.test(word)
+  );
+}
+
+/** Read a shell body from a short or long command option, including attached values. */
+function commandBodyOption(word: string, next: string | undefined): string | undefined {
+  if (COMMAND_BODY_OPTIONS.has(word)) return next;
+  const inline = COMMAND_BODY_INLINE.exec(word);
+  if (inline) return inline[1] ?? "";
+  const c = word.indexOf("c");
+  return word.slice(c + 1) || next;
+}
 
 /** `runuser` executes a direct operand after `--`, or a shell body after `-c`. */
 function runuserVerdict(argv: readonly string[], depth: number): ClaudeAuthVerdict | undefined {
-  const flag = argv.findIndex((word, i) => i > 0 && /^-[a-zA-Z]*c[a-zA-Z]*$/.test(word));
-  if (flag >= 0) {
-    const body = argv[flag + 1];
-    return body === undefined ? undefined : claudeAuthVerdictOf(body, depth + 1);
-  }
   let at = 1;
   let userOption = false;
   let userAllowed = true;
   while (at < argv.length) {
     const word = argv[at] ?? "";
     if (word === "--") return argvVerdict(argv.slice(at + 1), depth + 1);
+    if (isCommandBodyOption(word)) {
+      const body = commandBodyOption(word, argv[at + 1]);
+      return body === undefined ? undefined : claudeAuthVerdictOf(body, depth + 1);
+    }
     if (word.startsWith("-")) {
-      if (word === "-u" || word === "--user") userOption = true;
+      if (word === "-u" || word === "--user" || word.startsWith("--user=") || /^-u.+/.test(word)) {
+        userOption = true;
+      }
       at += RUNUSER_VALUE_OPTIONS.has(word) ? 2 : 1;
       continue;
     }
-    // One bare word may be the user; after that, a later `--` belongs to the
-    // command's arguments rather than to runuser itself.
+    // Without -u, one bare word may be the user; a later word is the command.
     if (!userOption && userAllowed) {
       userAllowed = false;
       at++;
       continue;
     }
-    return undefined;
+    return argvVerdict(argv.slice(at), depth + 1);
   }
   return undefined;
 }
@@ -173,8 +197,8 @@ function nestedVerdict(argv: readonly string[], depth: number): ClaudeAuthVerdic
   if (head === "parallel") return parallelVerdict(argv, depth);
   if (head === "runuser") return runuserVerdict(argv, depth);
   if (!SHELLS.has(head) && head !== "script" && head !== "su") return undefined;
-  const flag = argv.findIndex((word, i) => i > 0 && /^-[a-zA-Z]*c[a-zA-Z]*$/.test(word));
-  const body = flag >= 0 ? argv[flag + 1] : undefined;
+  const flag = argv.findIndex((word, i) => i > 0 && isCommandBodyOption(word));
+  const body = flag >= 0 ? commandBodyOption(argv[flag] ?? "", argv[flag + 1]) : undefined;
   return body === undefined ? undefined : claudeAuthVerdictOf(body, depth + 1);
 }
 
@@ -225,11 +249,39 @@ function argvVerdict(argv: readonly string[], depth: number): ClaudeAuthVerdict 
   return undefined;
 }
 
+const ASSIGNMENT_WORD = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/;
+const ASSIGNMENT_PREFIXES = new Set(["export", "local", "readonly", "declare", "typeset"]);
+/** Expand only variables assigned earlier in this command line. */
+function expandVariables(
+  words: readonly string[],
+  variables: ReadonlyMap<string, string>,
+): string[] {
+  return words.map((word) =>
+    word.replace(
+      /\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))/g,
+      (match: string, braced: string | undefined, plain: string | undefined) =>
+        variables.get(braced ?? plain ?? "") ?? match,
+    ),
+  );
+}
+
+function rememberAssignments(words: readonly string[], variables: Map<string, string>): void {
+  let at = ASSIGNMENT_PREFIXES.has(words[0] ?? "") ? 1 : 0;
+  for (; at < words.length; at++) {
+    const match = ASSIGNMENT_WORD.exec(words[at] ?? "");
+    if (!match) break;
+    variables.set(match[1] ?? "", match[2] ?? "");
+  }
+}
+
 /** Split one command line; each simple command is unwrapped with the same depth bound. */
 function commandVerdict(command: string, depth: number): ClaudeAuthVerdict | undefined {
   if (depth > MAX_DEPTH) return command.includes("claude") ? { kind: "unresolved" } : undefined;
+  const variables = new Map<string, string>();
   for (const words of simpleCommands(command)) {
-    const verdict = argvVerdict(words, depth);
+    const expanded = expandVariables(words, variables);
+    rememberAssignments(expanded, variables);
+    const verdict = argvVerdict(expanded, depth);
     if (verdict !== undefined) return verdict;
   }
   return undefined;
