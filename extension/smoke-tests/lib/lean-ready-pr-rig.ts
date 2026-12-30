@@ -63,3 +63,27 @@ export const seen = (r: Row): string =>
     draft: r.forge.draft,
     comment: r.forge.comments.at(-1),
   });
+
+/** One row where the forge no longer holds what `ci` judged when `land` asks: not a PR that only lacks a merge. */
+export async function refusedLate(
+  assert: (cond: boolean, msg: string) => void,
+  name: string,
+  late: Record<string, unknown>,
+  why: RegExp,
+  autoMerge = true,
+): Promise<void> {
+  const r = await direct({ autoMerge, patch: { late } });
+  const comment = r.forge.comments.at(-1) ?? "";
+  assert(
+    /review:done ci:green land:refused handback:done$/.test(r.got.walk) &&
+      r.got.code === 10 &&
+      r.got.issue.prState === "draft" &&
+      r.got.issue.cap === undefined &&
+      r.got.issue.reviewComplete === undefined,
+    `${name} at land: draft, no cap (${seen(r)})`,
+  );
+  assert(
+    why.test(comment) && !DRAFT_WORDS.test(comment),
+    `${name} at land: the comment gives land's own reason (${comment})`,
+  );
+}

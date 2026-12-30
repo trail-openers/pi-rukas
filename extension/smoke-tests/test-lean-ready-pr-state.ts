@@ -1,16 +1,14 @@
 #!/usr/bin/env bun
 /**
  * test-lean-ready-pr-state — a PR the run marked ready is reported ready, and only then: the clean rows
- * (the merge is left to a person) and the draft rows (the forge will not say, or answers for another head).
+ * (the merge is left to a person) and the mark the forge refuses.
  *
  * The rows drive the production verb, engine, handlers and forge adapter over the fake forge CLIs. What the
- * run says (`prState`, `cap`, the handback comment) is held against what the forge holds. The rows where
- * land refuses at the last moment, the mark the forge refuses, the saved-log rows and the adopted head are
- * in `test-lean-ready-pr-state-log.ts`.
+ * run says (`prState`, `cap`, the handback comment) is held against what the forge holds. The other rows
+ * are in the `-draft`, `-late` and `-log` files beside it, each short enough for the time limit of one file.
  */
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
-import type { FakeForgeState } from "./lib/lean-land-fake-forge.ts";
-import { DRAFT_WORDS, OTHER, direct, seen } from "./lib/lean-ready-pr-rig.ts";
+import { DRAFT_WORDS, direct, seen } from "./lib/lean-ready-pr-rig.ts";
 import { cleanupRoots } from "./lib/lean-review-fixtures.ts";
 import { cleanupUnprepared } from "./lib/lean-unprepared-rig.ts";
 
@@ -47,21 +45,17 @@ for (const [name, opts, why] of [
   );
 }
 
-// ── a forge that will not say, or answers for another head, never yields ready; the run goes on.
-for (const [name, patch] of [
-  ["a read-back that fails", { viewFails: true }],
-  ["no draft state in the read-back", { row: { isDraft: null } }],
-  ["a read-back for a different head", { row: { headRefOid: "b".repeat(40) } }],
-  ["a PR that still reads as a draft", { row: { isDraft: true } }],
-] as [string, Record<string, unknown>][]) {
-  const r = await direct({ patch });
+// ── a mark the forge refuses is a named refusal at `review`, and nothing goes on to `ci`.
+{
+  const r = await direct({ patch: { draftFails: true } });
+  const said = r.got.run.steps.find((s) => s.state === "review")?.outcome;
   assert(
-    /review:done ci:/.test(r.got.walk) &&
-      r.got.code === 10 &&
-      r.got.issue.prState === "draft" &&
-      r.got.issue.cap === undefined &&
-      DRAFT_WORDS.test(r.forge.comments.at(-1) ?? ""),
-    `${name}: draft, no cap, and the comment says so (${seen(r)})`,
+    /could not mark the certified direct head's PR ready/.test(
+      said?.message ?? said?.reason ?? "",
+    ) &&
+      !r.got.walk.includes("ci:") &&
+      r.got.issue.prState === "draft",
+    `a failed mark: refused by name before ci, draft (${seen(r)}; ${JSON.stringify(said)})`,
   );
 }
 

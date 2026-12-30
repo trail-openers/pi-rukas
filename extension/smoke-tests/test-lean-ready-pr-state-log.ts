@@ -1,13 +1,13 @@
 #!/usr/bin/env bun
 /**
- * test-lean-ready-pr-state-log — a PR the run marked ready is reported ready, and only then: the rows where
- * land refuses at the last moment, the mark the forge refuses, the saved-log rows, and the adopted head.
+ * test-lean-ready-pr-state-log — a PR the run marked ready is reported ready, and only then: a closed PR
+ * without a grant, the saved-log rows, and the adopted head.
  *
  * The rows drive the production verb, engine, handlers and forge adapter over the fake forge CLIs, and what
  * the run says (`prState`, `cap`, the handback comment) is held against what the forge holds. The saved-log
  * rows take one clean run's own log and edit one missing half of its evidence at a time, so this file makes
  * its own clean run for them. The adopted-head row runs last: its rig leaves its own stub `pi` cached.
- * The clean and draft rows are in `test-lean-ready-pr-state.ts`.
+ * The other rows are in the files beside it.
  */
 import { chmodSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -17,50 +17,20 @@ import { type LeanRun, type Outcome, type Step, loadRun, saveRun } from "../src/
 import { adoptRig } from "./lib/lean-adopt-fixture.ts";
 import { GATE_WORK_JSON, ROW_RUNNER_SCRIPT } from "./lib/lean-adopt-land.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
-import { DRAFT_WORDS, LAND, OTHER, direct, seen } from "./lib/lean-ready-pr-rig.ts";
+import { DRAFT_WORDS, LAND, OTHER, direct, refusedLate } from "./lib/lean-ready-pr-rig.ts";
 import { cleanupRoots } from "./lib/lean-review-fixtures.ts";
 import { cleanupUnprepared } from "./lib/lean-unprepared-rig.ts";
 
 const { assert, failures } = makeAssert();
 
-// ── the forge no longer holds what `ci` judged when `land` asks: not a PR that only lacks a merge,
-// granted or not.
-for (const [name, late, why, autoMerge = true] of [
-  ["a moved head", { headRefOid: OTHER }, /the PR head b{12} is not the verified head/],
-  ["failing checks", { mergeStateStatus: "UNSTABLE", bucket: "fail" }, /checks failing: ci/],
-  ["a conflict", { mergeStateStatus: "DIRTY" }, /DIRTY/],
-  ["a draft", { mergeStateStatus: "DRAFT", isDraft: true }, /DRAFT/],
-  ["a closed PR and no grant", { state: "CLOSED" }, /autoMerge: false.*CLOSED/, false],
-] as [string, Record<string, unknown>, RegExp, boolean?][]) {
-  const r = await direct({ autoMerge, patch: { late } });
-  const comment = r.forge.comments.at(-1) ?? "";
-  assert(
-    /review:done ci:green land:refused handback:done$/.test(r.got.walk) &&
-      r.got.code === 10 &&
-      r.got.issue.prState === "draft" &&
-      r.got.issue.cap === undefined &&
-      r.got.issue.reviewComplete === undefined,
-    `${name} at land: draft, no cap (${seen(r)})`,
-  );
-  assert(
-    why.test(comment) && !DRAFT_WORDS.test(comment),
-    `${name} at land: the comment gives land's own reason (${comment})`,
-  );
-}
-
-// ── a mark the forge refuses is a named refusal at `review`, and nothing goes on to `ci`.
-{
-  const r = await direct({ patch: { draftFails: true } });
-  const said = r.got.run.steps.find((s) => s.state === "review")?.outcome;
-  assert(
-    /could not mark the certified direct head's PR ready/.test(
-      said?.message ?? said?.reason ?? "",
-    ) &&
-      !r.got.walk.includes("ci:") &&
-      r.got.issue.prState === "draft",
-    `a failed mark: refused by name before ci, draft (${seen(r)}; ${JSON.stringify(said)})`,
-  );
-}
+// ── and with no grant: the closed PR is named too.
+await refusedLate(
+  assert,
+  "a closed PR and no grant",
+  { state: "CLOSED" },
+  /autoMerge: false.*CLOSED/,
+  false,
+);
 
 // ── one half of the evidence taken from a clean run's own saved log. This file makes its own clean run
 // (a direct run with autoMerge false, the same as the first clean row of the other file).
