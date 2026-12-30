@@ -160,7 +160,11 @@ assert(
 {
   const r = await verbRun(["7"], async () => ({
     summary: "work-lean #7: landed (exit 0)",
-    result: fakeRun({ code: 0, state: "landed", steps: [{ key: "k", state: "ready", startedAt: 1, endedAt: 2, outcome: { kind: "ok" } }] }),
+    result: fakeRun({
+      code: 0,
+      state: "landed",
+      steps: [{ key: "k", state: "ready", startedAt: 1, endedAt: 2, outcome: { kind: "ok" } }],
+    }),
   }));
   assert(r.ran, "the headless verb called the lean engine entry");
   assert(r.code === 0, `the verb exits with the engine's code (got ${r.code})`);
@@ -201,8 +205,9 @@ assert(
     const seen: string[] = [];
     await work!.handler(`7 ${flag} x`, cmdCtx(seen));
     assert(
-      seen.some((m) => m.includes(flag) && m.includes("no longer exists") && m.includes("run /work ")) &&
-        !seen.some((m) => m.includes("work-classic")),
+      seen.some(
+        (m) => m.includes(flag) && m.includes("no longer exists") && m.includes("run /work "),
+      ) && !seen.some((m) => m.includes("work-classic")),
       `/work ${flag} is refused, says the flag no longer exists, and names only /work (got ${JSON.stringify(seen)})`,
     );
     assert(
@@ -223,6 +228,24 @@ assert(
     assert(
       r.code === EXIT.refused && String(r.docs[0]).includes("bad-arguments"),
       `the headless verb refuses ${flag} at exit 40 with bad-arguments (got ${r.code} / ${JSON.stringify(r.docs)})`,
+    );
+  }
+
+  // The suggested retry must not repeat the refused flag or its value, while
+  // keeping the arguments the lean command still accepts.
+  for (const row of [
+    { flag: "--merge", value: "allowed", expected: "7 --timeout 5" },
+    { flag: "--allow-protected", value: "AGENTS.md", expected: "7 --timeout 5" },
+    { flag: "--restart", value: undefined, expected: "7 --timeout 5" },
+    { flag: "--merge", value: undefined, expected: "7 --timeout 5" },
+    { flag: "--merge", value: "never --restart", expected: "7 --timeout 5" },
+  ]) {
+    const seen: string[] = [];
+    const value = row.value === undefined ? "" : ` ${row.value}`;
+    await work!.handler(`7 ${row.flag}${value} --timeout 5`, cmdCtx(seen));
+    assert(
+      seen.some((m) => m.includes(`run /work ${row.expected} (`)),
+      `${row.flag} refusal suggests a retry without the refused flag or its value (got ${JSON.stringify(seen)})`,
     );
   }
 
