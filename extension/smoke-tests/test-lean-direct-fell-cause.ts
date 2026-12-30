@@ -245,20 +245,26 @@ async function drive(
     `(AC2) the POSTED comment carries the fold's refusal (${r.posted.slice(0, 300)})`,
   );
 }
-// A control character in the child's refusal would break the record's line, so the builder leaves
-// the message out rather than carrying one the load rules would refuse — the record then says the
-// arm and the count, which is all it may say.
+// A control character in the child's refusal is flattened onto one line, and an empty refusal
+// still gets a message the load rules will accept.
 {
   const built = buildDirectFellCause({
-    arm: "kept-nothing",
+    arm: "threw",
     nonTestFilesChanged: 1,
-    // The builder takes a throw message on either arm's call; the screen is the same one.
-    throwMessage: `git failed\n\u0007emitted on ${"x".repeat(5000)}`,
+    throwMessage: " \n git failed\n\u0007emitted\tnow \u0007 ",
   });
   assert(
-    built.throwMessage === undefined,
-    "(AC1) a message that will not survive the load rules is left out, not carried",
+    built.throwMessage === "git failed emitted now" && directFellCauseProblem(built) === undefined,
+    "(AC1) control characters and line breaks are flattened and the record loads",
   );
+  for (const throwMessage of ["", " \n\u0007 "]) {
+    const empty = buildDirectFellCause({ arm: "threw", nonTestFilesChanged: 1, throwMessage });
+    assert(
+      empty.throwMessage === "the fold threw without an error message" &&
+        directFellCauseProblem(empty) === undefined,
+      "(AC1) an empty refusal gets a fixed fallback and the record loads",
+    );
+  }
   const kept = buildDirectFellCause({
     arm: "threw",
     nonTestFilesChanged: 1,
