@@ -16,7 +16,7 @@
  * travels to `ready` as the `adopted` kind carrying `adoptedHead`, which the state loader accepts
  * as the one seeded direct outcome (`state-outcome.ts`, AC2).
  */
-import { statSync } from "node:fs";
+import { lstatSync } from "node:fs";
 import { execp } from "../exec.ts";
 import { isDoctrineProsePath, isProtectedPath } from "../work-driver-doctrine.ts";
 import { NO_HOOKS } from "./specify-reset.ts";
@@ -295,7 +295,7 @@ export function adoptCheckDeps(repoRoot: string, issue: number): AdoptCheckDeps 
       // A tree that does not exist holds no dirt to adopt; a status of a tree git will not read
       // throws, and the refusal says so. The directory is asked first: git in a missing one fails
       // with the same ENOENT as a git that cannot start.
-      if (statSync(wt, { throwIfNoEntry: false }) === undefined) return "";
+      if (lstatSync(wt, { throwIfNoEntry: false }) === undefined) return "";
       const r = await execp("git", {
         argv: [...NO_HOOKS, "status", "--porcelain", "--untracked-files=all"],
         cwd: wt,

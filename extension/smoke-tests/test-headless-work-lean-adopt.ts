@@ -26,7 +26,7 @@
  * that earns the merge is graded on its own record alone, never on an earlier row's.
  */
 import { spawnSync } from "node:child_process";
-import { chmodSync, writeFileSync } from "node:fs";
+import { chmodSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { isAdoptedRun } from "../src/lean-direct-review-switch.ts";
 import { adoptCheckDeps } from "../src/lean/adopt.ts";
@@ -164,6 +164,12 @@ const check = (cond: boolean, msg: string): void => assert(cond, `${SELF}: ${msg
       r.code === 10 && r.walk.startsWith("ready:adopted"),
       `(2d) a removed worktree is clean and the adoption goes on (${r.code} "${r.walk}"; ${r.stderr.slice(0, 160)})`,
     );
+    // A link that leads nowhere is not a removed worktree: what it points at may hold work.
+    symlinkSync(join(gone.repoRoot, "not-mounted"), gone.wt);
+    const linked = await adoptCheckDeps(gone.repoRoot, 7)
+      .dirty()
+      .catch(() => "refused");
+    check(linked === "refused", `(2d) a worktree link that leads nowhere is refused ("${linked}")`);
   } finally {
     gone.dispose();
   }
