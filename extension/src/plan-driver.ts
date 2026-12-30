@@ -38,6 +38,7 @@ import {
   correctiveRedraftHalt,
   duplicateRiskHalt,
   needsClarificationHalt,
+  planPublicHygieneHalt,
 } from "./plan-driver-phases.ts";
 import { correctiveRedraft } from "./plan-driver-redraft.ts";
 import { buildFinalPlanResult } from "./plan-driver-result.ts";
@@ -76,11 +77,9 @@ import {
 import { FORGE_BODY_MAX, parsePinnedSubIssueCount } from "./plan-validate.ts";
 import { trace } from "./trace.ts";
 import type { DriverHost } from "./work-driver-host.ts";
-
 // Phase-4 prompts (round-1 review + round-2 scoped verification) live in
 // plan-gate-prompt.ts; re-exported here for the existing consumers.
 export { gapGatePrompt } from "./plan-gate-prompt.ts";
-
 // ---------------------------------------------------------------------------
 // runPlanPipeline
 // ---------------------------------------------------------------------------
@@ -103,7 +102,6 @@ export interface PlanPipelineOptions {
    */
   target?: PlanTarget;
 }
-
 export async function runPlanPipeline(
   pi: DriverHost,
   input: PlanDriverInput,
@@ -111,6 +109,8 @@ export async function runPlanPipeline(
   opts: PlanPipelineOptions = {},
 ): Promise<PlanResult> {
   const root = opts.target?.repoRoot ?? repoRoot;
+  const hygieneHalt = planPublicHygieneHalt(input);
+  if (hygieneHalt) return hygieneHalt;
   // #1132: one origin fetch per run; the base tree is removed when the run ends.
   return withPlanBase(root, async (base) => {
     const result = await runPipelineOn(pi, input, root, base, opts);

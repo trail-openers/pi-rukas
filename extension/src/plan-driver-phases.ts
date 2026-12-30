@@ -10,10 +10,11 @@
  * and the corrective re-draft's halt sits beside them because it shares their
  * shape and their reason for existing.
  */
-import { haltResult } from "./plan-driver-halt.ts";
+import { haltResult, phaseTimer } from "./plan-driver-halt.ts";
 import type { GapGateLoopCapReason } from "./plan-gaps.ts";
-import type { PlanPhaseTiming, PlanResult, PlanType } from "./plan-types.ts";
-import { planTitle } from "./plan-types.ts";
+import { PLAN_PUBLIC_HYGIENE_REASON, planPublicTextRefusal } from "./plan-public-hygiene.ts";
+import type { PlanDriverInput, PlanPhaseTiming, PlanResult, PlanType } from "./plan-types.ts";
+import { classifyPlanType, planTitle } from "./plan-types.ts";
 
 /**
  * Phase 0b — the deterministic under-specification halt. Fires only on the
@@ -39,6 +40,27 @@ export function needsClarificationHalt(args: {
         "the descriptor is under the word floor with no code identifier and no context param — investigation was deliberately skipped before any dispatch",
     },
     timings: args.timings,
+  });
+}
+
+/** Refuse operator input before the base tree, inventory, or any child runs. */
+export function planPublicHygieneHalt(input: PlanDriverInput): PlanResult | undefined {
+  const refusal = planPublicTextRefusal(input.descriptor, input.context);
+  if (refusal === undefined) return undefined;
+  const { finishTimings } = phaseTimer();
+  const type = classifyPlanType(input.descriptor, input.type);
+  return haltResult({
+    type,
+    // Do not derive this title from the refused descriptor: the result is
+    // rendered to the operator and must not repeat the rejected text.
+    title: planTitle("public hygiene refusal", type),
+    spec: `(spec not drafted — public hygiene refusal)\n\n${refusal.refusal}`,
+    priorContext: [],
+    failure: {
+      reason: PLAN_PUBLIC_HYGIENE_REASON,
+      detail: refusal.refusal,
+    },
+    timings: finishTimings(),
   });
 }
 

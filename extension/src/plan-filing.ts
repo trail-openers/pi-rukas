@@ -119,6 +119,7 @@ export interface FilingFailure {
     | "filing-in-progress"
     | "label-missing"
     | "label-list-unreadable"
+    | "public-hygiene-refused"
     | "cancelled";
   detail?: string;
   /** The issue that exists despite the failure, when one does. */
