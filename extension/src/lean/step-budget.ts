@@ -9,6 +9,8 @@
  * `child-bound` cause; the stall verdict is only ever what the poll's breach froze.
  * Ask {@link readDispatched} BEFORE a caller's infra throw, so a stop is never read as a failure.
  */
+import type { ChildProcess } from "node:child_process";
+import type { Writable } from "node:stream";
 import { type StepBound, deadlineTrace } from "../lean-step-bound.ts";
 import type { RunningState } from "../progress.ts";
 import type { BudgetLimit, StallArms, StallFired, StallOpts } from "../request-stall-policy.ts";
@@ -33,6 +35,8 @@ export interface BudgetOpts {
   childBoundMs?: number;
   signal?: AbortSignal;
   onProgress?: (s: RunningState) => void;
+  /** The spawn handle, used by the direct step's durable child-liveness record. */
+  onStdin?: (stdin: Writable, child: ChildProcess) => void;
   budgetTurns?: number;
   /**
    * #3043 — the tokens ceiling in its own field, the counterpart of `budgetTurns`:

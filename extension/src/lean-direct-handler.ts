@@ -35,6 +35,7 @@ import type { BuildExec } from "./lean/build-types.ts";
 import { leanChildOpts } from "./lean/child-opts.ts";
 import { loadWorkConfig, protectedPathsOf } from "./lean/config.ts";
 import type { Budget } from "./lean/config.ts";
+import { wrapDirectDispatch } from "./lean/direct-progress.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
 import { fetchIssueBody } from "./lean/io.ts";
 import { closeVisit, openVisit, restoreWork, saveInterrupted } from "./lean/keep-work.ts";
@@ -107,7 +108,7 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
       },
     },
     // The issue text: `problem` can be one clipped sentence, and the proof reviewer judges by the whole.
-    { ...deps, issueBody: body },
+    { ...deps, dispatch: wrapDirectDispatch(ctx, deps.dispatch), issueBody: body },
     wt,
     headBefore,
     spec,
@@ -227,6 +228,7 @@ export function directDeps(headless: boolean, repoRoot: string, ctx: HandlerCtx)
         childBoundGraceMs: o.childBoundGraceMs,
         signal: o.signal,
         onProgress: o.onProgress,
+        ...(o.onStdin === undefined ? {} : { onStdin: o.onStdin }),
         budgetTurns: o.budgetTurns,
         ...(o.stall === undefined ? {} : { stall: o.stall }),
         // The budget's kill goes through `killProcessTree`, which only reaches the child's tool

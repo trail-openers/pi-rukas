@@ -9,7 +9,9 @@
 import { readdir } from "node:fs/promises";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { leanStateFile, loadRun } from "./lean/state-store.ts";
-import { type LeanRun, isTerminal } from "./lean/state.ts";
+import { type LeanRun, type Step, isTerminal } from "./lean/state.ts";
+import { formatIdentity } from "./process-liveness.ts";
+import { formatElapsed } from "./progress.ts";
 import { resolveRepoRoot } from "./repo-root.ts";
 import { trace } from "./trace.ts";
 import { isIssueNumberArg, resolveJobId } from "./work-status-jobid.ts";
@@ -32,17 +34,45 @@ function stepLine(
   startedAt: number,
   endedAt: number | undefined,
   kind: string,
+  now: number,
 ): string {
-  const secs = Math.round(((endedAt ?? Date.now()) - startedAt) / 1000);
+  const secs = Math.round(((endedAt ?? now) - startedAt) / 1000);
   const end = endedAt === undefined ? "running" : `${secs}s`;
   return `  ${key.padEnd(24)} ${kind.padEnd(14)} ${end}`;
+}
+
+/** The durable child fields, rendered as metadata rather than transcript content. */
+function progressLines(step: Step, now: number): string[] {
+  if (step.endedAt !== undefined) return [];
+  const child = step.progress?.child;
+  const since = step.progress?.noChildSince;
+  if (child === undefined && since === undefined) return [];
+  const lines: string[] = [];
+  if (child !== undefined) {
+    lines.push(
+      `    child: ${child.role} · attempt ${String(child.attempt)} · age ${formatElapsed(Math.max(0, now - child.startedAt))} · last progress ${String(child.lastActivityAt)} · ${child.alive ? "live" : "not live"}`,
+    );
+  }
+  const childlessAt = since ?? child?.lastActivityAt;
+  if (child?.alive !== true && childlessAt !== undefined)
+    lines.push(`    no live child for ${formatElapsed(Math.max(0, now - childlessAt))}`);
+  return lines;
+}
+
+/** The process identity and its read-time liveness, when the run has an owner record. */
+function ownerLine(run: LeanRun): string | undefined {
+  const owner = run.owner;
+  if (owner === undefined) return undefined;
+  const liveness =
+    owner.alive === true ? "alive" : owner.alive === false ? "not alive" : "liveness unknown";
+  return `  owner: ${formatIdentity(owner)} (${liveness})`;
 }
 
 /**
  * Build the status report from a loaded lean run. Pure over the record — the
  * handler owns the reads, so this is testable without a filesystem.
  */
-export function renderLeanStatus(run: LeanRun, repoRoot: string): string {
+export function renderLeanStatus(run: LeanRun, repoRoot: string, now = Date.now()): string {
   const lines: string[] = [];
   const badge = isTerminal(run.state) ? run.state.toUpperCase() : run.state;
   lines.push(`/work #${run.issue} — ${badge}`);
@@ -51,11 +81,14 @@ export function renderLeanStatus(run: LeanRun, repoRoot: string): string {
   if (reason) lines.push(`  reason: ${reason.slice(0, 300)}`);
   if (run.result?.code !== undefined) lines.push(`  exit code: ${run.result.code}`);
   lines.push(`  base: ${run.baseSha.slice(0, 12)}${run.baseRef ? ` (${run.baseRef})` : ""}`);
+  const owner = ownerLine(run);
+  if (owner !== undefined) lines.push(owner);
 
   if (run.steps.length > 0) {
     lines.push("", "steps:");
     for (const s of run.steps) {
-      lines.push(stepLine(s.key, s.startedAt, s.endedAt, s.outcome?.kind ?? "(no outcome)"));
+      lines.push(stepLine(s.key, s.startedAt, s.endedAt, s.outcome?.kind ?? "(no outcome)", now));
+      lines.push(...progressLines(s, now));
     }
   }
   lines.push("", `state file: ${leanStateFile(repoRoot, run.issue)}`);

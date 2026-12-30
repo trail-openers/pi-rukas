@@ -31,6 +31,7 @@ import { errorOutcome } from "./error-outcome.ts";
 import { refuseLegacyWorkState } from "./legacy-work-state.ts";
 import { acquireLock } from "./lock.ts";
 import { exitCodeFor, hasTransition } from "./machine.ts";
+import { closeDirectChild, withCurrentOwner, writeAheadStep } from "./progress-record.ts";
 import { verifiedPosition } from "./resume.ts";
 import type { SeedFields } from "./run-opts.ts";
 import { progressProblem } from "./state-outcome.ts";
@@ -243,7 +244,11 @@ async function settle(
     };
     drive.save(current);
   };
+  const closeChild = (): void => closeDirectChild(current, key, state, now, noteProgress);
+  // A pending entry belongs to the process that died before it settled. Its old child is not
+  // live merely because that process left `alive: true` in the write-ahead record.
   try {
+    closeChild();
     const settled = await settleHandler(
       state,
       handler,
@@ -260,6 +265,7 @@ async function settle(
       opts.signal,
       opts.stepKillGraceMs,
     );
+    closeChild();
     if (settled === "cut") {
       // The step never answered. Save the log as it stands — the open entry is what makes a
       // resume re-run this one step and nothing else — and stop the run the way the boundary
@@ -277,6 +283,7 @@ async function settle(
     }
     outcome = settled;
   } catch (err) {
+    closeChild();
     outcome = errorOutcome(state, err);
   }
   // What the step saved before it decided rides its outcome on every arm, a throw included.
@@ -376,6 +383,12 @@ export async function runLean(opts: RunLeanOpts): Promise<RunLeanResult> {
         // Otherwise a record could assert its own merge by writing the step that says so.
         return ended(drive, run, "handed-back", landRefusal(run));
     }
+    // The lock owner is a run-level fact, not a step verdict. Replace it on every process that
+    // acquires the lock, including a resume of an older record.
+    if (run.result === undefined) {
+      run = withCurrentOwner(run);
+      drive.save(run);
+    }
     return await driveLoop(drive, opts, run, now, maxSteps);
   } finally {
     release();
@@ -471,7 +484,7 @@ async function startStep(
   const key = stepKey(opts.issue, state, nextAttempt(run, state));
   // Write-ahead BEFORE the handler runs: a process that dies here leaves a step with no outcome,
   // which is the "re-run this one" signal.
-  const started = { ...run, steps: [...run.steps, { key, state, startedAt: now() }] };
+  const started = writeAheadStep(run, key, state, now());
   drive.save(started);
   // A line at each boundary: a step can sit inside one model call for twenty minutes. Stderr,
   // because stdout is the JSON stream in `-p` mode.
