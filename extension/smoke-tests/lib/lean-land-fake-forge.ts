@@ -40,6 +40,8 @@ export interface FakeForgeState {
   /** The issue body this stub answers with. The sentinel `"__issueFails"` makes the issue read fail
    *  as a real forge outage does (exit 1, its own stderr), instead of answering a body. */
   issueBody: string;
+  /** An open issue with this label is listed; without it no issue is. */
+  issueLabel?: string;
   comments: string[];
   calls: string[][];
 }
@@ -80,6 +82,7 @@ if (cli === "gh") {
   const pr = () => over({ number: 42, title: "t", body: "", state: s.merged ? "MERGED" : "OPEN", url, headRefName: s.branch, baseRefName: "main", author: { login: AUTHOR }, mergeable: "MERGEABLE", mergeStateStatus: s.draft ? "DRAFT" : "CLEAN", isDraft: s.draft, labels: [], createdAt: at, updatedAt: at, headRefOid: head(), isCrossRepository: false, ...late });
   const k = a[0] + " " + a[1];
   if (k === "issue view") out({ number: 7, title: "fix: the work", body: s.issueBody, state: "OPEN", url: "https://github.com/o/r/issues/7", createdAt: at, updatedAt: at, labels: [], author: { login: AUTHOR }, comments: [] });
+  if (k === "issue list") out(s.issueLabel === undefined ? [] : [{ number: 9, title: "paused", body: "", state: "OPEN", url: "https://github.com/o/r/issues/9", createdAt: at, updatedAt: at, labels: [{ name: s.issueLabel }], author: { login: AUTHOR } }]);
   if (k === "pr list") out(s.opened && !s.merged ? [pr()] : []);
   if (k === "pr create") { s.prBody = body(); s.opened = true; s.draft = has("--draft"); out(url + "\n"); }
   // As gh does: only the fields the command names.
@@ -96,6 +99,7 @@ if (cli === "gh") {
   const mr = () => over({ iid: 42, id: 4200, source_project_id: 9, target_project_id: 9, title: "t", description: "", state: s.merged ? "merged" : "opened", web_url: url, source_branch: s.branch, target_branch: "main", author: { username: AUTHOR }, draft: s.draft, work_in_progress: s.draft, labels: [], created_at: at, updated_at: at, merge_status: "can_be_merged", detailed_merge_status: s.draft ? "draft_status" : "mergeable", has_conflicts: false, blocking_discussions_resolved: true, approvals_left: 0, sha: head(), diff_refs: { head_sha: head() }, head_pipeline: { id: 5001, sha: head(), status: "success" } });
   const k = a[0] + " " + a[1];
   if (k === "issue view") out({ iid: 7, title: "fix: the work", description: s.issueBody, state: "opened", web_url: "https://gitlab.com/o/r/-/issues/7", created_at: at, updated_at: at, labels: [], author: { username: AUTHOR } });
+  if (k === "issue list") out(s.issueLabel === undefined ? [] : [{ iid: 9, title: "paused", description: "", state: "opened", web_url: "https://gitlab.com/o/r/-/issues/9", created_at: at, updated_at: at, labels: [s.issueLabel], author: { username: AUTHOR } }]);
   if (k === "mr list") out(s.opened && !s.merged ? [mr()] : []);
   if (k === "mr create") { s.prBody = val("-d"); s.opened = true; s.draft = has("--draft"); out(url + "\n"); }
   if (k === "mr view") out(mr());
