@@ -113,6 +113,32 @@ export function fencedBlocks(body: string): { info: string; content: string }[] 
 }
 
 /**
+ * For each line, whether it stands OUTSIDE every fenced block {@link fencedBlocks} returns: the lines a reader
+ * may take as structure (a `## ` heading, a contract fence, a provenance marker). The opener and closer of a
+ * block and every line between them are content, so a heading, fence or marker quoted inside a longer fence is
+ * text and never structure. The same walk as `fencedBlocks`: an unterminated fence is not a block, so its lines
+ * stay outside.
+ */
+export function outsideFences(lines: readonly string[]): boolean[] {
+  const outside = lines.map(() => true);
+  let open: { char: string; len: number; at: number } | undefined;
+  for (let i = 0; i < lines.length; i++) {
+    // Callers split on "\n": drop a CRLF body's trailing "\r" as the split in `fencedBlocks` does.
+    const line = (lines[i] as string).replace(/\r$/, "");
+    if (open) {
+      if (closesFenceLine(line, open.char, open.len)) {
+        outside.fill(false, open.at, i + 1);
+        open = undefined;
+      }
+      continue;
+    }
+    const run = /^( {0,3})(`{3,}|~{3,})(.*)$/.exec(line)?.[2];
+    if (run !== undefined) open = { char: run[0] as string, len: run.length, at: i };
+  }
+  return outside;
+}
+
+/**
  * The line number (1-based) of the last opening fence that never closed, or
  * undefined when every fence closed. Separate from `fencedBlocks` so the parse
  * result stays "no block" and only the message gains the truncated line.

@@ -1,3 +1,4 @@
+import { SPEC_INFO, fencedBlocks, outsideFences } from "./lean/spec.ts";
 import { sectionLines } from "./plan-pi-spec-descriptor.ts";
 /**
  * plan-body-readers — the reads `plan-body-budget.ts` assembles a compact
@@ -55,12 +56,17 @@ export function criteriaBullets(body: string): string[] {
     });
 }
 
-/** Every `## ` section of the body, in order, heading included. */
+/**
+ * Every `## ` section of the body, in order, heading included. A `## ` line inside a
+ * fenced block (a quoted plan, a sample) is content of the section it stands in.
+ */
 export function sections(body: string): string[] {
   const out: string[] = [];
   let current: string[] | undefined;
-  for (const line of body.split("\n")) {
-    if (/^##\s/.test(line)) {
+  const lines = body.split("\n");
+  const outside = outsideFences(lines);
+  for (const [i, line] of lines.entries()) {
+    if (outside[i] && /^##\s/.test(line)) {
       if (current) out.push(current.join("\n").trimEnd());
       current = [line];
     } else if (current) current.push(line);
@@ -142,14 +148,13 @@ export function specBlockOf(body: string, fitBlock: (block: string) => string): 
  * this read returned.
  */
 export function blockCriteriaTexts(description: string): string[] | undefined {
-  const at = description.indexOf("```pi-spec v1");
-  if (at < 0) return undefined;
-  const open = description.indexOf("\n", at);
-  const close = description.indexOf("\n```", open + 1);
-  if (open < 0 || close < 0) return undefined;
+  // `fencedBlocks` returns only the outermost blocks: a `pi-spec v1` fence quoted
+  // inside a longer fence is content of that fence, never the description's block.
+  const block = fencedBlocks(description).find((b) => b.info === SPEC_INFO);
+  if (block === undefined) return undefined;
   let parsed: unknown;
   try {
-    parsed = JSON.parse(description.slice(open + 1, close));
+    parsed = JSON.parse(block.content);
   } catch {
     return undefined;
   }
@@ -159,6 +164,21 @@ export function blockCriteriaTexts(description: string): string[] | undefined {
   return criteria.map((c) =>
     typeof c === "object" && c !== null ? String((c as { text?: unknown }).text ?? "") : "",
   );
+}
+
+/**
+ * The index of the wrapper's provenance marker line in `lines` (a body split on
+ * "\n"), or -1. The marker is the LAST one outside every fence: a re-planned body
+ * that quotes its earlier plan carries that plan's marker inside the quote, and the
+ * quote is content. Every reader of a filed body's marker goes through here.
+ */
+export function provenanceMarkerAt(lines: readonly string[]): number {
+  const outside = outsideFences(lines);
+  let markerAt = -1;
+  for (const [i, l] of lines.entries()) {
+    if (outside[i] && l.trim().startsWith(PROVENANCE_MARKER_PREFIX)) markerAt = i;
+  }
+  return markerAt;
 }
 
 /**
@@ -192,7 +212,7 @@ export function provenanceWrapper(body: string): {
 } {
   const lines = body.split("\n");
   const first = lines[0]?.trim() ?? "";
-  const markerAt = lines.findIndex((l) => l.trim().startsWith(PROVENANCE_MARKER_PREFIX));
+  const markerAt = provenanceMarkerAt(lines);
   const hasMarker = markerAt >= 0;
   if (!hasMarker) return { first: "", last: "", inner: body, note: "" };
   const hasLine = /^_.*_$/.test(first) && first.length > 2 && markerAt > 0;

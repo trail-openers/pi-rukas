@@ -57,8 +57,8 @@ import {
   planFiledBodies,
   utf8Bytes,
 } from "./plan-body-budget.ts";
+import { provenanceMarkerAt, provenanceWrapper } from "./plan-body-readers.ts";
 import { discardKeptSpec, planRunSuffix, writeKeptClaim, writeKeptSpec } from "./plan-kept-spec.ts";
-import { PROVENANCE_MARKER_PREFIX } from "./plan-provenance.ts";
 import { trace } from "./trace.ts";
 import { resolveCycleForge } from "./work-driver-forge-ctx.ts";
 
@@ -368,20 +368,15 @@ function keptPointer(kept: string | undefined): string {
  * never said about where the disclosure belongs.
  */
 function trailingNote(body: string): string {
-  const markerAt = body.split("\n").findIndex((l) => l.trim().startsWith(PROVENANCE_MARKER_PREFIX));
-  if (markerAt < 0) return "";
-  const after = body
-    .split("\n")
-    .slice(markerAt + 1)
-    .join("\n")
-    .trim();
-  return after;
+  // The marker is the wrapper's: the last one outside every fence, never one quoted
+  // inside a fence (see `provenanceMarkerAt`). `note` is "" when there is no marker.
+  return provenanceWrapper(body).note;
 }
 
 /** Put `note` back below the compact description's marker line, where it was drafted. */
 function appendAfterMarker(body: string, note: string): string {
   const lines = body.split("\n");
-  const markerAt = lines.findIndex((l) => l.trim().startsWith(PROVENANCE_MARKER_PREFIX));
+  const markerAt = provenanceMarkerAt(lines);
   if (markerAt < 0) return `${body}\n\n${note}`;
   return [...lines.slice(0, markerAt + 1), "", note, ...lines.slice(markerAt + 1)].join("\n");
 }
