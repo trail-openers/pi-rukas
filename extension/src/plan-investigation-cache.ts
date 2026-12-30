@@ -196,7 +196,12 @@ export interface PlanGitState {
 }
 
 /** The part of a run's base the cache keys on: its origin SHA, or why there is none. */
-type BaseRef = { baseSha?: string; baseFallback?: string };
+type BaseRef = {
+  baseSha?: string;
+  baseFallback?: string;
+  baseResolutionFailed?: boolean;
+  baseResolutionReason?: string;
+};
 
 type GitStateFn = (repoRoot: string, base: BaseRef) => Promise<PlanGitState | undefined>;
 
@@ -205,6 +210,11 @@ let _gitStateOverride: GitStateFn | null = null;
 /** Set a git-state stub (HEAD + cache dir) for the next runs (tests). `null` clears it. */
 export function setPlanGitStateFn(fn: GitStateFn | null): void {
   _gitStateOverride = fn;
+}
+
+/** Whether a caller supplied explicit cache state instead of the real lookup. */
+export function planGitStateOverrideActive(): boolean {
+  return _gitStateOverride !== null;
 }
 
 /**
@@ -224,7 +234,7 @@ export async function resolvePlanGitState(
   if (process.env.PI_ENSEMBLE_PLAN_CACHE === "0") return undefined;
   if (base.baseSha === undefined) {
     trace(
-      `plan-investigation-cache: no origin key (${base.baseFallback ?? "no origin/HEAD"}) — cache skipped for this run`,
+      `plan-investigation-cache: no origin key (${base.baseResolutionReason || base.baseFallback || "no origin/HEAD"}) — cache skipped for this run`,
     );
     return undefined;
   }

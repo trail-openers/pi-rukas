@@ -3681,6 +3681,10 @@ If none applies, supply the outcome via the `context` param — a `Done when:` b
 
 A confirm echoed a dry run's `reviewedDigest`, but the reviewed spec could not be filed verbatim — the reason is in the result (the dry run expired, origin/<default> moved, or no cached dry run was found, e.g. in a fresh clone). The full pipeline re-ran and drafted different bytes, so nothing was filed: the confirmation covered the reviewed spec, not the new one. Show the new spec and confirm with the new `reviewedDigest` — read from the dry run's **delivered report**, which is where it actually arrives since #1044 (a confirm launched off a launch notice's placeholder digests nothing). For long gaps between dry run and confirm, set `PI_ENSEMBLE_PLAN_CACHE_TTL_MS` (`0` = no expiry); for a fresh clone per turn, set `PI_ENSEMBLE_PLAN_CACHE_DIR` to a directory outside the clone; a confirm then files verbatim as long as origin/<default> has not moved since the dry run ([#1224](https://github.com/trail-openers/pi-rukas/issues/1224)).
 
+### "PLAN NOT FILED — the plan base did not resolve"
+
+A reviewed confirm could not key its plan cache because `origin/<default>` did not resolve. The driver returns before inventory or drafting: nothing was re-drafted and nothing was filed. The result names the repository cwd, the git argv, the probe exit status and bounded stdout/stderr, then asks you to make `origin/<default>` resolvable (for example `git remote set-head origin --auto`) and re-call with the same `reviewedDigest`. `PI_ENSEMBLE_PLAN_BASE_PROBE=0` restores the legacy single-probe fallback and confirm-miss text; `PI_ENSEMBLE_PLAN_CACHE=0` also keeps the confirm on its existing path.
+
 ### Chore/spike tickets skip the adversarial gap gate
 
 By design (no env knob): chore/spike are low-blast-radius and deterministic validation is their gate. The old `PI_ENSEMBLE_PLAN_GAP_GATE` variable is deleted and inert. Bug/feature/epic always run the gate; its round 2 (fires only on CRITICAL) is a scoped verification of the carried resolutions, not a second full review — multi-round full re-review of the same artifact measurably adds false positives (arXiv:2603.16244).

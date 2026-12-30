@@ -16,13 +16,48 @@ import { randomBytes } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
+import {
+  type GitProbe,
+  boundGitOutput,
+  gitProbeDetail,
+  planBaseProbeEnabled,
+  probePlanBranch,
+} from "./plan-base-probe.ts";
 import { trace } from "./trace.ts";
 
 const execFileP = promisify(execFile);
 
-const git = async (cwd: string, args: string[], timeout = 60_000): Promise<string> => {
-  const { stdout } = await execFileP("git", ["-C", cwd, ...args], { timeout });
-  return stdout.trim();
+const git = async (cwd: string, args: string[], timeout = 60_000): Promise<GitProbe> => {
+  const argv = ["-C", cwd, ...args];
+  const base = { cwd, args, argv, stdout: "", stderr: "", code: 0 as unknown };
+  try {
+    const { stdout, stderr } = await execFileP("git", argv, { timeout });
+    return { ...base, stdout, stderr: boundGitOutput(stderr) };
+  } catch (err) {
+    const e = err as {
+      stdout?: unknown;
+      stderr?: unknown;
+      code?: unknown;
+      killed?: unknown;
+      signal?: unknown;
+    };
+    return {
+      ...base,
+      stdout: typeof e.stdout === "string" ? e.stdout : "",
+      stderr: boundGitOutput(typeof e.stderr === "string" ? e.stderr : ""),
+      code: e.code,
+      killed: e.killed === true,
+      signal: e.signal,
+      error: err,
+    };
+  }
+};
+
+/** The legacy callers still want only trimmed stdout and the original rejection. */
+const gitText = async (cwd: string, args: string[], timeout = 60_000): Promise<string> => {
+  const result = await git(cwd, args, timeout);
+  if (result.error) throw result.error;
+  return result.stdout.trim();
 };
 
 /** git's stderr when the process left some, else the error's message. */
@@ -35,12 +70,12 @@ function stderrOf(err: unknown): string {
 
 /** The first non-empty line of git's stderr: the reason, not the "Command failed" header. */
 function firstLine(err: unknown): string {
-  return (
+  const line =
     stderrOf(err)
       .split("\n")
       .map((l) => l.trim())
-      .find((l) => l.length > 0) ?? "unknown error"
-  );
+      .find((l) => l.length > 0) ?? "unknown error";
+  return planBaseProbeEnabled() ? boundGitOutput(line) : line;
 }
 
 /**
@@ -68,28 +103,37 @@ export interface PlanBase {
   baseSha?: string;
   /** Why the run reads the local checkout after a failed fetch or base tree (disclosed). */
   baseFallback?: string;
+  /** True when origin/<default> could not be resolved to a commit, including fetch/read failures. */
+  baseResolutionFailed?: boolean;
+  /** Diagnostic probe evidence for a confirm that cannot key the plan cache. */
+  baseResolutionReason?: string;
   /** Remove this run's base tree. Never throws. */
   release(): Promise<void>;
 }
 
 /**
- * Why a default-branch name may not reach git, or undefined when it may. git
- * exiting non-zero is a rejection of the name; any other failure (a spawn error,
- * a timeout) is a failed check, reported as such rather than as a bad name.
+ * Why a default-branch name may not reach git, or undefined when it may. In the
+ * legacy path, git exiting non-zero is a rejection of the name; a spawn error or
+ * timeout is a failed check. The probe path reports either kind of failed check
+ * with its command evidence rather than mislabelling a valid name.
  */
 export async function branchNameProblem(
   repoRoot: string,
   name: string,
 ): Promise<string | undefined> {
   const notUsable = `default branch name ${JSON.stringify(name)} is not a usable branch name`;
-  if (!name || name.startsWith("-")) return notUsable;
-  try {
-    await git(repoRoot, ["check-ref-format", "--branch", name], 10_000);
-    return undefined;
-  } catch (err) {
-    if (typeof (err as { code?: unknown }).code === "number") return notUsable;
-    return `branch-name check failed (${firstLine(err)})`;
-  }
+  const probe = planBaseProbeEnabled();
+  const invalid = !name || name.startsWith("-") || (probe && name === "origin");
+  if (invalid && !probe) return notUsable;
+  const result = await git(repoRoot, ["check-ref-format", "--branch", name], 10_000);
+  const detail = gitProbeDetail(result);
+  if (invalid) return `${notUsable} (${detail})`;
+  if (!result.error && result.code === 0) return undefined;
+  // An obviously invalid ref keeps the legacy bad-name arm; a failed check for
+  // an otherwise valid name must carry the probe evidence instead.
+  if (probe && !name.includes("..")) return `branch-name check failed (${detail})`;
+  if (typeof result.code === "number") return probe ? `${notUsable} (${detail})` : notUsable;
+  return `branch-name check failed (${probe ? detail : firstLine(result.error)})`;
 }
 
 /**
@@ -110,9 +154,9 @@ async function sweepStaleBases(repoRoot: string, baseRoot: string, keep: string)
 
 /** Remove one base worktree and its directory. Best-effort: never throws. */
 async function removeBaseTree(repoRoot: string, dir: string): Promise<void> {
-  await git(repoRoot, ["worktree", "remove", "--force", dir], 60_000).catch(() => undefined);
+  await gitText(repoRoot, ["worktree", "remove", "--force", dir], 60_000).catch(() => undefined);
   await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined);
-  await git(repoRoot, ["worktree", "prune"], 10_000).catch(() => undefined);
+  await gitText(repoRoot, ["worktree", "prune"], 10_000).catch(() => undefined);
 }
 
 /** Run `fn` with this run's base, releasing the base tree however `fn` ends. */
@@ -139,54 +183,75 @@ export async function openPlanBase(repoRoot: string): Promise<PlanBase> {
     ...(baseFallback ? { baseFallback } : {}),
     release: async () => undefined,
   });
+  const unresolved = (baseFallback: string, baseResolutionReason = baseFallback): PlanBase => ({
+    ...local(baseFallback),
+    ...(planBaseProbeEnabled() ? { baseResolutionFailed: true, baseResolutionReason } : {}),
+  });
   // PI_ENSEMBLE_PLAN_CACHE=0 (verify-loop): no origin lookup, no fetch, no tree.
   if (process.env.PI_ENSEMBLE_PLAN_CACHE === "0") return local();
 
   let branch: string;
-  try {
-    const ref = await git(
-      repoRoot,
-      ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
-      10_000,
-    );
-    branch = ref.replace(/^origin\//, "");
-  } catch (err) {
-    const reason = refNotFound(err)
-      ? "origin/HEAD is not set; investigators read the local checkout"
-      : `could not read origin/HEAD: ${firstLine(err)}`;
-    trace(`plan-base-tree: ${reason} — reading the checkout`);
-    return local(reason);
-  }
-  const problem = await branchNameProblem(repoRoot, branch);
-  if (problem) {
-    trace(`plan-base-tree: ${problem} — reading the checkout`);
-    return local(problem);
+  if (planBaseProbeEnabled()) {
+    const resolved = await probePlanBranch(repoRoot, git);
+    if (!resolved.branch) {
+      trace(`plan-base-tree: ${resolved.detail} — reading the checkout`);
+      return unresolved(resolved.reason, resolved.detail);
+    }
+    branch = resolved.branch;
+  } else {
+    try {
+      const ref = await gitText(
+        repoRoot,
+        ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
+        10_000,
+      );
+      branch = ref.replace(/^origin\//, "");
+    } catch (err) {
+      const reason = refNotFound(err)
+        ? "origin/HEAD is not set; investigators read the local checkout"
+        : `could not read origin/HEAD: ${firstLine(err)}`;
+      trace(`plan-base-tree: ${reason} — reading the checkout`);
+      return local(reason);
+    }
+    const problem = await branchNameProblem(repoRoot, branch);
+    if (problem) {
+      trace(`plan-base-tree: ${problem} — reading the checkout`);
+      return local(problem);
+    }
   }
 
-  try {
-    await git(repoRoot, ["fetch", "--quiet", "origin", "--end-of-options", branch], 120_000);
-  } catch (err) {
-    const reason = `fetch origin ${branch} failed (${firstLine(err)})`;
-    trace(`plan-base-tree: ${reason} — reading the checkout`);
-    return local(reason);
+  const fetched = await git(
+    repoRoot,
+    ["fetch", "--quiet", "origin", "--end-of-options", branch],
+    120_000,
+  );
+  if (fetched.error) {
+    const reason = `fetch origin ${branch} failed (${firstLine(fetched.error)})`;
+    const detail = planBaseProbeEnabled()
+      ? `fetch origin ${branch} failed (${gitProbeDetail(fetched)})`
+      : reason;
+    trace(`plan-base-tree: ${detail} — reading the checkout`);
+    return unresolved(reason, detail);
   }
 
-  let sha: string;
-  try {
-    sha = await git(
-      repoRoot,
-      ["rev-parse", "--verify", `refs/remotes/origin/${branch}^{commit}`],
-      10_000,
-    );
-  } catch (err) {
-    const reason = `origin/${branch} does not resolve after the fetch (${firstLine(err)})`;
-    trace(`plan-base-tree: ${reason} — reading the checkout`);
-    return local(reason);
+  const shaResult = await git(
+    repoRoot,
+    ["rev-parse", "--verify", `refs/remotes/origin/${branch}^{commit}`],
+    10_000,
+  );
+  if (shaResult.error) {
+    const reason = `origin/${branch} does not resolve after the fetch (${firstLine(shaResult.error)})`;
+    const detail = planBaseProbeEnabled()
+      ? `origin/${branch} does not resolve after the fetch (${gitProbeDetail(shaResult)})`
+      : reason;
+    trace(`plan-base-tree: ${detail} — reading the checkout`);
+    return unresolved(reason, detail);
   }
+  const sha = shaResult.stdout.trim();
 
   let dir = "";
   try {
-    const commonDir = await git(
+    const commonDir = await gitText(
       repoRoot,
       ["rev-parse", "--path-format=absolute", "--git-common-dir"],
       10_000,
@@ -194,10 +259,10 @@ export async function openPlanBase(repoRoot: string): Promise<PlanBase> {
     const baseRoot = path.join(commonDir, "pi-plan-base");
     await fs.mkdir(baseRoot, { recursive: true });
     // Registrations left by a run whose directory is already gone.
-    await git(repoRoot, ["worktree", "prune"], 10_000).catch(() => undefined);
+    await gitText(repoRoot, ["worktree", "prune"], 10_000).catch(() => undefined);
     dir = path.join(baseRoot, randomBytes(8).toString("hex"));
     await sweepStaleBases(repoRoot, baseRoot, dir);
-    await git(repoRoot, ["worktree", "add", "--detach", dir, sha], 120_000);
+    await gitText(repoRoot, ["worktree", "add", "--detach", dir, sha], 120_000);
   } catch (err) {
     if (dir) await removeBaseTree(repoRoot, dir);
     const reason = `base tree at ${sha.slice(0, 12)} could not be created (${firstLine(err)})`;

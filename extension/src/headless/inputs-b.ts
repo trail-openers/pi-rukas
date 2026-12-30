@@ -229,6 +229,7 @@ export const HEADLESS_INPUTS_B: readonly HostInput[] = [
   dir("PERM_SOCKET", null, "internal"),
   dir("PI_BIN", null),
   dir("PI_PROMPTS_DIR", null),
+  flag("PLAN_BASE_PROBE", true),
   // #2940 — the most UTF-8 BYTES a plan filing puts in an issue DESCRIPTION. The
   // transport budget (the forge, or a proxy in front of one) rather than the
   // forge's field limit: the character-counted gate stays what guards that, and

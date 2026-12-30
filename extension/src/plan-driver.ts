@@ -28,7 +28,7 @@ import { dispatchCore } from "./dispatch.ts";
 import { type PlanBase, withPlanBase } from "./plan-base-tree.ts";
 import { confirmVerbatim, heldForReview, settlePlanCache } from "./plan-confirm.ts";
 import { codeIdentifiersIn, mechanicalInventory } from "./plan-draft.ts";
-import { cacheLineage, openRunCache } from "./plan-driver-cache.ts";
+import { cacheLineage, openRunCache, runPlanBase } from "./plan-driver-cache.ts";
 import { cancelledResult } from "./plan-driver-cancel.ts";
 import { assembleFinalBody, proseRefusedHalt } from "./plan-driver-final-body.ts";
 import { gapGateApplies, phase4GapGate } from "./plan-driver-gate.ts";
@@ -113,7 +113,7 @@ export async function runPlanPipeline(
   const root = opts.target?.repoRoot ?? repoRoot;
   // #1132: one origin fetch per run; the base tree is removed when the run ends.
   return withPlanBase(root, async (base) => {
-    const result = await runPipelineOn(pi, input, root, base, opts);
+    const result = await runPlanBase(runPipelineOn, pi, input, root, base, opts);
     return base.baseFallback ? { ...result, baseFallback: base.baseFallback } : result;
   });
 }

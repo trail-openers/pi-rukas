@@ -1,3 +1,4 @@
+import { planBaseProbeEnabled } from "./plan-base-probe.ts";
 import type { PlanBase } from "./plan-base-tree.ts";
 /**
  * plan-driver-cache — the cache half of one /plan run (#1043, #1132, #1854).
@@ -21,14 +22,23 @@ import type { PlanBase } from "./plan-base-tree.ts";
  * dry run is both the reader of the last run's findings and the writer of the
  * next one's verdict.
  */
+import { buildPlanResult } from "./plan-driver-halt.ts";
 import {
   type CacheInputs,
   type PlanGitState,
   dropInvestigationCache,
+  planGitStateOverrideActive,
   readSettledGaps,
   resolvePlanGitState,
 } from "./plan-investigation-cache.ts";
-import type { PlanDriverInput, PlanGap, PlanType } from "./plan-types.ts";
+import {
+  type PlanDriverInput,
+  type PlanGap,
+  type PlanResult,
+  type PlanType,
+  classifyPlanType,
+  planTitle,
+} from "./plan-types.ts";
 
 /** What names one plan, everything except the base SHA. */
 export interface CacheLineageArgs {
@@ -111,4 +121,43 @@ export async function openRunCache(
   const settled = await readSettledGaps(git.cacheDir, inputs);
   if (dropForDryRun) await dropInvestigationCache(git.cacheDir, inputs);
   return { git, inputs, settled };
+}
+
+/** Run the pipeline, or stop a digest confirm before any phase when its base is unresolved. */
+export async function runPlanBase<Pi, Opts>(
+  run: (
+    pi: Pi,
+    input: PlanDriverInput,
+    repoRoot: string,
+    base: PlanBase,
+    opts: Opts,
+  ) => Promise<PlanResult>,
+  pi: Pi,
+  input: PlanDriverInput,
+  repoRoot: string,
+  base: PlanBase,
+  opts: Opts,
+): Promise<PlanResult> {
+  if (
+    input.reviewedDigest !== undefined &&
+    !input.dryRun &&
+    base.baseResolutionFailed &&
+    planBaseProbeEnabled() &&
+    process.env.PI_ENSEMBLE_PLAN_CACHE !== "0" &&
+    !planGitStateOverrideActive()
+  ) {
+    const reason =
+      base.baseResolutionReason || base.baseFallback || "origin/<default> could not be resolved";
+    const type = classifyPlanType(input.descriptor, input.type);
+    return buildPlanResult({
+      type,
+      title: planTitle(input.descriptor, type, input.title),
+      spec: `(not filed — the plan base did not resolve: ${reason})`,
+      gaps: [],
+      priorContext: [],
+      planBaseUnresolved: { reason },
+      timings: [],
+    });
+  }
+  return run(pi, input, repoRoot, base, opts);
 }
