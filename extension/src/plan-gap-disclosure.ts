@@ -5,17 +5,12 @@
  * AGENTS.md §12). Importers take these names from this module; plan-gaps.ts
  * does not re-export them.
  */
-import {
-  OPEN_POINTS_HEADING,
-  OPEN_POINTS_INTRO,
-  withLineAboveOpenPoints,
-} from "./open-points-contract.ts";
+import { OPEN_POINTS_HEADING, OPEN_POINTS_INTRO } from "./open-points-contract.ts";
+import { DEFAULT_PLAN_LAYOUT, joinSections } from "./plan-body-layout.ts";
 import { duplicateExclusionSection } from "./plan-duplicate-disclosure.ts";
 import { GAP_RESOLUTION_PLACEHOLDER } from "./plan-gap-parse.ts";
 import { planImageLinksSection } from "./plan-images.ts";
 import type { DuplicateRisk } from "./plan-investigate.ts";
-import { PI_SPEC_OMISSION_PREFIX, placePiSpecSection } from "./plan-pi-spec.ts";
-import { provenanceLineOf, withProvenance } from "./plan-provenance.ts";
 import type { PlanDriverInput, PlanGap, PlanType } from "./plan-types.ts";
 import type { IssueImage } from "./work-driver-issue-images.ts";
 
@@ -104,15 +99,25 @@ export function filedBodyOf(
   baseFallback: string | undefined,
   duplicateExclusion = "",
 ): string {
-  return [
+  return joinSections([
     body,
+    ...disclosureSections(residual, openPoints, baseFallback, duplicateExclusion),
+  ]);
+}
+
+/** The disclosure sections in filing order; "" for one that does not apply. */
+function disclosureSections(
+  residual: PlanGap[],
+  openPoints: PlanGap[],
+  baseFallback: string | undefined,
+  duplicateExclusion: string,
+): string[] {
+  return [
     residual.length > 0 ? residualGapsSection(residual) : "",
     openPointsSection(openPoints),
     baseFallbackSection(baseFallback),
     duplicateExclusion,
-  ]
-    .filter(Boolean)
-    .join("\n\n");
+  ];
 }
 
 /**
@@ -146,11 +151,12 @@ export function settledGapsSection(settled: PlanGap[]): string {
  * then the image links, then the caller's provenance wrapped around the whole.
  *
  * #1856 — one home so the duplicate-candidate disclosure cannot be appended at
- * one call site and forgotten at another: `filedBodyOf` receives it already
- * rendered (it describes the investigation barrier's verdict, not gap data), and
- * this is the only site that renders it. The pre-#1856 driver built these same
- * three calls inline; moving them here is the size-cap seam (AGENTS.md §12),
- * with the ordering preserved exactly.
+ * one call site and forgotten at another: this is the only site that renders it
+ * (it describes the investigation barrier's verdict, not gap data).
+ *
+ * The parts are rendered here and arranged by `DEFAULT_PLAN_LAYOUT`
+ * (plan-body-layout.ts), which owns the order, the `pi-spec v1` block's
+ * placement and the provenance wrapper.
  */
 export function finalDraftBody(
   body: string,
@@ -169,68 +175,16 @@ export function finalDraftBody(
   // site byte-identical.
   piSpec?: { type: PlanType; title: string },
 ): string {
-  // #1883: the block is placed HERE — after every drafted section, every
-  // disclosure and the image links, and immediately before `withProvenance`
-  // wraps the provenance marker — because this is the ONE home for the filed
-  // body: the compaction fitter and every section renderer run long before it,
-  // so nothing can trim the block once it is here. `codeAppendReservation`
-  // (plan-driver-phase3.ts) is what paid for its width out of the body budget
-  // BEFORE drafting ran, the same way it reserves the marker — that is the whole
-  // of the budget story: the block is invisible to compaction because it is
-  // written after compaction, and it is guaranteed to fit because its width was
-  // subtracted from the budget first.
-  //
-  // It is placed at the TOP of that assembled body (above every drafted section,
-  // so prose below cannot open a fence that swallows it), and read back before it
-  // is trusted.
-  const assembled =
-    filedBodyOf(
-      body,
+  return DEFAULT_PLAN_LAYOUT({
+    drafted: body,
+    disclosures: disclosureSections(
       residual,
       openPoints,
       baseFallback,
       duplicateExclusionSection(duplicate.risk, duplicate.sourceIssue),
-    ) + planImageLinksSection(images);
-  // The placer is called with the provenance line (or nothing) and the wrapper is
-  // applied by the SAME branch, so the two never disagree about who prepends the
-  // italic line: `withProvenance` prepends it unconditionally, and the placer's
-  // `trimStart` would eat the copy it prepends — leaving it doubled — unless the
-  // placer is told the line is coming. Handed in, the placer emits it once and the
-  // wrapper leaves it. Either way the line is FIRST and the HTML marker LAST.
-  if (piSpec === undefined) {
-    // An absent piSpec is a call site that has not been updated: the pre-#1883
-    // shape, so the wrapper runs exactly as it always did — no block, no line,
-    // body byte-identical.
-    return withProvenance(assembled, provenance);
-  }
-  const { type, title } = piSpec;
-  const placed = provenance
-    ? placePiSpecSection(assembled, type, title, provenanceLineOf(provenance))
-    : placePiSpecSection(assembled, type, title);
-  if (placed.omitted === undefined) {
-    // The placer wrote the block at the top. When there is no provenance its body
-    // IS the filing. When there is provenance, the placer also emitted the italic
-    // line — so the body it returned has that line as its FIRST line and the
-    // `withProvenance` wrapper below would prepend a SECOND copy. The wrapper is
-    // therefore run on the body WITHOUT the placer's copy: it re-adds the identical
-    // line first and appends the marker last, so both of its own rules still hold
-    // (the italic line first, the marker last, and `provenanceReservation` remains
-    // the only width story) while the placer's `trimStart` rule is preserved.
-    if (!provenance) return placed.body;
-    return withProvenance(placed.body.slice(provenanceLineOf(provenance).length + 2), provenance);
-  }
-  // Nothing to contract (an epic, a spike, no criteria), a block over its ceiling,
-  // or a failed read-back. The placer returned the body unchanged in the first two
-  // cases and with the disclosure line already on it in the last, so the wrapper
-  // only adds the two lines — except that an EMPTY title (present but blank) is a
-  // real failure to contract and must be disclosed, as a spec whose `problem` is
-  // empty would not parse.
-  const disclosed =
-    title.trim() === "" && !placed.body.includes(PI_SPEC_OMISSION_PREFIX)
-      ? withLineAboveOpenPoints(
-          placed.body,
-          `${PI_SPEC_OMISSION_PREFIX} no issue title to state the problem`,
-        )
-      : placed.body;
-  return withProvenance(disclosed, provenance);
+    ),
+    images: planImageLinksSection(images),
+    contract: piSpec,
+    provenance,
+  });
 }

@@ -1,0 +1,113 @@
+/**
+ * plan-body-layout — the seam between the parts of a filed plan body and the
+ * layout that arranges them.
+ *
+ * The pipeline builds every part long before the body is filed: the drafted
+ * sections (after the gap-gate write-back, the Open Questions slot and the budget
+ * fitter), the disclosure sections, the image links, the ticket type and title the
+ * `pi-spec v1` block is derived from, and the caller's provenance. A layout is the
+ * one function that turns those parts into the body that is filed or shown, so the
+ * arrangement lives in one place and nothing upstream depends on it.
+ *
+ * `DEFAULT_PLAN_LAYOUT` is the only layout: today's arrangement, byte for byte.
+ * The drafted sections and every disclosure joined by a blank line, the image links
+ * after them, the contract block placed at the TOP and read back, and the
+ * provenance wrapped around the whole (italic line first, marker last).
+ * `test-plan-layout-default.ts` holds it to the bytes the assembly filed before the
+ * seam existed. There is no option to choose another one yet.
+ */
+import { withLineAboveOpenPoints } from "./open-points-contract.ts";
+import { PI_SPEC_OMISSION_PREFIX, placePiSpecSection } from "./plan-pi-spec.ts";
+import { type PlanProvenance, provenanceLineOf, withProvenance } from "./plan-provenance.ts";
+import type { PlanType } from "./plan-types.ts";
+
+/** Everything a layout arranges, each part already rendered by its own owner. */
+export interface PlanBodyParts {
+  /** The drafted sections, after the write-back, the Open Questions slot and the fitter. */
+  drafted: string;
+  /**
+   * The disclosure sections in filing order (residual findings, open points, base
+   * fallback, duplicate exclusions); "" for one that does not apply.
+   */
+  disclosures: string[];
+  /** The image-links section, with its own leading blank lines; "" when none. */
+  images: string;
+  /**
+   * #1883: what the `pi-spec v1` block is derived from. Absent = no block, the
+   * pre-#1883 call shape, which files the body without one.
+   */
+  contract: { type: PlanType; title: string } | undefined;
+  /** The caller's provenance, wrapped around the whole body; absent = none. */
+  provenance: PlanProvenance | undefined;
+}
+
+/** A layout: the parts in, the body to file or show out. */
+export type PlanBodyLayout = (parts: PlanBodyParts) => string;
+
+/** Sections joined by one blank line, the empty ones left out. */
+export function joinSections(sections: string[]): string {
+  return sections.filter(Boolean).join("\n\n");
+}
+
+/** Today's layout of a filed plan body. */
+export const DEFAULT_PLAN_LAYOUT: PlanBodyLayout = (parts) => {
+  const { contract, provenance } = parts;
+  const assembled = joinSections([parts.drafted, ...parts.disclosures]) + parts.images;
+  // #1883: the block is placed HERE — after every drafted section, every
+  // disclosure and the image links, and immediately before `withProvenance`
+  // wraps the provenance marker — because this is the ONE home for the filed
+  // body: the compaction fitter and every section renderer run long before it,
+  // so nothing can trim the block once it is here. `codeAppendReservation`
+  // (plan-driver-phase3.ts) is what paid for its width out of the body budget
+  // BEFORE drafting ran, the same way it reserves the marker — that is the whole
+  // of the budget story: the block is invisible to compaction because it is
+  // written after compaction, and it is guaranteed to fit because its width was
+  // subtracted from the budget first.
+  //
+  // It is placed at the TOP of that assembled body (above every drafted section,
+  // so prose below cannot open a fence that swallows it), and read back before it
+  // is trusted.
+  //
+  // The placer is called with the provenance line (or nothing) and the wrapper is
+  // applied by the SAME branch, so the two never disagree about who prepends the
+  // italic line: `withProvenance` prepends it unconditionally, and the placer's
+  // `trimStart` would eat the copy it prepends — leaving it doubled — unless the
+  // placer is told the line is coming. Handed in, the placer emits it once and the
+  // wrapper leaves it. Either way the line is FIRST and the HTML marker LAST.
+  if (contract === undefined) {
+    // An absent contract is a call site that has not been updated: the pre-#1883
+    // shape, so the wrapper runs exactly as it always did — no block, no line,
+    // body byte-identical.
+    return withProvenance(assembled, provenance);
+  }
+  const { type, title } = contract;
+  const placed = provenance
+    ? placePiSpecSection(assembled, type, title, provenanceLineOf(provenance))
+    : placePiSpecSection(assembled, type, title);
+  if (placed.omitted === undefined) {
+    // The placer wrote the block at the top. When there is no provenance its body
+    // IS the filing. When there is provenance, the placer also emitted the italic
+    // line — so the body it returned has that line as its FIRST line and the
+    // `withProvenance` wrapper below would prepend a SECOND copy. The wrapper is
+    // therefore run on the body WITHOUT the placer's copy: it re-adds the identical
+    // line first and appends the marker last, so both of its own rules still hold
+    // (the italic line first, the marker last, and `provenanceReservation` remains
+    // the only width story) while the placer's `trimStart` rule is preserved.
+    if (!provenance) return placed.body;
+    return withProvenance(placed.body.slice(provenanceLineOf(provenance).length + 2), provenance);
+  }
+  // Nothing to contract (an epic, a spike, no criteria), a block over its ceiling,
+  // or a failed read-back. The placer returned the body unchanged in the first two
+  // cases and with the disclosure line already on it in the last, so the wrapper
+  // only adds the two lines — except that an EMPTY title (present but blank) is a
+  // real failure to contract and must be disclosed, as a spec whose `problem` is
+  // empty would not parse.
+  const disclosed =
+    title.trim() === "" && !placed.body.includes(PI_SPEC_OMISSION_PREFIX)
+      ? withLineAboveOpenPoints(
+          placed.body,
+          `${PI_SPEC_OMISSION_PREFIX} no issue title to state the problem`,
+        )
+      : placed.body;
+  return withProvenance(disclosed, provenance);
+};
