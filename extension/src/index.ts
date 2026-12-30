@@ -5,6 +5,7 @@ import { openAgentListWithReturn } from "./agent-list-nav.ts";
 import { registerAgentsMdTools } from "./agents-md-tool.ts";
 import { setParentExtensionApi } from "./async-jobs-registry.ts";
 import { registerAsyncJobsLifecycle } from "./async-jobs.ts";
+import { readBuildInfo } from "./build-info.ts";
 import { registerCommands, stripPmTools } from "./commands.ts";
 import * as decisionShadow from "./decision-shadow.ts";
 import * as dispatchDeck from "./dispatch-deck.ts";
@@ -32,7 +33,7 @@ import { pruneOldRuns, registerRunsCommand } from "./runs.ts";
 import { registerSandboxFsGuard } from "./sandbox-fs-guard.ts";
 import * as sessionAutosave from "./session-autosave.ts";
 import { armGroupReaper } from "./spawn-kill.ts";
-import { trace } from "./trace.ts";
+import { trace, traceWarn } from "./trace.ts";
 import { registerWorkTools } from "./work-tool.ts";
 import * as workWidget from "./work-widget.ts";
 
@@ -64,6 +65,10 @@ export default async function (pi: ExtensionAPI) {
     trace("extension: subagent mode — permission-guard + sandbox-fs-guard only");
     return;
   }
+  const build = readBuildInfo();
+  traceWarn(
+    `build commit=${build.commit ?? "unknown"} dirty=${build.dirty === null ? "unknown" : String(build.dirty)} version=${build.version}`,
+  );
   // #1260 — a child that leads its own process group is outside the
   // terminal's reach, so reap every live group when this process exits.
   armGroupReaper();

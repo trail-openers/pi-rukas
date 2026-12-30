@@ -10,8 +10,10 @@ import {
   parseMaxMinutes,
   parseMaxTurns,
 } from "./dispatch-budget-params.ts";
+import { dispatchAttribution } from "./dispatch-context.ts";
 import { type RetryNotice, withProviderBackoff } from "./dispatch-retry.ts";
 import { type SteerSource, steerChild } from "./dispatch-steer.ts";
+import { resolveRepoRoot } from "./repo-root.ts";
 import { excludeToolsFor } from "./role-tools.ts";
 import { ROLE_NAMES } from "./roles.ts";
 import type { OnSlowCallback } from "./slow-notice.ts";
@@ -169,6 +171,9 @@ export function dispatchCore(
     processGroup?: boolean;
     /** #1666 — whether this child belongs to a headless /work cycle (see SpawnOptions). */
     workCycleTrust?: boolean;
+    repoRoot?: string;
+    issues?: number[];
+    cycleId?: string | null;
   } = {},
 ): Promise<DispatchResult> {
   const stripped = stripModelOverride(spec);
@@ -221,6 +226,7 @@ export function dispatchCore(
     onSlow,
     work: (signal, hooks) =>
       spawnSpecialist(stripped, {
+        runId,
         signal: opts.signal ? AbortSignal.any([signal, opts.signal]) : signal,
         onProgress: hooks.onProgress,
         onRawEvent: hooks.onRawEvent,
@@ -245,6 +251,7 @@ export function dispatchCore(
         extraArgs: opts.extraArgs,
         processGroup: opts.processGroup,
         workCycleTrust: opts.workCycleTrust,
+        ...dispatchAttribution(opts),
         writeFence: opts.writeFence,
       }),
   });
@@ -320,6 +327,7 @@ export function registerDispatchTools(pi: ExtensionAPI) {
       const treeNote = await prepareDevelopTree(spec.role, spec.cwd);
       // #1015 — the report's git-state line runs here; the child still gets spec unchanged.
       const cwd = spec.cwd ?? process.cwd();
+      const repoRoot = await resolveRepoRoot(ctx?.cwd ?? process.cwd());
       const { jobId } = startJob(pi, {
         label: spec.role,
         role: spec.role,
@@ -342,6 +350,7 @@ export function registerDispatchTools(pi: ExtensionAPI) {
                         steerChild(hooks.jobId, message, source).delivered,
                     }),
                 ...budget,
+                repoRoot,
               }),
             { signal, onRetry: (n) => traceRetry(spec.role, n) },
           ),
@@ -410,6 +419,7 @@ export function registerDispatchTools(pi: ExtensionAPI) {
       }
       // Share a runId so all children in this batch sort together on disk.
       const runId = makeRunId();
+      const repoRoot = await resolveRepoRoot(ctx?.cwd ?? process.cwd());
       const { batchId } = startBatch(pi, {
         batchLabel: "dispatch_parallel",
         members: specs.map((spec, i) => {
@@ -446,6 +456,7 @@ export function registerDispatchTools(pi: ExtensionAPI) {
                             steerChild(hooks.jobId, message, source).delivered,
                         }),
                     ...budget,
+                    repoRoot,
                   }),
                 { signal, onRetry: (n) => traceRetry(displayLabel, n) },
               ),

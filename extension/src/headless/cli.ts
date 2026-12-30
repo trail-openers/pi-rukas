@@ -48,6 +48,7 @@
  * `work-lean` has one of its own (lean-caller-merge.ts).
  */
 
+import { readBuildInfo } from "../build-info.ts";
 import { scrubGitLocation } from "../git-env.ts";
 import { withoutCallerMerge } from "../lean-caller-merge.ts";
 import { resolveRepoRoot } from "../repo-root.ts";
@@ -55,7 +56,6 @@ import { killLiveProcessGroups } from "../spawn-kill.ts";
 import { trace } from "../trace.ts";
 import { releaseHeldIntegrationLocks } from "../work-driver-lock.ts";
 import { runAgentsMdHeadless } from "./agents-md.ts";
-import { readBuildCommit, readBuildVersion } from "./build.ts";
 import { buildCapabilities } from "./capabilities.ts";
 import { EXIT } from "./exit-code.ts";
 import { createVerbHost } from "./host.ts";
@@ -129,8 +129,12 @@ export async function runSubcommand(
   // would put two documents on the host's stream — the property #1863 exists to
   // keep. Every other verb returns a `doc` and stays on this path.
   if (doc === undefined) return exitCode;
-  const build = { buildCommit: readBuildCommit(), buildVersion: readBuildVersion() };
-  process.stdout.write(`${JSON.stringify({ ...build, ...doc })}\n`);
+  const build = readBuildInfo();
+  const buildFields = {
+    buildCommit: build.commit,
+    buildVersion: build.version,
+  };
+  process.stdout.write(`${JSON.stringify({ ...buildFields, ...doc })}\n`);
   return exitCode;
 }
 

@@ -12,6 +12,16 @@
  */
 const RETENTION_DAYS_DEFAULT = 5;
 
+/** Sidecars are metadata for a transcript, never independent runs. */
+export function isTranscriptSidecar(filename: string): boolean {
+  return filename.toLowerCase().endsWith(".meta.json");
+}
+
+/** The metadata path belonging to one transcript path. */
+export function transcriptSidecarPath(transcriptPath: string): string {
+  return `${transcriptPath.replace(/\.json$/i, "")}.meta.json`;
+}
+
 export function transcriptRetentionDays(): number {
   const raw = process.env.PI_ENSEMBLE_TRANSCRIPT_RETENTION_DAYS;
   if (raw !== undefined && raw.trim() !== "") {

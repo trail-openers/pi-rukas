@@ -73,8 +73,8 @@
  */
 
 import { type ChildProcess, spawn } from "node:child_process";
+import { readBuildInfo } from "../build-info.ts";
 import { resourceReport } from "../resource-budget.ts";
-import { readBuildCommit, readBuildVersion } from "./build.ts";
 import { EXIT } from "./exit-code.ts";
 import { projectIssuesFromRecords } from "./lean-crash-projection.ts";
 import {
@@ -318,9 +318,10 @@ export async function superviseWork(opts: SuperviseOptions): Promise<number> {
   const message = `the runner process ${how}; each issue is projected from its state file`;
   const results = await projectFromState(opts.repoRoot, opts.issues);
   if (opts.json) {
+    const build = readBuildInfo();
     const doc = resultDocument(
       { exitCode: EXIT.crash, results, error: { code: "crash", message } },
-      { commit: readBuildCommit(), version: readBuildVersion() },
+      { commit: build.commit, version: build.version },
     );
     write(`${JSON.stringify({ ...doc, resources: resourceReport() })}\n`);
   } else {

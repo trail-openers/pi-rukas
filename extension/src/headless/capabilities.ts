@@ -27,12 +27,12 @@
  * (exit-code.ts, result.ts, ndjson.ts); this module reads whatever they export.
  */
 
-import path from "node:path";
+import { readBuildInfo } from "../build-info.ts";
 import { GATE_SEVERITIES } from "../lean/gate-severities.ts";
 import { type ResourceReport, resourceReport } from "../resource-budget.ts";
 import { strictOptIn } from "../work-cycle-trust.ts";
 import { AGENTS_MD_FLAGS } from "./agents-md.ts";
-import { INSTALL_ROOT, readBuildCommit, readBuildVersion } from "./build.ts";
+import { INSTALL_ROOT } from "./build.ts";
 import { capVocabulary } from "./caps.ts";
 import { EXIT, EXIT_CODE_VERSION } from "./exit-code.ts";
 import { FAILURE_KINDS } from "./failure.ts";
@@ -257,14 +257,15 @@ export function permissionsReport(): PermissionsReport {
 
 /**
  * Build the full capabilities object. No network and no driver; the only
- * process it may start is one `git rev-parse` in pi-rukas's own install root
- * (build.ts), never in the project. `installRoot` is a test seam.
+ * process it may start are git probes in pi-rukas's own install root
+ * (build-info.ts), never in the project. `installRoot` is a test seam.
  */
 export function buildCapabilities(installRoot: string = INSTALL_ROOT): Capabilities {
+  const build = readBuildInfo(installRoot);
   return {
     schemaVersion: CAPABILITIES_VERSION,
-    version: readBuildVersion(path.join(installRoot, "extension", "package.json")),
-    commit: readBuildCommit(installRoot),
+    version: build.version,
+    commit: build.commit,
     contracts: {
       exitCodes: { version: EXIT_CODE_VERSION, values: EXIT },
       resultSchema: {

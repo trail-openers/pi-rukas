@@ -2,7 +2,12 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { PRUNE_MIN_AGE_MS, transcriptRetentionDays } from "./runs-retention.ts";
+import {
+  PRUNE_MIN_AGE_MS,
+  isTranscriptSidecar,
+  transcriptRetentionDays,
+  transcriptSidecarPath,
+} from "./runs-retention.ts";
 import { isPruneCandidate } from "./runs-shared.ts";
 import type { Batch, RunFile } from "./runs-shared.ts";
 import { fmtRelative, fmtSize } from "./runs-shared.ts";
@@ -23,6 +28,7 @@ const ENSEMBLE_DIR_DEFAULT = path.join(os.homedir(), ".pi", "agent", "ensemble-r
 function parseRunFilename(
   filename: string,
 ): Omit<RunFile, "path" | "mtimeMs" | "sizeBytes"> | null {
+  if (isTranscriptSidecar(filename)) return null;
   const base = filename.replace(/\.json$/i, "");
   const parts = base.split("-");
   if (parts.length < 3) return null;
@@ -56,7 +62,7 @@ async function listRunFiles(rootDir: string): Promise<RunFile[]> {
     const entries = await fs.readdir(dir).catch(() => null);
     if (!entries) continue;
     for (const entry of entries) {
-      if (!entry.endsWith(".json")) continue;
+      if (!entry.endsWith(".json") || isTranscriptSidecar(entry)) continue;
       const parsed = parseRunFilename(entry);
       if (!parsed) continue;
       const full = path.join(dir, entry);
@@ -134,13 +140,25 @@ export async function pruneOldRuns(
     }
     let failed = 0;
     for (const c of b.children) {
+      const sidecar = transcriptSidecarPath(c.path);
+      const sidecarStat = await fs.stat(sidecar).catch(() => null);
+      let transcriptDeleted = false;
       try {
         await fs.unlink(c.path);
+        transcriptDeleted = true;
         summary.deletedFiles++;
         summary.bytesFreed += c.sizeBytes;
       } catch {
         // Best effort — ignore unlink races / permissions
         failed++;
+      }
+      if (transcriptDeleted && sidecarStat) {
+        try {
+          await fs.unlink(sidecar);
+          summary.bytesFreed += sidecarStat.size;
+        } catch {
+          failed++;
+        }
       }
     }
     if (failed > 0) summary.failedFiles += failed;

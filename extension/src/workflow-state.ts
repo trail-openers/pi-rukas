@@ -73,6 +73,7 @@ import { randomUUID } from "node:crypto";
 import { renameSync, rmSync, writeFileSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { readBuildInfo } from "./build-info.ts";
 import { type EmitSink, emitPersisted } from "./work-state-emit.ts";
 import type { InterruptReason, WorkStep } from "./workflow-state-events.ts";
 import { WORK_STATE_SCHEMA_VERSION, type WorkState } from "./workflow-state-schema.ts";
@@ -112,6 +113,19 @@ export function workStateDir(repoRoot: string): string {
 /** Resolve the state file path for an issue. */
 export function workStateFile(repoRoot: string, issue: number): string {
   return path.join(workStateDir(repoRoot), `${issue}.json`);
+}
+
+/** Compare durable state while ignoring write timestamps and build-at-claim metadata. */
+export function detectDivergence(memory: WorkState, disk: WorkState): string[] {
+  const excluded = new Set<keyof WorkState>(["updatedAt", "build"]);
+  const keys = new Set<string>([...Object.keys(memory), ...Object.keys(disk)]);
+  const diffs: string[] = [];
+  for (const key of keys) {
+    if (excluded.has(key as keyof WorkState)) continue;
+    const field = key as keyof WorkState;
+    if (JSON.stringify(memory[field]) !== JSON.stringify(disk[field])) diffs.push(field);
+  }
+  return diffs;
 }
 
 /**
@@ -185,7 +199,11 @@ function enqueue<T>(file: string, task: () => Promise<T>): Promise<T> {
  */
 async function writeSnapshot(file: string, state: WorkState, sink?: EmitSink): Promise<WorkState> {
   await fs.mkdir(path.dirname(file), { recursive: true });
-  const next = { ...state, updatedAt: Date.now() };
+  const next = {
+    ...state,
+    build: state.build ?? readBuildInfo(),
+    updatedAt: Date.now(),
+  };
   const tmp = `${file}.${process.pid}.${randomUUID()}.tmp`;
   try {
     await fs.writeFile(tmp, `${JSON.stringify(next, null, 2)}\n`, "utf8");
@@ -232,6 +250,7 @@ export async function persistCycle(
   const signal = ctx.signal;
   const snapshot =
     signal?.aborted === true ? applyInterrupt(state, interruptReasonOf(signal), Date.now()) : state;
+  snapshot.build ??= readBuildInfo();
   await writeState(ctx.repoRoot, snapshot, ctx.emitSink);
   return snapshot;
 }
@@ -330,7 +349,11 @@ export function writeStateSync(repoRoot: string, state: WorkState): void {
   const file = workStateFile(repoRoot, state.issue);
   const tmp = `${file}.${process.pid}.${randomUUID()}.sync.tmp`;
   try {
-    writeFileSync(tmp, `${JSON.stringify({ ...state, updatedAt: Date.now() }, null, 2)}\n`, "utf8");
+    writeFileSync(
+      tmp,
+      `${JSON.stringify({ ...state, build: state.build ?? readBuildInfo(), updatedAt: Date.now() }, null, 2)}\n`,
+      "utf8",
+    );
     renameSync(tmp, file);
   } catch (err) {
     // Best-effort: the original error is rethrown below, which is the one that matters.

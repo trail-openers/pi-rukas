@@ -9,6 +9,7 @@
  * `now`. Handlers are awaited strictly serially; a throw becomes its error outcome in
  * `error-outcome.ts`.
  */
+import { readBuildInfo } from "../build-info.ts";
 import { isFullCommitSha } from "../commit-sha.ts";
 import { EXIT } from "../headless/exit-code.ts";
 import { lowerCallerMerge } from "../lean-caller-merge.ts";
@@ -353,8 +354,9 @@ export async function runLean(opts: RunLeanOpts): Promise<RunLeanResult> {
       deadlineMs: loaded?.deadlineMs,
     };
     let run: LeanRun;
+    // Claim the build before any resume migration or write-ahead can persist.
     if (loaded === undefined) {
-      run = newRun(opts);
+      run = { ...newRun(opts), build: readBuildInfo() };
     } else {
       // Drive from the DERIVED position, never the snapshot.
       const position = verifiedPosition(file, loaded);
@@ -367,6 +369,7 @@ export async function runLean(opts: RunLeanOpts): Promise<RunLeanResult> {
         if (refusal !== undefined) throw new LeanStateError(refusal);
         return { run, code: run.result.code, state: run.state };
       }
+      run = { ...run, build: run.build ?? readBuildInfo() };
       run = lowerCallerMerge(run, opts.seed?.callerMerge, drive.save);
       run = startedCaller(run, opts.seed);
       if (run.state === "land" && !landEarned(run))

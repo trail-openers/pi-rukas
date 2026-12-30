@@ -25,10 +25,15 @@
  * them — and both arms of the same verb must print the same bytes.
  */
 
+import { readBuildInfo } from "../build-info.ts";
 import { type ResourceReport, resourceReport } from "../resource-budget.ts";
-import { readBuildCommit, readBuildVersion } from "./build.ts";
 import { EXIT } from "./exit-code.ts";
 import { RESULT_SCHEMA_VERSION } from "./result.ts";
+
+function buildFields(): { buildCommit: string | null; buildVersion: string } {
+  const build = readBuildInfo();
+  return { buildCommit: build.commit, buildVersion: build.version };
+}
 
 /**
  * The document one refusal for a `work` / `work-lean` run answers with (#2837).
@@ -48,8 +53,7 @@ export function leanRefusalDocument(message: string): {
     exitCode: EXIT.refused,
     doc: {
       schemaVersion: RESULT_SCHEMA_VERSION,
-      buildCommit: readBuildCommit(),
-      buildVersion: readBuildVersion(),
+      ...buildFields(),
       exitCode: EXIT.refused,
       issues: [],
       error: { code: "bad-arguments", message },
@@ -82,8 +86,7 @@ export function leanAnswerDocument(answer: LeanAnswer): Record<string, unknown> 
   const entry = (answer.issues[0] ?? {}) as Record<string, unknown>;
   const doc: Record<string, unknown> = {
     schemaVersion: RESULT_SCHEMA_VERSION,
-    buildCommit: readBuildCommit(),
-    buildVersion: readBuildVersion(),
+    ...buildFields(),
     exitCode: answer.exitCode,
     // An empty `issues[]` stays empty. Filling it from a run that projected no
     // issue would tell a host an engine answered when nothing did — the entries

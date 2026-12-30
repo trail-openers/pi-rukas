@@ -11,6 +11,7 @@
  * of `workflow-state.ts` keep working unchanged.
  */
 
+import { readBuildInfo } from "./build-info.ts";
 import type { WorkEvent } from "./workflow-state-events.ts";
 import { WORK_STATE_SCHEMA_VERSION, type WorkState } from "./workflow-state-schema.ts";
 
@@ -25,6 +26,7 @@ export function initialState(issue: number, now: number = Date.now()): WorkState
     issue,
     startedAt: now,
     updatedAt: now,
+    build: readBuildInfo(),
     pipelineState: {
       currentStep: "explore",
       inFlightJobIds: [],

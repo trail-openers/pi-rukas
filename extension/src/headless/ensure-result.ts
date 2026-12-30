@@ -21,8 +21,8 @@
  * honest code for that. The supervisor's crash/30 classification is untouched.
  */
 
+import { readBuildInfo } from "../build-info.ts";
 import { type ResourceReport, resourceReport } from "../resource-budget.ts";
-import { readBuildCommit, readBuildVersion } from "./build.ts";
 import { EXIT } from "./exit-code.ts";
 import { projectIssuesFromRecords } from "./lean-crash-projection.ts";
 import { ERROR_PREFIX, type IssueResult, SUMMARY_PREFIX, resultDocument } from "./result.ts";
@@ -91,7 +91,7 @@ export async function wedgedRun(
  * `machineLine` is the shared shape — `resources` present or absent — so the
  * degraded fallback below cannot drift from the full one in key order.
  *
- * THROWS. `resourceReport()` reads the live resolvers and `readBuildCommit()`
+ * THROWS. `resourceReport()` reads the live resolvers and `readBuildInfo()`
  * probes a checkout with git. Neither is allowed to take the human summary down
  * with it, which is why every caller of this sits in a `try` (#1866 lens r2).
  */
@@ -103,9 +103,10 @@ function machineLine(
   run: RunOutcome,
   resources: ResourceReport | undefined,
 ): Record<string, unknown> {
+  const build = readBuildInfo();
   const doc = resultDocument(run, {
-    commit: readBuildCommit(),
-    version: readBuildVersion(),
+    commit: build.commit,
+    version: build.version,
   });
   return resources === undefined ? { ...doc } : { ...doc, resources };
 }

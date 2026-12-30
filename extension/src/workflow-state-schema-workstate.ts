@@ -10,6 +10,7 @@
  * for the same 500-line gate and is re-exported from there.
  */
 
+import type { BuildInfo } from "./build-info.ts";
 import type { WorkEvent } from "./workflow-state-events.ts";
 import type { PipelineState, WORK_STATE_SCHEMA_VERSION } from "./workflow-state-schema.ts";
 
@@ -66,6 +67,8 @@ export interface WorkState {
   startedAt: number;
   /** Latest write; for "did the user just nudge this?" UX heuristics. */
   updatedAt: number;
+  /** Build that claimed this cycle; optional for pre-metadata state files. */
+  build?: BuildInfo;
   /**
    * Pointers to other GitHub artefacts (plan issue, parent PR). Reserved for
    * inter-command composition; the v1 driver does not read these.

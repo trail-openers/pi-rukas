@@ -70,13 +70,13 @@ import {
   reconcileObservedCounts,
   transcriptPathFor,
   willRetryAfter,
+  withTranscriptMetadata as withMetadata,
   writeRolePromptFile,
 } from "./spawn-support.ts";
 import { armCapSession, declareKillFlags, traceKillCauses } from "./spawn-watchdog.ts";
 import { attachStdinErrorGuard } from "./stdin-guard.ts";
 import { trace, traceWarn } from "./trace.ts";
 import type { DispatchResult, DispatchSpec } from "./types.ts";
-
 export { buildChildArgs, buildCwdHint, makeRunId };
 
 /**
@@ -98,7 +98,7 @@ export async function spawnSpecialist(
   return runWithReviewerTree(spec, (s) =>
     withSpawnSlot(() =>
       withHostSpawnSlot(
-        () => withOperatorConfigGuard(s.role, () => spawnSpecialistInner(s, opts)),
+        () => withOperatorConfigGuard(s.role, () => withMetadata(s, opts, spawnSpecialistInner)),
         opts.signal,
       ),
     ),
@@ -124,8 +124,8 @@ async function spawnSpecialistInner(
   // Per-child transcript path. Pi will write its native session JSON here.
   // #573 — accept a caller-supplied runId (derived by the driver BEFORE spawn
   // so crash-resume can locate the surviving session file).
-  const runId = opts.runId ?? makeRunId();
-  const transcriptPath = transcriptPathFor(spec.role, runId, opts.seq, opts.tag);
+  const runId = opts.runId ?? spec.runId ?? makeRunId();
+  const { transcriptPath = transcriptPathFor(spec.role, runId, opts.seq, opts.tag) } = opts;
   await fs.mkdir(path.dirname(transcriptPath), { recursive: true });
 
   // Resolve which model this child should run on (spec > lens env > role > global env > Pi default).

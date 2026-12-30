@@ -19,6 +19,7 @@
  * safe to reason about: the engine re-runs exactly that step and no other (see
  * {@link newestDecided}).
  */
+import type { BuildInfo } from "../build-info.ts";
 import { isFullCommitSha } from "../commit-sha.ts";
 import { type CallerMerge, callerMergeField } from "../lean-caller-merge.ts";
 import { callerVerifyField } from "../lean-caller-verify-args.ts";
@@ -128,6 +129,8 @@ export interface LeanRun {
   issue: number;
   /** extension/package.json version, so a state file can be read years later. */
   version: string;
+  /** Build that claimed this run; optional for records written before metadata. */
+  build?: BuildInfo;
   models: Record<string, string>;
   baseSha: string;
   /**
@@ -352,6 +355,7 @@ export function assertRunFile(obj: unknown, file: string): LeanRun {
     schema: SCHEMA_VERSION,
     issue: r.issue as number,
     version: r.version as string,
+    ...(r.build === undefined ? {} : { build: assertBuild(r.build, bad) }),
     models: Object.fromEntries(
       Object.entries(models as Record<string, unknown>).filter(([, v]) => typeof v === "string"),
     ) as Record<string, string>,
@@ -383,6 +387,23 @@ export function assertRunFile(obj: unknown, file: string): LeanRun {
       : typeof r.adopt === "string" && isFullCommitSha(r.adopt)
         ? { adopt: r.adopt }
         : bad("adopt must be a 40-hex commit sha")),
+  };
+}
+
+/** Validate the optional build-attribution object without rejecting old records. */
+function assertBuild(value: unknown, bad: (msg: string) => never): BuildInfo {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    bad("build must be an object");
+  const b = value as Record<string, unknown>;
+  if (typeof b.commit !== "string" && b.commit !== null)
+    bad("build.commit must be a string or null");
+  if (typeof b.dirty !== "boolean" && b.dirty !== null)
+    bad("build.dirty must be a boolean or null");
+  if (typeof b.version !== "string") bad("build.version must be a string");
+  return {
+    commit: b.commit as string | null,
+    dirty: b.dirty as boolean | null,
+    version: b.version,
   };
 }
 

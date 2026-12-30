@@ -157,11 +157,17 @@ export interface SpawnOptions extends WriteFenceOpt {
    * overrides it (spawn-permission.ts).
    */
   workCycleTrust?: boolean;
+  /** Parent-resolved attribution for the transcript sidecar. */
+  repoRoot?: string;
+  issues?: number[];
+  cycleId?: string | null;
   /**
    * Group children from the same dispatch_parallel call under a shared id so
    * their session files sort together on disk.
    */
   runId?: string;
+  /** The single transcript path shared by the parent sidecar and the child. */
+  transcriptPath?: string;
   /** Sequence number within a parallel batch (helps disambiguate identical roles). */
   seq?: number;
   /**

@@ -16,7 +16,7 @@ import type { Writable } from "node:stream";
 import { childCodemodeEnabled } from "./child-codemode.ts";
 import { childGuardsArgs } from "./child-guards.ts";
 import type { ResolvedModelChoice } from "./models.ts";
-import type { PiJsonEvent } from "./pi-event-shapes.ts";
+import type { PiJsonEvent, SpawnOptions } from "./pi-event-shapes.ts";
 import { excludeToolsFor } from "./role-tools.ts";
 import {
   applyUserExtension,
@@ -25,7 +25,8 @@ import {
   piEnsembleExtensionPath,
 } from "./spawn-extension-forward.ts";
 import { traceWarn } from "./trace.ts";
-import type { DispatchUsage } from "./types.ts";
+import { transcriptMetadataFor, writeTranscriptSidecar } from "./transcript-metadata.ts";
+import type { DispatchResult, DispatchSpec, DispatchUsage } from "./types.ts";
 
 // #543 F6 / #952 — the token-budget cap moved to spawn-token-budget.ts
 // (comments verbatim, nothing shortened) to keep this module under the
@@ -238,6 +239,28 @@ export function transcriptPathFor(role: string, runId: string, seq?: number, tag
 
 export function makeRunId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+/** Write the transcript sidecar immediately before the real child spawn. */
+export async function withTranscriptMetadata(
+  spec: DispatchSpec,
+  opts: SpawnOptions,
+  spawn: (spec: DispatchSpec, opts: SpawnOptions) => Promise<DispatchResult>,
+): Promise<DispatchResult> {
+  assertLiveSpawnAllowed(spec.role);
+  const runId = opts.runId ?? spec.runId ?? makeRunId();
+  const transcriptPath = transcriptPathFor(spec.role, runId, opts.seq, opts.tag);
+  const childOpts = { ...opts, runId, transcriptPath };
+  try {
+    await writeTranscriptSidecar(transcriptPath, transcriptMetadataFor(spec, childOpts, runId));
+  } catch (err) {
+    try {
+      traceWarn(`transcript sidecar preparation failed: ${(err as Error).message}`);
+    } catch {
+      // Metadata must never prevent the child from starting.
+    }
+  }
+  return spawn(spec, childOpts);
 }
 
 // getPiInvocation moved to pi-binary-resolve.ts (#1019) — explicit

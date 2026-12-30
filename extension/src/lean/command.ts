@@ -11,6 +11,7 @@
  * the kinds `machine.ts` lists for its state — `test-lean-machine.ts` fails on any pair
  * the table does not cover.
  */
+import { runWithDispatchContext } from "../dispatch-context.ts";
 import { bringsSetup } from "../lean-caller-verify-args.ts";
 import { withCallerCommands } from "../lean-caller-verify-run.ts";
 import { certifiedReview } from "../lean-direct-certificate-read.ts";
@@ -22,7 +23,13 @@ import { type CycleBudgetMs, flagBudgetMs } from "../work-driver-deadline.ts";
 import { handoffChannel } from "../work-driver-handoff-channel.ts";
 import { LeanAdoptRefusal, adoptCheckDeps, adoptPrecheck, adoptSupersedes } from "./adopt.ts";
 import { ciLandHandlers, publishHandler } from "./command-post-publish.ts";
-import { type HandlerCtx, type LeanHandlers, type RunLeanResult, runLean } from "./engine.ts";
+import {
+  type HandlerCtx,
+  type LeanHandlers,
+  type RunLeanOpts,
+  type RunLeanResult,
+  runLean,
+} from "./engine.ts";
 import { fetchIssueBody } from "./io.ts";
 import type { LeanRunOpts } from "./ready-setup.ts";
 import { type ReadyDeps, type ReadyFacts, readyDeps, readyOutcome } from "./ready.ts";
@@ -235,7 +242,7 @@ export async function runWorkLean(
           if (!check.ok) throw new LeanAdoptRefusal(check.kind, check.message);
           return check.head;
         })();
-  const result = await runLean({
+  const runOpts: RunLeanOpts = {
     repoRoot,
     issue,
     handlers: handlersFor(repoRoot, issue, opts, seed),
@@ -263,7 +270,11 @@ export async function runWorkLean(
       (await startsFresh(repoRoot, run, () => fetchIssueBody(repoRoot, issue))) ||
       restartSupersedes(run, restart) ||
       adoptSupersedes(run, adopt),
-  });
+  };
+  const result = await runWithDispatchContext(
+    { repoRoot, issues: [issue], cycleId: `work:${issue}` },
+    () => runLean(runOpts),
+  );
   return { summary: summarize(result, issue), result };
 }
 

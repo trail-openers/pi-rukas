@@ -22,6 +22,7 @@ import os from "node:os";
 import path from "node:path";
 import type { ExtensionUIContext } from "@earendil-works/pi-coding-agent";
 import type { SteerSource } from "./dispatch-steer.ts";
+import { isTranscriptSidecar } from "./runs-retention.ts";
 
 // d2 surface (transcript viewer below) — retained for the /runs
 // finished-run integration (#836); see `openTranscriptViewer`.
@@ -66,7 +67,7 @@ export async function findTranscriptPath(
       continue;
     }
     for (const f of files) {
-      if (!f.endsWith(".json")) continue;
+      if (!f.endsWith(".json") || isTranscriptSidecar(f)) continue;
       if (f.startsWith(`${key}-`)) return path.join(root, date, f);
     }
   }
