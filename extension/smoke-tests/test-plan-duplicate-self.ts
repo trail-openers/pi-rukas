@@ -11,9 +11,9 @@
  *     prior-context entries, so the "PM has already established" block names it
  *     a second time.
  *
- * Both are filtered for THIS child only (angles, gate and drafted body keep the
- * full inventory — naming the planned issue there is useful, not misleading),
- * and the prompt now states the rule. With no source issue everything is
+ * Both are filtered for THIS child; the FILED body's inventory also leaves the
+ * planned issue out (a reader gains nothing from it), while the angles and the
+ * gate keep the full rows. The prompt now states the rule. With no source issue everything is
  * byte-identical to before, which the last block pins exactly.
  */
 
@@ -33,6 +33,16 @@ import {
   runInvestigation,
 } from "../src/plan-investigate.ts";
 import { assemblePriorContext } from "../src/plan-prior-context-assembly.ts";
+import {
+  forgeStub,
+  installCountingDispatch,
+  installForgeStub,
+  installOfflineVipuneStub,
+  mutateEntry,
+  newPlanCache,
+  pipeline,
+  teardownPlanCache,
+} from "./plan-test-stubs.ts";
 
 let exit = 0;
 function assert(cond: boolean, msg: string) {
@@ -84,11 +94,53 @@ const inv: MechanicalInventory = { memory: [], related: RELATED, errors: [] };
     priorContextExcludingSource(prior, undefined) === prior,
     "prior context: no source issue → the SAME array, untouched",
   );
+  const planned = assemblePriorContext("ctx", inv, 1856);
+  const filed = planned.inventoryContext.map((p) => p.source);
+  assert(
+    !filed.some((s) => s.startsWith("issue #1856")),
+    `the FILED-body inventory leaves the planned issue out (got ${filed.join(" | ")})`,
+  );
+  assert(
+    filed.includes("issue #103 (CLOSED)") && filed.includes("context param"),
+    "the FILED-body inventory keeps the other issues and the operator lines",
+  );
+  assert(
+    planned.priorContext.some((p) => p.source === "issue #1856 (OPEN)"),
+    "the child-prompt channel still lists the planned issue",
+  );
   assert(
     assemblePriorContext("ctx", inv).inventoryContext.some(
       (p) => p.source === "issue #1856 (OPEN)",
     ),
-    "the FILED-body inventory still lists the planned issue (only the risk child is filtered)",
+    "no source issue: the FILED-body inventory lists every related issue, as before",
+  );
+}
+
+{
+  // Five rows are cut BEFORE the planned issue leaves the filed body, so the
+  // filed inventory is the child channel minus one row: a sixth row never moves
+  // up into the slot the planned issue left.
+  const six: MechanicalInventory = {
+    memory: [],
+    related: [
+      { number: 1, title: "one", state: "OPEN" },
+      { number: 1856, title: "the planned issue", state: "OPEN" },
+      { number: 3, title: "three", state: "OPEN" },
+      { number: 4, title: "four", state: "OPEN" },
+      { number: 5, title: "five", state: "OPEN" },
+      { number: 6, title: "six", state: "OPEN" },
+    ],
+    errors: [],
+  };
+  const cut = assemblePriorContext(undefined, six, 1856);
+  const filedRows = cut.inventoryContext.map((p) => p.source).join(" | ");
+  assert(
+    filedRows === "issue #1 (OPEN) | issue #3 (OPEN) | issue #4 (OPEN) | issue #5 (OPEN)",
+    `six related rows: the filed body keeps the first five minus the planned issue (got ${filedRows})`,
+  );
+  assert(
+    cut.priorContext.length === 5 && !cut.priorContext.some((p) => p.source === "issue #6 (OPEN)"),
+    "six related rows: the child channel keeps the first five, the planned issue among them",
   );
 }
 
@@ -275,6 +327,43 @@ async function barrierPrompts(sourceIssue?: number): Promise<[string]> {
     noMarker.level === "medium" && noMarker.downgradedFrom === undefined,
     "an absent marker keeps the medium proceed-without-verdict path, never a downgrade",
   );
+}
+
+// ------------------- the driver hands the planned issue to the filed inventory
+
+{
+  // The driver must pass `sourceIssue` into the assembly: the argument is
+  // optional, so dropping it compiles. A dry run caches its inventory, which is
+  // then given the planned issue as a related row. The filing run carries no
+  // reviewed digest, so it reuses that inventory, drafts afresh from it and
+  // files the body these assertions read.
+  process.env.PI_ENSEMBLE_FORGE = "none";
+  installOfflineVipuneStub();
+  installForgeStub();
+  await newPlanCache("plan-inventory-self-");
+  installCountingDispatch("VERDICT: READY");
+  const dry = await pipeline({ dryRun: true, sourceIssue: 1856 });
+  assert(dry.filed === false, "driver: the dry run completes without filing");
+  await mutateEntry((e) => {
+    (e as unknown as { inventory: MechanicalInventory }).inventory = inv;
+  });
+  const filedRun = await pipeline({ sourceIssue: 1856 });
+  const body = forgeStub.created[0]?.body ?? "";
+  const section = body.split("## Prior context inventory")[1]?.split("\n## ")[0] ?? "";
+  assert(
+    filedRun.filed === true && section.includes("issue #103 (CLOSED)"),
+    `driver: the filed body's inventory lists the cached related issues (filed ${filedRun.filed})`,
+  );
+  assert(
+    !section.includes("issue #1856"),
+    "driver: the filed body's inventory leaves the planned issue out",
+  );
+  assert(
+    !filedRun.priorContext.some((p) => p.source.startsWith("issue #1856")) &&
+      filedRun.priorContext.some((p) => p.source === "issue #103 (CLOSED)"),
+    "driver: the result's prior context, shown to the operator, leaves it out too",
+  );
+  await teardownPlanCache();
 }
 
 process.exit(exit);

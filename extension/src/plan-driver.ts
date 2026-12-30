@@ -211,9 +211,10 @@ async function runPipelineOn(
   // parsed it with the same line-index accounting, and it rides INSIDE
   // `directives` to BOTH draft sites (phase3Draft here, the round-2 gate below),
   // so there is no second channel that a round could drop.
-  // #1856: the issue this plan is FOR. Only the risk child's view is filtered
-  // with it (plan-investigate.ts); the angles, gate and body keep every row.
-  const { priorContext, inventoryContext, directives } = assemblePriorContext(context, inv);
+  // #1856: the planned issue leaves the risk child's view and the FILED-body
+  // inventory (the result's and cache's prior context); angles and gate keep it.
+  const assembled = assemblePriorContext(context, inv, input.sourceIssue);
+  const { priorContext, inventoryContext, directives } = assembled;
   if (signal?.aborted)
     return cancelledResult(signal, input, "inventory", priorContext, finishTimings());
 
