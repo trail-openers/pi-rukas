@@ -15,6 +15,7 @@ import { childHandles, registerChildHandle } from "./async-jobs-registry.ts";
 import { setOrchestratorActiveChild } from "./async-jobs.ts";
 import * as dispatchDeck from "./dispatch-deck.ts";
 import { type SteerSource, steerChild } from "./dispatch-steer.ts";
+import type { DirectChildProgress, DirectProgressObserver } from "./lean/direct-progress.ts";
 import type { PiJsonEvent } from "./pi-event-shapes.ts";
 import type { RunningState } from "./progress.ts";
 import { adversarialChildBoundMs, isReviewerRole } from "./review-bounds.ts";
@@ -59,6 +60,7 @@ export type RunPhaseOpts = ReviewerBoundGraceOpt & {
   stallWindowMinutes?: number;
   budgetSignal?: AbortSignal;
   onProgress?: (state: RunningState) => void;
+  progress?: DirectProgressObserver;
 };
 
 /**
@@ -138,6 +140,7 @@ export function makeRunPhase(opts: RunPhaseOpts): RunPhase {
     // only its own keyed entry (a later round's child must survive an earlier
     // round's teardown).
     let keyedChild: import("node:child_process").ChildProcess | undefined;
+    let childProgress: DirectChildProgress | undefined;
     const onLoopAbort = () => kill.abort();
     if (signal.aborted) kill.abort();
     else signal.addEventListener("abort", onLoopAbort, { once: true });
@@ -165,10 +168,11 @@ export function makeRunPhase(opts: RunPhaseOpts): RunPhase {
           killCause: "child-bound",
         };
       }
+      childProgress = opts.progress?.start({ role, tag, runId }, kill.signal);
       return await spawnSpecialist(
         { role, prompt, cwd },
         {
-          signal: kill.signal,
+          signal: childProgress?.signal ?? kill.signal,
           processGroup,
           workCycleTrust,
           runId,
@@ -222,6 +226,7 @@ export function makeRunPhase(opts: RunPhaseOpts): RunPhase {
               }
             : {}),
           onProgress: (state) => {
+            childProgress?.progress(state);
             dispatchDeck.updateEntry(deckKey, state);
             feedSlowProgress(deckKey, state);
             // #1978 — COMPOSED, not substituted: the deck row and the slow-run
@@ -231,6 +236,7 @@ export function makeRunPhase(opts: RunPhaseOpts): RunPhase {
           },
           onRawEvent: stopSlow.onRawEvent ?? slowRaw,
           onStdin: (stdin, child) => {
+            childProgress?.spawn(child);
             // Publish this inner spawn as the orchestrator's active child so
             // PM's peek/steer calls against the orchestrator jobId resolve
             // to this stdin. Updated on each round; cleared in the finally.
@@ -247,6 +253,7 @@ export function makeRunPhase(opts: RunPhaseOpts): RunPhase {
         },
       );
     } finally {
+      childProgress?.finish();
       signal.removeEventListener("abort", onLoopAbort);
       budgetSignal?.removeEventListener("abort", onBudgetAbort);
       stopSlow.stop();

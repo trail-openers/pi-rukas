@@ -9,12 +9,11 @@
  */
 import {
   type OwnerIdentity,
-  formatIdentity,
   judgeOwner,
-  parseIdentity,
-  processAlive,
+  processAliveAndNotZombie,
   selfIdentity,
   startTimeOfPid,
+  validHost,
 } from "../process-liveness.ts";
 import { isLine } from "./state-dispatches.ts";
 import type { LeanRun, LeanState, Outcome } from "./state.ts";
@@ -32,6 +31,9 @@ export interface ChildProgressRecord {
   alive: boolean;
   /** Local child pid, when the spawn seam exposed one. */
   pid?: number;
+  /** Host and pid namespace that make the pid probe meaningful. */
+  host?: string;
+  pidns?: string;
   /** `/proc` start time for `pid`, when it was readable. */
   startTime?: string;
 }
@@ -69,6 +71,13 @@ export function childProgressProblem(value: unknown): string | undefined {
   if (typeof child.alive !== "boolean") return "outcome child.alive must be a boolean";
   if (child.pid !== undefined && !isPid(child.pid))
     return "outcome child.pid must be a positive integer";
+  if (child.host !== undefined && (typeof child.host !== "string" || !validHost(child.host)))
+    return "outcome child.host must be a valid host name";
+  if (
+    child.pidns !== undefined &&
+    (typeof child.pidns !== "string" || (!/^\d+$/.test(child.pidns) && child.pidns !== "-"))
+  )
+    return "outcome child.pidns must be a decimal namespace inode or '-'";
   if (
     child.startTime !== undefined &&
     (typeof child.startTime !== "string" ||
@@ -91,6 +100,8 @@ export function childProgressField(value: unknown): { child?: ChildProgressRecor
       ...(child.stepAttempt === undefined ? {} : { stepAttempt: child.stepAttempt }),
       alive: child.alive,
       ...(child.pid === undefined ? {} : { pid: child.pid }),
+      ...(child.host === undefined ? {} : { host: child.host }),
+      ...(child.pidns === undefined ? {} : { pidns: child.pidns }),
       ...(child.startTime === undefined ? {} : { startTime: child.startTime }),
     },
   };
@@ -117,14 +128,17 @@ export function runOwnerProblem(value: unknown): string | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value))
     return "run owner must be an object";
   const owner = value as Record<string, unknown>;
-  const identity = {
-    host: owner.host,
-    pidns: owner.pidns,
-    pid: owner.pid,
-    startTime: owner.startTime,
-  } as OwnerIdentity;
-  if (parseIdentity(formatIdentity(identity)) === undefined)
-    return "run owner must carry host, pidns, pid and startTime identity fields";
+  const { host, pidns, pid, startTime } = owner;
+  if (
+    typeof host !== "string" ||
+    !validHost(host) ||
+    typeof pidns !== "string" ||
+    (!/^\d+$/.test(pidns) && pidns !== "-") ||
+    !isPid(pid) ||
+    typeof startTime !== "string" ||
+    (!/^\d+$/.test(startTime) && startTime !== "-")
+  )
+    return "run owner must carry host, pidns, pid and startTime identity fields with their declared types";
   if (owner.alive !== undefined && typeof owner.alive !== "boolean")
     return "run owner.alive must be a boolean";
   return undefined;
@@ -155,11 +169,20 @@ function refreshChildFields(fields: ChildFields): ChildFields {
   if (child === undefined) return fields;
   let alive = child.alive;
   if (alive && child.pid !== undefined) {
-    const sameProcess =
-      child.startTime === undefined ||
-      child.startTime === "-" ||
-      startTimeOfPid(child.pid) === child.startTime;
-    alive = processAlive(child.pid) && sameProcess;
+    const self = selfIdentity();
+    const identity: OwnerIdentity = {
+      host: child.host ?? self.host,
+      pidns: child.pidns ?? self.pidns,
+      pid: child.pid,
+      startTime: child.startTime ?? "-",
+    };
+    const knownStart = child.startTime !== undefined && child.startTime !== "-";
+    const verdict = judgeOwner(identity, self);
+    alive =
+      knownStart &&
+      verdict === "alive" &&
+      startTimeOfPid(child.pid) === child.startTime &&
+      processAliveAndNotZombie(child.pid);
   }
   if (alive) {
     if (child.alive && fields.noChildSince === undefined) return fields;
@@ -207,6 +230,64 @@ export function closeDirectChild(
   const child = run.steps.find((s) => s.key === key)?.progress?.child;
   if (child?.alive !== true) return;
   noteProgress({ child: { ...child, alive: false }, noChildSince: now() });
+}
+
+/** The mutable progress writes belonging to one engine step. */
+export interface StepProgress {
+  readonly current: LeanRun;
+  noteProgress(fields: Partial<Outcome>): void;
+  registerProgressClose(close: () => void): void;
+  /** Close a child left by a previous process without ending this visit's progress writes. */
+  closePending(): void;
+  /** Persist the final child state, then invalidate this visit and its late callbacks. */
+  close(): void;
+}
+
+/** Keep step progress writes and their cut invalidation together; the engine only owns routing. */
+export function createStepProgress(
+  initial: LeanRun,
+  key: string,
+  state: LeanState,
+  now: () => number,
+  save: (run: LeanRun) => void,
+): StepProgress {
+  let current = initial;
+  let accepting = true;
+  const closers = new Set<() => void>();
+  const noteProgress = (fields: Partial<Outcome>): void => {
+    if (!accepting) return;
+    current = {
+      ...current,
+      steps: current.steps.map((s) =>
+        s.key === key ? { ...s, progress: { ...s.progress, ...fields } } : s,
+      ),
+    };
+    save(current);
+  };
+  const closePending = (): void => closeDirectChild(current, key, state, now, noteProgress);
+  const registerProgressClose = (close: () => void): void => {
+    if (!accepting) close();
+    else closers.add(close);
+  };
+  const close = (): void => {
+    if (!accepting) return;
+    try {
+      closePending();
+    } finally {
+      accepting = false;
+      for (const close of closers) close();
+      closers.clear();
+    }
+  };
+  return {
+    get current() {
+      return current;
+    },
+    noteProgress,
+    registerProgressClose,
+    closePending,
+    close,
+  };
 }
 
 /** Refresh owner and open-step child liveness without rewriting the record on a read. */

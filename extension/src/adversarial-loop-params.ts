@@ -14,6 +14,7 @@ import type { FixFence } from "./adversarial-fix-guard.ts";
 import type { ReportPolicy } from "./adversarial-policy.ts";
 import type { SiblingScope } from "./adversarial-prompts.ts";
 import type { VerdictReaskFn } from "./adversarial-verdict-reask.ts";
+import type { DirectProgressObserver } from "./lean/direct-progress.ts";
 import type { RunningState } from "./progress.ts";
 import type { OnSlowCallback } from "./slow-notice.ts";
 import type { ExecFn } from "./worktree.ts";
@@ -170,6 +171,8 @@ export type AdversarialLoopParams = ReportPolicy & {
    * child received in `test-adversarial-reviewer-budget.ts`.
    */
   onProgress?: (s: RunningState) => void;
+  /** Durable direct-step child progress, including concurrent reviewer spawns. */
+  progress?: DirectProgressObserver;
   /**
    * The re-ask seam: how a round whose reviewer signed no readable verdict asks
    * its own session for the verdict line. Set ONLY by the offline tests; every

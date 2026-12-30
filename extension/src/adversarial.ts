@@ -258,6 +258,7 @@ export async function runAdversarialLoop(
     ...(params.signal === undefined ? {} : { budgetSignal: params.signal }),
     ...reviewerBoundGrace(params.childBoundGraceMs),
     onProgress: params.onProgress,
+    ...(params.progress === undefined ? {} : { progress: params.progress }),
   });
 
   const firstRound = params.reportRound ?? 1;

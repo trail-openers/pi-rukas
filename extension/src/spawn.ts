@@ -38,8 +38,6 @@ import { capKillAttribution } from "./spawn-caps.ts";
 import { applyChildBound } from "./spawn-child-bound.ts";
 import { buildChildEnv } from "./spawn-child-env.ts";
 import { installExitKillSeam, settleChildExit, startExitWait } from "./spawn-exit-await-session.ts";
-import { parentEndStdin } from "./spawn-stdin-close.ts";
-
 import { discoverPackageExtensions, extensionForwardArgs } from "./spawn-extension-forward.ts";
 import { createInactivityPoll, stallLever } from "./spawn-inactivity-poll.ts";
 import { InFlightTools, attachStdoutLinePump, createStdoutLineHandler } from "./spawn-inflight.ts";
@@ -55,6 +53,7 @@ import {
   createPromptCompletion,
 } from "./spawn-segments.ts";
 import { withSpawnSlot } from "./spawn-semaphore.ts";
+import { parentEndStdin } from "./spawn-stdin-close.ts";
 // The two spawn-level KILLING timers owned by neither the caps session nor the run
 // bound (§12 size cap). A child is ended from outside by four owners: these two,
 // the inactivity poll (spawn-inflight.ts), the caps (spawn-caps.ts), the bound.
@@ -96,15 +95,16 @@ export async function spawnSpecialist(
   // operator-config guard is innermost, inside BOTH holds: a snapshot taken
   // before a queue wait would blame this child for the other's write.
   return runWithReviewerTree(spec, (s) =>
-    withSpawnSlot(() =>
-      withHostSpawnSlot(
-        () => withOperatorConfigGuard(s.role, () => spawnSpecialistInner(s, opts)),
-        opts.signal,
-      ),
+    withSpawnSlot(
+      () =>
+        withHostSpawnSlot(
+          () => withOperatorConfigGuard(s.role, () => spawnSpecialistInner(s, opts)),
+          opts.signal,
+        ),
+      opts.signal,
     ),
   );
 }
-
 async function spawnSpecialistInner(
   spec: DispatchSpec,
   opts: SpawnOptions = {},

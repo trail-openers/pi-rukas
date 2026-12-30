@@ -31,7 +31,7 @@ import { errorOutcome } from "./error-outcome.ts";
 import { refuseLegacyWorkState } from "./legacy-work-state.ts";
 import { acquireLock } from "./lock.ts";
 import { exitCodeFor, hasTransition } from "./machine.ts";
-import { closeDirectChild, withCurrentOwner, writeAheadStep } from "./progress-record.ts";
+import { createStepProgress, withCurrentOwner, writeAheadStep } from "./progress-record.ts";
 import { verifiedPosition } from "./resume.ts";
 import type { SeedFields } from "./run-opts.ts";
 import { progressProblem } from "./state-outcome.ts";
@@ -71,6 +71,8 @@ export interface HandlerCtx {
    * field `OWNER_OF_FIELD` does not give this state. Absent outside the engine.
    */
   noteProgress?: (fields: Partial<Outcome>) => void;
+  /** Internal: invalidate a step's child session when this settlement ends. */
+  registerProgressClose?: (close: () => void) => void;
 }
 
 export type LeanHandler = (ctx: HandlerCtx) => Promise<Outcome>;
@@ -232,23 +234,16 @@ async function settle(
 ): Promise<LeanRun> {
   const handler = opts.handlers[state] as LeanHandler;
   let outcome: Outcome;
-  let current = run;
+  const stepProgress = createStepProgress(run, key, state, now, (saved) => drive.save(saved));
   const noteProgress = (fields: Partial<Outcome>): void => {
     const problem = progressProblem(fields, state);
     if (problem !== undefined) throw new LeanStateError(`${key}: ${problem}`);
-    current = {
-      ...current,
-      steps: current.steps.map((s) =>
-        s.key === key ? { ...s, progress: { ...s.progress, ...fields } } : s,
-      ),
-    };
-    drive.save(current);
+    stepProgress.noteProgress(fields);
   };
-  const closeChild = (): void => closeDirectChild(current, key, state, now, noteProgress);
   // A pending entry belongs to the process that died before it settled. Its old child is not
   // live merely because that process left `alive: true` in the write-ahead record.
   try {
-    closeChild();
+    stepProgress.closePending();
     const settled = await settleHandler(
       state,
       handler,
@@ -261,32 +256,34 @@ async function settle(
         stepKey: key,
         now,
         noteProgress,
+        registerProgressClose: stepProgress.registerProgressClose,
       },
       opts.signal,
       opts.stepKillGraceMs,
     );
-    closeChild();
+    stepProgress.close();
     if (settled === "cut") {
       // The step never answered. Save the log as it stands — the open entry is what makes a
       // resume re-run this one step and nothing else — and stop the run the way the boundary
       // would have, so a kill cannot leave a run registered as running behind a wedged child.
-      drive.save(current);
+      drive.save(stepProgress.current);
       return await stopAtBoundary({
         end: (r, reason) => endRun(drive, r, "handed-back", reason),
         request: reportWriters(drive, opts, now),
-        run: current,
+        run: stepProgress.current,
         stoppedAt: state,
-        cause: killCause(current, state),
+        cause: killCause(stepProgress.current, state),
         reportCause: "job killed",
         now,
       });
     }
     outcome = settled;
   } catch (err) {
-    closeChild();
+    stepProgress.close();
     outcome = errorOutcome(state, err);
   }
   // What the step saved before it decided rides its outcome on every arm, a throw included.
+  const current = stepProgress.current;
   const progress = current.steps.find((s) => s.key === key)?.progress;
   const logged = withOutcome(current, key, { ...progress, ...outcome }, now());
   // `ready`'s verdict also has to land on the RUN, not only its step record:

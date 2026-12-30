@@ -1,6 +1,7 @@
 import path from "node:path";
 import * as dispatchDeck from "./dispatch-deck.ts";
 import { execp } from "./exec.ts";
+import type { DirectProgressObserver } from "./lean/direct-progress.ts";
 import { resolveBudgetKey } from "./lens-budget-key.ts";
 import {
   type LensLedgerOutcome,
@@ -105,6 +106,8 @@ export async function runLensReview(opts: {
   /** #859 — head ref for the tool-computed diff (with base). */
   head?: string;
   signal?: AbortSignal;
+  /** Durable direct-step child progress for the lens fan-out. */
+  progress?: DirectProgressObserver;
   processGroup?: boolean;
   /** #1666 — a headless /work cycle's lens children run under trust. */
   workCycleTrust?: boolean;

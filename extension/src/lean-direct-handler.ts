@@ -35,7 +35,7 @@ import type { BuildExec } from "./lean/build-types.ts";
 import { leanChildOpts } from "./lean/child-opts.ts";
 import { loadWorkConfig, protectedPathsOf } from "./lean/config.ts";
 import type { Budget } from "./lean/config.ts";
-import { wrapDirectDispatch } from "./lean/direct-progress.ts";
+import { createDirectProgress } from "./lean/direct-progress.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
 import { fetchIssueBody } from "./lean/io.ts";
 import { closeVisit, openVisit, restoreWork, saveInterrupted } from "./lean/keep-work.ts";
@@ -93,6 +93,12 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
   );
 
   const notConfigured = isUnprepared(ctx.steps);
+  const progress = createDirectProgress(ctx);
+  const review = deps.review;
+  const reviewWithProgress =
+    review === undefined
+      ? undefined
+      : (request: Parameters<NonNullable<typeof review>>[0]) => review({ ...request, progress });
   const verdict = await runDirectAttempt(
     {
       repoRoot,
@@ -108,11 +114,16 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
       },
     },
     // The issue text: `problem` can be one clipped sentence, and the proof reviewer judges by the whole.
-    { ...deps, dispatch: wrapDirectDispatch(ctx, deps.dispatch), issueBody: body },
+    {
+      ...deps,
+      dispatch: progress.wrap(deps.dispatch),
+      ...(reviewWithProgress === undefined ? {} : { review: reviewWithProgress }),
+      issueBody: body,
+    },
     wt,
     headBefore,
     spec,
-  );
+  ).finally(() => progress.close());
   await closeVisit(deps.exec, wt, issue);
   // Children that could not run are the engine's crash to report, with what was spent on them.
   if (verdict.died !== undefined)

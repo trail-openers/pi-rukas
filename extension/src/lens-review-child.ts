@@ -14,6 +14,7 @@ import type { Writable } from "node:stream";
 import { type ReviewerBoundGraceOpt, reviewerBoundGrace } from "./adversarial-reviewer-grace.ts";
 import { childHandles, registerChildHandle } from "./async-jobs-registry.ts";
 import * as dispatchDeck from "./dispatch-deck.ts";
+import { type DirectProgressObserver, spawnWithDirectProgress } from "./lean/direct-progress.ts";
 import { extractFindings } from "./lens-findings-extract.ts";
 import { isProviderContextLengthFailure } from "./lens-provider-cause.ts";
 import { failedLensRow } from "./lens-review-child-failure.ts";
@@ -32,7 +33,6 @@ import type { SlowWatchInput } from "./slow-notice.ts";
 import { feedSlowProgress, watchSlowDispatch } from "./slow-notice.ts";
 import { lensChildBoundMs } from "./spawn-child-bound.ts";
 import { unregisterKeyedChild } from "./spawn-kill.ts";
-import { spawnSpecialist } from "./spawn.ts";
 import { trace } from "./trace.ts";
 import type { DispatchResult } from "./types.ts";
 import { jitteredMs } from "./work-driver-failure-taxonomy.ts";
@@ -52,6 +52,7 @@ export async function runLensChild(opts: {
     diff: string;
     cwd?: string;
     signal?: AbortSignal;
+    progress?: DirectProgressObserver;
     /** #1024 — headless only: the child leads its own process group. */
     processGroup?: boolean;
     /** #1666 — a headless /work cycle's lens children run under trust. */
@@ -280,8 +281,9 @@ export async function runLensChild(opts: {
         break;
       }
       try {
-        result = await spawnSpecialist(
-          { role: "code-review-specialist", prompt, cwd: runOpts.cwd, lens: lens.name },
+        result = await spawnWithDirectProgress(
+          { observer: runOpts.progress, identity: { role: slowRole, tag, runId } },
+          { role: slowRole, prompt, cwd: runOpts.cwd, lens: lens.name },
           {
             runId,
             tag,

@@ -4,6 +4,7 @@ import { TICKET_REVIEW_ROW_MAX } from "./lean-direct-fields.ts";
 import { closeScratch, openScratch } from "./lean-direct-proof-review-tree.ts";
 import type { BuildExec } from "./lean/build-types.ts";
 import { leanChildOpts } from "./lean/child-opts.ts";
+import type { DirectProgressObserver } from "./lean/direct-progress.ts";
 import type { DispatchUsageRow } from "./lean/step-budget.ts";
 import { dispatchUsageRow } from "./lean/step-budget.ts";
 import { fenceText } from "./lean/text-fence.ts";
@@ -25,6 +26,8 @@ export interface TicketReviewRequest {
   criteria: string;
   context: string;
   childBoundMs?: number;
+  /** Durable child progress for this direct step's reviewer spawns. */
+  progress?: DirectProgressObserver;
 }
 
 export interface TicketReviewRoundResult {
@@ -134,6 +137,7 @@ async function adversarialReviewer(
         {
           reportOnly: true,
           reportVerdict: "terminal",
+          ...(o.progress === undefined ? {} : { progress: o.progress }),
           base: o.base,
           head: o.head,
           workCwd: scratch,
@@ -190,6 +194,7 @@ async function lensReviewer(
     try {
       const summary = await runLensReview({
         cwd: scratch,
+        ...(o.progress === undefined ? {} : { progress: o.progress }),
         ledgerCwd: o.ledgerCwd,
         base: o.base,
         head: o.head,
