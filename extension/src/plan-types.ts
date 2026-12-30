@@ -11,6 +11,7 @@
 import type { FilingFailure } from "./plan-filing.ts";
 import type { GapGateLoopCapReason } from "./plan-gaps.ts";
 import type { PlanProvenance } from "./plan-provenance.ts";
+import type { PlanTemplate } from "./plan-template.ts";
 
 export const PLAN_TYPES = ["bug", "feature", "epic", "chore", "spike"] as const;
 export type PlanType = (typeof PLAN_TYPES)[number];
@@ -258,6 +259,12 @@ export interface PlanDriverInput {
    * budget so compaction cannot trim it.
    */
   provenance?: PlanProvenance;
+  /**
+   * The caller's layout for the filed body (`plan --template`, plan-template.ts),
+   * filled after the pipeline. Its SHA-256 is a digest and cache-lineage term.
+   * Absent = the default layout, byte for byte.
+   */
+  template?: PlanTemplate;
   /** Internal: epic recursion depth. Never agent-settable. */
   depth?: number;
 }

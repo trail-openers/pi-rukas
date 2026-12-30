@@ -9,12 +9,13 @@
  * one function that turns those parts into the body that is filed or shown, so the
  * arrangement lives in one place and nothing upstream depends on it.
  *
- * `DEFAULT_PLAN_LAYOUT` is the only layout: today's arrangement, byte for byte.
- * The drafted sections and every disclosure joined by a blank line, the image links
+ * `DEFAULT_PLAN_LAYOUT` is today's arrangement, byte for byte, and the one used
+ * unless the caller passes a template (`plan --template`, plan-template.ts). The
+ * drafted sections and every disclosure joined by a blank line, the image links
  * after them, the contract block placed at the TOP and read back, and the
  * provenance wrapped around the whole (italic line first, marker last).
  * `test-plan-layout-default.ts` holds it to the bytes the assembly filed before the
- * seam existed. There is no option to choose another one yet.
+ * seam existed.
  */
 import { withLineAboveOpenPoints } from "./open-points-contract.ts";
 import { PI_SPEC_OMISSION_PREFIX, placePiSpecSection } from "./plan-pi-spec.ts";
@@ -96,18 +97,22 @@ export const DEFAULT_PLAN_LAYOUT: PlanBodyLayout = (parts) => {
     if (!provenance) return placed.body;
     return withProvenance(placed.body.slice(provenanceLineOf(provenance).length + 2), provenance);
   }
-  // Nothing to contract (an epic, a spike, no criteria), a block over its ceiling,
-  // or a failed read-back. The placer returned the body unchanged in the first two
-  // cases and with the disclosure line already on it in the last, so the wrapper
-  // only adds the two lines — except that an EMPTY title (present but blank) is a
-  // real failure to contract and must be disclosed, as a spec whose `problem` is
-  // empty would not parse.
-  const disclosed =
-    title.trim() === "" && !placed.body.includes(PI_SPEC_OMISSION_PREFIX)
-      ? withLineAboveOpenPoints(
-          placed.body,
-          `${PI_SPEC_OMISSION_PREFIX} no issue title to state the problem`,
-        )
-      : placed.body;
-  return withProvenance(disclosed, provenance);
+  return withProvenance(disclosedWithoutBlock(placed.body, title), provenance);
 };
+
+/**
+ * The body the placer returned when it wrote no block: nothing to contract (an epic,
+ * a spike, no criteria), a block over its ceiling, or a failed read-back. The placer
+ * returned the body unchanged in the first two cases and with the disclosure line
+ * already on it in the last — except that an EMPTY title (present but blank) is a
+ * real failure to contract and must be disclosed here, as a spec whose `problem` is
+ * empty would not parse.
+ */
+export function disclosedWithoutBlock(body: string, title: string): string {
+  return title.trim() === "" && !body.includes(PI_SPEC_OMISSION_PREFIX)
+    ? withLineAboveOpenPoints(
+        body,
+        `${PI_SPEC_OMISSION_PREFIX} no issue title to state the problem`,
+      )
+    : body;
+}

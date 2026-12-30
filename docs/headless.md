@@ -6,8 +6,8 @@
 pi-rukas-headless work-lean <issue> [--json] [--timeout <minutes>]
 pi-rukas-headless work-lean <issue> [--timeout <minutes>] [--base <branch>] [--spec-intake <require|derive>] [--merge <allowed|never>] [--unprepared <draft|refuse>] [--verify-full <cmd>] [--verify-test <cmd>] [--verify-roster <cmd>] [--test-dir <dir> --test-glob <glob>] [--json]
 pi-rukas-headless work-lean <issue> (--restart | --continue-pr | --adopt <branch-or-commit>) [--json]
-pi-rukas-headless plan <descriptor> (--dry-run | --file) [--type <t>] [--context <text>] [--reviewed-digest <d>] [--issue <n>] [--json]
-pi-rukas-headless plan <descriptor> --start [--type <t>] [--context <text>] [--issue <n>] [--json]
+pi-rukas-headless plan <descriptor> (--dry-run | --file) [--type <t>] [--context <text>] [--reviewed-digest <d>] [--issue <n>] [--template <file>] [--json]
+pi-rukas-headless plan <descriptor> --start [--type <t>] [--context <text>] [--issue <n>] [--template <file>] [--json]
 pi-rukas-headless plan --resume <session> (--answer <file> | --retry | --confirm) [--json]
 pi-rukas-headless research <topic> [--tier quick|standard|deep|adoption] [--context <text>] [--json]
 pi-rukas-headless agents-md <create|update|check> [root] [file] [--deep] [--json]
@@ -88,7 +88,7 @@ A caller that plans without a person at a terminal (#1471) holds the plan as a s
 
 | Run | What it does |
 |---|---|
-| `plan <descriptor> --start [--type <t>] [--context <text>] [--issue <n>]` | Starts a session and runs its first turn. `--issue <n>` says the plan is FOR existing issue `n` (see [Planning a session over an existing issue](#planning-a-session-over-an-existing-issue)). |
+| `plan <descriptor> --start [--type <t>] [--context <text>] [--issue <n>] [--template <file>]` | Starts a session and runs its first turn. `--issue <n>` says the plan is FOR existing issue `n` (see [Planning a session over an existing issue](#planning-a-session-over-an-existing-issue)). `--template <file>` lays the planned body out in the caller's layout; the session keeps the template, so `--resume` takes none (see [A caller's layout for the planned body](#a-callers-layout-for-the-planned-body)). |
 | `plan --resume <session> --answer <file>` | Runs the next turn with the operator's answer, read from `<file>` (at most 20,000 characters). |
 | `plan --resume <session> --retry` | Runs the turn again with no new answer, after a failed one. |
 | `plan --resume <session> --confirm` | Files the plan the last turn showed. Runs no pipeline stage. |
@@ -122,6 +122,25 @@ A caller that plans FROM an existing issue passes `--issue <n>` on `--start` (th
 With the number, the issue `n` and its own `n-k` split children are never duplicate candidates: they are removed from the risk child's inventory and prior-context views, said so in its prompt, and a HIGH verdict that names nothing but them is downgraded to medium by a deterministic post-filter, so the turn drafts instead of halting. A HIGH that names any other issue still halts at 10 — OPEN or CLOSED, whatever the child's prose said about it — and a plan with no `--issue` behaves exactly as before. The session records the number with the session, so `--resume` needs no repetition, and the drafted body carries a `## Duplicate check — excluded candidates` section naming what was suppressed and on what grounds — the operator always sees what the driver decided, never a silent absence.
 
 The number also brings the issue's text. `--issue <n>` on `--start` and on a one-shot `--dry-run`/`--file` reads issue `n`'s body once and plans from it as operator context, ahead of any `--context`, so the sections it already carries — `## Acceptance criteria`, `Done when:`, `## Out of scope` — hold operator authority in the draft, and an issue that states its criteria does not end `draft-invalid`. A session keeps the body it read at `--start`. A body that cannot be read (no forge, or `gh` fails) refuses the run at exit 40 with `error.code: "issue-unreadable"`, before anything is dispatched.
+
+### A caller's layout for the planned body
+
+`plan --template <file>`, on a one-shot run or on `--start`, lays the planned body out in the caller's layout. Check for `--template` among the plan flags of `--capabilities` before passing it. Without it the default layout applies, byte for byte.
+
+The template is markdown with named slots. A slot is `{{name}}` alone on a line, with a blank line above and below. The slots: `summary` (the `## Context & motivation` section), `size` (empty for now), `done_when` (`## Acceptance criteria`), `where` (`## References`), `out_of_scope` (`## Out of scope`), `open_questions` (`## Open Questions`), `contract` (the `## Spec (pi-spec v1)` section, **required**), `original` (empty for now) and `rest` (**required**: every other section the planner writes, in its order, and any named section whose slot the template leaves out). The planner's `> ` notes (the compaction note, the NEVER CLAIM disclosure) go in `rest`, after its sections. A slot with nothing to fill is left out with its line, and a `<details>` fold whose slots are all empty is left out whole. The provenance lines are placed around the whole by the planner: the italic line first and the marker as the last line. The template is filled after the pipeline has drafted and fitted the body, and the `pi-spec v1` block is read back from the final body. When there is no block, the omission line stands in the `contract` slot.
+
+The fitter holds the template's whole text back from the body budget, as it does the provenance lines and the block, so the filled body fits the forge's limit. A body that is still over the filing budget is filed as any body is: as the compact description, in the default shape, with the full body in an overflow comment.
+
+The template is an allow-list. After each CRLF becomes LF, every line must be one of these, or the template is refused (exit 40, `bad-arguments`, nothing planned):
+
+- A slot line: `{{name}}` alone, a known slot, with a blank line (or the template's start or end) right above and below it.
+- A fold line, whole, with no leading whitespace (trailing spaces are ignored), in lower case: `<details>`, or `<details` with the attributes `data-pi="..."` and `data-id="..."` (each at most once, values of `a-z`, `0-9` and `-`) and `>`; `<summary>text</summary>` with no `<` in the text, inside a fold; or `</details>`. Opens and closes balance and nest.
+- A blank line.
+- A plain text line: no `<` anywhere, no slot inside it, and not starting, after up to three spaces, with `>`, `#`, ` ``` `, `~~~`, `-`, `*`, `+`, `=`, `|`, or digits and `.` or `)`; nor with four spaces (indented code).
+
+So the template opens no comment, HTML block, fence, quote, heading, list or table that could hide or swallow the slots below it. A lone CR (markdown reads it as a line break), a BOM, and any control or format character (a tab, a bidi control, a zero-width character) are refused anywhere. The template is also refused when it lacks the `contract` or `rest` slot; names an unknown slot or repeats one; puts a prose slot above `contract` or `original` (the machine parts stand above all prose, and may be folded); has a line that starts as one of the planner's notes (`> Compacted to fit`, `> **NEVER CLAIM filter disclosure**`); or is over 20,000 characters.
+
+The template's SHA-256, over its UTF-8 text with each CRLF as LF (a lone CR is refused, so every line break is LF), is part of the `reviewedDigest`, so `--file --reviewed-digest` with another template does not file the reviewed body.
 
 ## The four contracts
 
@@ -884,7 +903,7 @@ Any other failure in this mode stops on `step-failed:branch` or `step-failed:com
   "verbs": {
     "work": { "flags": ["--base", "--json", "--merge", "--spec-intake", "--restart", "--continue-pr", "--adopt", "--verify-full", "--verify-test", "--verify-roster", "--test-dir", "--test-glob", "--timeout", "--unprepared"] },
     "work-lean": { "flags": ["--base", "--json", "--merge", "--spec-intake", "--restart", "--continue-pr", "--adopt", "--verify-full", "--verify-test", "--verify-roster", "--test-dir", "--test-glob", "--timeout", "--unprepared"] },
-    "plan": { "flags": ["--dry-run", "--file", "--type", "--context", "--reviewed-digest", "--issue", "--json", "--start", "--resume", "--answer", "--retry", "--confirm"] },
+    "plan": { "flags": ["--dry-run", "--file", "--type", "--context", "--reviewed-digest", "--issue", "--template", "--json", "--start", "--resume", "--answer", "--retry", "--confirm"] },
     "research": { "flags": ["--tier", "--context", "--json"] },
     "agents-md": { "flags": ["--deep", "--json"] },
     "lens-review": { "flags": ["--base", "--head", "--since", "--full", "--context", "--pr", "--json"] },

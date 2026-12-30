@@ -239,6 +239,9 @@ export async function finalizeDroppedDisclosure(args: {
   };
 }
 
+/** How the two driver notes below begin: a template routes them to its `rest` slot. */
+export const DRIVER_NOTE_PREFIXES = ["> Compacted to fit", "> **NEVER CLAIM filter disclosure**"];
+
 /**
  * The compaction disclosure line the driver appends after the fitter (#1383).
  * Lives here beside the other dropped-section disclosure text so one module

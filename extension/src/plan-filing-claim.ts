@@ -65,6 +65,12 @@ export interface DigestInputs {
    * terms, so "the session repo" is never confused with "some repo".
    */
   target?: string;
+  /**
+   * The SHA-256 of the caller's template (`plan --template`): the layout is part of
+   * what the operator reviewed, so a filing in another layout must not match.
+   * Absent = the default layout, and the tuple is the one it was before the term.
+   */
+  template?: string;
 }
 
 /**
@@ -102,6 +108,9 @@ function digestTuple(i: DigestInputs): string[] {
     // rather than the two (`undefined` and `""`) `JSON.stringify` would render
     // differently depending on which caller held the field.
     i.target ?? "",
+    // The template's hash, only when there is one: a default-layout digest keeps
+    // its bytes, and a dry run reviewed in a template never matches without it.
+    ...(i.template === undefined ? [] : [`template:${i.template}`]),
   ];
 }
 
@@ -160,6 +169,7 @@ function fileableEntry(
       // #1854: the target the ENTRY recorded — the repository its author saw —
       // never the one this call happens to be running against.
       target: entry.reviewed.target,
+      template: entry.reviewed.template,
     }) === digest
   );
 }

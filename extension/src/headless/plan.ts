@@ -3,7 +3,7 @@
  * the compiled /plan pipeline (runPlanPipeline) on the headless DriverHost.
  *
  *   plan <descriptor> (--dry-run | --file) [--type <t>] [--context <text>]
- *        [--reviewed-digest <d>] [--issue <N>] [--json]
+ *        [--reviewed-digest <d>] [--issue <N>] [--template <file>] [--json]
  *   plan <descriptor> --start … | plan --resume <session> (--answer <file> | --retry | --confirm)
  *
  * The second form is a planning session held over several runs, one turn per
@@ -12,6 +12,11 @@
  * `--dry-run` returns the drafted spec without filing; `--file` files it and
  * the result carries `url`. A `--file` run that echoes a dry run's
  * `reviewedDigest` files that reviewed spec verbatim (plan-confirm.ts).
+ *
+ * `--template <file>` lays the planned body out in the caller's layout
+ * (plan-template.ts: the slots, and the checks that refuse a template, exit 40
+ * `bad-arguments`, before anything is planned). A session keeps the template it
+ * was started with.
  *
  * `--issue <N>` names the existing issue the plan is for. Its body is read once
  * and planned from as operator context, ahead of `--context`, so the sections it
@@ -31,6 +36,7 @@
 import { runPlanPipeline } from "../plan-driver.ts";
 import { getPlanForge, planForgeFor } from "../plan-filing.ts";
 import { precheckDescriptor } from "../plan-precheck.ts";
+import { type PlanTemplate, readPlanTemplate } from "../plan-template.ts";
 import { PLAN_TYPES, type PlanResult, type PlanType, classifyPlanType } from "../plan-types.ts";
 import { EXIT } from "./exit-code.ts";
 import { isSessionId } from "./plan-session.ts";
@@ -50,6 +56,7 @@ export const PLAN_FLAGS = [
   "--context",
   "--reviewed-digest",
   "--issue",
+  "--template",
   "--json",
   "--start",
   "--resume",
@@ -69,6 +76,8 @@ interface PlanArgs {
   reviewedDigest?: string;
   /** #1856: the existing issue this plan is for (see PlanDriverInput.sourceIssue). */
   sourceIssue?: number;
+  /** The caller's template file (`--template`), read and checked before the run. */
+  templateFile?: string;
 }
 
 /**
@@ -91,7 +100,8 @@ export function parseIssueFlag(raw: string | undefined): { value?: number; error
 }
 
 type TurnArgv =
-  | Exclude<TurnArgs, { kind: "answer" }>
+  | (Extract<TurnArgs, { kind: "start" }> & { templateFile?: string })
+  | Exclude<TurnArgs, { kind: "answer" | "start" }>
   | { kind: "answer"; id: string; answerFile: string };
 
 export function parsePlanArgs(
@@ -99,7 +109,15 @@ export function parsePlanArgs(
 ): PlanArgs | { turn: TurnArgv } | { error: string } {
   const p = parseFlags(argv, {
     bool: ["--dry-run", "--file", "--json", "--start", "--retry", "--confirm"],
-    value: ["--type", "--context", "--reviewed-digest", "--issue", "--resume", "--answer"],
+    value: [
+      "--type",
+      "--context",
+      "--reviewed-digest",
+      "--issue",
+      "--template",
+      "--resume",
+      "--answer",
+    ],
   });
   if ("error" in p) return p;
   if (TURN_FLAGS.some((f) => p.bool.has(f) || p.value.has(f))) return parseTurnArgs(p);
@@ -122,6 +140,7 @@ export function parsePlanArgs(
     context: p.value.get("--context"),
     reviewedDigest: p.value.get("--reviewed-digest"),
     sourceIssue: issue.value,
+    templateFile: p.value.get("--template"),
   };
 }
 
@@ -159,6 +178,7 @@ function parseTurnArgs(p: ParsedFlags): { turn: TurnArgv } | { error: string } {
         type: type as PlanType | undefined,
         context: p.value.get("--context"),
         sourceIssue: issue.value,
+        templateFile: p.value.get("--template"),
       },
     };
   }
@@ -169,6 +189,9 @@ function parseTurnArgs(p: ParsedFlags): { turn: TurnArgv } | { error: string } {
   }
   if (p.value.has("--issue")) {
     return { error: "--resume takes no --issue: the session records the issue it plans" };
+  }
+  if (p.value.has("--template")) {
+    return { error: "--resume takes no --template: the session keeps the one it started with" };
   }
   const actions = [answerFile !== undefined, p.bool.has("--retry"), p.bool.has("--confirm")];
   if (actions.filter(Boolean).length !== 1) {
@@ -195,6 +218,16 @@ export function planExit(r: PlanResult, dryRun: boolean): { exitCode: number; st
   if (dryRun) return { exitCode: EXIT.merged, status: "dry-run" };
   if (r.filed) return { exitCode: EXIT.merged, status: "filed" };
   return { exitCode: EXIT.handoff, status: "not-filed" };
+}
+
+/** Read and check the `--template` file into the args; an error when it is refused. */
+async function withTemplate<T extends { templateFile?: string }>(
+  a: T,
+): Promise<(Omit<T, "templateFile"> & { template?: PlanTemplate }) | { error: string }> {
+  const { templateFile, ...rest } = a;
+  if (templateFile === undefined) return rest;
+  const template = await readPlanTemplate(templateFile);
+  return "error" in template ? template : { ...rest, template };
 }
 
 /** Fold the source issue's body into the context, ahead of it; an error when it cannot be read. */
@@ -230,7 +263,9 @@ export async function runPlanVerb(argv: readonly string[], ctx: VerbContext): Pr
   if ("turn" in parsed) {
     const t = parsed.turn;
     if (t.kind === "start") {
-      const start = await withIssueBody(t, ctx.repoRoot);
+      const laid = await withTemplate(t);
+      if ("error" in laid) return badArguments(laid.error);
+      const start = await withIssueBody(laid, ctx.repoRoot);
       return "error" in start ? issueUnreadable(start.error, ctx) : runPlanTurn(start, ctx);
     }
     if (t.kind !== "answer") return runPlanTurn(t, ctx);
@@ -238,7 +273,9 @@ export async function runPlanVerb(argv: readonly string[], ctx: VerbContext): Pr
     if (answer.text === undefined) return badArguments(answer.error ?? "no answer");
     return runPlanTurn({ kind: "answer", id: t.id, answer: answer.text }, ctx);
   }
-  const args = await withIssueBody(parsed, ctx.repoRoot);
+  const laid = await withTemplate(parsed);
+  if ("error" in laid) return badArguments(laid.error);
+  const args = await withIssueBody(laid, ctx.repoRoot);
   if ("error" in args) return issueUnreadable(args.error, ctx);
   ctx.host.sendUserMessage(`plan: ${args.dryRun ? "dry run" : "file"} — ${args.descriptor}`, {
     deliverAs: "steer",
