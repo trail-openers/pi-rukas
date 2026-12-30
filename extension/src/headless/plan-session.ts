@@ -19,6 +19,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import type { FilingFailure } from "../plan-filing.ts";
 import type { PlanProvenance } from "../plan-provenance.ts";
 import type { PlanType } from "../plan-types.ts";
 import { processAlive } from "../process-liveness.ts";
@@ -42,6 +43,7 @@ export type TurnStatus =
   | "shown"
   | "duplicate-risk"
   | "failed"
+  | "already-filed"
   /**
    * #2940: the issue was filed and its full-text comment was not. An issue
    * EXISTS, so this is not `failed` — a caller that retried a failure would file a
@@ -88,7 +90,14 @@ export interface PlanSession {
   shown?: { title: string; spec: string; digest: string; turn: number };
   /** Written before the forge call, so a cut-off filing is looked for, not repeated. */
   filing?: { startedAt: string; digest: string };
-  filed?: { url: string; number?: number; at: string; digest: string };
+  filed?: {
+    url: string;
+    number?: number;
+    at: string;
+    digest: string;
+    failure?: FilingFailure;
+    keptSpec?: string;
+  };
 }
 
 const ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;

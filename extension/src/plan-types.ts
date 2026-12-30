@@ -86,6 +86,8 @@ export interface PlanResult {
   gaps: PlanGap[];
   priorContext: { source: string; fact: string }[];
   filed: boolean;
+  /** The issue already existed for this lineage; no create was attempted. */
+  alreadyFiled?: boolean;
   /**
    * #1541 review (MEDIUM) — set when the run stopped because its async job was
    * aborted (`dispatch_kill`, or session shutdown killing every in-flight job).

@@ -83,9 +83,9 @@ export function withinPlanCacheTtl(ageMs: number): boolean {
 }
 
 /**
- * How long a claim (an in-flight filing) or a filed-marker (a filing that just
- * completed) refuses a concurrent identical confirm. Filing is seconds; a claim
- * older than this is a crash leftover and no longer counts.
+ * How long an in-flight claim refuses a concurrent identical confirm. Filing is
+ * seconds; a claim older than this is a crash leftover and no longer counts.
+ * A completed filing's marker instead lives for the cache TTL.
  */
 export const RECENT_FILING_WINDOW_MS = 10 * 60_000;
 
@@ -450,14 +450,15 @@ export async function writeInvestigationCache(
 }
 
 /**
- * Remove expired entries and crash leftovers (stale claims, markers, temp files)
- * so the per-clone cache directory cannot grow without bound.
+ * Remove expired entries and crash leftovers (stale claims and temp files) so
+ * the per-clone cache directory cannot grow without bound. Filed markers use
+ * the cache TTL too: they are the durable record of an already-created issue.
  */
 async function sweepStale(cacheDir: string, now: number): Promise<void> {
   const names = await fs.readdir(cacheDir).catch(() => [] as string[]);
   const ttl = planCacheTtlMs();
   for (const name of names) {
-    const limit = name.endsWith(".json") ? ttl : RECENT_FILING_WINDOW_MS;
+    const limit = name.endsWith(".json") || name.endsWith(".filed") ? ttl : RECENT_FILING_WINDOW_MS;
     const p = path.join(cacheDir, name);
     const st = await fs.stat(p).catch(() => undefined);
     if (st && now - st.mtimeMs > limit) await fs.rm(p, { force: true }).catch(() => undefined);

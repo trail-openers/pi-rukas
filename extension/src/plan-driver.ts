@@ -154,20 +154,6 @@ async function runPipelineOn(
     inputs: cacheInputs,
     settled,
   } = await openRunCache(repoRoot, base, lineage, dryRun === true);
-  // Phase 0b — deterministic under-specification triage (plan-precheck.ts)
-  // BEFORE any dispatch; fires only on the strongest signal.
-  const pre = precheckDescriptor(type, descriptor, context);
-  if (!pre.ok) {
-    trace(`plan-driver: precheck fired — descriptor too thin, no dispatch paid (type=${type})`);
-    return needsClarificationHalt({
-      type,
-      descriptor,
-      title: input.title,
-      timings: finishTimings(),
-      questions: pre.questions,
-    });
-  }
-
   // #1541 (MEDIUM) — phase boundary: a kill between two awaits must not pay
   // for the next one.
   if (signal?.aborted) return cancelledResult(signal, input, "precheck", [], finishTimings());
@@ -189,6 +175,20 @@ async function runPipelineOn(
     targetIdentity,
   );
   if (confirmed.result) return confirmed.result;
+  // Phase 0b — deterministic under-specification triage (plan-precheck.ts)
+  // BEFORE any dispatch; fires only on the strongest signal.
+  const pre = precheckDescriptor(type, descriptor, context);
+  if (!pre.ok) {
+    trace(`plan-driver: precheck fired — descriptor too thin, no dispatch paid (type=${type})`);
+    return needsClarificationHalt({
+      type,
+      descriptor,
+      title: input.title,
+      timings: finishTimings(),
+      questions: pre.questions,
+    });
+  }
+
   // A filing run reuses a confirmed dry run's inventory + barrier in the expiry.
   const reused =
     !dryRun && gitState && cacheInputs

@@ -74,6 +74,7 @@ const TURN_EXIT: Record<TurnStatus, number> = {
   // not a refusal: the remedy is to post the kept spec, never to re-file.
   "filed-comment-failed": EXIT.handoff,
   failed: EXIT.refused,
+  "already-filed": EXIT.merged,
 };
 
 function refused(code: string, message: string, extra: Record<string, unknown> = {}): VerbOutcome {
@@ -226,6 +227,17 @@ async function turn(dir: string, s: PlanSession, ctx: VerbContext): Promise<Verb
     ctx.repoRoot,
   );
   const { status, questions } = outcomeOf(result, s, context);
+  if (result.alreadyFiled && result.issueUrl) {
+    s.filed = {
+      url: result.issueUrl,
+      number: result.issueNumber,
+      at: new Date().toISOString(),
+      digest: result.reviewedDigest ?? "",
+      ...(result.filingFailure ? { failure: result.filingFailure } : {}),
+      ...(result.keptSpec ? { keptSpec: result.keptSpec } : {}),
+    };
+    s.filing = undefined;
+  }
   s.pending = { status, questions };
   if (status === "shown" && result.reviewedDigest) {
     s.shown = {
@@ -247,6 +259,7 @@ async function turn(dir: string, s: PlanSession, ctx: VerbContext): Promise<Verb
       mode: "turn",
       exitCode,
       ...result,
+      ...(result.issueUrl ? { url: result.issueUrl } : {}),
       status,
       session: { id: s.id, turn: s.turn },
       text: textOf(status, result, questions),
@@ -262,15 +275,17 @@ function outcomeOf(
   context: string | undefined,
 ): { status: TurnStatus; questions: PlanQuestion[] } {
   const reason = r.filingFailure?.reason;
+  // #2940: an issue exists but its overflow comment did not; keep that remedy
+  // ahead of the generic already-filed answer.
+  if (reason === "created-comment-failed") {
+    return { status: "filed-comment-failed", questions: [] };
+  }
+  if (r.alreadyFiled) return { status: "already-filed", questions: [] };
   if (reason === "needs-clarification") {
     const pre = precheckDescriptor(classifyPlanType(s.descriptor, s.type), s.descriptor, context);
     return { status: "question", questions: numbered(pre.questions.map((q) => ({ question: q }))) };
   }
   if (reason === "duplicate-risk") return { status: "duplicate-risk", questions: [] };
-  // #2940: the filing that filed the issue and lost the comment is its own status.
-  if (reason === "created-comment-failed") {
-    return { status: "filed-comment-failed", questions: [] };
-  }
   if (reason !== undefined || !r.reviewedDigest) return { status: "failed", questions: [] };
   // A shown plan asks what the gate left for the operator: CRITICAL gaps and either/or choices.
   const open = r.gaps.filter(
@@ -302,6 +317,8 @@ function textOf(status: TurnStatus, r: PlanResult, questions: PlanQuestion[]): s
       }. Do not file it again — post the kept spec as a comment on the issue.`;
     case "failed":
       return `The turn failed (${r.filingFailure?.reason ?? "no reviewed spec"}). Run it again with --retry.`;
+    case "already-filed":
+      return `The plan was already filed as ${r.issueUrl ?? "an issue"}; nothing was filed again.`;
   }
 }
 
@@ -376,7 +393,14 @@ async function confirm(dir: string, s: PlanSession, ctx: VerbContext): Promise<V
   await writeSession(dir, s);
   const r = await fileIssue(ctx.repoRoot, shown.title, shown.spec, () => Promise.resolve(forge));
   if (r.url) {
-    s.filed = { url: r.url, number: r.number, at: new Date().toISOString(), digest };
+    s.filed = {
+      url: r.url,
+      number: r.number,
+      at: new Date().toISOString(),
+      digest,
+      ...(r.failure ? { failure: r.failure } : {}),
+      ...(r.keptSpec ? { keptSpec: r.keptSpec } : {}),
+    };
     s.filing = undefined;
     await writeSession(dir, s);
     ctx.host.sendUserMessage(`plan: session ${s.id} filed ${r.url}`, { deliverAs: "steer" });
@@ -416,19 +440,22 @@ async function filedBySession(
 }
 
 function filedOutcome(s: PlanSession, extra: Record<string, unknown>): VerbOutcome {
+  const incomplete = s.filed?.failure?.reason === "created-comment-failed";
+  const exitCode = incomplete ? EXIT.handoff : EXIT.merged;
   return {
-    exitCode: EXIT.merged,
+    exitCode,
     doc: {
       subcommand: "plan",
       mode: "turn",
-      exitCode: EXIT.merged,
-      status: "filed",
+      exitCode,
+      status: incomplete ? "filed-comment-failed" : "filed",
       filed: true,
       session: { id: s.id, turn: s.turn },
       title: s.shown?.title,
       url: s.filed?.url,
       issueUrl: s.filed?.url,
       ...(s.filed?.number !== undefined ? { issueNumber: s.filed.number } : {}),
+      ...(incomplete ? { failure: s.filed?.failure, keptSpec: s.filed?.keptSpec } : {}),
       ...extra,
     },
   };

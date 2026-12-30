@@ -20,6 +20,7 @@ import type { FilingFailure } from "./plan-filing.ts";
 import { angleDelivered } from "./plan-findings.ts";
 import type { GapGateLoopCapReason } from "./plan-gaps.ts";
 import { PLAN_REPORTER_PATH } from "./plan-investigate.ts";
+import type { CacheInputs } from "./plan-investigation-cache.ts";
 import {
   type PlanGap,
   type PlanPhaseTiming,
@@ -38,6 +39,8 @@ export interface PlanResultFields {
   gaps: PlanGap[];
   priorContext: { source: string; fact: string }[];
   issueUrl?: string;
+  /** The issue already existed for this lineage; no create was attempted. */
+  alreadyFiled?: boolean;
   /** #1377: the filed issue's number, when the forge response carried one. */
   issueNumber?: number;
   filingFailure?: FilingFailure;
@@ -100,6 +103,7 @@ export function buildPlanResult(f: PlanResultFields): PlanResult {
     gaps: f.gaps,
     priorContext: f.priorContext,
     filed: !!f.issueUrl,
+    ...(f.alreadyFiled ? { alreadyFiled: true } : {}),
     issueUrl: f.issueUrl,
     issueNumber: f.issueNumber,
     capHit: f.capHit || undefined,
@@ -121,6 +125,30 @@ export function buildPlanResult(f: PlanResultFields): PlanResult {
     targetRepository: f.targetRepository,
     timings: f.timings,
   };
+}
+
+/** Build the idempotent answer for a lineage whose issue already exists. */
+export function alreadyFiledResult(
+  inputs: CacheInputs,
+  url: string,
+  finishTimings: () => PlanPhaseTiming[],
+  title?: string,
+  targetIdentity?: string,
+  details: { failure?: FilingFailure; keptSpec?: string } = {},
+): PlanResult {
+  return buildPlanResult({
+    type: inputs.type,
+    title: planTitle(inputs.descriptor, inputs.type, title),
+    spec: `already filed as ${url}`,
+    gaps: [],
+    priorContext: [],
+    issueUrl: url,
+    alreadyFiled: true,
+    filingFailure: details.failure,
+    keptSpec: details.keptSpec,
+    ...(targetIdentity ? { targetRepository: targetIdentity } : {}),
+    timings: finishTimings(),
+  });
 }
 
 /** An early-return halt: nothing filed, zero gaps, the filing failure says why. */

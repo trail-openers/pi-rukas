@@ -17,6 +17,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
+import type { FilingFailure } from "./plan-filing.ts";
 import {
   type CacheInputs,
   type InvestigationCacheEntry,
@@ -138,10 +139,10 @@ export interface ClaimedDryRun {
   gaps: PlanGap[];
   ageMs: number;
   /**
-   * Filing succeeded: leave a short-lived filed-marker (so a concurrent identical
-   * confirm is refused, not re-run) and drop the claim.
+   * Filing succeeded: leave a filed-marker for the cache lifetime (so a repeat
+   * confirm returns the original issue) and drop the claim.
    */
-  commit(url: string): Promise<void>;
+  commit(url: string, details?: FiledMarkerDetails): Promise<void>;
   /** Filing failed: the entry is restored so a retry can file the same bytes. */
   release(): Promise<void>;
 }
@@ -183,6 +184,77 @@ function fileableEntry(
 
 /** Filed-marker path for an entry file (`<lineage>.filed`, not `.json`, so readers skip it). */
 const markerOf = (file: string): string => file.replace(/\.json$/, ".filed");
+
+export interface FiledMarkerDetails {
+  failure?: FilingFailure;
+  keptSpec?: string;
+}
+
+type FiledMarker = FiledMarkerDetails & { at?: unknown; url?: unknown; keySha?: unknown };
+
+async function readFiledMarker(file: string): Promise<FiledMarker | undefined> {
+  return fs
+    .readFile(file, "utf8")
+    .then((text) => JSON.parse(text) as FiledMarker)
+    .catch(() => undefined);
+}
+
+/** The issue and any incomplete-filing remedy recorded for this lineage and HEAD. */
+export async function filedMarkerInfo(
+  cacheDir: string,
+  inputs: CacheInputs,
+  now: number = Date.now(),
+): Promise<(FiledMarkerDetails & { url: string }) | undefined> {
+  const file = markerOf(entryFile(cacheDir, inputs));
+  const marker = await readFiledMarker(file);
+  if (marker?.keySha !== inputs.keySha) return undefined;
+  if (typeof marker?.url !== "string" || marker.url.length === 0) return undefined;
+  const modified = await fs.stat(file).then(
+    (st) => st.mtimeMs,
+    () => undefined,
+  );
+  const at = typeof marker.at === "number" ? Math.min(marker.at, modified ?? marker.at) : modified;
+  if (at === undefined || !withinPlanCacheTtl(now - at)) return undefined;
+  const failure =
+    marker.failure?.reason === "created-comment-failed" && typeof marker.failure.detail === "string"
+      ? marker.failure
+      : undefined;
+  return {
+    url: marker.url,
+    ...(failure ? { failure } : {}),
+    ...(typeof marker.keptSpec === "string" ? { keptSpec: marker.keptSpec } : {}),
+  };
+}
+
+/** The issue address recorded for this lineage and HEAD, if its marker is readable and unexpired. */
+export async function filedMarkerUrl(
+  cacheDir: string,
+  inputs: CacheInputs,
+  now: number = Date.now(),
+): Promise<string | undefined> {
+  return (await filedMarkerInfo(cacheDir, inputs, now))?.url;
+}
+
+/** Record a successful filing for the cache lifetime. */
+export async function writeFiledMarker(
+  cacheDir: string,
+  inputs: CacheInputs,
+  url: string,
+  now: number = Date.now(),
+  details: FiledMarkerDetails = {},
+): Promise<boolean> {
+  try {
+    await fs.mkdir(cacheDir, { recursive: true });
+    await fs.writeFile(
+      markerOf(entryFile(cacheDir, inputs)),
+      JSON.stringify({ at: now, url, keySha: inputs.keySha, ...details }),
+    );
+    return true;
+  } catch (err) {
+    trace(`plan-filing-claim: filed-marker write failed (${(err as Error).message})`);
+    return false;
+  }
+}
 
 /**
  * Put a claimed entry back. `link` never overwrites: a fresher dry run that
@@ -261,21 +333,11 @@ export async function claimFileableDryRun(
     reviewed: entry.reviewed,
     gaps: entry.gaps,
     ageMs,
-    commit: async (url) => {
+    commit: async (url, details) => {
       // Marker first: there is never a moment with neither claim nor marker. If the
       // marker cannot be written the claim is KEPT — it is what concurrentFilingOf
-      // reads for the next 10 minutes, so an identical confirm is still refused.
-      try {
-        await fs.writeFile(
-          markerOf(file),
-          JSON.stringify({ at: Date.now(), url, keySha: inputs.keySha }),
-        );
-      } catch (err) {
-        trace(
-          `plan-filing-claim: filed-marker write failed — claim kept so a concurrent identical confirm is still refused (${(err as Error).message})`,
-        );
-        return;
-      }
+      // reads, so an identical confirm is still refused.
+      if (!(await writeFiledMarker(cacheDir, inputs, url, Date.now(), details))) return;
       await fs.rm(claim, { force: true }).catch(() => undefined);
     },
     release: () => restoreClaim(claim, file),
@@ -283,8 +345,8 @@ export async function claimFileableDryRun(
 }
 
 /**
- * Whether an identical confirm is already filing this lineage, or filed it a
- * moment ago. A caller whose claim missed must consult this before running the
+ * Whether an identical confirm is already filing this lineage, or has filed it.
+ * A caller whose claim missed must consult this before running the
  * full pipeline: a miss there re-investigates and can file a second issue while
  * the first is still in flight. Undefined for a plain miss.
  */
@@ -292,23 +354,12 @@ export async function concurrentFilingOf(
   cacheDir: string,
   inputs: CacheInputs,
   now: number = Date.now(),
-): Promise<{ url?: string } | undefined> {
+): Promise<(FiledMarkerDetails & { url?: string }) | undefined> {
   const file = entryFile(cacheDir, inputs);
-  const marker = await fs
-    .readFile(markerOf(file), "utf8")
-    .then((t) => JSON.parse(t) as { at?: unknown; url?: unknown; keySha?: unknown })
-    .catch(() => undefined);
-  // A marker refuses only the HEAD it was written at: after HEAD moves, the
-  // identical confirm is a new plan and runs the pipeline (#1043 review).
-  // (#1132: "HEAD" here is the origin/<default> SHA, the cache key's keySha.)
-  if (
-    marker &&
-    typeof marker.at === "number" &&
-    marker.keySha === inputs.keySha &&
-    Math.abs(now - marker.at) <= RECENT_FILING_WINDOW_MS
-  ) {
-    return { url: typeof marker.url === "string" ? marker.url : undefined };
-  }
+  // A filed marker is the durable answer for the lineage at its recorded HEAD,
+  // not a ten-minute notification. The cache entry may be gone; the issue exists.
+  const filed = await filedMarkerInfo(cacheDir, inputs, now);
+  if (filed) return filed;
   const prefix = `${path.basename(file)}.`;
   const names = await fs.readdir(cacheDir).catch(() => [] as string[]);
   for (const name of names) {

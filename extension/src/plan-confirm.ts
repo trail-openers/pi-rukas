@@ -38,31 +38,30 @@
  */
 import { stat as fsStat } from "node:fs/promises";
 import { basename, join } from "node:path";
-import type { MechanicalInventory } from "./plan-draft.ts";
-import { buildPlanResult, haltResult } from "./plan-driver-halt.ts";
+import { alreadyFiledResult, buildPlanResult, haltResult } from "./plan-driver-halt.ts";
+export { settlePlanCache } from "./plan-driver-cache.ts";
+export type { SettleRun } from "./plan-driver-cache.ts";
 import {
   type ClaimedDryRun,
   claimFileableDryRun,
   concurrentFilingOf,
+  filedMarkerInfo,
   reviewedDigestOf,
+  writeFiledMarker,
 } from "./plan-filing-claim.ts";
-import { type FilingFailure, fileIssue, getPlanForge, planForgeFor } from "./plan-filing.ts";
-import type { InvestigationResult } from "./plan-investigate.ts";
+import { fileIssue, getPlanForge, planForgeFor } from "./plan-filing.ts";
 import {
   type CacheInputs,
   type PlanGitState,
-  dropInvestigationCache,
   entryFile,
   investigationCacheKey,
   readEntryAt,
   withinPlanCacheTtl,
-  writeInvestigationCache,
 } from "./plan-investigation-cache.ts";
 import { fileKeptSpec } from "./plan-kept-filing.ts";
-import type { PlanProvenance } from "./plan-provenance.ts";
+import { precheckDescriptor } from "./plan-precheck.ts";
 import {
   type PlanDriverInput,
-  type PlanGap,
   type PlanPhaseTiming,
   type PlanResult,
   classifyPlanType,
@@ -71,78 +70,10 @@ import {
 import { validateFinalSpec } from "./plan-validate.ts";
 import { trace } from "./trace.ts";
 
-/** What a finished pipeline run hands the cache: its inputs' outputs and verdict. */
-export interface SettleRun {
-  dryRun?: boolean;
-  issueUrl?: string;
-  filingFailure?: FilingFailure;
-  inventory: MechanicalInventory;
-  barrier: InvestigationResult;
-  gaps: PlanGap[];
-  title: string;
-  spec: string;
-  priorContext: { source: string; fact: string }[];
-  failedAngles?: { name: string; detail: string }[];
-  /**
-   * #1377: what the filing would send beyond the body — recorded with the
-   * reviewed bytes so a verbatim confirm files the same labels and appends the
-   * same provenance lines, and so the digest both sides compute matches.
-   */
-  labels?: string[];
-  provenance?: PlanProvenance;
-  /**
-   * #1854: the repository the run targets. Recorded with the reviewed bytes for
-   * the same reason `labels` is: it is part of what the operator approved, and a
-   * confirm aimed elsewhere has to be NAMEABLE rather than surface as an opaque
-   * digest mismatch. A digest input, so it reaches the hash through
-   * `DigestInputs.target`.
-   */
-  target?: string;
-}
-
-/**
- * Record a finished run. A dry run is cached with its reviewed spec and
- * fileability (a non-fileable one still feeds the reuse and the gate seed); a
- * filed run consumes the entry so an identical confirm cannot file it again.
- */
-export async function settlePlanCache(
-  git: PlanGitState | undefined,
-  inputs: CacheInputs | undefined,
-  run: SettleRun,
-): Promise<void> {
-  if (!git || !inputs) return;
-  const cacheDir = git.cacheDir;
-  if (run.dryRun) {
-    await writeInvestigationCache(cacheDir, inputs, {
-      inventory: run.inventory,
-      barrier: run.barrier,
-      gaps: run.gaps,
-      reviewed: {
-        fileable: !run.filingFailure,
-        title: run.title,
-        spec: run.spec,
-        priorContext: run.priorContext,
-        failedAngles: run.failedAngles,
-        // #1377: stored only when the caller asked for them, so a dry run with
-        // no labels/provenance writes the byte-identical entry it wrote before.
-        labels: run.labels?.length ? run.labels : undefined,
-        provenance: run.provenance,
-        // #1854: likewise absent for a session-repo run, so the entries an
-        // omitted target writes keep the shape they had before this parameter.
-        target: run.target,
-        // The layout the operator reviewed; absent for the default layout.
-        template: inputs.template,
-        original: inputs.original,
-      },
-    });
-  } else if (run.issueUrl) {
-    await dropInvestigationCache(cacheDir, inputs);
-  }
-}
-
 /**
  * The verbatim path for one call: a confirm (dryRun omitted) with a cache and
- * git state. A dry run never takes it — it is the thing being confirmed.
+ * git state. A dry run never claims an entry — it is the thing being confirmed —
+ * but an already-filed lineage marker answers it directly.
  * `result` is set when the call is answered here; otherwise the caller runs the
  * pipeline, and `missReason` (set only for a confirm that carried a digest) says
  * why the reviewed spec could not be filed verbatim — see heldForReview.
@@ -156,7 +87,28 @@ export async function confirmVerbatim(
   /** #1854: this call's canonical target identity (absent → the session repo). */
   targetIdentity?: string,
 ): Promise<{ result?: PlanResult; missReason?: string }> {
+  if (git && inputs) {
+    const filed = await filedMarkerInfo(git.cacheDir, inputs);
+    if (filed) {
+      return {
+        result: alreadyFiledResult(
+          inputs,
+          filed.url,
+          finishTimings,
+          input.title,
+          targetIdentity,
+          filed,
+        ),
+      };
+    }
+  }
   if (input.dryRun) return {};
+  const pre = precheckDescriptor(
+    classifyPlanType(input.descriptor, input.type),
+    input.descriptor,
+    input.context,
+  );
+  if (!pre.ok) return {};
   const digest = input.reviewedDigest;
   // #2940 — the kept spec is the rerun's source when NOTHING ELSE can answer it.
   // A filing that died at the create kept its drafted bytes on disk precisely so a
@@ -188,7 +140,15 @@ export async function confirmVerbatim(
       }
       if (entry) return undefined;
     }
-    return fileKeptSpec(input, repoRoot, finishTimings, targetIdentity);
+    const kept = await fileKeptSpec(input, repoRoot, finishTimings, targetIdentity);
+    if (kept?.issueUrl && git && inputs) {
+      const details =
+        kept.filingFailure?.reason === "created-comment-failed"
+          ? { failure: kept.filingFailure, keptSpec: kept.keptSpec }
+          : undefined;
+      await writeFiledMarker(git.cacheDir, inputs, kept.issueUrl, Date.now(), details);
+    }
+    return kept;
   };
   if (!git || !inputs) {
     if (digest === undefined) return {};
@@ -386,18 +346,25 @@ export async function fileReviewedDryRun(
    */
   currentTarget?: string,
 ): Promise<PlanResult | undefined> {
+  const filed = await filedMarkerInfo(cacheDir, inputs);
+  if (filed) {
+    return alreadyFiledResult(inputs, filed.url, finishTimings, undefined, currentTarget, filed);
+  }
   if (reviewedDigest !== undefined) {
     const claimed = await claimVerbatim(cacheDir, inputs, reviewedDigest);
     if (claimed) return fileClaimed(claimed, inputs, repoRoot, finishTimings, currentTarget);
   }
   // A miss runs the pipeline. An identical confirm that is already filing (or
   // just filed) must NOT: the pipeline would re-investigate and could file a
-  // second issue before the first one is visible to its duplicate check.
+  // second issue before the first one is visible to its duplicate check. A filed
+  // marker is answered with its original address; only an in-flight claim halts.
   const busy = await concurrentFilingOf(cacheDir, inputs);
+  if (busy?.url) {
+    return alreadyFiledResult(inputs, busy.url, finishTimings, undefined, currentTarget, busy);
+  }
   if (!busy) return undefined;
-  const detail = busy.url
-    ? `an identical confirm filed this dry run as ${busy.url} moments ago — refusing a second copy`
-    : "an identical confirm is already filing this dry run — refusing a concurrent second copy; re-call once it has finished";
+  const detail =
+    "an identical confirm is already filing this dry run — refusing a concurrent second copy; re-call once it has finished";
   return haltResult({
     type: inputs.type,
     title: planTitle(inputs.descriptor, inputs.type),
@@ -448,8 +415,11 @@ async function fileClaimed(
     throw err;
   });
   // Consume only once the forge answered: a failed filing keeps the entry.
-  if (url) await claimed.commit(url);
-  else await claimed.release();
+  if (url) {
+    const details =
+      failure?.reason === "created-comment-failed" ? { failure, keptSpec } : undefined;
+    await claimed.commit(url, details);
+  } else await claimed.release();
   return buildPlanResult({
     type: inputs.type,
     title,

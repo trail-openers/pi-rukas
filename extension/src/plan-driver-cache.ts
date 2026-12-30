@@ -1,4 +1,8 @@
 import type { PlanBase } from "./plan-base-tree.ts";
+import type { MechanicalInventory } from "./plan-draft.ts";
+import { writeFiledMarker } from "./plan-filing-claim.ts";
+import type { FilingFailure } from "./plan-filing.ts";
+import type { InvestigationResult } from "./plan-investigate.ts";
 /**
  * plan-driver-cache — the cache half of one /plan run (#1043, #1132, #1854).
  *
@@ -27,7 +31,9 @@ import {
   dropInvestigationCache,
   readSettledGaps,
   resolvePlanGitState,
+  writeInvestigationCache,
 } from "./plan-investigation-cache.ts";
+import type { PlanProvenance } from "./plan-provenance.ts";
 import type { PlanDriverInput, PlanGap, PlanType } from "./plan-types.ts";
 
 /** What names one plan, everything except the base SHA. */
@@ -111,4 +117,81 @@ export async function openRunCache(
   const settled = await readSettledGaps(git.cacheDir, inputs);
   if (dropForDryRun) await dropInvestigationCache(git.cacheDir, inputs);
   return { git, inputs, settled };
+}
+
+/** What a finished pipeline run hands the cache: its inputs' outputs and verdict. */
+export interface SettleRun {
+  dryRun?: boolean;
+  issueUrl?: string;
+  filingFailure?: FilingFailure;
+  inventory: MechanicalInventory;
+  barrier: InvestigationResult;
+  gaps: PlanGap[];
+  title: string;
+  spec: string;
+  priorContext: { source: string; fact: string }[];
+  failedAngles?: { name: string; detail: string }[];
+  /**
+   * #1377: what the filing would send beyond the body — recorded with the
+   * reviewed bytes so a verbatim confirm files the same labels and appends the
+   * same provenance lines, and so the digest both sides compute matches.
+   */
+  labels?: string[];
+  provenance?: PlanProvenance;
+  /**
+   * #1854: the repository the run targets. Recorded with the reviewed bytes for
+   * the same reason `labels` is: it is part of what the operator approved, and a
+   * confirm aimed elsewhere has to be NAMEABLE rather than surface as an opaque
+   * digest mismatch. A digest input, so it reaches the hash through
+   * `DigestInputs.target`.
+   */
+  target?: string;
+}
+
+/**
+ * Record a finished run. A dry run is cached with its reviewed spec and
+ * fileability (a non-fileable one still feeds the reuse and the gate seed); a
+ * filed run consumes the entry so an identical confirm cannot file it again.
+ */
+export async function settlePlanCache(
+  git: PlanGitState | undefined,
+  inputs: CacheInputs | undefined,
+  run: SettleRun,
+): Promise<void> {
+  if (!git || !inputs) return;
+  const cacheDir = git.cacheDir;
+  if (run.dryRun) {
+    await writeInvestigationCache(cacheDir, inputs, {
+      inventory: run.inventory,
+      barrier: run.barrier,
+      gaps: run.gaps,
+      reviewed: {
+        fileable: !run.filingFailure,
+        title: run.title,
+        spec: run.spec,
+        priorContext: run.priorContext,
+        failedAngles: run.failedAngles,
+        // #1377: stored only when the caller asked for them, so a dry run with
+        // no labels/provenance writes the byte-identical entry it wrote before.
+        labels: run.labels?.length ? run.labels : undefined,
+        provenance: run.provenance,
+        // #1854: likewise absent for a session-repo run, so the entries an
+        // omitted target writes keep the shape they had before this parameter.
+        target: run.target,
+        // The layout the operator reviewed; absent for the default layout.
+        template: inputs.template,
+        original: inputs.original,
+      },
+    });
+  } else if (run.issueUrl) {
+    // Record the issue before consuming the reviewed entry. A direct filing has
+    // no claim of its own, so this marker is what makes its next confirm a
+    // no-op instead of a fresh pipeline run.
+    const details =
+      run.filingFailure?.reason === "created-comment-failed"
+        ? { failure: run.filingFailure, keptSpec: run.filingFailure.keptSpecFile }
+        : undefined;
+    await writeFiledMarker(cacheDir, inputs, run.issueUrl, Date.now(), details);
+    await dropInvestigationCache(cacheDir, inputs);
+  }
 }

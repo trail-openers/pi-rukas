@@ -226,6 +226,7 @@ export function planExit(r: PlanResult, dryRun: boolean): { exitCode: number; st
   if (reason === "created-comment-failed") {
     return { exitCode: EXIT.handoff, status: "filed-comment-failed" };
   }
+  if (r.alreadyFiled) return { exitCode: EXIT.merged, status: "already-filed" };
   // #2940: the create refused us (a proxy or body-too-large page), or the create
   // was a generic error — both refused, and the detail names the kept spec.
   if (reason !== undefined) return { exitCode: EXIT.refused, status: "failed" };
