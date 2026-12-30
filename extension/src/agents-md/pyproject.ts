@@ -141,18 +141,11 @@ const NON_DEPENDENCY_KEY =
 /** A dependency list key, as opposed to a build requirement or a prose field. */
 const DEPENDENCY_KEY = /^(?:optional-|dev-)?dependencies$/i;
 
-/** Count array brackets and inline tables only in TOML code, not in strings. */
-function arrayShape(value: string): {
-  opened: number;
-  closed: number;
-  inlineTableOpened: number;
-  inlineTableClosed: number;
-} {
+/** Count array brackets only in TOML code, not in strings. */
+function arrayShape(value: string): { opened: number; closed: number } {
   let quote: string | null = null;
   let opened = 0;
   let closed = 0;
-  let inlineTableOpened = 0;
-  let inlineTableClosed = 0;
   for (let i = 0; i < value.length; i++) {
     const c = value[i] ?? "";
     if (quote !== null) {
@@ -166,10 +159,8 @@ function arrayShape(value: string): {
     }
     if (c === "[") opened++;
     else if (c === "]") closed++;
-    else if (c === "{") inlineTableOpened++;
-    else if (c === "}") inlineTableClosed++;
   }
-  return { opened, closed, inlineTableOpened, inlineTableClosed };
+  return { opened, closed };
 }
 
 /**
@@ -219,6 +210,126 @@ function manifestListsToolLegacy(pyprojectContent: string, tool: string): boolea
   return false;
 }
 
+/** Normalize whitespace around TOML header punctuation for the keyed walker. */
+function normalizeTableHeader(line: string): string {
+  return line
+    .trim()
+    .replace(/^\[{1,2}[ \t]*/, (prefix) => prefix.replace(/[ \t]/g, ""))
+    .replace(/[ \t]*\]{1,2}$/, (suffix) => suffix.replace(/[ \t]/g, ""))
+    .replace(/[ \t]*\.[ \t]*/g, ".")
+    .replace(/["']/g, "");
+}
+
+/**
+ * Mask comments, multiline strings and inline tables for the keyed walker.
+ * Their brackets and quotes are not structure of the surrounding array;
+ * ordinary strings remain available for dependency-entry matching.
+ */
+function sanitizeKeyedToml(content: string): string {
+  let out = "";
+  let i = 0;
+  let quote: string | null = null;
+  let multiline: string | null = null;
+  let inlineDepth = 0;
+  let comment = false;
+  const masked = (c: string): string => (c === "\n" || c === "\r" ? c : " ");
+  const mask = (count: number): void => {
+    for (let n = 0; n < count && i < content.length; n++) {
+      out += masked(content[i] ?? "");
+      i++;
+    }
+  };
+  while (i < content.length) {
+    const c = content[i] ?? "";
+    if (multiline !== null) {
+      if (multiline === '"""' && c === "\\") {
+        mask(2);
+        continue;
+      }
+      if (c === multiline[0]) {
+        let run = 0;
+        while (content[i + run] === multiline[0]) run++;
+        mask(run);
+        if (run >= 3) multiline = null;
+        continue;
+      }
+      mask(1);
+      continue;
+    }
+    if (comment) {
+      if (c === "\n") {
+        comment = false;
+        out += c;
+      } else out += masked(c);
+      i++;
+      continue;
+    }
+    if (quote !== null) {
+      if (c === "\n") {
+        quote = null;
+        out += inlineDepth > 0 ? masked(c) : c;
+        i++;
+        continue;
+      }
+      if (quote === '"' && c === "\\") {
+        if (inlineDepth > 0) mask(2);
+        else {
+          out += c;
+          i++;
+          if (i < content.length) {
+            out += content[i] ?? "";
+            i++;
+          }
+        }
+        continue;
+      }
+      if (c === quote) quote = null;
+      if (inlineDepth > 0) mask(1);
+      else {
+        out += c;
+        i++;
+      }
+      continue;
+    }
+    if (c === "#") {
+      comment = true;
+      mask(1);
+      continue;
+    }
+    const triple = c === '"' || c === "'" ? content.slice(i, i + 3) : "";
+    if (triple === '"""' || triple === "'''") {
+      multiline = triple;
+      mask(3);
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      quote = c;
+      if (inlineDepth > 0) mask(1);
+      else {
+        out += c;
+        i++;
+      }
+      continue;
+    }
+    if (c === "{") {
+      inlineDepth++;
+      mask(1);
+      continue;
+    }
+    if (c === "}" && inlineDepth > 0) {
+      inlineDepth--;
+      mask(1);
+      continue;
+    }
+    if (inlineDepth > 0) mask(1);
+    else {
+      out += c;
+      i++;
+    }
+  }
+  return out;
+}
+
 /**
  * Keyed walker: a continuation line belongs to the key that opened its array,
  * not to whichever dependency-looking string happens to occur next. Only a
@@ -232,15 +343,14 @@ function manifestListsToolKeyed(pyprojectContent: string, tool: string): boolean
   let inNonDependencyTable = false;
   let arrayDepth = 0;
   let arrayIsDependency = false;
-  let inlineTableDepth = 0;
-  for (const line of stripTomlComments(pyprojectContent).split(/\r?\n/)) {
+  for (const line of sanitizeKeyedToml(pyprojectContent).split(/\r?\n/)) {
     if (TABLE_HEADER.test(line)) {
+      const header = normalizeTableHeader(line);
       inNonDependencyTable =
-        ARRAY_OF_TABLES_HEADER.test(line) || UV_DEPENDENCY_METADATA_HEADER.test(line);
-      inDependencyTable = DEPENDENCY_DECL.test(line) && !inNonDependencyTable;
+        ARRAY_OF_TABLES_HEADER.test(header) || UV_DEPENDENCY_METADATA_HEADER.test(header);
+      inDependencyTable = DEPENDENCY_DECL.test(header) && !inNonDependencyTable;
       arrayDepth = 0;
       arrayIsDependency = false;
-      inlineTableDepth = 0;
       continue;
     }
     const eq = assignmentOffset(line);
@@ -256,11 +366,7 @@ function manifestListsToolKeyed(pyprojectContent: string, tool: string): boolean
       !metadataKey &&
       (inDependencyTable || DEPENDENCY_KEY.test(segment));
     const shape = arrayShape(value);
-    const continuingInlineTable = inlineTableDepth > 0;
-    const judgeEntries =
-      !continuingInlineTable &&
-      shape.inlineTableOpened === 0 &&
-      (continuingArray ? arrayIsDependency : dependencyKey && shape.opened > 0);
+    const judgeEntries = continuingArray ? arrayIsDependency : dependencyKey && shape.opened > 0;
     if (judgeEntries) {
       for (const body of stringBodies(value)) if (spec.test(body.trim())) return true;
     }
@@ -270,8 +376,6 @@ function manifestListsToolKeyed(pyprojectContent: string, tool: string): boolean
       !continuingArray &&
       inDependencyTable &&
       !metadataKey &&
-      !continuingInlineTable &&
-      shape.inlineTableOpened === 0 &&
       shape.opened === 0 &&
       arrayDepth === 0 &&
       pin.test(line)
@@ -279,10 +383,6 @@ function manifestListsToolKeyed(pyprojectContent: string, tool: string): boolean
       return true;
     }
     arrayDepth = Math.max(0, arrayDepth + shape.opened - shape.closed);
-    inlineTableDepth = Math.max(
-      0,
-      inlineTableDepth + shape.inlineTableOpened - shape.inlineTableClosed,
-    );
     if (!continuingArray) arrayIsDependency = dependencyKey && shape.opened > 0;
   }
   return false;
