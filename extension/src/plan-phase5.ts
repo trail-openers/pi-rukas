@@ -34,6 +34,8 @@ export interface Phase5Args {
    * its first moment. Empty/absent → the pre-#1377 code path exactly.
    */
   labels?: string[];
+  /** The dry-run digest authorizing this filing; absent means no reviewed bytes. */
+  reviewedDigest?: string;
   timed: <T>(phase: string, fn: () => Promise<T>) => Promise<T>;
 }
 
@@ -101,7 +103,7 @@ export async function phase5FilingFailure(args: Phase5Args): Promise<Phase5Resul
       // the gate and the create disagree about which forge they are on.
       const resolver = getPlanForge() ?? (() => planForgeFor(args.repoRoot));
       const labels = args.labels ?? [];
-      const fr = await args.timed("filing", async () => {
+      const fr = await args.timed<FilingResult>("filing", async () => {
         const forge = await resolver();
         if (!forge) {
           // Same discriminated reason `fileIssue` gives for an unresolved forge:
@@ -112,6 +114,15 @@ export async function phase5FilingFailure(args: Phase5Args): Promise<Phase5Resul
         }
         const gate = await labelGate(labels, forge);
         if (gate) return { failure: gate };
+        if (!args.reviewedDigest && process.env.PI_ENSEMBLE_PLAN_ALLOW_UNREVIEWED !== "1") {
+          return {
+            failure: {
+              reason: "unreviewed",
+              detail:
+                "filing requires a reviewedDigest from a dry run; call start_plan_driver with dryRun: true, show the spec to the operator, then confirm with the reviewedDigest (set PI_ENSEMBLE_PLAN_ALLOW_UNREVIEWED=1 to override)",
+            },
+          };
+        }
         return fileIssue(args.repoRoot, args.title, args.finalBody, () => Promise.resolve(forge), {
           labels,
         });

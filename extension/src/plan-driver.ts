@@ -32,7 +32,7 @@ import { cacheLineage, openRunCache } from "./plan-driver-cache.ts";
 import { cancelledResult } from "./plan-driver-cancel.ts";
 import { assembleFinalBody, proseRefusedHalt } from "./plan-driver-final-body.ts";
 import { gapGateApplies, phase4GapGate } from "./plan-driver-gate.ts";
-import { allAnglesFailedHalt, haltResult, phaseTimer, unreviewedHalt } from "./plan-driver-halt.ts";
+import { allAnglesFailedHalt, haltResult, phaseTimer } from "./plan-driver-halt.ts";
 import { phase3Draft } from "./plan-driver-phase3.ts";
 import {
   correctiveRedraftHalt,
@@ -113,7 +113,7 @@ export async function runPlanPipeline(
   const root = opts.target?.repoRoot ?? repoRoot;
   // #1132: one origin fetch per run; the base tree is removed when the run ends.
   return withPlanBase(root, async (base) => {
-    const result = unreviewedHalt(input) ?? (await runPipelineOn(pi, input, root, base, opts));
+    const result = await runPipelineOn(pi, input, root, base, opts);
     return base.baseFallback ? { ...result, baseFallback: base.baseFallback } : result;
   });
 }
@@ -427,6 +427,7 @@ async function runPipelineOn(
     repoRoot,
     rawUnparsedHead,
     labels: input.labels,
+    reviewedDigest: input.reviewedDigest,
     timed,
   });
 
