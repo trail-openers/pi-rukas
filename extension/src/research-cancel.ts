@@ -28,7 +28,7 @@ import {
   collectResearchUsage,
   hasResearchTranscriptEvidence,
   plannedResearchDispatches,
-} from "./research-usage.ts";
+} from "./research-usage-core.ts";
 import { killedBy } from "./session-shutdown.ts";
 import { trace } from "./trace.ts";
 

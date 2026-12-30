@@ -24,18 +24,13 @@
  */
 import { stat } from "node:fs/promises";
 import path from "node:path";
-import { dispatchCore } from "./dispatch.ts";
-import { execp } from "./exec.ts";
-import { SRC_DIR } from "./extension-dir.ts";
 import {
   VIPUNE_PRECEDENCE_NOTE,
-  VIPUNE_PRIOR_SOURCE,
   codeIdentifiersIn,
   priorContextHasVipune,
   renderPriorContext,
 } from "./plan-draft.ts";
-import { PLAN_DISPATCH_TIMEOUT_MS, PLAN_MARKER_CHILD_ARGS } from "./plan-investigate.ts";
-import { OPERATOR_SOURCE } from "./plan-prior-context.ts";
+import { PLAN_MARKER_CHILD_ARGS } from "./plan-investigate.ts";
 import { reporterPathFromArgs, statReporterPath } from "./reporter-preflight.ts";
 import { runResearchAngle } from "./research-angle.ts";
 import { anglesForTier } from "./research-angles.ts";
@@ -61,6 +56,7 @@ import {
   surfaceForAngle,
   wigoloAnglePrompt,
 } from "./research-fallback.ts";
+import { researchPriorContext } from "./research-inventory.ts";
 import { researchTakeawayText, writeResearchMemory } from "./research-memory.ts";
 import { PhaseTimer } from "./research-timings.ts";
 import {
@@ -72,11 +68,7 @@ import {
   type ResearchTier,
   extractResearchClaims,
 } from "./research-types.ts";
-import {
-  type ResearchDispatchRecord,
-  collectResearchUsage,
-  trackResearchDispatch,
-} from "./research-usage.ts";
+import { type ResearchDispatchRecord, collectResearchUsage } from "./research-usage-core.ts";
 import {
   type FetchLike,
   entailableClaims,
@@ -86,49 +78,76 @@ import {
   pinnedCommit,
   verifyClaims,
 } from "./research-verify.ts";
+import { makeRunId, transcriptPathFor } from "./spawn-support.ts";
 import { trace } from "./trace.ts";
 import { vipuneSearch } from "./vipune.ts";
 import type { DriverHost } from "./work-driver-host.ts";
-import type { ExecFn } from "./worktree.ts";
 
-const defaultExec: ExecFn = async (cmd, opts) => {
-  const { stdout, stderr } = await execp(cmd, { cwd: opts?.cwd, timeout: opts?.timeout ?? 15_000 });
-  return { stdout: String(stdout), stderr: String(stderr) };
-};
+import {
+  RESEARCH_DISPATCH_TIMEOUT_MS,
+  RESEARCH_EXTRA_ARGS,
+  type ResearchDeps,
+  type ResearchDispatchFn,
+  defaultExec,
+  getResearchDispatch,
+} from "./research-driver-deps.ts";
+export {
+  RESEARCH_DISPATCH_TIMEOUT_MS,
+  RESEARCH_REPORTER_PATH,
+  RESEARCH_EXTRA_ARGS,
+  setResearchDispatch,
+} from "./research-driver-deps.ts";
+export type { ResearchDeps, ResearchDispatchFn } from "./research-driver-deps.ts";
 
-/** Same bound as the plan children — single source of the 30-min number. */
-export const RESEARCH_DISPATCH_TIMEOUT_MS = PLAN_DISPATCH_TIMEOUT_MS;
-
-/** Companion-extension path (report_research_claim), plan-reporter pattern. */
-export const RESEARCH_REPORTER_PATH = path.join(SRC_DIR, "research-reporter.ts");
-export const RESEARCH_EXTRA_ARGS: string[] = ["--no-skills", "--extension", RESEARCH_REPORTER_PATH];
-
-/** The dispatch seam, injectable for the smoke tests (setPlanDispatch pattern). */
-export type ResearchDispatchFn = typeof dispatchCore;
-
-let _dispatchOverride: ResearchDispatchFn | null = null;
-
-/** Set a dispatch stub for the next run (tests). Pass `null` to clear. */
-export function setResearchDispatch(fn: ResearchDispatchFn | null): void {
-  _dispatchOverride = fn;
-}
-
-/**
- * Injectable side-effect seams (the FsOps-style DI the smoke tests need to
- * run offline: no git, no HTTP, no vipune binary). Production passes none.
- */
-export interface ResearchDeps {
-  execFn?: ExecFn;
-  fetchFn?: FetchLike;
-  vipuneSearchFn?: typeof vipuneSearch;
-  memoryWriteFn?: typeof writeResearchMemory;
-  /**
-   * #893 — the pre-spawn stat of the reporter extension path, injectable
-   * for the offline tests (mirrors execFn/fetchFn). Rejecting it makes
-   * every angle fail with the named "reporter extension missing" error
-   * before any dispatch happens.
-   */
-  statFn?: (p: string) => Promise<unknown>;
+/** Track one dispatch without changing its result or error behaviour. */
+export function trackResearchDispatch(
+  dispatch: ResearchDispatchFn,
+  records: ResearchDispatchRecord[],
+): ResearchDispatchFn {
+  return (async (pi, spec, opts = {}) => {
+    const runId = spec.runId ?? makeRunId();
+    const transcriptPath = path.resolve(transcriptPathFor(spec.role, runId));
+    const record: ResearchDispatchRecord = {
+      label: opts.label ?? spec.role,
+      role: spec.role,
+      kind: opts.researchKind ?? "retrieve",
+      runId,
+      transcriptPath,
+      started: opts.signal?.aborted !== true,
+    };
+    records.push(record);
+    let spawned = false;
+    try {
+      const result = await dispatch(
+        pi,
+        { ...spec, runId },
+        {
+          ...opts,
+          transcriptPath,
+          onSpawn: () => {
+            spawned = true;
+            record.spawned = true;
+            record.started = true;
+            opts.onSpawn?.();
+          },
+        },
+      );
+      record.reportedTranscriptPath = typeof result.transcriptPath === "string";
+      // An aborted dispatch can return a synthetic, never-spawned result. A
+      // normal result, or one with a real transcript, means the child ran.
+      if (result.killCause === "abort" && !result.transcriptPath && !spawned) {
+        record.started = false;
+      } else if (result.killCause !== "abort" || result.transcriptPath) {
+        record.started = true;
+      }
+      return result;
+    } catch (err) {
+      // Only a rejection with no spawn notification is a pre-spawn refusal.
+      // A transcript written by a stub is reconciled by collectResearchUsage.
+      if (!spawned) record.started = false;
+      throw err;
+    }
+  }) as ResearchDispatchFn;
 }
 
 export async function runResearchPipeline(
@@ -144,7 +163,7 @@ export async function runResearchPipeline(
   const signal = opts.signal;
   const dispatchRecords: ResearchDispatchRecord[] = [];
   const dispatch: ResearchDispatchFn = trackResearchDispatch(
-    _dispatchOverride ?? dispatchCore,
+    getResearchDispatch(),
     dispatchRecords,
   );
   const execFn = deps.execFn ?? defaultExec;
@@ -176,28 +195,7 @@ export async function runResearchPipeline(
       phase,
     });
 
-  // Phase 1 — inventory (vipune keywords + context param), briefing only:
-  // children are told what is already established so they dive deeper
-  // instead of re-walking known ground.
-  const priorContext = await timed("inventory", async () => {
-    const keywords = topic
-      .replace(/[()]/g, " ")
-      .split(/\s+/)
-      .filter((w) => w.length >= 4)
-      .slice(0, 4);
-    const terms = keywords.length > 0 ? keywords.join(" ") : topic.slice(0, 60);
-    const res = await searchFn(terms, { cwd: repoRoot, limit: 5 });
-    const prior: { source: string; fact: string }[] =
-      res.kind === "hits"
-        ? res.hits.map((h) => ({ source: VIPUNE_PRIOR_SOURCE, fact: h.content.slice(0, 200) }))
-        : [];
-    if (input.context?.trim()) {
-      for (const line of input.context.trim().split("\n")) {
-        if (line.trim()) prior.push({ source: OPERATOR_SOURCE, fact: line.trim() });
-      }
-    }
-    return prior;
-  });
+  const priorContext = await researchPriorContext(searchFn, topic, input.context, repoRoot, timed);
   // #1541 review (MEDIUM) — phase boundary: every await below is a vipune
   // read, a fan-out, or an HTTP liveness check. A kill between two of them must
   // not pay for the next one.
