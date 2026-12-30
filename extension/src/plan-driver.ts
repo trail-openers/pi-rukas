@@ -396,7 +396,9 @@ async function runPipelineOn(
     body,
     residual: residualForDisclosure,
     openPoints,
-    baseFallback: base.baseFallback,
+    // Probe diagnostics contain local paths and raw git output; only the
+    // public-safe fallback belongs in a filed or reviewed body.
+    baseFallback: base.baseFallbackForBody ?? base.baseFallback,
     images,
     provenance: input.provenance,
     // #1856: the exclusion disclosure renders only for the issue this plan is for.

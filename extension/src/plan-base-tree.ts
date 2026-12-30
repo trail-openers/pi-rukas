@@ -103,6 +103,8 @@ export interface PlanBase {
   baseSha?: string;
   /** Why the run reads the local checkout after a failed fetch or base tree (disclosed). */
   baseFallback?: string;
+  /** Public-safe fallback for filed and dry-run bodies; diagnostics stay in baseFallback. */
+  baseFallbackForBody?: string;
   /** True when origin/<default> could not be resolved to a commit, including fetch/read failures. */
   baseResolutionFailed?: boolean;
   /** Diagnostic probe evidence for a confirm that cannot key the plan cache. */
@@ -178,13 +180,18 @@ export async function withPlanBase<T>(
  * so a name cannot be read as an option.
  */
 export async function openPlanBase(repoRoot: string): Promise<PlanBase> {
-  const local = (baseFallback?: string): PlanBase => ({
+  const local = (baseFallback?: string, baseFallbackForBody?: string): PlanBase => ({
     readRoot: repoRoot,
     ...(baseFallback ? { baseFallback } : {}),
+    ...(baseFallbackForBody !== undefined ? { baseFallbackForBody } : {}),
     release: async () => undefined,
   });
-  const unresolved = (baseFallback: string, baseResolutionReason = baseFallback): PlanBase => ({
-    ...local(baseFallback),
+  const unresolved = (
+    baseFallback: string,
+    baseResolutionReason = baseFallback,
+    baseFallbackForBody = baseFallback,
+  ): PlanBase => ({
+    ...local(baseFallback, planBaseProbeEnabled() ? baseFallbackForBody : undefined),
     ...(planBaseProbeEnabled() ? { baseResolutionFailed: true, baseResolutionReason } : {}),
   });
   // PI_ENSEMBLE_PLAN_CACHE=0 (verify-loop): no origin lookup, no fetch, no tree.
@@ -195,7 +202,11 @@ export async function openPlanBase(repoRoot: string): Promise<PlanBase> {
     const resolved = await probePlanBranch(repoRoot, git);
     if (!resolved.branch) {
       trace(`plan-base-tree: ${resolved.detail} — reading the checkout`);
-      return unresolved(resolved.reason, resolved.detail);
+      const publicReason =
+        resolved.reason === "origin/HEAD is not set; investigators read the local checkout"
+          ? resolved.reason
+          : "origin/<default> could not be resolved; investigators read the local checkout";
+      return unresolved(resolved.reason, resolved.detail, publicReason);
     }
     branch = resolved.branch;
   } else {
@@ -231,7 +242,7 @@ export async function openPlanBase(repoRoot: string): Promise<PlanBase> {
       ? `fetch origin ${branch} failed (${gitProbeDetail(fetched)})`
       : reason;
     trace(`plan-base-tree: ${detail} — reading the checkout`);
-    return unresolved(reason, detail);
+    return unresolved(reason, detail, `fetch origin ${branch} failed`);
   }
 
   const shaResult = await git(
@@ -245,9 +256,15 @@ export async function openPlanBase(repoRoot: string): Promise<PlanBase> {
       ? `origin/${branch} does not resolve after the fetch (${gitProbeDetail(shaResult)})`
       : reason;
     trace(`plan-base-tree: ${detail} — reading the checkout`);
-    return unresolved(reason, detail);
+    return unresolved(reason, detail, `origin/${branch} does not resolve after the fetch`);
   }
   const sha = shaResult.stdout.trim();
+  if (planBaseProbeEnabled() && (shaResult.killed || shaResult.code !== 0 || !sha)) {
+    const reason = `origin/${branch} does not resolve after the fetch`;
+    const detail = `${reason} (${gitProbeDetail(shaResult)})`;
+    trace(`plan-base-tree: ${detail} — reading the checkout`);
+    return unresolved(detail, detail, reason);
+  }
 
   let dir = "";
   try {
@@ -267,7 +284,11 @@ export async function openPlanBase(repoRoot: string): Promise<PlanBase> {
     if (dir) await removeBaseTree(repoRoot, dir);
     const reason = `base tree at ${sha.slice(0, 12)} could not be created (${firstLine(err)})`;
     trace(`plan-base-tree: ${reason} — reading the checkout`);
-    return local(reason);
+    return unresolved(
+      reason,
+      reason,
+      "base tree could not be created; investigators read the local checkout",
+    );
   }
   return {
     readRoot: dir,
