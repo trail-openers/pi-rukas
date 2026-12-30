@@ -150,6 +150,8 @@ export async function runDirectCase(opts: {
   setupHook?: string;
   /** Drive `review` through this handler instead of the scripted verdict (a real review step). */
   review?: LeanHandlers["review"];
+  /** The forge holds no PR for the branch, so publish OPENS one and `created` records its body. */
+  freshPr?: boolean;
 }): Promise<DirectCaseRun> {
   // A resume drives the SAME repository the first visit built: a second temp repo would be a second
   // run, not a resume, and nothing about the log's position would be observable.
@@ -296,19 +298,22 @@ export async function runDirectCase(opts: {
             (f) =>
               ({
                 ...f,
-                prList: async () => [
-                  {
-                    number: 9,
-                    title: "t",
-                    body: "",
-                    state: "OPEN",
-                    url: ON_PR_URL,
-                    headRefName: `lean/issue-${String(ON_ISSUE)}`,
-                    baseRefName: "main",
-                    isDraft: true,
-                    labels: [],
-                  },
-                ],
+                prList: async () =>
+                  opts.freshPr === true
+                    ? []
+                    : [
+                      {
+                        number: 9,
+                        title: "t",
+                        body: "",
+                        state: "OPEN",
+                        url: ON_PR_URL,
+                        headRefName: `lean/issue-${String(ON_ISSUE)}`,
+                        baseRefName: "main",
+                        isDraft: true,
+                        labels: [],
+                      },
+                    ],
               }) as unknown as Record<string, unknown>,
           ),
         issueSpec: async () => undefined,

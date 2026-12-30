@@ -35,6 +35,7 @@
  * disk, so the matcher is never asked to backtrack over it — and a path that arrives past them
  * is answered as PROTECTED, because one this module cannot read is not one it can vouch for.
  */
+import { isProtectedPath as isCanonicalProtectedPath } from "../work-driver-doctrine.ts";
 /**
  * Characters no entry may contain: shell metacharacters, quotes, and the INVISIBLE class —
  * `\p{Cf}`, the format characters (zero-width, the bidi overrides and isolates, BOM, the TAGS
@@ -343,4 +344,31 @@ function compiled(entry: string): RegExp {
 export function protectedGlobMatches(entry: string, file: string): boolean {
   if (!pathWithinLimits(file)) return true;
   return compiled(entry).test(file);
+}
+
+/**
+ * Is `rel` on the built-in protected list — a path whose contents decide what verification means?
+ * The canonical set in `work-driver-doctrine.ts` covers `agents.json`, `CODEOWNERS` at any depth,
+ * and `.pi/` / `.github/`; `.gitmodules` moves the tree a verify run sees, so that one is added
+ * here. The shipped rule, not one a project wrote: a reader that tells a person WHO protects a path
+ * asks this to tell the two apart.
+ */
+export function isBuiltInProtectedPath(rel: string): boolean {
+  return isCanonicalProtectedPath(rel) || rel === ".gitmodules";
+}
+
+/**
+ * The fold's protected predicate: the built-in rule plus every configured glob, built once per
+ * fold so the compiled patterns are shared by every reader of one fold — the revert arm, the
+ * commit's leak filter, and the direct fold's split of what it took back — which must agree, or a
+ * routine revert also throws as a leak. Configured entries match VERBATIM: `changedSet` and
+ * `commitDiff` print repo-relative paths with no `./` and no doubling, which is the spelling the
+ * config validator admits.
+ */
+export function foldProtectedPredicate(
+  globs: readonly string[] | undefined,
+): (rel: string) => boolean {
+  if (globs === undefined || globs.length === 0) return isBuiltInProtectedPath;
+  return (rel) =>
+    isBuiltInProtectedPath(rel) || globs.some((entry) => protectedGlobMatches(entry, rel));
 }

@@ -6,6 +6,12 @@
  */
 import { inert } from "./lean-derive-inert.ts";
 import { directFellCauseSentence, newestDirectFellCause } from "./lean-direct-fell-cause.ts";
+import {
+  type DirectTakenBack,
+  directTakenBackField,
+  runTakenBack,
+  takenBackLines,
+} from "./lean-direct-taken-back.ts";
 import { newestDecidedWorkStep } from "./lean/handback-heads.ts";
 import type { Step } from "./lean/state.ts";
 
@@ -83,7 +89,28 @@ export function refusedByReady(steps: readonly Step[]): string | undefined {
  */
 export function directFellCause(steps: readonly Step[]): string | undefined {
   const cause = newestDirectFellCause(steps);
-  return cause === undefined ? undefined : directFellCauseSentence(cause);
+  // The sentence alone: the "Taken back" lines are appended by `neededFromLog` to whichever reason
+  // the run ends on, so they never take the place of that reason (#3269).
+  return cause === undefined ? undefined : directFellCauseSentence(cause, fellTakenBack(steps));
+}
+
+/**
+ * The "Taken back" lines of every decided `direct` row, whatever its verdict: what the run's folds
+ * took back as protected, which a hand-back appends to whatever reason it ends on (#3269).
+ */
+export function directTakenBackLines(steps: readonly Step[]): string[] {
+  const taken = runTakenBack(steps);
+  return taken === undefined ? [] : takenBackLines(taken, "plain");
+}
+
+/** The `directTakenBack` of the newest decided `direct` row that fell through, or `undefined`. */
+function fellTakenBack(steps: readonly Step[]): DirectTakenBack | undefined {
+  for (let i = steps.length - 1; i >= 0; i--) {
+    const step = steps[i];
+    if (step?.state !== "direct" || step.outcome?.kind !== "fell-through") continue;
+    return directTakenBackField(step.outcome as unknown as Record<string, unknown>).directTakenBack;
+  }
+  return undefined;
 }
 
 /**

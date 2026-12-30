@@ -3,10 +3,11 @@ import { runAttempts } from "./lean-direct-attempts-step.ts";
 import type { AttemptsRecord } from "./lean-direct-attempts.ts";
 import { directFold } from "./lean-direct-fell-fold.ts";
 import type { DirectFellCause, DirectFoldOutcome } from "./lean-direct-fell-fold.ts";
-import { directSourceRoots, directTestFileProblem } from "./lean-direct-fold.ts";
+import { changedSourceCount } from "./lean-direct-fold.ts";
 import { directGateFixPrompt, directGateFixSkip } from "./lean-direct-gate-fix-prompt.ts";
 import { directGateReserveMs, gateClock, gateWasCut } from "./lean-direct-gate-wall.ts";
-import { directFinisherPrompt, directPrompt } from "./lean-direct-prompt.ts";
+import { directFinisherPrompt, directPrompt, projectProtected } from "./lean-direct-prompt.ts";
+import { takenBackCollector } from "./lean-direct-taken-back.ts";
 import { directVerifyDeps, directVerifyOutcome } from "./lean-direct-verify.ts";
 import type { DirectVerify } from "./lean-direct-verify.ts";
 import { type TicketReviewRecord, reviewDirect } from "./lean-ticket-review.ts";
@@ -25,7 +26,6 @@ import { type TicketReviewRecord, reviewDirect } from "./lean-ticket-review.ts";
  * is only said of children that ran. The visit bills one build round, at the edge that
  * entered `direct`; the children here are not billed again.
  */
-import { changedSet } from "./lean/build-git.ts";
 import type { BuildDispatch } from "./lean/build-types.ts";
 import type { BuildExec } from "./lean/build-types.ts";
 import { lostWork, restoreWork, saveWork } from "./lean/keep-work.ts";
@@ -150,6 +150,9 @@ export interface DirectVerdict {
   fellCause?: DirectFellCause;
   /** The direct gate's own reading of the head it delivered. */
   verify?: DirectVerify;
+  /** The protected paths this step's folds took back (#3269), on either verdict: the record's
+   *  `directTakenBack` (`lean-direct-taken-back.ts`). */
+  takenBack?: string[];
   /** The error a child died of, when the attempt fell through with nothing kept. */
   died?: Error;
   /** The dispatch rows this step bought, for the outcome's `dispatches`. */
@@ -180,10 +183,13 @@ export async function runDirectAttempt(
   const rows: DispatchUsageRow[] = [];
   // The fold arm's cause, set once the step's fold has run; `fell()` reads it when called.
   const folded: { cause?: DirectFellCause } = {};
+  // What every fold of this visit took back as protected, said on either verdict (#3269).
+  const takenBack = takenBackCollector();
   const fell = (reason: string): DirectVerdict => ({
     kind: "fell-through",
     reason,
     ...(folded.cause === undefined ? {} : { fellCause: folded.cause }),
+    ...takenBack.field(),
     ...(rows.length === 0 ? {} : { dispatches: rows }),
   });
   // Asked BEFORE anyone is bought. The edge that entered `direct` already billed the round this
@@ -213,6 +219,8 @@ export async function runDirectAttempt(
   if (cfg.attempts === true) return runAttempts(ctx, deps, { wt, headBefore, spec, cfg });
   const testRunner = cfg.testRunner === undefined ? {} : { testRunner: cfg.testRunner };
   const issueBody = deps.issueBody === undefined ? {} : { issueBody: deps.issueBody };
+  // The project's own protected list, which every child is told beside the built-ins (#3269).
+  const guard = projectProtected(cfg.protectedPaths);
 
   /** The first error a child died of; it is the answer when nothing was kept. */
   let died: Error | undefined;
@@ -245,7 +253,7 @@ export async function runDirectAttempt(
 
   // The first child. Provisioning has put the run's tree at the base, so it starts from there. A continued
   // visit has a developer's work on the tree already, so it goes straight to the finisher.
-  const brief = { issue: ctx.issue, spec, worktree: wt, ...testRunner, ...issueBody };
+  const brief = { issue: ctx.issue, spec, worktree: wt, ...testRunner, ...issueBody, ...guard };
   if (ctx.run.resumed !== true) await child(directPrompt(brief), FIRST_CHILD_TIME_SHARE);
 
   // The finisher takes over whatever the first child left, when the clock has room for it.
@@ -263,7 +271,7 @@ export async function runDirectAttempt(
     nonTest: number,
     recordCause?: boolean,
   ): Promise<DirectFoldOutcome> {
-    return directFold({
+    const outcome = await directFold({
       exec: deps.exec,
       wt,
       repoRoot: ctx.repoRoot,
@@ -277,6 +285,8 @@ export async function runDirectAttempt(
       nonTestFilesChanged: nonTest,
       ...(recordCause === undefined ? {} : { recordCause }),
     });
+    takenBack.add(outcome.protectedReverted);
+    return outcome;
   }
 
   /** The room a child may still take: the host deadline less what the gate keeps. */
@@ -352,7 +362,7 @@ export async function runDirectAttempt(
 
   // The fold of the run's tree: the children's source change, or none.
   const foldAttempt = async (): Promise<DirectFoldOutcome> =>
-    foldAt(headBefore, await changedSource(deps.exec, wt, headBefore, cfg.verify), true);
+    foldAt(headBefore, await changedSourceCount(deps.exec, wt, headBefore, cfg.verify), true);
   const giveBack = async (): Promise<boolean> => {
     traceWarn("lean/direct: the finisher lost the first child's work — putting it back");
     return restoreWork(deps.exec, wt, ctx.issue, headBefore, ctx.run.branch);
@@ -434,6 +444,7 @@ export async function runDirectAttempt(
         truncated: verify.newlyFailingTruncated === true,
         ...(verify.tierRed === undefined ? {} : { tierRed: verify.tierRed }),
         reason: verify.reason,
+        ...guard,
       }),
     );
     // The round's bytes are folded by the step's OWN rule and committed by it — never pushed. Publish is
@@ -470,6 +481,7 @@ export async function runDirectAttempt(
       foldAt,
       readHead,
       askGate,
+      ...guard,
     });
     ({ head, verify, record: ticketReview } = reviewed);
     rows.push(...reviewed.rows);
@@ -479,22 +491,7 @@ export async function runDirectAttempt(
     head,
     verify,
     ...(ticketReview === undefined ? {} : { ticketReview }),
+    ...takenBack.field(),
     ...(rows.length === 0 ? {} : { dispatches: rows }),
   };
-}
-
-/** How many changed paths since `headBefore` the direct fold would keep as source; -1 unreadable. */
-async function changedSource(
-  exec: DirectStepDeps["exec"],
-  wt: string,
-  headBefore: string,
-  verify: Parameters<typeof directTestFileProblem>[1],
-): Promise<number> {
-  try {
-    const roots = await directSourceRoots(exec, wt, headBefore, verify);
-    const changed = await changedSet(exec, wt, headBefore);
-    return changed.filter((rel) => directTestFileProblem(rel, verify, roots) === undefined).length;
-  } catch {
-    return -1;
-  }
 }

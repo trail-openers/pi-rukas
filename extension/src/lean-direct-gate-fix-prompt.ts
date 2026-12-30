@@ -16,6 +16,7 @@ import {
   type DirectTierRed,
   NEWLY_FAILING_MAX,
 } from "./lean-direct-fields.ts";
+import { protectedPromptBlock } from "./lean-direct-prompt.ts";
 import { ROSTER_PATH_MAX_CHARS } from "./lean/state-outcome-maps.ts";
 import { fenceText, promptText } from "./lean/text-fence.ts";
 
@@ -92,6 +93,9 @@ export function directGateFixPrompt(o: {
   tierRed?: DirectTierRed;
   /** The gate's own words, as its record carries them — clipped at the cap the record enforces. */
   reason: string;
+  /** The project's own protected globs (`.pi/work.json` `lean.protectedPaths`), named beside the
+   *  built-ins so the round does not spend itself on an edit the fold reverts (#3269). */
+  protectedPaths?: readonly string[];
 }): string {
   const runner =
     o.testRunner === undefined || o.testRunner.trim() === ""
@@ -136,5 +140,8 @@ export function directGateFixPrompt(o: {
     "**Do not edit, delete or rename any test file, and do not add one.** The driver holds its own copy of the project's tests and re-runs them: a test you change to make it pass is reverted, the round is lost, and the red ships anyway. Where a test asserts behaviour the issue asked to change, say so in your reply instead of editing it.",
     "",
     "Change nothing else the issue does not ask for. **Do not commit and do not push** — leave your edits in the working tree; the driver folds and commits them itself, then re-runs its gate at the new head.",
+    ...(protectedPromptBlock(o.protectedPaths) === ""
+      ? []
+      : ["", protectedPromptBlock(o.protectedPaths)]),
   ].join("\n");
 }

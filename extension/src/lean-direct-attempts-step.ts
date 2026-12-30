@@ -40,6 +40,7 @@ import {
 } from "./lean-direct-attempts.ts";
 import { directSourceRoots, directTestFileProblem } from "./lean-direct-fold.ts";
 import { directGateReserveMs } from "./lean-direct-gate-wall.ts";
+import { protectedPromptBlock } from "./lean-direct-prompt.ts";
 import { closeScratch, openScratch } from "./lean-direct-proof-review-tree.ts";
 import { usableRunner } from "./lean-direct-proof-runner.ts";
 import {
@@ -59,6 +60,7 @@ import { normaliseBuild } from "./lean/build-normalise.ts";
 import { TEST_RUNNER_PLACEHOLDER } from "./lean/config.ts";
 import { handoffAllowanceMs } from "./lean/deadline.ts";
 import { leanIssueSection } from "./lean/issue-prose.ts";
+import { foldProtectedPredicate } from "./lean/protected-globs.ts";
 import { criteriaBlock } from "./lean/spec-blocks.ts";
 import type { PiSpec } from "./lean/spec.ts";
 import { CaptureBudget } from "./lean/specify-capture.ts";
@@ -77,7 +79,11 @@ export function attemptPrompt(o: {
   worktree: string;
   testRunner?: string;
   issueBody?: string;
+  /** The project's own protected globs (`.pi/work.json` `lean.protectedPaths`), named beside the
+   *  built-ins so a session does not spend itself on an edit the fold reverts (#3269). */
+  protectedPaths?: readonly string[];
 }): string {
+  const protectedLine = protectedPromptBlock(o.protectedPaths);
   const issueSection = leanIssueSection(o.issueBody, undefined, o.spec.problem);
   return [
     `Issue #${String(o.issue)}.`,
@@ -98,6 +104,7 @@ export function attemptPrompt(o: {
       ? "Use whatever command runs this repository's tests."
       : `The project runs one test file with \`${o.testRunner}\` — the literal \`${TEST_RUNNER_PLACEHOLDER}\` is replaced by the file's path.`,
     "Leave your work in the working directory. Do not push, and do not open a pull request.",
+    ...(protectedLine === "" ? [] : [protectedLine]),
   ].join("\n");
 }
 
@@ -176,9 +183,13 @@ export async function runAttempts(
   const numbers = Array.from({ length: ATTEMPT_COUNT }, (_, i) => i + 1);
   const cross = tree("cross");
   const rows: DispatchUsageRow[] = [];
+  // The protected paths the commit's fold took back (#3269), said on either verdict.
+  let takenBack: string[] = [];
+  const takenBackField = () => (takenBack.length === 0 ? {} : { takenBack });
   const fell = (reason: string, attempts?: AttemptsRecord): DirectVerdict => ({
     kind: "fell-through",
     reason,
+    ...takenBackField(),
     ...(rows.length === 0 ? {} : { dispatches: rows }),
     ...(attempts === undefined ? {} : { attempts }),
   });
@@ -227,6 +238,7 @@ export async function runAttempts(
                 worktree: dir,
                 ...(cfg.testRunner === undefined ? {} : { testRunner: cfg.testRunner }),
                 ...(deps.issueBody === undefined ? {} : { issueBody: deps.issueBody }),
+                ...(cfg.protectedPaths === undefined ? {} : { protectedPaths: cfg.protectedPaths }),
               }),
               cwd: dir,
             },
@@ -385,6 +397,9 @@ export async function runAttempts(
       if (wanted.length > 0) record.differs = recordPaths(wanted);
       return fell(DIRECT_FELL_NO_HEAD, record);
     }
+    takenBack = fold.reverted.filter(foldProtectedPredicate(cfg.protectedPaths));
+    if (takenBack.length > 0)
+      trace(`lean/direct attempts: the fold took back protected path(s): ${takenBack.join(", ")}`);
     const kept = [...fold.files, ...fold.deleted];
     const differs = differingPaths(wt, wanted, kept, pick.snapshot);
     record.differing = differs.length;
@@ -415,7 +430,14 @@ export async function runAttempts(
         reason: recordWhy(`the gate could not run (${(err as Error).message})`),
       };
     }
-    return { kind: "delivered", head, verify, dispatches: rows, attempts: record };
+    return {
+      kind: "delivered",
+      head,
+      verify,
+      ...takenBackField(),
+      dispatches: rows,
+      attempts: record,
+    };
   } finally {
     cleanupScratches([cross, ...numbers.map((n) => tree(`attempt-${String(n)}`))]);
   }
