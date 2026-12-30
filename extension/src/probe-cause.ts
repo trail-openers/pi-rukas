@@ -84,37 +84,6 @@ const COMMAND_FAILED_LINE = /^Command failed:[^\n]*\n?/gim;
 /** The join between stderr lines — also the seam a wrapped token can straddle. */
 const TAIL_JOIN = " | ";
 
-/**
- * The token shapes named in #1387 round 3, added to the shared set in
- * `secret-patterns.ts` rather than replacing it: `secret-patterns` requires
- * long bodies (`gh[pousr]_…{16,}`) and this text comes from a `gh` error that
- * may quote a short or truncated value. Over-redaction here costs a reader a
- * little context; under-redaction publishes a credential.
- *
- * Every one is case-INsensitive. A `gh` error quotes whatever the server or
- * config spelled — `GHP_…`, `TOKEN = …`, `BEARER …` — and a case-sensitive rule
- * passes the credential through untouched while looking like it covered it.
- *
- * NO leading `\b` on the prefix rule (#1444 round 4). `\b` before `ghp_` only
- * fires where the character before it is a non-word character, so a token the
- * tool printed glued to a word — `…zzzzghp_<40 chars>` or `1234ghp_<40>` — was
- * passed through whole, prefix and body, by the one rule meant to catch it. The
- * prefix itself (`ghp_`, `github_pat_`, `glpat-`…) is specific enough to stand
- * alone; what needed a guard was the word `token`, not a prefix no English word
- * ends in.
- *
- * NOTE on the `\b` before `token` in rule 2: `\btoken\b` still matches the
- * `token` inside `github_pat_…`, so a bare `token[=:]…` rule would shred an
- * already-safe redaction marker. The negative lookahead requires the word to
- * stand alone.
- */
-const EXTRA_SECRET_PATTERNS: readonly RegExp[] = [
-  /(?:gh[pousr]_|gho_|ghu_|ghs_|ghr_|github_pat_|glpat-)[A-Za-z0-9_./+=-]{4,}/gi,
-  /\b(?!pat_)token\b\s*[:=]\s*["']?[A-Za-z0-9._\-/+:]{4,}/gi,
-  /\bx-access-token:\s*\S+/gi,
-  /\bBearer\s+\S+/gi,
-];
-
 /** `[REDACTED]` followed by whitespace and one more word — a broken token's tail. */
 const SURVIVOR_AFTER_MARKER = /(\[REDACTED\])\s+\S+/g;
 /** `[REDACTED]` separated from a further run by the line join — the same fault. */
@@ -261,10 +230,10 @@ function stderrTail(raw: string): string {
 }
 
 /**
- * Redact every known and #1387-specific secret span.
+ * Redact every span known to the shared pattern set.
  *
- * The whitespace normalisation is load-bearing, not cosmetic: every pattern
- * above requires a contiguous body, and a `gh` error that quoted a value with
+ * The whitespace normalisation is load-bearing, not cosmetic: every shared
+ * pattern requires a contiguous body, and a `gh` error that quoted a value with
  * embedded whitespace (`token=abc def…`) would otherwise slip past whole.
  *
  * Two rules go beyond matching a shape, both because a credential that is
@@ -288,7 +257,6 @@ function redactTokenShapes(s: string): string {
   for (let pass = 0; pass < 6; pass++) {
     const before = out;
     out = redactSecrets(out).text;
-    for (const re of EXTRA_SECRET_PATTERNS) out = out.replace(re, REDACTED);
     out = out.replace(SURVIVOR_AFTER_MARKER, "$1");
     out = out.replace(SURVIVOR_AFTER_JOIN, "$1");
     if (out === before) break;
@@ -319,10 +287,8 @@ function boundThenRedact(text: string, max: number): string {
   if (open > max - REDACTED.length && !cut.endsWith(REDACTED)) {
     cut = cut.slice(0, Math.max(0, open));
   }
-  // Second redaction pass on the clipped text, with the #1387 shapes included.
-  let out = redactSecrets(cut).text;
-  for (const re of EXTRA_SECRET_PATTERNS) out = out.replace(re, REDACTED);
-  return out;
+  // Second redaction pass on the clipped text, using the same shared arms.
+  return redactSecrets(cut).text;
 }
 
 /**

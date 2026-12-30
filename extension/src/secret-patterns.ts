@@ -8,6 +8,8 @@
  * redact a bullet (#1187 fix round 2).
  */
 
+import { PROBE_SECRET_PATTERNS, PROVIDER_SECRET_PATTERNS } from "./secret-provider-patterns.ts";
+
 /**
  * Secrets, by shape. vipune refuses to store a matching text (it persists
  * plaintext SQLite) and the decision log redacts matching spans (#1308) —
@@ -164,6 +166,10 @@ const TAIL_SWEEP_SOURCE = `\\${REDACTED}[A-Za-z0-9._+\x2F=]+`;
  */
 const SEP = "[ \\t]*(?:\\r\\n|\\r|\\n|\\\\r\\\\n|\\\\n|\\t)[ \\t]*";
 
+// An earlier provider arm may already have replaced part of a PEM body. Treat
+// its marker as a body token so the final PEM arm can still consume the key.
+const PEM_BODY_TOKEN = `(?:[A-Za-z0-9+/=]+|\\${REDACTED})`;
+
 //
 // THE TAIL A BOUNDED RULE LEAVES BEHIND (#1393) — see TAIL_SWEEP below, which is
 // applied to the OUTPUT of the loop rather than as one more arm inside it, and the
@@ -179,10 +185,11 @@ const SEP = "[ \\t]*(?:\\r\\n|\\r|\\n|\\\\r\\\\n|\\\\n|\\t)[ \\t]*";
 //
 export const SECRET_PATTERNS: readonly RegExp[] = [
   // OpenAI and Anthropic both use `sk-` with an infix segment (`sk-proj-`,
-  // `sk-ant-api03-`), so the token body is NOT alphanumeric-only. Measured: the
-  // previous `sk-[A-Za-z0-9]{16,}` refused a legacy key and passed both current
-  // formats — including this project's own provider.
-  token("sk-[A-Za-z0-9](?:[A-Za-z0-9-]{15,})", "A-Za-z0-9-"),
+  // `sk-ant-api03-`), so the token body is NOT alphanumeric-only. Their current
+  // keys also use base64url `_`, which must be consumed rather than left for the
+  // tail sweep. Measured: the previous `sk-[A-Za-z0-9]{16,}` refused a legacy key
+  // and passed both current formats — including this project's own provider.
+  token("sk-[A-Za-z0-9](?:[A-Za-z0-9_-]{15,})", "A-Za-z0-9_-"),
   // GitHub's token bytes are base64url: `_` and `-` both occur in a real `ghp_`
   // / `github_pat_` key, and the old `A-Za-z0-9_` class stopped at the first `-`
   // with the end assertion refusing it — measured `count: 0` for a `ghp_…_E` key
@@ -277,6 +284,8 @@ export const SECRET_PATTERNS: readonly RegExp[] = [
   /(?:api[_-]?key|secret|password|passwd|token)["']?\s*[:=]\s*["']?[A-Za-z0-9._\-/+=]{12,4096}/i,
   // A password embedded in a URL: scheme://user:pass@host. The `://` before it is
   // already a left boundary no token continues across, so this rule needs none.
+  // secretlint's database-connection-string rule is covered here for MongoDB
+  // (+srv), MySQL(x), PostgreSQL, and JDBC MySQL URI variants.
   //
   // WHAT CHANGED (item 8): the classes no longer exclude `/`. A userinfo component may
   // hold one (RFC 3986 leaves `user` and `password` permissive, and real connection
@@ -299,6 +308,10 @@ export const SECRET_PATTERNS: readonly RegExp[] = [
   // TRAP (a nested-quantifier variant over the same input) proves the harness can see
   // the difference: a guard never observed to fail is worthless.
   /:\/\/[^:@\s]*:[^@\s]+@/,
+  // New provider and probe/error arms follow the original rules, so existing
+  // replacements keep their precedence. PEM remains the final arm.
+  ...PROVIDER_SECRET_PATTERNS,
+  ...PROBE_SECRET_PATTERNS,
   // LAST, and the order is load-bearing. `redactSecrets` applies the rules in sequence,
   // so whichever runs first claims the span: this arm's body reaches the first character
   // the base64 class cannot hold, and on a clipped key that character is the newline
@@ -312,7 +325,7 @@ export const SECRET_PATTERNS: readonly RegExp[] = [
   // `vipune.ts`'s `looksLikeSecret` is `SECRET_PATTERNS.some(re => re.test(text))` — an
   // order-independent predicate, so refusing a write does not depend on where the arm sits.
   anchored(
-    `-----BEGIN [A-Z ]*PRIVATE KEY-----(?:${SEP})?[A-Za-z0-9+/=]*(?:${SEP}[A-Za-z0-9+/=]+)*(?:${SEP}-----END [A-Z ]*PRIVATE KEY-----)?`,
+    `-----BEGIN [A-Z ]*PRIVATE KEY-----(?:${SEP})?${PEM_BODY_TOKEN}*(?:${SEP}${PEM_BODY_TOKEN}+)*(?:${SEP}-----END [A-Z ]*PRIVATE KEY-----)?`,
   ),
 ];
 
