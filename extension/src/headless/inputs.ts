@@ -99,6 +99,9 @@ export const HEADLESS_INPUTS_A: readonly HostInput[] = [
   // included: a second child on the reviewer's own session, asked for the one
   // line. `0` restores the pre-fix shape — the infra failure, no second child.
   flag("ADVERSARIAL_VERDICT_REASK", true),
+  // A child must not change the operator's Claude Code authentication. Only
+  // the exact `1` registers no hook; the operator sets this in their own shell.
+  flag("ALLOW_CLAUDE_AUTH", false),
   flag("ALLOW_DESTRUCTIVE_GIT", false),
   flag("ALLOW_DEVELOPER_PUSH", false),
   flag("ALLOW_DIRECT_ISSUE_CREATE", false),
