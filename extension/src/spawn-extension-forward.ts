@@ -71,6 +71,11 @@ const PI_LENS_PACKAGE_NAME = "pi-lens";
 const PI_LENS_ROLE = "developer";
 const PI_LENS_CHILD_FLAGS = ["--no-autoformat", "--no-autofix", "--no-tests"];
 
+// pi-parley exposes tools for messaging other live Pi sessions. Children must
+// not be able to wake or steer sessions outside their own dispatch, so never
+// forward it to any role.
+const PI_PARLEY_PACKAGE_NAME = "pi-parley";
+
 /** A forwarded extension entry and the package it belongs to. */
 export interface ForwardedExtension {
   path: string;
@@ -80,6 +85,7 @@ export interface ForwardedExtension {
 const isSkippedPackage = (name: string | undefined, role: string) =>
   name === PI_ENSEMBLE_PACKAGE_NAME ||
   name === PI_MCP_ADAPTER_PACKAGE_NAME ||
+  name === PI_PARLEY_PACKAGE_NAME ||
   (name === PI_LENS_PACKAGE_NAME && role !== PI_LENS_ROLE);
 
 /** Child argv for the forwarded extensions, plus pi-lens's flags when it is among them. */
@@ -146,6 +152,7 @@ export function piEnsembleExtensionPath(): string | undefined {
  *    the built-in MCP, which would disable native MCP in every child —
  *    see the PI_MCP_ADAPTER_PACKAGE_NAME constant for the full rationale).
  *  - Skip pi-lens for every role but the developer (PI_LENS_PACKAGE_NAME).
+ *  - Skip pi-parley for every role: its messaging tools could reach other sessions.
  *  - Resolve through `realpathSync` because `~/.pi/agent/extensions/<name>`
  *    is typically a symlink to the source checkout.
  */
@@ -189,8 +196,8 @@ export function discoverInstalledExtensions(role: string): ForwardedExtension[] 
  *    not run npm or git.
  *  - Only `origin: "package"` resources count; the scan above owns
  *    `extensions/`, and project `.pi/settings.json` packages are not read.
- *  - pi-rukas, pi-mcp-adapter and (off the developer) pi-lens are skipped by
- *    package name, as in the scan.
+ *  - pi-rukas, pi-mcp-adapter, pi-parley and (off the developer) pi-lens are
+ *    skipped by package name, as in the scan.
  *  - A Pi without this API forwards nothing and says so: the child then lacks
  *    the package's provider setup, which must not be silent.
  */
