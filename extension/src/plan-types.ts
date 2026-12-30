@@ -334,7 +334,7 @@ export function stripTitlePrefix(title: string): string {
 /** Whether a title carries no description beyond a type word (or no text at all). */
 export function isStubTitle(title: string): boolean {
   const text = stripTitlePrefix(title)
-    .replace(/^[^a-z]+|[^a-z]+$/gi, "")
+    .replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "")
     .trim()
     .toLowerCase();
   return text === "" || STUB_TITLE_WORDS.has(text);
@@ -374,7 +374,13 @@ function dropUnclosed(summary: string): string {
 
 function closesBalancedPair(summary: string, open: string, close: string): boolean {
   let depth = 0;
+  let backtick = false;
   for (const char of summary) {
+    if (char === "`") {
+      backtick = !backtick;
+      continue;
+    }
+    if (backtick) continue;
     if (char === open) depth++;
     else if (char === close) {
       if (depth === 0) return false;
@@ -402,13 +408,11 @@ function stripTrailingPunctuation(summary: string): string {
 }
 
 /** Clean a summary without turning a balanced pair into an unmatched one. */
-function cleanSummary(summary: string, clipped: boolean): string {
+function cleanSummary(summary: string): string {
   let cleaned = dropUnclosed(summary);
   cleaned = stripTrailingPunctuation(cleaned);
-  if (clipped) {
-    cleaned = cleaned.replace(TRAILING_FRAGMENT_RE, "").trim();
-    cleaned = stripTrailingPunctuation(cleaned);
-  }
+  cleaned = cleaned.replace(TRAILING_FRAGMENT_RE, "").trim();
+  cleaned = stripTrailingPunctuation(cleaned);
   return dropUnclosed(cleaned);
 }
 
@@ -431,8 +435,8 @@ export function planTitle(descriptor: string, type: PlanType, title?: string): s
   const source = given || descriptor.trim().replace(/\s+/g, " ");
   const stripped = stripTitlePrefix(source);
   const summaryBudget = TOTAL_TITLE_BUDGET - prefix.length;
-  const derived = given ? stripped : firstClause(stripped);
+  const derived = firstClause(stripped);
   const clipped = clipSummary(derived, summaryBudget);
-  const summary = cleanSummary(clipped, clipped !== derived);
+  const summary = cleanSummary(clipped);
   return summary === "" ? prefix.trimEnd() : `${prefix}${summary}`;
 }
