@@ -25,7 +25,7 @@ import * as lifecycle from "./lifecycle-events.ts";
 import * as pendingJobs from "./pending-jobs-signal.ts";
 import * as sessionAutosave from "./session-autosave.ts";
 import { feedSlowProgress } from "./slow-notice.ts";
-import { dropAllKeyedChildren, registerKeyedChild, unregisterKeyedChild } from "./spawn-kill.ts";
+import { registerKeyedChild, unregisterKeyedChild } from "./spawn-kill.ts";
 import { trace, traceWarn } from "./trace.ts";
 import type { DispatchResult } from "./types.ts";
 
@@ -412,9 +412,6 @@ export function startBatch(
           );
         }
       }
-      // Setup failure tears the batch down wholesale. Use the explicit drain
-      // rather than a handle-less per-key release, which is strictly refused.
-      dropAllKeyedChildren();
       jobs.delete(batchId);
       dispatchDeck.clearBatchEntry(batchId);
       lifecycle.emitFailed(batchId, input.batchLabel, input.batchLabel, Date.now() - startedAt);

@@ -171,7 +171,7 @@ export function liveKeyedChildIds(): string[] {
   return [...liveByKey.keys()];
 }
 
-/** Forcibly drain every registry entry for a test reset or batch setup teardown. */
+/** Forcibly drain every registry entry for a test reset. */
 export function dropAllKeyedChildren(): void {
   liveByKey.clear();
 }
