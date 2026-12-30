@@ -14,7 +14,8 @@
  *   1 Inventory  — vipune keyword search + context param → prior block
  *   2 Retrieve   — ONE parallel barrier of explore children, each carrying
  *                  the research-reporter extension (report_research_claim);
- *                  fail-closed per angle; all-angles-empty halts
+ *                  fail-closed per angle; all-angles-empty halts except for
+ *                  the timeout-driven completed-empty artifact
  *   3 Verify     — driver-side, deterministic (research-verify.ts)
  *   4 Artifact   — outputs/research-<slug>.md + .provenance.md
  *                  (research-artifact.ts; abstention shape when zero
@@ -237,17 +238,20 @@ export async function runResearchPipeline(
       };
     }
   }
+  // A retry can replace the result's killCause; retain the timeout evidence
+  // for the whole-run empty outcome without parsing failure text.
+  const timeoutAngles = new Set<string>();
   const angles: AngleRun[] = await timed("retrieve", () =>
     Promise.all(
       angleSpecs.map(async (a) => {
         // Built once: both legs (the primary and the wigolo re-dispatch) take the
         // same prior block, fallback line, cwd and signal — a second literal copy
         // is a second chance for the two to drift.
-        const ctx = { priorBlock, fallbackLine, repoRoot, signal };
+        const ctx = { priorBlock, fallbackLine, repoRoot, signal, timeoutSeen: timeoutAngles };
         let run = await runResearchAngle(dispatch, pi, a, "parallel", undefined, ctx);
         // #1541 review (MEDIUM) — one re-dispatch per angle, and each is a full
         // child. A kill mid-barrier must not spend the second one.
-        if (!run.ok && fallbackEnabled && !signal?.aborted) {
+        if (!run.ok && fallbackEnabled && !signal?.aborted && run.cause !== "timeout") {
           // The markers sit at the END of the reply, so classify on the
           // full text — a 500-char summary silently drops them.
           const outcome: ParallelOutcome = classifyParallelOutcome(run.fullText);
@@ -290,7 +294,10 @@ export async function runResearchPipeline(
     pinnedCommit: "unknown",
     timings: [],
   };
-  if (claims.length === 0) {
+  const completedEmpty =
+    claims.length === 0 &&
+    (timeoutAngles.size > 0 || angles.some((angle) => angle.cause === "timeout"));
+  if (claims.length === 0 && !completedEmpty) {
     // #893 — whole-run signal: distinguish "every angle was silent" (0 raw
     // report_research_claim calls from every dispatched angle → the
     // reporting channel appears broken) from "calls existed but were
@@ -334,7 +341,7 @@ export async function runResearchPipeline(
   // never a silent upgrade; a "none" verdict demotes the finding out of the
   // abstention count (research-verify.ts: isVerifiedFinding).
   let entailment: ResearchResult["entailment"];
-  if (tier === "deep" && !signal?.aborted) {
+  if (claims.length > 0 && tier === "deep" && !signal?.aborted) {
     const targets = entailableClaims(verified);
     if (targets.length === 0) {
       entailment = "ran"; // nothing to entail is a completed pass, not a failure
@@ -373,7 +380,7 @@ export async function runResearchPipeline(
   // child sees only the verified claims; a failed synthesis leaves the
   // memo's decision to the operator — the driver never fabricates one.
   let memo: MemoSections | undefined;
-  if (tier === "adoption" && !signal?.aborted) {
+  if (claims.length > 0 && tier === "adoption" && !signal?.aborted) {
     const synth = await timed("memo", () =>
       dispatch(
         pi,
@@ -458,6 +465,7 @@ export async function runResearchPipeline(
     pinnedCommit: commit,
     artifactPath,
     provenancePath,
+    ...(completedEmpty ? { status: "completed-empty" as const } : {}),
     abstained,
     entailment,
     memory,

@@ -52,7 +52,13 @@ export async function runResearchVerb(
     ctx.repoRoot,
     deps,
   );
-  const status = result.halt ? "halted" : result.abstained ? "abstained" : "completed";
+  const status = result.halt
+    ? "halted"
+    : result.status === "completed-empty"
+      ? "completed-empty"
+      : result.abstained
+        ? "abstained"
+        : "completed";
   const exitCode = result.halt ? EXIT.crash : EXIT.merged;
   ctx.host.sendUserMessage(`research: ${status} (exit ${exitCode})`, { deliverAs: "steer" });
   return { exitCode, doc: { subcommand: "research", exitCode, status, ...result } };

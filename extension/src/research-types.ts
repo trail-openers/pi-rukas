@@ -15,6 +15,7 @@
  */
 import type { PlanPhaseTiming } from "./plan-types.ts";
 import { RESEARCH_CLAIM_KINDS } from "./research-reporter.ts";
+import type { DispatchResult } from "./types.ts";
 
 /**
  * quick = 1 angle + liveness; standard = derived angle set + full
@@ -166,12 +167,14 @@ export interface AngleRun {
    * Parallel failure). Rendered in the angle summaries.
    */
   backend: "parallel" | "wigolo";
+  /** The resolved killCause from the dispatch attempt that produced this run. */
+  cause?: DispatchResult["killCause"];
   /**
    * Why the angle failed (always set when `ok` is false): "dispatch
-   * failed or timed out", "provider error mid-stream", "0
-   * report_research_claim calls — reporter may not have loaded (check pi
-   * version / --extension)", "returned no structured claims", or the
-   * dispatch rejection's message. Rendered in the angle summaries (mirrors
+   * failed or timed out", "timed out after retry", "no claims after retry",
+   * "provider error mid-stream", "0 report_research_claim calls — reporter
+   * may not have loaded (check pi version / --extension)", "returned no
+   * structured claims", or the dispatch rejection's message. Rendered in the angle summaries (mirrors
    * plan-investigate.ts's failure strings).
    */
   failure?: string;
@@ -232,6 +235,8 @@ export interface ResearchResult {
    */
   abstained: boolean;
   halt?: { reason: ResearchHaltReason; detail: string };
+  /** A completed retrieval with no claims after at least one timeout. */
+  status?: "completed-empty";
   /**
    * #1541 review (MEDIUM) — set when the run stopped because its async job was
    * aborted (dispatch_kill, or session shutdown). Distinct from `halt`: a halt

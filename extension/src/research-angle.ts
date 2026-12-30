@@ -41,24 +41,34 @@ export async function runResearchAngle(
     /** #1541 — the async job's signal, so dispatch_kill SIGTERMs a live angle
      *  instead of only refusing the next phase. */
     signal?: AbortSignal;
+    /** Angle names whose dispatch saw a timeout, including a superseded attempt. */
+    timeoutSeen?: Set<string>;
   },
 ): Promise<AngleRun & { fullText: string }> {
   const prompt =
     backend === "parallel"
       ? `${ctx.fallbackLine}${ctx.priorBlock}${a.prompt}`
       : `${ctx.fallbackLine}${ctx.priorBlock}${wigoloAnglePrompt(a, surfaceForAngle(a.name), reason ?? "unparseable")}`;
+  const spec = { role: "explore", prompt, cwd: ctx.repoRoot };
+  const opts = {
+    label: `research-${a.name}`.slice(0, 24),
+    timeoutMs: RESEARCH_DISPATCH_TIMEOUT_MS,
+    ...(ctx.signal ? { signal: ctx.signal } : {}),
+    extraArgs: RESEARCH_EXTRA_ARGS,
+  };
   let r: Awaited<ReturnType<ResearchDispatchFn>>;
+  let retried = false;
   try {
-    r = await dispatch(
-      pi,
-      { role: "explore", prompt, cwd: ctx.repoRoot },
-      {
-        label: `research-${a.name}`.slice(0, 24),
-        timeoutMs: RESEARCH_DISPATCH_TIMEOUT_MS,
-        ...(ctx.signal ? { signal: ctx.signal } : {}),
-        extraArgs: RESEARCH_EXTRA_ARGS,
-      },
-    );
+    r = await dispatch(pi, spec, opts);
+    if (r.killCause === "timeout") {
+      ctx.timeoutSeen?.add(a.name);
+      if (!ctx.signal?.aborted) {
+        retried = true;
+        // A fresh dispatch with the identical prompt and bound, inside this
+        // angle's own leg. No other angle or fallback decision gates it.
+        r = await dispatch(pi, spec, opts);
+      }
+    }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     trace(`research-driver: dispatch rejected for ${a.name}: ${msg}`);
@@ -82,22 +92,27 @@ export async function runResearchAngle(
     if (!tu || typeof tu !== "object") return false;
     return (tu as { name?: string }).name === "report_research_claim";
   }).length;
-  const ok = r.ok && !r.errorStop && claims.length > 0;
+  const ok = r.ok && !r.errorStop && claims.length > 0 && r.killCause !== "timeout";
   return {
     name: a.name,
     ok,
     summary: r.text.trim().slice(0, 500),
     claims,
     backend,
+    ...(r.killCause !== undefined ? { cause: r.killCause } : {}),
     failure: ok
       ? undefined
-      : !r.ok
-        ? "dispatch failed or timed out"
-        : r.errorStop
-          ? "provider error mid-stream"
-          : rawCalls === 0
-            ? "0 report_research_claim calls — reporter may not have loaded (check pi version / --extension)"
-            : "returned no structured claims",
+      : retried && r.killCause === "timeout"
+        ? "timed out after retry"
+        : retried && r.ok && !r.errorStop && claims.length === 0
+          ? "no claims after retry"
+          : !r.ok
+            ? "dispatch failed or timed out"
+            : r.errorStop
+              ? "provider error mid-stream"
+              : rawCalls === 0
+                ? "0 report_research_claim calls — reporter may not have loaded (check pi version / --extension)"
+                : "returned no structured claims",
     rawClaimCalls: rawCalls,
     fullText: r.text,
   };
