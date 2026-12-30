@@ -19,6 +19,7 @@ import type { DirectVerifyRecord } from "./lean-direct-fields.ts";
 import { REVIEW_DONE } from "./lean-direct-proof-review-checks.ts";
 import { runnerNote, usableRunner } from "./lean-direct-proof-runner.ts";
 import { directVerdictOf } from "./lean-roster-no-pass.ts";
+import { leanOriginalSplit } from "./lean/issue-prose.ts";
 import { criteriaBlock } from "./lean/spec-blocks.ts";
 import { specFor } from "./lean/spec-for.ts";
 import { renderTestCommand } from "./lean/specify-proof.ts";
@@ -68,10 +69,14 @@ export function proofReviewPrompt(o: {
     o.directVerify === undefined
       ? "The direct step recorded no gate verdict for this head."
       : `Verdict: **${directVerdictOf(o.directVerify)}**.\n\n${fenceText(o.directVerify.reason, GATE_MAX)}`;
+  // The person's original request is background, never the issue the change is judged against: it leaves
+  // the issue text and follows it under its own lead (`lean/issue-prose.ts`, rule 5).
+  const { rest: issueText, background } = leanOriginalSplit(o.issueBody);
   return [
     `You are the one reviewer of a delivered change for issue #${String(o.issue)}. Nothing you claim counts unless a check you write proves it.`,
     contract,
-    `## Issue\n\n${fenceText(o.issueBody, ISSUE_MAX)}`,
+    `## Issue\n\n${fenceText(issueText, ISSUE_MAX)}`,
+    ...(background === "" ? [] : [background.trimEnd()]),
     `## The change\n\n${scope}\n\nRead it with \`git diff ${o.base}..${o.head}\`. Your working directory is a throwaway copy of the head, not the run's tree: nothing you write here ships.`,
     ...(turns === undefined ? [] : [turns]),
     `## The direct step's own gate\n\n${gate}`,
