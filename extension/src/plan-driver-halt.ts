@@ -1,9 +1,9 @@
 /**
  * plan-driver-halt — the one builder for the pipeline's early-return halts.
  *
- * Five deterministic halts share this shape (needs-clarification,
+ * Deterministic halts share this shape (needs-clarification,
  * skipped-all-angles-failed, duplicate-risk, draft-invalid,
- * body-too-large): nothing filed, zero gaps, a spec text that explains and
+ * body-too-large, unreviewed): nothing filed, zero gaps, a spec text that explains and
  * names the remedy, and a DISCRIMINATED FilingFailure the renderer turns
  * into the NOT-FILEABLE head + FILING STATUS block (on dryRun too — the
  * #647 rule). One builder so a field added to the halt shape cannot be
@@ -21,10 +21,12 @@ import { angleDelivered } from "./plan-findings.ts";
 import type { GapGateLoopCapReason } from "./plan-gaps.ts";
 import { PLAN_REPORTER_PATH } from "./plan-investigate.ts";
 import {
+  type PlanDriverInput,
   type PlanGap,
   type PlanPhaseTiming,
   type PlanResult,
   type PlanType,
+  classifyPlanType,
   planTitle,
 } from "./plan-types.ts";
 import { reporterMissingError } from "./reporter-preflight.ts";
@@ -154,6 +156,34 @@ export function haltResult(args: {
     capReason: args.capReason,
     failedAngles: args.failedAngles,
     timings: args.timings,
+  });
+}
+
+/**
+ * Refuse a filing that has no reviewed bytes to authorize it. The explicit
+ * escape hatch is for callers that intentionally want the legacy pipeline.
+ */
+export function unreviewedHalt(input: PlanDriverInput): PlanResult | undefined {
+  if (
+    input.dryRun ||
+    input.reviewedDigest ||
+    process.env.PI_ENSEMBLE_PLAN_ALLOW_UNREVIEWED === "1"
+  ) {
+    return undefined;
+  }
+  const type = classifyPlanType(input.descriptor, input.type);
+  const { finishTimings } = phaseTimer();
+  return haltResult({
+    type,
+    title: planTitle(input.descriptor, type, input.title),
+    spec: "(not filed — unreviewed filing)",
+    priorContext: [],
+    failure: {
+      reason: "unreviewed",
+      detail:
+        "filing requires a reviewedDigest from a dry run; call start_plan_driver with dryRun: true, show the spec to the operator, then confirm with the reviewedDigest (set PI_ENSEMBLE_PLAN_ALLOW_UNREVIEWED=1 to override)",
+    },
+    timings: finishTimings(),
   });
 }
 

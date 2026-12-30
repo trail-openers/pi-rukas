@@ -15,8 +15,8 @@
  *   5  File — forge issueCreate [plan-filing.ts]
  *
  * dryRun is the confirmation seam: `dryRun: true` returns the spec +
- * gaps without filing; on confirmation the driver is re-called without
- * dryRun. Every phase is timed (PlanResult.timings — measure, then cut).
+ * gaps without filing; on confirmation it is re-called without dryRun and
+ * with reviewedDigest. Every phase is timed (PlanResult.timings — measure, then cut).
  * #1043: an identical confirm of a FILEABLE dry run files its reviewed spec
  * verbatim (plan-confirm.ts — no phase below runs).
  * #1541: the run is cancellable — the async job's AbortSignal reaches every
@@ -32,7 +32,7 @@ import { cacheLineage, openRunCache } from "./plan-driver-cache.ts";
 import { cancelledResult } from "./plan-driver-cancel.ts";
 import { assembleFinalBody, proseRefusedHalt } from "./plan-driver-final-body.ts";
 import { gapGateApplies, phase4GapGate } from "./plan-driver-gate.ts";
-import { allAnglesFailedHalt, haltResult, phaseTimer } from "./plan-driver-halt.ts";
+import { allAnglesFailedHalt, haltResult, phaseTimer, unreviewedHalt } from "./plan-driver-halt.ts";
 import { phase3Draft } from "./plan-driver-phase3.ts";
 import {
   correctiveRedraftHalt,
@@ -113,7 +113,7 @@ export async function runPlanPipeline(
   const root = opts.target?.repoRoot ?? repoRoot;
   // #1132: one origin fetch per run; the base tree is removed when the run ends.
   return withPlanBase(root, async (base) => {
-    const result = await runPipelineOn(pi, input, root, base, opts);
+    const result = unreviewedHalt(input) ?? (await runPipelineOn(pi, input, root, base, opts));
     return base.baseFallback ? { ...result, baseFallback: base.baseFallback } : result;
   });
 }

@@ -10,8 +10,9 @@
  * run (#1471): its flags and exit codes are in plan-turn.ts.
  *
  * `--dry-run` returns the drafted spec without filing; `--file` files it and
- * the result carries `url`. A `--file` run that echoes a dry run's
- * `reviewedDigest` files that reviewed spec verbatim (plan-confirm.ts).
+ * the result carries `url`. A `--file` without a reviewed digest is refused;
+ * a run that echoes a dry run's `reviewedDigest` files that reviewed spec
+ * verbatim (plan-confirm.ts).
  *
  * `--template <file>` lays the planned body out in the caller's layout
  * (plan-template.ts: the slots, and the checks that refuse a template, exit 40
