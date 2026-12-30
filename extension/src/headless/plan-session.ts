@@ -65,6 +65,13 @@ export interface PlanSession {
    * → nothing is excluded and the risk prompt is byte-identical to before.
    */
   sourceIssue?: number;
+  /**
+   * The caller's template (`--template` at `--start`), its text as checked. Kept
+   * here because a caller may plan each turn in a fresh clone, where the file is
+   * gone; every turn and the confirm check it again and fill and hash this text.
+   * Absent → the default layout.
+   */
+  template?: string;
   /** The number of turns run so far. */
   turn: number;
   /** Every answer the operator gave, in order, with what it answered. */
@@ -107,6 +114,7 @@ export function newSession(
   type?: PlanType,
   context?: string,
   sourceIssue?: number,
+  template?: string,
 ): PlanSession {
   const now = new Date().toISOString();
   return {
@@ -118,6 +126,7 @@ export function newSession(
     type,
     context,
     sourceIssue,
+    ...(template !== undefined ? { template } : {}),
     turn: 0,
     answers: [],
   };
@@ -143,7 +152,8 @@ export async function readSession(
       s.id === id &&
       typeof s.descriptor === "string" &&
       typeof s.turn === "number" &&
-      Array.isArray(s.answers);
+      Array.isArray(s.answers) &&
+      (s.template === undefined || typeof s.template === "string");
     return ok ? s : "corrupt";
   } catch {
     return "corrupt";

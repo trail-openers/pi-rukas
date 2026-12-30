@@ -19,6 +19,8 @@ export function assembleFinalBody(args: {
   provenance: PlanDriverInput["provenance"];
   duplicate: { risk: DuplicateRisk | undefined; sourceIssue: number | undefined };
   piSpec: { type: PlanType; title: string };
+  /** The caller's layout (`plan --template`); absent = the default. */
+  template: PlanDriverInput["template"];
 }): string {
   return finalDraftBody(
     args.body,
@@ -29,5 +31,6 @@ export function assembleFinalBody(args: {
     args.provenance,
     args.duplicate,
     args.piSpec,
+    args.template,
   );
 }

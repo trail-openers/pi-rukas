@@ -128,6 +128,11 @@ export interface CacheInputs {
    * destination of the run that produced them.
    */
   target?: string;
+  /**
+   * The SHA-256 of the caller's template (`plan --template`): a dry run filled in
+   * one layout never answers a confirm in another. Absent = the default layout.
+   */
+  template?: string;
 }
 
 export interface CachedInvestigation {
@@ -171,6 +176,8 @@ export interface ReviewedDryRun {
    * This is the fact the miss reason quotes. Absent = the session repository.
    */
   target?: string;
+  /** The SHA-256 of the template the dry run was filled in; absent = the default layout. */
+  template?: string;
 }
 
 export interface InvestigationCacheEntry extends CachedInvestigation {
@@ -298,6 +305,8 @@ function lineageOf(i: Omit<CacheInputs, "keySha">): string {
     // Bumped with it: an entry written under v1 predates the term, so it cannot
     // answer for a run that has one.
     i.target ?? "",
+    // The template, only when there is one, so a default-layout lineage keeps its key.
+    ...(i.template === undefined ? [] : [`template:${i.template}`]),
   ]);
 }
 

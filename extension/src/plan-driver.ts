@@ -284,11 +284,10 @@ async function runPipelineOn(
     return cancelledResult(signal, input, "investigate", priorContext, finishTimings());
 
   // Phase 3 — draft WITHIN the forge body budget (plan-validate.ts owns the
-  // stage-0/compaction/tooLarge policy); #1377 reserves the provenance lines
-  // that are appended after the fitter so the FINAL body still fits the forge
+  // stage-0/compaction/tooLarge policy); #1377 reserves what is appended after
+  // the fitter (provenance, template) so the FINAL body still fits the forge
   // cap. #1855: the operator OUTCOME block is part of `directives`, so the same
-  // parsed object reaches the round-2 gate below and a corrective re-draft cannot
-  // lose the operator's own criteria.
+  // parsed object reaches the round-2 gate and a re-draft keeps its criteria.
   const phase3 = phase3Draft({
     type,
     descriptor,
@@ -298,6 +297,7 @@ async function runPipelineOn(
     directives,
     depth,
     provenance: input.provenance,
+    template: input.template,
     priorContext,
     failedAngles,
     timings: finishTimings,
@@ -391,8 +391,7 @@ async function runPipelineOn(
   // #1383: plan-dropped-artifact.ts decides where the omitted items live.
   const dl = await finalizeDroppedDisclosure({ repoRoot, descriptor, type, openPoints });
   if (dl.omitted) body = dl.repoint(body);
-  // The filed/shown body, assembled at the ONE home for it (plan-gap-disclosure.ts,
-  // with the argument order in plan-driver-final-body.ts — the §12 size seam).
+  // The filed/shown body, at its ONE home (plan-gap-disclosure.ts; §12 seam).
   const finalBody = assembleFinalBody({
     body,
     residual: residualForDisclosure,
@@ -404,6 +403,7 @@ async function runPipelineOn(
     // issue this plan is for, and only from the verdict the barrier recorded.
     duplicate: { risk: duplicateRisk, sourceIssue: input.sourceIssue },
     piSpec: { type, title },
+    template: input.template,
   });
 
   const resolvedGaps = gateRan ? gaps : [];
@@ -473,11 +473,11 @@ async function runPipelineOn(
     // #2940: the kept spec is named by the report whatever the create did, so a
     // refused filing points at the bytes on disk instead of losing them.
     keptSpec,
-    // #1854: the run's destination, plus the digest inputs the builder folds into
-    // the reviewedDigest (plan-driver-result.ts).
+    // #1854: the destination + the digest inputs (plan-driver-result.ts).
     targetIdentity,
     labels: input.labels,
     provenance: input.provenance,
+    template: input.template?.sha256,
     asDryRun,
     // #1383: the durable full dropped list, so plan-tool.ts names real bytes.
     droppedListFile: dl.file,

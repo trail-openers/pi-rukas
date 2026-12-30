@@ -68,6 +68,8 @@ export const CLI_VALUE_FLAGS = new Set([
   "--type",
   "--context",
   "--reviewed-digest",
+  // #3220 — a caller's template for the planned body; its operand is a path, never a verb.
+  "--template",
   "--issue",
   "--resume",
   "--answer",

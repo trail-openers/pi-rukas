@@ -130,6 +130,8 @@ export async function settlePlanCache(
         // #1854: likewise absent for a session-repo run, so the entries an
         // omitted target writes keep the shape they had before this parameter.
         target: run.target,
+        // The layout the operator reviewed; absent for the default layout.
+        template: inputs.template,
       },
     });
   } else if (run.issueUrl) {
@@ -243,7 +245,7 @@ async function verbatimMissReason(
 ): Promise<string> {
   const entry = await readEntryAt(entryFile(cacheDir, inputs));
   if (!entry) {
-    return `no reviewed dry run is cached for these inputs in ${cacheDir} (a fresh clone, a removed cache, or a changed descriptor, context, type, source issue or target repository)`;
+    return `no reviewed dry run is cached for these inputs in ${cacheDir} (a fresh clone, a removed cache, or a changed descriptor, context, type, source issue, target repository or template)`;
   }
   // #1854: the entry is read here under the CURRENT target's lineage, so a
   // different target normally lands on the "no reviewed dry run" arm above. If
@@ -274,6 +276,7 @@ async function verbatimMissReason(
       // comparison must use the same tuple or every confirm mismatches on a
       // cross-repo dry run.
       target: entry.reviewed.target,
+      template: entry.reviewed.template,
     }) !== digest
   ) {
     return "the reviewedDigest does not match the cached dry run (title, body, labels or provenance changed)";
@@ -314,6 +317,7 @@ export function heldForReview(
       // #1854: the destination is part of what was reviewed, so a re-draft is
       // compared on it too — the same rule #1377 applies to labels.
       target: targetIdentity,
+      template: input.template?.sha256,
     }) === input.reviewedDigest
   ) {
     return undefined;

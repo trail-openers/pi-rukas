@@ -1,7 +1,7 @@
 /**
  * headless/plan-turn — `pi-rukas-headless plan` as a session of turns (#1471).
  *
- *   plan <descriptor> --start [--type <t>] [--context <text>] [--issue <N>]
+ *   plan <descriptor> --start [--type <t>] [--context <text>] [--issue <N>] [--template <file>]
  *   plan --resume <session> --answer <file>
  *   plan --resume <session> --retry
  *   plan --resume <session> --confirm
@@ -26,6 +26,7 @@ import { reviewedDigestOf } from "../plan-filing-claim.ts";
 import { fileIssue, getPlanForge, planForgeFor } from "../plan-filing.ts";
 import { precheckDescriptor } from "../plan-precheck.ts";
 import { markerLineOf } from "../plan-provenance.ts";
+import { type PlanTemplate, parsePlanTemplate } from "../plan-template.ts";
 import { type PlanResult, classifyPlanType } from "../plan-types.ts";
 import { validateFinalSpec } from "../plan-validate.ts";
 import { EXIT } from "./exit-code.ts";
@@ -54,6 +55,8 @@ export type TurnArgs =
       context?: string;
       /** #1856: the existing issue the session plans (see PlanSession.sourceIssue). */
       sourceIssue?: number;
+      /** The caller's checked template (`--template`), kept in the session. */
+      template?: PlanTemplate;
     }
   | { kind: "answer"; id: string; answer: string }
   | { kind: "retry"; id: string }
@@ -120,7 +123,7 @@ export async function runPlanTurn(args: TurnArgs, ctx: VerbContext): Promise<Ver
   }
   const fresh =
     args.kind === "start"
-      ? newSession(args.descriptor, args.type, args.context, args.sourceIssue)
+      ? newSession(args.descriptor, args.type, args.context, args.sourceIssue, args.template?.text)
       : undefined;
   const sessionId = fresh ? fresh.id : (args as { id: string }).id;
   ctx.host.sendUserMessage(
@@ -169,8 +172,17 @@ export async function runPlanTurn(args: TurnArgs, ctx: VerbContext): Promise<Ver
   }
 }
 
+/** The session's template, checked again; undefined for the default layout. */
+function sessionTemplate(s: PlanSession): PlanTemplate | undefined | { error: string } {
+  return s.template === undefined ? undefined : parsePlanTemplate(s.template);
+}
+
 /** Run one turn: a dry run of the pipeline with every answer so far. */
 async function turn(dir: string, s: PlanSession, ctx: VerbContext): Promise<VerbOutcome> {
+  const template = sessionTemplate(s);
+  if (template && "error" in template) {
+    return refused("template-invalid", template.error, { session: { id: s.id } });
+  }
   s.turn += 1;
   s.shown = undefined;
   s.pending = undefined;
@@ -186,6 +198,7 @@ async function turn(dir: string, s: PlanSession, ctx: VerbContext): Promise<Verb
       provenance: sessionProvenance(s.id),
       // #1856: the issue this session plans is not its own duplicate.
       ...(s.sourceIssue !== undefined ? { sourceIssue: s.sourceIssue } : {}),
+      ...(template ? { template } : {}),
     },
     ctx.repoRoot,
   );
@@ -279,7 +292,14 @@ async function confirm(dir: string, s: PlanSession, ctx: VerbContext): Promise<V
   if (!shown || s.pending?.status !== "shown") {
     return refused("nothing-to-confirm", "the last turn showed no plan to confirm", { session });
   }
-  const digest = reviewedDigestOf(shown.title, shown.spec, { provenance: sessionProvenance(s.id) });
+  const template = sessionTemplate(s);
+  if (template && "error" in template) {
+    return refused("template-invalid", template.error, { session });
+  }
+  const digest = reviewedDigestOf(shown.title, shown.spec, {
+    provenance: sessionProvenance(s.id),
+    template: template?.sha256,
+  });
   if (digest !== shown.digest) {
     return refused("shown-plan-changed", "the recorded plan no longer matches what was shown", {
       session,

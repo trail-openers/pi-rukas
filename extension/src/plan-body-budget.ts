@@ -48,7 +48,7 @@ import {
   type LevelParts,
   levelPartsOf,
 } from "./plan-body-level.ts";
-import { criteriaOf, provenanceWrapper, sectionOf, specBlockOf } from "./plan-body-readers.ts";
+import { compactionWrapper, criteriaOf, sectionOf, specBlockOf } from "./plan-body-readers.ts";
 import {
   type Wrapper,
   levelIsContract as shedLevelIsContract,
@@ -338,7 +338,7 @@ export function planFiledBodies(
   // The wrapper comes off before the parts are chosen and goes back after, so the
   // block/section readers see the drafted body's own structure and the assembled
   // description cannot lose its first and last lines to the byte cut.
-  const wrap = provenanceWrapper(body);
+  const wrap = compactionWrapper(body);
   const scope = sectionOf(wrap.inner, "## Context & motivation");
   // The shed, in the order a reader can spare it: the scope section first (the one
   // part AC11 does not require in the body), then the block's criteria and the kept
@@ -441,7 +441,7 @@ export function compactBodies(body: string, marker: string, maxBytes: number): C
     // The comment is still the neutralised copy — every overflow travels neutralised.
     return { body, overflow: overflowSpecText(body), criteriaMoved: 0 };
   }
-  const wrap = provenanceWrapper(body);
+  const wrap = compactionWrapper(body);
   const scope = sectionOf(wrap.inner, "## Context & motivation");
   const draftedHadBlock = specBlockOf(wrap.inner, (b) => b) !== "";
   const priorCeiling = compactBlockCriteriaMax;

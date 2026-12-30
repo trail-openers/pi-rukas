@@ -1,4 +1,5 @@
 import { SPEC_INFO, fencedBlocks, outsideFences } from "./lean/spec.ts";
+import { DRIVER_NOTE_PREFIXES } from "./plan-dropped-artifact.ts";
 import { sectionLines } from "./plan-pi-spec-descriptor.ts";
 /**
  * plan-body-readers — the reads `plan-body-budget.ts` assembles a compact
@@ -234,4 +235,46 @@ export function provenanceWrapper(body: string): {
       .trim(),
     note: tail,
   };
+}
+
+/**
+ * `text` without the paragraphs, outside fences, that begin with one of `prefixes`, and
+ * those paragraphs. A paragraph that begins with `>` runs on over the `>` lines below it.
+ */
+export function takeParagraphs(
+  text: string,
+  prefixes: readonly string[],
+): { text: string; taken: string[] } {
+  const lines = text.split("\n");
+  const outside = outsideFences(lines);
+  const kept: string[] = [];
+  const taken: string[] = [];
+  let quoted = false;
+  for (const [i, line] of lines.entries()) {
+    if (outside[i] && prefixes.some((p) => line.startsWith(p))) {
+      taken.push(line);
+      quoted = line.startsWith(">");
+    } else if (quoted && line.startsWith(">")) taken[taken.length - 1] += `\n${line}`;
+    else {
+      quoted = false;
+      kept.push(line);
+    }
+  }
+  return { text: kept.join("\n"), taken };
+}
+
+/**
+ * The wrapper a compaction puts back around the description it rebuilds. A body laid
+ * out in a caller's template (plan-template.ts) holds the driver's notes (the compaction
+ * note, the NEVER CLAIM block) in its `rest` slot, ABOVE the marker, so the wrapper's
+ * `note` is empty and the rebuilt description would lose them. Here they come out of
+ * `inner` and become the `note`, so the compact description carries them below the
+ * marker as it does a default body's. A body with a note after its marker is unchanged.
+ */
+export function compactionWrapper(body: string): ReturnType<typeof provenanceWrapper> {
+  const wrap = provenanceWrapper(body);
+  if (wrap.last === "" || wrap.note !== "") return wrap;
+  const notes = takeParagraphs(wrap.inner, DRIVER_NOTE_PREFIXES);
+  if (notes.taken.length === 0) return wrap;
+  return { ...wrap, inner: notes.text.trim(), note: notes.taken.join("\n\n") };
 }
