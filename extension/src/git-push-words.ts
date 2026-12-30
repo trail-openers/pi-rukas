@@ -52,15 +52,10 @@ import { isGitProgramWord, walkGitGlobals } from "./public-hygiene-target.ts";
  * offline suite reads command strings for publish verbs, so the literal lives with
  * the guard that matches on it (`PUSH_VERB`) and every reader compares one value.
  *
- * A command that carries a refused global (`--git-dir`, `--work-tree`) answers
- * TRUE on sight of the verb anywhere after the globals. That is deliberate, not
- * sloppiness about the verb's position: the walker stops at the first `--git-dir`
- * without knowing whether git would have read the next word as the flag's value or
- * as the verb, so it cannot tell an unquoted path that merely LOOKS like a verb
- * from the real one. It takes the conservative side of that uncertainty — a push
- * never goes unscanned — and the command is refused on the refused flag anyway,
- * which is what makes the choice cheap here and would be costly for any other
- * command shape.
+ * The verb is read at the end of git's globals even when one of them is a
+ * refused `--git-dir`/`--work-tree` spelling. A refused global is a separate
+ * refusal question for a real push segment; it must not make a later sub-verb
+ * such as `stash push` look like a push.
  */
 export function commandCarriesPushVerb(command: string, pushVerb: string): boolean {
   for (const words of publishCommandLines(command)) {
@@ -75,7 +70,6 @@ export function commandCarriesPushVerb(command: string, pushVerb: string): boole
     // run publishes nothing; a path-delimited git (`/usr/bin/git`, `./git`) still
     // answers, because those carry no space.
     if ((words[0] ?? "").includes(" ")) continue;
-    if (walk.refused) return words.some((word, i) => i >= walk.end && word === pushVerb);
     if (words[walk.end] === pushVerb) return true;
   }
   return false;
