@@ -71,7 +71,11 @@ import { assert, draftBody, specExit } from "./lib/plan-pi-spec-fixture.ts";
     "# pi-spec v1",
     "```pi-spec-example v1",
   ].join("\n");
-  const renamed = neutraliseDraftedPiSpecFences(shapes).split("\n");
+  // Each shape is its own closed block: the renamer is fence-aware, so a shape
+  // listed inside another's still-open fence would be quoted content.
+  const renamed = shapes
+    .split("\n")
+    .map((line) => neutraliseDraftedPiSpecFences(`${line}\n\`\`\`\`\`\`\n~~~~~~`).split("\n")[0]);
   const at = (n: number): string => renamed[n] ?? "";
   assert(
     at(0) === "```pi-spec v1-example" &&
@@ -84,6 +88,21 @@ import { assert, draftBody, specExit } from "./lib/plan-pi-spec-fixture.ts";
   assert(
     at(4) === "# pi-spec v1" && at(5) === "```pi-spec-example v1",
     "renamer: prose and an already-renamed example are left alone",
+  );
+  // A drafted body that quotes a request inside a longer fence: the `pi-spec v1`
+  // fence and the `> ` lines in it are quoted text, inert to the readers, and pass
+  // through verbatim.
+  const fencedQuote = ["````markdown", "> asked:", "```pi-spec v1", "{}", "```", "````"].join("\n");
+  assert(
+    neutraliseDraftedPiSpecFences(fencedQuote) === fencedQuote,
+    "renamer: a pi-spec v1 fence quoted inside a longer fence is left unchanged",
+  );
+  // CRLF: a fence closed by `\`\`\`\r` is closed, so the live opener after it is renamed.
+  const crlf = "Intro\r\n```bash\r\necho hi\r\n```\r\n```pi-spec v1\r\n{}\r\n```\r\n";
+  assert(
+    neutraliseDraftedPiSpecFences(crlf) ===
+      "Intro\r\n```bash\r\necho hi\r\n```\r\n```pi-spec v1-example\n{}\r\n```\r\n",
+    "renamer: in a CRLF body a live opener after a closed fence is renamed",
   );
 }
 

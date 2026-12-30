@@ -1,6 +1,8 @@
+import { closesFenceLine } from "./lean/spec.ts";
+
 /**
  * The fence shapes the `pi-spec v1` renamer recognises, kept out of the module
- * under test so the renamer itself is a plain line-by-line loop with no regex.
+ * under test. The closing rule is `lean/spec.ts`'s, imported rather than restated.
  */
 const SP = String.fromCharCode(32);
 const BT = String.fromCharCode(96);
@@ -43,17 +45,44 @@ export function fencePrefix(line: string): string {
 }
 
 /**
+ * For each line, whether it stands at depth 0: outside every fence's content. The
+ * fence state is tracked the way `lean/spec.ts`'s `fencedBlocks` tracks it (any opener
+ * at depth 0 opens, {@link closesFenceLine} closes), so a line this calls nested is
+ * quoted text to every reader. An opener is at depth 0; its content and closer are not.
+ *
+ * The callers split on a bare LF to keep every byte, so a CRLF body hands in lines that
+ * end in CR. The readers split on CRLF and never see it, so one trailing CR is dropped
+ * before the fence tests: without that a closer never closes and the two disagree.
+ *
+ * A fence left open runs to the end of the body, as it does for the readers.
+ */
+export function depthZeroLines(lines: readonly string[]): boolean[] {
+  let open: { char: string; len: number } | undefined;
+  return lines.map((raw) => {
+    const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
+    if (open) {
+      if (closesFenceLine(line, open.char, open.len)) open = undefined;
+      return false;
+    }
+    const f = openingFence(line);
+    if (f !== undefined) open = { char: f.run[0] as string, len: f.run.length };
+    return true;
+  });
+}
+
+/**
  * The body with every line that OPENS a fence of info `from` relabelled to `to`.
  *
- * The rename is the whole pass: one line-by-line map over the already-parsed fence
- * shape, so a closing fence (which carries no info string) and every other byte of the
- * body are returned verbatim. Stateless like {@link opensFenceWith} — a fence line that
- * merely LOOKS like an opener is relabelled too, which costs nothing when the label is
- * inert and keeps the pass free of fence-state to get wrong.
+ * Fence-aware: only an opener at depth 0 ({@link depthZeroLines}) is rewritten, so a
+ * `from` line quoted INSIDE another fence's content passes through verbatim, inert as
+ * the readers already see it. A closing fence and every other byte are kept verbatim.
  */
 export function neutraliseFenceInfo(body: string, from: string, to: string): string {
-  return body
-    .split("\n")
-    .map((line) => (opensFenceWith(line, from) ? `${fencePrefix(line)}${to}` : line))
+  const lines = body.split("\n");
+  const top = depthZeroLines(lines);
+  return lines
+    .map((line, i) =>
+      top[i] === true && opensFenceWith(line, from) ? `${fencePrefix(line)}${to}` : line,
+    )
     .join("\n");
 }
