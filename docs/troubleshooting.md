@@ -337,6 +337,20 @@ Deliberate. pi-lens rewrites files and runs tests through the filesystem, not th
 
 Nothing to do. To confirm, run with `PI_ENSEMBLE_DEBUG=1`: the pi-lens `auto-forward --extension <path>` trace line (tagged `(pi-lens)` from `extensions/`, `(package)` from `settings.json`) appears on `spawn[developer]` lines only. Detected by `extension/smoke-tests/test-discover-extensions.ts`.
 
+## A child exposes pi-parley messaging tools
+
+### Symptom
+
+A subagent shows pi-parley's messaging tools (such as send, ask or broadcast), or messages another Pi session, although it should only handle its assigned dispatch.
+
+### Cause
+
+The forwarding module did not exclude pi-parley. Both installed-extension and package discovery could therefore add it to a child's `--extension` arguments.
+
+### Fix
+
+Nothing to do. pi-parley is excluded from both extension discovery sources for every child role: children must not message other sessions. The parent session's extensions are unchanged. Detected by `extension/smoke-tests/test-discover-extensions.ts` and `extension/smoke-tests/test-role-tools.ts`.
+
 ## Subagent provider requests fail while the parent's succeed
 
 ### Symptom
@@ -349,7 +363,7 @@ Children start with `--no-extensions`, and pi-rukas adds the parent's extensions
 
 ### Fix
 
-Nothing to do: every spawn also forwards the extension files of the packages in `<agent dir>/settings.json`, resolved by the running Pi's own package manager (under `pi-rukas-headless`, a plain bun process, the copy installed beside the extension), so the `pi` manifest, conventional directories and per-package `extensions` filters apply exactly as in the parent. The agent dir is Pi's (`PI_CODING_AGENT_DIR`, else `~/.pi/agent`). Not forwarded: pi-rukas itself, `pi-mcp-adapter`, and pi-lens to any role but the developer (as for `extensions/`), a package that is declared but not installed (a spawn never installs one), and project `.pi/settings.json` packages. With `PI_ENSEMBLE_DEBUG=1` each forwarded file is traced as `auto-forward --extension <path> (package)`; a Pi without the package-manager API prints a `WARN … settings.json packages not forwarded` line instead. Detected by `extension/smoke-tests/test-discover-extensions.ts`.
+Nothing to do: every spawn also forwards the extension files of the packages in `<agent dir>/settings.json`, resolved by the running Pi's own package manager (under `pi-rukas-headless`, a plain bun process, the copy installed beside the extension), so the `pi` manifest, conventional directories and per-package `extensions` filters apply exactly as in the parent. The agent dir is Pi's (`PI_CODING_AGENT_DIR`, else `~/.pi/agent`). Not forwarded: pi-rukas itself, `pi-mcp-adapter`, pi-parley, and pi-lens to any role but the developer (as for `extensions/`), a package that is declared but not installed (a spawn never installs one), and project `.pi/settings.json` packages. With `PI_ENSEMBLE_DEBUG=1` each forwarded file is traced as `auto-forward --extension <path> (package)`; a Pi without the package-manager API prints a `WARN … settings.json packages not forwarded` line instead. Detected by `extension/smoke-tests/test-discover-extensions.ts`.
 
 ## Subagent silently "finished" but the worktree wasn't touched
 

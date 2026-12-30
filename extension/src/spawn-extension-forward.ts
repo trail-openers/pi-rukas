@@ -13,7 +13,8 @@
  * spawn.ts (#171); consumed by `spawnSpecialist`.
  *
  * pi-lens reaches only the developer role, with its own file rewrites off —
- * see PI_LENS_PACKAGE_NAME.
+ * see PI_LENS_PACKAGE_NAME. pi-parley is never forwarded: children must not
+ * message other sessions.
  *
  * Note: this module deliberately does NOT read mcp.json or interact with
  * Pi's native MCP subsystem. Children get MCP through the `-e builtin:mcp`
@@ -60,6 +61,10 @@ const PI_ENSEMBLE_PACKAGE_NAME = "@trail-openers/pi-rukas";
 // ~/.pi/agent/extensions/.
 const PI_MCP_ADAPTER_PACKAGE_NAME = "pi-mcp-adapter";
 
+// pi-parley provides messaging tools for other Pi sessions. Children must not
+// message other sessions, so it is excluded for every role and discovery source.
+const PI_PARLEY_PACKAGE_NAME = "pi-parley";
+
 // pi-lens rewrites files on its own (autoformat, autofix) and runs tests on
 // write, through the filesystem rather than a tool call, so neither
 // `--exclude-tools` nor the write fence sees it. It is forwarded to the
@@ -80,6 +85,7 @@ export interface ForwardedExtension {
 const isSkippedPackage = (name: string | undefined, role: string) =>
   name === PI_ENSEMBLE_PACKAGE_NAME ||
   name === PI_MCP_ADAPTER_PACKAGE_NAME ||
+  name === PI_PARLEY_PACKAGE_NAME ||
   (name === PI_LENS_PACKAGE_NAME && role !== PI_LENS_ROLE);
 
 /** Child argv for the forwarded extensions, plus pi-lens's flags when it is among them. */
@@ -146,6 +152,8 @@ export function piEnsembleExtensionPath(): string | undefined {
  *    the built-in MCP, which would disable native MCP in every child —
  *    see the PI_MCP_ADAPTER_PACKAGE_NAME constant for the full rationale).
  *  - Skip pi-lens for every role but the developer (PI_LENS_PACKAGE_NAME).
+ *  - Skip pi-parley for every role (PI_PARLEY_PACKAGE_NAME): children must not
+ *    message other sessions.
  *  - Resolve through `realpathSync` because `~/.pi/agent/extensions/<name>`
  *    is typically a symlink to the source checkout.
  */
@@ -189,8 +197,8 @@ export function discoverInstalledExtensions(role: string): ForwardedExtension[] 
  *    not run npm or git.
  *  - Only `origin: "package"` resources count; the scan above owns
  *    `extensions/`, and project `.pi/settings.json` packages are not read.
- *  - pi-rukas, pi-mcp-adapter and (off the developer) pi-lens are skipped by
- *    package name, as in the scan.
+ *  - pi-rukas, pi-mcp-adapter, pi-parley and (off the developer) pi-lens are
+ *    skipped by package name, as in the scan.
  *  - A Pi without this API forwards nothing and says so: the child then lacks
  *    the package's provider setup, which must not be silent.
  */
