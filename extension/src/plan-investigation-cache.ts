@@ -373,6 +373,21 @@ function consumable(entry: InvestigationCacheEntry, context: string | undefined)
   }
 }
 
+function barrierForReuse(entry: InvestigationCacheEntry, type: PlanType): InvestigationResult {
+  const barrier = entry.barrier;
+  if (type === "chore" || type === "spike") {
+    // A legacy cache predates the type skip; never let its verdict revive one.
+    return { ...barrier, duplicateCheck: "skipped-by-type", duplicateRisk: undefined };
+  }
+  if (barrier.duplicateCheck !== undefined) return barrier;
+  // Before the discriminant existed, a present verdict meant the child ran;
+  // an absent one meant its dispatch failed. Preserve that legacy meaning.
+  return {
+    ...barrier,
+    duplicateCheck: barrier.duplicateRisk === undefined ? "failed" : "ran",
+  };
+}
+
 /**
  * The reusable investigation for these exact inputs, with the dry run's age.
  * Undefined on any mismatch (key, expiry, missing, corrupt or unusable file).
@@ -387,7 +402,7 @@ export async function readInvestigationCache(
   const ageMs = now - entry.createdAt;
   if (!withinPlanCacheTtl(ageMs)) return undefined;
   if (!consumable(entry, inputs.context)) return undefined;
-  return { cached: entry, ageMs };
+  return { cached: { ...entry, barrier: barrierForReuse(entry, inputs.type) }, ageMs };
 }
 
 /**

@@ -64,6 +64,10 @@ const isExcludedDuplicate = (x: unknown): boolean =>
 const isRiskLevel = (x: unknown): boolean =>
   x === "high" || x === "medium" || x === "low" || x === "none";
 
+/** Fresh barriers carry this discriminant; absence is the legacy-cache compatibility case. */
+const isDuplicateCheck = (x: unknown): boolean =>
+  x === "ran" || x === "skipped-by-type" || x === "failed";
+
 /**
  * How long an `excludedIssues` array may be before the guard refuses the entry.
  *
@@ -188,6 +192,7 @@ const isBarrier = (x: unknown): boolean =>
   x.findings.every(isFinding) &&
   Array.isArray(x.neverClaimDisclosure) &&
   x.neverClaimDisclosure.every(isStr) &&
+  (x.duplicateCheck === undefined || isDuplicateCheck(x.duplicateCheck)) &&
   (x.duplicateRisk === undefined || isDuplicateRisk(x.duplicateRisk));
 
 /**
