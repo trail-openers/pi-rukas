@@ -56,18 +56,21 @@ export async function runResearchAngle(
     ...(ctx.signal ? { signal: ctx.signal } : {}),
     extraArgs: RESEARCH_EXTRA_ARGS,
   };
-  let r: Awaited<ReturnType<ResearchDispatchFn>>;
+  let r!: Awaited<ReturnType<ResearchDispatchFn>>;
   let retried = false;
   try {
-    r = await dispatch(pi, spec, opts);
-    if (r.killCause === "timeout") {
-      ctx.timeoutSeen?.add(a.name);
-      if (!ctx.signal?.aborted) {
-        retried = true;
-        // A fresh dispatch with the identical prompt and bound, inside this
-        // angle's own leg. No other angle or fallback decision gates it.
-        r = await dispatch(pi, spec, opts);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      r = await dispatch(pi, spec, opts);
+      if (r.killCause === "timeout") {
+        ctx.timeoutSeen?.add(a.name);
+        if (attempt === 0 && !ctx.signal?.aborted) {
+          retried = true;
+          // A fresh dispatch with the identical prompt and bound, inside this
+          // angle's own leg. No other angle or fallback decision gates it.
+          continue;
+        }
       }
+      break;
     }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
