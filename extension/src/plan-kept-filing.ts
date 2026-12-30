@@ -24,6 +24,12 @@
 import { stat as fsStat, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { buildPlanResult, haltResult } from "./plan-driver-halt.ts";
+import {
+  filingDigestAuthorized,
+  unreviewedFilingAllowed,
+  unreviewedFilingFailure,
+} from "./plan-filing-authorization.ts";
+import { reviewedDigestOf } from "./plan-filing-claim.ts";
 import { type FilingFailure, fileIssue, getPlanForge, planForgeFor } from "./plan-filing.ts";
 import {
   CLAIM_PREFIX,
@@ -82,11 +88,44 @@ export async function fileKeptSpec(
     classifyPlanType(input.descriptor, input.type),
     input.title,
   );
+  if (!filingDigestAuthorized(input.reviewedDigest)) {
+    const failure = unreviewedFilingFailure();
+    return keptRefusal(
+      input,
+      finishTimings,
+      currentTarget,
+      { title, spec: "" },
+      failure.detail ?? "",
+      failure.reason,
+    );
+  }
   const file = await findKeptSpec(repoRoot, title);
   if (file === undefined) return undefined;
   const suffix = planRunSuffix();
   const kept = await claimKeptSpec(file, title);
   if (kept === undefined) return undefined;
+  // A defined digest is not enough: it must authorize these exact kept bytes.
+  // Restore the claimed file on a mismatch so the refusal does not consume it.
+  if (
+    !unreviewedFilingAllowed() &&
+    reviewedDigestOf(kept.title, kept.spec, {
+      labels: input.labels,
+      provenance: input.provenance,
+      target: currentTarget,
+      template: input.template?.sha256,
+      original: input.original?.sha256,
+    }) !== input.reviewedDigest
+  ) {
+    await restoreKeptSpec(file, kept);
+    return keptRefusal(
+      input,
+      finishTimings,
+      currentTarget,
+      kept,
+      "the reviewedDigest does not match the kept spec; no issue was filed",
+      "unreviewed",
+    );
+  }
   // The claim is what makes a second confirm of these same bytes refuse: the marker
   // is written BEFORE the create, and the filed marker stays after it lands, so
   // neither an in-flight sibling nor a confirm arriving after the filing can start a

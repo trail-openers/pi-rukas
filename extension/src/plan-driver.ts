@@ -32,7 +32,7 @@ import { cacheLineage, openRunCache } from "./plan-driver-cache.ts";
 import { cancelledResult } from "./plan-driver-cancel.ts";
 import { assembleFinalBody, proseRefusedHalt } from "./plan-driver-final-body.ts";
 import { gapGateApplies, phase4GapGate } from "./plan-driver-gate.ts";
-import { allAnglesFailedHalt, haltResult, phaseTimer } from "./plan-driver-halt.ts";
+import { allAnglesFailedHalt, haltResult, phaseTimer, unreviewedHalt } from "./plan-driver-halt.ts";
 import { phase3Draft } from "./plan-driver-phase3.ts";
 import {
   correctiveRedraftHalt,
@@ -65,10 +65,11 @@ import { phase5FilingFailure } from "./plan-phase5.ts";
 import { precheckDescriptor } from "./plan-precheck.ts";
 import { assemblePriorContext } from "./plan-prior-context-assembly.ts";
 import { withProvenance } from "./plan-provenance.ts";
-import { type PlanTarget, planTargetFacts } from "./plan-target.ts";
+import { planTargetFacts } from "./plan-target.ts";
 import {
   type PlanDriverInput,
   type PlanGap,
+  type PlanPipelineOptions,
   type PlanResult,
   classifyPlanType,
   planTitle,
@@ -85,25 +86,6 @@ export { gapGatePrompt } from "./plan-gate-prompt.ts";
 // runPlanPipeline
 // ---------------------------------------------------------------------------
 
-/** Options of {@link runPlanPipeline}. */
-export interface PlanPipelineOptions {
-  /**
-   * #1541 review (MEDIUM) — the tool path passes the async-job's own signal, so
-   * dispatch_kill / session shutdown stop the run. Omitted: the run cannot be killed.
-   */
-  signal?: AbortSignal;
-  /**
-   * #1854: the repository this run files into, resolved by the tool BEFORE it
-   * launched the job (`plan-target.ts`). Absent → the `repoRoot` argument, the
-   * session repository (the pre-#1854 behaviour). Supplied, every consumer keys off
-   * the TARGET: the base tree the children read, the cache lineage, the inventory's
-   * forge, the label gate, the create call and the dropped artifact. A property of
-   * the options rather than a fifth positional argument, so the signal stays in the
-   * call's object position where the kill-path canary reads it.
-   */
-  target?: PlanTarget;
-}
-
 export async function runPlanPipeline(
   pi: DriverHost,
   input: PlanDriverInput,
@@ -113,7 +95,7 @@ export async function runPlanPipeline(
   const root = opts.target?.repoRoot ?? repoRoot;
   // #1132: one origin fetch per run; the base tree is removed when the run ends.
   return withPlanBase(root, async (base) => {
-    const result = await runPipelineOn(pi, input, root, base, opts);
+    const result = unreviewedHalt(input) ?? (await runPipelineOn(pi, input, root, base, opts));
     return base.baseFallback ? { ...result, baseFallback: base.baseFallback } : result;
   });
 }
@@ -490,6 +472,7 @@ async function runPipelineOn(
 
 // Re-export for consumers that import from plan-driver.ts
 export { classifyPlanType, planTitle } from "./plan-types.ts";
+export type { PlanPipelineOptions } from "./plan-types.ts";
 export { codeIdentifiersIn, draftSpec } from "./plan-draft.ts";
 // Test seam re-export (the alias now lives in plan-gaps.ts, its home).
 export { parseGapsForTest } from "./plan-gaps.ts";

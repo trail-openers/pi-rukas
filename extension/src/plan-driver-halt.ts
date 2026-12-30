@@ -16,15 +16,18 @@
  * The normalisation (empty arrays and false flags become absent) lives here too.
  */
 import type { AngleFindings } from "./plan-draft.ts";
+import { filingDigestAuthorized, unreviewedFilingFailure } from "./plan-filing-authorization.ts";
 import type { FilingFailure } from "./plan-filing.ts";
 import { angleDelivered } from "./plan-findings.ts";
 import type { GapGateLoopCapReason } from "./plan-gaps.ts";
 import { PLAN_REPORTER_PATH } from "./plan-investigate.ts";
 import {
+  type PlanDriverInput,
   type PlanGap,
   type PlanPhaseTiming,
   type PlanResult,
   type PlanType,
+  classifyPlanType,
   planTitle,
 } from "./plan-types.ts";
 import { reporterMissingError } from "./reporter-preflight.ts";
@@ -154,6 +157,21 @@ export function haltResult(args: {
     capReason: args.capReason,
     failedAngles: args.failedAngles,
     timings: args.timings,
+  });
+}
+
+/** Refuse a filing before confirmation or kept-spec recovery can file unreviewed bytes. */
+export function unreviewedHalt(input: PlanDriverInput): PlanResult | undefined {
+  if (input.dryRun || filingDigestAuthorized(input.reviewedDigest)) return undefined;
+  const type = classifyPlanType(input.descriptor, input.type);
+  const { finishTimings } = phaseTimer();
+  return haltResult({
+    type,
+    title: planTitle(input.descriptor, type, input.title),
+    spec: "(not filed — unreviewed filing)",
+    priorContext: [],
+    failure: unreviewedFilingFailure(),
+    timings: finishTimings(),
   });
 }
 

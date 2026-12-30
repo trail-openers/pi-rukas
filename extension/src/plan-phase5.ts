@@ -6,6 +6,7 @@
  * code only, the comments verbatim, so the driver keeps the Phase 5
  * section header as the orchestration-visible seam.
  */
+import { filingDigestAuthorized, unreviewedFilingFailure } from "./plan-filing-authorization.ts";
 import {
   type FilingFailure,
   type FilingResult,
@@ -91,6 +92,8 @@ export async function phase5FilingFailure(args: Phase5Args): Promise<Phase5Resul
         reason: "draft-invalid",
         detail: `the final spec failed deterministic checks, so it was not filed: ${check.problems.join("; ")}`,
       };
+    } else if (!args.dryRun && !filingDigestAuthorized(args.reviewedDigest)) {
+      filingFailure = unreviewedFilingFailure();
     } else if (!args.dryRun) {
       // #1043: ONE "filing" timed phase, sequenced inside it — the label
       // existence check, then the create call. Appending two "filing" entries
@@ -114,15 +117,6 @@ export async function phase5FilingFailure(args: Phase5Args): Promise<Phase5Resul
         }
         const gate = await labelGate(labels, forge);
         if (gate) return { failure: gate };
-        if (!args.reviewedDigest && process.env.PI_ENSEMBLE_PLAN_ALLOW_UNREVIEWED !== "1") {
-          return {
-            failure: {
-              reason: "unreviewed",
-              detail:
-                "filing requires a reviewedDigest from a dry run; call start_plan_driver with dryRun: true, show the spec to the operator, then confirm with the reviewedDigest (set PI_ENSEMBLE_PLAN_ALLOW_UNREVIEWED=1 to override)",
-            },
-          };
-        }
         return fileIssue(args.repoRoot, args.title, args.finalBody, () => Promise.resolve(forge), {
           labels,
         });
