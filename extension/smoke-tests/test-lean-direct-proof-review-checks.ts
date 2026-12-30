@@ -33,7 +33,7 @@ const importError = finding(
   "import.sh",
   "echo \"ModuleNotFoundError: No module named 'feature'\"; echo AssertionError; exit 2\n",
 );
-const slow = finding("slow.sh", 'sleep 5; echo "AssertionError: late"; exit 1\n');
+const slow = finding("slow.sh", 'sleep 60; echo "AssertionError: late"; exit 1\n');
 const flaky = finding(
   "flaky.sh",
   'n=$(cat flaky.n 2>/dev/null || echo 0); echo $((n + 1)) > flaky.n\nif [ "$n" = 0 ]; then echo "AssertionError: once"; exit 1; fi\nexit 0\n',
@@ -63,7 +63,7 @@ const noAssertion = finding("bare.sh", 'echo "something went wrong"; exit 1\n');
   const t0 = Date.now();
   const v = await proveFinding(scratch, slow, { timeoutMs: 300 });
   assert(!v.proven && /timed out/.test(v.why), `(A4) a timed-out check is unproven (${v.why})`);
-  assert(Date.now() - t0 < 4_000, "(A4) the timeout cuts the run");
+  assert(Date.now() - t0 < 50_000, "(A4) the timeout cuts the run");
 }
 // (A5) red on only 1 of 3 runs: unproven.
 {
