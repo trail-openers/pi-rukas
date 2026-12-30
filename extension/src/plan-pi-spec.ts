@@ -167,6 +167,16 @@ const READINESS_NOTE_MAX_CHARS =
   1;
 
 /**
+ * The optional `"original": {"id", "sha256"}` at its widest (`plan --original`): the
+ * comma and line break after `size`, then the field at indent 2, with a 64-char id and
+ * the 64 hex digits. Both are minted (plan-original.ts) and need no escape.
+ */
+const ORIGINAL_REF_MAX_CHARS =
+  2 +
+  JSON.stringify({ original: { id: "x".repeat(64), sha256: "0".repeat(64) } }, null, 2).length -
+  4;
+
+/**
  * The ceiling the rendered section stays under — and so the most the reservation
  * can ever cost the fitter. Counted in UTF-16 units, the units `.length` counts.
  *
@@ -189,6 +199,7 @@ export const PI_SPEC_SECTION_MAX_CHARS =
   4 +
   1 +
   READINESS_NOTE_MAX_CHARS +
+  ORIGINAL_REF_MAX_CHARS +
   JSON_ESCAPE_FACTOR * PI_SPEC_PROBLEM_MAX_CHARS +
   PI_SPEC_MAX_CRITERIA *
     (CRITERION_JSON_OVERHEAD + JSON_ESCAPE_FACTOR * PI_SPEC_CRITERION_MAX_CHARS);
@@ -354,9 +365,12 @@ export function placePiSpecSection(
   type: PlanType,
   title: string,
   provenanceLine?: string,
+  original?: PiSpec["original"],
 ): PiSpecPlacement {
-  const spec = piSpecFromDraft({ type, body, title });
-  if (!spec) return omit(body, type, title, reasonWithoutSpec(type, title));
+  const drafted = piSpecFromDraft({ type, body, title });
+  if (!drafted) return omit(body, type, title, reasonWithoutSpec(type, title));
+  // `plan --original`: the contract names the request the body keeps (plan-original.ts).
+  const spec = original ? { ...drafted, original } : drafted;
   // A criterion longer than the bound is NEVER filed cut: `text` is `oneLine` +
   // `neutraliseFenceRuns` + `clip` of its bullet, all width-preserving except the
   // clip, so a text that differs from its own bullet is one the clip shortened.

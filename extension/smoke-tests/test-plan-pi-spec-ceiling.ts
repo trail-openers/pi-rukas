@@ -145,7 +145,11 @@ import { assert, draftBody, draftBodyWithDescriptor, mustSpec, specExit } from "
     }),
     "ceiling: worst",
   );
-  const section = renderPiSpecSection(worst);
+  // `plan --original` adds the request's id and hash, both at their widest.
+  const section = renderPiSpecSection({
+    ...worst,
+    original: { id: "x".repeat(64), sha256: "0".repeat(64) },
+  });
   assert(
     section.length <= PI_SPEC_SECTION_MAX_CHARS,
     `ceiling: the worst case renders under the ceiling (${section.length} <= ${PI_SPEC_SECTION_MAX_CHARS})`,

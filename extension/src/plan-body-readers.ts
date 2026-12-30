@@ -124,9 +124,11 @@ export function specBlockOf(body: string, fitBlock: (block: string) => string): 
     .join("\n")
     .trim();
   if (fenced === "") return "";
-  const readiness = lines
-    .slice(closes + 1)
-    .find((l) => (l as string).trim().startsWith(PI_SPEC_READINESS_PREFIX));
+  // The note is the first line with text below the fence, as the section renders it:
+  // a later line is another part's text (the person's original request, folded right
+  // after the contract, may hold a line that reads like one) and is never the note.
+  const below = lines.slice(closes + 1).find((l) => (l as string).trim() !== "");
+  const readiness = below?.trim().startsWith(PI_SPEC_READINESS_PREFIX) ? below : undefined;
   const tail = readiness === undefined ? "" : `\n${readiness.trim()}`;
   // The cap is applied HERE rather than where the parts are joined: the block is
   // read as one string by every caller, so a block trimmed downstream would leave

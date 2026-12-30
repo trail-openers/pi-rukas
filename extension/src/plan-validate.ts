@@ -31,8 +31,9 @@
  * draftSpec — single source, so a reworded placeholder cannot silently
  * stop matching the validator.
  */
-import { outsideFences } from "./lean/spec.ts";
+import { outsideFences, stripFencedBlocks } from "./lean/spec.ts";
 import { type OperatorDirectives, parseOperatorDirectives } from "./plan-directives.ts";
+import { keptOriginalInfo } from "./plan-original.ts";
 import {
   FORGE_BODY_MAX,
   OPERATOR_ITEM_CEILING,
@@ -88,10 +89,19 @@ export function dedupeByNormalised(items: string[]): string[] {
  * inventory section — that section re-renders the operator context verbatim
  * and would always match a phrase the operator themselves declared
  * forbidden (by construction, it contains the "never claim X" ruling).
- * Returns the phrases found in the generated sections.
+ * Returns the phrases found in the generated sections. The person's original
+ * request is skipped too: it is their text kept verbatim, not a claim the plan makes.
+ * Only the one block `keptOriginalInfo` names for this run's `originalSha256` is
+ * skipped (plan-original.ts); without an original nothing is.
  */
-export function bodyContainsForbiddenPhrase(body: string, phrases: string[]): string[] {
+export function bodyContainsForbiddenPhrase(
+  full: string,
+  phrases: string[],
+  originalSha256?: string,
+): string[] {
   if (phrases.length === 0) return [];
+  const kept = keptOriginalInfo(full, originalSha256);
+  const body = kept === undefined ? full : stripFencedBlocks(full, (i) => i.trim() === kept);
   // parts[0] is the preamble; the rest each start with their heading line. Only a
   // `## ` line outside every fence starts a part: a heading quoted inside a fenced
   // block neither opens nor ends the inventory's exemption.
@@ -304,17 +314,20 @@ export function validateDraft(
  * it: the pipeline's pre-filing check (plan-phase5.ts, dry runs included, so a
  * dry run's fileability already reflects them) and the verbatim path that files
  * a reviewed dry run (plan-confirm.ts). A non-empty title; no NEVER CLAIM phrase
- * (read from `context`) in a generated section; a body within the forge limit.
+ * (read from `context`) in a generated section, the kept original with hash
+ * `originalSha256` aside; a body within the forge limit.
  * Deterministic and cheap — the LLM gates are not re-run here.
  */
 export function validateFinalSpec(
   title: string,
   body: string,
   context: string | undefined,
+  originalSha256?: string,
 ): DraftValidation {
   const problems: string[] = [];
   if (title.trim().length === 0) problems.push("the title is empty");
-  const hits = bodyContainsForbiddenPhrase(body, parseOperatorDirectives(context).neverClaim ?? []);
+  const neverClaim = parseOperatorDirectives(context).neverClaim ?? [];
+  const hits = bodyContainsForbiddenPhrase(body, neverClaim, originalSha256);
   if (hits.length > 0) {
     problems.push(
       `a NEVER CLAIM phrase appears in a generated section: ${hits.map((h) => `"${h}"`).join(", ")}`,

@@ -283,11 +283,10 @@ async function runPipelineOn(
   if (signal?.aborted)
     return cancelledResult(signal, input, "investigate", priorContext, finishTimings());
 
-  // Phase 3 — draft WITHIN the forge body budget (plan-validate.ts owns the
-  // stage-0/compaction/tooLarge policy); #1377 reserves what is appended after
-  // the fitter (provenance, template) so the FINAL body still fits the forge
-  // cap. #1855: the operator OUTCOME block is part of `directives`, so the same
-  // parsed object reaches the round-2 gate and a re-draft keeps its criteria.
+  // Phase 3 — draft WITHIN the forge body budget (plan-validate.ts owns the stage-0/
+  // compaction/tooLarge policy); #1377 reserves what is appended after the fitter
+  // (provenance, template, original) so the FINAL body fits the forge cap. #1855: the
+  // operator OUTCOME block is in `directives`, so round 2 and a re-draft keep its criteria.
   const phase3 = phase3Draft({
     type,
     descriptor,
@@ -298,6 +297,7 @@ async function runPipelineOn(
     depth,
     provenance: input.provenance,
     template: input.template,
+    original: input.original,
     priorContext,
     failedAngles,
     timings: finishTimings,
@@ -399,11 +399,11 @@ async function runPipelineOn(
     baseFallback: base.baseFallback,
     images,
     provenance: input.provenance,
-    // #1856: the exclusion disclosure renders only when the caller named the
-    // issue this plan is for, and only from the verdict the barrier recorded.
+    // #1856: the exclusion disclosure renders only for the issue this plan is for.
     duplicate: { risk: duplicateRisk, sourceIssue: input.sourceIssue },
     piSpec: { type, title },
     template: input.template,
+    original: input.original,
   });
 
   const resolvedGaps = gateRan ? gaps : [];
@@ -415,14 +415,14 @@ async function runPipelineOn(
   // #664 transposed) does NOT file. D7: the filing failure is DISCRIMINATED and
   // carried on the result, and the operator-visible text (plan-tool.ts) surfaces the
   // reason including the forge stderr without requiring PI_ENSEMBLE_DEBUG. The
-  // cap-skip routing and the single filing pass live in plan-phase5.ts (the seam the
-  // 500-line cap asked for), keeping the driver's orchestration visible here.
+  // cap-skip routing and the single filing pass live in plan-phase5.ts.
   const { issueUrl, issueNumber, filingFailure, keptSpec } = await phase5FilingFailure({
     capReason,
     dryRun: asDryRun,
     title,
     finalBody,
     context,
+    originalSha256: input.original?.sha256,
     repoRoot,
     rawUnparsedHead,
     labels: input.labels,
@@ -470,14 +470,14 @@ async function runPipelineOn(
     failedAngles,
     compacted,
     issueNumber,
-    // #2940: the kept spec is named by the report whatever the create did, so a
-    // refused filing points at the bytes on disk instead of losing them.
+    // #2940: the kept spec is named by the report whatever the create did.
     keptSpec,
     // #1854: the destination + the digest inputs (plan-driver-result.ts).
     targetIdentity,
     labels: input.labels,
     provenance: input.provenance,
     template: input.template?.sha256,
+    original: input.original?.sha256,
     asDryRun,
     // #1383: the durable full dropped list, so plan-tool.ts names real bytes.
     droppedListFile: dl.file,

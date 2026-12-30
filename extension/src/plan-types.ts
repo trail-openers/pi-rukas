@@ -10,6 +10,7 @@
  */
 import type { FilingFailure } from "./plan-filing.ts";
 import type { GapGateLoopCapReason } from "./plan-gaps.ts";
+import type { PlanOriginal } from "./plan-original.ts";
 import type { PlanProvenance } from "./plan-provenance.ts";
 import type { PlanTemplate } from "./plan-template.ts";
 
@@ -265,6 +266,12 @@ export interface PlanDriverInput {
    * Absent = the default layout, byte for byte.
    */
   template?: PlanTemplate;
+  /**
+   * The person's request as the caller approved it (`plan --original`, plan-original.ts),
+   * kept verbatim in the body and named by the contract. Its SHA-256 is a digest and
+   * cache-lineage term. Absent = none, the body byte for byte as before.
+   */
+  original?: PlanOriginal;
   /** Internal: epic recursion depth. Never agent-settable. */
   depth?: number;
 }

@@ -70,6 +70,8 @@ export const CLI_VALUE_FLAGS = new Set([
   "--reviewed-digest",
   // #3220 — a caller's template for the planned body; its operand is a path, never a verb.
   "--template",
+  // #3222 — the request as approved; its operand is a path, never a verb.
+  "--original",
   "--issue",
   "--resume",
   "--answer",

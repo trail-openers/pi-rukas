@@ -132,6 +132,7 @@ export async function settlePlanCache(
         target: run.target,
         // The layout the operator reviewed; absent for the default layout.
         template: inputs.template,
+        original: inputs.original,
       },
     });
   } else if (run.issueUrl) {
@@ -245,7 +246,7 @@ async function verbatimMissReason(
 ): Promise<string> {
   const entry = await readEntryAt(entryFile(cacheDir, inputs));
   if (!entry) {
-    return `no reviewed dry run is cached for these inputs in ${cacheDir} (a fresh clone, a removed cache, or a changed descriptor, context, type, source issue, target repository or template)`;
+    return `no reviewed dry run is cached for these inputs in ${cacheDir} (a fresh clone, a removed cache, or a changed descriptor, context, type, source issue, target repository, template or original request)`;
   }
   // #1854: the entry is read here under the CURRENT target's lineage, so a
   // different target normally lands on the "no reviewed dry run" arm above. If
@@ -277,6 +278,7 @@ async function verbatimMissReason(
       // cross-repo dry run.
       target: entry.reviewed.target,
       template: entry.reviewed.template,
+      original: entry.reviewed.original,
     }) !== digest
   ) {
     return "the reviewedDigest does not match the cached dry run (title, body, labels or provenance changed)";
@@ -318,6 +320,7 @@ export function heldForReview(
       // compared on it too — the same rule #1377 applies to labels.
       target: targetIdentity,
       template: input.template?.sha256,
+      original: input.original?.sha256,
     }) === input.reviewedDigest
   ) {
     return undefined;
@@ -344,7 +347,12 @@ async function claimVerbatim(
   try {
     claimed = await claimFileableDryRun(cacheDir, inputs, { digest });
     if (!claimed) return undefined;
-    const check = validateFinalSpec(claimed.reviewed.title, claimed.reviewed.spec, inputs.context);
+    const check = validateFinalSpec(
+      claimed.reviewed.title,
+      claimed.reviewed.spec,
+      inputs.context,
+      inputs.original,
+    );
     if (check.ok) return claimed;
     trace(
       `plan-confirm: verbatim filing refused — running the full pipeline (${check.problems.join("; ")})`,

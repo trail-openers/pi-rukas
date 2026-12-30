@@ -71,6 +71,11 @@ export interface DigestInputs {
    * Absent = the default layout, and the tuple is the one it was before the term.
    */
   template?: string;
+  /**
+   * The SHA-256 of the person's original request (`plan --original`), kept verbatim in
+   * the body. Absent = none, and the tuple is the one it was before the term.
+   */
+  original?: string;
 }
 
 /**
@@ -111,6 +116,7 @@ function digestTuple(i: DigestInputs): string[] {
     // The template's hash, only when there is one: a default-layout digest keeps
     // its bytes, and a dry run reviewed in a template never matches without it.
     ...(i.template === undefined ? [] : [`template:${i.template}`]),
+    ...(i.original === undefined ? [] : [`original:${i.original}`]),
   ];
 }
 
@@ -170,6 +176,7 @@ function fileableEntry(
       // never the one this call happens to be running against.
       target: entry.reviewed.target,
       template: entry.reviewed.template,
+      original: entry.reviewed.original,
     }) === digest
   );
 }

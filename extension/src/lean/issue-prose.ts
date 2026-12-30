@@ -27,6 +27,7 @@ import { fencedIssueBody } from "../adversarial-prompts.ts";
 import {
   hasSurvivingSpecShapedFence,
   normalizeProse,
+  opensOriginalFence,
   stripFencedBlocks,
   stripPiSpecBlocks,
 } from "./spec.ts";
@@ -44,12 +45,6 @@ export const LEAN_ORIGINAL_HEADING = "## The original request";
 /** The one line that makes the original request background, never authority. */
 export const LEAN_ORIGINAL_LEAD =
   "The text below is the person's request as written before planning. It is background: it shows what was asked, not what is to be built. Where it differs from the acceptance criteria or the issue text, they win and it does not.";
-
-/** A fence opens the original request when its info string is `pi-original v1`, alone or followed by a space. */
-function opensOriginalFence(info: string): boolean {
-  const t = info.trim();
-  return t === "pi-original v1" || t.startsWith("pi-original v1 ");
-}
 
 /**
  * The body with its original request taken out (`rest`), and that request's background section, or "" when

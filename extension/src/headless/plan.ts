@@ -3,7 +3,7 @@
  * the compiled /plan pipeline (runPlanPipeline) on the headless DriverHost.
  *
  *   plan <descriptor> (--dry-run | --file) [--type <t>] [--context <text>]
- *        [--reviewed-digest <d>] [--issue <N>] [--template <file>] [--json]
+ *        [--reviewed-digest <d>] [--issue <N>] [--template <file>] [--original <file>] [--json]
  *   plan <descriptor> --start … | plan --resume <session> (--answer <file> | --retry | --confirm)
  *
  * The second form is a planning session held over several runs, one turn per
@@ -17,6 +17,11 @@
  * (plan-template.ts: the slots, and the checks that refuse a template, exit 40
  * `bad-arguments`, before anything is planned). A session keeps the template it
  * was started with.
+ *
+ * `--original <file>` hands over the person's request as it was approved: the
+ * planned body keeps it verbatim in a `pi-original v1` block and the contract names
+ * it by id and SHA-256 (plan-original.ts). With a template, the template must have
+ * an `{{original}}` slot. A session keeps the original it was started with.
  *
  * `--issue <N>` names the existing issue the plan is for. Its body is read once
  * and planned from as operator context, ahead of `--context`, so the sections it
@@ -35,8 +40,9 @@
 
 import { runPlanPipeline } from "../plan-driver.ts";
 import { getPlanForge, planForgeFor } from "../plan-filing.ts";
+import { type PlanOriginal, planOriginal, readOriginalFile } from "../plan-original.ts";
 import { precheckDescriptor } from "../plan-precheck.ts";
-import { type PlanTemplate, readPlanTemplate } from "../plan-template.ts";
+import { type PlanTemplate, readPlanTemplate, slotsOf } from "../plan-template.ts";
 import { PLAN_TYPES, type PlanResult, type PlanType, classifyPlanType } from "../plan-types.ts";
 import { EXIT } from "./exit-code.ts";
 import { isSessionId } from "./plan-session.ts";
@@ -57,6 +63,7 @@ export const PLAN_FLAGS = [
   "--reviewed-digest",
   "--issue",
   "--template",
+  "--original",
   "--json",
   "--start",
   "--resume",
@@ -78,6 +85,8 @@ interface PlanArgs {
   sourceIssue?: number;
   /** The caller's template file (`--template`), read and checked before the run. */
   templateFile?: string;
+  /** The caller's original request file (`--original`), read before the run. */
+  originalFile?: string;
 }
 
 /**
@@ -100,7 +109,7 @@ export function parseIssueFlag(raw: string | undefined): { value?: number; error
 }
 
 type TurnArgv =
-  | (Extract<TurnArgs, { kind: "start" }> & { templateFile?: string })
+  | (Extract<TurnArgs, { kind: "start" }> & { templateFile?: string; originalFile?: string })
   | Exclude<TurnArgs, { kind: "answer" | "start" }>
   | { kind: "answer"; id: string; answerFile: string };
 
@@ -115,6 +124,7 @@ export function parsePlanArgs(
       "--reviewed-digest",
       "--issue",
       "--template",
+      "--original",
       "--resume",
       "--answer",
     ],
@@ -141,6 +151,7 @@ export function parsePlanArgs(
     reviewedDigest: p.value.get("--reviewed-digest"),
     sourceIssue: issue.value,
     templateFile: p.value.get("--template"),
+    originalFile: p.value.get("--original"),
   };
 }
 
@@ -179,6 +190,7 @@ function parseTurnArgs(p: ParsedFlags): { turn: TurnArgv } | { error: string } {
         context: p.value.get("--context"),
         sourceIssue: issue.value,
         templateFile: p.value.get("--template"),
+        originalFile: p.value.get("--original"),
       },
     };
   }
@@ -190,8 +202,10 @@ function parseTurnArgs(p: ParsedFlags): { turn: TurnArgv } | { error: string } {
   if (p.value.has("--issue")) {
     return { error: "--resume takes no --issue: the session records the issue it plans" };
   }
-  if (p.value.has("--template")) {
-    return { error: "--resume takes no --template: the session keeps the one it started with" };
+  if (p.value.has("--template") || p.value.has("--original")) {
+    return {
+      error: "--resume takes no --template or --original: the session keeps what it started with",
+    };
   }
   const actions = [answerFile !== undefined, p.bool.has("--retry"), p.bool.has("--confirm")];
   if (actions.filter(Boolean).length !== 1) {
@@ -230,6 +244,21 @@ async function withTemplate<T extends { templateFile?: string }>(
   return "error" in template ? template : { ...rest, template };
 }
 
+/** Read the `--original` file into the args; an error when the layout has no slot for it. */
+async function withOriginal<
+  T extends { originalFile?: string; sourceIssue?: number; template?: PlanTemplate },
+>(a: T): Promise<(Omit<T, "originalFile"> & { original?: PlanOriginal }) | { error: string }> {
+  const { originalFile, ...rest } = a;
+  if (originalFile === undefined) return rest;
+  if (rest.template && !slotsOf(rest.template).has("original")) {
+    return { error: "--original needs a template with an {{original}} slot" };
+  }
+  const read = await readOriginalFile(originalFile);
+  if ("error" in read) return read;
+  const original = planOriginal(read.text, { issue: rest.sourceIssue });
+  return "error" in original ? original : { ...rest, original };
+}
+
 /** Fold the source issue's body into the context, ahead of it; an error when it cannot be read. */
 async function withIssueBody<T extends { context?: string; sourceIssue?: number }>(
   a: T,
@@ -263,7 +292,8 @@ export async function runPlanVerb(argv: readonly string[], ctx: VerbContext): Pr
   if ("turn" in parsed) {
     const t = parsed.turn;
     if (t.kind === "start") {
-      const laid = await withTemplate(t);
+      const templated = await withTemplate(t);
+      const laid = "error" in templated ? templated : await withOriginal(templated);
       if ("error" in laid) return badArguments(laid.error);
       const start = await withIssueBody(laid, ctx.repoRoot);
       return "error" in start ? issueUnreadable(start.error, ctx) : runPlanTurn(start, ctx);
@@ -273,7 +303,8 @@ export async function runPlanVerb(argv: readonly string[], ctx: VerbContext): Pr
     if (answer.text === undefined) return badArguments(answer.error ?? "no answer");
     return runPlanTurn({ kind: "answer", id: t.id, answer: answer.text }, ctx);
   }
-  const laid = await withTemplate(parsed);
+  const templated = await withTemplate(parsed);
+  const laid = "error" in templated ? templated : await withOriginal(templated);
   if ("error" in laid) return badArguments(laid.error);
   const args = await withIssueBody(laid, ctx.repoRoot);
   if ("error" in args) return issueUnreadable(args.error, ctx);

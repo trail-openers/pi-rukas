@@ -18,7 +18,17 @@
  * seam existed.
  */
 import { withLineAboveOpenPoints } from "./open-points-contract.ts";
-import { PI_SPEC_OMISSION_PREFIX, placePiSpecSection } from "./plan-pi-spec.ts";
+import {
+  type PlanOriginal,
+  neutraliseDraftedOriginalFences,
+  renderOriginalSection,
+  withOriginalReadBack,
+} from "./plan-original.ts";
+import {
+  PI_SPEC_OMISSION_PREFIX,
+  placePiSpecSection,
+  renderPiSpecSection,
+} from "./plan-pi-spec.ts";
 import { type PlanProvenance, provenanceLineOf, withProvenance } from "./plan-provenance.ts";
 import type { PlanType } from "./plan-types.ts";
 
@@ -40,6 +50,8 @@ export interface PlanBodyParts {
   contract: { type: PlanType; title: string } | undefined;
   /** The caller's provenance, wrapped around the whole body; absent = none. */
   provenance: PlanProvenance | undefined;
+  /** The person's request, kept verbatim (`plan --original`, plan-original.ts); absent = none. */
+  original?: PlanOriginal;
 }
 
 /** A layout: the parts in, the body to file or show out. */
@@ -50,10 +62,31 @@ export function joinSections(sections: string[]): string {
   return sections.filter(Boolean).join("\n\n");
 }
 
-/** Today's layout of a filed plan body. */
-export const DEFAULT_PLAN_LAYOUT: PlanBodyLayout = (parts) => {
-  const { contract, provenance } = parts;
-  const assembled = joinSections([parts.drafted, ...parts.disclosures]) + parts.images;
+/**
+ * The body with the original's folded section on top (no contract above it), or right
+ * after the contract `section` the body opens with. Unchanged without an original.
+ */
+function withOriginal(body: string, original: PlanOriginal | undefined, section = ""): string {
+  if (!original) return body;
+  const at = section === "" ? 0 : body.indexOf(section) + section.length;
+  const tail = body.slice(at).replace(/^\n+/, "");
+  const head = section === "" ? "" : `${body.slice(0, at).trimEnd()}\n\n`;
+  return `${head}${renderOriginalSection(original)}\n${tail === "" ? "" : `\n${tail}`}`;
+}
+
+/**
+ * Today's layout of a filed plan body. With an original (`plan --original`) its folded
+ * block follows the contract, and the final body is read back for it.
+ */
+export const DEFAULT_PLAN_LAYOUT: PlanBodyLayout = (parts) =>
+  withOriginalReadBack(defaultBody(parts), parts.original);
+
+function defaultBody(parts: PlanBodyParts): string {
+  const { contract, provenance, original } = parts;
+  const assembled = neutraliseDraftedOriginalFences(
+    joinSections([parts.drafted, ...parts.disclosures]) + parts.images,
+    original,
+  );
   // #1883: the block is placed HERE — after every drafted section, every
   // disclosure and the image links, and immediately before `withProvenance`
   // wraps the provenance marker — because this is the ONE home for the filed
@@ -79,13 +112,17 @@ export const DEFAULT_PLAN_LAYOUT: PlanBodyLayout = (parts) => {
     // An absent contract is a call site that has not been updated: the pre-#1883
     // shape, so the wrapper runs exactly as it always did — no block, no line,
     // body byte-identical.
-    return withProvenance(assembled, provenance);
+    return withProvenance(withOriginal(assembled, original), provenance);
   }
   const { type, title } = contract;
+  const ref = original ? { id: original.id, sha256: original.sha256 } : undefined;
   const placed = provenance
-    ? placePiSpecSection(assembled, type, title, provenanceLineOf(provenance))
-    : placePiSpecSection(assembled, type, title);
+    ? placePiSpecSection(assembled, type, title, provenanceLineOf(provenance), ref)
+    : placePiSpecSection(assembled, type, title, undefined, ref);
   if (placed.omitted === undefined) {
+    const body = placed.spec
+      ? withOriginal(placed.body, original, renderPiSpecSection(placed.spec))
+      : placed.body;
     // The placer wrote the block at the top. When there is no provenance its body
     // IS the filing. When there is provenance, the placer also emitted the italic
     // line — so the body it returned has that line as its FIRST line and the
@@ -94,11 +131,14 @@ export const DEFAULT_PLAN_LAYOUT: PlanBodyLayout = (parts) => {
     // line first and appends the marker last, so both of its own rules still hold
     // (the italic line first, the marker last, and `provenanceReservation` remains
     // the only width story) while the placer's `trimStart` rule is preserved.
-    if (!provenance) return placed.body;
-    return withProvenance(placed.body.slice(provenanceLineOf(provenance).length + 2), provenance);
+    if (!provenance) return body;
+    return withProvenance(body.slice(provenanceLineOf(provenance).length + 2), provenance);
   }
-  return withProvenance(disclosedWithoutBlock(placed.body, title), provenance);
-};
+  return withProvenance(
+    withOriginal(disclosedWithoutBlock(placed.body, title), original),
+    provenance,
+  );
+}
 
 /**
  * The body the placer returned when it wrote no block: nothing to contract (an epic,

@@ -41,6 +41,8 @@ export interface CacheLineageArgs {
   target?: string;
   /** The caller's template hash (`plan --template`); absent = the default layout. */
   template?: string;
+  /** The original request's hash (`plan --original`); absent = none. */
+  original?: string;
 }
 
 /**
@@ -65,6 +67,7 @@ export function cacheLineage(
     sourceIssue: input.sourceIssue,
     ...(targetIdentity ? { target: targetIdentity } : {}),
     ...(input.template ? { template: input.template.sha256 } : {}),
+    ...(input.original ? { original: input.original.sha256 } : {}),
   };
 }
 
@@ -103,6 +106,7 @@ export async function openRunCache(
     // #1854: one lineage per repository.
     ...(lineage.target ? { target: lineage.target } : {}),
     ...(lineage.template ? { template: lineage.template } : {}),
+    ...(lineage.original ? { original: lineage.original } : {}),
   };
   const settled = await readSettledGaps(git.cacheDir, inputs);
   if (dropForDryRun) await dropInvestigationCache(git.cacheDir, inputs);
