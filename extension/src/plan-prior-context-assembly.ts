@@ -21,6 +21,7 @@
  */
 import { type OperatorDirectives, parseOperatorDirectivesWithLines } from "./plan-directives.ts";
 import { type MechanicalInventory, VIPUNE_PRIOR_SOURCE } from "./plan-draft.ts";
+import { relatedExcludingSource } from "./plan-duplicate-self.ts";
 import { OPERATOR_SOURCE } from "./plan-prior-context.ts";
 
 export interface PriorContextAssembly {
@@ -33,8 +34,8 @@ export interface PriorContextAssembly {
   priorContext: { source: string; fact: string }[];
   /**
    * The FILED-body variant: untyped prose lines only (typed-block lines
-   * consumed by the directive parser are excluded) + related issues +
-   * vipune snapshots (D6: the precedence note fires off the vipune source
+   * consumed by the directive parser are excluded) + related issues other
+   * than the one being planned + vipune snapshots (D6: the precedence note fires off the vipune source
    * tag, which this array carries).
    */
   inventoryContext: { source: string; fact: string }[];
@@ -46,11 +47,14 @@ export interface PriorContextAssembly {
  * Build both prior-context channels from the operator's `context` param and
  * the mechanical inventory. Both this function and the directive parser
  * (plan-directives.ts) split `context.trim()`, so a consumed line index
- * excludes exactly that line from the inventory.
+ * excludes exactly that line from the inventory. `sourceIssue`, the issue
+ * this plan is for, leaves the FILED-body inventory: listing a body's own
+ * issue in its inventory tells the reader nothing.
  */
 export function assemblePriorContext(
   context: string | undefined,
   inv: MechanicalInventory,
+  sourceIssue?: number,
 ): PriorContextAssembly {
   // D7: operator typed blocks override specialist output for their fields.
   // #858: `withLines` reports which source lines the typed blocks CONSUMED;
@@ -72,9 +76,14 @@ export function assemblePriorContext(
       if (!consumed.has(idx)) inventoryContext.push({ source: OPERATOR_SOURCE, fact: line });
     });
   }
-  const relatedEntries = inv.related
-    .slice(0, 5)
-    .map((r) => ({ source: `issue #${r.number} (${r.state})`, fact: r.title }));
+  const relatedEntry = (r: MechanicalInventory["related"][number]) => ({
+    source: `issue #${r.number} (${r.state})`,
+    fact: r.title,
+  });
+  // The same five rows feed both channels; the filed body only drops one.
+  const shown = { ...inv, related: inv.related.slice(0, 5) };
+  const relatedEntries = shown.related.map(relatedEntry);
+  const filedRelated = relatedExcludingSource(shown, sourceIssue).map(relatedEntry);
   // D6: vipune hits are tagged as prior snapshots (may be stale); the
   // precedence note in the child prompts makes live context win on conflict.
   // #858: the relevance-filtered rows feed BOTH channels (they are the
@@ -84,6 +93,6 @@ export function assemblePriorContext(
     fact: h.content.slice(0, 200),
   }));
   priorContext.push(...relatedEntries, ...vipuneEntries);
-  inventoryContext.push(...relatedEntries, ...vipuneEntries);
+  inventoryContext.push(...filedRelated, ...vipuneEntries);
   return { priorContext, inventoryContext, directives };
 }
