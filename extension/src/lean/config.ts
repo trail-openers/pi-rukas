@@ -208,17 +208,18 @@ async function gitType(
 
 /**
  * Per-state ceilings, each bounding ONE CHILD and never a step's total. `tokens` counts all usage including
- * cache re-reads (~150k per turn measured), which is why the 400-turn rows carry 60M. The four step rows ship
- * no `minutes` (#2753): a minute guess cannot know the endpoint's speed, so only a repository's own row or the
- * host deadline bounds those children. `ci`'s minutes is the verify tier timeout, not a child bound.
+ * cache re-reads: the measurement is about 150 thousand cached tokens per turn; three of three real lean runs on
+ * this repository hit the 400-turn / 60M ceilings near 390 turns. The four step rows ship no `minutes` (#2753): a
+ * minute guess cannot know the endpoint's speed, so only a repository's own row or the host deadline bounds those
+ * children; `ci`'s minutes is the verify tier timeout, not a child bound.
  *
  * `0` means "no bound" for turns and tokens. An operator's `budgets.ci.minutes` of `0` would be an
  * immediately-expired wait, so `ciMinutes` in `lean/ci.ts` takes a non-positive `ci` minutes as the shipped
  * default.
  */
 export const DEFAULT_BUDGETS: Readonly<Record<string, Budget>> = Object.freeze({
-  build: Object.freeze({ turns: 400, tokens: 60_000_000 }),
-  review: Object.freeze({ turns: 400, tokens: 60_000_000 }),
+  build: Object.freeze({ turns: 800, tokens: 150_000_000 }),
+  review: Object.freeze({ turns: 600, tokens: 100_000_000 }),
   ci: Object.freeze({ turns: 0, tokens: 0, minutes: 30 }),
   // Its own row so an operator can price and bound a drafting pass without touching a build step's ceiling.
   derive: DERIVE_DEFAULT_BUDGET,

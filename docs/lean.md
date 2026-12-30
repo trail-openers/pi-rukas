@@ -498,8 +498,8 @@ pins the table against literals, so changing a number is a deliberate edit):
 
 | State | turns | tokens | minutes |
 |---|---|---|---|
-| `build` | 400 | 60M | — |
-| `review` | 400 | 60M | — |
+| `build` | 800 | 150M | — |
+| `review` | 600 | 100M | — |
 
 The step rows ship **no `minutes`** (#2753): the right length depends on the
 endpoint's token speed, so a shipped guess only ever steered and killed slow but
