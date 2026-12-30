@@ -1,3 +1,4 @@
+import { adversarialFindings } from "../src/lean-ticket-reviewers.ts";
 import { adversarialFindingRows } from "../src/adversarial-verdict.ts";
 import { gatherCertificate } from "../src/lean-direct-certificate-read.ts";
 import { directReviewCause } from "../src/lean-direct-review-switch.ts";
@@ -63,6 +64,17 @@ function options(
     "CRITICAL ISSUES:\n1. First: broken - src/a.ts:2\n   Quote: \"x\"\n2. Second: broken - src/b.ts:3\n   Quote: \"y\"\nISSUES:\n1. Nonblocking\nVERDICT: CRITICAL_ISSUES_FOUND",
   );
   assert(rows.length === 2 && rows[0]?.includes("src/a.ts:2") && rows[1]?.includes("src/b.ts:3"), "(findings) adversarial critical rows stay separate");
+}
+
+// The verdict word does not hide a critical row, and an empty list is no finding.
+{
+  const reply = (row: string): string => `CRITICAL ISSUES:\n1. ${row}\nVERDICT: ISSUES_FOUND`;
+  assert(
+    adversarialFindings(reply("Broken - src/a.ts:2"), false).length === 1,
+    "(verdict) a critical row under ISSUES_FOUND counts",
+  );
+  assert(adversarialFindings(reply("None"), false).length === 0, "(verdict) None is no finding");
+  assert(adversarialFindings(reply("None"), true).length === 1, "(verdict) a rejection stays one");
 }
 
 // A clean first round buys no fixer and records one complete round.

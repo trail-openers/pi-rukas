@@ -32,6 +32,7 @@ import { lostWork, restoreWork, saveWork } from "./lean/keep-work.ts";
 import type { ensureSpecifyWorktreeWithProvision } from "./lean/specify-tree.ts";
 import { type BudgetArms, type DispatchUsageRow, dispatchUsageRow } from "./lean/step-budget.ts";
 import { NO_HOOKS } from "./lean/submodule-reads.ts";
+import { tighterBound } from "./spawn-child-bound.ts";
 import { trace, traceWarn } from "./trace.ts";
 import type { WriteFence } from "./write-fence-contract.ts";
 
@@ -226,7 +227,7 @@ export async function runDirectAttempt(
         {
           writeFence: directWriteFence(wt, ctx.repoRoot, ctx.issue),
           ...budget.opts,
-          ...(bound === undefined ? {} : { childBoundMs: bound }),
+          childBoundMs: tighterBound(budget.opts.childBoundMs, bound),
           extraArgs: ["--no-skills"],
         },
       );

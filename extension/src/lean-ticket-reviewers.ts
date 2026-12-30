@@ -109,6 +109,16 @@ function noTime(
     : undefined;
 }
 
+/** A critical row counts whatever verdict word the reply ended with; "1. None" is no row. */
+export function adversarialFindings(text: string, rejected: boolean): string[] {
+  const rows = adversarialFindingRows(text)
+    .map((row) => row.replace(/\s+\**VERDICT:\s*[A-Z_]+\**\s*$/, ""))
+    .filter((row) => !/^CRITICAL\s+\d+[.)]\s+(?:none(?: found)?|n\/a)\.?\s*$/i.test(row));
+  return rows.length === 0 && rejected
+    ? [`CRITICAL adversarial review: ${text || "rejected"}`]
+    : rows;
+}
+
 async function adversarialReviewer(
   o: ProductionRoundOptions,
   scratch: string,
@@ -144,16 +154,10 @@ async function adversarialReviewer(
         result.loopOutcome !== "infra-failure" &&
         result.loopOutcome !== "invalid-input" &&
         verdict?.verdictParsed === true;
-      const findingRows = adversarialFindingRows(result.text);
       if (readable)
         return {
           complete: true,
-          findings:
-            result.loopOutcome === "rejected"
-              ? findingRows.length > 0
-                ? findingRows
-                : [`CRITICAL adversarial review: ${result.text || "rejected"}`]
-              : [],
+          findings: adversarialFindings(result.text, result.loopOutcome === "rejected"),
           rows,
         };
       why = result.text || "the adversarial reviewer returned no readable verdict";
@@ -244,17 +248,22 @@ export async function runTicketReviewRound(
   const deadlineMs = o.childBoundMs === undefined ? undefined : started + o.childBoundMs;
   try {
     const opened = await Promise.all([
-      openScratch({ exec: o.exec }, o.repoRoot, adversarialScratch, o.head),
-      openScratch({ exec: o.exec }, o.repoRoot, lensScratch, o.head),
+      openScratch({ exec: o.exec }, o.repoRoot, adversarialScratch, o.head).catch(() => false),
+      openScratch({ exec: o.exec }, o.repoRoot, lensScratch, o.head).catch(() => false),
     ]);
     if (!opened[0] || !opened[1])
       return { complete: false, why: "could not create a ticket review scratch tree" };
     if (deadlineMs !== undefined && deadlineMs <= Date.now())
       return { complete: false, why: "no time left before the deadline for ticket reviewers" };
     const bounded = { ...o, ...(deadlineMs === undefined ? {} : { deadlineMs }) };
+    // Neither rejects: the trees are removed only when both reviewers have ended.
+    const failed = (err: unknown): TicketReviewRoundResult => ({
+      complete: false,
+      why: `a ticket reviewer could not run: ${String(err)}`,
+    });
     const [adversarial, lens] = await Promise.all([
-      adversarialReviewer(bounded, adversarialScratch),
-      lensReviewer(bounded, lensScratch),
+      adversarialReviewer(bounded, adversarialScratch).catch(failed),
+      lensReviewer(bounded, lensScratch).catch(failed),
     ]);
     return {
       complete: adversarial.complete && lens.complete,

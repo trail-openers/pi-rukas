@@ -71,7 +71,7 @@ function contextOf(
     round === 1
       ? ""
       : `\n\nFindings from round 1:\n${reviewData(first.join("\n\n"))}\n\n${CORRECTION}`;
-  return `Review the whole change for issue #${String(o.issue)}.${issue}${criteria}${firstRound}${correction}`;
+  return `Review the whole change for issue #${String(o.issue)}.${issue}${criteria}${round === 1 ? firstRound : `\n\n${ROUTE}`}${correction}`;
 }
 
 function boundOf(room: () => number, round: 1 | 2): number | undefined {
