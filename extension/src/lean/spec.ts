@@ -220,11 +220,24 @@ export function readPiSpecBlockInfo(body: string): string | undefined {
  * and only when a blank survived on each side, so bodies with nothing to strip come back byte-identical.
  */
 export function stripPiSpecBlocks(body: string): string {
+  return stripFencedBlocks(body, (info) => info.trim() === SPEC_INFO);
+}
+
+/**
+ * The body with every TERMINATED depth-0 fence whose info string `takes` accepts removed, by the rules of
+ * {@link stripPiSpecBlocks}. The content of each removed block is pushed onto `taken`, when given, so a reader
+ * can print it under a lead of its own.
+ */
+export function stripFencedBlocks(
+  body: string,
+  takes: (info: string) => boolean,
+  taken?: string[],
+): string {
   const lines = body.split(/\r?\n/);
   // Three named groups, not indices: in `(\`{3,}|~{3,})` an alternative that does not participate captures "".
   const FENCE = /^(?<indent> {0,3})(?<run>`{3,}|~{3,})(?<rest>.*)$/;
   const kept: string[] = [];
-  let open: { char: string; len: number; spec: boolean; buf: string[] } | undefined;
+  let open: { char: string; len: number; take: boolean; buf: string[] } | undefined;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i] as string;
     const g = FENCE.exec(line)?.groups;
@@ -232,11 +245,14 @@ export function stripPiSpecBlocks(body: string): string {
     const rest = g?.rest ?? "";
     if (open) {
       if (closesFenceLine(line, open.char, open.len)) {
-        // A spec block: nothing of `buf` is emitted. Any other fence goes back WHOLE.
-        if (!open.spec) kept.push(...open.buf, line);
-        // …and a spec block takes ONE of its flanking blanks with it, and only when a blank still sits on both
-        // sides of the removal — see the jsdoc.
-        else if (kept.at(-1) === "" && lines[i + 1]?.trim() === "") kept.pop();
+        // A taken block: nothing of `buf` is emitted. Any other fence goes back WHOLE.
+        if (!open.take) kept.push(...open.buf, line);
+        else {
+          taken?.push(open.buf.slice(1).join("\n"));
+          // …and a taken block takes ONE of its flanking blanks with it, and only when a blank still sits on both
+          // sides of the removal — see the jsdoc.
+          if (kept.at(-1) === "" && lines[i + 1]?.trim() === "") kept.pop();
+        }
         open = undefined;
         continue;
       }
@@ -248,7 +264,7 @@ export function stripPiSpecBlocks(body: string): string {
       open = {
         char: run[0] as string,
         len: run.length,
-        spec: rest.trim() === SPEC_INFO,
+        take: takes(rest),
         buf: [line],
       };
       continue;
