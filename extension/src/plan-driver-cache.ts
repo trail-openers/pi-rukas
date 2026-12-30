@@ -1,6 +1,5 @@
 import type { PlanBase } from "./plan-base-tree.ts";
 import type { MechanicalInventory } from "./plan-draft.ts";
-import { writeFiledMarker } from "./plan-filing-claim.ts";
 import type { FilingFailure } from "./plan-filing.ts";
 import type { InvestigationResult } from "./plan-investigate.ts";
 /**
@@ -184,14 +183,6 @@ export async function settlePlanCache(
       },
     });
   } else if (run.issueUrl) {
-    // Record the issue before consuming the reviewed entry. A direct filing has
-    // no claim of its own, so this marker is what makes its next confirm a
-    // no-op instead of a fresh pipeline run.
-    const details =
-      run.filingFailure?.reason === "created-comment-failed"
-        ? { failure: run.filingFailure, keptSpec: run.filingFailure.keptSpecFile }
-        : undefined;
-    await writeFiledMarker(cacheDir, inputs, run.issueUrl, Date.now(), details);
     await dropInvestigationCache(cacheDir, inputs);
   }
 }

@@ -53,6 +53,7 @@ import { fileIssue, getPlanForge, planForgeFor } from "./plan-filing.ts";
 import {
   type CacheInputs,
   type PlanGitState,
+  RECENT_FILING_WINDOW_MS,
   entryFile,
   investigationCacheKey,
   readEntryAt,
@@ -89,7 +90,7 @@ export async function confirmVerbatim(
 ): Promise<{ result?: PlanResult; missReason?: string }> {
   if (git && inputs) {
     const filed = await filedMarkerInfo(git.cacheDir, inputs);
-    if (filed) {
+    if (filed && (input.dryRun || !filedMarkerIsRecent(filed))) {
       return {
         result: alreadyFiledResult(
           inputs,
@@ -174,6 +175,11 @@ export async function confirmVerbatim(
   const kept = await keptWhenCacheAbsent();
   if (kept) return { result: kept };
   return { missReason: await verbatimMissReason(git.cacheDir, inputs, digest, targetIdentity) };
+}
+
+/** Recent markers keep the original concurrent-filing refusal; older ones are durable answers. */
+function filedMarkerIsRecent(filed: { at: number }): boolean {
+  return Math.abs(Date.now() - filed.at) <= RECENT_FILING_WINDOW_MS;
 }
 
 /**
@@ -347,7 +353,7 @@ export async function fileReviewedDryRun(
   currentTarget?: string,
 ): Promise<PlanResult | undefined> {
   const filed = await filedMarkerInfo(cacheDir, inputs);
-  if (filed) {
+  if (filed && !filedMarkerIsRecent(filed)) {
     return alreadyFiledResult(inputs, filed.url, finishTimings, undefined, currentTarget, filed);
   }
   if (reviewedDigest !== undefined) {
@@ -356,15 +362,13 @@ export async function fileReviewedDryRun(
   }
   // A miss runs the pipeline. An identical confirm that is already filing (or
   // just filed) must NOT: the pipeline would re-investigate and could file a
-  // second issue before the first one is visible to its duplicate check. A filed
-  // marker is answered with its original address; only an in-flight claim halts.
+  // second issue before the first one is visible to its duplicate check. A recent
+  // filed marker keeps that refusal; an older marker was answered above.
   const busy = await concurrentFilingOf(cacheDir, inputs);
-  if (busy?.url) {
-    return alreadyFiledResult(inputs, busy.url, finishTimings, undefined, currentTarget, busy);
-  }
   if (!busy) return undefined;
-  const detail =
-    "an identical confirm is already filing this dry run — refusing a concurrent second copy; re-call once it has finished";
+  const detail = busy.url
+    ? `an identical confirm filed this dry run as ${busy.url} moments ago — refusing a second copy`
+    : "an identical confirm is already filing this dry run — refusing a concurrent second copy; re-call once it has finished";
   return haltResult({
     type: inputs.type,
     title: planTitle(inputs.descriptor, inputs.type),

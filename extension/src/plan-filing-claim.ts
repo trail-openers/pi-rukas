@@ -204,7 +204,7 @@ export async function filedMarkerInfo(
   cacheDir: string,
   inputs: CacheInputs,
   now: number = Date.now(),
-): Promise<(FiledMarkerDetails & { url: string }) | undefined> {
+): Promise<(FiledMarkerDetails & { url: string; at: number }) | undefined> {
   const file = markerOf(entryFile(cacheDir, inputs));
   const marker = await readFiledMarker(file);
   if (marker?.keySha !== inputs.keySha) return undefined;
@@ -221,6 +221,7 @@ export async function filedMarkerInfo(
       : undefined;
   return {
     url: marker.url,
+    at,
     ...(failure ? { failure } : {}),
     ...(typeof marker.keptSpec === "string" ? { keptSpec: marker.keptSpec } : {}),
   };
