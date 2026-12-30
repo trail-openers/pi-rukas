@@ -78,6 +78,7 @@ for (const held of ["on the tree", "in a commit", "only on the ref"]) {
     const d = directDeps(true, repoRoot, ctx());
     return {
       ...d,
+      review: undefined,
       exec: (cmd, o) => gitExec(cmd, { ...(o ?? {}) }) as never,
       ensureTree: (o) =>
         ensureSpecifyWorktreeWithProvision(

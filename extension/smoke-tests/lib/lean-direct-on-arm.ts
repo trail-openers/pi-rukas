@@ -345,6 +345,7 @@ export async function runDirectCase(opts: {
     direct: (ctx) =>
       directOutcome(ctx, {
         ...(directDeps(false, repo.repoRoot, ctx) as DirectStepDeps),
+        review: undefined,
         // The fold commits through the step's executor; a child of this process needs the
         // harness's git identity in its env or `git commit` refuses for want of a committer.
         exec: (cmd: string, o?: Parameters<DirectStepDeps["exec"]>[1]) =>

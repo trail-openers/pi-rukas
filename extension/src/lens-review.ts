@@ -98,6 +98,8 @@ export async function runLensReview(opts: {
   diff?: string;
   context?: string;
   cwd?: string;
+  /** Where admission, findings memory and the ledger live when `cwd` is a scratch tree. */
+  ledgerCwd?: string;
   /** #859 — base ref for the tool-computed `git diff <base>...<head>` (with head). */
   base?: string;
   /** #859 — head ref for the tool-computed diff (with base). */
@@ -195,8 +197,9 @@ export async function runLensReview(opts: {
   // commit sits on exactly one local branch (or a PR is given); a purely
   // detached head keyed `detached:<sha>` changes key on every commit, so
   // it gets a full review.
+  const stateCwd = opts.ledgerCwd ?? opts.cwd;
   const budgetKey = await resolveBudgetKey({
-    cwd: opts.cwd ?? process.cwd(),
+    cwd: stateCwd ?? process.cwd(),
     head: opts.head,
     pr: opts.pr,
   });
@@ -248,7 +251,7 @@ export async function runLensReview(opts: {
   // round-cap check fails closed on the absence — conservative by design.
   const headSha = await resolveRoundHeadSha(resolved, opts.cwd ?? process.cwd(), opts.head, execp);
   // #1934 — the one identity, shared by the ledger write and the findings record.
-  const identityOf = lensPatchIdentityOf(opts.cwd, opts.identityHead);
+  const identityOf = lensPatchIdentityOf(stateCwd, opts.identityHead);
   // #1000 — the single finish path for every exit of this run: the identical
   // `finishLensReview(...)` call (threshold, cwd, the ONE resolved branch,
   // the resolved headSha, the caller's head ref, and the #973 residual-
@@ -263,7 +266,7 @@ export async function runLensReview(opts: {
     const finished = await finishLensReview(
       s,
       threshold,
-      opts.cwd,
+      stateCwd,
       branchResolved,
       {
         hasCritical,
@@ -361,7 +364,7 @@ export async function runLensReview(opts: {
   const { batchKey, bumpBatch } = startPersistentBatch(runId, roster.length);
   // #1105 — the branch's open and accepted findings from earlier rounds, as a
   // fenced DATA block every lens receives (empty on a first review).
-  const priorFindings = await priorFindingsFor(opts.cwd ?? process.cwd(), branchResolved, headSha);
+  const priorFindings = await priorFindingsFor(stateCwd ?? process.cwd(), branchResolved, headSha);
   // #873 — blocked roster entries become blocked lens results (no spawn,
   // the named error as parseError) and feed REVIEW_INCOMPLETE via
   // computeVerdict; healthy entries fan out as before.
@@ -439,6 +442,7 @@ export async function runLensReview(opts: {
     lensResults,
     delta,
     cwd: opts.cwd,
+    ledgerCwd: stateCwd,
     base: opts.base ?? diffBaseOf(resolved),
     branchResolved,
     headSha,

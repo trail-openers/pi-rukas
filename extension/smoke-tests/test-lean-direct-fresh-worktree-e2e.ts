@@ -279,9 +279,9 @@ assert(existsSync(wt), "(a) the run created .worktrees/lean-<issue>");
 assert(existsSync(join(wt, ".git")), "(a) and it is a real worktree, not a bare directory");
 
 // ── (b) the direct step dispatched its children as real processes, in the run's own tree.
-const n = seatCount();
+const allSeats = Array.from({ length: seatCount() }, (_, i) => i + 1);
+const n = allSeats.filter((i) => seat(i, "role").trim() === "developer").length;
 assert(n === 2, `(b) the run dispatched the developer child and its finisher (recorded: ${String(n)})`);
-const allSeats = Array.from({ length: n }, (_, i) => i + 1);
 const directSeat = allSeats.find((i) => seat(i, "cwd").trim() === wt) ?? 0;
 assert(
   directSeat > 0,

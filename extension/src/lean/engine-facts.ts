@@ -7,6 +7,7 @@
 import { directLandEarned, directLandRefusal, landableHead } from "../lean-direct-land.ts";
 import { isAdoptedRun, isDirectOnlyRun } from "../lean-direct-review-switch.ts";
 import { refusedByReady } from "../lean-handback-cause.ts";
+import { ticketReviewDisclosure } from "../lean-ticket-review.ts";
 import { UNPREPARED_LAND, isUnprepared } from "../lean-unprepared.ts";
 import { REPORT_FAILED_KIND, exitCodeFor } from "./machine.ts";
 import {
@@ -59,6 +60,9 @@ export function reasonFor(
     if (state === "handed-back") {
       const refused = refusedByReady(steps);
       if (refused !== undefined) return `${outcome.reason}: ${refused}`;
+      const ticket = newestDecided([...steps], "direct")?.outcome?.ticketReview;
+      const note = ticket === undefined ? "" : ticketReviewDisclosure(ticket);
+      if (note !== "") return `${outcome.reason}: ${note}`;
     }
     return outcome.reason;
   }

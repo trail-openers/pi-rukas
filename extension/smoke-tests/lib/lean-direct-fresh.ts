@@ -336,6 +336,7 @@ export async function runFreshCase(opts: {
               ctx,
               {
                 ...(directDeps(false, repoRoot, ctx) as DirectStepDeps),
+                review: undefined,
                 exec: (cmd, o) => {
                   opts.onExec?.(cmd, o);
                   return gitExec(cmd, { ...(o ?? {}) }) as never;

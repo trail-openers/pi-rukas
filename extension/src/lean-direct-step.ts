@@ -9,6 +9,7 @@ import { directGateReserveMs, gateClock, gateWasCut } from "./lean-direct-gate-w
 import { directFinisherPrompt, directPrompt } from "./lean-direct-prompt.ts";
 import { directVerifyDeps, directVerifyOutcome } from "./lean-direct-verify.ts";
 import type { DirectVerify } from "./lean-direct-verify.ts";
+import { reviewDirect } from "./lean-ticket-review.ts";
 /**
  * lean-direct-step — the `direct` step: a first developer child, a finisher, one fold, one telemetry gate.
  *
@@ -121,6 +122,8 @@ export interface DirectStepDeps {
   issueBody?: string;
   /** The direct gate's deps; production is `directVerifyDeps()`. */
   verifyDeps?: ReturnType<typeof directVerifyDeps>;
+  /** One whole-change review round; older deps omit it and keep the old behaviour. */
+  review?: import("./lean-ticket-review.ts").TicketReviewDeliveredOptions["review"];
 }
 
 /** The direct seat's write fence: the same three paths the build seat gets, rooted at `wt`. */
@@ -152,6 +155,8 @@ export interface DirectVerdict {
   dispatches?: DispatchUsageRow[];
   /** The `attempts` mode's record, when that mode ran the step. */
   attempts?: AttemptsRecord;
+  /** The whole-change reviews and any findings left after their one fix round. */
+  ticketReview?: import("./lean-ticket-review.ts").TicketReviewRecord;
 }
 
 /**
@@ -445,11 +450,35 @@ export async function runDirectAttempt(
     verify = await askGate();
     trace(`lean/direct: fix round delivered ${at.slice(0, 8)} (${verify.verdict} on its own gate)`);
   }
-
+  let ticketReview: import("./lean-ticket-review.ts").TicketReviewRecord | undefined;
+  if (deps.review !== undefined && ctx.run.notConfigured !== true) {
+    const reviewed = await reviewDirect({
+      issue: ctx.issue,
+      base: ctx.run.baseSha,
+      head,
+      verify,
+      branch: ctx.run.branch,
+      ...(deps.issueBody === undefined ? {} : { issueBody: deps.issueBody }),
+      spec,
+      review: deps.review,
+      room: childRoom,
+      exec: deps.exec,
+      wt,
+      child,
+      foldAt,
+      readHead,
+      askGate,
+    });
+    head = reviewed.head;
+    verify = reviewed.verify;
+    ticketReview = reviewed.record;
+    rows.push(...reviewed.rows);
+  }
   return {
     kind: "delivered",
     head,
     verify,
+    ...(ticketReview === undefined ? {} : { ticketReview }),
     ...(rows.length === 0 ? {} : { dispatches: rows }),
   };
 }

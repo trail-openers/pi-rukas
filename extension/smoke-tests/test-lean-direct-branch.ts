@@ -82,6 +82,7 @@ function deps(): DirectStepDeps {
   const d = directDeps(true, repoRoot, ctx(""));
   return {
     ...d,
+    review: undefined,
     exec: (cmd, o) => gitExec(cmd, { ...(o ?? {}) }) as never,
     ensureTree: (o) =>
       ensureSpecifyWorktreeWithProvision(

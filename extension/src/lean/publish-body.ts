@@ -16,6 +16,8 @@
  * run" apart from "not applicable".
  */
 import type { BindingRefusalPrefix } from "../adversarial-ledger-binding.ts";
+import type { TicketReviewRecord } from "../lean-direct-fields.ts";
+import { ticketReviewDisclosure } from "../lean-ticket-review.ts";
 import { UNPREPARED_SENTENCE } from "../lean-unprepared.ts";
 import type { SpecSource } from "./spec-for.ts";
 import type { PiSpec } from "./spec.ts";
@@ -80,6 +82,8 @@ export interface PublishBodyInput {
   reviewedHead?: string;
   /** A host's `tehas:spec v1` block (`issue-spec-block.ts`), printed last. */
   specBlock?: string;
+  /** Findings left by the direct step's whole-change review. */
+  ticketReview?: TicketReviewRecord;
 }
 
 /** The result cell for a `test` criterion, given the gate's verdict. */
@@ -181,6 +185,8 @@ export function publishBody(o: PublishBodyInput): string {
   if (o.notConfigured === true) lines.push(`- ${UNPREPARED_SENTENCE}`);
   if (o.ready !== undefined)
     lines.push("", "## Independent attempts", ...o.ready.map((l) => oneLine(l, 400)));
+  const ticketNote = o.ticketReview === undefined ? "" : ticketReviewDisclosure(o.ticketReview);
+  if (ticketNote !== "") lines.push(`- ${ticketNote}`);
   lines.push("", "## Run");
   lines.push(`- pi-rukas ${oneLine(o.version, 40)}`);
   if (FULL_SHA.test(o.baseSha)) lines.push(`- base \`${o.baseSha}\``);

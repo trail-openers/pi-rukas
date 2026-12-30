@@ -51,7 +51,7 @@ import { specFor, specSource } from "./spec-for.ts";
 import { NO_HOOKS } from "./specify-reset.ts";
 import { specifyBranch, specifyWorktreePath } from "./specify-tree.ts";
 import { PR_URL, PR_URL_MAX_CHARS } from "./state-outcome.ts";
-import type { Outcome } from "./state.ts";
+import { type Outcome, newestDecided } from "./state.ts";
 import type { DispatchUsageRow } from "./step-budget.ts";
 
 /** Run git in `wt`, rejecting a read that cannot answer as infrastructure. */
@@ -351,6 +351,9 @@ export async function publishOutcome(ctx: HandlerCtx, deps: PublishDeps): Promis
         // fields it never reads and drop the line without a sound.
         notConfigured: isUnprepared(ctx.steps),
         ...(ready === undefined ? {} : { ready: readyLines(ready) }),
+        ...(newestDecided(ctx.steps, "direct")?.outcome?.ticketReview === undefined
+          ? {}
+          : { ticketReview: newestDecided(ctx.steps, "direct")?.outcome?.ticketReview }),
         draft,
         version: ctx.run.version,
         models: ctx.run.models,

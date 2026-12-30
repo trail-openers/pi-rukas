@@ -45,9 +45,9 @@ earns its place only if it moves one of those two numbers without breaking the l
 
 ## Conclusions this file holds until a measurement overturns them
 
-1. **A review fix must not ship unchecked.** On a direct head, review reports and does not push.
-   A fixer returns only after it is shown precise, and
-   only behind a regression gate.
+1. **A review fix must not ship unchecked.** The `review` step reports and does not push. The
+   one fix round is in `direct`, before the PR is published: the gate runs again after it, and both
+   reviews read the whole change again, the fix included.
 2. **A finding should be grounded in execution where it can be.** A check that is red at the head
    three times proves the finding, whatever the base says; green at the base also shows a regression. A
    proven CRITICAL or HIGH finding withholds the certificate, and so does an unproven one.

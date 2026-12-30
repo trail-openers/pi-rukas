@@ -184,6 +184,53 @@ export function isDirectHead(value: unknown): value is string {
   return typeof value === "string" && isFullCommitSha(value);
 }
 
+/** The whole-change reviews bought by the direct step, after its own gate-fix round. */
+export interface TicketReviewRecord {
+  rounds: 1 | 2;
+  complete: boolean;
+  left: string[];
+  why?: string;
+}
+
+export const TICKET_REVIEW_LEFT_MAX = 20;
+export const TICKET_REVIEW_ROW_MAX = 300;
+
+/** Why a persisted ticket-review record cannot be trusted, or `undefined`. */
+export function ticketReviewProblem(value: unknown): string | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    return "outcome ticketReview must be an object";
+  const v = value as Record<string, unknown>;
+  if (v.rounds !== 1 && v.rounds !== 2) return "outcome ticketReview.rounds must be 1 or 2";
+  if (typeof v.complete !== "boolean") return "outcome ticketReview.complete must be a boolean";
+  if (!Array.isArray(v.left) || v.left.length > TICKET_REVIEW_LEFT_MAX)
+    return `outcome ticketReview.left must hold at most ${String(TICKET_REVIEW_LEFT_MAX)} entries`;
+  for (const row of v.left as unknown[]) {
+    if (typeof row !== "string" || row.trim() === "")
+      return "outcome ticketReview.left entries must be non-empty strings";
+    if (row.length > TICKET_REVIEW_ROW_MAX || /\p{Cc}/u.test(row))
+      return "outcome ticketReview.left entries must be one bounded line";
+  }
+  if (v.why !== undefined) {
+    if (typeof v.why !== "string" || v.why.trim() === "")
+      return "outcome ticketReview.why must be a non-empty string";
+    if (v.why.length > TICKET_REVIEW_ROW_MAX || /\p{Cc}/u.test(v.why))
+      return "outcome ticketReview.why must be one bounded line";
+  }
+  return undefined;
+}
+
+/** Rebuild a validated record without carrying unknown fields into the run log. */
+export function buildTicketReview(value: unknown): TicketReviewRecord | undefined {
+  if (ticketReviewProblem(value) !== undefined) return undefined;
+  const v = value as Record<string, unknown>;
+  return {
+    rounds: v.rounds as 1 | 2,
+    complete: v.complete as boolean,
+    left: [...(v.left as string[])],
+    ...(typeof v.why === "string" ? { why: v.why } : {}),
+  };
+}
+
 /**
  * Where a direct-only run's branch went after the direct step: the `review` step saves it as it happens,
  * so a throw keeps it, and the handback reads it to know the direct gate's green is not about this head.
