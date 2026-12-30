@@ -14,7 +14,7 @@ import { exitOrigin } from "./exit-cause.ts";
 import { incrementNotice } from "./notice-counter.ts";
 import * as pendingJobs from "./pending-jobs-signal.ts";
 import { markSessionShutdown } from "./session-shutdown.ts";
-import { killKeyedChild, liveKeyedChildIds, unregisterKeyedChild } from "./spawn-kill.ts";
+import { dropAllKeyedChildren, killKeyedChild, liveKeyedChildIds } from "./spawn-kill.ts";
 import { trace, traceWarn } from "./trace.ts";
 
 /** The narrow host surface startJob / dispatch need: steer delivery only. */
@@ -291,8 +291,8 @@ export function killJobs(keys: readonly string[]): number {
 }
 
 /**
- * Test-only: forcibly drain the jobs and childHandles maps without going
- * through the abort+settle cycle. Required for tests that use
+ * Test-only: forcibly drain the jobs, childHandles and keyed-child maps without
+ * going through the abort+settle cycle. Required for tests that use
  * never-resolving work (`new Promise(() => undefined)`) — aborting such a
  * promise emits the signal but the work function never reacts, so the
  * `.then` cleanup that would remove the entry never runs. Production code
@@ -303,7 +303,7 @@ export function clearJobsForTesting(): void {
   for (const job of jobs.values()) job.abort.abort();
   jobs.clear();
   childHandles.clear();
-  for (const key of liveKeyedChildIds()) unregisterKeyedChild(key);
+  dropAllKeyedChildren();
   // #799 — the deck mirrors the job state (one entry per job); drain it so a
   // drained test leaves the render surface empty. Quiet mode included — the
   // entries map holds data independent of the widget (see updateEntry).

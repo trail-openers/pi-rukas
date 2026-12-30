@@ -152,22 +152,28 @@ function stillRunning(child: ChildProcess): boolean {
  * Drop a key's live child — the dispatch settled, so there is nothing to signal.
  *
  * `expectedChild` is the caller's OWN handle and the entry is deleted only when
- * the map still holds that handle. Without it, a late settle from an old
- * dispatch deleted the entry a NEWER child had just registered under the same
- * key, and the newer child — the one still running — became unkillable. A caller
- * that passes nothing (a test's registry drain) drops the key whatever it holds.
+ * the map still holds that handle. A late settle must name that handle: without
+ * it, the entry a NEWER child registered under the same key could be deleted,
+ * leaving the newer child — the one still running — unkillable. A release
+ * without an expected handle refuses instead of guessing which child owns the key.
  */
 export function unregisterKeyedChild(key: string, expectedChild?: ChildProcess): boolean {
   const current = liveByKey.get(key);
-  if (current === undefined) return false;
-  if (expectedChild !== undefined && current !== expectedChild) return false;
+  if (current === undefined || expectedChild === undefined || current !== expectedChild) {
+    return false;
+  }
   liveByKey.delete(key);
   return true;
 }
 
-/** The keys with a live child — the drain set a test's registry reset uses. */
+/** The keys with a live child. */
 export function liveKeyedChildIds(): string[] {
   return [...liveByKey.keys()];
+}
+
+/** Forcibly drain every registry entry for a test reset or batch setup teardown. */
+export function dropAllKeyedChildren(): void {
+  liveByKey.clear();
 }
 
 /**

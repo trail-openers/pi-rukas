@@ -25,7 +25,7 @@ import * as lifecycle from "./lifecycle-events.ts";
 import * as pendingJobs from "./pending-jobs-signal.ts";
 import * as sessionAutosave from "./session-autosave.ts";
 import { feedSlowProgress } from "./slow-notice.ts";
-import { registerKeyedChild, unregisterKeyedChild } from "./spawn-kill.ts";
+import { dropAllKeyedChildren, registerKeyedChild, unregisterKeyedChild } from "./spawn-kill.ts";
 import { trace, traceWarn } from "./trace.ts";
 import type { DispatchResult } from "./types.ts";
 
@@ -73,14 +73,10 @@ function releaseBatchMember(
     childHandles.get(jobId)?.kill?.();
     childHandles.delete(jobId);
   }
-  // The keyed child goes with the handle. It is dropped by handle when this
-  // member knows which process it spawned, and only by key for a member that
-  // never reached the spawn (nothing can have taken its key, and there is no
-  // handle to compare against). A member that spawned a child must never drop a
-  // key it does not own — that is how a running child became the unkillable one.
+  // The keyed child goes with the handle only when this member recorded the
+  // process. The placeholder in childHandles is not ownership: a member that
+  // never spawned must not drop another child's entry under a reused job id.
   if (member?.child !== undefined) unregisterKeyedChild(jobId, member.child);
-  else if (hadHandle) unregisterKeyedChild(jobId);
-  else if (jobs.has(jobId)) unregisterKeyedChild(jobId);
   // Only for a member that really registered in the registry.
   if (jobs.has(jobId)) {
     clearJobIssues(jobId);
@@ -416,6 +412,9 @@ export function startBatch(
           );
         }
       }
+      // Setup failure tears the batch down wholesale. Use the explicit drain
+      // rather than a handle-less per-key release, which is strictly refused.
+      dropAllKeyedChildren();
       jobs.delete(batchId);
       dispatchDeck.clearBatchEntry(batchId);
       lifecycle.emitFailed(batchId, input.batchLabel, input.batchLabel, Date.now() - startedAt);
