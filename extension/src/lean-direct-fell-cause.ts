@@ -133,9 +133,8 @@ function isPathList(value: unknown): value is string[] {
 /**
  * The fold's report as the record's cause, built at the fall-through itself — the one place the
  * report exists. Paths go through the loader's own screen before they are kept (the same rule
- * `buildDirectVerify` applies to `newlyFailing`), and the throw's message through it too; a message
- * that will not survive the load rules is left out rather than carried in a field that would refuse
- * the record.
+ * `buildDirectVerify` applies to `newlyFailing`); the throw's message is flattened to one line,
+ * trimmed, capped and given a fallback when empty, so every `threw` record passes the load rule.
  */
 export function buildDirectFellCause(opts: {
   arm: DirectFellArm;
@@ -145,6 +144,9 @@ export function buildDirectFellCause(opts: {
 }): DirectFellCause {
   const paths =
     opts.report === undefined || !isPathList(opts.report.reverted) ? [] : opts.report.reverted;
+  const throwMessage =
+    (opts.throwMessage ?? "").replace(/[\p{Cc}\u2028\u2029]+/gu, " ").trim() ||
+    "the fold threw without an error message";
   return {
     arm: opts.arm,
     // The fold's whole list rides to the cap here, and the marker is what says the cap cut it — the
@@ -159,11 +161,8 @@ export function buildDirectFellCause(opts: {
             : {}),
         }),
     nonTestFilesChanged: opts.nonTestFilesChanged,
-    ...(opts.arm === "threw" &&
-    opts.throwMessage !== undefined &&
-    opts.throwMessage.trim() !== "" &&
-    !/\p{Cc}/u.test(opts.throwMessage)
-      ? { throwMessage: opts.throwMessage.slice(0, DIRECT_FELL_THROW_CAP) }
+    ...(opts.arm === "threw"
+      ? { throwMessage: throwMessage.slice(0, DIRECT_FELL_THROW_CAP).trim() }
       : {}),
   };
 }
