@@ -31,6 +31,7 @@
  * draftSpec — single source, so a reworded placeholder cannot silently
  * stop matching the validator.
  */
+import { outsideFences } from "./lean/spec.ts";
 import { type OperatorDirectives, parseOperatorDirectives } from "./plan-directives.ts";
 import {
   FORGE_BODY_MAX,
@@ -91,8 +92,17 @@ export function dedupeByNormalised(items: string[]): string[] {
  */
 export function bodyContainsForbiddenPhrase(body: string, phrases: string[]): string[] {
   if (phrases.length === 0) return [];
-  const parts = body.split(/^## /m);
-  // parts[0] is the preamble; the rest each start with their heading line.
+  // parts[0] is the preamble; the rest each start with their heading line. Only a
+  // `## ` line outside every fence starts a part: a heading quoted inside a fenced
+  // block neither opens nor ends the inventory's exemption.
+  const lines = body.split("\n");
+  const outside = outsideFences(lines);
+  const partLines: string[][] = [[]];
+  for (const [i, line] of lines.entries()) {
+    if (outside[i] && line.startsWith("## ")) partLines.push([line.slice(3)]);
+    else partLines[partLines.length - 1]?.push(line);
+  }
+  const parts = partLines.map((p) => p.join("\n"));
   const nonInventory = parts.slice(1).filter((p) => !/^Prior context inventory/m.test(p));
   const hay = [...(parts[0] ? [parts[0]] : []), ...nonInventory].join("\n");
   const nHay = normalisePhrase(hay);
