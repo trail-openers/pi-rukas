@@ -5,7 +5,7 @@
  * issue asks for that change, or the check demands behaviour the issue never asked for, the finding is
  * the reviewer's misreading, and a HIGH or CRITICAL one withholds a correct head from landing.
  */
-import { proofReviewPrompt } from "../src/lean-direct-proof-review-prompt.ts";
+import { TESTS_LEFT_OUT, proofReviewPrompt } from "../src/lean-direct-proof-review-prompt.ts";
 
 let exit = 0;
 function assert(cond: boolean, msg: string): void {
@@ -25,6 +25,20 @@ const brief = proofReviewPrompt({
   directVerify: undefined,
   testRunner: undefined,
 });
+
+// The direct step leaves test files out; an adopted head brings its own.
+const direct = proofReviewPrompt({
+  issue: 1,
+  issueBody: "",
+  run: {},
+  base: "a".repeat(40),
+  head: "b".repeat(40),
+  directVerify: { verdict: "green", reason: "ok" } as never,
+  testRunner: undefined,
+  range: "a..b",
+});
+assert(direct.includes(TESTS_LEFT_OUT), "a direct head's reviewer is told that tests are left out");
+assert(!brief.includes(TESTS_LEFT_OUT), "an adopted head's reviewer is not");
 
 assert(
   brief.includes(
