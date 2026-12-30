@@ -208,9 +208,9 @@ for (const arm of ["1", "0"] as const) {
   // loser. Non-vacuity is the arithmetic between the groups — the loser token must carry
   // the very epoch the line reports as the deadline, the winner must be the absolute, and
   // the flag's epoch must sit exactly the 155 minutes `--timeout 165` left unspent above
-  // it. One millisecond of tolerance on each: the line is built from the drive's own
-  // `Date.now()` and the case's `earlier` from this file's, and a run that moved an arm
-  // by more than that from what this case armed is not this case.
+  // it. The flag's epoch comes from the drive's own `Date.now()` and `earlier` from this
+  // file's, so on a busy host they lie some time apart: a minute of slack, far below the 155.
+  const CLOCK_SLACK_MS = MINUTE_MS;
   const earlier = Date.now() + 10 * MINUTE_MS;
   const { arm, warns } = await driveOnce({
     name: "warn-absolute",
@@ -231,8 +231,8 @@ for (const arm of ["1", "0"] as const) {
       shape !== null &&
       shape.groups?.loser === `${ABSOLUTE}=${shape.groups.deadline}` &&
       shape.groups.winner === ABSOLUTE &&
-      Math.abs(Number(shape.groups.flag) - Number(shape.groups.deadline) - (165 - 10) * MINUTE_MS) <= 1 &&
-      Math.abs(Number(shape.groups.deadline) - earlier) <= 1,
+      Math.abs(Number(shape.groups.flag) - Number(shape.groups.deadline) - (165 - 10) * MINUTE_MS) <= CLOCK_SLACK_MS &&
+      Number(shape.groups.deadline) === earlier,
     `(b2) and one warning names the absolute arm and both values (got ${String(warns.length)}: ${JSON.stringify(warns)})`,
   );
 }
