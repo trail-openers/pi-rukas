@@ -26,6 +26,7 @@
 
 import { isPlainObject } from "./plain-object.ts";
 import { neutraliseFenceEntry } from "./plan-fence-render.ts";
+import { depthZeroLines } from "./plan-pi-spec-fences.ts";
 
 /** At most five labels per filing — the gh/glab create call stays one argv line. */
 export const MAX_LABELS = 5;
@@ -320,13 +321,17 @@ export function provenanceReservation(provenance: PlanProvenance | undefined): n
  * render-budget compaction note, the NEVER-CLAIM block). They come off the tail and
  * go back BELOW the marker: the marker is the last line of the description proper and
  * a disclosure is something said after it, so the attribution line keeps the position
- * every reader and every check looks for, and no disclosure is lost.
+ * every reader and every check looks for, and no disclosure is lost. Only a `> ` line
+ * at depth 0 starts the disclosures: one quoted inside a fence is body text.
+ * A fence the drafted body leaves open runs to the end, as the readers see it, so a
+ * disclosure after it counts as body and the marker goes last, below it.
  */
 export function withProvenance(body: string, provenance: PlanProvenance | undefined): string {
   if (!provenance) return body;
   const { firstLine, lastLine } = renderProvenance(provenance);
   const lines = body.split("\n");
-  const at = lines.findIndex((l) => l.trim().startsWith(DISCLOSURE_PREFIX));
+  const top = depthZeroLines(lines);
+  const at = lines.findIndex((l, i) => top[i] === true && l.trim().startsWith(DISCLOSURE_PREFIX));
   if (at <= 0) return `${firstLine}\n\n${body}\n\n${lastLine}`;
   const drafted = lines.slice(0, at).join("\n").trimEnd();
   const disclosures = lines.slice(at).join("\n").trim();

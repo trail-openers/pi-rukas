@@ -158,6 +158,10 @@ const levelParts: LevelParts = levelPartsOf(fitBlockNow);
  * The label it renames TO and the label it renames FROM are `PI_SPEC_OVERFLOW_INFO`
  * and `SPEC_INFO`, both from `lean/spec.ts` — the two spellings the counter matches,
  * read from where the counter lives, so there is no second spelling to drift.
+ *
+ * Fence depth is judged over this text alone. An opener it leaves alone because it is
+ * quoted inside a longer fence stays inert after the reassembly only while the body in
+ * front of it closes every fence it opens.
  */
 export function overflowSpecText(full: string): string {
   return neutraliseFenceInfo(full, SPEC_INFO, PI_SPEC_OVERFLOW_INFO);

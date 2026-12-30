@@ -146,6 +146,37 @@ await provenanceShapeScenarios(assert);
     withProvenance("BODY", undefined) === "BODY",
     "render: no provenance → the body is untouched",
   );
+  // A `> ` line quoted inside a fence is body text, not the start of the driver's
+  // disclosures: the marker goes below the whole fenced quote, above the real one.
+  const fenced = [
+    "## Original",
+    "",
+    "````text",
+    "> the request, quoted:",
+    "```pi-spec v1",
+    "{}",
+    "```",
+    "````",
+  ].join("\n");
+  const disclosure = "> Compacted to fit the forge.";
+  assert(
+    withProvenance(`${fenced}\n\n${disclosure}`, p) ===
+      `_loop filed this_\n\n${fenced}\n\n<!-- pi-rukas:provenance v1 run=cron-7 -->\n\n${disclosure}`,
+    "render: a fenced quote's `> ` lines stay in the body; the marker follows the fence",
+  );
+  // CRLF: `\`\`\`\r` closes the fence, so the disclosure after it still goes below the marker.
+  assert(
+    withProvenance(`## Original\r\n\r\n\`\`\`bash\r\necho\r\n\`\`\`\r\n\r\n${disclosure}`, p) ===
+      `_loop filed this_\n\n## Original\r\n\r\n\`\`\`bash\r\necho\r\n\`\`\`\n\n<!-- pi-rukas:provenance v1 run=cron-7 -->\n\n${disclosure}`,
+    "render: in a CRLF body the disclosure after a closed fence goes below the marker",
+  );
+  // A fence the body leaves open runs to the end, so a `> ` line after it is body text:
+  // the marker goes last. This is how the readers see an unclosed fence.
+  assert(
+    withProvenance(`body\n\`\`\`text\nunclosed\n\n${disclosure}`, p) ===
+      `_loop filed this_\n\nbody\n\`\`\`text\nunclosed\n\n${disclosure}\n\n<!-- pi-rukas:provenance v1 run=cron-7 -->`,
+    "render: after an unclosed fence the `> ` line is body and the marker goes last",
+  );
   assert(provenanceReservation(undefined) === 0, "budget: no provenance reserves 0 chars");
   const r = provenanceReservation(p);
   assert(

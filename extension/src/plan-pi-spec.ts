@@ -292,11 +292,9 @@ export function renderPiSpecSection(spec: PiSpec): string {
  * against. So the info string of every such line is renamed BEFORE ours is placed,
  * and our block is always the only one.
  *
- * Stateless, and deliberately so: the renamer does not track which fence is open,
- * so a `pi-spec v1` line that sits inside another fence's content is renamed too.
- * That costs nothing — the quoted text stays prose either way — and it keeps the
- * whole pass one line-by-line map with no fence grammar to get wrong. A closing
- * fence carries no info string, so it is never rewritten.
+ * Fence-aware: a `pi-spec v1` line that sits inside another fence's content is
+ * quoted text, already inert to every reader, and passes through verbatim. A
+ * closing fence carries no info string, so it is never rewritten.
  */
 export function neutraliseDraftedPiSpecFences(body: string): string {
   return neutraliseFenceInfo(body, SPEC_INFO, PI_SPEC_EXAMPLE_INFO);

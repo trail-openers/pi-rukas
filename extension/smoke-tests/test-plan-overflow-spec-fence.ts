@@ -288,6 +288,36 @@ assert(utf8Bytes(FULL) > DEFAULT_PLAN_BODY_BYTES, "the fixture is over the byte 
     overflowSpecText(quoted) === quoted,
     "an example-labelled fence is already inert and is not rewritten",
   );
+  // A longer fence that QUOTES a request holding a `pi-spec v1` fence and `> ` lines is
+  // content: the readers see no opener inside it, so the writer passes it through
+  // verbatim, and a live opener below the quote is still neutralised.
+  const fencedQuote = [
+    "````text",
+    "> the request, quoted:",
+    "```pi-spec v1",
+    '{"problem":"quoted","criteria":[],"size":"S"}',
+    "```",
+    "> end of quote",
+    "````",
+    "",
+  ].join("\n");
+  assert(
+    overflowSpecText(fencedQuote) === fencedQuote,
+    "a pi-spec v1 fence quoted inside a longer fence passes through unchanged",
+  );
+  const quoteThenLive = `${fencedQuote}\n\`\`\`pi-spec v1\n{}\n\`\`\`\n`;
+  assert(
+    overflowSpecText(quoteThenLive) === `${fencedQuote}\n\`\`\`text\n{}\n\`\`\`\n`,
+    "below the quoted fence a live opener is still renamed, and only that one",
+  );
+  // A CRLF body: the closer `\`\`\`\r` still closes, so a live opener after a closed
+  // fence stands at depth 0 and is renamed, as the readers (which split on CRLF) see it.
+  const crlf = "Intro\r\n```bash\r\necho hi\r\n```\r\n```pi-spec v1\r\n{}\r\n```\r\n";
+  assert(
+    overflowSpecText(crlf) ===
+      `Intro\r\n\`\`\`bash\r\necho hi\r\n\`\`\`\r\n\`\`\`${PI_SPEC_OVERFLOW_INFO}\n{}\r\n\`\`\`\r\n`,
+    "CRLF: a live opener after a closed fence is still renamed",
+  );
   // A closing fence carries no info string and is never rewritten.
   assert(
     overflowSpecText("```pi-spec v1\n{}\n```\n").endsWith("```\n"),
