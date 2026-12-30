@@ -8,6 +8,37 @@ After v0.1.0, version bumps are driven automatically by
 [release-please](https://github.com/googleapis/release-please) from
 [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [3.2.0](https://github.com/trail-openers/pi-rukas/compare/v3.1.1...v3.2.0) (2026-12-30)
+
+
+### Features
+
+* **lean:** do not merge while a merge-paused issue is open ([#3233](https://github.com/trail-openers/pi-rukas/issues/3233)) ([a45f610](https://github.com/trail-openers/pi-rukas/commit/a45f610836df877c38aebb35244fa1a4f698a95a))
+* **lean:** review the change against the ticket, fix once and review again ([#3236](https://github.com/trail-openers/pi-rukas/issues/3236)) ([2486801](https://github.com/trail-openers/pi-rukas/commit/2486801b1a697cb72c6f83ee80966c44bad41e0f))
+* **lean:** show the original request to the seats as background, not authority ([#3228](https://github.com/trail-openers/pi-rukas/issues/3228)) ([c617d46](https://github.com/trail-openers/pi-rukas/commit/c617d46ea98354694d8749e64249e795a147572d))
+* **plan:** keep the person's request verbatim in the body with plan --original ([#3246](https://github.com/trail-openers/pi-rukas/issues/3246)) ([7751a37](https://github.com/trail-openers/pi-rukas/commit/7751a37ba45cc6f2d566693e67a40d2552d4bd69))
+* **plan:** lay the planned body out in a caller's template with plan --template ([#3237](https://github.com/trail-openers/pi-rukas/issues/3237)) ([15318b6](https://github.com/trail-openers/pi-rukas/commit/15318b650fddb865e20f9e29a0ed4cba1aba8c1a))
+* **plan:** render a template's prose slots from the contract ([#3241](https://github.com/trail-openers/pi-rukas/issues/3241)) ([f567f2c](https://github.com/trail-openers/pi-rukas/commit/f567f2c91a8ea7e092068bae5d9c6e4ce95c9490))
+
+
+### Bug Fixes
+
+* **forge:** name the base branch of a GitHub pull request with --base ([#3208](https://github.com/trail-openers/pi-rukas/issues/3208)) ([6edb921](https://github.com/trail-openers/pi-rukas/commit/6edb921b47a3692488ab41f500cff5c97f8697ec))
+* **lean:** a proven finding that is red at the base too withholds the certificate ([#3234](https://github.com/trail-openers/pi-rukas/issues/3234)) ([e24319b](https://github.com/trail-openers/pi-rukas/commit/e24319bf8ef77de3ef1506bc58d5e307e2d87f42))
+* **lean:** adopt a run whose worktree is gone ([#3210](https://github.com/trail-openers/pi-rukas/issues/3210)) ([a8f724c](https://github.com/trail-openers/pi-rukas/commit/a8f724c58fb004d9d86e5aad8263e6f65935a7a6))
+* **lean:** fill {dir} and {report} when the full check runs in a shell ([#3206](https://github.com/trail-openers/pi-rukas/issues/3206)) ([cb5c8fd](https://github.com/trail-openers/pi-rukas/commit/cb5c8fd272a6945ab0897e0032daa3b562f9fcf8))
+* **lean:** keep a direct-step error with line breaks loadable ([#3212](https://github.com/trail-openers/pi-rukas/issues/3212)) ([44aa72b](https://github.com/trail-openers/pi-rukas/commit/44aa72b555a8cb415d529ad8d1f155acc536aaf4))
+* **lean:** name the old work-state file when work-lean refuses it ([#3211](https://github.com/trail-openers/pi-rukas/issues/3211)) ([932be33](https://github.com/trail-openers/pi-rukas/commit/932be33ceecf4c0fbc216892442645434058c5c9))
+* **lean:** suggest a call that works when a removed flag is refused ([#3213](https://github.com/trail-openers/pi-rukas/issues/3213)) ([39b796f](https://github.com/trail-openers/pi-rukas/commit/39b796f8820c80af3f2a362c9b176f881421a9a6))
+* **lean:** tell the proof reviewer that test files are left out ([#3244](https://github.com/trail-openers/pi-rukas/issues/3244)) ([1f51632](https://github.com/trail-openers/pi-rukas/commit/1f51632c3280b98ff4c602e7a7eb01fa1a195450))
+* **plan:** leave text quoted inside a fence alone when relabelling spec fences and placing the provenance marker ([#3226](https://github.com/trail-openers/pi-rukas/issues/3226)) ([1b7cf58](https://github.com/trail-openers/pi-rukas/commit/1b7cf58dd46b83c4bacf1e6bb72f8f20022028d8))
+* **plan:** leave the planned issue out of its own body's context inventory ([#3229](https://github.com/trail-openers/pi-rukas/issues/3229)) ([2157718](https://github.com/trail-openers/pi-rukas/commit/215771866949fa3ec0882ec31a050751fb04877f))
+* **plan:** make the filed-body readers respect fence nesting ([#3227](https://github.com/trail-openers/pi-rukas/issues/3227)) ([dc8b20d](https://github.com/trail-openers/pi-rukas/commit/dc8b20d6521cad385d1eb2e60f0a71bd30d991f6))
+* **spawn:** do not forward the pi-parley extension into subagents ([63ae887](https://github.com/trail-openers/pi-rukas/commit/63ae88703dddddccde00aef0d3579b39341c3552))
+* **spawn:** reap what a child runs under GNU timeout ([#3214](https://github.com/trail-openers/pi-rukas/issues/3214)) ([588aa87](https://github.com/trail-openers/pi-rukas/commit/588aa871d7023e63d71d2cd40cb66eba1ec95376))
+* **tests:** give two timing checks room on a busy host ([#3258](https://github.com/trail-openers/pi-rukas/issues/3258)) ([9ef95f8](https://github.com/trail-openers/pi-rukas/commit/9ef95f8f464b440f619fe8d8b2dfaadd8fc73bfd))
+* **tests:** stop two causes of red gates that are not the change's fault ([#3254](https://github.com/trail-openers/pi-rukas/issues/3254)) ([ed3f746](https://github.com/trail-openers/pi-rukas/commit/ed3f7466d53667613e20d8699acdb307c00919e6))
+
 ## [3.1.1](https://github.com/trail-openers/pi-rukas/compare/v3.1.0...v3.1.1) (2026-12-29)
 
 
