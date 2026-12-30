@@ -16,7 +16,7 @@ import type { Writable } from "node:stream";
 import { childCodemodeEnabled } from "./child-codemode.ts";
 import { childGuardsArgs } from "./child-guards.ts";
 import type { ResolvedModelChoice } from "./models.ts";
-import type { PiJsonEvent } from "./pi-event-shapes.ts";
+import type { PiJsonEvent, SpawnOptions } from "./pi-event-shapes.ts";
 import { excludeToolsFor } from "./role-tools.ts";
 import {
   applyUserExtension,
@@ -25,7 +25,7 @@ import {
   piEnsembleExtensionPath,
 } from "./spawn-extension-forward.ts";
 import { traceWarn } from "./trace.ts";
-import type { DispatchUsage } from "./types.ts";
+import type { DispatchSpec, DispatchUsage } from "./types.ts";
 
 // #543 F6 / #952 — the token-budget cap moved to spawn-token-budget.ts
 // (comments verbatim, nothing shortened) to keep this module under the
@@ -234,6 +234,20 @@ export function transcriptPathFor(role: string, runId: string, seq?: number, tag
   if (tag) parts.push(tag);
   if (seq != null) parts.push(String(seq));
   return path.join(piAgentDir, "ensemble-runs", date, `${runId}-${parts.join("-")}.json`);
+}
+
+/** Resolve the run id and absolute session path once, before spawn. */
+export function resolveTranscriptPath(
+  spec: DispatchSpec,
+  opts: SpawnOptions,
+): { runId: string; transcriptPath: string } {
+  const runId = opts.runId ?? spec.runId ?? makeRunId();
+  return {
+    runId,
+    transcriptPath: path.resolve(
+      opts.transcriptPath ?? transcriptPathFor(spec.role, runId, opts.seq, opts.tag),
+    ),
+  };
 }
 
 export function makeRunId(): string {

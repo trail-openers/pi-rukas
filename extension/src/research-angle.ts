@@ -54,6 +54,7 @@ export async function runResearchAngle(
       { role: "explore", prompt, cwd: ctx.repoRoot },
       {
         label: `research-${a.name}`.slice(0, 24),
+        researchKind: backend === "wigolo" ? "wigolo" : "retrieve",
         timeoutMs: RESEARCH_DISPATCH_TIMEOUT_MS,
         ...(ctx.signal ? { signal: ctx.signal } : {}),
         extraArgs: RESEARCH_EXTRA_ARGS,

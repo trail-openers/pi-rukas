@@ -68,7 +68,7 @@ import {
   createStderrAppend,
   makeRunId,
   reconcileObservedCounts,
-  transcriptPathFor,
+  resolveTranscriptPath,
   willRetryAfter,
   writeRolePromptFile,
 } from "./spawn-support.ts";
@@ -124,8 +124,7 @@ async function spawnSpecialistInner(
   // Per-child transcript path. Pi will write its native session JSON here.
   // #573 — accept a caller-supplied runId (derived by the driver BEFORE spawn
   // so crash-resume can locate the surviving session file).
-  const runId = opts.runId ?? makeRunId();
-  const transcriptPath = transcriptPathFor(spec.role, runId, opts.seq, opts.tag);
+  const { runId, transcriptPath } = resolveTranscriptPath(spec, opts);
   await fs.mkdir(path.dirname(transcriptPath), { recursive: true });
 
   // Resolve which model this child should run on (spec > lens env > role > global env > Pi default).
@@ -186,6 +185,7 @@ async function spawnSpecialistInner(
     // when the caller asks (spawn-kill.ts); normal exit still closes stdin.
     ...groupSpawnOpts(leadsGroup),
   });
+  opts.onSpawn?.();
   registerChild(child, leadsGroup);
   // #1863 — the kill SEAM goes in HERE, before any supervisor is armed below.
   const exitKillSeam = installExitKillSeam(child);

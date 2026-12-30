@@ -47,7 +47,11 @@ import {
   slugify,
   writeArtifact,
 } from "./research-artifact.ts";
-import { killedBy } from "./research-cancel.ts";
+import {
+  cancelledResearchResult,
+  haltedResearchResult,
+  reporterMissingResearchResult,
+} from "./research-cancel.ts";
 import { dedupResearchClaims } from "./research-dedup.ts";
 import {
   type ParallelOutcome,
@@ -68,6 +72,11 @@ import {
   type ResearchTier,
   extractResearchClaims,
 } from "./research-types.ts";
+import {
+  type ResearchDispatchRecord,
+  collectResearchUsage,
+  trackResearchDispatch,
+} from "./research-usage.ts";
 import {
   type FetchLike,
   entailableClaims,
@@ -133,7 +142,11 @@ export async function runResearchPipeline(
   opts: { signal?: AbortSignal } = {},
 ): Promise<ResearchResult> {
   const signal = opts.signal;
-  const dispatch: ResearchDispatchFn = _dispatchOverride ?? dispatchCore;
+  const dispatchRecords: ResearchDispatchRecord[] = [];
+  const dispatch: ResearchDispatchFn = trackResearchDispatch(
+    _dispatchOverride ?? dispatchCore,
+    dispatchRecords,
+  );
   const execFn = deps.execFn ?? defaultExec;
   const statFn = deps.statFn ?? (stat as (p: string) => Promise<unknown>);
   const searchFn = deps.vipuneSearchFn ?? vipuneSearch;
@@ -145,20 +158,23 @@ export async function runResearchPipeline(
   const date = new Date().toISOString().slice(0, 10);
   const timer = new PhaseTimer();
   const timed = <T>(phase: string, fn: () => Promise<T>) => timer.run(phase, fn);
+  const angleSpecs = anglesForTier(tier, topic, codeIdentifiersIn(topic), input.angles);
   // #1541 review (MEDIUM) — the cancellation halt. `angles` is in scope only
   // after the retrieval barrier, so the pre-retrieval checks pass an empty set;
   // the phase name says how far the run got.
-  const cancelledResult = (phase: string, atAngles: AngleRun[] = []): ResearchResult => ({
-    topic,
-    tier,
-    angles: atAngles,
-    claims: [] as ResearchClaim[],
-    pinnedCommit: "unknown",
-    abstained: false,
-    memory: { outcome: "skipped", detail: "run cancelled — nothing durable to point at" },
-    cancelled: { by: killedBy(signal), phase },
-    timings: timer.finish(),
-  });
+  const cancelledResult = (phase: string, atAngles: AngleRun[] = []): Promise<ResearchResult> =>
+    cancelledResearchResult({
+      signal,
+      topic,
+      tier,
+      date,
+      repoRoot,
+      angles: atAngles,
+      angleSpecs,
+      records: dispatchRecords,
+      timings: timer.finish(),
+      phase,
+    });
 
   // Phase 1 — inventory (vipune keywords + context param), briefing only:
   // children are told what is already established so they dive deeper
@@ -204,7 +220,6 @@ export async function runResearchPipeline(
   // claim (the plan driver's D8 rule). A failed angle whose child classified
   // the Parallel failure as retryable (credit/auth/network) is re-dispatched
   // ONCE, wigolo-framed (#773) — never more, and never for an empty result.
-  const angleSpecs = anglesForTier(tier, topic, codeIdentifiersIn(topic), input.angles);
   // #893 — pre-spawn stat of the reporter extension. Every angle child
   // carries RESEARCH_EXTRA_ARGS, so the check runs once before the fan-out
   // and fails the whole retrieval phase with the named error when the path
@@ -214,27 +229,16 @@ export async function runResearchPipeline(
     try {
       await statReporterPath(reporterPath, statFn);
     } catch (err) {
-      return {
+      return reporterMissingResearchResult({
         topic,
         tier,
-        angles: angleSpecs.map((a) => ({
-          name: a.name,
-          ok: false,
-          summary: "not dispatched — reporter extension missing",
-          claims: [] as ResearchClaim[],
-          backend: "parallel" as const,
-          failure: (err as Error).message,
-        })),
-        claims: [] as ResearchClaim[],
-        pinnedCommit: "unknown",
-        abstained: false,
-        memory: {
-          outcome: "skipped" as const,
-          detail: "reporter preflight failed — nothing to remember",
-        },
-        halt: { reason: "reporter-missing" as const, detail: (err as Error).message },
+        date,
+        repoRoot,
+        angleSpecs,
+        records: dispatchRecords,
         timings: timer.finish(),
-      };
+        error: err as Error,
+      });
     }
   }
   const angles: AngleRun[] = await timed("retrieve", () =>
@@ -282,12 +286,13 @@ export async function runResearchPipeline(
   if (signal?.aborted) return cancelledResult("retrieve", angles);
   const rawClaimCount = angles.reduce((sum, a) => sum + a.claims.length, 0);
   const claims = dedupResearchClaims(angles.flatMap((a) => a.claims));
-  const base: Omit<ResearchResult, "halt" | "abstained" | "memory"> = {
+  const base: Omit<ResearchResult, "halt" | "memory"> = {
     topic,
     tier,
     angles,
     claims,
     pinnedCommit: "unknown",
+    abstained: false,
     timings: [],
   };
   if (claims.length === 0) {
@@ -304,23 +309,29 @@ export async function runResearchPipeline(
     trace(
       `research-driver: all ${angles.length} angles produced zero structured claims — halting (allSilent=${allSilent}, rawCalls=${rawCalls})`,
     );
-    return {
-      ...base,
-      abstained: false,
+    const halt: NonNullable<ResearchResult["halt"]> = allSilent
+      ? {
+          reason: "reporter-silent",
+          detail:
+            'the reporting channel appears broken — 0 report_research_claim calls from every angle (the tool was never called, so this is not "nothing found"). ' +
+            "Check pi version / --extension / RESEARCH_REPORTER_PATH. Re-run start_research_driver; if this recurs, the reporter extension may not be loading.",
+        }
+      : {
+          reason: "no-structured-claims",
+          detail: `all ${angles.length} angles returned zero report_research_claim calls (prose-only or schema-invalid). Re-run start_research_driver; if this recurs, check the research-reporter extension registration (RESEARCH_REPORTER_PATH).`,
+        };
+    return haltedResearchResult({
+      base,
+      halt,
       memory: { outcome: "skipped", detail: "no claims — nothing to remember" },
-      halt: allSilent
-        ? {
-            reason: "reporter-silent",
-            detail:
-              'the reporting channel appears broken — 0 report_research_claim calls from every angle (the tool was never called, so this is not "nothing found"). ' +
-              "Check pi version / --extension / RESEARCH_REPORTER_PATH. Re-run start_research_driver; if this recurs, the reporter extension may not be loading.",
-          }
-        : {
-            reason: "no-structured-claims",
-            detail: `all ${angles.length} angles returned zero report_research_claim calls (prose-only or schema-invalid). Re-run start_research_driver; if this recurs, check the research-reporter extension registration (RESEARCH_REPORTER_PATH).`,
-          },
+      topic,
+      tier,
+      date,
+      repoRoot,
+      angleSpecs,
+      records: dispatchRecords,
       timings: timer.finish(),
-    };
+    });
   }
 
   // Phase 3 — deterministic verification, driver-side.
@@ -339,19 +350,25 @@ export async function runResearchPipeline(
     if (targets.length === 0) {
       entailment = "ran"; // nothing to entail is a completed pass, not a failure
     } else {
-      const reviewer = await timed("entail", () =>
-        dispatch(
-          pi,
-          { role: "explore", prompt: entailmentPrompt(targets), cwd: repoRoot },
-          {
-            label: "research-entailment",
-            timeoutMs: RESEARCH_DISPATCH_TIMEOUT_MS,
-            ...(signal ? { signal } : {}),
-            extraArgs: PLAN_MARKER_CHILD_ARGS,
-          },
-        ),
-      );
-      if (reviewer.ok && !reviewer.errorStop) {
+      let reviewer: Awaited<ReturnType<ResearchDispatchFn>> | undefined;
+      try {
+        reviewer = await timed("entail", () =>
+          dispatch(
+            pi,
+            { role: "explore", prompt: entailmentPrompt(targets), cwd: repoRoot },
+            {
+              label: "research-entailment",
+              researchKind: "entail",
+              timeoutMs: RESEARCH_DISPATCH_TIMEOUT_MS,
+              ...(signal ? { signal } : {}),
+              extraArgs: PLAN_MARKER_CHILD_ARGS,
+            },
+          ),
+        );
+      } catch (err) {
+        trace(`research-driver: entailment dispatch rejected: ${(err as Error).message}`);
+      }
+      if (reviewer?.ok && !reviewer.errorStop) {
         entailment = "ran";
         const verdicts = parseClaimSupport(reviewer.text, targets.length);
         const bySlot = new Map(targets.map((c, i) => [c, verdicts.get(i + 1)]));
@@ -374,19 +391,25 @@ export async function runResearchPipeline(
   // memo's decision to the operator — the driver never fabricates one.
   let memo: MemoSections | undefined;
   if (tier === "adoption" && !signal?.aborted) {
-    const synth = await timed("memo", () =>
-      dispatch(
-        pi,
-        { role: "explore", prompt: memoSynthesisPrompt(topic, verified), cwd: repoRoot },
-        {
-          label: "research-memo-synthesis",
-          timeoutMs: RESEARCH_DISPATCH_TIMEOUT_MS,
-          ...(signal ? { signal } : {}),
-          extraArgs: PLAN_MARKER_CHILD_ARGS,
-        },
-      ),
-    );
-    memo = synth.ok && !synth.errorStop ? parseMemoSections(synth.text) : {};
+    let synth: Awaited<ReturnType<ResearchDispatchFn>> | undefined;
+    try {
+      synth = await timed("memo", () =>
+        dispatch(
+          pi,
+          { role: "explore", prompt: memoSynthesisPrompt(topic, verified), cwd: repoRoot },
+          {
+            label: "research-memo-synthesis",
+            researchKind: "memo-synthesis",
+            timeoutMs: RESEARCH_DISPATCH_TIMEOUT_MS,
+            ...(signal ? { signal } : {}),
+            extraArgs: PLAN_MARKER_CHILD_ARGS,
+          },
+        ),
+      );
+    } catch (err) {
+      trace(`research-driver: memo synthesis dispatch rejected: ${(err as Error).message}`);
+    }
+    memo = synth?.ok && !synth.errorStop ? parseMemoSections(synth.text) : {};
   }
 
   // Phase 4 — artifact + provenance.
@@ -394,6 +417,7 @@ export async function runResearchPipeline(
   // run writes files, and a killed run must not leave a half-written artifact
   // the operator believes is a completed report.
   if (signal?.aborted) return cancelledResult("verify", angles);
+  const usage = await collectResearchUsage(dispatchRecords);
   let artifactPath: string | undefined;
   let provenancePath: string | undefined;
   try {
@@ -414,6 +438,7 @@ export async function runResearchPipeline(
           memo,
           rawClaimCount,
           timings: timer.finish(),
+          usage,
         },
         p,
       );
@@ -422,15 +447,19 @@ export async function runResearchPipeline(
     provenancePath = paths.provenancePath;
   } catch (err) {
     trace(`research-driver: artifact write failed: ${(err as Error).message}`);
-    return {
-      ...base,
-      claims: verified,
-      pinnedCommit: commit,
-      abstained,
-      memory: { outcome: "skipped", detail: "artifact write failed — nothing durable to point at" },
+    return haltedResearchResult({
+      base: { ...base, claims: verified, pinnedCommit: commit, abstained, entailment },
       halt: { reason: "artifact-write-failed", detail: (err as Error).message },
+      memory: { outcome: "skipped", detail: "artifact write failed — nothing durable to point at" },
+      forceUsage: true,
+      topic,
+      tier,
+      date,
+      repoRoot,
+      angleSpecs,
+      records: dispatchRecords,
       timings: timer.finish(),
-    };
+    });
   }
 
   // Phase 5 — memory (never fails the run). The takeaway counts the
@@ -461,6 +490,7 @@ export async function runResearchPipeline(
     abstained,
     entailment,
     memory,
+    usage,
     timings: timer.finish(),
   };
 }

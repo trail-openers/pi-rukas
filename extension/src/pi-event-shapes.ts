@@ -162,6 +162,10 @@ export interface SpawnOptions extends WriteFenceOpt {
    * their session files sort together on disk.
    */
   runId?: string;
+  /** Absolute session path pinned by the caller before spawn. */
+  transcriptPath?: string;
+  /** Internal notification that the child process was actually spawned. */
+  onSpawn?: () => void;
   /** Sequence number within a parallel batch (helps disambiguate identical roles). */
   seq?: number;
   /**

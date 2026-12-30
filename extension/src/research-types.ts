@@ -15,6 +15,7 @@
  */
 import type { PlanPhaseTiming } from "./plan-types.ts";
 import { RESEARCH_CLAIM_KINDS } from "./research-reporter.ts";
+import type { TranscriptUsage } from "./runs-viewer.ts";
 
 /**
  * quick = 1 angle + liveness; standard = derived angle set + full
@@ -25,6 +26,38 @@ import { RESEARCH_CLAIM_KINDS } from "./research-reporter.ts";
  */
 export const RESEARCH_TIERS = ["quick", "standard", "deep", "adoption"] as const;
 export type ResearchTier = (typeof RESEARCH_TIERS)[number];
+
+/** Usage accounting for one research child dispatch. */
+export type ResearchUsage = TranscriptUsage;
+
+export type ResearchDispatchStatus = "complete" | "partial" | "unknown" | "not started";
+
+export interface ResearchDispatchUsage {
+  label: string;
+  role: string;
+  /** Retrieve, wigolo, entail, or memo-synthesis. */
+  kind: string;
+  transcriptPath?: string;
+  status: ResearchDispatchStatus;
+  usage?: ResearchUsage;
+}
+
+export interface ResearchRunUsage {
+  dispatches: ResearchDispatchUsage[];
+  totals: {
+    input: number;
+    output: number;
+    cacheRead: number;
+    cacheWrite: number;
+    /** Sum of known cost.total values; incomplete when costIncomplete is non-zero. */
+    cost: number;
+    counted: number;
+    partial: number;
+    unknown: number;
+    notStarted: number;
+    costIncomplete: number;
+  };
+}
 
 /** Deep-tier entailment verdict for one claim (absent = never judged). */
 export type ClaimSupport = "full" | "partial" | "none" | "unreachable";
@@ -237,11 +270,14 @@ export interface ResearchResult {
    * aborted (dispatch_kill, or session shutdown). Distinct from `halt`: a halt
    * is a verdict about the research (nothing verified, reporter broken) and
    * still writes an honest artifact; a cancellation is an outside act that
-   * produced no verdict, wrote nothing, and is remedied by re-running.
+   * produced no verdict or artifact, but leaves a usage provenance sidecar
+   * and is remedied by re-running.
    */
   cancelled?: { by: string; phase: string };
   /** Deep tier: whether the entailment pass ran ("unavailable" = dispatch failed; claims stay unannotated). */
   entailment?: "ran" | "unavailable";
+  /** Per-dispatch transcript usage and run totals, when usage accounting ran. */
+  usage?: ResearchRunUsage;
   timings: PlanPhaseTiming[];
 }
 

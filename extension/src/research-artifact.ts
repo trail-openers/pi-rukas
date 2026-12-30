@@ -17,7 +17,8 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import type { PlanPhaseTiming } from "./plan-types.ts";
-import type { AngleRun, ResearchClaim, ResearchTier } from "./research-types.ts";
+import type { AngleRun, ResearchClaim, ResearchRunUsage, ResearchTier } from "./research-types.ts";
+import { usageArtifactRows, usageHeaderLines } from "./research-usage-render.ts";
 import { trace } from "./trace.ts";
 
 /** Lowercase-kebab slug from a topic, bounded for a sane filename. */
@@ -38,8 +39,8 @@ export interface ArtifactPaths {
 
 /**
  * Resolve non-colliding paths: `outputs/research-<slug>.md` (+ sidecar);
- * an existing artifact gets a `-2`, `-3`… suffix — a new run is a new
- * document, never a silent overwrite of an earlier report.
+ * an existing artifact or provenance sidecar gets a `-2`, `-3`… suffix — a
+ * new run is a new document, never a silent overwrite of an earlier report.
  */
 export async function resolveArtifactPaths(repoRoot: string, slug: string): Promise<ArtifactPaths> {
   const dir = path.join(repoRoot, "outputs");
@@ -49,7 +50,12 @@ export async function resolveArtifactPaths(repoRoot: string, slug: string): Prom
       () => false,
     );
   let base = `research-${slug}`;
-  for (let n = 2; await exists(path.join(dir, `${base}.md`)); n++) {
+  for (
+    let n = 2;
+    (await exists(path.join(dir, `${base}.md`))) ||
+    (await exists(path.join(dir, `${base}.provenance.md`)));
+    n++
+  ) {
     base = `research-${slug}-${n}`;
   }
   return {
@@ -125,6 +131,8 @@ export interface ArtifactArgs {
    * lines (#895). Absent = metrics omitted (e.g. a bare render call).
    */
   timings?: PlanPhaseTiming[];
+  /** Per-dispatch transcript usage and run totals, when usage accounting ran. */
+  usage?: ResearchRunUsage;
 }
 
 /** Shared claim-section helper. */
@@ -194,19 +202,20 @@ type VerificationMix = Record<
  * the adoption memo renders it identically.
  */
 function runMetricsSection(a: ArtifactArgs): string {
-  if (!a.timings || a.timings.length === 0) return "";
-  const total = a.timings.find((t) => t.phase === "total");
-  const phases = a.timings.filter((t) => t.phase !== "total");
+  if ((!a.timings || a.timings.length === 0) && !a.usage) return "";
+  const total = a.timings?.find((t) => t.phase === "total");
+  const phases = a.timings?.filter((t) => t.phase !== "total") ?? [];
   const rows: string[] = [
     "## Run metrics",
     "",
     ...phases.map((t) => `- **${t.phase}**: ${t.ms} ms`),
-    `- **total**: ${total?.ms ?? "-"} ms`,
+    ...(a.timings && a.timings.length > 0 ? [`- **total**: ${total?.ms ?? "-"} ms`] : []),
     "",
     ...a.angles.map(
       (x) =>
         `- **${x.name}**: ${x.claims.length} claims reported · backend: ${x.backend} · ${x.ok ? "ok" : "failed"}`,
     ),
+    ...usageArtifactRows(a.usage),
   ];
   const mix = verificationMix(a.claims);
   rows.push(
@@ -225,8 +234,8 @@ function runMetricsSection(a: ArtifactArgs): string {
  * `angle.<name>: claims=N backend=B ok=true/false`, `verify.<check>.<status>: n`.
  */
 function metricsHeaderLines(a: ArtifactArgs): string {
-  if (!a.timings || a.timings.length === 0) return "";
-  const lines: string[] = a.timings.map((t) =>
+  if ((!a.timings || a.timings.length === 0) && !a.usage) return "";
+  const lines: string[] = (a.timings ?? []).map((t) =>
     t.phase === "total" ? `total.ms: ${t.ms}` : `phase.${t.phase}.ms: ${t.ms}`,
   );
   for (const x of a.angles) {
@@ -242,6 +251,7 @@ function metricsHeaderLines(a: ArtifactArgs): string {
   lines.push(`verify.local-present: ${mix.localPresent}`);
   lines.push(`verify.local-missing: ${mix.localMissing}`);
   lines.push(`verify.unchecked: ${mix.unchecked}`);
+  lines.push(...usageHeaderLines(a.usage));
   // Leading + trailing blank lines so the block survives the template's
   // blank-line join and the final ".replace(/\n{3,}/g, "\n\n")" collapse.
   return `\n\n${lines.join("\n")}\n`;
@@ -424,6 +434,18 @@ Verification legend: \`url live/dead/unreachable\` = HTTP GET at the date above 
 
 ${rows.join("\n") || "- (none)"}
 `;
+}
+
+/** Write only the provenance sidecar for a halted run. */
+export async function writeProvenance(
+  repoRoot: string,
+  a: ArtifactArgs,
+  paths: ArtifactPaths,
+): Promise<ArtifactPaths> {
+  await fs.mkdir(path.dirname(paths.provenancePath), { recursive: true });
+  await ensureOutputsExcluded(repoRoot);
+  await fs.writeFile(paths.provenancePath, renderProvenance(a), "utf8");
+  return paths;
 }
 
 /** Write artifact + sidecar (creating outputs/), returning the paths. */

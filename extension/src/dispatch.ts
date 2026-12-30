@@ -158,6 +158,12 @@ export function dispatchCore(
     /** #1560 — the per-child run bound (SpawnOptions.childBoundMs). */
     childBoundMs?: number;
     extraArgs?: readonly string[];
+    /** Internal transcript path pinned by a driver before spawn. */
+    transcriptPath?: string;
+    /** Internal notification that the child process was actually spawned. */
+    onSpawn?: () => void;
+    /** Research dispatch classification used only for usage reporting. */
+    researchKind?: string;
     onSlow?: OnSlowCallback;
     /**
      * Headless S4 (#1024) — the cycle's AbortSignal. Aborting it kills the
@@ -199,7 +205,7 @@ export function dispatchCore(
   // this path; the spawn-side runId (from spec.runId or freshly minted) is
   // what actually determines the file that Pi writes.
   const runId = stripped.runId ?? makeRunId();
-  const transcriptPath = transcriptPathFor(stripped.role, runId);
+  const transcriptPath = opts.transcriptPath ?? transcriptPathFor(stripped.role, runId);
   // #838 lens fix — the JOB label stays `opts.label ?? role`: the driver's
   // events (dispatch-started/completed/failed/slow) and the cap checkpoint's
   // `workstreamIdFromLabel(/^developer\[(.+)\]$/)` parse depend on it. The
@@ -221,6 +227,9 @@ export function dispatchCore(
     onSlow,
     work: (signal, hooks) =>
       spawnSpecialist(stripped, {
+        runId,
+        transcriptPath,
+        onSpawn: opts.onSpawn,
         signal: opts.signal ? AbortSignal.any([signal, opts.signal]) : signal,
         onProgress: hooks.onProgress,
         onRawEvent: hooks.onRawEvent,

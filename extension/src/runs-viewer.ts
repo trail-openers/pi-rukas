@@ -163,6 +163,100 @@ export async function summariseTranscript(file: string): Promise<ParsedTranscrip
   return out;
 }
 
+/** Token and cost totals read from one Pi session transcript. */
+export interface TranscriptUsage {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  /** Sum of the recorded `cost.total` values; absent when none were recorded. */
+  cost?: number;
+  /** False when at least one usage-bearing assistant message omitted `cost.total`. */
+  costComplete?: boolean;
+}
+
+interface UsageSessionEvent {
+  type?: string;
+  message?: {
+    role?: string;
+    usage?: {
+      input?: unknown;
+      output?: unknown;
+      cacheRead?: unknown;
+      cacheWrite?: unknown;
+      cost?: { total?: unknown };
+    };
+  };
+}
+
+function finiteNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+/**
+ * Read assistant-message usage from a Pi session JSONL file.
+ *
+ * `undefined` means unknown (the file is missing/unreadable, or no assistant
+ * message carried token usage). A returned object without `cost`, or with
+ * `costComplete: false`, is partial: its token fields are usable, but cost was
+ * not recorded for every usage-bearing message. Multiple assistant messages
+ * are all summed, so an in-process retry is not lost.
+ */
+export async function readTranscriptUsage(file: string): Promise<TranscriptUsage | undefined> {
+  let raw: string;
+  try {
+    raw = await fs.readFile(file, "utf8");
+  } catch {
+    return undefined;
+  }
+  const totals = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+  let sawUsage = false;
+  let sawCost = false;
+  let costComplete = true;
+  let cost = 0;
+  for (const line of raw.split("\n")) {
+    if (!line.trim()) continue;
+    let ev: UsageSessionEvent;
+    try {
+      ev = JSON.parse(line) as UsageSessionEvent;
+    } catch {
+      continue;
+    }
+    if (ev.type !== "message" || ev.message?.role !== "assistant") continue;
+    const usage = ev.message.usage;
+    if (!usage || typeof usage !== "object") continue;
+    const input = finiteNumber(usage.input);
+    const output = finiteNumber(usage.output);
+    const cacheRead = finiteNumber(usage.cacheRead);
+    const cacheWrite = finiteNumber(usage.cacheWrite);
+    const total = finiteNumber(usage.cost?.total);
+    if (
+      input === undefined &&
+      output === undefined &&
+      cacheRead === undefined &&
+      cacheWrite === undefined
+    )
+      continue;
+    sawUsage = true;
+    totals.input += input ?? 0;
+    totals.output += output ?? 0;
+    totals.cacheRead += cacheRead ?? 0;
+    totals.cacheWrite += cacheWrite ?? 0;
+    if (total === undefined) {
+      costComplete = false;
+    } else {
+      sawCost = true;
+      cost += total;
+    }
+  }
+  if (!sawUsage) return undefined;
+  return {
+    ...totals,
+    ...(sawCost ? { cost } : {}),
+    ...(costComplete ? {} : { costComplete: false }),
+  };
+}
+
 /**
  * Render a parsed transcript as markdown for the read-only viewer
  * (`ctx.ui.editor`, #607 d2). The same renderer the `/runs` command uses
