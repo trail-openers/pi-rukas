@@ -12,6 +12,13 @@ const { assert, failures } = makeAssert();
 
 await driveRows(assert, [
   [
+    "an open merge-paused issue",
+    () => ({}),
+    (rig) => rig.forge.patch({ issueLabel: "merge-paused" }),
+    /merging is paused — .*#9/,
+  ],
+  ["an open issue with another label", () => ({}), (rig) => rig.forge.patch({ issueLabel: "bug" }), undefined],
+  [
     "another branch",
     (f) => target(f, "release"),
     undefined,

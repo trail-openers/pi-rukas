@@ -95,6 +95,7 @@ async function landWithRepo(
           : { headOid: f.head, author: opts.author ?? LEAN_FIXTURE_AUTHOR },
       ),
     openPr: async () => 42,
+    paused: async () => ({ paused: false, why: "no open merge-paused issue" }),
     merge: async (_repo, call) => {
       calls.push(call);
     },

@@ -13,6 +13,7 @@ import { execp } from "../exec.ts";
 import { type LandConfig, landConfig } from "../lean-land-grant.ts";
 import { mergeSubjectFor } from "../lean-merge-subject.ts";
 import type { AuthorRead } from "../merge-author-allowlist.ts";
+import { mergingPaused } from "../merge-check/audit.ts";
 import { type MergeAuthorDecision, heldForMergeAuthor } from "../merge-guard-author.ts";
 import { type ProtectedMergeRead, mergeDeclaredGateFileChanges } from "../merge-protected-paths.ts";
 import type { MergeEvidence } from "../work-driver-merge-evidence.ts";
@@ -42,6 +43,8 @@ export interface LandDeps {
   blocked: (ctx: HandlerCtx, prNumber: number, head: string) => PromiseLike<string | undefined>;
   /** The open PR standing on a branch, or `undefined` when there is none. */
   openPr: (repoRoot: string, branch: string) => PromiseLike<number | undefined>;
+  /** Whether an open pause issue or an unreadable forge holds the merge, and why. */
+  paused: (repoRoot: string) => PromiseLike<{ paused: boolean; why: string }>;
   /** Perform the merge pinned to `headOid`. */
   merge: (repoRoot: string, call: MergeCall) => PromiseLike<void>;
   /** The state the forge reports after the merge — the only proof of `merged`. */
@@ -91,6 +94,7 @@ export function landDeps(headless = false): LandDeps {
       const rows = await f.prList({ state: "open", sourceBranch: branch });
       return rows.find((row) => row?.headRefName === branch)?.number;
     },
+    paused: async (repoRoot) => mergingPaused(await forgeFor(repoRoot)),
     merge: async (repoRoot, call) => {
       const f = await adapter(repoRoot);
       if (f === undefined) throw new Error("no forge adapter for this clone");

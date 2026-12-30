@@ -97,6 +97,7 @@ async function drive(c: Case, opts: Opts = {}): Promise<Land> {
   const deps = {
     evidence: async () => ev,
     openPr: async () => 42,
+    paused: async () => ({ paused: false, why: "no open merge-paused issue" }),
     merge: async (_repo: string, call: MergeCall) => {
       calls.push(call);
     },
