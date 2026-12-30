@@ -22,6 +22,7 @@
  *
  * Split out of plan-driver.ts along the 500-line seam (AGENTS.md §12);
  * plan-driver re-exports gapGatePrompt for its existing consumers.
+ * Zoom-out minimalism rubric adapted from google/elephant-goldfish-model (Apache-2.0).
  *
  * #638 grounding-source third outcome: a claim the reviewer cannot ground in
  * ANY source (the spec text itself, or a world source independent of this
@@ -108,6 +109,7 @@ export function gapGatePrompt(
     "- exact line numbers anywhere (they rot; name the SYMBOL)\n" +
     "- restating a decision the spec already makes once\n" +
     "- a conflict between an operator-authored line (ACCEPTANCE CRITERIA, OUT OF SCOPE, Decisions, or any line from the PM-established context above) and an investigation-authored line. OPERATOR-AUTHORED LINES ARE FINAL: the investigation line is the one that yields, and the driver drops it. Only a clash between two operator-authored lines is a gap.\n\n" +
+    "Flag a spec that adds components, abstractions, defensive handling or optimisation the descriptor does not need, or that proposes building something the codebase already has. For the latter, cite the code-search result from the PHASE 2 FINDINGS SUMMARY in the GAP description. A gap asking the spec to add scope or sections is not a gap; do NOT file it.\n\n" +
     "Example: GAP: CRITICAL — the spec commits to both a retry cap of 3 and an infinite retry on quota errors — proposed resolution: name which wins — resolution-type: operator-decision. Example: UNGROUNDED: whether library BOSL2 exposes a screw() module — no spec-internal contradiction, and no world source you can verify against — reported as ungrounded, NOT as a gap. Never write a severity word on its own line — prose mentioning CRITICAL/HIGH/MEDIUM/LOW does not create a gap unless the line starts with GAP:; the same holds for UNGROUNDED: lines — the marker is what counts, and it counts as an UNVERIFIED classification, not a finding. ";
   const closing =
     "End your reply with a single line exactly of the form:\nVERDICT: READY  (zero CRITICAL gaps)\nor\nVERDICT: NEEDS_ITERATION";
