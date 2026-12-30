@@ -176,8 +176,8 @@ for (const [what, facts, cause] of ROWS) {
 {
   const c = certify(withRoster({ total: 250, failed: 200, passed: 50 }));
   assert(
-    c.causes.length === 0 && c.schema === 4,
-    `(W) a counted pass above the cap certifies, schema 4 (${c.causes.join()})`,
+    c.causes.length === 0 && c.schema === 5,
+    `(W) a counted pass above the cap certifies, schema 5 (${c.causes.join()})`,
   );
 }
 for (const cause of CERTIFICATE_CAUSES)

@@ -5,7 +5,8 @@
  * Red three times at the head proves only that the check fails there: a check that always fails, or
  * one encoding the reviewer's own misreading, is red at the head too. So a finding red at the head is
  * run once more at the run's base commit. Green there is a proven regression, red there too is
- * `redAtBase`. Both are disclosed and neither is fixed. A command that does not run the named check proves nothing.
+ * `redAtBase`. Both are disclosed and neither is fixed; a proven CRITICAL/HIGH blocks the certificate.
+ * A command that does not run the named check proves nothing.
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -15,7 +16,7 @@ import { cleanupRoots } from "./lib/lean-review-fixtures.ts";
 
 const { assert, failures } = makeAssert();
 
-// (R1) a check that fails everywhere is red at the base too: disclosed, never a block.
+// (R1) a check that fails everywhere is red at the base too: disclosed, never fixed; the certificate blocks.
 {
   const r = await direct(
     reviewer(
@@ -29,11 +30,11 @@ const { assert, failures } = makeAssert();
     r.outcome?.kind === "done" &&
       /proven=1 provenRegression=0 redAtBase=1 provenCritical=0/.test(reason) &&
       /CRITICAL red at base too/.test(reason),
-    `(R1) an always-red CRITICAL is red at base, disclosed, not a block (${r.outcome?.kind}: ${reason})`,
+    `(R1) an always-red CRITICAL is red at base, disclosed; the certificate blocks (${r.outcome?.kind}: ${reason})`,
   );
 }
 
-// (R2) a real regression — green at the base, red at the head — is proven and disclosed; no block.
+// (R2) a real regression — green at the base, red at the head — is proven and disclosed; the certificate blocks.
 {
   const r = await direct(
     reviewer(

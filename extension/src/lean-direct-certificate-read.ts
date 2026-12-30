@@ -193,8 +193,7 @@ export async function gatherCertificate(
       // No repair loop runs, so nothing is unfixed or disputed and no witness is asked for.
       unfixed: 0,
       disputed: 0,
-      unproven: severe.filter((j) => !j.verdict.proven || j.verdict.regression === undefined)
-        .length,
+      unproven: severe.filter((j) => !j.verdict.proven).length,
       refused: judged.filter((j) => j.verdict.refused === true).length,
       witnesses: null,
     },
@@ -219,14 +218,12 @@ const BLOCKING_SEVERITIES: readonly string[] = ["CRITICAL", "HIGH"];
 /** Whether a finding is one that can block at all. */
 const isBlockingSeverity = (f: ProofFinding): boolean => BLOCKING_SEVERITIES.includes(f.severity);
 
-/** The findings that block: HIGH or above, red at the head and green at the base. */
+/** The findings that block: proven HIGH or above, whatever the base run says. */
 export function blockingOf(
   judged: readonly { finding: ProofFinding; verdict: ProofVerdict }[],
 ): ProofFinding[] {
   return judged
-    .filter(
-      (j) => j.verdict.proven && j.verdict.regression === true && isBlockingSeverity(j.finding),
-    )
+    .filter((j) => j.verdict.proven && isBlockingSeverity(j.finding))
     .map((j) => j.finding);
 }
 

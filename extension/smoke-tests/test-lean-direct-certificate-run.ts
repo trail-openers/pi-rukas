@@ -9,8 +9,8 @@
  */
 
 import { defaultConfig } from "../src/lean/config.ts";
-import { A_FINDING, G_FINDING } from "./lib/lean-direct-proof-fix-fixture.ts";
-import { reviewer } from "./lib/lean-direct-proof-fixture.ts";
+import { A_FINDING, G_FINDING, N_FINDING } from "./lib/lean-direct-proof-fix-fixture.ts";
+import { NEW_BEHAVIOUR_CHECK, reviewer } from "./lib/lean-direct-proof-fixture.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import { cleanupRoots, git } from "./lib/lean-review-fixtures.ts";
 import {
@@ -25,6 +25,7 @@ import {
 } from "./lib/lean-direct-certificate-run-rig.ts";
 
 const { assert, failures } = makeAssert();
+const N = { "proof-checks/n.sh": NEW_BEHAVIOUR_CHECK };
 
 await row(assert, "R1 clean", {}, "", (d, r) => {
   const { pr, ...six } = d.shas;
@@ -43,6 +44,20 @@ await row(
   { checks: A, findings: A_FINDING },
   "finding-remaining",
   (d) => d.review.blocking === 1,
+);
+await row(
+  assert,
+  "R2a proven HIGH red at base",
+  { checks: N, findings: N_FINDING },
+  "finding-remaining",
+  (d) => d.review.blocking === 1 && d.review.unproven === 0 && !d.withheldOnlyByUnproven,
+);
+await row(
+  assert,
+  "R2b proven MEDIUM red at base",
+  { checks: N, findings: N_FINDING.replace("HIGH", "MEDIUM") },
+  "",
+  (d) => d.review.blocking === 0 && d.review.unproven === 0,
 );
 await row(
   assert,

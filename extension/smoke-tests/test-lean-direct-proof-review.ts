@@ -5,7 +5,7 @@
  * Acceptance checks 1 (end to end) and 2 of the direct proof review, and the off arm:
  *
  *  - a seeded defect the stub reviewer's check proves red at head is a proven finding; a proven
- *    CRITICAL hands back naming it, a proven HIGH is disclosed on a `done`;
+ *    CRITICAL or HIGH is disclosed on a `done` and blocks the certificate;
  *  - across clean / proven CRITICAL / unreadable reply / budget stop, exactly one child is
  *    dispatched, the branch head and the run's worktree are byte-identical before and after, the
  *    scratch tree is gone, and the unreadable and stopped rows are `error` with a non-empty
@@ -53,7 +53,7 @@ const invariants = (tag: string, r: ProofRow, o?: { moved?: boolean }) => holds(
   );
 }
 
-// (A/B2) a seeded regression, proven CRITICAL → disclosed on a `done`: the review never blocks.
+// (A/B2) a seeded regression, proven CRITICAL → disclosed on a `done`: the certificate blocks.
 {
   const r = await direct(
     reviewer(
@@ -66,7 +66,7 @@ const invariants = (tag: string, r: ProofRow, o?: { moved?: boolean }) => holds(
     r.outcome?.kind === "done" &&
       /CRITICAL proven regression: add\(\) subtracts its operands/.test(r.outcome?.reason ?? "") &&
       /provenCritical=1/.test(r.outcome?.reason ?? ""),
-    `(B2) a proven CRITICAL regression is disclosed, not blocked (${r.outcome?.kind}: ${r.outcome?.reason ?? r.threw?.message})`,
+    `(B2) a proven CRITICAL regression is disclosed; the certificate blocks (${r.outcome?.kind}: ${r.outcome?.reason ?? r.threw?.message})`,
   );
   assert(
     (r.outcome?.dispatches ?? []).length === 1,
@@ -93,7 +93,7 @@ const invariants = (tag: string, r: ProofRow, o?: { moved?: boolean }) => holds(
       /findings=2 proven=1 provenRegression=0 redAtBase=1 provenCritical=0/.test(reason) &&
       /HIGH red at base too.*add\(\) subtracts/.test(reason) &&
       /CRITICAL unproven.*imagined bug/.test(reason),
-    `(A) a HIGH red at base too and an unproven CRITICAL ship the head, disclosed (${r.outcome?.kind}: ${reason})`,
+    `(A) a HIGH red at base too and an unproven CRITICAL are disclosed; the HIGH blocks (${r.outcome?.kind}: ${reason})`,
   );
 }
 

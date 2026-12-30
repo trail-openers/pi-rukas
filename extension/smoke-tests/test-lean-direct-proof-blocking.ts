@@ -1,10 +1,10 @@
 /**
  * smoke-tests/test-lean-direct-proof-blocking — on a direct-only run, a HIGH red at the base too is disclosed and
- * never fixed, and MEDIUM, LOW and unreadable-base findings never block.
+ * never fixed, but blocks the certificate; MEDIUM and LOW never block.
  *
- *  - (X8) a HIGH red at the base too is disclosed and never blocks: no fixer runs and the record is the
+ *  - (X8) a HIGH red at the base too is disclosed, never fixed, and blocks: no fixer runs and the record is the
  *    disclose-only bytes;
- *  - (X19) a MEDIUM or LOW regression, and a HIGH whose base run proves nothing, never block;
+ *  - (X19) a MEDIUM or LOW finding, however red at the base, never blocks;
  */
 
 import path from "node:path";
@@ -41,8 +41,8 @@ const N = { "proof-checks/n.sh": NEW_BEHAVIOUR_CHECK };
 const disclosed = (head: string, rows: string, counts: string) =>
   `direct proof review at ${head.slice(0, 12)}, disclose-only: findings=1 proven=1 ${counts} provenCritical=0 selfReview=true checks=.pi/lean-state/7-proof-1.jsonl; DISCLOSED: ${rows}`;
 
-// (X8) a HIGH red at the base too is disclosed and never blocks: no fixer runs, and the bytes are the
-// disclose-only ones.
+// (X8) a HIGH red at the base too is disclosed, never fixed, and blocks: no fixer runs, and the bytes are
+// the disclose-only ones.
 {
   const r = await direct(
     children(reviewer(N, `${N_FINDING}\nREVIEW: DONE`), [
@@ -70,9 +70,8 @@ const disclosed = (head: string, rows: string, counts: string) =>
   );
 }
 
-// (X8, X19) what blocks, answered by the function the certificate counts with. A HIGH or CRITICAL
-// finding that is red at the head and green at the base blocks; a red at the base too, a MEDIUM or LOW
-// regression, and a HIGH whose base run proves nothing never do.
+// (X8, X19) what blocks, answered by the function the certificate counts with. Every proven HIGH or
+// CRITICAL finding blocks regardless of the base result; MEDIUM or LOW never do.
 const finding = (severity: ProofFinding["severity"]): ProofFinding => ({
   severity,
   check: "proof-checks/a.sh",
@@ -96,12 +95,13 @@ assert(
   blocks("CRITICAL", RED_HEAD_GREEN_BASE) === 1,
   "(X8) control: a CRITICAL red at head, green at base blocks",
 );
-assert(blocks("HIGH", RED_AT_BASE) === 0, "(X8) a HIGH red at the base too never blocks");
+assert(blocks("HIGH", RED_AT_BASE) === 1, "(X8) a proven HIGH red at the base too blocks");
+assert(blocks("MEDIUM", RED_AT_BASE) === 0, "(X19) a MEDIUM red at the base too never blocks");
 assert(blocks("MEDIUM", RED_HEAD_GREEN_BASE) === 0, "(X19) a MEDIUM regression never blocks");
 assert(blocks("LOW", RED_HEAD_GREEN_BASE) === 0, "(X19) a LOW regression never blocks");
 assert(
-  blocks("HIGH", BASE_UNREAD) === 0,
-  "(X19) a HIGH whose base run proves nothing never blocks",
+  blocks("HIGH", BASE_UNREAD) === 1,
+  "(X8) a proven HIGH blocks even when its base run proves nothing",
 );
 
 cleanupRoots();
