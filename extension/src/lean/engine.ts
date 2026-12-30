@@ -326,6 +326,16 @@ async function settle(
  * `{kind: "error", message}` and the run ends `handed-back`.
  */
 export async function runLean(opts: RunLeanOpts): Promise<RunLeanResult> {
+  const now = opts.now ?? Date.now;
+  // Start the default clock before filesystem setup, so loading a run does not
+  // consume the caller's first deadline arm. An injected clock keeps its call pattern.
+  let firstNow = opts.now === undefined ? now() : undefined;
+  const clock = (): number => {
+    if (firstNow === undefined) return now();
+    const value = firstNow;
+    firstNow = undefined;
+    return value;
+  };
   // The upgrade refusal BEFORE the lock and before any record: a legacy
   // `.pi/work-state/<issue>.json` is a cycle no live engine resumes, and a run
   // that wrote a lean record beside it would answer the collision differently on
@@ -339,7 +349,6 @@ export async function runLean(opts: RunLeanOpts): Promise<RunLeanResult> {
       state: legacy.state,
     };
   }
-  const now = opts.now ?? Date.now;
   const maxSteps = opts.maxSteps ?? DEFAULT_MAX_STEPS;
   const release = acquireLock(opts.repoRoot, opts.issue);
   try {
@@ -376,7 +385,7 @@ export async function runLean(opts: RunLeanOpts): Promise<RunLeanResult> {
         // Otherwise a record could assert its own merge by writing the step that says so.
         return ended(drive, run, "handed-back", landRefusal(run));
     }
-    return await driveLoop(drive, opts, run, now, maxSteps);
+    return await driveLoop(drive, opts, run, clock, maxSteps);
   } finally {
     release();
   }
