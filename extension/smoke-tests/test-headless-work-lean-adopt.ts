@@ -26,9 +26,10 @@
  * that earns the merge is graded on its own record alone, never on an earlier row's.
  */
 import { spawnSync } from "node:child_process";
-import { chmodSync, writeFileSync } from "node:fs";
+import { chmodSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { isAdoptedRun } from "../src/lean-direct-review-switch.ts";
+import { adoptCheckDeps } from "../src/lean/adopt.ts";
 import { neededFromLog } from "../src/lean/handback.ts";
 import type { Step } from "../src/lean/state.ts";
 import { adoptRig } from "./lib/lean-adopt-fixture.ts";
@@ -78,7 +79,8 @@ const check = (cond: boolean, msg: string): void => assert(cond, `${SELF}: ${msg
       // The plain stub records EVERY seat's kickoff; this row counts only a builder's. The proof
       // reviewer (which the walk does dispatch) always quotes the grammar's own last-line rule in
       // its prompt, and a builder's prompt never does — the one shape that tells the two seats apart.
-      rig.prompts().filter((p) => !(JSON.parse(p).message ?? "").includes("last line")).length === 0,
+      rig.prompts().filter((p) => !(JSON.parse(p).message ?? "").includes("last line")).length ===
+        0,
       `(1) no builder child was dispatched for the adopted head (${rig.prompts().length})`,
     );
     const f = rig.forge.read();
@@ -149,17 +151,69 @@ const check = (cond: boolean, msg: string): void => assert(cond, `${SELF}: ${msg
     dr.dispose();
   }
 
-  // (2d) A rev the clone cannot resolve: no adoption, no record, 40.
+  // (2d) A removed worktree has no dirt to adopt. The entry check must not mistake git's
+  // missing-cwd ENOENT for an unreadable tree.
+  const gone = await adoptRig({ issue: 7 });
+  try {
+    spawnSync("git", ["worktree", "remove", "--force", gone.wt], {
+      cwd: gone.repoRoot,
+      encoding: "utf8",
+    });
+    const r = await gone.verb(["7", "--adopt", gone.adoptedHead]);
+    check(
+      r.code === 10 && r.walk.startsWith("ready:adopted"),
+      `(2d) a removed worktree is clean and the adoption goes on (${r.code} "${r.walk}"; ${r.stderr.slice(0, 160)})`,
+    );
+    // A link that leads nowhere is not a removed worktree: what it points at may hold work.
+    symlinkSync(join(gone.repoRoot, "not-mounted"), gone.wt);
+    const linked = await adoptCheckDeps(gone.repoRoot, 7)
+      .dirty()
+      .catch(() => "refused");
+    check(linked === "refused", `(2d) a worktree link that leads nowhere is refused ("${linked}")`);
+  } finally {
+    gone.dispose();
+  }
+
+  // (2e) An existing worktree git cannot read is still a refusal.
+  const unreadable = await adoptRig({ issue: 7 });
+  try {
+    const savedPath = process.env.PATH;
+    let missingBinary: unknown;
+    process.env.PATH = join(unreadable.repoRoot, ".worktrees");
+    try {
+      await adoptCheckDeps(unreadable.repoRoot, 7).dirty();
+    } catch (err) {
+      missingBinary = err;
+    } finally {
+      process.env.PATH = savedPath;
+    }
+    check(
+      (missingBinary as { code?: unknown } | undefined)?.code === "ENOENT",
+      `(2e) an existing worktree with no git binary is still refused (${String(missingBinary)})`,
+    );
+
+    chmodSync(unreadable.wt, 0o000);
+    const r = await unreadable.verb(["7", "--adopt", unreadable.adoptedHead]);
+    check(
+      r.code === 40 && r.walk === "",
+      `(2f) an unreadable existing worktree is refused (${r.code} "${r.walk}")`,
+    );
+  } finally {
+    chmodSync(unreadable.wt, 0o700);
+    unreadable.dispose();
+  }
+
+  // (2g) A rev the clone cannot resolve: no adoption, no record, 40.
   const un = await adoptRig({ issue: 7 });
   try {
     const r = await un.verb(["7", "--adopt", "no-such-branch-or-sha"]);
     check(
       r.code === 40 && r.walk === "",
-      `(2d) an unresolvable rev is refused at 40 with nothing written (${r.code} "${r.walk}")`,
+      `(2g) an unresolvable rev is refused at 40 with nothing written (${r.code} "${r.walk}")`,
     );
     check(
       !r.stderr.includes("Traceback") && r.stderr.length < 4000,
-      `(2d) the refusal is words, not a crash (${r.stderr.slice(0, 160)})`,
+      `(2g) the refusal is words, not a crash (${r.stderr.slice(0, 160)})`,
     );
   } finally {
     un.dispose();
