@@ -31,7 +31,6 @@
 import { chmodSync, rmSync } from "node:fs";
 import path from "node:path";
 import { provisionWorktree } from "../lean-project-provision.ts";
-import { isProtectedPath as canonicalProtectedPath } from "../work-driver-doctrine.ts";
 import { entryAt } from "./build-capture.ts";
 import { BuildInfraError } from "./build-errors.ts";
 import {
@@ -45,57 +44,15 @@ import {
   porcelain,
 } from "./build-git.ts";
 import type { BuildExec, NormaliseReport } from "./build-types.ts";
-import { protectedGlobMatches } from "./protected-globs.ts";
+import { foldProtectedPredicate } from "./protected-globs.ts";
 import { CaptureBudget, readOneDescriptor } from "./specify-capture.ts";
 import { resetWorktreeToBase, writeCaptured } from "./specify-reset.ts";
 import { type SubmoduleNote, submoduleNoteClause } from "./specify-submodules.ts";
-
-/**
- * Is `rel` a path whose contents decide what verification means? The canonical set in
- * `work-driver-doctrine.ts` covers `agents.json`, `CODEOWNERS` at any depth, and `.pi/` /
- * `.github/`; `.gitmodules` moves the tree a verify run sees, so that one is added here.
- */
-function isProtectedPath(rel: string): boolean {
-  return canonicalProtectedPath(rel) || rel === ".gitmodules";
-}
-
-/**
- * The fold's protected predicate: the built-in rule plus every configured glob the step handed
- * in, built once per fold so the compiled patterns are shared by `classify`'s revert arm and
- * `verifyCommit`'s leak filter — the two must agree, or a routine revert also throws as a leak.
- * Configured entries match VERBATIM: `changedSet` and `commitDiff` print repo-relative paths
- * with no `./` and no doubling, which is the spelling the config validator admits.
- */
-function protectedPredicate(globs: readonly string[] | undefined): (rel: string) => boolean {
-  if (globs === undefined || globs.length === 0) return isProtectedPath;
-  return (rel) => isProtectedPath(rel) || globs.some((entry) => protectedGlobMatches(entry, rel));
-}
 
 /** The kept bytes and their modes, after classification. */
 interface Classified {
   captured: Map<string, { bytes: Buffer; exec: boolean }>;
   report: NormaliseReport;
-}
-
-/**
- * The configured globs that named nothing of their own in `changed`, or `undefined` when every
- * glob bit. A glob that matched only a path the built-in list already reverts (`.pi/work.json`
- * under `**\/*.json`) said nothing of its own: either belongs on the inert list, where a
- * protection that quietly rotted becomes visible. Entries arrive validated by the loader, so a
- * glob lands here only when the project named no path for its rule. A BUILT-IN path is not
- * reported here: the built-in list is the shipped rule, not one this project wrote, so naming it
- * in a list of the project's own configured globs would tell the reader to delete a rule that
- * belongs to no config.
- */
-function inertGlobs(globs: readonly string[], changed: string[]): string[] | undefined {
-  // A built-in path cannot make a configured glob count as having bitten: if the only changed path
-  // a glob names is one the shipped rule already reverts, the project's rule said nothing of its
-  // own, and that is exactly the rot this list exists to expose. Built-ins are filtered out of the
-  // evidence rather than added to the disclosure.
-  const itsOwn = changed.filter((rel) => !isProtectedPath(rel));
-  const hits = (entry: string): boolean => itsOwn.some((rel) => protectedGlobMatches(entry, rel));
-  const inert = globs.filter((entry) => !hits(entry));
-  return inert.length === 0 ? undefined : inert;
 }
 
 /**
@@ -109,7 +66,6 @@ function classify(
   frozen: Record<string, string>,
   budget: CaptureBudget,
   isProtected: (rel: string) => boolean,
-  globs: readonly string[] | undefined,
 ): Classified {
   const captured = new Map<string, { bytes: Buffer; exec: boolean }>();
   const report: NormaliseReport = {
@@ -119,8 +75,6 @@ function classify(
     removed: [],
     deleted: [],
   };
-  if (globs !== undefined && globs.length > 0)
-    report.protectedUnmatched = inertGlobs(globs, changed);
   for (const rel of changed) {
     if (frozen[rel] !== undefined) {
       report.restored.push(rel);
@@ -190,7 +144,7 @@ export async function normaliseBuild(opts: {
 }): Promise<NormaliseReport> {
   const { exec, wt, repoRoot, branch, headBefore, frozen } = opts;
 
-  const isProtected = protectedPredicate(opts.protected);
+  const isProtected = foldProtectedPredicate(opts.protected);
 
   // 1 + 2 + 3. All reads, before any write.
   if (!(await headDescendsFrom(exec, wt, headBefore)))
@@ -203,7 +157,6 @@ export async function normaliseBuild(opts: {
     frozen,
     opts.budget ?? new CaptureBudget(),
     isProtected,
-    opts.protected,
   );
 
   // 4. RESET — child commits, staging, untracked files, ignore tricks and the dependency links all

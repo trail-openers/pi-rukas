@@ -24,6 +24,16 @@ export interface DirectFoldOutcome {
    *  config arms never reach a fold, and an empty tree that reverted nothing says no more than the
    *  step's reason already does. */
   fellCause?: DirectFellCause;
+  /** The protected paths this fold took back (#3269), from its report or, when the fold refused
+   *  after its reset, from the refusal itself. */
+  protectedReverted?: string[];
+}
+
+/** A fold that refused to account for the tree: its message, and what the refusal still knew. */
+interface Refused {
+  refused: string;
+  fellCause?: DirectFellCause;
+  protectedReverted?: string[];
 }
 
 /**
@@ -63,31 +73,38 @@ export async function directFold(opts: {
     issue: opts.issue,
     verify: opts.verify,
     ...(opts.protectedPaths === undefined ? {} : { protected: opts.protectedPaths }),
-  }).catch(async (err: unknown) => {
+  }).catch(async (err: unknown): Promise<Refused> => {
     trace(`lean/direct: the fold could not account for the tree (${(err as Error).message})`);
     // A refusal here would leave the child's own commits on the branch, and a later start refuses over work no
     // remote has.
     await resetWorktreeToBase(opts.exec, opts.wt, opts.at, opts.branch).catch((e: unknown) => {
       trace(`lean/direct: the tree could not be put back (${(e as Error).message})`);
     });
-    if (!recordCause) return { refused: (err as Error).message, report: undefined } as const;
+    const taken = (err as { protectedReverted?: string[] }).protectedReverted;
+    const protectedReverted = taken === undefined ? {} : { protectedReverted: taken };
+    if (!recordCause) return { refused: (err as Error).message, ...protectedReverted };
     // A refusal is the `threw` arm: the fold's own outcome decides the arm, never the caller's label.
     return {
       refused: (err as Error).message,
-      report: undefined,
+      ...protectedReverted,
       fellCause: buildDirectFellCause({
         arm: "threw",
         nonTestFilesChanged: Math.max(0, nonTestFilesChanged),
         throwMessage: (err as Error).message,
       }),
-    } as const;
+    };
   });
   if (report === undefined) return { report: undefined };
   if ("refused" in report)
     return {
       report: undefined,
       ...(report.fellCause === undefined ? {} : { fellCause: report.fellCause }),
+      ...(report.protectedReverted === undefined
+        ? {}
+        : { protectedReverted: report.protectedReverted }),
     };
+  const taken =
+    report.protectedReverted === undefined ? {} : { protectedReverted: report.protectedReverted };
   // The kept-nothing arm: the fold accounted for the tree and kept no source file. It records even
   // when nothing was reverted — an empty fold says what it saw instead of saying nothing — unless this
   // fold's emptiness IS the step's own empty answer: a visit whose seats never said they worked and
@@ -101,11 +118,12 @@ export async function directFold(opts: {
   )
     return {
       report,
+      ...taken,
       fellCause: buildDirectFellCause({
         arm: "kept-nothing",
         report,
         nonTestFilesChanged: Math.max(0, nonTestFilesChanged),
       }),
     };
-  return { report };
+  return { report, ...taken };
 }

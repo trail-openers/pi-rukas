@@ -28,6 +28,7 @@ import { changedSet } from "./lean/build-git.ts";
 import { normaliseBuild } from "./lean/build-normalise.ts";
 import type { BuildExec, NormaliseReport } from "./lean/build-types.ts";
 import { globMatches, testLocationOf } from "./lean/config-test-location.ts";
+import { foldProtectedPredicate } from "./lean/protected-globs.ts";
 
 /** A file whose own name reads as a test, whatever the project configured. */
 const TEST_BASENAME = /(^|[._-])(test|tests|spec|specs)([._-]|$)|\.(test|spec)\.[^/]+$/i;
@@ -260,6 +261,12 @@ export async function normaliseDirectBuild(opts: {
     issue: opts.issue,
     protected: [...(opts.protected ?? []), ...tests],
   });
+  // What the fold took back that the PROJECT protects (#3269): the built-in list and the
+  // configured globs, asked through the fold's own predicate — never the test files the direct
+  // rule just added, which are reverted by design and say nothing a person must act on.
+  const isProtected = foldProtectedPredicate(opts.protected);
+  const protectedReverted = report.reverted.filter(isProtected);
+  if (protectedReverted.length > 0) report.protectedReverted = protectedReverted;
   if (report.files.length === 0 || report.reverted.length === 0 || !leanDirectFoldDepGuardEnabled())
     return report;
   // The reset only DELETES a reverted path the child created; one that existed at `headBefore`
@@ -290,9 +297,30 @@ export async function normaliseDirectBuild(opts: {
   );
   if (hits.length > 0) {
     const named = hits.slice(0, 8).map((h) => `${h.kept} -> ${h.reverted}`);
-    throw new BuildInfraError(
-      `the fold kept files that reference reverted deleted path(s): ${named.join(", ")}${hits.length > 8 ? ` (+${String(hits.length - 8)} more)` : ""}`,
+    // The reset already took the protected paths back: the refusal carries them, so the step can
+    // still say so (#3269) though no report comes back.
+    throw Object.assign(
+      new BuildInfraError(
+        `the fold kept files that reference reverted deleted path(s): ${named.join(", ")}${hits.length > 8 ? ` (+${String(hits.length - 8)} more)` : ""}`,
+      ),
+      protectedReverted.length === 0 ? {} : { protectedReverted },
     );
   }
   return report;
+}
+
+/** How many changed paths since `headBefore` the direct fold would keep as source; -1 unreadable. */
+export async function changedSourceCount(
+  exec: BuildExec,
+  wt: string,
+  headBefore: string,
+  verify: Parameters<typeof directTestFileProblem>[1],
+): Promise<number> {
+  try {
+    const roots = await directSourceRoots(exec, wt, headBefore, verify);
+    const changed = await changedSet(exec, wt, headBefore);
+    return changed.filter((rel) => directTestFileProblem(rel, verify, roots) === undefined).length;
+  } catch {
+    return -1;
+  }
 }

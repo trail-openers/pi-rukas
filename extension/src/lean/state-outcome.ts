@@ -19,6 +19,7 @@ import {
   directMovedField,
   isDirectHead,
 } from "../lean-direct-fields.ts";
+import { directTakenBackField } from "../lean-direct-taken-back.ts";
 import { prReadBackField } from "../lean-pr-read-back.ts";
 import { refusalFields } from "../lean-refusal-fields.ts";
 import { unpreparedFields } from "../lean-unprepared.ts";
@@ -131,6 +132,8 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   // The fold-arm fall-through cause the `direct` step's own fold produced; elsewhere it would be a
   // cause some other step never observed.
   directFellCause: "direct",
+  // The protected paths the `direct` step's own folds took back (#3269).
+  directTakenBack: "direct",
   attempts: "direct",
   directMoved: "review",
   // The forge's answer after the mark; `review` is the only step that marks a PR ready.
@@ -339,6 +342,7 @@ export function buildOutcome(oc: Record<string, unknown>, state?: LeanState): Ou
     ...directMovedField(oc),
     ...prReadBackField(oc.prReadBack),
     ...directFellCauseField(oc),
+    ...directTakenBackField(oc),
     ...attemptsField(oc),
     ...proofCountsField(oc),
     ...(oc.red === undefined ? {} : { red: buildRedRecord(oc.red) }),

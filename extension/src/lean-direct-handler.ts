@@ -26,6 +26,7 @@ import { buildDirectVerify } from "./lean-direct-fields.ts";
 import { directGateReserveMs } from "./lean-direct-gate-wall.ts";
 import { DIRECT_FELL_EMPTY, runDirectAttempt } from "./lean-direct-step.ts";
 import type { DirectStepDeps } from "./lean-direct-step.ts";
+import { buildDirectTakenBack } from "./lean-direct-taken-back.ts";
 import { directVerifyDeps } from "./lean-direct-verify.ts";
 import { armsStepBudget, stepDispatchArms } from "./lean-step-bound.ts";
 import { runTicketReviewRound, ticketReviewDisclosure } from "./lean-ticket-review.ts";
@@ -117,6 +118,9 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
   if (verdict.died !== undefined)
     throw Object.assign(verdict.died, { dispatches: verdict.dispatches });
 
+  // The protected paths the folds took back, on either verdict (#3269).
+  const tb = buildDirectTakenBack(verdict.takenBack ?? []);
+  const takenBack = tb === undefined ? {} : { directTakenBack: tb };
   if (verdict.kind === "fell-through")
     return {
       // The test runner this run does not have.
@@ -126,6 +130,7 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
       // The fold-arm cause, when a fold arm is why — the handback's reader for it lives in
       // `lean-handback-cause.ts`.
       ...(verdict.fellCause === undefined ? {} : { directFellCause: verdict.fellCause }),
+      ...takenBack,
       ...(verdict.dispatches === undefined ? {} : { dispatches: verdict.dispatches }),
       ...(verdict.attempts === undefined ? {} : { attempts: verdict.attempts }),
     };
@@ -145,6 +150,7 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
     // deliberately NOT set: that field is the land gate's certificate and only `verify` issues it.
     ...(v === undefined ? {} : { directVerify: buildDirectVerify(v) }),
     ...(verdict.ticketReview === undefined ? {} : { ticketReview: verdict.ticketReview }),
+    ...takenBack,
     ...(verdict.attempts === undefined ? {} : { attempts: verdict.attempts }),
   };
 }

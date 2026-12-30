@@ -17,6 +17,7 @@
  */
 import type { BindingRefusalPrefix } from "../adversarial-ledger-binding.ts";
 import type { TicketReviewRecord } from "../lean-direct-fields.ts";
+import { type DirectTakenBack, takenBackLines } from "../lean-direct-taken-back.ts";
 import { ticketReviewDisclosure } from "../lean-ticket-review.ts";
 import { UNPREPARED_SENTENCE } from "../lean-unprepared.ts";
 import type { SpecSource } from "./spec-for.ts";
@@ -84,6 +85,9 @@ export interface PublishBodyInput {
   specBlock?: string;
   /** Findings left by the direct step's whole-change review. */
   ticketReview?: TicketReviewRecord;
+  /** The protected paths the direct step's folds took back (#3269): one "Taken back" line under
+   *  "Verification", so the person who owns those files learns the child changed them. */
+  takenBack?: DirectTakenBack;
 }
 
 /** The result cell for a `test` criterion, given the gate's verdict. */
@@ -183,6 +187,9 @@ export function publishBody(o: PublishBodyInput): string {
   );
   lines.push(reviewLine(o.head, o.reviewedHead));
   if (o.notConfigured === true) lines.push(`- ${UNPREPARED_SENTENCE}`);
+  // Under "Verification" in every mode: an `attempts` run's section below would otherwise take it.
+  if (o.takenBack !== undefined)
+    lines.push(...takenBackLines(o.takenBack, "markdown").map((l) => `- ${l}`));
   if (o.ready !== undefined)
     lines.push("", "## Independent attempts", ...o.ready.map((l) => oneLine(l, 400)));
   const ticketNote = o.ticketReview === undefined ? "" : ticketReviewDisclosure(o.ticketReview);

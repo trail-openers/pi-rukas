@@ -19,7 +19,9 @@
  * one renderer, and the reader is `lean-handback-cause.ts`.
  */
 import { inert } from "./lean-derive-inert.ts";
+import type { DirectTakenBack } from "./lean-direct-taken-back.ts";
 import type { NormaliseReport } from "./lean/build-types.ts";
+import { isBuiltInProtectedPath } from "./lean/protected-globs.ts";
 import { ROSTER_PATH_MAX_CHARS } from "./lean/state-outcome-maps.ts";
 import type { Step } from "./lean/state.ts";
 
@@ -39,7 +41,10 @@ export type DirectFellArm = "kept-nothing" | "threw";
 export interface DirectFellCause {
   arm: DirectFellArm;
   /** The paths the fold reverted that read as tests, capped at {@link DIRECT_FELL_PATHS_MAX} by
-   *  {@link directFellCauseProblem} — the way `newlyFailing` is held to its cap. */
+   *  {@link directFellCauseProblem} — the way `newlyFailing` is held to its cap. A protected path
+   *  the fold took back is not here: it rides in the outcome's own `directTakenBack`
+   *  (`lean-direct-taken-back.ts`, #3269). A record written before that field may still name one
+   *  here, and reads as it always did. */
   revertedTestPaths?: string[];
   /** {@link DIRECT_FELL_PATHS_MAX} cut the list, so the sentence discloses how many more the fold
    *  reverted without naming them. On a record the cap cut, it counts what fell off; a field that
@@ -142,8 +147,13 @@ export function buildDirectFellCause(opts: {
   nonTestFilesChanged: number;
   throwMessage?: string;
 }): DirectFellCause {
+  // The protected paths the fold took back are the outcome's `directTakenBack`, said in their own
+  // words; what stays here is what the direct rule reverted as a test.
+  const taken = new Set(opts.report?.protectedReverted ?? []);
   const paths =
-    opts.report === undefined || !isPathList(opts.report.reverted) ? [] : opts.report.reverted;
+    opts.report === undefined || !isPathList(opts.report.reverted)
+      ? []
+      : opts.report.reverted.filter((p) => !taken.has(p));
   const throwMessage =
     (opts.throwMessage ?? "").replace(/[\p{Cc}\u2028\u2029]+/gu, " ").trim() ||
     "the fold threw without an error message";
@@ -198,7 +208,10 @@ export function directFellCauseField(oc: Record<string, unknown>): {
  * text passes through before the operator reads it; a plain path prints unchanged, so the usual case
  * is exactly the path.
  */
-export function directFellCauseSentence(cause: DirectFellCause): string {
+export function directFellCauseSentence(
+  cause: DirectFellCause,
+  takenBack?: DirectTakenBack,
+): string {
   // The cap is the field's rule and the builder owns it (the `newlyFailing` precedent: the builder
   // slices, the marker says it was cut), so the sentence trusts the marker and the list it holds.
   const shown = cause.revertedTestPaths ?? [];
@@ -214,16 +227,52 @@ export function directFellCauseSentence(cause: DirectFellCause): string {
     return `the fold could not account for the tree and threw: ${cause.throwMessage ?? ""}${
       shown.length === 0 ? "" : `; the fold reverted ${list}`
     }`;
+  const asked = protectedAsk(cause, takenBack);
+  if (asked !== undefined)
+    return shown.length === 0 ? asked : `${asked}; the fold also reverted the test file(s) ${list}`;
+  // A test file a project glob also covers is taken back as PROTECTED, not listed as a test: the
+  // sentence names it too, so it never contradicts the "Taken back" line printed under it.
+  const guarded =
+    takenBack === undefined || takenBack.paths.length === 0
+      ? ""
+      : takenBack.paths.map((p) => (needsInert(p) ? inert(p) : p)).join(", ");
   if (cause.nonTestFilesChanged === 0 && shown.length > 0)
-    return `only test files were edited and the fold reverted them (${list})`;
+    return `only test files were edited and the fold reverted them (${list}${guarded === "" ? "" : `, and the protected ${guarded}`})`;
   if (cause.nonTestFilesChanged === 0)
     // No reverted test path and no non-test file: the fold was handed a tree with nothing the rule
     // could keep and nothing it took back. That is no longer silent — an empty fold says so, and the
     // handback appends this to the step's own reason rather than replacing it.
-    return "the fold kept no files and reverted none";
+    return guarded === ""
+      ? "the fold kept no files and reverted none"
+      : `the fold kept no files and reverted only protected files (${guarded})`;
   return `the fold kept no source change across ${String(cause.nonTestFilesChanged)} non-test file(s)${
     shown.length === 0 ? "" : `, and the fold reverted ${list}`
   }`;
+}
+
+/**
+ * The kept-nothing fold whose only non-test changes were protected paths it took back (#3269): the
+ * issue asked for a change the run may not make, and the person who owns the file makes it. Each
+ * path is named with WHO protects it — the project's `lean.protectedPaths`, or the built-in list
+ * every project carries — or `undefined` when any non-test change was something else.
+ */
+function protectedAsk(cause: DirectFellCause, tb: DirectTakenBack | undefined): string | undefined {
+  if (cause.arm !== "kept-nothing" || tb === undefined || tb.paths.length === 0) return undefined;
+  const total = tb.total ?? tb.paths.length;
+  if (cause.nonTestFilesChanged === 0 || cause.nonTestFilesChanged > total) return undefined;
+  const show = (ps: string[]) => ps.map((p) => (needsInert(p) ? inert(p) : p)).join(", ");
+  const own = tb.paths.filter((p) => !isBuiltInProtectedPath(p));
+  const builtIn = tb.paths.filter((p) => isBuiltInProtectedPath(p));
+  const more = total - tb.paths.length;
+  const parts = [
+    ...(own.length === 0
+      ? []
+      : [`${show(own)}, which this project protects (.pi/work.json lean.protectedPaths)`]),
+    ...(builtIn.length === 0 ? [] : [`${show(builtIn)}, which pi-rukas protects in every project`]),
+  ];
+  return `the issue asks for a change to ${parts.join(", and to ")}${
+    more > 0 ? ` (+${String(more)} more)` : ""
+  }; a person makes that change`;
 }
 
 /** Would this path stop reading as itself when posted? The cheap test for whether {@link inert} must

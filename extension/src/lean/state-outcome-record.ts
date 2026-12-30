@@ -2,6 +2,7 @@ import type { AttemptsRecord } from "../lean-direct-attempts.ts";
 import type { DirectReviewFields } from "../lean-direct-certificate.ts";
 import type { DirectFellCause } from "../lean-direct-fell-cause.ts";
 import type { DirectVerifyRecord, TicketReviewRecord } from "../lean-direct-fields.ts";
+import type { DirectTakenBack } from "../lean-direct-taken-back.ts";
 import type { RefusalFields } from "../lean-refusal-fields.ts";
 import type { UnpreparedFields } from "../lean-unprepared.ts";
 /**
@@ -43,6 +44,9 @@ export interface Outcome extends DirectReviewFields, RefusalFields, UnpreparedFi
   /** `direct` only, on a fold-arm fall-through: which fold arm dropped the work, the reverted test
    *  paths it named, how many non-test files had changed, and the throw's message. `lean-direct-fell-cause.ts`. */
   directFellCause?: DirectFellCause;
+  /** `direct` only, on either verdict: the protected paths the step's folds took back — what the PR
+   *  body and a fall-through's handback print as "Taken back". `lean-direct-taken-back.ts` (#3269). */
+  directTakenBack?: DirectTakenBack;
   /** `direct` only, in the `attempts` mode: what the cross-check of the attempts returned and which
    *  attempt the step committed. Its presence is what marks the run as one of that mode. `lean-direct-attempts.ts`. */
   attempts?: AttemptsRecord;
