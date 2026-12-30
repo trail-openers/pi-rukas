@@ -105,6 +105,14 @@ function lost(id: string, why: string): VerbOutcome {
   };
 }
 
+function sessionHygieneHalt(session: PlanSession): PlanResult | undefined {
+  return planPublicHygieneHalt({
+    descriptor: session.descriptor,
+    context: sessionContext(session),
+    type: session.type,
+  });
+}
+
 /** Read an answer file; undefined with a reason when it cannot be one. */
 export async function readAnswer(file: string): Promise<{ text?: string; error?: string }> {
   let text: string;
@@ -159,7 +167,17 @@ export async function runPlanTurn(args: TurnArgs, ctx: VerbContext): Promise<Ver
       : `plan: session ${sessionId} — ${args.kind}`,
     { deliverAs: "steer" },
   );
-  // Lock before reading: a run that read first could act on a record another run has since changed.
+  if (!fresh) {
+    const read = await readSession(dir, sessionId);
+    if (read === "missing") return lost(sessionId, "no such session");
+    if (read === "corrupt") return lost(sessionId, "the session record cannot be read");
+    const hygieneHalt = sessionHygieneHalt(read);
+    if (hygieneHalt) {
+      return hygieneTurnOutcome(hygieneHalt, ctx, { id: sessionId, turn: read.turn });
+    }
+  }
+  // The pre-lock read above is only a hygiene probe. Lock, then read again so
+  // a concurrent writer cannot change the input after it was checked.
   const release = await lockSession(dir, sessionId);
   if (!release) {
     return refused("session-busy", "another run holds this session", {
@@ -176,6 +194,10 @@ export async function runPlanTurn(args: TurnArgs, ctx: VerbContext): Promise<Ver
       if (read === "missing") return lost(sessionId, "no such session");
       if (read === "corrupt") return lost(sessionId, "the session record cannot be read");
       session = read;
+      const hygieneHalt = sessionHygieneHalt(session);
+      if (hygieneHalt) {
+        return hygieneTurnOutcome(hygieneHalt, ctx, { id: session.id, turn: session.turn });
+      }
     }
     if (args.kind === "confirm") return await confirm(dir, session, ctx);
     if (session.filed) {
