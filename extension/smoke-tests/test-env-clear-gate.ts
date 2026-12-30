@@ -45,6 +45,7 @@
  * 2).
  */
 
+import { readIfThere } from "./lib/read-if-there.ts";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -124,7 +125,7 @@ export function findEnvUndefinedSites(
     if (!statSyncSync(base)) continue;
     for (const file of listTsFiles(base)) {
       if (file === here) continue; // this file documents the pattern in its docstring
-      const lines = readFileSync(file, "utf8").split("\n");
+      const lines = readIfThere(file).split("\n");
       for (let i = 0; i < lines.length; i++) {
         if (hasDotForm(lines[i]) || hasBracketForm(lines[i])) {
           sites.push({ file: path.relative(root, file), line: lines[i].trim(), lineNo: i + 1 });

@@ -60,6 +60,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { gitListedFiles } from "./lib/git-listed-files.ts";
+import { readIfThere } from "./lib/read-if-there.ts";
 import { gitIn } from "./lib/git-worktree-fixture.ts";
 
 const HARD_LIMIT = 500;
@@ -128,7 +129,7 @@ function listSourceFiles(root: string): string[] {
 }
 
 function lineCount(file: string): number {
-  const text = readFileSync(file, "utf8");
+  const text = readIfThere(file);
   // Count newlines; a trailing-newline-terminated file of N lines has N
   // newline characters, matching `wc -l` exactly.
   return (text.match(/\n/g) ?? []).length;
