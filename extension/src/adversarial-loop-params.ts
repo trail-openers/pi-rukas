@@ -39,6 +39,10 @@ export function isToolPathProvenance(value: unknown): value is ToolPathProvenanc
   return value === ("adversarial-loop-tool" as const satisfies ToolPathProvenance);
 }
 
+export function attributionParams(params: AdversarialLoopParams) {
+  return { repoRoot: params.repoRoot, issues: params.issues, cycleId: params.cycleId };
+}
+
 /**
  * The loop's parameters. `ReportPolicy` is a discriminated union (the reportOnly
  * shape must be mutually exclusive with the routed-round shape), so it is
@@ -58,6 +62,10 @@ export type AdversarialLoopParams = ReportPolicy & {
   head?: string;
   context: string;
   workCwd?: string;
+  /** Parent repository and cycle attribution for transcript sidecars. */
+  repoRoot?: string;
+  issues?: number[];
+  cycleId?: string | null;
   /** Recompute the diff before each review. Without it rounds 2+ see pre-fix material. */
   getDiff?: () => Promise<string>;
   /** What the fix pass before this review changed; first round only. */

@@ -15,6 +15,7 @@ import path from "node:path";
 import type { Writable } from "node:stream";
 import { childCodemodeEnabled } from "./child-codemode.ts";
 import { childGuardsArgs } from "./child-guards.ts";
+import { resolveDispatchAttribution } from "./dispatch-context.ts";
 import type { ResolvedModelChoice } from "./models.ts";
 import type { PiJsonEvent, SpawnOptions } from "./pi-event-shapes.ts";
 import { excludeToolsFor } from "./role-tools.ts";
@@ -231,10 +232,12 @@ export function buildCwdHint(cwd: string | undefined): string {
 export function transcriptPathFor(role: string, runId: string, seq?: number, tag?: string): string {
   const piAgentDir = process.env.PI_AGENT_DIR ?? path.join(os.homedir(), ".pi", "agent");
   const date = new Date().toISOString().slice(0, 10); // YYYY-MM-DD
-  const parts = [role];
-  if (tag) parts.push(tag);
+  // Sanitize filename components so caller-supplied labels cannot escape the runs tree.
+  const safePart = (value: string): string => value.replace(/[\\/]/g, "_");
+  const parts = [safePart(role)];
+  if (tag) parts.push(safePart(tag));
   if (seq != null) parts.push(String(seq));
-  return path.join(piAgentDir, "ensemble-runs", date, `${runId}-${parts.join("-")}.json`);
+  return path.join(piAgentDir, "ensemble-runs", date, `${safePart(runId)}-${parts.join("-")}.json`);
 }
 
 export function makeRunId(): string {
@@ -249,9 +252,12 @@ export async function withTranscriptMetadata(
 ): Promise<DispatchResult> {
   assertLiveSpawnAllowed(spec.role);
   const runId = opts.runId ?? spec.runId ?? makeRunId();
-  const transcriptPath = transcriptPathFor(spec.role, runId, opts.seq, opts.tag);
-  const childOpts = { ...opts, runId, transcriptPath };
+  const transcriptPath =
+    opts.transcriptPath ?? transcriptPathFor(spec.role, runId, opts.seq, opts.tag);
+  let childOpts: SpawnOptions = { ...opts, runId, transcriptPath };
   try {
+    const attribution = await resolveDispatchAttribution({ ...opts, cwd: spec.cwd });
+    childOpts = { ...opts, ...attribution, runId, transcriptPath };
     await writeTranscriptSidecar(transcriptPath, transcriptMetadataFor(spec, childOpts, runId));
   } catch (err) {
     try {

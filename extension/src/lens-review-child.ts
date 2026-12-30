@@ -13,6 +13,7 @@ import path from "node:path";
 import type { Writable } from "node:stream";
 import { type ReviewerBoundGraceOpt, reviewerBoundGrace } from "./adversarial-reviewer-grace.ts";
 import { childHandles, registerChildHandle } from "./async-jobs-registry.ts";
+import { type DispatchContext, dispatchAttribution } from "./dispatch-context.ts";
 import * as dispatchDeck from "./dispatch-deck.ts";
 import { extractFindings } from "./lens-findings-extract.ts";
 import { isProviderContextLengthFailure } from "./lens-provider-cause.ts";
@@ -39,6 +40,7 @@ import { jitteredMs } from "./work-driver-failure-taxonomy.ts";
 
 export const MAX_LENS_ATTEMPTS = 4;
 const LENS_RETRY_BACKOFF_MS = 2_000;
+type LensChildAttribution = Partial<DispatchContext>;
 
 export async function runLensChild(opts: {
   lens: LensDef;
@@ -71,7 +73,7 @@ export async function runLensChild(opts: {
     /** #2261 — the delta arm's full-branch orientation block, which shares the
      * prompt's ONE budget with the diff. */
     fullContext?: string;
-  };
+  } & LensChildAttribution;
   bumpBatch: () => void;
   /** #799 — the parent pi for the slow-run watch's PM notice (the driver
    * threads its own; PM-driven lens runs pass nothing — the PM's
@@ -285,6 +287,7 @@ export async function runLensChild(opts: {
           {
             runId,
             tag,
+            ...dispatchAttribution(runOpts),
             // Pin to this lens's skill + load the report_finding tool. `--no-extensions`
             // (set in spawn.ts) disables auto-discovery; `--extension <path>` still
             // loads explicit paths, so the reporter is the only extension in the child.

@@ -14,7 +14,7 @@ import {
 } from "./adversarial-ledger-capture.ts";
 import { buildLedgerNote } from "./adversarial-ledger-note.ts";
 import type { AdversarialLoopParams } from "./adversarial-loop-params.ts";
-import { isToolPathProvenance } from "./adversarial-loop-params.ts";
+import { attributionParams, isToolPathProvenance } from "./adversarial-loop-params.ts";
 import { makeRunPhase } from "./adversarial-phase.ts";
 import { NO_DIFF, policyInfraFailureText, reportPolicyError } from "./adversarial-policy.ts";
 import { buildAdversarialPrompt, buildFixPrompt } from "./adversarial-prompts.ts";
@@ -249,6 +249,7 @@ export async function runAdversarialLoop(
     ...(params.pi ? { pi: params.pi } : {}),
     processGroup: params.processGroup,
     workCycleTrust: params.workCycleTrust,
+    ...attributionParams(params),
     // #1978 — the caller's budget arms, forwarded verbatim (`budgetSignal` is named apart: the loop's
     // own `signal` above is a different abort). #2644 — the window beside the bound is that lever.
     childBoundMs: params.childBoundMs,

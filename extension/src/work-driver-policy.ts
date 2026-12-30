@@ -59,6 +59,7 @@
 import path from "node:path";
 import type { Backend } from "./decision-backends.ts";
 import { type Decision, type DecisionWhere, decide } from "./decision-seam.ts";
+import { resolveDispatchAttribution } from "./dispatch-context.ts";
 import { SRC_DIR } from "./extension-dir.ts";
 import { reporterPathFromArgs, statReporterPath } from "./reporter-preflight.ts";
 import { makeRunId, spawnSpecialist } from "./spawn.ts";
@@ -387,9 +388,11 @@ export function judgePolicy(
     if (reporterPath) {
       await statReporterPath(reporterPath, statFn);
     }
+    const attribution = await resolveDispatchAttribution({ cwd: repoRoot });
     const result = await spawnSpecialist(
       { role: "explore", prompt, cwd: repoRoot },
       {
+        ...attribution,
         runId: makeRunId(),
         tag: "policy-judge",
         extraArgs,

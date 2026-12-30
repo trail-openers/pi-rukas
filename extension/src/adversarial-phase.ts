@@ -40,6 +40,9 @@ export type RunPhaseOpts = ReviewerBoundGraceOpt & {
   processGroup?: boolean;
   /** #1666 — a headless /work cycle's inner children run under trust. */
   workCycleTrust?: boolean;
+  repoRoot?: string;
+  issues?: number[];
+  cycleId?: string | null;
   /** #799 — the slow-run recorder for this loop's inner children. */
   onSlow?: OnSlowCallback;
   /** The parent pi for the slow-run watch (the PM notice half). */
@@ -171,6 +174,9 @@ export function makeRunPhase(opts: RunPhaseOpts): RunPhase {
           signal: kill.signal,
           processGroup,
           workCycleTrust,
+          repoRoot: opts.repoRoot,
+          issues: opts.issues,
+          cycleId: opts.cycleId,
           runId,
           tag,
           ...(reviewer

@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { type BuildInfo, readBuildInfo } from "./build-info.ts";
-import { currentDispatchContext } from "./dispatch-context.ts";
+import { dispatchAttribution } from "./dispatch-context.ts";
 import type { SpawnOptions } from "./pi-event-shapes.ts";
 import { transcriptSidecarPath } from "./runs-retention.ts";
 import { traceWarn } from "./trace.ts";
@@ -43,12 +43,10 @@ export function transcriptMetadataFor(
   opts: SpawnOptions,
   runId: string,
 ): TranscriptSidecarInput {
-  const context = currentDispatchContext();
   const cwd = path.resolve(spec.cwd ?? process.cwd());
-  const repoRoot = path.resolve(
-    opts.repoRoot ?? context?.repoRoot ?? opts.writeFence?.repo ?? process.cwd(),
-  );
-  const issues = [...(opts.issues ?? context?.issues ?? [])];
+  const attribution = dispatchAttribution({ ...opts, cwd: spec.cwd });
+  const repoRoot = path.resolve(attribution.repoRoot);
+  const issues = [...attribution.issues];
   return {
     runId,
     role: spec.role,
@@ -56,7 +54,7 @@ export function transcriptMetadataFor(
     cwd,
     repoRoot,
     issues,
-    cycleId: opts.cycleId !== undefined ? opts.cycleId : (context?.cycleId ?? null),
+    cycleId: attribution.cycleId,
     build: readBuildInfo(),
     startedAt: new Date().toISOString(),
   };
@@ -75,7 +73,7 @@ export async function writeTranscriptSidecar(
       schema: 1,
       tag: input.tag ?? null,
       cwd: input.cwd ?? process.cwd(),
-      repoRoot: input.repoRoot ?? process.cwd(),
+      repoRoot: input.repoRoot ?? input.cwd ?? process.cwd(),
       cycleId: input.cycleId ?? null,
       issues: [...(input.issues ?? [])],
       build: input.build ?? readBuildInfo(),

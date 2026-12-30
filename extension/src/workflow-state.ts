@@ -198,10 +198,10 @@ function enqueue<T>(file: string, task: () => Promise<T>): Promise<T> {
  * Emit failures never reject this promise (see work-state-emit.ts).
  */
 async function writeSnapshot(file: string, state: WorkState, sink?: EmitSink): Promise<WorkState> {
+  state.build ??= readBuildInfo();
   await fs.mkdir(path.dirname(file), { recursive: true });
   const next = {
     ...state,
-    build: state.build ?? readBuildInfo(),
     updatedAt: Date.now(),
   };
   const tmp = `${file}.${process.pid}.${randomUUID()}.tmp`;
@@ -248,9 +248,9 @@ export async function persistCycle(
   // recorded on disk; this stops that stale copy writing `running` back.
   // Terminal statuses are never touched.
   const signal = ctx.signal;
+  state.build ??= readBuildInfo();
   const snapshot =
     signal?.aborted === true ? applyInterrupt(state, interruptReasonOf(signal), Date.now()) : state;
-  snapshot.build ??= readBuildInfo();
   await writeState(ctx.repoRoot, snapshot, ctx.emitSink);
   return snapshot;
 }
@@ -346,14 +346,11 @@ export function markInterrupted(
  * must only use it where no async write to that file is pending.
  */
 export function writeStateSync(repoRoot: string, state: WorkState): void {
+  state.build ??= readBuildInfo();
   const file = workStateFile(repoRoot, state.issue);
   const tmp = `${file}.${process.pid}.${randomUUID()}.sync.tmp`;
   try {
-    writeFileSync(
-      tmp,
-      `${JSON.stringify({ ...state, build: state.build ?? readBuildInfo(), updatedAt: Date.now() }, null, 2)}\n`,
-      "utf8",
-    );
+    writeFileSync(tmp, `${JSON.stringify({ ...state, updatedAt: Date.now() }, null, 2)}\n`, "utf8");
     renameSync(tmp, file);
   } catch (err) {
     // Best-effort: the original error is rethrown below, which is the one that matters.

@@ -10,7 +10,7 @@ import {
   parseMaxMinutes,
   parseMaxTurns,
 } from "./dispatch-budget-params.ts";
-import { dispatchAttribution } from "./dispatch-context.ts";
+import { resolveDispatchAttribution } from "./dispatch-context.ts";
 import { type RetryNotice, withProviderBackoff } from "./dispatch-retry.ts";
 import { type SteerSource, steerChild } from "./dispatch-steer.ts";
 import { resolveRepoRoot } from "./repo-root.ts";
@@ -144,7 +144,7 @@ export function assertWithinCycleIssues(
  * should catch the rejection and emit a `dispatch-failed-provider`
  * (or similar) event into the state file.
  */
-export function dispatchCore(
+export async function dispatchCore(
   pi: DispatchHost,
   spec: DispatchSpec,
   opts: WriteFenceOpt & {
@@ -174,6 +174,7 @@ export function dispatchCore(
     repoRoot?: string;
     issues?: number[];
     cycleId?: string | null;
+    transcriptPath?: string;
   } = {},
 ): Promise<DispatchResult> {
   const stripped = stripModelOverride(spec);
@@ -204,7 +205,8 @@ export function dispatchCore(
   // this path; the spawn-side runId (from spec.runId or freshly minted) is
   // what actually determines the file that Pi writes.
   const runId = stripped.runId ?? makeRunId();
-  const transcriptPath = transcriptPathFor(stripped.role, runId);
+  const transcriptPath = opts.transcriptPath ?? transcriptPathFor(stripped.role, runId);
+  const attribution = await resolveDispatchAttribution({ ...opts, cwd: stripped.cwd });
   // #838 lens fix — the JOB label stays `opts.label ?? role`: the driver's
   // events (dispatch-started/completed/failed/slow) and the cap checkpoint's
   // `workstreamIdFromLabel(/^developer\[(.+)\]$/)` parse depend on it. The
@@ -227,6 +229,7 @@ export function dispatchCore(
     work: (signal, hooks) =>
       spawnSpecialist(stripped, {
         runId,
+        transcriptPath,
         signal: opts.signal ? AbortSignal.any([signal, opts.signal]) : signal,
         onProgress: hooks.onProgress,
         onRawEvent: hooks.onRawEvent,
@@ -251,7 +254,7 @@ export function dispatchCore(
         extraArgs: opts.extraArgs,
         processGroup: opts.processGroup,
         workCycleTrust: opts.workCycleTrust,
-        ...dispatchAttribution(opts),
+        ...attribution,
         writeFence: opts.writeFence,
       }),
   });
@@ -351,6 +354,8 @@ export function registerDispatchTools(pi: ExtensionAPI) {
                     }),
                 ...budget,
                 repoRoot,
+                issues: [],
+                cycleId: null,
               }),
             { signal, onRetry: (n) => traceRetry(spec.role, n) },
           ),
@@ -457,6 +462,8 @@ export function registerDispatchTools(pi: ExtensionAPI) {
                         }),
                     ...budget,
                     repoRoot,
+                    issues: [],
+                    cycleId: null,
                   }),
                 { signal, onRetry: (n) => traceRetry(displayLabel, n) },
               ),

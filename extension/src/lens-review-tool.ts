@@ -8,6 +8,7 @@ import { DEFAULT_REVIEW_THRESHOLD } from "./lens-review-format.ts";
 import { renderSummary } from "./lens-review-render.ts";
 import { LENS_REVIEW_DIFF_DESCRIPTION, MAX_LENS_ATTEMPTS, runLensReview } from "./lens-review.ts";
 import { admitLensRound } from "./lens-round-cap.ts";
+import { resolveRepoRoot } from "./repo-root.ts";
 import { resolveHeadSha } from "./review-head-sha.ts";
 import { identityBase } from "./review-ledger-path.ts";
 import { resolveLensReviewThreshold } from "./review-threshold-at-base.ts";
@@ -74,7 +75,7 @@ export function registerLensReviewTool(pi: ExtensionAPI) {
         }),
       ),
     }),
-    async execute(_id, raw) {
+    async execute(_id, raw, _signal, _onUpdate, ctx) {
       const params = raw as {
         diff?: string;
         context?: string;
@@ -85,6 +86,7 @@ export function registerLensReviewTool(pi: ExtensionAPI) {
         full?: boolean;
         pr?: number;
       };
+      const repoRoot = await resolveRepoRoot(ctx?.cwd ?? params.cwd ?? process.cwd());
       const hasDiff = typeof params.diff === "string" && params.diff.length > 0;
       const hasRange = typeof params.base === "string" && typeof params.head === "string";
       if (hasDiff && hasRange) {
@@ -120,7 +122,7 @@ export function registerLensReviewTool(pi: ExtensionAPI) {
           // doctrine, and no doctrine is the shipped default rather than a
           // refusal. A judge or read fault is the same case: the review still
           // runs, at the shipped default, with the fault named on the trace.
-          const reviewCwd = params.cwd ?? process.cwd();
+          const reviewCwd = params.cwd ?? ctx?.cwd ?? process.cwd();
           const threshold = await resolveLensReviewThreshold({
             judge: judgePolicy(reviewCwd, {
               processGroup: true,
@@ -155,6 +157,9 @@ export function registerLensReviewTool(pi: ExtensionAPI) {
             try {
               summary = await runLensReview({
                 ...params,
+                repoRoot,
+                issues: [],
+                cycleId: null,
                 threshold,
                 overrideCap: admission.overrideCap,
                 ledgerKey: admission.key,

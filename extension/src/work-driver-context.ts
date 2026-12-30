@@ -101,6 +101,7 @@ export interface DriverContext extends DriverPublishContextFields {
       repoRoot?: string;
       issues?: number[];
       cycleId?: string | null;
+      transcriptPath?: string;
       onSlow?: OnSlowCallback;
     },
   ) => Promise<DispatchResult>;

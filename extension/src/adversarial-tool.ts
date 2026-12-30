@@ -11,6 +11,7 @@ import { runAdversarialLoop } from "./adversarial.ts";
 import { startJob } from "./async-jobs.ts";
 import { prepareDevelopTree } from "./develop-branch.ts";
 import { assertNotDriverWorktree } from "./dispatch.ts";
+import { resolveRepoRoot } from "./repo-root.ts";
 import { computeRangeDiff } from "./review-diff.ts";
 
 /**
@@ -74,7 +75,7 @@ export function registerAdversarialTool(pi: ExtensionAPI) {
         }),
       ),
     }),
-    async execute(_id, raw) {
+    async execute(_id, raw, _signal, _onUpdate, ctx) {
       const params = raw as {
         diff?: string;
         context: string;
@@ -83,6 +84,7 @@ export function registerAdversarialTool(pi: ExtensionAPI) {
         workCwd?: string;
         reportOnly?: boolean;
       };
+      const repoRoot = await resolveRepoRoot(ctx?.cwd ?? params.workCwd ?? process.cwd());
       // Defence in depth behind the post-spread mint below: the schema has no
       // `toolPath` property, but Pi passes the parsed argument object through
       // as-is, so a caller CAN put one in its raw args. Stripping it from the
@@ -152,6 +154,9 @@ export function registerAdversarialTool(pi: ExtensionAPI) {
               pi,
               fixFence: { callerCwd: process.cwd() },
               ...policy,
+              repoRoot,
+              issues: [],
+              cycleId: null,
               // #3074 — the tool path's reviewer and fix children lead their own
               // process groups (as the lens-review tool already does), so spawn's
               // teardown reaps the tree a reviewer's probe started — including a

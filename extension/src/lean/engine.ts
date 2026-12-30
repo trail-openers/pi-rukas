@@ -112,6 +112,8 @@ export interface RunLeanOpts {
   stepKillGraceMs?: number;
   /** Asked of a finished record, under the lock: `true` drops it and starts fresh (`lean-refusal.ts`). */
   isStale?: (run: LeanRun) => Promise<boolean>;
+  /** Refresh build attribution when the caller explicitly requested a restart. */
+  restart?: boolean;
 }
 
 export interface RunLeanResult {
@@ -360,7 +362,12 @@ export async function runLean(opts: RunLeanOpts): Promise<RunLeanResult> {
     } else {
       // Drive from the DERIVED position, never the snapshot.
       const position = verifiedPosition(file, loaded);
-      run = { ...loaded, state: position.state, counters: position.counters };
+      run = {
+        ...loaded,
+        state: position.state,
+        counters: position.counters,
+        build: opts.restart === true ? readBuildInfo() : (loaded.build ?? readBuildInfo()),
+      };
       const derivedState = position.state;
       if (run.result !== undefined) {
         // A second `/work-lean` on a finished issue. The verbatim return is only for a record
@@ -369,7 +376,6 @@ export async function runLean(opts: RunLeanOpts): Promise<RunLeanResult> {
         if (refusal !== undefined) throw new LeanStateError(refusal);
         return { run, code: run.result.code, state: run.state };
       }
-      run = { ...run, build: run.build ?? readBuildInfo() };
       run = lowerCallerMerge(run, opts.seed?.callerMerge, drive.save);
       run = startedCaller(run, opts.seed);
       if (run.state === "land" && !landEarned(run))

@@ -85,6 +85,9 @@ export async function runLensReviewVerb(
     try {
       summary = await (seams.run ?? runLensReview)({
         cwd,
+        repoRoot: cwd,
+        issues: [],
+        cycleId: null,
         base,
         head,
         since: p.value.get("--since"),

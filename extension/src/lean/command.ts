@@ -245,6 +245,7 @@ export async function runWorkLean(
   const runOpts: RunLeanOpts = {
     repoRoot,
     issue,
+    restart: opts.restart,
     handlers: handlersFor(repoRoot, issue, opts, seed),
     seed: {
       ...seed,

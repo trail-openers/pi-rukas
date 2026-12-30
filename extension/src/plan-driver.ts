@@ -30,6 +30,7 @@ import { confirmVerbatim, heldForReview, settlePlanCache } from "./plan-confirm.
 import { codeIdentifiersIn, mechanicalInventory } from "./plan-draft.ts";
 import { cacheLineage, openRunCache } from "./plan-driver-cache.ts";
 import { cancelledResult } from "./plan-driver-cancel.ts";
+import { planDispatch } from "./plan-driver-dispatch.ts";
 import { assembleFinalBody, proseRefusedHalt } from "./plan-driver-final-body.ts";
 import { gapGateApplies, phase4GapGate } from "./plan-driver-gate.ts";
 import { allAnglesFailedHalt, haltResult, phaseTimer } from "./plan-driver-halt.ts";
@@ -41,11 +42,7 @@ import {
 } from "./plan-driver-phases.ts";
 import { correctiveRedraft } from "./plan-driver-redraft.ts";
 import { buildFinalPlanResult } from "./plan-driver-result.ts";
-import {
-  type PlanDispatchFn,
-  getPlanDispatchOverride,
-  getPlanStatFnOverride,
-} from "./plan-driver-seams.ts";
+import { getPlanDispatchOverride, getPlanStatFnOverride } from "./plan-driver-seams.ts";
 import { validatePhase3Draft } from "./plan-driver-validate.ts";
 import {
   compactedDisclosure,
@@ -53,7 +50,7 @@ import {
   neverClaimDisclosureSection,
   tracePlanRun,
 } from "./plan-dropped-artifact.ts";
-import { loadPlanImages, planImageLinksSection, withPlanImages } from "./plan-images.ts";
+import { loadPlanImages, planImageLinksSection } from "./plan-images.ts";
 import {
   type InvestigationResult,
   PLAN_DISPATCH_TIMEOUT_MS,
@@ -132,7 +129,7 @@ async function runPipelineOn(
   const signal = opts.signal;
   // The source issue's images (plan-images.ts): with every child, links in the body.
   const images = await loadPlanImages();
-  const dispatch = withPlanImages(images, getPlanDispatchOverride() ?? dispatchCore);
+  const dispatch = planDispatch(repoRoot, images, getPlanDispatchOverride() ?? dispatchCore);
   const { descriptor, context, dryRun } = input;
   const type = classifyPlanType(descriptor, input.type);
   const depth = input.depth ?? 0;

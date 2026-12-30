@@ -24,6 +24,7 @@
  */
 import { stat } from "node:fs/promises";
 import path from "node:path";
+import { runWithDispatchContext } from "./dispatch-context.ts";
 import { dispatchCore } from "./dispatch.ts";
 import { execp } from "./exec.ts";
 import { SRC_DIR } from "./extension-dir.ts";
@@ -133,7 +134,10 @@ export async function runResearchPipeline(
   opts: { signal?: AbortSignal } = {},
 ): Promise<ResearchResult> {
   const signal = opts.signal;
-  const dispatch: ResearchDispatchFn = _dispatchOverride ?? dispatchCore;
+  const dispatch: ResearchDispatchFn = (host, spec, opts) =>
+    runWithDispatchContext({ repoRoot, issues: [], cycleId: null }, () =>
+      (_dispatchOverride ?? dispatchCore)(host, spec, opts),
+    );
   const execFn = deps.execFn ?? defaultExec;
   const statFn = deps.statFn ?? (stat as (p: string) => Promise<unknown>);
   const searchFn = deps.vipuneSearchFn ?? vipuneSearch;
