@@ -21,6 +21,7 @@ import { promisify } from "node:util";
 import { execp } from "./exec.ts";
 import { detectMainline } from "./mainline.ts";
 import { planBaseProbeEnabled } from "./plan-base-probe-switch.ts";
+import { sanitiseProbeText } from "./probe-cause.ts";
 import { trace } from "./trace.ts";
 import { runNetGit } from "./work-driver-net-git.ts";
 
@@ -86,9 +87,7 @@ export async function runGitProbe(
 }
 
 function bounded(value: string): string {
-  const chars = Array.from(value.trim());
-  if (chars.length <= MAX_OUTPUT_CHARS) return chars.join("");
-  return `${chars.slice(0, MAX_OUTPUT_CHARS - 1).join("")}…`;
+  return sanitiseProbeText(value, MAX_OUTPUT_CHARS);
 }
 
 function exitLabel(probe: GitProbeResult): string {
@@ -108,11 +107,13 @@ export function describeGitProbe(probe: GitProbeResult): string {
     probe.message && !probe.stderr.trim()
       ? `; error=${JSON.stringify(bounded(probe.message))}`
       : "";
-  return `cwd=${JSON.stringify(probe.cwd)}; git argv=${JSON.stringify(probe.argv)}; exit=${exitLabel(probe)}; stdout=${JSON.stringify(bounded(probe.stdout))}; stderr=${JSON.stringify(bounded(probe.stderr))}${error}`;
+  const cwd = bounded(probe.cwd);
+  const argv = probe.argv.map((arg) => bounded(arg));
+  return `cwd=${JSON.stringify(cwd)}; git argv=${JSON.stringify(argv)}; exit=${exitLabel(probe)}; stdout=${JSON.stringify(bounded(probe.stdout))}; stderr=${JSON.stringify(bounded(probe.stderr))}${error}`;
 }
 
 export function branchNameNotUsable(name: string): string {
-  return `default branch name ${JSON.stringify(name)} is not a usable branch name`;
+  return `default branch name ${JSON.stringify(bounded(name))} is not a usable branch name`;
 }
 
 /** Check only the name syntax; every non-zero exit is a failed probe, not a name verdict. */
@@ -134,10 +135,11 @@ function candidateName(output: string): string {
 
 interface CandidateResult {
   branch?: string;
+  sha?: string;
   problem?: string;
 }
 
-/** A name is usable only when its remote-tracking ref resolves to a commit. */
+/** Validate a name, then fetch and verify its commit before accepting it. */
 async function validateCandidate(
   repoRoot: string,
   output: string,
@@ -146,25 +148,32 @@ async function validateCandidate(
   const branch = candidateName(output);
   const problem = await checkBranchName(repoRoot, branch);
   if (problem) return { problem: `${problem} (${source})` };
-  const ref = `refs/remotes/origin/${branch}^{commit}`;
-  const resolved = await runGitProbe(repoRoot, ["rev-parse", "--verify", ref]);
-  if (resolved.code === 0 && resolved.stdout.trim()) return { branch };
-  return {
-    problem: `origin/${branch} does not resolve to a commit (${describeGitProbe(resolved)})`,
-  };
+  const fetched = await fetchBase(repoRoot, branch);
+  if (fetched.sha) return { branch, sha: fetched.sha };
+  return { problem: `${fetched.reason ?? "base fetch failed"} (${source})` };
 }
 
 export interface PlanBaseBranch {
   branch?: string;
+  sha?: string;
   fallback?: string;
 }
 
 /** Try symbolic-ref, rev-parse, then the shared mainline resolver, in that order. */
 export async function resolvePlanBaseBranch(repoRoot: string): Promise<PlanBaseBranch> {
   const failures: string[] = [];
-  const tryCandidate = async (output: string, source: string): Promise<string | undefined> => {
-    const result = await validateCandidate(repoRoot, output, source);
-    if (result.branch) return result.branch;
+  const attempts = new Map<string, CandidateResult>();
+  const tryCandidate = async (
+    output: string,
+    source: string,
+  ): Promise<CandidateResult | undefined> => {
+    const branch = candidateName(output);
+    let result = attempts.get(branch);
+    if (!result) {
+      result = await validateCandidate(repoRoot, output, source);
+      attempts.set(branch, result);
+    }
+    if (result.branch && result.sha) return result;
     failures.push(`${source}: ${result.problem ?? "no usable branch name"}`);
     return undefined;
   };
@@ -176,8 +185,8 @@ export async function resolvePlanBaseBranch(repoRoot: string): Promise<PlanBaseB
   ]);
   const symbolicName = candidateName(symbolic.stdout);
   if (symbolic.code === 0 && symbolicName) {
-    const branch = await tryCandidate(symbolic.stdout, describeGitProbe(symbolic));
-    if (branch) return { branch };
+    const candidate = await tryCandidate(symbolic.stdout, describeGitProbe(symbolic));
+    if (candidate) return candidate;
   } else {
     failures.push(
       `symbolic-ref ${symbolic.code === 0 ? "returned an empty name" : "failed"} (${describeGitProbe(symbolic)})`,
@@ -187,8 +196,8 @@ export async function resolvePlanBaseBranch(repoRoot: string): Promise<PlanBaseB
   const abbreviated = await runGitProbe(repoRoot, ["rev-parse", "--abbrev-ref", "origin/HEAD"]);
   const abbreviatedName = candidateName(abbreviated.stdout);
   if (abbreviated.code === 0 && abbreviatedName) {
-    const branch = await tryCandidate(abbreviated.stdout, describeGitProbe(abbreviated));
-    if (branch) return { branch };
+    const candidate = await tryCandidate(abbreviated.stdout, describeGitProbe(abbreviated));
+    if (candidate) return candidate;
   } else {
     failures.push(
       `rev-parse --abbrev-ref ${abbreviated.code === 0 ? "returned an empty name" : "failed"} (${describeGitProbe(abbreviated)})`,
@@ -202,14 +211,14 @@ export async function resolvePlanBaseBranch(repoRoot: string): Promise<PlanBaseB
     mainline = { ok: false, reason: bounded(err instanceof Error ? err.message : String(err)) };
   }
   if (mainline.ok) {
-    const branch = await tryCandidate(mainline.branch, "shared mainline resolver");
-    if (branch) return { branch };
+    const candidate = await tryCandidate(mainline.branch, "shared mainline resolver");
+    if (candidate) return candidate;
   } else {
-    failures.push(`detectMainline: ${mainline.reason}`);
+    failures.push(`detectMainline: ${bounded(mainline.reason)}`);
   }
 
   return {
-    fallback: `could not resolve origin/<default> (cwd=${JSON.stringify(repoRoot)}): ${failures.join("; ") || "no candidate returned a name"}`,
+    fallback: `could not resolve origin/<default> (cwd=${JSON.stringify(bounded(repoRoot))}): ${failures.join("; ") || "no candidate returned a name"}`,
   };
 }
 
@@ -252,7 +261,40 @@ function failureDetail(err: unknown): string {
     const probe = (err as { probe?: GitProbeResult }).probe;
     if (probe) return describeGitProbe(probe);
   }
-  return firstLine(err);
+  return planBaseProbeEnabled() ? bounded(firstLine(err)) : firstLine(err);
+}
+
+function branchLabel(branch: string): string {
+  return planBaseProbeEnabled() ? bounded(branch) : branch;
+}
+
+/** Fetch first, then verify the remote-tracking commit; either can recreate a missing ref. */
+async function fetchBase(
+  repoRoot: string,
+  branch: string,
+): Promise<{ sha?: string; reason?: string }> {
+  try {
+    // Keep this fetch's existing 120 s bound; runNetGit's default is 300 s.
+    await runNetGit(execp, "git", {
+      cwd: repoRoot,
+      argv: ["fetch", "--quiet", "origin", "--end-of-options", branch],
+      timeoutMs: 120_000,
+    });
+  } catch (err) {
+    return { reason: `fetch origin ${branchLabel(branch)} failed (${failureDetail(err)})` };
+  }
+  try {
+    const sha = await git(
+      repoRoot,
+      ["rev-parse", "--verify", `refs/remotes/origin/${branch}^{commit}`],
+      10_000,
+    );
+    return { sha };
+  } catch (err) {
+    return {
+      reason: `origin/${branchLabel(branch)} does not resolve after the fetch (${failureDetail(err)})`,
+    };
+  }
 }
 
 /**
@@ -359,16 +401,17 @@ export async function openPlanBase(repoRoot: string): Promise<PlanBase> {
   // PI_ENSEMBLE_PLAN_CACHE=0 (verify-loop): no origin lookup, no fetch, no tree.
   if (process.env.PI_ENSEMBLE_PLAN_CACHE === "0") return local();
 
-  let branch: string;
+  let sha: string;
   if (planBaseProbeEnabled()) {
     const resolved = await resolvePlanBaseBranch(repoRoot);
-    if (!resolved.branch) {
+    if (!resolved.branch || !resolved.sha) {
       const reason = resolved.fallback ?? "could not resolve origin/<default>";
       trace(`plan-base-tree: ${reason} — reading the checkout`);
       return local(reason);
     }
-    branch = resolved.branch;
+    sha = resolved.sha;
   } else {
+    let branch: string;
     try {
       const ref = await git(
         repoRoot,
@@ -388,32 +431,12 @@ export async function openPlanBase(repoRoot: string): Promise<PlanBase> {
       trace(`plan-base-tree: ${problem} — reading the checkout`);
       return local(problem);
     }
-  }
-
-  try {
-    // Keep this fetch's existing 120 s bound; runNetGit's default is 300 s.
-    await runNetGit(execp, "git", {
-      cwd: repoRoot,
-      argv: ["fetch", "--quiet", "origin", "--end-of-options", branch],
-      timeoutMs: 120_000,
-    });
-  } catch (err) {
-    const reason = `fetch origin ${branch} failed (${failureDetail(err)})`;
-    trace(`plan-base-tree: ${reason} — reading the checkout`);
-    return local(reason);
-  }
-
-  let sha: string;
-  try {
-    sha = await git(
-      repoRoot,
-      ["rev-parse", "--verify", `refs/remotes/origin/${branch}^{commit}`],
-      10_000,
-    );
-  } catch (err) {
-    const reason = `origin/${branch} does not resolve after the fetch (${failureDetail(err)})`;
-    trace(`plan-base-tree: ${reason} — reading the checkout`);
-    return local(reason);
+    const fetched = await fetchBase(repoRoot, branch);
+    if (fetched.reason !== undefined) {
+      trace(`plan-base-tree: ${fetched.reason} — reading the checkout`);
+      return local(fetched.reason);
+    }
+    sha = fetched.sha ?? "";
   }
 
   let dir = "";
