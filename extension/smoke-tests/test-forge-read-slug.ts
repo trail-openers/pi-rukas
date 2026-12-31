@@ -20,6 +20,7 @@ import { forgeReadMac, newForgeReadNonce, newForgeReadSecret } from "../src/forg
 import { bindForgeReadSocket } from "../src/forge-read-broker.ts";
 import { resolveForgeReadTarget } from "../src/forge-read-target.ts";
 import { parseForgeReadRequest, validateForgeRead } from "../src/forge-read-tool.ts";
+import { runWithSessionRepoRoot } from "../src/session-repo-root.ts";
 import { planChildPermissions } from "../src/spawn-permission.ts";
 import { assert, check, forgeExitCode } from "./lib/forge-harness.ts";
 import { GH_ISSUE, GH_REPO } from "./forge-fixtures.ts";
@@ -200,7 +201,7 @@ await check("the child tool forwards the slug from a scratch cwd", async () => {
   }
 });
 
-await check("the spawn plan supplies the session root for a scratch-cwd slug", async () => {
+await check("the spawn plan inherits the parent session root for a scratch-cwd slug", async () => {
   calls.length = 0;
   const fakeBin = mkdtempSync(path.join(root, "fake-gh-"));
   const ghLog = path.join(fakeBin, "cwd.log");
@@ -211,12 +212,13 @@ await check("the spawn plan supplies the session root for a scratch-cwd slug", a
     { mode: 0o755 },
   );
   chmodSync(path.join(fakeBin, "gh"), 0o755);
-  const plan = planChildPermissions({
-    runId: "forge-read-slug-session",
-    role: "developer",
-    cwd: scratch,
-    sessionRepoRoot: session,
-  });
+  const plan = runWithSessionRepoRoot(session, () =>
+    planChildPermissions({
+      runId: "forge-read-slug-session",
+      role: "developer",
+      cwd: scratch,
+    }),
+  );
   await plan.ready;
   try {
     let tool:

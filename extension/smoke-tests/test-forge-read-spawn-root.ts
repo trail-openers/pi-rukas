@@ -1,0 +1,102 @@
+#!/usr/bin/env bun
+/**
+ * Direct specialist spawn paths must carry the parent session root into the
+ * forge-read permission plan. The child cwd can be a scratch directory; it is
+ * not a substitute for the session repository.
+ */
+
+import { mock } from "bun:test";
+import type { SpawnOptions } from "../src/pi-event-shapes.ts";
+import { BUNDLED_SKILL_DIR, LENS_ROSTER } from "../src/lens-roster.ts";
+import { runWithSessionRepoRoot } from "../src/session-repo-root.ts";
+import type { DispatchResult, DispatchSpec } from "../src/types.ts";
+import { assert, check, forgeExitCode } from "./lib/forge-harness.ts";
+
+const spawnCalls: Array<{ spec: DispatchSpec; opts: SpawnOptions }> = [];
+
+mock.module(new URL("../src/spawn.ts", import.meta.url).href, () => ({
+  makeRunId: () => "forge-read-spawn-root",
+  spawnSpecialist: async (spec: DispatchSpec, opts: SpawnOptions): Promise<DispatchResult> => {
+    spawnCalls.push({ spec, opts });
+    return {
+      role: spec.role,
+      ok: true,
+      text: "",
+      toolUses: [],
+      ms: 1,
+      exitCode: 0,
+    };
+  },
+}));
+
+const realDeck = await import("../src/dispatch-deck.ts");
+mock.module(new URL("../src/dispatch-deck.ts", import.meta.url).href, () => ({
+  ...realDeck,
+  startEntry: () => {},
+  updateEntry: () => {},
+  clearEntry: () => {},
+  startBatchEntry: () => {},
+  updateBatchProgress: () => {},
+  clearBatchEntry: () => {},
+}));
+
+const session = "/parent/session";
+const scratch = "/tmp/forge-read-spawn-root-scratch";
+
+await check("the lens child forwards the parent session root", async () => {
+  spawnCalls.length = 0;
+  const { runLensChild } = await import("../src/lens-review-child.ts");
+  const lens = LENS_ROSTER.find((entry) => entry.error === undefined);
+  assert(lens !== undefined, "a bundled lens is available");
+  await runLensChild({
+    lens,
+    runId: "lens-root",
+    skillsDir: BUNDLED_SKILL_DIR,
+    context: "",
+    roster: LENS_ROSTER,
+    opts: {
+      diff: "diff --git a/a.ts b/a.ts\n+hello",
+      cwd: scratch,
+      ...{ sessionRepoRoot: session },
+    },
+    bumpBatch: () => {},
+  });
+  assert(
+    spawnCalls[0]?.opts.sessionRepoRoot === session,
+    `the lens spawn received ${String(spawnCalls[0]?.opts.sessionRepoRoot)}`,
+  );
+});
+
+await check("the adversarial phase forwards the parent session root", async () => {
+  spawnCalls.length = 0;
+  const { makeRunPhase } = await import("../src/adversarial-phase.ts");
+  const phase = makeRunPhase({
+    runId: "adversarial-root",
+    signal: new AbortController().signal,
+    orchestratorJobId: "job-root",
+    ...{ sessionRepoRoot: session },
+  });
+  await phase("adversarial-developer", "root", "review", scratch);
+  assert(
+    spawnCalls[0]?.opts.sessionRepoRoot === session,
+    `the adversarial spawn received ${String(spawnCalls[0]?.opts.sessionRepoRoot)}`,
+  );
+});
+
+await check("driver dispatch inherits the parent session root", async () => {
+  spawnCalls.length = 0;
+  const { dispatchCore } = await import("../src/dispatch.ts");
+  await runWithSessionRepoRoot(session, () =>
+    dispatchCore(
+      { sendUserMessage: () => {} },
+      { role: "explore", prompt: "read", cwd: scratch },
+      {},
+    ),
+  );
+  assert(
+    spawnCalls[0]?.opts.sessionRepoRoot === session,
+    `the driver spawn received ${String(spawnCalls[0]?.opts.sessionRepoRoot)}`,
+  );
+});
+
+await forgeExitCode("direct specialist spawns preserve the parent session root");

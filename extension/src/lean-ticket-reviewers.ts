@@ -137,6 +137,7 @@ async function adversarialReviewer(
           base: o.base,
           head: o.head,
           workCwd: scratch,
+          sessionRepoRoot: o.ledgerCwd,
           branch: o.branch,
           issueBody: o.issueBody,
           reviewCriteria: o.criteria === "" ? undefined : reviewData(o.criteria),
@@ -190,6 +191,7 @@ async function lensReviewer(
     try {
       const summary = await runLensReview({
         cwd: scratch,
+        sessionRepoRoot: o.ledgerCwd,
         ledgerCwd: o.ledgerCwd,
         base: o.base,
         head: o.head,

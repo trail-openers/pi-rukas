@@ -98,6 +98,7 @@ export interface DriverContext extends DriverPublishContextFields {
       /** #1024 — the cycle's abort, and whether the child leads its own group. */
       signal?: AbortSignal;
       processGroup?: boolean;
+      sessionRepoRoot?: string;
       onSlow?: OnSlowCallback;
     },
   ) => Promise<DispatchResult>;

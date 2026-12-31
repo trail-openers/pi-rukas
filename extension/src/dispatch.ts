@@ -14,6 +14,7 @@ import { type RetryNotice, withProviderBackoff } from "./dispatch-retry.ts";
 import { type SteerSource, steerChild } from "./dispatch-steer.ts";
 import { excludeToolsFor } from "./role-tools.ts";
 import { ROLE_NAMES } from "./roles.ts";
+import { currentSessionRepoRoot } from "./session-repo-root.ts";
 import type { OnSlowCallback } from "./slow-notice.ts";
 import { transcriptPathFor } from "./spawn-support.ts";
 import { makeRunId, spawnSpecialist } from "./spawn.ts";
@@ -169,6 +170,8 @@ export function dispatchCore(
     processGroup?: boolean;
     /** #1666 — whether this child belongs to a headless /work cycle (see SpawnOptions). */
     workCycleTrust?: boolean;
+    /** Parent session repository used for forge_read slug resolution. */
+    sessionRepoRoot?: string;
   } = {},
 ): Promise<DispatchResult> {
   const stripped = stripModelOverride(spec);
@@ -221,6 +224,7 @@ export function dispatchCore(
     onSlow,
     work: (signal, hooks) =>
       spawnSpecialist(stripped, {
+        sessionRepoRoot: opts.sessionRepoRoot ?? currentSessionRepoRoot(),
         signal: opts.signal ? AbortSignal.any([signal, opts.signal]) : signal,
         onProgress: hooks.onProgress,
         onRawEvent: hooks.onRawEvent,

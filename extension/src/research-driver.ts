@@ -77,6 +77,7 @@ import {
   pinnedCommit,
   verifyClaims,
 } from "./research-verify.ts";
+import { runWithSessionRepoRoot } from "./session-repo-root.ts";
 import { trace } from "./trace.ts";
 import { vipuneSearch } from "./vipune.ts";
 import type { DriverHost } from "./work-driver-host.ts";
@@ -133,7 +134,9 @@ export async function runResearchPipeline(
   opts: { signal?: AbortSignal } = {},
 ): Promise<ResearchResult> {
   const signal = opts.signal;
-  const dispatch: ResearchDispatchFn = _dispatchOverride ?? dispatchCore;
+  const baseDispatch = _dispatchOverride ?? dispatchCore;
+  const dispatch: ResearchDispatchFn = (pi, spec, opts) =>
+    runWithSessionRepoRoot(repoRoot, () => baseDispatch(pi, spec, opts));
   const execFn = deps.execFn ?? defaultExec;
   const statFn = deps.statFn ?? (stat as (p: string) => Promise<unknown>);
   const searchFn = deps.vipuneSearchFn ?? vipuneSearch;

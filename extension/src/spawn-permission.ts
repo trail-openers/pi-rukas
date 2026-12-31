@@ -46,6 +46,7 @@ import { type ForgeReadBrokerHandle, bindForgeReadSocket } from "./forge-read-br
 import { forgeReadRefusalText } from "./forge-read-refusal.ts";
 import { type BrokerHandle, startBroker } from "./permission-broker.ts";
 import { isParentInTrustMode, makeBrokerDeps } from "./permission-guard.ts";
+import { currentSessionRepoRoot } from "./session-repo-root.ts";
 import { trace } from "./trace.ts";
 import { strictOptIn, workCycleTrustEnabled } from "./work-cycle-trust.ts";
 
@@ -167,6 +168,11 @@ function isDirectoryAndEmpty(dir: string): boolean {
   }
 }
 
+/** Resolve the parent root for a spawn without confusing it with the child cwd. */
+export function spawnRepoRoot(opts: { sessionRepoRoot?: string }): string | undefined {
+  return opts.sessionRepoRoot ?? currentSessionRepoRoot();
+}
+
 /**
  * Start the per-child forge-read broker. Never rejects: a broker that cannot
  * bind is a normal, survivable outcome — the child simply has no forge reads —
@@ -237,8 +243,9 @@ function startForgeBroker(
     if (forge.configDir) removeTree(forge.configDir);
   };
   const out: { dir?: string } = {};
+  const parentSessionRepoRoot = spawnRepoRoot({ sessionRepoRoot });
   const bind = bindForgeReadSocket(cwd, {
-    ...(sessionRepoRoot === undefined ? {} : { sessionRepoRoot }),
+    ...(parentSessionRepoRoot === undefined ? {} : { sessionRepoRoot: parentSessionRepoRoot }),
   })
     .then(async (bound) => {
       // Late success: `stop()` already ran (an abort or a timeout took the

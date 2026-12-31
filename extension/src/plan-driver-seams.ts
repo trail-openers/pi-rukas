@@ -4,7 +4,8 @@
  * overrides through the getters; tests set them via the re-exported setters.
  */
 
-import type { dispatchCore } from "./dispatch.ts";
+import { dispatchCore } from "./dispatch.ts";
+import { runWithSessionRepoRoot } from "./session-repo-root.ts";
 
 // The dispatch seam, injectable for tests (ESM namespaces are not mutable
 // in Bun — the FsOps-style DI the agents-md core uses too).
@@ -27,6 +28,12 @@ export function setPlanStatFn(fn: ((p: string) => Promise<unknown>) | null): voi
 /** Read the dispatch stub set for the current run (plan-driver). */
 export function getPlanDispatchOverride(): PlanDispatchFn | null {
   return _dispatchOverride;
+}
+
+/** Bind the plan's dispatch tree to its session repository. */
+export function planDispatchFor(repoRoot: string): PlanDispatchFn {
+  const base = getPlanDispatchOverride() ?? dispatchCore;
+  return (pi, spec, opts) => runWithSessionRepoRoot(repoRoot, () => base(pi, spec, opts));
 }
 
 /** Read the stat stub set for the current run (plan-driver). */

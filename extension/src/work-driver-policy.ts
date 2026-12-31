@@ -391,6 +391,7 @@ export function judgePolicy(
       { role: "explore", prompt, cwd: repoRoot },
       {
         runId: makeRunId(),
+        sessionRepoRoot: repoRoot,
         tag: "policy-judge",
         extraArgs,
         timeoutMs: POLICY_JUDGE_TIMEOUT_MS,

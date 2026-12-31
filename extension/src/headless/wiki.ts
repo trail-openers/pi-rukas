@@ -123,6 +123,7 @@ export async function runWikiVerb(
     result = await (seams.spawn ?? spawnSpecialist)(
       { role: "developer", prompt: wikiPrompt(ctx.repoRoot, raw, out, full), cwd: ctx.repoRoot },
       {
+        sessionRepoRoot: ctx.repoRoot,
         writeFence: { root: out, repo: ctx.repoRoot, scratch },
         processGroup: true,
         ...cycleChildOpts({ headless: true }),
