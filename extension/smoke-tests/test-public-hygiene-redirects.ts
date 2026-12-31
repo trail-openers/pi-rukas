@@ -31,6 +31,8 @@ const redirects = [
 	"1>&2",
 	"&>file",
 	"2> file",
+	"<< input",
+	"<<input",
 	"> out",
 	"2>& 1",
 	"&> file",
@@ -70,6 +72,8 @@ for (const redirect of redirects) {
 for (const redirect of [
 	"<<< input",
 	"<<<input",
+	"<< input",
+	"<<input",
 	">> out.log",
 	">& 2",
 	"<in.txt",
@@ -131,6 +135,27 @@ assert(
 	JSON.stringify(sources(pushCommand(`origin "'>out'"`))) === JSON.stringify(["'>out'"]),
 	"quote characters inside a quoted literal are preserved",
 );
+assert(
+	JSON.stringify(sources(pushCommand(`origin ""2>/dev/null`))) === JSON.stringify(["2"]),
+	"an empty quoted prefix does not turn a literal numeric ref into a file descriptor",
+);
+
+// env -S splits its payload into argv; it does not give that payload to a shell.
+// Redirect-shaped payload words therefore remain literal git arguments.
+for (const flag of ["-S", "--split-string"]) {
+	for (const source of [">out", "2>&1"]) {
+		const command = `env ${flag} '${pushCommand(`origin ${source}`)}'`;
+		assert(
+			JSON.stringify(sources(command)) === JSON.stringify([source]),
+			`${flag}: a redirect-shaped payload word stays a literal refspec`,
+		);
+	}
+	assert(
+		JSON.stringify(refspecs(`env ${flag} '${pushCommand("origin -o >out main")}'`)) ===
+			JSON.stringify(["main"]),
+		`${flag}: a literal redirect-shaped option value is not removed`,
+	);
+}
 
 // A redirect target is not adopted as the push destination.
 assert(
@@ -240,17 +265,19 @@ for (const redirect of redirects) {
 		`${redirect}: a clean push has the same verdict as without the redirect`,
 	);
 }
-for (const redirect of ["2>&1", "2> file"]) {
-	const wrapped = `env -S '${clean}' ${redirect}`;
-	assert(
-		JSON.stringify(splitPushWords(wrapped, PUSH)) ===
-			JSON.stringify(expectedCleanWords),
-		`${redirect}: an env -S tail redirect is not a refspec`,
-	);
-	assert(
-		(await inspect(wrapped)) === undefined,
-		`${redirect}: a clean env -S push passes`,
-	);
+for (const flag of ["-S", "--split-string"]) {
+	for (const redirect of ["2>&1", "2> file"]) {
+		const wrapped = `env ${flag} '${clean}' ${redirect}`;
+		assert(
+			JSON.stringify(splitPushWords(wrapped, PUSH)) ===
+				JSON.stringify(expectedCleanWords),
+			`${flag} ${redirect}: an env tail redirect is not a refspec`,
+		);
+		assert(
+			(await inspect(wrapped)) === undefined,
+			`${flag} ${redirect}: a clean env push passes`,
+		);
+	}
 }
 for (const source of [">out", "2>&1"]) {
 	const quoted = pushCommand(`origin '${source}'`);
@@ -293,8 +320,40 @@ for (const redirect of redirects) {
 		`${redirect}: the refusal is unchanged`,
 	);
 }
+for (const flag of ["-S", "--split-string"]) {
+	const wrapped = `env ${flag} '${pushCommand("origin -o >out redirect-dirty")}'`;
+	const hit = await inspect(wrapped);
+	assert(
+		hit?.verdict.kind === "denylist",
+		`${flag}: a literal redirect-shaped option value does not hide the dirty ref`,
+	);
+}
 await git("branch", "-D", "redirect-dirty");
 await reset();
+
+// These are real, dirty refs whose names look like shell redirects. env -S
+// passes the payload as argv, and an empty quoted prefix does not make a shell
+// file-descriptor redirect, so each push must scan its named ref.
+const literalCases = [
+	{ source: ">out", command: `env -S '${pushCommand("origin >out")}'` },
+	{ source: "2>&1", command: `env --split-string '${pushCommand("origin 2>&1")}'` },
+	{ source: "2", command: pushCommand(`origin ""2>/dev/null`) },
+];
+for (const { source, command } of literalCases) {
+	await commitOn(
+		source,
+		"redirect-literal.txt",
+		`host = ${TERM}\n`,
+		"chore: literal redirect ref fixture",
+	);
+	const hit = await inspect(command);
+	assert(
+		hit?.verdict.kind === "denylist",
+		`${source}: the guard scans the literal pushed ref instead of HEAD`,
+	);
+	await git("branch", "-D", source);
+	await reset();
+}
 
 const missing = "no-such-redirect-source";
 const missingCommand = pushCommand(`origin ${missing}`);

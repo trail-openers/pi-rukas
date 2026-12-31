@@ -1,12 +1,59 @@
 /** Shell redirect recognition shared by the command segmenter and push readers. */
 export const REDIRECT = /^(?:\d*[<>]|&>)/;
 /** An operator-only redirect whose target is the next shell word. */
-export const REDIRECT_OPERATOR_ONLY = /^(?:\d*[<>][>&|]?|&>>?)$/;
-/** Push readers also consume here-doc and here-string operators with a separate target. */
-export const PUSH_REDIRECT_OPERATOR_ONLY = /^(?:\d*(?:<<<|<<-|<<|[<>][>&|]?)|&>>?)$/;
+export const REDIRECT_OPERATOR_ONLY = /^(?:\d*(?:<<<|<<-|<<|[<>][>&|]?)|&>>?)$/;
+/** Push readers use the same operator grammar, including here-doc delimiters. */
+export const PUSH_REDIRECT_OPERATOR_ONLY = REDIRECT_OPERATOR_ONLY;
 
 /** Shell-quote one word, so re-tokenising sees the same word. */
 export const quoteWord = (word: string): string => `'${word.replace(/'/g, "'\\''")}'`;
+
+/**
+ * Split an env -S payload into argv without giving it shell redirect syntax.
+ * Quotes and backslashes still group words; every other character is data.
+ */
+export function splitEnvPayload(payload: string): string[] {
+  const words: string[] = [];
+  let word = "";
+  let inWord = false;
+  let quote: '"' | "'" | null = null;
+  const endWord = (): void => {
+    if (inWord) words.push(word);
+    word = "";
+    inWord = false;
+  };
+  for (let i = 0; i < payload.length; i++) {
+    const ch = payload[i] ?? "";
+    if (quote === "'") {
+      if (ch === "'") quote = null;
+      else word += ch;
+      continue;
+    }
+    if (quote === '"') {
+      if (ch === '"') quote = null;
+      else if (ch === "\\" && i + 1 < payload.length) {
+        const next = payload[++i] ?? "";
+        if (next !== "\n") word += next;
+      } else word += ch;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      inWord = true;
+    } else if (ch === "\\" && i + 1 < payload.length) {
+      const next = payload[++i] ?? "";
+      if (next !== "\n") word += next;
+      inWord = true;
+    } else if (/\s/.test(ch)) {
+      endWord();
+    } else {
+      word += ch;
+      inWord = true;
+    }
+  }
+  endWord();
+  return words;
+}
 
 /** Internal marker for a redirect-shaped word that was quoted as a literal. */
 const LITERAL_REDIRECT = "\0";
@@ -82,13 +129,25 @@ export function quotePushOperands(words: readonly string[]): string[] {
   return withoutRedirects(words).map(quoteWord);
 }
 
+/** Quote an env payload as literal argv, then append its outer shell operands. */
+export function quoteEnvOperands(payload: string, tail: readonly string[]): string[] {
+  const payloadWords = splitEnvPayload(payload).map((word) =>
+    quoteWord(REDIRECT.test(word) ? `${LITERAL_REDIRECT}${word}` : word),
+  );
+  return [...payloadWords, ...quotePushOperands(tail)];
+}
+
 /**
  * Separate literal text from an unquoted redirect in one tokenised word.
  * `quoted` is the per-character quote state from the shell segmenter. A fully
  * quoted redirect-shaped word gets an internal literal marker; a mixed word
  * keeps its literal prefix and returns the redirect suffix separately.
  */
-export function redirectWordParts(word: string, quoted: readonly boolean[]): string[] {
+export function redirectWordParts(
+  word: string,
+  quoted: readonly boolean[],
+  quoteCounts: readonly number[] = [],
+): string[] {
   let angle = -1;
   for (let i = 0; i < word.length; i++) {
     if ((word[i] === "<" || word[i] === ">") && quoted[i] === false) {
@@ -112,7 +171,10 @@ export function redirectWordParts(word: string, quoted: readonly boolean[]): str
   const beforeAmp = amp ? prefix.slice(0, -1) : prefix;
   const beforeAmpQuoted = amp ? prefixQuoted.slice(0, -1) : prefixQuoted;
   const descriptor =
-    beforeAmp !== "" && beforeAmpQuoted.every((isQuoted) => !isQuoted) && /^\d+$/.test(beforeAmp);
+    beforeAmp !== "" &&
+    (quoteCounts[angle] ?? 0) === 0 &&
+    beforeAmpQuoted.every((isQuoted) => !isQuoted) &&
+    /^\d+$/.test(beforeAmp);
   const start = amp ? (descriptor ? 0 : angle - 1) : descriptor ? 0 : angle;
   const literal = word.slice(0, start);
   const redirect = word.slice(start);

@@ -19,7 +19,7 @@
  */
 
 import { simpleCommands, unwrap } from "./bash-destructive-write.ts";
-import { quotePushOperands, withoutRedirects } from "./bash-redirects.ts";
+import { quoteEnvOperands, withoutRedirects } from "./bash-redirects.ts";
 import { commandPrefixLength } from "./public-hygiene-prefix.ts";
 
 /**
@@ -60,8 +60,13 @@ export function publishCommandLines(command: string, preserveRedirectQuotes = fa
       continue;
     }
     const [payload = "", ...tail] = split;
-    const operands = preserveRedirectQuotes ? quotePushOperands(tail) : tail.map(quoteWord);
-    lines.push(...publishCommandLines([payload, ...operands].join(" "), preserveRedirectQuotes));
+    if (preserveRedirectQuotes) {
+      // env -S splits its payload into argv; it does not invoke a shell. Quote
+      // each payload word so redirect-shaped text survives as a literal operand.
+      lines.push(...publishCommandLines(quoteEnvOperands(payload, tail).join(" "), true));
+    } else {
+      lines.push(...publishCommandLines([payload, ...tail.map(quoteWord)].join(" ")));
+    }
   }
   return lines;
 }

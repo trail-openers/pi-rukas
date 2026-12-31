@@ -123,20 +123,27 @@ export function simpleCommands(src: string, preserveRedirectQuotes = false): str
   let word = "";
   let inWord = false;
   let quoted: boolean[] = [];
+  let quoteCounts: number[] = [];
+  let quoteCount = 0;
   let quote: '"' | "'" | null = null;
   // Open substitutions: the quoting to restore and the character that closes it.
   const subst: Array<{ restore: '"' | null; closer: ")" | "`" }> = [];
   const append = (ch: string, isQuoted: boolean): void => {
     word += ch;
-    if (preserveRedirectQuotes) quoted.push(isQuoted);
+    if (preserveRedirectQuotes) {
+      quoted.push(isQuoted);
+      quoteCounts.push(quoteCount);
+    }
   };
   const endWord = (): void => {
     if (inWord) {
-      if (preserveRedirectQuotes) words.push(...redirectWordParts(word, quoted));
+      if (preserveRedirectQuotes) words.push(...redirectWordParts(word, quoted, quoteCounts));
       else words.push(word);
     }
     word = "";
     quoted = [];
+    quoteCounts = [];
+    quoteCount = 0;
     inWord = false;
   };
   const endCmd = (): void => {
@@ -147,8 +154,10 @@ export function simpleCommands(src: string, preserveRedirectQuotes = false): str
   for (let i = 0; i < src.length; i++) {
     const ch = src[i] ?? "";
     if (quote === "'") {
-      if (ch === "'") quote = null;
-      else append(ch, true);
+      if (ch === "'") {
+        quote = null;
+        if (preserveRedirectQuotes) quoteCount++;
+      } else append(ch, true);
       continue;
     }
     const top = subst[subst.length - 1];
@@ -168,8 +177,10 @@ export function simpleCommands(src: string, preserveRedirectQuotes = false): str
       continue;
     }
     if (quote === '"') {
-      if (ch === '"') quote = null;
-      else if (ch === "\\" && src[i + 1] === "\n") i++;
+      if (ch === '"') {
+        quote = null;
+        if (preserveRedirectQuotes) quoteCount++;
+      } else if (ch === "\\" && src[i + 1] === "\n") i++;
       else if (ch === "\\" && i + 1 < src.length) append(src[++i] ?? "", true);
       else append(ch, true);
       continue;
@@ -177,6 +188,7 @@ export function simpleCommands(src: string, preserveRedirectQuotes = false): str
     if (ch === "'" || ch === '"') {
       quote = ch;
       inWord = true;
+      if (preserveRedirectQuotes) quoteCount++;
       continue;
     }
     // A backslash-newline is a line continuation: the shell removes both characters.

@@ -26,7 +26,7 @@
 
 import path from "node:path";
 import { simpleCommands, unwrap } from "./bash-destructive-write.ts";
-import { literalWord, quotePushOperands, withoutRedirects } from "./bash-redirects.ts";
+import { literalWord, quoteEnvOperands, withoutRedirects } from "./bash-redirects.ts";
 import { parseRemoteUrl } from "./forge-detect.ts";
 import { COMMIT_TREE_VERB } from "./public-hygiene-plumbing.ts";
 import { commandPrefixLength } from "./public-hygiene-prefix.ts";
@@ -438,7 +438,7 @@ export async function resolveCommandTarget(
     const inner =
       split === undefined
         ? [argv]
-        : simpleCommands([split[0] ?? "", ...quotePushOperands(split.slice(1))].join(" "), true);
+        : simpleCommands(quoteEnvOperands(split[0] ?? "", split.slice(1)).join(" "), true);
     for (const words0 of inner) {
       if (words0.length === 0) continue;
       const noun = ghNoun(words0);
