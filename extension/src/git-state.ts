@@ -230,8 +230,10 @@ async function unpushedClause(run: GitRunner, cwd: string): Promise<string> {
         ? `${ahead} commit(s) not on ${quoteName(ownRef, MAX_REF_BYTES)}`
         : `pushed to ${quoteName(ownRef, MAX_REF_BYTES)}`;
   } else {
-    const local = countOf(await run(["rev-list", "--count", "HEAD", "--not", "--remotes"], cwd));
-    clause = `${local} commit(s) not on ${quoteName(ownRef, MAX_REF_BYTES)}`;
+    // With no own ref there is no remote ancestry to exclude. An all-remotes
+    // count would mislabel commits pushed to another branch as present here.
+    const missing = countOf(await run(["rev-list", "--count", "HEAD"], cwd));
+    clause = `${missing} commit(s) not on ${quoteName(ownRef, MAX_REF_BYTES)}`;
   }
   if (upstream !== undefined && (upstream.remote !== remote || upstream.name !== ownRef)) {
     clause += `; upstream is ${quoteName(upstream.name, MAX_REF_BYTES)}, not ${quoteName(ownRef, MAX_REF_BYTES)}`;
@@ -346,5 +348,7 @@ export async function gitStateLine(
     return await Promise.race([reportLine(cwd, run), deadline]);
   } finally {
     clearTimeout(timer);
+    // A report error can return before the other fan-out probes finish.
+    ctl.abort();
   }
 }

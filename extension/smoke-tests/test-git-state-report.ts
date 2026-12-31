@@ -125,7 +125,7 @@ function mkRepo(withCommit = true): string {
   const upstreamRef = "origin/main";
   const atMain = await gitStateLine(dir);
   assert(
-    atMain.includes(`0 commit(s) not on ${JSON.stringify(ownRef)}`),
+    atMain.includes(`1 commit(s) not on ${JSON.stringify(ownRef)}`),
     `zero-ahead mismatched upstream still names own ref (got: ${atMain})`,
   );
   assert(
@@ -148,7 +148,7 @@ function mkRepo(withCommit = true): string {
   git(dir, "push", "-q", "origin", "HEAD:main");
   const fieldLine = await gitStateLine(dir);
   assert(
-    fieldLine.includes(`0 commit(s) not on ${JSON.stringify(ownRef)}`),
+    fieldLine.includes(`2 commit(s) not on ${JSON.stringify(ownRef)}`),
     `field case counts commits missing from the feature ref (got: ${fieldLine})`,
   );
   assert(
@@ -170,8 +170,8 @@ function mkRepo(withCommit = true): string {
   );
   const line = await gitStateLine(dir);
   assert(
-    line.includes(`1 commit(s) not on ${JSON.stringify(ownRef)}`),
-    `unpushed commit counted against own ref (got: ${line})`,
+    line.includes(`3 commit(s) not on ${JSON.stringify(ownRef)}`),
+    `all commits missing from the absent own ref are counted (got: ${line})`,
   );
   assert(
     line.includes(`upstream is ${JSON.stringify(upstreamRef)}, not ${JSON.stringify(ownRef)}`),
@@ -183,7 +183,7 @@ function mkRepo(withCommit = true): string {
   }
   const budgetLine = await gitStateLine(dir);
   assert(
-    budgetLine.includes(`1 commit(s) not on ${JSON.stringify(ownRef)}`),
+    budgetLine.includes(`3 commit(s) not on ${JSON.stringify(ownRef)}`),
     `long-name budget keeps the unpushed clause (got: ${budgetLine})`,
   );
   assert(
@@ -206,7 +206,7 @@ function mkRepo(withCommit = true): string {
   git(dir, "config", "branch.feature/up2.merge", "refs/heads/main");
   const line = await gitStateLine(dir);
   assert(
-    line.includes(`0 commit(s) not on ${JSON.stringify("up2/feature/up2")}`),
+    line.includes(`1 commit(s) not on ${JSON.stringify("up2/feature/up2")}`),
     `non-origin own ref counted (got: ${line})`,
   );
   assert(line.includes(JSON.stringify("up2/main")), `non-origin upstream named (got: ${line})`);
@@ -482,6 +482,24 @@ for (const r of ["explore", "code-review-specialist", "adversarial-developer", "
   const line = await gitStateLine(top, hungAfterTop);
   assert(line === `${PREFIX} unverified (git timeout)`, `deadline → git timeout (got: ${line})`);
   assert(seen?.aborted === true, "deadline aborts the in-flight git call");
+}
+
+// 14. an early report failure aborts the other probes still in flight
+{
+  const dir = mkRepo();
+  const top = realpathSync(dir);
+  let seen: AbortSignal | undefined;
+  const earlyFailure: GitRunner = async (args, _cwd, signal) => {
+    if (args.includes("--show-toplevel")) return `${top}\n`;
+    if (args.includes("status")) throw new Error("boom");
+    seen = signal;
+    return new Promise<string>((_resolve, reject) => {
+      signal?.addEventListener("abort", () => reject(new Error("aborted")));
+    });
+  };
+  const line = await gitStateLine(top, earlyFailure);
+  assert(line === `${PREFIX} unverified (git error)`, `early failure → unverified (got: ${line})`);
+  assert(seen?.aborted === true, "early failure aborts the in-flight probes");
 }
 
 process.exit(exit);
