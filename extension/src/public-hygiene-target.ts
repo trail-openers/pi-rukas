@@ -422,13 +422,13 @@ export async function resolveCommandTarget(
     };
   };
 
-  for (const argv of simpleCommands(command)) {
+  for (const argv of simpleCommands(command, true)) {
     if (argv.length === 0) continue;
     // `env -S STRING` hands its payload to the kernel as the command line, so it
     // is re-split as one here — the same reading `publishCommandLines` gives the
     // scan, which is what keeps target resolution and the scan in agreement.
     const { split } = unwrap(argv);
-    const inner = split === undefined ? [argv] : simpleCommands(split.join(" "));
+    const inner = split === undefined ? [argv] : simpleCommands(split.join(" "), true);
     for (const words0 of inner) {
       if (words0.length === 0) continue;
       const noun = ghNoun(words0);

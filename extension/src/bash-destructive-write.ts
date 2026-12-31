@@ -19,6 +19,12 @@
  */
 
 import path from "node:path";
+import {
+  REDIRECT,
+  REDIRECT_OPERATOR_ONLY,
+  quoteWord,
+  redirectWordParts,
+} from "./bash-redirects.ts";
 
 /**
  * How deep `bash -c` / `eval` / `find -exec` bodies are followed before the
@@ -31,10 +37,6 @@ const MAX_DEPTH = 4;
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
 /** `find` actions that run their argument words as a command, up to a `;` or `+`. */
 const FIND_EXEC = new Set(["-exec", "-execdir", "-ok", "-okdir"]);
-/** A redirection word, with or without its target: `2>/dev/null`, `>out`, `2>&1`, `&>out`. */
-const REDIRECT = /^(?:\d*[<>]|&>)/;
-/** A redirection operator whose target is the next word: `>`, `2>`, `>>`, `>&`, `&>`, `&>>`. */
-const REDIRECT_OPERATOR_ONLY = /^(?:\d*[<>][>&|]?|&>>?)$/;
 /**
  * Process wrappers the predicate sees through. `timeout` also takes one DURATION
  * word before the command.
@@ -107,9 +109,6 @@ function isRedirectAmp(src: string, i: number): boolean {
 
 const SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh"]);
 
-/** Shell-quote one word, so it re-tokenises as the same word. */
-const quoteWord = (w: string): string => `'${w.replace(/'/g, "'\\''")}'`;
-
 /**
  * Split a command into simple commands, each a list of unquoted words. Quotes
  * are honoured; `;`, `|`, `&`, `(`, `)` and newline end a simple command.
@@ -134,12 +133,7 @@ export function simpleCommands(src: string, preserveRedirectQuotes = false): str
     if (preserveRedirectQuotes) quoted.push(isQuoted);
   };
   const endWord = (): void => {
-    if (inWord) {
-      const angle = word.search(/[<>]/);
-      const quotedRedirect =
-        preserveRedirectQuotes && REDIRECT.test(word) && angle >= 0 && quoted[angle] === true;
-      words.push(quotedRedirect ? quoteWord(word) : word);
-    }
+    if (inWord) words.push(...redirectWordParts(word, quoted, preserveRedirectQuotes));
     word = "";
     quoted = [];
     inWord = false;
@@ -228,7 +222,7 @@ export interface Unwrapped {
 }
 
 /** Decode a quoted redirect-shaped word, or undefined for an ordinary word. */
-function quotedRedirectWord(word: string): string | undefined {
+export function quotedRedirectWord(word: string): string | undefined {
   const quote = word[0];
   if ((quote !== "'" && quote !== '"') || !word.endsWith(quote)) return undefined;
   const decoded = simpleCommands(word)[0]?.[0] ?? "";

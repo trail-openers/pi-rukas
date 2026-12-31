@@ -5,6 +5,7 @@
  */
 import { pushRefspecs, refspecSource, splitPushWords } from "../src/public-hygiene-refspecs.ts";
 import { pushRemoteName } from "../src/public-hygiene-remote.ts";
+import { resolveCommandTarget } from "../src/public-hygiene-target.ts";
 import {
   PUSH,
   TERM,
@@ -29,6 +30,8 @@ const redirects = [
   "> out",
   "2>& 1",
   "&> file",
+  "<<< input",
+  "<<<input",
 ] as const;
 
 function sources(command: string): string[] {
@@ -81,6 +84,43 @@ assert(
   ) === JSON.stringify([">out"]),
   "a quoted redirect-shaped argv word is a literal ref",
 );
+assert(
+  JSON.stringify(sources(pushCommand("origin '2'>&2"))) === JSON.stringify(["2"]),
+  "a quoted numeric prefix is a literal refspec, not a file descriptor",
+);
+assert(
+  pushRemoteName(
+    ["git", PUSH, "<<<", "origin", "--repo", "https://github.com/example-owner/example-repo.git", "main"],
+    PUSH,
+    new Set(["origin"]),
+  ) === "https://github.com/example-owner/example-repo.git",
+  "a spaced here-string and its input are not push arguments",
+);
+for (const redirect of ["2>&1", "2> file"]) {
+  const wrapped = `env -S '${pushCommand("origin main")}' ${redirect}`;
+  assert(
+    JSON.stringify(splitPushWords(wrapped, PUSH)) ===
+      JSON.stringify(splitPushWords(pushCommand("origin main"), PUSH)),
+    `${redirect}: an env -S tail redirect is not a refspec`,
+  );
+}
+const quotedOptionTarget = await resolveCommandTarget(
+  pushCommand("--push-option '>out' https://github.com/example-owner/example-repo.git main"),
+  "/tmp",
+  undefined,
+  {
+    pushVerb: PUSH,
+    remoteUrl: async (name) =>
+      name === "origin"
+        ? "https://example-private-host/example-owner/private.git"
+        : "https://github.com/example-owner/example-repo.git",
+  },
+);
+assert(
+  JSON.stringify(quotedOptionTarget) ===
+    JSON.stringify({ host: "github.com", owner: "example-owner", repo: "example-repo" }),
+  "a quoted redirect-shaped option value does not hide the public destination",
+);
 
 await reset();
 await commit("redirect-clean.txt", "public\n", "chore: clean redirect fixture");
@@ -90,6 +130,12 @@ for (const redirect of redirects) {
   assert(
     (await inspect(`${clean} ${redirect}`)) === undefined,
     `${redirect}: a clean push has the same verdict as without the redirect`,
+  );
+}
+for (const redirect of ["2>&1", "2> file"]) {
+  assert(
+    (await inspect(`env -S '${clean}' ${redirect}`)) === undefined,
+    `${redirect}: a clean env -S push has the same verdict`,
   );
 }
 // Quoting makes a redirect-shaped word a literal ref, not a shell redirect.
@@ -120,6 +166,12 @@ for (const redirect of redirects) {
   assert(hit?.reason === dirtyBaseline?.reason, `${redirect}: the refusal is unchanged`);
 }
 await git("branch", "-D", "redirect-dirty");
+await reset();
+
+await commitOn("2", "numeric.txt", `host = ${TERM}\n`, "chore: numeric branch fixture");
+const numeric = await inspect(pushCommand("origin '2'>&2"));
+assert(numeric?.verdict.kind === "denylist", "a quoted numeric dirty branch is still scanned");
+await git("branch", "-D", "2");
 await reset();
 
 const missing = "no-such-redirect-source";

@@ -18,7 +18,12 @@
  * wrapper pass left behind.
  */
 
-import { simpleCommands, unwrap } from "./bash-destructive-write.ts";
+import {
+  quotedRedirectWord,
+  simpleCommands,
+  unwrap,
+  withoutRedirects,
+} from "./bash-destructive-write.ts";
 import { commandPrefixLength } from "./public-hygiene-prefix.ts";
 
 /**
@@ -52,15 +57,17 @@ export function publishArgv(argv: readonly string[]): string[] {
 export function publishCommandLines(command: string, preserveRedirectQuotes = false): string[][] {
   const lines: string[][] = [];
   for (const words of simpleCommands(command, preserveRedirectQuotes)) {
-    const { argv, split } = unwrap(words);
+    const cleaned = preserveRedirectQuotes ? withoutRedirects(words) : words;
+    const { argv, split } = unwrap(cleaned);
     if (split === undefined) {
       lines.push(argv.slice(commandPrefixLength(argv)));
       continue;
     }
     const [payload = "", ...tail] = split;
-    lines.push(
-      ...publishCommandLines([payload, ...tail.map(quoteWord)].join(" "), preserveRedirectQuotes),
+    const operands = tail.map((w) =>
+      quoteWord(preserveRedirectQuotes ? (quotedRedirectWord(w) ?? w) : w),
     );
+    lines.push(...publishCommandLines([payload, ...operands].join(" "), preserveRedirectQuotes));
   }
   return lines;
 }
