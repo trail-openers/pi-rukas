@@ -8,6 +8,37 @@ After v0.1.0, version bumps are driven automatically by
 [release-please](https://github.com/googleapis/release-please) from
 [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [3.3.0](https://github.com/trail-openers/pi-rukas/compare/v3.2.0...v3.3.0) (2026-12-31)
+
+
+### Features
+
+* **lean:** repair a proven fault once before handing back ([#3304](https://github.com/trail-openers/pi-rukas/issues/3304)) ([5d7aca2](https://github.com/trail-openers/pi-rukas/commit/5d7aca2b3af8cb1457c9a90a47608c0e898713c8))
+* **lean:** say every protected-path revert to a person, and tell the child the project's list ([#3277](https://github.com/trail-openers/pi-rukas/issues/3277)) ([c1ae3a4](https://github.com/trail-openers/pi-rukas/commit/c1ae3a4d24bf30b86eff8cadfb292602bb045d67)), closes [#3269](https://github.com/trail-openers/pi-rukas/issues/3269)
+* **plan:** stop waiting on a straggling investigation angle ([a11b6e3](https://github.com/trail-openers/pi-rukas/commit/a11b6e3d6c812ce200d0bf20eb3ab7616b3416d5))
+* **work:** Ticket A of the agent-list nesting split: record a parent link ([c882684](https://github.com/trail-openers/pi-rukas/commit/c8826841c3010489c67f82b321424df03373f729))
+
+
+### Bug Fixes
+
+* **lean:** a red suite has to repeat before it holds a run ([#3335](https://github.com/trail-openers/pi-rukas/issues/3335)) ([6cc7615](https://github.com/trail-openers/pi-rukas/commit/6cc7615acd422c5f0c824f36bedd6518102e634e))
+* **lean:** an unfinished ticket review is listed, not a hold ([#3325](https://github.com/trail-openers/pi-rukas/issues/3325)) ([d8362b5](https://github.com/trail-openers/pi-rukas/commit/d8362b5498d4da9daabfa504b0d491be664e8fcd))
+* **lean:** ask again while the forge works out mergeability ([#3313](https://github.com/trail-openers/pi-rukas/issues/3313)) ([174979c](https://github.com/trail-openers/pi-rukas/commit/174979c1971a7dae1507c3ebbfc1581eaf7fc10e))
+* **lean:** ask the owner only what the owner alone can say ([#3316](https://github.com/trail-openers/pi-rukas/issues/3316)) ([a52136d](https://github.com/trail-openers/pi-rukas/commit/a52136d90bdab4320a0ee20880c99bd3ce9a5d54))
+* **lean:** do not count the word skip in a test's message ([#3322](https://github.com/trail-openers/pi-rukas/issues/3322)) ([f53875e](https://github.com/trail-openers/pi-rukas/commit/f53875eddfc3d877fe252e1b63b2e8dc41e0e280))
+* **lean:** let a proven unmet requirement hold a pull request ([#3303](https://github.com/trail-openers/pi-rukas/issues/3303)) ([72a1f12](https://github.com/trail-openers/pi-rukas/commit/72a1f122fdd940ea999bb6208fae9e8557884573))
+* **lean:** only a proven serious regression holds a pull request ([#3300](https://github.com/trail-openers/pi-rukas/issues/3300)) ([71e7297](https://github.com/trail-openers/pi-rukas/commit/71e7297c2166678b304bc33e18f86bec1a2de0a0))
+* **lean:** repair a gate that turns red after the ticket review ([#3333](https://github.com/trail-openers/pi-rukas/issues/3333)) ([79f23da](https://github.com/trail-openers/pi-rukas/commit/79f23dac86eaa577e36e2f6f1a6f136117ed2139))
+* **lean:** ship the developer's test edits ([#3301](https://github.com/trail-openers/pi-rukas/issues/3301)) ([cf2ae37](https://github.com/trail-openers/pi-rukas/commit/cf2ae37aeb35bbf2d8aa6ffcc990de60f2d710aa))
+* **plan:** keep drafted pi-spec and pi-original labels out of the default layout ([#3273](https://github.com/trail-openers/pi-rukas/issues/3273)) ([4298a59](https://github.com/trail-openers/pi-rukas/commit/4298a59206d0085e128c6d5a1facc342c1f6958c)), closes [#3256](https://github.com/trail-openers/pi-rukas/issues/3256)
+* **tests:** give the deletion fixture its own tree and split a slow test ([#3297](https://github.com/trail-openers/pi-rukas/issues/3297)) ([eac1c76](https://github.com/trail-openers/pi-rukas/commit/eac1c760fdf1987e8b7fff66bc42b1fa00e28d1f))
+* **tests:** split the lean caller-verify run file under the timing ceiling ([#3276](https://github.com/trail-openers/pi-rukas/issues/3276)) ([ebaa96d](https://github.com/trail-openers/pi-rukas/commit/ebaa96db051ea77b737fbbec831ef1b091e1ca79)), closes [#3252](https://github.com/trail-openers/pi-rukas/issues/3252)
+
+
+### Performance Improvements
+
+* **lean:** do not run the full tests twice at one head ([#3329](https://github.com/trail-openers/pi-rukas/issues/3329)) ([f6ea498](https://github.com/trail-openers/pi-rukas/commit/f6ea4980bcb1209bb5becc21f288b113848fc76b))
+
 ## [3.2.0](https://github.com/trail-openers/pi-rukas/compare/v3.1.1...v3.2.0) (2026-12-30)
 
 
