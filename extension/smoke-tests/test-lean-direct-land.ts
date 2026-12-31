@@ -169,7 +169,7 @@ const touching =
     }
     gated()(ctx);
   };
-const quality: [string, Case, string][] = [
+const quality: [string, Case, string, string?][] = [
   // Permission-adjacent paths the certificate also guards: land's own hold misses them, so the
   // certificate is the only guard on them (`isGateFile` in lean-direct-certificate-read.ts).
   ["(5) a nested .gitmodules", { onCtx: touching("sub/.gitmodules") }, "touches-gate-file"],
@@ -199,13 +199,18 @@ const quality: [string, Case, string][] = [
     "roster-land-rule",
   ],
   ["(1) direct gate red", { onCtx: gated({ verdict: "red", reason: "red" }) }, "gate-red"],
-  ["(2) proven regression", { checks: A, findings: A_FINDING, fix: false }, "finding-remaining"],
+  [
+    "(2) proven regression",
+    { checks: A, findings: A_FINDING, fix: false },
+    "finding-remaining",
+    "direct",
+  ],
 ];
-for (const [name, c, cause] of quality) {
+for (const [name, c, cause, route = "handback"] of quality) {
   const r = await drive(c);
   const reason = r.outcome?.reason ?? "";
   assert(r.ready.length === 0, `(L2) ${name}: the PR is NOT marked ready`);
-  assert(r.routed === "handback", `(L2) ${name}: review hands back (${String(r.routed)})`);
+  assert(r.routed === route, `(L2) ${name}: review routes to ${route} (${String(r.routed)})`);
   assert(r.calls.length === 0, `(L2) ${name}: no merge was attempted`);
   assert(
     r.outcome?.kind === "refused" && reason.includes(cause),

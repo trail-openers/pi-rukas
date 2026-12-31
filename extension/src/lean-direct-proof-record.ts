@@ -18,8 +18,14 @@
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import {
+  PROOF_BLOCKING_MAX,
+  PROOF_CHECK_TEXT_MAX,
+  type ProofBlocking,
+} from "./lean-direct-fields.ts";
 import type { ProofFinding, ProofVerdict } from "./lean-direct-proof-review-checks.ts";
 import { leanStateDir } from "./lean/state-store.ts";
+import { redactSecrets } from "./secret-patterns.ts";
 
 /** The most of one run's output a record keeps: its tail. */
 export const RUN_TAIL_MAX = 8 * 1024;
@@ -134,6 +140,24 @@ const same = (a: ProofFinding, b: ProofFinding): boolean =>
   a.check === b.check &&
   stated(a) === stated(b) &&
   a.claim === b.claim;
+
+/** The repair brief's rows, from the findings the driver proved and the checks it laid. */
+export function proofBlockingRows(
+  findings: readonly ProofFinding[],
+  checks: ReadonlyMap<string, Buffer>,
+): ProofBlocking[] {
+  return findings.slice(0, PROOF_BLOCKING_MAX).map((f) => {
+    const bytes = checks.get(f.check);
+    const text = bytes === undefined ? "" : bytes.toString("utf8");
+    return {
+      severity: f.severity as ProofBlocking["severity"],
+      claim: redactSecrets(f.claim).text,
+      check: f.check,
+      command: f.command,
+      checkText: text.slice(0, PROOF_CHECK_TEXT_MAX),
+    };
+  });
+}
 
 export interface ProofRecordInput {
   repoRoot: string;

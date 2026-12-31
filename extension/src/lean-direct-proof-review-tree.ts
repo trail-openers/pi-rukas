@@ -171,6 +171,8 @@ export async function layChecks(
     mkdirSync(path.dirname(abs), { recursive: true });
     const dir = realpathSync(path.dirname(abs));
     if (dir !== top && !dir.startsWith(`${top}${path.sep}`)) continue;
+    // Never through a link the commit holds at that path: the write would land where the link points.
+    rmSync(abs, { recursive: true, force: true });
     writeFileSync(abs, bytes);
   }
   return true;

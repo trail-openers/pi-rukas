@@ -1,6 +1,7 @@
 import { attemptsOf } from "../lean-direct-attempts-ready.ts";
 import { leanDirectLandEnabled } from "../lean-direct-land-switch.ts";
 import { certifiedHead } from "../lean-direct-land.ts";
+import { isDirectOnlyRun } from "../lean-direct-review-switch.ts";
 import { isUnprepared } from "../lean-unprepared.ts";
 /**
  * lean/machine — the whole transition table, in one pure function.
@@ -11,8 +12,8 @@ import { isUnprepared } from "../lean-unprepared.ts";
  * any pair the table misses.
  *
  * Loop guards, all counters in the run so a resumed run sees the same caps: `buildAttempts` caps direct
- * rounds DISPATCHED (billed on entering `direct`, never leaving); `reviewDone` makes the review step run at
- * most once.
+ * rounds DISPATCHED (billed on entering `direct`, never leaving); `reviewDone` keeps publish from
+ * re-entering review after a completed review, and a proof repair clears it for the new head.
  */
 import type { LeanRun, LeanState, Outcome } from "./state.ts";
 import { type Transition, to, viaBuild } from "./transitions.ts";
@@ -124,17 +125,34 @@ export function next(run: LeanRun, outcome: Outcome): Transition {
         return to(run, c.reviewDone || attemptsOf(run.steps) !== undefined ? "ci" : "review");
       break;
 
-    case "review":
+    case "review": {
       // The review judges a delivered direct head, which no `verify` gate ever certified. The run reports
       // what review judged, as a draft, unless its certificate is clean and `PI_ENSEMBLE_LEAN_DIRECT_LAND`
       // is on: then it goes on to `ci`. Asked of the record first: a switch turned off since must not send
       // an unprepared run to `ci`. An outcome kind the step does not declare falls through to the refusal
       // below, not to a default route.
       if (outcome.kind !== "done") break;
+      // `proofBlocking` is written only with the switch on, for a certificate withheld by proven findings
+      // alone, so a run recorded before the repair round existed keeps the route its log holds. The
+      // reviews before the newest `direct` visit are the rounds already spent; the current review may or
+      // may not be in `run.steps` yet.
+      const directAt = run.steps.map((s) => s.state).lastIndexOf("direct");
+      const spent = run.steps.slice(0, Math.max(0, directAt)).some((s) => s.outcome?.proofBlocking);
+      if (
+        outcome.proofBlocking !== undefined &&
+        !spent &&
+        leanDirectLandEnabled() &&
+        !isUnprepared(run.steps) &&
+        isDirectOnlyRun(run.steps) &&
+        attemptsOf(run.steps) === undefined &&
+        c.buildAttempts < MAX_BUILD_ATTEMPTS
+      )
+        return viaBuild(run, "direct", undefined, { reviewDone: false });
       if (isUnprepared(run.steps)) return to(run, "handback", { reviewDone: true });
       if (!(leanDirectLandEnabled() && certifiedHead(outcome) !== undefined))
         return to(run, "handback", { reviewDone: true });
       return to(run, "ci", { reviewDone: true });
+    }
 
     case "ci":
       switch (outcome.kind) {

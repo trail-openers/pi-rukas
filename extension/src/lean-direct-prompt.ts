@@ -75,7 +75,7 @@ export function protectedPromptBlock(paths: readonly string[] | undefined): stri
 }
 
 /** The problem, the issue text and the criteria. */
-function directIssueBlocks(spec: PiSpec, issueBody: string | undefined): string {
+export function directIssueBlocks(spec: PiSpec, issueBody: string | undefined): string {
   const issueSection = leanIssueSection(issueBody, DIRECT_ISSUE_LEAD, spec.problem);
   return [
     "## The problem",

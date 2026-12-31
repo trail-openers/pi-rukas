@@ -107,7 +107,7 @@ export function newestDecided(steps: Step[], state: LeanState): Step | undefined
 
 export interface RunCounters {
   buildAttempts: number;
-  /** The review step has run: `publish` goes to `ci` instead of round-tripping. */
+  /** The latest delivered head has completed review: `publish` goes to `ci` instead of round-tripping. */
   reviewDone: boolean;
   draft: boolean;
 }

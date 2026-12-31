@@ -14,8 +14,6 @@ import {
 } from "./lean-direct-fields.ts";
 import { leanDirectLandEnabled } from "./lean-direct-land-switch.ts";
 import { certifiedHead } from "./lean-direct-land.ts";
-import type { ProofFinding, ProofVerdict } from "./lean-direct-proof-review-checks.ts";
-import { directProofReview } from "./lean-direct-proof-review.ts";
 /**
  * lean-direct-certificate-read — gathers the facts of the shadow certificate (`lean-direct-certificate.ts`,
  * #2676) around the `review` step of a run the proof review covers — a delivered direct head, or an
@@ -30,6 +28,9 @@ import { directProofReview } from "./lean-direct-proof-review.ts";
  * that fails is a fact nobody has; a gathering that fails leaves the outcome as it was, without a
  * certificate. A review that THROWS has none either, as a run killed inside it has none.
  */
+import { proofBlockingRows } from "./lean-direct-proof-record.ts";
+import type { ProofFinding, ProofVerdict } from "./lean-direct-proof-review-checks.ts";
+import { directProofReview } from "./lean-direct-proof-review.ts";
 import { findingsComment } from "./lean-direct-proof-telemetry.ts";
 import type { PrReadBack } from "./lean-pr-read-back.ts";
 import { isUnprepared } from "./lean-unprepared.ts";
@@ -52,6 +53,8 @@ export interface ProofFacts {
   origin?: string;
   refMoved?: true;
   judged?: readonly { finding: ProofFinding; verdict: ProofVerdict }[];
+  /** The check files laid by this review, used to brief a repair of its proven faults. */
+  checks?: ReadonlyMap<string, Buffer>;
   /** The review read every finding to its end. */
   complete?: true;
   /**
@@ -120,7 +123,17 @@ export async function certifiedReview(ctx: HandlerCtx, deps: ReviewDeps): Promis
     trace(`lean/direct: no shadow certificate (${String((err as Error)?.message ?? err)})`);
     return proof;
   }
-  const out: Outcome = { ...proof, directCertificate };
+  const causes = directCertificate.causes;
+  const blocking =
+    leanDirectLandEnabled() && causes.length === 1 && causes[0] === "finding-remaining"
+      ? blockingOf(facts.judged ?? [])
+      : [];
+  const rows = proofBlockingRows(blocking, facts.checks ?? new Map());
+  const out: Outcome = {
+    ...proof,
+    directCertificate,
+    ...(rows.length === 0 ? {} : { proofBlocking: rows }),
+  };
   // A clean certificate is what puts the PR up for merge, so it is marked ready here, before `ci` runs.
   if (!leanDirectLandEnabled() || certifiedHead(out) === undefined) return out;
   const prReadBack = await markReady(ctx, deps, facts);

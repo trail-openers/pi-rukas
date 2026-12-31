@@ -12,8 +12,8 @@ import { type Step, newestDecided } from "./lean/state.ts";
  *
  * Every run is direct-only now: the `verify` step that once judged an ordinary head is retired, so a
  * delivered direct head is the only head a run has, and `review` is its proof review. A direct run
- * ends at `handback` after a review verdict unless its certificate is clean and direct landing is on
- * (`lean/machine.ts`).
+ * ends at `handback` after a review verdict unless its certificate is clean and direct landing is on;
+ * a finding-only certificate can instead buy one repair round (`lean/machine.ts`).
  */
 
 /** A run whose head came from the direct step: the runs the proof review covers. */

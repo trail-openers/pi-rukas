@@ -3,13 +3,18 @@
  * the certificate, a regression and an unmet requirement alike.
  *
  *  - (X8) a HIGH red at the base too is disclosed in the disclose-only bytes, no fixer runs, and it blocks;
+ *  - (R) after a repair the driver runs the earlier checks again: one that is still red holds the head although
+ *    the second reviewer finds nothing, one that passes on every run is settled;
  *  - (X8, X19) an unproven finding and any MEDIUM or LOW never block;
  */
 
+import { lstatSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { blockingOf } from "../src/lean-direct-certificate-read.ts";
 import type { ProofFinding, ProofVerdict } from "../src/lean-direct-proof-review-checks.ts";
+import { layChecks } from "../src/lean-direct-proof-review-tree.ts";
 import { put } from "./lib/lean-build-fixture.ts";
 import {
   ADD,
@@ -28,7 +33,7 @@ import {
   reviewer,
 } from "./lib/lean-direct-proof-fixture.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
-import { cleanupRoots } from "./lib/lean-review-fixtures.ts";
+import { cleanupRoots, depsWith, git, makeRepo } from "./lib/lean-review-fixtures.ts";
 
 const { assert, failures } = makeAssert();
 const deps = { fetchIssueBody: async () => ISSUE };
@@ -69,6 +74,81 @@ const disclosed = (head: string, rows: string, counts: string) =>
   );
 }
 
+// (R) the second reviewer says nothing; the earlier check decides.
+const again = (check: string, checkText: string) =>
+  direct(
+    reviewer({}, "REVIEW: DONE"),
+    deps,
+    () => {},
+    (ctx) => {
+      ctx.steps.unshift({
+        key: "7:review:0",
+        state: "review",
+        startedAt: 0,
+        outcome: {
+          kind: "done",
+          proofBlocking: [
+            {
+              severity: "HIGH",
+              claim: "an earlier fault",
+              check,
+              command: `sh ${check}`,
+              checkText,
+            },
+          ],
+        },
+      });
+    },
+  );
+{
+  const [red, broken, tracked, green] = await Promise.all([
+    again("proof-checks/a.sh", REGRESSION_CHECK),
+    again("proof-checks/a.sh", "exit 127\n"),
+    // The repair committed its own version at the check's path: the bytes that proved the fault decide.
+    again("a.ts", REGRESSION_CHECK.replace("a.ts", "gone.ts")),
+    again("proof-checks/a.sh", "test -f feature.ts\n"),
+  ]);
+  for (const [name, r] of Object.entries({ red, broken, tracked }))
+    assert(
+      r.outcome?.reason?.includes("findings=1 proven=1") === true &&
+        r.outcome.reason.includes("an earlier fault") &&
+        r.leftovers.length === 0,
+      `(R) ${name}: an earlier fault whose check does not pass still holds (${r.outcome?.reason ?? r.threw})`,
+    );
+  assert(
+    green.outcome?.reason?.includes("findings=0 proven=0") === true,
+    `(R) an earlier fault whose check passes is settled (${green.outcome?.reason ?? green.threw})`,
+  );
+}
+
+// (R) a link the repaired head holds at the check's path is replaced, never written through.
+{
+  const dir = mkdtempSync(path.join(tmpdir(), "proof-link-"));
+  const target = path.join(dir, "outside");
+  writeFileSync(target, "untouched");
+  const r = makeRepo();
+  git(r.repoRoot, "worktree", "add", "-q", "--detach", path.join(dir, "seed"));
+  symlinkSync(target, path.join(dir, "seed", "chk.sh"));
+  git(path.join(dir, "seed"), "add", "-A");
+  git(path.join(dir, "seed"), "commit", "-qm", "test: a link");
+  const head = git(path.join(dir, "seed"), "rev-parse", "HEAD");
+  const wt = path.join(r.repoRoot, ".worktrees", "scratch");
+  const laid = await layChecks(
+    depsWith({}),
+    r.repoRoot,
+    wt,
+    head,
+    new Map([["chk.sh", Buffer.from("exit 1\n")]]),
+  );
+  assert(
+    laid &&
+      readFileSync(target, "utf8") === "untouched" &&
+      !lstatSync(path.join(wt, "chk.sh")).isSymbolicLink(),
+    "(R) a check is never written through a link the head holds",
+  );
+  rmSync(dir, { recursive: true, force: true });
+}
+
 // (X8, X19) what blocks, answered by the function the certificate counts with. A HIGH or CRITICAL blocks
 // when its check fails at the head, whatever the base says; MEDIUM or LOW never do.
 const finding = (severity: ProofFinding["severity"]): ProofFinding => ({
@@ -95,10 +175,7 @@ assert(
   "(X8) control: a CRITICAL red at head, green at base blocks",
 );
 assert(blocks("HIGH", RED_AT_BASE) === 1, "(X8) a proven HIGH red at the base too blocks");
-assert(
-  blocks("CRITICAL", RED_AT_BASE) === 1,
-  "(X8) a proven CRITICAL red at the base too blocks",
-);
+assert(blocks("CRITICAL", RED_AT_BASE) === 1, "(X8) a proven CRITICAL red at the base too blocks");
 assert(
   blockingOf([judged("HIGH", { proven: false, why: "" })]).length === 0,
   "(U) an unproven HIGH does not block",

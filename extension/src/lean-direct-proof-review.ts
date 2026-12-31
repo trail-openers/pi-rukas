@@ -47,6 +47,7 @@ import {
   failedChild,
 } from "./lean-direct-proof-bound.ts";
 import { directProofClock } from "./lean-direct-proof-clock.ts";
+import { stillHeld } from "./lean-direct-proof-recheck.ts";
 import { ProofEvidence } from "./lean-direct-proof-record.ts";
 import {
   newProofReviewState,
@@ -171,6 +172,15 @@ export async function directProofReview(
       throw new ReviewInfraError(`could not make the proof review's scratch tree at ${head}`, rows);
     checkEnv = proofCheckEnv();
     const env = checkEnv.env;
+    // After a repair: a fault an earlier review proved is settled by its own check, not by this
+    // reviewer not finding it again.
+    const held = await stillHeld(deps, ctx.steps, {
+      repoRoot,
+      scratch,
+      head,
+      env,
+      clock: proofClock(stopped),
+    });
     const directVerify = [...ctx.steps]
       .reverse()
       .find((s) => s.state === "direct" && s.outcome?.kind === "delivered")?.outcome?.directVerify;
@@ -439,13 +449,15 @@ export async function directProofReview(
       evidence: state.evidence,
       rows,
     });
-    state.judged = run.judged;
-    facts.judged = run.judged;
+    state.judged = [...held, ...run.judged];
+    state.total += held.length;
+    facts.judged = state.judged;
     const afterChecks = await moved();
     if (afterChecks !== undefined) return incomplete(afterChecks);
     // A stop is incomplete and fixes nothing; what was proven before it rides the reason either way.
     if (run.stop !== undefined) return incomplete(run.stop);
     facts.complete = true;
+    facts.checks = state.laid;
     return {
       kind: "done",
       reason: `direct proof review at ${head.slice(0, 12)}, disclose-only${ended()}: ${numbers()}${tail()}`,

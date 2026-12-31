@@ -129,7 +129,11 @@ export function foldLog(
       return { pos: { state: "handed-back", counters: pos.counters }, before, decided: true };
     }
     before = pos;
-    pos = next({ ...run, state: pos.state, counters: pos.counters }, s.outcome);
+    // Replay only the log through this visit: later reviews must not make an earlier repair look spent.
+    pos = next(
+      { ...run, state: pos.state, counters: pos.counters, steps: log.slice(0, i + 1) },
+      s.outcome,
+    );
   }
   return { pos, before, decided: log.length > 0 && log[log.length - 1]?.outcome !== undefined };
 }
