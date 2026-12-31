@@ -47,7 +47,7 @@ const { assert, failures } = makeAssert();
 const ISSUE = 2778;
 /** The source the fake seat writes — the same bytes the fresh-run fixture's child writes. */
 const IMPLEMENTED = FRESH_IMPLEMENTED;
-/** The scratch project's config: the test location the fold's source-only rule reads. */
+/** The scratch project's config: the test location the direct gate and attempts mode read. */
 const REPO_WORK_JSON = {
   version: 1,
   verify: {

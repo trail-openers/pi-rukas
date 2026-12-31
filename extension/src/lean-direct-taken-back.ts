@@ -9,15 +9,17 @@ import { inert } from "./lean-derive-inert.ts";
  * the `direct` step: the PR body prints it under "Verification" (`lean/publish-body.ts`), and a
  * fall-through's handback prints the same line (`lean-handback-cause.ts`).
  *
- * The rules mirror `directFellCause`'s path list: the paths ARE child text a comment prints, so the
- * list is capped at {@link DIRECT_FELL_PATHS_MAX} with the fold's own total beside it, and every
- * entry is screened the way `newlyFailing` is. {@link takenBackLine} is the one renderer.
+ * The paths ARE child text a comment prints, so the list is capped at
+ * {@link DIRECT_FELL_PATHS_MAX} with the fold's own total beside it, and every entry is screened
+ * the way `newlyFailing` is. {@link takenBackLine} is the one renderer.
  */
-import { DIRECT_FELL_PATHS_MAX } from "./lean-direct-fell-cause.ts";
 import { isBuiltInProtectedPath } from "./lean/protected-globs.ts";
 import { ROSTER_PATH_MAX_CHARS } from "./lean/state-outcome-maps.ts";
 import type { Step } from "./lean/state.ts";
 import { trace } from "./trace.ts";
+
+/** How many paths the list prints. */
+const DIRECT_FELL_PATHS_MAX = 25;
 
 /** What the direct step's folds took back as protected. */
 export interface DirectTakenBack {

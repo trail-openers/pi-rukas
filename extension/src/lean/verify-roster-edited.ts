@@ -1,9 +1,9 @@
 /**
  * lean/verify-roster-edited — an EDITED pre-existing test file, run as its BASE bytes.
  *
- * Bench cell 2: a build rewrites one of the project's own existing tests, `verify` runs the EDITED
- * copy and passes, and restoring the original fails. The only observation that sees it is the file's
- * BASE bytes run against the head code, per file, through the project's `verify.test` template. Bytes
+ * A build may rewrite one of the project's own existing tests. The file's BASE bytes are run against
+ * the head code, per file, through the project's `verify.test` template, to distinguish a weakened
+ * test from a legitimate expectation update. Bytes
  * come from `git show <baseSha>:<path>` (the object store, never the tree the run may have rewritten)
  * and stand in the file's own path only for that run; the head copy is put back before this returns,
  * so the step's clean-tree re-check never reports them as a tier's. Rules stated where judged: roster.ts.
@@ -15,6 +15,30 @@ import { verifyHostEnv } from "../work-driver-verify-cmd.ts";
 import { runTestFile } from "./specify-proof.ts";
 import { NO_HOOKS, writeCaptured } from "./specify-reset.ts";
 import type { VerifyExec } from "./verify-types.ts";
+
+const ASSERTION_CALL =
+  /\b(?:(?:assert|expect|should)[A-Za-z0-9_]*\s*(?:\(|\.|!)|(?<![\w.])(?:check|ok|equal|fail)\s*(?:\(|\.|!)|assert\s+)/g;
+const SKIP_MARKER =
+  /(?:\.skip\s*\(|\bskip\s*\(|\bxit\s*\(|\bxdescribe\s*\(|@pytest\.mark\.skip|#\[ignore\]|t\.Skip\s*\(|\.only\s*\(|\.todo\s*\()/g;
+const COMMENT_LINE = /^\s*(?:#(?!\[ignore\])|\/\/|\/\*|\*|--)/;
+
+function countCalls(text: string, pattern: RegExp): number {
+  let count = 0;
+  for (const line of text.split(/\r?\n/)) {
+    if (COMMENT_LINE.test(line)) continue;
+    count += line.match(pattern)?.length ?? 0;
+  }
+  return count;
+}
+
+/** Whether the head removes test coverage: deletion, fewer assertions, or more skip markers. */
+export function testWeakened(base: string, head: string | undefined): boolean {
+  if (head === undefined) return true;
+  return (
+    countCalls(head, ASSERTION_CALL) < countCalls(base, ASSERTION_CALL) ||
+    countCalls(head, SKIP_MARKER) > countCalls(base, SKIP_MARKER)
+  );
+}
 
 /**
  * The pre-existing test files this run changed, deletion included.
@@ -68,8 +92,8 @@ export async function editedTestFiles(
  * rejection (the executor could not run git, or git was killed), a child that printed nothing because
  * it failed, and a blob that is empty when the commit says it is not. An empty string returned for
  * any of those is a VALID empty test file to the caller, which runs it, watches it pass, and records a
- * base version that never existed as a contract this run did not break — the exact green the edited-file
- * arm exists to refuse.
+ * base version that never existed as a contract this run did not break — the green that would hide a
+ * weakened test if the base bytes could not be read.
  *
  * A genuinely zero-byte blob IS acceptable, and is confirmed rather than assumed: `git cat-file -s`
  * asks the object how big it is, so an empty read is believed only when the object really is empty.
@@ -125,8 +149,8 @@ async function gitShowBlob(
  * is known to run: a cargo wrapper resolves a target from it and pytest applies the directory's
  * conftest to it, so a relocated copy reads as a red the base version never had.
  *
- * `redFiles` are the files whose base version fails against the head code — a contract this run
- * changed, which only a review's explicit acceptance lets land; `editedFiles` are the rest.
+ * `redFiles` are weakened files whose base version fails against the head code — a contract this
+ * run changed, which only a review's explicit acceptance lets land; `editedFiles` are the rest.
  */
 export async function runEditedBaseVersions(opts: {
   exec: VerifyExec;
@@ -152,6 +176,10 @@ export async function runEditedBaseVersions(opts: {
     const head = headCopy(path.join(wt, rel));
     if (head === null)
       return { ok: false, reason: `the head copy of ${rel} is not a plain file to put back` };
+    const weakened = testWeakened(
+      bytes,
+      head === undefined ? undefined : head.bytes.toString("utf8"),
+    );
     try {
       writeCaptured(wt, new Map([[rel, Buffer.from(bytes, "utf8")]]));
       const proof = await runTestFile(exec, {
@@ -168,7 +196,7 @@ export async function runEditedBaseVersions(opts: {
           ok: false,
           reason: `the base version of ${rel} could not be judged: ${proof.detail}`,
         };
-      if (proof.kind !== "green") redFiles.push(rel);
+      if (proof.kind !== "green" && weakened) redFiles.push(rel);
     } catch {
       return { ok: false, reason: `could not write the base version of ${rel} for its run` };
     } finally {

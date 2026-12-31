@@ -161,8 +161,7 @@ function seatCount(): number {
 
 const repository = originRepo({
   // The project's committed config at the base: tiers that cannot fail, the per-file runner the
-  // direct step quotes in its brief, and the test location the fold's source-only rule reads — a file
-  // outside it is source the fold keeps, a file inside it is a test the fold reverts.
+  // direct step quotes in its brief, and the test location the direct gate and attempts mode read.
   workJson: {
     version: 1,
     verify: {

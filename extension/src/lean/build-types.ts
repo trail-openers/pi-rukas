@@ -53,7 +53,7 @@ export interface NormaliseReport {
    *  it is one no later run can reproduce. */
   submodules?: string;
   /** The direct fold only: the paths in `reverted` that the built-in or the project's configured
-   *  protected rule names (#3269), apart from the test files the direct rule adds to that list.
-   *  What a person is told was taken back; `undefined` from every other fold. */
+   *  protected rule names (#3269). What a person is told was taken back; `undefined` from every
+   *  other fold. */
   protectedReverted?: string[];
 }

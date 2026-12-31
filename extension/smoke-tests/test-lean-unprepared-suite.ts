@@ -68,14 +68,17 @@ const PY = { "pytest.ini": "[pytest]\npythonpath = .\n", "a.py": "n = 1\n", [T]:
 
 // ── pytest's two default names, a deleted or skipped test, and a criterion a detected run never runs ──
 {
-  // `*_test.py` is a test file too: its base version fails against the head code, so the record names it.
+  // `*_test.py` is a test file too: removing an assertion makes its base version red at the head.
   const r = await gate(
     { "pytest.ini": "[pytest]\npythonpath = .\n", "a.py": "n = 1\n", "x_test.py": suite("n == 1") },
-    { "a.py": "n = 2\n", "x_test.py": suite("True") },
+    {
+      "a.py": "n = 2\n",
+      "x_test.py": "def test_x():\n    pass\ndef test_y():\n    assert True\n",
+    },
   );
   assert(
     r.v.verdict === "green" &&
-      /base version of 1 edited test file\(s\) fails: x_test\.py/.test(r.v.reason),
+      /base version of 1 weakened edited test file\(s\) fails: x_test\.py/.test(r.v.reason),
     `a change that breaks a.py and weakens x_test.py leaves the edited file on record (${r.said})`,
   );
 }

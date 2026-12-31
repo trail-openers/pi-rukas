@@ -6,7 +6,7 @@ import type { DirectFellCause } from "./lean-direct-fell-cause.ts";
  * `runDirectAttempt` (`lean-direct-step.ts`) folds the child's tree through
  * `normaliseDirectBuild`; this owns the fold call and the one piece of judgement the fold leaves
  * behind on the record: WHICH fold arm dropped the work. A fold that accounted for the tree and
- * kept no source file names what its reset took back; a fold that refused to account for the tree
+ * kept no file names what its reset took back; a fold that refused to account for the tree
  * carries its refusal. Every other fall-through arm (purse, config, an empty answer that reverted
  * nothing) has no report to record and keeps its reason alone.
  */
@@ -37,8 +37,8 @@ interface Refused {
 }
 
 /**
- * The step's own fold, reused for the fix round: the same source-only rule, the same protected globs,
- * the same reset when the tree cannot be accounted for. A round's bytes are committed by THIS step and
+ * The step's own fold, reused for the fix round: the same protected globs and the same reset when
+ * the tree cannot be accounted for. A round's bytes are committed by THIS step and
  * never pushed — publish remains the first push of the branch, which is what lets the round run before
  * publish on an unpushed head.
  */
@@ -53,8 +53,8 @@ export async function directFold(opts: {
   issue: number;
   verify: Parameters<typeof normaliseDirectBuild>[0]["verify"];
   protectedPaths?: readonly string[];
-  /** The non-test shape of the child's work, read while the tree still held it; -1 (unreadable)
-   *  says nothing and records nothing. */
+  /** The changed-path count of the child's work, read while the tree still held it; -1
+   *  (unreadable) says nothing and records nothing. */
   nonTestFilesChanged: number;
   /** Record this fold's outcome as the fall-through cause — only the attempt's own fold, never a
    *  fix round's, whose refusal leaves a delivered head standing. The arm itself is NOT taken from
@@ -105,10 +105,10 @@ export async function directFold(opts: {
     };
   const taken =
     report.protectedReverted === undefined ? {} : { protectedReverted: report.protectedReverted };
-  // The kept-nothing arm: the fold accounted for the tree and kept no source file. It records even
+  // The kept-nothing arm: the fold accounted for the tree and kept no file. It records even
   // when nothing was reverted — an empty fold says what it saw instead of saying nothing — unless this
   // fold's emptiness IS the step's own empty answer: a visit whose seats never said they worked and
-  // whose non-test reading came back unreadable says nothing the record could vouch for, and the
+  // whose changed-path reading came back unreadable says nothing the record could vouch for, and the
   // step's reason already is the whole cause there. The cause names only what the fold observed: a
   // reset leaves no trace in the bytes, so no cause here can ever name who moved the tree.
   if (
@@ -121,7 +121,6 @@ export async function directFold(opts: {
       ...taken,
       fellCause: buildDirectFellCause({
         arm: "kept-nothing",
-        report,
         nonTestFilesChanged: Math.max(0, nonTestFilesChanged),
       }),
     };

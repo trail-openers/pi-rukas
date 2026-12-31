@@ -46,7 +46,7 @@ export const VERB_SRC_UNIMPLEMENTED =
   "export const retry = () => {\n  throw new Error('not-implemented');\n};\n";
 export const VERB_SRC_BYTES = "export const retry = () => 1;\n";
 
-/** The test location the scratch project's config names, which the fold's source-only rule reads. */
+/** The test location the scratch project's config names for the direct gate and attempts mode. */
 export const VERB_TEST_DIR = "tests";
 export const VERB_TEST_GLOB = "*.test.sh";
 

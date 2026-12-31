@@ -2,7 +2,7 @@ import { buildFixPrompt, fencedIssueBody } from "./adversarial-prompts.ts";
 import { inert } from "./lean-derive-inert.ts";
 import { TICKET_REVIEW_LEFT_MAX, type TicketReviewRecord } from "./lean-direct-fields.ts";
 import { protectedPromptBlock } from "./lean-direct-prompt.ts";
-import { TESTS_LEFT_OUT } from "./lean-direct-proof-review-prompt.ts";
+import { TESTS_NOTE } from "./lean-direct-proof-review-prompt.ts";
 import type { DirectVerify } from "./lean-direct-verify.ts";
 import { clip, reviewData, whyOf } from "./lean-ticket-reviewers.ts";
 import type { TicketReviewRequest, TicketReviewRoundResult } from "./lean-ticket-reviewers.ts";
@@ -66,12 +66,12 @@ function contextOf(
   const issue =
     o.issueBody?.trim() === undefined ? "" : `\n\nIssue:\n${fencedIssueBody(o.issueBody)}`;
   const criteria = o.criteria === "" ? "" : `\n\nAcceptance criteria:\n${reviewData(o.criteria)}`;
-  const firstRound = `\n\n${TESTS_LEFT_OUT} ${REQUIREMENTS}`;
+  const firstRound = `\n\n${TESTS_NOTE} ${REQUIREMENTS}`;
   const correction =
     round === 1
       ? ""
       : `\n\nFindings from round 1:\n${reviewData(first.join("\n\n"))}\n\n${CORRECTION}`;
-  return `Review the whole change for issue #${String(o.issue)}.${issue}${criteria}${round === 1 ? firstRound : `\n\n${TESTS_LEFT_OUT}`}${correction}`;
+  return `Review the whole change for issue #${String(o.issue)}.${issue}${criteria}${round === 1 ? firstRound : `\n\n${TESTS_NOTE}`}${correction}`;
 }
 
 function boundOf(room: () => number, round: 1 | 2): number | undefined {

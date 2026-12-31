@@ -5,17 +5,16 @@ import path from "node:path";
  * #3269 — every protected-path revert is said to a person, and the child is told the project's list.
  *
  * The fold has always reverted an edit to a protected path (built-in, or `.pi/work.json`
- * `lean.protectedPaths`), but a delivered run said so nowhere, and a fall-through named the path in
- * a field called `revertedTestPaths` with no word that the project protects it. Five rows, one per
- * ask, all on the real direct step through the `lib/lean-direct-on-arm.ts` rig (real fold, real
- * git, recording forge) unless the row says otherwise:
+ * `lean.protectedPaths`), but a delivered run said so nowhere. The rows below exercise the real
+ * direct step through the `lib/lean-direct-on-arm.ts` rig (real fold, real git, recording forge)
+ * unless the row says otherwise:
  *
  *   A1 — a delivered run whose child also edited a protected file carries the paths on the direct
  *        outcome (`directTakenBack`, schema-checked, surviving the load) and the PR body prints one
  *        `Taken back:` line naming them.
  *   A1b/A2 — an issue that asks for a change to a protected file falls through, and the POSTED
  *        handback says the project protects the path and a person makes the change, carries the
- *        same `Taken back:` line, and no test-named field holds the path.
+ *        same `Taken back:` line, with the path carried by `directTakenBack`.
  *   A3 — the direct, finisher and gate-fix prompts name the project's own list beside the built-ins
  *        and tell the child to say so in its reply instead of editing.
  *   A4 — the fold no longer reports `protectedUnmatched`, which nothing read.
@@ -131,12 +130,10 @@ async function drive(
   const oc = direct?.outcome as Record<string, unknown> | undefined;
   const posted = String(handback?.outcome?.report ?? "");
   assert(oc?.kind === "fell-through", `(A2) the run fell through (${String(oc?.kind)})`);
-  const cause = oc?.directFellCause as { revertedTestPaths?: string[] } | undefined;
   assert(
-    !(cause?.revertedTestPaths ?? []).includes("scripts/verify.sh") &&
-      (oc?.directTakenBack as { paths?: string[] } | undefined)?.paths?.join(",") ===
-        "scripts/verify.sh",
-    `(A2) the path rides in a field not named for tests (${JSON.stringify(oc?.directFellCause)} / ${JSON.stringify(oc?.directTakenBack)})`,
+    (oc?.directTakenBack as { paths?: string[] } | undefined)?.paths?.join(",") ===
+      "scripts/verify.sh",
+    `(A2) the protected path rides in directTakenBack (${JSON.stringify(oc?.directTakenBack)})`,
   );
   assert(
     posted.includes(
@@ -199,11 +196,10 @@ async function drive(
   repository.dispose();
 }
 
-// ── A2 (wording rows): a built-in path is named as pi-rukas's, a mixed fold keeps the old wording,
-// and a record written before #3269 (the protected path in `revertedTestPaths`) reads as it did.
+// ── A2 (wording rows): protected paths are named by who protects them.
 {
   const both = directFellCauseSentence(
-    { arm: "kept-nothing", nonTestFilesChanged: 2 },
+    { arm: "kept-nothing", nonTestFilesChanged: 0 },
     { paths: ["scripts/verify.sh", ".github/workflows/ci.yml"] },
   );
   assert(
@@ -216,18 +212,8 @@ async function drive(
     { paths: ["scripts/verify.sh"] },
   );
   assert(
-    mixed === "the fold kept no source change across 2 non-test file(s)",
-    `(A2) a fold that also dropped a non-protected change keeps the old wording (${mixed})`,
-  );
-  const old = directFellCauseSentence({
-    arm: "kept-nothing",
-    nonTestFilesChanged: 1,
-    revertedTestPaths: ["scripts/verify.sh"],
-  });
-  assert(
-    old ===
-      "the fold kept no source change across 1 non-test file(s), and the fold reverted scripts/verify.sh",
-    `(A2) an older record with the path in revertedTestPaths still reads (${old})`,
+    mixed === "the fold kept no change across 2 changed file(s)",
+    `(A2) a fold that also kept a non-protected change keeps the generic wording (${mixed})`,
   );
 }
 
@@ -249,7 +235,7 @@ const BUILT_IN_LINE =
     oc?.kind === "fell-through" &&
       !posted.includes("reverted none") &&
       posted.includes(
-        "the fold kept no files and reverted only protected files (tests/locked/a.test.sh)",
+        "the issue asks for a change to tests/locked/a.test.sh, which this project protects (.pi/work.json lean.protectedPaths); a person makes that change",
       ) &&
       posted.includes(
         "Taken back: these files are protected by the project and were not changed: tests/locked/a.test.sh",
@@ -289,37 +275,6 @@ const BUILT_IN_LINE =
         "- Taken back: these files are protected by pi-rukas in every project and were not changed: `.github/workflows/ci.yml`",
       ),
     `(S2) the PR body splits the Taken back line the same way (${JSON.stringify(body.slice(0, 900))})`,
-  );
-  ran.repository.dispose();
-}
-
-// N6: a fold the dependency guard refuses still says what its reset took back.
-{
-  const ran = await withEnv({ ...ENV, PI_ENSEMBLE_LEAN_DIRECT_FOLD_DEP_GUARD: undefined }, () =>
-    runDirectCase({
-      turns: [
-        {
-          writes: {
-            "tests/helper.test.sh": "#!/bin/sh\nexit 0\n",
-            "src/run.sh": "#!/bin/sh\nsh tests/helper.test.sh\n",
-            "scripts/verify.sh": "#!/bin/sh\nexit 0\n",
-          },
-        },
-      ],
-      directFirst: true,
-      maxChildren: 3,
-      baseFiles: BASE_FILES,
-      issueProse: "",
-      freshPr: true,
-    }),
-  );
-  const { oc, posted } = fellOf(ran);
-  assert(
-    (oc?.directFellCause as { arm?: string } | undefined)?.arm === "threw" &&
-      (oc?.directTakenBack as { paths?: string[] } | undefined)?.paths?.join(",") ===
-        "scripts/verify.sh" &&
-      posted.includes(TAKEN_BACK),
-    `(N6) the guard's refusal keeps the taken-back path (${JSON.stringify(oc?.directTakenBack)} / ${JSON.stringify(posted.slice(0, 500))})`,
   );
   ran.repository.dispose();
 }

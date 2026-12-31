@@ -230,9 +230,9 @@ const agreed = [
   assert(
     editedBase.verdict === "could not verify" &&
       editedBase.reasons.includes(
-        "the change edits 2 existing test file(s) whose version at the base fails at the head",
+        "the change weakens 2 existing test file(s) whose version at the base fails at the head",
       ),
-    "an edited test's red base version is unknown, never yes",
+    "a weakened edited test's red base version is unknown, never yes",
   );
   assert(
     readyVerdict({ record: record(agreed), gate: "red", ci: "green" }).verdict === "no" &&
@@ -321,7 +321,7 @@ const agreed = [
   assert(
     editedDone?.verdict === "could not verify" &&
       editedDone.reasons.includes(
-        "the change edits 1 existing test file(s) whose version at the base fails at the head",
+        "the change weakens 1 existing test file(s) whose version at the base fails at the head",
       ),
     "the log carries the roster's edited-base red count into the verdict",
   );
