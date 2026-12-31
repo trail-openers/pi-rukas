@@ -192,13 +192,15 @@ const SRC = join(import.meta.dirname, "..", "src");
 // the failure this whole guard exists for.
 {
   const dispatch = readFileSync(join(SRC, "dispatch.ts"), "utf8");
-  const armSites = dispatch.split("budgetArms(").length - 1;
+  const budgetParamsSource = readFileSync(join(SRC, "dispatch-budget-params.ts"), "utf8");
+  const sources = `${dispatch}\n${budgetParamsSource}`;
+  const armSites = sources.split("budgetArms(").length - 1;
   assert(
     armSites >= 3,
     `both tools validate every spec before anything spawns (${String(armSites)} budgetArms sites: the shared parser plus one per tool)`,
   );
   assert(
-    /\{ budgetTurns: turns \}/.test(dispatch) && /\{ childBoundMs: boundMs \}/.test(dispatch),
+    /\{ budgetTurns: turns \}/.test(sources) && /\{ childBoundMs: boundMs \}/.test(sources),
     "the PARSED values are what reach the spawn (childBoundMs ends a child, budgetTurns is the denominator)",
   );
   assert(
@@ -218,9 +220,13 @@ const SRC = join(import.meta.dirname, "..", "src");
     /ENDED/.test(MAX_MINUTES_DESCRIPTION) && /steered/i.test(MAX_MINUTES_DESCRIPTION),
     "maxMinutes' description says steered first, then ended at the bound",
   );
-  const budgetArms = dispatch.slice(dispatch.indexOf("function budgetArms"));
+  const budgetArms = budgetParamsSource.slice(
+    budgetParamsSource.indexOf("export function budgetArms"),
+  );
   assert(
-    /if \(turns === undefined && boundMs === undefined\) return \{\}/.test(budgetArms),
+    /if \(turns === undefined && boundMs === undefined && toolCallCap === undefined\) return \{\}/.test(
+      budgetArms,
+    ),
     "no bound at all arms nothing — a plain dispatch is unchanged by this feature",
   );
 }
