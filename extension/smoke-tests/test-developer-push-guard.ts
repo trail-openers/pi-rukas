@@ -204,6 +204,17 @@ function withRole(role: string | undefined, fn: () => Promise<void>): Promise<vo
       `developer: the refusal for \`${cmd}\` names the route that IS open (commit in the worktree)`,
     );
   }
+  // A decoded shell body must not put quoted argument text into the refusal.
+  const secret = "example-private-host";
+  const redacted = await withRole("developer", async () =>
+    refuse(fake, `bash -c "git push origin main --push-option='${secret}'"`),
+  );
+  assert(redacted?.block === true, "developer: a shell-body push is refused");
+  assert(
+    !(redacted?.reason ?? "").includes(secret),
+    "developer: the refusal does not echo a quoted push argument",
+  );
+
   // And the work the develop gate REQUIRES stays open — a guard that refuses
   // `git add`/`git commit` reproduces #621's 100% develop-step failure.
   for (const cmd of [

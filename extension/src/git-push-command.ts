@@ -176,7 +176,13 @@ function textPushesRemote(command: string): string | undefined {
       // this segment gets none and the text locator below still reads it, which
       // is the direction that cannot lose a push.
       if (at === undefined) continue;
-      if (at.verb === PUSH_VERB) return words.join(" ");
+      if (at.verb === PUSH_VERB) {
+        // The argv has already been unquoted. Never return it in a refusal:
+        // quoted arguments can carry private text. Prefer the stripped text's
+        // span, with a verb-only fallback when separate-value globals hide it
+        // from the text regex.
+        return GIT_PUSH.exec(stripped)?.[0]?.trim() ?? "git push";
+      }
     }
   } catch {
     // A command the segmenter cannot read has no words to locate a verb in,
