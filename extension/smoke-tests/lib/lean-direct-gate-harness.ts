@@ -106,6 +106,8 @@ export async function gate(
     /** Files the base commit carries, so a row's tracked-file edit edits something that was already
      *  there — the field shape, where the child continued a file mainline had authored. */
     baseFiles?: Record<string, string>;
+    /** Make the edited-file discovery diff fail, to pin the independent-leg refusal behaviour. */
+    failGitDiff?: boolean;
     /** Rounds the table had already billed when the visit started; the purse rows state their own. */
     buildAttempts?: number;
     /** The tier's own baseline probe answers RED: the mainline authored that tier, so its head red is
@@ -123,6 +125,8 @@ export async function gate(
   baseAsk: NarrowAsk;
   /** How many times the case's roster base checkout was created (also available as `baseAsk.checkouts`). */
   baseCheckouts: number;
+  /** The timeout supplied to each roster invocation, separated from the per-file edited leg. */
+  rosterTimeouts: { head: number[]; base: number[]; edited: number[] };
   /** Per-leg counts across the whole drive — the attempt's gate and any fix round's re-gate. The number
    *  of gate PASSES a row asks about is `legs["fast@head"]`: the one leg every pass pays for exactly once
    *  and no other part of a pass touches. */
@@ -149,6 +153,7 @@ export async function gate(
   const argvSeen: string[][] = [];
   /** The tests named in each base-leg report, as the stub wrote them. */
   const baseReports: string[][] = [];
+  const rosterTimeouts = { head: [] as number[], base: [] as number[], edited: [] as number[] };
   let baseCheckouts = 0;
   const exec = async (cmd: string, o: Record<string, unknown> = {}): Promise<unknown> => {
     const argv = o.argv as string[] | undefined;
@@ -158,12 +163,20 @@ export async function gate(
         typeof o.cwd === "string" ? probeWorktreePath(o.cwd, ON_ISSUE, "roster") : undefined;
       if (at >= 0 && rosterBase !== undefined && argv?.slice(at + 2).includes(rosterBase))
         baseCheckouts++;
+      if (opts.failGitDiff === true && argv?.includes("diff")) throw new Error("git diff failed");
       return gitExec(cmd, o);
     }
     argvSeen.push(argv === undefined ? [cmd] : [...argv]);
     const cwd = String(o.cwd);
     const kind = argv !== undefined ? "roster" : cmd === "lint" ? "fast" : "full";
     const leg = `${kind}@${cwd.endsWith("-base") ? "base" : "head"}` as Leg;
+    const timeout = o.timeout;
+    if (typeof timeout === "number") {
+      if (leg === "roster@head" && argv !== undefined && !argv.some((word) => REPORT_WORD.test(word)))
+        rosterTimeouts.edited.push(timeout);
+      else if (leg === "roster@head") rosterTimeouts.head.push(timeout);
+      else if (leg === "roster@base") rosterTimeouts.base.push(timeout);
+    }
     // How many times this leg has already been asked: the attempt's gate is the first pass at every
     // leg, and everything from the second is the re-gate the fix round bought. Counted BEFORE the leg
     // is recorded, or the attempt's own first ask would read as a re-gate's.
@@ -362,6 +375,7 @@ export async function gate(
       baseNamed,
     },
     baseCheckouts,
+    rosterTimeouts,
   };
 }
 export type Row = Awaited<ReturnType<typeof gate>>;
@@ -372,6 +386,18 @@ export const saysSkipped = (r: Row): boolean =>
 
 /** What a row reports about its own run: the assertion sink it prints through, supplied by the suite. */
 export type RowAssert = (cond: boolean, msg: string) => void;
+
+/** The two run-count assertions shared by the shipped row and its deliberate-mutant child. */
+export function assertCapSkip(assert: RowAssert, r: Row): void {
+  assert(
+    r.baseAsk.asks === 0,
+    `(names cap) zero base invocations (${String(r.baseAsk.asks)})`,
+  );
+  assert(
+    r.baseAsk.checkouts === 0,
+    `(names cap) zero base checkouts (${String(r.baseAsk.checkouts)})`,
+  );
+}
 
 /** One row: the verdict, the exact runs paid for, and whether the record and the reason claim the skip.
  *  The suite's own `assert` is the first argument, so the harness prints through the suite's sink and

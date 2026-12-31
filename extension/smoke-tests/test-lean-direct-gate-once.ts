@@ -18,6 +18,7 @@ import {
   REPORT_WORD,
   type Row,
   WHOLE_SUITE,
+  assertCapSkip,
   checkRow,
   gate,
 } from "./lib/lean-direct-gate-harness.ts";
@@ -240,13 +241,54 @@ const { assert, failures } = makeAssert();
     `(names cap) runs: ${capped.runs}`,
   );
   assert(capped.verify.fullSatisfied === false, "(names cap) fullSatisfied false");
-  assert(
-    capped.baseAsk.asks === 0 && capped.baseAsk.checkouts === 0,
-    `(names cap) zero base invocations and zero checkouts (${String(capped.baseAsk.asks)}/${String(capped.baseCheckouts)})`,
-  );
+  assertCapSkip(assert, capped);
   assert(
     String(capped.verify.reason).includes("base skipped: head failures reach the names cap"),
     `(names cap) the red reason names the skipped base (${String(capped.verify.reason).slice(0, 240)})`,
+  );
+}
+
+// A long later tier cannot clip the cap explanation out of the persisted reason.
+{
+  const red = { code: 1, out: "FAILED tests/x.py::a" };
+  const many = Array.from({ length: 200 }, (_, i) => `tests/t${String(i)}.py::test`);
+  const r = await gate({
+    "roster@head": { ...red, failing: many, passing: ["t::green"] },
+    "full@head": { ...red, out: "x".repeat(2000) },
+  });
+  const reason = String(r.verify.reason);
+  assert(
+    r.verify.verdict === "red" &&
+      reason.includes("project roster: project tests fail that the base run never ran:") &&
+      reason.includes("base skipped: head failures reach the names cap") &&
+      reason.length <= 1200 &&
+      String(r.reloaded.reason).includes("base skipped: head failures reach the names cap") &&
+      String(r.reloaded.reason).length <= 1200,
+    `(names cap, long full output) the cap leg survives reason clipping (${reason.length}: ${reason.slice(-180)})`,
+  );
+}
+
+// Failure to discover edited files is independent of the cap judgement and cannot make it unknown.
+{
+  const red = { code: 1, out: "FAILED tests/x.py::a" };
+  const many = Array.from({ length: 200 }, (_, i) => `tests/t${String(i)}.py::test`);
+  const r = await gate(
+    {
+      "roster@head": { ...red, failing: many, passing: ["t::green"] },
+      "full@head": red,
+    },
+    {
+      baseFiles: { "tests/retry_test.ts": "assert.equal(actual, expected);\n" },
+      turn: { writes: { "tests/retry_test.ts": "assert.equal(actual, changed);\n" } },
+      failGitDiff: true,
+    },
+  );
+  assert(
+    r.verify.verdict === "red" &&
+      String(r.verify.reason).includes("base skipped: head failures reach the names cap") &&
+      r.baseAsk.asks === 0 &&
+      r.baseAsk.checkouts === 0,
+    `(names cap, edited discovery failure) the red judgement survives (${String(r.verify.verdict)}: ${String(r.verify.reason).slice(0, 180)})`,
   );
 }
 

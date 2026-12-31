@@ -23,6 +23,7 @@ import {
   FAILING_ID,
   REPORT_WORD,
   WHOLE_SUITE,
+  assertCapSkip,
   gate,
 } from "./lib/lean-direct-gate-harness.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
@@ -217,10 +218,7 @@ const NO_BASE = "roster@head fast@head full@head full@head full@base";
     capped.outcome.kind === "delivered",
     "(names cap) the outcome is a judgement, not a refusal",
   );
-  assert(
-    capped.baseAsk.asks === 0 && capped.baseAsk.checkouts === 0,
-    `(names cap) zero base invocations and zero checkouts (${String(capped.baseAsk.asks)}/${String(capped.baseCheckouts)})`,
-  );
+  assertCapSkip(assert, capped);
   const reason = String(capped.verify.reason);
   const base = /could not be collected at ([0-9a-f]{12})/.exec(reason)?.[1] ?? "";
   const absent = `${ids.slice(0, 10).join(", ")} (+190 more)`;
@@ -351,14 +349,31 @@ for (const [name, verify] of [
       turn: { writes: { "tests/retry_test.ts": "assert.equal(actual, changed);\n" } },
     },
   );
+  const control = await gate(
+    {
+      "roster@head": { ...red, failing: [FAILING_ID] },
+      "full@head": red,
+    },
+    {
+      baseFiles: { "tests/retry_test.ts": "assert.equal(actual, expected);\n" },
+      turn: { writes: { "tests/retry_test.ts": "assert.equal(actual, changed);\n" } },
+    },
+  );
   const legs = (r.reloaded.legSeconds ?? {}) as Record<string, number>;
   assert(
     r.baseAsk.asks === 0 &&
       r.baseCheckouts === 0 &&
       r.runs.split(" ").filter((leg) => leg === "roster@head").length === 2 &&
       typeof legs.rosterEdited === "number" &&
-      legs.rosterBase === undefined,
-    `(names cap, edited test) the edited base-version leg still runs and is timed (${r.runs}; ${JSON.stringify(legs)})`,
+      legs.rosterBase === undefined &&
+      typeof r.rosterTimeouts.head[0] === "number" &&
+      typeof r.rosterTimeouts.edited[0] === "number" &&
+      typeof control.rosterTimeouts.base[0] === "number" &&
+      r.rosterTimeouts.head[0] === control.rosterTimeouts.head[0] &&
+      r.rosterTimeouts.edited[0] === control.rosterTimeouts.edited[0] &&
+      control.rosterTimeouts.base[0] === control.rosterTimeouts.head[0] &&
+      r.rosterTimeouts.base.length === 0,
+    `(names cap, edited test) the edited base-version leg keeps its per-leg bound (${JSON.stringify(r.rosterTimeouts)} vs ${JSON.stringify(control.rosterTimeouts)})`,
   );
   const compact = r.reloaded.roster as { editedFiles?: string[] } | undefined;
   assert(
@@ -381,6 +396,8 @@ for (const [name, verify] of [
   assert(
     r.verify.verdict === "red" &&
       r.verify.newlyFailing === undefined &&
+      String(r.verify.reason).includes(CAP_SKIP) &&
+      String(r.verify.reason).length <= 1200 &&
       r.baseAsk.asks === 0 &&
       r.baseCheckouts === 0,
     "(names cap, long ids) no newly-failing set is invented",

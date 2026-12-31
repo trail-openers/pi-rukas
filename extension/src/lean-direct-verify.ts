@@ -29,12 +29,12 @@ import { commandLeg } from "./lean-direct-command.ts";
  * handback, never a reason to drop the head: the machine routes to `review` whatever this says.
  */
 import {
-  DIRECT_VERIFY_REASON_CAP,
   type DirectTierRed,
   type DirectVerifyMeasures,
   NEWLY_FAILING_MAX,
 } from "./lean-direct-fields.ts";
 import { gateClock } from "./lean-direct-gate-wall.ts";
+import { directReason } from "./lean-direct-reason.ts";
 import { legLedger, resetGateTree } from "./lean-direct-tree.ts";
 import { ROSTER_NO_PASS, passedNothing } from "./lean-roster-no-pass.ts";
 import { UNPREPARED_GATE, detectedNote } from "./lean-unprepared.ts";
@@ -55,7 +55,7 @@ import { confirmTierRedFrom, probeTierAtBase } from "./lean/verify-baseline.ts";
 import type { VerifyDeps } from "./lean/verify-deps.ts";
 import { commandsFailedAsExecuted, specCriteriaFor } from "./lean/verify-reads.ts";
 import { renderRosterCommand } from "./lean/verify-roster-command.ts";
-import { buildProjectRoster } from "./lean/verify-roster.ts";
+import { ROSTER_CAP_SKIP_REASON, buildProjectRoster } from "./lean/verify-roster.ts";
 import { canaryFailure, runTier, tiersOf } from "./lean/verify-steps.ts";
 import { tierRunStream } from "./lean/verify-tier-rerun.ts";
 import { VerifyInfraError } from "./lean/verify-types.ts";
@@ -133,24 +133,6 @@ type Leg = { name: string } & (
 function refused(name: string, reason: string): Leg {
   return { name, kind: "refused", reason };
 }
-
-/**
- * The direct gate's reason, bounded to the cap its OWN record reader enforces. The gate joins the
- * legs' raw tier and roster output, which runs to thousands of characters, and the loader of the
- * record this lands in refuses a reason over {@link DIRECT_VERIFY_REASON_CAP}: clipped here, at that
- * cap, no answer the gate gives can become the record that ends the run after its PR was opened.
- * The TAIL is the larger half, as everywhere a reason is clipped: a runner prints what it died of
- * last.
- */
-function directReason(reason: string): string {
-  if (reason.length <= DIRECT_VERIFY_REASON_CAP) return reason;
-  const tail = Math.min(DIRECT_REASON_TAIL, DIRECT_VERIFY_REASON_CAP - 1);
-  const head = DIRECT_VERIFY_REASON_CAP - tail - 1;
-  return `${reason.slice(0, head)}…${reason.slice(reason.length - tail)}`;
-}
-
-/** How much TAIL one leg's words may hold inside the record's cap. */
-const DIRECT_REASON_TAIL = 800;
 
 /**
  * Run the direct head's gate. Returns telemetry; NEVER routes, and throws only when git cannot read an
@@ -433,10 +415,19 @@ export async function directVerifyOutcome(
 
   const verdict = verdictOf(legs);
   const note = found === undefined ? "" : detectedNote(found.from, verdict, roster);
+  const capLegReason = legs
+    .filter((leg) => leg.name === "project roster")
+    .map((leg) => (leg.kind === "pass" ? undefined : leg.reason))
+    .find((reason) => reason?.includes(ROSTER_CAP_SKIP_REASON) === true);
+  const reason = reasonOf(legs, head, fullSatisfiedBy) + note;
   return answer({
     verdict,
     verifiedHead: head,
-    reason: directReason(reasonOf(legs, head, fullSatisfiedBy) + note),
+    reason: directReason(
+      reason,
+      capLegReason === undefined ? undefined : `project roster: ${capLegReason}`,
+      capLegReason === undefined ? undefined : ROSTER_CAP_SKIP_REASON,
+    ),
     ...(roster === undefined ? {} : { projectRoster: roster }),
     ...(own === undefined || own.length === 0
       ? {}

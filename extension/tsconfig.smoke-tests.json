@@ -500,6 +500,7 @@
     "smoke-tests/test-lean-proof-bound-end-budget-stop.ts",
     "smoke-tests/test-review-bounded-salvage.ts",
     "smoke-tests/test-lens-stalled-lane.ts",
-    "smoke-tests/test-lean-proof-outcome-counts.ts"
+    "smoke-tests/test-lean-proof-outcome-counts.ts",
+    "smoke-tests/test-lean-roster-cap-mutants.ts"
   ]
 }

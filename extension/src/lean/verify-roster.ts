@@ -28,6 +28,9 @@ import { baseFilesFor } from "./verify-roster-ids.ts";
 import { fullTierSatisfiedBy } from "./verify-suite-command.ts";
 import type { VerifyExec, VerifyRosterConfig } from "./verify-types.ts";
 
+/** The cap skip is part of the red reason, not a new field on the persisted roster record. */
+export const ROSTER_CAP_SKIP_REASON = "base skipped: head failures reach the names cap";
+
 /** The three answers to "what did the project's suite do?". `none` is never read as a colour. */
 export type ProjectRosterOutcome =
   | { status: "roster"; record: ProjectRosterRecord }
@@ -340,9 +343,14 @@ export async function buildProjectRoster(opts: {
   if (!capSkip && absent.length > 0) return redWith(unexplainedReason(absent), absent);
   // A cap-skipped roster still owes the edited-file leg: its base versions are independent of the
   // skipped suite. Defer the red until that leg has run, then carry its record as well.
-  const capReason = capSkip
-    ? `${unexplainedReason(absent)} base skipped: head failures reach the names cap`
-    : undefined;
+  const capReason = capSkip ? `${unexplainedReason(absent)} ${ROSTER_CAP_SKIP_REASON}` : undefined;
+  // Once the cap has made a red judgement, later infrastructure failures in independent legs must
+  // not turn it into an uncoloured refusal. The ordinary path keeps its existing hand-backs.
+  const capOrNone = (
+    reason: string,
+    record: ProjectRosterRecord = observed,
+  ): ProjectRosterOutcome =>
+    capReason === undefined ? none(reason) : redWith(capReason, absent, record);
   // A test that passed at the base and neither passes nor fails at the head was skipped, deleted or not
   // collected there, so nothing judged the head on it. Only a base run that named every test can say so: a
   // narrowed one names only the failing ids, and a base that was skipped names nothing.
@@ -350,18 +358,18 @@ export async function buildProjectRoster(opts: {
     const headSeen = new Set([...head.passed, ...head.failed]);
     const vanished = uniqueNames(base.passed).filter((name) => !headSeen.has(name));
     if (vanished.length > 0)
-      return none(
+      return capOrNone(
         `project tests that passed at the base are not run at the head (skipped, deleted or not collected): ${clip(vanished)} — nothing judged the head on them`,
       );
   }
 
   const idle = idleCallerSuite(config, head.passed);
-  if (idle !== undefined) return none(idle);
+  if (idle !== undefined) return capOrNone(idle);
   const edited = await editedTestFiles(exec, wt, baseSha, preexisting);
   if (edited === undefined)
-    return none("could not tell which pre-existing test files this run edited");
+    return capOrNone("could not tell which pre-existing test files this run edited");
   if (config.test === undefined && edited.length > 0)
-    return none(
+    return capOrNone(
       "this run edited pre-existing test files and no verify.test runner template is configured, so their base versions cannot be run",
     );
 
@@ -380,15 +388,14 @@ export async function buildProjectRoster(opts: {
   opts.legSeconds?.({ edited: secondsOf(clock, editedAt) });
   // The cap red is already a judgement; an infrastructure failure in the independent edited leg
   // must not erase it (the edited leg still had its own run and timing).
-  if (!baseVersions.ok)
-    return capReason === undefined ? none(baseVersions.reason) : redWith(capReason, absent);
+  if (!baseVersions.ok) return capOrNone(baseVersions.reason);
   // A failing base version of a WEAKENED test is not builder-fixable — no build round makes the old
   // expectation pass — so it is RECORDED for review to accept or withhold, and land refuses it
   // unaccepted. Other edited tests remain in editedFiles even when their base version is red. A list
   // past the cap is a hand-back: land could not tell an accepted list from a cut one.
   const red = baseVersions.redFiles;
   if (red.length > PREEXISTING_NAMES_CAP)
-    return none(
+    return capOrNone(
       `the base versions of ${String(red.length)} weakened edited test files fail against the head code, more than the ${String(PREEXISTING_NAMES_CAP)} a review may accept: ${clip(red)}`,
     );
 
@@ -404,7 +411,7 @@ export async function buildProjectRoster(opts: {
   // The step log's reader is the last word on what a durable roster may assert; asking it here
   // turns a would-be-unloadable record into a hand-back an operator can read.
   if (projectRosterProblem(roster) !== undefined)
-    return none("the roster this run built is not a record the step log would accept");
+    return capOrNone("the roster this run built is not a record the step log would accept", roster);
   if (capReason !== undefined) return redWith(capReason, absent, roster);
   return { status: "roster", record: roster };
 }
