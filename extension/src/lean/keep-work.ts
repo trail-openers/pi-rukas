@@ -8,7 +8,7 @@
  */
 import type { ExecFn } from "../worktree.ts";
 import { changedSet, fields } from "./build-git.ts";
-import { SpecifyResetError, gitQuiet } from "./specify-reset.ts";
+import { NO_HOOKS, SpecifyResetError, gitQuiet } from "./specify-reset.ts";
 
 const refOf = (issue: number): string => `refs/pi-rukas/lean-keep/lean-${String(issue)}`;
 
@@ -47,6 +47,23 @@ interface StashState {
   untracked: Set<string>;
 }
 
+/** Read the stash ref without confusing a failed probe with an absent stash. */
+async function stashRef(exec: ExecFn, wt: string): Promise<string | undefined> {
+  try {
+    const result = await exec("git", {
+      argv: [...NO_HOOKS, "rev-parse", "-q", "--verify", "refs/stash"],
+      cwd: wt,
+      timeout: 60_000,
+      maxBuffer: 1024 * 1024,
+    });
+    return (result.stdout ?? "").trim();
+  } catch (err) {
+    // rev-parse --verify uses exit 1 for a missing ref; every other failure is unknown.
+    if ((err as { code?: unknown }).code === 1) return undefined;
+    throw new SpecifyResetError(`could not inspect the stash in ${wt}`);
+  }
+}
+
 /** The stash made at `base`, when it contains at least one of the saved paths. */
 async function stashState(
   exec: ExecFn,
@@ -54,7 +71,7 @@ async function stashState(
   base: string,
   saved: readonly string[],
 ): Promise<StashState | undefined> {
-  const ref = await read(exec, wt, ["rev-parse", "-q", "--verify", "refs/stash"]);
+  const ref = await stashRef(exec, wt);
   if (!ref) return undefined;
   const parent = await requiredRead(exec, wt, ["rev-parse", "-q", "--verify", "refs/stash^1"], ref);
   if (parent !== base) return undefined;
@@ -108,8 +125,8 @@ async function overlayCurrent(
     else if (stash?.paths.has(p))
       // The stash holds edits made before it, including a further edit to a saved file.
       tree = stash.untracked.has(p) ? `${stash.ref}^3` : stash.ref;
-    else if (stash !== undefined && (await entry(currentTree, p)) !== "")
-      // A tracked file restored to base without entering the stash is a finisher's own revert.
+    else if ((await entry(currentTree, p)) !== "")
+      // A tracked file still at base without a stash entry is a finisher's own revert.
       tree = currentTree;
     if (tree !== undefined) overlays.push({ path: p, tree });
   }

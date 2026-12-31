@@ -215,6 +215,74 @@ async function saved(
   }
 }
 
+{
+  const issue = 3130;
+  const { root, base, dispose } = await saved(issue, {
+    "src/a.ts": "export const a = 2;\n",
+    "src/other.ts": "export const other = 2;\n",
+  });
+  try {
+    // One saved path is deliberately back at base; the other remains a current edit.
+    put(root, "src/a.ts", "export const a = 1;\n");
+    assert(await lostWork(exec, root, issue, base), "the reverted path makes work lost");
+    await restoreWork(exec, root, issue, base, `lean/issue-${issue}`, true);
+    assert(
+      spawnGit(root, "show", ":src/a.ts") === "export const a = 1;",
+      "a no-stash base-state revert is kept beside another edit",
+    );
+    assert(
+      spawnGit(root, "show", ":src/other.ts") === "export const other = 2;",
+      "the other saved edit survives the revert",
+    );
+  } finally {
+    dispose();
+  }
+}
+
+{
+  const issue = 3131;
+  const { root, base, dispose } = await saved(issue, { "src/a.ts": "export const a = 2;\n" });
+  try {
+    put(root, "src/a.ts", "export const a = 1;\n");
+    assert(await lostWork(exec, root, issue, base), "the only saved path was reverted");
+    await restoreWork(exec, root, issue, base, `lean/issue-${issue}`, true);
+    assert(
+      spawnGit(root, "show", ":src/a.ts") === "export const a = 1;",
+      "a no-stash revert is kept when it is the only saved path",
+    );
+  } finally {
+    dispose();
+  }
+}
+
+{
+  const issue = 3132;
+  const { root, base, dispose } = await saved(issue, { "src/a.ts": "export const a = 2;\n" });
+  try {
+    put(root, "src/a.ts", "export const a = 3;\n");
+    spawnGit(root, "stash", "-u");
+    const failedProbe: ExecFn = (cmd, opts) => {
+      const argv = opts?.argv;
+      if (cmd === "git" && argv?.includes("rev-parse") && argv.at(-1) === "refs/stash")
+        return Promise.reject(Object.assign(new Error("stash probe failed"), { code: 128 }));
+      return exec(cmd, opts);
+    };
+    let refused = false;
+    try {
+      await restoreWork(failedProbe, root, issue, base, `lean/issue-${issue}`, true);
+    } catch {
+      refused = true;
+    }
+    assert(refused, "an unreadable stash probe refuses recovery instead of discarding its edit");
+    assert(
+      spawnGit(root, "show", "refs/stash:src/a.ts") === "export const a = 3;",
+      "the further edit remains in the stash after the refused recovery",
+    );
+  } finally {
+    dispose();
+  }
+}
+
 await withEnv(onGitEnv(), async () => {
   const stray = await runDirectCase({
     turns: [
@@ -292,6 +360,35 @@ await withEnv(onGitEnv(), async () => {
     );
   } finally {
     beforeStash.repository.dispose();
+  }
+
+  const noStashRevert = await runDirectCase({
+    turns: [
+      {
+        writes: {
+          "src/a.ts": "export const a = 2;\n",
+          "src/other.ts": "export const other = 2;\n",
+        },
+      },
+      { writes: { "src/a.ts": "export const a = 1;\n" }, dies: {} },
+    ],
+    directFirst: true,
+    freshPr: true,
+    baseFiles: {
+      "src/a.ts": "export const a = 1;\n",
+      "src/other.ts": "export const other = 1;\n",
+    },
+  });
+  try {
+    assert(
+      spawnGit(noStashRevert.repoRoot, "show", `${noStashRevert.head}:src/a.ts`) ===
+        "export const a = 1;" &&
+        spawnGit(noStashRevert.repoRoot, "show", `${noStashRevert.head}:src/other.ts`) ===
+          "export const other = 2;",
+      "the direct fold keeps a no-stash revert beside another saved edit",
+    );
+  } finally {
+    noStashRevert.repository.dispose();
   }
 });
 
