@@ -33,8 +33,8 @@
  * pi-rukas's own modules read for the same tree — transcripts, the findings
  * store, forwarded extensions), `PI_ENSEMBLE_SKILLS_DIR`
  * (the reviewer's skill file, which the review skill-read cap counts reads of),
- * and `VIPUNE_DATABASE_PATH` — vipune's real variable, not `VIPUNE_DB_PATH`,
- * which vipune ignores (#2357). The last one is the point of the whole
+ * and `VIPUNE_DATABASE_PATH` — vipune's real variable; the legacy spelling is
+ * ignored by vipune (#2357). The last one is the point of the whole
  * re-export list: vipune resolves its default store from the passwd entry, so a
  * redirected `HOME` does not move it and a probe would still have reached the
  * operator's memory store (R10, measured). Pinning the variable explicitly keeps
@@ -81,8 +81,8 @@ export const SCRATCH_HOME_VARS = [
 /**
  * The home-derived roots that must survive the redirect, each re-exported at the
  * value the parent resolves today. `VIPUNE_DATABASE_PATH` is vipune's real
- * variable (#2357); `VIPUNE_DB_PATH` is read by pi-rukas's own stats reader and
- * is NOT what the CLI follows, so setting that one would have been a no-op.
+ * variable (#2357); the legacy spelling is not what the CLI follows, so setting
+ * that one would have been a no-op.
  *
  * `PI_CODING_AGENT_DIR` and `PI_AGENT_DIR` name the same tree to two different
  * readers and both are load-bearing, so both travel. `PI_CODING_AGENT_DIR` is

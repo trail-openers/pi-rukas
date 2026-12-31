@@ -56,9 +56,10 @@ export interface MemoryStats {
 /** Candidates listed by `/audit`. The count in `byStatus` covers the rest. */
 const MAX_LISTED_CANDIDATES = 10;
 
-/** Where vipune keeps its store. `VIPUNE_DB_PATH` wins, as it does for the CLI. */
+/** VIPUNE_DATABASE_PATH selects vipune's store; blank paths are unset, unlike name-valued VIPUNE_PROJECT reads. */
 export function defaultDbPath(): string {
-  return process.env.VIPUNE_DB_PATH ?? path.join(os.homedir(), ".vipune", "memories.db");
+  const fromEnv = process.env.VIPUNE_DATABASE_PATH?.trim();
+  return fromEnv ? fromEnv : path.join(os.homedir(), ".vipune", "memories.db");
 }
 
 /**
