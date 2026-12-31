@@ -18,18 +18,14 @@
  * seam existed.
  */
 import { withLineAboveOpenPoints } from "./open-points-contract.ts";
-import {
-  type PlanOriginal,
-  neutraliseDraftedOriginalFences,
-  renderOriginalSection,
-  withOriginalReadBack,
-} from "./plan-original.ts";
+import { type PlanOriginal, renderOriginalSection, withOriginalReadBack } from "./plan-original.ts";
 import {
   PI_SPEC_OMISSION_PREFIX,
   placePiSpecSection,
   renderPiSpecSection,
 } from "./plan-pi-spec.ts";
 import { type PlanProvenance, provenanceLineOf, withProvenance } from "./plan-provenance.ts";
+import { neutraliseDraftedPiLabels } from "./plan-template-final.ts";
 import type { PlanType } from "./plan-types.ts";
 
 /** Everything a layout arranges, each part already rendered by its own owner. */
@@ -83,9 +79,11 @@ export const DEFAULT_PLAN_LAYOUT: PlanBodyLayout = (parts) =>
 
 function defaultBody(parts: PlanBodyParts): string {
   const { contract, provenance, original } = parts;
-  const assembled = neutraliseDraftedOriginalFences(
+  // #3256: no drafted line keeps a `pi-spec` or `pi-original` label, with or without an
+  // original and whether or not a contract is placed, so only the planner's own blocks
+  // are live. A body with no such label is unchanged.
+  const assembled = neutraliseDraftedPiLabels(
     joinSections([parts.drafted, ...parts.disclosures]) + parts.images,
-    original,
   );
   // #1883: the block is placed HERE — after every drafted section, every
   // disclosure and the image links, and immediately before `withProvenance`

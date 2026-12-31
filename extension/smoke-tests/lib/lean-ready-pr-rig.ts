@@ -1,11 +1,10 @@
 /**
- * lib/lean-ready-pr-rig — the shared rig for the ready-PR state rows (`test-lean-ready-pr-state.ts` and
- * `test-lean-ready-pr-state-log.ts`).
+ * lib/lean-ready-pr-rig — the shared rig for the ready-PR state rows (`test-lean-ready-pr-state*.ts`).
  *
  * `direct` drives the production verb over the unprepared rig (`lean-unprepared-rig.ts`) with a configured
  * project and the fake forge, and returns what the run said beside what the forge holds. `seen` renders
- * one such answer for a failure message. Both files import these so the project and the drive are one
- * definition, not two copies.
+ * one such answer for a failure message. `cleanRow` and `refusedLate` are the rows more than one file
+ * runs. Every file imports these so the project and the drive are one definition, not several copies.
  */
 import type { FakeForgeState } from "./lean-land-fake-forge.ts";
 import { type Drive, unpreparedRig } from "./lean-unprepared-rig.ts";
@@ -63,6 +62,35 @@ export const seen = (r: Row): string =>
     draft: r.forge.draft,
     comment: r.forge.comments.at(-1),
   });
+
+/** One clean row where the merge is a person's: exit 10, ready, awaiting-human-merge, and a comment that
+ *  names who merges (`why`) and claims no draft. */
+export async function cleanRow(
+  assert: (cond: boolean, msg: string) => void,
+  name: string,
+  opts: Parameters<typeof direct>[0],
+  why: string,
+): Promise<void> {
+  const r = await direct(opts);
+  const comment = r.forge.comments.at(-1) ?? "";
+  assert(
+    /direct:delivered publish:ok review:done ci:green land:refused handback:done$/.test(
+      r.got.walk,
+    ) && !r.forge.draft,
+    `${name}: the direct route reached a refused land over a PR the forge holds ready (${seen(r)})`,
+  );
+  assert(
+    r.got.code === 10 &&
+      r.got.issue.prState === "ready" &&
+      r.got.issue.cap === "awaiting-human-merge" &&
+      r.got.issue.reviewComplete === true,
+    `${name}: exit 10, prState ready, cap awaiting-human-merge (${seen(r)})`,
+  );
+  assert(
+    comment.includes(why) && !DRAFT_WORDS.test(comment),
+    `${name}: the comment names who merges and claims no draft (${comment})`,
+  );
+}
 
 /** One row where the forge no longer holds what `ci` judged when `land` asks: not a PR that only lacks a merge. */
 export async function refusedLate(

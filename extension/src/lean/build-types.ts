@@ -52,12 +52,8 @@ export interface NormaliseReport {
    *  reason line has to be able to say it, since a commit built on a tree with no submodule in
    *  it is one no later run can reproduce. */
   submodules?: string;
-  /** The configured protected globs (`lean.protectedPaths`) that named no path of their own in
-   *  this fold's changed set, in the order the project wrote them, or `undefined` with no
-   *  configured list. An inert rule is the one way a protection rots silently, so the fold says
-   *  which were inert; it is never a refusal. Built-in paths are deliberately absent: the
-   *  built-in list is the shipped rule rather than one the project wrote. Carried as the paths
-   *  themselves, not a pre-joined clause: the reason line owns the wording, and the budget
-   *  accumulator merges these across folds. */
-  protectedUnmatched?: string[];
+  /** The direct fold only: the paths in `reverted` that the built-in or the project's configured
+   *  protected rule names (#3269), apart from the test files the direct rule adds to that list.
+   *  What a person is told was taken back; `undefined` from every other fold. */
+  protectedReverted?: string[];
 }

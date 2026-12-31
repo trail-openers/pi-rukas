@@ -36,6 +36,7 @@ import {
 } from "./lean/spec.ts";
 import type { PiSpec } from "./lean/spec.ts";
 import { type PlanOriginal, withOriginalReadBack } from "./plan-original.ts";
+import { stripHidden } from "./plan-template-plain.ts";
 
 /** A line that runs a fence at any depth: its prefix (quotes, list markers, indent), run, space, info. */
 const DRAFTED_FENCE = /^([\s>*+\-.)0-9]*)(`{3,}|~{3,})(\s*)(.*)$/s;
@@ -115,6 +116,50 @@ export function renameDraftedPiFences(prose: string, refuse: (why: string) => Er
       return out;
     })
     .join("\n");
+}
+
+/** Every fence run and the `pi-spec`/`pi-original` label after it (`LABEL_RUN`), a ` v1` taken along. */
+const LABEL_RUNS = /(`{3,}|~{3,})(\s*)(pi-(?:spec|original))\b(?!(?: v1)?-example)( v1)?/g;
+
+/**
+ * The drafted prose as the DEFAULT layout files it (plan-body-layout.ts): every fence
+ * run followed by a `pi-spec` or `pi-original` label not in the `-example` form is
+ * renamed to it, on any line and at any depth (a fence line, a footnote definition's
+ * `[^1]: ```pi-spec v1`, a run in a sentence), as `renameDraftedPiFences` names them.
+ * The labels are found with the line's hidden characters stripped, so one they disguise
+ * (a BOM or a ZWSP before `pi-original v1`) is renamed too; only the span from the end
+ * of the run to the end of the label loses them, so the run and the rest of the line
+ * stay as written (an emoji keeps its joiners, and a line no reader opened as a fence
+ * is not made into one). Nothing is refused, as the default layout files every plan,
+ * and every line with no such label is kept byte for byte.
+ */
+export function neutraliseDraftedPiLabels(prose: string): string {
+  return prose.split("\n").map(renameLabelsOnLine).join("\n");
+}
+
+/** One line of `neutraliseDraftedPiLabels`: each label found in the stripped line, renamed in place. */
+function renameLabelsOnLine(line: string): string {
+  // `at[k]` is the index in `line` of the k-th character left once the hidden ones go.
+  const at: number[] = [];
+  let bare = "";
+  for (let i = 0; i < line.length; ) {
+    const ch = String.fromCodePoint(line.codePointAt(i) as number);
+    if (stripHidden(ch) !== "") {
+      for (let k = 0; k < ch.length; k++) at.push(i + k);
+      bare += ch;
+    }
+    i += ch.length;
+  }
+  let out = "";
+  let kept = 0;
+  for (const m of bare.matchAll(LABEL_RUNS)) {
+    const [all, run] = m as unknown as [string, string];
+    const from = (at[(m.index as number) + run.length - 1] as number) + 1;
+    const to = (at[(m.index as number) + all.length - 1] as number) + 1;
+    out += `${line.slice(kept, from)}${bare.slice((m.index as number) + run.length, (m.index as number) + all.length)}-example`;
+    kept = to;
+  }
+  return kept === 0 ? line : out + line.slice(kept);
 }
 
 /** A fence opener as GitHub reads it: at most three spaces in, no backtick in a backtick fence's info. */

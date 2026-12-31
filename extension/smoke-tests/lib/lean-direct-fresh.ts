@@ -177,6 +177,8 @@ export async function runFreshCase(opts: {
    * engine's own fold derives from the prefix that remains, so a second visit in the same repository
    * RE-RUNS that step — the shape of a visit that died before its verdict. */
   dropUndecided?: Step["state"];
+  /** The forge holds no PR for the branch, so publish OPENS one and `created` records its body. */
+  freshPr?: boolean;
 } = {}): Promise<FreshRun> {
   const own = opts.resumeFrom === undefined;
   const repository = own
@@ -302,19 +304,22 @@ export async function runFreshCase(opts: {
         forge: () =>
           recordingForge(created, FRESH_PR_URL, FRESH_ISSUE, FRESH_SPEC_BODY)().then((f) => ({
             ...f,
-            prList: async () => [
-              {
-                number: 9,
-                title: "t",
-                body: "",
-                state: "OPEN",
-                url: FRESH_PR_URL,
-                headRefName: branch,
-                baseRefName: "main",
-                isDraft: true,
-                labels: [],
-              },
-            ],
+            prList: async () =>
+              opts.freshPr === true
+                ? []
+                : [
+                    {
+                      number: 9,
+                      title: "t",
+                      body: "",
+                      state: "OPEN",
+                      url: FRESH_PR_URL,
+                      headRefName: branch,
+                      baseRefName: "main",
+                      isDraft: true,
+                      labels: [],
+                    },
+                  ],
           })) as unknown as PublishDeps["forge"],
         issueSpec: async () => undefined,
         specBlock: async () => {

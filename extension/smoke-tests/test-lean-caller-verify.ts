@@ -2,7 +2,8 @@
 /**
  * `work-lean --verify-full/-test/-roster, --test-dir, --test-glob` (#2676, #2800): what the verb parses and
  * refuses, which value wins per field, what `ready` refuses before the issue is read, and that a run
- * without the options is as before. The runs themselves are in `test-lean-caller-verify-run.ts`.
+ * without the options is as before. The runs themselves are in `test-lean-caller-verify-run.ts`,
+ * `test-lean-caller-verify-run-record.ts` and `test-lean-caller-verify-run-committed.ts`.
  */
 import { execp } from "../src/exec.ts";
 import { runWorkLeanVerb } from "../src/headless/work-lean.ts";

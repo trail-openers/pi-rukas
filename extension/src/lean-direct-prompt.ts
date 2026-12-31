@@ -33,6 +33,47 @@ export const DIRECT_ISSUE_LEAD =
 export const DIRECT_DO_NOT_TOUCH =
   "**Do not touch `.pi/`, `.github/`, `.gitmodules` or `CODEOWNERS`** — those decide what the run's verification means, and the parent reverts them. **Do not commit and do not stash**: leave your changes in the working tree, staged or not, and the parent makes the commit.";
 
+/** How many of the project's own protected entries a brief names before it points at the file. */
+export const DIRECT_PROTECTED_SHOWN_MAX = 40;
+
+/**
+ * The project's own protected list (`.pi/work.json` `lean.protectedPaths`), named beside the
+ * built-ins (#3269): the parent reverts an edit to any of them exactly as it reverts `.pi/`, so a
+ * child that is not told spends its budget on bytes the fold throws away — and when the issue
+ * really asks for such a change, the only useful answer is to say so. `""` with no list of its own.
+ */
+export function directProtectedLine(paths: readonly string[] | undefined): string {
+  if (paths === undefined || paths.length === 0) return "";
+  const shown = paths
+    .slice(0, DIRECT_PROTECTED_SHOWN_MAX)
+    .map((p) => `\`${p.replace(/[`\p{Cc}]/gu, "\u02cb")}\``)
+    .join(", ");
+  const more =
+    paths.length > DIRECT_PROTECTED_SHOWN_MAX
+      ? ` (+${String(paths.length - DIRECT_PROTECTED_SHOWN_MAX)} more in \`.pi/work.json\`)`
+      : "";
+  return `**This project also protects ${shown}${more}** (\`.pi/work.json\` \`lean.protectedPaths\`), and the parent reverts those too. If the issue asks for a change to any protected path, here or above, do not edit it: say so in your reply, naming the file, and a person makes that change.`;
+}
+
+/** The brief option for the project's own list: absent when the project wrote none. */
+export function projectProtected(paths: readonly string[] | undefined): {
+  protectedPaths?: readonly string[];
+} {
+  return paths === undefined || paths.length === 0 ? {} : { protectedPaths: paths };
+}
+
+/**
+ * The built-ins and the project's own list as one paragraph, for a brief that carries no
+ * {@link DIRECT_DO_NOT_TOUCH} of its own (the gate-fix round, the review's fix round, an attempt);
+ * `""` when the project wrote no list, so those briefs read as before for every other project.
+ */
+export function protectedPromptBlock(paths: readonly string[] | undefined): string {
+  const line = directProtectedLine(paths);
+  return line === ""
+    ? ""
+    : `**Do not touch \`.pi/\`, \`.github/\`, \`.gitmodules\` or \`CODEOWNERS\`** — the parent reverts them. ${line}`;
+}
+
 /** The problem, the issue text and the criteria. */
 function directIssueBlocks(spec: PiSpec, issueBody: string | undefined): string {
   const issueSection = leanIssueSection(issueBody, DIRECT_ISSUE_LEAD, spec.problem);
@@ -66,6 +107,8 @@ export interface DirectPromptOpts {
   testRunner?: string;
   /** The issue body the step read for its own spec parse; rendered by the shared section rules. */
   issueBody?: string;
+  /** The project's own protected globs, named beside the built-ins (`directProtectedLine`). */
+  protectedPaths?: readonly string[];
 }
 
 export function directPrompt(opts: DirectPromptOpts): string {
@@ -102,6 +145,9 @@ function directBrief(lead: string, opts: DirectPromptOpts): string {
         DIRECT_COMPLETE_FIX_CONTRACT,
         "",
         DIRECT_DO_NOT_TOUCH,
+        ...(directProtectedLine(opts.protectedPaths) === ""
+          ? []
+          : ["", directProtectedLine(opts.protectedPaths)]),
         "",
         "## What you report",
         "",

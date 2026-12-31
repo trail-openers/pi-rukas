@@ -1,6 +1,7 @@
 import { buildFixPrompt, fencedIssueBody } from "./adversarial-prompts.ts";
 import { inert } from "./lean-derive-inert.ts";
 import { TICKET_REVIEW_LEFT_MAX, type TicketReviewRecord } from "./lean-direct-fields.ts";
+import { protectedPromptBlock } from "./lean-direct-prompt.ts";
 import { TESTS_LEFT_OUT } from "./lean-direct-proof-review-prompt.ts";
 import type { DirectVerify } from "./lean-direct-verify.ts";
 import { clip, reviewData, whyOf } from "./lean-ticket-reviewers.ts";
@@ -209,6 +210,8 @@ export interface TicketReviewDirectOptions {
   foldAt: (at: string, nonTest: number) => Promise<{ report?: { files: readonly unknown[] } }>;
   readHead: () => Promise<string>;
   askGate: () => Promise<DirectVerify>;
+  /** The project's own protected globs, named in the fix round's brief beside the built-ins (#3269). */
+  protectedPaths?: readonly string[];
 }
 
 /** Build the direct step's diff and fix hooks without growing that capped module. */
@@ -242,8 +245,9 @@ export async function reviewDirect(o: TicketReviewDirectOptions): Promise<{
       const left = o.room();
       if (Number.isFinite(left) && left <= 0)
         throw new Error("no time left before the deadline for a fix round");
+      const guard = protectedPromptBlock(o.protectedPaths);
       await o.child(
-        prompt,
+        guard === "" ? prompt : `${prompt}\n\n${guard}`,
         undefined,
         Number.isFinite(left) ? Math.max(1, Math.floor(left / 2)) : undefined,
       );

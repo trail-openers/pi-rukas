@@ -36,6 +36,7 @@ import type { NormalizedPullRequest } from "../forge-types.ts";
 import { specBlockProblem } from "../issue-spec-block.ts";
 import { type CommandRecord, certification, directGreenAt } from "../lean-certified-head.ts";
 import { readyFromLog, readyLines } from "../lean-direct-attempts-ready.ts";
+import { runTakenBack } from "../lean-direct-taken-back.ts";
 import { isUnprepared } from "../lean-unprepared.ts";
 import { ledgerPathFor } from "../review-ledger-path.ts";
 import { readLedgerAt } from "../review-ledger-read.ts";
@@ -334,7 +335,9 @@ export async function publishOutcome(ctx: HandlerCtx, deps: PublishDeps): Promis
       dispatches.push(...(block?.dispatches ?? []));
       const ready = readyFromLog(ctx.steps);
       const reviewedHead = await lensReviewedHead(deps, repoRoot, branch);
-      const directTicketReview = newestDecided(ctx.steps, "direct")?.outcome?.ticketReview;
+      const directOutcome = newestDecided(ctx.steps, "direct")?.outcome;
+      const directTicketReview = directOutcome?.ticketReview;
+      const takenBack = runTakenBack(ctx.steps);
       const text = publishBody({
         issue,
         spec,
@@ -353,6 +356,7 @@ export async function publishOutcome(ctx: HandlerCtx, deps: PublishDeps): Promis
         notConfigured: isUnprepared(ctx.steps),
         ...(ready === undefined ? {} : { ready: readyLines(ready) }),
         ...(directTicketReview === undefined ? {} : { ticketReview: directTicketReview }),
+        ...(takenBack === undefined ? {} : { takenBack }),
         draft,
         version: ctx.run.version,
         models: ctx.run.models,

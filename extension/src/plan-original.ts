@@ -29,14 +29,13 @@
  * (plan-body-budget.ts). The original is never cut: one whose folded section is wider
  * than `PLAN_ORIGINAL_MAX_CHARS` is refused before planning, so the fitter always has room
  * for it. A `pi-original v1` fence in the drafted prose is renamed
- * (`neutraliseDraftedOriginalFences`), so the body holds one. The NEVER CLAIM check skips
+ * (`neutraliseDraftedPiLabels`, plan-template-final.ts), so the body holds one. The NEVER CLAIM check skips
  * that one block and only it (`keptOriginalInfo`, plan-validate.ts): it is the person's
  * text, not a claim the plan makes.
  */
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { ORIGINAL_INFO, fencedBlocks, opensOriginalFence } from "./lean/spec.ts";
-import { neutraliseFenceInfo } from "./plan-pi-spec-fences.ts";
 
 /**
  * The widest the original's folded section (`originalReservation`) may be: a quarter of the
@@ -44,9 +43,6 @@ import { neutraliseFenceInfo } from "./plan-pi-spec-fences.ts";
  * for the widest template, the contract and the drafted prose; a wider one is refused.
  */
 export const PLAN_ORIGINAL_MAX_CHARS = 16_384;
-
-/** The info string a `pi-original v1` fence in the drafted prose is renamed to. */
-export const ORIGINAL_EXAMPLE_INFO = `${ORIGINAL_INFO}-example`;
 
 /** The id's shape: what may stand in an info string and an HTML attribute. */
 export const ORIGINAL_ID = /^[a-z0-9-]{1,64}$/;
@@ -140,18 +136,6 @@ export function originalReadBack(body: string, o: PlanOriginal): string | undefi
   if (block?.info !== infoOf(o)) return "the pi-original v1 block carries another id or hash";
   if (originalSha256(block.content) !== o.sha256) return "the pi-original v1 text does not hash";
   return undefined;
-}
-
-/**
- * The drafted prose with every `pi-original v1` fence it opens renamed to
- * `pi-original v1-example`, the rest of its info string kept: only the planner's block is
- * the original. Unchanged without an original.
- */
-export function neutraliseDraftedOriginalFences(
-  prose: string,
-  o: PlanOriginal | undefined,
-): string {
-  return o ? neutraliseFenceInfo(prose, ORIGINAL_INFO, ORIGINAL_EXAMPLE_INFO, true) : prose;
 }
 
 /**

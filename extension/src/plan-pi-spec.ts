@@ -437,10 +437,12 @@ function omit(
   const msg = `plan-pi-spec: block omitted — reason=${shown} type=${type} titleLength=${title.length}`;
   if (failed) traceWarn(msg);
   else trace(msg);
+  // The drafted prose, not a candidate, its `pi-spec v1` fences renamed (#3256): else a
+  // body with no block of ours files the drafted one as its only live contract.
+  const prose = neutraliseDraftedPiSpecFences(body);
+  const line = `${PI_SPEC_OMISSION_PREFIX} ${shown}`;
   return {
-    // The disclosure goes on `body`, not on a candidate, so nothing of the candidate's
-    // rewritten shape leaks into a filing that has no block in it.
-    body: disclosure ? withLineAboveOpenPoints(body, `${PI_SPEC_OMISSION_PREFIX} ${shown}`) : body,
+    body: disclosure ? withLineAboveOpenPoints(prose, line) : prose,
     spec: undefined,
     omitted: shown,
   };
