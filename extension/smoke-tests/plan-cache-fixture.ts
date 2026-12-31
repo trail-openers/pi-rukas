@@ -70,7 +70,13 @@ export function installCountingDispatch(
   log.gate = 0;
   gatePrompts.length = 0;
   setPlanDispatch(((_pi: unknown, spec: { role: string; prompt: string }) => {
-    const base = { ok: true, toolUses: [], ms: 1, exitCode: 0, ...(model ? { model } : {}) };
+    const base = {
+      ok: true,
+      toolUses: [],
+      ms: 1,
+      exitCode: 0,
+      ...(model ? { reportedModel: model } : {}),
+    };
     if (spec.role === "adversarial-developer") {
       gatePrompts.push(spec.prompt);
       const text = replies[Math.min(log.gate, replies.length - 1)] ?? "";

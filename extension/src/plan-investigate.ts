@@ -38,7 +38,11 @@ import {
 import { traceDuplicateRisk } from "./plan-duplicate-trace.ts";
 import { angleFailure, killedAtDispatchBound } from "./plan-findings.ts";
 import { applyNeverClaimFilter } from "./plan-never-claim.ts";
-import { type PlanChildDuration, childDurationFromDispatch } from "./plan-timing.ts";
+import {
+  type PlanChildDuration,
+  childDurationFromDispatch,
+  settleDispatch,
+} from "./plan-timing.ts";
 import type { PlanType } from "./plan-types.ts";
 import { reporterPathFromArgs, statReporterPath } from "./reporter-preflight.ts";
 import { trace, traceWarn } from "./trace.ts";
@@ -274,26 +278,31 @@ export async function runInvestigation(
     ? undefined
     : (async () => {
         const startedAt = Date.now();
-        const result = await dispatch(
-          pi,
-          {
-            role: "explore",
-            prompt: duplicateRiskPrompt(
-              type,
-              descriptor,
-              riskInv,
-              riskPrior,
-              args.forbiddenPhrases,
-              sourceIssue,
+        const result = await settleDispatch(
+          () =>
+            dispatch(
+              pi,
+              {
+                role: "explore",
+                prompt: duplicateRiskPrompt(
+                  type,
+                  descriptor,
+                  riskInv,
+                  riskPrior,
+                  args.forbiddenPhrases,
+                  sourceIssue,
+                ),
+                cwd: repoRoot,
+              },
+              {
+                label: "plan-duplicate-risk",
+                timeoutMs: PLAN_DISPATCH_TIMEOUT_MS,
+                ...(args.signal ? { signal: args.signal } : {}),
+                extraArgs: PLAN_MARKER_CHILD_ARGS,
+              },
             ),
-            cwd: repoRoot,
-          },
-          {
-            label: "plan-duplicate-risk",
-            timeoutMs: PLAN_DISPATCH_TIMEOUT_MS,
-            ...(args.signal ? { signal: args.signal } : {}),
-            extraArgs: PLAN_MARKER_CHILD_ARGS,
-          },
+          startedAt,
+          "explore",
         );
         duplicateRiskTiming = childDurationFromDispatch("plan-duplicate-risk", result, startedAt);
         return result;
@@ -307,15 +316,20 @@ export async function runInvestigation(
   const anglesPromise = Promise.all(
     angles.map((a) => {
       const startedAt = Date.now();
-      return dispatch(
-        pi,
-        { role: "explore", prompt: a.prompt, cwd: repoRoot },
-        {
-          label: `plan-${a.name}`.slice(0, 24),
-          timeoutMs: PLAN_DISPATCH_TIMEOUT_MS,
-          ...(args.signal ? { signal: args.signal } : {}),
-          extraArgs: PLAN_EXTRA_ARGS,
-        },
+      return settleDispatch(
+        () =>
+          dispatch(
+            pi,
+            { role: "explore", prompt: a.prompt, cwd: repoRoot },
+            {
+              label: `plan-${a.name}`.slice(0, 24),
+              timeoutMs: PLAN_DISPATCH_TIMEOUT_MS,
+              ...(args.signal ? { signal: args.signal } : {}),
+              extraArgs: PLAN_EXTRA_ARGS,
+            },
+          ),
+        startedAt,
+        "explore",
       ).then((r) => {
         const timing = childDurationFromDispatch(a.name, r, startedAt);
         const toolUses = r.toolUses; // #633: DispatchResult declares toolUses: unknown[] (non-optional)

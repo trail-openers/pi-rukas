@@ -69,7 +69,7 @@ const validItem = {
       ms: 999,
       exitCode: killed ? 143 : 0,
       ...(killed ? { killCause: "timeout" as const } : {}),
-      model: duplicate ? "duplicate-model" : killed ? "killed-model" : "angle-model",
+      reportedModel: duplicate ? "duplicate-model" : killed ? "killed-model" : "angle-model",
     });
   }) as never;
   const result = await runInvestigation(dispatch, {} as never, {
@@ -141,7 +141,7 @@ const validItem = {
       text: replies[call++] ?? "VERDICT: READY",
       toolUses: [],
       durationMs: label.endsWith("r") ? 29 : 19,
-      model: label.endsWith("r") ? "retry-model" : "gate-model",
+      reportedModel: label.endsWith("r") ? "retry-model" : "gate-model",
     });
   }) as never;
   const result = await runGapGateLoop(dispatch, () => "review", 1, () => {});

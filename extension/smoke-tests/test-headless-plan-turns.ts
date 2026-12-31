@@ -53,7 +53,7 @@ let dupReply = DUP_NONE;
 let angleKind = "acceptance-criterion";
 setPlanDispatch(((_pi: unknown, spec: { role: string; prompt: string }) => {
   prompts.push(spec.prompt);
-  const base = { ok: true, toolUses: [], ms: 1, exitCode: 0, model: "turn-model" };
+  const base = { ok: true, toolUses: [], ms: 1, exitCode: 0, reportedModel: "turn-model" };
   if (spec.role === "adversarial-developer")
     return Promise.resolve({ ...base, role: spec.role, text: gateReply });
   if (spec.prompt.includes("DUPLICATE RISK CHECK")) {

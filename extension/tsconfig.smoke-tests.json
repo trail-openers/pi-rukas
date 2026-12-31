@@ -50,6 +50,7 @@
     "smoke-tests/test-plan-ac-outcome.ts",
     "smoke-tests/plan-ac-outcome-round2.ts",
     "smoke-tests/test-plan-child-durations.ts",
+    "smoke-tests/test-plan-dispatch-telemetry.ts",
     "smoke-tests/test-plan-timing-docs-contract.ts",
     
     

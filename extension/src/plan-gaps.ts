@@ -33,7 +33,11 @@
  *     still FILES the spec, each open CRITICAL listed under "## Open points".
  */
 import { type GapGateParse, type GapGateVerdict, parseGaps } from "./plan-gap-parse.ts";
-import { type PlanGateRoundDuration, childDurationFromDispatch } from "./plan-timing.ts";
+import {
+  type PlanGateRoundDuration,
+  childDurationFromDispatch,
+  settleDispatch,
+} from "./plan-timing.ts";
 import type { PlanGap } from "./plan-types.ts";
 import { trace } from "./trace.ts";
 import type { DispatchResult } from "./types.ts";
@@ -177,6 +181,7 @@ export type GapGateDispatch = (
   durationMs?: number;
   ms?: number;
   model?: string;
+  reportedModel?: string;
 }>;
 
 export async function runGapGateLoop(
@@ -215,22 +220,17 @@ export async function runGapGateLoop(
   const dispatchRound = async (iteration: number, retry: boolean, prompt: string) => {
     const label = `plan-gap-gate-${iteration}${retry ? "r" : ""}`;
     const startedAt = Date.now();
-    try {
-      const result = await dispatch({ role: "adversarial-developer", prompt }, { label });
-      rounds.push({
-        ...childDurationFromDispatch(label, result, startedAt),
-        round: iteration,
-        retry,
-      });
-      return result;
-    } catch (error) {
-      rounds.push({
-        ...childDurationFromDispatch(label, undefined, startedAt),
-        round: iteration,
-        retry,
-      });
-      throw error;
-    }
+    const result = await settleDispatch(
+      () => dispatch({ role: "adversarial-developer", prompt }, { label }),
+      startedAt,
+      "adversarial-developer",
+    );
+    rounds.push({
+      ...childDurationFromDispatch(label, result, startedAt),
+      round: iteration,
+      retry,
+    });
+    return result;
   };
 
   while (iterations < maxIterations && !ready) {

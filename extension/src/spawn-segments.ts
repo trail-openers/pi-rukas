@@ -213,8 +213,10 @@ export function collapseDispatch(
     exitCode,
     stderr,
   );
-  // Keep the telemetry field readable without changing the established result JSON shape.
+  // Keep telemetry readable without changing the established result JSON shape.
+  // Capture Pi's model before spawn.ts applies its requested-model fallback.
   Object.defineProperty(result, "durationMs", { value: ms, enumerable: false });
+  Object.defineProperty(result, "reportedModel", { value: result.model, enumerable: false });
   if (segments.observed() === 0) return result;
   const { toolUses, toolResults, truncated } = segments.calls();
   result.toolUses = toolUses;

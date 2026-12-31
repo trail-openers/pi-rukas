@@ -146,6 +146,8 @@ export interface DispatchResult {
   usage?: DispatchUsage;
   /** Model id as reported by Pi (e.g. "zai-glm-4.7", "claude-sonnet-4"). */
   model?: string;
+  /** Pi's model metadata before spawn's requested-model fallback; internal telemetry. */
+  reportedModel?: string;
   /** Provider as reported by Pi (e.g. "cerebras", "anthropic"). */
   provider?: string;
   /** API surface as reported by Pi (e.g. "openai-completions", "anthropic-messages"). */

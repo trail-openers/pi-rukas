@@ -1,5 +1,6 @@
 /** Wall-clock and model observations for plan investigation and gate children. */
 import type { PlanPhaseTiming } from "./plan-types.ts";
+import type { DispatchResult } from "./types.ts";
 
 /** One investigation child's observed wall-clock duration and reported model. */
 export interface PlanChildDuration {
@@ -22,6 +23,41 @@ export interface PlanDurationCapture {
   gateRounds?: PlanGateRoundDuration[];
 }
 
+/** The dispatch fields needed by plan telemetry. */
+export interface DispatchObservation {
+  ok: boolean;
+  text: string;
+  toolUses: unknown[];
+  durationMs?: number;
+  ms?: number;
+  /** The public spawn field, which can contain a requested-model backfill. */
+  model?: string;
+  /** Pi's metadata, captured before that backfill. */
+  reportedModel?: string;
+}
+
+/** Turn a spawn-level rejection into the same failed-result shape as a child exit. */
+export async function settleDispatch<T extends DispatchObservation>(
+  dispatch: () => Promise<T>,
+  startedAt: number,
+  role: string,
+): Promise<T | DispatchResult> {
+  try {
+    return await dispatch();
+  } catch (error) {
+    const durationMs = Math.max(0, Date.now() - startedAt);
+    return {
+      role,
+      ok: false,
+      text: error instanceof Error ? error.message : String(error),
+      toolUses: [],
+      ms: durationMs,
+      durationMs,
+      exitCode: 1,
+    };
+  }
+}
+
 export function isDurationMs(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0;
 }
@@ -37,13 +73,13 @@ export function isModelId(value: unknown): value is string {
 /** Build a row without inventing a model id or a cached zero duration. */
 export function childDurationFromDispatch(
   name: string,
-  result: { durationMs?: number; ms?: number; model?: string } | undefined,
+  result: DispatchObservation | undefined,
   startedAt: number,
   replayed = false,
 ): PlanChildDuration {
   const reported = isDurationMs(result?.durationMs) ? result.durationMs : result?.ms;
   const durationMs = isDurationMs(reported) ? reported : Math.max(0, Date.now() - startedAt);
-  const model = isModelId(result?.model) ? result.model : undefined;
+  const model = isModelId(result?.reportedModel) ? result.reportedModel : undefined;
   return {
     name,
     durationMs,
