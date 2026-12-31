@@ -22,6 +22,7 @@ import {
   withPlanBase,
 } from "../src/plan-base-tree.ts";
 import { resolvePlanGitState, setPlanGitStateFn } from "../src/plan-investigation-cache.ts";
+import { resetSshConfigCache } from "../src/work-driver-net-git.ts";
 
 const execFileP = promisify(execFile);
 const git = async (cwd: string, args: string[]) =>
@@ -45,6 +46,18 @@ const root = await fs.mkdtemp(path.join(os.tmpdir(), "plan-base-tree-"));
 // Real git ran for this test; the verify-loop disables the cache lookup by default.
 process.env.PI_ENSEMBLE_PLAN_CACHE = "1";
 setPlanGitStateFn(null);
+
+const planBaseSource = await fs.readFile(new URL("../src/plan-base-tree.ts", import.meta.url), "utf8");
+assert(
+  /runNetGit\(\s*execp,\s*["']git["'],[\s\S]*?argv:\s*\[\s*["']fetch["'][\s\S]*?timeoutMs:\s*120_000/.test(
+    planBaseSource,
+  ),
+  "the base fetch uses runNetGit with an explicit 120000ms bound",
+);
+assert(
+  /runNetGit\([\s\S]*?cwd:\s*repoRoot/.test(planBaseSource),
+  "the base fetch gives netGitEnv the repository for core.sshCommand precedence",
+);
 
 const held: PlanBase[] = [];
 try {
@@ -163,6 +176,84 @@ try {
     "a failed fetch skips the investigation cache (no origin key for the run)",
   );
   await git(clone, ["remote", "set-url", "origin", bare]);
+
+  // A parking ssh transport must not outlive the fetch bound or leave a
+  // grandchild holding its output pipe open.
+  const ssh = path.join(root, "ssh");
+  const sshArgv = path.join(root, "ssh-argv");
+  const sshTerminalPrompt = path.join(root, "ssh-terminal-prompt");
+  const sshPid = path.join(root, "ssh-pid");
+  const sshGrandPid = path.join(root, "ssh-grand-pid");
+  await fs.writeFile(
+    ssh,
+    `#!/bin/sh\necho "$@" > "${sshArgv}"\necho "$GIT_TERMINAL_PROMPT" > "${sshTerminalPrompt}"\necho $$ > "${sshPid}"\nsleep 5 &\necho $! > "${sshGrandPid}"\nwait\n`,
+  );
+  await fs.chmod(ssh, 0o755);
+  const savedSshCommand = process.env.GIT_SSH_COMMAND;
+  const savedGitSsh = process.env.GIT_SSH;
+  const savedNetTimeout = process.env.PI_ENSEMBLE_GIT_NET_TIMEOUT_MS;
+  try {
+    await git(clone, ["config", "core.sshCommand", ssh]);
+    resetSshConfigCache();
+    delete process.env.GIT_SSH_COMMAND;
+    delete process.env.GIT_SSH;
+    await git(clone, ["remote", "set-url", "origin", `ssh://nohost${bare}`]);
+    process.env.PI_ENSEMBLE_GIT_NET_TIMEOUT_MS = "100";
+    const started = Date.now();
+    const parked = await openPlanBase(clone);
+    const elapsed = Date.now() - started;
+    assert(
+      parked.readRoot === clone &&
+        (parked.baseFallback ?? "").includes("fetch origin main failed") &&
+        !(parked.baseFallback ?? "").includes("Command failed"),
+      "a parking ssh fetch settles with the existing fetch-failure fallback",
+    );
+    assert(elapsed < 4_000, `the parking fetch settles within its test bound (${elapsed}ms)`);
+    const sshArgs = await fs.readFile(sshArgv, "utf8").catch(() => "");
+    assert(
+      sshArgs.includes("-o BatchMode=yes") && sshArgs.includes("-o ConnectTimeout=30"),
+      "the plan fetch gives ssh BatchMode and ConnectTimeout",
+    );
+    assert(
+      (await fs.readFile(sshTerminalPrompt, "utf8").catch(() => "")).trim() === "0",
+      "the plan fetch disables git terminal prompts",
+    );
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const grandPid = Number(await fs.readFile(sshGrandPid, "utf8").catch(() => "0"));
+    let grandAlive = false;
+    if (grandPid > 0) {
+      try {
+        process.kill(grandPid, 0);
+        grandAlive = true;
+      } catch {
+        // already gone
+      }
+    }
+    assert(
+      grandPid > 0 && !grandAlive,
+      "the ssh grandchild is killed with the fetch process group",
+    );
+  } finally {
+    for (const file of [sshGrandPid, sshPid]) {
+      const pid = Number(await fs.readFile(file, "utf8").catch(() => "0"));
+      if (Number.isInteger(pid) && pid > 0) {
+        try {
+          process.kill(pid, "SIGKILL");
+        } catch {
+          // already gone
+        }
+      }
+    }
+    await git(clone, ["config", "--unset", "core.sshCommand"]).catch(() => undefined);
+    resetSshConfigCache();
+    await git(clone, ["remote", "set-url", "origin", bare]);
+    if (savedSshCommand === undefined) delete process.env.GIT_SSH_COMMAND;
+    else process.env.GIT_SSH_COMMAND = savedSshCommand;
+    if (savedGitSsh === undefined) delete process.env.GIT_SSH;
+    else process.env.GIT_SSH = savedGitSsh;
+    if (savedNetTimeout === undefined) delete process.env.PI_ENSEMBLE_GIT_NET_TIMEOUT_MS;
+    else process.env.PI_ENSEMBLE_GIT_NET_TIMEOUT_MS = savedNetTimeout;
+  }
 
   // Fail open: a repo with no origin/HEAD resolves no base and reads the checkout.
   const solo = path.join(root, "solo");

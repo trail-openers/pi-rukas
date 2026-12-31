@@ -16,7 +16,9 @@ import { randomBytes } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
+import { execp } from "./exec.ts";
 import { trace } from "./trace.ts";
+import { runNetGit } from "./work-driver-net-git.ts";
 
 const execFileP = promisify(execFile);
 
@@ -164,7 +166,12 @@ export async function openPlanBase(repoRoot: string): Promise<PlanBase> {
   }
 
   try {
-    await git(repoRoot, ["fetch", "--quiet", "origin", "--end-of-options", branch], 120_000);
+    // Preserve this fetch's existing 120 s bound; runNetGit's default is 300 s.
+    await runNetGit(execp, "git", {
+      cwd: repoRoot,
+      argv: ["fetch", "--quiet", "origin", "--end-of-options", branch],
+      timeoutMs: 120_000,
+    });
   } catch (err) {
     const reason = `fetch origin ${branch} failed (${firstLine(err)})`;
     trace(`plan-base-tree: ${reason} — reading the checkout`);

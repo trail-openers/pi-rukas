@@ -14,7 +14,8 @@
  *      that does so must route through `runNetGit`, and the per-file call
  *      counts are pinned, so a new call site fails here until it is listed.
  *
- * The real-git hang behaviour lives in test-work-driver-net-git-timeout.ts.
+ * The real-git hang behaviour lives in test-work-driver-net-git-timeout.ts
+ * and test-plan-base-tree.ts.
  */
 
 import { execFileSync } from "node:child_process";
@@ -74,6 +75,19 @@ assert(
     "ssh -i /keys/deploy -o BatchMode=yes -o ConnectTimeout=30",
   "GIT_SSH_COMMAND outranks core.sshCommand",
 );
+execFileSync("git", [
+  "-C",
+  cfgRepo,
+  "config",
+  "core.sshCommand",
+  "ssh -i /keys/cfg -o BatchMode=no",
+]);
+resetSshConfigCache();
+assert(
+  netGitEnv({}, cfgRepo).GIT_SSH_COMMAND ===
+    "ssh -i /keys/cfg -o BatchMode=no -o ConnectTimeout=30",
+  "core.sshCommand keeps its existing option and gets only the missing one",
+);
 rmSync(cfgRepo, { recursive: true, force: true });
 // Only OpenSSH takes the -o defaults; a plink-style program is kept verbatim.
 assert(
@@ -126,6 +140,10 @@ assert(
   "operator options are not duplicated",
 );
 assert(
+  netGitEnv({ GIT_SSH_COMMAND: already }).GIT_SSH_COMMAND === already,
+  "an operator command carrying both options is retained verbatim",
+);
+assert(
   withSshDefaults("ssh -o BatchMode=yes") === "ssh -o BatchMode=yes -o ConnectTimeout=30",
   "only the absent option is appended",
 );
@@ -172,6 +190,17 @@ await runNetGit(stub, "git ls-remote", { cwd: "/repo", timeoutMs: 10_000 });
 assert(seen[2]?.opts?.timeout === 4321, "per-call bound above the env ceiling is clamped to it");
 await runNetGit(stub, "git ls-remote", { cwd: "/repo", timeoutMs: 100 });
 assert(seen[3]?.opts?.timeout === 100, "per-call bound below the ceiling is honoured");
+delete process.env[NET_GIT_TIMEOUT_ENV];
+await runNetGit(stub, "git", {
+  cwd: "/repo",
+  argv: ["fetch", "origin", "main"],
+  timeoutMs: 120_000,
+});
+assert(
+  seen[4]?.opts?.timeout === 120_000,
+  "an explicit 120000ms bound is not replaced by the 300000ms default",
+);
+process.env[NET_GIT_TIMEOUT_ENV] = "4321";
 
 const boom = new Error("Permission denied (publickey)");
 let passed: unknown;
@@ -202,16 +231,50 @@ else process.env[NET_GIT_TIMEOUT_ENV] = saved;
 
 console.log("4. enumeration of driver network git call sites");
 const SRC = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../src");
+const netGitHeader = readFileSync(path.join(SRC, "work-driver-net-git.ts"), "utf8");
+assert(
+  netGitHeader.includes("Every driver network git call goes through `runNetGit`") &&
+    netGitHeader.includes("tighter per-call `timeoutMs`"),
+  "the header states the wrapped-call and per-call timeout invariants",
+);
 // Raw = a network git exec issued directly: a shell string, or the argv form
 // (`execFn("git", { … argv: ["fetch", …] })`). The wrapper's own argv sits
 // inside `runNetGit(execFn, "git", {`, which the leading `runNetGit(` keeps out.
 const RAW =
   /(?:\bexecFn|\bexecp|\bexec|\bverifyExec|\bexecFileP)\(\s*["'`]git (?:fetch|pull|push|ls-remote)\b|\bexecFn\(\s*["']git["'],\s*\{[\s\S]{0,240}?argv:\s*\[\s*["'](?:fetch|pull|push|ls-remote)["']/g;
+// Also see a network verb in an argv array passed to a promisified execFile.
+const RAW_ARGV =
+  /\b(?:execFn|execp|exec|verifyExec|execFileP|execFile)\(\s*["']git["'],\s*\[[^\]]*["'](?:fetch|pull|push|ls-remote)["']/g;
+// A local git helper can hide the verb in `args`; correlate its raw execFileP
+// argv form with a network verb passed to that helper.
+const RAW_HELPER =
+  /\bexecFileP\(\s*["']git["'],\s*\[\s*["']-C["'][^\n]*\.\.\.args[\s\S]{0,20000}?\bgit\(\s*[^,]+,\s*\[\s*["'](?:fetch|pull|push|ls-remote)["']/g;
 const WRAPPED = /\brunNetGit\(/g;
+
+// Failing-direction fixtures: the gate must see both the original helper
+// indirection and a direct argv-form execFile call, not merely pass on source
+// that happens not to contain either shape.
+const argvHelperFixture = [
+  "const git = async (cwd, args) => {",
+  '  await execFileP("git", ["-C", cwd, ...args], { timeout: 120_000 });',
+  "};",
+  'await git("/repo", ["fetch", "origin", "main"]);',
+].join("\n");
+assert(
+  [...argvHelperFixture.matchAll(RAW_HELPER)].length === 1,
+  "argv-form promisify(execFile) helper network calls are recognized",
+);
+assert(
+  [...'execFileP("git", ["fetch", "origin", "main"]);'.matchAll(RAW_ARGV)].length === 1,
+  "direct argv-form network git exec calls are recognized",
+);
 
 // Pinned per-file call counts of runNetGit. Adding a network git call site
 // means adding a row here — deliberately, so it cannot skip the wrapper.
 const EXPECTED: Record<string, number> = {
+  // The plan base fetch keeps its own 120 s bound while using the same env and
+  // process-group kill seam as the other driver network calls.
+  "plan-base-tree.ts": 1,
   // #1529 — the merge-time protected read fetches `<remote>/<branch>` and
   // `<remote>/<mainline>` before it trusts a diff, and the guard's own fetch now
   // lives in merge-guard-reads-git.ts (split from merge-guard.ts for the
@@ -270,9 +333,11 @@ for (const file of sourceFiles(SRC)) {
   const base = path.basename(file);
   const lines = readFileSync(file, "utf8").split("\n");
   const code = lines.filter((l) => !/^\s*(?:\/\/|\*)/.test(l)).join("\n");
-  for (const m of code.matchAll(RAW)) {
-    const line = code.slice(0, m.index).split("\n").length;
-    rawHits.push(`${base}:${line}`);
+  for (const pattern of [RAW, RAW_ARGV, RAW_HELPER]) {
+    for (const m of code.matchAll(pattern)) {
+      const line = code.slice(0, m.index).split("\n").length;
+      rawHits.push(`${base}:${line}`);
+    }
   }
   if (base === "work-driver-net-git.ts") continue; // the definition, not a caller
   const text = lines.filter((l) => !l.trim().startsWith("//")).join("\n");

@@ -12,8 +12,9 @@
  *   - runs with `GIT_TERMINAL_PROMPT=0` and a `GIT_SSH_COMMAND` that adds
  *     `-o BatchMode=yes` and `-o ConnectTimeout=30` ONLY when the operator's
  *     value does not already carry them (an operator-set command is kept);
- *   - is bounded by `PI_ENSEMBLE_GIT_NET_TIMEOUT_MS` (default 300000). The
- *     bound is enforced by a race, not just the exec `timeout`, because the
+ *   - is bounded by `PI_ENSEMBLE_GIT_NET_TIMEOUT_MS` (default 300000), with
+ *     callers able to choose a tighter per-call `timeoutMs`. The bound is
+ *     enforced by a race, not just the exec `timeout`, because the
  *     exec callback waits for stdio to close and an ssh grandchild can hold
  *     the pipe open after git is killed. The call also passes `killGroup`, so
  *     an executor that honours it (exec.ts) SIGKILLs the whole process group
