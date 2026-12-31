@@ -7,7 +7,7 @@
  * whatever a finished run left on the tree.
  */
 import type { ExecFn } from "../worktree.ts";
-import { changedSet } from "./build-git.ts";
+import { fields, must } from "./build-git.ts";
 import { SpecifyResetError, gitQuiet } from "./specify-reset.ts";
 
 const refOf = (issue: number): string => `refs/pi-rukas/lean-keep/lean-${String(issue)}`;
@@ -43,12 +43,25 @@ export async function saveWork(exec: ExecFn, wt: string, issue: number, base: st
     );
 }
 
-/** Is every path of the saved work back at its base state on the tree? Then whoever was cut last lost it. */
+/** Is every path of the saved work back at its base state on the tree? Then whoever was cut last lost it.
+ * Only tracked/index changes count: `saveWork` stages the saved files, while a test run can recreate
+ * an untracked file after a stash took that work away.
+ */
 export async function lostWork(exec: ExecFn, wt: string, issue: number, base: string) {
   if ((await visitOf(exec, wt, issue, base)) !== "saved") return false;
-  const diff = ["diff", "--no-renames", "--name-only", "-z", base, refOf(issue)];
-  const saved = ((await read(exec, wt, diff)) ?? "").split("\0").filter((p) => p !== "");
-  const now = new Set(await changedSet(exec, wt, base));
+  const saved = fields(
+    (await read(exec, wt, ["diff", "--no-renames", "--name-only", "-z", base, refOf(issue)])) ?? "",
+  );
+  const now = new Set(
+    fields(
+      await must(
+        exec,
+        wt,
+        ["diff", "--no-renames", "--name-only", "-z", base],
+        "read the tracked changes against the head",
+      ),
+    ),
+  );
   return saved.length > 0 && !saved.some((p) => now.has(p));
 }
 
