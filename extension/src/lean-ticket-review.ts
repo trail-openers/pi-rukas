@@ -1,5 +1,6 @@
 import { buildFixPrompt, fencedIssueBody } from "./adversarial-prompts.ts";
 import { inert } from "./lean-derive-inert.ts";
+import { directAborted } from "./lean-direct-abort.ts";
 import { TICKET_REVIEW_LEFT_MAX, type TicketReviewRecord } from "./lean-direct-fields.ts";
 import { protectedPromptBlock } from "./lean-direct-prompt.ts";
 import { TESTS_NOTE } from "./lean-direct-proof-review-prompt.ts";
@@ -212,6 +213,8 @@ export interface TicketReviewDirectOptions {
   askGate: () => Promise<DirectVerify>;
   /** The project's own protected globs, named in the fix round's brief beside the built-ins (#3269). */
   protectedPaths?: readonly string[];
+  /** Stop a later review round when the run has been killed. */
+  signal?: AbortSignal;
 }
 
 /** Build the direct step's diff and fix hooks without growing that capped module. */
@@ -230,7 +233,10 @@ export async function reviewDirect(o: TicketReviewDirectOptions): Promise<{
     branch: o.branch,
     ...(o.issueBody === undefined ? {} : { issueBody: o.issueBody }),
     criteria: criteriaBlock(o.spec),
-    review: o.review,
+    review: async (request) => {
+      if (directAborted(o.signal)) return { complete: false, why: "the run was killed" };
+      return o.review(request);
+    },
     room: o.room,
     diff: () =>
       o

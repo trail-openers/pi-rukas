@@ -18,6 +18,7 @@
  * ignorance of the paths: this is a guardrail against a session copying, not a security boundary.
  */
 import path from "node:path";
+import { directAborted, directDispatchSignal } from "./lean-direct-abort.ts";
 import {
   type AttemptSnapshot,
   differingPaths,
@@ -38,6 +39,7 @@ import {
   splitChanged,
   steersChecks,
 } from "./lean-direct-attempts.ts";
+import { directWriteFence } from "./lean-direct-fence.ts";
 import { directSourceRoots, directTestFileProblem } from "./lean-direct-fold.ts";
 import { directGateReserveMs } from "./lean-direct-gate-wall.ts";
 import { protectedPromptBlock } from "./lean-direct-prompt.ts";
@@ -50,7 +52,6 @@ import {
   type DirectCtx,
   type DirectStepDeps,
   type DirectVerdict,
-  directWriteFence,
 } from "./lean-direct-step.ts";
 import { type DirectVerify, directVerifyDeps, directVerifyOutcome } from "./lean-direct-verify.ts";
 import { personMergedPaths } from "./lean-land-grant.ts";
@@ -193,6 +194,7 @@ export async function runAttempts(
     ...(rows.length === 0 ? {} : { dispatches: rows }),
     ...(attempts === undefined ? {} : { attempts }),
   });
+  if (directAborted(ctx.signal)) return fell(DIRECT_FELL_NO_HEAD);
   try {
     const roots = await directSourceRoots(deps.exec, wt, headBefore, cfg.verify);
     const runs = runnableTest(cfg.verify);
@@ -228,6 +230,8 @@ export async function runAttempts(
         }
         if (!opened) return none;
         const fence = directWriteFence(dir, ctx.repoRoot, ctx.issue);
+        if (directAborted(ctx.signal)) return none;
+        const budget = deps.arm(cfg.buildRow);
         const result = await deps
           .dispatch(
             {
@@ -244,7 +248,8 @@ export async function runAttempts(
             },
             {
               writeFence: { ...fence, scratch: `${fence.scratch}-attempt-${String(n)}` },
-              ...deps.arm(cfg.buildRow).opts,
+              ...budget.opts,
+              signal: directDispatchSignal(ctx.signal, budget.opts.signal),
               extraArgs: ["--no-skills"],
             },
           )
@@ -286,6 +291,7 @@ export async function runAttempts(
         return { ...none, ...split, snapshot, tokens: row.usage.output, ran };
       }),
     );
+    if (directAborted(ctx.signal)) return fell(DIRECT_FELL_NO_HEAD);
 
     // The cross-check: every cell gets a fresh clone, so no earlier cell's bytes or outputs remain.
     const cell = async (tests: Attempt, change?: Attempt): Promise<Cell> => {
@@ -368,6 +374,7 @@ export async function runAttempts(
 
     // The pick becomes the run's commit, through the fold every other build goes through. Reset
     // first: an interrupted visit may have preserved files that are not part of this pick.
+    if (directAborted(ctx.signal)) return fell(DIRECT_FELL_NO_HEAD, record);
     const wanted = [...pick.other, ...pick.tests];
     try {
       await resetWorktreeToBase(deps.exec, wt, headBefore, ctx.run.branch);
@@ -378,6 +385,7 @@ export async function runAttempts(
       if (wanted.length > 0) record.differs = recordPaths(wanted);
       return fell(DIRECT_FELL_NO_HEAD, record);
     }
+    if (directAborted(ctx.signal)) return fell(DIRECT_FELL_NO_HEAD, record);
     const fold = await normaliseBuild({
       exec: deps.exec,
       wt,

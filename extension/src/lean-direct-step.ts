@@ -1,4 +1,6 @@
-import path from "node:path";
+import { directAborted, directDispatchSignal } from "./lean-direct-abort.ts";
+import { directWriteFence } from "./lean-direct-fence.ts";
+export { directWriteFence };
 import { runAttempts } from "./lean-direct-attempts-step.ts";
 import type { AttemptsRecord } from "./lean-direct-attempts.ts";
 import { directFold } from "./lean-direct-fell-fold.ts";
@@ -34,7 +36,6 @@ import { type BudgetArms, type DispatchUsageRow, dispatchUsageRow } from "./lean
 import { NO_HOOKS } from "./lean/submodule-reads.ts";
 import { tighterBound } from "./spawn-child-bound.ts";
 import { trace, traceWarn } from "./trace.ts";
-import type { WriteFence } from "./write-fence-contract.ts";
 
 /** What the run's base-commit config says about this project, as the step needs it. */
 export interface DirectConfig {
@@ -98,6 +99,8 @@ export interface DirectCtx {
   };
   /** The run's clock, the deadline's reference. */
   now: () => number;
+  /** The caller's kill signal; no later child or fold may start after it. */
+  signal?: AbortSignal;
 }
 
 /** The step's outside calls; production wires them from the engine's own seams. */
@@ -125,17 +128,6 @@ export interface DirectStepDeps {
   verifyDeps?: ReturnType<typeof directVerifyDeps>;
   /** One whole-change review round; older deps omit it and keep the old behaviour. */
   review?: import("./lean-ticket-review.ts").TicketReviewDeliveredOptions["review"];
-}
-
-/** The direct seat's write fence: the same three paths the build seat gets, rooted at `wt`. */
-export function directWriteFence(wt: string, repoRoot: string, issue: number): WriteFence {
-  return {
-    root: wt,
-    repo: repoRoot,
-    // `<repoRoot>/tmp/lean-<issue>`: the worktree's parent is `.worktrees`, so one `..` from it is
-    // the repo root — the scratch dir the scratch hygiene convention names.
-    scratch: path.join(path.dirname(wt), "..", "tmp", `lean-${String(issue)}`),
-  };
 }
 
 /** What the step decided; the machine reads `kind`. */
@@ -224,6 +216,7 @@ export async function runDirectAttempt(
   /** One developer child in the run's own tree. A child that throws died without an answer; what it
    *  left on the tree is still folded. False for a child that died or was cut. */
   async function child(prompt: string, share?: number, bound?: number): Promise<boolean> {
+    if (directAborted(ctx.signal)) return false;
     const budget = deps.arm(cfg.buildRow, share);
     try {
       const result = await deps.dispatch(
@@ -231,6 +224,7 @@ export async function runDirectAttempt(
         {
           writeFence: directWriteFence(wt, ctx.repoRoot, ctx.issue),
           ...budget.opts,
+          signal: directDispatchSignal(ctx.signal, budget.opts.signal),
           childBoundMs: tighterBound(budget.opts.childBoundMs, bound),
           extraArgs: ["--no-skills"],
         },
@@ -267,6 +261,7 @@ export async function runDirectAttempt(
     nonTest: number,
     recordCause?: boolean,
   ): Promise<DirectFoldOutcome> {
+    if (directAborted(ctx.signal)) return { report: undefined };
     const outcome = await directFold({
       exec: deps.exec,
       wt,
@@ -296,6 +291,7 @@ export async function runDirectAttempt(
    *  has its branch put back at the base, and every change — new files too — is staged, so `git diff HEAD`
    *  and `git status` show all of it. The same bytes are saved on a private ref; false when they were not. */
   async function handOver(): Promise<boolean> {
+    if (directAborted(ctx.signal)) return false;
     const git = (argv: string[]) =>
       deps.exec("git", {
         argv: [...NO_HOOKS, ...argv],
@@ -357,18 +353,21 @@ export async function runDirectAttempt(
   }
 
   // The fold of the run's tree: the children's change, or none.
-  const foldAttempt = async (): Promise<DirectFoldOutcome> =>
-    foldAt(
+  const foldAttempt = async (): Promise<DirectFoldOutcome> => {
+    if (directAborted(ctx.signal)) return { report: undefined };
+    return foldAt(
       headBefore,
       await changedSourceCount(deps.exec, wt, headBefore, cfg.protectedPaths),
       true,
     );
+  };
   const giveBack = async (): Promise<boolean> => {
     traceWarn("lean/direct: the finisher lost the first child's work — putting it back");
     return restoreWork(deps.exec, wt, ctx.issue, headBefore, ctx.run.branch);
   };
   // A finisher cut inside a `git stash` leaves the base, with whatever its test run wrote. One that ended
   // by itself is taken at its word: it may have moved the change to other files.
+  if (directAborted(ctx.signal)) return fell(DIRECT_FELL_NO_HEAD);
   if (saved && cut && (await lostWork(deps.exec, wt, ctx.issue, headBefore))) await giveBack();
   let attempt = await foldAttempt();
   // The same for a finisher that emptied the tree or moved the branch off the base.
@@ -480,6 +479,7 @@ export async function runDirectAttempt(
       child,
       foldAt,
       readHead,
+      signal: ctx.signal,
       askGate,
       ...guard,
     });

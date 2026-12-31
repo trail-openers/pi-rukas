@@ -1,5 +1,7 @@
 import { existsSync } from "node:fs";
+import { directDispatchSignal } from "./lean-direct-abort.ts";
 import { directFold } from "./lean-direct-fell-fold.ts";
+import { directWriteFence } from "./lean-direct-fence.ts";
 import { type ProofBlocking, buildDirectVerify } from "./lean-direct-fields.ts";
 import { directGateReserveMs } from "./lean-direct-gate-wall.ts";
 import {
@@ -7,7 +9,6 @@ import {
   directIssueBlocks,
   protectedPromptBlock,
 } from "./lean-direct-prompt.ts";
-import { directWriteFence } from "./lean-direct-step.ts";
 import type { DirectStepDeps } from "./lean-direct-step.ts";
 import { buildDirectTakenBack } from "./lean-direct-taken-back.ts";
 import { directVerifyDeps, directVerifyOutcome } from "./lean-direct-verify.ts";
@@ -163,6 +164,7 @@ export async function runDirectRepair(
   visit: DirectRepairVisit,
   contract: { spec: PiSpec; body: string },
 ): Promise<Outcome> {
+  ctx.signal?.throwIfAborted();
   const branch = specifyBranch(ctx.run.branch, ctx.issue);
   const wt = specifyWorktreePath(ctx.repoRoot, ctx.issue);
   await assertDeliveredHead(deps, visit, branch, wt);
@@ -180,15 +182,18 @@ export async function runDirectRepair(
     ...(cfg.protectedPaths === undefined ? {} : { protectedPaths: cfg.protectedPaths }),
   });
   const budget = deps.arm(cfg.buildRow);
+  ctx.signal?.throwIfAborted();
   const result = await deps.dispatch(
     { role: "developer", prompt, cwd: wt },
     {
       writeFence: directWriteFence(wt, ctx.repoRoot, ctx.issue),
       ...budget.opts,
+      signal: directDispatchSignal(ctx.signal, budget.opts.signal),
       extraArgs: ["--no-skills"],
     },
   );
   budget.fired(result);
+  ctx.signal?.throwIfAborted();
   const dispatches = [dispatchUsageRow(result)];
   const folded = await directFold({
     exec: deps.exec,

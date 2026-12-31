@@ -22,6 +22,7 @@
  * (`lean-direct-step.ts`).
  */
 import { execp } from "./exec.ts";
+import { directAborted, directDispatchSignal } from "./lean-direct-abort.ts";
 import { buildDirectVerify } from "./lean-direct-fields.ts";
 import { directGateReserveMs } from "./lean-direct-gate-wall.ts";
 import { directRepairVisit, runDirectRepair } from "./lean-direct-repair.ts";
@@ -109,6 +110,7 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
       issue,
       exec: deps.exec,
       now: ctx.now,
+      signal: ctx.signal,
       run: {
         branch,
         baseSha: ctx.run.baseSha,
@@ -123,7 +125,8 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
     headBefore,
     spec,
   );
-  await closeVisit(deps.exec, wt, issue);
+  if (!directAborted(ctx.signal) || verdict.kind === "delivered")
+    await closeVisit(deps.exec, wt, issue);
   // Children that could not run are the engine's crash to report, with what was spent on them.
   if (verdict.died !== undefined)
     throw Object.assign(verdict.died, { dispatches: verdict.dispatches });
@@ -241,7 +244,7 @@ export function directDeps(headless: boolean, repoRoot: string, ctx: HandlerCtx)
         // deadline-derived bound from killing a full grace late — the same arms `build` forwards.
         childBoundMs: o.childBoundMs,
         childBoundGraceMs: o.childBoundGraceMs,
-        signal: o.signal,
+        signal: directDispatchSignal(ctx.signal, o.signal),
         onProgress: o.onProgress,
         budgetTurns: o.budgetTurns,
         ...(o.stall === undefined ? {} : { stall: o.stall }),
@@ -261,6 +264,7 @@ export function directDeps(headless: boolean, repoRoot: string, ctx: HandlerCtx)
         issue: ctx.issue,
         exec: execp,
         headless,
+        signal: ctx.signal,
       }),
     // The config is read ONCE per visit, at the run's base commit: one read arms the child, names
     // the protected globs, quotes the runner and locates the project's tests, so the prompt's rule

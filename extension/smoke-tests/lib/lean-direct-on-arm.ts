@@ -115,6 +115,10 @@ export async function runDirectCase(opts: {
   buildAttempts?: number;
   /** The run's clock; frozen at `ON_NOW` unless a case needs time to pass (a deadline row). */
   now?: () => number;
+  /** The caller's kill signal, passed to the engine exactly as a real run receives it. */
+  signal?: AbortSignal;
+  /** Called after each fake child has left its bytes, so a case can kill between two children. */
+  onDispatch?: (dispatch: number, signal: AbortSignal | undefined) => void;
   /** Extra scripted verdicts, by state, overriding the defaults below. */
   scripted?: Partial<Record<Step["state"], Outcome>>;
   /** The project's verify config as the TELEMETRY gate sees it, committed at the base before the
@@ -261,7 +265,10 @@ export async function runDirectCase(opts: {
 
   // The direct child's hand: it writes what the case says, INTO the worktree it was given, exactly as a real
   // seat would. The fold below is production code reading that tree.
-  const dispatch = async (spec: DispatchSpec): Promise<DispatchResult> => {
+  const dispatch = async (
+    spec: DispatchSpec,
+    dispatchOpts: Parameters<DirectStepDeps["dispatch"]>[1],
+  ): Promise<DispatchResult> => {
     prompts.push(spec.prompt);
     const turn = opts.turns[Math.min(childTurns, opts.turns.length - 1)];
     childTurns++;
@@ -276,6 +283,7 @@ export async function runDirectCase(opts: {
     if (turn.committed !== undefined) commitAsChild(at, turn.committed);
     if (turn.writes !== undefined) writeAsChild(at, turn.writes);
     for (const argv of turn.git ?? []) spawnGit(at, ...argv);
+    opts.onDispatch?.(childTurns, dispatchOpts.signal);
     return childReply(turn, stoppedChild ? opts.childStop : undefined);
   };
 
@@ -469,6 +477,7 @@ export async function runDirectCase(opts: {
         ...(opts.directFirst === undefined ? {} : { directFirst: opts.directFirst }),
       },
       now: opts.now ?? (() => ON_NOW),
+      ...(opts.signal === undefined ? {} : { signal: opts.signal }),
     }),
   );
   const stateFile = JSON.parse(readFileSync(statePath, "utf8")) as Record<string, unknown>;

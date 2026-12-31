@@ -9,9 +9,11 @@ import type { HandlerCtx } from "./engine.ts";
  *
  * The bound is deliberately wait-then-cut and never an abort of the handler: a handler is a model
  * call that is allowed to be long, and no stopwatch belongs on it while nobody has asked it to
- * stop (the same rule `awaitExitWithin` learned the hard way). Only the caller having asked the
- * step to stop starts the countdown, and past it the run is stopped exactly as the step boundary
- * would have stopped it — so the record keeps the one shape a kill has always written.
+ * stop (the same rule `awaitExitWithin` learned the hard way). The signal is also placed on the
+ * handler context so a step can stop its own later work without cancelling that promise. Only the
+ * caller having asked the step to stop starts the countdown, and past it the run is stopped exactly
+ * as the step boundary would have stopped it — so the record keeps the one shape a kill has always
+ * written.
  *
  * Reporting states are exempt, on both arms: a run that was killed still owes its report, exactly
  * as the boundary stop exempts them.
@@ -60,7 +62,7 @@ export async function settleHandler(
   signal: AbortSignal | undefined,
   graceMs: number = KILL_ESCALATION_GRACE_MS,
 ): Promise<Outcome | "cut"> {
-  const call = handler(ctx);
+  const call = handler(signal === undefined ? ctx : { ...ctx, signal });
   if (state !== undefined && REPORT_STATES.includes(state)) return await call;
   if (signal === undefined) return await call;
   let timer: ReturnType<typeof setTimeout> | undefined;

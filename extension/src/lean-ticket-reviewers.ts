@@ -62,6 +62,8 @@ interface ProductionRoundOptions extends TicketReviewRequest {
   headless: boolean;
   /** Absolute end of this round's child allowance, shared by both reviewers and retries. */
   deadlineMs?: number;
+  /** The run's kill signal, shared by both reviewers and their retries. */
+  signal?: AbortSignal;
 }
 
 function adversarialRow(result: DispatchResult): DispatchUsageRow {
@@ -103,6 +105,7 @@ function noTime(
   o: ProductionRoundOptions,
   rows: DispatchUsageRow[],
 ): TicketReviewRoundResult | undefined {
+  if (o.signal?.aborted === true) return { complete: false, why: "the run was killed", rows };
   const left = remainingBound(o);
   return left !== undefined && left <= 0
     ? { complete: false, why: "no time left before the deadline for ticket reviewer retry", rows }
@@ -145,7 +148,7 @@ async function adversarialReviewer(
           workCycleTrust: leanChildOpts(o.headless).workCycleTrust,
           ...(childBoundMs === undefined ? {} : { childBoundMs }),
         },
-        new AbortController().signal,
+        o.signal ?? new AbortController().signal,
         makeRunId(),
       );
       rows.push(adversarialRow(result));
@@ -197,6 +200,7 @@ async function lensReviewer(
         branch: o.branch,
         context: o.context,
         processGroup: true,
+        signal: o.signal,
         workCycleTrust: leanChildOpts(o.headless).workCycleTrust,
         ...(childBoundMs === undefined ? {} : { childBoundMs }),
         identityHead: o.head,

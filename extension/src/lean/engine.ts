@@ -64,6 +64,8 @@ export interface HandlerCtx {
   stepKey: string;
   /** The injected clock. The only way a handler sees time. */
   now: () => number;
+  /** The caller's kill signal, for a handler that can stop its own sequence. */
+  signal?: AbortSignal;
   /**
    * Save fields the step owns onto its own write-ahead entry before it decides, so a crash
    * mid-step leaves them for the re-run; the decided outcome carries them too. Throws on a
