@@ -43,13 +43,13 @@ export async function saveWork(exec: ExecFn, wt: string, issue: number, base: st
     );
 }
 
-/** Is every path of the saved work back at its base state on the tree? Then whoever was cut last lost it. */
+/** Is any saved path missing from the tree's changes against base? A recreated stray file must not hide another missing path. */
 export async function lostWork(exec: ExecFn, wt: string, issue: number, base: string) {
   if ((await visitOf(exec, wt, issue, base)) !== "saved") return false;
   const diff = ["diff", "--no-renames", "--name-only", "-z", base, refOf(issue)];
   const saved = ((await read(exec, wt, diff)) ?? "").split("\0").filter((p) => p !== "");
   const now = new Set(await changedSet(exec, wt, base));
-  return saved.length > 0 && !saved.some((p) => now.has(p));
+  return saved.length > 0 && saved.some((p) => !now.has(p));
 }
 
 /** Before a re-entry resets `wt`, a tree proven the run's own: save what an unanswered visit left there. */
@@ -58,23 +58,62 @@ export async function saveInterrupted(exec: ExecFn, wt: string, issue: number, b
   if (!(await lostWork(exec, wt, issue, base))) await saveWork(exec, wt, issue, base);
 }
 
-/** Put the saved work back on `branch` at `base`, staged. False when there is none on that base. */
+/** Put the saved work back on `branch` at `base`, staged. False when there is none on that base.
+ * When `preserveCurrent` is true, current edits to saved paths are kept; unrelated stray files are not.
+ */
 export async function restoreWork(
   exec: ExecFn,
   wt: string,
   issue: number,
   base: string,
   branch: string,
+  preserveCurrent = false,
 ): Promise<boolean> {
   if ((await visitOf(exec, wt, issue, base)) !== "saved") return false;
   const ref = refOf(issue);
+  const run = async (argv: string[]): Promise<string> => {
+    const out = await read(exec, wt, argv);
+    if (out === undefined)
+      throw new SpecifyResetError(`could not put the saved work back on ${wt} (${ref} holds it)`);
+    return out;
+  };
+  let tree = ref;
+  if (preserveCurrent) {
+    const diff = ["diff", "--no-renames", "--name-only", "-z", base, ref];
+    const saved = ((await read(exec, wt, diff)) ?? "").split("\0").filter((p) => p !== "");
+    const now = new Set(await changedSet(exec, wt, base));
+    const current = saved.filter((p) => now.has(p));
+    // Start with the saved tree, then overlay only current edits to those paths. Other current
+    // files are stray output and are removed by the clean below.
+    if (current.length > 0) {
+      await run(["add", "-A", "--"]);
+      const currentTree = await run(["write-tree"]);
+      await run(["read-tree", ref]);
+      for (const p of current) {
+        const entry = await run([
+          "--literal-pathspecs",
+          "ls-tree",
+          "--name-only",
+          "-z",
+          currentTree,
+          "--",
+          p,
+        ]);
+        const argv =
+          entry === ""
+            ? ["--literal-pathspecs", "rm", "-q", "--ignore-unmatch", "--", p]
+            : ["--literal-pathspecs", "checkout", "-q", currentTree, "--", p];
+        await run(argv);
+      }
+      tree = await run(["write-tree"]);
+    }
+  }
   for (const argv of [
     ["checkout", "-q", "-f", "-B", branch, base],
     ["clean", "-fdq"],
-    ["read-tree", "--reset", "-u", ref],
+    ["read-tree", "--reset", "-u", tree],
   ])
-    if ((await read(exec, wt, argv)) === undefined)
-      throw new SpecifyResetError(`could not put the saved work back on ${wt} (${ref} holds it)`);
+    await run(argv);
   return true;
 }
 

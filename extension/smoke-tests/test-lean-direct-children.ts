@@ -44,6 +44,8 @@ interface Child {
   plants?: string;
   /** Git commands the child runs after it wrote. */
   git?: string[][];
+  /** Files the child writes after those Git commands. */
+  afterGit?: Record<string, string>;
 }
 
 /** The first child, then the finisher. */
@@ -148,6 +150,7 @@ async function visit(
         spawnGit(cwd, "config", "core.fsmonitor", program);
       }
       for (const argv of child.git ?? []) spawnGit(cwd, ...argv);
+      for (const [rel, text] of Object.entries(child.afterGit ?? {})) write(cwd, rel, text);
       if (child.throws === true) throw new Error("the child died");
       return answer(true);
     },
@@ -381,6 +384,55 @@ await withEnv(onGitEnv(), async () => {
       check(
         v.kind === "delivered" && files.includes("src/keep.ts") && !files.includes("coverage.xml"),
         `(8) a finisher that ${name} does not lose the first child's work (${v.kind}, ${String(v.reason)})`,
+      );
+    } finally {
+      repo.dispose();
+    }
+  }
+
+  // (8c) A stray file saved with the source does not hide the source when the finisher recreates it.
+  {
+    const repo = originRepo({ files: { "src/a.ts": "export const a = 1;\n" } });
+    try {
+      const base = spawnGit(repo.repoRoot, "rev-parse", "HEAD");
+      const v = await visit(repo.repoRoot, base, {
+        first: { writes: { "src/keep.ts": "export const keep = 1;\n", "coverage.xml": "stray\n" } },
+        finisher: {
+          writes: {},
+          git: [["stash", "-u"], ["config", "--file", "coverage.xml", "a.b", "c"]],
+          throws: true,
+        },
+      });
+      check(
+        v.kind === "delivered" &&
+          v.head !== undefined &&
+          spawnGit(repo.repoRoot, "show", `${v.head}:src/keep.ts`) === "export const keep = 1;",
+        `(8c) a recreated stray file does not hide the first child's source (${v.kind})`,
+      );
+    } finally {
+      repo.dispose();
+    }
+  }
+
+  // (8d) A further edit to the first child's only file is work, not a reason to roll it back.
+  {
+    const repo = originRepo({ files: { "src/a.ts": "export const a = 1;\n" } });
+    try {
+      const base = spawnGit(repo.repoRoot, "rev-parse", "HEAD");
+      const v = await visit(repo.repoRoot, base, {
+        first: { writes: { "src/a.ts": "export const a = 2;\n" } },
+        finisher: {
+          writes: {},
+          git: [["stash", "-u"]],
+          afterGit: { "src/a.ts": "export const a = 3;\n" },
+          throws: true,
+        },
+      });
+      check(
+        v.kind === "delivered" &&
+          v.head !== undefined &&
+          spawnGit(repo.repoRoot, "show", `${v.head}:src/a.ts`) === "export const a = 3;",
+        `(8d) the finisher's further edit ships (${v.kind})`,
       );
     } finally {
       repo.dispose();
