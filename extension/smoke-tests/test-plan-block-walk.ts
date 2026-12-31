@@ -396,7 +396,15 @@ for (const c of cases) runCase(c);
     "i",
   );
   for (const kw of KEYWORDS) {
-    for (const form of [kw, `${kw}:`, `${kw}: x`, `**${kw}:**`, `## ${kw}`, `${kw} END`]) {
+    for (const form of [
+      kw,
+      `${kw}:`,
+      `${kw}: x`,
+      `${kw}: a; b; c`,
+      `**${kw}:**`,
+      `## ${kw}`,
+      `${kw} END`,
+    ]) {
       const walks = KEYWORD_LINE_RE.test(form);
       const heads = HEADING_RE.test(form);
       assert(

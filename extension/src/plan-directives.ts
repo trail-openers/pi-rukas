@@ -146,6 +146,36 @@ const HEADING_RE = new RegExp(
   "i",
 );
 
+/** A bold heading with its colon inside the closing wrapper leaves a wrapper in the residual. */
+const WRAPPED_COLON_HEADING_RE = new RegExp(
+  `^[#=*\`-]+\\s*${KEYWORD_SOURCE}(?:\\s*\\([^)]*\\))?\\s*[:：]\\s*[#=*\`]+`,
+  "i",
+);
+
+const ACCEPTANCE_KEYWORD_RE = /(\bACCEPTANCE[\s-]*CRITERIA\b|\bDONE[\s-]*WHEN\b|\bACCEPTANCE\b)/i;
+
+/**
+ * Warn about acceptance keywords left in prose. This is deliberately separate
+ * from parsing: cache probes and other parser callers must not emit warnings.
+ */
+export function warnUnconsumedAcceptanceKeywords(
+  context: string | undefined,
+  consumedLines: readonly number[],
+): void {
+  if (!context || !context.trim()) return;
+  const consumed = new Set(consumedLines);
+  const lines = context.trim().split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const line = (lines[i] ?? "").trim();
+    if (!line || consumed.has(i) || HEADING_RE.test(line)) continue;
+    const match = line.match(ACCEPTANCE_KEYWORD_RE);
+    if (!match) continue;
+    traceWarn(
+      `plan: unconsumed acceptance keyword ${match[1]} at line ${i} (${line.length} chars) — expected the heading at the start of its own line`,
+    );
+  }
+}
+
 function channelFor(name: string): keyof OperatorDirectives {
   const up = name.toUpperCase();
   return up.startsWith("ACCEPTANCE")
@@ -260,7 +290,13 @@ export function parseOperatorDirectivesWithLines(
       // the first of them (#858) and the walk reports it here rather than
       // deciding it, since the branch that owns that line is in this file.
       const demotedBlanks: number[] = [];
-      const walk = walkBlock(lines, i, rest, { fenceClosed, demotedBlanks });
+      const splitResidual = channel === "acceptanceCriteria" || channel === "operatorOutcomes";
+      const walk = walkBlock(lines, i, rest, {
+        fenceClosed,
+        demotedBlanks,
+        splitResidual,
+        stripResidualWrapper: splitResidual && WRAPPED_COLON_HEADING_RE.test(line),
+      });
       const hasItem = walk.items.some((item: string) => item.length > 0);
       const outcomeDemoted = channel === "operatorOutcomes" && !hasItem;
       if (outcomeDemoted) {
