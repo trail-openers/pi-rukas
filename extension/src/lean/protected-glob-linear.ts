@@ -128,6 +128,10 @@ function shiftAndMask(input: number[], mask: number[], output: number[], words: 
 function fullSegmentMatches(pattern: string, file: string): Uint8Array {
   const result = new Uint8Array(file.length + 1);
   const wildcard = pattern.includes("*") || pattern.includes("?");
+  let minimumLength = pattern.length;
+  if (wildcard) {
+    for (const char of pattern) if (char === "*") minimumLength--;
+  }
   let segmentStart = 0;
   for (let at = 0; at <= file.length; at++) {
     if (at !== file.length && file[at] !== "/") continue;
@@ -137,6 +141,12 @@ function fullSegmentMatches(pattern: string, file: string): Uint8Array {
       if (start >= segmentStart && file.startsWith(pattern, start)) result[start] = 1;
     } else {
       const length = segmentEnd - segmentStart;
+      // Stars can absorb nothing, but every other pattern character needs one input character.
+      // Skip the bitset setup and DP entirely when this segment cannot possibly match.
+      if (length < minimumLength) {
+        segmentStart = at + 1;
+        continue;
+      }
       const words = Math.ceil((length + 1) / 32);
       const fullMask = new Array<number>(words).fill(0xffffffff);
       const used = (length + 1) & 31;

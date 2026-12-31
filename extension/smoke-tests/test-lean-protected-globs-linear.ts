@@ -13,6 +13,8 @@ import { PATH_255S, runSlowShapeCases } from "./lib/lean-protected-glob-shapes.t
 
 const SWITCH = "PI_ENSEMBLE_LEAN_GLOB_LINEAR";
 const REGEX_TRAP = "**/*/**/*qq";
+const MANY_SEGMENTS = `${"x/".repeat(2047)}x`;
+const MANY_SEGMENT_PATTERN = `*a*a*a*a${"b".repeat(248)}`;
 let failures = 0;
 
 function assert(condition: boolean, message: string): void {
@@ -46,6 +48,8 @@ const LINEAR_ONLY_ROWS: Array<[string, string, boolean]> = [
   ["a".repeat(256), PATH_255S, false],
   [`**/${"a".repeat(250)}`, PATH_255S, false],
   [`${"a/".repeat(127)}b`, PATH_255S, false],
+  // A long wildcard pattern must not run its DP on every one-character segment.
+  [MANY_SEGMENT_PATTERN, MANY_SEGMENTS, false],
 ];
 
 assert(
