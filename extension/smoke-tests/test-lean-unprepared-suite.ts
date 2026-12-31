@@ -12,8 +12,8 @@ import path from "node:path";
 import { renderPiSpec } from "../src/lean/spec.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import { defaultSpec } from "./lib/lean-publish-fixture.ts";
-import { cleanupRoots } from "./lib/lean-review-fixtures.ts";
 import { bare, cleanupPytest, gate } from "./lib/lean-pytest-gate.ts";
+import { cleanupRoots } from "./lib/lean-review-fixtures.ts";
 import { cleanupUnprepared, unpreparedRig } from "./lib/lean-unprepared-rig.ts";
 import { DRAFT } from "./lib/lean-unprepared-text.ts";
 
@@ -51,6 +51,24 @@ const PY = { "pytest.ini": "[pytest]\npythonpath = .\n", "a.py": "n = 1\n", [T]:
     `and it says what it did not see (${r.said})`,
   );
   assert(r.dirt === "", "and the tree is clean");
+}
+// A cap skip is not a head-green skip in the detected-command note.
+{
+  const failures = Array.from(
+    { length: 200 },
+    (_, i) => `def test_${String(i)}():\n    assert n == 1`,
+  ).join("\n");
+  const r = await gate(
+    { ...PY, [T]: `from a import n\n${failures}\ndef test_ok():\n    assert True\n` },
+    { "a.py": "n = 2\n" },
+  );
+  assert(
+    r.v.verdict === "red" &&
+      r.ran.length === 1 &&
+      String(r.v.reason).includes("base skipped: head failures reach the names cap") &&
+      !String(r.v.reason).includes("no test failed at the head"),
+    `the cap skip keeps its own reason in an unprepared run (${r.said})`,
+  );
 }
 {
   const r = await gate({ ...PY, [T]: suite("n == 1", "False") }, {});

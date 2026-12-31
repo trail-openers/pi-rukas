@@ -101,13 +101,20 @@ export const unpreparedLines = (steps: readonly Step[]): string[] =>
 export function detectedNote(
   from: string,
   verdict: string,
-  roster?: { baseSkipped?: boolean; baseVersionRed?: readonly string[] },
+  roster?: {
+    baseSkipped?: boolean;
+    failed?: readonly string[];
+    baseVersionRed?: readonly string[];
+  },
 ): string {
   if (verdict === "unknown") return "; the project's tests are not verified";
   const red = roster?.baseVersionRed ?? [];
+  // A full roster's failed list separates a head-green skip from the cap skip, which shares the flag.
+  const headGreenSkip =
+    roster?.baseSkipped === true && (roster.failed === undefined || roster.failed.length === 0);
   return [
     `; pytest was detected from ${from}, nobody confirmed it`,
-    ...(roster?.baseSkipped === true
+    ...(headGreenSkip
       ? [
           "no test failed at the head, so the base was not run and a missing or skipped test is not seen",
         ]

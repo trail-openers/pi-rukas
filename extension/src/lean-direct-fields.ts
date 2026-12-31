@@ -361,7 +361,8 @@ export interface DirectVerifyMeasures {
   /** How: `identical` is the same words; `covering` is the tier's runner over the whole tree, a
    *  different command, so a `full` over one directory of it was never observed on its own. */
   fullSatisfiedBy?: "identical" | "covering";
-  /** The roster ran no base suite, because its head run failed nothing. Absent without a roster. */
+  /** The roster ran no base suite: its head run failed nothing, or its head failures reach the names
+   *  cap. The leg reason distinguishes the two; absent without a roster. */
   baseSkipped?: boolean;
   /** The gate's clock cut or refused a leg. */
   wallCut?: true;

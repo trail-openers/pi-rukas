@@ -6,10 +6,11 @@
  * Every row runs with the strict stand-in of `lib/lean-pytest-gate.ts`, and again with the host's own
  * pytest when there is one. CI installs none, so there the second pass says that it was skipped.
  */
-import { makeAssert } from "./lib/lean-engine-fixtures.ts";
-import { buildProjectRoster } from "../src/lean/verify-roster.ts";
-import { baseFilesFor } from "../src/lean/verify-roster-ids.ts";
 import { execp } from "../src/exec.ts";
+import { projectRosterProblem } from "../src/lean/state-outcome-maps.ts";
+import { baseFilesFor } from "../src/lean/verify-roster-ids.ts";
+import { buildProjectRoster } from "../src/lean/verify-roster.ts";
+import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import { bin, cleanupPytest, gate } from "./lib/lean-pytest-gate.ts";
 import { tempGitRepo, worktreeCommit } from "./lib/lean-spec-intake-fixtures.ts";
 
@@ -219,6 +220,34 @@ for (const runner of real ? ["stand-in", "real pytest"] : ["stand-in"]) {
     `${runner}, a project without a setup file: the same answer (${r.said})`,
   );
 }
+// A cap-skipped head also keeps the full record when the base file enumeration exceeds its cap.
+{
+  const generated = Object.fromEntries(
+    Array.from({ length: 201 }, (_, i) => [
+      `tests/test_${String(i).padStart(3, "0")}.py`,
+      i < 200 ? holds("test_x") : "def test_ok():\n    pass\n",
+    ]),
+  );
+  const base = { ...PLAIN, ...generated, "n.txt": "1" };
+  const r = await gate(base, { ...base, "n.txt": "2" }, { prepared: true });
+  const roster = r.v.projectRoster;
+  assert(
+    r.v.verdict === "red" &&
+      r.ran.length === 1 &&
+      roster?.baseSkipped === true &&
+      roster.baseTotal === 0 &&
+      roster.baseFailed.length === 0 &&
+      roster.fileCount === 202 &&
+      roster.files.length === 200 &&
+      r.v.fullSatisfied === false,
+    `(names cap + files cap) the skipped full record keeps its shape and runs no base (${JSON.stringify(r.v).slice(0, 240)})`,
+  );
+  assert(
+    projectRosterProblem(roster) === undefined,
+    `(names cap + files cap) the full record still loads (${JSON.stringify(roster).slice(0, 240)})`,
+  );
+}
+
 if (!real) console.log("- SKIPPED: no pytest on PATH, so no row ran with the real one");
 {
   // The record holds the same name cut to its bound, so a host that reads it sees a name the record accepts.

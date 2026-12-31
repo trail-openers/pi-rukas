@@ -22,6 +22,7 @@ import path from "node:path";
 import { execp } from "../../src/exec.ts";
 import { loadWorkConfig } from "../../src/lean/config.ts";
 import { loadRun } from "../../src/lean/state.ts";
+import { probeWorktreePath } from "../../src/lean/verify-baseline.ts";
 import { withEnv } from "./env-scope.ts";
 import type { ChildTurn } from "./lean-direct-child-turn.ts";
 import { gitExec } from "./lean-direct-git.ts";
@@ -38,6 +39,10 @@ export interface Answer {
   killed?: boolean;
   /** The report's failing tests; `a` and `b` are the suite. `null` writes no report. */
   failing?: string[] | null;
+  /** Additional passing tests to write beside the standing cases. */
+  passing?: string[];
+  /** The per-file base-version run, when a row also edits a pre-existing test. */
+  edited?: Answer;
   /** A base leg whose report names `a`/`b` rather than the ids it was handed. */
   ids?: boolean;
   out?: string;
@@ -56,6 +61,8 @@ export interface NarrowAsk {
   baseReport: string;
   /** How many times the project's runner was asked in the base checkout. */
   asks: number;
+  /** How many times the roster's own base checkout was created. */
+  checkouts: number;
   /** Every test the base run's own report named, as the gate's reader joins it (`classname::name`).
    *  Captured as the stub wrote it — the gate deletes the report when the run ends — so these ARE
    *  the counts the base run named, which is what the narrowed run's own base counts must equal. */
@@ -114,6 +121,8 @@ export async function gate(
   /** The base checkout's runner invocations: its argv per ask, so a row counts the asks and reads
    *  what the last one carried. */
   baseAsk: NarrowAsk;
+  /** How many times the case's roster base checkout was created (also available as `baseAsk.checkouts`). */
+  baseCheckouts: number;
   /** Per-leg counts across the whole drive — the attempt's gate and any fix round's re-gate. The number
    *  of gate PASSES a row asks about is `legs["fast@head"]`: the one leg every pass pays for exactly once
    *  and no other part of a pass touches. */
@@ -140,9 +149,17 @@ export async function gate(
   const argvSeen: string[][] = [];
   /** The tests named in each base-leg report, as the stub wrote them. */
   const baseReports: string[][] = [];
+  let baseCheckouts = 0;
   const exec = async (cmd: string, o: Record<string, unknown> = {}): Promise<unknown> => {
-    if (cmd === "git") return gitExec(cmd, o);
     const argv = o.argv as string[] | undefined;
+    if (cmd === "git") {
+      const at = argv?.findIndex((word, i) => word === "worktree" && argv?.[i + 1] === "add") ?? -1;
+      const rosterBase =
+        typeof o.cwd === "string" ? probeWorktreePath(o.cwd, ON_ISSUE, "roster") : undefined;
+      if (at >= 0 && rosterBase !== undefined && argv?.slice(at + 2).includes(rosterBase))
+        baseCheckouts++;
+      return gitExec(cmd, o);
+    }
     argvSeen.push(argv === undefined ? [cmd] : [...argv]);
     const cwd = String(o.cwd);
     const kind = argv !== undefined ? "roster" : cmd === "lint" ? "fast" : "full";
@@ -167,9 +184,16 @@ export async function gate(
     // On the rounds after the attempt's own gate, the round's own answer comes first: the same leg
     // asked at a head whose seat has repaired the source is a different run, and a row that says what
     // the re-gate saw must be believed.
-    const answered =
+    const primary =
       (passes > 0 ? opts.after?.[leg] : undefined) ??
       (leg === "roster@base" && answers[leg] === undefined ? (answers["roster@head"] ?? {}) : a);
+    const answered =
+      leg === "roster@head" &&
+      argv !== undefined &&
+      !argv.some((word) => REPORT_WORD.test(word)) &&
+      primary.edited !== undefined
+        ? primary.edited
+        : primary;
     // The gate's own parse rule: a roster report names each test `classname::name`, so a row that
     // asks for a head failure hands the id in THAT shape — a row naming a bare `a` gets the same
     // test the gate sees as `t::a`.
@@ -191,14 +215,12 @@ export async function gate(
       // red in the REPORT and not only on the stream, and what keeps a narrowed base run's OWN counts
       // distinguishable from the whole suite's: the narrowed run names only those files' tests.
       const askedFiles =
-        leg === "roster@base" &&
-        answered.ids !== true &&
-        argv !== undefined &&
-        !WHOLE_SUITE(argv);
+        leg === "roster@base" && answered.ids !== true && argv !== undefined && !WHOLE_SUITE(argv);
       const cases = askedFiles
-        ? [...(answers["roster@head"]?.failing ?? []), ...reported]
-        : ["a", "b", ...reported];
-      const names = [...new Set(cases)];
+        ? [...(answers["roster@head"]?.failing ?? []), ...reported, ...(answered.passing ?? [])]
+        : ["a", "b", ...reported, ...(answered.passing ?? [])];
+      // Keep repeated testcases: the gate's reader dedupes them, and the cap row must see the raw report.
+      const names = cases;
       const caseOf = (n: string): [string, string] => {
         const cut = n.lastIndexOf("::");
         // An id with no `::` in it is one the template cannot EXPRESS, and the roster's own reader
@@ -293,7 +315,7 @@ export async function gate(
   // name too, so it is taken out before the tree is looked for.
   const treeWord = ask.find((w) => !REPORT_WORD.test(w) && w.endsWith("-base")) ?? "";
   const reportPath =
-    ask.find((w) => REPORT_WORD.test(w))?.replace(/^--junit-?xml=/, "") ?? `tree-missing-report`;
+    ask.find((w) => REPORT_WORD.test(w))?.replace(/^--junit-?xml=/, "") ?? "tree-missing-report";
   // What the base leg's own report named, taken from the last base ask the stub answered (a row that
   // fell back to the suite has the whole suite here; a narrowed row has exactly the ids it was handed).
   const baseNamed = baseReports.at(-1) ?? [];
@@ -336,8 +358,10 @@ export async function gate(
       baseTree: treeWord,
       baseReport: reportPath,
       asks: baseAsks.length,
+      checkouts: baseCheckouts,
       baseNamed,
     },
+    baseCheckouts,
   };
 }
 export type Row = Awaited<ReturnType<typeof gate>>;

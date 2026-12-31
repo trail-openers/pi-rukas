@@ -235,7 +235,8 @@ export interface ProjectRosterRecord {
   baseTotal: number;
   /** The enumeration's true size, present only when {@link ROSTER_FILES_CAP} cut `files`. */
   fileCount?: number;
-  /** No base SUITE ran (head failed no test, so both red arms were empty); owes `baseTotal` 0. */
+  /** No base SUITE ran: the head run failed nothing, or its head failures reach the names cap;
+   *  owes `baseTotal` 0. The leg reason distinguishes the two. */
   baseSkipped?: boolean;
   /** The head run's exit; a load drops `fullSatisfied` without a 0 here. Absent on older records. */
   headExit?: number;

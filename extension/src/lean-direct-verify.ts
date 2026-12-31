@@ -311,9 +311,17 @@ export async function directVerifyOutcome(
     } else if (built.status === "red") {
       if (built.record !== undefined) {
         roster = built.record;
-        own = rosterNewlyFailing(built.record)?.filter((name) => !built.absent?.includes(name));
+        own =
+          built.record.baseSkipped === true
+            ? undefined
+            : rosterNewlyFailing(built.record)?.filter((name) => !built.absent?.includes(name));
       }
-      legs.push({ name: "project roster", kind: "judged", reason: built.reason });
+      // A cap-skipped head with no passing witness keeps the existing no-pass refusal.
+      legs.push(
+        built.record?.baseSkipped === true && passedNothing(built.record.passed)
+          ? refused("project roster", ROSTER_NO_PASS)
+          : { name: "project roster", kind: "judged", reason: built.reason },
+      );
     } else if (left() <= 0) legs.push(wallLeg("project roster", built.reason));
     else legs.push(refused("project roster", built.reason));
   }

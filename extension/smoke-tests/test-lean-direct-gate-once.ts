@@ -12,16 +12,16 @@
  * roster failures do not answer what `full` would).
  */
 import { buildDirectVerify, directVerifyProblem } from "../src/lean-direct-fields.ts";
-import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import {
   FAILING_FILE,
   FAILING_ID,
   REPORT_WORD,
+  type Row,
   WHOLE_SUITE,
   checkRow,
   gate,
-  type Row,
 } from "./lib/lean-direct-gate-harness.ts";
+import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import { cleanupRoots } from "./lib/lean-review-fixtures.ts";
 
 const { assert, failures } = makeAssert();
@@ -31,6 +31,11 @@ const { assert, failures } = makeAssert();
   const r = await gate({});
   checkRow(assert, "green", r, "green", "roster@head fast@head", true);
   assert(r.verify.baseSkipped === true, "(green) the record says the base suite did not run");
+  assert(
+    String(r.verify.reason).includes("verify.full was not run") &&
+      !String(r.verify.reason).includes("base skipped: head failures reach the names cap"),
+    "(green) the head-green skip keeps its own reason, distinct from the cap skip",
+  );
   const legs = (r.reloaded.legSeconds ?? {}) as Record<string, number>;
   assert(
     // The roster's own figures are the split three plus the combined one every reader wrote before
@@ -218,22 +223,30 @@ const { assert, failures } = makeAssert();
   );
 }
 
-// #2893, fallback 4 (the head failures reach the names cap): the whole suite answers a failure set
-// the record cannot name in full, so no partial ask is ever taken down to the cap.
+// At the names cap the roster pays for no base checkout or base suite; the red reason says why.
 {
   const red = { code: 1, out: "FAILED tests/x.py::a" };
   const many = Array.from({ length: 200 }, (_, i) => `tests/t${String(i)}.py::test`);
   const capped = await gate({
-    "roster@head": { ...red, failing: many },
+    "roster@head": { ...red, failing: many, passing: ["t::green"] },
     "full@head": red,
   });
   assert(
-    capped.runs === "roster@head roster@base fast@head full@head full@head full@base",
-    `(names cap) 200 failing ids fall back to the whole suite (${capped.runs})`,
+    capped.verify.verdict === "red",
+    `(names cap) verdict red (got ${String(capped.verify.verdict)})`,
   );
   assert(
-    WHOLE_SUITE(capped.baseAsk.argv),
-    `(names cap) no capped ask is ever recorded (${JSON.stringify(capped.baseAsk.argv.slice(0, 4))})`,
+    capped.runs === "roster@head fast@head full@head full@head full@base",
+    `(names cap) runs: ${capped.runs}`,
+  );
+  assert(capped.verify.fullSatisfied === false, "(names cap) fullSatisfied false");
+  assert(
+    capped.baseAsk.asks === 0 && capped.baseAsk.checkouts === 0,
+    `(names cap) zero base invocations and zero checkouts (${String(capped.baseAsk.asks)}/${String(capped.baseCheckouts)})`,
+  );
+  assert(
+    String(capped.verify.reason).includes("base skipped: head failures reach the names cap"),
+    `(names cap) the red reason names the skipped base (${String(capped.verify.reason).slice(0, 240)})`,
   );
 }
 
