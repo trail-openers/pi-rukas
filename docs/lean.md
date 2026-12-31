@@ -228,7 +228,8 @@ an authored one is worth:
   retryable.
 - **The child may ask instead of guessing.** It asks only what nobody but the owner can say:
   two results a user would tell apart, with nothing in the issue to choose by. A detail left
-  open (an "either … or", a number, a limit, a mechanism) is the builder's to settle. The reply is a `DECISION:` line and 1 to 3 questions, each
+  open (an "either … or", a number, a limit, a mechanism) is the builder's to settle,
+  unless it decides which data is deleted, who may see or do something, or what costs money. The reply is a `DECISION:` line and 1 to 3 questions, each
   quoting one sentence of the issue body. The run ends not-ready (exit 11, headless
   `failure.kind: "needs-decision"`) with the questions on the reporting channel and no
   derived spec. A quote that is not a sentence of the body, a fourth question, an empty
