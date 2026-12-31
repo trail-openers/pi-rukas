@@ -446,6 +446,7 @@ export async function directProofReview(
     // A stop is incomplete and fixes nothing; what was proven before it rides the reason either way.
     if (run.stop !== undefined) return incomplete(run.stop);
     facts.complete = true;
+    facts.checks = state.laid;
     return {
       kind: "done",
       reason: `direct proof review at ${head.slice(0, 12)}, disclose-only${ended()}: ${numbers()}${tail()}`,

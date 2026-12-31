@@ -15,6 +15,7 @@ import { directCertificateField, directSalvageField } from "../lean-direct-certi
 import { directFellCauseField } from "../lean-direct-fell-cause.ts";
 import {
   buildDirectVerify,
+  buildProofBlocking,
   buildTicketReview,
   directMovedField,
   isDirectHead,
@@ -147,6 +148,7 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   // can state what it filed; the handback prints these, so a copy elsewhere puts a child's prose on
   // the record as another step's claim.
   directSalvage: "review",
+  proofBlocking: "review",
   // Which tier and which criterion a red gate failed on. The two steps that RUN the gate,
   // and no other: `handback` printing a tier nobody ran would send a host to a check this
   // run never made.
@@ -305,6 +307,14 @@ function preexistingField(oc: Record<string, unknown>): {
   return rebuilt === undefined ? {} : { preexistingFailures: rebuilt };
 }
 
+/** The optional repair brief, present only when the loader admitted at least one row. */
+function proofBlockingField(oc: Record<string, unknown>): {
+  proofBlocking?: import("../lean-direct-fields.ts").ProofBlocking[];
+} {
+  const rows = buildProofBlocking(oc.proofBlocking);
+  return rows === undefined ? {} : { proofBlocking: rows };
+}
+
 /**
  * The validated outcome, rebuilt field by field. Rebuilt rather than cast: `assertRun`'s
  * whole claim is that a caller can trust every field it reads, and an `as Outcome` would
@@ -339,6 +349,7 @@ export function buildOutcome(oc: Record<string, unknown>, state?: LeanState): Ou
     ...(oc.ticketReview === undefined ? {} : { ticketReview: buildTicketReview(oc.ticketReview) }),
     ...directCertificateField(oc, state),
     ...directSalvageField(oc, state),
+    ...proofBlockingField(oc),
     ...directMovedField(oc),
     ...prReadBackField(oc.prReadBack),
     ...directFellCauseField(oc),

@@ -24,6 +24,7 @@
 import { execp } from "./exec.ts";
 import { buildDirectVerify } from "./lean-direct-fields.ts";
 import { directGateReserveMs } from "./lean-direct-gate-wall.ts";
+import { directRepairVisit, runDirectRepair } from "./lean-direct-repair.ts";
 import { DIRECT_FELL_EMPTY, runDirectAttempt } from "./lean-direct-step.ts";
 import type { DirectStepDeps } from "./lean-direct-step.ts";
 import { buildDirectTakenBack } from "./lean-direct-taken-back.ts";
@@ -72,6 +73,15 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
     assertSafeRef(branch);
   } catch (err) {
     throw new Error((err as Error).message);
+  }
+  const repair = directRepairVisit(ctx.steps, ctx.stepKey);
+  if (repair !== undefined) {
+    const { spec, body } = await rereadSpec(
+      () => fetchIssueBody(repoRoot, issue),
+      ctx.run,
+      (m) => new Error(m),
+    );
+    return runDirectRepair(ctx, deps, repair, { spec, body });
   }
   // The tree, put at the run's base BEFORE the attempt's starting commit is read: `headBefore` is what
   // the fold diffs against and what a delivered head must DIFFER from, so a head read off a tree nobody

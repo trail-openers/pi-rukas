@@ -39,6 +39,55 @@ export const NEWLY_FAILING_MAX = 25;
  *  prints it inline. */
 export const DIRECT_TIER_NAME_CAP = 60;
 
+/** The proof findings one repair round may be briefed with. */
+export const PROOF_BLOCKING_MAX = 6;
+/** The check text kept beside each finding; the durable record refuses anything wider. */
+export const PROOF_CHECK_TEXT_MAX = 20_000;
+
+/** One proven blocking finding and the check that proved it, ready for a repair child. */
+export interface ProofBlocking {
+  severity: "CRITICAL" | "HIGH";
+  claim: string;
+  check: string;
+  command: string;
+  checkText: string;
+}
+
+/** Why a persisted repair brief is not one this run may carry, or `undefined`. */
+export function proofBlockingProblem(value: unknown): string | undefined {
+  if (!Array.isArray(value)) return "outcome proofBlocking must be an array";
+  if (value.length === 0) return "outcome proofBlocking must hold at least one row";
+  if (value.length > PROOF_BLOCKING_MAX)
+    return `outcome proofBlocking must hold at most ${String(PROOF_BLOCKING_MAX)} rows`;
+  for (const [i, row] of value.entries()) {
+    if (typeof row !== "object" || row === null || Array.isArray(row))
+      return `outcome proofBlocking row ${String(i)} must be an object`;
+    const r = row as Record<string, unknown>;
+    if (r.severity !== "CRITICAL" && r.severity !== "HIGH")
+      return `outcome proofBlocking row ${String(i)} severity must be HIGH or CRITICAL`;
+    for (const field of ["claim", "check", "command"] as const)
+      if (typeof r[field] !== "string" || (r[field] as string).trim() === "")
+        return `outcome proofBlocking row ${String(i)} ${field} must be a non-empty string`;
+    if (typeof r.checkText !== "string")
+      return `outcome proofBlocking row ${String(i)} checkText must be a string`;
+    if (r.checkText.length > PROOF_CHECK_TEXT_MAX)
+      return `outcome proofBlocking row ${String(i)} checkText must be at most ${String(PROOF_CHECK_TEXT_MAX)} characters`;
+  }
+  return undefined;
+}
+
+/** Rebuild only the fields the loader admitted, without carrying child-authored extras. */
+export function buildProofBlocking(value: unknown): ProofBlocking[] | undefined {
+  if (proofBlockingProblem(value) !== undefined || !Array.isArray(value)) return undefined;
+  return (value as Record<string, unknown>[]).map((r) => ({
+    severity: r.severity as ProofBlocking["severity"],
+    claim: r.claim as string,
+    check: r.check as string,
+    command: r.command as string,
+    checkText: r.checkText as string,
+  }));
+}
+
 /** The tier a red gate blames: which one, and what it said. The gate's shape and the record's shape. */
 export interface DirectTierRed {
   name: string;

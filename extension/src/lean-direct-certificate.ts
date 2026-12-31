@@ -23,6 +23,7 @@ import { createHash } from "node:crypto";
 import {
   type DirectMoved,
   type DirectRoster,
+  type ProofBlocking,
   directRoster,
   isDirectHead,
   isSeconds,
@@ -147,6 +148,8 @@ export interface DirectReviewFields {
    *   witness read them. The handback lists them because it cannot read them back out of the reason:
    *   the `KEPT:` clause is clipped as a whole and a claim is free to hold `(`/`)` and `; `. */
   directSalvage?: string[];
+  /** Proven blocking findings and their checks, for the one proof-repair round. */
+  proofBlocking?: ProofBlocking[];
 }
 
 function shasEqualOf(shas: CertificateFacts["shas"]): boolean | null {

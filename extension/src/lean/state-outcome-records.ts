@@ -3,6 +3,7 @@ import { directFellCauseProblem } from "../lean-direct-fell-cause.ts";
 import {
   directMovedProblem,
   directVerifyProblem,
+  proofBlockingProblem,
   ticketReviewProblem,
 } from "../lean-direct-fields.ts";
 import { directTakenBackProblem } from "../lean-direct-taken-back.ts";
@@ -36,6 +37,7 @@ export const RECORD_RULES: Readonly<Record<string, RecordRule>> = {
   directVerify: directVerifyProblem,
   ticketReview: ticketReviewProblem,
   directMoved: directMovedProblem,
+  proofBlocking: proofBlockingProblem,
   directFellCause: directFellCauseProblem,
   directTakenBack: directTakenBackProblem,
   attempts: attemptsProblem,
