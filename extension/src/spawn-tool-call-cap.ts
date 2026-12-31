@@ -4,6 +4,7 @@
 import type { ChildProcess } from "node:child_process";
 import type { Writable } from "node:stream";
 import type { SteerDelivery } from "./dispatch-steer.ts";
+import { LogicalToolCallCounter } from "./logical-tool-calls.ts";
 import type { PiJsonEvent } from "./pi-event-shapes.ts";
 import { capsEnabled } from "./spawn-child-bound.ts";
 import { killProcessTree } from "./spawn-kill.ts";
@@ -56,8 +57,7 @@ export function wireToolCallCap(deps: ToolCallCapDeps): ToolCallCapBound {
       ? deps.graceTurns
       : DEFAULT_TOOL_CALL_CAP_GRACE_TURNS;
   let turns = 0;
-  let messageCalls = 0;
-  let executionCalls = 0;
+  const logicalCalls = new LogicalToolCallCounter();
   let triggered = false;
   let killed = false;
   let capTurn = 0;
@@ -98,8 +98,8 @@ export function wireToolCallCap(deps: ToolCallCapDeps): ToolCallCapBound {
       const assistant = event.type === "message_end" && event.message?.role === "assistant";
       if (assistant) {
         turns += 1;
+        logicalCalls.observeMessage(event.message);
         for (const block of event.message?.content ?? []) {
-          if (block.type === "toolCall") messageCalls += 1;
           if (
             block.type === "text" &&
             typeof block.text === "string" &&
@@ -109,8 +109,10 @@ export function wireToolCallCap(deps: ToolCallCapDeps): ToolCallCapBound {
           }
         }
       }
-      if (event.type === "tool_execution_start") executionCalls += 1;
-      const calls = Math.max(messageCalls, executionCalls);
+      if (event.type === "tool_execution_start") {
+        logicalCalls.observeExecution(event.toolCallId, event.toolName, event.args);
+      }
+      const calls = logicalCalls.count;
       if (!triggered) {
         if (deps.boundArmed() || calls < cap) return;
         triggered = true;

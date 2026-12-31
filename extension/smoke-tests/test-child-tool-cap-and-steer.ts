@@ -142,6 +142,65 @@ assert(
 
 {
   const f = fixture();
+  const steers: string[] = [];
+  const cap = wireToolCallCap({
+    child: f.child,
+    stdin: f.stdin,
+    cap: 2,
+    graceTurns: 5,
+    onSteer: (message) => {
+      steers.push(message);
+      return true;
+    },
+    armBound: f.armBound,
+    boundArmed: f.bound,
+    reported: () => false,
+    exited: f.exited,
+  });
+  const replayed = assistant("one logical call", true);
+  replayed.message = {
+    ...replayed.message!,
+    content: [
+      { type: "toolCall", id: "shared-call", name: "bash", arguments: { command: "ls" } },
+    ],
+  };
+  cap.observe(replayed);
+  cap.observe(replayed);
+  const execution = {
+    type: "tool_execution_start",
+    toolCallId: "shared-call",
+    toolName: "bash",
+    args: { command: "ls" },
+  } as PiJsonEvent;
+  cap.observe(execution);
+  cap.observe(execution);
+  assert(steers.length === 0, "retried message and execution events count once");
+  const errored = assistant("errored call", true);
+  errored.message = {
+    ...errored.message!,
+    stopReason: "error",
+    content: [{ type: "toolCall", id: "errored-call", name: "read", arguments: {} }],
+  };
+  cap.observe(errored);
+  assert(steers.length === 0, "an errored assistant message executes no tool call");
+  const distinct = assistant("second logical call", true);
+  distinct.message = {
+    ...distinct.message!,
+    content: [
+      {
+        type: "toolCall",
+        id: "shared-call",
+        name: "bash",
+        arguments: { command: "make test" },
+      },
+    ],
+  };
+  cap.observe(distinct);
+  assert(steers.length === 1, "the same id with different arguments is a distinct call");
+}
+
+{
+  const f = fixture();
   const bounds = wireChildBounds({
     child: f.child,
     opts: {},

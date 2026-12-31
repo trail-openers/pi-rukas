@@ -21,11 +21,13 @@
  * permission-subagent-guard.ts, right after the shared block call, and stays
  * out of trust-mode children (see the call site there).
  *
- * No double registration in strict/headless: there the full pi-rukas
- * extension is ALSO forwarded with PI_ENSEMBLE_SUBAGENT_MODE=1 (index.ts →
- * registerPermissionGuard → registerSubagentGuard), so this file's default
- * export NO-OPS when `PI_ENSEMBLE_SUBAGENT_MODE === "1"`. A child therefore
- * has exactly one set of guard hooks in every mode.
+ * No double registration of the shared guards in strict/headless: there the
+ * full pi-rukas extension is ALSO forwarded with PI_ENSEMBLE_SUBAGENT_MODE=1
+ * (index.ts → registerPermissionGuard → registerSubagentGuard), so this file's
+ * shared guard block NO-OPS when `PI_ENSEMBLE_SUBAGENT_MODE === "1"`. The
+ * tool-call cap is registered above that return because the companion is the
+ * one extension loaded in every mode; the full extension does not register a
+ * second cap.
  *
  * Codemode activation (#1030): for trust-mode children this file's
  * `session_start` handler appends `codemode` to the active tool set (via
@@ -63,9 +65,9 @@ export const CHILD_GUARDS_PATH = path.join(SRC_DIR, "child-guards.ts");
 
 /**
  * The `--extension` flags that load this companion into a child. Always
- * present, in every mode: the default export self-gates on
- * PI_ENSEMBLE_SUBAGENT_MODE, so strict/headless children (which also receive
- * the full pi-rukas extension) end up with exactly one set of guard hooks.
+ * present, in every mode: strict/headless children (which also receive the
+ * full pi-rukas extension) end up with exactly one set of shared guard hooks;
+ * the cap has a single companion owner.
  */
 export function childGuardsArgs(): string[] {
   return ["--extension", CHILD_GUARDS_PATH];
@@ -93,11 +95,12 @@ export function preflightChildGuards(): void {
 /**
  * Register the mode-independent guards into a spawned child.
  *
- * NO-OP when `PI_ENSEMBLE_SUBAGENT_MODE === "1"`: in strict/headless mode the
- * full pi-rukas extension is also forwarded into the child and already
- * registers these guards via registerSubagentGuard — a second registration
- * would install a second `tool_call` hook and run the merge guard's gh/git
- * exec chain twice per merge attempt.
+ * The shared guard block NO-OPS when `PI_ENSEMBLE_SUBAGENT_MODE === "1"`:
+ * in strict/headless mode the full pi-rukas extension is also forwarded into
+ * the child and already registers these guards via registerSubagentGuard — a
+ * second registration would install a second `tool_call` hook and run the
+ * merge guard's gh/git exec chain twice per merge attempt. The cap registered
+ * above that return is deliberately companion-owned in every mode.
  */
 export default function registerChildGuards(pi: ExtensionAPI): void {
   // #2200 — the deletion rule is registered FIRST and unconditionally: it has no
@@ -129,6 +132,10 @@ export default function registerChildGuards(pi: ExtensionAPI): void {
   // The run's own provider endpoint and key reach every child, strict or trust:
   // the full extension registers them only in the parent.
   registerProviderEnvOverrides(pi);
+  // The companion is loaded into every child, including strict/sandbox children
+  // whose full extension returns before the subagent guard. Own the cap here,
+  // before that return, and register it only once per child.
+  registerToolCallCapGuard(failClosedPi(pi));
   if (process.env.PI_ENSEMBLE_SUBAGENT_MODE === "1") {
     trace(
       "child-guards: PI_ENSEMBLE_SUBAGENT_MODE=1 — full pi-rukas extension registers the guards; no-op",
@@ -159,7 +166,6 @@ export default function registerChildGuards(pi: ExtensionAPI): void {
   // be a behaviour change outside #926's scope. See the call site in
   // permission-subagent-guard.ts.
   registerModeIndependentGuards(failClosedPi(pi));
-  registerToolCallCapGuard(failClosedPi(pi));
   trace("child-guards: registered the mode-independent guards for this child");
 }
 

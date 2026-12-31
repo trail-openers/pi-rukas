@@ -1,8 +1,8 @@
 #!/usr/bin/env bun
 /** The slow-run watch also catches turns spent without making tool calls. */
 
-import type { RunningState } from "../src/progress.ts";
-import { slowNoToolTurnsBase } from "../src/slow-notice-idle.ts";
+import { emptyRunningState, ingestEvent, type RunningState } from "../src/progress.ts";
+import { SlowIdleTracker, slowNoToolTurnsBase } from "../src/slow-notice-idle.ts";
 import {
   clearSlowWatchesForTesting,
   feedSlowProgress,
@@ -95,6 +95,39 @@ assert(notices.length === 0, "a new tool call resets the idle window");
 feedSlowProgress("idle-reset", state(5, 1));
 assert(notices.length === 1, "the idle window starts again after the new tool call");
 resetWatch.stop();
+
+{
+  const running = emptyRunningState("explore");
+  const tracker = new SlowIdleTracker();
+  const call = {
+    type: "message_end",
+    message: {
+      role: "assistant",
+      content: [{ type: "toolCall", id: "retry-call", name: "read", arguments: {} }],
+    },
+  } as const;
+  ingestEvent(running, call, 0);
+  tracker.observe(running);
+  ingestEvent(running, call, 0);
+  const replay = tracker.observe(running);
+  assert(
+    replay.toolCalls === 1 && replay.turnsSinceTool === 1,
+    "a retried call neither advances the logical count nor resets the idle window",
+  );
+  ingestEvent(
+    running,
+    {
+      type: "message_end",
+      message: {
+        role: "assistant",
+        stopReason: "error",
+        content: [{ type: "toolCall", id: "error-call", name: "read", arguments: {} }],
+      },
+    },
+    0,
+  );
+  assert(tracker.observe(running).toolCalls === 1, "an errored message does not count a call");
+}
 
 for (const [key, value] of previous) {
   if (value === undefined) delete process.env[key];

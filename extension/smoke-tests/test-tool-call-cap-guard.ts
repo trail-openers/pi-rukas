@@ -1,9 +1,11 @@
 #!/usr/bin/env bun
 /** The child-side half of a caller-supplied tool-call cap. */
 
+import childGuards from "../src/child-guards.ts";
 import { budgetArms } from "../src/dispatch-budget-params.ts";
 import { applyChildPermissionEnv } from "../src/spawn-permission.ts";
 import { registerToolCallCapGuard } from "../src/tool-call-cap-guard.ts";
+import { makeFakePi } from "./test-child-guards-helpers.ts";
 
 let exit = 0;
 const assert = (condition: boolean, message: string): void => {
@@ -74,6 +76,39 @@ process.env.PI_ENSEMBLE_DISPATCH_CAPS = "0";
     refused = true;
   }
   assert(refused, "an invalid tool-call cap is refused at the dispatch boundary");
+}
+
+{
+  const previousSubagent = process.env.PI_ENSEMBLE_SUBAGENT_MODE;
+  const previousSandbox = process.env.PI_ENSEMBLE_SANDBOX_MODE;
+  process.env.PI_ENSEMBLE_SUBAGENT_MODE = "1";
+  process.env.PI_ENSEMBLE_SANDBOX_MODE = "1";
+  process.env.PI_ENSEMBLE_CHILD_TOOL_CALL_CAP = "1";
+  delete process.env.PI_ENSEMBLE_DISPATCH_CAPS;
+  const fake = makeFakePi();
+  childGuards(fake as never);
+  let results: unknown[] = [];
+  for (let call = 0; call < 2; call++) {
+    results = await Promise.all(
+      (fake.handlers.tool_call ?? []).map((handler) =>
+        handler({ toolName: "read", input: {} }, {}),
+      ),
+    );
+  }
+  assert(
+    results.some(
+      (result) =>
+        typeof result === "object" &&
+        result !== null &&
+        "reason" in result &&
+        String(result.reason).includes("Tool-call cap"),
+    ),
+    "the companion registers the cap before the strict-sandbox return",
+  );
+  if (previousSubagent === undefined) delete process.env.PI_ENSEMBLE_SUBAGENT_MODE;
+  else process.env.PI_ENSEMBLE_SUBAGENT_MODE = previousSubagent;
+  if (previousSandbox === undefined) delete process.env.PI_ENSEMBLE_SANDBOX_MODE;
+  else process.env.PI_ENSEMBLE_SANDBOX_MODE = previousSandbox;
 }
 
 if (previousCap === undefined) delete process.env.PI_ENSEMBLE_CHILD_TOOL_CALL_CAP;
