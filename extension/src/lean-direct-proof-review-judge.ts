@@ -60,6 +60,8 @@ export async function judgeFindings(
     env: NodeJS.ProcessEnv;
     clock: Parameters<typeof atBase>[2]["clock"];
     evidence: ProofEvidence;
+    /** The head this one repairs (`repairedFrom`): what was wrong there already is not the repair's. */
+    repaired?: string;
     /** The step's dispatch rows: a tree the loop cannot reset is an infra throw the step bills. */
     rows?: DispatchUsageRow[];
   },
@@ -136,5 +138,14 @@ export async function judgeFindings(
   } finally {
     if (baseTree !== undefined) closeScratch(baseTree);
   }
+  // The review before the repair read that head whole and named what holds it, and those checks are run
+  // again apart from these. A HIGH that head already had would hold the change over a new subject on
+  // every round, so it is listed. Anything but the same red there leaves the finding as it is.
+  const late = (j: Judged): boolean => j.verdict.proven && j.finding.severity === "HIGH";
+  if (o.repaired !== undefined && stop === undefined && judged.some(late))
+    if (await layChecks(deps, repoRoot, scratch, o.repaired, checks))
+      for (const [i, j] of judged.entries())
+        if (late(j) && (await atBase(scratch, j.finding, { env, clock })).kind === "red")
+          judged[i] = { ...j, verdict: { ...j.verdict, beforeRepair: true } };
   return { judged, ...(stop === undefined ? {} : { stop }) };
 }

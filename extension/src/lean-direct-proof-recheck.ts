@@ -20,6 +20,14 @@ import type { ReviewDeps } from "./lean/review-args.ts";
 import { ReviewInfraError } from "./lean/review-errors.ts";
 import { type Step, newestDecided } from "./lean/state.ts";
 
+/** The head the earlier review held for its proven findings, when this review follows their repair. */
+export function repairedFrom(steps: Step[]): string | undefined {
+  const o = newestDecided(steps, "review")?.outcome;
+  return o?.proofBlocking === undefined
+    ? undefined
+    : (o.directCertificate?.shas.reviewed ?? undefined);
+}
+
 /** The earlier findings that still hold at `head`; the scratch tree is left clean at `head`. */
 export async function stillHeld(
   deps: ReviewDeps,

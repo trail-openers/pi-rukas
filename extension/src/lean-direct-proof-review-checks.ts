@@ -58,6 +58,8 @@ export interface ProofVerdict {
   proven: boolean;
   /** Set once the base run is asked: green there (a regression), or red there too. */
   regression?: boolean;
+  /** Red at the head the repair started from too, so the repair did not cause it: listed, never held. */
+  beforeRepair?: true;
   /** The clock stopped the runs before a verdict: the step's stop, not a fact about the check. */
   stopped?: string;
   /** Over the cap: never run, so never judged (#2758 records it as not run). */

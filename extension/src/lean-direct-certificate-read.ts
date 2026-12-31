@@ -243,13 +243,13 @@ const BLOCKING_SEVERITIES: readonly string[] = ["CRITICAL", "HIGH"];
 /** Whether a finding is one that can block at all. */
 const isBlockingSeverity = (f: ProofFinding): boolean => BLOCKING_SEVERITIES.includes(f.severity);
 
-/** The findings that block: HIGH or above, proven at the head. Green at the base is a regression; red there,
+/** The findings that block: HIGH or above, proven at the head, and not one a repair found there. Green at the base is a regression; red there,
  *  or a check the base cannot even load, is something the issue asks for that the change does not do. */
 export function blockingOf(
   judged: readonly { finding: ProofFinding; verdict: ProofVerdict }[],
 ): ProofFinding[] {
   return judged
-    .filter((j) => j.verdict.proven && isBlockingSeverity(j.finding))
+    .filter((j) => j.verdict.proven && !j.verdict.beforeRepair && isBlockingSeverity(j.finding))
     .map((j) => j.finding);
 }
 

@@ -121,6 +121,56 @@ const again = (check: string, checkText: string) =>
   );
 }
 
+// (R) a new HIGH of the second review holds only when the repair caused it: its check is green at the
+// head the repair started from. A check that is red there too, or proves nothing there, is told apart.
+{
+  const second = (check: Record<string, string>, line: string, from: "head" | "base") =>
+    direct(
+      reviewer(check, `${line}\nREVIEW: DONE`),
+      deps,
+      () => {},
+      (ctx) => {
+        const at = from === "base" ? ctx.run.baseSha : ctx.steps[0]?.outcome?.directHead;
+        ctx.steps.unshift({
+          key: "7:review:0",
+          state: "review",
+          startedAt: 0,
+          outcome: {
+            kind: "done",
+            directCertificate: { shas: { reviewed: at } } as never,
+            proofBlocking: [
+              {
+                severity: "HIGH",
+                claim: "an earlier fault",
+                check: "proof-checks/old.sh",
+                command: "sh proof-checks/old.sh",
+                checkText: "exit 0\n",
+              },
+            ],
+          },
+        });
+      },
+    );
+  const [older, caused, critical] = await Promise.all([
+    second(A, A_FINDING, "head"),
+    second(A, A_FINDING, "base"),
+    second(A, A_FINDING.replace("HIGH", "CRITICAL"), "head"),
+  ]);
+  const said = (r: typeof older) => r.outcome?.reason ?? r.threw ?? "";
+  assert(
+    said(older).includes("HIGH proven, there before the repair too:") && older.sameHead,
+    `(R) a HIGH the repaired head already had is listed (${said(older)})`,
+  );
+  assert(
+    said(caused).includes("HIGH proven regression:"),
+    `(R) a HIGH the repair caused holds (${said(caused)})`,
+  );
+  assert(
+    said(critical).includes("CRITICAL proven regression:"),
+    `(R) a CRITICAL holds whenever it is found (${said(critical)})`,
+  );
+}
+
 // (R) a link the repaired head holds at the check's path is replaced, never written through.
 {
   const dir = mkdtempSync(path.join(tmpdir(), "proof-link-"));
@@ -173,6 +223,10 @@ assert(
 assert(
   blocks("CRITICAL", RED_HEAD_GREEN_BASE) === 1,
   "(X8) control: a CRITICAL red at head, green at base blocks",
+);
+assert(
+  blocks("HIGH", { ...RED_HEAD_GREEN_BASE, beforeRepair: true }) === 0,
+  "(R) a HIGH the repaired head already had does not block",
 );
 assert(blocks("HIGH", RED_AT_BASE) === 1, "(X8) a proven HIGH red at the base too blocks");
 assert(blocks("CRITICAL", RED_AT_BASE) === 1, "(X8) a proven CRITICAL red at the base too blocks");

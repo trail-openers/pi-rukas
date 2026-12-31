@@ -47,7 +47,7 @@ import {
   failedChild,
 } from "./lean-direct-proof-bound.ts";
 import { directProofClock } from "./lean-direct-proof-clock.ts";
-import { stillHeld } from "./lean-direct-proof-recheck.ts";
+import { repairedFrom, stillHeld } from "./lean-direct-proof-recheck.ts";
 import { ProofEvidence } from "./lean-direct-proof-record.ts";
 import {
   newProofReviewState,
@@ -434,6 +434,7 @@ export async function directProofReview(
     state.unjudged = undefined;
     // The head runs, then the base for one that came back red — in `lean-direct-proof-review-judge.ts`,
     // which owns the base tree's lifecycle and remembers a stop instead of throwing it.
+    const repaired = repairedFrom(ctx.steps);
     const run = await judgeFindings(deps, {
       repoRoot,
       scratch,
@@ -447,6 +448,7 @@ export async function directProofReview(
       env,
       clock: proofClock(stopped),
       evidence: state.evidence,
+      ...(repaired === undefined ? {} : { repaired }),
       rows,
     });
     state.judged = [...held, ...run.judged];
