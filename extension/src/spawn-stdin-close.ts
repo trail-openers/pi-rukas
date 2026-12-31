@@ -51,6 +51,11 @@ export function closeExcuses(child: ChildProcess, now: number): boolean {
   return mark !== undefined && now <= mark.until;
 }
 
+/** The expiry of a child's parent-ordered close window, if it was marked. */
+export function closeMarkUntil(child: ChildProcess): number | undefined {
+  return closes.get(child)?.until;
+}
+
 /**
  * The `endStdin` seam `createPromptCompletion` takes: mark the close as
  * parent-ordered, THEN end the child's stdin.

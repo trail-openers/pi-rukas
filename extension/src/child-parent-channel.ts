@@ -49,7 +49,7 @@
  */
 import type { ChildProcess } from "node:child_process";
 import { signalChildTree } from "./spawn-kill.ts";
-import { closeExcuses } from "./spawn-stdin-close.ts";
+import { closeExcuses, closeMarkUntil } from "./spawn-stdin-close.ts";
 import { childHasExited } from "./spawn-support.ts";
 
 /**
@@ -90,10 +90,10 @@ export function armParentChannelExit(
   // The arm is per stdin and the courtesy mark is per child; `closeExcuses`
   // reads the mark off the child this listener belongs to.
   // Two handles, one per half of the escalation. They are kept apart rather than
-  // one reassigned timer because the two arms have different rules: `exit` clears a
-  // SIGTERM that has not gone out yet, but never un-signals a child the SIGTERM has
-  // already struck — so the second handle is what `exit` may cancel, and once the
-  // first has fired the escalation is owed.
+  // one reassigned timer because the two arms have different rules: `exit` clears
+  // the pending pre-SIGTERM wait or courtesy re-arm, but never un-signals a child
+  // the SIGTERM has already struck — so the second handle is what `exit` may cancel,
+  // and once the first has fired the escalation is owed.
   let term: ReturnType<typeof setTimeout> | undefined;
   let kill: ReturnType<typeof setTimeout> | undefined;
   const stop = (): void => {
@@ -104,14 +104,33 @@ export function armParentChannelExit(
   // this spawn; `childHasExited` is the project's one predicate for that, and it
   // is what keeps a `close` that arrives after the exit from signalling a corpse.
   const gone = () => childHasExited(undefined, child);
+  // Re-check at the courtesy mark's own expiry. `term` is the one timer for
+  // either this check or the normal pre-SIGTERM wait, so the two channel
+  // listeners cannot schedule competing arms. A timer can fire in the same
+  // millisecond as the expiry; the one-millisecond retry avoids treating that
+  // boundary as a fresh courtesy forever.
+  const deferForCourtesy = (retry = false): boolean => {
+    const until = closeMarkUntil(child);
+    if (until === undefined || !closeExcuses(child, Date.now())) return false;
+    if (term !== undefined) clearTimeout(term);
+    term = setTimeout(check, Math.max(retry ? 1 : 0, until - Date.now()));
+    return true;
+  };
+  const check = (): void => {
+    term = undefined;
+    if (gone()) return;
+    if (deferForCourtesy(true)) return;
+    onLostChannel();
+  };
   // One arm, whichever half of the channel reports the loss: the grace is armed once
   // and both listeners share it, so a `close` that follows an `end` cannot double-signal.
   const onLostChannel = (): void => {
-    if (gone() || term !== undefined || kill !== undefined) return;
-    if (closeExcuses(child, Date.now())) return;
+    if (gone() || kill !== undefined) return;
+    if (deferForCourtesy()) return;
+    if (term !== undefined) return;
     term = setTimeout(() => {
       term = undefined;
-      if (gone() || closeExcuses(child, Date.now())) return;
+      if (gone() || deferForCourtesy()) return;
       signalChildTree(child, "SIGTERM");
       kill = setTimeout(() => {
         kill = undefined;
@@ -120,8 +139,8 @@ export function armParentChannelExit(
       }, grace);
     }, grace);
   };
-  // The handle is one-way: once EOF has been seen the SIGTERM is owed, so `exit`
-  // clears what has not fired and never un-signals a child mid-shutdown.
+  // The handle is one-way: once channel loss is armed, `exit` clears what has not
+  // fired and never un-signals a child mid-shutdown.
   child.once("exit", stop);
   // The channel has two ends and only one of them is written to. Closing OUR half
   // (`end()`, which every normal dispatch does on `agent_end`) emits `finish` and
