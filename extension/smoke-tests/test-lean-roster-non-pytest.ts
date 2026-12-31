@@ -55,6 +55,10 @@ const { assert, failures } = makeAssert();
     "(testWeakened) a changed Go expectation is not weakened",
   );
   assert(
+    !testWeakened(base, `${base}// if false, skip(this)\nlog("says the cap skip (3 of 4)");\n`),
+    "(testWeakened) a skip word in a comment or a message is not weakened",
+  );
+  assert(
     !testWeakened("expect(value).toBe(old);", "expect(value).toBe(new);"),
     "(testWeakened) a changed expectation with the same assertion count is not weakened",
   );
