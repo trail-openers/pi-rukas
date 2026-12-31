@@ -134,6 +134,7 @@ async function withAskSpawnEnv<T>(
   const cacheDir = process.env.CBM_CACHE_DIR?.trim() || defaultCacheDir();
   await fs.mkdir(tmpDir, { recursive: true });
   const overrides: Record<string, string> = {
+    PI_CODING_AGENT_DIR: agentDir,
     PI_AGENT_DIR: agentDir,
     PI_ENSEMBLE_RUNS_DIR: path.join(agentDir, "ensemble-runs"),
     PI_ENSEMBLE_HOST_SPAWN_DIR: path.join(dir, "spawn-slots"),
