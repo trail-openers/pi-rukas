@@ -57,7 +57,7 @@ export const DECISION_BRIEF = [
   "",
   "## The one other reply",
   "",
-  "Ask for a decision INSTEAD of returning a block when the issue leaves something open whose answer changes what is built, and it is not settled by the issue text. Two people who read the issue with care would build different things. Do not ask about taste (naming, wording, layout, style), about how to write the code, or about anything the repository can answer. If one reading is clearly the likely one, return the block.",
+  'Ask for a decision INSTEAD of returning a block only when nobody but the owner can say what to build: the issue names no way to tell which of two results is wanted, a user would notice the difference, and a wrong guess would have to be undone. That is rare. A detail the issue leaves open is the builder\'s to settle: a choice it offers ("either … or", "and/or", "or the comment is corrected"), a number, a limit, a default, a mechanism, an edge case, a sentence that is loosely worded beside others that are clear. Then return the block, take the simplest reading that fits every sentence, and word the criterion so that it holds. Never ask about taste, about how to write the code, or about anything the repository can answer.',
   "",
   `The reply is then a line \`DECISION:\` and 1 to ${String(DECISION_MAX)} questions, with no other text, no fence and no \`pi-spec v1\` block. Each question is two lines: the question, at most ${String(QUESTION_MAX)} characters, and the one sentence of the issue body that leaves it open, copied exactly:`,
   "",

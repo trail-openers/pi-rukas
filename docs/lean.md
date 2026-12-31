@@ -226,8 +226,9 @@ an authored one is worth:
   cause (`ready`'s `infra` verdict, exit 10) rather than posting "your ticket is not
   ready" on an issue that did nothing wrong — which is also what keeps the run
   retryable.
-- **The child may ask instead of guessing.** When the issue leaves open something whose
-  answer changes what is built, the reply is a `DECISION:` line and 1 to 3 questions, each
+- **The child may ask instead of guessing.** It asks only what nobody but the owner can say:
+  two results a user would tell apart, with nothing in the issue to choose by. A detail left
+  open (an "either … or", a number, a limit, a mechanism) is the builder's to settle. The reply is a `DECISION:` line and 1 to 3 questions, each
   quoting one sentence of the issue body. The run ends not-ready (exit 11, headless
   `failure.kind: "needs-decision"`) with the questions on the reporting channel and no
   derived spec. A quote that is not a sentence of the body, a fourth question, an empty

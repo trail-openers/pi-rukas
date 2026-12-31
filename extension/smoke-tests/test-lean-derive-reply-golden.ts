@@ -26,7 +26,7 @@ assert(
   prompt === `${golden.prompt}\n${DECISION_BRIEF}`,
   "the brief is the base's bytes, then the DECISION section and nothing else",
 );
-for (const phrase of ["changes what is built", "not settled by the issue text", "taste"])
+for (const phrase of ["only when nobody but the owner can say", "the builder's to settle", "taste"])
   assert(DECISION_BRIEF.includes(phrase), `the section says ${JSON.stringify(phrase)}`);
 assert(golden.replies.length === 10, "the golden holds its ten replies");
 for (const [i, { text, parsed }] of golden.replies.entries())
