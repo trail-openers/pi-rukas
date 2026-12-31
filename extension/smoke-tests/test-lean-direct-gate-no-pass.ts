@@ -77,6 +77,7 @@ const record = (passed: string[], failed: string[]) => ({
   ...(failed.length === 0 ? { baseSkipped: true, baseTotal: 0, baseFailed: [] } : {}),
 });
 const NAMES_IT = /not one test of the project roster passed at head/;
+const RED_TIER = `sh -c 'echo "FAIL tests/a.py::t" 1>&2; exit 1'`;
 
 // The stored run's shape: 32 of 32 red at head, all 32 red at the base too.
 {
@@ -117,20 +118,31 @@ const NAMES_IT = /not one test of the project roster passed at head/;
 }
 // A tier red at the head and at the base: excused, so beside an empty roster nothing passed at all.
 {
-  const v = await gate({ status: "roster", record: record([], names(3)) }, "false");
+  const v = await gate({ status: "roster", record: record([], names(3)) }, RED_TIER);
   assert(
     v.verdict === "unknown" && NAMES_IT.test(v.reason),
     `(tier red at both, empty roster) unknown (${v.verdict}: ${v.reason})`,
   );
-  const n = await gate({ status: "none", reason: "no roster" }, "false");
+  const n = await gate({ status: "none", reason: "no roster" }, RED_TIER);
   assert(
     n.verdict === "unknown",
     `(tier red at both, no roster) unknown (${n.verdict}: ${n.reason})`,
   );
-  const one = await gate({ status: "roster", record: record(["t0"], names(3, 1)) }, "false");
+  const one = await gate({ status: "roster", record: record(["t0"], names(3, 1)) }, RED_TIER);
   assert(
     one.verdict === "green",
     `(tier red at both, 1 passing) green as today (${one.verdict}: ${one.reason})`,
+  );
+}
+// An unobserved base is not a red: it must refuse the excuse, even beside a passing roster.
+{
+  const unknown = await gate(
+    { status: "roster", record: record(["t0"], names(3, 1)) },
+    "false",
+  );
+  assert(
+    unknown.verdict === "unknown" && /base probe/.test(unknown.reason),
+    `(unobserved base) unknown with the probe refusal (${unknown.verdict}: ${unknown.reason})`,
   );
 }
 
