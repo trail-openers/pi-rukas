@@ -39,6 +39,8 @@ export interface MergeCall {
 export interface LandDeps {
   /** The executed merge evidence for a PR, or `undefined` when it could not be read. */
   evidence: (repoRoot: string, prNumber: number) => PromiseLike<MergeEvidence | undefined>;
+  /** The pause between two reads while the forge says UNKNOWN; absent, its first answer stands. */
+  wait?: (ms: number) => Promise<void>;
   /** Why a PR the forge calls BLOCKED lacks more than what a person gives, or `undefined`. A throw is no answer. */
   blocked: (ctx: HandlerCtx, prNumber: number, head: string) => PromiseLike<string | undefined>;
   /** The open PR standing on a branch, or `undefined` when there is none. */
@@ -84,6 +86,7 @@ export function landDeps(headless = false): LandDeps {
     // CI verdict, not a forge fault nothing else here would hit. `undefined` falls through to its refusal.
     evidence: async (repoRoot, prNumber) =>
       gatherMergeEvidence(execp, repoRoot, prNumber, (await adapter(repoRoot))?.forge),
+    wait: (ms) => ciDeps().sleep(ms),
     // `ci`'s own judgement, read afresh with no wait: a check still running is a throw. Only GitHub says
     // BLOCKED, so the GitLab seam is never touched.
     blocked: (ctx, prNumber, head) =>
