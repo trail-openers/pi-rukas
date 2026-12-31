@@ -164,7 +164,14 @@ export async function probeTierAtBase(opts: {
             : `the base checkout never received the project's dependencies (${undelivered.join(", ")}), so the baseline probe cannot judge this tier`,
       };
     trace(`lean/verify: baseline probe — running \`${cmd}\` at base ${baseSha.slice(0, 12)}`);
-    const ran = await withShellTier(cmd, abs, (command) => tierCode(exec, command, abs, timeoutMs));
+    // Provisioning consumes the same run budget as the tier. Re-read it after the hook; the
+    // symlink-only path keeps its original bound and does not read the deadline at all.
+    const tierTimeoutMs = viaHook
+      ? Math.max(0, Math.min(timeoutMs, Math.floor(opts.remainingMs?.() ?? timeoutMs)))
+      : timeoutMs;
+    const ran = await withShellTier(cmd, abs, (command) =>
+      tierCode(exec, command, abs, tierTimeoutMs),
+    );
     const verdict = classifyBaseRun(ran);
     const caller = callerTierAtBase(cmd, verdict.status);
     if (caller !== undefined) return caller;

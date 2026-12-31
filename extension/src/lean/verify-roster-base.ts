@@ -8,7 +8,7 @@
  *
  * The rules these verdicts feed are stated where judged: `verify-roster.ts`.
  */
-import { statSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import path from "node:path";
 import { isFullCommitSha } from "../commit-sha.ts";
 import { verifyHostEnv } from "../work-driver-verify-cmd.ts";
@@ -26,9 +26,10 @@ import type { VerifyExec } from "./verify-types.ts";
  * links nothing, expects nothing, and reports nothing — a base that cannot import a single module is
  * then read as a base whose suite ran and failed on its merits, which is the excuse that turns a
  * head-only regression green. The base commit is the one record of what the project's own tree held
- * that no link can silently empty, so it is what the expectation is taken from. `statSync` follows the
- * symlink provisioning made, so a link whose source has gone is undelivered; any read fault is
- * "undelivered", the fail-closed direction — a tree this cannot look at is not a tree whose suite ran.
+ * that no link can silently empty, so it is what the expectation is taken from. `readdirSync` follows the
+ * symlink provisioning made, so a link whose source has gone is undelivered; an empty directory is
+ * undelivered too. Any read fault is "undelivered", the fail-closed direction — a tree this cannot
+ * look at is not a tree whose suite ran.
  */
 export async function undeliveredDeps(
   exec: VerifyExec,
@@ -40,8 +41,8 @@ export async function undeliveredDeps(
   const listed = await trackedPathsAt(exec, repoRoot, baseSha, SHAREABLE_DEPS);
   // Git refused to list the base: what it tracks is unknown, which is not "nothing to deliver".
   if (listed === undefined) return undefined;
-  // A directory is expected where the commit tracks a path under one of the shareable names; the
-  // recorded path's first segment is the dependency directory itself.
+  // A non-empty directory is expected where the commit tracks a path under one of the shareable
+  // names; the recorded path's first segment is the dependency directory itself.
   const expected = new Set<string>();
   for (const rel of listed) {
     const head = rel.split("/")[0] ?? "";
@@ -49,7 +50,7 @@ export async function undeliveredDeps(
   }
   return [...expected].filter((dep) => {
     try {
-      return !statSync(path.join(tree, dep)).isDirectory();
+      return readdirSync(path.join(tree, dep)).length === 0;
     } catch {
       return true;
     }
