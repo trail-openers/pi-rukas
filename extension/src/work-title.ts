@@ -3,11 +3,11 @@
  * title share.
  *
  * A title is a complete phrase written by the model that understood the change
- * (explore's `### Title`, the /plan caller's `title`). The driver checks the
- * length and asks once more; when the second answer is still too long it falls
- * back to a source text used whole. Cutting is never the fallback: a cut title
- * reads as a sentence that stops, and the reader cannot tell what the change
- * does. GitHub allows 256 characters, so a long whole title is always valid.
+ * (explore's `### Title`, the /plan caller's `title`). /work PR and commit
+ * titles keep that complete source text; /plan instead derives a bounded first
+ * sentence or clause. The driver checks a caller title or an unbounded
+ * descriptor and asks once more when it does not fit. GitHub allows 256 characters,
+ * so a long whole /work title is always valid.
  *
  * The `type(scope):` prefix is the target repository's convention, not the
  * driver's: it is added only when the repo's own recent history uses it, or

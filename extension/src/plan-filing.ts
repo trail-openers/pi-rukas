@@ -59,6 +59,7 @@ import {
 } from "./plan-body-budget.ts";
 import { provenanceMarkerAt, provenanceWrapper } from "./plan-body-readers.ts";
 import { discardKeptSpec, planRunSuffix, writeKeptClaim, writeKeptSpec } from "./plan-kept-spec.ts";
+import { isStubTitle, stubTitleFailure } from "./plan-types.ts";
 import { trace } from "./trace.ts";
 import { resolveCycleForge } from "./work-driver-forge-ctx.ts";
 
@@ -119,6 +120,7 @@ export interface FilingFailure {
     | "filing-in-progress"
     | "label-missing"
     | "label-list-unreadable"
+    | "stub-title"
     | "cancelled";
   detail?: string;
   /** The issue that exists despite the failure, when one does. */
@@ -210,7 +212,9 @@ export async function fileIssue(
   body: string,
   resolveForge: () => Promise<Forge | undefined>,
   opts: FileIssueOpts = {},
+  descriptor?: string,
 ): Promise<FilingResult> {
+  if (isStubTitle(title)) return stubTitleFailure(descriptor ?? title);
   const resolved = await resolveForge();
   if (!resolved) {
     trace("plan-driver: no forge resolved — issue filing skipped");

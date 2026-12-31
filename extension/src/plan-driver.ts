@@ -140,7 +140,7 @@ async function runPipelineOn(
   } = await openRunCache(repoRoot, base, lineage, dryRun === true);
   // Phase 0b — deterministic under-specification triage (plan-precheck.ts)
   // BEFORE any dispatch; fires only on the strongest signal.
-  const pre = precheckDescriptor(type, descriptor, context);
+  const pre = precheckDescriptor(type, descriptor, context, input.title);
   if (!pre.ok) {
     trace(`plan-driver: precheck fired — descriptor too thin, no dispatch paid (type=${type})`);
     return needsClarificationHalt({
@@ -415,6 +415,7 @@ async function runPipelineOn(
     capReason,
     dryRun: asDryRun,
     title,
+    descriptor,
     finalBody,
     context,
     originalSha256: input.original?.sha256,

@@ -240,8 +240,8 @@ setPlanDispatch(((pi: unknown, spec: { role: string; prompt: string }) => {
 // ------------------------------------------- #858: title, dedup, vipune
 
 {
-  // #858/#1773 e2e: a long descriptor's dry-run title is the caller's `title`,
-  // whole, after the type prefix; without one it is never cut to the budget.
+  // #858/#1773 e2e: a fitting caller `title` is used whole after the type
+  // prefix; an omitted title is derived and bounded by planTitle.
   const longDesc =
     "add a start_plan_driver tool for the plan pipeline in extension; it should gate issue creation behind a compiled seam with a dryRun confirmation and per-phase timings plus structured gap-gate verdicts, discriminated filing failures, and a residual-disclosure union disclosed in the filed body and the operator-visible cap message of the result.";
   const { details, text } = await invokePlanTool(tools, {

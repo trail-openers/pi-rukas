@@ -170,6 +170,33 @@ function reset(dup = DUP_NONE) {
   assert(f?.reason === "create-error" && !!f.detail, "create-error: failure.reason and detail");
 }
 
+{
+  reset();
+  const r = await runVerb(
+    "plan",
+    ["Bug", "--file", "--context", "ACCEPTANCE CRITERIA:\n- the retry path is covered"],
+    await FILING_ROOT,
+  );
+  assert(r.code === 11, `stub title exits 11 (got ${r.code})`);
+  assert(
+    (r.doc.failure as { reason?: string; detail?: string })?.reason === "stub-title",
+    "stub title: failure.reason",
+  );
+  assert(
+    String((r.doc.failure as { detail?: string })?.detail ?? "").includes("Bug"),
+    "stub title: the detail names the descriptor",
+  );
+  assert(forgeStub.created.length === 0, "stub title: nothing was filed");
+}
+
+{
+  reset();
+  const r = await runVerb("plan", ["x".repeat(100), "--dry-run"], await FILING_ROOT);
+  assert(r.code === 11, `an unbounded token exits 11 (got ${r.code})`);
+  assert(r.doc.status === "needs-clarification", "an unbounded token asks for a shorter title");
+  assert(forgeStub.created.length === 0, "an unbounded token files nothing");
+}
+
 for (const argv of [[DESC], [DESC, "--dry-run", "--file"], [DESC, "--dry-run", "--merge"], []]) {
   reset();
   const r = await runVerb("plan", argv, await FILING_ROOT);

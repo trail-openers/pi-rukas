@@ -27,7 +27,7 @@
  * the same thing.
  */
 import { codeIdentifiersIn } from "./plan-draft.ts";
-import type { PlanType } from "./plan-types.ts";
+import { type PlanType, titleDerivationProblem } from "./plan-types.ts";
 
 /**
  * Descriptors under this many words, with no code identifier and no
@@ -46,7 +46,16 @@ export function precheckDescriptor(
   type: PlanType,
   descriptor: string,
   context: string | undefined,
+  title?: string,
 ): PrecheckVerdict {
+  if (titleDerivationProblem(descriptor, type, title)) {
+    return {
+      ok: false,
+      questions: [
+        "Provide a shorter descriptor or title with a word boundary within the title budget.",
+      ],
+    };
+  }
   const words = descriptor.trim().split(/\s+/).filter(Boolean);
   const hasContext = typeof context === "string" && context.trim().length > 0;
   if (

@@ -162,6 +162,17 @@ const id = (first.doc.session as Session | undefined)?.id ?? "";
   assert(prompts.length === 0 && forge.created.length === 0, "start: nothing dispatched or filed");
 }
 
+// A type-word-only descriptor is a stub refusal, not a generic question or failure.
+reset();
+const stub = await runVerb("plan", ["Bug", "--start", "--json"], await FILING_ROOT);
+assert(stub.code === 11, `stub turn exits 11 (got ${stub.code})`);
+assert(stub.doc.status === "stub-title", `stub turn status (got ${stub.doc.status})`);
+assert(
+  (stub.doc.failure as { reason?: string })?.reason === "stub-title",
+  "stub turn carries the stub-title failure",
+);
+assert(prompts.length === 0 && forge.created.length === 0, "stub turn dispatches and files nothing");
+
 // The answer continues the same session and reaches the pipeline.
 reset();
 const second = await runVerb("plan", ["--resume", id, "--answer", await answerFile(ANSWER)], await FILING_ROOT);

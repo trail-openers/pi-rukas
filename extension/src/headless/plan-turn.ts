@@ -15,8 +15,8 @@
  * and it files the bytes the last turn showed, exactly once: a write-ahead
  * marker makes a confirm after a cut-off filing look for the issue first.
  *
- * Exit codes: 0 filed (or already filed), 10 duplicate-risk, 11 questions,
- * 12 shown, 40 refused or failed (`error.code` or `failure.reason`),
+ * Exit codes: 0 filed (or already filed), 10 duplicate-risk, 11 questions or
+ * stub-title, 12 shown, 40 refused or failed (`error.code` or `failure.reason`),
  * 41 the session is gone (`"lost": true`).
  */
 
@@ -29,7 +29,7 @@ import { type PlanOriginal, planOriginal } from "../plan-original.ts";
 import { precheckDescriptor } from "../plan-precheck.ts";
 import { markerLineOf } from "../plan-provenance.ts";
 import { type PlanTemplate, parsePlanTemplate } from "../plan-template.ts";
-import { type PlanResult, classifyPlanType } from "../plan-types.ts";
+import { type PlanResult, classifyPlanType, titleDerivationProblem } from "../plan-types.ts";
 import { validateFinalSpec } from "../plan-validate.ts";
 import { EXIT } from "./exit-code.ts";
 import {
@@ -68,6 +68,7 @@ export type TurnArgs =
 
 const TURN_EXIT: Record<TurnStatus, number> = {
   question: EXIT.clarification,
+  "stub-title": EXIT.clarification,
   shown: EXIT.shown,
   "duplicate-risk": EXIT.handoff,
   // #2940: an issue exists and only the overflow comment is missing — a handoff,
@@ -262,8 +263,22 @@ function outcomeOf(
   context: string | undefined,
 ): { status: TurnStatus; questions: PlanQuestion[] } {
   const reason = r.filingFailure?.reason;
+  if (reason === "stub-title") return { status: "stub-title", questions: [] };
   if (reason === "needs-clarification") {
-    const pre = precheckDescriptor(classifyPlanType(s.descriptor, s.type), s.descriptor, context);
+    const type = classifyPlanType(s.descriptor, s.type);
+    if (titleDerivationProblem(s.descriptor, type)) {
+      return {
+        status: "question",
+        questions: numbered([
+          {
+            question:
+              r.filingFailure?.detail ??
+              "Provide a shorter descriptor or title with a word boundary within the title budget.",
+          },
+        ]),
+      };
+    }
+    const pre = precheckDescriptor(type, s.descriptor, context);
     return { status: "question", questions: numbered(pre.questions.map((q) => ({ question: q }))) };
   }
   if (reason === "duplicate-risk") return { status: "duplicate-risk", questions: [] };
@@ -290,6 +305,8 @@ function textOf(status: TurnStatus, r: PlanResult, questions: PlanQuestion[]): s
   switch (status) {
     case "question":
       return `The plan needs answers before it can be drafted (${questions.length} question${questions.length === 1 ? "" : "s"}).`;
+    case "stub-title":
+      return `The descriptor produced only a type-word title. Re-run with a descriptor that names the change (${r.filingFailure?.detail ?? "stub-title"}).`;
     case "shown":
       return questions.length > 0
         ? `Drafted plan: ${r.title}. It has ${questions.length} open point${questions.length === 1 ? "" : "s"}: answer them, ask for changes, or confirm to file it as it is.`
@@ -374,7 +391,14 @@ async function confirm(dir: string, s: PlanSession, ctx: VerbContext): Promise<V
   }
   s.filing = { startedAt: new Date().toISOString(), digest };
   await writeSession(dir, s);
-  const r = await fileIssue(ctx.repoRoot, shown.title, shown.spec, () => Promise.resolve(forge));
+  const r = await fileIssue(
+    ctx.repoRoot,
+    shown.title,
+    shown.spec,
+    () => Promise.resolve(forge),
+    {},
+    s.descriptor,
+  );
   if (r.url) {
     s.filed = { url: r.url, number: r.number, at: new Date().toISOString(), digest };
     s.filing = undefined;
@@ -435,13 +459,15 @@ function filedOutcome(s: PlanSession, extra: Record<string, unknown>): VerbOutco
 }
 
 function failedOutcome(s: PlanSession, failure: { reason: string; detail?: string }): VerbOutcome {
+  const clarification = failure.reason === "stub-title";
+  const exitCode = clarification ? EXIT.clarification : EXIT.refused;
   return {
-    exitCode: EXIT.refused,
+    exitCode,
     doc: {
       subcommand: "plan",
       mode: "turn",
-      exitCode: EXIT.refused,
-      status: "failed",
+      exitCode,
+      status: clarification ? "stub-title" : "failed",
       filed: false,
       session: { id: s.id, turn: s.turn },
       failure,

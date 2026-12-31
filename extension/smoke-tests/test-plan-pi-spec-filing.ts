@@ -37,8 +37,10 @@ import { BODY_BUDGET } from "../src/plan-validate.ts";
 import { assert, draftBody, specExit } from "./lib/plan-pi-spec-fixture.ts";
 import {
   DESC,
+  GAP_HIGH,
   FILING_ROOT,
   forgeStub,
+  installCountingDispatch,
   installForgeStub,
   installNoPlanCacheStub,
   installOfflineVipuneStub,
@@ -402,6 +404,82 @@ installNoPlanCacheStub();
   );
   setPlanDispatch(null);
 }
+
+// Drive the real pipeline and assert the exact title bytes at the forge seam.
+installForgeStub();
+installOfflineVipuneStub();
+installNoPlanCacheStub();
+installCountingDispatch(GAP_HIGH);
+{
+  forgeStub.created.length = 0;
+  const result = await runPlanPipeline(
+    {} as never,
+    { descriptor: "fix the retry helper so transient failures are retried", type: "bug" },
+    await FILING_ROOT,
+  );
+  assert(result.filed === true, "a readable descriptor files");
+  assert(
+    forgeStub.created[0]?.title === "Bug: fix the retry helper so transient failures are retried",
+    `the forge receives the readable title (got ${JSON.stringify(forgeStub.created[0]?.title)})`,
+  );
+}
+{
+  forgeStub.created.length = 0;
+  const result = await runPlanPipeline(
+    {} as never,
+    {
+      descriptor: "pi-rukas leaves its per-run temp directories (lean-build-*, lean",
+      type: "bug",
+    },
+    await FILING_ROOT,
+  );
+  assert(result.filed === true, "a clipped field descriptor files");
+  assert(
+    forgeStub.created[0]?.title === "Bug: pi-rukas leaves its per-run temp directories",
+    `the forge receives the derived field title (got ${JSON.stringify(forgeStub.created[0]?.title)})`,
+  );
+}
+{
+  forgeStub.created.length = 0;
+  const result = await runPlanPipeline(
+    {} as never,
+    {
+      descriptor: "Bug",
+      type: "bug",
+      context: "ACCEPTANCE CRITERIA:\n- the retry path is covered",
+    },
+    await FILING_ROOT,
+  );
+  assert(result.filingFailure?.reason === "stub-title", "the pipeline refuses a stub descriptor");
+  assert(forgeStub.created.length === 0, "the stub pipeline leaves the forge empty");
+}
+{
+  forgeStub.created.length = 0;
+  const result = await runPlanPipeline(
+    {} as never,
+    { descriptor: "Bug", type: "bug" },
+    await FILING_ROOT,
+  );
+  assert(
+    result.filingFailure?.reason === "stub-title",
+    `a stub descriptor is refused before the generic precheck (got ${result.filingFailure?.reason})`,
+  );
+  assert(forgeStub.created.length === 0, "the uncontextualized stub leaves the forge empty");
+}
+{
+  forgeStub.created.length = 0;
+  const result = await runPlanPipeline(
+    {} as never,
+    { descriptor: "x".repeat(100), type: "bug" },
+    await FILING_ROOT,
+  );
+  assert(
+    result.filingFailure?.reason === "needs-clarification",
+    `an unbounded token asks for clarification instead of cutting (got ${String(result.filingFailure?.reason)})`,
+  );
+  assert(forgeStub.created.length === 0, "the unbounded token files nothing");
+}
+setPlanDispatch(null);
 
 console.log(`\n${specExit() === 0 ? "PASS" : "FAIL"} test-plan-pi-spec-filing`);
 process.exit(specExit());
