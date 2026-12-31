@@ -322,8 +322,10 @@ export async function directVerifyOutcome(
     // Only a green roster run answers for `full`. Failures equal to the base's do not: the
     // roster covers the whole tree and `full` may name one directory of it, so the two can differ.
     if (name === "full" && roster?.fullSatisfied === true) {
-      // A `full` written as the roster is, placeholders included, is the same command.
-      const written = cmd.trim() === config.verify.roster?.trim();
+      // A `full` written as the roster is, placeholders included, is the same command, unless it holds a
+      // character the shell that runs `full` reads and the roster's plain argv does not (`*`, `(`, `~`).
+      const written =
+        cmd.trim() === config.verify.roster?.trim() && /^[\w\s./:=@{}%+,-]+$/.test(cmd);
       fullSatisfiedBy =
         written || sameCommand(cmd, renderRosterCommand(config.verify, wt))
           ? "identical"

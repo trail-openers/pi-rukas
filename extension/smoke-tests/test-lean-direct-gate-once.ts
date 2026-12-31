@@ -80,6 +80,12 @@ const { assert, failures } = makeAssert();
     written.reloaded.fullSatisfiedBy === "identical",
     `(identical) a full tier written as the roster, placeholders included (${String(written.verify.reason)})`,
   );
+  const globbed = "pytest -q -k not(slow) --junitxml {report} {dir}";
+  const shell = await gate({}, { verify: { roster: globbed, full: globbed } });
+  assert(
+    shell.reloaded.fullSatisfiedBy !== "identical",
+    `(identical) a shell would read the same text differently (${String(shell.verify.reason)})`,
+  );
 }
 
 // An executor that RESOLVES with a non-zero code did not exit 0 either.
