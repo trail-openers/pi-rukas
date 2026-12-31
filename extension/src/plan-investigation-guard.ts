@@ -1,3 +1,4 @@
+import { isPlanChildDurationShape } from "./plan-child-timing.ts";
 import {
   EXCLUSION_DISCLOSURE_MAX_ROWS,
   EXCLUSION_REASON_MAX_CHARS,
@@ -171,6 +172,8 @@ const isFinding = (x: unknown): boolean =>
   isNonNegativeFinite(x.elapsedMs) &&
   isNonNegativeFinite(x.graceMs) &&
   isNonNegativeFinite(x.extensionMs) &&
+  isNonNegativeFinite(x.durationMs) &&
+  (x.model === undefined || isStr(x.model)) &&
   isDeliveryGroup(x) &&
   (x.failure !== PLAN_CUT_SHORT_FAILURE || (x.ok === false && x.delivered === undefined));
 
@@ -201,7 +204,12 @@ const isBarrier = (x: unknown): boolean =>
   Array.isArray(x.neverClaimDisclosure) &&
   x.neverClaimDisclosure.every(isStr) &&
   (x.duplicateCheck === undefined || isDuplicateCheck(x.duplicateCheck)) &&
-  (x.duplicateRisk === undefined || isDuplicateRisk(x.duplicateRisk));
+  (x.duplicateRisk === undefined || isDuplicateRisk(x.duplicateRisk)) &&
+  isNonNegativeFinite(x.duplicateRiskDurationMs) &&
+  (x.duplicateRiskModel === undefined || isStr(x.duplicateRiskModel)) &&
+  (x.childDurations === undefined ||
+    (Array.isArray(x.childDurations) &&
+      x.childDurations.every((row) => isShape(row) && isPlanChildDurationShape(row))));
 
 /**
  * The provenance half defers to the ONE validator the feature has, rather than

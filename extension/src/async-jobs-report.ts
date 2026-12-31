@@ -4,6 +4,7 @@
  * that async-jobs.ts pushes back to the parent agent via
  * `pi.sendUserMessage(report, { deliverAs: "steer" })`.
  */
+import { formatPlanChildDurationFailure } from "./plan-child-timing.ts";
 import { endedAtVerdictStop } from "./spawn-review-bounds.ts";
 import { type DispatchResult, isRateLimit429Msg } from "./types.ts";
 import { classifyFailureCause } from "./work-driver-failure-taxonomy.ts";
@@ -455,12 +456,13 @@ export function driverReportStandIn(
 
 export function formatFailReport(jobId: string, label: string, err: Error): string {
   const tail = (err.message ?? "").slice(-200);
-  return [
+  const report = [
     `[ensemble:async] Subagent \`${label}\` (job ${jobId}) FAILED before producing output`,
     `error tail: ${tail}`,
     "",
     "(See /runs for any partial transcript.)",
   ].join("\n");
+  return `${report}${formatPlanChildDurationFailure(err)}`;
 }
 
 // The batch report lives in async-jobs-batch-report.ts (§12 size split) and

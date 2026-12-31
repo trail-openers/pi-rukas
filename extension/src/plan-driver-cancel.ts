@@ -10,6 +10,7 @@
  *
  * Split out of plan-driver.ts at the AGENTS.md §12 size cap.
  */
+import type { PlanChildDuration } from "./plan-child-timing.ts";
 import { haltResult } from "./plan-driver-halt.ts";
 import {
   type PlanDriverInput,
@@ -31,6 +32,7 @@ export function cancelledResult(
   phase: string,
   priorContext: { source: string; fact: string }[],
   timings: PlanPhaseTiming[],
+  childDurations?: PlanChildDuration[],
 ): PlanResult {
   const type = classifyPlanType(input.descriptor, input.type);
   return {
@@ -41,6 +43,7 @@ export function cancelledResult(
       priorContext,
       failure: { reason: "cancelled", detail: `killed during the ${phase} phase` },
       timings,
+      childDurations,
     }),
     cancelled: { by: killedBy(signal), phase },
   };

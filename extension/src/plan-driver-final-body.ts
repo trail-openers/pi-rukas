@@ -1,3 +1,4 @@
+import type { PlanChildDuration } from "./plan-child-timing.ts";
 import { haltResult } from "./plan-driver-halt.ts";
 import { finalDraftBody } from "./plan-gap-disclosure.ts";
 import type { DuplicateRisk } from "./plan-investigate.ts";
@@ -61,6 +62,7 @@ export function proseRefusedHalt(
   title: string,
   priorContext: { source: string; fact: string }[],
   timings: PlanPhaseTiming[],
+  childDurations?: PlanChildDuration[],
 ): PlanResult {
   return haltResult({
     type,
@@ -69,5 +71,6 @@ export function proseRefusedHalt(
     timings,
     spec: `(spec not filed — ${refused})\n\nThe plan's prose was refused for the reason above, and nothing was filed. Re-run start_plan_driver to draft it again.`,
     failure: { reason: "draft-invalid", detail: refused },
+    childDurations,
   });
 }

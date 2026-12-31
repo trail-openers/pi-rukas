@@ -2,6 +2,12 @@
 
 Symptoms → causes → fixes. Most issues here come from running an older sandbox image; the first move on anything weird is usually `pi update --extensions`, then pulling the image again.
 
+## Plan timing reports
+
+The interactive plan report keeps the existing `=== TIMINGS ===` phase totals and adds `=== CHILD DURATIONS ===` immediately after them. Each investigation child and each gap-gate round has its own row, including the strict-format retry; cached rows are marked `replayed-from-cache`, and an unreported model is left unnamed rather than defaulted.
+
+The timing fixtures cite the measured history from 89 barrier groups and 320 investigation children: the slowest child took at least twice as long as the fastest in 67 percent of groups, the straggler tax was about 3.6 minutes at barrier size 2 and 8.8 minutes at barrier size 4, and child duration p90/p95 was 664/1014 seconds. These are measurements, not targets.
+
 ## Verify commands and the driver's environment
 
 ### Handoff or grouping smoke tests fail only inside `/work` cycles

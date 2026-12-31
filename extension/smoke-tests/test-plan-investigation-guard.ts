@@ -265,6 +265,18 @@ console.log("the rest of the entry still guards:");
         level: "HIGH",
         rationale: "self",
       };
+    } else if (what === "a negative child duration") {
+      (e.barrier as Record<string, unknown>).findings = [
+        { name: "a", ok: true, text: "", toolUses: [], durationMs: -1 },
+      ];
+    } else if (what === "a non-finite child duration") {
+      (e.barrier as Record<string, unknown>).findings = [
+        { name: "a", ok: true, text: "", toolUses: [], durationMs: Number.POSITIVE_INFINITY },
+      ];
+    } else if (what === "a non-string child model") {
+      (e.barrier as Record<string, unknown>).findings = [
+        { name: "a", ok: true, text: "", toolUses: [], model: 7 },
+      ];
     } else if (what === "a delivery marker on an angle that reported itself ok") {
       // #2703: `delivered` is the barrier's own "this child made reporter calls
       // and delivered nothing", so the marker beside `ok: true` asserts a hole
@@ -318,6 +330,9 @@ console.log("the rest of the entry still guards:");
       "a `delivered: false` marker beside ok:true",
       "a delivery marker on an angle that reported itself ok",
     ],
+    ["a negative child duration", "a negative child duration"],
+    ["a non-finite child duration", "a non-finite child duration"],
+    ["a non-string child model", "a non-string child model"],
   ];
   for (const [name, what] of cases) {
     const e = entry();
@@ -345,6 +360,19 @@ console.log("the rest of the entry still guards:");
     rationale: "duplicates #5",
   };
   assert(isCacheEntry(legacy) === true, "the pre-#1856 two-field verdict stays a cache hit");
+  const timed = entry();
+  (timed.barrier as Record<string, unknown>).findings = [
+    { name: "a", ok: true, text: "", toolUses: [], durationMs: 12, model: "model-a" },
+  ];
+  (timed.barrier as Record<string, unknown>).childDurations = [
+    { name: "a", kind: "investigation", durationMs: 12, model: "model-a" },
+  ];
+  assert(isCacheEntry(timed) === true, "duration/model fields round-trip through the cache guard");
+  const legacyFinding = entry();
+  (legacyFinding.barrier as Record<string, unknown>).findings = [
+    { name: "a", ok: true, text: "", toolUses: [] },
+  ];
+  assert(isCacheEntry(legacyFinding) === true, "legacy findings without timing fields stay valid");
 }
 
 console.log(`\n${exit === 0 ? "PASS" : "FAIL"} test-plan-investigation-guard`);

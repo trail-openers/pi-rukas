@@ -20,6 +20,7 @@ import {
 import { type RegisteredPlanTool, registerPlanTool } from "../src/plan-tool.ts";
 import {
   DESC,
+  DUP_NONE,
   GAP_CRITICAL,
   GAP_HIGH,
   REPO,
@@ -130,8 +131,63 @@ assert(
 );
 assert(conf.filed, "confirming run files the reviewed spec");
 assert(conf.spec.includes("the tool registers"), "the filed spec is the cached reviewed body");
+assert(
+  (conf.childDurations?.length ?? 0) > 0 && conf.childDurations?.every((row) => row.replayed === true),
+  "cache hit: investigation rows replay as replayed",
+);
+assert(
+  conf.childDurations?.every((row) => row.durationMs === 1 && row.model === undefined),
+  "cache hit: replay preserves durations and does not invent zeroes or models",
+);
 assert(!conf.timings?.some((t) => t.phase === "inventory"), "inventory is not re-run on a hit");
 assert(forgeStub.created.length >= 1, "filing still goes through the forge");
+
+{
+  // Legacy entries without the new fields remain hits and never invent zeroes.
+  await newPlanCache();
+  installCountingDispatch([GAP_HIGH]);
+  const legacyDry = await pipeline({ dryRun: true });
+  await mutateEntry((e) => {
+    delete e.barrier.childDurations;
+    delete e.barrier.duplicateRiskDurationMs;
+    delete e.barrier.duplicateRiskModel;
+    for (const finding of e.barrier.findings as Record<string, unknown>[]) {
+      delete finding.durationMs;
+      delete finding.model;
+    }
+  });
+  installCountingDispatch([GAP_HIGH]);
+  const legacy = await pipeline({ reviewedDigest: legacyDry.reviewedDigest });
+  assert(
+    (legacy.childDurations?.length ?? 0) > 0 &&
+      legacy.childDurations?.every(
+        (row) => row.replayed === true && row.durationMs === undefined && row.model === undefined,
+      ) === true,
+    "legacy cache hit: absent timing fields stay absent, never zero or guessed",
+  );
+}
+
+{
+  // A present model and duration replay together on the verbatim confirm path.
+  await newPlanCache();
+  installCountingDispatch([GAP_HIGH], DUP_NONE, "cached-model");
+  const modelDry = await pipeline({ dryRun: true });
+  installCountingDispatch([GAP_HIGH], DUP_NONE, "fresh-model");
+  const modelConf = await pipeline({ reviewedDigest: modelDry.reviewedDigest });
+  const investigationRows = modelDry.childDurations?.filter((row) => row.kind === "investigation");
+  assert(
+    modelConf.childDurations?.length === investigationRows?.length &&
+      modelConf.childDurations?.every(
+        (row) =>
+          row.replayed === true &&
+          row.durationMs === 1 &&
+          row.model === "cached-model" &&
+          investigationRows?.some((dry) => dry.name === row.name),
+      ) &&
+      !modelConf.childDurations?.some((row) => row.kind === "gap-gate"),
+    "cache hit: present investigation duration and model replay without inventing gate rows",
+  );
+}
 
 // ------------------------------------------------------------- non-fileable hit: barrier reuse + gate seed
 
@@ -150,6 +206,10 @@ assert(
 assert(
   (gatePrompts[0] ?? "").includes("ALREADY SETTLED"),
   "a non-fileable hit seeds the gate with the dry run's settled gaps",
+);
+assert(
+  nonFileable.childDurations?.some((row) => row.replayed === true && row.durationMs === 1),
+  "barrier reuse: cached child durations replay beside fresh gate rounds",
 );
 
 // ------------------------------------------------------------- HEAD miss (+ gate seed)

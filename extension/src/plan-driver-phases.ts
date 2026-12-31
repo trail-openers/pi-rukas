@@ -10,6 +10,7 @@
  * and the corrective re-draft's halt sits beside them because it shares their
  * shape and their reason for existing.
  */
+import type { PlanChildDuration } from "./plan-child-timing.ts";
 import { haltResult } from "./plan-driver-halt.ts";
 import type { GapGateLoopCapReason } from "./plan-gaps.ts";
 import type { PlanPhaseTiming, PlanResult, PlanType } from "./plan-types.ts";
@@ -56,6 +57,7 @@ export function duplicateRiskHalt(args: {
   priorContext: { source: string; fact: string }[];
   failedAngles: { name: string; detail: string }[];
   timings: PlanPhaseTiming[];
+  childDurations?: PlanChildDuration[];
 }): PlanResult {
   return haltResult({
     type: args.type,
@@ -68,6 +70,7 @@ export function duplicateRiskHalt(args: {
     },
     failedAngles: args.failedAngles,
     timings: args.timings,
+    childDurations: args.childDurations,
   });
 }
 
@@ -84,6 +87,7 @@ export function draftInvalidHalt(args: {
   problems: string[];
   failedAngles: { name: string; detail: string }[];
   timings: PlanPhaseTiming[];
+  childDurations?: PlanChildDuration[];
 }): PlanResult {
   return haltResult({
     type: args.type,
@@ -99,6 +103,7 @@ export function draftInvalidHalt(args: {
     },
     failedAngles: args.failedAngles,
     timings: args.timings,
+    childDurations: args.childDurations,
   });
 }
 
@@ -123,6 +128,7 @@ export function correctiveRedraftHalt(args: {
   failedAngles: { name: string; detail: string }[];
   error: unknown;
   timings: () => PlanPhaseTiming[];
+  childDurations?: PlanChildDuration[];
 }): PlanResult {
   const detail = args.error instanceof Error ? args.error.message : String(args.error);
   return haltResult({
@@ -141,5 +147,6 @@ export function correctiveRedraftHalt(args: {
     },
     failedAngles: args.failedAngles,
     timings: args.timings(),
+    childDurations: args.childDurations,
   });
 }

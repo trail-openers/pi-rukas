@@ -138,6 +138,12 @@ const RETRY_STATEMENT =
     /GAP GATE UNAVAILABLE/.test(rendered),
     "redraft-halt: the cap block renders the gate-unavailable branch (the operator sees WHY, not a bare cap hit)",
   );
+  assert(
+    (r.childDurations?.some((row) => row.kind === "investigation") &&
+      r.childDurations?.some((row) => row.kind === "gap-gate")) &&
+      rendered.includes("=== CHILD DURATIONS ==="),
+    "redraft-throw halt: investigation and gate rows survive into the report",
+  );
 }
 
 console.log(exit === 0 ? "\nredraft-throw halt: PASS" : "\nFAILED");

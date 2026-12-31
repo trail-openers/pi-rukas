@@ -32,6 +32,7 @@
  *     #1132: the "do not file" above is superseded. At the cap a remaining CRITICAL
  *     still FILES the spec, each open CRITICAL listed under "## Open points".
  */
+import { type PlanChildDuration, recordPlanChildDispatch } from "./plan-child-timing.ts";
 import { type GapGateParse, type GapGateVerdict, parseGaps } from "./plan-gap-parse.ts";
 import type { PlanGap } from "./plan-types.ts";
 import { trace } from "./trace.ts";
@@ -117,6 +118,8 @@ export interface GapGateLoopResult {
    * prompt, and discarding it silently means the bug recurs indefinitely.
    */
   rawUnparsedHead?: string;
+  /** One row for every dispatch, including the strict-format retry. */
+  childDurations?: PlanChildDuration[];
 }
 
 /**
@@ -171,6 +174,8 @@ export type GapGateDispatch = (
    * drift.
    */
   killCause?: NonNullable<DispatchResult["killCause"]>;
+  ms?: number;
+  model?: string;
 }>;
 
 export async function runGapGateLoop(
@@ -189,7 +194,13 @@ export async function runGapGateLoop(
   // boundary check beats the loop's first dispatch is microtask luck. A gate
   // round on an aborted job is a child that should never have been paid for.
   signal?: AbortSignal,
+  onChildDuration?: (row: PlanChildDuration) => void,
 ): Promise<GapGateLoopResult> {
+  const childDurations: PlanChildDuration[] = [];
+  const recordChild = (row: PlanChildDuration) => {
+    childDurations.push(row);
+    onChildDuration?.(row);
+  };
   let openPoints: PlanGap[] = [];
   let iterations = 0;
   let ready = false;
@@ -217,9 +228,18 @@ export async function runGapGateLoop(
       break;
     }
     iterations++;
-    let gate = await dispatch(
-      { role: "adversarial-developer", prompt: makeGatePrompt(iterations) },
-      { label: `plan-gap-gate-${iterations}` },
+    let gate = await recordPlanChildDispatch(
+      () =>
+        dispatch(
+          { role: "adversarial-developer", prompt: makeGatePrompt(iterations) },
+          { label: `plan-gap-gate-${iterations}` },
+        ),
+      {
+        name: `plan-gap-gate-${iterations}`,
+        kind: "gap-gate",
+        round: iterations,
+      },
+      recordChild,
     );
     if (!gate.ok || gate.errorStop) {
       capHit = true;
@@ -246,12 +266,22 @@ export async function runGapGateLoop(
         trace(
           `plan-gaps: round ${iterations} reply unparseable (no gaps, verdictParsed=${lastParse.verdictParsed}) — one strict-contract retry; raw head: ${gate.text.slice(0, 200).replace(/\n/g, " \\n ")}`,
         );
-        gate = await dispatch(
+        gate = await recordPlanChildDispatch(
+          () =>
+            dispatch(
+              {
+                role: "adversarial-developer",
+                prompt: `${makeGatePrompt(iterations)}\n\nSTRICT OUTPUT CONTRACT (your previous reply could not be parsed): output ONLY lines that start with "GAP: " plus the final VERDICT line — no headings, no prose between them. If you found no gaps at all, reply with exactly one line: VERDICT: READY`,
+              },
+              { label: `plan-gap-gate-${iterations}r` },
+            ),
           {
-            role: "adversarial-developer",
-            prompt: `${makeGatePrompt(iterations)}\n\nSTRICT OUTPUT CONTRACT (your previous reply could not be parsed): output ONLY lines that start with "GAP: " plus the final VERDICT line — no headings, no prose between them. If you found no gaps at all, reply with exactly one line: VERDICT: READY`,
+            name: `plan-gap-gate-${iterations}r`,
+            kind: "gap-gate",
+            round: iterations,
+            retry: true,
           },
-          { label: `plan-gap-gate-${iterations}r` },
+          recordChild,
         );
         if (!gate.ok || gate.errorStop) {
           capHit = true;
@@ -350,6 +380,7 @@ export async function runGapGateLoop(
     capReason,
     residualForDisclosure,
     openPoints,
+    childDurations,
     ...(rawUnparsedHead !== undefined ? { rawUnparsedHead } : {}),
   };
 }

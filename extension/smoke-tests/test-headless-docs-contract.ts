@@ -49,6 +49,8 @@ function assert(cond: boolean, msg: string, needle?: string) {
 
 const ROOT = path.resolve(import.meta.dirname, "..", "..");
 const headless = readFileSync(path.join(ROOT, "docs", "headless.md"), "utf8");
+const troubleshooting = readFileSync(path.join(ROOT, "docs", "troubleshooting.md"), "utf8");
+const configuration = readFileSync(path.join(ROOT, "docs", "configuration.md"), "utf8");
 
 /** The classic verb is deleted (#2950): no work verb besides the lean entry may
  * exist, and no sentence of the runner contract may name it. Both directions are
@@ -155,5 +157,27 @@ for (const suffix of [
   assert(HEADLESS_INPUTS.some((e) => e.name === name), `HEADLESS_INPUTS lists ${name}`);
   has(name, `docs/headless.md names ${name}, so the contract lists the input too`);
 }
+
+// ── 6. Plan child timing schema and the operator-facing model warning.
+for (const field of ["childDurations", "durationMs", "model", "round", "retry", "replayed"]) {
+  has(field, `docs/headless.md names the additive plan ${field} field`);
+}
+assert(
+  troubleshooting.includes("=== CHILD DURATIONS ===") &&
+    troubleshooting.includes("89 barrier groups and 320 investigation children") &&
+    troubleshooting.includes("67 percent") &&
+    troubleshooting.includes("3.6 minutes") &&
+    troubleshooting.includes("8.8 minutes") &&
+    troubleshooting.includes("664/1014 seconds") &&
+    troubleshooting.includes("measurements, not targets"),
+  "docs/troubleshooting.md pins the child section and measured timing baseline",
+);
+assert(
+  configuration.includes("PI_ENSEMBLE_MODEL_ADVERSARIAL_DEVELOPER") &&
+    configuration.includes("PI_ENSEMBLE_SUBAGENT_MODEL") &&
+    configuration.includes("moves BOTH the plan gap gate and the work adversarial reviewer") &&
+    configuration.includes("weaker model"),
+  "docs/configuration.md warns that the adversarial model knob moves both reviewers",
+);
 
 process.exit(exit);
