@@ -1,5 +1,4 @@
 import type { CiDeps } from "./ci-deps.ts";
-import type { HandlerCtx } from "./engine.ts";
 /**
  * lean/ci-excuse — a red FULL tier whose every failure line the base commit also printed.
  *
@@ -13,6 +12,8 @@ import type { HandlerCtx } from "./engine.ts";
  * ({@link ciTierObserved}), and the base side must classify as red, which {@link classifyBaseRun} grants only to a
  * run that exited with a code and printed its own output.
  */
+import { handoffAllowanceMs } from "./deadline.ts";
+import type { HandlerCtx } from "./engine.ts";
 import { PREEXISTING_NAMES_CAP, PREEXISTING_NAME_MAX_CHARS } from "./state-outcome-maps.ts";
 import type { PreexistingTierRecord } from "./state-outcome-maps.ts";
 import { baselineExcuse } from "./verify-baseline-excuse.ts";
@@ -66,6 +67,10 @@ export async function fullTierExcuse(opts: {
     issue: ctx.issue,
     cmd: full,
     timeoutMs,
+    remainingMs: () =>
+      ctx.run.deadlineMs === undefined
+        ? timeoutMs
+        : Math.max(0, ctx.run.deadlineMs - ctx.now() - handoffAllowanceMs()),
     exec: deps.exec,
   });
   const excuse = baselineExcuse({

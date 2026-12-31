@@ -27,8 +27,9 @@ export function runHookProvisioning(
   repoRoot: string,
   worktreeAbs: string,
   hook: string,
+  timeoutMs?: number,
 ): Promise<ProvisionResult> {
-  return runHook(exec, repoRoot, worktreeAbs, hook, projectCommandEnv());
+  return runHook(exec, repoRoot, worktreeAbs, hook, projectCommandEnv(), timeoutMs);
 }
 
 export function worktreeCreate(

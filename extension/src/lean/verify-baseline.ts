@@ -12,16 +12,25 @@
  *
  * Both are settled by the child's exit code, read through {@link tierExitCode} — the verdict must be a value,
  * never an absence. A kill, an overflow or an un-startable command observed nothing: that is `unknown`, never a
- * colour. Only a base that cannot be checked out at all is `unusable`, which the caller turns into a throw.
+ * colour. A base that cannot be checked out or provisioned is `unusable`, which the caller turns into a throw.
  */
+import { existsSync } from "node:fs";
+import path from "node:path";
 import { callerTierAtBase } from "../lean-caller-verify.ts";
 import { projectCommandEnv } from "../lean-project-env.ts";
+import { runHookProvisioning } from "../lean-project-provision.ts";
 import { trace, traceWarn } from "../trace.ts";
 import { verifyHostEnv } from "../work-driver-verify-cmd.ts";
-import { linkShareableDeps } from "../worktree-provision.ts";
+import {
+  WORKTREE_SETUP_HOOK,
+  linkShareableDeps,
+  looksLikeMissingDeps,
+} from "../worktree-provision.ts";
 import { worktreePath } from "../worktree.ts";
+import { leanBaselineBaseSetupEnabled } from "./baseline-base-setup-switch.ts";
 import { neverStarted, wasKilled } from "./specify-proof.ts";
 import { NO_HOOKS } from "./specify-reset.ts";
+import { undeliveredDeps } from "./verify-roster-base.ts";
 import { withShellTier } from "./verify-roster-command.ts";
 import type { VerifyExec } from "./verify-types.ts";
 
@@ -30,7 +39,7 @@ export type BaseProbe =
   | { status: "green" }
   | { status: "red" }
   | { status: "unknown"; reason: string }
-  /** The probe could not run at all: the base is not checkoutable in this clone. */
+  /** The probe could not run at all: checkout or provisioning refused. */
   | { status: "unusable"; reason: string };
 
 /**
@@ -92,6 +101,8 @@ export async function probeTierAtBase(opts: {
   issue: number;
   cmd: string;
   timeoutMs: number;
+  /** Time left outside the run's handoff allowance; absent means `timeoutMs`. */
+  remainingMs?: () => number;
   exec: VerifyExec;
 }): Promise<BaseProbe & { stream?: string; exitCode?: number }> {
   const { repoRoot, baseSha, cmd, timeoutMs, exec } = opts;
@@ -124,10 +135,34 @@ export async function probeTierAtBase(opts: {
     };
   }
   try {
-    // A bare worktree holds tracked files only, so a tier needing a dependency tree would fail every command
-    // in it — which says nothing about the base. Symlinks only (`linkShareableDeps`, never
-    // `provisionWorktree`): the project's `.pi/worktree-setup` is arbitrary code.
-    await linkShareableDeps(exec, repoRoot, abs).catch(() => undefined);
+    // Provision like the run's own tree when the project supplies a hook. The
+    // hook's source-side post-checks are not a verdict: undeliveredDeps asks the
+    // base commit what this checkout actually received.
+    const hook = path.join(repoRoot, WORKTREE_SETUP_HOOK);
+    const viaHook = leanBaselineBaseSetupEnabled() && existsSync(hook);
+    const hookTimeoutMs = viaHook
+      ? Math.max(0, Math.min(timeoutMs, Math.floor(opts.remainingMs?.() ?? timeoutMs)))
+      : timeoutMs;
+    const provisioned = await (viaHook
+      ? runHookProvisioning(exec, repoRoot, abs, hook, hookTimeoutMs).catch((err: unknown) => ({
+          hookFailed: true as const,
+          problem: `${WORKTREE_SETUP_HOOK} could not be provisioned: ${(err as Error)?.message ?? String(err)}`,
+        }))
+      : linkShareableDeps(exec, repoRoot, abs).catch(() => undefined));
+    if (viaHook && provisioned?.hookFailed === true)
+      return {
+        status: "unusable",
+        reason: provisioned.problem ?? `${WORKTREE_SETUP_HOOK} failed`,
+      };
+    const undelivered = await undeliveredDeps(exec, repoRoot, baseSha, abs);
+    if (undelivered === undefined || undelivered.length > 0)
+      return {
+        status: "unknown",
+        reason:
+          undelivered === undefined
+            ? "the base commit's dependency listing could not be read, so the baseline probe cannot judge this tier"
+            : `the base checkout never received the project's dependencies (${undelivered.join(", ")}), so the baseline probe cannot judge this tier`,
+      };
     trace(`lean/verify: baseline probe — running \`${cmd}\` at base ${baseSha.slice(0, 12)}`);
     const ran = await withShellTier(cmd, abs, (command) => tierCode(exec, command, abs, timeoutMs));
     const verdict = classifyBaseRun(ran);
@@ -183,6 +218,8 @@ export function classifyBaseRun(ran: unknown): BaseProbe {
     overflow?: string;
   };
   const out = [e.stdout, e.stderr].filter((s) => typeof s === "string").join("\n");
+  if (looksLikeMissingDeps(out))
+    return { status: "unknown", reason: "the base checkout failed for want of dependencies" };
   if (out.trim() === "")
     return { status: "unknown", reason: "the base run returned no output from the tier itself" };
   return { status: "red" };
