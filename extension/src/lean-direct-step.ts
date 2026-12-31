@@ -1,4 +1,5 @@
 import path from "node:path";
+import { execWithSignal } from "./exec-cancel.ts";
 import { runAttempts } from "./lean-direct-attempts-step.ts";
 import { DIRECT_FELL_KILLED, combinedSignal, directKilled } from "./lean-direct-cancel.ts";
 import { directFold } from "./lean-direct-fell-fold.ts";
@@ -136,6 +137,9 @@ export async function runDirectAttempt(
 ): Promise<DirectVerdict> {
   const rows: DispatchUsageRow[] = [];
   const killed = (): boolean => directKilled(ctx.signal);
+  // Handover spans several git commands; bind every direct-step probe to the run's kill signal so
+  // an abort cannot leave saveWork() or a later read running in the worktree.
+  const exec = execWithSignal(deps.exec, ctx.signal);
   // The fold arm's cause, set once the step's fold has run; `fell()` reads it when called.
   const folded: { cause?: DirectFellCause } = {};
   // What every fold of this visit took back as protected, said on either verdict (#3269).
@@ -267,7 +271,7 @@ export async function runDirectAttempt(
    *  and `git status` show all of it. The same bytes are saved on a private ref; false when they were not. */
   async function handOver(): Promise<boolean> {
     const git = (argv: string[]) =>
-      deps.exec("git", {
+      exec("git", {
         argv: [...NO_HOOKS, ...argv],
         cwd: wt,
         timeout: 30_000,
@@ -287,7 +291,7 @@ export async function runDirectAttempt(
           `lean/direct: the first child's commit could not be undone (${(err as Error).message})`,
         ),
       );
-    return saveWork(deps.exec, wt, ctx.issue, headBefore).then(
+    return saveWork(exec, wt, ctx.issue, headBefore).then(
       () => true,
       (err: unknown) => {
         traceWarn(`lean/direct: ${(err as Error).message}`);
@@ -298,13 +302,12 @@ export async function runDirectAttempt(
 
   /** The commit the branch holds, or `""` when git would not say. */
   function readHead(): Promise<string> {
-    return deps
-      .exec("git", {
-        argv: [...NO_HOOKS, "rev-parse", "HEAD"],
-        cwd: wt,
-        timeout: 30_000,
-        maxBuffer: 1024 * 1024,
-      })
+    return exec("git", {
+      argv: [...NO_HOOKS, "rev-parse", "HEAD"],
+      cwd: wt,
+      timeout: 30_000,
+      maxBuffer: 1024 * 1024,
+    })
       .then((r) => (r?.stdout ?? "").trim())
       .catch(() => "");
   }
@@ -328,19 +331,15 @@ export async function runDirectAttempt(
 
   // The fold of the run's tree: the children's change, or none.
   const foldAttempt = async (): Promise<DirectFoldOutcome> =>
-    foldAt(
-      headBefore,
-      await changedSourceCount(deps.exec, wt, headBefore, cfg.protectedPaths),
-      true,
-    );
+    foldAt(headBefore, await changedSourceCount(exec, wt, headBefore, cfg.protectedPaths), true);
   const giveBack = async (): Promise<boolean> => {
     traceWarn("lean/direct: the finisher lost the first child's work — putting it back");
-    return restoreWork(deps.exec, wt, ctx.issue, headBefore, ctx.run.branch);
+    return restoreWork(exec, wt, ctx.issue, headBefore, ctx.run.branch);
   };
   // A finisher cut inside a `git stash` leaves the base, with whatever its test run wrote. One that ended
   // by itself is taken at its word: it may have moved the change to other files.
   if (saved && cut) {
-    const lost = await lostWork(deps.exec, wt, ctx.issue, headBefore);
+    const lost = await lostWork(exec, wt, ctx.issue, headBefore);
     if (killed()) return fell(DIRECT_FELL_KILLED);
     if (lost) await giveBack();
   }
@@ -463,7 +462,7 @@ export async function runDirectAttempt(
         return review(request);
       },
       room: childRoom,
-      exec: deps.exec,
+      exec,
       wt,
       child,
       foldAt,
