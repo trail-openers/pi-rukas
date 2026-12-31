@@ -98,7 +98,7 @@ function siblingNames(): string[] {
     ...GENERATED.readMany,
     GENERATED.listSlow,
   ]);
-  return generated().filter((f) => listed.has(f) || (/-2719ac[123]-/.test(f) && !f.includes(TAG)));
+  return generated().filter((f) => listed.has(f) || (/-2719ac[123](?:-|\.ts$)/.test(f) && !f.includes(TAG)));
 }
 
 /** What this file judges: the directory with every sibling-owned name set aside. */

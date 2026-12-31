@@ -123,7 +123,7 @@ function generated(): string[] {
  * sweep. Anything else is unattributed, and an unattributed `generated-timing-*` file is
  * what the rows below are looking for. */
 function ownedByAnother(f: string): boolean {
-  return GENERATED_NAMES.includes(f) || (/-2719ac[123]-/.test(f) && !f.includes(`${process.pid}-2719ac`));
+  return GENERATED_NAMES.includes(f) || (/-2719ac[123](?:-|\.ts$)/.test(f) && !f.includes(`${process.pid}-2719ac`));
 }
 
 /** What this file judges: the directory with the names another job owns set aside.

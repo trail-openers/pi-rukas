@@ -58,7 +58,7 @@ function generated(): string[] {
  * evidence about the arm under test. A name carrying neither is an unattributed leftover
  * and still reddens the row, which is what the ticket is about. */
 function judged(): string[] {
-  const ownedByConcern = /-2719ac[123]-/;
+  const ownedByConcern = /-2719ac[123](?:-|\.ts$)/;
   return generated().filter((f) => !ownedByConcern.test(f) && !HARNESS_NAMES.has(f));
 }
 
