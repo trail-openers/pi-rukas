@@ -333,7 +333,7 @@ export function pushesRemote(command: string): string | undefined {
   //    shell will actually run, so `echo "git push"` and a PR comment naming
   //    the verb stay allowed.
   for (const body of executedBodies(command)) {
-    const hit = GIT_PUSH.exec(stripQuotedSegments(body))?.[0]?.trim();
+    const hit = textPushesRemote(body);
     if (hit) return hit;
   }
   return undefined;
@@ -351,7 +351,7 @@ export function pushRunsCommand(command: string): string | undefined {
   const bodies = executedBodies(command);
   if (bodies.length === 0) return undefined;
   for (const body of bodies) {
-    const hit = GIT_PUSH.exec(stripQuotedSegments(body))?.[0]?.trim();
+    const hit = textPushesRemote(body);
     if (hit) return hit;
   }
   return undefined;

@@ -387,6 +387,9 @@ const scanOf = (command: string, exec: ExecFn) =>
     [`git -C ${wtSingle} stash ${PUSH} -u -m wip`, "a stash push through -C"],
     [`git -C ${wtSingle} stash ${PUSH} -u -m wip -- src/a.ts`, "a stash push with a pathspec"],
     [`cd ${wtSingle} && git stash ${PUSH} -m wip`, "a stash push after a cd"],
+    [`git --git-dir=X --work-tree=Y stash ${PUSH} -u -m wip`, "a stash push with attached refused globals"],
+    [`git --git-dir X --work-tree Y stash ${PUSH} -u -m wip`, "a stash push with separate refused globals"],
+    [`git --git-dir X stash ${PUSH} -u -m wip -- src/a.ts`, "a stash push with one refused global"],
   ] as const) {
     assert((await inspectAt(repo, command)) === undefined, `${why} is allowed (${command})`);
     assert(commandPushes(command) === false, `…and no push reader fires for the ${why}`);
@@ -405,6 +408,44 @@ const scanOf = (command: string, exec: ExecFn) =>
       `${why} is still treated as a push (${command})`,
     );
     assert(commandPushes(command), `${why} is called a push by the trigger (${command})`);
+  }
+
+  // A refused global on a stash segment must not hide the later push segment or
+  // turn the whole chain into an unparsable push.
+  {
+    const command = `git --git-dir X stash ${PUSH} -u -m wip && git ${PUSH} origin single-ok`;
+    assert(commandPushes(command), "the later push segment is still recognised");
+    const { exec, reads } = recorder();
+    const hit = await inspectAt(repo, command, { executor: exec });
+    assert(hit === undefined, `the clean later push is allowed (${head(hit)})`);
+    assert(
+      !flat(hit?.reason).includes("could not be parsed"),
+      "the chain reaches the push check rather than a parse refusal",
+    );
+    assert(reads.length > 0, "the later push really was scanned, not ignored");
+    const scan = await scanOf(command, exec);
+    assert(
+      scan.scanned && scan.problems.length === 0,
+      `the later push scan completes cleanly (${JSON.stringify(scan.problems).slice(0, 160)})`,
+    );
+  }
+
+  {
+    const command = `git ${PUSH} origin single-ok && git --git-dir X stash ${PUSH} -u -m wip`;
+    assert(commandPushes(command), "the push before the stash segment is still recognised");
+    const { exec, reads } = recorder();
+    const hit = await inspectAt(repo, command, { executor: exec });
+    assert(hit === undefined, `the clean earlier push is allowed (${head(hit)})`);
+    assert(
+      !flat(hit?.reason).includes("could not be parsed"),
+      "the reverse chain also reaches its push segment",
+    );
+    assert(reads.length > 0, "the earlier push really was scanned, not ignored");
+    const scan = await scanOf(command, exec);
+    assert(
+      scan.scanned && scan.problems.length === 0,
+      `the earlier push scan completes cleanly (${JSON.stringify(scan.problems).slice(0, 160)})`,
+    );
   }
 
   // The same `-C` and `cd` spellings with a real push stay refused-or-scanned:

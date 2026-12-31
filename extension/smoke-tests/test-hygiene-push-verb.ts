@@ -33,19 +33,9 @@ const pushCases: [string, string][] = [
   [`FOO=1 git -C /w/wt ${P} origin b`, "an assignment before git"],
   [`git --git-dir /w/.git --work-tree /w ${P} origin b`, "the refused globals, bare spelling"],
   [`git --git-dir=/w/.git --work-tree=/w ${P} origin b`, "the refused globals, attached spelling"],
+  [`git --git-dir=/w/.git --attr-source HEAD ${P} origin b`, "a value-taking global after a refused global"],
+  [`git --git-dir=/w/.git --config-env user.name=HOME ${P} origin b`, "a config-env global after a refused global"],
   [`git ${P} --force-with-lease origin b`, "options after the verb"],
-  // The verb position is UNKNOWABLE past a refused global: after `--git-dir X`
-  // the walker cannot tell whether git read `X` as the flag's VALUE (so `push` is
-  // the verb, and this is a push) or as the VERB (so `push` is a mere operand).
-  // The conservative reading is the one that never lets a push go unscanned, so
-  // the reader answers true — and the command is refused on the refused flag
-  // either way, which is what makes the over-read cheap here and would not be
-  // cheap for any other command shape. Pinned as a push so the choice is visible
-  // rather than remembered.
-  [
-    `git --git-dir /w/.git --work-tree /w echo ${P}`,
-    "a refused global makes the verb position unknowable",
-  ],
   // The payload forms, which is where a reader that hand-walked the segments
   // instead of asking the segmenter lost the push altogether: `env -S '…'` hands
   // back `{ argv: [], split: [payload] }`, so the per-segment stripper answers NO
@@ -105,6 +95,15 @@ for (const [command, why] of notPushCases) {
   assert(commandCarriesPushVerb(command, P) === false, `${why} is not a push`);
 }
 
+// A refused global does not make the verb position unknowable: `echo` is the
+// verb here, and a later `push` operand is not git's push. The regex half does
+// not fire either because the global's separate operand breaks its walk.
+{
+  const command = `git --git-dir /w/.git --work-tree /w echo ${P}`;
+  assert(commandCarriesPushVerb(command, P) === false, "echo, not push, is git's verb");
+  assert(commandPushes(command) === false, "the union also stays silent about the echo operand");
+}
+
 // ── #2359: the whole union is silent about `git stash push` ─────────────────
 // The three rows above pin the WORD reader; these pin the UNION. A row here that
 // answers TRUE costs more than a false refusal — it buys a push scan, and where
@@ -120,6 +119,19 @@ const stashRows: [string, string][] = [
   [`cd d && git stash ${P} -m x`, "a stash push after a cd"],
 ];
 for (const [command, why] of stashRows) {
+  assert(commandPushes(command) === false, `the union says no push: ${why} (${command})`);
+}
+
+// Refused globals do not move git's verb: `stash` is still the verb and `push`
+// is only its sub-verb, in either spelling and with either flag alone.
+const refusedStashRows: [string, string][] = [
+  [`git --git-dir=X --work-tree=Y stash ${P} -u -m x`, "attached refused globals"],
+  [`git --git-dir X --work-tree Y stash ${P} -u -m x`, "separate refused globals"],
+  [`git --git-dir X stash ${P} -u -m x`, "one refused global"],
+  [`git --work-tree Y stash ${P} -u -m x -- src/push.ts`, "one refused global and a pathspec"],
+];
+for (const [command, why] of refusedStashRows) {
+  assert(commandCarriesPushVerb(command, P) === false, `the word reader says no push: ${why}`);
   assert(commandPushes(command) === false, `the union says no push: ${why} (${command})`);
 }
 
@@ -171,6 +183,10 @@ const leakCases: [string, string][] = [
   [
     `git status && bash -c "git ${P} origin main"`,
     "a shell-body push behind a git segment",
+  ],
+  [
+    `git --git-dir=.git stash ${P} -u -m x && bash -c "git --config-env user.name=HOME ${P} origin main"`,
+    "a shell-body push with a separate-value global after a stash",
   ],
   [
     `git status && docker run img git ${P} origin main`,

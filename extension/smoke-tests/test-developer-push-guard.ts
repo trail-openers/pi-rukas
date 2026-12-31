@@ -72,6 +72,9 @@ for (const cmd of [
   // matcher that only strips reads "nothing here" and lets the push through.
   'bash -c "git push"',
   "bash -c 'git push origin main'",
+  'bash -c "git --config-env user.name=HOME push origin main"',
+  'bash -c "git --attr-source HEAD push origin main"',
+  "git --git-dir=.git stash push -u -m x && bash -c 'git --config-env user.name=HOME push origin main'",
   'sh -c "git push --force"',
   "zsh -c 'git push'",
   // A push that also does other things in the same shell payload.
@@ -129,6 +132,10 @@ for (const cmd of [
 {
   const hidden = 'bash -c "git push origin main"';
   assert(pushRunsCommand(hidden) !== undefined, "body path: catches the shell payload");
+  assert(
+    pushRunsCommand('bash -c "git --config-env user.name=HOME push origin main"') !== undefined,
+    "body path: a separate-value global does not hide the payload",
+  );
   assert(executedBodies(hidden).length > 0, "body path: the payload was extracted");
   // A quoted word that is a STRING, not a program, yields no body — which is
   // what keeps `echo "git push"` open while `bash -c "git push"` closes.

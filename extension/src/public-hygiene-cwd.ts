@@ -45,10 +45,11 @@
  * was handed. A push that names its repository that way is therefore refused with
  * `gitDirRefusal()` — a refusal that names the flag, never its operand — rather
  * than being resolved in the session directory, which is the one answer that
- * would be a confident lie. `segmentCwds` still answers something in that slot:
- * the refusal sentence itself, which is what the hook prints. The scan never
- * reaches that value, because `scanDirectoryProblem` in `public-hygiene-push-probe.ts`
- * refuses on the flag before it asks git anything.
+ * would be a confident lie. `segmentCwds` answers with the refusal sentence only
+ * for a segment whose git verb is `push`; a stash or status segment keeps the
+ * ordinary cwd so it cannot poison a later push's scan. The scan reaches that
+ * value only for a real push, and `scanDirectoryProblem` refuses on the flag
+ * before it asks git anything.
  *
  * ## The directories a body file may live in
  *
@@ -70,7 +71,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { simpleCommands } from "./bash-destructive-write.ts";
 import { publishArgv } from "./public-hygiene-command.ts";
-import { isGitProgramWord, walkGitGlobals } from "./public-hygiene-target.ts";
+import { gitVerbAt, isGitProgramWord, walkGitGlobals } from "./public-hygiene-target.ts";
+import { PUSH_VERB } from "./public-hygiene-verbs.ts";
 
 /** The git program, assembled from fragments like the guard assembles its verbs. */
 const GIT_PROGRAM = ["gi", "t"].join("");
@@ -95,9 +97,10 @@ export function gitDirRefusal(flag: string): string {
  * The answer is the LAST segment that moved the git, because that is the last
  * push this process could have run; a caller that needs one particular push out
  * of a two-push chain asks about that push's own segment. A segment whose git
- * named itself with a refused global answers with the refusal sentence, which is
- * what the hook prints for that command (see the module header for why the scan
- * never treats it as a directory).
+ * takes the push verb and names itself with a refused global answers with the
+ * refusal sentence, which is what the hook prints for that command (see the
+ * module header for why the scan never treats it as a directory). A non-push
+ * segment with the same globals keeps its ordinary directory.
  */
 export function pushGitCwd(toolCwdValue: string, command: string): string {
   const dirs = segmentCwds(toolCwdValue, command);
@@ -129,7 +132,9 @@ export function segmentCwds(toolCwdValue: string, command: string): string[] {
       // rather than resolves.
       const walk = walkGitGlobals(argv);
       if (walk.dir !== undefined && walk.dir !== "") dir = path.resolve(dir, walk.dir);
-      if (walk.refused) dir = gitDirRefusal(walk.refusedFlag ?? "--git-dir");
+      if (walk.refused && gitVerbAt(argv)?.verb === PUSH_VERB) {
+        dir = gitDirRefusal(walk.refusedFlag ?? "--git-dir");
+      }
     } else if (argv.length >= 2 && path.basename(argv[0] ?? "") === "cd") {
       // `cd <dir> && …` — a shell prefix that moves the rest of the chain.
       const target = argv[1] ?? "";

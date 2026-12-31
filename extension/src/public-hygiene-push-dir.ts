@@ -41,6 +41,7 @@ import { publishCommandLines } from "./public-hygiene-command.ts";
 import type { PushScanDeps } from "./public-hygiene-push.ts";
 import { commandPushes } from "./public-hygiene-scan.ts";
 import { isGitProgramWord, walkGitGlobals } from "./public-hygiene-target.ts";
+import { PUSH_VERB } from "./public-hygiene-verbs.ts";
 
 /**
  * Does this stripped argv name a git whose VERB is `pushVerb`?
@@ -55,19 +56,18 @@ import { isGitProgramWord, walkGitGlobals } from "./public-hygiene-target.ts";
  * resolved HEAD — the confident wrong answer this module exists to refuse.
  *
  * The verb is sought from the END of git's globals, not anywhere in the argv: a
- * branch or remote named `push` is not the verb. A refused global (`--git-dir`,
- * `--work-tree`) consumes an operand this walker cannot resolve, so its verb
- * position is unknowable and the segment counts as a push on the flag; the flag
- * refusal owns the command. A quoted run is not a program word (bash runs no program
- * from a word with a space in it), so prose that merely mentions the verb is never a
- * push segment.
+ * branch or remote named `push` is not the verb. A refused global still has a
+ * readable end position after its operand is consumed, so `stash push` is not a
+ * push segment while a real push behind the flag remains one. A quoted run is
+ * not a program word (bash runs no program from a word with a space in it), so
+ * prose that merely mentions the verb is never a push segment.
  */
 export function gitPushArgv(argv: readonly string[], pushVerb: string): boolean {
   if (pushVerb === "") return false;
   const prog = argv[0] ?? "";
   if (prog.includes(" ") || !isGitProgramWord(prog)) return false;
   const walk = walkGitGlobals(argv);
-  return walk.refused || argv[walk.end] === pushVerb;
+  return argv[walk.end] === pushVerb;
 }
 
 /** The segment a scan represents: a directory, the command's own, or a refused flag. */
@@ -87,11 +87,12 @@ export function ownPushSegment(deps: PushScanDeps): PushSegment {
   for (const argv of publishCommandLines(command)) {
     if (!isGitProgramWord(argv[0] ?? "")) continue;
     const walk = walkGitGlobals(argv);
-    if (walk.refused) refused = true;
+    const isPush = gitPushArgv(argv, pushVerb);
+    if (walk.refused && isPush) refused = true;
     // The segment represents this scan only if git would take the push verb as its
-    // verb there (or carries a refused global, whose verb position is unknowable
-    // and is refused on the flag anyway) — the one predicate in {@link gitPushArgv}.
-    if (!gitPushArgv(argv, pushVerb)) continue;
+    // verb there — the one predicate in {@link gitPushArgv}. A refused global on a
+    // stash or status segment does not make that segment a push.
+    if (!isPush) continue;
     if (walk.dir !== undefined && walk.dir !== "") return path.resolve(base, walk.dir);
     return deps.cwd;
   }
@@ -149,12 +150,11 @@ export function pushCommandWords(deps: PushScanDeps): string[][] {
  * module owns.
  *
  * The verb is sought from the END of git's globals, not anywhere in the argv: a
- * branch or remote named `push` is not the verb. A refused global (`--git-dir`,
- * `--work-tree`) consumes an operand this walker cannot resolve, so its verb
- * position is unknowable — such a segment counts once, and the existing flag
- * refusal owns the command. A quoted run is not a program word (bash runs no
- * program from a word with a space in it), so prose that merely mentions the verb
- * never counts through the verb reading.
+ * branch or remote named `push` is not the verb. A refused global's operand is
+ * consumed by the walker, so the verb remains readable: `stash push` contributes
+ * no push segment, while a real push behind the flag still does. A quoted run is
+ * not a program word (bash runs no program from a word with a space in it), so
+ * prose that merely mentions the verb never counts through the verb reading.
  *
  * A non-git segment counts only WHERE THE COMMAND ALSO CARRIES A PUSH THE SCAN CAN
  * READ (`git push origin a && busybox git push origin b`). A command of non-git
@@ -338,10 +338,14 @@ export const ONE_PUSH_REASON =
  * containing a space), so a word with a space is skipped: bash runs no program
  * from it, and prose must not be refused for a flag it merely mentions.
  */
-export function refusedGlobalFlag(words: readonly (readonly string[])[]): string | undefined {
+export function refusedGlobalFlag(
+  words: readonly (readonly string[])[],
+  pushVerb = PUSH_VERB,
+): string | undefined {
   for (const argv of words) {
     const prog = argv[0] ?? "";
     if (!isGitProgramWord(prog) || prog.includes(" ")) continue;
+    if (!gitPushArgv(argv, pushVerb)) continue;
     const flag = walkGitGlobals(argv).refusedFlag;
     if (flag !== undefined) return flag;
   }
