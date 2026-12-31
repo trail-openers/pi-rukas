@@ -145,6 +145,9 @@ export interface AngleFindings {
   toolUses: PlanItemKind[];
   /** Why the angle is not ok (timeout / cut / kill at a bound / provider / prose-only / degraded) — rendered, never hidden. */
   failure?: string;
+  /** Wall-clock duration and reported model for this investigation child. */
+  durationMs?: number;
+  model?: string;
   /** Milliseconds this angle ran before a grace cut; absent on every other finding. */
   elapsedMs?: number;
   /** Total grace applied to a cut, including its extension grant. */

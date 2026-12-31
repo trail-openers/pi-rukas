@@ -409,6 +409,11 @@ function findingsWith(items: { kind: string; text: string }[]) {
     "the detail names the failing section",
   );
   assert(r.spec.includes("## Acceptance criteria"), "the draft body is returned for inspection");
+  assert(
+    (r.childDurations?.length ?? 0) > 0 &&
+      r.childDurations?.every((row) => typeof row.durationMs === "number" && row.durationMs >= 0) === true,
+    "draft-invalid halt: earned investigation rows are retained",
+  );
 
   setPlanDispatch(null);
   delete process.env.PI_ENSEMBLE_FORGE;

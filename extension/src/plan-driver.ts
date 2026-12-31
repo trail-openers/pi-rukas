@@ -25,11 +25,17 @@
  */
 
 import { dispatchCore } from "./dispatch.ts";
-import { type PlanBase, withPlanBase } from "./plan-base-tree.ts";
+import type { PlanBase } from "./plan-base-tree.ts";
+import { type PlanChildDuration, replayedPlanChildDurations } from "./plan-child-timing.ts";
 import { confirmVerbatim, heldForReview, settlePlanCache } from "./plan-confirm.ts";
 import { codeIdentifiersIn, mechanicalInventory } from "./plan-draft.ts";
 import { cacheLineage, openRunCache } from "./plan-driver-cache.ts";
 import { cancelledResult } from "./plan-driver-cancel.ts";
+import {
+  type PlanPipelineOptions,
+  type PlanPipelineRunOptions,
+  runPlanPipelineTimed,
+} from "./plan-driver-entry.ts";
 import { assembleFinalBody, proseRefusedHalt } from "./plan-driver-final-body.ts";
 import { gapGateApplies, phase4GapGate } from "./plan-driver-gate.ts";
 import { allAnglesFailedHalt, failedRows, haltResult, phaseTimer } from "./plan-driver-halt.ts";
@@ -65,7 +71,7 @@ import { phase5FilingFailure } from "./plan-phase5.ts";
 import { precheckDescriptor } from "./plan-precheck.ts";
 import { assemblePriorContext } from "./plan-prior-context-assembly.ts";
 import { withProvenance } from "./plan-provenance.ts";
-import { type PlanTarget, planTargetFacts } from "./plan-target.ts";
+import { planTargetFacts } from "./plan-target.ts";
 import {
   type PlanDriverInput,
   type PlanGap,
@@ -85,24 +91,7 @@ export { gapGatePrompt } from "./plan-gate-prompt.ts";
 // runPlanPipeline
 // ---------------------------------------------------------------------------
 
-/** Options of {@link runPlanPipeline}. */
-export interface PlanPipelineOptions {
-  /**
-   * #1541 review (MEDIUM) — the tool path passes the async-job's own signal, so
-   * dispatch_kill / session shutdown stop the run. Omitted: the run cannot be killed.
-   */
-  signal?: AbortSignal;
-  /**
-   * #1854: the repository this run files into, resolved by the tool BEFORE it
-   * launched the job (`plan-target.ts`). Absent → the `repoRoot` argument, the
-   * session repository (the pre-#1854 behaviour). Supplied, every consumer keys off
-   * the TARGET: the base tree the children read, the cache lineage, the inventory's
-   * forge, the label gate, the create call and the dropped artifact. A property of
-   * the options rather than a fifth positional argument, so the signal stays in the
-   * call's object position where the kill-path canary reads it.
-   */
-  target?: PlanTarget;
-}
+export type { PlanPipelineOptions } from "./plan-driver-entry.ts";
 
 export async function runPlanPipeline(
   pi: DriverHost,
@@ -110,12 +99,7 @@ export async function runPlanPipeline(
   repoRoot: string,
   opts: PlanPipelineOptions = {},
 ): Promise<PlanResult> {
-  const root = opts.target?.repoRoot ?? repoRoot;
-  // #1132: one origin fetch per run; the base tree is removed when the run ends.
-  return withPlanBase(root, async (base) => {
-    const result = await runPipelineOn(pi, input, root, base, opts);
-    return base.baseFallback ? { ...result, baseFallback: base.baseFallback } : result;
-  });
+  return runPlanPipelineTimed(pi, input, repoRoot, opts, runPipelineOn);
 }
 
 /**
@@ -127,7 +111,7 @@ async function runPipelineOn(
   input: PlanDriverInput,
   repoRoot: string,
   base: PlanBase,
-  opts: PlanPipelineOptions,
+  opts: PlanPipelineRunOptions,
 ): Promise<PlanResult> {
   const signal = opts.signal;
   // The source issue's images (plan-images.ts): with every child, links in the body.
@@ -229,7 +213,12 @@ async function runPipelineOn(
   // threaded into the decomposition angle AND asserted by validateDraft.
   const pinnedSubIssues = parsePinnedSubIssueCount(`${descriptor}\n${context ?? ""}`);
   const barrier: InvestigationResult = reused
-    ? await timed("investigate", async () => reused.cached.barrier)
+    ? await timed("investigate", async () => {
+        for (const row of replayedPlanChildDurations(reused.cached.barrier)) {
+          opts.childDurations.push(row);
+        }
+        return reused.cached.barrier;
+      })
     : await timed("investigate", () =>
         runInvestigation(dispatch, pi, {
           type,
@@ -244,6 +233,7 @@ async function runPipelineOn(
           statFn: getPlanStatFnOverride() ?? undefined,
           // #1541 review (MEDIUM) — the job's signal reaches the barrier's children.
           ...(signal ? { signal } : {}),
+          onChildDuration: (row: PlanChildDuration) => opts.childDurations.push(row),
         }),
       );
   const { duplicateRisk, findings, neverClaimDisclosure } = barrier;
@@ -263,6 +253,7 @@ async function runPipelineOn(
       priorContext,
       failedAngles,
       timings: finishTimings(),
+      childDurations: opts.childDurations,
     });
   }
 
@@ -276,6 +267,7 @@ async function runPipelineOn(
     failedAngles,
     dryRun,
     timings: finishTimings,
+    childDurations: opts.childDurations,
   });
   if (allFailed) return allFailed;
   if (signal?.aborted)
@@ -299,6 +291,7 @@ async function runPipelineOn(
     priorContext,
     failedAngles,
     timings: finishTimings,
+    childDurations: opts.childDurations,
   });
   if (phase3.halt) return phase3.halt;
   const { chosenBudget, compacted, openQuestions, outOfScope } = phase3;
@@ -329,6 +322,7 @@ async function runPipelineOn(
     priorContext,
     failedAngles,
     finishTimings,
+    childDurations: opts.childDurations,
   });
   if (phase3b.halt) return phase3b.halt;
 
@@ -374,6 +368,8 @@ async function runPipelineOn(
       input,
       failedAngles,
       finishTimings,
+      childDurations: opts.childDurations,
+      onChildDuration: (row: PlanChildDuration) => opts.childDurations.push(row),
     });
     if (phase4.halt) return phase4.halt;
     gaps = phase4.gaps;

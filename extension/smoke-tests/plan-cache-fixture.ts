@@ -60,13 +60,17 @@ export const log = { explore: 0, gate: 0 };
  * Counting dispatch for the pipeline and cache tests. `gateReply` is one reply or
  * one per gate round (the last repeats); `dupReply` is the duplicate-risk verdict.
  */
-export function installCountingDispatch(gateReply: string | string[], dupReply = DUP_NONE): void {
+export function installCountingDispatch(
+  gateReply: string | string[],
+  dupReply = DUP_NONE,
+  model?: string,
+): void {
   const replies = Array.isArray(gateReply) ? gateReply : [gateReply];
   log.explore = 0;
   log.gate = 0;
   gatePrompts.length = 0;
   setPlanDispatch(((_pi: unknown, spec: { role: string; prompt: string }) => {
-    const base = { ok: true, toolUses: [], ms: 1, exitCode: 0 };
+    const base = { ok: true, toolUses: [], ms: 1, exitCode: 0, ...(model ? { model } : {}) };
     if (spec.role === "adversarial-developer") {
       gatePrompts.push(spec.prompt);
       const text = replies[Math.min(log.gate, replies.length - 1)] ?? "";

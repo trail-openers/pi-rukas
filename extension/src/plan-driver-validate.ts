@@ -1,3 +1,4 @@
+import type { PlanChildDuration } from "./plan-child-timing.ts";
 import type { OperatorDirectives } from "./plan-directives.ts";
 /**
  * plan-driver-validate — Phase 3b of the compiled /plan pipeline: the draft's
@@ -29,6 +30,7 @@ export interface Phase3bArgs {
   priorContext: { source: string; fact: string }[];
   failedAngles: { name: string; detail: string }[];
   finishTimings: () => PlanPhaseTiming[];
+  childDurations?: PlanChildDuration[];
 }
 
 /** Either the run continues, or it halts with the draft-invalid result. */
@@ -54,6 +56,7 @@ export function validatePhase3Draft(args: Phase3bArgs): Phase3bOutcome {
       problems: check.problems,
       failedAngles: args.failedAngles,
       timings: args.finishTimings(),
+      childDurations: args.childDurations,
     }),
   };
 }

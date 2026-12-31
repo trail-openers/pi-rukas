@@ -17,6 +17,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { type PlanChildDuration, replayedPlanChildDurations } from "./plan-child-timing.ts";
 import {
   type CacheInputs,
   type InvestigationCacheEntry,
@@ -137,6 +138,8 @@ export interface ClaimedDryRun {
   reviewed: ReviewedDryRun;
   gaps: PlanGap[];
   ageMs: number;
+  /** Investigation observations replayed from the cached barrier. */
+  childDurations?: PlanChildDuration[];
   /**
    * Filing succeeded: leave a short-lived filed-marker (so a concurrent identical
    * confirm is refused, not re-run) and drop the claim.
@@ -261,6 +264,7 @@ export async function claimFileableDryRun(
     reviewed: entry.reviewed,
     gaps: entry.gaps,
     ageMs,
+    childDurations: replayedPlanChildDurations(entry.barrier),
     commit: async (url) => {
       // Marker first: there is never a moment with neither claim nor marker. If the
       // marker cannot be written the claim is KEPT — it is what concurrentFilingOf

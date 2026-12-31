@@ -467,5 +467,6 @@ async function fileClaimed(
     // #2940: the kept-spec path is the report's pointer to the bytes on disk.
     keptSpec,
     timings: finishTimings(),
+    childDurations: claimed.childDurations,
   });
 }

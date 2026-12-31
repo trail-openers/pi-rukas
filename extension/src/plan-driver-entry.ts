@@ -1,0 +1,73 @@
+/**
+ * plan-driver-entry — base-tree setup and the result-level timing envelope.
+ *
+ * The pipeline body stays in plan-driver.ts; this leaf owns the one wrapper
+ * that can add observations to every return, including early halts and
+ * cancellation, without threading a field through each halt builder.
+ */
+import { type PlanBase, withPlanBase } from "./plan-base-tree.ts";
+import type { PlanChildDuration } from "./plan-child-timing.ts";
+import type { PlanTarget } from "./plan-target.ts";
+import type { PlanDriverInput, PlanResult } from "./plan-types.ts";
+import type { DriverHost } from "./work-driver-host.ts";
+
+/** Options of {@link runPlanPipeline}. */
+export interface PlanPipelineOptions {
+  /**
+   * #1541 review (MEDIUM) — the tool path passes the async-job's own signal, so
+   * dispatch_kill / session shutdown stop the run. Omitted: the run cannot be killed.
+   */
+  signal?: AbortSignal;
+  /**
+   * #1854: the repository this run files into, resolved by the tool BEFORE it
+   * launched the job (`plan-target.ts`). Absent → the `repoRoot` argument, the
+   * session repository (the pre-#1854 behaviour). Supplied, every consumer keys off
+   * the TARGET: the base tree the children read, the cache lineage, the inventory's
+   * forge, the label gate, the create call and the dropped artifact. A property of
+   * the options rather than a fifth positional argument, so the signal stays in the
+   * call's object position where the kill-path canary reads it.
+   */
+  target?: PlanTarget;
+}
+
+export type PlanPipelineRunOptions = PlanPipelineOptions & {
+  /** Internal collector shared with the investigation and gate phases. */
+  childDurations: PlanChildDuration[];
+};
+
+export type PlanPipelineRun = (
+  pi: DriverHost,
+  input: PlanDriverInput,
+  repoRoot: string,
+  base: PlanBase,
+  opts: PlanPipelineRunOptions,
+) => Promise<PlanResult>;
+
+/** Run the pipeline body and attach every row earned before any return. */
+export async function runPlanPipelineTimed(
+  pi: DriverHost,
+  input: PlanDriverInput,
+  repoRoot: string,
+  opts: PlanPipelineOptions,
+  run: PlanPipelineRun,
+): Promise<PlanResult> {
+  const root = opts.target?.repoRoot ?? repoRoot;
+  const childDurations: PlanChildDuration[] = [];
+  return withPlanBase(root, async (base) => {
+    const result = await run(pi, input, root, base, {
+      ...opts,
+      childDurations,
+    });
+    // A verbatim confirm can already carry replayed rows; a live pipeline
+    // fills the collector instead. Never replace an existing result's rows
+    // with an empty collector.
+    const withRows =
+      childDurations.length > 0
+        ? {
+            ...result,
+            childDurations: childDurations.map((row) => ({ ...row })),
+          }
+        : result;
+    return base.baseFallback ? { ...withRows, baseFallback: base.baseFallback } : withRows;
+  });
+}

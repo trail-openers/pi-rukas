@@ -8,6 +8,7 @@
  * The `FilingFailure` type is a type-only import from plan-filing.ts —
  * erased at compile time, so no runtime edge between the two modules.
  */
+import type { PlanChildDuration } from "./plan-child-timing.ts";
 import type { FilingFailure } from "./plan-filing.ts";
 import type { GapGateLoopCapReason } from "./plan-gaps.ts";
 import type { PlanOriginal } from "./plan-original.ts";
@@ -213,6 +214,8 @@ export interface PlanResult {
   keptSpec?: string;
   /** Per-phase wall-clock durations, always present on a completed run. */
   timings?: PlanPhaseTiming[];
+  /** Per-investigation-child and per-gap-gate-round observations. */
+  childDurations?: PlanChildDuration[];
 }
 
 export interface PlanDriverInput {

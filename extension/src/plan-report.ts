@@ -33,6 +33,29 @@ export function fmtMs(ms: number): string {
   return `${Math.floor(s / 60)}m${s % 60 ? `${s % 60}s` : ""}`;
 }
 
+function phaseTimingsLine(r: PlanResult): string {
+  return r.timings && r.timings.length > 0
+    ? `\n\n=== TIMINGS ===\n${r.timings.map((t) => `${t.phase} ${fmtMs(t.ms)}`).join(" · ")}`
+    : "";
+}
+
+function childDurationsLine(r: PlanResult): string {
+  if (!r.childDurations || r.childDurations.length === 0) return "";
+  const rows = r.childDurations.map((row) => {
+    const duration =
+      row.durationMs === undefined
+        ? "duration unknown"
+        : `${fmtMs(row.durationMs)} · durationMs=${row.durationMs}`;
+    const tags = [
+      row.model === undefined ? undefined : `model=${row.model}`,
+      row.replayed ? "replayed-from-cache" : undefined,
+      row.retry ? "strict-retry" : undefined,
+    ].filter((tag): tag is string => tag !== undefined);
+    return `- ${row.name}: ${duration}${tags.length ? ` · ${tags.join(" · ")}` : ""}`;
+  });
+  return `\n\n=== CHILD DURATIONS ===\n${rows.join("\n")}`;
+}
+
 function duplicateCheckNote(r: PlanResult): string {
   return r.type === "chore" || r.type === "spike"
     ? `\nDuplicate check: skipped for ${r.type} (mechanical inventory still ran)`
@@ -45,7 +68,7 @@ export function renderPlanResult(r: PlanResult, dryRun: boolean): string {
   // the job, and the steer must not render a half-built draft under a
   // "PLAN FILED" / "PLAN DRY-RUN" head the run never earned.
   if (r.cancelled) {
-    return `PLAN CANCELLED — killed by ${r.cancelled.by}${r.cancelled.phase ? ` during the ${r.cancelled.phase} phase` : ""}; nothing was filed${dryRun ? " (this was a dry run)" : ""}. Re-call start_plan_driver to run it again.${duplicateCheckNote(r)}`;
+    return `PLAN CANCELLED — killed by ${r.cancelled.by}${r.cancelled.phase ? ` during the ${r.cancelled.phase} phase` : ""}; nothing was filed${dryRun ? " (this was a dry run)" : ""}. Re-call start_plan_driver to run it again.${duplicateCheckNote(r)}${r.childDurations?.length ? `${phaseTimingsLine(r)}${childDurationsLine(r)}` : ""}`;
   }
   // The head must NEVER invite filing a halted draft (vipune fixture run,
   // C1: a draft-invalid halt on a dryRun rendered as a clean pass and the
@@ -198,10 +221,7 @@ export function renderPlanResult(r: PlanResult, dryRun: boolean): string {
   const compactedNote = r.compacted
     ? `\n\nCOMPACTED: the body was deterministically compacted to fit the forge's ${FORGE_BODY_MAX}-char limit (a disclosure line inside the body says how; full findings live in ${r.droppedListFile ?? DROPPED_ARTIFACT}).`
     : "";
-  const timingsLine =
-    r.timings && r.timings.length > 0
-      ? `\n\n=== TIMINGS ===\n${r.timings.map((t) => `${t.phase} ${fmtMs(t.ms)}`).join(" · ")}`
-      : "";
+  const timingsLine = phaseTimingsLine(r);
   return `${head}
 
 Title: ${r.title}
@@ -214,7 +234,7 @@ ${r.spec}
 ${gaps}
 
 === PRIOR CONTEXT ATTRIBUTION ===
-${prior}${reusedNote}${investigation}${baseNote}${targetNote}${cap}${filingStatus}${compactedNote}${timingsLine}`;
+${prior}${reusedNote}${investigation}${baseNote}${targetNote}${cap}${filingStatus}${compactedNote}${timingsLine}${childDurationsLine(r)}`;
 }
 
 /**

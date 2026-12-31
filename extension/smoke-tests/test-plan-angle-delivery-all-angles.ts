@@ -168,6 +168,11 @@ async function run(): Promise<Awaited<ReturnType<typeof runPlanPipeline>>> {
     (r.filingFailure?.detail ?? "").includes("angles produced zero structured items"),
     "AC6: the filing failure detail counts the angles that delivered nothing",
   );
+  assert(
+    (r.childDurations?.length ?? 0) > 0 &&
+      r.childDurations?.every((row) => typeof row.durationMs === "number" && row.durationMs >= 0) === true,
+    "AC6: all-angles-failed halt retains every earned child row",
+  );
 }
 
 // ---------------------------- the preflight halt still gets the honest text

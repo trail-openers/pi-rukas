@@ -115,10 +115,39 @@ export function parseReportDetails(
     const line = status[1] ?? "";
     const policy = line.match(/^Not filed \(by policy\): ([\s\S]*)/);
     const reason = line.match(/Reason: ([A-Za-z0-9_-]+)/);
-    details.filingFailure = { reason: reason?.[1] ?? policy?.[1]?.slice(0, 40), detail: line };
+    details.filingFailure = {
+      reason: reason?.[1] ?? policy?.[1]?.slice(0, 40),
+      detail: line,
+    };
   }
   if (/=== FILING STATUS ===/.test(report)) details.filingStatusRendered = true;
+  const childSection = report.match(/=== CHILD DURATIONS ===\n([\s\S]*?)(?:\n\n|$)/);
+  if (childSection) {
+    details.childDurationsRendered = true;
+    details.childDurations = childDurationsFromReport(childSection[1] ?? "");
+  }
   return details;
+}
+
+/** Recover the rendered per-child rows without confusing them with phase totals. */
+function childDurationsFromReport(block: string): Record<string, unknown>[] {
+  return block
+    .split("\n")
+    .filter((line) => line.startsWith("- "))
+    .map((line) => {
+      const head = line.slice(2).split(" · ")[0] ?? "";
+      const colon = head.indexOf(":");
+      const name = colon < 0 ? head : head.slice(0, colon);
+      const duration = line.match(/durationMs=(\d+(?:\.\d+)?)/);
+      const model = line.match(/ · model=([^·]+?)(?: · |$)/)?.[1]?.trim();
+      return {
+        name,
+        ...(duration ? { durationMs: Number(duration[1]) } : {}),
+        ...(model === undefined ? {} : { model }),
+        replayed: line.includes("replayed-from-cache"),
+        retry: line.includes("strict-retry"),
+      };
+    });
 }
 
 /**

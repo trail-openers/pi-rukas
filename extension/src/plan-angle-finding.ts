@@ -1,5 +1,6 @@
 /** Build the barrier's angle records from either a dispatch or a grace cut. */
 
+import { reportedPlanDuration, reportedPlanModel } from "./plan-child-timing.ts";
 import { extractPlanItems } from "./plan-draft.ts";
 import type { PlanItemKind } from "./plan-draft.ts";
 import type { AngleFindings } from "./plan-findings.ts";
@@ -45,6 +46,12 @@ export function findingFromDispatch(name: string, r: DispatchResult): AngleFindi
     text: r.text,
     toolUses: items,
     failure,
+    ...(reportedPlanDuration(r.ms) === undefined
+      ? {}
+      : { durationMs: reportedPlanDuration(r.ms) as number }),
+    ...(reportedPlanModel(r.model) === undefined
+      ? {}
+      : { model: reportedPlanModel(r.model) as string }),
     // The delivery group is written on the degraded shape only (AC4):
     // an ok angle — and every other failure shape — keeps the pre-#2703
     // two-field-plus-failure bytes, so an old cache entry stays a hit.

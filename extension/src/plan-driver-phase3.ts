@@ -10,6 +10,7 @@
  * `outOfScope`) are returned so the Phase-4 corrective re-draft appends to the
  * same arrays it did when the code sat inline.
  */
+import type { PlanChildDuration } from "./plan-child-timing.ts";
 import type { OperatorDirectives } from "./plan-directives.ts";
 import type { AngleFindings } from "./plan-draft.ts";
 import { draftSpec } from "./plan-draft.ts";
@@ -43,6 +44,7 @@ export interface Phase3Args {
   priorContext: { source: string; fact: string }[];
   failedAngles: { name: string; detail: string }[];
   timings: () => PlanPhaseTiming[];
+  childDurations?: PlanChildDuration[];
 }
 
 /** What the fitter chose: the draft, the budget that fitted it, and the note. */
@@ -150,6 +152,7 @@ export function phase3Draft(args: Phase3Args): Phase3Outcome {
         },
         failedAngles: args.failedAngles,
         timings: args.timings(),
+        childDurations: args.childDurations,
       }),
     };
   }

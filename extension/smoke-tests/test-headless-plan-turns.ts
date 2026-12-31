@@ -182,6 +182,20 @@ const second = await runVerb("plan", ["--resume", id, "--answer", await answerFi
     typeof second.doc.spec === "string" && typeof second.doc.reviewedDigest === "string",
     "answer: spec and digest",
   );
+  const rows = second.doc.childDurations as
+    | { name: string; kind: string; durationMs?: unknown; model?: unknown }[]
+    | undefined;
+  assert(
+    Array.isArray(rows) && rows.length > 0 && rows.every((row) => typeof row.durationMs === "number" && Number.isFinite(row.durationMs) && row.durationMs >= 0),
+    "answer: turn document carries the same childDurations fields",
+  );
+  assert(rows?.every((row) => row.model === undefined), "answer: turn document does not default models");
+  assert(
+    rows?.some((row) => row.name === "plan-duplicate-risk") &&
+      rows.some((row) => row.kind === "investigation" && row.name !== "plan-duplicate-risk") &&
+      rows.some((row) => row.kind === "gap-gate"),
+    "answer: turn document includes investigation and gate rows",
+  );
   assert(forge.created.length === 0, "answer: nothing filed without a confirm");
 }
 

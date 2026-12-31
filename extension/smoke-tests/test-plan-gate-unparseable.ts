@@ -19,6 +19,8 @@
  */
 
 import { runPlanPipeline, setPlanDispatch } from "../src/plan-driver.ts";
+import { runGapGateLoop } from "../src/plan-gaps.ts";
+import type { PlanChildDuration } from "../src/plan-child-timing.ts";
 import {
   FILING_ROOT,
   forgeStub,
@@ -102,6 +104,13 @@ async function run(gateReplies: string[] | string) {
     /STRICT OUTPUT CONTRACT/.test(gatePrompts[1] ?? ""),
     "the retry prompt carries the strict output contract",
   );
+  const rounds = r.childDurations?.filter((row) => row.kind === "gap-gate") ?? [];
+  assert(
+    rounds.length === 2 && rounds[0]?.name === "plan-gap-gate-1" && rounds[1]?.name === "plan-gap-gate-1r",
+    "child timings: initial and strict-retry rounds are separate rows",
+  );
+  assert(rounds[1]?.retry === true && rounds[0]?.retry !== true, "child timings: retry tag is distinct");
+  assert(rounds.every((row) => typeof row.durationMs === "number" && row.durationMs >= 0), "child timings: both rounds have durations");
 }
 
 {
@@ -123,6 +132,38 @@ async function run(gateReplies: string[] | string) {
   const r = await run(["total garbage with no structure", "VERDICT: READY"]);
   assert(r.filed === true && r.gaps.length === 0, "a rescued retry files as a clean review");
   assert(gatePrompts.length === 2, "…after exactly one retry dispatch");
+}
+
+{
+  // The loop seam itself owns the retry row, independent of pipeline stubs.
+  const observed: PlanChildDuration[] = [];
+  let call = 0;
+  const direct = await runGapGateLoop(
+    (spec, opts) => {
+      call++;
+      return Promise.resolve({
+        ok: true,
+        text: call === 1 ? "not structured" : "VERDICT: READY",
+        toolUses: [],
+        ms: call === 1 ? 11 : 22,
+        model: call === 1 ? "gate-a" : "gate-b",
+      });
+    },
+    () => "gate prompt",
+    2,
+    () => {},
+    undefined,
+    (row) => observed.push(row),
+  );
+  assert(
+    direct.childDurations?.length === 2 &&
+      direct.childDurations[0]?.durationMs === 11 &&
+      direct.childDurations[1]?.durationMs === 22 &&
+      direct.childDurations[1]?.retry === true &&
+      direct.childDurations[1]?.model === "gate-b",
+    "runGapGateLoop: strict retry carries its own duration and model",
+  );
+  assert(observed.length === 2, "runGapGateLoop: rows are also streamed to the driver");
 }
 
 {

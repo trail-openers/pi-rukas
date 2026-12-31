@@ -15,6 +15,7 @@
  * a field added to PlanResult cannot be set on one path and forgotten on another.
  * The normalisation (empty arrays and false flags become absent) lives here too.
  */
+import type { PlanChildDuration } from "./plan-child-timing.ts";
 import type { AngleFindings } from "./plan-draft.ts";
 import type { FilingFailure } from "./plan-filing.ts";
 import {
@@ -47,6 +48,7 @@ export interface PlanResultFields {
   issueNumber?: number;
   filingFailure?: FilingFailure;
   timings: PlanPhaseTiming[];
+  childDurations?: PlanChildDuration[];
   capHit?: boolean;
   capReason?: GapGateLoopCapReason;
   residualForDisclosure?: PlanGap[];
@@ -125,6 +127,7 @@ export function buildPlanResult(f: PlanResultFields): PlanResult {
     // reports a run with no destination rather than guessing one.
     targetRepository: f.targetRepository,
     timings: f.timings,
+    childDurations: f.childDurations,
   };
 }
 
@@ -144,6 +147,7 @@ export function haltResult(args: {
   priorContext: { source: string; fact: string }[];
   failure: FilingFailure;
   timings: PlanPhaseTiming[];
+  childDurations?: PlanChildDuration[];
   capHit?: boolean;
   /**
    * The gap-gate routing reason a halt carries (the corrective re-draft's halt
@@ -166,6 +170,7 @@ export function haltResult(args: {
     capReason: args.capReason,
     failedAngles: args.failedAngles,
     timings: args.timings,
+    childDurations: args.childDurations,
   });
 }
 
@@ -203,6 +208,7 @@ export function allAnglesFailedHalt(args: {
   failedAngles: { name: string; detail: string }[];
   dryRun?: boolean;
   timings: () => PlanPhaseTiming[];
+  childDurations?: PlanChildDuration[];
 }): PlanResult | undefined {
   const { type, descriptor, findings, priorContext, failedAngles, dryRun } = args;
   // Decided on the barrier's DELIVERY record, not the post-filter item arrays —
@@ -240,6 +246,7 @@ export function allAnglesFailedHalt(args: {
     },
     failedAngles,
     timings: args.timings(),
+    childDurations: args.childDurations,
   });
 }
 

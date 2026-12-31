@@ -20,6 +20,7 @@
  *     gap-gate / total) — research next-step #1: measure, then cut.
  */
 
+import { anglePromptsFor } from "../src/plan-angles.ts";
 import { runPlanPipeline, setPlanDispatch } from "../src/plan-driver.ts";
 import { PLAN_DISPATCH_TIMEOUT_MS } from "../src/plan-investigate.ts";
 import { installOfflineVipuneStub, installNoPlanCacheStub } from "./plan-test-stubs.ts";
@@ -85,6 +86,7 @@ setPlanDispatch(((
             text: `DUPLICATE_RISK: ${dupLevel} — checked open and closed issues`,
             toolUses: [],
             ms: 1,
+            model: "duplicate-model",
             exitCode: 0,
           });
         }
@@ -98,6 +100,7 @@ setPlanDispatch(((
       text: "VERDICT: READY",
       toolUses: [],
       ms: 1,
+      model: "gate-model",
       exitCode: 0,
     });
   }
@@ -181,6 +184,26 @@ const DESCRIPTOR = "add a start_plan_driver latency probe in extension/src/plan-
     (result.timings ?? []).every((t) => typeof t.ms === "number" && t.ms >= 0),
     "timings: every phase carries a non-negative ms",
   );
+  const rows = result.childDurations ?? [];
+  assert(rows.length === seen.length, `child timings: one row per dispatch (${rows.length}/${seen.length})`);
+  assert(
+    rows.every((row) => typeof row.durationMs === "number" && Number.isFinite(row.durationMs) && row.durationMs >= 0),
+    "child timings: every row has a non-negative finite durationMs",
+  );
+  assert(rows.some((row) => row.name === "plan-duplicate-risk"), "child timings: duplicate-risk row");
+  for (const angle of anglePromptsFor("feature", DESCRIPTOR, [], [])) {
+    assert(rows.some((row) => row.name === angle.name), `child timings: full angle name ${angle.name}`);
+  }
+  assert(rows.some((row) => row.kind === "gap-gate"), "child timings: gap-gate row");
+  assert(
+    rows.some((row) => row.name === "plan-duplicate-risk" && row.model === "duplicate-model") &&
+      rows.some((row) => row.kind === "gap-gate" && row.model === "gate-model"),
+    "child timings: reported model ids are carried",
+  );
+  assert(
+    rows.filter((row) => row.kind === "investigation" && row.name !== "plan-duplicate-risk").every((row) => row.model === undefined),
+    "child timings: unreported angle models stay absent",
+  );
 }
 
 {
@@ -202,6 +225,11 @@ const DESCRIPTOR = "add a start_plan_driver latency probe in extension/src/plan-
   assert(
     /re-run start_plan_driver with a context param acknowledging/.test(r.spec),
     "...and whose spec text names the recovery path (acknowledge via context)",
+  );
+  assert(
+    (r.childDurations?.length ?? 0) === seen.length &&
+      r.childDurations?.every((row) => typeof row.durationMs === "number" && row.durationMs >= 0),
+    "HIGH halt: investigation rows already earned are retained",
   );
 }
 

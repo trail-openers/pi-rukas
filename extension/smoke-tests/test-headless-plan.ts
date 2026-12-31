@@ -46,8 +46,56 @@ function reset(dup = DUP_NONE) {
   assert(r.doc.status === "dry-run" && r.doc.mode === "dry-run", "dry run: status and mode");
   assert(typeof r.doc.spec === "string" && (r.doc.spec as string).length > 0, "dry run: spec");
   assert(r.doc.filed === false && r.doc.url === undefined, "dry run: not filed, no url");
+  const rows = r.doc.childDurations as
+    | { name: string; kind: string; durationMs?: unknown; model?: unknown }[]
+    | undefined;
+  assert(
+    Array.isArray(rows) && rows.length > 0 && rows.every((row) => typeof row.durationMs === "number" && Number.isFinite(row.durationMs) && row.durationMs >= 0),
+    "dry run: childDurations carries finite durations",
+  );
+  assert(rows?.every((row) => row.model === undefined), "dry run: absent models are not defaulted");
+  assert(
+    rows?.some((row) => row.name === "plan-duplicate-risk") &&
+      rows.some((row) => row.kind === "investigation" && row.name !== "plan-duplicate-risk") &&
+      rows.some((row) => row.kind === "gap-gate"),
+    "dry run: childDurations includes investigation and gate rows",
+  );
   assert(forgeStub.created.length === 0, "dry run: the forge was never called");
   assert(log.explore > 0, "dry run: the pipeline really ran (explore dispatched)");
+}
+
+{
+  reset();
+  installCountingDispatch(GAP_HIGH, DUP_NONE, "headless-model");
+  const r = await runVerb("plan", [DESC, "--dry-run", "--json"], await FILING_ROOT);
+  const rows = r.doc.childDurations as
+    | { durationMs?: unknown; model?: unknown }[]
+    | undefined;
+  assert(
+    r.violations.length === 0 &&
+      Array.isArray(rows) &&
+      rows.length > 0 &&
+      rows.every((row) => row.model === "headless-model"),
+    "dry run: reported model ids reach the headless document",
+  );
+}
+
+{
+  reset();
+  installCountingDispatch(["", ""]);
+  const r = await runVerb("plan", [DESC, "--dry-run", "--json"], await FILING_ROOT);
+  const rows = r.doc.childDurations as
+    | { kind: string; retry?: boolean; durationMs?: unknown }[]
+    | undefined;
+  const rounds = rows?.filter((row) => row.kind === "gap-gate") ?? [];
+  assert(
+    r.violations.length === 0 &&
+      rounds.length === 2 &&
+      rounds[0]?.retry !== true &&
+      rounds[1]?.retry === true &&
+      rounds.every((row) => typeof row.durationMs === "number" && row.durationMs >= 0),
+    "dry run: strict retry has a separate duration row in the headless document",
+  );
 }
 
 {

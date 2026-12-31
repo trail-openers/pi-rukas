@@ -1,11 +1,3 @@
-import { cancelledResult } from "./plan-driver-cancel.ts";
-import { correctiveRedraftHalt } from "./plan-driver-phases.ts";
-import type { CorrectiveRedraftCtx } from "./plan-driver-redraft.ts";
-import type { PlanDispatchFn } from "./plan-driver-seams.ts";
-import { getPlanRedraftOverride } from "./plan-driver-seams.ts";
-import { settledGapsSection } from "./plan-gap-disclosure.ts";
-import type { GapGateLoopResult } from "./plan-gaps.ts";
-import { runGapGateLoop } from "./plan-gaps.ts";
 /**
  * plan-driver-gate — the Phase-4 wiring: the arguments `runGapGateLoop` is
  * called with, extracted from plan-driver.ts at the AGENTS.md §12 size cap.
@@ -17,6 +9,15 @@ import { runGapGateLoop } from "./plan-gaps.ts";
  * the three together means a change to how the gate is driven touches one file
  * rather than reaching into the middle of the orchestrator's body.
  */
+import type { PlanChildDuration } from "./plan-child-timing.ts";
+import { cancelledResult } from "./plan-driver-cancel.ts";
+import { correctiveRedraftHalt } from "./plan-driver-phases.ts";
+import type { CorrectiveRedraftCtx } from "./plan-driver-redraft.ts";
+import type { PlanDispatchFn } from "./plan-driver-seams.ts";
+import { getPlanRedraftOverride } from "./plan-driver-seams.ts";
+import { settledGapsSection } from "./plan-gap-disclosure.ts";
+import type { GapGateLoopResult } from "./plan-gaps.ts";
+import { runGapGateLoop } from "./plan-gaps.ts";
 import { gapGatePrompt, gapGateVerifyPrompt } from "./plan-gate-prompt.ts";
 import type { CarriedCritical } from "./plan-gate-prompt.ts";
 import { PLAN_DISPATCH_TIMEOUT_MS, PLAN_MARKER_CHILD_ARGS } from "./plan-investigate.ts";
@@ -59,6 +60,8 @@ export interface GateRunArgs {
   timed: <T>(phase: string, fn: () => Promise<T>) => Promise<T>;
   /** The corrective re-draft (plan-driver-redraft.ts) — mutates the draft in place. */
   correctiveRedraft: (blocking: PlanGap[], args: CorrectiveRedraftCtx) => void;
+  /** Observes every gate round, including a strict-format retry. */
+  onChildDuration?: (row: PlanChildDuration) => void;
 }
 
 /**
@@ -136,6 +139,7 @@ export async function runGate(args: GateRunArgs): Promise<GateRunResult> {
             ok: false,
             text: "",
             toolUses: [],
+            ms: 0,
             killCause: "abort" as const,
           });
         }
@@ -189,6 +193,7 @@ export async function runGate(args: GateRunArgs): Promise<GateRunResult> {
         }
       },
       args.signal,
+      args.onChildDuration,
     ),
   );
   if (redraftThrow) return { halted: true, error: redraftThrow.error };
@@ -234,6 +239,7 @@ export async function phase4GapGate(
     finishTimings: () => PlanPhaseTiming[];
     /** Angles that failed — disclosed on the re-draft halt, as the driver computes them. */
     failedAngles: { name: string; detail: string }[];
+    childDurations?: PlanChildDuration[];
   },
 ): Promise<Phase4Outcome> {
   const gate = await runGate(args);
@@ -245,6 +251,7 @@ export async function phase4GapGate(
         "gap-gate",
         args.priorContext,
         args.finishTimings(),
+        args.childDurations,
       ),
     };
   }
@@ -258,6 +265,7 @@ export async function phase4GapGate(
         failedAngles: args.failedAngles,
         error: gate.error,
         timings: args.finishTimings,
+        childDurations: args.childDurations,
       }),
     };
   }
