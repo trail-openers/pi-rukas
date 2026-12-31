@@ -95,6 +95,9 @@ export interface DriverContext extends DriverPublishContextFields {
       deck?: { cycleKey: string; label: string; deckLabel?: string }; // #838 — see dispatchCore
       timeoutMs?: number;
       childBoundMs?: number; // #1560 — the per-child run bound (spawn-child-bound.ts)
+      toolCallCap?: number;
+      maxToolCalls?: number;
+      toolCallCapGraceTurns?: number;
       /** #1024 — the cycle's abort, and whether the child leads its own group. */
       signal?: AbortSignal;
       processGroup?: boolean;

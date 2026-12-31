@@ -30,6 +30,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "@sinclair/typebox";
 import { getChildHandle, getOrchestratorActiveChild, isOrchestratorJob } from "./async-jobs.ts";
 import * as lifecycle from "./lifecycle-events.ts";
+import { noteSteer } from "./steer-reply-watch.ts";
 
 interface SteerDetails {
   jobId: string;
@@ -81,6 +82,8 @@ export type SteerSource =
   /** #799 — the slow-run watch's automatic steer (one per threshold
    * crossing; notice + steer, never a kill). */
   | "driver-slow-notice"
+  /** Caller-supplied tool-call ceiling's report demand. */
+  | "driver-tool-call-cap"
   /** #1560 — the per-child run bound's wrap-up steer (spawn-child-bound.ts). */
   | "driver-child-bound"
   /** #1827 — the reviewer skill re-read cap's steer: the child has opened its
@@ -152,6 +155,7 @@ export function steerChild(jobId: string, text: string, source: SteerSource): St
     } catch (err) {
       return { jobId, delivered: false, reason: (err as Error).message };
     }
+    noteSteer(active.stdin);
     lifecycle.emitSteered(jobId, `${jobId} → ${active.label}`, active.role, text, source);
     return { jobId, delivered: true, label: active.label };
   }
@@ -171,6 +175,7 @@ export function steerChild(jobId: string, text: string, source: SteerSource): St
   } catch (err) {
     return { jobId, delivered: false, reason: (err as Error).message };
   }
+  noteSteer(handle.stdin);
   lifecycle.emitSteered(jobId, handle.label, handle.role, text, source);
   return { jobId, delivered: true, label: handle.label };
 }

@@ -154,6 +154,7 @@ export const HEADLESS_INPUTS_A: readonly HostInput[] = [
   // not through `loadFenceConfig`, so a reviewer (no write root) and the
   // `PI_ENSEMBLE_WRITE_FENCE=0` case still get judged.
   dir("CHILD_TMP", null, "internal"),
+  str("CHILD_TOOL_CALL_CAP", null, "internal"),
   ms("CI_WATCH_TIMEOUT_MS", 1_800_000),
   flag("CLAIM_SCAN", true),
   flag("COMMENT_RETENTION", true),

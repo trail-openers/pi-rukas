@@ -139,6 +139,7 @@ async function spawnSpecialistInner(
     role: spec.role,
     cwd,
     workCycleTrust: opts.workCycleTrust,
+    toolCallCap: opts.toolCallCap ?? opts.maxToolCalls,
   });
   const { subagentGuardEnabled, broker } = permissions;
   // #2160 — wait for the forge-read bind before the env is built. A bind
@@ -146,7 +147,6 @@ async function spawnSpecialistInner(
   // cannot fail the dispatch; what it prevents is publishing a socket path the
   // parent never bound, which the child would read as a working forge surface.
   await permissions.ready;
-
   // #926 — the argv names CHILD_GUARDS_PATH, so verify it BEFORE building the
   // args: a missing companion must be a named dispatch failure, never a child
   // without the mode-independent guards.
@@ -338,7 +338,7 @@ async function spawnSpecialistInner(
       onProgress: opts.onProgress,
       // #2644 — `stallLever` adds this stream's own two facts to the armed window.
       ...(stallLever(opts, childProgress, inFlightTools) ?? {}),
-      onRawEvent: opts.onRawEvent,
+      onRawEvent: reviewSupervisors.supervisors.observeEarly,
       onAgentEnd: (parsed) => {
         lastAgentEnd = parsed;
         if (!willRetryAfter(parsed)) prompt.complete();
@@ -351,11 +351,11 @@ async function spawnSpecialistInner(
     }),
     onLine: (res) => {
       if (res.assistantMessageEnd) lastAssistantMessageEnd = res.assistantMessageEnd;
-      // #1827 / #2943 — the reviewers' supervisors see every non-echo line, driven
-      // from this ONE hook because it is the only place a parsed event is seen exactly
-      // once. The guard is inside the pump, which is the only caller of the handler; a
-      // bound that throws never costs the child its event stream.
-      reviewSupervisors.supervisors.observe(res.parsed);
+      // #1827 / #2943 — late reviewer supervisors see every non-echo line here.
+      // Generic bounds already saw the parsed event in the raw hook, before
+      // progress-driven steers; the pump guards both observer paths so a throw
+      // cannot cost the child its event stream.
+      reviewSupervisors.supervisors.observeLate(res.parsed);
     },
   });
   attachStderrTail(child.stderr, appendStderr);

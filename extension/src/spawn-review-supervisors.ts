@@ -1,6 +1,6 @@
 /**
- * spawn-review-supervisors — the three supervisors one reviewer child carries,
- * wired to the seams a spawn owns (#1827, #2943).
+ * spawn-review-supervisors — the supervisors one child carries, wired to the
+ * seams a spawn owns (#1827, #2943, and the generic child bounds).
  *
  * `spawn-review-bounds.ts` owns the two #1827 bounds and `spawn-repeat-bound.ts`
  * owns the #2943 one; this file only hands them the same child, the same steer
@@ -10,12 +10,15 @@
  * the whole of their wiring — splitting them along the child they supervise is
  * the seam, not a new abstraction: each module still answers to its own file.
  *
+ * The generic tool-call cap and two-promise steer bound ride the same seam for
+ * every spawn; the reviewer-only bounds remain role-gated inside their modules.
+ *
  * Three orderings here are load-bearing and belong to the CALLER, not these
  * modules, so the spawn cannot get them wrong while reading its own file:
  *
- *   - both supervisors are driven from the pump's ONE per-line hook
- *     (`attachStdoutLinePump`), which is the only place a parsed event is seen
- *     exactly once; and
+ *   - generic bounds observe the raw event before progress callbacks can send
+ *     an advisory steer; reviewer bounds observe the pump's late hook, so the
+ *     turn that triggered a steer is never counted as its reply; and
  *   - neither ever sets `killCause` for a bound that ENDED the child with
  *     evidence kept — the re-read cap does, the post-verdict stop and the repeat
  *     bound deliberately do not (see `DispatchResult.boundedPartial`,
@@ -26,6 +29,7 @@
 import type { ChildProcess } from "node:child_process";
 import type { PiJsonEvent, SpawnOptions } from "./pi-event-shapes.ts";
 import { isBoundedReviewerSeat } from "./review-bounds.ts";
+import { wireChildBounds } from "./spawn-child-bounds.ts";
 import type { RepeatBound } from "./spawn-repeat-bound.ts";
 import { applyRunBoundPartial, wireRepeatBound } from "./spawn-repeat-bound.ts";
 import type { ReviewBoundWiring } from "./spawn-review-bounds.ts";
@@ -37,7 +41,11 @@ export interface ReviewSupervisors {
    *  the pump calls it on the hot stdout path, where an escaping throw costs the
    *  child its whole event stream. */
   observe(event: PiJsonEvent | null): void;
-  /** Fold both supervisors' decisions into the result, after the attribution
+  /** Observe before progress callbacks can send an advisory steer. */
+  observeEarly(event: PiJsonEvent): void;
+  /** Observe the remaining supervisors after the line handler has run. */
+  observeLate(event: PiJsonEvent | null): void;
+  /** Fold all supervisors' decisions into the result, after the attribution
    *  passes. Each is a no-op when its bound never acted on this child. */
   apply(result: DispatchResult, appendStderr: (s: string) => void, warn: (s: string) => void): void;
 }
@@ -53,7 +61,17 @@ export interface ReviewSupervisors {
 export function wireReviewSupervisors(deps: {
   child: ChildProcess;
   role: string;
-  opts: Pick<SpawnOptions, "reviewSkillPath" | "onSteer" | "verdictStop" | "reviewerSeat">;
+  opts: Pick<
+    SpawnOptions,
+    | "reviewSkillPath"
+    | "onSteer"
+    | "verdictStop"
+    | "reviewerSeat"
+    | "toolCallCap"
+    | "maxToolCalls"
+    | "toolCallCapGraceTurns"
+    | "onRawEvent"
+  >;
   /** The prompt's `agent_end` arrived — the seam the post-verdict stop closes stdin through. */
   completePrompt: () => void;
   /** Arm the one-way flag: this child's end is now decided, advisories stand down. */
@@ -83,6 +101,14 @@ export function wireReviewSupervisors(deps: {
     willRetry: deps.willRetry,
     exited: deps.exited,
   });
+  const childBounds = wireChildBounds({
+    child: deps.child,
+    opts: deps.opts,
+    armBound: deps.armBound,
+    boundArmed: deps.boundArmed,
+    reported: deps.reported,
+    exited: deps.exited,
+  });
   const repeatBound: RepeatBound = wireRepeatBound({
     child: deps.child,
     role: deps.role,
@@ -101,19 +127,31 @@ export function wireReviewSupervisors(deps: {
     boundMs: deps.boundMs,
     exited: deps.exited,
   });
+  const observeEarly = (event: PiJsonEvent): void => {
+    childBounds.observe(event);
+    deps.opts.onRawEvent?.(event);
+  };
+  const observeLate = (event: PiJsonEvent | null): void => {
+    reviewBounds.observe(event);
+    // The repeat bound reads the PARSED event, not just the assistant turn: it
+    // has to see the tool traffic between the repeated messages to know the
+    // child was working rather than hung.
+    if (event !== null) repeatBound.observe(event);
+  };
   return {
     reviewBounds,
     supervisors: {
       observe: (event) => {
         reviewBounds.observe(event);
-        // The repeat bound reads the PARSED event, not just the assistant turn: it
-        // has to see the tool traffic between the repeated messages to know the
-        // child was working rather than hung.
         if (event !== null) repeatBound.observe(event);
+        if (event !== null) childBounds.observe(event);
       },
+      observeEarly,
+      observeLate,
       apply: (result, appendStderr, warn) => {
         reviewBounds.apply(result, appendStderr, warn);
         repeatBound.apply(result, appendStderr);
+        childBounds.apply(result, appendStderr);
         // #2943 AC2 — a reviewer a RUN bound ended keeps the findings it had
         // already reported, and the result has to say which bound, at what cost.
         // Runs last: `capKillAttribution` and `applyChildBound` have stamped the
@@ -123,6 +161,7 @@ export function wireReviewSupervisors(deps: {
           ...(deps.opts.reviewerSeat === undefined ? {} : { reviewerSeat: deps.opts.reviewerSeat }),
           usage: deps.usage,
         });
+        childBounds.stop();
       },
     },
   };

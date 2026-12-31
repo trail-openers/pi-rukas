@@ -28,6 +28,7 @@ export const HEADLESS_INPUTS_D: readonly HostInput[] = [
   dir("SKILLS_DIR", "<package>/skill"),
   flag("SLOW_NOTICE", true),
   ms("SLOW_NOTICE_MS", 1_200_000),
+  int("SLOW_NOTICE_NO_TOOL_TURNS", 30, "cycle", { unit: "turns" }),
   int("SLOW_NOTICE_TOKENS", 20_000_000, "cycle", { unit: "tokens" }),
   int("SLOW_NOTICE_TURNS", 150, "cycle", { unit: "turns" }),
   flag("SMOKE", true),

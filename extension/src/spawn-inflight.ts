@@ -228,6 +228,12 @@ export function createStdoutLineHandler(opts: {
       appendStderr(`${trimmed}\n`);
       return { kind, agentEnd: null, assistantMessageEnd: null, parsed: null };
     }
+    // #839 — raw-event observer for the dispatch deck's live view. Fires
+    // for EVERY parsed child event; the observer (dispatch-deck-live.ts)
+    // keeps only assistant message_end blocks and toolResult messages.
+    // This runs BEFORE progress callbacks: a slow-run or cap steer sent by
+    // those callbacks must not count this already-received turn as its reply.
+    onRawEvent?.(parsed);
     // Stream into the running state. ingestEvent returns true only when an
     // assistant turn completed (the right cadence to surface to the user).
     // #543 F1 — pass the full block list to the loop detector (ops-role
@@ -263,10 +269,6 @@ export function createStdoutLineHandler(opts: {
       budgetProgress.onAssistantTurn(runningState.turns, Date.now(), runningState.totalTokens);
       onProgress?.({ ...runningState, usage: { ...runningState.usage } });
     }
-    // #839 — raw-event observer for the dispatch deck's live view. Fires
-    // for EVERY parsed child event; the observer (dispatch-deck-live.ts)
-    // keeps only assistant message_end blocks and toolResult messages.
-    onRawEvent?.(parsed);
     // #951 — advance the in-flight tool state (toolCall opens, toolResult
     // closes). Runs on the SAME hot path where lastActivityAt resets, so the
     // watchdog's poll below sees the current set at every tick.

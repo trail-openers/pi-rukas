@@ -33,6 +33,7 @@ import {
   MAX_TURNS_LIMIT,
   maxMinutesLimit,
   parseMaxMinutes,
+  parseMaxToolCalls,
   parseMaxTurns,
 } from "../src/dispatch-budget-params.ts";
 import { registerDispatchTools } from "../src/dispatch.ts";
@@ -81,6 +82,9 @@ const SRC = join(import.meta.dirname, "..", "src");
     ["maxMinutes", 0, parseMaxMinutes],
     ["maxMinutes", -1, parseMaxMinutes],
     ["maxMinutes", "60", parseMaxMinutes],
+    ["maxToolCalls", 0, parseMaxToolCalls],
+    ["maxToolCalls", 1.5, parseMaxToolCalls],
+    ["maxToolCalls", "2", parseMaxToolCalls],
   ];
   for (const [name, value, parse] of refused) {
     let message = "";
@@ -159,17 +163,26 @@ const SRC = join(import.meta.dirname, "..", "src");
     return specs?.items?.properties ?? props;
   };
   for (const name of ["dispatch_specialist", "dispatch_parallel"]) {
-    const { maxTurns, maxMinutes } = specProps(name) as Record<string, Record<string, unknown>>;
+    const { maxTurns, maxMinutes, maxToolCalls } = specProps(name) as Record<
+      string,
+      Record<string, unknown>
+    >;
     eq(
       [maxTurns?.type, maxTurns?.minimum, maxTurns?.maximum, maxMinutes?.type, maxMinutes?.minimum],
       ["integer", 1, MAX_TURNS_LIMIT, "integer", 1],
       `${name}'s schema bounds both levers`,
+    );
+    eq(
+      [maxToolCalls?.type, maxToolCalls?.minimum],
+      ["integer", 1],
+      `${name}'s schema exposes the tool-call cap`,
     );
   }
   const ok = { role: "explore", prompt: "read one file", cwd: "/repo" };
   for (const [key, value] of [
     ["maxTurns", MAX_TURNS_LIMIT + 1],
     ["maxMinutes", 1.5],
+    ["maxToolCalls", 0],
   ] as const) {
     const single = await refusal("dispatch_specialist", { ...ok, [key]: value });
     assert(
@@ -192,14 +205,17 @@ const SRC = join(import.meta.dirname, "..", "src");
 // the failure this whole guard exists for.
 {
   const dispatch = readFileSync(join(SRC, "dispatch.ts"), "utf8");
+  const budgetParams = readFileSync(join(SRC, "dispatch-budget-params.ts"), "utf8");
   const armSites = dispatch.split("budgetArms(").length - 1;
   assert(
-    armSites >= 3,
-    `both tools validate every spec before anything spawns (${String(armSites)} budgetArms sites: the shared parser plus one per tool)`,
+    armSites >= 2 && /export function budgetArms/.test(budgetParams),
+    `both tools validate every spec before anything spawns (${String(armSites)} call sites plus the shared parser)`,
   );
   assert(
-    /\{ budgetTurns: turns \}/.test(dispatch) && /\{ childBoundMs: boundMs \}/.test(dispatch),
-    "the PARSED values are what reach the spawn (childBoundMs ends a child, budgetTurns is the denominator)",
+    /\{ budgetTurns: turns \}/.test(budgetParams) &&
+      /\{ childBoundMs: boundMs \}/.test(budgetParams) &&
+      /\{ toolCallCap \}/.test(budgetParams),
+    "the PARSED values are what reach the spawn (childBoundMs ends a child, budgetTurns is the denominator, toolCallCap is enforced)",
   );
   assert(
     /MAX_TURNS_DESCRIPTION/.test(dispatch) && /MAX_MINUTES_DESCRIPTION/.test(dispatch),
@@ -218,9 +234,11 @@ const SRC = join(import.meta.dirname, "..", "src");
     /ENDED/.test(MAX_MINUTES_DESCRIPTION) && /steered/i.test(MAX_MINUTES_DESCRIPTION),
     "maxMinutes' description says steered first, then ended at the bound",
   );
-  const budgetArms = dispatch.slice(dispatch.indexOf("function budgetArms"));
+  const budgetArms = budgetParams.slice(budgetParams.indexOf("export function budgetArms"));
   assert(
-    /if \(turns === undefined && boundMs === undefined\) return \{\}/.test(budgetArms),
+    /if \(turns === undefined && boundMs === undefined && toolCallCap === undefined\) return \{\}/.test(
+      budgetArms,
+    ),
     "no bound at all arms nothing — a plain dispatch is unchanged by this feature",
   );
 }
