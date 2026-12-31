@@ -104,6 +104,11 @@ function recordOf(raw: unknown): DirectVerifyRecord | "unreadable" | undefined {
   return directVerifyProblem(saved) === undefined ? buildDirectVerify(saved) : "unreadable";
 }
 
+/** A red gate beside proven findings is work for the same repair, whose new head is gated and reviewed again. */
+export const isRepairable = (causes: readonly string[]): boolean =>
+  causes.includes("finding-remaining") &&
+  causes.every((c) => c === "finding-remaining" || c === "gate-red");
+
 /**
  * The `review` step: the proof review of a run the reader covers (a delivered direct head, or an
  * adopted one — #3041), which carries the shadow certificate. A run the proof review does not
@@ -125,9 +130,7 @@ export async function certifiedReview(ctx: HandlerCtx, deps: ReviewDeps): Promis
   }
   const causes = directCertificate.causes;
   const blocking =
-    leanDirectLandEnabled() && causes.length === 1 && causes[0] === "finding-remaining"
-      ? blockingOf(facts.judged ?? [])
-      : [];
+    leanDirectLandEnabled() && isRepairable(causes) ? blockingOf(facts.judged ?? []) : [];
   const rows = proofBlockingRows(blocking, facts.checks ?? new Map());
   const out: Outcome = {
     ...proof,

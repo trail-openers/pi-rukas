@@ -20,6 +20,7 @@
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { execp } from "../../src/exec.ts";
+import type { DirectStepDeps } from "../../src/lean-direct-step.ts";
 import { loadWorkConfig } from "../../src/lean/config.ts";
 import { loadRun } from "../../src/lean/state.ts";
 import { withEnv } from "./env-scope.ts";
@@ -94,6 +95,9 @@ export async function gate(
     /** The fix round's child: what it leaves on the tree, or how it died. Absent is one child only —
      *  the row that asks what no round bought. */
     fixTurn?: ChildTurn;
+    /** The ticket reviewers, and the turns their fix and the round after it take. */
+    ticketReview?: DirectStepDeps["review"];
+    moreTurns?: ChildTurn[];
     /** The attempt child's turn, when the row's point is what the FIRST child left — an edit of a
      *  tracked file, or a child cut at its bound with its bytes still uncommitted. Absent is the
      *  rig's default write. */
@@ -205,9 +209,12 @@ export async function gate(
         answered.ids !== true &&
         argv !== undefined &&
         !WHOLE_SUITE(argv);
+      const headAsks = seen.filter((l) => l === "roster@head").length;
+      const headRoster =
+        (headAsks > 1 ? opts.after?.["roster@head"] : undefined) ?? answers["roster@head"];
       const cases = askedFiles
-        ? [...(answers["roster@head"]?.failing ?? []), ...reported]
-        : ["a", "b", ...((rerun && answers["roster@head"]?.failing) || []), ...reported];
+        ? [...(headRoster?.failing ?? []), ...reported]
+        : ["a", "b", ...((rerun && headRoster?.failing) || []), ...reported];
       const names = [...new Set(cases)];
       const caseOf = (n: string): [string, string] => {
         const cut = n.lastIndexOf("::");
@@ -262,10 +269,12 @@ export async function gate(
           opts.turn ?? { writes: SOURCE_WRITE },
           {},
           ...(opts.fixTurn === undefined ? [] : [opts.fixTurn]),
+          ...(opts.moreTurns ?? []),
         ],
         // `t.py` is the file of the standing cases, `t::a` and `t::b`.
         baseFiles: { [FAILING_FILE]: "\n", "t.py": "\n", ...opts.baseFiles },
         directFirst: true,
+        ...(opts.ticketReview === undefined ? {} : { ticketReview: opts.ticketReview }),
         ...(opts.buildAttempts === undefined ? {} : { buildAttempts: opts.buildAttempts }),
         telemetryGate: {
           verify: {
