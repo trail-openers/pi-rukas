@@ -10,6 +10,8 @@
 import path from "node:path";
 import { validateTestDir } from "./config-test-location.ts";
 import { leanFullTierOperandEnabled } from "./full-tier-operand-switch.ts";
+import { renderRosterCommand } from "./verify-roster-command.ts";
+import type { VerifyRosterConfig } from "./verify-types.ts";
 
 const REPORT = "{report}";
 const TREE = "{dir}";
@@ -116,4 +118,17 @@ export function fullTierSatisfiedBy(
     (tier.length - kept === runner.length &&
       tier.slice(0, runner.length).every((w, i) => w === runner[i]))
   );
+}
+
+/**
+ * Is the tier's text the very command the roster runs? A tier written as the roster is, placeholders
+ * included, is, unless it holds a character the shell that runs a tier may read and the roster's plain argv
+ * does not (`*`, `(`, `{a,b}`).
+ */
+export function isRosterCommand(tier: string, verify: VerifyRosterConfig, wt: string): boolean {
+  const text = tier.trim();
+  if (text === verify.roster?.trim() && /^(?:[\w ./:=@%+-]|\{dir\}|\{report\})+$/.test(text))
+    return true;
+  const ran = renderRosterCommand(verify, wt);
+  return "bin" in ran && text.split(/\s+/).join(" ") === [ran.bin, ...ran.args].join(" ");
 }

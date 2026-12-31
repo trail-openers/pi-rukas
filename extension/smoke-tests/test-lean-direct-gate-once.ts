@@ -90,6 +90,20 @@ const { assert, failures } = makeAssert();
   }
 }
 
+// A red roster is the red of a `full` that is the same command: it is not run at both commits again.
+{
+  const roster = "pytest -q --junitxml {report} {dir}";
+  const red = { "roster@head": { code: 1, failing: [FAILING_ID] }, "roster@base": { failing: [] } };
+  const r = await gate(red, { verify: { roster, full: roster } });
+  checkRow(assert, "red, same command", r, "red", "roster@head roster@base fast@head", false);
+  // The base never ran this test, so no broken test is named: the tier's words buy the fix round.
+  const tier = r.reloaded.tierRed as { name?: string; reason?: string } | undefined;
+  assert(
+    r.verify.newlyFailing === undefined && tier?.name === "full" && !!tier.reason?.includes(FAILING_ID),
+    `(red, same command) the fix round still gets the red's words (${JSON.stringify(tier)})`,
+  );
+}
+
 // A red has to repeat: a test that fails once and passes at the same head was upset by the host.
 {
   const red = { "roster@head": { code: 1, failing: [FAILING_ID] }, "roster@base": { failing: [] } };

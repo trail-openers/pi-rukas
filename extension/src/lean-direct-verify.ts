@@ -54,9 +54,9 @@ import { tierTimeoutMs } from "./lean/tier-minutes.ts";
 import { confirmTierRedFrom, probeTierAtBase } from "./lean/verify-baseline.ts";
 import type { VerifyDeps } from "./lean/verify-deps.ts";
 import { commandsFailedAsExecuted, specCriteriaFor } from "./lean/verify-reads.ts";
-import { renderRosterCommand } from "./lean/verify-roster-command.ts";
 import { buildProjectRoster } from "./lean/verify-roster.ts";
 import { canaryFailure, runTier, tiersOf } from "./lean/verify-steps.ts";
+import { isRosterCommand } from "./lean/verify-suite-command.ts";
 import { tierRunStream } from "./lean/verify-tier-rerun.ts";
 import { VerifyInfraError } from "./lean/verify-types.ts";
 import { trace } from "./trace.ts";
@@ -319,19 +319,18 @@ export async function directVerifyOutcome(
     else legs.push(refused("project roster", built.reason));
   }
 
+  const rosterRed = legs.flatMap((l) => (l.kind === "judged" ? [l.reason] : []))[0];
   for (const [name, cmd] of tiers) {
     // Only a green roster run answers for `full`. Failures equal to the base's do not: the
     // roster covers the whole tree and `full` may name one directory of it, so the two can differ.
     if (name === "full" && roster?.fullSatisfied === true) {
-      // A `full` written as the roster is, placeholders included, is the same command, unless it holds a
-      // character the shell that runs `full` may read and the roster's plain argv does not (`*`, `(`, `{a,b}`).
-      const written =
-        cmd.trim() === config.verify.roster?.trim() &&
-        /^(?:[\w ./:=@%+-]|\{dir\}|\{report\})+$/.test(cmd.trim());
-      fullSatisfiedBy =
-        written || sameCommand(cmd, renderRosterCommand(config.verify, wt))
-          ? "identical"
-          : "covering";
+      fullSatisfiedBy = isRosterCommand(cmd, config.verify, wt) ? "identical" : "covering";
+      continue;
+    }
+    // A red roster already is this command's red, and its words are what the fix round is briefed with:
+    // running it at both commits again would say it twice.
+    if (name === "full" && rosterRed !== undefined && isRosterCommand(cmd, config.verify, wt)) {
+      tierRed ??= { name, reason: rosterRed };
       continue;
     }
     if (left() <= 0) {
@@ -459,11 +458,6 @@ export async function directVerifyOutcome(
 function verdictOf(legs: Leg[]): DirectVerify["verdict"] {
   if (legs.some((l) => l.kind === "judged")) return "red";
   return legs.some((l) => l.kind === "refused") ? "unknown" : "green";
-}
-
-/** Are the tier's words exactly the argv the roster ran? */
-function sameCommand(tier: string, ran: ReturnType<typeof renderRosterCommand>): boolean {
-  return "bin" in ran && tier.trim().split(/\s+/).join(" ") === [ran.bin, ...ran.args].join(" ");
 }
 
 /** What the reason says, first so no clip cuts it, when `verify.full` was not run. */
