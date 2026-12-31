@@ -46,7 +46,8 @@ export interface AssistantResponse {
 
 function responseFromMessage(message: PiMessage | undefined): AssistantResponse | undefined {
   if (message?.role !== "assistant") return undefined;
-  if (message.stopReason === "error" || message.stopReason === "aborted") return undefined;
+  // A forced stop can leave the only substantive findings in its final
+  // assistant message. Keep that text available for partial-report restoration.
   const content = Array.isArray(message.content) ? message.content : [];
   const text = content
     .filter((block) => block.type === "text" && typeof block.text === "string")

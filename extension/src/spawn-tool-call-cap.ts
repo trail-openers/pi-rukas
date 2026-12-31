@@ -88,10 +88,12 @@ export function createToolCallCapSupervisor(opts: {
       if (event.type !== "message_end" || !response) return;
       if (
         capTurn !== undefined &&
+        state.turns > capTurn &&
+        state.turns - capTurn >= grace &&
+        reportTurn === undefined &&
         !response.hasToolCall &&
         response.text.trim() !== "" &&
-        !isPromiseOnlyReport(response.text) &&
-        reportTurn !== state.turns
+        !isPromiseOnlyReport(response.text)
       ) {
         reportTurn = state.turns;
         return;

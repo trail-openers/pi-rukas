@@ -306,5 +306,34 @@ assert(!isPromiseOnlyReport("I'll write the report now and continue"), "a contin
   clearSteerResponsesForTesting();
 }
 
+// An aborted final assistant message is still a source of partial findings.
+{
+  clearSteerResponsesForTesting();
+  childHandles.set("aborted-partial", {
+    stdin: { write: () => true } as never,
+    label: "explore",
+    role: "explore",
+    kill: () => undefined,
+  });
+  observeSteerResponse("aborted-partial", assistant(""));
+  steerChild("aborted-partial", "report now", "pm-tool");
+  observeSteerResponse("aborted-partial", {
+    type: "message_end",
+    message: {
+      role: "assistant",
+      stopReason: "aborted",
+      content: [{ type: "text", text: "aborted steer findings" }],
+    },
+  });
+  const result = { text: "writing the report now" } as DispatchResult;
+  restorePartialReport("aborted-partial", result);
+  assert(
+    result.text === "aborted steer findings",
+    "an aborted steer response preserves partial output",
+  );
+  childHandles.delete("aborted-partial");
+  clearSteerResponsesForTesting();
+}
+
 console.log(`\nexit ${exit}`);
 process.exit(exit);

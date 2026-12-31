@@ -78,6 +78,76 @@ assert(result.killCause === "tool-call-cap", "the cap gets a distinct kill cause
 assert(result.text === "partial findings", "a promise-only fallback does not erase partial output");
 supervisor.observe({ type: "agent_end", messages: [] }, state);
 
+// Repeated substantive turns get only the single grace-boundary pass.
+{
+  const repeatedChild = new EventEmitter() as ChildProcess & { kills: string[] };
+  repeatedChild.kills = [];
+  repeatedChild.kill = (signal?: string) => {
+    repeatedChild.kills.push(signal ?? "SIGTERM");
+    return true;
+  };
+  const repeated = createToolCallCapSupervisor({
+    cap: 1,
+    graceTurns: 1,
+    child: repeatedChild,
+    onSteer: () => true,
+  });
+  const repeatedState = emptyRunningState("explore");
+  repeatedState.turns = 1;
+  repeatedState.toolUses = 1;
+  repeatedState.usage.toolCalls = 1;
+  repeated.observe(assistant("partial findings", 1), repeatedState);
+  repeatedState.turns = 2;
+  repeated.observe(assistant("final findings"), repeatedState);
+  assert(repeatedChild.kills.length === 0, "the grace-boundary report gets its one pass");
+  repeatedState.turns = 3;
+  repeated.observe(assistant("more findings"), repeatedState);
+  assert(repeatedChild.kills.length === 1, "a later substantive turn cannot bypass the cap kill");
+  repeatedState.turns = 4;
+  repeated.observe(assistant("still working"), repeatedState);
+  assert(repeatedChild.kills.length === 1, "the cap kill remains latched");
+}
+
+// An aborted final message still carries the only substantive partial report.
+{
+  const abortedChild = new EventEmitter() as ChildProcess & { kills: string[] };
+  abortedChild.kills = [];
+  abortedChild.kill = () => true;
+  const aborted = createToolCallCapSupervisor({
+    cap: 1,
+    graceTurns: 10,
+    child: abortedChild,
+    onSteer: () => true,
+  });
+  const abortedState = emptyRunningState("explore");
+  abortedState.turns = 1;
+  abortedState.toolUses = 1;
+  abortedState.usage.toolCalls = 1;
+  aborted.observe(assistant("", 1), abortedState);
+  abortedState.turns = 2;
+  aborted.observe(
+    {
+      type: "message_end",
+      message: {
+        role: "assistant",
+        stopReason: "aborted",
+        content: [{ type: "text", text: "aborted findings" }],
+      },
+    },
+    abortedState,
+  );
+  const abortedResult: DispatchResult = {
+    role: "explore",
+    ok: false,
+    text: "writing the report now",
+    toolUses: [],
+    ms: 1,
+    exitCode: 143,
+  };
+  aborted.apply(abortedResult, () => undefined);
+  assert(abortedResult.text === "aborted findings", "an aborted message preserves partial output");
+}
+
 // A failed registry delivery must not skip the report instruction entirely.
 const fallbackSteers: string[] = [];
 const fallbackState = emptyRunningState("explore");

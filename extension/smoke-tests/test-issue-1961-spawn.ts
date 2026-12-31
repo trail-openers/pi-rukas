@@ -142,6 +142,57 @@ try {
   const result: DispatchResult = await bounded(completion);
   assert(result.text === "partial findings", "the stopped child retains its partial output");
   assert(inbox.some((text) => text.includes("partial findings")), "the partial report is delivered");
+
+  // The cap's own steer must not be answered by the event that triggered it.
+  installStub("cap");
+  clearJobsForTesting();
+  clearSlowWatchesForTesting();
+  let capTurns = 0;
+  let markCapTurn2 = (): void => undefined;
+  const capTurn2 = new Promise<void>((resolve) => {
+    markCapTurn2 = resolve;
+  });
+  const cappedJob = startJob(
+    { sendUserMessage: () => undefined },
+    {
+      label: "explore",
+      role: "explore",
+      skipDeck: true,
+      work: (signal, hooks) =>
+        spawnSpecialist(
+          { role: "explore", prompt: "audit" },
+          {
+            signal,
+            processGroup: true,
+            timeoutMs: 5_000,
+            toolCallCap: 2,
+            toolCallCapGraceTurns: 10,
+            onSteer: (message, source) => steerChild(hooks.jobId, message, source).delivered,
+            onProgress: (state) => {
+              capTurns = state.turns;
+              hooks.onProgress(state);
+              if (capTurns >= 2) markCapTurn2();
+            },
+            onRawEvent: hooks.onRawEvent,
+            onStdin: hooks.onStdin,
+          },
+        ),
+    },
+  );
+  await bounded(capTurn2);
+  assert(
+    steerChild(cappedJob.jobId, "report now", "pm-tool").delivered,
+    "the second real steer is delivered after the cap's automatic steer",
+  );
+  const cappedResult: DispatchResult = await bounded(cappedJob.completion);
+  assert(
+    cappedResult.killCause === "abort",
+    "two promise-only answers to real steers stop the child",
+  );
+  assert(
+    cappedResult.text === "partial findings",
+    "the cap-triggered steer preserves partial output",
+  );
 } finally {
   clearJobsForTesting();
   clearSlowWatchesForTesting();
