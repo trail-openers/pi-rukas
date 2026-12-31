@@ -12,7 +12,8 @@
  * The file list is untrusted repo content read by the PM model: it is rendered
  * behind an explicit UNTRUSTED_NAMES_MARKER, JSON-quoted, and stripped of
  * control, bidi/zero-width format and line/paragraph-separator characters.
- * Branch and ref names in the unpushed clause use the same quoting and stripping.
+ * Branch and ref names in the unpushed clause use the same quoting and stripping,
+ * and the clause is rendered behind UNTRUSTED_NAMES_MARKER.
  */
 import { execFile } from "node:child_process";
 import { realpathSync } from "node:fs";
@@ -69,8 +70,11 @@ class Unverified extends Error {
 
 /** Quote untrusted repo text without allowing it to forge report lines. */
 function quoteName(value: string, maxBytes = Number.POSITIVE_INFINITY): string {
-  // Zl/Zp (U+2028/U+2029) are line separators to line-oriented readers; git does not C-quote them.
-  const printable = value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "");
+  // Zl/Zp are line separators; other Zs characters include NBSP, which can disguise
+  // instruction-like branch names. Keep ASCII spaces in filenames, but strip Unicode ones.
+  const printable = value
+    .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "")
+    .replace(/\p{Zs}/gu, (char) => (char === " " ? char : ""));
   const chars = Array.from(printable).slice(0, MAX_PATH_CHARS);
   let quoted = JSON.stringify(chars.join(""));
   while (Buffer.byteLength(quoted) > maxBytes && chars.length > 0) {
@@ -197,7 +201,7 @@ async function unpushedClause(run: GitRunner, cwd: string): Promise<string> {
   if (upstream !== undefined && upstream !== ownRef) {
     clause += `; upstream is ${quoteName(upstream, MAX_REF_BYTES)}, not ${quoteName(ownRef, MAX_REF_BYTES)}`;
   }
-  return clause;
+  return `${UNTRUSTED_NAMES_MARKER} ${clause}`;
 }
 
 function lineFor(count: number, listed: string[], unpushed: string): string {
