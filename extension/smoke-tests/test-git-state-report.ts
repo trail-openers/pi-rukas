@@ -203,7 +203,7 @@ function mkRepo(withCommit = true): string {
   );
 }
 
-// 3d. a remote without the branch's own ref is not a no-remote repository
+// 3d. a remote without the branch's own ref and without an upstream keeps the legacy fallback
 {
   const bare = trackedTempDir("git-state-bare-");
   git(bare, "init", "-q", "--bare");
@@ -212,12 +212,12 @@ function mkRepo(withCommit = true): string {
   git(dir, "remote", "add", "origin", bare);
   const line = await gitStateLine(dir);
   assert(
-    line.includes(`1 commit(s) not on ${JSON.stringify("origin/feature/no-upstream")}`),
-    `missing own ref uses the configured remote (got: ${line})`,
+    line.includes("no upstream, 1 commit(s) not on any remote"),
+    `missing own ref and upstream retain the legacy remote count (got: ${line})`,
   );
   assert(
-    !line.includes("not on any remote"),
-    `remote branch never says no remote (got: ${line})`,
+    !line.includes(`not on ${JSON.stringify("origin/feature/no-upstream")}`),
+    `missing own ref does not name a nonexistent remote copy (got: ${line})`,
   );
 }
 

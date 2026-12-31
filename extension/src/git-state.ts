@@ -187,6 +187,7 @@ async function unpushedClause(run: GitRunner, cwd: string): Promise<string> {
   const ownRef = `${remote}/${branch}`;
   const ownTrackingRef = `refs/remotes/${remote}/${branch}`;
   const hasOwnRef = await refExists(run, ownTrackingRef, cwd);
+  if (!hasOwnRef && !hasUpstream) return legacyClause(run, cwd);
   let clause: string;
   if (hasOwnRef) {
     const ahead = countOf(await run(["rev-list", "--count", `${ownTrackingRef}..HEAD`], cwd));
