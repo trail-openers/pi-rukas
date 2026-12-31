@@ -16,10 +16,10 @@
 import {
   PI_SPEC_CRITERION_MAX_CHARS,
   PI_SPEC_HEADING,
-  PI_SPEC_OMISSION_LINE_MAX_CHARS,
   PI_SPEC_PROBLEM_MAX_CHARS,
   PI_SPEC_SECTION_MAX_CHARS,
   piSpecFromDraft,
+  piSpecReservation,
   placePiSpecSection,
   renderPiSpecSection,
 } from "../src/plan-pi-spec.ts";
@@ -73,10 +73,11 @@ import { assert, draftBody, draftBodyWithDescriptor, mustSpec, specExit } from "
     astralSection.length <= PI_SPEC_SECTION_MAX_CHARS,
     `ceiling: an astral section stays under the ceiling (${astralSection.length} <= ${PI_SPEC_SECTION_MAX_CHARS})`,
   );
-  const astralFiled = placePiSpecSection(draftBody(["a"]), "feature", "t").body;
+  const astralDraft = draftBody(["a"]);
+  const astralFiled = placePiSpecSection(astralDraft, "feature", "t").body;
   assert(
-    astralFiled.length <= draftBody(["a"]).length + PI_SPEC_SECTION_MAX_CHARS + 2,
-    "ceiling: a placed body stays within its reservation",
+    astralFiled.length - astralDraft.length <= piSpecReservation("feature", astralDraft, "t"),
+    "ceiling: a placed body stays within its criteria-derived reservation",
   );
 }
 
@@ -174,23 +175,20 @@ import { assert, draftBody, draftBodyWithDescriptor, mustSpec, specExit } from "
 {
   // A block the placer itself refuses carries the disclosure line, and that line
   // is what the reservation pays for — so bound both together.
-  const oversized = placePiSpecSection(
-    [
-      draftBody(["a"]),
-      PI_SPEC_HEADING,
-      "",
-      "```pi-spec v1",
-      `{"problem":"${"x".repeat(9000)}","criteria":[],"size":"L"}`,
-      "```",
-      "",
-    ].join("\n"),
-    "feature",
-    "t",
-  );
+  const oversizedDraft = [
+    draftBody(["a"]),
+    PI_SPEC_HEADING,
+    "",
+    "```pi-spec v1",
+    `{"problem":"${"x".repeat(9000)}","criteria":[],"size":"L"}`,
+    "```",
+    "",
+  ].join("\n");
+  const oversized = placePiSpecSection(oversizedDraft, "feature", "t");
   assert(
     oversized.omitted === undefined ||
-      oversized.body.length <=
-        draftBody(["a"]).length + PI_SPEC_SECTION_MAX_CHARS + 2 + PI_SPEC_OMISSION_LINE_MAX_CHARS,
+      oversized.body.length - oversizedDraft.length <=
+        piSpecReservation("feature", oversizedDraft, "t"),
     `ceiling: an omitted filing stays inside the reservation (omitted=${oversized.omitted})`,
   );
 }

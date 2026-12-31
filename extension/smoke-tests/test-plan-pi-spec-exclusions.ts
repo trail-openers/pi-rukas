@@ -48,7 +48,12 @@ import { assert, draftBody, specExit } from "./lib/plan-pi-spec-fixture.ts";
       `exclusions: a ${excluded} carries no omission line either`,
     );
     assert(
-      piSpecReservation(excluded) === 0 && codeAppendReservation(undefined, excluded) === 0,
+      piSpecReservation(excluded, plain, "some title") === 0 &&
+        codeAppendReservation(undefined, excluded, {
+          type: excluded,
+          body: plain,
+          title: "some title",
+        }) === 0,
       `exclusions: a ${excluded} reserves nothing, so its body budget is untouched`,
     );
   }

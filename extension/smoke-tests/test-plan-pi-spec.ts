@@ -254,16 +254,15 @@ assert(
     section.length < PI_SPEC_SECTION_MAX_CHARS,
     `bound: the WORST-CASE rendered section fits the asserted ceiling (${section.length} < ${PI_SPEC_SECTION_MAX_CHARS})`,
   );
-  // The reservation is a CONSTANT: the ceiling the section can ever reach, plus
-  // the omission line. No render is measured, so it cannot under-count.
+  // The reservation is derived from this draft's criteria and problem, then
+  // checked against the real render rather than assumed from the ceiling.
   const worstBody = draftBody(
     Array.from({ length: 14 }, () => `${"q".repeat(199)} \`bun run smoke-tests/x\``),
   );
   const worstTitle = "z".repeat(500);
   assert(
-    piSpecReservation("feature") ===
-      PI_SPEC_SECTION_MAX_CHARS + 2 + PI_SPEC_OMISSION_LINE_MAX_CHARS,
-    "bound: the reservation is the fixed ceiling + the omission line, never a measurement",
+    piSpecReservation("feature", worstBody, worstTitle) >= section.length,
+    "bound: the criteria-derived reservation covers the real worst-case render",
   );
   assert(
     piSpecFromDraft({ type: "feature", body: worstBody, title: worstTitle })?.criteria.length ===

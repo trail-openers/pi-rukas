@@ -4,8 +4,8 @@
  *
  * The block is placed AFTER the budget fitter, so the fitter only ever fits the
  * drafted prose: it compares against `BODY_BUDGET - reserve`, where the reserve is
- * the section at its ceiling plus the omission line. This test asserts that
- * inequality from the exported constants, so widening the criterion bound without
+ * the section's criteria-derived upper bound plus the omission line. This test asserts that
+ * inequality from the exported bounds and a real render, so widening the criterion bound without
  * paying for it fails here rather than at the forge.
  *
  * One property the issue's own numbers cannot state: its sample filed body is
@@ -35,6 +35,9 @@ import {
 } from "../src/plan-pi-spec.ts";
 import { assert, draftBody, specExit } from "./lib/plan-pi-spec-fixture.ts";
 
+const ordinaryBody = draftBody(["a", "b", "c"]);
+const ordinaryDraft = { type: "feature" as const, body: ordinaryBody, title: "d" };
+
 {
   // The reservation pays for the widest block the mapper can render: every
   // embedded criterion at the bound, doubled where JSON doubles a unit, plus the
@@ -44,13 +47,15 @@ import { assert, draftBody, specExit } from "./lib/plan-pi-spec-fixture.ts";
     PI_SPEC_SECTION_MAX_CHARS > widestCriteria,
     `reservation: the section ceiling exceeds the criteria it bounds (${PI_SPEC_SECTION_MAX_CHARS} > ${widestCriteria})`,
   );
+  const ordinaryReservation = piSpecReservation("feature", ordinaryBody, "d");
   assert(
-    piSpecReservation("feature") ===
-      PI_SPEC_SECTION_MAX_CHARS + 2 + PI_SPEC_OMISSION_LINE_MAX_CHARS,
-    "reservation: a spec-bearing type reserves exactly the ceiling plus the omission line",
+    ordinaryReservation >=
+      renderPiSpecSection(piSpecFromDraft(ordinaryDraft)!).length &&
+      ordinaryReservation < PI_SPEC_SECTION_MAX_CHARS + 2 + PI_SPEC_OMISSION_LINE_MAX_CHARS,
+    "reservation: short criteria pay a criteria-derived bound, not the full ceiling",
   );
   assert(
-    codeAppendReservation(undefined, "feature") === piSpecReservation("feature"),
+    codeAppendReservation(undefined, "feature", ordinaryDraft) === ordinaryReservation,
     "reservation: the fitter's hold-back IS the block's reservation when no provenance is filed",
   );
 }
@@ -62,7 +67,7 @@ import { assert, draftBody, specExit } from "./lib/plan-pi-spec-fixture.ts";
   // (The old form `BODY_BUDGET + reserve <= FORGE_BODY_MAX` measured a sum no
   // code path ever produces, and no bound would satisfy it: `BODY_BUDGET` is
   // already 4,096 under the cap and the reservation is larger than that.)
-  const reserve = codeAppendReservation(undefined, "feature");
+  const reserve = codeAppendReservation(undefined, "feature", ordinaryDraft);
   const maxDraft = BODY_BUDGET - reserve;
   assert(
     maxDraft > 0,
@@ -92,14 +97,11 @@ import { assert, draftBody, specExit } from "./lib/plan-pi-spec-fixture.ts";
 }
 
 {
-  // MEASURED, not algebraic. The reservation is a constant, so what makes it honest
-  // is that it covers what the driver can actually append after the fitter ran: the
-  // widest filable render (`piSpecReservation` must cover `PI_SPEC_SECTION_MAX_CHARS`,
-  // which `placePiSpecSection` measures and refuses above) AND the longest omission
+  // MEASURED, not algebraic. The criteria-derived reservation covers what the
+  // driver can actually append after the fitter ran: the widest filable render
+  // (which `placePiSpecSection` measures and refuses above) AND the longest omission
   // line an omitted filing carries. Both bounds are paid for; widening the criterion
   // bound without paying for it fails the render row below.
-  const reservation = piSpecReservation("feature");
-
   // (a) The widest block the mapper can file: every criterion at exactly the bound,
   // every unit a character JSON doubles (a quote or a backslash), so the render is at
   // its ceiling rather than an easy case.
@@ -114,6 +116,7 @@ import { assert, draftBody, specExit } from "./lib/plan-pi-spec-fixture.ts";
     "reservation: every widest-case criterion sits exactly at the bound",
   );
   const widestBody = draftBody([...widest, "one more so the size band is L"]);
+  const reservation = piSpecReservation("feature", widestBody, "d");
   const placed = placePiSpecSection(widestBody, "feature", "d");
   assert(
     placed.omitted === undefined,
@@ -130,7 +133,7 @@ import { assert, draftBody, specExit } from "./lib/plan-pi-spec-fixture.ts";
   // the blank run between the block and the prose beneath it), and the render's tail
   // is the readiness note — at its widest when every rule fails, clipped to the note
   // bound. So the render is the width the hold-back must cover, and the row below is
-  // the inequality the fitter's constant is judged by.
+  // the inequality the fitter's criteria-derived reservation is judged by.
   // The ceiling is not decorative: `placePiSpecSection` measures this same render and
   // omits the block when it exceeds the ceiling, so tightening the ceiling below what
   // the mapper can produce silently drops real specs. Measured against it, the row is

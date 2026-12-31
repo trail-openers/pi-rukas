@@ -103,6 +103,7 @@ const ORIGINAL = minted(REQUEST, { issue: 226 });
 const NONE = { risk: undefined, sourceIssue: undefined };
 const PIECES = { type: "feature" as const, title: "diff returns the distance" };
 const drafted = draftBodyWithDescriptor(["diff returns the distance"], "diff of two u32");
+const reservationDraft = { ...PIECES, body: drafted };
 
 /** The `pi-original v1` blocks of a body. */
 const originals = (body: string) =>
@@ -141,7 +142,7 @@ const originals = (body: string) =>
   const widest = minted("x".repeat(PLAN_ORIGINAL_MAX_CHARS - 300), { issue: 2_147_483_647 });
   const left =
     BODY_BUDGET -
-    piSpecReservation("feature") -
+    piSpecReservation("feature", drafted, PIECES.title) -
     (PLAN_TEMPLATE_MAX_CHARS + 2 * TEMPLATE_SLOTS.length) -
     originalReservation(widest);
   assert(
@@ -234,8 +235,8 @@ const body = finalDraftBody(
 
 // The fitter holds the folded width back.
 assert(
-  codeAppendReservation(undefined, "feature", undefined, ORIGINAL) ===
-    codeAppendReservation(undefined, "feature") + originalReservation(ORIGINAL) &&
+  codeAppendReservation(undefined, "feature", reservationDraft, undefined, ORIGINAL) ===
+    codeAppendReservation(undefined, "feature", reservationDraft) + originalReservation(ORIGINAL) &&
     originalReservation(ORIGINAL) > REQUEST.length,
   "size: the original has its own reservation",
 );
