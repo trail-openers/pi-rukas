@@ -92,6 +92,11 @@ export function deferredQuestionResult(question: string, options: OptionWithDesc
 }
 
 export function registerQuestionTool(pi: ExtensionAPI) {
+  let deferredQuestionOpen = false;
+  pi.on("agent_start", () => {
+    deferredQuestionOpen = false;
+  });
+
   pi.registerTool({
     name: "question",
     label: "Question",
@@ -111,6 +116,18 @@ export function registerQuestionTool(pi: ExtensionAPI) {
         ? params.options.filter((o): o is OptionWithDesc => typeof o?.label === "string")
         : [];
       if (ctx.mode === "rpc") {
+        if (deferredQuestionOpen) {
+          return {
+            content: [
+              {
+                type: "text",
+                text: "Error: The first question is still open. Answer it before asking another question.",
+              },
+            ],
+            details: undefined,
+          };
+        }
+        deferredQuestionOpen = true;
         return deferredQuestionResult(params.question ?? "", options);
       }
       if (ctx.mode !== "tui") {
