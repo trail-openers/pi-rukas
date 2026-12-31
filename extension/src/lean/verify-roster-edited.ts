@@ -19,7 +19,7 @@ import type { VerifyExec } from "./verify-types.ts";
 const ASSERTION_CALL =
   /\b(?:(?:assert|expect|should)[A-Za-z0-9_]*\s*(?:\(|\.|!)|(?<![\w.])(?:check|ok|equal|fail)\s*(?:\(|\.|!)|\bt\.(?:Error|Fatal)f?\(|assert\s+)/g;
 const SKIP_MARKER =
-  /\bskip(?:If|Unless|Now|f)?\s*\(|\b(?:xit|xtest|xdescribe)\s*\(|\.(?:only|todo)\s*\(|@pytest\.mark\.(?:skip|xfail)|@(?:Disabled|Ignore)\b|\benabled\s*=\s*false\b|#\[ignore\b|\bif\s*\(\s*false\s*\)|\bif (?:False:|false\b)/gi;
+  /(?:\bskip(?:If|Unless|Now|f)?|\.skip(?:If|Unless|Now|f)?\s+)\(|\b(?:xit|xtest|xdescribe)\s*\(|\.(?:only|todo)\s*\(|@pytest\.mark\.(?:skip|xfail)|@(?:Disabled|Ignore)\b|\benabled\s*=\s*false\b|#\[ignore\b|\bif\s*\(\s*false\s*\)|\bif (?:False:|false\b)/gi;
 /** A comment after code on its line; a `//` inside an URL has no space before it. */
 const TRAILING_COMMENT = /\s(?:\/\/|\/\*|#(?!\[ignore\b)).*$/;
 /** A block comment that opens at the start of a line; one inside a string or glob does not. */
