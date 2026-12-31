@@ -3,9 +3,10 @@
  *
  * A real repo and a real proof review, only the children stubbed. (T), (N) and (I) are
  * `test-lean-direct-certificate-same-run.ts`:
- *  - (R) what the step met is what the record says: a clean head is certified; findings left, unproven
- *    and refused are counted; the direct record read at another head is not the direct head's; an
- *    incomplete review, a moved ref and the switched-off route each say so;
+ *  - (R) what the step met is what the record says: a clean head is certified; a proven HIGH regression
+ *    withholds, while an unproven HIGH, a HIGH red at the base too, and a refused check are counted and
+ *    merge; the direct record read at another head is not the direct head's; an incomplete review, a
+ *    moved ref and the switched-off route each say so, and main moving during the review does not;
  */
 
 import { defaultConfig } from "../src/lean/config.ts";
@@ -30,7 +31,7 @@ const N = { "proof-checks/n.sh": NEW_BEHAVIOUR_CHECK };
 await row(assert, "R1 clean", {}, "", (d, r) => {
   const { pr, ...six } = d.shas;
   return (
-    d.certified.unprovenWithholds &&
+    d.causes.length === 0 &&
     d.head === r.head &&
     pr === null &&
     Object.values(six).every((s) => s === r.head) &&
@@ -47,10 +48,10 @@ await row(
 );
 await row(
   assert,
-  "R2a proven HIGH red at base",
+  "R2a proven HIGH red at base merges",
   { checks: N, findings: N_FINDING },
-  "finding-remaining",
-  (d) => d.review.blocking === 1 && d.review.unproven === 0 && !d.withheldOnlyByUnproven,
+  "",
+  (d) => d.review.blocking === 0 && d.review.unproven === 0,
 );
 await row(
   assert,
@@ -61,10 +62,10 @@ await row(
 );
 await row(
   assert,
-  "R3 unproven HIGH alone",
+  "R3 unproven HIGH merges",
   { checks: G, findings: G_FINDING.replace("LOW", "HIGH") },
-  "unproven-high-critical",
-  (d) => d.withheldOnlyByUnproven && d.certified.unprovenDisclosed && d.review.unproven === 1,
+  "",
+  (d) => d.review.unproven === 1 && d.review.blocking === 0,
 );
 await row(assert, "R3 unproven LOW", { checks: G, findings: G_FINDING }, "");
 await row(
@@ -89,7 +90,27 @@ await row(
 );
 await row(
   assert,
-  "R9 a ref moved under the reviewer",
+  "R9 a dependent ref moved under the reviewer",
+  {
+    over: {
+      dispatch: async (spec) => {
+        git(
+          String(spec.cwd).replace(/\/\.worktrees\/.*/, ""),
+          "update-ref",
+          "refs/stash",
+          "HEAD~1",
+        );
+        return reviewer({}, DONE)(spec);
+      },
+    },
+  },
+  "review-incomplete,ref-moved",
+);
+// main moving during the review is the other half: the checks are judged at the frozen base commit,
+// so the review stays done and certifies the head.
+await row(
+  assert,
+  "R9 main moves under the reviewer",
   {
     over: {
       dispatch: async (spec) => {
@@ -103,7 +124,8 @@ await row(
       },
     },
   },
-  "review-incomplete,ref-moved",
+  "",
+  (_d, r) => r.outcome?.kind === "done",
 );
 // The other half of the pair (AC4): a move of a ref the run does not depend on — a tag — keeps the
 // certificate clean: neither `ref-moved` nor `review-incomplete` fires for it.

@@ -165,7 +165,7 @@ for (const [what, gate, causes] of [
 await withEnv({ PI_ENSEMBLE_LEAN_DIRECT_CERTIFY: "0" }, async () => {
   const direct = await gather(stepsOf(GREEN));
   assert(
-    direct.causes.join() === "certify-switched-off" && !direct.certified.unprovenDisclosed,
+    direct.causes.join() === "certify-switched-off",
     `(O) a direct green that may not certify is no certificate (${direct.causes.join()})`,
   );
 });

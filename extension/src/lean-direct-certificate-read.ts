@@ -1,17 +1,3 @@
-/**
- * lean-direct-certificate-read — gathers the facts of the shadow certificate (`lean-direct-certificate.ts`,
- * #2676) around the `review` step of a run the proof review covers — a delivered direct head, or an
- * adopted one (#3041) — and puts the certificate on its outcome.
- *
- * Everything comes from values the run already holds: the `direct` step's record (or, for an adoption,
- * the seeded `adopted` verdict's head), the `publish` step's record, and what
- * the proof review left in {@link ProofFacts}. The certificate's only reads of its own are two local git
- * ones, the worktree's HEAD and the paths the range touches. No network, no forge, no child — the issue body
- * is the proof review's one forge read, which the certificate reads from the facts it was handed. The forge
- * is reached only after the certificate, to mark a certified head's PR ready and read that back. A read
- * that fails is a fact nobody has; a gathering that fails leaves the outcome as it was, without a
- * certificate. A review that THROWS has none either, as a run killed inside it has none.
- */
 import {
   type CertificateFacts,
   type DirectCertificate,
@@ -30,6 +16,21 @@ import { leanDirectLandEnabled } from "./lean-direct-land-switch.ts";
 import { certifiedHead } from "./lean-direct-land.ts";
 import type { ProofFinding, ProofVerdict } from "./lean-direct-proof-review-checks.ts";
 import { directProofReview } from "./lean-direct-proof-review.ts";
+/**
+ * lean-direct-certificate-read — gathers the facts of the shadow certificate (`lean-direct-certificate.ts`,
+ * #2676) around the `review` step of a run the proof review covers — a delivered direct head, or an
+ * adopted one (#3041) — and puts the certificate on its outcome.
+ *
+ * Everything comes from values the run already holds: the `direct` step's record (or, for an adoption,
+ * the seeded `adopted` verdict's head), the `publish` step's record, and what
+ * the proof review left in {@link ProofFacts}. The certificate's only reads of its own are two local git
+ * ones, the worktree's HEAD and the paths the range touches. No network, no forge, no child — the issue body
+ * is the proof review's one forge read, which the certificate reads from the facts it was handed. The forge
+ * is reached only after the certificate, to mark a certified head's PR ready and read that back. A read
+ * that fails is a fact nobody has; a gathering that fails leaves the outcome as it was, without a
+ * certificate. A review that THROWS has none either, as a run killed inside it has none.
+ */
+import { findingsComment } from "./lean-direct-proof-telemetry.ts";
 import type { PrReadBack } from "./lean-pr-read-back.ts";
 import { isUnprepared } from "./lean-unprepared.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
@@ -122,7 +123,7 @@ export async function certifiedReview(ctx: HandlerCtx, deps: ReviewDeps): Promis
   const out: Outcome = { ...proof, directCertificate };
   // A clean certificate is what puts the PR up for merge, so it is marked ready here, before `ci` runs.
   if (!leanDirectLandEnabled() || certifiedHead(out) === undefined) return out;
-  const prReadBack = await markReady(ctx, deps);
+  const prReadBack = await markReady(ctx, deps, facts);
   return prReadBack === undefined ? out : { ...out, prReadBack };
 }
 
@@ -132,12 +133,17 @@ export async function certifiedReview(ctx: HandlerCtx, deps: ReviewDeps): Promis
  * does not stop the run: nothing after this step acts on the record, and `land` takes its own evidence and
  * fails closed. What it costs is the claim, since a state nobody read is reported as a draft.
  */
-async function markReady(ctx: HandlerCtx, deps: ReviewDeps): Promise<PrReadBack | undefined> {
+async function markReady(
+  ctx: HandlerCtx,
+  deps: ReviewDeps,
+  facts: ProofFacts,
+): Promise<PrReadBack | undefined> {
   const branch = specifyBranch(ctx.run.branch, ctx.issue);
   if (deps.readyPr === undefined)
     throw new ReviewInfraError("the direct head is certified, but no seam marks the PR ready", []);
   try {
-    return await deps.readyPr(ctx.repoRoot, branch);
+    const listed = findingsComment(facts.judged ?? []);
+    return await deps.readyPr(ctx.repoRoot, branch, listed);
   } catch (err) {
     throw new ReviewInfraError(
       `could not mark the certified direct head's PR ready: ${(err as Error)?.message ?? String(err)}`,
@@ -195,9 +201,6 @@ export async function gatherCertificate(
       complete: facts.complete === true && (!ticketRequired || ticket?.complete === true),
       refMoved: facts.refMoved === true,
       blocking,
-      // The proof reviewer discloses; the ticket reviewers own the one correction round.
-      unfixed: ticket?.left.length ?? 0,
-      disputed: 0,
       unproven: severe.filter((j) => !j.verdict.proven).length,
       refused: judged.filter((j) => j.verdict.refused === true).length,
       witnesses: null,
@@ -223,12 +226,14 @@ const BLOCKING_SEVERITIES: readonly string[] = ["CRITICAL", "HIGH"];
 /** Whether a finding is one that can block at all. */
 const isBlockingSeverity = (f: ProofFinding): boolean => BLOCKING_SEVERITIES.includes(f.severity);
 
-/** The findings that block: proven HIGH or above, whatever the base run says. */
+/** The findings that block: HIGH or above, proven at the head and green at the base. */
 export function blockingOf(
   judged: readonly { finding: ProofFinding; verdict: ProofVerdict }[],
 ): ProofFinding[] {
   return judged
-    .filter((j) => j.verdict.proven && isBlockingSeverity(j.finding))
+    .filter(
+      (j) => j.verdict.proven && j.verdict.regression === true && isBlockingSeverity(j.finding),
+    )
     .map((j) => j.finding);
 }
 

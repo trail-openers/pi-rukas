@@ -11,8 +11,8 @@
  * exceptions this route has no read for: the PR's head and its author, recorded as `null`. The
  * project's CI is the certificate's other half and runs after `review`, so it is not in the record.
  *
- * Whether an unproven HIGH or CRITICAL finding withholds is an open operator question, so `certified`
- * holds both answers, and `withheldOnlyByUnproven` names the heads the question is about.
+ * One kind of finding withholds: a HIGH or CRITICAL whose check, run by the driver, fails at the head and
+ * passes at the base. Every other finding, the ticket review's included, is listed in the PR and ships.
  *
  * On load the record is rebuilt from its facts and must come out byte for byte, seal included: a
  * hand-edited record, one written under another rule, and garbage are each DROPPED, which reads as no
@@ -33,7 +33,7 @@ import { compactPassedNothing } from "./lean-roster-no-pass.ts";
 import type { LeanState } from "./lean/state.ts";
 
 /** Raised whenever the rule or the shape changes, so an older record is not read as a newer one's. */
-const SCHEMA = 6;
+const SCHEMA = 7;
 
 /** Every reason a head gets no certificate, in the order `causes` lists them. */
 export const CERTIFICATE_CAUSES = [
@@ -50,10 +50,7 @@ export const CERTIFICATE_CAUSES = [
   "review-switched-off",
   "review-incomplete",
   "ref-moved",
-  "finding-unfixed",
   "finding-remaining",
-  "finding-disputed",
-  "unproven-high-critical",
   "criteria-unread",
   "manual-criterion",
   "command-criterion-not-passed",
@@ -71,7 +68,7 @@ const COMMAND_RESULTS = ["passed", "not-run", "unrecorded"] as const;
 /** The seven commits that must be one commit, and the one no step of this route reads. */
 const SHAS = ["direct", "gate", "reviewed", "published", "origin", "worktree", "pr"] as const;
 const REVIEW_FLAGS = ["switchedOff", "complete", "refMoved"] as const;
-const REVIEW_COUNTS = ["blocking", "unfixed", "disputed", "unproven", "refused"] as const;
+const REVIEW_COUNTS = ["blocking", "unproven", "refused"] as const;
 
 /** How many gate-file paths the record names, and how long each may be. */
 const PATHS_MAX = 50;
@@ -102,9 +99,8 @@ export interface CertificateFacts {
     test: number;
   } | null;
   /**
-   * `blocking`: proven HIGH/CRITICAL findings left, whatever the base run says. `unfixed`: those of
-   * them no witness covers. `disputed`: findings the fixer disputed. `unproven`: HIGH/CRITICAL findings
-   * no check proved, the refused ones and the ones whose check passed included; disjoint from `blocking`.
+   * `blocking`: HIGH/CRITICAL findings proven at the head and green at the base. `unproven`: HIGH/CRITICAL
+   * findings no check proved, the refused ones and the ones whose check passed included. It is a count only.
    * `refused`: checks of any severity the driver would not run. `witnesses`: `null` when nobody was asked.
    */
   review: Record<(typeof REVIEW_FLAGS)[number], boolean> &
@@ -118,10 +114,6 @@ export interface CertificateFacts {
 
 export interface DirectCertificate extends CertificateFacts {
   schema: typeof SCHEMA;
-  /** The answer under each reading of an unproven HIGH/CRITICAL finding. */
-  certified: { unprovenWithholds: boolean; unprovenDisclosed: boolean };
-  /** Withheld, and for nothing but an unproven HIGH/CRITICAL finding. */
-  withheldOnlyByUnproven: boolean;
   causes: CertificateCause[];
   /** All seven one commit; `null` when those that were read agree and one was not read. */
   shasEqual: boolean | null;
@@ -189,10 +181,7 @@ function holds(f: CertificateFacts): Record<CertificateCause, boolean> {
     "review-switched-off": review.switchedOff,
     "review-incomplete": !review.complete,
     "ref-moved": review.refMoved,
-    "finding-unfixed": review.unfixed > 0,
     "finding-remaining": review.blocking > 0,
-    "finding-disputed": review.disputed > 0,
-    "unproven-high-critical": review.unproven > 0,
     "criteria-unread": criteria === null,
     "manual-criterion": criteria !== null && criteria.manual > 0,
     "command-criterion-not-passed":
@@ -209,14 +198,8 @@ function holds(f: CertificateFacts): Record<CertificateCause, boolean> {
 export function certify(facts: CertificateFacts): DirectCertificate {
   const raised = holds(facts);
   const causes = CERTIFICATE_CAUSES.filter((c) => raised[c]);
-  const withheldOnlyByUnproven = causes.length === 1 && raised["unproven-high-critical"];
   const body = {
     schema: SCHEMA,
-    certified: {
-      unprovenWithholds: causes.length === 0,
-      unprovenDisclosed: causes.length === 0 || withheldOnlyByUnproven,
-    },
-    withheldOnlyByUnproven,
     causes,
     shasEqual: shasEqualOf(facts.shas),
     ...facts,

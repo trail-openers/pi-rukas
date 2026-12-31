@@ -6,9 +6,10 @@
  * it, the worktree's HEAD or `refs/stash` — must end the step as `review incomplete:` naming the ref,
  * never `done`; and a check runs with the child's scrubbed environment, never the driver's.
  *
- * The guard watches only those refs. Another lane's branch, a tag, a remote-tracking ref or an
- * unrelated remote branch moving inside the (hours-long) bracket is noise from the shared clone, and
- * the review keeps its verdict (`U*` rows).
+ * The guard watches only those refs. The base branch is not one of them: the checks are judged at the
+ * run's frozen base commit, so a merge to main during the review is noise. Another lane's branch, a
+ * tag, a remote-tracking ref or an unrelated remote branch moving inside the (hours-long) bracket is
+ * noise from the shared clone too, and the review keeps its verdict (`U*` rows).
  */
 import {
   appendFileSync,
@@ -66,11 +67,11 @@ function heldRow(tag: string, r: ProofRow): void {
   heldRow("G1a child moves a ref in its own clone", r);
 }
 
-// (G1b) the child reaches the run repo by path and moves a DEPENDENT ref by it (the base ref, which
-// every check is judged against): the watched set still watches the whole run repo where it counts.
+// (G1b) the child reaches the run repo by path and moves a DEPENDENT ref by it (`refs/stash`): the
+// watched set still watches the whole run repo where it counts.
 {
   const r = await direct(async (spec: DispatchSpec) => {
-    git(path.join(spec.cwd as string, "..", ".."), "update-ref", "refs/heads/main", "HEAD~1");
+    git(path.join(spec.cwd as string, "..", ".."), "update-ref", "refs/stash", "HEAD~1");
     return result({ role: "developer", text: "REVIEW: DONE" });
   });
   movedRow("G1b child moves a dependent ref of the run repo", r);
@@ -156,23 +157,23 @@ for (const [tag, move, named] of [
 // (D2) a check moves a dependent ref by path: the guard's containment value, kept — only the
 // watched set changed, never the reach the check had.
 {
-  const move = `git -C ../.. update-ref refs/heads/main refs/heads/${BRANCH}; echo "AssertionError: x"; exit 1\n`;
+  const move = `git -C ../.. update-ref refs/stash refs/heads/${BRANCH}; echo "AssertionError: x"; exit 1\n`;
   const r = await direct(
     reviewer(
       { "proof-checks/m.sh": move },
-      "FINDING: LOW | proof-checks/m.sh | sh proof-checks/m.sh | moves main\nREVIEW: DONE",
+      "FINDING: LOW | proof-checks/m.sh | sh proof-checks/m.sh | moves the stash\nREVIEW: DONE",
     ),
   );
-  movedRow("D2 a check moves main", r);
+  movedRow("D2 a check moves refs/stash", r);
   assert(
-    (r.outcome?.message ?? "").includes("local refs/heads/main"),
+    (r.outcome?.message ?? "").includes("local refs/stash"),
     `(D2) the moved ref is named (${r.outcome?.message})`,
   );
 }
 
 // (D4) a stacked run — the record says the base was read from `origin/feature/stacked`, the
-// `--base` shape — watches ITS base, not main: moving the stacked base ends the review naming it,
-// and moving `main` (which is no longer the run's base) is the noise the U rows promise.
+// `--base` shape — does not watch its base either: the checks are judged at the frozen base commit,
+// so moving the stacked base or `main` is noise and the review keeps its verdict.
 {
   const stackedMove = async (ref: string): Promise<ProofRow> =>
     direct(
@@ -192,13 +193,10 @@ for (const [tag, move, named] of [
       },
     );
   const movedBase = await stackedMove("refs/heads/feature/stacked");
-  invariants(assert, "D4 stacked base", movedBase, { moved: true });
+  invariants(assert, "D4 stacked base", movedBase);
   assert(
-    movedBase.outcome?.kind === "error" &&
-      /^review incomplete: a ref of the run repo moved \(local refs\/heads\/feature\/stacked/.test(
-        movedBase.outcome?.message ?? "",
-      ),
-    `(D4) moving the stacked base ends the review naming it (${movedBase.outcome?.kind}: ${movedBase.outcome?.message ?? movedBase.threw?.message})`,
+    movedBase.outcome?.kind === "done",
+    `(D4) moving the stacked base does not end the review (${movedBase.outcome?.kind}: ${movedBase.outcome?.message ?? movedBase.threw?.message})`,
   );
   const movedMain = await stackedMove("refs/heads/main");
   assert(

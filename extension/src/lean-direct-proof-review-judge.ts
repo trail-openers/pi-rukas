@@ -90,7 +90,12 @@ export async function judgeFindings(
         !(await openScratch(deps, repoRoot, baseTree, base)) ||
         !(await layChecks(deps, repoRoot, baseTree, base, checks))
       )
-        return { proven: true, why: "at base: the base tree could not be made" };
+        // Nobody knows what main does with this check, so the review did not finish.
+        return {
+          proven: true,
+          stopped: "the base tree could not be made",
+          why: "at base: the base tree could not be made",
+        };
     }
     const b = await atBase(baseTree, finding, { env, clock, runs: evidence.baseRuns(finding) });
     if (b.kind === "stopped") return { proven: true, stopped: b.why, why: `stopped: ${b.why}` };

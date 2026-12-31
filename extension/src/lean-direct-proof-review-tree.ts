@@ -51,37 +51,18 @@ export async function refsSnapshot(
 
 /**
  * The keys a review depends on, as the one rule every ref-compare site takes:
- * the run's own branch locally, on origin and tracked, the base ref the checks are judged at (the
- * ref the run's frozen base was read from — `run.baseRef`, `main` for a default run — so a stacked
- * run with a `--base <branch>` watches THAT branch, not main), the base's remote-tracking ref (a
- * fetch inside the bracket is the one ordinary mover of it), `refs/stash` and the run worktree's
- * HEAD. A ref of the run that is not one of these — a sibling lane's branch, any tag, a tracking
- * ref of another branch — is noise, watched nowhere.
+ * the run's own branch locally, on origin and tracked, `refs/stash` and the run worktree's HEAD.
+ * Every other ref is noise, the base branch included: the checks are judged at the run's frozen base
+ * commit, and other merges move that branch all the time.
  */
-export function dependentRefKeys(branch: string, baseRef = "main"): Set<string> {
+export function dependentRefKeys(branch: string): Set<string> {
   return new Set([
     `local refs/heads/${branch}`,
     `local refs/remotes/origin/${branch}`,
     `origin refs/heads/${branch}`,
-    `local refs/heads/${baseRef}`,
-    `origin refs/heads/${baseRef}`,
-    `local refs/remotes/origin/${baseRef}`,
     "local refs/stash",
     "worktree HEAD",
   ]);
-}
-
-/**
- * The dependent set of a run, from what the run itself recorded: the one place the base is read,
- * so the reviewer's bracket and the fold watch the same refs a step later.
- * `baseRef` is the ref the seed read the frozen base from (`lean/seed.ts`) — always `origin/<name>`,
- * the `--base` branch for a stacked run; a run whose record carries none (one written before the
- * pair existed) keeps the default: main.
- */
-export function runDependentRefKeys(branch: string, run: { baseRef?: string }): Set<string> {
-  const ref = run.baseRef ?? "";
-  const name = ref.startsWith("origin/") ? ref.slice("origin/".length) : ref;
-  return dependentRefKeys(branch, name === "" ? "main" : name);
 }
 
 /** The head's own keys, of the dependent set: their move is the head moving, not any other ref. */

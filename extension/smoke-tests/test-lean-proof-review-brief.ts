@@ -3,7 +3,7 @@
  *
  * A check that is red at the head and green at the base proves only that behaviour changed. When the
  * issue asks for that change, or the check demands behaviour the issue never asked for, the finding is
- * the reviewer's misreading, and a HIGH or CRITICAL one withholds a correct head from landing.
+ * the reviewer's misreading, and a HIGH or CRITICAL one that passes at the base withholds a correct head from landing.
  */
 import { TESTS_LEFT_OUT, proofReviewPrompt } from "../src/lean-direct-proof-review-prompt.ts";
 
@@ -58,9 +58,9 @@ assert(
 );
 assert(
   brief.includes(
-    "CRITICAL only for a defect that makes the change wrong for what the issue asks, or that breaks behaviour outside the issue's scope that users rely on",
+    "HIGH: somebody meets the defect in that everyday use without trying. MEDIUM or LOW, however well proven: a rare option or spelling",
   ),
-  "CRITICAL is the issue's own behaviour broken, or out-of-scope behaviour users rely on",
+  "HIGH is a defect met in everyday use; a rare one is MEDIUM or LOW",
 );
 assert(
   brief.includes(

@@ -16,6 +16,7 @@ import { engineFacts } from "../src/lean/engine-facts.ts";
  *       merges the certified head, pinned to it and read back;
  *  (L2) switch on, one quality condition false per row -> the PR is NOT marked ready, `review` hands back,
  *       and `land` refuses, naming the certificate's cause;
+ *  (L2b) switch on, an unproven HIGH -> nothing withholds it: ready, routed to `ci`, merged like L1;
  *  (L3) switch on, `land`'s own refusals (CI red, the grant off) -> no merge, naming the refusal;
  *  (L4) switch on, `--merge` given and `autoMerge` absent in the record -> the certified head lands;
  *  (L5) switch off, all four true -> no ready call, `review` hands back, nothing merges (as before).
@@ -50,6 +51,8 @@ interface Land {
   outcome?: Outcome;
   calls: MergeCall[];
   ready: string[];
+  /** What was posted on the PR about findings that do not hold it. */
+  listed: string[];
   routed?: string;
   head: string;
   steps: Step[];
@@ -59,12 +62,14 @@ interface Land {
 /** Review the way the engine does (recording the ready call), then land what the forge reports. */
 async function drive(c: Case, opts: Opts = {}): Promise<Land> {
   const ready: string[] = [];
+  const listed: string[] = [];
   let captured: RigCtx | undefined;
   const r = await run({
     ...c,
     over: {
       ...c.over,
-      readyPr: async (_repo: string, branch: string) => {
+      readyPr: async (_repo: string, branch: string, note: string) => {
+        listed.push(note);
         ready.push(branch);
       },
     },
@@ -115,7 +120,7 @@ async function drive(c: Case, opts: Opts = {}): Promise<Land> {
     { ...ctx, run: run2, steps } as unknown as HandlerCtx,
     deps,
   ).catch((err: unknown) => ({ kind: "threw", reason: String(err) }) as Outcome);
-  return { outcome, calls, ready, routed, head, steps, run: ctx.run };
+  return { outcome, calls, ready, listed, routed, head, steps, run: ctx.run };
 }
 
 const mergedCertified = (r: Land) =>
@@ -194,11 +199,6 @@ const quality: [string, Case, string][] = [
     "roster-land-rule",
   ],
   ["(1) direct gate red", { onCtx: gated({ verdict: "red", reason: "red" }) }, "gate-red"],
-  [
-    "(2) unproven HIGH",
-    { checks: G, findings: G_FINDING.replace("LOW", "HIGH") },
-    "unproven-high-critical",
-  ],
   ["(2) proven regression", { checks: A, findings: A_FINDING, fix: false }, "finding-remaining"],
 ];
 for (const [name, c, cause] of quality) {
@@ -210,6 +210,24 @@ for (const [name, c, cause] of quality) {
   assert(
     r.outcome?.kind === "refused" && reason.includes(cause),
     `(L2) ${name}: land refuses, naming ${cause} (${reason})`,
+  );
+}
+
+// (L2b) an unproven HIGH does not withhold: the head is ready, routed to ci, and merged like L1.
+{
+  const r = await drive({ checks: G, findings: G_FINDING.replace("LOW", "HIGH") });
+  assert(
+    r.ready.length === 1,
+    `(L2b) an unproven HIGH: the PR is marked ready (${r.ready.length})`,
+  );
+  assert(
+    r.listed[0]?.includes("HIGH unproven") === true,
+    `(L2b) an unproven HIGH: the PR lists it (${r.listed.join()})`,
+  );
+  assert(r.routed === "ci", `(L2b) an unproven HIGH: review routes to ci (${String(r.routed)})`);
+  assert(
+    mergedCertified(r),
+    `(L2b) an unproven HIGH: the certified head is merged (${JSON.stringify(r.outcome)})`,
   );
 }
 

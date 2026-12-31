@@ -4340,9 +4340,8 @@ Nothing to fix in the harness — the guard is doing its job. What to check on y
 | Situation | Action |
 |---|---|
 | The message names `local refs/stash` | A child ran `git stash` (its ref is shared by every worktree of the repo, so any stash anywhere moves it). The child's brief forbids it; re-run the step. |
-| The message names the base ref — `local refs/heads/<base>` / `origin refs/heads/<base>` — where `<base>` is the run's recorded base (`main` for a default run; the `--base` branch for a stacked one) | Something merged, reset, or force-pushed that branch inside the bracket. Nothing under review is at fault; re-run the step after whatever moved the branch is done. A mover must not touch the base branch, the run's branch, or `refs/stash` while a lean review is running. |
 | The message names the run's branch or `worktree HEAD` and is not a move the step's own fold made | The branch or the run's worktree moved mid-child. Check for a concurrent lane, an operator commit to the run's branch, or a tool that rewrote HEAD; then re-run. |
-| You believe the moved ref is not one the review reads | The watched set is one rule (`runDependentRefKeys` in `lean-direct-proof-review-tree.ts`): the run's branch (local, origin, tracked), the run's recorded base (local, origin, tracked), `refs/stash`, and the worktree's HEAD. Anything else — a sibling lane's branch, a tag, another branch's remote-tracking ref — is already noise. The guard compares only these refs around every child, so a move of any other ref does not reach the verdict. |
+| You believe the moved ref is not one the review reads | The watched set is one rule (`dependentRefKeys` in `lean-direct-proof-review-tree.ts`): the run's branch (local, origin, tracked), `refs/stash`, and the worktree's HEAD. Anything else — the base branch, a sibling lane's branch, a tag, another branch's remote-tracking ref — is already noise. The guard compares only these refs around every child, so a move of any other ref does not reach the verdict. |
 
 Sources: `lean-direct-proof-review-tree.ts` (the snapshot, the key set, the comparison),
 `lean-direct-proof-review.ts`.
