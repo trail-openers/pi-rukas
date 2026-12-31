@@ -111,24 +111,42 @@ export function contentTokens(text: string): Set<string> {
   return out;
 }
 
+interface LineFacts {
+  tokens: Set<string>;
+  negated: boolean;
+}
+
+/** Lines are compared in pairs, so each is read once and not once per pair. */
+const factsByLine = new Map<string, LineFacts>();
+const FACTS_MAX_LINES = 2000;
+
+function lineFacts(text: string): LineFacts {
+  const known = factsByLine.get(text);
+  if (known) return known;
+  if (factsByLine.size >= FACTS_MAX_LINES) factsByLine.clear();
+  const facts = { tokens: contentTokens(text), negated: NEGATION_CUE.test(text) };
+  factsByLine.set(text, facts);
+  return facts;
+}
+
 function sharedTokenCount(a: string, b: string): number {
-  const tb = contentTokens(b);
+  const tb = lineFacts(b).tokens;
   let n = 0;
-  for (const t of contentTokens(a)) if (tb.has(t)) n++;
+  for (const t of lineFacts(a).tokens) if (tb.has(t)) n++;
   return n;
 }
 
 /** True when two lines are about the same thing with opposite polarity. */
 export function linesConflict(a: string, b: string): boolean {
   if (sharedTokenCount(a, b) < MIN_SHARED_TOKENS) return false;
-  return NEGATION_CUE.test(a) !== NEGATION_CUE.test(b);
+  return lineFacts(a).negated !== lineFacts(b).negated;
 }
 
 /** Same topic and same polarity: an operator line settles a clash in this item's favour. */
 function agrees(op: string, item: string): boolean {
   return (
     sharedTokenCount(op, item) >= MIN_SHARED_TOKENS &&
-    NEGATION_CUE.test(op) === NEGATION_CUE.test(item)
+    lineFacts(op).negated === lineFacts(item).negated
   );
 }
 
