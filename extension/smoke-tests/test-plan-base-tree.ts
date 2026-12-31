@@ -22,6 +22,7 @@ import {
   withPlanBase,
 } from "../src/plan-base-tree.ts";
 import { resolvePlanGitState, setPlanGitStateFn } from "../src/plan-investigation-cache.ts";
+import { resetSshConfigCache } from "../src/work-driver-net-git.ts";
 
 const execFileP = promisify(execFile);
 const git = async (cwd: string, args: string[]) =>
@@ -163,6 +164,92 @@ try {
     "a failed fetch skips the investigation cache (no origin key for the run)",
   );
   await git(clone, ["remote", "set-url", "origin", bare]);
+
+  // The origin fetch must not inherit an interactive ssh environment.
+  // The fake ssh emulates a passphrase prompt and keeps the pipe open; the
+  // network-git bound must cut it off instead of waiting for the sleep.
+  const ssh = path.join(root, "ssh");
+  const sshArgv = path.join(root, "ssh-argv");
+  const sshPromptEnv = path.join(root, "ssh-prompt-env");
+  await fs.writeFile(
+    ssh,
+    `#!/bin/sh\necho "$@" > "${sshArgv}"\nprintf '%s\\n' "$GIT_TERMINAL_PROMPT" > "${sshPromptEnv}"\necho "Enter passphrase for key" >&2\nsleep 2\n`,
+  );
+  await fs.chmod(ssh, 0o755);
+  const savedSshCommand = process.env.GIT_SSH_COMMAND;
+  const savedNetTimeout = process.env.PI_ENSEMBLE_GIT_NET_TIMEOUT_MS;
+  try {
+    process.env.PI_ENSEMBLE_GIT_NET_TIMEOUT_MS = "150";
+    await git(clone, ["remote", "set-url", "origin", `ssh://nohost${bare}`]);
+    const fetchThroughSsh = async (command: string, repoConfig = false) => {
+      if (repoConfig) {
+        Reflect.deleteProperty(process.env, "GIT_SSH_COMMAND");
+        await git(clone, ["config", "core.sshCommand", command]);
+      } else {
+        process.env.GIT_SSH_COMMAND = command;
+      }
+      resetSshConfigCache();
+      await fs.rm(sshArgv, { force: true });
+      await fs.rm(sshPromptEnv, { force: true });
+      const started = Date.now();
+      const base = await openPlanBase(clone);
+      return {
+        base,
+        elapsed: Date.now() - started,
+        argv: await fs.readFile(sshArgv, "utf8").catch(() => ""),
+        terminalPrompt: await fs.readFile(sshPromptEnv, "utf8").catch(() => ""),
+      };
+    };
+
+    const fromEnv = await fetchThroughSsh(ssh);
+    assert(
+      fromEnv.elapsed < 1000,
+      `an ssh passphrase prompt settles within the network bound (${fromEnv.elapsed}ms)`,
+    );
+    assert(
+      fromEnv.base.readRoot === clone &&
+        (fromEnv.base.baseFallback ?? "").includes("fetch origin main failed"),
+      "a prompted fetch still uses the existing fetch-failure fallback",
+    );
+    assert(fromEnv.terminalPrompt.trim() === "0", "the fetch sets GIT_TERMINAL_PROMPT=0");
+    assert(
+      fromEnv.argv.includes("-o BatchMode=yes") && fromEnv.argv.includes("-o ConnectTimeout=30"),
+      "the fetch adds non-interactive ssh defaults",
+    );
+
+    const custom = `${ssh} -o BatchMode=no -o ConnectTimeout=5`;
+    const fromEnvCustom = await fetchThroughSsh(custom);
+    assert(
+      fromEnvCustom.argv.includes("-o BatchMode=no") &&
+        fromEnvCustom.argv.includes("-o ConnectTimeout=5") &&
+        !fromEnvCustom.argv.includes("-o BatchMode=yes") &&
+        !fromEnvCustom.argv.includes("-o ConnectTimeout=30"),
+      "an operator GIT_SSH_COMMAND is preserved without duplicate defaults",
+    );
+
+    const fromRepo = await fetchThroughSsh(ssh, true);
+    assert(
+      fromRepo.argv.includes("-o BatchMode=yes") && fromRepo.argv.includes("-o ConnectTimeout=30"),
+      "repo core.sshCommand gets the same non-interactive defaults",
+    );
+    const fromRepoCustom = await fetchThroughSsh(custom, true);
+    assert(
+      fromRepoCustom.argv.includes("-o BatchMode=no") &&
+        fromRepoCustom.argv.includes("-o ConnectTimeout=5") &&
+        !fromRepoCustom.argv.includes("-o BatchMode=yes") &&
+        !fromRepoCustom.argv.includes("-o ConnectTimeout=30"),
+      "repo core.sshCommand is preserved without duplicate defaults",
+    );
+  } finally {
+    await git(clone, ["config", "--unset", "core.sshCommand"]).catch(() => undefined);
+    await git(clone, ["remote", "set-url", "origin", bare]);
+    if (savedSshCommand === undefined) Reflect.deleteProperty(process.env, "GIT_SSH_COMMAND");
+    else process.env.GIT_SSH_COMMAND = savedSshCommand;
+    if (savedNetTimeout === undefined)
+      Reflect.deleteProperty(process.env, "PI_ENSEMBLE_GIT_NET_TIMEOUT_MS");
+    else process.env.PI_ENSEMBLE_GIT_NET_TIMEOUT_MS = savedNetTimeout;
+    resetSshConfigCache();
+  }
 
   // Fail open: a repo with no origin/HEAD resolves no base and reads the checkout.
   const solo = path.join(root, "solo");
