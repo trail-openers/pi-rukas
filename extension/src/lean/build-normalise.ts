@@ -31,6 +31,7 @@
 import { chmodSync, rmSync } from "node:fs";
 import path from "node:path";
 import { provisionWorktree } from "../lean-project-provision.ts";
+import { recordWorktreeDeletion } from "../worktree-deletion-audit.ts";
 import { entryAt } from "./build-capture.ts";
 import { BuildInfraError } from "./build-errors.ts";
 import {
@@ -210,7 +211,14 @@ export async function normaliseBuild(opts: {
       continue;
     }
     try {
-      rmSync(path.join(wt, rel), { force: true });
+      const target = path.join(wt, rel);
+      recordWorktreeDeletion({
+        role: "driver",
+        command: "lean/build-normalise.ts",
+        target,
+        verdict: "allowed",
+      });
+      rmSync(target, { force: true });
     } catch (err) {
       throw new BuildInfraError(
         `could not apply the deletion of ${rel}: ${(err as Error).message}`,

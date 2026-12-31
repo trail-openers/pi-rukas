@@ -20,6 +20,7 @@ import type { ReviewDeps } from "./lean/review-args.ts";
 import { gitQuiet } from "./lean/specify-reset.ts";
 import { specifyWorktreePath } from "./lean/specify-tree.ts";
 import { traceWarn } from "./trace.ts";
+import { recordWorktreeDeletion } from "./worktree-deletion-audit.ts";
 import { linkShareableDeps } from "./worktree-provision.ts";
 import { worktreePath } from "./worktree.ts";
 
@@ -135,9 +136,27 @@ export async function openScratch(
   return true;
 }
 
+/** Record a driver deletion only when its target is in a repository's .worktrees subtree. */
+function auditDeletion(target: string, repoRoot?: string): void {
+  recordWorktreeDeletion({
+    repoRoot,
+    role: "driver",
+    command: "lean-direct-proof-review-tree.ts",
+    target,
+    verdict: "allowed",
+  });
+}
+
 /** Remove a scratch tree and its private clone; neither is registered anywhere else. */
 export function closeScratch(dir: string): void {
+  // The lean scratch layout is <repo>/.worktrees/<name>; the private clone is
+  // <repo>/.worktrees/<name>.main. Use that outer root explicitly: the clone's
+  // own .git directory must not become the attribution repository.
+  const parent = path.dirname(dir);
+  const repoRoot = path.basename(parent) === ".worktrees" ? path.dirname(parent) : undefined;
+  auditDeletion(dir, repoRoot);
   rmSync(dir, { recursive: true, force: true });
+  auditDeletion(mainOf(dir), repoRoot);
   rmSync(mainOf(dir), { recursive: true, force: true });
 }
 
@@ -172,6 +191,7 @@ export async function layChecks(
     const dir = realpathSync(path.dirname(abs));
     if (dir !== top && !dir.startsWith(`${top}${path.sep}`)) continue;
     // Never through a link the commit holds at that path: the write would land where the link points.
+    auditDeletion(abs, repoRoot);
     rmSync(abs, { recursive: true, force: true });
     writeFileSync(abs, bytes);
   }
@@ -227,9 +247,13 @@ export async function sweepScratch(
     if (!Number.isFinite(at) || at >= stamp) continue;
     const dir = path.join(parent, name);
     const tree = dir.replace(/\.main$/, "");
-    if (!name.endsWith(".main"))
+    if (!name.endsWith(".main")) {
+      auditDeletion(tree, repoRoot);
       await gitQuiet(deps.exec, repoRoot, ["worktree", "remove", "--force", tree]);
+    }
+    auditDeletion(tree, repoRoot);
     rmSync(tree, { recursive: true, force: true });
+    auditDeletion(`${tree}.main`, repoRoot);
     rmSync(`${tree}.main`, { recursive: true, force: true });
     swept = true;
   }

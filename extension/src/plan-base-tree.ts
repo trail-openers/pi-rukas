@@ -17,6 +17,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { trace } from "./trace.ts";
+import { recordWorktreeDeletion } from "./worktree-deletion-audit.ts";
 
 const execFileP = promisify(execFile);
 
@@ -110,7 +111,17 @@ async function sweepStaleBases(repoRoot: string, baseRoot: string, keep: string)
 
 /** Remove one base worktree and its directory. Best-effort: never throws. */
 async function removeBaseTree(repoRoot: string, dir: string): Promise<void> {
+  const audit = (): void =>
+    recordWorktreeDeletion({
+      repoRoot,
+      role: "driver",
+      command: "plan-base-tree.ts",
+      target: dir,
+      verdict: "allowed",
+    });
+  audit();
   await git(repoRoot, ["worktree", "remove", "--force", dir], 60_000).catch(() => undefined);
+  audit();
   await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined);
   await git(repoRoot, ["worktree", "prune"], 10_000).catch(() => undefined);
 }

@@ -39,6 +39,7 @@ import path from "node:path";
 import { isFullCommitSha } from "./commit-sha.ts";
 import { NO_HOOKS } from "./lean/specify-reset.ts";
 import { trace, traceWarn } from "./trace.ts";
+import { recordWorktreeDeletion } from "./worktree-deletion-audit.ts";
 import { linkShareableDeps } from "./worktree-provision.ts";
 
 /**
@@ -274,6 +275,14 @@ export async function removeReviewerTree(
   dir: string,
   commonDir: string,
 ): Promise<void> {
+  const audit = (): void =>
+    recordWorktreeDeletion({
+      repoRoot,
+      role: "driver",
+      command: "reviewer-tree.ts",
+      target: dir,
+      verdict: "allowed",
+    });
   const rm = (argv: string[], timeout: number) =>
     execFn("git", { cwd: repoRoot, maxBuffer: 64 * 1024, timeout, argv }).catch(() => undefined);
   if (commonDir === "") {
@@ -288,6 +297,7 @@ export async function removeReviewerTree(
   // still holds would be dishonest about what is there, and the refused tree
   // must survive this function for the WARN to name it rather than be taken
   // away by the `fs.rm` that follows.
+  audit();
   const removed = await execFn("git", {
     cwd: repoRoot,
     maxBuffer: 64 * 1024,
@@ -301,6 +311,7 @@ export async function removeReviewerTree(
     traceWarn(`reviewer-tree: git could not remove the throwaway tree at ${dir}`);
     return;
   }
+  audit();
   await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined);
   await rm([...NO_HOOKS, ...admin, "worktree", "prune"], 10_000);
 }

@@ -20,6 +20,7 @@ import path from "node:path";
 // The error every reset here throws lives with the tree-input refusals, outside the capped tree, and is
 // re-exported for the call sites that have always read it from here.
 import { SpecifyResetError } from "../lean-tree-inputs.ts";
+import { recordWorktreeDeletion } from "../worktree-deletion-audit.ts";
 import type { ExecFn } from "../worktree.ts";
 import {
   type SubmoduleNote,
@@ -202,6 +203,12 @@ export function writeCaptured(wt: string, captured: Map<string, Buffer>): void {
     } catch (err) {
       try {
         // Never leave the temp file for the clean-tree assertion to trip on.
+        recordWorktreeDeletion({
+          role: "driver",
+          command: "lean/specify-reset.ts",
+          target: tmp,
+          verdict: "allowed",
+        });
         rmSync(tmp, { force: true });
       } catch {
         /* nothing else to do */
