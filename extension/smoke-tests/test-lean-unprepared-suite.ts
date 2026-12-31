@@ -35,8 +35,8 @@ const PY = { "pytest.ini": "[pytest]\npythonpath = .\n", "a.py": "n = 1\n", [T]:
     `the reason names the source (${r.said})`,
   );
   assert(
-    r.ran.length === 2 && r.ran.every((l) => l.startsWith("- ")),
-    `one run at each side, neither sees the forge login (${r.ran.join(" | ")})`,
+    r.ran.length === 3 && r.ran.every((l) => l.startsWith("- ")),
+    `one run at each side and the red head once more, none sees the forge login (${r.ran.join(" | ")})`,
   );
   assert(r.dirt === "", `what the tests left behind is gone (${r.dirt})`);
 }

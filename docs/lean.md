@@ -990,6 +990,8 @@ verb only, and it is stored when the run is created, so a resume keeps it.
   `directVerify`. Nobody confirmed the command, so it is never landing authority:
   - `red`: a test that passed at the base fails at the head, or one the base has no result for fails (a new test,
     which the reason does not call broken). The first kind buys the one fix round a prepared run gets.
+    When all of those passed at the base, the whole suite runs once more at the same head: only if that run
+    exits 0 with every test of the first run passing is the head not red, and the gate's reason names the tests.
   - `green`: tests passed at the head, and every failure is one the base has too. A test that passed at the base
     and neither passes nor fails at the head (deleted, skipped or not collected) is `unknown`, when the base run named
     every test. With no failure at the head the base is not run; the reason says so, and that a missing or skipped

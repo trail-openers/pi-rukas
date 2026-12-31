@@ -273,6 +273,7 @@ export async function directVerifyOutcome(
   // The roster's own answer to "which failures are this run's", captured on every arm that computes it
   // — a roster red included — because the round's brief is judged on the roster, not on this leg's colour.
   let own: string[] | undefined;
+  let unstable = "";
   let fullSatisfiedBy: DirectVerifyMeasures["fullSatisfiedBy"];
   if (left() <= 0) legs.push(wallLeg("project roster"));
   else {
@@ -297,6 +298,8 @@ export async function directVerifyOutcome(
     }));
     if (built.status === "roster") {
       roster = built.record;
+      if (built.unstable !== undefined)
+        unstable = `failed once and passed when the same head was run again: ${built.unstable}; `;
       own = rosterNewlyFailing(roster);
       // Every head test failed and the base excused each one: no test judged the head.
       legs.push(
@@ -304,9 +307,7 @@ export async function directVerifyOutcome(
           ? refused("project roster", ROSTER_NO_PASS)
           : { name: "project roster", kind: "pass" },
       );
-      // A roster that passed nothing covers nothing, whatever its exit: `fullSatisfiedBy` is the gate
-      // saying the roster's own head run stood in for the `full` tier, and a run with no passing test
-      // cannot be that stand-in. Without this the tier is skipped as covered and never judged.
+      // A roster that passed nothing covers nothing, whatever its exit, so `full` is still judged.
       if (passedNothing(roster.passed)) fullSatisfiedBy = undefined;
     } else if (built.status === "red") {
       if (built.record !== undefined) {
@@ -434,7 +435,7 @@ export async function directVerifyOutcome(
   return answer({
     verdict,
     verifiedHead: head,
-    reason: directReason(reasonOf(legs, head, fullSatisfiedBy) + note),
+    reason: directReason(reasonOf(legs, head, unstable, fullSatisfiedBy) + note),
     ...(roster === undefined ? {} : { projectRoster: roster }),
     ...(own === undefined || own.length === 0
       ? {}
@@ -473,8 +474,13 @@ const FULL_SKIPPED = {
 };
 
 /** The legs' own words, each named by the leg that spoke, after the skip of `full` if there was one. */
-function reasonOf(legs: Leg[], head: string, skipped?: keyof typeof FULL_SKIPPED): string {
-  const note = skipped === undefined ? "" : FULL_SKIPPED[skipped];
+function reasonOf(
+  legs: Leg[],
+  head: string,
+  unstable: string,
+  skipped?: keyof typeof FULL_SKIPPED,
+): string {
+  const note = unstable + (skipped === undefined ? "" : FULL_SKIPPED[skipped]);
   const said = legs
     .filter((l) => l.kind !== "pass")
     .map((l) => `${l.name}: ${l.reason}`)

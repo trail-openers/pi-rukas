@@ -90,6 +90,32 @@ const { assert, failures } = makeAssert();
   }
 }
 
+// A red has to repeat: a test that fails once and passes at the same head was upset by the host.
+{
+  const red = { "roster@head": { code: 1, failing: [FAILING_ID] }, "roster@base": { failing: [] } };
+  const once = await gate(red, { rerun: {} });
+  assert(
+    once.verify.verdict === "green" && once.reruns === 1 && once.reloaded.fullSatisfied === true,
+    `(rerun) a red that does not repeat is no red (${String(once.verify.reason)})`,
+  );
+  assert(
+    String(once.verify.reason).includes(`passed when the same head was run again: ${FAILING_ID}`),
+    "(rerun) the reason names the test",
+  );
+  for (const [what, rerun] of [
+    ["the same red", undefined],
+    ["another red", { code: 1, failing: ["tests/other.py::b"] }],
+    ["a passing report with a non-zero exit", { code: 1 }],
+    ["a passing report without a test of the first run", { partial: true }],
+  ] as const) {
+    const r = await gate(red, rerun === undefined ? {} : { rerun });
+    assert(
+      r.verify.verdict === "red" && (r.verify.newlyFailing as string[]).includes(FAILING_ID),
+      `(rerun) ${what} keeps the first red (${String(r.verify.reason)})`,
+    );
+  }
+}
+
 // An executor that RESOLVES with a non-zero code did not exit 0 either.
 {
   const r = await gate({

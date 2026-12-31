@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { idleCallerSuite } from "../lean-caller-verify.ts";
+import { resetGateTree } from "../lean-direct-tree.ts";
 import { runHookProvisioning } from "../lean-project-provision.ts";
 import { verifyHostEnv } from "../work-driver-verify-cmd.ts";
 import { WORKTREE_SETUP_HOOK, linkShareableDeps } from "../worktree-provision.ts";
@@ -30,7 +31,12 @@ import type { VerifyExec, VerifyRosterConfig } from "./verify-types.ts";
 
 /** The three answers to "what did the project's suite do?". `none` is never read as a colour. */
 export type ProjectRosterOutcome =
-  | { status: "roster"; record: ProjectRosterRecord }
+  | {
+      status: "roster";
+      record: ProjectRosterRecord;
+      /** Tests that failed in the first head run and passed when the same head was run again. */
+      unstable?: string;
+    }
   | {
       status: "red";
       reason: string;
@@ -183,6 +189,8 @@ export async function buildProjectRoster(opts: {
   now?: () => number;
   /** The gate's time left, in ms, when the whole base suite is asked for (an excused failure). Absent is `timeoutMs`. */
   remainingMs?: () => number;
+  /** A second head run that passed everything, standing in for the first, and what the first had failing. */
+  rerun?: { head: SuiteRun; unstable: string };
 }): Promise<ProjectRosterOutcome> {
   const { exec, repoRoot, wt, baseSha, timeoutMs, config } = opts;
   const loc = testLocationOf(config);
@@ -206,16 +214,19 @@ export async function buildProjectRoster(opts: {
 
   const clock = opts.now ?? Date.now;
   const headAt = clock();
-  const head = await runProjectSuite(exec, {
-    cwd: wt,
-    bin: rendered.bin,
-    args: rendered.args,
-    report: rendered.report,
-    timeoutMs,
-    // Read from the WORKTREE: the probe tree is removed before the caller reads anything.
-    reportCwd: wt,
-  });
-  opts.legSeconds?.({ head: secondsOf(clock, headAt) });
+  const runHead = (ms = timeoutMs): Promise<SuiteRun> =>
+    runProjectSuite(exec, {
+      cwd: wt,
+      bin: rendered.bin,
+      args: rendered.args,
+      report: rendered.report,
+      timeoutMs: ms,
+      // Read from the WORKTREE: the probe tree is removed before the caller reads anything.
+      reportCwd: wt,
+    });
+  const head = opts.rerun?.head ?? (await runHead());
+  const headMs = clock() - headAt;
+  if (opts.rerun === undefined) opts.legSeconds?.({ head: secondsOf(clock, headAt) });
   if (!head.ran) return none(`at head: ${head.reason}`);
   // Deduped ONCE, so the two red arms below and the roster's own `failed` list cannot disagree.
   const headFailed = uniqueNames(head.failed);
@@ -324,7 +335,27 @@ export async function buildProjectRoster(opts: {
   // Failing on BOTH sides is the mainline's own and is not charged. A name the base has no result for is
   // a new test, or one the base could not collect: the head ships it failing, and did not break it.
   const absent = headFailed.filter((name) => !passedAtBase(name) && !baseFailed.has(name));
-  if (newlyFailing.length > 0) return redWith(newlyFailingReason(newlyFailing, baseSha), absent);
+  if (newlyFailing.length > 0) {
+    // A test this run broke fails again on the same bytes; one that a loaded host upset does not. So the
+    // red has to repeat: only a second head run that passes every test of the first takes its place.
+    const room = Math.floor(opts.remainingMs?.() ?? timeoutMs);
+    if (opts.rerun === undefined && absent.length === 0 && room > 2 * headMs) {
+      const againAt = clock();
+      // What the first run left in the tree must not be what makes the second one pass.
+      await resetGateTree(exec, wt, "HEAD");
+      const again = await runHead(Math.min(timeoutMs, room));
+      const passedAgain = new Set(again.ran ? again.passed : []);
+      opts.legSeconds?.({ head: secondsOf(clock, againAt - headMs) });
+      if (
+        again.ran &&
+        again.exitCode === 0 &&
+        again.failed.length === 0 &&
+        [...headFailed, ...head.passed].every((name) => passedAgain.has(name))
+      )
+        return buildProjectRoster({ ...opts, rerun: { head: again, unstable: clip(headFailed) } });
+    }
+    return redWith(newlyFailingReason(newlyFailing, baseSha), absent);
+  }
   if (absent.length > 0)
     return redWith(
       `project tests fail that the base run never ran: ${clip(absent)} — they are new, or could not be collected at ${baseSha.slice(0, 12)}, so this run did not break them, but its head fails them`,
@@ -389,7 +420,8 @@ export async function buildProjectRoster(opts: {
   // turns a would-be-unloadable record into a hand-back an operator can read.
   if (projectRosterProblem(roster) !== undefined)
     return none("the roster this run built is not a record the step log would accept");
-  return { status: "roster", record: roster };
+  const unstable = opts.rerun?.unstable;
+  return { status: "roster", record: roster, ...(unstable === undefined ? {} : { unstable }) };
 }
 
 /**
