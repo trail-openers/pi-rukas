@@ -113,6 +113,9 @@ async function overlayCurrent(
 ): Promise<string | undefined> {
   const saved = await savedPaths(exec, wt, base, ref);
   const now = new Set(await changedSet(exec, wt, base));
+  // saveWork leaves the saved tree in the index. A reset to base clears it too, so a base-state
+  // worktree is only a finisher's revert when it replaced that staged saved entry.
+  const indexTree = await run(["write-tree"]);
   await run(["add", "-A", "--"]);
   const currentTree = await run(["write-tree"]);
   const stash = await stashState(exec, wt, base, saved);
@@ -120,7 +123,7 @@ async function overlayCurrent(
   // tracked saved path a finisher's revert when every current path belongs to the saved work.
   const currentOnlySaved = [...now].every((p) => saved.includes(p));
   const entry = (tree: string, p: string) =>
-    run(["--literal-pathspecs", "ls-tree", "--name-only", "-z", tree, "--", p]);
+    run(["--literal-pathspecs", "ls-tree", "-z", tree, "--", p]);
   const overlays: { path: string; tree: string }[] = [];
   for (const p of saved) {
     let tree: string | undefined;
@@ -128,9 +131,16 @@ async function overlayCurrent(
     else if (stash?.paths.has(p))
       // The stash holds edits made before it, including a further edit to a saved file.
       tree = stash.untracked.has(p) ? `${stash.ref}^3` : stash.ref;
-    else if ((stash !== undefined || currentOnlySaved) && (await entry(currentTree, p)) !== "")
-      // A tracked file still at base without a stash entry is a finisher's own revert.
-      tree = currentTree;
+    else {
+      const currentEntry = await entry(currentTree, p);
+      const indexEntry = await entry(indexTree, p);
+      const savedEntry = await entry(ref, p);
+      const finisherRevert =
+        currentOnlySaved && indexEntry === savedEntry && currentEntry !== indexEntry;
+      if ((stash !== undefined || finisherRevert) && currentEntry !== "")
+        // A tracked file still at base without a stash entry is a finisher's own revert.
+        tree = currentTree;
+    }
     if (tree !== undefined) overlays.push({ path: p, tree });
   }
   if (overlays.length === 0) return undefined;
