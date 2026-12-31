@@ -118,7 +118,6 @@ async function spawnSpecialistInner(
   kickPiResolutionProbe();
   const systemPrompt = await fs.readFile(role.promptFile, "utf8");
   const cwd = spec.cwd ?? process.cwd();
-
   const { tmpDir, tmpPromptFile } = await writeRolePromptFile(spec.role, systemPrompt);
 
   // Per-child transcript path. Pi will write its native session JSON here.
