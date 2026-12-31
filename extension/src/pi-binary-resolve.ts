@@ -205,9 +205,12 @@ export function resolvePiBinarySync(): SyncResolution {
   // PI_ENSEMBLE_PI_BIN → package bin → PATH.
   // npm launchers are commonly symlinks; recognize the real entrypoint too
   // so the version probe re-invokes this Pi instead of a different PATH install.
+  // An explicit PI_ENSEMBLE_PI_BIN override still wins over that realpath fallback.
   if (
     looksLikePiCli(currentScript) ||
-    (currentScriptReal !== undefined && looksLikePiCli(currentScriptReal))
+    (!process.env.PI_ENSEMBLE_PI_BIN &&
+      currentScriptReal !== undefined &&
+      looksLikePiCli(currentScriptReal))
   ) {
     cachedSync = {
       path: currentScript as string,
