@@ -297,3 +297,4 @@ assert.equal(violations.length, 0, "extension/src has no unexempted dynamic repl
 console.log(
   `✓ ${sites} replacement sites scanned; dynamic replacements are safe or explicitly exempted`,
 );
+process.exitCode = violations.length === 0 ? 0 : 1;
