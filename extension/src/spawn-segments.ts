@@ -213,7 +213,8 @@ export function collapseDispatch(
     exitCode,
     stderr,
   );
-  result.durationMs = ms;
+  // Keep the telemetry field readable without changing the established result JSON shape.
+  Object.defineProperty(result, "durationMs", { value: ms, enumerable: false });
   if (segments.observed() === 0) return result;
   const { toolUses, toolResults, truncated } = segments.calls();
   result.toolUses = toolUses;
