@@ -1,5 +1,6 @@
 import { directAborted, directDispatchSignal } from "./lean-direct-abort.ts";
 import { directWriteFence } from "./lean-direct-fence.ts";
+import { handOverDirectWork, readDirectHead } from "./lean-direct-handover.ts";
 export { directWriteFence };
 import { runAttempts } from "./lean-direct-attempts-step.ts";
 import type { AttemptsRecord } from "./lean-direct-attempts.ts";
@@ -30,10 +31,9 @@ import { type TicketReviewRecord, reviewDirect } from "./lean-ticket-review.ts";
  */
 import type { BuildDispatch } from "./lean/build-types.ts";
 import type { BuildExec } from "./lean/build-types.ts";
-import { lostWork, restoreWork, saveWork } from "./lean/keep-work.ts";
+import { lostWork, restoreWork } from "./lean/keep-work.ts";
 import type { ensureSpecifyWorktreeWithProvision } from "./lean/specify-tree.ts";
 import { type BudgetArms, type DispatchUsageRow, dispatchUsageRow } from "./lean/step-budget.ts";
-import { NO_HOOKS } from "./lean/submodule-reads.ts";
 import { tighterBound } from "./spawn-child-bound.ts";
 import { trace, traceWarn } from "./trace.ts";
 
@@ -184,6 +184,7 @@ export async function runDirectAttempt(
     ...takenBack.field(),
     ...(rows.length === 0 ? {} : { dispatches: rows }),
   });
+  if (directAborted(ctx.signal)) return fell(DIRECT_FELL_NO_HEAD);
   // Asked BEFORE anyone is bought. The edge that entered `direct` already billed the round this
   // visit is running, so `buildAttempts` at or over the cap means the run has no round left to pay
   // a child with — buying one here would spend a dispatch the table never billed.
@@ -209,6 +210,7 @@ export async function runDirectAttempt(
   const issueBody = deps.issueBody === undefined ? {} : { issueBody: deps.issueBody };
   // The project's own protected list, which every child is told beside the built-ins (#3269).
   const guard = projectProtected(cfg.protectedPaths);
+  const readHead = () => readDirectHead(deps, wt);
 
   /** The first error a child died of; it is the answer when nothing was kept. */
   let died: Error | undefined;
@@ -251,7 +253,7 @@ export async function runDirectAttempt(
   let saved = false;
   let cut = false;
   if (childRoom() > 0) {
-    saved = await handOver();
+    saved = await handOverDirectWork(ctx, deps, wt, headBefore);
     cut = !(await child(directFinisherPrompt(brief)));
   } else trace("lean/direct: no finisher — the clock has no room for a second child");
 
@@ -276,6 +278,7 @@ export async function runDirectAttempt(
       nonTestFilesChanged: nonTest,
       ...(recordCause === undefined ? {} : { recordCause }),
     });
+    if (directAborted(ctx.signal)) return { report: undefined };
     takenBack.add(outcome.protectedReverted);
     return outcome;
   }
@@ -285,54 +288,6 @@ export async function runDirectAttempt(
     const { deadlineMs } = ctx.run;
     if (deadlineMs === undefined) return Number.POSITIVE_INFINITY;
     return deadlineMs - ctx.now() - directGateReserveMs(deadlineMs, ctx.now());
-  }
-
-  /** The finisher reads the first child's work as uncommitted: a first child that committed its own work
-   *  has its branch put back at the base, and every change — new files too — is staged, so `git diff HEAD`
-   *  and `git status` show all of it. The same bytes are saved on a private ref; false when they were not. */
-  async function handOver(): Promise<boolean> {
-    if (directAborted(ctx.signal)) return false;
-    const git = (argv: string[]) =>
-      deps.exec("git", {
-        argv: [...NO_HOOKS, ...argv],
-        cwd: wt,
-        timeout: 30_000,
-        maxBuffer: 1024 * 1024,
-      });
-    const head = await readHead();
-    // Only a commit ON TOP of the base is undone. A history the child rewrote is left as it is: the fold
-    // refuses it and falls through, as it does for any rewritten branch.
-    const onBase = await git(["merge-base", "--is-ancestor", headBefore, "HEAD"]).then(
-      () => true,
-      () => false,
-    );
-    if (!onBase) return false;
-    if (head !== "" && head !== headBefore)
-      await git(["reset", "-q", "--soft", headBefore]).catch((err: unknown) =>
-        trace(
-          `lean/direct: the first child's commit could not be undone (${(err as Error).message})`,
-        ),
-      );
-    return saveWork(deps.exec, wt, ctx.issue, headBefore).then(
-      () => true,
-      (err: unknown) => {
-        traceWarn(`lean/direct: ${(err as Error).message}`);
-        return false;
-      },
-    );
-  }
-
-  /** The commit the branch holds, or `""` when git would not say. */
-  function readHead(): Promise<string> {
-    return deps
-      .exec("git", {
-        argv: [...NO_HOOKS, "rev-parse", "HEAD"],
-        cwd: wt,
-        timeout: 30_000,
-        maxBuffer: 1024 * 1024,
-      })
-      .then((r) => (r?.stdout ?? "").trim())
-      .catch(() => "");
   }
 
   /**
@@ -362,8 +317,11 @@ export async function runDirectAttempt(
     );
   };
   const giveBack = async (): Promise<boolean> => {
+    if (directAborted(ctx.signal)) return false;
     traceWarn("lean/direct: the finisher lost the first child's work — putting it back");
-    return restoreWork(deps.exec, wt, ctx.issue, headBefore, ctx.run.branch);
+    return restoreWork(deps.exec, wt, ctx.issue, headBefore, ctx.run.branch, () =>
+      directAborted(ctx.signal),
+    );
   };
   // A finisher cut inside a `git stash` leaves the base, with whatever its test run wrote. One that ended
   // by itself is taken at its word: it may have moved the change to other files.
@@ -384,6 +342,7 @@ export async function runDirectAttempt(
   }
 
   let head = await readHead();
+  if (directAborted(ctx.signal)) return fell(DIRECT_FELL_NO_HEAD);
   if (!/^[0-9a-f]{40}$/.test(head) || head === headBefore) return fell(DIRECT_FELL_NO_HEAD);
 
   // The head's own gate, as telemetry and as the one reader of "whose red is this". It never routes and
@@ -407,6 +366,7 @@ export async function runDirectAttempt(
     }
   };
   let verify = await askGate();
+  if (directAborted(ctx.signal)) return fell(DIRECT_FELL_NO_HEAD);
   trace(`lean/direct: delivered ${head.slice(0, 8)} (${verify.verdict} on its own gate)`);
 
   // ONE fix round, bought on the roster's own newly failing tests — the tests that passed at the run's
@@ -415,6 +375,7 @@ export async function runDirectAttempt(
   // the clock cut, a head with no commit the gate judged) is disclosed and ships as it always did: a
   // round bought on a red nobody can name is the #2748 lesson. The round is bounded by the named constant.
   for (let round = 0; round < DIRECT_GATE_FIX_ROUNDS; round++) {
+    if (directAborted(ctx.signal)) return fell(DIRECT_FELL_NO_HEAD);
     // The cut is read once, here, so a wall refusal has one site: `directGateFixSkip` is handed the answer
     // rather than reading the flag itself, and `gateRoom` is the only other reader of the same two fields.
     const cut = verify.wallCut === true || gateWasCut(verify.reason);
@@ -460,6 +421,7 @@ export async function runDirectAttempt(
     // draft, and no second round is bought.
     head = at;
     verify = await askGate();
+    if (directAborted(ctx.signal)) return fell(DIRECT_FELL_NO_HEAD);
     trace(`lean/direct: fix round delivered ${at.slice(0, 8)} (${verify.verdict} on its own gate)`);
   }
   let ticketReview: TicketReviewRecord | undefined;
@@ -486,6 +448,7 @@ export async function runDirectAttempt(
     ({ head, verify, record: ticketReview } = reviewed);
     rows.push(...reviewed.rows);
   }
+  if (directAborted(ctx.signal)) return fell(DIRECT_FELL_NO_HEAD);
   return {
     kind: "delivered",
     head,

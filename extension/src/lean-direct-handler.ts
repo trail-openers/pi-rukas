@@ -125,8 +125,8 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
     headBefore,
     spec,
   );
-  if (!directAborted(ctx.signal) || verdict.kind === "delivered")
-    await closeVisit(deps.exec, wt, issue);
+  if (!directAborted(ctx.signal))
+    await closeVisit(deps.exec, wt, issue, () => directAborted(ctx.signal));
   // Children that could not run are the engine's crash to report, with what was spent on them.
   if (verdict.died !== undefined)
     throw Object.assign(verdict.died, { dispatches: verdict.dispatches });
@@ -196,10 +196,14 @@ async function provisionTree(
       allowAheadOfBase: true,
       beforeReset: (wt) => saveInterrupted(deps.exec, wt, issue, baseSha),
     });
-    const resumed = await restoreWork(deps.exec, tree.wt, issue, baseSha, branch);
+    if (directAborted(ctx.signal)) return { ...tree, resumed: false };
+    const resumed = await restoreWork(deps.exec, tree.wt, issue, baseSha, branch, () =>
+      directAborted(ctx.signal),
+    );
+    if (directAborted(ctx.signal)) return { ...tree, resumed };
     if (resumed)
       traceWarn(`lean direct #${String(issue)}: continuing the work of an interrupted visit`);
-    else await openVisit(deps.exec, tree.wt, issue, baseSha);
+    else await openVisit(deps.exec, tree.wt, issue, baseSha, () => directAborted(ctx.signal));
     return { ...tree, resumed };
   };
   const prepared = await provision().catch((err: unknown) => {

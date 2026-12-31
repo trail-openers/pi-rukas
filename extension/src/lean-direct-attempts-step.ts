@@ -19,6 +19,7 @@
  */
 import path from "node:path";
 import { directAborted, directDispatchSignal } from "./lean-direct-abort.ts";
+import { preserveAttemptSnapshots } from "./lean-direct-attempts-preserve.ts";
 import {
   type AttemptSnapshot,
   differingPaths,
@@ -183,6 +184,7 @@ export async function runAttempts(
     path.join(path.dirname(wt), `lean-${String(ctx.issue)}-${name}`);
   const numbers = Array.from({ length: ATTEMPT_COUNT }, (_, i) => i + 1);
   const cross = tree("cross");
+  let attempts: Attempt[] = [];
   const rows: DispatchUsageRow[] = [];
   // The protected paths the commit's fold took back (#3269), said on either verdict.
   let takenBack: string[] = [];
@@ -205,7 +207,7 @@ export async function runAttempts(
     let crossStopped = false;
     // The sessions, in parallel. A session that could not be given a tree, or whose dispatch
     // rejected, is not an empty attempt: the record must say that it could not run.
-    const attempts = await Promise.all(
+    attempts = await Promise.all(
       numbers.map(async (n): Promise<Attempt> => {
         const dir = tree(`attempt-${String(n)}`);
         const none: Attempt = {
@@ -221,7 +223,9 @@ export async function runAttempts(
         };
         let opened: boolean;
         try {
-          opened = await openScratch(deps, ctx.repoRoot, dir, base);
+          opened = await openScratch(deps, ctx.repoRoot, dir, base, undefined, () =>
+            directAborted(ctx.signal),
+          );
         } catch (err) {
           trace(
             `lean/direct attempts: attempt ${String(n)} tree could not be made: ${errorMessage(err)}`,
@@ -295,20 +299,30 @@ export async function runAttempts(
 
     // The cross-check: every cell gets a fresh clone, so no earlier cell's bytes or outputs remain.
     const cell = async (tests: Attempt, change?: Attempt): Promise<Cell> => {
+      if (directAborted(ctx.signal)) {
+        crossStopped = true;
+        return "error";
+      }
       if (template === undefined || crossStopped) return "error";
       const where =
         change === undefined ? "base" : `attempt ${String(tests.n)} on attempt ${String(change.n)}`;
       try {
-        if (!(await openScratch(deps, ctx.repoRoot, cross, base))) {
+        if (
+          !(await openScratch(deps, ctx.repoRoot, cross, base, undefined, () =>
+            directAborted(ctx.signal),
+          ))
+        ) {
           trace(`lean/direct attempts: ${where} cell could not make its scratch tree`);
           return "error";
         }
+        if (directAborted(ctx.signal)) return "error";
         // The other attempt contributes its complete change, including its test-side files. The
         // tests being judged are then overlaid, so a shared path has the intended bytes.
         layCell(cross, tests, change);
         return await runAttemptFiles(
           tests.run,
           async (file) => {
+            if (directAborted(ctx.signal)) throw new Error("the run was killed");
             const timeoutMs = attemptTestTimeoutMs(ctx);
             if (timeoutMs === undefined) {
               crossStopped = true;
@@ -332,7 +346,7 @@ export async function runAttempts(
         trace(`lean/direct attempts: ${where} cell could not run: ${errorMessage(err)}`);
         return "error";
       } finally {
-        cleanupScratch(cross);
+        if (!directAborted(ctx.signal)) cleanupScratch(cross);
       }
     };
     const observed: Array<AttemptRuns & { on: Record<number, Cell> }> = attempts.map((a) => ({
@@ -378,6 +392,7 @@ export async function runAttempts(
     const wanted = [...pick.other, ...pick.tests];
     try {
       await resetWorktreeToBase(deps.exec, wt, headBefore, ctx.run.branch);
+      if (directAborted(ctx.signal)) return fell(DIRECT_FELL_NO_HEAD, record);
       lay(pick.snapshot, wt, wanted);
     } catch (err) {
       trace(`lean/direct attempts: the pick could not be laid after reset (${errorMessage(err)})`);
@@ -400,6 +415,7 @@ export async function runAttempts(
       trace(`lean/direct attempts: the fold refused the pick (${(err as Error).message})`);
       return undefined;
     });
+    if (directAborted(ctx.signal)) return fell(DIRECT_FELL_NO_HEAD, record);
     if (fold === undefined) {
       record.differing = wanted.length;
       if (wanted.length > 0) record.differs = recordPaths(wanted);
@@ -414,6 +430,7 @@ export async function runAttempts(
     if (differs.length > 0) record.differs = recordPaths(differs);
     if (kept.length === 0) return fell(DIRECT_FELL_EMPTY, record);
     const head = await headSha(deps.exec, wt).catch(() => "");
+    if (directAborted(ctx.signal)) return fell(DIRECT_FELL_NO_HEAD, record);
     if (!/^[0-9a-f]{40}$/.test(head) || head === headBefore)
       return fell(DIRECT_FELL_NO_HEAD, record);
     const person = await personMergedPaths(
@@ -438,6 +455,7 @@ export async function runAttempts(
         reason: recordWhy(`the gate could not run (${(err as Error).message})`),
       };
     }
+    if (directAborted(ctx.signal)) return fell(DIRECT_FELL_NO_HEAD, record);
     return {
       kind: "delivered",
       head,
@@ -447,6 +465,17 @@ export async function runAttempts(
       attempts: record,
     };
   } finally {
-    cleanupScratches([cross, ...numbers.map((n) => tree(`attempt-${String(n)}`))]);
+    if (directAborted(ctx.signal)) {
+      try {
+        preserveAttemptSnapshots(attempts, path.dirname(wt), ctx.issue);
+      } catch (err) {
+        traceWarn(
+          `lean/direct attempts: could not preserve an interrupted snapshot: ${errorMessage(err)}`,
+        );
+      }
+      // A restarted visit may own these deterministic paths now; this visit must not remove them.
+    } else {
+      cleanupScratches([cross, ...numbers.map((n) => tree(`attempt-${String(n)}`))]);
+    }
   }
 }

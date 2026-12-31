@@ -25,18 +25,35 @@ async function visitOf(exec: ExecFn, wt: string, issue: number, base: string) {
 }
 
 /** Mark the visit as open, with nothing saved yet. */
-export async function openVisit(exec: ExecFn, wt: string, issue: number, base: string) {
+export async function openVisit(
+  exec: ExecFn,
+  wt: string,
+  issue: number,
+  base: string,
+  shouldStop: () => boolean = () => false,
+) {
+  if (shouldStop()) return;
   await read(exec, wt, ["update-ref", refOf(issue), base]);
 }
 
 /** Stage everything on the tree and save it on the ref, as a child of `base`. Throws when it could not. */
-export async function saveWork(exec: ExecFn, wt: string, issue: number, base: string) {
+export async function saveWork(
+  exec: ExecFn,
+  wt: string,
+  issue: number,
+  base: string,
+  shouldStop: () => boolean = () => false,
+) {
+  if (shouldStop()) return;
   const staged = await read(exec, wt, ["add", "-A", "--"]);
+  if (shouldStop()) return;
   const tree = staged === undefined ? undefined : await read(exec, wt, ["write-tree"]);
+  if (shouldStop()) return;
   const sha =
     tree === undefined
       ? undefined
       : await read(exec, wt, ["commit-tree", tree, "-p", base, "-m", "lean: unfinished work"]);
+  if (shouldStop()) return;
   if (!sha || (await read(exec, wt, ["update-ref", refOf(issue), sha])) === undefined)
     throw new SpecifyResetError(
       `could not save the unfinished work in ${wt}: \`git add -A\` there says why; repair it, or remove that worktree to start again without it`,
@@ -65,20 +82,31 @@ export async function restoreWork(
   issue: number,
   base: string,
   branch: string,
+  shouldStop: () => boolean = () => false,
 ): Promise<boolean> {
-  if ((await visitOf(exec, wt, issue, base)) !== "saved") return false;
+  if (shouldStop() || (await visitOf(exec, wt, issue, base)) !== "saved" || shouldStop())
+    return false;
   const ref = refOf(issue);
   for (const argv of [
     ["checkout", "-q", "-f", "-B", branch, base],
     ["clean", "-fdq"],
     ["read-tree", "--reset", "-u", ref],
-  ])
+  ]) {
+    if (shouldStop()) return false;
     if ((await read(exec, wt, argv)) === undefined)
       throw new SpecifyResetError(`could not put the saved work back on ${wt} (${ref} holds it)`);
+    if (shouldStop()) return false;
+  }
   return true;
 }
 
 /** The step has answered: nothing is left to rescue. */
-export async function closeVisit(exec: ExecFn, wt: string, issue: number): Promise<void> {
+export async function closeVisit(
+  exec: ExecFn,
+  wt: string,
+  issue: number,
+  shouldStop: () => boolean = () => false,
+): Promise<void> {
+  if (shouldStop()) return;
   await read(exec, wt, ["update-ref", "-d", refOf(issue)]);
 }

@@ -106,7 +106,9 @@ const mainOf = (dir: string): string => `${dir}.main`;
  * `from` that nothing else uses, its `origin` removed. The clone carries links to the dependencies of
  * `setupRoot`, because a project's `.pi/worktree-setup` finds them in the checkout its worktree belongs
  * to; the tree itself is provisioned like the review fixer's (`provisionWorktree`), so a check that
- * imports the project can resolve it. `false` when git could not make it.
+ * imports the project can resolve it. `false` when git could not make it. `shouldStop` is read
+ * between steps so an aborted attempts visit cannot keep recreating a scratch tree a restarted
+ * visit may already own.
  */
 export async function openScratch(
   deps: Pick<ReviewDeps, "exec">,
@@ -114,7 +116,9 @@ export async function openScratch(
   dir: string,
   ref: string,
   setupRoot: string = from,
+  shouldStop: () => boolean = () => false,
 ): Promise<boolean> {
+  if (shouldStop()) return false;
   closeScratch(dir);
   const main = mainOf(dir);
   const steps: [string, string[]][] = [
@@ -123,13 +127,19 @@ export async function openScratch(
     [main, ["remote", "remove", "origin"]],
     [main, ["worktree", "add", "-q", "--detach", dir, ref]],
   ];
-  for (const [cwd, argv] of steps)
+  for (const [cwd, argv] of steps) {
+    if (shouldStop()) return false;
     if ((await gitQuiet(deps.exec, cwd, argv)) === undefined) {
       traceWarn(`scratch tree: git ${argv[0] ?? ""} failed at ${ref}`);
       return false;
     }
+    if (shouldStop()) return false;
+  }
+  if (shouldStop()) return false;
   const links = await linkShareableDeps(deps.exec, setupRoot, main);
+  if (shouldStop()) return false;
   const setup = await provisionWorktree(deps.exec, setupRoot, dir);
+  if (shouldStop()) return false;
   for (const { problem } of [links, setup])
     if (problem !== undefined) traceWarn(`scratch tree: ${problem}`);
   return true;

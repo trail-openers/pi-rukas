@@ -158,6 +158,10 @@ export async function runFreshCase(opts: {
   child?: (spec: DispatchSpec) => FreshChildTurn;
   /** Told every command the default `direct` deps execute, before it runs. */
   onExec?: (cmd: string, o?: Record<string, unknown>) => void;
+  /** The caller's kill signal, passed to the engine exactly as a real run receives it. */
+  signal?: AbortSignal;
+  /** Called after each fake child has left its bytes, so a case can kill between two children. */
+  onDispatch?: (dispatch: number, signal: AbortSignal | undefined) => void;
   /** More files for the base commit. */
   files?: Record<string, string>;
   /** The `lean` block of the committed `.pi/work.json`. */
@@ -234,7 +238,10 @@ export async function runFreshCase(opts: {
   if (seed.baseSha === "") throw new Error(`seed failed: ${seed.why ?? "no reason"}`);
 
   let turn = 0;
-  const dispatch = async (spec: DispatchSpec): Promise<DispatchResult> => {
+  const dispatch = async (
+    spec: DispatchSpec,
+    dispatchOpts: Parameters<DirectStepDeps["dispatch"]>[1],
+  ): Promise<DispatchResult> => {
     const t =
       opts.child?.(spec) ?? (opts.turns ?? [])[Math.min(turn, (opts.turns ?? []).length - 1)] ?? {};
     turn++;
@@ -264,6 +271,7 @@ export async function runFreshCase(opts: {
         name: "report_blocked",
         arguments: { conflicts: [{ path: FRESH_FROZEN_REL, reason: "the assertion cannot hold" }] },
       });
+    opts.onDispatch?.(turn, dispatchOpts?.signal);
     return {
       role: "developer",
       ok: t.died !== true,
@@ -375,6 +383,7 @@ export async function runFreshCase(opts: {
       handlers,
       seed: { version: seed.version, baseSha: seed.baseSha, branch, directFirst: true },
       now: () => FRESH_NOW,
+      ...(opts.signal === undefined ? {} : { signal: opts.signal }),
     }),
   );
 

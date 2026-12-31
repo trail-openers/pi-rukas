@@ -119,6 +119,8 @@ export async function runDirectCase(opts: {
   signal?: AbortSignal;
   /** Called after each fake child has left its bytes, so a case can kill between two children. */
   onDispatch?: (dispatch: number, signal: AbortSignal | undefined) => void;
+  /** Observe the step's git calls, for a kill that lands during a later read. */
+  onExec?: (cmd: string, o?: Parameters<DirectStepDeps["exec"]>[1]) => void;
   /** Extra scripted verdicts, by state, overriding the defaults below. */
   scripted?: Partial<Record<Step["state"], Outcome>>;
   /** The project's verify config as the TELEMETRY gate sees it, committed at the base before the
@@ -283,7 +285,7 @@ export async function runDirectCase(opts: {
     if (turn.committed !== undefined) commitAsChild(at, turn.committed);
     if (turn.writes !== undefined) writeAsChild(at, turn.writes);
     for (const argv of turn.git ?? []) spawnGit(at, ...argv);
-    opts.onDispatch?.(childTurns, dispatchOpts.signal);
+    opts.onDispatch?.(childTurns, dispatchOpts?.signal);
     return childReply(turn, stoppedChild ? opts.childStop : undefined);
   };
 
@@ -361,8 +363,10 @@ export async function runDirectCase(opts: {
         review: undefined,
         // The fold commits through the step's executor; a child of this process needs the
         // harness's git identity in its env or `git commit` refuses for want of a committer.
-        exec: (cmd: string, o?: Parameters<DirectStepDeps["exec"]>[1]) =>
-          gitExec(cmd, { ...(o ?? {}) }),
+        exec: (cmd: string, o?: Parameters<DirectStepDeps["exec"]>[1]) => {
+          opts.onExec?.(cmd, o);
+          return gitExec(cmd, { ...(o ?? {}) });
+        },
         dispatch: dispatch as DirectStepDeps["dispatch"],
         // The config is read ONCE, at the run's base commit, through the production reader —
         // the same file the gate's own `loadConfig` reads below, so the fold's rule, the child's
