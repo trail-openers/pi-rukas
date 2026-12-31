@@ -59,6 +59,7 @@ import {
   normalizeLabels,
   validateProvenance,
 } from "./plan-provenance.ts";
+import { planPublicHygieneToolRefusal } from "./plan-public-hygiene.ts";
 import { DRY_RUN_HEAD, renderPlanResult } from "./plan-report.ts";
 import { planTargetFacts, resolvePlanTarget } from "./plan-target.ts";
 import { planTitleAsk } from "./plan-title-ask.ts";
@@ -66,7 +67,6 @@ import type { PlanDriverInput, PlanResult, PlanType } from "./plan-types.ts";
 import { resolveRepoRoot } from "./repo-root.ts";
 import { trace } from "./trace.ts";
 import { piSessionHost } from "./work-driver-host.ts";
-
 /**
  * #1044 — the tool's return is a LAUNCH notice, never the spec: a tool result
  * arrives in seconds, and the pipeline takes minutes. So the only thing this
@@ -111,7 +111,6 @@ export function launchNotice(o: {
     : `repo: ${o.repoRoot}`;
   return `pi-rukas: /plan driver started for "${noticeSubject(o.descriptor)}" (jobId: ${o.jobId}, dryRun: ${o.dryRun}, ${repo}). ${next} The run takes minutes; end your turn — the [ensemble:async] steer carrying the jobId is the result, not this notice. Do not poll, and do not re-call to check progress.`;
 }
-
 /**
  * The shape of a registered `start_plan_driver` tool def — shared with the
  * test harness (plan-test-stubs.ts: invokePlanTool) so the dry-run e2e
@@ -136,13 +135,12 @@ export interface RegisteredPlanTool {
     ctx: { cwd: string },
   ) => Promise<unknown>;
 }
-
 export function registerPlanTool(pi: ExtensionAPI) {
   pi.registerTool({
     name: "start_plan_driver",
     label: "Start /plan Driver",
     description:
-      "Launch the compiled /plan pipeline (classify → inventory → type-specialised investigation → draft → adversarial gap gate → file) in the BACKGROUND and file the resulting GitHub issue. This is the ONLY way to create a GitHub issue: direct `gh issue create` (and `gh api` POST to the issues collection) is structurally refused for every role in every mode — the refusal names this tool. RETURNS IMMEDIATELY with a jobId and a launch notice — it does NOT return the spec. The run takes minutes; end your turn and the full result arrives later as one `[ensemble:async]` steer message naming this job (also when you are idle). Never poll or re-call to find out whether it finished. Call with dryRun:true FIRST: the steer then carries { spec, gaps, priorContext, filed:false } without filing; show that spec + gap dispositions to the operator, and on their confirmation re-call with dryRun omitted — that re-call is another launch, and it benefits from the dry run's investigation cache. The result includes issueUrl on success. A dry run reports a reviewedDigest; re-calling with identical inputs (same descriptor, context, type and origin/<default> commit, within the expiry — 2 hours by default) and that digest files the reviewed spec VERBATIM, with no investigation, drafting or gap gate (the result says FILED FROM REVIEWED DRY RUN). Any other call — a changed input, a missing or wrong digest, an expired or non-fileable dry run — runs the full pipeline, which reuses the investigation and re-runs the gate; when that call carried a reviewedDigest and the pipeline drafts a different spec, nothing is filed and the result says THE REVIEWED SPEC CHANGED — show the new spec and ask again. Epic sub-issues at depth >= 3 get a minimal body with a depth-limit note. Gap gate: runs for bug/feature/epic; chore/spike get deterministic validation only. A too-thin descriptor (below the word floor, no code identifier, no context) returns needs-clarification questions without dispatching anything — answer them and re-call. Concurrent launches are allowed; each result names its own descriptor. Non-resumable: a failed run is re-run, not resumed.",
+      "Launch the compiled /plan pipeline (classify → inventory → type-specialised investigation → draft → adversarial gap gate → file) in the BACKGROUND and file the resulting GitHub issue. This is the ONLY way to create a GitHub issue: direct `gh issue create` (and `gh api` POST to the issues collection) is structurally refused for every role in every mode — the refusal names this tool. RETURNS IMMEDIATELY with a jobId and a launch notice — it does NOT return the spec. The run takes minutes; end your turn and the full result arrives later as one `[ensemble:async]` steer message naming this job (also when you are idle). Never poll or re-call to find out whether it finished. Call with dryRun:true FIRST: the steer then carries { spec, gaps, priorContext, filed:false } without filing; show that spec + gap dispositions to the operator, and on their confirmation re-call with dryRun omitted — that re-call is another launch, and it benefits from the dry run's investigation cache. The result includes issueUrl on success. A dry run reports a reviewedDigest; re-calling with identical inputs (same descriptor, context, type and origin/<default> commit, within the expiry — 2 hours by default) and that digest files the reviewed spec VERBATIM, with no investigation, drafting or gap gate (the result says FILED FROM REVIEWED DRY RUN). Any other call — a changed input, a missing or wrong digest, an expired or non-fileable dry run — runs the full pipeline, which reuses the investigation and re-runs the gate; when that call carried a reviewedDigest and the pipeline drafts a different spec, nothing is filed and the result says THE REVIEWED SPEC CHANGED — show the new spec and ask again. Epic sub-issues at depth >= 3 get a minimal body with a depth-limit note. Gap gate: runs for bug/feature/epic; chore/spike get deterministic validation only. A too-thin descriptor (below the word floor, no code identifier, no context) returns needs-clarification questions without dispatching anything — answer them and re-call. A descriptor or context containing a private network address is refused before launch without echoing the text. Concurrent launches are allowed; each result names its own descriptor. Non-resumable: a failed run is re-run, not resumed.",
     parameters: Type.Object({
       descriptor: Type.String({
         description: "Ticket descriptor — one or two sentences describing the intended change.",
@@ -253,6 +251,8 @@ export function registerPlanTool(pi: ExtensionAPI) {
           details: { started: false },
         };
       }
+      const hygieneRefusal = planPublicHygieneToolRefusal(descriptor, params.context);
+      if (hygieneRefusal) return hygieneRefusal;
       const dryRun = params.dryRun === true;
       if (params.title !== undefined && typeof params.title !== "string") {
         return invalidInput("title", ["title must be a string"]);

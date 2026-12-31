@@ -11,8 +11,17 @@
  * descriptor that names code, or arrives with context, is never blocked.
  */
 
+import { existsSync } from "node:fs";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { runPlanPipeline, setPlanDispatch } from "../src/plan-driver.ts";
+import { resetDenylistCacheForTests } from "../src/public-denylist.ts";
+import { planPublicTextRefusal } from "../src/plan-public-hygiene.ts";
 import { PRECHECK_WORD_FLOOR, precheckDescriptor } from "../src/plan-precheck.ts";
+import { renderPlanResult } from "../src/plan-report.ts";
+import { withEnv } from "./lib/env-scope.ts";
+import { leaks, term } from "./lib/hygiene-denylist-fixture.ts";
 import { installOfflineVipuneStub, installNoPlanCacheStub } from "./plan-test-stubs.ts";
 
 let exit = 0;
@@ -106,5 +115,101 @@ installNoPlanCacheStub();
   setPlanDispatch(null);
 }
 
+// ---------------------------------------------------------- public hygiene
+
+const hygieneRepo = await mkdtemp(path.join(os.tmpdir(), "plan-precheck-hygiene-"));
+const hygieneBin = path.join(hygieneRepo, "bin");
+await mkdir(path.join(hygieneRepo, ".git"), { recursive: true });
+await mkdir(hygieneBin, { recursive: true });
+const hygieneGitMarker = path.join(hygieneRepo, "git-called");
+const hygieneGit = path.join(hygieneBin, "git");
+await writeFile(hygieneGit, `#!/bin/sh\nprintf called > ${JSON.stringify(hygieneGitMarker)}\n`);
+await chmod(hygieneGit, 0o755);
+const hygieneEnv = {
+  PI_ENSEMBLE_PUBLIC_DENYLIST: path.join(hygieneRepo, "absent-denylist"),
+  PI_ENSEMBLE_PUBLIC_HYGIENE: "1",
+  PI_ENSEMBLE_PLAN_CACHE: undefined,
+  PATH: `${hygieneBin}:${process.env.PATH ?? ""}`,
+};
+
+await withEnv(hygieneEnv, async () => {
+  resetDenylistCacheForTests();
+  for (const surface of ["descriptor", "context"] as const) {
+    let dispatches = 0;
+    setPlanDispatch((() => {
+      dispatches++;
+      return Promise.resolve({ role: "explore", ok: true, text: "", toolUses: [], ms: 1, exitCode: 0 });
+    }) as never);
+    const descriptor =
+      surface === "descriptor"
+        ? `fix the plan driver in extension/src/plan-driver.ts with enough detail ${term(1)}`
+        : "fix the plan driver in extension/src/plan-driver.ts with enough detail";
+    const context = surface === "context" ? `operator context ${term(1)}` : undefined;
+    const r = await runPlanPipeline(
+      { registerTool: () => {} } as never,
+      { descriptor, context, dryRun: true },
+      hygieneRepo,
+    );
+    assert(dispatches === 0, `${surface}: public hygiene refusal starts zero children`);
+    assert(
+      r.filingFailure?.reason === "public-hygiene-refused",
+      `${surface}: discriminated public-hygiene-refused reason`,
+    );
+    assert(
+      String(r.filingFailure?.detail).includes(surface) &&
+        String(r.filingFailure?.detail).includes("private network address"),
+      `${surface}: refusal names the text and rule`,
+    );
+    leaks(r.spec, `${surface}: plan refusal`);
+    leaks(String(r.filingFailure?.detail), `${surface}: failure detail`);
+    const rendered = renderPlanResult(r, true);
+    assert(
+      rendered.includes("Not filed (by policy)") && !rendered.includes("Filing did not complete"),
+      `${surface}: report renders a policy skip`,
+    );
+    leaks(rendered, `${surface}: rendered refusal`);
+  }
+  assert(!existsSync(hygieneGitMarker), "pipeline: no git command ran before hygiene refusal");
+  setPlanDispatch(null);
+});
+
+await withEnv({ ...hygieneEnv, PI_ENSEMBLE_PUBLIC_HYGIENE: "0" }, async () => {
+  resetDenylistCacheForTests();
+  assert(
+    planPublicTextRefusal(`descriptor ${term(1)}`, `context ${term(1)}`) === undefined,
+    "the public hygiene off switch disables both plan-input targets",
+  );
+});
+
+await withEnv({ ...hygieneEnv, PI_ENSEMBLE_PUBLIC_DENYLIST: hygieneRepo }, async () => {
+  resetDenylistCacheForTests();
+  const refusal = planPublicTextRefusal(`descriptor ${term(1)}`, undefined);
+  assert(
+    refusal?.refusal.includes("private network address") === true,
+    "an unreadable denylist does not hide the private IPv4 rule",
+  );
+  leaks(refusal?.refusal ?? "", "unreadable denylist: plan refusal");
+});
+
+const listedDenylist = path.join(hygieneRepo, "listed-denylist");
+await writeFile(listedDenylist, `${term(1)}\n`);
+await withEnv({ ...hygieneEnv, PI_ENSEMBLE_PUBLIC_DENYLIST: listedDenylist }, async () => {
+  resetDenylistCacheForTests();
+  const refusal = planPublicTextRefusal("clean descriptor", `context ${term(1)}`);
+  assert(
+    refusal?.surface === "context" && refusal.refusal.includes("private network address"),
+    "a denylist hit does not hide the private IPv4 rule",
+  );
+  leaks(refusal?.refusal ?? "", "listed denylist: plan refusal");
+});
+
+assert(
+  planPublicTextRefusal("documentation 192.0.2.10 and clock 10.1:30", undefined, {
+    state: "absent",
+  }) === undefined,
+  "documentation ranges and clock-time shapes remain exempt",
+);
+
+await rm(hygieneRepo, { recursive: true, force: true });
 console.log(`\nexit ${exit}`);
 process.exit(exit);

@@ -33,6 +33,7 @@ import {
   resetPublicHygieneRegistrationForTests,
 } from "../src/public-hygiene-guard.ts";
 import { publicTextRefusal } from "../src/public-hygiene-text.ts";
+import { planPublicTextRefusal } from "../src/plan-public-hygiene.ts";
 import { resetDenylistCacheForTests } from "../src/public-denylist.ts";
 import {
   denylistRefusal,
@@ -86,6 +87,22 @@ if (true) {
         `${c.label}: refusal names the escape hatch`,
       );
     }
+  });
+}
+
+// ── 1b. The plan-input refusal uses the same no-leak contract for both targets.
+if (true) {
+  await withEnv({ ...env, PI_ENSEMBLE_PUBLIC_HYGIENE: "1" }, async () => {
+    const descriptor = planPublicTextRefusal(`descriptor ${TERMS[1]}`, undefined, {
+      state: "absent",
+    });
+    assert(descriptor?.surface === "descriptor", "plan descriptor: surface named");
+    leaks(descriptor?.refusal ?? "", "plan descriptor: refusal");
+    const context = planPublicTextRefusal("clean descriptor", `context ${TERMS[1]}`, {
+      state: "absent",
+    });
+    assert(context?.surface === "context", "plan context: surface named");
+    leaks(context?.refusal ?? "", "plan context: refusal");
   });
 }
 

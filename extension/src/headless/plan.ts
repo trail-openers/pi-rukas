@@ -35,9 +35,10 @@
  *  10   duplicate-risk, or a `--file` run that filed nothing without a failure
  *       (the reviewed spec changed: show the new one and ask again)
  *  11   needs-clarification (the JSON carries `questions`)
- *  40   bad arguments, or any other filing failure (`failure.reason` / `detail`)
+ *  40   bad arguments, public-hygiene-refused, or any other filing failure (`failure.reason` / `detail`)
  */
 
+import { planPublicHygieneHalt } from "../plan-driver-phases.ts";
 import { runPlanPipeline } from "../plan-driver.ts";
 import { getPlanForge, planForgeFor } from "../plan-filing.ts";
 import { type PlanOriginal, planOriginal, readOriginalFile } from "../plan-original.ts";
@@ -46,6 +47,7 @@ import { type PlanTemplate, readPlanTemplate, slotsOf } from "../plan-template.t
 import { PLAN_TYPES, type PlanResult, type PlanType, classifyPlanType } from "../plan-types.ts";
 import { EXIT } from "./exit-code.ts";
 import { isSessionId } from "./plan-session.ts";
+import { hygieneTurnOutcome } from "./plan-turn-render.ts";
 import { type TurnArgs, readAnswer, runPlanTurn } from "./plan-turn.ts";
 import {
   type ParsedFlags,
@@ -286,12 +288,30 @@ function issueUnreadable(message: string, ctx: VerbContext): VerbOutcome {
   };
 }
 
+function publicHygieneOutcome(result: PlanResult, dryRun: boolean, ctx: VerbContext): VerbOutcome {
+  const { exitCode, status } = planExit(result, dryRun);
+  ctx.host.sendUserMessage(`plan: ${status} (exit ${exitCode})`, { deliverAs: "steer" });
+  return {
+    exitCode,
+    doc: {
+      subcommand: "plan",
+      exitCode,
+      status,
+      mode: dryRun ? "dry-run" : "file",
+      ...result,
+      ...(result.filingFailure ? { failure: result.filingFailure } : {}),
+    },
+  };
+}
+
 export async function runPlanVerb(argv: readonly string[], ctx: VerbContext): Promise<VerbOutcome> {
   const parsed = parsePlanArgs(argv);
   if ("error" in parsed) return badArguments(parsed.error);
   if ("turn" in parsed) {
     const t = parsed.turn;
     if (t.kind === "start") {
+      const hygieneHalt = planPublicHygieneHalt(t);
+      if (hygieneHalt) return hygieneTurnOutcome(hygieneHalt, ctx);
       const templated = await withTemplate(t);
       const laid = "error" in templated ? templated : await withOriginal(templated);
       if ("error" in laid) return badArguments(laid.error);
@@ -303,6 +323,8 @@ export async function runPlanVerb(argv: readonly string[], ctx: VerbContext): Pr
     if (answer.text === undefined) return badArguments(answer.error ?? "no answer");
     return runPlanTurn({ kind: "answer", id: t.id, answer: answer.text }, ctx);
   }
+  const hygieneHalt = planPublicHygieneHalt(parsed);
+  if (hygieneHalt) return publicHygieneOutcome(hygieneHalt, parsed.dryRun, ctx);
   const templated = await withTemplate(parsed);
   const laid = "error" in templated ? templated : await withOriginal(templated);
   if ("error" in laid) return badArguments(laid.error);

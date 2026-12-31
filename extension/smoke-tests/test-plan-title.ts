@@ -142,6 +142,13 @@ function assert(cond: boolean, msg: string) {
     planTitleAsk("Another descriptor.", "feature", "Keep plan titles whole") === undefined,
     "#1773: a fitting title passes first time",
   );
+  const prefixTitle = "x".repeat(72);
+  const prefixAsk = planTitleAsk("A unique descriptor for prefix budget pinning.", "bug", prefixTitle);
+  assert(
+    prefixAsk?.includes(`Bug: ${prefixTitle}`) === true &&
+      prefixAsk.includes("77 characters") === true,
+    "#1773: the type prefix is charged to the caller title budget before dispatch",
+  );
 }
 
 // D4: operator-supplied typed fields take precedence over specialist output.

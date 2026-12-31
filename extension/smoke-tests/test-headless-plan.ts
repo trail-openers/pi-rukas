@@ -12,7 +12,11 @@
  *   bad arguments       → 40, error.code "bad-arguments", nothing dispatched
  */
 
+import path from "node:path";
+import { resetDenylistCacheForTests } from "../src/public-denylist.ts";
 import { makeAssert, runVerb } from "./headless-verb-harness.ts";
+import { withEnv } from "./lib/env-scope.ts";
+import { leaks, scratchDir, term } from "./lib/hygiene-denylist-fixture.ts";
 import {
   DESC,
   DUP_NONE,
@@ -74,6 +78,38 @@ function reset(dup = DUP_NONE) {
   );
   assert(log.explore === 0 && log.gate === 0, "clarification: zero dispatches");
   assert(forgeStub.created.length === 0, "clarification: nothing filed");
+}
+
+{
+  reset();
+  const dir = scratchDir("headless-plan-hygiene-");
+  await withEnv(
+    {
+      PI_ENSEMBLE_PUBLIC_DENYLIST: path.join(dir, "absent-denylist"),
+      PI_ENSEMBLE_PUBLIC_HYGIENE: "1",
+    },
+    async () => {
+      resetDenylistCacheForTests();
+      const r = await runVerb(
+        "plan",
+        [DESC, "--dry-run", "--context", `operator context ${term(1)}`, "--json"],
+        await FILING_ROOT,
+      );
+      assert(r.violations.length === 0, `hygiene: output contract (${r.violations.join("; ")})`);
+      assert(r.code === 40, `hygiene: refused exit 40 (got ${r.code})`);
+      assert(r.doc.status === "failed", "hygiene: status is failed, not clarification");
+      const f = r.doc.failure as { reason?: string; detail?: string } | undefined;
+      assert(f?.reason === "public-hygiene-refused", "hygiene: failure.reason");
+      assert(
+        f?.detail?.includes("context") && f.detail.includes("private network address"),
+        "hygiene: refusal names context and the rule",
+      );
+      leaks(JSON.stringify(r.doc), "headless: hygiene document");
+      assert(log.explore === 0 && log.gate === 0, "hygiene: zero dispatches");
+      assert(forgeStub.created.length === 0, "hygiene: nothing filed");
+    },
+  );
+  reset();
 }
 
 {

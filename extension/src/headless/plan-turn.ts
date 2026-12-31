@@ -22,6 +22,7 @@
 
 import fs from "node:fs/promises";
 import type { Forge } from "../forge.ts";
+import { planPublicHygieneHalt } from "../plan-driver-phases.ts";
 import { runPlanPipeline } from "../plan-driver.ts";
 import { reviewedDigestOf } from "../plan-filing-claim.ts";
 import { fileIssue, getPlanForge, planForgeFor } from "../plan-filing.ts";
@@ -44,6 +45,7 @@ import {
   sessionProvenance,
   writeSession,
 } from "./plan-session.ts";
+import { hygieneTurnOutcome, turnTextOf } from "./plan-turn-render.ts";
 import type { VerbContext, VerbOutcome } from "./verb.ts";
 
 /** The most an answer file may hold. */
@@ -103,6 +105,14 @@ function lost(id: string, why: string): VerbOutcome {
   };
 }
 
+function sessionHygieneHalt(session: PlanSession): PlanResult | undefined {
+  return planPublicHygieneHalt({
+    descriptor: session.descriptor,
+    context: sessionContext(session),
+    type: session.type,
+  });
+}
+
 /** Read an answer file; undefined with a reason when it cannot be one. */
 export async function readAnswer(file: string): Promise<{ text?: string; error?: string }> {
   let text: string;
@@ -118,13 +128,6 @@ export async function readAnswer(file: string): Promise<{ text?: string; error?:
 }
 
 export async function runPlanTurn(args: TurnArgs, ctx: VerbContext): Promise<VerbOutcome> {
-  const dir = await planSessionDir(ctx.repoRoot);
-  if (!dir) {
-    return refused(
-      "no-session-dir",
-      "no git directory and no PI_ENSEMBLE_PLAN_SESSION_DIR to keep the session in",
-    );
-  }
   const fresh =
     args.kind === "start"
       ? newSession(
@@ -136,6 +139,30 @@ export async function runPlanTurn(args: TurnArgs, ctx: VerbContext): Promise<Ver
           args.original?.text,
         )
       : undefined;
+  const earlyInput = fresh
+    ? { descriptor: fresh.descriptor, context: fresh.context, type: fresh.type }
+    : args.kind === "answer"
+      ? { descriptor: "", context: args.answer, type: undefined }
+      : undefined;
+  const earlySessionId = fresh?.id ?? (args.kind === "answer" ? args.id : undefined);
+  const earlyHygieneHalt = earlyInput ? planPublicHygieneHalt(earlyInput) : undefined;
+  if (earlyHygieneHalt) {
+    return hygieneTurnOutcome(
+      earlyHygieneHalt,
+      ctx,
+      earlySessionId ? { id: earlySessionId } : undefined,
+    );
+  }
+
+  // Locate the record without invoking git: even rev-parse is git work, and a
+  // stored descriptor or answer must be refused before it happens.
+  const dir = await planSessionDir(ctx.repoRoot, { allowGit: false });
+  if (!dir) {
+    return refused(
+      "no-session-dir",
+      "no git directory and no PI_ENSEMBLE_PLAN_SESSION_DIR to keep the session in",
+    );
+  }
   const sessionId = fresh ? fresh.id : (args as { id: string }).id;
   ctx.host.sendUserMessage(
     fresh
@@ -143,6 +170,16 @@ export async function runPlanTurn(args: TurnArgs, ctx: VerbContext): Promise<Ver
       : `plan: session ${sessionId} — ${args.kind}`,
     { deliverAs: "steer" },
   );
+  if (!fresh) {
+    const read = await readSession(dir, sessionId);
+    if (read === "missing") return lost(sessionId, "no such session");
+    if (read === "corrupt") return lost(sessionId, "the session record cannot be read");
+    const hygieneHalt = sessionHygieneHalt(read);
+    if (hygieneHalt) {
+      return hygieneTurnOutcome(hygieneHalt, ctx, { id: sessionId, turn: read.turn });
+    }
+  }
+
   // Lock before reading: a run that read first could act on a record another run has since changed.
   const release = await lockSession(dir, sessionId);
   if (!release) {
@@ -160,6 +197,10 @@ export async function runPlanTurn(args: TurnArgs, ctx: VerbContext): Promise<Ver
       if (read === "missing") return lost(sessionId, "no such session");
       if (read === "corrupt") return lost(sessionId, "the session record cannot be read");
       session = read;
+    }
+    const hygieneHalt = sessionHygieneHalt(session);
+    if (hygieneHalt) {
+      return hygieneTurnOutcome(hygieneHalt, ctx, { id: session.id, turn: session.turn });
     }
     if (args.kind === "confirm") return await confirm(dir, session, ctx);
     if (session.filed) {
@@ -249,7 +290,7 @@ async function turn(dir: string, s: PlanSession, ctx: VerbContext): Promise<Verb
       ...result,
       status,
       session: { id: s.id, turn: s.turn },
-      text: textOf(status, result, questions),
+      text: turnTextOf(status, result, questions),
       questions,
       ...(result.filingFailure ? { failure: result.filingFailure } : {}),
     },
@@ -284,25 +325,6 @@ function outcomeOf(
 
 function numbered(qs: { question: string; resolution?: string }[]): PlanQuestion[] {
   return qs.map((q, i) => ({ id: `q${i + 1}`, options: [], ...q }));
-}
-
-function textOf(status: TurnStatus, r: PlanResult, questions: PlanQuestion[]): string {
-  switch (status) {
-    case "question":
-      return `The plan needs answers before it can be drafted (${questions.length} question${questions.length === 1 ? "" : "s"}).`;
-    case "shown":
-      return questions.length > 0
-        ? `Drafted plan: ${r.title}. It has ${questions.length} open point${questions.length === 1 ? "" : "s"}: answer them, ask for changes, or confirm to file it as it is.`
-        : `Drafted plan: ${r.title}. Ask for changes, or confirm to file it.`;
-    case "duplicate-risk":
-      return "The plan looks like a duplicate of open work. Answer to explain why it is not, or stop here.";
-    case "filed-comment-failed":
-      return `The plan was filed as ${r.issueUrl ?? "an issue"} but its full-text comment could not be posted${
-        r.keptSpec ? `; the complete spec is kept at ${r.keptSpec}` : ""
-      }. Do not file it again — post the kept spec as a comment on the issue.`;
-    case "failed":
-      return `The turn failed (${r.filingFailure?.reason ?? "no reviewed spec"}). Run it again with --retry.`;
-  }
 }
 
 /** File the plan the last turn showed, once. */
