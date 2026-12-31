@@ -29,7 +29,7 @@ import { lensTurnCeilingForDiff } from "./lens-turn-ceiling.ts";
 import type { PiJsonEvent } from "./pi-event-shapes.ts";
 import { reporterPathFromArgs, statReporterPath } from "./reporter-preflight.ts";
 import type { SlowWatchInput } from "./slow-notice.ts";
-import { feedSlowProgress, watchSlowDispatch } from "./slow-notice.ts";
+import { feedSlowProgress, restorePartialReport, watchSlowDispatch } from "./slow-notice.ts";
 import { lensChildBoundMs } from "./spawn-child-bound.ts";
 import { unregisterKeyedChild } from "./spawn-kill.ts";
 import { spawnSpecialist } from "./spawn.ts";
@@ -330,6 +330,7 @@ export async function runLensChild(opts: {
             onSteer: (message) => deliverLensSteer(deckKey, () => lensStdin, message),
           },
         );
+        restorePartialReport(deckKey, result);
         if (result.ok) {
           lastError = undefined;
           break; // success

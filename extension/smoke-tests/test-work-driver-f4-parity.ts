@@ -50,6 +50,7 @@ function mkResult(killCause: string): DispatchResult {
 for (const [killCause, needle] of [
   ["loop", "loop detected"],
   ["token-budget", "token budget"],
+  ["tool-call-cap", "tool-call cap"],
 ] as const) {
   // (1) taxonomy
   const t = classifyFailureCause({ kind: "dispatch-failed", killCause });

@@ -35,6 +35,7 @@ export { resolveKillCause } from "./spawn-kill-cause.ts";
 import { resolveKillCause } from "./spawn-kill-cause.ts";
 import { killProcessTree } from "./spawn-kill.ts";
 import { TokenBudgetTracker, tokenBudgetEnvKey } from "./spawn-support.ts";
+import type { ToolCallCapSupervisor } from "./spawn-tool-call-cap.ts";
 import { trace, traceWarn } from "./trace.ts";
 import { turnNudgeEnabled, turnNudgeText, turnNudgeThreshold } from "./turn-nudge.ts";
 import type { DispatchResult } from "./types.ts";
@@ -105,6 +106,9 @@ export function capKillAttribution(
       }
     }
   }
+  // Teardown can set the abort flag after this supervisor has sent its kill;
+  // that flag must not relabel the cap's own kill as a caller cancellation.
+  caps.toolCallCap?.apply(result, appendStderr);
 }
 
 export interface CapSession {
@@ -149,6 +153,8 @@ export interface CapSession {
   budgetProgressActive?: () => boolean;
   /** The single structured kill cause, by priority (loop first). */
   killCause(): DispatchResult["killCause"];
+  /** Optional caller-supplied tool-call cap supervisor. */
+  toolCallCap?: ToolCallCapSupervisor;
   /** Tear down the grace-window timers (call in the finally block). */
   cleanup(): void;
 }

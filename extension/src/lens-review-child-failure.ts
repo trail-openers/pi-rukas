@@ -90,6 +90,7 @@ function selfInflictedCap(killCause: DispatchResult["killCause"]): boolean {
   return (
     killCause === "loop" ||
     killCause === "token-budget" ||
+    killCause === "tool-call-cap" ||
     // #1827 — `review-skill-reread` belongs HERE, not with the timeout / abort
     // kills: it fires only in a child that was actively working (it opened its
     // own SKILL.md too many times), so its prose is the same partial review a

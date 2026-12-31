@@ -18,7 +18,12 @@ import { type SteerSource, steerChild } from "./dispatch-steer.ts";
 import type { PiJsonEvent } from "./pi-event-shapes.ts";
 import type { RunningState } from "./progress.ts";
 import { adversarialChildBoundMs, isReviewerRole } from "./review-bounds.ts";
-import { type OnSlowCallback, feedSlowProgress, watchSlowDispatch } from "./slow-notice.ts";
+import {
+  type OnSlowCallback,
+  feedSlowProgress,
+  restorePartialReport,
+  watchSlowDispatch,
+} from "./slow-notice.ts";
 import { tighterBound } from "./spawn-child-bound.ts";
 import { unregisterKeyedChild } from "./spawn-kill.ts";
 import { spawnSpecialist } from "./spawn.ts";
@@ -165,7 +170,7 @@ export function makeRunPhase(opts: RunPhaseOpts): RunPhase {
           killCause: "child-bound",
         };
       }
-      return await spawnSpecialist(
+      const result = await spawnSpecialist(
         { role, prompt, cwd },
         {
           signal: kill.signal,
@@ -246,6 +251,8 @@ export function makeRunPhase(opts: RunPhaseOpts): RunPhase {
           },
         },
       );
+      restorePartialReport(deckKey, result);
+      return result;
     } finally {
       signal.removeEventListener("abort", onLoopAbort);
       budgetSignal?.removeEventListener("abort", onBudgetAbort);

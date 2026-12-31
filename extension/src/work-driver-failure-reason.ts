@@ -46,6 +46,8 @@ export function failureCauseReason(tail: {
       return "killed by pi-rukas (the plan step's own wall-clock bound expired — a bound on planning, not on the issue)";
     case "self-killed:child-bound":
       return "ended by pi-rukas at its per-child run bound (wrap-up steer, then the kill) — a bound on the child, not a provider fault";
+    case "self-killed:tool-call-cap":
+      return "ended by pi-rukas at the caller's tool-call cap — retrying would exceed the same bound";
     case "self-killed:no-progress":
       return "ended by pi-rukas for emitting without progress past PI_ENSEMBLE_PROGRESS_SILENCE_MS — retrying would replay the stall";
     // #2644 — its own headline, and it says so at the front: a model request that hung is not the
@@ -104,6 +106,8 @@ export function failureCauseReasonForClass(
       return "killed by pi-rukas (the plan step's own wall-clock bound expired — a bound on planning, not on the issue)";
     case "self-killed:child-bound":
       return "ended by pi-rukas at its per-child run bound (wrap-up steer, then the kill) — a bound on the child, not a provider fault";
+    case "self-killed:tool-call-cap":
+      return "ended by pi-rukas at the caller's tool-call cap — retrying would exceed the same bound";
     case "self-killed:no-progress":
       return "ended by pi-rukas for emitting without progress past PI_ENSEMBLE_PROGRESS_SILENCE_MS — retrying would replay the stall";
     // #2644 — its own headline, and it says so at the front: a model request that hung is not the

@@ -24,7 +24,7 @@ import { type GitLineFor, gitStateLine } from "./git-state.ts";
 import * as lifecycle from "./lifecycle-events.ts";
 import * as pendingJobs from "./pending-jobs-signal.ts";
 import * as sessionAutosave from "./session-autosave.ts";
-import { feedSlowProgress } from "./slow-notice.ts";
+import { feedSlowProgress, restorePartialReport } from "./slow-notice.ts";
 import { registerKeyedChild, unregisterKeyedChild } from "./spawn-kill.ts";
 import { trace, traceWarn } from "./trace.ts";
 import type { DispatchResult } from "./types.ts";
@@ -340,6 +340,7 @@ export function startBatch(
         .then(
           (result) => {
             if (memberState.killedBySetupFailure) return;
+            restorePartialReport(jobId, result);
             // #916 — the settle outcome for the live view (member finished).
             releaseBatchMember(jobId, memberSlow.stop, "finished", memberState);
             sessionAutosave.recordOutcome(result.ok);

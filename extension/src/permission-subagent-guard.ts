@@ -23,6 +23,7 @@ import type { PermissionRequest } from "./permission-broker.ts";
 import { loadAgentsJson, loadGlobalConfig, loadProjectConfig } from "./permission-config.ts";
 import { resolveToolPermission } from "./permission-guard.ts";
 import { registerModeIndependentGuards } from "./subagent-guard-guards.ts";
+import { registerToolCallCapGuard } from "./tool-call-cap-guard.ts";
 import { trace } from "./trace.ts";
 
 export function registerSubagentGuard(pi: ExtensionAPI): void {
@@ -38,6 +39,7 @@ export function registerSubagentGuard(pi: ExtensionAPI): void {
     enableChildForgeRead(pi, process.env.PI_ENSEMBLE_ROLE);
   });
   registerModeIndependentGuards(pi);
+  registerToolCallCapGuard(pi);
   // #716 — same registration site, same reasoning: the "mandatory oo" rule
   // for verbose runners (pytest, cargo test, bun test, …) is pure prose on the
   // bash tool's argument string in trust/sandbox mode, where agents.json is

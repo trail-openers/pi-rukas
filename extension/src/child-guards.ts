@@ -47,6 +47,7 @@ import { enableChildForgeRead, registerChildForgeReadTool } from "./child-forge-
 import { SRC_DIR } from "./extension-dir.ts";
 import { registerProviderEnvOverrides } from "./provider-env.ts";
 import { registerModeIndependentGuards } from "./subagent-guard-guards.ts";
+import { registerToolCallCapGuard } from "./tool-call-cap-guard.ts";
 import { trace } from "./trace.ts";
 import { registerDeletionGuard } from "./write-fence-deletion.ts";
 import { registerReviewerWriteGuard } from "./write-fence-reviewer.ts";
@@ -158,6 +159,7 @@ export default function registerChildGuards(pi: ExtensionAPI): void {
   // be a behaviour change outside #926's scope. See the call site in
   // permission-subagent-guard.ts.
   registerModeIndependentGuards(failClosedPi(pi));
+  registerToolCallCapGuard(failClosedPi(pi));
   trace("child-guards: registered the mode-independent guards for this child");
 }
 

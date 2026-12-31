@@ -53,6 +53,7 @@ import {
   applyChildPermissionEnv,
   childBaseEnv,
 } from "./spawn-permission.ts";
+import { TOOL_CALL_CAP_ENV, parseToolCallCap } from "./tool-call-cap-contract.ts";
 import { vipuneChildEnv } from "./vipune.ts";
 import type { WriteFence } from "./write-fence-contract.ts";
 import { childTempEnv, writeFenceChildEnv } from "./write-fence-contract.ts";
@@ -80,11 +81,19 @@ export function buildChildEnv(
   writeFence?: WriteFence,
   childTmp?: string,
   failOpen?: boolean,
+  toolCallCap?: number,
 ): Record<string, string> {
+  if (toolCallCap !== undefined && parseToolCallCap(toolCallCap) === undefined) {
+    throw new Error(
+      `toolCallCap must be a whole number of tool calls at least 1 (got ${JSON.stringify(toolCallCap)}).`,
+    );
+  }
   // #2160 — the base env comes from the one helper both spawn paths call: it
   // strips a non-ops child's forge tokens, points its config roots at a fresh
   // empty dir, and names the parent's forge-read socket.
   const childEnv = childBaseEnv(role, plan.forge);
+  delete childEnv[TOOL_CALL_CAP_ENV];
+  if (toolCallCap !== undefined) childEnv[TOOL_CALL_CAP_ENV] = String(toolCallCap);
   // #2352 R11 — the role is stamped HERE, the one env construction the spawn
   // path calls. Every role-scoped child-side rule (`write-fence.ts`'s
   // read-only dependency rule, `write-fence-deletion.ts`'s roots and its `ops`
@@ -151,6 +160,17 @@ export function buildChildEnv(
     Object.assign(childEnv, childTempEnv(childTmp));
   }
   return childEnv;
+}
+
+/** Spawn-specific composition: keep the cap beside the other per-child env inputs. */
+export function buildChildEnvForSpawn(
+  spec: { role: string; failOpen?: boolean },
+  plan: ChildPermissionPlan,
+  opts: { writeFence?: WriteFence; toolCallCap?: number; maxToolCalls?: number },
+  childTmp?: string,
+): Record<string, string> {
+  const cap = opts.toolCallCap ?? opts.maxToolCalls;
+  return buildChildEnv(spec.role, plan, opts.writeFence, childTmp, spec.failOpen, cap);
 }
 
 /**

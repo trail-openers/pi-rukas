@@ -4,11 +4,12 @@ import type { DispatchHost } from "./async-jobs-lifecycle.ts";
 import { startBatch, startJob } from "./async-jobs.ts";
 import { prepareDevelopTree } from "./develop-branch.ts";
 import {
+  type BudgetParams,
   MAX_MINUTES_DESCRIPTION,
+  MAX_TOOL_CALLS_DESCRIPTION,
   MAX_TURNS_DESCRIPTION,
   MAX_TURNS_LIMIT,
-  parseMaxMinutes,
-  parseMaxTurns,
+  budgetArms,
 } from "./dispatch-budget-params.ts";
 import { type RetryNotice, withProviderBackoff } from "./dispatch-retry.ts";
 import { type SteerSource, steerChild } from "./dispatch-steer.ts";
@@ -159,6 +160,9 @@ export function dispatchCore(
     timeoutMs?: number;
     /** #1560 — the per-child run bound (SpawnOptions.childBoundMs). */
     childBoundMs?: number;
+    toolCallCap?: number;
+    maxToolCalls?: number;
+    toolCallCapGraceTurns?: number;
     extraArgs?: readonly string[];
     onSlow?: OnSlowCallback;
     /**
@@ -242,6 +246,9 @@ export function dispatchCore(
         // a few gh calls and a markdown render).
         timeoutMs: opts.timeoutMs,
         childBoundMs: opts.childBoundMs,
+        toolCallCap: opts.toolCallCap,
+        maxToolCalls: opts.maxToolCalls,
+        toolCallCapGraceTurns: opts.toolCallCapGraceTurns,
         // Companion-extension plumbing (lens-reporter / policy-reporter /
         // plan-reporter precedent): the plan driver pins its Phase-2 children
         // to the report_plan_item tool via `--no-skills --extension <path>`.
@@ -254,33 +261,6 @@ export function dispatchCore(
   return handle.completion;
 }
 
-/**
- * The two #1991 bounds of one spec's parameter object, validated once and
- * spread into `spawnSpecialist`'s options. Read from the RAW params rather
- * than the stripped spec: `maxTurns`/`maxMinutes` are tool parameters, not
- * fields of `DispatchSpec`, and a spec-side field would let any internal
- * caller arm a child's bound without going through this boundary.
- */
-function budgetArms(raw: { maxTurns?: unknown; maxMinutes?: unknown }): {
-  budgetTurns?: number;
-  childBoundMs?: number;
-  budgetProgress?: true;
-} {
-  const turns = parseMaxTurns(raw.maxTurns);
-  const boundMs = parseMaxMinutes(raw.maxMinutes);
-  if (turns === undefined && boundMs === undefined) return {};
-  // Both arms from the parsed values, never from the raw params: the parse is
-  // what refuses a bound the child could never have honoured.
-  return {
-    ...(turns === undefined ? {} : { budgetTurns: turns }),
-    ...(boundMs === undefined ? {} : { childBoundMs: boundMs }),
-    // ON whenever any lever armed — the whole point of #1991 is that a bounded
-    // child is paced by default. The flag the cap session reads to stand the
-    // #546 turn nudge down is set by `armed()` on the spawn side, not here.
-    budgetProgress: true as const,
-  };
-}
-
 export function registerDispatchTools(pi: ExtensionAPI) {
   const roleDesc = `One of: ${ROLE_NAMES.join(", ")}`;
   // The bounds both tools take, built here because dispatch-budget-params sits
@@ -291,6 +271,9 @@ export function registerDispatchTools(pi: ExtensionAPI) {
       Type.Integer({ minimum: 1, maximum: MAX_TURNS_LIMIT, description: MAX_TURNS_DESCRIPTION }),
     ),
     maxMinutes: Type.Optional(Type.Integer({ minimum: 1, description: MAX_MINUTES_DESCRIPTION })),
+    maxToolCalls: Type.Optional(
+      Type.Integer({ minimum: 1, description: MAX_TOOL_CALLS_DESCRIPTION }),
+    ),
   };
 
   pi.registerTool({
@@ -317,7 +300,7 @@ export function registerDispatchTools(pi: ExtensionAPI) {
       const spec = stripModelOverride(params as DispatchSpec);
       // #1991 — refused BEFORE the job exists: a job whose child silently got
       // no bound is the failure mode this parameter exists to remove.
-      const budget = budgetArms(params as { maxTurns?: unknown; maxMinutes?: unknown });
+      const budget = budgetArms(params as BudgetParams);
       assertNotDriverWorktree(spec);
       assertWithinCycleIssues(spec, ctx?.mode);
       const treeNote = await prepareDevelopTree(spec.role, spec.cwd);
@@ -338,7 +321,9 @@ export function registerDispatchTools(pi: ExtensionAPI) {
                 // #1991 — the steer reaches the child through the registry
                 // (the same pairing dispatchCore uses for the caps), so the
                 // lifecycle line carries `driver-budget-progress`.
-                ...(budget.budgetTurns === undefined && budget.childBoundMs === undefined
+                ...(budget.budgetTurns === undefined &&
+                budget.childBoundMs === undefined &&
+                budget.toolCallCap === undefined
                   ? {}
                   : {
                       onSteer: (message: string, source: SteerSource) =>
@@ -389,7 +374,7 @@ export function registerDispatchTools(pi: ExtensionAPI) {
       // #1991 — validated for EVERY member before the batch exists, so a
       // member with a bad bound cannot be half-spawned.
       const budgets = (params as { specs: Array<Record<string, unknown>> }).specs.map((raw) =>
-        budgetArms(raw as { maxTurns?: unknown; maxMinutes?: unknown }),
+        budgetArms(raw as BudgetParams),
       );
       if (rawSpecs.length < 2) {
         throw new Error(
@@ -442,7 +427,9 @@ export function registerDispatchTools(pi: ExtensionAPI) {
                     onStdin: hooks.onStdin,
                     // #1991 — the member's own bounds, steered through the
                     // registry exactly as a single dispatch's are.
-                    ...(budget.budgetTurns === undefined && budget.childBoundMs === undefined
+                    ...(budget.budgetTurns === undefined &&
+                    budget.childBoundMs === undefined &&
+                    budget.toolCallCap === undefined
                       ? {}
                       : {
                           onSteer: (message: string, source: SteerSource) =>

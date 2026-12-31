@@ -39,6 +39,14 @@ export interface SpawnOptions extends WriteFenceOpt {
    * the /work driver per step; absent means no bound beyond `timeoutMs`.
    */
   childBoundMs?: number;
+  /** Optional hard tool-call ceiling for this child. The child-side guard
+   * refuses calls beyond it; the parent steers at the cap and stops a bounded
+   * number of later turns if the child does not report. */
+  toolCallCap?: number;
+  /** Alias accepted by internal callers that use the dispatch parameter name. */
+  maxToolCalls?: number;
+  /** Assistant turns allowed after the tool-call cap before the child is ended. */
+  toolCallCapGraceTurns?: number;
   /**
    * #1991 — the child's own turn bound, in assistant turns. It does NOT stop
    * the child (the caller's `signal`/`AbortController` does that, as `lean`'s

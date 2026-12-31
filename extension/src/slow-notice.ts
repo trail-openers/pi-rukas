@@ -45,11 +45,18 @@
 import { notifyAgent } from "./agent-message.ts";
 import type { DispatchHost } from "./async-jobs-lifecycle.ts";
 import { driverOwnedNotice, getParentExtensionApi } from "./async-jobs-registry.ts";
-import { steerChild } from "./dispatch-steer.ts";
+import { clearSteerResponse, observeSteerResponse, steerChild } from "./dispatch-steer.ts";
 import type { PiJsonEvent } from "./pi-event-shapes.ts";
 import type { RunningState } from "./progress.ts";
 import { formatElapsed, formatTokens } from "./progress.ts";
 import { CODE_REVIEW_SPECIALIST_ROLE } from "./roles.ts";
+import {
+  type NoToolProgress,
+  createNoToolProgress,
+  noToolWindowFromEnv,
+  observeNoToolProgress,
+  toolCallCount,
+} from "./slow-no-tool.ts";
 import type { CiWaitSpanTracker } from "./slow-notice-ci-wait.ts";
 import { createCiWaitSpanTracker, installRawEventSeam } from "./slow-notice-ci-wait.ts";
 import type { OnSlowCallback, SlowWatchHandle, SlowWatchInput } from "./slow-notice-types.ts";
@@ -57,6 +64,7 @@ import { trace } from "./trace.ts";
 import type { WorkEvent, WorkStep } from "./workflow-state.ts";
 
 export type { OnSlowCallback, SlowWatchHandle, SlowWatchInput } from "./slow-notice-types.ts";
+export { restorePartialReport } from "./dispatch-steer.ts";
 
 /** The thresholds at level n: `base·2^n` per dimension. Level 0 is the
  * first crossing (20 min / 150 turns / 20M tokens, whichever comes first);
@@ -142,10 +150,11 @@ interface Watch {
   timer?: () => void;
   /** #884 — level-0 bases snapshotted ONCE at arm time. */
   base: { ms: number; turns: number; tokens: number };
+  /** Independent no-tool-turn window; a tool call resets it. */
+  noTool: NoToolProgress;
 }
 
 const watches = new Map<string, Watch>();
-
 function dimThreshold(base: number, level: number): number {
   return Number.isFinite(base) ? base * 2 ** Math.max(0, level) : Number.POSITIVE_INFINITY;
 }
@@ -165,9 +174,15 @@ export function levelReached(value: number, base: number): number {
 }
 
 /** Format `150 turns` / `20.0M tokens` / `42.0m` for the notice + steer text. */
-function fmtSlow(elapsedMs: number, turns: number, tokens: number, excludedMs = 0): string {
+function fmtSlow(
+  elapsedMs: number,
+  turns: number,
+  tokens: number,
+  toolCalls: number,
+  excludedMs = 0,
+): string {
   const excluded = excludedMs > 0 ? ` (+${formatElapsed(excludedMs)} CI wait excluded)` : "";
-  return `${formatElapsed(elapsedMs)}${excluded} · ${turns} turns · ${formatTokens(tokens)} tokens`;
+  return `${formatElapsed(elapsedMs)}${excluded} · ${turns} turns · ${toolCalls} tool calls · ${formatTokens(tokens)} tokens`;
 }
 
 function noticeText(w: Watch, s: RunningState, triggered: string[], excludedMs: number): string {
@@ -176,7 +191,7 @@ function noticeText(w: Watch, s: RunningState, triggered: string[], excludedMs: 
     : "";
   const trigger = triggered.length > 0 ? ` triggered by: ${triggered.join(", ")}.` : "";
   return [
-    `[ensemble:slow] ${w.label} (${w.id}) has been running past a slow-run threshold (level ${w.level})${trigger} ${fmtSlow(s.elapsedMs, s.turns, s.totalTokens, excludedMs)}.`,
+    `[ensemble:slow] ${w.label} (${w.id}) has been running past a slow-run threshold (level ${w.level})${trigger} ${fmtSlow(s.elapsedMs, s.turns, s.totalTokens, toolCallCount(s), excludedMs)}.`,
     s.lastToolName ? `Last tool: ${s.lastToolName}` : "",
     snippet,
     w.driverOwned ? driverOwnedNotice() : "",
@@ -202,6 +217,7 @@ export function slowSteerText(elapsedMs: number, turns: number, role?: string): 
 
 function deliver(w: Watch, s: RunningState, triggered: string[], excludedMs: number): void {
   const elapsed = s.elapsedMs > 0 ? s.elapsedMs : Math.max(0, w.now() - w.startedAt);
+  const toolCalls = toolCallCount(s);
   // 1 — PM notice (notifyAgent, always deliverAs "steer"). A rejection of the
   // send must never be an unhandled rejection. `input.pi` is absent for
   // lens/adversarial children — the parent api registered at extension
@@ -254,6 +270,7 @@ function deliver(w: Watch, s: RunningState, triggered: string[], excludedMs: num
       elapsedMs: elapsed,
       turns: s.turns,
       tokens: s.totalTokens,
+      toolCalls,
       at: w.now(),
       ...(excludedMs > 0 ? { ciWaitExcludedMs: excludedMs } : {}),
     });
@@ -261,7 +278,7 @@ function deliver(w: Watch, s: RunningState, triggered: string[], excludedMs: num
     trace(`slow-notice: onSlow for ${w.id} failed: ${(err as Error).message}`);
   }
   trace(
-    `slow-notice: ${w.label} (${w.id}) level ${w.level} crossed${triggered.length > 0 ? ` by ${triggered.join(", ")}` : ""} — ${fmtSlow(elapsed, s.turns, s.totalTokens, excludedMs)}`,
+    `slow-notice: ${w.label} (${w.id}) level ${w.level} crossed${triggered.length > 0 ? ` by ${triggered.join(", ")}` : ""} — ${fmtSlow(elapsed, s.turns, s.totalTokens, toolCalls, excludedMs)}`,
   );
 }
 
@@ -389,11 +406,18 @@ export function watchSlowDispatch(input: SlowWatchInput): SlowWatchHandle {
     // #884 — the env overrides are read ONCE here; from this point the watch
     // is pure arithmetic on `base` (see dimThreshold / advanceLevel).
     base,
+    noTool: createNoToolProgress(noToolWindowFromEnv()),
   };
   // #907 — the raw-event seam feeds the span tracker (toolCall block opens
   // a span, the matching toolResult closes it); the caller's onRawEvent is
   // chained, never replaced.
-  if (input.onRawEvent) w.onRawEvent = installRawEventSeam(input.onRawEvent, ciWait);
+  if (input.onRawEvent) {
+    const raw = installRawEventSeam(input.onRawEvent, ciWait);
+    w.onRawEvent = (event) => {
+      observeSteerResponse(input.id, event);
+      raw(event);
+    };
+  }
   watches.set(input.id, w);
   // Arm the first elapsed check (no-op when the dimension is disabled).
   if (Number.isFinite(base.ms)) scheduleElapsedCheck(w, base.ms);
@@ -406,6 +430,7 @@ export function watchSlowDispatch(input: SlowWatchInput): SlowWatchHandle {
       }
     }
     w.ciWait.dispose();
+    clearSteerResponse(input.id);
     watches.delete(input.id);
   };
   return {
@@ -438,7 +463,13 @@ export function feedSlowProgress(id: string, s: RunningState): void {
   const excluded = w.ciWait.excludedMs(w.now());
   const elapsed = Math.max(0, wall - excluded);
   const crossed = advanceLevel(w, { elapsed, turns: s.turns, tokens: s.totalTokens });
-  if (!crossed.crossedMs && !crossed.crossedTurns && !crossed.crossedTokens) return;
+  const noToolCrossed = observeNoToolProgress(w.noTool, s);
+  const otherCrossed = crossed.crossedMs || crossed.crossedTurns || crossed.crossedTokens;
+  if (!otherCrossed && noToolCrossed) {
+    deliver(w, { ...s, elapsedMs: wall }, ["no tool calls"], excluded);
+    return;
+  }
+  if (!otherCrossed) return;
   // Set the level to the HIGHEST level any dimension has now reached, so a
   // simultaneous or overshooting crossing fires once. `reached*` is within
   // the dimension's own scale (1 at the threshold); add `w.level` for the
@@ -457,6 +488,7 @@ export function feedSlowProgress(id: string, s: RunningState): void {
     crossed.crossedMs && "elapsed",
     crossed.crossedTurns && "turns",
     crossed.crossedTokens && "tokens",
+    noToolCrossed && "no tool calls",
   ].filter((x): x is string => typeof x === "string");
   deliver(w, { ...s, elapsedMs: wall }, triggered, excluded);
 }

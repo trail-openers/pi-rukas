@@ -24,7 +24,7 @@ import { gitStateLine } from "./git-state.ts";
 import * as lifecycle from "./lifecycle-events.ts";
 import * as pendingJobs from "./pending-jobs-signal.ts";
 import * as sessionAutosave from "./session-autosave.ts";
-import { feedSlowProgress } from "./slow-notice.ts";
+import { feedSlowProgress, restorePartialReport } from "./slow-notice.ts";
 import { registerKeyedChild, unregisterKeyedChild } from "./spawn-kill.ts";
 import { trace } from "./trace.ts";
 import { type DispatchResult, isRateLimit429Msg } from "./types.ts";
@@ -194,6 +194,7 @@ export function startJob(pi: DispatchHost, input: StartJobInput): StartJobHandle
   ).then(
     (result) =>
       pendingJobs.releaseAfter(jobId, async () => {
+        restorePartialReport(jobId, result);
         try {
           jobs.delete(jobId);
           childHandles.delete(jobId);

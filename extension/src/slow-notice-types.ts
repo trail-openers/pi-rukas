@@ -18,6 +18,8 @@ export type OnSlowCallback = (info: {
   elapsedMs: number;
   turns: number;
   tokens: number;
+  /** Tool calls observed by the child at this notice. */
+  toolCalls?: number;
   at: number;
   /** #907 — ms of wall time the child spent in an in-flight CI-watch
    * tool call (excluded from the elapsed dimension); present only when

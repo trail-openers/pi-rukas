@@ -63,7 +63,9 @@ assert(!("model" in parallelItemProps), "dispatch_parallel.specs[] schema does N
 assert("role" in specialistProps, "dispatch_specialist still declares `role`");
 assert("prompt" in specialistProps, "dispatch_specialist still declares `prompt`");
 assert("cwd" in specialistProps, "dispatch_specialist still declares `cwd`");
+assert("maxToolCalls" in specialistProps, "dispatch_specialist declares the tool-call cap");
 assert("role" in parallelItemProps, "dispatch_parallel.specs[] still declares `role`");
+assert("maxToolCalls" in parallelItemProps, "dispatch_parallel.specs[] declares the tool-call cap");
 assert("prompt" in parallelItemProps, "dispatch_parallel.specs[] still declares `prompt`");
 
 // --- Runtime defence: stripModelOverride drops `model` ---

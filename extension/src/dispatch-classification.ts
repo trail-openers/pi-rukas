@@ -85,6 +85,8 @@ export type DispatchFailureCause =
   /** #754 — the plan step's own wall-clock bound expired; a budget kill, not a provider fault — the plan step's corrective re-dispatch is the recovery, not a wholesale retry. */
   | "self-killed:plan-timeout"
   | "self-killed:child-bound"
+  /** The caller's per-child tool-call ceiling ended the child; retrying would repeat it. */
+  | "self-killed:tool-call-cap"
   /** The opt-in PI_ENSEMBLE_PROGRESS_SILENCE_MS arm ended a child that emitted without progress; a retry replays the stall. */
   | "self-killed:no-progress"
   /** #2644 — the caller's hung-request lever ended a child whose stream went quiet past its armed

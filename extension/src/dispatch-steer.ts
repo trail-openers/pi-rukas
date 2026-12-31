@@ -28,8 +28,16 @@
 import type { Writable } from "node:stream";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "@sinclair/typebox";
+import { killJob } from "./async-jobs-lifecycle.ts";
 import { getChildHandle, getOrchestratorActiveChild, isOrchestratorJob } from "./async-jobs.ts";
 import * as lifecycle from "./lifecycle-events.ts";
+import {
+  type AssistantResponse,
+  assistantResponse,
+  assistantResponses,
+  isPromiseOnlyReport,
+} from "./tool-call-cap-contract.ts";
+import type { DispatchResult } from "./types.ts";
 
 interface SteerDetails {
   jobId: string;
@@ -38,6 +46,113 @@ interface SteerDetails {
   label?: string;
   /** Reason for non-delivery — set when delivered=false. */
   reason?: string;
+}
+
+interface SteerResponseState {
+  pending: boolean;
+  previousPromise: boolean;
+  ended: boolean;
+  messageEndPending: boolean;
+  lastSubstantiveText?: string;
+}
+
+const steerResponses = new Map<string, SteerResponseState>();
+
+function responseState(id: string): SteerResponseState {
+  let state = steerResponses.get(id);
+  if (!state) {
+    state = { pending: false, previousPromise: false, ended: false, messageEndPending: false };
+    steerResponses.set(id, state);
+  }
+  return state;
+}
+
+function markSteerSent(id: string): void {
+  const state = responseState(id);
+  if (state.ended) return;
+  // A second steer without an answer is not two promise-only answers.
+  if (state.pending) state.previousPromise = false;
+  state.pending = true;
+}
+
+function observeResponse(id: string, state: SteerResponseState, response: AssistantResponse): void {
+  if (state.ended || !state.pending) return;
+  state.pending = false;
+  if (response.hasToolCall || !isPromiseOnlyReport(response.text)) {
+    state.previousPromise = false;
+    return;
+  }
+  if (state.previousPromise) {
+    state.ended = true;
+    killJob(id);
+  } else {
+    state.previousPromise = true;
+  }
+}
+
+/** Observe the assistant answer to a delivered steer. Two consecutive
+ * promise-only answers are the stop signal; substantive work resets it. */
+export function observeSteerResponse(
+  id: string,
+  event: import("./pi-event-shapes.ts").PiJsonEvent,
+): void {
+  const state = responseState(id);
+  const response = assistantResponse(event);
+  if (event.type === "message_end" && event.message?.role === "assistant") {
+    state.messageEndPending = true;
+  }
+  const responses =
+    event.type === "agent_end" ? assistantResponses(event) : response ? [response] : [];
+  for (const candidate of responses) {
+    if (candidate.text && !isPromiseOnlyReport(candidate.text)) {
+      state.lastSubstantiveText = candidate.text;
+    }
+  }
+  if (state.ended) return;
+  if (event.type === "agent_end") {
+    // A normal stream already observed these messages as message_end events.
+    // Only an assembled-only stream needs the agent_end response to close the
+    // pending steer. In either case the boundary does not erase the streak.
+    const hadMessageEnd = state.messageEndPending;
+    state.messageEndPending = false;
+    if (!hadMessageEnd) {
+      const finalResponse = responses.at(-1);
+      if (state.pending && finalResponse) observeResponse(id, state, finalResponse);
+      else state.previousPromise = false;
+    }
+    state.pending = false;
+    return;
+  }
+  if (response && !state.pending) {
+    state.previousPromise = false;
+    return;
+  }
+  if (response) observeResponse(id, state, response);
+}
+
+/** Test-only reset for the module-level response registry. */
+export function clearSteerResponsesForTesting(): void {
+  steerResponses.clear();
+}
+
+/** Restore substantive output when a forced stop left only a promise behind. */
+export function clearSteerResponse(id: string): void {
+  steerResponses.delete(id);
+}
+
+export function restorePartialReport(id: string, result: DispatchResult): void {
+  const state = steerResponses.get(id);
+  if (!state) return;
+  const partial = state.lastSubstantiveText;
+  clearSteerResponse(id);
+  if (!partial) return;
+  if (
+    result.text.trim() === "" ||
+    result.text === "(no output)" ||
+    isPromiseOnlyReport(result.text)
+  ) {
+    result.text = partial;
+  }
 }
 
 /**
@@ -83,6 +198,7 @@ export type SteerSource =
   | "driver-slow-notice"
   /** #1560 — the per-child run bound's wrap-up steer (spawn-child-bound.ts). */
   | "driver-child-bound"
+  | "driver-tool-call-cap"
   /** #1827 — the reviewer skill re-read cap's steer: the child has opened its
    * own SKILL.md past PI_ENSEMBLE_REVIEW_SKILL_READS and is told to stop
    * reading and review. Distinct from every bound's steer so the operator can
@@ -153,6 +269,7 @@ export function steerChild(jobId: string, text: string, source: SteerSource): St
       return { jobId, delivered: false, reason: (err as Error).message };
     }
     lifecycle.emitSteered(jobId, `${jobId} → ${active.label}`, active.role, text, source);
+    markSteerSent(active.deckKey);
     return { jobId, delivered: true, label: active.label };
   }
 
@@ -172,6 +289,7 @@ export function steerChild(jobId: string, text: string, source: SteerSource): St
     return { jobId, delivered: false, reason: (err as Error).message };
   }
   lifecycle.emitSteered(jobId, handle.label, handle.role, text, source);
+  markSteerSent(jobId);
   return { jobId, delivered: true, label: handle.label };
 }
 

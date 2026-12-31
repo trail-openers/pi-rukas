@@ -100,6 +100,15 @@ export function classifyDispatchOutcome(r: DispatchResult): {
         "killed by pi-rukas (per-child run bound) — it was steered to wrap up and never finished; re-spawning would spend the bound again",
     };
   }
+  if (r.killCause === "tool-call-cap") {
+    return {
+      cause: "self-killed:tool-call-cap",
+      shouldRetry: false,
+      maxRetries: 0,
+      headline:
+        "killed by pi-rukas (caller tool-call cap) — re-spawning would exceed the same bound",
+    };
+  }
   // #2644 — the caller's hung-request lever ended this child. Re-spawning it replays the same
   // hung request, so like `no-progress` it is a self-kill with no retry, and it is NOT the
   // `inactivity` shape above (which a fresh attempt can clear).

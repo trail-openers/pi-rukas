@@ -197,9 +197,9 @@ export function renderSummary(s: LensReviewSummary, maxLensAttempts: number): st
   // stopped by a self-inflicted dispatch cap (loop / token-budget), by a
   // mix of causes, or by none of those (plain failure — byte-identical to
   // pre-#878, so the #327 test keeps passing unchanged).
-  const capKilledCauses = new Set<"loop" | "token-budget">(["loop", "token-budget"]);
+  const capKilledCauses = new Set(["loop", "token-budget", "tool-call-cap"]);
   const capKilledCount = blockedLenses.filter((r) =>
-    r.killCause ? capKilledCauses.has(r.killCause as "loop" | "token-budget") : false,
+    r.killCause ? capKilledCauses.has(r.killCause) : false,
   ).length;
   // #1564 — a lens ended at its run bound was never retried either.
   const boundCount = blockedLenses.filter((r) => r.killCause === "child-bound").length;

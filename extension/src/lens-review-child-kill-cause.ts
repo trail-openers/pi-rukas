@@ -39,6 +39,7 @@ const NEVER_RETRIED: readonly string[] = [
   "loop",
   "token-budget",
   "child-bound",
+  "tool-call-cap",
   "review-skill-reread",
   "no-progress",
   "stall",

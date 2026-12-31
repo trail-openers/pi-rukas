@@ -36,11 +36,13 @@
  */
 
 import type { ChildProcess } from "node:child_process";
-import type { SteerSource } from "./dispatch-steer.ts";
+import type { SteerDelivery } from "./dispatch-steer.ts";
 import type { RunningState } from "./progress.ts";
 import type { RoleName } from "./roles.ts";
 import { type CapSession, createCapSession } from "./spawn-caps.ts";
 import { capKillGraceMs } from "./spawn-support.ts";
+import { createToolCallCapSupervisor } from "./spawn-tool-call-cap.ts";
+import { parseToolCallCap } from "./tool-call-cap-contract.ts";
 
 /**
  * The mutable kill flags of one spawn, exposed as accessor closures over the
@@ -153,16 +155,21 @@ export function armCapSession(
   session: {
     role: RoleName;
     /** Steering seam (F2); undefined for callers without a job. */
-    onSteer?: (message: string, source: SteerSource) => void;
+    onSteer?: SteerDelivery;
     runningState: RunningState;
     /** #1827 — see `CapSessionOpts.boundArmed`. */
     boundArmed?: () => boolean;
+    /** Arm the shared killing-bound flag when this cap decides to end the child. */
+    armBound?: () => void;
     /** #1991 — set when the spawn armed a budget-progress steer, which is the
      * signal that stands the #546 turn nudge down (the cap session reads it
      * inside `turnNudge`). A getter, not a boolean: the pacing stack is armed
      * AFTER `armCapSession`, whose ordering before the stdout pump is
      * load-bearing, so the caps read it by closure like every other flag here. */
     budgetProgressActive?: () => boolean;
+    toolCallCap?: number;
+    maxToolCalls?: number;
+    toolCallCapGraceTurns?: number;
   },
 ): CapSession {
   child.on("exit", () => {
@@ -171,7 +178,7 @@ export function armCapSession(
   child.on("close", () => {
     flags.setChildExited(true);
   });
-  return createCapSession({
+  const caps = createCapSession({
     role: session.role,
     child,
     onSteer: session.onSteer,
@@ -188,6 +195,29 @@ export function armCapSession(
     boundArmed: session.boundArmed,
     budgetProgressActive: () => session.budgetProgressActive?.() === true,
   });
+  const rawCap = session.toolCallCap ?? session.maxToolCalls;
+  const toolCallCap = parseToolCallCap(rawCap);
+  if (rawCap !== undefined && toolCallCap === undefined) {
+    throw new Error(
+      `toolCallCap must be a whole number of tool calls at least 1 (got ${JSON.stringify(rawCap)}).`,
+    );
+  }
+  if (toolCallCap !== undefined) {
+    caps.toolCallCap = createToolCallCapSupervisor({
+      cap: toolCallCap,
+      ...(session.toolCallCapGraceTurns === undefined
+        ? {}
+        : { graceTurns: session.toolCallCapGraceTurns }),
+      child,
+      ...(session.onSteer ? { onSteer: session.onSteer } : {}),
+      writeSteer: (message) => {
+        child.stdin?.write(`${JSON.stringify({ type: "steer", message })}\n`);
+      },
+      exited: flags.childExited,
+      ...(session.armBound ? { armBound: session.armBound } : {}),
+    });
+  }
+  return caps;
 }
 
 /**

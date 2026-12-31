@@ -294,7 +294,7 @@ await withEnv({}, async () => {
     t += 19 * MIN;
     sched.arms[0]?.fire();
     assert(notices.length === 1, "timer: silent non-CI child fires at 20m wall (unshifted)");
-    assert(notices[0]?.includes("20m0s · 1 turns · 0 tokens") === true, "timer: zero exclusion → byte-identical metrics segment");
+    assert(notices[0]?.includes("20m0s · 1 turns · 1 tool calls · 0 tokens") === true, "timer: zero exclusion → metrics include turns and tool calls");
     assert(notices[0]?.includes("CI wait excluded") === false, "timer: zero exclusion → no suffix");
   } finally {
     stop();
@@ -439,7 +439,7 @@ await withEnv({}, async () => {
     t += 21 * MIN;
     feedSlowProgress("job-excl-noseam", stateAt(1, 21 * MIN));
     assert(notices.length === 1, "no seam: plain 20m crossing still fires");
-    assert(notices[0]?.includes("21m0s · 1 turns · 0 tokens") === true, "no seam: byte-identical metrics segment");
+    assert(notices[0]?.includes("21m0s · 1 turns · 1 tool calls · 0 tokens") === true, "no seam: metrics include turns and tool calls");
   } finally {
     watch.stop();
   }

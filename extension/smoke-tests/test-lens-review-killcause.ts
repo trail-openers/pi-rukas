@@ -9,6 +9,8 @@
  */
 
 import type { LensRunResult } from "../src/lens-review.ts";
+import { capKillSummary } from "../src/lens-review-capkill.ts";
+import { failedLensRow } from "../src/lens-review-child-failure.ts";
 import { renderSummary } from "../src/lens-review-render.ts";
 
 let exit = 0;
@@ -34,7 +36,14 @@ function lensResult(
     attempts: number;
     blocked: boolean;
     parseError?: string;
-    killCause?: "timeout" | "inactivity" | "abort" | "loop" | "token-budget" | "plan-timeout";
+    killCause?:
+      | "timeout"
+      | "inactivity"
+      | "abort"
+      | "loop"
+      | "token-budget"
+      | "plan-timeout"
+      | "tool-call-cap";
     loopEvidence?: { tool: string; count: number };
     tokenBudget?: { budget: number; used: number };
   },
@@ -53,6 +62,27 @@ function lensResult(
   };
 }
 
+// A cap-killed lens with substantive partial output is not a stalled lane.
+{
+  const row = failedLensRow({
+    lens: "SECURITY",
+    result: {
+      role: "code-review-specialist",
+      ok: false,
+      text: "partial findings",
+      toolUses: [],
+      ms: 1000,
+      exitCode: 143,
+      killCause: "tool-call-cap",
+    },
+    attempts: 1,
+    findings: [],
+    startMs: 0,
+    boundMs: undefined,
+  });
+  assert(row.blocked === false, "a cap-killed lens keeps its partial review instead of blocking");
+}
+
 // #878 — killCause render scenarios (d4)
 const _sv = { CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 0 };
 const _bs = (l: LensRunResult, ...r: LensRunResult[]) =>
@@ -66,6 +96,22 @@ const _bs = (l: LensRunResult, ...r: LensRunResult[]) =>
     },
     4,
   );
+
+// The caller's tool-call cap is a self-inflicted cap in every lens surface.
+{
+  const row = lensResult("SECURITY", {
+    ok: false,
+    attempts: 1,
+    blocked: true,
+    parseError: "exit 143",
+    killCause: "tool-call-cap",
+  });
+  const summary = capKillSummary([row]);
+  assert(summary.capKill === "tool-call-cap", "the lens cap summary preserves the tool-call cap");
+  const rendered = _bs(row);
+  assert(rendered.includes("killed: tool-call-cap"), "the lens row names the tool-call cap");
+  assert(rendered.includes("was stopped by a self-inflicted cap"), "the lens header recognizes the cap");
+}
 {
   const r = _bs(
     lensResult("SECURITY", {

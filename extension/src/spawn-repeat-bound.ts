@@ -165,7 +165,8 @@ const STALLED_LANE_ENDS: readonly DispatchResult["killCause"][] = [
 export type BoundedBound =
   | typeof REPEAT_BOUND_NAME
   | (typeof STALLED_LANE_ENDS)[number]
-  | "token-budget";
+  | "token-budget"
+  | "tool-call-cap";
 
 export function boundedLaneEnd(cause: DispatchResult["killCause"] | undefined): boolean {
   return cause !== undefined && STALLED_LANE_ENDS.includes(cause);
@@ -182,6 +183,8 @@ function runBoundOf(result: DispatchResult): BoundedBound | undefined {
   switch (result.killCause) {
     case "child-bound":
       return "child-bound";
+    case "tool-call-cap":
+      return "tool-call-cap";
     case "token-budget":
       return "token-budget";
     case "inactivity":

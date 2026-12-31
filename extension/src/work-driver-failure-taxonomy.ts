@@ -161,6 +161,7 @@ function seamLabelFor(
     case "self-killed:token-budget":
     case "self-killed:plan-timeout":
     case "self-killed:child-bound":
+    case "self-killed:tool-call-cap":
     case "self-killed:no-progress":
     // #2644 — a structured kill the rule reads exactly, so no model is asked.
     case "self-killed:stall":
@@ -332,6 +333,9 @@ export function classifyFailureCause(tail: FailureTail): FailureClass {
   // so it parks like the other self-kills (`child-timeout:<step>`).
   if (tail.killCause === "child-bound") {
     return { cause: "self-killed:child-bound", shouldRetry: false, maxRetries: 0 };
+  }
+  if (tail.killCause === "tool-call-cap") {
+    return { cause: "self-killed:tool-call-cap", shouldRetry: false, maxRetries: 0 };
   }
   // #1827 — the reviewer skill re-read cap: re-spawning would load the same
   // SKILL.md and re-read it, so the retry reproduces the kill. Parks like the
