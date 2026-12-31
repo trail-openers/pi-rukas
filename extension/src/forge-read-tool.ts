@@ -18,6 +18,8 @@
  * what the tool does instead of guessing again.
  */
 
+import { parseRepoIdentity } from "./plan-target.ts";
+
 /** The read verbs, one per `Forge` operation. Adding one means adding a row to `executeForgeRead`. */
 export const FORGE_READ_VERBS = [
   "issue_view",
@@ -94,6 +96,8 @@ export interface ForgeReadRequest {
   state?: string;
   sourceBranch?: string;
   allStates?: boolean;
+  /** Optional owner/repo or host/owner/repo naming a known session clone. */
+  repository?: string;
 }
 
 /** One JSON-line answer. `output` is the raw bytes the forge returned. */
@@ -112,6 +116,11 @@ export interface ForgeReadResponse {
 export function validateForgeRead(req: ForgeReadRequest): string | undefined {
   const verb = req.verb;
   if (typeof verb !== "string" || verb === "") return "forge_read: no verb given";
+  if (req.repository !== undefined) {
+    if (typeof req.repository !== "string" || !parseRepoIdentity(req.repository)) {
+      return `forge_read: repository ${JSON.stringify(req.repository)} is not a repository identity — pass "host/owner/repo" or "owner/repo". A filesystem path is not accepted.`;
+    }
+  }
   if (VERB_SET.has(verb)) {
     const needsNumber =
       verb === "issue_view" ||
@@ -202,6 +211,8 @@ export function parseForgeReadRequest(line: string): ForgeReadRequest | undefine
   }
   if (raw === null || typeof raw !== "object") return undefined;
   if (raw.type !== "forge-read-request" || typeof raw.verb !== "string") return undefined;
+  // A target that changes type must not disappear and turn into a cwd read.
+  if (raw.repository !== undefined && typeof raw.repository !== "string") return undefined;
   const req: ForgeReadRequest = { type: "forge-read-request", verb: raw.verb };
   if (typeof raw.number === "number") req.number = raw.number;
   if (typeof raw.id === "number") req.id = raw.id;
@@ -209,5 +220,6 @@ export function parseForgeReadRequest(line: string): ForgeReadRequest | undefine
   if (typeof raw.state === "string") req.state = raw.state;
   if (typeof raw.sourceBranch === "string") req.sourceBranch = raw.sourceBranch;
   if (typeof raw.allStates === "boolean") req.allStates = raw.allStates;
+  if (typeof raw.repository === "string") req.repository = raw.repository;
   return req;
 }

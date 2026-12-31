@@ -127,7 +127,6 @@ async function spawnSpecialistInner(
   const runId = opts.runId ?? makeRunId();
   const transcriptPath = transcriptPathFor(spec.role, runId, opts.seq, opts.tag);
   await fs.mkdir(path.dirname(transcriptPath), { recursive: true });
-
   // Resolve which model this child should run on (spec > lens env > role > global env > Pi default).
   const modelChoice = resolveModel(spec.role, spec.model, spec.lens);
 
@@ -138,6 +137,7 @@ async function spawnSpecialistInner(
     runId,
     role: spec.role,
     cwd,
+    sessionRepoRoot: opts.sessionRepoRoot,
     workCycleTrust: opts.workCycleTrust,
   });
   const { subagentGuardEnabled, broker } = permissions;

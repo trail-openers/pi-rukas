@@ -895,6 +895,14 @@ The gate now requires the PR to be **open** and to have this cycle's branch as i
 
 The driver reads the cycle's PR before lens-review, lens-fix, ci, and before it pushes a lens fix. **Merged** by a person: the cycle ends `merged`, and the terminal line says *merged by someone else during <step>* — the driver merged nothing and pushes nothing further; unpushed work stays in the cycle's worktree(s). **Closed** without a merge: it parks as `pr-not-open:<step>` with a `[pr-not-open]` failure (`verify-failed:<step>` before #1349). If the PR's state cannot be read, the step runs as before. The review's residual findings are posted to the recorded PR number (a merged PR still takes comments); if that fails they go to the issue, and `/work-status` shows a `lens-residuals-post-failed` event saying where they went.
 
+### A helper's `forge_read` cannot resolve a forge from a scratch cwd
+
+**Symptom:** `forge_read` returns `createForge: forge is "unknown" (source=unknown) - refusing to guess` even though the parent broker is running and the helper was dispatched from a scratch directory.
+
+**Cause:** without a repository argument, the broker deliberately uses its bind-time cwd. A scratch cwd has no forge remote to detect.
+
+**Fix:** pass `repository: "owner/repo"` or `repository: "host/owner/repo"` to select a clone the session already knows. An unknown slug is refused with the known clone identities; a filesystem path is refused, and neither case falls back to another repository.
+
 ### `/work` on a GitLab project says a check reads GitHub pull requests only
 
 **Symptom:** a cycle on a self-hosted GitLab project halts at commit-pr with *"forge not determined for this repo — cannot open the PR"*, or the handoff / trace says the open-PR pre-flight was skipped because *"the forge is gitlab; the open-PR body lookup reads GitHub pull requests only"* or *"the forge is gitlab; --continue-pr reads GitHub pull requests only"*. Nothing was refused by a policy — the driver could not tell it was on GitLab at all.

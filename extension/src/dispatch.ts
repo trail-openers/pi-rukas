@@ -328,6 +328,7 @@ export function registerDispatchTools(pi: ExtensionAPI) {
           withProviderBackoff(
             (sig) =>
               spawnSpecialist(spec, {
+                sessionRepoRoot: ctx?.cwd,
                 signal: sig,
                 onProgress: hooks.onProgress,
                 onRawEvent: hooks.onRawEvent,
@@ -430,6 +431,7 @@ export function registerDispatchTools(pi: ExtensionAPI) {
               withProviderBackoff(
                 (sig) =>
                   spawnSpecialist(spec, {
+                    sessionRepoRoot: ctx?.cwd,
                     runId,
                     seq: i,
                     tag,

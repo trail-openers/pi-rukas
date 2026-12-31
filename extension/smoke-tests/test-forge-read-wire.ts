@@ -14,8 +14,9 @@
  *      this drives a real bound broker over a real socket with a payload that
  *      carries one: the injected factory is never called, while a plain read on
  *      the same broker still answers.
- *   2. The child cannot name the forge or the directory: what the broker hands
- *      downstream carries no path, slug or identity the payload supplied.
+ *   2. The child cannot name the forge or the directory: a declared repository
+ *      slug is resolved by the parent, while cwd/owner/repo payload fields are
+ *      discarded.
  *   3. The connection is bounded: a request line past the ceiling is refused
  *      rather than buffered.
  *   4. A filter the command builders would not accept (`state`, `sourceBranch`)
@@ -30,7 +31,11 @@
  */
 
 import { newForgeReadNonce, forgeReadMac } from "../src/forge-read-auth.ts";
-import { type RunForgeRead, bindForgeReadSocket } from "../src/forge-read-broker.ts";
+import {
+  type ForgeReadBrokerOptions,
+  type RunForgeRead,
+  bindForgeReadSocket,
+} from "../src/forge-read-broker.ts";
 import type { ForgeReadRequest } from "../src/forge-read-tool.ts";
 import { parseForgeReadRequest } from "../src/forge-read-tool.ts";
 import { assert, check, forgeExitCode } from "./lib/forge-harness.ts";
@@ -38,7 +43,11 @@ import { assert, check, forgeExitCode } from "./lib/forge-harness.ts";
 /** One round trip against a broker whose read is this file's stand-in. */
 async function probe(
   line: string,
-  opts: { timeoutMs?: number; runRead?: RunForgeRead } = {},
+  opts: {
+    timeoutMs?: number;
+    runRead?: RunForgeRead;
+    resolveTarget?: ForgeReadBrokerOptions["resolveTarget"];
+  } = {},
 ): Promise<{ res?: Record<string, unknown>; seen: Seen; closed: boolean }> {
   const seen: Seen = { calls: 0 };
   // The read is ALWAYS injected: these cases judge what the broker hands
@@ -54,6 +63,7 @@ async function probe(
     });
   const handle = await bindForgeReadSocket("/parent/repo", {
     ...opts,
+    resolveTarget: opts.resolveTarget ?? (async (cwd) => cwd),
     runRead,
     // The key is this probe's own: a line that cannot prove itself is refused
     // before the executor runs, so a case that expects a READ must present a
@@ -161,23 +171,26 @@ await check("a child-supplied buildForge seam never reaches the executor's optio
     `the request object carries no child key (${JSON.stringify(Object.keys(seen.req ?? {}))})`,
   );
 });
-await check("a child-supplied cwd/owner/repo cannot redirect the read", async () => {
+await check("a declared repository slug survives while cwd/owner/repo cannot redirect", async () => {
   const { seen } = await probe(
     proved({
       type: "forge-read-request",
       verb: "repo_settings",
+      repository: "acme/widget",
       cwd: "/etc",
       owner: "someone-else",
       repo: "someone-elses",
       host: "git.example.com",
     }),
+    { resolveTarget: async (cwd) => cwd },
   );
   assert(seen.calls === 1, "the read ran");
   const keys = Object.keys(seen.req ?? {}).sort();
   assert(
-    JSON.stringify(keys) === JSON.stringify(["type", "verb"]),
-    `what the broker handed downstream names no target the child sent (${JSON.stringify(keys)})`,
+    JSON.stringify(keys) === JSON.stringify(["repository", "type", "verb"]),
+    `only the declared repository slug crosses the wire (${JSON.stringify(keys)})`,
   );
+  assert(seen.req?.repository === "acme/widget", "the slug reaches the parent resolver");
 });
 await check("the caller's bound reaches the executor and the child's does not", async () => {
   const { seen } = await probe(

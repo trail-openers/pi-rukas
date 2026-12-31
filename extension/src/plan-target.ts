@@ -138,14 +138,14 @@ export async function repoIdentityAt(dir: string): Promise<RepoIdentity | undefi
 }
 
 /** A candidate clone: a directory and, when git answered, the identity it clones. */
-interface Candidate {
+export interface RepositoryClone {
   dir: string;
   identity?: RepoIdentity;
 }
 
 /**
- * A checkout the caller ALREADY has: an environment override naming a directory
- * whose origin matches the wanted identity.
+ * A checkout the caller ALREADY has: an environment override naming directories
+ * whose origins are known clones.
  *
  * The one legitimate case for a clone outside the session's own tree is an
  * operator who pointed at it, and the only channel for that is the environment —
@@ -155,31 +155,30 @@ interface Candidate {
  * default path is exactly the pre-existing behaviour, so an unset environment can
  * never change which repository a plan lands in.
  */
-async function overrideClone(
-  wanted: RepoIdentity,
+async function overrideClones(
   identityFn: (dir: string) => Promise<RepoIdentity | undefined>,
-): Promise<Candidate | undefined> {
+): Promise<RepositoryClone[]> {
   const raw = process.env[PLAN_TARGET_OVERRIDE_ENV]?.trim();
-  if (!raw) return undefined;
+  if (!raw) return [];
   // Split on comma, semicolon and colon. An absolute path contains the POSIX
   // delimiter (`:`) but no comma, and a comma-joined list of absolute paths
   // contains both — so no single separator serves both spellings. The cost is that
   // a Windows drive path (`C:\…`) is split at its colon; that entry then fails the
   // identity check below and the run refuses, so the mis-split fails closed rather
-  // than aiming a filing somewhere else. Each entry still has to prove it clones the
-  // wanted identity.
+  // than aiming a filing somewhere else. Each entry still has to prove it is a clone.
   const dirs = raw
     .split(/[,;:]/)
     .map((d) => d.trim())
     .filter((d) => d.length > 0);
+  const clones: RepositoryClone[] = [];
   for (const dir of dirs) {
     const identity = await identityFn(dir);
     // The identity is carried, not re-read later: every consumer compares the same
     // value the resolver matched on, so a match cannot be lost between matching and
     // use by a second read that fails.
-    if (sameIdentity(identity, wanted)) return { dir, identity };
+    if (identity) clones.push({ dir, identity });
   }
-  return undefined;
+  return clones;
 }
 
 /**
@@ -191,7 +190,7 @@ async function overrideClone(
 async function candidates(
   sessionRepoRoot: string,
   identityFn: (dir: string) => Promise<RepoIdentity | undefined>,
-): Promise<Candidate[]> {
+): Promise<RepositoryClone[]> {
   const dirs = [sessionRepoRoot];
   try {
     const { stdout } = await execFileP(
@@ -215,6 +214,33 @@ async function candidates(
 export function sameIdentity(a: RepoIdentity | undefined, b: RepoIdentity | undefined): boolean {
   if (!a || !b) return false;
   return a.host === b.host && a.segments.join("/") === b.segments.join("/");
+}
+
+/** The known-clone lookup shared by plan targets and forge_read slugs. */
+export interface KnownRepositoryLookup {
+  match?: RepositoryClone;
+  known: string[];
+}
+
+/** Find a wanted identity without imposing the plan driver's cross-repo rule. */
+export async function findKnownRepository(
+  wanted: RepoIdentity,
+  sessionRepoRoot: string,
+  identityFn: (dir: string) => Promise<RepoIdentity | undefined> = repoIdentityAt,
+): Promise<KnownRepositoryLookup> {
+  const overrides = await overrideClones(identityFn);
+  const list = [...overrides, ...(await candidates(sessionRepoRoot, identityFn))];
+  const match = list.find((c) => sameIdentity(c.identity, wanted));
+  const known = [...new Set(list.map((c) => (c.identity ? identityText(c.identity) : "")))].filter(
+    (t) => t.length > 0,
+  );
+  return { ...(match === undefined ? {} : { match }), known };
+}
+
+/** The common no-local-clone prefix; each surface adds its own consequence. */
+export function noLocalCloneText(wantedText: string, known: readonly string[]): string {
+  const tried = known.length > 0 ? ` (this session's clones cover: ${known.join(", ")})` : "";
+  return `no local clone of ${wantedText} was found${tried}`;
 }
 
 /** A resolved target: the clone the run files into, reads from, and reports. */
@@ -276,21 +302,14 @@ export async function resolvePlanTarget(
     };
   }
   const wantedText = identityText(wanted);
-  const override = await overrideClone(wanted, identityFn);
-  const list = override
-    ? [override, ...(await candidates(sessionRepoRoot, identityFn))]
-    : await candidates(sessionRepoRoot, identityFn);
-  const match = list.find((c) => sameIdentity(c.identity, wanted));
+  const { match, known } = await findKnownRepository(wanted, sessionRepoRoot, identityFn);
   if (!match) {
     const here = session ? identityText(session) : "(this session's directory is not a git clone)";
-    const known = [
-      ...new Set(list.map((c) => (c.identity ? identityText(c.identity) : ""))),
-    ].filter((t) => t.length > 0);
-    const tried = known.length > 0 ? ` (this session's clones cover: ${known.join(", ")})` : "";
-    trace(`plan-target: no local clone of ${wantedText}${tried}`);
+    const reason = noLocalCloneText(wantedText, known);
+    trace(`plan-target: ${reason}`);
     return {
       ok: false,
-      problem: `no local clone of ${wantedText} was found${tried} — this session is in ${here}. Clone the target repository (or start the session inside it) and re-call start_plan_driver; the spec was NOT filed into ${here} as a fallback.`,
+      problem: `${reason} — this session is in ${here}. Clone the target repository (or start the session inside it) and re-call start_plan_driver; the spec was NOT filed into ${here} as a fallback.`,
     };
   }
   if (sameIdentity(session, match.identity)) {

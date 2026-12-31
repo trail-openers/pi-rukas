@@ -188,6 +188,7 @@ function startForgeBroker(
    * the bind because only the bind knows the name of the tree the stubs live in.
    */
   arm?: (forge: ChildForgePlan) => Promise<void>,
+  sessionRepoRoot?: string,
 ): {
   forge: ChildForgePlan;
   stop: () => void;
@@ -236,7 +237,9 @@ function startForgeBroker(
     if (forge.configDir) removeTree(forge.configDir);
   };
   const out: { dir?: string } = {};
-  const bind = bindForgeReadSocket(cwd)
+  const bind = bindForgeReadSocket(cwd, {
+    ...(sessionRepoRoot === undefined ? {} : { sessionRepoRoot }),
+  })
     .then(async (bound) => {
       // Late success: `stop()` already ran (an abort or a timeout took the
       // dispatch down while the bind was in flight), so nothing else will ever
@@ -376,6 +379,7 @@ export function planChildPermissions(opts: {
   runId: string;
   role: string;
   cwd: string;
+  sessionRepoRoot?: string;
   workCycleTrust?: boolean;
 }): ChildPermissionPlan {
   // #2160 — the forge strip is mode-INDEPENDENT: an ops child keeps the login,
@@ -384,7 +388,12 @@ export function planChildPermissions(opts: {
   const keepsLogin = keepsForgeLogin(opts.role);
   const broker = keepsLogin
     ? { forge: { keepsLogin } as ChildForgePlan, stop: (): void => {}, ready: Promise.resolve() }
-    : startForgeBroker(opts.role, opts.cwd, (f) => armForgeReadGuard(opts.role, f, process.env));
+    : startForgeBroker(
+        opts.role,
+        opts.cwd,
+        (f) => armForgeReadGuard(opts.role, f, process.env),
+        opts.sessionRepoRoot,
+      );
   const forge = broker.forge;
   const ready = broker.ready;
   const stopForgeBroker = (): void => {
