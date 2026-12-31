@@ -87,11 +87,12 @@ const EXCLUDE_PATTERNS_MIN_PI = "1.0.4";
 export function excludeToolsFor(
   role: string,
   piVersion: string | null = settledPiVersion(),
+  additional: readonly string[] = [],
 ): string | undefined {
-  // Unknown role: no exclusions (matches the default — better to err open
-  // than to break a future role we haven't added here yet).
-  const list = ROLE_TOOL_EXCLUDES[role as Role];
-  if (!list || list.length === 0) return undefined;
+  // Unknown roles still honour caller-supplied exclusions; the role list is
+  // only the baseline for roles that have one.
+  const list = [...new Set([...(ROLE_TOOL_EXCLUDES[role as Role] ?? []), ...additional])];
+  if (list.length === 0) return undefined;
   if (piVersion === null || isVersionOlder(piVersion, EXCLUDE_PATTERNS_MIN_PI)) {
     return list.join(",");
   }

@@ -42,6 +42,7 @@
 import { statSync } from "node:fs";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { registerAskGuard } from "./ask-guard.ts";
 import { enableChildCodemode } from "./child-codemode.ts";
 import { enableChildForgeRead, registerChildForgeReadTool } from "./child-forge-read-activation.ts";
 import { SRC_DIR } from "./extension-dir.ts";
@@ -120,6 +121,10 @@ export default function registerChildGuards(pi: ExtensionAPI): void {
   // own cwd and `PI_ENSEMBLE_CHILD_TMP`, which is also where the scratch HOME
   // (reviewer-scratch-home.ts) lives, so the guard and the redirect name one tree.
   registerReviewerWriteGuard(failClosedPi(pi));
+  // Ask has no shell or codemode execution path at spawn.  This companion
+  // guard also confines its remaining filesystem reads to the checkout in
+  // every permission mode, before the subagent-mode no-op below.
+  registerAskGuard(failClosedPi(pi));
   // #2160 — the helper roles' only forge surface, and #2382 — one line because
   // the rule lives in the function's jsdoc: the companion owns `forge_read` in
   // every mode, so this call sits ABOVE the subagent-mode no-op below (which is

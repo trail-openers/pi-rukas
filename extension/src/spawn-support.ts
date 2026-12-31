@@ -16,7 +16,9 @@ import type { Writable } from "node:stream";
 import { childCodemodeEnabled } from "./child-codemode.ts";
 import { childGuardsArgs } from "./child-guards.ts";
 import type { ResolvedModelChoice } from "./models.ts";
+import { getPiInvocation } from "./pi-binary-resolve.ts";
 import type { PiJsonEvent } from "./pi-event-shapes.ts";
+import { settledPiVersion } from "./pi-version-probe.ts";
 import { excludeToolsFor } from "./role-tools.ts";
 import {
   applyUserExtension,
@@ -416,6 +418,7 @@ export function buildChildArgs(
   modelChoice: ResolvedModelChoice,
   subagentGuardEnabled: boolean,
   extraArgs?: readonly string[],
+  additionalExcludes: readonly string[] = [],
 ): string[] {
   const args: string[] = childArgsBase();
   // `--mode rpc` keeps stdin open for JSON command injection
@@ -446,7 +449,7 @@ export function buildChildArgs(
   // by docs/pi-compatibility.md's MIN_PI_VERSION, not by the non-normative dev
   // pins. Its `*` patterns are newer than that floor, so role-tools.ts
   // gates them on the probed version. Verified by test-role-tools.ts.
-  const excludedTools = excludeToolsFor(role);
+  const excludedTools = excludeToolsFor(role, settledPiVersion(), additionalExcludes);
   if (excludedTools) {
     args.push("--exclude-tools", excludedTools);
   }
@@ -468,4 +471,27 @@ export function buildChildArgs(
     args.push(...extraArgs);
   }
   return args;
+}
+
+/** Build and resolve the argv for one specialist child in one seam. */
+export function buildChildInvocation(
+  role: string,
+  tmpPromptFile: string,
+  transcriptPath: string,
+  modelChoice: ResolvedModelChoice,
+  subagentGuardEnabled: boolean,
+  extraArgs: readonly string[],
+  additionalExcludes: readonly string[],
+) {
+  return getPiInvocation(
+    buildChildArgs(
+      role,
+      tmpPromptFile,
+      transcriptPath,
+      modelChoice,
+      subagentGuardEnabled,
+      extraArgs,
+      additionalExcludes,
+    ),
+  );
 }

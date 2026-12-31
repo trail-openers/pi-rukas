@@ -169,6 +169,8 @@ export interface SpawnOptions extends WriteFenceOpt {
    * specialised dispatchers (e.g. lens review pinning a specific --skill).
    */
   extraArgs?: readonly string[];
+  /** Additional tools to exclude for this child, beyond its role baseline. */
+  excludeTools?: readonly string[];
   /**
    * Optional tag appended to the transcript filename (e.g. "security",
    * "performance"). Distinguishes children sharing the same role within a

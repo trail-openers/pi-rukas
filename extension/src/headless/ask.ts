@@ -5,13 +5,15 @@
  *   ask --resume <session> --answer <file> [--json]
  *
  * The child is an explore specialist, so write/edit/multiedit are excluded by
- * the spawn layer. A write fence rooted at the session directory also keeps
- * bash writes out of the checkout. The session record lives beside plan
- * sessions; no research artifact or forge write is produced.
+ * the spawn layer. Ask also removes bash and codemode: a command-text fence
+ * cannot make an outside caller's shell safe. The child guard confines the
+ * remaining filesystem reads to the checkout. The session record lives beside
+ * plan sessions; no research artifact or forge write is produced.
  */
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { ASK_EXCLUDED_TOOLS, ASK_ROOT_ENV } from "../ask-guard.ts";
 import { execp } from "../exec.ts";
 import { NO_TEXT_PLACEHOLDER } from "../lens-review-incomplete.ts";
 import { codebaseMemoryProject } from "../reviewer-tree.ts";
@@ -122,7 +124,11 @@ function defaultCacheDir(): string {
 }
 
 /** Keep spawn-owned transcripts and temporary state inside the ask session. */
-async function withAskSpawnEnv<T>(dir: string, body: () => Promise<T>): Promise<T> {
+async function withAskSpawnEnv<T>(
+  dir: string,
+  repoRoot: string,
+  body: () => Promise<T>,
+): Promise<T> {
   const agentDir = path.join(dir, "agent");
   const tmpDir = path.join(dir, "tmp");
   const cacheDir = process.env.CBM_CACHE_DIR?.trim() || defaultCacheDir();
@@ -136,6 +142,8 @@ async function withAskSpawnEnv<T>(dir: string, body: () => Promise<T>): Promise<
     TEMP: tmpDir,
     CBM_CACHE_DIR: cacheDir,
     VIPUNE_DATABASE_PATH: path.join(agentDir, "vipune.db"),
+    PI_ENSEMBLE_CHILD_CODEMODE: "0",
+    [ASK_ROOT_ENV]: repoRoot,
   };
   const saved: Record<string, string | undefined> = {};
   for (const key of Object.keys(overrides)) saved[key] = process.env[key];
@@ -210,7 +218,7 @@ export function askPrompt(
 ): string {
   return [
     "Answer the user's question about the code in your working directory.",
-    "You are read-only: do not create, edit, or delete files, write memory or artifacts, or commit, push, or write to the forge. Forge reads are allowed.",
+    "You are read-only: shell and codemode are unavailable. Do not create, edit, or delete files, write memory or artifacts, or commit, push, or write to the forge. Forge reads are allowed. Filesystem reads stay inside the working directory.",
     historyText(session),
     context !== undefined ? `Additional context:\n${context}` : "",
     `Current user message:\n${input}`,
@@ -265,16 +273,19 @@ export function citedPaths(text: string): string[] {
   return out;
 }
 
-function answered(result: DispatchResult): boolean {
+export function answered(result: DispatchResult): boolean {
   return (
     result.ok === true &&
     result.errorStop === undefined &&
     result.killCause === undefined &&
     result.endedAsDone === undefined &&
     (result.exitCode === undefined || result.exitCode === null || result.exitCode === 0) &&
-    result.stopReason !== "length" &&
-    result.stopReason !== "error" &&
-    result.stopReason !== "aborted" &&
+    // Exit status and stderr are not an answer.  Require a completed assistant
+    // turn, rather than accepting a warning as the Markdown response.
+    (result.stopReason === "stop" || result.stopReason === "end_turn") &&
+    typeof result.usage?.turns === "number" &&
+    result.usage.turns > 0 &&
+    result.textFromStderr !== true &&
     typeof result.text === "string" &&
     result.text.trim() !== "" &&
     result.text.trim() !== "(no output)" &&
@@ -283,9 +294,10 @@ function answered(result: DispatchResult): boolean {
 }
 
 function resultFailure(result: DispatchResult): string {
+  const text = typeof result.text === "string" ? result.text.trim() : "";
   const detail =
     result.errorStop?.message ??
-    (result.killCause ? `child ended: ${result.killCause}` : result.text.trim()) ??
+    (result.killCause ? `child ended: ${result.killCause}` : text) ??
     "the explore child did not answer";
   return detail.slice(0, 1000) || "the explore child did not answer";
 }
@@ -347,7 +359,7 @@ export async function runAskVerb(
     const promptSession = session;
     let result: DispatchResult;
     try {
-      result = await withAskSpawnEnv(dir, () =>
+      result = await withAskSpawnEnv(dir, ctx.repoRoot, () =>
         (seams.spawn ?? spawnSpecialist)(
           {
             role: "explore",
@@ -357,6 +369,7 @@ export async function runAskVerb(
           {
             processGroup: true,
             extraArgs: ["--no-skills"],
+            excludeTools: [...ASK_EXCLUDED_TOOLS],
             writeFence: { root: dir, repo: ctx.repoRoot, scratch: dir },
           },
         ),

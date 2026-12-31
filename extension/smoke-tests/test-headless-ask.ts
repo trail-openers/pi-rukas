@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { citedPaths, codeIndexProject, runAskVerb } from "../src/headless/ask.ts";
 import { NO_TEXT_PLACEHOLDER } from "../src/lens-review-incomplete.ts";
+import { collapseEvents } from "../src/spawn-collapse-events.ts";
 import { codebaseMemoryProject } from "../src/reviewer-tree.ts";
 import { buildChildArgs } from "../src/spawn-support.ts";
 import type { DispatchResult, DispatchSpec } from "../src/types.ts";
@@ -38,6 +39,8 @@ let reply: DispatchResult = {
   toolUses: [],
   ms: 1,
   exitCode: 0,
+  usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, turns: 1 },
+  stopReason: "stop",
 };
 const spawn = async (spec: DispatchSpec, opts: Record<string, unknown>) => {
   calls.push({ spec, opts, env: { ...process.env } });
@@ -97,6 +100,12 @@ assert(
     (calls[0]?.opts.writeFence as { root?: string })?.root === sessions,
     "writes are fenced to the session directory",
   );
+  assert(
+    ["bash", "codemode"].every((name) =>
+      (calls[0]?.opts.excludeTools as readonly string[] | undefined)?.includes(name),
+    ),
+    "the ask child has no shell or codemode execution path",
+  );
   const spawnEnv = calls[0]?.env;
   assert(
     spawnEnv?.PI_AGENT_DIR?.startsWith(sessions) === true &&
@@ -128,12 +137,15 @@ assert(
     { provider: undefined, model: undefined, source: "default" },
     false,
     [],
+    ["bash", "codemode"],
   );
   const excluded = args[args.indexOf("--exclude-tools") + 1] ?? "";
   assert(
     args.includes("--exclude-tools") &&
-      ["write", "edit", "multiedit"].every((name) => excluded.includes(name)),
-    "the ask child's argv structurally excludes write, edit and multiedit",
+      ["write", "edit", "multiedit", "bash", "codemode"].every((name) =>
+        excluded.includes(name),
+      ),
+    "the ask child's argv structurally excludes writes, shell and codemode",
   );
 }
 
@@ -207,6 +219,25 @@ for (const argv of [
   const r = await run(["failure"]);
   assert(r.code === 40 && !!r.doc.failure, "child failure exits 40 with failure");
   reply = { ...reply, ok: true, text: "ok", errorStop: undefined };
+}
+
+{
+  const previous = reply;
+  const stderrOnly = collapseEvents(null, null, "explore", 1, 0, "warning only");
+  reply = stderrOnly;
+  const r = await run(["stderr only"]);
+  assert(r.code === 40 && !!r.doc.failure, "stderr without an assistant turn is a failed ask");
+  reply = {
+    ...stderrOnly,
+    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, turns: 1 },
+    stopReason: "stop",
+  };
+  const emptyAssistant = await run(["stderr with an empty assistant turn"]);
+  assert(
+    emptyAssistant.code === 40 && !!emptyAssistant.doc.failure,
+    "stderr is not promoted to an answer after an empty assistant turn",
+  );
+  reply = previous;
 }
 
 {

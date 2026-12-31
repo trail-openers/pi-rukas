@@ -26,7 +26,6 @@ import { armParentChannelExit } from "./child-parent-channel.ts";
 import { ChildProgress } from "./child-progress.ts";
 import { withHostSpawnSlot } from "./host-spawn-slots.ts";
 import { type ResolvedModelChoice, resolveModel } from "./models.ts";
-import { getPiInvocation } from "./pi-binary-resolve.ts";
 import type { PiJsonEvent, SpawnOptions } from "./pi-event-shapes.ts";
 import { kickPiResolutionProbe } from "./pi-version-probe.ts";
 import { emptyRunningState } from "./progress.ts";
@@ -63,6 +62,7 @@ import {
   assertLiveSpawnAllowed,
   attachStderrTail,
   buildChildArgs,
+  buildChildInvocation,
   buildCwdHint,
   childHasExited,
   createStderrAppend,
@@ -154,16 +154,16 @@ async function spawnSpecialistInner(
   // Package extensions resolve through Pi's async package manager, so they
   // reach the sync argv builder as extra args.
   const packageExtensions = await discoverPackageExtensions(spec.role);
-  const childArgs = buildChildArgs(
+  // No positional prompt — sent over stdin RPC channel below.
+  const invocation = buildChildInvocation(
     spec.role,
     tmpPromptFile,
     transcriptPath,
     modelChoice,
     subagentGuardEnabled,
     [...extensionForwardArgs(packageExtensions), ...(opts.extraArgs ?? [])],
+    opts.excludeTools ?? [],
   );
-  // No positional prompt — sent over stdin RPC channel below.
-  const invocation = getPiInvocation(childArgs);
 
   // #2160 — the ONE child-env construction for this spawn site. Its rules and their
   // order are documented by the builder itself (spawn-child-env.ts), which names the
