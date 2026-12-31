@@ -223,8 +223,12 @@ export async function buildProjectRoster(opts: {
   // THE BASE-LEG SKIP. Both red arms range over `head.failed` — `newlyFailing` ∩ what the base
   // passed, `unexplained` what the base never named — so an accepted head run that failed nothing
   // leaves a base run nothing to decide, and the suite would be paid for twice for two empty sets.
-  // The condition is the ACCEPTED run, not a quiet report: a run that handed back still hands back.
-  const skipBase = head.failed.length === 0;
+  // At the names cap the base cannot excuse the failures either: skipping it avoids a whole-suite
+  // checkout and run whose answer cannot cover the head. The condition is the ACCEPTED run, not a
+  // quiet report: a run that handed back still hands back.
+  const headGreen = head.failed.length === 0;
+  const capSkip = !headGreen && headFailed.length >= ROSTER_NAMES_CAP;
+  const skipBase = headGreen || capSkip;
   // THE BASE-LEG NARROWING. Both red arms range over the head's own failing tests, so a derived pytest is
   // run over their files alone. A command nobody confirmed also gets a file that passed at the head: a
   // test passing in the base run is the evidence that the command works there.
@@ -241,7 +245,7 @@ export async function buildProjectRoster(opts: {
       });
   if ("reason" in ask) return none(ask.reason);
   const baseAt = clock();
-  // No file to run: no head failure, or only failures in files the base does not have.
+  // No file to run: no head failure, a cap skip, or only failures in files the base does not have.
   const runBase = ask.files?.length !== 0;
   const runAtBase = (files?: { files?: string[] }, ms = timeoutMs) =>
     runProjectSuiteAtBase({
@@ -302,12 +306,18 @@ export async function buildProjectRoster(opts: {
       ? { fullSatisfied: true }
       : {}),
   };
-  const redWith = (reason: string, absent: readonly string[]): ProjectRosterOutcome => ({
+  const redWith = (
+    reason: string,
+    absent: readonly string[],
+    record: ProjectRosterRecord = observed,
+  ): ProjectRosterOutcome => ({
     status: "red",
     reason,
     absent,
-    ...(projectRosterProblem(observed) === undefined ? { record: observed } : {}),
+    ...(projectRosterProblem(record) === undefined ? { record } : {}),
   });
+  const unexplainedReason = (names: readonly string[]): string =>
+    `project tests fail that the base run never ran: ${clip(names)} — they are new, or could not be collected at ${baseSha.slice(0, 12)}, so this run did not break them, but its head fails them`;
 
   // The base roster is the record of what was already broken. Anything failing at head that the
   // base shows PASSING is this run's regression, and the roster — not the line comparison — is
@@ -324,12 +334,14 @@ export async function buildProjectRoster(opts: {
   // Failing on BOTH sides is the mainline's own and is not charged. A name the base has no result for is
   // a new test, or one the base could not collect: the head ships it failing, and did not break it.
   const absent = headFailed.filter((name) => !passedAtBase(name) && !baseFailed.has(name));
-  if (newlyFailing.length > 0) return redWith(newlyFailingReason(newlyFailing, baseSha), absent);
-  if (absent.length > 0)
-    return redWith(
-      `project tests fail that the base run never ran: ${clip(absent)} — they are new, or could not be collected at ${baseSha.slice(0, 12)}, so this run did not break them, but its head fails them`,
-      absent,
-    );
+  if (!capSkip && newlyFailing.length > 0)
+    return redWith(newlyFailingReason(newlyFailing, baseSha), absent);
+  if (!capSkip && absent.length > 0) return redWith(unexplainedReason(absent), absent);
+  // A cap-skipped roster still owes the edited-file leg: its base versions are independent of the
+  // skipped suite. Defer the red until that leg has run, then carry its record as well.
+  const capReason = capSkip
+    ? `${unexplainedReason(absent)} base skipped: head failures reach the names cap`
+    : undefined;
   // A test that passed at the base and neither passes nor fails at the head was skipped, deleted or not
   // collected there, so nothing judged the head on it. Only a base run that named every test can say so: a
   // narrowed one names only the failing ids, and a base that was skipped names nothing.
@@ -389,6 +401,7 @@ export async function buildProjectRoster(opts: {
   // turns a would-be-unloadable record into a hand-back an operator can read.
   if (projectRosterProblem(roster) !== undefined)
     return none("the roster this run built is not a record the step log would accept");
+  if (capReason !== undefined) return redWith(capReason, absent, roster);
   return { status: "roster", record: roster };
 }
 

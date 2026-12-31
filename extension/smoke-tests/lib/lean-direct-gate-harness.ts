@@ -22,6 +22,7 @@ import path from "node:path";
 import { execp } from "../../src/exec.ts";
 import { loadWorkConfig } from "../../src/lean/config.ts";
 import { loadRun } from "../../src/lean/state.ts";
+import { probeWorktreePath } from "../../src/lean/verify-baseline.ts";
 import { withEnv } from "./env-scope.ts";
 import type { ChildTurn } from "./lean-direct-child-turn.ts";
 import { gitExec } from "./lean-direct-git.ts";
@@ -38,6 +39,8 @@ export interface Answer {
   killed?: boolean;
   /** The report's failing tests; `a` and `b` are the suite. `null` writes no report. */
   failing?: string[] | null;
+  /** Additional passing tests to write beside the standing cases. */
+  passing?: string[];
   /** A base leg whose report names `a`/`b` rather than the ids it was handed. */
   ids?: boolean;
   out?: string;
@@ -56,6 +59,8 @@ export interface NarrowAsk {
   baseReport: string;
   /** How many times the project's runner was asked in the base checkout. */
   asks: number;
+  /** How many times the roster's own base checkout was created. */
+  checkouts: number;
   /** Every test the base run's own report named, as the gate's reader joins it (`classname::name`).
    *  Captured as the stub wrote it — the gate deletes the report when the run ends — so these ARE
    *  the counts the base run named, which is what the narrowed run's own base counts must equal. */
@@ -136,13 +141,21 @@ export async function gate(
   head: string;
 }> {
   const seen: Leg[] = [];
+  let baseCheckouts = 0;
   /** The argv of every call the stub answered, in the order it saw them. */
   const argvSeen: string[][] = [];
   /** The tests named in each base-leg report, as the stub wrote them. */
   const baseReports: string[][] = [];
   const exec = async (cmd: string, o: Record<string, unknown> = {}): Promise<unknown> => {
-    if (cmd === "git") return gitExec(cmd, o);
     const argv = o.argv as string[] | undefined;
+    if (cmd === "git") {
+      const at = argv?.findIndex((word, i) => word === "worktree" && argv[i + 1] === "add") ?? -1;
+      const rosterBase =
+        typeof o.cwd === "string" ? probeWorktreePath(o.cwd, ON_ISSUE, "roster") : undefined;
+      if (at >= 0 && rosterBase !== undefined && argv?.slice(at + 2).includes(rosterBase))
+        baseCheckouts++;
+      return gitExec(cmd, o);
+    }
     argvSeen.push(argv === undefined ? [cmd] : [...argv]);
     const cwd = String(o.cwd);
     const kind = argv !== undefined ? "roster" : cmd === "lint" ? "fast" : "full";
@@ -196,8 +209,12 @@ export async function gate(
         argv !== undefined &&
         !WHOLE_SUITE(argv);
       const cases = askedFiles
-        ? [...(answers["roster@head"]?.failing ?? []), ...reported]
-        : ["a", "b", ...reported];
+        ? [
+            ...(answers["roster@head"]?.failing ?? []),
+            ...reported,
+            ...(answered.passing ?? []),
+          ]
+        : ["a", "b", ...reported, ...(answered.passing ?? [])];
       const names = [...new Set(cases)];
       const caseOf = (n: string): [string, string] => {
         const cut = n.lastIndexOf("::");
@@ -336,6 +353,7 @@ export async function gate(
       baseTree: treeWord,
       baseReport: reportPath,
       asks: baseAsks.length,
+      checkouts: baseCheckouts,
       baseNamed,
     },
   };
