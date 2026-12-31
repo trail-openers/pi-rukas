@@ -202,16 +202,29 @@ else process.env[NET_GIT_TIMEOUT_ENV] = saved;
 
 console.log("4. enumeration of driver network git call sites");
 const SRC = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../src");
-// Raw = a network git exec issued directly: a shell string, or the argv form
-// (`execFn("git", { … argv: ["fetch", …] })`). The wrapper's own argv sits
-// inside `runNetGit(execFn, "git", {`, which the leading `runNetGit(` keeps out.
+// Raw = a network git exec issued directly: a shell string or an argv form.
+// The wrapper's own argv sits inside `runNetGit(execFn, "git", {`, which the
+// leading `runNetGit(` keeps out.
 const RAW =
-  /(?:\bexecFn|\bexecp|\bexec|\bverifyExec|\bexecFileP)\(\s*["'`]git (?:fetch|pull|push|ls-remote)\b|\bexecFn\(\s*["']git["'],\s*\{[\s\S]{0,240}?argv:\s*\[\s*["'](?:fetch|pull|push|ls-remote)["']/g;
+  /(?:\bexecFn|\bexecp|\bexec|\bverifyExec|\bexecFileP)\(\s*["'`]git (?:fetch|pull|push|ls-remote)\b|\b(?:execFn|execp|exec|verifyExec|execFileP)\(\s*["']git["'],\s*\{[\s\S]{0,240}?argv:\s*\[\s*["'](?:fetch|pull|push|ls-remote)["']|\b(?:execFn|execp|exec|verifyExec|execFileP)\(\s*["']git["'],\s*\[\s*["'](?:fetch|pull|push|ls-remote)["']/g;
 const WRAPPED = /\brunNetGit\(/g;
+const rawDetected = (source: string) => new RegExp(RAW.source, RAW.flags).test(source);
+assert(
+  rawDetected(`execFileP("git", ["fetch", "origin", "main"], { timeout });`) &&
+    rawDetected(`execp("git", { argv: ["fetch", "origin", "main"] });`),
+  "raw argv-form network git execution is detected",
+);
+assert(
+  /timeoutMs:\s*120_?000/.test(readFileSync(path.join(SRC, "plan-base-tree.ts"), "utf8")),
+  "plan base fetch keeps its explicit 120000 ms timeout",
+);
 
 // Pinned per-file call counts of runNetGit. Adding a network git call site
 // means adding a row here — deliberately, so it cannot skip the wrapper.
 const EXPECTED: Record<string, number> = {
+  // The plan base origin fetch keeps its explicit 120000 ms bound while using
+  // the same non-interactive environment and process-group kill.
+  "plan-base-tree.ts": 1,
   // #1529 — the merge-time protected read fetches `<remote>/<branch>` and
   // `<remote>/<mainline>` before it trusts a diff, and the guard's own fetch now
   // lives in merge-guard-reads-git.ts (split from merge-guard.ts for the
