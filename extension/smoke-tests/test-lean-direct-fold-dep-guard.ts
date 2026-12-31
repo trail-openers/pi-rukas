@@ -133,11 +133,13 @@ const ghDir = fakeGhDir(
 async function runWriting(
   files: Record<string, string>,
   baseFiles: Record<string, string> = {},
+  protectedPaths: readonly string[] = [],
 ): Promise<{ kind: string; files: string; ahead: string }> {
   const repository = originRepo({
     workJson: {
       version: 1,
       verify: { fast: "true", test: "sh {file}", roster: "sh roster.sh {report}", ...LOC },
+      lean: { protectedPaths },
     },
     files: { "src/retry.ts": "export const retry = () => {};\n", ...baseFiles },
   });
@@ -213,14 +215,18 @@ const BROKEN_REMAINDER = {
   "src/runner.rs": "fn main() {\n  run export_test --all;\n}\n",
 };
 
-const on = await withEnv({ [SWITCH]: undefined }, () => runWriting(BROKEN_REMAINDER));
+const on = await withEnv({ [SWITCH]: undefined }, () =>
+  runWriting(BROKEN_REMAINDER, {}, ["src/export_test.rs"]),
+);
 assert(
   on.kind === "fell-through",
   `(2) the remainder that calls a reverted file is not delivered (${on.kind})`,
 );
 assert(on.ahead === "0", `(2) the refused fold leaves no commit on the branch (${on.ahead})`);
 
-const off = await withEnv({ [SWITCH]: "0" }, () => runWriting(BROKEN_REMAINDER));
+const off = await withEnv({ [SWITCH]: "0" }, () =>
+  runWriting(BROKEN_REMAINDER, {}, ["src/export_test.rs"]),
+);
 assert(
   off.kind === "delivered",
   `(2) off, the fold delivers the remainder unscanned (${off.kind})`,
@@ -235,15 +241,16 @@ const healthy = await withEnv({ [SWITCH]: undefined }, () =>
   }),
 );
 assert(
-  healthy.kind === "delivered" && healthy.files === "src/retry.ts",
-  `(2) the module-plus-its-test shape still delivers the source (${healthy.kind}, ${healthy.files})`,
+  healthy.kind === "delivered" &&
+    healthy.files === "src/retry.ts\ntests/retry.test.sh",
+  `(2) the module and its test both ship (${healthy.kind}, ${healthy.files})`,
 );
 
 const imported = await withEnv({ [SWITCH]: undefined }, () =>
   runWriting({
     "tests/deep.ts": "export const d = 1;\n",
     "src/app.ts": 'import { d } from "../tests/deep";\nexport const app = d;\n',
-  }),
+  }, {}, ["tests/deep.ts"]),
 );
 assert(
   imported.kind === "fell-through",
@@ -258,6 +265,7 @@ const baseTest = await withEnv({ [SWITCH]: undefined }, () =>
       "src/a.ts": "echo old\n",
     },
     { "tests/old.test.sh": "#!/bin/sh\nexit 1\n" },
+    ["tests/old.test.sh"],
   ),
 );
 assert(
@@ -269,7 +277,7 @@ const documented = await withEnv({ [SWITCH]: undefined }, () =>
   runWriting({
     "docs/plan.md": "The exporter lives in src/export_test.rs and runs export_test.\n",
     "src/export_test.rs": "pub fn export_all() {}\n",
-  }),
+  }, {}, ["src/export_test.rs"]),
 );
 assert(
   documented.kind === "delivered" && documented.files === "docs/plan.md",

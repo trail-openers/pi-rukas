@@ -343,7 +343,7 @@ export interface ReadyFacts {
   ciReason?: string;
   /** The gate's own reason, used when it is neither green nor red. */
   gateReason?: string;
-  /** Existing test files edited by the change whose base version fails at the head. */
+  /** Weakened existing test files edited by the change whose base version fails at the head. */
   baseVersionRed?: number;
 }
 
@@ -395,7 +395,7 @@ export function readyVerdict(f: ReadyFacts): Ready {
     );
   if ((f.baseVersionRed ?? 0) > 0)
     unknown.push(
-      `the change edits ${String(f.baseVersionRed)} existing test file(s) whose version at the base fails at the head`,
+      `the change weakens ${String(f.baseVersionRed)} existing test file(s) whose version at the base fails at the head`,
     );
   if (f.gate === "red") no.push("a project test that passed at the base fails at the head");
   else if (f.gate !== "green")

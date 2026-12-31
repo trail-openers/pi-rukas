@@ -215,8 +215,8 @@ export const ROSTER_FILES_CAP = 200;
  * verdicts read from the runner's machine-readable report. `baseFailed` is what the base run
  * failed, so "already broken at base" is a recorded fact rather than a claim; `editedFiles`
  * names the pre-existing files this run changed whose BASE version was then run against the
- * head code and passed. Absent means no roster at all — and a green verify without one never
- * lands (`engine-facts.ts`), which is the point of the field.
+ * head code and were not classified as weakened and red. Absent means no roster at all — and a
+ * green verify without one never lands (`engine-facts.ts`), which is the point of the field.
  */
 export interface ProjectRosterRecord {
   /** The commit the base run ran at — the run's `baseSha`. */
@@ -241,11 +241,11 @@ export interface ProjectRosterRecord {
   headExit?: number;
   /** The `verify.full` tier ran nowhere here: this head run covered it, failed nothing and exited 0. */
   fullSatisfied?: boolean;
-  /** Pre-existing files this run edited whose base version PASSED against the head code. */
+  /** Pre-existing files this run edited and did not classify as weakened and red. */
   editedFiles?: string[];
   /**
-   * Pre-existing files this run edited whose base version FAILS against the head code: a contract the
-   * run changed. Not a red — no build round can make the old expectation pass — so the run reaches
+   * Pre-existing files this run WEAKENED whose base version FAILS against the head code: a contract
+   * the run changed. Not a red — no build round can make the old expectation pass — so the run reaches
    * review, and the direct certificate withholds the land while one remains.
    * Capped at {@link PREEXISTING_NAMES_CAP}; past it the step hands back rather than cut the list.
    */

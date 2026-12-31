@@ -137,9 +137,9 @@ export interface DirectRoster {
   total: number;
   /** How many of them failed, up to the roster's own name cap; a green with some is red at base too. */
   failed: number;
-  /** How many edited test files' base versions fail against the head code. */
+  /** How many weakened edited test files' base versions fail against the head code. */
   baseVersionRed: number;
-  /** The pre-existing test files this run edited whose base version passed. */
+  /** The pre-existing test files this run edited and did not classify as weakened and red. */
   editedFiles: string[];
   /** How many head tests passed, up to the name cap; absent on a record older than the count. */
   passed?: number;

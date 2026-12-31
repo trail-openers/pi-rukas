@@ -102,7 +102,7 @@ function options(
     "(clean) one clean round, no fix child",
   );
   assert(
-    requests[0]?.context.includes("test files are dropped") &&
+    requests[0]?.context.includes("The change may add and edit tests") &&
       requests[0]?.context.includes("every requirement"),
     "(clean) the route and requirement instructions reach the reviewer",
   );

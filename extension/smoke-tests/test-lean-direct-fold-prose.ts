@@ -1,15 +1,10 @@
 #!/usr/bin/env bun
 /**
- * test-lean-direct-fold-prose — the direct fold keeps documentation whose name reads like a test.
+ * test-lean-direct-fold-prose — the direct fold keeps prose and test files.
  *
- * The defect (#2676): the fold's name rule reverted `docs/audit-spec.md`. A run whose only change was
- * such a file kept nothing and fell through to the classic route, which cannot prove a red test for
- * prose and hands back.
- *
- * The exemption is by PLACE: prose in the repository root or under a documentation directory. A name alone cannot tell a document from test data (`specs/login.md` is a Gauge test).
- *
- * Part 1 asks the rule itself. Part 2 drives the real direct step: real git, the real fold and the
- * real gate, with only the model seat replaced by a writer of one file.
+ * Drives the real direct step through real git and the real fold, with only the model seat replaced
+ * by a writer of one file. A run whose only change is a test is delivered, and edited and new tests
+ * are present in the commit.
  */
 import { directTestFileProblem } from "../src/lean-direct-fold.ts";
 import { directDeps, directOutcome } from "../src/lean-direct-handler.ts";
@@ -27,8 +22,8 @@ import { fakeGhDir, originRepo, withStubForge } from "./lib/lean-seed-fixtures.t
 
 const { assert, failures } = makeAssert();
 
-// ── Part 1: the rule.
-/** Documents the names the fold reverts. */
+// ── Part 1: test-side classification, still used by attempts and the reference scan.
+/** Documents that are not test-side. */
 const KEPT = [
   "docs/audit-spec.md",
   "docs/spec-agent-surface-baseline.md",
@@ -55,8 +50,8 @@ const KEPT = [
   "SPEC.MD",
   "test-plan.md",
 ];
-/** Reverted by the release by name on both arms, and still reverted. */
-const REVERTED = [
+/** Test-side by name. */
+const TEST_SIDE = [
   "testcases/markdown-spec.md",
   "golden/render-spec.md",
   "e2e/login-spec.md",
@@ -67,7 +62,7 @@ const REVERTED = [
   "specs/docs/audit-spec.md",
   "packages/a/spec/docs/audit-spec.md",
   "architecture/test-strategy.md",
-  // `.github/` is a protected path of the fold, so the document rule has no say there.
+  // `.github/` is protected by the fold independently of this classification.
   ".github/test-plan.md",
   // Test data around or inside a documentation directory.
   "packages/a/tests/docs/audit-spec.md",
@@ -84,8 +79,8 @@ const REVERTED = [
   "docs/audit-spec.txt",
   "test-notes.txt",
 ];
-/** Reverted by the directory rule. */
-const REVERTED_ON = [
+/** Test-side by directory or support name. */
+const TEST_SIDE_ON = [
   "specs/login.md",
   "specs/a.md",
   "spec/data/input.md",
@@ -101,23 +96,24 @@ const REVERTED_ON = [
 {
   // `testDir: "."` is the prefix of no repo-relative path, so only the glob and name rules judge.
   for (const loc of [{}, { testDir: ".", testGlob: "test_*.py" }]) {
-    const reverted = (rel: string) => directTestFileProblem(rel, loc) !== undefined;
-    for (const rel of KEPT) assert(!reverted(rel), `(1) ${rel} is kept (${JSON.stringify(loc)})`);
-    for (const rel of REVERTED)
-      assert(reverted(rel), `(1) ${rel} is reverted (${JSON.stringify(loc)})`);
-    for (const rel of REVERTED_ON)
+    const testSide = (rel: string) => directTestFileProblem(rel, loc) !== undefined;
+    for (const rel of KEPT)
+      assert(!testSide(rel), `(1) ${rel} is not test-side (${JSON.stringify(loc)})`);
+    for (const rel of TEST_SIDE)
+      assert(testSide(rel), `(1) ${rel} is test-side (${JSON.stringify(loc)})`);
+    for (const rel of TEST_SIDE_ON)
       assert(
-        reverted(rel),
-        `(1) ${rel} is reverted by the directory rule (${JSON.stringify(loc)})`,
+        testSide(rel),
+        `(1) ${rel} is test-side by the directory rule (${JSON.stringify(loc)})`,
       );
-    assert(!reverted("docs/guide/testing.md"), "(1) docs/guide/testing.md is kept");
-    assert(!reverted("docs/specs/a.md"), "(1) docs/specs/a.md is kept");
+    assert(!testSide("docs/guide/testing.md"), "(1) docs/guide/testing.md is not test-side");
+    assert(!testSide("docs/specs/a.md"), "(1) docs/specs/a.md is not test-side");
   }
   // The project's own location comes first, in a documentation directory too.
   const prose = { testDir: "docs/cases", testGlob: "*-spec.md" };
   assert(
     directTestFileProblem("docs/cases/a.md", prose) === "inside the project's test directory",
-    "(1) a .md under the configured testDir is reverted",
+    "(1) a .md under the configured testDir is test-side",
   );
   // The pattern scopes to the configured directories: outside them a file is judged by name, never by
   // the pattern — the document rule still exempts it.
@@ -130,7 +126,7 @@ const REVERTED_ON = [
   assert(
     directTestFileProblem("docs/cases/audit-spec.md", prose) ===
       "inside the project's test directory",
-    "(1) a .md matching the testGlob inside the test dir is reverted",
+    "(1) a .md matching the testGlob inside the test dir is test-side",
   );
   assert(
     directTestFileProblem("docs/cases/audit-spec.md", prose, ["docs/cases"]) ===
@@ -146,7 +142,7 @@ const REVERTED_ON = [
   );
 }
 
-// ── Part 2: the direct step, through the real fold.
+// ── The direct step, through the real fold.
 const ISSUE = 2779;
 const ghDir = fakeGhDir(FRESH_SPEC_BODY);
 
@@ -264,12 +260,19 @@ async function runWriting(
     );
     assert(got.files === rel, `(2) and the head holds exactly that file (${got.files})`);
   }
+  const testCases: Array<[string, Record<string, string>]> = [
+    ["tests/existing.test.sh", { "tests/existing.test.sh": "#!/bin/sh\nexit 1\n" }],
+    ["tests/new.test.sh", {}],
+  ];
+  for (const [rel, baseFiles] of testCases) {
+    const got = await runWriting(rel, LOCATION, baseFiles);
+    assert(got.kind === "delivered", `(2) an edited or new test ${rel} is delivered (${got.kind})`);
+    assert(got.files === rel, `(2) the test edit is kept in the commit (${got.files})`);
+  }
   for (const rel of ["tests/x.md", "__tests__/note.md", "packages/a/docs/fixtures/audit-spec.md"]) {
     const got = await runWriting(rel);
-    assert(
-      got.kind === "fell-through",
-      `(2) a run that wrote only ${rel} ships nothing (${got.kind})`,
-    );
+    assert(got.kind === "delivered", `(2) a test-only change ${rel} delivers (${got.kind})`);
+    assert(got.files === rel, `(2) the test-only commit keeps ${rel} (${got.files})`);
   }
   // A seat that rewrites history cannot be folded. Its commits must not outlive the attempt: a ticket that
   // `specify` then refuses would make the next start refuse too (`lean-refused-tree.ts`).
@@ -286,7 +289,8 @@ async function runWriting(
   // Gauge: an edited and a new executable spec are both tests, whatever their extension.
   for (const rel of ["specs/login.md", "specs/logout.md"]) {
     const got = await runWriting(rel, {}, GAUGE);
-    assert(got.kind === "fell-through", `(2) Gauge's ${rel} is reverted (${got.kind})`);
+    assert(got.kind === "delivered", `(2) Gauge's ${rel} ships (${got.kind})`);
+    assert(got.files === rel, `(2) Gauge's test edit ${rel} is kept (${got.files})`);
   }
   const gaugeDoc = await runWriting("docs/audit-spec.md", {}, GAUGE);
   assert(gaugeDoc.kind === "delivered", `(2) a Gauge project's document ships (${gaugeDoc.kind})`);

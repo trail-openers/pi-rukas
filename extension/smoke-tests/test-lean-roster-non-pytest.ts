@@ -17,12 +17,56 @@ import { execp } from "../src/exec.ts";
 import { readyOutcome } from "../src/lean/command.ts";
 import { defaultConfig } from "../src/lean/config.ts";
 import { rosterStartProblem } from "../src/lean/verify-roster-command.ts";
-import { runEditedBaseVersions } from "../src/lean/verify-roster-edited.ts";
+import { runEditedBaseVersions, testWeakened } from "../src/lean/verify-roster-edited.ts";
 import { gitTestEnv } from "./lib/git-test-env.ts";
 import { makeAssert, tempDir } from "./lib/lean-engine-fixtures.ts";
 import { BODY } from "./lib/lean-seed-fixtures.ts";
 
 const { assert, failures } = makeAssert();
+
+// A changed expectation is not a weakened test; deleted coverage and added skips are.
+{
+  const base = "assert.equal(actual, expected);\nexpect(value).toBe(other);\n";
+  assert(testWeakened(base, undefined), "(testWeakened) a deleted file is weakened");
+  assert(
+    testWeakened(base, "assert.equal(actual, expected);\n"),
+    "(testWeakened) a removed assertion is weakened",
+  );
+  assert(
+    testWeakened(base, "assert.equal(actual, expected); // expect(value).toBe(other);\n"),
+    "(testWeakened) an assertion moved into a trailing comment is weakened",
+  );
+  assert(
+    testWeakened(base, `${base}skip(\"slow\");\n`),
+    "(testWeakened) an added skip marker is weakened",
+  );
+  for (const [head, how] of [
+    [`if (false) {\n${base}}\n`, "an if (false) around it"],
+    [`@Disabled\n${base}`, "a @Disabled above it"],
+    [`@pytest.mark.xfail\n${base}`, "an xfail above it"],
+    [`@unittest.skipIf(True, "x")\n${base}`, "a skipIf above it"],
+    [`#[ignore = "flaky"]\n${base}`, "an ignore with a reason above it"],
+    [`t.SkipNow()\n${base}`, "a SkipNow above it"],
+    [`/*\n${base}*/\n`, "a block comment around it"],
+  ] as const)
+    assert(testWeakened(base, head), `(testWeakened) ${how} is weakened`);
+  assert(
+    !testWeakened('t.Errorf("got %d, want 3", n)', 't.Errorf("got %d, want 4", n)'),
+    "(testWeakened) a changed Go expectation is not weakened",
+  );
+  assert(
+    !testWeakened("expect(value).toBe(old);", "expect(value).toBe(new);"),
+    "(testWeakened) a changed expectation with the same assertion count is not weakened",
+  );
+  assert(
+    !testWeakened("assert.equal(actual, expected);", "expect(actual).toBe(expected);"),
+    "(testWeakened) equivalent assertion styles have the same count",
+  );
+  assert(
+    testWeakened("with pytest.raises(ValueError):\n    f()\n", "pass\n"),
+    "(testWeakened) a base with no assertion this can count is held",
+  );
+}
 
 function git(dir: string, ...args: string[]): string {
   const env = { ...gitTestEnv(), GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t" };
@@ -133,8 +177,8 @@ try {
   git(repo.dir, "commit", "-qm", "delete");
   const deleted = await run();
   assert(
-    deleted.ok && deleted.redFiles.length === 0 && !existsSync(abs),
-    `(b) a file the run deleted is run at its path and removed again (${JSON.stringify(deleted)})`,
+    deleted.ok && deleted.redFiles.includes(rel) && !existsSync(abs),
+    `(b) a file the run deleted is held, run at its path and removed again (${JSON.stringify(deleted)})`,
   );
   assert(git(repo.dir, "status", "--porcelain") === "", "(b) the tree is clean after a deletion");
 } finally {

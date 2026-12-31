@@ -366,19 +366,20 @@ export async function buildProjectRoster(opts: {
   // that took no time is a different fact from a leg that was never asked.
   opts.legSeconds?.({ edited: secondsOf(clock, editedAt) });
   if (!baseVersions.ok) return none(baseVersions.reason);
-  // A failing base version is not builder-fixable — no build round makes the old expectation pass —
-  // so it is RECORDED for review to accept or withhold, and land refuses it unaccepted. A list past
-  // the cap is a hand-back: land could not tell an accepted list from a cut one.
+  // A failing base version of a WEAKENED test is not builder-fixable — no build round makes the old
+  // expectation pass — so it is RECORDED for review to accept or withhold, and land refuses it
+  // unaccepted. Other edited tests remain in editedFiles even when their base version is red. A list
+  // past the cap is a hand-back: land could not tell an accepted list from a cut one.
   const red = baseVersions.redFiles;
   if (red.length > PREEXISTING_NAMES_CAP)
     return none(
-      `the base versions of ${String(red.length)} edited test files fail against the head code, more than the ${String(PREEXISTING_NAMES_CAP)} a review may accept: ${clip(red)}`,
+      `the base versions of ${String(red.length)} weakened edited test files fail against the head code, more than the ${String(PREEXISTING_NAMES_CAP)} a review may accept: ${clip(red)}`,
     );
 
   const roster: ProjectRosterRecord = {
     ...observed,
-    // The edited files whose BASE version passed against the head code, and those whose base version
-    // failed — the second list is what land needs the newest review to accept.
+    // Every edited file not classified as weakened and red belongs here; baseVersionRed is the
+    // second list, what land needs the newest review to accept.
     ...(baseVersions.editedFiles.length === 0
       ? {}
       : { editedFiles: baseVersions.editedFiles.slice(0, ROSTER_NAMES_CAP) }),

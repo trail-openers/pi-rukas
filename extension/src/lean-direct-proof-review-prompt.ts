@@ -30,9 +30,9 @@ const ISSUE_MAX = 12_000;
 const GATE_MAX = 2_000;
 const EXAMPLE_CHECK = "tests/test_proof_empty_input.py";
 
-/** Told to every reviewer of a head the `direct` step delivered: that step leaves the test files out. */
-export const TESTS_LEFT_OUT =
-  "On this route test files are dropped from the change by the driver on purpose, so a missing test is never a finding, not even where a criterion asks for one: judge the behaviour that test would check.";
+/** Told to every reviewer of a head the `direct` step delivered. */
+export const TESTS_NOTE =
+  "The change may add and edit tests; that the change adds no test is never a finding by itself. A deleted test, or an edited one that no longer checks behaviour the issue still asks for, is a finding.";
 
 export function proofReviewPrompt(o: {
   issue: number;
@@ -89,7 +89,7 @@ export function proofReviewPrompt(o: {
       "",
       "Find the defects in this change that are real: the change does not do what the problem and criteria ask, or it breaks behaviour that worked before. For EACH defect you believe is real, write a check — a test file in this tree, in the project's own test style — that fails at this head because of the defect and would pass once it is fixed.",
       "",
-      ...(o.directVerify === undefined ? [] : [TESTS_LEFT_OUT, ""]),
+      ...(o.directVerify === undefined ? [] : [TESTS_NOTE, ""]),
       "A regression is behaviour that worked at the base and that the problem and criteria neither ask to change nor make obsolete. A check that asserts the old behaviour of something the issue asks to change, or that demands behaviour the problem and criteria do not ask for, is not a finding: it is red at the head and green at the base because the change did what was asked.",
       "",
       `Write each check as a NEW file: never edit an existing file (a test or source file git already tracks is not a check and is refused), and name it in your finding by its path relative to the tree root, not an absolute path.${runnerNote(o.testRunner, EXAMPLE_CHECK)} Example: FINDING: HIGH | ${EXAMPLE_CHECK} | ${example} | parse("") raises instead of returning []`,

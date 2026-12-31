@@ -115,7 +115,7 @@ export function detectedNote(
     ...(red.length === 0
       ? []
       : [
-          `the base version of ${String(red.length)} edited test file(s) fails: ${red.slice(0, 5).join(", ")}`,
+          `the base version of ${String(red.length)} weakened edited test file(s) fails: ${red.slice(0, 5).join(", ")}`,
         ]),
   ].join("; ");
 }

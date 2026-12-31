@@ -1,9 +1,9 @@
 /**
  * lean/verify-roster-edited — an EDITED pre-existing test file, run as its BASE bytes.
  *
- * Bench cell 2: a build rewrites one of the project's own existing tests, `verify` runs the EDITED
- * copy and passes, and restoring the original fails. The only observation that sees it is the file's
- * BASE bytes run against the head code, per file, through the project's `verify.test` template. Bytes
+ * A build may rewrite one of the project's own existing tests. The file's BASE bytes are run against
+ * the head code, per file, through the project's `verify.test` template, to distinguish a weakened
+ * test from a legitimate expectation update. Bytes
  * come from `git show <baseSha>:<path>` (the object store, never the tree the run may have rewritten)
  * and stand in the file's own path only for that run; the head copy is put back before this returns,
  * so the step's clean-tree re-check never reports them as a tier's. Rules stated where judged: roster.ts.
@@ -15,6 +15,42 @@ import { verifyHostEnv } from "../work-driver-verify-cmd.ts";
 import { runTestFile } from "./specify-proof.ts";
 import { NO_HOOKS, writeCaptured } from "./specify-reset.ts";
 import type { VerifyExec } from "./verify-types.ts";
+
+const ASSERTION_CALL =
+  /\b(?:(?:assert|expect|should)[A-Za-z0-9_]*\s*(?:\(|\.|!)|(?<![\w.])(?:check|ok|equal|fail)\s*(?:\(|\.|!)|\bt\.(?:Error|Fatal)f?\(|assert\s+)/g;
+const SKIP_MARKER =
+  /\bskip(?:If|Unless|Now|f)?\s*\(|\b(?:xit|xtest|xdescribe)\s*\(|\.(?:only|todo)\s*\(|@pytest\.mark\.(?:skip|xfail)|@(?:Disabled|Ignore)\b|\benabled\s*=\s*false\b|#\[ignore\b|\bif\s*\(\s*false\s*\)|\bif (?:False:|false\b)/gi;
+/** A comment after code on its line; a `//` inside an URL has no space before it. */
+const TRAILING_COMMENT = /\s(?:\/\/|\/\*|#(?!\[ignore\b)).*$/;
+/** A block comment that opens at the start of a line; one inside a string or glob does not. */
+const BLOCK_COMMENT = /^[ \t]*\/\*[\s\S]*?\*\//gm;
+const COMMENT_LINE = /^\s*(?:#(?!\[ignore\b)|\/\/|\/\*|\*|--)/;
+
+/** Assertions outside comments: one that was commented out is gone. */
+function countAssertions(text: string): number {
+  let count = 0;
+  for (const line of text.replace(BLOCK_COMMENT, "").split(/\r?\n/)) {
+    if (COMMENT_LINE.test(line)) continue;
+    count += line.replace(TRAILING_COMMENT, "").match(ASSERTION_CALL)?.length ?? 0;
+  }
+  return count;
+}
+
+/**
+ * Whether the head may remove test coverage: deletion, fewer assertions, or more skip markers. A count, on
+ * purpose: a red base version alone is what every wanted change of behaviour gives, so it does not hold
+ * the merge (#3299). What an edited expectation now says is read by the reviewers, who get the diff.
+ */
+export function testWeakened(base: string, head: string | undefined): boolean {
+  if (head === undefined) return true;
+  const before = countAssertions(base);
+  // A style this cannot count (`pytest.raises`, `t.equal`) is not known to be whole, so it is held.
+  if (before === 0) return true;
+  return (
+    countAssertions(head) < before ||
+    (head.match(SKIP_MARKER)?.length ?? 0) > (base.match(SKIP_MARKER)?.length ?? 0)
+  );
+}
 
 /**
  * The pre-existing test files this run changed, deletion included.
@@ -68,8 +104,8 @@ export async function editedTestFiles(
  * rejection (the executor could not run git, or git was killed), a child that printed nothing because
  * it failed, and a blob that is empty when the commit says it is not. An empty string returned for
  * any of those is a VALID empty test file to the caller, which runs it, watches it pass, and records a
- * base version that never existed as a contract this run did not break — the exact green the edited-file
- * arm exists to refuse.
+ * base version that never existed as a contract this run did not break — the green that would hide a
+ * weakened test if the base bytes could not be read.
  *
  * A genuinely zero-byte blob IS acceptable, and is confirmed rather than assumed: `git cat-file -s`
  * asks the object how big it is, so an empty read is believed only when the object really is empty.
@@ -125,8 +161,8 @@ async function gitShowBlob(
  * is known to run: a cargo wrapper resolves a target from it and pytest applies the directory's
  * conftest to it, so a relocated copy reads as a red the base version never had.
  *
- * `redFiles` are the files whose base version fails against the head code — a contract this run
- * changed, which only a review's explicit acceptance lets land; `editedFiles` are the rest.
+ * `redFiles` are weakened files whose base version fails against the head code — a contract this
+ * run changed, which only a review's explicit acceptance lets land; `editedFiles` are the rest.
  */
 export async function runEditedBaseVersions(opts: {
   exec: VerifyExec;
@@ -152,6 +188,10 @@ export async function runEditedBaseVersions(opts: {
     const head = headCopy(path.join(wt, rel));
     if (head === null)
       return { ok: false, reason: `the head copy of ${rel} is not a plain file to put back` };
+    const weakened = testWeakened(
+      bytes,
+      head === undefined ? undefined : head.bytes.toString("utf8"),
+    );
     try {
       writeCaptured(wt, new Map([[rel, Buffer.from(bytes, "utf8")]]));
       const proof = await runTestFile(exec, {
@@ -168,7 +208,8 @@ export async function runEditedBaseVersions(opts: {
           ok: false,
           reason: `the base version of ${rel} could not be judged: ${proof.detail}`,
         };
-      if (proof.kind !== "green") redFiles.push(rel);
+      // A deleted file is held even when its base version still passes: nothing checks it any more.
+      if (weakened && (proof.kind !== "green" || head === undefined)) redFiles.push(rel);
     } catch {
       return { ok: false, reason: `could not write the base version of ${rel} for its run` };
     } finally {

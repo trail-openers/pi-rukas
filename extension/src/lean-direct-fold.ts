@@ -1,6 +1,5 @@
 /**
- * lean-direct-fold — the build fold for the DIRECT attempt: same primitive, no frozen contract,
- * and no test file kept.
+ * lean-direct-fold — the build fold for the DIRECT attempt: same primitive, no frozen contract.
  *
  * `normaliseBuild` (`lean/build-normalise.ts`) is the run's one design for "the tree is not
  * trustworthy": capture the bytes worth keeping, reset to a known commit, rewrite them, prove the
@@ -8,10 +7,8 @@
  * that guard frozen bytes are vacuous (an empty map matches vacuously), and the fold is given an
  * empty map rather than a second fold.
  *
- * What this module adds is the one rule the direct seat's prompt states: a test file is not kept.
- * A direct attempt that left a test file on the branch would move the run's base and let the run
- * judge tests its own builder wrote. So every changed path the project would call a test is named to the fold's
- * protected predicate: it is REVERTED by the reset, disclosed as such, and never captured.
+ * Test files are part of the change and are kept like every other unprotected path. Only the
+ * built-in and project-configured protected paths are reverted.
  *
  * The fold also refuses a remainder whose kept files reference paths it reverted (#2987): a head
  * whose script calls a source the reset deleted is not a draft, it is a broken tree with a commit
@@ -33,8 +30,8 @@ import { foldProtectedPredicate } from "./lean/protected-globs.ts";
 /** A file whose own name reads as a test, whatever the project configured. */
 const TEST_BASENAME = /(^|[._-])(test|tests|spec|specs)([._-]|$)|\.(test|spec)\.[^/]+$/i;
 
-/** The child may write tests of its own, so the source-only rule also reads a path as a test when
- *  a directory on it is a test directory, or its name is a test-only support file. */
+/** The attempts mode also reads a path as test-side when a directory on it is a test directory,
+ *  or its name is a test-only support file. */
 const SELF_TEST_DIR = /(^|\/)(tests?|__tests__|specs?)\//i;
 const SELF_TEST_SUPPORT = /^conftest\.py$|\.snap$|\.cy\.[^/]+$/i;
 
@@ -49,8 +46,8 @@ const TEST_DATA_DIR =
   /(^|[/._-])(tests?|doctests?|testdata|testcases?|e2e|fixtures?|snapshots?|goldens?|cassettes?)([._-][^/]*)?\//i;
 
 /**
- * Is `rel` a document the name and directory rules must not revert (#2676)? By PLACE, because a name
- * cannot tell one from test data (`specs/login.md` is a Gauge test).
+ * Is `rel` a document that the name and directory rules do not classify as test-side (#2676)? By
+ * PLACE, because a name cannot tell one from test data (`specs/login.md` is a Gauge test).
  */
 function isDocument(rel: string): boolean {
   return PROSE.test(rel) && DOC_PLACE.test(rel) && !TEST_DATA_DIR.test(rel);
@@ -60,11 +57,13 @@ function isDocument(rel: string): boolean {
 const PACKAGE_MARKERS = ["__init__.py", "index.ts", "index.js", "index.mjs", "index.tsx"];
 
 /**
- * The configured test directories that are SOURCE PACKAGE roots at `base`: a marker file
+ * The configured test directories that are SOURCE PACKAGE roots at `base`, for the attempts
+ * mode's test-side classification: a marker file
  * ({@link PACKAGE_MARKERS}) sits directly in them. Such a directory does not make every file under it
  * a test, because its tests sit beside the source (pi-ab-bench c39, toqito: `verify.testDir` was the
- * package root and the rule reverted 445 lines of source). The name rules still revert the tests in
- * it. Any other test directory, whatever its name (`e2e`, `integration`, `t`), keeps the strict rule.
+ * package root and the attempts rule misclassified 445 lines of source). The name rules still
+ * classify tests in it. Any other test directory, whatever its name (`e2e`, `integration`, `t`), keeps
+ * the strict rule.
  */
 export async function directSourceRoots(
   exec: BuildExec,
@@ -92,7 +91,7 @@ export async function directSourceRoots(
   return roots;
 }
 
-/** Why `rel` is a test file this attempt may not keep, or `undefined` when it is source. */
+/** Why `rel` is test-side in the attempts mode, or `undefined` when it is source. */
 export function directTestFileProblem(
   rel: string,
   verify: { testDir?: string; testDirs?: readonly string[]; testGlob?: string },
@@ -105,9 +104,9 @@ export function directTestFileProblem(
     if (loc.testDirs.some((d) => rel.startsWith(`${d}/`) && !sourceRoots.includes(d)))
       return "inside the project's test directory";
     // The pattern NAMES the test files inside the configured directories — the reading specify's
-    // submit check gives it — and condemns nothing outside them. Matched against the basename
-    // wherever it sits, a pattern that names only an extension (`*.rs`) would revert every source
-    // file of that language in the repository.
+    // submit check gives it — and classifies nothing outside them. Matched against the basename
+    // wherever it sits, a pattern that names only an extension (`*.rs`) would classify every source
+    // file of that language in the repository as test-side.
     if (
       loc.testGlob !== undefined &&
       loc.testDirs.some((d) => rel.startsWith(`${d}/`)) &&
@@ -213,12 +212,10 @@ export function directRevertedReferenceHits(
 }
 
 /**
- * Fold the direct child's work into one commit on `headBefore`, keeping source only.
+ * Fold the direct child's work into one commit on `headBefore`, keeping every unprotected path.
  *
  * Returns the fold's report; `files: []` means the attempt produced nothing, which is the
- * fall-through answer rather than a fault. A changed path {@link directTestFileProblem} calls a
- * test is given to the fold's protected predicate, so the reset reverts it and the fold's own
- * `reverted` list names it: a test file never reaches `files`.
+ * fall-through answer rather than a fault. Test files are kept when the child wrote or edited them.
  *
  * After the commit, {@link directRevertedReferenceHits} asks whether the kept bytes name a reverted
  * path the reset DELETED (one the child created — a reverted path that existed at `headBefore`
@@ -240,14 +237,6 @@ export async function normaliseDirectBuild(opts: {
   protected?: readonly string[];
 }): Promise<NormaliseReport> {
   const { exec, wt } = opts;
-  // `normaliseBuild`'s protected predicate takes GLOBS matched verbatim, so the direct rule is
-  // stated as the exact paths the child wrote: the changed set is read once, before any write, so
-  // the fold's list and this list cannot disagree about what the child touched. A path the child
-  // never wrote costs nothing.
-  const roots = await directSourceRoots(exec, wt, opts.headBefore, opts.verify);
-  const tests = (await changedSet(exec, wt, opts.headBefore)).filter(
-    (rel) => directTestFileProblem(rel, opts.verify, roots) !== undefined,
-  );
   const report = await normaliseBuild({
     exec,
     wt,
@@ -259,11 +248,10 @@ export async function normaliseDirectBuild(opts: {
     frozen: {},
     attempt: opts.attempt,
     issue: opts.issue,
-    protected: [...(opts.protected ?? []), ...tests],
+    protected: opts.protected,
   });
   // What the fold took back that the PROJECT protects (#3269): the built-in list and the
-  // configured globs, asked through the fold's own predicate — never the test files the direct
-  // rule just added, which are reverted by design and say nothing a person must act on.
+  // configured globs, asked through the fold's own predicate.
   const isProtected = foldProtectedPredicate(opts.protected);
   const protectedReverted = report.reverted.filter(isProtected);
   if (protectedReverted.length > 0) report.protectedReverted = protectedReverted;
@@ -309,17 +297,16 @@ export async function normaliseDirectBuild(opts: {
   return report;
 }
 
-/** How many changed paths since `headBefore` the direct fold would keep as source; -1 unreadable. */
+/** How many unprotected changed paths since `headBefore` the direct fold keeps; -1 unreadable. */
 export async function changedSourceCount(
   exec: BuildExec,
   wt: string,
   headBefore: string,
-  verify: Parameters<typeof directTestFileProblem>[1],
+  protectedPaths?: readonly string[],
 ): Promise<number> {
   try {
-    const roots = await directSourceRoots(exec, wt, headBefore, verify);
-    const changed = await changedSet(exec, wt, headBefore);
-    return changed.filter((rel) => directTestFileProblem(rel, verify, roots) === undefined).length;
+    const isProtected = foldProtectedPredicate(protectedPaths);
+    return (await changedSet(exec, wt, headBefore)).filter((rel) => !isProtected(rel)).length;
   } catch {
     return -1;
   }

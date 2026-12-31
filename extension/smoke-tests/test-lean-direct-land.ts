@@ -181,7 +181,7 @@ const quality: [string, Case, string][] = [
   // A pre-existing test edited so its base version fails, and a failing test beside an edited file: the
   // certificate's roster rule withholds both, and nothing on the direct route accepts them.
   [
-    "(6) an edited test whose base version is red",
+    "(6) a weakened edited test whose base version is red",
     {
       onCtx: gated({
         roster: { total: 3, failed: 0, baseVersionRed: 1, editedFiles: ["t_test.sh"] },
@@ -232,7 +232,7 @@ for (const [name, c, cause] of quality) {
 }
 
 // (E) the arrival gate agrees with `land`: a certified direct head earns the merge only when nothing
-// withholds it, and an edited test that the roster rule refuses never does.
+// withholds it, and a weakened test that the roster rule refuses never does.
 {
   const ci: Step = { key: "7:ci:0", state: "ci", startedAt: 4, outcome: { kind: "green" } };
   const earned = (r: Land) =>
@@ -246,7 +246,7 @@ for (const [name, c, cause] of quality) {
       roster: { total: 3, failed: 0, baseVersionRed: 1, editedFiles: ["t_test.sh"] },
     }),
   });
-  assert(!earned(red), "(E) an edited test whose base version is red does not earn the merge");
+  assert(!earned(red), "(E) a weakened edited test whose base version is red does not earn the merge");
   const beside = await drive({
     onCtx: gated({
       roster: { total: 3, failed: 1, baseVersionRed: 0, editedFiles: ["t_test.sh"] },

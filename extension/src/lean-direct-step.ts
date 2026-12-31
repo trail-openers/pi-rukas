@@ -17,10 +17,10 @@ import { type TicketReviewRecord, reviewDirect } from "./lean-ticket-review.ts";
  * Two developer children work in the run's own worktree, which provisioning has put at the base: the first
  * from the brief, then a finisher that takes over whatever the first left (`lean-direct-prompt.ts`). The
  * finisher runs when the clock has room, even after a first child that died or was cut. The
- * tree as it stands is folded once, after both, under the source-only rule (`lean-direct-fold.ts`), then
+ * tree as it stands is folded once, after both, with test edits kept (`lean-direct-fold.ts`), then
  * judged by the telemetry gate, and one gate-fix round may follow a red the roster can name.
  *
- * The verdict is `delivered` (the fold made a commit) or `fell-through` (neither child kept a source change).
+ * The verdict is `delivered` (the fold made a commit) or `fell-through` (neither child kept a change).
  * A child that died with work on its tree still counts, and a finisher that lost the first child's work gives
  * it back. When nothing was kept and a child could not run, the verdict carries that error: "changed nothing"
  * is only said of children that ran. The visit bills one build round, at the edge that
@@ -44,7 +44,7 @@ export interface DirectConfig {
   checkCommands?: readonly string[];
   /** The project's configured protected globs. */
   protectedPaths?: readonly string[];
-  /** The project's test location, for the source-only rule. */
+  /** The project's test location, for the direct gate and attempts mode. */
   verify: { testDir?: string; testDirs?: readonly string[]; testGlob?: string };
   /** The run's `build` budget row, as the loader validated it (see `lean/config.ts`): the arms
    *  the child is bought with. */
@@ -58,7 +58,7 @@ export const DIRECT_FELL_EMPTY = "the direct attempt kept no source change";
 export const DIRECT_FELL_NO_HEAD = "the direct attempt left no commit";
 /** The run's build purse was already spent when the step was entered, so it bought nobody. */
 export const DIRECT_FELL_PURSE = "the run's build purse was already spent";
-/** The run's base-commit config could not be read, so the source-only rule had no test location. */
+/** The run's base-commit config could not be read. */
 export const DIRECT_FELL_CONFIG = "the project config could not be read at the run's base";
 
 /**
@@ -105,7 +105,7 @@ export interface DirectStepDeps {
   dispatch: BuildDispatch;
   exec: BuildExec;
   /** Reads the run's base-commit config ONCE per visit: the runner to quote, the protected globs
-   *  to hand the fold, and the project's test location for the source-only rule. */
+   *  to hand the fold, and the project's test location for the gate and attempts mode. */
   configure: () => Promise<DirectConfig>;
   /** Builds the arms a child is bought with, from the config row `configure` returned; `share` is the part
    *  of the time to the host's deadline it may take. */
@@ -199,12 +199,8 @@ export async function runDirectAttempt(
     return fell(
       `${DIRECT_FELL_PURSE} (${String(deps.buildAttempts)} of ${String(deps.maxBuildAttempts)})`,
     );
-  // The config read is the source-only rule's own source: `verify.testDir` / `testDirs` /
-  // `testGlob` are what tell the fold which bytes are a test. An unreadable `.pi/work.json` is
-  // therefore NOT "no test location configured" — that reading would loosen the rule exactly when
-  // the project's own config went unreadable. The read is asked before anyone is bought, so this
-  // refusal costs the run no child and discards nothing: the run takes the spec route, which reads
-  // the same config through its own seam.
+  // The config read happens before anyone is bought, so this refusal costs the run no child and
+  // discards nothing: the run takes the spec route, which reads the same config through its own seam.
   const config = await deps
     .configure()
     .then((c) => ({ ok: true as const, config: c }))
@@ -265,7 +261,7 @@ export async function runDirectAttempt(
     cut = !(await child(directFinisherPrompt(brief)));
   } else trace("lean/direct: no finisher — the clock has no room for a second child");
 
-  /** Fold the run's tree into one commit on `at`, with the non-test reading the cause needs. */
+  /** Fold the run's tree into one commit on `at`, with the changed-path reading the cause needs. */
   async function foldAt(
     at: string,
     nonTest: number,
@@ -360,9 +356,13 @@ export async function runDirectAttempt(
     ).left();
   }
 
-  // The fold of the run's tree: the children's source change, or none.
+  // The fold of the run's tree: the children's change, or none.
   const foldAttempt = async (): Promise<DirectFoldOutcome> =>
-    foldAt(headBefore, await changedSourceCount(deps.exec, wt, headBefore, cfg.verify), true);
+    foldAt(
+      headBefore,
+      await changedSourceCount(deps.exec, wt, headBefore, cfg.protectedPaths),
+      true,
+    );
   const giveBack = async (): Promise<boolean> => {
     traceWarn("lean/direct: the finisher lost the first child's work — putting it back");
     return restoreWork(deps.exec, wt, ctx.issue, headBefore, ctx.run.branch);
