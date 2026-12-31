@@ -116,6 +116,9 @@ async function overlayCurrent(
   await run(["add", "-A", "--"]);
   const currentTree = await run(["write-tree"]);
   const stash = await stashState(exec, wt, base, saved);
+  // Without a stash, an unrelated stray can accompany a tree reset to base. Only call an unchanged
+  // tracked saved path a finisher's revert when every current path belongs to the saved work.
+  const currentOnlySaved = [...now].every((p) => saved.includes(p));
   const entry = (tree: string, p: string) =>
     run(["--literal-pathspecs", "ls-tree", "--name-only", "-z", tree, "--", p]);
   const overlays: { path: string; tree: string }[] = [];
@@ -125,7 +128,7 @@ async function overlayCurrent(
     else if (stash?.paths.has(p))
       // The stash holds edits made before it, including a further edit to a saved file.
       tree = stash.untracked.has(p) ? `${stash.ref}^3` : stash.ref;
-    else if ((await entry(currentTree, p)) !== "")
+    else if ((stash !== undefined || currentOnlySaved) && (await entry(currentTree, p)) !== "")
       // A tracked file still at base without a stash entry is a finisher's own revert.
       tree = currentTree;
     if (tree !== undefined) overlays.push({ path: p, tree });
