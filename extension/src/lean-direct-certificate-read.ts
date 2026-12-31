@@ -125,7 +125,9 @@ export async function certifiedReview(ctx: HandlerCtx, deps: ReviewDeps): Promis
   }
   const causes = directCertificate.causes;
   const blocking =
-    causes.length === 1 && causes[0] === "finding-remaining" ? blockingOf(facts.judged ?? []) : [];
+    leanDirectLandEnabled() && causes.length === 1 && causes[0] === "finding-remaining"
+      ? blockingOf(facts.judged ?? [])
+      : [];
   const rows = proofBlockingRows(blocking, facts.checks ?? new Map());
   const out: Outcome = {
     ...proof,

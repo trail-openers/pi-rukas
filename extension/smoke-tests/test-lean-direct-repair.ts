@@ -44,7 +44,11 @@ const row: ProofBlocking = {
   checkText: "echo AssertionError: wrong",
 };
 const certificate = (causes: string[]): Outcome =>
-  ({ kind: "done", directCertificate: { causes }, proofBlocking: [row] }) as unknown as Outcome;
+  ({
+    kind: "done",
+    directCertificate: { causes },
+    ...(causes.join() === "finding-remaining" ? { proofBlocking: [row] } : {}),
+  }) as unknown as Outcome;
 const directStep = (head = A, key = "7:direct:0"): Step => ({
   key,
   state: "direct",
@@ -144,6 +148,9 @@ process.env[SWITCH] = "1";
   ).pos;
   assert.equal(replayed.state, "direct");
   assert.equal(replayed.counters.buildAttempts, 2);
+  // A run recorded before the repair round existed has no rows, and its log ends at the handback.
+  const old = { ...outcome, proofBlocking: undefined } as Outcome;
+  assert.equal(next(routingRun([directStep(), publishStep()]), old).state, "handback");
   console.log("✓ one finding-only review buys one repair; the second hands back");
 }
 

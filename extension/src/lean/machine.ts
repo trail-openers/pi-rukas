@@ -132,28 +132,15 @@ export function next(run: LeanRun, outcome: Outcome): Transition {
       // an unprepared run to `ci`. An outcome kind the step does not declare falls through to the refusal
       // below, not to a default route.
       if (outcome.kind !== "done") break;
-      const causes = outcome.directCertificate?.causes ?? [];
-      const findingOnly = causes.length === 1 && causes[0] === "finding-remaining";
-      // The current review follows the newest direct visit, whether or not its write-ahead is in
-      // `run.steps`. Earlier reviews before that visit are precisely the rounds already spent.
-      let directAt = -1;
-      for (let i = run.steps.length - 1; i >= 0; i--) {
-        if (run.steps[i]?.state === "direct" && run.steps[i]?.outcome !== undefined) {
-          directAt = i;
-          break;
-        }
-      }
-      const earlier = directAt < 0 ? run.steps : run.steps.slice(0, directAt);
-      const repairSpent = earlier.some(
-        (s) =>
-          s.state === "review" &&
-          s.outcome?.kind === "done" &&
-          s.outcome.directCertificate?.causes.length === 1 &&
-          s.outcome.directCertificate.causes[0] === "finding-remaining",
-      );
+      // `proofBlocking` is written only with the switch on, for a certificate withheld by proven findings
+      // alone, so a run recorded before the repair round existed keeps the route its log holds. The
+      // reviews before the newest `direct` visit are the rounds already spent; the current review may or
+      // may not be in `run.steps` yet.
+      const directAt = run.steps.map((s) => s.state).lastIndexOf("direct");
+      const spent = run.steps.slice(0, Math.max(0, directAt)).some((s) => s.outcome?.proofBlocking);
       if (
-        findingOnly &&
-        !repairSpent &&
+        outcome.proofBlocking !== undefined &&
+        !spent &&
         leanDirectLandEnabled() &&
         !isUnprepared(run.steps) &&
         isDirectOnlyRun(run.steps) &&

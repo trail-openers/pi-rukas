@@ -174,7 +174,13 @@ export async function directProofReview(
     const env = checkEnv.env;
     // After a repair: a fault an earlier review proved is settled by its own check, not by this
     // reviewer not finding it again.
-    const held = await stillHeld(deps, ctx.steps, { repoRoot, scratch, head, env });
+    const held = await stillHeld(deps, ctx.steps, {
+      repoRoot,
+      scratch,
+      head,
+      env,
+      clock: proofClock(stopped),
+    });
     const directVerify = [...ctx.steps]
       .reverse()
       .find((s) => s.state === "direct" && s.outcome?.kind === "delivered")?.outcome?.directVerify;

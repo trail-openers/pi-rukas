@@ -8,7 +8,12 @@
  */
 import { PROOF_CHECK_TEXT_MAX } from "./lean-direct-fields.ts";
 import type { ProofRunRecord } from "./lean-direct-proof-record.ts";
-import { PROOF_RUNS, type ProofFinding, proveFinding } from "./lean-direct-proof-review-checks.ts";
+import {
+  PROOF_RUNS,
+  type ProofClock,
+  type ProofFinding,
+  proveFinding,
+} from "./lean-direct-proof-review-checks.ts";
 import { layChecks } from "./lean-direct-proof-review-tree.ts";
 import type { Judged } from "./lean-direct-proof-telemetry.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
@@ -18,7 +23,7 @@ import { type Step, newestDecided } from "./lean/state.ts";
 export async function stillHeld(
   deps: ReviewDeps,
   steps: Step[],
-  o: { repoRoot: string; scratch: string; head: string; env: NodeJS.ProcessEnv },
+  o: { repoRoot: string; scratch: string; head: string; env: NodeJS.ProcessEnv; clock: ProofClock },
 ): Promise<Judged[]> {
   const rows = newestDecided(steps, "review")?.outcome?.proofBlocking ?? [];
   const held: Judged[] = [];
@@ -33,7 +38,7 @@ export async function stillHeld(
         why = "its check could not be laid";
         break;
       }
-      why = (await proveFinding(o.scratch, finding, { env: o.env, runs })).why;
+      why = (await proveFinding(o.scratch, finding, { env: o.env, clock: o.clock, runs })).why;
       if (runs[0]?.exit !== 0) break;
       passed++;
     }
