@@ -55,6 +55,7 @@ import { killLiveProcessGroups } from "../spawn-kill.ts";
 import { trace } from "../trace.ts";
 import { releaseHeldIntegrationLocks } from "../work-driver-lock.ts";
 import { runAgentsMdHeadless } from "./agents-md.ts";
+import { runAskVerb } from "./ask.ts";
 import { readBuildCommit, readBuildVersion } from "./build.ts";
 import { buildCapabilities } from "./capabilities.ts";
 import { EXIT } from "./exit-code.ts";
@@ -86,6 +87,7 @@ export const SUBCOMMANDS: Record<string, Subcommand> = {
   work: runWorkLeanVerb,
   "work-lean": runWorkLeanVerb,
   plan: runPlanVerb,
+  ask: runAskVerb,
   research: runResearchVerb,
   "agents-md": runAgentsMdHeadless,
   "lens-review": runLensReviewVerb,

@@ -11,7 +11,7 @@
  *  30  the driver threw, or interrupted by the runner's own --timeout
  *  40  refused to start (claimed by a live cycle, needs-human-attention without
  *      --restart, bad arguments, an unknown flag such as --merge)
- *  41  `plan` turns only (#1471): the session to resume no longer exists
+ *  41  `plan` turns and `ask` resumes: the session to resume no longer exists
  *
  * A grouped run exits with the highest per-issue code. The JSON result carries
  * every issue regardless.
@@ -21,8 +21,9 @@ import type { WorkEvent, WorkState } from "../workflow-state.ts";
 
 /** Version of the exit-code contract. Bump on any change to the code values or their meanings.
  * v3: 20 (`unchecked`) joins the published set for merge-audit.
+ * v4: 41 also covers ask session resumes.
  */
-export const EXIT_CODE_VERSION = 3 as const;
+export const EXIT_CODE_VERSION = 4 as const;
 
 export const EXIT = {
   merged: 0,
@@ -33,7 +34,7 @@ export const EXIT = {
   refused: 40,
   /** `plan` turns only (#1471): a drafted plan waits for the operator's confirm. */
   shown: 12,
-  /** `plan` turns only (#1471): the session to resume no longer exists. */
+  /** `plan` turns and `ask` resumes: the session to resume no longer exists. */
   lost: 41,
 } as const;
 
