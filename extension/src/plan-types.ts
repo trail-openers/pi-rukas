@@ -355,10 +355,33 @@ export function stubTitleFailure(descriptor: string): { failure: FilingFailure }
   };
 }
 
-/** The first sentence or clause, at the earliest supported delimiter. */
+/** The first sentence or clause, ignoring delimiters inside balanced markup. */
 function firstTitleClause(text: string): string {
-  const at = text.search(/[.?!]\s+|[;:]| — /);
-  return at < 0 ? text : text.slice(0, at);
+  const open: { delimiter: "(" | "`" }[] = [];
+  let inBacktick = false;
+  for (let i = 0; i < text.length; i++) {
+    if (open.length === 0 && /^(?:[.?!]\s+|[;:]| — )/.test(text.slice(i))) {
+      return text.slice(0, i);
+    }
+    const ch = text[i];
+    if (ch === "`") {
+      if (inBacktick) {
+        inBacktick = false;
+        const at = open.map((entry) => entry.delimiter).lastIndexOf("`");
+        if (at >= 0) open.splice(at, 1);
+      } else {
+        inBacktick = true;
+        open.push({ delimiter: "`" });
+      }
+    } else if (!inBacktick) {
+      if (ch === "(") open.push({ delimiter: "(" });
+      else if (ch === ")") {
+        const at = open.map((entry) => entry.delimiter).lastIndexOf("(");
+        if (at >= 0) open.splice(at, 1);
+      }
+    }
+  }
+  return text;
 }
 
 /** Find the earliest opening delimiter that was never closed. */
