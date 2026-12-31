@@ -32,7 +32,7 @@ import { cacheLineage, openRunCache } from "./plan-driver-cache.ts";
 import { cancelledResult } from "./plan-driver-cancel.ts";
 import { assembleFinalBody, proseRefusedHalt } from "./plan-driver-final-body.ts";
 import { gapGateApplies, phase4GapGate } from "./plan-driver-gate.ts";
-import { allAnglesFailedHalt, haltResult, phaseTimer } from "./plan-driver-halt.ts";
+import { allAnglesFailedHalt, failedRows, haltResult, phaseTimer } from "./plan-driver-halt.ts";
 import { phase3Draft } from "./plan-driver-phase3.ts";
 import {
   correctiveRedraftHalt,
@@ -252,9 +252,7 @@ async function runPipelineOn(
 
   // Disclosed downstream (result text, details, drafted body) — a killed child
   // must never vanish silently (vipune fixture run, C3).
-  const failedAngles = findings
-    .filter((f) => !f.ok)
-    .map((f) => ({ name: f.name, detail: f.failure ?? "failed" }));
+  const failedAngles = failedRows(findings);
 
   if (duplicateRisk?.level === "high") {
     return duplicateRiskHalt({

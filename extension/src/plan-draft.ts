@@ -18,7 +18,7 @@ import { epicSubIssues } from "./plan-angles.ts";
 import { applyOperatorConflicts } from "./plan-draft-conflicts.ts";
 import { applyOperatorDedupe } from "./plan-draft-dedupe.ts";
 import { droppedSectionWithHolder } from "./plan-dropped-holder.ts";
-import type { AngleFindings } from "./plan-findings.ts";
+import { type AngleFindings, angleFailureDetail } from "./plan-findings.ts";
 import {
   type MechanicalInventory,
   mechanicalInventory,
@@ -270,7 +270,7 @@ export function draftSpec(
   const angleLines = findings.map((x) =>
     x.ok
       ? clip(techContextLine(x))
-      : `- **${x.name}**: (${x.failure ?? "failed"} — NOT investigated; treat this surface as unverified)`,
+      : `- **${x.name}**: (${angleFailureDetail(x)} — NOT investigated; treat this surface as unverified)`,
   );
   const techContext =
     angleLines.length > 0

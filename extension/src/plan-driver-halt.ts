@@ -17,7 +17,12 @@
  */
 import type { AngleFindings } from "./plan-draft.ts";
 import type { FilingFailure } from "./plan-filing.ts";
-import { angleDelivered } from "./plan-findings.ts";
+import {
+  PLAN_CUT_SHORT_FAILURE,
+  PLAN_KILLED_FAILURE,
+  angleDelivered,
+  angleFailureDetail,
+} from "./plan-findings.ts";
 import type { GapGateLoopCapReason } from "./plan-gaps.ts";
 import { PLAN_REPORTER_PATH } from "./plan-investigate.ts";
 import {
@@ -123,6 +128,13 @@ export function buildPlanResult(f: PlanResultFields): PlanResult {
   };
 }
 
+/** Project failed angles once for every result and disclosure consumer. */
+export function failedRows(findings: AngleFindings[]): { name: string; detail: string }[] {
+  return findings
+    .filter((f) => !f.ok || f.failure === PLAN_CUT_SHORT_FAILURE)
+    .map((f) => ({ name: f.name, detail: angleFailureDetail(f) }));
+}
+
 /** An early-return halt: nothing filed, zero gaps, the filing failure says why. */
 export function haltResult(args: {
   type: PlanType;
@@ -194,9 +206,18 @@ export function allAnglesFailedHalt(args: {
 }): PlanResult | undefined {
   const { type, descriptor, findings, priorContext, failedAngles, dryRun } = args;
   // Decided on the barrier's DELIVERY record, not the post-filter item arrays —
-  // see `angleDelivered` (plan-findings.ts) for the three non-delivering shapes
-  // it recognises and why an emptied-but-delivered angle is not one of them.
-  const withItems = findings.filter(angleDelivered).length;
+  // see `angleDelivered` (plan-findings.ts) for the delivery shapes and why an
+  // emptied-but-delivered angle is not one of them. The zero-item failed/cut
+  // rule below is the additional fail-closed aggregate guard.
+  // A cut is delivered for ladder purposes, but it supplied no investigation
+  // content. A bound kill retains its historical exception only when no cut
+  // is present: a cut plus a zero-item kill is still an all-failed run and must
+  // not draft a thin spec. Other failed zero-item angles never rescue it.
+  const hasCut = findings.some((f) => f.failure === PLAN_CUT_SHORT_FAILURE);
+  const withItems = findings.filter((f) => {
+    if (!angleDelivered(f) || f.failure === PLAN_CUT_SHORT_FAILURE) return false;
+    return f.ok || f.toolUses.length > 0 || (f.failure === PLAN_KILLED_FAILURE && !hasCut);
+  }).length;
   if (findings.length === 0 || withItems > 0) return undefined;
   trace(
     `plan-driver: ALL ${findings.length} angles produced zero structured items (prose-only or schema-invalid calls) — halting, no spec filed`,

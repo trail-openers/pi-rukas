@@ -11,6 +11,7 @@
  * one child delivered, and `plan-investigate.ts` sits at the cap.
  */
 import type { PlanItemKind } from "./plan-draft.ts";
+import { PLAN_STRAGGLER_EXTENSION_MS, PLAN_STRAGGLER_GRACE_DEFAULT_MS } from "./plan-straggler.ts";
 import type { DispatchResult } from "./types.ts";
 
 /**
@@ -39,8 +40,9 @@ import type { DispatchResult } from "./types.ts";
  */
 export function angleFailure(
   r: Pick<DispatchResult, "ok" | "exitCode" | "errorStop">,
-  args: { ok: boolean; rawCalls: number; killedAtBound: boolean },
+  args: { ok: boolean; rawCalls: number; killedAtBound: boolean; cutShort?: boolean },
 ): string | undefined {
+  if (args.cutShort) return PLAN_CUT_SHORT_FAILURE;
   return args.ok
     ? undefined
     : !r.ok
@@ -117,6 +119,7 @@ export function killedAtDispatchBound(
 export function angleDelivered(
   f: Pick<AngleFindings, "ok" | "delivered" | "toolUses" | "failure">,
 ): boolean {
+  if (f.failure === PLAN_CUT_SHORT_FAILURE) return true;
   if (f.delivered === false) return false;
   if (!f.ok && f.toolUses.length === 0 && f.failure === reporterMissingFailure) return false;
   return true;
@@ -140,8 +143,14 @@ export interface AngleFindings {
   text: string;
   /** Structured items from this angle's tool calls (empty = zero valid calls). */
   toolUses: PlanItemKind[];
-  /** Why the angle is not ok (timeout / kill at a bound / provider / prose-only / degraded) — rendered, never hidden. */
+  /** Why the angle is not ok (timeout / cut / kill at a bound / provider / prose-only / degraded) — rendered, never hidden. */
   failure?: string;
+  /** Milliseconds this angle ran before a grace cut; absent on every other finding. */
+  elapsedMs?: number;
+  /** Total grace applied to a cut, including its extension grant. */
+  graceMs?: number;
+  /** Extension grant included in `graceMs`; zero for a custom grace. */
+  extensionMs?: number;
   /**
    * #2703 — the delivery evidence of an angle. ABSENT means delivered, which is
    * exactly the pre-#2703 shape (every angle the barrier wrote before this group
@@ -158,6 +167,27 @@ export interface AngleFindings {
    * no consumer can observe.
    */
   delivered?: false;
+}
+
+/** A barrier-imposed cut after the other investigation angles had settled. */
+export const PLAN_CUT_SHORT_FAILURE =
+  "angle cut short after a bounded grace (the other investigation angles had settled)";
+
+/** One operator-facing detail string for both the report and the drafted body. */
+export function angleFailureDetail(
+  f: Pick<AngleFindings, "failure" | "elapsedMs" | "graceMs" | "extensionMs">,
+): string {
+  const base = f.failure ?? "failed";
+  if (f.failure !== PLAN_CUT_SHORT_FAILURE) return base;
+  const seconds = (ms: number | undefined): string =>
+    ms === undefined || !Number.isFinite(ms) || ms < 0
+      ? "unknown"
+      : `${Number((ms / 1000).toFixed(3))}s`;
+  const graceMs = f.graceMs ?? PLAN_STRAGGLER_GRACE_DEFAULT_MS;
+  const extensionMs =
+    f.extensionMs ??
+    (graceMs === PLAN_STRAGGLER_GRACE_DEFAULT_MS ? PLAN_STRAGGLER_EXTENSION_MS : 0);
+  return `${base} — elapsed ${seconds(f.elapsedMs)}; grace ${seconds(graceMs)}; extension ${seconds(extensionMs)}`;
 }
 
 /**
