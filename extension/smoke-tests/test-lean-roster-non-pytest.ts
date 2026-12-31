@@ -44,6 +44,9 @@ const { assert, failures } = makeAssert();
     [`if (false) {\n${base}}\n`, "an if (false) around it"],
     [`@Disabled\n${base}`, "a @Disabled above it"],
     [`@pytest.mark.xfail\n${base}`, "an xfail above it"],
+    [`@unittest.skipIf(True, "x")\n${base}`, "a skipIf above it"],
+    [`#[ignore = "flaky"]\n${base}`, "an ignore with a reason above it"],
+    [`t.SkipNow()\n${base}`, "a SkipNow above it"],
     [`/*\n${base}*/\n`, "a block comment around it"],
   ] as const)
     assert(testWeakened(base, head), `(testWeakened) ${how} is weakened`);
