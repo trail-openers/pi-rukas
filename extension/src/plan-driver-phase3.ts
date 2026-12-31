@@ -12,16 +12,23 @@
  */
 import type { OperatorDirectives } from "./plan-directives.ts";
 import type { AngleFindings } from "./plan-draft.ts";
-import { draftSpec } from "./plan-draft.ts";
+import { draftSpec, itemsByKind } from "./plan-draft.ts";
 import { haltResult } from "./plan-driver-halt.ts";
 import { type PlanOriginal, originalReservation } from "./plan-original.ts";
+import { criteriaBulletsFromItem } from "./plan-pi-spec-descriptor.ts";
 import { type PiSpecDraft, piSpecReservation } from "./plan-pi-spec.ts";
 import { type PlanProvenance, provenanceReservation } from "./plan-provenance.ts";
 import { type PlanTemplate, templateReservation } from "./plan-template.ts";
 import type { PlanPhaseTiming, PlanResult, PlanType } from "./plan-types.ts";
 import { planTitle } from "./plan-types.ts";
 import type { OperatorOmission, RenderBudget } from "./plan-validate.ts";
-import { FORGE_BODY_MAX, RENDER_BUDGETS, fitDraftToBudget } from "./plan-validate.ts";
+import {
+  FORGE_BODY_MAX,
+  RENDER_BUDGETS,
+  clipItem,
+  fitDraftToBudget,
+  operatorAcSource,
+} from "./plan-validate.ts";
 import { trace } from "./trace.ts";
 
 /** The Phase-3 inputs: what the drafted body is built from. */
@@ -110,10 +117,23 @@ export function codeAppendReservation(
       draft.body,
       draft.title,
       original ? { id: original.id, sha256: original.sha256 } : undefined,
+      draft.reservationCriteria,
     ) +
     templateReservation(template) +
     originalReservation(original)
   );
+}
+
+/** AC candidates before budget clipping and de-duplication can hide them. */
+function possibleReservationCriteria(args: Phase3Args): string[] {
+  const operator = operatorAcSource(args.directives);
+  const items =
+    operator.length > 0
+      ? operator
+      : itemsByKind(args.findings, "acceptance-criterion").flatMap((item) =>
+          RENDER_BUDGETS.map((budget) => clipItem(item.text, budget.itemClipChars)),
+        );
+  return items.flatMap(criteriaBulletsFromItem);
 }
 
 export function phase3Draft(args: Phase3Args): Phase3Outcome {
@@ -134,17 +154,22 @@ export function phase3Draft(args: Phase3Args): Phase3Outcome {
       b,
       args.title,
     );
-  // Render stage 0 once, outside the fitter's stage loop. Its criteria are the
-  // widest envelope of the two draft renders (compaction clips and drops angle
-  // items), so the reservation can be computed once and reused for either stage.
-  // Caching this render also keeps the dropped-render holder untouched and adds
+  // Render stage 0 once, outside the fitter's stage loop. The reservation combines
+  // its possible fence readings with the pre-render AC candidates, so it covers
+  // either stage without measuring a second draft. Caching this render also keeps
+  // the dropped-render holder untouched and adds
   // no draftSpec call compared with the fitter's original callback.
   const stage0 = RENDER_BUDGETS[0] as RenderBudget;
   const first = render(stage0);
   const reservation = codeAppendReservation(
     args.provenance,
     args.type,
-    { type: args.type, body: first.body, title: first.title },
+    {
+      type: args.type,
+      body: first.body,
+      title: first.title,
+      reservationCriteria: possibleReservationCriteria(args),
+    },
     args.template,
     args.original,
   );

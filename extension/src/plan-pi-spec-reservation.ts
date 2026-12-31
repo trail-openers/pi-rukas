@@ -11,7 +11,7 @@
  */
 import { SPEC_INFO } from "./lean/spec.ts";
 import type { PiSpec } from "./lean/spec.ts";
-import { CRITERION_MAX_CHARS, MAX_CRITERIA, PROBLEM_MAX_CHARS } from "./pi-spec-map.ts";
+import { CRITERION_MAX_CHARS, MAX_CRITERIA, PROBLEM_MAX_CHARS, sizeOf } from "./pi-spec-map.ts";
 import { GATE_RESOLUTION_MARKER } from "./plan-writeback.ts";
 
 export { draftedPiLabelGrowth } from "./plan-template-final.ts";
@@ -102,12 +102,18 @@ const READINESS_NOTE_MAX_CHARS =
 /**
  * The optional `"original": {"id", "sha256"}` at its widest (`plan --original`): the
  * comma and line break after `size`, then the field at indent 2, with a 64-char id and
- * the 64 hex digits. Both are minted (plan-original.ts) and need no escape.
+ * the 64 hex digits. This is the base for normally minted references; typed
+ * caller-supplied refs are adjusted by their measured JSON width below.
  */
 const ORIGINAL_REF_MAX_CHARS =
   2 +
   JSON.stringify({ original: { id: "x".repeat(64), sha256: "0".repeat(64) } }, null, 2).length -
   4;
+const ORIGINAL_REF_JSON_WIDTH = JSON.stringify(
+  { original: { id: "x".repeat(64), sha256: "0".repeat(64) } },
+  null,
+  2,
+).length;
 
 /**
  * The ceiling the rendered section stays under — and so the most the reservation
@@ -148,24 +154,27 @@ export const PI_SPEC_OMISSION_LINE_MAX_CHARS =
  * readiness failure is size L. A ready note is one newline, while an L note uses
  * the existing three-rule ceiling. The widest id overhead is used for every
  * criterion, so the arithmetic remains an upper bound for AC1 through AC12. The
- * widest twelve drafted texts are reserved so a compaction render cannot introduce
- * a later, wider bullet into the block.
+ * widest twelve possible drafted texts are reserved so a compaction render cannot
+ * introduce a later, wider bullet into the block.
  */
 export function reservationForSpec(
   spec: PiSpec,
   original: PiSpec["original"] | undefined,
   criterionTexts: readonly string[],
+  problemWidth = spec.problem.length,
 ): number {
-  // Keep the original-reference ceiling in the base reservation, as the old
-  // constant did. A caller that supplies a wider ref pays only the extra width;
-  // this also keeps adding `--original` to a draft from changing the spec term.
+  // Keep the minted-reference ceiling in the base reservation, then pay the
+  // exact JSON width delta for a caller-supplied typed ref. Unlike the mapper's
+  // sanitized fields, its id and hash are not restricted by the PiSpec type:
+  // control characters and lone surrogates can cost six units per UTF-16 unit.
   const originalRef =
     ORIGINAL_REF_MAX_CHARS +
     (original
-      ? JSON_ESCAPE_FACTOR * Math.max(0, original.id.length - 64) +
-        JSON_ESCAPE_FACTOR * Math.max(0, original.sha256.length - 64)
+      ? Math.max(0, JSON.stringify({ original }, null, 2).length - ORIGINAL_REF_JSON_WIDTH)
       : 0);
-  const note = spec.size === "L" ? READINESS_NOTE_MAX_CHARS : 1;
+  // Compaction can expose more bullets than this render embedded. Reserve the
+  // readiness note for the largest possible count, not just this spec's band.
+  const note = sizeOf(criterionTexts.length) === "L" ? READINESS_NOTE_MAX_CHARS : 1;
   // Compaction can change which bullets survive, including bullets beyond the
   // embedded cap. Reserve the widest possible set of twelve rather than assuming
   // the first twelve of this particular render are the only ones the placer can carry.
@@ -185,7 +194,7 @@ export function reservationForSpec(
     1 +
     note +
     originalRef +
-    JSON_ESCAPE_FACTOR * spec.problem.length +
+    JSON_ESCAPE_FACTOR * problemWidth +
     criteriaWidth
   );
 }

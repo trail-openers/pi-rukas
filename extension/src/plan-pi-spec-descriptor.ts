@@ -156,6 +156,29 @@ export function sectionLines(body: string, heading: string): [string, boolean][]
   // that a heading-shaped line the AUTHOR wrote is refused as decoration while the
   // same shape kept out of an unclosed sample is carried as content.
   let keptSampleText = false;
+  // For each fence character, suffixCloser[i] is the longest valid closing run
+  // at or after i. An opener whose length exceeds that maximum cannot have a
+  // closer, so its lookahead is unnecessary. If a closer does exist, the normal
+  // lookahead below succeeds and jumps over the scanned region; those regions
+  // are disjoint, making the whole walk linear even with many openers.
+  const suffixCloser: Record<string, number[]> = {
+    "`": new Array<number>(lines.length + 1).fill(0),
+    "~": new Array<number>(lines.length + 1).fill(0),
+  };
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i] as string;
+    for (const char of ["`", "~"] as const) {
+      const suffix = suffixCloser[char] as number[];
+      suffix[i] = suffix[i + 1] as number;
+    }
+    const run = FENCE_OPENER.exec(line)?.groups?.run;
+    if (run === undefined) continue;
+    const char = run[0] as string;
+    if (closesFence(line, char, run.length)) {
+      const suffix = suffixCloser[char] as number[];
+      suffix[i] = Math.max(suffix[i] as number, run.length);
+    }
+  }
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i] as string;
     const opener = FENCE_OPENER.exec(line)?.groups?.run;
@@ -168,10 +191,13 @@ export function sectionLines(body: string, heading: string): [string, boolean][]
       // them; with it the whole sample is jumped, and `i` lands ON the closer so
       // the next iteration reads the line after it.
       let end = -1;
-      for (let j = i + 1; j < lines.length; j++) {
-        if (closesFence(lines[j] as string, char, len)) {
-          end = j;
-          break;
+      const possibleCloser = (suffixCloser[char] as number[])[i + 1] as number;
+      if (possibleCloser >= len) {
+        for (let j = i + 1; j < lines.length; j++) {
+          if (closesFence(lines[j] as string, char, len)) {
+            end = j;
+            break;
+          }
         }
       }
       // A run that is not this fence's closer is NOT jumped: the scan stays on the
@@ -255,12 +281,45 @@ export function descriptorProblem(body: string): string {
  * readers is only WHERE the section ends: here at a heading outside a code
  * sample, there at the next line starting `## `.
  */
-export function criteriaBullets(body: string): string[] {
-  return sectionLines(body, "Acceptance criteria")
-    .map(([l]) => l.trim())
+function bulletTexts(lines: readonly string[]): string[] {
+  return lines
+    .map((l) => l.trim())
     .filter((l) => l.startsWith("- ") || l.startsWith("* "))
     .map((l) => l.replace(/^[-*]\s+/, "").trim())
     .filter(
       (l) => l !== "" && !l.startsWith("_") && !l.startsWith(AC_FALLBACK) && !l.startsWith("..."),
     );
+}
+
+export function criteriaBullets(body: string): string[] {
+  return bulletTexts(sectionLines(body, "Acceptance criteria").map(([l]) => l));
+}
+
+/** Possible bullet lines from one rendered AC item, including embedded newlines. */
+export function criteriaBulletsFromItem(item: string): string[] {
+  return bulletTexts(item.split(/\r?\n/).map((line, index) => (index === 0 ? `- ${line}` : line)));
+}
+
+/**
+ * Criteria visible under either fence reading of a draft. The normal reader is
+ * what the placer uses; the raw-section reader also sees bullets hidden by a
+ * closed fence that compaction can expose by clipping its closer away. The union
+ * is only a reservation input — it never changes the filed spec.
+ */
+export function criteriaBulletsForReservation(body: string): string[] {
+  const raw: string[] = [];
+  const acceptanceHead = sectionHead("Acceptance criteria");
+  let inSection = false;
+  for (const line of body.split(/\r?\n/)) {
+    if (acceptanceHead.test(line)) {
+      inSection = true;
+      continue;
+    }
+    if (/^## /.test(line)) {
+      inSection = false;
+      continue;
+    }
+    if (inSection) raw.push(line);
+  }
+  return [...criteriaBullets(body), ...bulletTexts(raw)];
 }

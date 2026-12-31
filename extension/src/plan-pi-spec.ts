@@ -67,7 +67,11 @@ import {
   neutraliseFenceRuns as mapNeutraliseFenceRuns,
   piSpecFromBullets,
 } from "./pi-spec-map.ts";
-import { criteriaBullets, descriptorProblem } from "./plan-pi-spec-descriptor.ts";
+import {
+  criteriaBullets,
+  criteriaBulletsForReservation,
+  descriptorProblem,
+} from "./plan-pi-spec-descriptor.ts";
 import { neutraliseFenceInfo } from "./plan-pi-spec-fences.ts";
 import {
   PI_SPEC_CRITERION_MAX_CHARS,
@@ -75,6 +79,7 @@ import {
   PI_SPEC_OMISSION_LINE_MAX_CHARS,
   PI_SPEC_OMISSION_PREFIX,
   PI_SPEC_OMISSION_REASON_MAX_CHARS,
+  PI_SPEC_PROBLEM_MAX_CHARS,
   PI_SPEC_READINESS_PREFIX,
   PI_SPEC_SECTION_MAX_CHARS,
   READINESS_NOTE_MAX_RULES,
@@ -129,6 +134,8 @@ export interface PiSpecDraft {
   body: string;
   /** The filed title (`Phase3Fitted.title`); the `problem` fallback when the draft states no descriptor. */
   title: string;
+  /** Extra pre-render AC candidates that a later budget render can retain. */
+  reservationCriteria?: readonly string[];
 }
 
 /**
@@ -409,8 +416,8 @@ function reasonWithoutSpec(type: PlanType, title: string): string {
  * omitted filing can carry. The earlier version RENDERED the block to measure it,
  * which cost a third `draftSpec` call per run and — because it rendered the stage-0
  * probe — corrupted the dropped-render holder (#1383). This arithmetic uses the
- * same ceiling terms without another render. A draft with no mappable spec, or
- * with an over-bound criterion that makes the placer omit the block, pays only
+ * same ceiling terms without another render. A draft with no possible spec, or
+ * with an over-bound criterion that makes every render omit the block, pays only
  * for the possible omission line and its paragraph boundary. The placer checks
  * any later corrective writeback against this reservation before filing.
  */
@@ -419,18 +426,38 @@ export function piSpecReservation(
   body: string,
   title: string,
   original?: PiSpec["original"],
+  additionalCriteria: readonly string[] = [],
 ): number {
   if (type === "epic" || type === "spike") return 0;
-  const spec = piSpecFromDraft({ type, body, title });
   const labelGrowth = draftedPiLabelGrowth(body);
-  if (!spec) return PI_SPEC_OMISSION_LINE_MAX_CHARS + 4 + labelGrowth;
+  const omission = PI_SPEC_OMISSION_LINE_MAX_CHARS + 4 + labelGrowth;
+  // Clipping can turn a closed fence into an unterminated one and expose
+  // bullets that this render's fence-aware reader skipped. Reserve the union of
+  // both readings only when a fence is present; ordinary drafts keep the cheap
+  // actual-criteria calculation. The placer still uses only `spec` below.
+  const fenced = /^(?: {0,3})(?:`{3,}|~{3,})/m.test(body);
+  const spec = piSpecFromDraft({ type, body, title });
   const bullets = criteriaBullets(body);
+  const possibleBullets = [
+    ...(fenced ? criteriaBulletsForReservation(body) : bullets),
+    ...additionalCriteria,
+  ];
+  const reservationSpec =
+    spec ??
+    ((fenced || additionalCriteria.length > 0) && title.trim() !== ""
+      ? piSpecFromBullets(descriptorProblem(body) || title, possibleBullets)
+      : undefined);
   const overLong = bullets.some(
     (bullet) => neutraliseFenceRuns(oneLine(bullet)).length > PI_SPEC_CRITERION_MAX_CHARS,
   );
-  if (overLong) return PI_SPEC_OMISSION_LINE_MAX_CHARS + 4 + labelGrowth;
+  if (!reservationSpec || (overLong && !fenced)) return omission;
   return (
-    reservationForSpec(spec, original, bullets.map(criterionText)) +
+    reservationForSpec(
+      reservationSpec,
+      original,
+      possibleBullets.map(criterionText),
+      fenced ? PI_SPEC_PROBLEM_MAX_CHARS : reservationSpec.problem.length,
+    ) +
     2 +
     PI_SPEC_OMISSION_LINE_MAX_CHARS +
     labelGrowth
