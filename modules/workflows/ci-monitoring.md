@@ -1,6 +1,6 @@
 # CI/CD Monitoring Protocol
 
-CI monitoring is forge-specific. Determine the forge first (env `PI_ENSEMBLE_FORGE`, `.pi/forge`, or the git remote host) and use the matching CLI: `gh` on GitHub, `glab` on GitLab — **PM and ops only**: a helper child holds no forge login and reads the same rows through the `forge_read` tool (`ci_run` for a run or pipeline, `pr_checks` for a PR's check rows).
+CI monitoring is forge-specific. Determine the forge first (env `PI_ENSEMBLE_FORGE`, `.pi/forge`, or the git remote host) and use the matching CLI: `gh` on GitHub, `glab` on GitLab — **PM and ops only**: a helper child holds no forge login and reads the same rows through the `forge_read` tool (`ci_run` for a run or pipeline, `pr_checks` for a PR's check rows). When the helper's cwd is not a checkout, pass `repository: "owner/repo"` (or `host/owner/repo`) to select a known session clone.
 
 ## The wait is a bounded sleep-poll — on BOTH forges
 

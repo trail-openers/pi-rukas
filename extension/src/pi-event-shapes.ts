@@ -162,6 +162,8 @@ export interface SpawnOptions extends WriteFenceOpt {
    * their session files sort together on disk.
    */
   runId?: string;
+  /** Parent session directory used to resolve forge_read repository slugs. */
+  sessionRepoRoot?: string;
   /** Sequence number within a parallel batch (helps disambiguate identical roles). */
   seq?: number;
   /**

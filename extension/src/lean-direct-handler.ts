@@ -249,6 +249,7 @@ export function directDeps(headless: boolean, repoRoot: string, ctx: HandlerCtx)
     ensureTree: (o) => ensureSpecifyWorktreeWithProvision(execp, o),
     dispatch: (spec: DispatchSpec, o: Parameters<DirectStepDeps["dispatch"]>[1]) =>
       spawnSpecialist(spec, {
+        sessionRepoRoot: repoRoot,
         writeFence: o.writeFence,
         extraArgs: o.extraArgs,
         // Forwarded so the ceiling binds the child: `budgetTurns` is the turns ceiling the

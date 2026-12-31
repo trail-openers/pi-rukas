@@ -44,6 +44,7 @@ export async function dispatchChild(
       { role: FIXER_ROLE, prompt, cwd },
       {
         writeFence,
+        sessionRepoRoot: repoRoot,
         processGroup: true,
         reviewerSeat: true,
         childBoundMs: WRAP_UP_AT_MS,

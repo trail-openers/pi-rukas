@@ -28,6 +28,7 @@ import { specCheckLines } from "./issue-spec-check.ts";
 import { leanChildOpts } from "./lean/child-opts.ts";
 import type { DispatchUsageRow } from "./lean/step-budget.ts";
 import { fenceText, oneLine } from "./lean/text-fence.ts";
+import { currentSessionRepoRoot } from "./session-repo-root.ts";
 import { spawnSpecialist } from "./spawn.ts";
 import { FILE_NAME, LINK, imageDirs, readManifest } from "./work-driver-issue-images.ts";
 
@@ -178,6 +179,7 @@ export type SpecBlockAt = (
  */
 export function specBlockAt(headless: boolean): SpecBlockAt {
   return async (spec, worktree, head) => {
+    const sessionRepoRoot = currentSessionRepoRoot();
     const ls = await execp("git", {
       argv: ["ls-tree", "-r", "-z", "--name-only", head],
       cwd: worktree,
@@ -187,6 +189,7 @@ export function specBlockAt(headless: boolean): SpecBlockAt {
     const headFiles = new Set(ls.stdout.split("\0").filter((p) => p !== ""));
     const checked = await specCheckLines({ spec, worktree, head, headFiles }, (s, arms) =>
       spawnSpecialist(s, {
+        sessionRepoRoot: sessionRepoRoot ?? worktree,
         ...arms.opts,
         ...leanChildOpts(headless),
         // The budget's kill reaches the child's tool tree only via its own group.

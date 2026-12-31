@@ -58,6 +58,8 @@ export type AdversarialLoopParams = ReportPolicy & {
   head?: string;
   context: string;
   workCwd?: string;
+  /** Parent session repository used for forge_read slug resolution. */
+  sessionRepoRoot?: string;
   /** Recompute the diff before each review. Without it rounds 2+ see pre-fix material. */
   getDiff?: () => Promise<string>;
   /** What the fix pass before this review changed; first round only. */

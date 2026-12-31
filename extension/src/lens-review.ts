@@ -98,6 +98,8 @@ export async function runLensReview(opts: {
   diff?: string;
   context?: string;
   cwd?: string;
+  /** Parent session repository used for forge_read slug resolution. */
+  sessionRepoRoot?: string;
   /** Where admission, findings memory and the ledger live when `cwd` is a scratch tree. */
   ledgerCwd?: string;
   /** #859 — base ref for the tool-computed `git diff <base>...<head>` (with head). */

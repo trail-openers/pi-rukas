@@ -227,7 +227,7 @@ PI_ENSEMBLE_SUBAGENT_MODE=1 pi --no-extensions --extension "$EXT" --extension "$
 
 ### Fix
 
-Nothing to do — the companion is now the single owner of `forge_read` in every mode: the forwarded full extension registers no `forge_read` at all (its child entry point, `registerSubagentGuard`, never calls the registration), so a child registers the tool exactly once, from `child-guards.ts`, whichever way round the two extensions load. The tool itself is unchanged — same schema, same parent-broker transport — so the fix moves ownership, not behaviour. Detected by `extension/smoke-tests/test-child-forge-read-single-owner.ts` (offline: both entry points into one fake API, and the trust shape) and `extension/smoke-tests/test-strict-child-forge-read-live.ts` (live: one strict-shaped dispatch that loads, answers, and reads the forge once).
+Nothing to do — the companion is now the single owner of `forge_read` in every mode: the forwarded full extension registers no `forge_read` at all (its child entry point, `registerSubagentGuard`, never calls the registration), so a child registers the tool exactly once, from `child-guards.ts`, whichever way round the two extensions load. The parent-broker transport is unchanged, so the fix moves ownership, not behaviour. The optional repository slug is an additive read argument, not a second transport. Detected by `extension/smoke-tests/test-child-forge-read-single-owner.ts` (offline: both entry points into one fake API, and the trust shape) and `extension/smoke-tests/test-strict-child-forge-read-live.ts` (live: one strict-shaped dispatch that loads, answers, and reads the forge once).
 
 If you must run an unpatched build on pi ≥ 1.5.2, the operator-side workaround is to make the child a trust child — the shape that forwards no full extension at all, so only the companion loads: export `PI_ENSEMBLE_TRUST_MODE=1`, or dispatch inside a `/work` cycle (the driver sets `workCycleTrust` on its own dispatches for exactly this reason). That trades away the per-call permission gate for the cycle's children, so prefer the fix.
 
@@ -900,6 +900,14 @@ The gate now requires the PR to be **open** and to have this cycle's branch as i
 ### The PR was merged or closed while `/work` was still reviewing it
 
 The driver reads the cycle's PR before lens-review, lens-fix, ci, and before it pushes a lens fix. **Merged** by a person: the cycle ends `merged`, and the terminal line says *merged by someone else during <step>* — the driver merged nothing and pushes nothing further; unpushed work stays in the cycle's worktree(s). **Closed** without a merge: it parks as `pr-not-open:<step>` with a `[pr-not-open]` failure (`verify-failed:<step>` before #1349). If the PR's state cannot be read, the step runs as before. The review's residual findings are posted to the recorded PR number (a merged PR still takes comments); if that fails they go to the issue, and `/work-status` shows a `lens-residuals-post-failed` event saying where they went.
+
+### A helper's `forge_read` cannot resolve a forge from a scratch cwd
+
+**Symptom:** `forge_read` returns `createForge: forge is "unknown" (source=unknown) - refusing to guess` even though the parent broker is running and the helper was dispatched from a scratch directory.
+
+**Cause:** without a repository argument, the broker deliberately uses its bind-time cwd. A scratch cwd has no forge remote to detect.
+
+**Fix:** pass `repository: "owner/repo"` or `repository: "host/owner/repo"` to select a clone the session already knows. An unknown slug is refused with the known clone identities; a filesystem path is refused, and neither case falls back to another repository.
 
 ### `/work` on a GitLab project says a check reads GitHub pull requests only
 

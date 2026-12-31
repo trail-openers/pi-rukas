@@ -15,6 +15,7 @@ import { lowerCallerMerge } from "../lean-caller-merge.ts";
 import { startedCaller } from "../lean-caller-verify-args.ts";
 import { reportErroredReview } from "../lean-errored-review-report.ts";
 import { handlerErrorReason } from "../lean-handler-error-reason.ts";
+import { runWithSessionRepoRoot } from "../session-repo-root.ts";
 import { trace } from "../trace.ts";
 import {
   type CycleBudgetMs,
@@ -330,6 +331,10 @@ async function settle(
  * `{kind: "error", message}` and the run ends `handed-back`.
  */
 export async function runLean(opts: RunLeanOpts): Promise<RunLeanResult> {
+  return runWithSessionRepoRoot(opts.repoRoot, () => runLeanInner(opts));
+}
+
+async function runLeanInner(opts: RunLeanOpts): Promise<RunLeanResult> {
   // The upgrade refusal BEFORE the lock and before any record: a legacy
   // `.pi/work-state/<issue>.json` is a cycle no live engine resumes, and a run
   // that wrote a lean record beside it would answer the collision differently on

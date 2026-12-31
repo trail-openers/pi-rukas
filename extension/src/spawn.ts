@@ -45,7 +45,7 @@ import { createInactivityPoll, stallLever } from "./spawn-inactivity-poll.ts";
 import { InFlightTools, attachStdoutLinePump, createStdoutLineHandler } from "./spawn-inflight.ts";
 import { groupSpawnOpts, leadsProcessGroup, registerChild } from "./spawn-kill.ts";
 import { withOperatorConfigGuard } from "./spawn-operator-config.ts";
-import { planChildPermissions } from "./spawn-permission.ts";
+import { planChildPermissions, spawnRepoRoot } from "./spawn-permission.ts";
 import { failedByKill, lastActivitySilence, recordKillBudgets } from "./spawn-review-bounds.ts";
 import { wireReviewSupervisors } from "./spawn-review-supervisors.ts";
 import { runWithReviewerTree } from "./spawn-reviewer-isolation.ts";
@@ -138,6 +138,7 @@ async function spawnSpecialistInner(
     runId,
     role: spec.role,
     cwd,
+    sessionRepoRoot: spawnRepoRoot(opts),
     workCycleTrust: opts.workCycleTrust,
   });
   const { subagentGuardEnabled, broker } = permissions;
