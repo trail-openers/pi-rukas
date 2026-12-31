@@ -32,7 +32,7 @@ const EXAMPLE_CHECK = "tests/test_proof_empty_input.py";
 
 /** Told to every reviewer of a head the `direct` step delivered. */
 export const TESTS_NOTE =
-  "The change may add and edit tests; a missing test alone is never a finding. An edited test that no longer checks behaviour the issue still asks for is a finding.";
+  "The change may add and edit tests; a test the change did not add is never a finding by itself. A deleted test, or an edited one that no longer checks behaviour the issue still asks for, is a finding.";
 
 export function proofReviewPrompt(o: {
   issue: number;

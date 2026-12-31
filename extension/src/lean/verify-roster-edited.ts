@@ -20,22 +20,31 @@ const ASSERTION_CALL =
   /\b(?:(?:assert|expect|should)[A-Za-z0-9_]*\s*(?:\(|\.|!)|(?<![\w.])(?:check|ok|equal|fail)\s*(?:\(|\.|!)|assert\s+)/g;
 const SKIP_MARKER =
   /(?:\.skip\s*\(|\bskip\s*\(|\bxit\s*\(|\bxdescribe\s*\(|@pytest\.mark\.skip|#\[ignore\]|t\.Skip\s*\(|\.only\s*\(|\.todo\s*\()/g;
+/** A comment after code on its line; a `//` inside an URL has no space before it. */
+const TRAILING_COMMENT = /\s(?:\/\/|\/\*|#(?!\[ignore\])).*$/;
 const COMMENT_LINE = /^\s*(?:#(?!\[ignore\])|\/\/|\/\*|\*|--)/;
 
 function countCalls(text: string, pattern: RegExp): number {
   let count = 0;
   for (const line of text.split(/\r?\n/)) {
     if (COMMENT_LINE.test(line)) continue;
-    count += line.match(pattern)?.length ?? 0;
+    count += line.replace(TRAILING_COMMENT, "").match(pattern)?.length ?? 0;
   }
   return count;
 }
 
-/** Whether the head removes test coverage: deletion, fewer assertions, or more skip markers. */
+/**
+ * Whether the head may remove test coverage: deletion, fewer assertions, or more skip markers. A count, on
+ * purpose: a red base version alone is what every wanted change of behaviour gives, so it does not hold
+ * the merge (#3299). What an edited expectation now says is read by the reviewers, who get the diff.
+ */
 export function testWeakened(base: string, head: string | undefined): boolean {
   if (head === undefined) return true;
+  const before = countCalls(base, ASSERTION_CALL);
+  // A style this cannot count (`pytest.raises`, `t.equal`) is not known to be whole, so it is held.
+  if (before === 0) return true;
   return (
-    countCalls(head, ASSERTION_CALL) < countCalls(base, ASSERTION_CALL) ||
+    countCalls(head, ASSERTION_CALL) < before ||
     countCalls(head, SKIP_MARKER) > countCalls(base, SKIP_MARKER)
   );
 }

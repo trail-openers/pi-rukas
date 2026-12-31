@@ -10,7 +10,7 @@ import { inert } from "./lean-derive-inert.ts";
  * fall-through's handback prints the same line (`lean-handback-cause.ts`).
  *
  * The paths ARE child text a comment prints, so the list is capped at
- * {@link DIRECT_FELL_PATHS_MAX} with the fold's own total beside it, and every entry is screened
+ * {@link TAKEN_BACK_PATHS_MAX} with the fold's own total beside it, and every entry is screened
  * the way `newlyFailing` is. {@link takenBackLine} is the one renderer.
  */
 import { isBuiltInProtectedPath } from "./lean/protected-globs.ts";
@@ -19,11 +19,11 @@ import type { Step } from "./lean/state.ts";
 import { trace } from "./trace.ts";
 
 /** How many paths the list prints. */
-const DIRECT_FELL_PATHS_MAX = 25;
+const TAKEN_BACK_PATHS_MAX = 25;
 
 /** What the direct step's folds took back as protected. */
 export interface DirectTakenBack {
-  /** The paths, capped at {@link DIRECT_FELL_PATHS_MAX}, in the order the folds reported them. */
+  /** The paths, capped at {@link TAKEN_BACK_PATHS_MAX}, in the order the folds reported them. */
   paths: string[];
   /** How many paths the folds took back, recorded only when the cap cut `paths`. */
   total?: number;
@@ -47,8 +47,8 @@ export function directTakenBackProblem(value: unknown): string | undefined {
   const v = value as Record<string, unknown>;
   if (!Array.isArray(v.paths) || v.paths.length === 0)
     return "outcome directTakenBack.paths must be a non-empty string[]";
-  if (v.paths.length > DIRECT_FELL_PATHS_MAX)
-    return `outcome directTakenBack.paths must hold at most ${String(DIRECT_FELL_PATHS_MAX)} entries`;
+  if (v.paths.length > TAKEN_BACK_PATHS_MAX)
+    return `outcome directTakenBack.paths must hold at most ${String(TAKEN_BACK_PATHS_MAX)} entries`;
   for (const p of v.paths as unknown[]) {
     const problem = pathProblem(p);
     if (problem !== undefined) return problem;
@@ -67,8 +67,8 @@ export function directTakenBackProblem(value: unknown): string | undefined {
 export function buildDirectTakenBack(paths: readonly string[]): DirectTakenBack | undefined {
   const kept = [...new Set(paths)].filter((p) => pathProblem(p) === undefined);
   if (kept.length === 0) return undefined;
-  return kept.length > DIRECT_FELL_PATHS_MAX
-    ? { paths: kept.slice(0, DIRECT_FELL_PATHS_MAX), total: kept.length }
+  return kept.length > TAKEN_BACK_PATHS_MAX
+    ? { paths: kept.slice(0, TAKEN_BACK_PATHS_MAX), total: kept.length }
     : { paths: kept };
 }
 

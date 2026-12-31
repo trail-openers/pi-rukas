@@ -33,6 +33,10 @@ const { assert, failures } = makeAssert();
     "(testWeakened) a removed assertion is weakened",
   );
   assert(
+    testWeakened(base, "assert.equal(actual, expected); // expect(value).toBe(other);\n"),
+    "(testWeakened) an assertion moved into a trailing comment is weakened",
+  );
+  assert(
     testWeakened(base, `${base}skip(\"slow\");\n`),
     "(testWeakened) an added skip marker is weakened",
   );
@@ -45,8 +49,8 @@ const { assert, failures } = makeAssert();
     "(testWeakened) equivalent assertion styles have the same count",
   );
   assert(
-    !testWeakened("// assert.equal(old, expected);\n# expect(old).toBe(other);", "exit 0;"),
-    "(testWeakened) comment-only assertion lines do not count",
+    testWeakened("with pytest.raises(ValueError):\n    f()\n", "pass\n"),
+    "(testWeakened) a base with no assertion this can count is held",
   );
 }
 
