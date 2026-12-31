@@ -3,8 +3,8 @@
  *
  * A real repo and a real proof review, only the children stubbed. (T), (N) and (I) are
  * `test-lean-direct-certificate-same-run.ts`:
- *  - (R) what the step met is what the record says: a clean head is certified; a proven HIGH regression
- *    withholds, while an unproven HIGH, a HIGH red at the base too, and a refused check are counted and
+ *  - (R) what the step met is what the record says: a clean head is certified; a proven HIGH
+ *    withholds, red at the base too or not, while an unproven HIGH and a refused check are counted and
  *    merge; the direct record read at another head is not the direct head's; an incomplete review, a
  *    moved ref and the switched-off route each say so, and main moving during the review does not;
  */
@@ -48,10 +48,10 @@ await row(
 );
 await row(
   assert,
-  "R2a proven HIGH red at base merges",
+  "R2a proven HIGH red at base",
   { checks: N, findings: N_FINDING },
-  "",
-  (d) => d.review.blocking === 0 && d.review.unproven === 0,
+  "finding-remaining",
+  (d) => d.review.blocking === 1 && d.review.unproven === 0,
 );
 await row(
   assert,
