@@ -102,6 +102,7 @@ installNoPlanCacheStub();
     (r.timings ?? []).some((t) => t.phase === "total"),
     "timings present even on the precheck early return",
   );
+  assert(r.childDurations === undefined && r.gateRounds === undefined, "pre-dispatch halt stays row-free");
 
   setPlanDispatch(null);
 }

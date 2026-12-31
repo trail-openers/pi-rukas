@@ -33,6 +33,7 @@ import { cancelledResult } from "./plan-driver-cancel.ts";
 import { assembleFinalBody, proseRefusedHalt } from "./plan-driver-final-body.ts";
 import { gapGateApplies, phase4GapGate } from "./plan-driver-gate.ts";
 import { allAnglesFailedHalt, haltResult, phaseTimer } from "./plan-driver-halt.ts";
+import type { PlanPipelineOptions } from "./plan-driver-options.ts";
 import { phase3Draft } from "./plan-driver-phase3.ts";
 import {
   correctiveRedraftHalt,
@@ -65,7 +66,8 @@ import { phase5FilingFailure } from "./plan-phase5.ts";
 import { precheckDescriptor } from "./plan-precheck.ts";
 import { assemblePriorContext } from "./plan-prior-context-assembly.ts";
 import { withProvenance } from "./plan-provenance.ts";
-import { type PlanTarget, planTargetFacts } from "./plan-target.ts";
+import { planTargetFacts } from "./plan-target.ts";
+import { type PlanGateRoundDuration, investigationDurationRows } from "./plan-timing.ts";
 import {
   type PlanDriverInput,
   type PlanGap,
@@ -85,24 +87,7 @@ export { gapGatePrompt } from "./plan-gate-prompt.ts";
 // runPlanPipeline
 // ---------------------------------------------------------------------------
 
-/** Options of {@link runPlanPipeline}. */
-export interface PlanPipelineOptions {
-  /**
-   * #1541 review (MEDIUM) — the tool path passes the async-job's own signal, so
-   * dispatch_kill / session shutdown stop the run. Omitted: the run cannot be killed.
-   */
-  signal?: AbortSignal;
-  /**
-   * #1854: the repository this run files into, resolved by the tool BEFORE it
-   * launched the job (`plan-target.ts`). Absent → the `repoRoot` argument, the
-   * session repository (the pre-#1854 behaviour). Supplied, every consumer keys off
-   * the TARGET: the base tree the children read, the cache lineage, the inventory's
-   * forge, the label gate, the create call and the dropped artifact. A property of
-   * the options rather than a fifth positional argument, so the signal stays in the
-   * call's object position where the kill-path canary reads it.
-   */
-  target?: PlanTarget;
-}
+export type { PlanPipelineOptions } from "./plan-driver-options.ts";
 
 export async function runPlanPipeline(
   pi: DriverHost,
@@ -229,22 +214,31 @@ async function runPipelineOn(
   // threaded into the decomposition angle AND asserted by validateDraft.
   const pinnedSubIssues = parsePinnedSubIssueCount(`${descriptor}\n${context ?? ""}`);
   const barrier: InvestigationResult = reused
-    ? await timed("investigate", async () => reused.cached.barrier)
-    : await timed("investigate", () =>
-        runInvestigation(dispatch, pi, {
-          type,
-          descriptor,
-          repoRoot: readRoot,
-          inv,
-          priorContext,
-          codeIdentifiers: codeIds,
-          pinnedSubIssues,
-          forbiddenPhrases: directives.neverClaim,
-          ...(input.sourceIssue === undefined ? {} : { sourceIssue: input.sourceIssue }),
-          statFn: getPlanStatFnOverride() ?? undefined,
-          // #1541 review (MEDIUM) — the job's signal reaches the barrier's children.
-          ...(signal ? { signal } : {}),
+    ? await timed(
+        "investigate",
+        async () => reused.cached.barrier,
+        (value) => ({
+          childDurations: investigationDurationRows(value, true),
         }),
+      )
+    : await timed(
+        "investigate",
+        () =>
+          runInvestigation(dispatch, pi, {
+            type,
+            descriptor,
+            repoRoot: readRoot,
+            inv,
+            priorContext,
+            codeIdentifiers: codeIds,
+            pinnedSubIssues,
+            forbiddenPhrases: directives.neverClaim,
+            ...(input.sourceIssue === undefined ? {} : { sourceIssue: input.sourceIssue }),
+            statFn: getPlanStatFnOverride() ?? undefined,
+            // #1541 review (MEDIUM) — the job's signal reaches the barrier's children.
+            ...(signal ? { signal } : {}),
+          }),
+        (value) => ({ childDurations: investigationDurationRows(value) }),
       );
   const { duplicateRisk, findings, neverClaimDisclosure } = barrier;
   if (signal?.aborted)
@@ -345,6 +339,7 @@ async function runPipelineOn(
   let residualForDisclosure: PlanGap[] = [];
   let openPoints: PlanGap[] = [];
   let rawUnparsedHead: string | undefined;
+  let gateRounds: PlanGateRoundDuration[] = [];
 
   let gateRan = false;
   if (gapGateApplies(type)) {
@@ -384,6 +379,7 @@ async function runPipelineOn(
     residualForDisclosure = phase4.residualForDisclosure;
     openPoints = phase4.openPoints;
     rawUnparsedHead = phase4.rawUnparsedHead;
+    gateRounds = phase4.rounds;
   }
   if (signal?.aborted)
     return cancelledResult(signal, input, "gap-gate", priorContext, finishTimings());
@@ -446,6 +442,7 @@ async function runPipelineOn(
     spec: finalBody,
     priorContext: inventoryContext.slice(0, 15),
     failedAngles,
+    gateRounds,
     // #1377: the reviewed entry records what the filing would send beyond the
     // body, so the verbatim confirm files the same labels and provenance.
     labels: input.labels,

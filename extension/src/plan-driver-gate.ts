@@ -20,6 +20,7 @@ import { runGapGateLoop } from "./plan-gaps.ts";
 import { gapGatePrompt, gapGateVerifyPrompt } from "./plan-gate-prompt.ts";
 import type { CarriedCritical } from "./plan-gate-prompt.ts";
 import { PLAN_DISPATCH_TIMEOUT_MS, PLAN_MARKER_CHILD_ARGS } from "./plan-investigate.ts";
+import type { PlanDurationCapture, PlanGateRoundDuration } from "./plan-timing.ts";
 import type {
   PlanDriverInput,
   PlanGap,
@@ -56,7 +57,11 @@ export interface GateRunArgs {
   priorContext: { source: string; fact: string }[];
   /** Gaps the operator already settled — appended to round 1's prompt. */
   settled: PlanGap[];
-  timed: <T>(phase: string, fn: () => Promise<T>) => Promise<T>;
+  timed: <T>(
+    phase: string,
+    fn: () => Promise<T>,
+    capture?: (value: T) => PlanDurationCapture | undefined,
+  ) => Promise<T>;
   /** The corrective re-draft (plan-driver-redraft.ts) — mutates the draft in place. */
   correctiveRedraft: (blocking: PlanGap[], args: CorrectiveRedraftCtx) => void;
 }
@@ -117,79 +122,84 @@ export async function runGate(args: GateRunArgs): Promise<GateRunResult> {
   // Set when the corrective re-draft throws mid-loop, so the disclosure the
   // re-draft built travels with the halt instead of dying in a stack trace.
   let redraftThrow: { error: unknown } | undefined;
-  const loopResult = await args.timed("gap-gate", () =>
-    runGapGateLoop(
-      // Same bounds as every plan child: cwd pinned, 30-min timeout,
-      // --no-skills (marker-line reviewer, no reporter).
-      (spec, opts) => {
-        // #1541 — checked IMMEDIATELY before the call, not merely at the round
-        // top. The corrective re-draft's draftSpec() is synchronous, so a kill
-        // that lands mid-investment-barrier flows through the loop's top-of-round
-        // check and into this dispatch within one microtask chain; the seam
-        // guard in dispatchCore is a second line, and the stubbed dispatch a
-        // smoke test installs bypasses it. This is the last place both paths pass.
-        // The synthetic reply carries the declared `killCause: "abort"` (the
-        // DispatchResult field every downstream classifier branches on first) —
-        // a `killedBy` string is not on the type and no reader consumes it.
-        if (args.signal?.aborted) {
-          return Promise.resolve({
-            ok: false,
-            text: "",
-            toolUses: [],
-            killCause: "abort" as const,
-          });
-        }
-        return args.dispatch(
-          args.pi,
-          { ...spec, cwd: args.repoRoot },
-          {
-            ...opts,
-            timeoutMs: PLAN_DISPATCH_TIMEOUT_MS,
-            ...(args.signal ? { signal: args.signal } : {}),
-            extraArgs: PLAN_MARKER_CHILD_ARGS,
-          },
-        );
-      },
-      // Round 1: full GAP DETECTION review. Round 2 (fires only after a
-      // CRITICAL corrective re-draft): SCOPED VERIFICATION of the carried
-      // resolutions — not a second full review (plan-gate-prompt.ts).
-      (iteration) =>
-        iteration <= 1 || lastCarried.length === 0
-          ? gapGatePrompt(
-              args.getBody(),
-              args.findings,
-              args.priorContext,
-              args.directives.neverClaim,
-            ) + settledGapsSection(args.settled)
-          : gapGateVerifyPrompt(args.getBody(), lastCarried),
-      GAP_GATE_MAX_ITERATIONS,
-      (blocking: PlanGap[]) => {
-        try {
-          redraftFor(args.correctiveRedraft)(blocking, {
-            type: args.type,
-            descriptor: args.descriptor,
-            title: args.title,
-            findings: args.findings,
-            inventoryContext: args.inventoryContext,
-            openQuestions: args.openQuestions,
-            outOfScope: args.outOfScope,
-            depth: args.depth,
-            directives: args.directives,
-            chosenBudget: args.chosenBudget,
-            setCarried: (c) => {
-              lastCarried = c;
+  const loopResult = await args.timed(
+    "gap-gate",
+    () =>
+      runGapGateLoop(
+        // Same bounds as every plan child: cwd pinned, 30-min timeout,
+        // --no-skills (marker-line reviewer, no reporter).
+        (spec, opts) => {
+          // #1541 — checked IMMEDIATELY before the call, not merely at the round
+          // top. The corrective re-draft's draftSpec() is synchronous, so a kill
+          // that lands mid-investment-barrier flows through the loop's top-of-round
+          // check and into this dispatch within one microtask chain; the seam
+          // guard in dispatchCore is a second line, and the stubbed dispatch a
+          // smoke test installs bypasses it. This is the last place both paths pass.
+          // The synthetic reply carries the declared `killCause: "abort"` (the
+          // DispatchResult field every downstream classifier branches on first) —
+          // a `killedBy` string is not on the type and no reader consumes it.
+          if (args.signal?.aborted) {
+            return Promise.resolve({
+              ok: false,
+              text: "",
+              toolUses: [],
+              ms: 0,
+              durationMs: 0,
+              killCause: "abort" as const,
+            });
+          }
+          return args.dispatch(
+            args.pi,
+            { ...spec, cwd: args.repoRoot },
+            {
+              ...opts,
+              timeoutMs: PLAN_DISPATCH_TIMEOUT_MS,
+              ...(args.signal ? { signal: args.signal } : {}),
+              extraArgs: PLAN_MARKER_CHILD_ARGS,
             },
-            setTitleBody: args.setTitleBody,
-          });
-        } catch (err) {
-          // Absorbed HERE (not rethrown) so the loop returns normally and its
-          // timed() entry still lands; the driver sees `halted` and renders the
-          // plan-specific halt from `error`.
-          redraftThrow = { error: err };
-        }
-      },
-      args.signal,
-    ),
+          );
+        },
+        // Round 1: full GAP DETECTION review. Round 2 (fires only after a
+        // CRITICAL corrective re-draft): SCOPED VERIFICATION of the carried
+        // resolutions — not a second full review (plan-gate-prompt.ts).
+        (iteration) =>
+          iteration <= 1 || lastCarried.length === 0
+            ? gapGatePrompt(
+                args.getBody(),
+                args.findings,
+                args.priorContext,
+                args.directives.neverClaim,
+              ) + settledGapsSection(args.settled)
+            : gapGateVerifyPrompt(args.getBody(), lastCarried),
+        GAP_GATE_MAX_ITERATIONS,
+        (blocking: PlanGap[]) => {
+          try {
+            redraftFor(args.correctiveRedraft)(blocking, {
+              type: args.type,
+              descriptor: args.descriptor,
+              title: args.title,
+              findings: args.findings,
+              inventoryContext: args.inventoryContext,
+              openQuestions: args.openQuestions,
+              outOfScope: args.outOfScope,
+              depth: args.depth,
+              directives: args.directives,
+              chosenBudget: args.chosenBudget,
+              setCarried: (c) => {
+                lastCarried = c;
+              },
+              setTitleBody: args.setTitleBody,
+            });
+          } catch (err) {
+            // Absorbed HERE (not rethrown) so the loop returns normally and its
+            // timed() entry still lands; the driver sees `halted` and renders the
+            // plan-specific halt from `error`.
+            redraftThrow = { error: err };
+          }
+        },
+        args.signal,
+      ),
+    (value) => ({ gateRounds: value.rounds }),
   );
   if (redraftThrow) return { halted: true, error: redraftThrow.error };
   return { halted: false, loopResult };
@@ -208,6 +218,7 @@ export type Phase4Outcome =
       residualForDisclosure: PlanGap[];
       openPoints: PlanGap[];
       rawUnparsedHead: string | undefined;
+      rounds: PlanGateRoundDuration[];
     }
   | { halt: PlanResult };
 
@@ -269,5 +280,6 @@ export async function phase4GapGate(
     residualForDisclosure: loopResult.residualForDisclosure,
     openPoints: loopResult.openPoints,
     rawUnparsedHead: loopResult.rawUnparsedHead,
+    rounds: loopResult.rounds,
   };
 }

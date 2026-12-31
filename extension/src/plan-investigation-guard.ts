@@ -32,6 +32,7 @@ import { isIssueState } from "./plan-duplicate-self.ts";
  */
 import type { InvestigationCacheEntry } from "./plan-investigation-cache.ts";
 import { isPlainObject, validateProvenance } from "./plan-provenance.ts";
+import { isDurationMs, isModelId } from "./plan-timing.ts";
 
 const isStr = (x: unknown): x is string => typeof x === "string";
 const SEVERITIES = ["CRITICAL", "HIGH", "MEDIUM", "LOW"];
@@ -156,6 +157,20 @@ const isToolUse = (x: unknown): boolean =>
 const isDeliveryGroup = (x: Record<string, unknown>): boolean =>
   x.delivered === undefined || (x.delivered === false && x.ok === false);
 
+const isChildDuration = (x: unknown): x is Record<string, unknown> =>
+  isShape(x) &&
+  isStr(x.name) &&
+  isDurationMs(x.durationMs) &&
+  (x.model === undefined || isModelId(x.model)) &&
+  (x.replayed === undefined || typeof x.replayed === "boolean");
+
+const isGateRoundDuration = (x: unknown): boolean =>
+  isChildDuration(x) &&
+  typeof x.round === "number" &&
+  Number.isSafeInteger(x.round) &&
+  x.round > 0 &&
+  typeof x.retry === "boolean";
+
 const isFinding = (x: unknown): boolean =>
   isShape(x) &&
   isStr(x.name) &&
@@ -164,6 +179,8 @@ const isFinding = (x: unknown): boolean =>
   Array.isArray(x.toolUses) &&
   x.toolUses.every(isToolUse) &&
   (x.failure === undefined || isStr(x.failure)) &&
+  (x.durationMs === undefined || isDurationMs(x.durationMs)) &&
+  (x.model === undefined || isModelId(x.model)) &&
   isDeliveryGroup(x);
 
 const isGap = (x: unknown): boolean =>
@@ -193,7 +210,8 @@ const isBarrier = (x: unknown): boolean =>
   Array.isArray(x.neverClaimDisclosure) &&
   x.neverClaimDisclosure.every(isStr) &&
   (x.duplicateCheck === undefined || isDuplicateCheck(x.duplicateCheck)) &&
-  (x.duplicateRisk === undefined || isDuplicateRisk(x.duplicateRisk));
+  (x.duplicateRisk === undefined || isDuplicateRisk(x.duplicateRisk)) &&
+  (x.duplicateRiskTiming === undefined || isChildDuration(x.duplicateRiskTiming));
 
 /**
  * The provenance half defers to the ONE validator the feature has, rather than
@@ -225,6 +243,10 @@ const isReviewed = (x: unknown): boolean => {
     (failedAngles === undefined ||
       (Array.isArray(failedAngles) &&
         failedAngles.every((a) => isShape(a) && isStr(a.name) && isStr(a.detail)))) &&
+    (x.childDurations === undefined ||
+      (Array.isArray(x.childDurations) && x.childDurations.every(isChildDuration))) &&
+    (x.gateRounds === undefined ||
+      (Array.isArray(x.gateRounds) && x.gateRounds.every(isGateRoundDuration))) &&
     // #1377: optional on both sides — an entry written before labels existed is
     // well-formed and files with no labels. But when they ARE present they must
     // be the shapes the digest and the create call assume, or a hand-edited

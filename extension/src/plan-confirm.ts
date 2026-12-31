@@ -61,6 +61,11 @@ import {
 import { fileKeptSpec } from "./plan-kept-filing.ts";
 import type { PlanProvenance } from "./plan-provenance.ts";
 import {
+  type PlanGateRoundDuration,
+  investigationDurationRows,
+  replayDurationRows,
+} from "./plan-timing.ts";
+import {
   type PlanDriverInput,
   type PlanGap,
   type PlanPhaseTiming,
@@ -83,6 +88,7 @@ export interface SettleRun {
   spec: string;
   priorContext: { source: string; fact: string }[];
   failedAngles?: { name: string; detail: string }[];
+  gateRounds?: PlanGateRoundDuration[];
   /**
    * #1377: what the filing would send beyond the body — recorded with the
    * reviewed bytes so a verbatim confirm files the same labels and appends the
@@ -123,6 +129,10 @@ export async function settlePlanCache(
         spec: run.spec,
         priorContext: run.priorContext,
         failedAngles: run.failedAngles,
+        ...(investigationDurationRows(run.barrier).length > 0
+          ? { childDurations: investigationDurationRows(run.barrier) }
+          : {}),
+        ...(run.gateRounds && run.gateRounds.length > 0 ? { gateRounds: run.gateRounds } : {}),
         // #1377: stored only when the caller asked for them, so a dry run with
         // no labels/provenance writes the byte-identical entry it wrote before.
         labels: run.labels?.length ? run.labels : undefined,
@@ -463,6 +473,8 @@ async function fileClaimed(
     issueNumber,
     filingFailure: failure,
     failedAngles,
+    childDurations: replayDurationRows(claimed.reviewed.childDurations),
+    gateRounds: replayDurationRows(claimed.reviewed.gateRounds),
     filedFromDryRun: url ? { ageMs: claimed.ageMs } : undefined,
     // #2940: the kept-spec path is the report's pointer to the bytes on disk.
     keptSpec,

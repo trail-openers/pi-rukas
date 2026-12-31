@@ -213,6 +213,7 @@ export function collapseDispatch(
     exitCode,
     stderr,
   );
+  result.durationMs = ms;
   if (segments.observed() === 0) return result;
   const { toolUses, toolResults, truncated } = segments.calls();
   result.toolUses = toolUses;

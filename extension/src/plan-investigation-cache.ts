@@ -51,6 +51,7 @@ import type { InvestigationResult } from "./plan-investigate.ts";
 import { isCacheEntry } from "./plan-investigation-guard.ts";
 import { assemblePriorContext } from "./plan-prior-context-assembly.ts";
 import type { PlanProvenance } from "./plan-provenance.ts";
+import type { PlanChildDuration, PlanGateRoundDuration } from "./plan-timing.ts";
 import type { PlanGap, PlanType } from "./plan-types.ts";
 import { trace } from "./trace.ts";
 
@@ -159,6 +160,10 @@ export interface ReviewedDryRun {
   priorContext: { source: string; fact: string }[];
   /** Angles that failed in the dry run — disclosed again on a verbatim filing. */
   failedAngles?: { name: string; detail: string }[];
+  /** Cached child observations, replayed only for a verbatim filing. */
+  childDurations?: PlanChildDuration[];
+  /** Cached gate observations, replayed only for a verbatim filing. */
+  gateRounds?: PlanGateRoundDuration[];
   /**
    * #1377: the labels the dry run would file with, and its provenance. Stored on
    * the reviewed entry (NOT on `CacheInputs` — a different label set is the same
@@ -377,7 +382,12 @@ function barrierForReuse(entry: InvestigationCacheEntry, type: PlanType): Invest
   const barrier = entry.barrier;
   if (type === "chore" || type === "spike") {
     // A legacy cache predates the type skip; never let its verdict revive one.
-    return { ...barrier, duplicateCheck: "skipped-by-type", duplicateRisk: undefined };
+    return {
+      ...barrier,
+      duplicateCheck: "skipped-by-type",
+      duplicateRisk: undefined,
+      duplicateRiskTiming: undefined,
+    };
   }
   if (barrier.duplicateCheck !== undefined) return barrier;
   // Before the discriminant existed, a present verdict meant the child ran;

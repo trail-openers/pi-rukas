@@ -23,9 +23,10 @@ import path from "node:path";
 import type { DispatchHost } from "./async-jobs-lifecycle.ts";
 import type { dispatchCore } from "./dispatch.ts";
 import { SRC_DIR } from "./extension-dir.ts";
-import { DESCRIPTOR_DATA_FRAMING, anglePromptsFor } from "./plan-angles.ts";
+import { anglePromptsFor } from "./plan-angles.ts";
 import type { AngleFindings, MechanicalInventory, PlanItemKind } from "./plan-draft.ts";
-import { extractPlanItems, renderPriorContext } from "./plan-draft.ts";
+import { extractPlanItems } from "./plan-draft.ts";
+import { duplicateRiskPrompt, parseDuplicateRisk } from "./plan-duplicate-risk.ts";
 import {
   type KnownIssue,
   type PlanIssueState,
@@ -37,7 +38,7 @@ import {
 import { traceDuplicateRisk } from "./plan-duplicate-trace.ts";
 import { angleFailure, killedAtDispatchBound } from "./plan-findings.ts";
 import { applyNeverClaimFilter } from "./plan-never-claim.ts";
-import { forbiddenPhrasesBlock } from "./plan-prior-context.ts";
+import { type PlanChildDuration, childDurationFromDispatch } from "./plan-timing.ts";
 import type { PlanType } from "./plan-types.ts";
 import { reporterPathFromArgs, statReporterPath } from "./reporter-preflight.ts";
 import { trace, traceWarn } from "./trace.ts";
@@ -133,6 +134,8 @@ export interface InvestigationResult {
   /** Whether the duplicate-risk child ran, was skipped by type, or failed. */
   duplicateCheck: DuplicateCheck;
   findings: AngleFindings[];
+  /** Duration/model of the duplicate-risk dispatch, including a failed dispatch. */
+  duplicateRiskTiming?: PlanChildDuration;
   /**
    * #677: disclosure lines from the NEVER CLAIM post-filter (one per
    * dropped angle, naming the matched phrase). Empty when nothing was
@@ -142,79 +145,10 @@ export interface InvestigationResult {
   neverClaimDisclosure: string[];
 }
 
-/**
- * The duplicate-risk prompt. The mechanical inventory is only a mechanical
- * scan: it cannot see semantic overlap a different title hides, so the risk
- * call goes to an explore. SECURITY (six-lens re-review, PR #640): the
- * descriptor is untrusted operator input — the same DESCRIPTOR_DATA_FRAMING
- * constant as the angle and gap-gate prompts, one copy.
- *
- * REVERSAL vocabulary (vipune fixture run, C6): a CLOSED issue whose work
- * LANDED is prior art or a reversal target, never duplicate work — the old
- * prompt hard-blocked a deliberate reversal of a completed decision with no
- * path to filing. And the operator's context is threaded in so an explicit
- * acknowledgment ("this deliberately reverses #103") deterministically
- * reaches the risk child — the no-knob override path.
- *
- * #1856: `sourceIssue` names the existing issue this plan is FOR. Its descriptor
- * is a near-copy of that issue's own title, so without this line the child's
- * most confident duplicate is the ticket under plan. Absent → the prompt is
- * byte-identical to what it was before.
- */
-export function duplicateRiskPrompt(
-  type: PlanType,
-  descriptor: string,
-  inv: MechanicalInventory,
-  priorContext: { source: string; fact: string }[] = [],
-  forbiddenPhrases?: string[],
-  sourceIssue?: number,
-): string {
-  const forbidden = forbiddenPhrasesBlock(forbiddenPhrases ?? []);
-  const prior =
-    priorContext.length > 0
-      ? ` PM has already established: ${renderPriorContext(priorContext)} — if this context explicitly acknowledges an issue as prior art or a deliberate reversal, that issue is RECONCILED and must not raise the risk above medium.`
-      : "";
-  const subject =
-    sourceIssue === undefined
-      ? ""
-      : ` This check covers the plan of EXISTING issue #${sourceIssue} (or one of its own split children, written #${sourceIssue}-1, #${sourceIssue}-2 …): that issue and its split children are the SUBJECT of this plan, never its duplicate — do not report them as duplicates, and a verdict that names nothing else is low or none.`;
-  return [
-    `${DESCRIPTOR_DATA_FRAMING}DUPLICATE RISK CHECK for a proposed ${type} ticket: "${descriptor}".`,
-    `Mechanical scan found: ${
-      inv.related.map((r) => `#${r.number} (${r.state}) ${r.title}`).join("; ") ||
-      "no related issues"
-    }.${prior}${forbidden}${subject}`,
-    "Assess whether filing this ticket would duplicate existing work — check open + recently closed issues (gh issue list --state all --search '<keyword>' --limit 10) and vipune.",
-    "high means DUPLICATE: an OPEN issue (or closed-but-unlanded work) already covers this scope. A CLOSED issue whose work landed is prior art or a REVERSAL target, not a duplicate — report medium at most and NAME the issue so the spec can reference it.",
-    "Return a short verdict: DUPLICATE_RISK: high|medium|low|none plus 2-3 sentences of rationale with issue numbers.",
-  ].join(" ");
-}
-
-/**
- * Parse the duplicate-risk child's marker line (absent marker → medium).
- *
- * Two hardenings from the live vipune fixture run (verified 2026-09-09):
- * the reply often ECHOES the prompt's template ("DUPLICATE_RISK:
- * high|medium|low|none") before the real verdict, and a first-match parse
- * read the echoed "high" as a HIGH hard-stop. A verdict immediately
- * followed by `|` is the menu, not a verdict, and the LAST real marker
- * wins (the verdict line closes the reply). The rationale is taken from
- * AROUND the matched marker rather than a blind head-slice, so the
- * operator sees the reasoning, not the child's task restatement.
- */
-export function parseDuplicateRisk(text: string): DuplicateRisk {
-  const re = /DUPLICATE_RISK\s*[:—-]\s*(high|medium|low|none)\b(?!\s*\|)/gi;
-  let last: RegExpExecArray | undefined;
-  for (const m of text.matchAll(re)) last = m;
-  if (!last) return { level: "medium", rationale: text.slice(0, 400) };
-  return {
-    // The alternation admits exactly the four levels, so the captured group is
-    // already a `DuplicateRiskLevel` once lower-cased; the cast records that the
-    // regex and the union are one list, not two.
-    level: (last[1] ?? "medium").toLowerCase() as DuplicateRiskLevel,
-    rationale: text.slice(last.index, last.index + 400),
-  };
-}
+export {
+  duplicateRiskPrompt,
+  parseDuplicateRisk,
+} from "./plan-duplicate-risk.ts";
 
 /**
  * Phase 1b + Phase 2 as one barrier: the duplicate-risk child and every
@@ -335,29 +269,35 @@ export async function runInvestigation(
     known.set(r.number, { state: normaliseIssueState(r.state), title: r.title });
   }
 
+  let duplicateRiskTiming: PlanChildDuration | undefined;
   const duplicatePromise = skipDuplicateCheck
     ? undefined
-    : dispatch(
-        pi,
-        {
-          role: "explore",
-          prompt: duplicateRiskPrompt(
-            type,
-            descriptor,
-            riskInv,
-            riskPrior,
-            args.forbiddenPhrases,
-            sourceIssue,
-          ),
-          cwd: repoRoot,
-        },
-        {
-          label: "plan-duplicate-risk",
-          timeoutMs: PLAN_DISPATCH_TIMEOUT_MS,
-          ...(args.signal ? { signal: args.signal } : {}),
-          extraArgs: PLAN_MARKER_CHILD_ARGS,
-        },
-      );
+    : (async () => {
+        const startedAt = Date.now();
+        const result = await dispatch(
+          pi,
+          {
+            role: "explore",
+            prompt: duplicateRiskPrompt(
+              type,
+              descriptor,
+              riskInv,
+              riskPrior,
+              args.forbiddenPhrases,
+              sourceIssue,
+            ),
+            cwd: repoRoot,
+          },
+          {
+            label: "plan-duplicate-risk",
+            timeoutMs: PLAN_DISPATCH_TIMEOUT_MS,
+            ...(args.signal ? { signal: args.signal } : {}),
+            extraArgs: PLAN_MARKER_CHILD_ARGS,
+          },
+        );
+        duplicateRiskTiming = childDurationFromDispatch("plan-duplicate-risk", result, startedAt);
+        return result;
+      })();
 
   // Phase 2 — the children run with the plan-reporter extension (the
   // report_plan_item tool) so the driver reads structured items from
@@ -365,8 +305,9 @@ export async function runInvestigation(
   // child and the gap-gate child do NOT get the reporter — they return a
   // single marker-line reply, not a list of items.
   const anglesPromise = Promise.all(
-    angles.map((a) =>
-      dispatch(
+    angles.map((a) => {
+      const startedAt = Date.now();
+      return dispatch(
         pi,
         { role: "explore", prompt: a.prompt, cwd: repoRoot },
         {
@@ -376,6 +317,7 @@ export async function runInvestigation(
           extraArgs: PLAN_EXTRA_ARGS,
         },
       ).then((r) => {
+        const timing = childDurationFromDispatch(a.name, r, startedAt);
         const toolUses = r.toolUses; // #633: DispatchResult declares toolUses: unknown[] (non-optional)
         const items = extractPlanItems(toolUses, a.name);
         // #893 — raw count of report_plan_item toolUses (schema-valid or not),
@@ -413,13 +355,15 @@ export async function runInvestigation(
           text: r.text,
           toolUses: items,
           failure,
+          durationMs: timing.durationMs,
+          ...(timing.model === undefined ? {} : { model: timing.model }),
           // The delivery group is written on the degraded shape only (AC4):
           // an ok angle — and every other failure shape — keeps the pre-#2703
           // two-field-plus-failure bytes, so an old cache entry stays a hit.
           ...(ok || killedAtBound || rawCalls === 0 ? {} : { delivered: false as const }),
         };
-      }),
-    ),
+      });
+    }),
   );
 
   const [dup, rawFindings] = await Promise.all([duplicatePromise, anglesPromise]);
@@ -486,6 +430,7 @@ export async function runInvestigation(
     duplicateCheck,
     duplicateRisk,
     findings: filtered.findings,
+    ...(duplicateRiskTiming === undefined ? {} : { duplicateRiskTiming }),
     neverClaimDisclosure: filtered.disclosure,
   };
 }

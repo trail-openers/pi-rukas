@@ -181,6 +181,25 @@ const DESCRIPTOR = "add a start_plan_driver latency probe in extension/src/plan-
     (result.timings ?? []).every((t) => typeof t.ms === "number" && t.ms >= 0),
     "timings: every phase carries a non-negative ms",
   );
+  assert(
+    result.childDurations?.length === angles.length + 1 &&
+      result.childDurations.every((row) => Number.isFinite(row.durationMs) && row.durationMs >= 0),
+    "interactive result: every investigation child has a duration row",
+  );
+  assert(
+    result.childDurations?.some((row) => row.name === "interfaces-and-contracts") === true,
+    "interactive result: angle rows use the full angle name, not the truncated label",
+  );
+  assert(
+    result.gateRounds?.length === gates.length &&
+      result.gateRounds.every((row) => Number.isFinite(row.durationMs) && row.durationMs >= 0),
+    "interactive result: every gate round has a duration row",
+  );
+  assert(
+    result.childDurations?.every((row) => row.model === undefined) === true &&
+      result.gateRounds?.every((row) => row.model === undefined) === true,
+    "unreported model ids stay absent",
+  );
 }
 
 {
@@ -202,6 +221,11 @@ const DESCRIPTOR = "add a start_plan_driver latency probe in extension/src/plan-
   assert(
     /re-run start_plan_driver with a context param acknowledging/.test(r.spec),
     "...and whose spec text names the recovery path (acknowledge via context)",
+  );
+  assert(
+    r.childDurations?.length === seen.filter((s) => s.role === "explore").length &&
+      r.childDurations.every((row) => row.durationMs >= 0),
+    "HIGH duplicate-risk halt retains every earned investigation row",
   );
 }
 

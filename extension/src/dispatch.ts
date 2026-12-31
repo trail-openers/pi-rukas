@@ -190,6 +190,7 @@ export function dispatchCore(
       text: "",
       toolUses: [],
       ms: 0,
+      durationMs: 0,
       exitCode: 137,
       killCause: "abort",
     });

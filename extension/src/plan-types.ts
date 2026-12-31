@@ -13,6 +13,7 @@ import type { GapGateLoopCapReason } from "./plan-gaps.ts";
 import type { PlanOriginal } from "./plan-original.ts";
 import type { PlanProvenance } from "./plan-provenance.ts";
 import type { PlanTemplate } from "./plan-template.ts";
+import type { PlanChildDuration, PlanGateRoundDuration } from "./plan-timing.ts";
 
 export const PLAN_TYPES = ["bug", "feature", "epic", "chore", "spike"] as const;
 export type PlanType = (typeof PLAN_TYPES)[number];
@@ -38,6 +39,10 @@ export const EPIC_SUB_ISSUE_DEPTH_LIMIT = 3;
 export interface PlanPhaseTiming {
   phase: string;
   ms: number;
+  /** Non-enumerable internal capture used by the plan result builder. */
+  childDurations?: PlanChildDuration[];
+  /** Non-enumerable internal capture used by the plan result builder. */
+  gateRounds?: PlanGateRoundDuration[];
 }
 
 /**
@@ -213,6 +218,10 @@ export interface PlanResult {
   keptSpec?: string;
   /** Per-phase wall-clock durations, always present on a completed run. */
   timings?: PlanPhaseTiming[];
+  /** Investigation children, including failed and killed dispatches. */
+  childDurations?: PlanChildDuration[];
+  /** Gap-gate dispatches, with the strict retry as a separate tagged row. */
+  gateRounds?: PlanGateRoundDuration[];
 }
 
 export interface PlanDriverInput {

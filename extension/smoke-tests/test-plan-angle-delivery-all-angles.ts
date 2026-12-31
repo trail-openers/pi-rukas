@@ -168,6 +168,12 @@ async function run(): Promise<Awaited<ReturnType<typeof runPlanPipeline>>> {
     (r.filingFailure?.detail ?? "").includes("angles produced zero structured items"),
     "AC6: the filing failure detail counts the angles that delivered nothing",
   );
+  assert(
+    r.childDurations !== undefined &&
+      r.childDurations.length > 0 &&
+      r.childDurations.every((row) => Number.isFinite(row.durationMs) && row.durationMs >= 0),
+    "AC6: the all-angles-failed halt retains every earned child row",
+  );
 }
 
 // ---------------------------- the preflight halt still gets the honest text
@@ -209,6 +215,7 @@ async function run(): Promise<Awaited<ReturnType<typeof runPlanPipeline>>> {
     (r.failedAngles ?? []).every((a) => a.detail === reporterMissingError(PLAN_REPORTER_PATH)),
     "preflight control: every angle carries the named reporter error, which is what the every() reads",
   );
+  assert(r.childDurations === undefined, "preflight control: no dispatch means no duration rows");
 }
 
 // ---------------- W2: a post-filter that empties every angle does NOT halt

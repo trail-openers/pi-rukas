@@ -45,7 +45,7 @@ export function renderPlanResult(r: PlanResult, dryRun: boolean): string {
   // the job, and the steer must not render a half-built draft under a
   // "PLAN FILED" / "PLAN DRY-RUN" head the run never earned.
   if (r.cancelled) {
-    return `PLAN CANCELLED — killed by ${r.cancelled.by}${r.cancelled.phase ? ` during the ${r.cancelled.phase} phase` : ""}; nothing was filed${dryRun ? " (this was a dry run)" : ""}. Re-call start_plan_driver to run it again.${duplicateCheckNote(r)}`;
+    return `PLAN CANCELLED — killed by ${r.cancelled.by}${r.cancelled.phase ? ` during the ${r.cancelled.phase} phase` : ""}; nothing was filed${dryRun ? " (this was a dry run)" : ""}. Re-call start_plan_driver to run it again.${duplicateCheckNote(r)}${renderTimings(r)}${renderDurationSection(r)}`;
   }
   // The head must NEVER invite filing a halted draft (vipune fixture run,
   // C1: a draft-invalid halt on a dryRun rendered as a clean pass and the
@@ -198,10 +198,8 @@ export function renderPlanResult(r: PlanResult, dryRun: boolean): string {
   const compactedNote = r.compacted
     ? `\n\nCOMPACTED: the body was deterministically compacted to fit the forge's ${FORGE_BODY_MAX}-char limit (a disclosure line inside the body says how; full findings live in ${r.droppedListFile ?? DROPPED_ARTIFACT}).`
     : "";
-  const timingsLine =
-    r.timings && r.timings.length > 0
-      ? `\n\n=== TIMINGS ===\n${r.timings.map((t) => `${t.phase} ${fmtMs(t.ms)}`).join(" · ")}`
-      : "";
+  const timingsLine = renderTimings(r);
+  const durationSection = renderDurationSection(r);
   return `${head}
 
 Title: ${r.title}
@@ -214,7 +212,29 @@ ${r.spec}
 ${gaps}
 
 === PRIOR CONTEXT ATTRIBUTION ===
-${prior}${reusedNote}${investigation}${baseNote}${targetNote}${cap}${filingStatus}${compactedNote}${timingsLine}`;
+${prior}${reusedNote}${investigation}${baseNote}${targetNote}${cap}${filingStatus}${compactedNote}${timingsLine}${durationSection}`;
+}
+
+/** The existing phase-total block, shared by completed and cancelled reports. */
+function renderTimings(r: PlanResult): string {
+  return r.timings && r.timings.length > 0
+    ? `\n\n=== TIMINGS ===\n${r.timings.map((t) => `${t.phase} ${fmtMs(t.ms)}`).join(" · ")}`
+    : "";
+}
+
+/** Per-child and per-round observations, immediately after the phase totals. */
+function renderDurationSection(r: PlanResult): string {
+  const rows = [
+    ...(r.childDurations ?? []).map(
+      (row) =>
+        `- ${row.name}: ${row.durationMs}ms${row.model ? ` (model: ${row.model})` : ""}${row.replayed ? " (replayed)" : ""}`,
+    ),
+    ...(r.gateRounds ?? []).map(
+      (row) =>
+        `- ${row.name}${row.retry ? " (strict retry)" : ""}: ${row.durationMs}ms${row.model ? ` (model: ${row.model})` : ""}${row.replayed ? " (replayed)" : ""}`,
+    ),
+  ];
+  return rows.length > 0 ? `\n\n=== CHILD/ROUND DURATIONS ===\n${rows.join("\n")}` : "";
 }
 
 /**

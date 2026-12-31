@@ -102,6 +102,13 @@ async function run(gateReplies: string[] | string) {
     /STRICT OUTPUT CONTRACT/.test(gatePrompts[1] ?? ""),
     "the retry prompt carries the strict output contract",
   );
+  assert(
+    r.gateRounds?.length === 2 &&
+      r.gateRounds[0]?.retry === false &&
+      r.gateRounds[1]?.retry === true &&
+      r.gateRounds.every((row) => Number.isFinite(row.durationMs) && row.durationMs >= 0),
+    "the unparseable round and strict retry retain separate duration rows",
+  );
 }
 
 {

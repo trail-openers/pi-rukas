@@ -21,6 +21,13 @@ import { angleDelivered } from "./plan-findings.ts";
 import type { GapGateLoopCapReason } from "./plan-gaps.ts";
 import { PLAN_REPORTER_PATH } from "./plan-investigate.ts";
 import {
+  type PlanChildDuration,
+  type PlanDurationCapture,
+  type PlanGateRoundDuration,
+  attachDurationRows,
+  durationRowsFromTimings,
+} from "./plan-timing.ts";
+import {
   type PlanGap,
   type PlanPhaseTiming,
   type PlanResult,
@@ -42,6 +49,8 @@ export interface PlanResultFields {
   issueNumber?: number;
   filingFailure?: FilingFailure;
   timings: PlanPhaseTiming[];
+  childDurations?: PlanChildDuration[];
+  gateRounds?: PlanGateRoundDuration[];
   capHit?: boolean;
   capReason?: GapGateLoopCapReason;
   residualForDisclosure?: PlanGap[];
@@ -77,12 +86,20 @@ export interface PlanResultFields {
 export function phaseTimer() {
   const timings: PlanPhaseTiming[] = [];
   const pipelineStart = Date.now();
-  const timed = async <T>(phase: string, fn: () => Promise<T>): Promise<T> => {
+  const timed = async <T>(
+    phase: string,
+    fn: () => Promise<T>,
+    capture?: (value: T) => PlanDurationCapture | undefined,
+  ): Promise<T> => {
     const t0 = Date.now();
+    let value: T | undefined;
     try {
-      return await fn();
+      value = await fn();
+      return value;
     } finally {
-      timings.push({ phase, ms: Date.now() - t0 });
+      const timing: PlanPhaseTiming = { phase, ms: Date.now() - t0 };
+      if (value !== undefined) attachDurationRows(timing, capture?.(value));
+      timings.push(timing);
     }
   };
   const finishTimings = (): PlanPhaseTiming[] => {
@@ -93,6 +110,8 @@ export function phaseTimer() {
 }
 
 export function buildPlanResult(f: PlanResultFields): PlanResult {
+  const childDurations = f.childDurations ?? durationRowsFromTimings(f.timings, "childDurations");
+  const gateRounds = f.gateRounds ?? durationRowsFromTimings(f.timings, "gateRounds");
   return {
     type: f.type,
     title: f.title,
@@ -120,6 +139,8 @@ export function buildPlanResult(f: PlanResultFields): PlanResult {
     // reports a run with no destination rather than guessing one.
     targetRepository: f.targetRepository,
     timings: f.timings,
+    ...(childDurations.length > 0 ? { childDurations } : {}),
+    ...(gateRounds.length > 0 ? { gateRounds } : {}),
   };
 }
 
@@ -132,6 +153,8 @@ export function haltResult(args: {
   priorContext: { source: string; fact: string }[];
   failure: FilingFailure;
   timings: PlanPhaseTiming[];
+  childDurations?: PlanChildDuration[];
+  gateRounds?: PlanGateRoundDuration[];
   capHit?: boolean;
   /**
    * The gap-gate routing reason a halt carries (the corrective re-draft's halt
@@ -154,6 +177,8 @@ export function haltResult(args: {
     capReason: args.capReason,
     failedAngles: args.failedAngles,
     timings: args.timings,
+    childDurations: args.childDurations,
+    gateRounds: args.gateRounds,
   });
 }
 

@@ -48,6 +48,50 @@ function reset(dup = DUP_NONE) {
   assert(r.doc.filed === false && r.doc.url === undefined, "dry run: not filed, no url");
   assert(forgeStub.created.length === 0, "dry run: the forge was never called");
   assert(log.explore > 0, "dry run: the pipeline really ran (explore dispatched)");
+  assert(
+    Array.isArray(r.doc.childDurations) &&
+      (r.doc.childDurations as unknown[]).length === log.explore &&
+      (r.doc.childDurations as Array<{ durationMs?: number }>).every(
+        (row) => typeof row.durationMs === "number" && row.durationMs >= 0,
+      ),
+    "dry run: the document carries every investigation child duration",
+  );
+  assert(
+    Array.isArray(r.doc.gateRounds) &&
+      (r.doc.gateRounds as unknown[]).length === log.gate &&
+      (r.doc.gateRounds as Array<{ model?: string }>).every((row) => row.model === undefined),
+    "dry run: gate rows are present and unreported models stay absent",
+  );
+}
+
+{
+  reset();
+  installCountingDispatch("VERDICT: READY", DUP_NONE, "stub-model");
+  const r = await runVerb("plan", [DESC, "--dry-run", "--json"], await FILING_ROOT);
+  assert(
+    (r.doc.childDurations as Array<{ model?: string }> | undefined)?.every(
+      (row) => row.model === "stub-model",
+    ) &&
+      (r.doc.gateRounds as Array<{ model?: string }> | undefined)?.every(
+        (row) => row.model === "stub-model",
+      ),
+    "dry run: reported model ids reach both document rows",
+  );
+}
+
+{
+  reset();
+  installCountingDispatch(["", "VERDICT: READY"], DUP_NONE, "retry-model");
+  const r = await runVerb("plan", [DESC, "--dry-run", "--json"], await FILING_ROOT);
+  const rounds = r.doc.gateRounds as Array<{ retry?: boolean; model?: string }> | undefined;
+  assert(
+    rounds?.length === 2 && rounds[0]?.retry === false && rounds[1]?.retry === true,
+    "dry run: the document keeps the unparseable round and strict retry separately",
+  );
+  assert(
+    rounds?.every((row) => row.model === "retry-model"),
+    "dry run: strict-retry model ids reach the document",
+  );
 }
 
 {

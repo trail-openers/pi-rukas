@@ -53,7 +53,7 @@ let dupReply = DUP_NONE;
 let angleKind = "acceptance-criterion";
 setPlanDispatch(((_pi: unknown, spec: { role: string; prompt: string }) => {
   prompts.push(spec.prompt);
-  const base = { ok: true, toolUses: [], ms: 1, exitCode: 0 };
+  const base = { ok: true, toolUses: [], ms: 1, exitCode: 0, model: "turn-model" };
   if (spec.role === "adversarial-developer")
     return Promise.resolve({ ...base, role: spec.role, text: gateReply });
   if (spec.prompt.includes("DUPLICATE RISK CHECK")) {
@@ -181,6 +181,21 @@ const second = await runVerb("plan", ["--resume", id, "--answer", await answerFi
   assert(
     typeof second.doc.spec === "string" && typeof second.doc.reviewedDigest === "string",
     "answer: spec and digest",
+  );
+  assert(
+    Array.isArray(second.doc.childDurations) &&
+      (second.doc.childDurations as unknown[]).length === prompts.filter((p) => p.includes("INVESTIGATION") || p.includes("DUPLICATE RISK CHECK")).length,
+    "answer: the turn document carries investigation duration rows",
+  );
+  assert(Array.isArray(second.doc.gateRounds), "answer: the turn document carries gate round rows");
+  assert(
+    (second.doc.childDurations as Array<{ model?: string }> | undefined)?.every(
+      (row) => row.model === "turn-model",
+    ) &&
+      (second.doc.gateRounds as Array<{ model?: string }> | undefined)?.every(
+        (row) => row.model === "turn-model",
+      ),
+    "answer: reported model ids reach both turn document rows",
   );
   assert(forge.created.length === 0, "answer: nothing filed without a confirm");
 }

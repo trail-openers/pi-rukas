@@ -142,6 +142,10 @@ export interface AngleFindings {
   toolUses: PlanItemKind[];
   /** Why the angle is not ok (timeout / kill at a bound / provider / prose-only / degraded) — rendered, never hidden. */
   failure?: string;
+  /** Wall-clock duration of this angle's dispatch, when it was dispatched. */
+  durationMs?: number;
+  /** Model id reported by Pi; absent when the child did not report one. */
+  model?: string;
   /**
    * #2703 — the delivery evidence of an angle. ABSENT means delivered, which is
    * exactly the pre-#2703 shape (every angle the barrier wrote before this group

@@ -140,6 +140,8 @@ export interface DispatchResult {
    */
   reportWhere?: string;
   ms: number;
+  /** Wall-clock duration in the same units as `ms`, named for plan telemetry. */
+  durationMs?: number;
   exitCode: number | null;
   usage?: DispatchUsage;
   /** Model id as reported by Pi (e.g. "zai-glm-4.7", "claude-sonnet-4"). */

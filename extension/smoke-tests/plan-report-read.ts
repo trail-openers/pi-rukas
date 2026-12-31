@@ -118,6 +118,38 @@ export function parseReportDetails(
     details.filingFailure = { reason: reason?.[1] ?? policy?.[1]?.slice(0, 40), detail: line };
   }
   if (/=== FILING STATUS ===/.test(report)) details.filingStatusRendered = true;
+  const durationMarker = "=== CHILD/ROUND DURATIONS ===";
+  const durationAt = report.lastIndexOf(durationMarker);
+  if (durationAt >= 0) {
+    const block = report.slice(durationAt + durationMarker.length).split("\n\n")[0] ?? "";
+    const childDurations: Record<string, unknown>[] = [];
+    const gateRounds: Record<string, unknown>[] = [];
+    for (const line of block.split("\n")) {
+      if (!line.startsWith("- ")) continue;
+      const retry = line.includes(" (strict retry)");
+      const normalized = line.replace(" (strict retry)", "");
+      const match = normalized.match(
+        /^- (.+?): (\d+(?:\.\d+)?)ms(?: \(model: ([^)]+)\))?(?: \(replayed\))?$/,
+      );
+      if (!match) continue;
+      const name = match[1] ?? "";
+      const round = name.match(/^plan-gap-gate-(\d+)r?$/)?.[1];
+      const row: Record<string, unknown> = {
+        name,
+        durationMs: Number(match[2]),
+        ...(match[3] ? { model: match[3] } : {}),
+        ...(line.includes(" (replayed)") ? { replayed: true } : {}),
+      };
+      if (round !== undefined) {
+        row.round = Number(round);
+        row.retry = retry;
+        gateRounds.push(row);
+      } else childDurations.push(row);
+    }
+    details.childDurations = childDurations;
+    details.gateRounds = gateRounds;
+    details.durationsRendered = true;
+  }
   return details;
 }
 

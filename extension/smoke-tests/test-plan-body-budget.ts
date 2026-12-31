@@ -275,6 +275,10 @@ const MID_CONTEXT = Array.from(
     gatePrompts.filter((p) => p.includes("z".repeat(50))).length === 0,
     "halt: pre-gate — no gap-gate dispatch ever saw the oversized body",
   );
+  assert(
+    r.childDurations !== undefined && r.childDurations.length > 0,
+    "halt: body-too-large retains the investigation rows earned before drafting",
+  );
 }
 
 {

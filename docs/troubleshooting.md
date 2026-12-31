@@ -3646,7 +3646,7 @@ The `/plan` driver (`start_plan_driver`) used to serialize four dispatch barrier
 
 - The duplicate-risk check and the investigation angles dispatch as **one parallel barrier** (`plan-investigate.ts`); the HIGH-risk hard stop applies after the barrier and still refuses to file.
 - Every plan child is bounded at **30 minutes** (`PLAN_DISPATCH_TIMEOUT_MS`) instead of the 2-hour spawn backstop, and runs with `cwd` pinned to the repo root. (Initially 8 minutes; raised 2026-09-09 after a live fixture run killed two heavy investigation angles at exactly 8m00s under concurrent load — killing a child loses its whole context, and the operator's historical floor for agent runs is 30 min.)
-- The tool result ends with a `=== TIMINGS ===` line (per-phase wall clock: inventory / investigate / gap-gate / filing / total).
+- The tool result includes a `=== TIMINGS ===` line (per-phase wall clock: inventory / investigate / gap-gate / filing / total) and a following `=== CHILD/ROUND DURATIONS ===` section with rows for each investigation child and gap-gate round (including the strict retry), plus reported model ids and cache-replay markers when available.
 
 ### The call returns a notice, not a result (#1044)
 

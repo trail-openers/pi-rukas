@@ -97,6 +97,14 @@ const RETRY_STATEMENT =
   );
   assert(r.filed === false, "redraft-halt: the halting spec is NOT filed");
   assert(
+    r.childDurations !== undefined && r.childDurations.length > 0,
+    "redraft-halt: investigation rows earned before the re-draft are retained",
+  );
+  assert(
+    r.gateRounds !== undefined && r.gateRounds.length > 0,
+    "redraft-halt: gate-round rows earned before the re-draft are retained",
+  );
+  assert(
     forgeStub.created.length === 0,
     `redraft-halt: issueCreate was never called (forge calls: ${forgeStub.created.length})`,
   );
