@@ -20,6 +20,7 @@
 - ❌ NEVER allow pushes to main/master branch
 - ✅ ALL work must be on feature branches
 - ✅ Auto-switch to feature branch when main branch detected
+- When creating a feature branch from a remote ref, pass `--no-track` or branch from the sha.
 
 ## Commit Standards
 

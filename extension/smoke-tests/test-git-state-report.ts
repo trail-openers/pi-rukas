@@ -10,7 +10,7 @@ import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { reportsGitState } from "../src/async-jobs-report.ts";
 import { type GitRunner, gitStateLine, runGit } from "../src/git-state.ts";
-import { trackedTempDir } from "./lib/git-test-env.ts";
+import { gitTestEnv, trackedTempDir } from "./lib/git-test-env.ts";
 
 let exit = 0;
 function assert(cond: boolean, msg: string) {
@@ -21,7 +21,8 @@ function assert(cond: boolean, msg: string) {
   }
 }
 
-const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, stdio: "pipe" });
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync("git", args, { cwd, env: gitTestEnv(), stdio: "pipe" });
 const PREFIX = "git state (at report time):";
 
 function mkRepo(withCommit = true): string {
@@ -77,7 +78,13 @@ function mkRepo(withCommit = true): string {
   git(bare, "init", "-q", "--bare");
   const dir = mkRepo();
   git(dir, "remote", "add", "origin", bare);
+  git(dir, "branch", "-M", "feature/same-name");
   git(dir, "push", "-q", "-u", "origin", "HEAD");
+  const pushed = await gitStateLine(dir);
+  assert(
+    pushed.includes(`pushed to ${JSON.stringify("origin/feature/same-name")}`),
+    `same-name remote equal to HEAD reads pushed (got: ${pushed})`,
+  );
   git(
     dir,
     "-c",
@@ -92,14 +99,174 @@ function mkRepo(withCommit = true): string {
   );
   const line = await gitStateLine(dir);
   assert(
-    line.includes("1 commit(s) ahead of upstream"),
-    `ahead of upstream counted (got: ${line})`,
+    line.includes(`1 commit(s) not on ${JSON.stringify("origin/feature/same-name")}`),
+    `own remote ref counted (got: ${line})`,
+  );
+  const junk: GitRunner = async (args, cwd, signal) =>
+    args[0] === "rev-parse" && args.includes("refs/remotes/origin/feature/same-name")
+      ? "junk\n"
+      : runGit(args, cwd, signal);
+  assert(
+    (await gitStateLine(dir, junk)) === `${PREFIX} unverified (git error)`,
+    "junk own-ref probe → unverified (git error)",
   );
 }
 
-// 4. no upstream, local-only commit
+// 3b. a feature branch tracking another branch must be judged against its own remote ref
+{
+  const bare = trackedTempDir("git-state-bare-");
+  git(bare, "init", "-q", "--bare");
+  const dir = mkRepo();
+  git(dir, "remote", "add", "origin", bare);
+  git(dir, "branch", "-M", "main");
+  git(dir, "push", "-q", "-u", "origin", "main");
+  git(dir, "checkout", "-q", "-b", "feature/issue-2417-x", "origin/main");
+  git(dir, "config", "branch.feature/issue-2417-x.remote", "origin");
+  git(dir, "config", "branch.feature/issue-2417-x.merge", "refs/heads/main");
+  const ownRef = "origin/feature/issue-2417-x";
+  const upstreamRef = "origin/main";
+  const atMain = await gitStateLine(dir);
+  assert(
+    atMain.includes(`0 commit(s) not on ${JSON.stringify(ownRef)}`),
+    `zero-ahead mismatched upstream still names own ref (got: ${atMain})`,
+  );
+  assert(
+    atMain.includes(
+      `upstream is ${JSON.stringify(upstreamRef)}, not ${JSON.stringify(ownRef)}`,
+    ),
+    `zero-ahead mismatch named (got: ${atMain})`,
+  );
+  assert(!atMain.includes("up to date with upstream"), "zero-ahead mismatch never reads up to date");
+  assert(Buffer.byteLength(atMain) <= 300, "mismatch clause survives the long-name budget");
+  git(
+    dir,
+    "-c",
+    "user.email=t@t",
+    "-c",
+    "user.name=t",
+    "commit",
+    "-q",
+    "--allow-empty",
+    "-m",
+    "local",
+  );
+  const line = await gitStateLine(dir);
+  assert(
+    line.includes(`1 commit(s) not on ${JSON.stringify(ownRef)}`),
+    `own remote ref counted (got: ${line})`,
+  );
+  assert(
+    line.includes(
+      `upstream is ${JSON.stringify(upstreamRef)}, not ${JSON.stringify(ownRef)}`,
+    ),
+    `mismatched upstream named (got: ${line})`,
+  );
+  assert(!line.includes("up to date with upstream"), "wrong upstream never reads up to date");
+  for (let i = 0; i < 7; i++) {
+    writeFileSync(join(dir, `${"a".repeat(80)}${i}.txt`), "x");
+  }
+  const budgetLine = await gitStateLine(dir);
+  assert(
+    budgetLine.includes(`1 commit(s) not on ${JSON.stringify(ownRef)}`),
+    `long-name budget keeps the unpushed clause (got: ${budgetLine})`,
+  );
+  assert(
+    budgetLine.includes(
+      `upstream is ${JSON.stringify(upstreamRef)}, not ${JSON.stringify(ownRef)}`,
+    ),
+    `long-name budget keeps the mismatch (got: ${budgetLine})`,
+  );
+  assert(!budgetLine.includes("up to date with upstream"), "long-name mismatch never reads up to date");
+  assert(Buffer.byteLength(budgetLine) <= 300, "long-name mismatch stays within 300 bytes");
+}
+
+// 3c. a non-origin upstream selects that remote's own-name ref
+{
+  const bare = trackedTempDir("git-state-bare-");
+  git(bare, "init", "-q", "--bare");
+  const dir = mkRepo();
+  git(dir, "remote", "add", "up2", bare);
+  git(dir, "branch", "-M", "main");
+  git(dir, "push", "-q", "-u", "up2", "main");
+  git(dir, "checkout", "-q", "-b", "feature/up2", "up2/main");
+  git(dir, "config", "branch.feature/up2.remote", "up2");
+  git(dir, "config", "branch.feature/up2.merge", "refs/heads/main");
+  const line = await gitStateLine(dir);
+  assert(
+    line.includes(`0 commit(s) not on ${JSON.stringify("up2/feature/up2")}`),
+    `non-origin own ref counted (got: ${line})`,
+  );
+  assert(line.includes(JSON.stringify("up2/main")), `non-origin upstream named (got: ${line})`);
+  assert(
+    !line.includes("not on any remote"),
+    `remote branch never says no remote (got: ${line})`,
+  );
+}
+
+// 3d. a remote without the branch's own ref is not a no-remote repository
+{
+  const bare = trackedTempDir("git-state-bare-");
+  git(bare, "init", "-q", "--bare");
+  const dir = mkRepo();
+  git(dir, "branch", "-M", "feature/no-upstream");
+  git(dir, "remote", "add", "origin", bare);
+  const line = await gitStateLine(dir);
+  assert(
+    line.includes(`1 commit(s) not on ${JSON.stringify("origin/feature/no-upstream")}`),
+    `missing own ref uses the configured remote (got: ${line})`,
+  );
+  assert(
+    !line.includes("not on any remote"),
+    `remote branch never says no remote (got: ${line})`,
+  );
+}
+
+// 3e. detached HEAD retains the legacy fallback
 {
   const dir = mkRepo();
+  git(dir, "checkout", "-q", "--detach");
+  const line = await gitStateLine(dir);
+  assert(
+    line.includes("no upstream, 1 commit(s) not on any remote"),
+    `detached HEAD fallback (got: ${line})`,
+  );
+}
+
+// 3f. a local branch with the same short name must not shadow the remote ref
+{
+  const bare = trackedTempDir("git-state-bare-");
+  git(bare, "init", "-q", "--bare");
+  const dir = mkRepo();
+  git(dir, "remote", "add", "origin", bare);
+  git(dir, "branch", "-M", "feature/shadow");
+  git(dir, "push", "-q", "-u", "origin", "HEAD");
+  git(
+    dir,
+    "-c",
+    "user.email=t@t",
+    "-c",
+    "user.name=t",
+    "commit",
+    "-q",
+    "--allow-empty",
+    "-m",
+    "local",
+  );
+  git(dir, "branch", "origin/feature/shadow", "HEAD");
+  const line = await gitStateLine(dir);
+  assert(
+    line.includes(`1 commit(s) not on ${JSON.stringify("origin/feature/shadow")}`),
+    `local shadow does not replace remote count (got: ${line})`,
+  );
+  assert(!line.includes("pushed to"), `local shadow cannot read as pushed (got: ${line})`);
+  assert(!line.includes("remotes/"), `upstream uses a stable full ref (got: ${line})`);
+}
+
+// 4. no upstream, local-only commit (a dangling remote config is still no remote)
+{
+  const dir = mkRepo();
+  git(dir, "branch", "-M", "feature/no-remote");
+  git(dir, "config", "branch.feature/no-remote.remote", "origin");
   const line = await gitStateLine(dir);
   assert(
     line.includes("no upstream, 1 commit(s) not on any remote"),
@@ -226,15 +393,26 @@ for (const r of ["explore", "code-review-specialist", "adversarial-developer", "
 // 12. a garbage count from git is unverified, never zero
 {
   const top = realpathSync(mkRepo());
+  let sawGarbageCount = false;
   const garbage: GitRunner = async (args) => {
     if (args.includes("--show-toplevel")) return `${top}\n`;
-    if (args.includes("rev-list")) return "2x\n";
+    if (args.includes("rev-list")) {
+      sawGarbageCount = true;
+      return "2x\n";
+    }
+    if (args[0] === "rev-parse" && args.includes("--abbrev-ref")) return "feature/garbage\n";
+    if (args[0] === "rev-parse" && args.includes("--symbolic-full-name")) {
+      return "refs/remotes/origin/main\n";
+    }
+    if (args[0] === "rev-parse") return `${"0".repeat(40)}\n`;
+    if (args[0] === "remote" || args[0] === "config") return "origin\n";
     return "";
   };
   assert(
     (await gitStateLine(top, garbage)) === `${PREFIX} unverified (git error)`,
     "garbage count → unverified (git error)",
   );
+  assert(sawGarbageCount, "garbage count fixture reaches rev-list");
 }
 
 // 13. the deadline aborts the git call still running, and no later call starts
