@@ -29,6 +29,8 @@ export interface TicketReviewDeliveredOptions {
   issueBody?: string;
   criteria: string;
   review: (request: TicketReviewRequest) => Promise<TicketReviewRoundResult>;
+  /** The run's kill signal, forwarded to every reviewer request. */
+  signal?: AbortSignal;
   diff: () => Promise<string>;
   fix: (prompt: string) => Promise<{ head: string; verify: DirectVerify }>;
   room: () => number;
@@ -101,6 +103,7 @@ export async function reviewDelivered(
         criteria: o.criteria,
         context: contextOf(o, n, first),
         ...(childBoundMs === undefined ? {} : { childBoundMs }),
+        ...(o.signal === undefined ? {} : { signal: o.signal }),
       });
       rows.push(...(result.rows ?? []));
       const why = whyOf(result.why);
@@ -203,6 +206,7 @@ export interface TicketReviewDirectOptions {
   issueBody?: string;
   spec: PiSpec;
   review: TicketReviewDeliveredOptions["review"];
+  signal?: AbortSignal;
   room: () => number;
   exec: BuildExec;
   wt: string;
@@ -231,6 +235,7 @@ export async function reviewDirect(o: TicketReviewDirectOptions): Promise<{
     ...(o.issueBody === undefined ? {} : { issueBody: o.issueBody }),
     criteria: criteriaBlock(o.spec),
     review: o.review,
+    ...(o.signal === undefined ? {} : { signal: o.signal }),
     room: o.room,
     diff: () =>
       o

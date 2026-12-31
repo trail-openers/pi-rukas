@@ -18,6 +18,7 @@
  * ignorance of the paths: this is a guardrail against a session copying, not a security boundary.
  */
 import path from "node:path";
+import { execWithSignal } from "./exec-cancel.ts";
 import {
   type AttemptSnapshot,
   differingPaths,
@@ -38,6 +39,7 @@ import {
   splitChanged,
   steersChecks,
 } from "./lean-direct-attempts.ts";
+import { DIRECT_FELL_KILLED, combinedSignal, directKilled } from "./lean-direct-cancel.ts";
 import { directSourceRoots, directTestFileProblem } from "./lean-direct-fold.ts";
 import { directGateReserveMs } from "./lean-direct-gate-wall.ts";
 import { protectedPromptBlock } from "./lean-direct-prompt.ts";
@@ -183,6 +185,7 @@ export async function runAttempts(
   const numbers = Array.from({ length: ATTEMPT_COUNT }, (_, i) => i + 1);
   const cross = tree("cross");
   const rows: DispatchUsageRow[] = [];
+  const exec = execWithSignal(deps.exec, ctx.signal);
   // The protected paths the commit's fold took back (#3269), said on either verdict.
   let takenBack: string[] = [];
   const takenBackField = () => (takenBack.length === 0 ? {} : { takenBack });
@@ -193,6 +196,7 @@ export async function runAttempts(
     ...(rows.length === 0 ? {} : { dispatches: rows }),
     ...(attempts === undefined ? {} : { attempts }),
   });
+  if (directKilled(ctx.signal)) return fell(DIRECT_FELL_KILLED);
   try {
     const roots = await directSourceRoots(deps.exec, wt, headBefore, cfg.verify);
     const runs = runnableTest(cfg.verify);
@@ -227,7 +231,11 @@ export async function runAttempts(
           return none;
         }
         if (!opened) return none;
+        if (directKilled(ctx.signal)) return none;
         const fence = directWriteFence(dir, ctx.repoRoot, ctx.issue);
+        const budget = deps.arm(cfg.buildRow);
+        if (directKilled(ctx.signal)) return none;
+        const signal = combinedSignal(ctx.signal, budget.opts.signal);
         const result = await deps
           .dispatch(
             {
@@ -244,7 +252,8 @@ export async function runAttempts(
             },
             {
               writeFence: { ...fence, scratch: `${fence.scratch}-attempt-${String(n)}` },
-              ...deps.arm(cfg.buildRow).opts,
+              ...budget.opts,
+              ...(signal === undefined ? {} : { signal }),
               extraArgs: ["--no-skills"],
             },
           )
@@ -257,6 +266,7 @@ export async function runAttempts(
         if (result === undefined) return none;
         const row = dispatchUsageRow(result);
         rows.push(row);
+        if (directKilled(ctx.signal)) return { ...none, tokens: row.usage.output };
         const found = await changedSet(deps.exec, dir, base).catch((err: unknown) => {
           trace(
             `lean/direct attempts: attempt ${String(n)} paths could not be read: ${errorMessage(err)}`,
@@ -286,10 +296,11 @@ export async function runAttempts(
         return { ...none, ...split, snapshot, tokens: row.usage.output, ran };
       }),
     );
+    if (directKilled(ctx.signal)) return fell(DIRECT_FELL_KILLED);
 
     // The cross-check: every cell gets a fresh clone, so no earlier cell's bytes or outputs remain.
     const cell = async (tests: Attempt, change?: Attempt): Promise<Cell> => {
-      if (template === undefined || crossStopped) return "error";
+      if (directKilled(ctx.signal) || template === undefined || crossStopped) return "error";
       const where =
         change === undefined ? "base" : `attempt ${String(tests.n)} on attempt ${String(change.n)}`;
       try {
@@ -349,6 +360,7 @@ export async function runAttempts(
         if (b.ran && b.n !== a.n && b.other.length > 0) seen.on[b.n] = await cell(a, b);
       }
     }
+    if (directKilled(ctx.signal)) return fell(DIRECT_FELL_KILLED);
     const judged = judgeAttempts(observed);
     const record: AttemptsRecord = {
       rows: judged.rows,
@@ -369,17 +381,22 @@ export async function runAttempts(
     // The pick becomes the run's commit, through the fold every other build goes through. Reset
     // first: an interrupted visit may have preserved files that are not part of this pick.
     const wanted = [...pick.other, ...pick.tests];
+    if (directKilled(ctx.signal)) return fell(DIRECT_FELL_KILLED, record);
     try {
-      await resetWorktreeToBase(deps.exec, wt, headBefore, ctx.run.branch);
+      await resetWorktreeToBase(exec, wt, headBefore, ctx.run.branch);
+      if (directKilled(ctx.signal)) return fell(DIRECT_FELL_KILLED, record);
       lay(pick.snapshot, wt, wanted);
+      if (directKilled(ctx.signal)) return fell(DIRECT_FELL_KILLED, record);
     } catch (err) {
       trace(`lean/direct attempts: the pick could not be laid after reset (${errorMessage(err)})`);
       record.differing = wanted.length;
       if (wanted.length > 0) record.differs = recordPaths(wanted);
       return fell(DIRECT_FELL_NO_HEAD, record);
     }
+    if (directKilled(ctx.signal)) return fell(DIRECT_FELL_KILLED, record);
     const fold = await normaliseBuild({
       exec: deps.exec,
+      ...(ctx.signal === undefined ? {} : { signal: ctx.signal }),
       wt,
       repoRoot: ctx.repoRoot,
       branch: ctx.run.branch,
@@ -392,6 +409,7 @@ export async function runAttempts(
       trace(`lean/direct attempts: the fold refused the pick (${(err as Error).message})`);
       return undefined;
     });
+    if (directKilled(ctx.signal)) return fell(DIRECT_FELL_KILLED, record);
     if (fold === undefined) {
       record.differing = wanted.length;
       if (wanted.length > 0) record.differs = recordPaths(wanted);
@@ -430,6 +448,7 @@ export async function runAttempts(
         reason: recordWhy(`the gate could not run (${(err as Error).message})`),
       };
     }
+    if (directKilled(ctx.signal)) return fell(DIRECT_FELL_KILLED, record);
     return {
       kind: "delivered",
       head,

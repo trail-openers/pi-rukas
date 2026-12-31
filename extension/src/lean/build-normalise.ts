@@ -30,6 +30,7 @@
  */
 import { chmodSync, rmSync } from "node:fs";
 import path from "node:path";
+import { execWithSignal } from "../exec-cancel.ts";
 import { provisionWorktree } from "../lean-project-provision.ts";
 import { entryAt } from "./build-capture.ts";
 import { BuildInfraError } from "./build-errors.ts";
@@ -141,8 +142,13 @@ export async function normaliseBuild(opts: {
    * reported as leaked: both arms below ask the same predicate.
    */
   protected?: readonly string[];
+  /** Cancel the fold's git calls when the run is killed. */
+  signal?: AbortSignal;
 }): Promise<NormaliseReport> {
-  const { exec, wt, repoRoot, branch, headBefore, frozen } = opts;
+  const { wt, repoRoot, branch, headBefore, frozen } = opts;
+  const exec = execWithSignal(opts.exec, opts.signal);
+  const checkSignal = (): void => opts.signal?.throwIfAborted();
+  checkSignal();
 
   const isProtected = foldProtectedPredicate(opts.protected);
 
@@ -151,9 +157,11 @@ export async function normaliseBuild(opts: {
     throw new BuildInfraError(
       `the developer moved HEAD away from ${headBefore} — refusing to fold its commits`,
     );
+  const changed = await changedSet(exec, wt, headBefore);
+  checkSignal();
   const { captured, report } = classify(
     wt,
-    await changedSet(exec, wt, headBefore),
+    changed,
     frozen,
     opts.budget ?? new CaptureBudget(),
     isProtected,
@@ -167,6 +175,7 @@ export async function normaliseBuild(opts: {
     // What the reset's submodule pass could not supply is kept on the report: a fold that
     // restored a tree with no submodule in it is a fold whose commit cannot be reproduced.
     submoduleNotes = await resetWorktreeToBase(exec, wt, headBefore, branch);
+    checkSignal();
     report.submodules = submoduleNoteClause(submoduleNotes);
   } catch (err) {
     throw new BuildInfraError(
@@ -175,6 +184,7 @@ export async function normaliseBuild(opts: {
   }
   try {
     await provisionWorktree(exec, repoRoot, wt);
+    checkSignal();
   } catch (err) {
     throw new BuildInfraError(
       `could not re-provision the worktree after the reset: ${(err as Error).message}`,
@@ -194,6 +204,7 @@ export async function normaliseBuild(opts: {
     }
     payload.set(rel, one.bytes);
   }
+  checkSignal();
   try {
     writeCaptured(wt, payload);
   } catch (err) {
@@ -204,6 +215,7 @@ export async function normaliseBuild(opts: {
   }
   const applied: string[] = [];
   for (const rel of report.deleted) {
+    checkSignal();
     const now = entryAt(wt, rel);
     if (now.kind === "other") {
       report.removed.push({ path: rel, why: now.why });
@@ -241,12 +253,14 @@ export async function normaliseBuild(opts: {
   // 7. One commit, the pathspec named on both the add and the commit: the commit holds these paths
   //    and no other, whatever else the index or tree holds.
   const paths = [...captured.keys(), ...deletions];
+  checkSignal();
   await must(
     exec,
     wt,
     ["--literal-pathspecs", "add", "--", ...paths],
     "stage the developer's work",
   );
+  checkSignal();
   await must(
     exec,
     wt,
@@ -262,6 +276,7 @@ export async function normaliseBuild(opts: {
   );
 
   await verifyCommit(exec, wt, headBefore, headBefore, frozen, report, isProtected);
+  checkSignal();
   return report;
 }
 

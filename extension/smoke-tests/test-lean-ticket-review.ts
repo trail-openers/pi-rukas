@@ -114,6 +114,7 @@ function options(
   let fixes = 0;
   let gates = 0;
   let folds = 0;
+  const controller = new AbortController();
   const exec: BuildExec = async () => ({ stdout: "diff" });
   const result = await reviewDirect({
     issue: 7,
@@ -128,6 +129,7 @@ function options(
         ? { complete: true, findings: [finding] }
         : { complete: true, findings: [] };
     },
+    signal: controller.signal,
     room: () => 100_000,
     exec,
     wt: "/tmp/worktree",
@@ -153,8 +155,9 @@ function options(
     requests.length === 2 &&
       requests[1]?.head === NEXT &&
       requests[1]?.context.includes(finding) &&
-      requests[1]?.context.includes("correction included"),
-    "(fix) round two sees the new head and round-one findings",
+      requests[1]?.context.includes("correction included") &&
+    requests.every((request) => request.signal === controller.signal),
+    "(fix) round two sees the new head, findings and the run's kill signal",
   );
   assert(
     result.record.rounds === 2 && result.record.complete && result.record.left.length === 0,

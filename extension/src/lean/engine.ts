@@ -64,6 +64,8 @@ export interface HandlerCtx {
   stepKey: string;
   /** The injected clock. The only way a handler sees time. */
   now: () => number;
+  /** The caller's kill signal, so a handler can stop starting work after the engine cuts it off. */
+  signal?: AbortSignal;
   /**
    * Save fields the step owns onto its own write-ahead entry before it decides, so a crash
    * mid-step leaves them for the re-run; the decided outcome carries them too. Throws on a
@@ -100,7 +102,8 @@ export interface RunLeanOpts {
    * The caller's kill (`start_lean_driver`'s job signal). Once aborted, the next step boundary
    * stops the run as the deadline does — handed-back, reporting steps exempt — and a step
    * already running gets {@link KILL_ESCALATION_GRACE_MS} to answer it: past that the step is
-   * cut and the run stops the same way, so a kill is a bound and not a request.
+   * cut and the run stops the same way. The signal also lets a handler stop starting work; the
+   * engine still bounds the wait rather than waiting for the handler to answer.
    */
   signal?: AbortSignal;
   /**
@@ -255,6 +258,7 @@ async function settle(
         steps: run.steps,
         stepKey: key,
         now,
+        signal: opts.signal,
         noteProgress,
       },
       opts.signal,

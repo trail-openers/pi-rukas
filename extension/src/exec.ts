@@ -27,6 +27,7 @@
 
 import { exec, execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
+import { execAbortError } from "./exec-cancel.ts";
 import { attachStdinErrorGuard } from "./stdin-guard.ts";
 
 const execShell = promisify(exec);
@@ -46,6 +47,8 @@ export interface ExecOpts {
    * the driver's network git calls (work-driver-net-git.ts).
    */
   killGroup?: boolean;
+  /** Cancel the command and its process group when the caller's run is killed. */
+  signal?: AbortSignal;
   /**
    * How stdout is decoded. The default `utf8` is for text. `latin1` maps every
    * byte to one character, so `Buffer.from(stdout, "latin1")` returns the
@@ -81,10 +84,11 @@ function execGroup(cmd: string, argv: string[] | undefined, opts: ExecOpts): Pro
     // alone on the overflow path let every consumer read a chatty run as a
     // hung one — the checkpoint's typecheck classifier is such a consumer
     // (finding 3), and `isTimedOutKill` is the shared reader.
-    const groupKillError = (message: string, streamOverflowed?: string) =>
+    const groupKillError = (message: string, streamOverflowed?: string, aborted = false) =>
       Object.assign(new Error(message), {
         killed: true,
-        timedOutKill: streamOverflowed === undefined,
+        timedOutKill: !aborted && streamOverflowed === undefined,
+        ...(aborted ? { aborted: true } : {}),
         ...(streamOverflowed === undefined ? {} : { overflow: streamOverflowed }),
         signal: "SIGKILL",
         code: null,
@@ -99,13 +103,23 @@ function execGroup(cmd: string, argv: string[] | undefined, opts: ExecOpts): Pro
         // group already gone
       }
     };
+    let onAbort: (() => void) | undefined;
     const finish = (settle: () => void) => {
       if (done) return;
       done = true;
       if (timer !== undefined) clearTimeout(timer);
+      if (onAbort !== undefined) opts.signal?.removeEventListener("abort", onAbort);
       settle();
     };
-    if (opts.timeout !== undefined) {
+    onAbort = () => {
+      killGroup();
+      finish(() => reject(groupKillError(`command aborted: ${cmd}`, undefined, true)));
+    };
+    if (opts.signal !== undefined) {
+      if (opts.signal.aborted) onAbort();
+      else opts.signal.addEventListener("abort", onAbort, { once: true });
+    }
+    if (!done && opts.timeout !== undefined) {
       timer = setTimeout(() => {
         killGroup();
         finish(() =>
@@ -147,7 +161,8 @@ function execGroup(cmd: string, argv: string[] | undefined, opts: ExecOpts): Pro
 
 /** The shared executor. The argv form never reaches a shell, so `opts.shell` is not forwarded to it. */
 export function execp(cmd: string, opts: ExecOpts = {}): Promise<ExecResult> {
-  if (opts.killGroup) return execGroup(cmd, opts.argv, opts);
+  if (opts.signal?.aborted) return Promise.reject(execAbortError());
+  if (opts.killGroup || opts.signal !== undefined) return execGroup(cmd, opts.argv, opts);
   const { cwd, timeout, maxBuffer, env, shell } = opts;
   const encoding = opts.stdoutEncoding ?? "utf8";
   if (opts.argv) {
