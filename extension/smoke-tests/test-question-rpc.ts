@@ -19,12 +19,16 @@ function assert(cond: boolean, msg: string) {
   }
 }
 
-// biome-ignore lint/suspicious/noExplicitAny: minimal stub; only registerTool is used
+// biome-ignore lint/suspicious/noExplicitAny: minimal stub; only registration is used
 const tools: any[] = [];
+const eventHandlers = new Map<string, () => void>();
 const fakePi = {
   // biome-ignore lint/suspicious/noExplicitAny: minimal stub
   registerTool(def: any) {
     tools.push(def);
+  },
+  on(event: string, handler: () => void) {
+    eventHandlers.set(event, handler);
   },
   // biome-ignore lint/suspicious/noExplicitAny: minimal stub
 } as any;
@@ -52,11 +56,35 @@ assert(
     ]),
   "rpc: every option carries its description, empty when it has none",
 );
+assert(rpc.content[0].text.includes("End your turn"), "rpc: the agent is told to end its turn");
+
+const second = await tool.execute(
+  "call-1b",
+  { question: "Which branch?", options: [] },
+  undefined,
+  undefined,
+  { mode: "rpc" },
+);
 assert(
-  rpc.content[0].text.includes("End your turn"),
-  "rpc: the agent is told to end its turn",
+  second.content[0].text.includes("first question is still open"),
+  "rpc: a second call in one run is rejected while the first question is open",
+);
+assert(second.details?.deferred !== true, "rpc: the rejected call does not open another question");
+assert(second.details === undefined, "rpc: the rejected call carries no question details");
+const stillOpen = await tool.execute(
+  "call-1c",
+  { question: "Which branch?", options: [] },
+  undefined,
+  undefined,
+  { mode: "rpc" },
+);
+assert(
+  stillOpen.content[0].text.includes("first question is still open"),
+  "rpc: rejecting a call leaves the first question open",
 );
 
+// A new agent run may ask its own question.
+eventHandlers.get("agent_start")?.();
 const none = await tool.execute(
   "call-2",
   { question: "Which branch?", options: [] },
