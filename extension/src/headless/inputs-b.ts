@@ -16,6 +16,7 @@
  */
 
 import { SHUTDOWN_SETTLE_MS } from "../pending-jobs-signal.ts";
+import { PLAN_STRAGGLER_GRACE_DEFAULT_MS } from "../plan-straggler.ts";
 import {
   type HostInput,
   LENS_MEMBERS,
@@ -242,6 +243,7 @@ export const HEADLESS_INPUTS_B: readonly HostInput[] = [
   int("PLAN_ISSUE", null),
   flag("PLAN_QUALITY", true),
   dir("PLAN_SESSION_DIR", null, "cycle"),
+  ms("PLAN_STRAGGLER_GRACE_MS", PLAN_STRAGGLER_GRACE_DEFAULT_MS),
   // #1854 — the ONLY channel by which `start_plan_driver`'s `targetRepository` may
   // be satisfied by a checkout outside the session's own clone and its registered
   // worktrees. Each listed directory still has to prove (by its `origin` URL) that it

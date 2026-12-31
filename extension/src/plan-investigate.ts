@@ -23,9 +23,10 @@ import path from "node:path";
 import type { DispatchHost } from "./async-jobs-lifecycle.ts";
 import type { dispatchCore } from "./dispatch.ts";
 import { SRC_DIR } from "./extension-dir.ts";
+import { cutAngleFinding, findingFromDispatch } from "./plan-angle-finding.ts";
 import { DESCRIPTOR_DATA_FRAMING, anglePromptsFor } from "./plan-angles.ts";
 import type { AngleFindings, MechanicalInventory, PlanItemKind } from "./plan-draft.ts";
-import { extractPlanItems, renderPriorContext } from "./plan-draft.ts";
+import { renderPriorContext } from "./plan-draft.ts";
 import {
   type KnownIssue,
   type PlanIssueState,
@@ -35,9 +36,15 @@ import {
   relatedExcludingSource,
 } from "./plan-duplicate-self.ts";
 import { traceDuplicateRisk } from "./plan-duplicate-trace.ts";
-import { angleFailure, killedAtDispatchBound } from "./plan-findings.ts";
 import { applyNeverClaimFilter } from "./plan-never-claim.ts";
 import { forbiddenPhrasesBlock } from "./plan-prior-context.ts";
+import {
+  PLAN_STRAGGLER_EXTENSION_MS,
+  PLAN_STRAGGLER_GRACE_DEFAULT_MS,
+  planStragglerGraceSetting,
+  runAngleBarrier,
+} from "./plan-straggler.ts";
+import type { StragglerOptions } from "./plan-straggler.ts";
 import type { PlanType } from "./plan-types.ts";
 import { reporterPathFromArgs, statReporterPath } from "./reporter-preflight.ts";
 import { trace, traceWarn } from "./trace.ts";
@@ -87,7 +94,15 @@ export const PLAN_MARKER_CHILD_ARGS: string[] = ["--no-skills"];
 // #2703 — the angle's failure ladder (and its literals) live in the leaf that
 // owns the angle's record, `plan-findings.ts`; re-exported so the driver and the
 // render sites keep naming this module for the degraded wording.
-export { PLAN_DEGRADED_FAILURE, PLAN_KILLED_FAILURE } from "./plan-findings.ts";
+export {
+  PLAN_CUT_SHORT_FAILURE,
+  PLAN_DEGRADED_FAILURE,
+  PLAN_KILLED_FAILURE,
+} from "./plan-findings.ts";
+export {
+  PLAN_STRAGGLER_GRACE_DEFAULT_MS,
+  planStragglerGraceMs,
+} from "./plan-straggler.ts";
 
 export interface DuplicateRisk {
   /** The four levels the risk child's marker admits; the parser's own default is `medium`. */
@@ -256,6 +271,8 @@ export async function runInvestigation(
      * caller with no job to abort).
      */
     signal?: AbortSignal;
+    /** Test/caller override for the grace clock; production reads the env per call. */
+    straggler?: StragglerOptions;
   },
 ): Promise<InvestigationResult> {
   const { type, descriptor, repoRoot, inv, priorContext, codeIdentifiers } = args;
@@ -356,6 +373,7 @@ export async function runInvestigation(
           timeoutMs: PLAN_DISPATCH_TIMEOUT_MS,
           ...(args.signal ? { signal: args.signal } : {}),
           extraArgs: PLAN_MARKER_CHILD_ARGS,
+          processGroup: true,
         },
       );
 
@@ -363,66 +381,46 @@ export async function runInvestigation(
   // report_plan_item tool) so the driver reads structured items from
   // result.toolUses instead of line-splitting prose. The duplicate-risk
   // child and the gap-gate child do NOT get the reporter — they return a
-  // single marker-line reply, not a list of items.
-  const anglesPromise = Promise.all(
-    angles.map((a) =>
-      dispatch(
-        pi,
-        { role: "explore", prompt: a.prompt, cwd: repoRoot },
-        {
-          label: `plan-${a.name}`.slice(0, 24),
-          timeoutMs: PLAN_DISPATCH_TIMEOUT_MS,
-          ...(args.signal ? { signal: args.signal } : {}),
-          extraArgs: PLAN_EXTRA_ARGS,
-        },
-      ).then((r) => {
-        const toolUses = r.toolUses; // #633: DispatchResult declares toolUses: unknown[] (non-optional)
-        const items = extractPlanItems(toolUses, a.name);
-        // #893 — raw count of report_plan_item toolUses (schema-valid or not),
-        // distinct from the post-extraction count. Zero raw calls means the
-        // child never called the reporter at all (possibly never loaded);
-        // >0 with zero valid items means the calls were schema-invalid.
-        const rawCalls = toolUses.filter(
-          (tu) =>
-            !!tu && typeof tu === "object" && (tu as { name?: string }).name === "report_plan_item",
-        ).length;
-        // Structured-first (D8, fail-closed, #2703): an angle is "ok" only when
-        // the dispatch succeeded AND it DELIVERED at least one schema-valid
-        // item. The verdict used to key on `toolUses.length > 0` — the RAW call
-        // count — so a child that fired reporter calls that all failed the
-        // schema rode the dispatch's own `ok` into an ok:true finding with zero
-        // items, and the one arm below that could name it never ran. Raw-call
-        // presence is a diagnostic (it separates "reporter missing" from "child
-        // was dumb"), never a verdict.
-        const ok = r.ok && !r.errorStop && items.length > 0;
-        // Disclosure (vipune fixture run, C3/C5): a failed angle used to
-        // vanish silently from the drafted body and the result. The failure
-        // reason travels on the finding so both render sites can show the
-        // hole (a timed-out child exits 143 under the timeout above). The
-        // ladder itself is `angleFailure` in plan-findings.ts.
-        // A kill is not a delivery judgement (#2703 AC2): the child's zero item
-        // count is an artefact of the kill, so the delivery group — which would
-        // record `delivered: false` — is written on the degraded shape only.
-        // Computed ONCE and handed to the ladder too, so the wording and the
-        // marker cannot drift apart (`killedAtDispatchBound`, plan-findings.ts).
-        const killedAtBound = killedAtDispatchBound(r);
-        const failure = angleFailure(r, { ok, rawCalls, killedAtBound });
-        return {
-          name: a.name,
-          ok,
-          text: r.text,
-          toolUses: items,
-          failure,
-          // The delivery group is written on the degraded shape only (AC4):
-          // an ok angle — and every other failure shape — keeps the pre-#2703
-          // two-field-plus-failure bytes, so an old cache entry stays a hit.
-          ...(ok || killedAtBound || rawCalls === 0 ? {} : { delivered: false as const }),
-        };
-      }),
-    ),
+  // single marker-line reply, not a list of items. The grace clock and cut
+  // routing live in plan-straggler.ts; this module only connects the dispatch
+  // seam and turns each settled outcome into a finding.
+  const graceSetting = args.straggler?.graceMs ?? planStragglerGraceSetting();
+  const graceMs = graceSetting === "off" ? undefined : graceSetting;
+  const extensionMs =
+    args.straggler?.extensionMs ??
+    (graceMs === PLAN_STRAGGLER_GRACE_DEFAULT_MS ? PLAN_STRAGGLER_EXTENSION_MS : 0);
+  const barrier = await runAngleBarrier(
+    duplicatePromise,
+    angles.map((a) => ({
+      name: a.name,
+      run: (signal: AbortSignal) =>
+        dispatch(
+          pi,
+          { role: "explore", prompt: a.prompt, cwd: repoRoot },
+          {
+            label: `plan-${a.name}`.slice(0, 24),
+            timeoutMs: PLAN_DISPATCH_TIMEOUT_MS,
+            signal: args.signal ? AbortSignal.any([signal, args.signal]) : signal,
+            extraArgs: PLAN_EXTRA_ARGS,
+            processGroup: true,
+          },
+        ),
+    })),
+    {
+      graceMs,
+      extensionMs,
+      now: args.straggler?.now,
+      wait: args.straggler?.wait,
+    },
   );
-
-  const [dup, rawFindings] = await Promise.all([duplicatePromise, anglesPromise]);
+  const dup = barrier.duplicate;
+  const rawFindings = barrier.angles.map((outcome, index) => {
+    const angle = angles[index];
+    if (!angle) throw new Error(`plan-investigate: missing angle at index ${index}`);
+    return "cut" in outcome
+      ? cutAngleFinding(angle.name, outcome.cut)
+      : findingFromDispatch(angle.name, outcome.result);
+  });
 
   // #677 — the deterministic NEVER CLAIM post-filter, applied AFTER the
   // barrier and BEFORE the driver's all-angles-failed guard (a dropped

@@ -156,6 +156,9 @@ const isToolUse = (x: unknown): boolean =>
 const isDeliveryGroup = (x: Record<string, unknown>): boolean =>
   x.delivered === undefined || (x.delivered === false && x.ok === false);
 
+const isNonNegativeFinite = (x: unknown): boolean =>
+  x === undefined || (typeof x === "number" && Number.isFinite(x) && x >= 0);
+
 const isFinding = (x: unknown): boolean =>
   isShape(x) &&
   isStr(x.name) &&
@@ -164,6 +167,9 @@ const isFinding = (x: unknown): boolean =>
   Array.isArray(x.toolUses) &&
   x.toolUses.every(isToolUse) &&
   (x.failure === undefined || isStr(x.failure)) &&
+  isNonNegativeFinite(x.elapsedMs) &&
+  isNonNegativeFinite(x.graceMs) &&
+  isNonNegativeFinite(x.extensionMs) &&
   isDeliveryGroup(x);
 
 const isGap = (x: unknown): boolean =>

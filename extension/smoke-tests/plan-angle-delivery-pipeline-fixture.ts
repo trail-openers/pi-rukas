@@ -20,6 +20,7 @@ import type { MechanicalInventory } from "../src/plan-draft.ts";
 import { setPlanDispatch } from "../src/plan-driver.ts";
 import type { AngleFindings } from "../src/plan-findings.ts";
 import { runInvestigation } from "../src/plan-investigate.ts";
+import type { StragglerOptions } from "../src/plan-straggler.ts";
 
 export const DESC =
   "add the angle delivery verdict to the plan pipeline in extension/src/plan-investigate.ts";
@@ -30,13 +31,30 @@ export const DESC =
  * are one field each and the ladder's verdicts are observed at the barrier
  * rather than hand-built. Used by the W2 wording row and the W5 precedence rows.
  */
+export interface BarrierOptions {
+  /** Hold this angle until its per-angle signal aborts, for a grace-cut row. */
+  holdAngle?: string;
+  straggler?: StragglerOptions;
+  signal?: AbortSignal;
+}
+
 export async function barrier(
   toolUses: unknown[],
   anglePatch: Record<string, unknown> = {},
+  options: BarrierOptions = {},
 ): Promise<AngleFindings[]> {
-  const dispatch = ((_pi: unknown, spec: { role: string; prompt: string }) => {
+  const dispatch = ((_pi: unknown, spec: { role: string; prompt: string }, opts?: { signal?: AbortSignal }) => {
     const base = { ok: true, toolUses: [], ms: 1, exitCode: 0, role: "explore", text: "prose" };
     if (spec.prompt.includes("DUPLICATE RISK CHECK")) return Promise.resolve({ ...base });
+    const angle = /INVESTIGATION \(angle: ([^,]+),/.exec(spec.prompt)?.[1];
+    if (options.holdAngle === angle) {
+      return new Promise((resolve) => {
+        const finish = () =>
+          resolve({ ...base, ok: false, toolUses: [], exitCode: 137, killCause: "abort" });
+        if (opts?.signal?.aborted) finish();
+        else opts?.signal?.addEventListener("abort", finish, { once: true });
+      });
+    }
     return Promise.resolve({ ...base, ...anglePatch, toolUses });
   }) as never;
   const inv: MechanicalInventory = { memory: [], related: [], errors: [] };
@@ -48,6 +66,8 @@ export async function barrier(
     priorContext: [],
     codeIdentifiers: [],
     statFn: async () => ({}),
+    ...(options.straggler ? { straggler: options.straggler } : {}),
+    ...(options.signal ? { signal: options.signal } : {}),
   });
   return res.findings;
 }
