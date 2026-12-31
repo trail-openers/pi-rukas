@@ -142,6 +142,13 @@ for (const manifestName of readdirSync(MANIFESTS).filter((name) => name.endsWith
     }
   }
 
+  if (role === "ops") {
+    assert(
+      prompt.includes("When creating a feature branch from a remote ref, pass `--no-track` or branch from the sha."),
+      "ops: assembled prompt carries the no-track branch-creation sentence",
+    );
+  }
+
   if (role === "code-review-specialist") {
     // #1992 — the approval evidence in the role prompt is the targeted checks,
     // not "all quality gates": a diff-scoped reviewer must not sit on the
