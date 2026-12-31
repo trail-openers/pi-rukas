@@ -20,7 +20,7 @@ import {
   renderPriorContext,
 } from "../src/plan-draft.ts";
 import { planTitleAsk } from "../src/plan-title-ask.ts";
-import { planTitle } from "../src/plan-types.ts";
+import { isStubTitle, planTitle } from "../src/plan-types.ts";
 
 let exit = 0;
 function assert(cond: boolean, msg: string) {
@@ -348,6 +348,107 @@ function assert(cond: boolean, msg: string) {
   assert(
     !ctxSection.includes("[truncated]"),
     "draftSpec: no truncation marker in the filed body (full context)",
+  );
+}
+
+// The field descriptors must not survive as clipped or unclosed titles.
+{
+  const temp = planTitle(
+    "pi-rukas leaves its per-run temp directories (lean-build-*, lean",
+    "bug",
+  );
+  assert(
+    temp === "Bug: pi-rukas leaves its per-run temp directories",
+    `unclosed parenthesis is removed with its fragment (got ${JSON.stringify(temp)})`,
+  );
+  const merge = planTitle(
+    "Every merge path in pi-rukas (the /work driver's merged step",
+    "feature",
+  );
+  assert(
+    merge === "feat: Every merge path in pi-rukas",
+    `the second clipped field descriptor is readable (got ${JSON.stringify(merge)})`,
+  );
+  const env = planTitle(
+    "With PI_ENSEMBLE_LEAN_ISSUE_PROSE=0, lean's specify, challenge and more",
+    "bug",
+  );
+  assert(
+    env === "Bug: With PI_ENSEMBLE_LEAN_ISSUE_PROSE=0, lean's specify, challenge",
+    `the 72-character cut backs off at a space and strips one connector (got ${JSON.stringify(env)})`,
+  );
+  const colon = planTitle("fix the parser: retry transient failures", "bug");
+  assert(colon === "Bug: fix the parser", `the first colon clause wins (got ${JSON.stringify(colon)})`);
+  const dash = planTitle("repair the parser -", "bug");
+  assert(dash === "Bug: repair the parser", `a dangling dash is removed (got ${JSON.stringify(dash)})`);
+}
+
+// Clauses, existing prefixes, balanced markup, and the total budget.
+{
+  const clause = planTitle(
+    "add a start_plan_driver tool for the plan pipeline; it should gate issue creation",
+    "feature",
+  );
+  assert(
+    clause === "feat: add a start_plan_driver tool for the plan pipeline",
+    `the first clause wins (got ${JSON.stringify(clause)})`,
+  );
+  const prefixed = planTitle("fix(work): the queue halts", "feature");
+  assert(
+    prefixed === "feat: the queue halts",
+    `a conventional prefix is stripped before the plan prefix is added (got ${JSON.stringify(prefixed)})`,
+  );
+  assert(
+    planTitle("fix(work)!: the queue halts", "feature") === "feat: the queue halts",
+    "a breaking conventional prefix is stripped too",
+  );
+  const doubled = planTitle("Bug: Bug: the driver leaves temp dirs", "bug");
+  assert(
+    doubled === "Bug: the driver leaves temp dirs",
+    `a leading plan prefix is never doubled (got ${JSON.stringify(doubled)})`,
+  );
+  const markup = planTitle("fix `retry` handling (with backoff)", "bug");
+  assert(
+    markup === "Bug: fix `retry` handling (with backoff)",
+    `balanced backticks and parentheses survive (got ${JSON.stringify(markup)})`,
+  );
+  const unclosed = planTitle("repair `retry helper and timeout", "bug");
+  assert(
+    unclosed === "Bug: repair",
+    `an unclosed backtick removes its fragment (got ${JSON.stringify(unclosed)})`,
+  );
+  const long = planTitle(
+    "Make report_workstream accept a planner's call when one workstream is malformed. Today one bad row refuses the whole call.",
+    "bug",
+  );
+  assert(
+    long === "Bug: Make report_workstream accept a planner's call when one workstream",
+    `a long first sentence is capped at 72 including the prefix (got ${JSON.stringify(long)})`,
+  );
+  assert(long.length <= 72 && !long.includes("…"), "the long title is bounded without an ellipsis");
+}
+
+// The shared predicate recognises every type word after prefix/punctuation trimming.
+{
+  for (const title of [
+    "Bug: Bug",
+    "feat: Feature",
+    "chore: Chore",
+    "fix: FIX!",
+    "feat: feat",
+    "spike: spike",
+    "research: Research",
+    "EPIC: epic",
+    "Bug: —bug—",
+    "fix: _fix_",
+    "Bug:",
+    "Bug: !!!",
+  ]) {
+    assert(isStubTitle(title) === true, `stub predicate refuses ${JSON.stringify(title)}`);
+  }
+  assert(
+    isStubTitle("Bug: the parser drops a row") === false,
+    "a real description is not a stub",
   );
 }
 

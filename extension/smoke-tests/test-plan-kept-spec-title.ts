@@ -33,9 +33,9 @@ import {
   writeKeptSpec,
 } from "../src/plan-kept-spec.ts";
 import { RECENT_KEPT_CLAIM_MS } from "../src/plan-kept-filing.ts";
-import { setPlanForge } from "../src/plan-filing.ts";
+import { fileIssue, setPlanForge } from "../src/plan-filing.ts";
 import { type PlanDriverInput, classifyPlanType, planTitle } from "../src/plan-types.ts";
-import { installOfflineVipuneStub } from "./plan-test-stubs.ts";
+import { FILING_ROOT, installOfflineVipuneStub } from "./plan-test-stubs.ts";
 
 installOfflineVipuneStub();
 
@@ -416,6 +416,53 @@ async function writeMarker(
     a.result?.filingFailure?.reason === "filing-in-progress",
     `regression-only: row f2-c: and the refusal is the in-flight one (got ${String(a.result?.filingFailure?.reason)})`,
   );
+}
+
+// fileIssue is the last-mile refusal, before even resolving the forge.
+{
+  const created: string[] = [];
+  let resolves = 0;
+  const forge = {
+    issueCreate: (title: string) => {
+      created.push(title);
+      return Promise.resolve({ url: "https://github.com/test/test/issues/1", number: 1 });
+    },
+  } as unknown as Forge;
+  const result = await fileIssue(
+    await FILING_ROOT,
+    "Bug: Bug",
+    "body",
+    async () => {
+      resolves++;
+      return forge;
+    },
+    {},
+    "Bug",
+  );
+  assert(result.failure?.reason === "stub-title", "a stub title gets the stub-title failure");
+  assert(
+    result.failure?.detail?.includes("Bug") === true,
+    "the refusal detail names the descriptor",
+  );
+  for (const [title, descriptor] of [
+    ["feat: Feature", "Feature"],
+    ["chore: Chore", "Chore"],
+  ] as const) {
+    const refused = await fileIssue(
+      await FILING_ROOT,
+      title,
+      "body",
+      async () => forge,
+      {},
+      descriptor,
+    );
+    assert(
+      refused.failure?.reason === "stub-title" &&
+      refused.failure.detail?.includes(descriptor) === true,
+      `${descriptor} is refused at the filing seam`,
+    );
+  }
+  assert(created.length === 0 && resolves === 0, "the refusal happens before forge resolution/create");
 }
 
 console.log(exitCode === 0 ? "\nOK" : "\nFAILURES");
