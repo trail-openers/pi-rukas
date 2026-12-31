@@ -74,6 +74,7 @@ for (const cmd of [
   "bash -c 'git push origin main'",
   'bash -c "git --config-env user.name=HOME push origin main"',
   'bash -c "git --attr-source HEAD push origin main"',
+  'bash -c "git --shallow-file .git/shallow push origin main"',
   "git --git-dir=.git stash push -u -m x && bash -c 'git --config-env user.name=HOME push origin main'",
   'sh -c "git push --force"',
   "zsh -c 'git push'",

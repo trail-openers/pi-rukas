@@ -35,6 +35,8 @@ const pushCases: [string, string][] = [
   [`git --git-dir=/w/.git --work-tree=/w ${P} origin b`, "the refused globals, attached spelling"],
   [`git --git-dir=/w/.git --attr-source HEAD ${P} origin b`, "a value-taking global after a refused global"],
   [`git --git-dir=/w/.git --config-env user.name=HOME ${P} origin b`, "a config-env global after a refused global"],
+  [`git --git-dir=/w/.git --shallow-file .git/shallow ${P} origin b`, "a shallow-file value after a refused global"],
+  [`git --git-dir=/w/.git --exec-path ${P} origin b`, "exec-path has no separate value"],
   [`git ${P} --force-with-lease origin b`, "options after the verb"],
   // The payload forms, which is where a reader that hand-walked the segments
   // instead of asking the segmenter lost the push altogether: `env -S '…'` hands

@@ -118,13 +118,28 @@ for (const spelling of [
   );
 }
 
-for (const global of ["--attr-source HEAD", "--config-env user.name=HOME"]) {
+for (const global of [
+  "--attr-source HEAD",
+  "--config-env user.name=HOME",
+  "--shallow-file .git/shallow",
+  "--exec-path",
+]) {
   const command = `git ${GIT_DIR}=X ${global} ${PUSH} origin main`;
   const problem = await ask(depsOf(command), () => Promise.reject(new Error("no git")));
   assert(
     problem !== undefined && problem.includes(GIT_DIR),
     `a real push behind ${global} still reaches the refused-flag check`,
   );
+}
+
+// Separate-value globals cannot hide a second push from the segment count.
+{
+  const shallow = `git ${PUSH} origin a && git ${GIT_DIR}=X --shallow-file .git/shallow ${PUSH} origin b`;
+  assert(pushSegmentCount(shallow, PUSH) === 2, "a shallow-file value does not hide its push");
+  const execPath = `git ${PUSH} origin a && git ${GIT_DIR}=X --exec-path ${PUSH} origin b`;
+  assert(pushSegmentCount(execPath, PUSH) === 2, "exec-path does not consume the push verb");
+  const execWords = pushCommandWords(depsOf(`git --exec-path ${PUSH} origin b`));
+  assert(gitPushArgv(execWords[0] ?? [], PUSH), "the optional-value global leaves push as the verb");
 }
 
 // A command with the refused flag AND a real repository still refuses on the

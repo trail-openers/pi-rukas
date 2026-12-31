@@ -131,8 +131,14 @@ export function segmentCwds(toolCwdValue: string, command: string): string[] {
       // operand — plus the `--git-dir`/`--work-tree` pair this guard refuses
       // rather than resolves.
       const walk = walkGitGlobals(argv);
-      if (walk.dir !== undefined && walk.dir !== "") dir = path.resolve(dir, walk.dir);
-      if (walk.refused && gitVerbAt(argv)?.verb === PUSH_VERB) {
+      const isPush = gitVerbAt(argv)?.verb === PUSH_VERB;
+      // A refused global on a non-push segment must not move the directory used
+      // for an earlier push's scan. In particular, a later stash with `-C` and
+      // `--git-dir` is not a reason to read a different repository.
+      if (walk.dir !== undefined && walk.dir !== "" && (!walk.refused || isPush)) {
+        dir = path.resolve(dir, walk.dir);
+      }
+      if (walk.refused && isPush) {
         dir = gitDirRefusal(walk.refusedFlag ?? "--git-dir");
       }
     } else if (argv.length >= 2 && path.basename(argv[0] ?? "") === "cd") {

@@ -448,6 +448,22 @@ const scanOf = (command: string, exec: ExecFn) =>
     );
   }
 
+  {
+    await commit("cwd-dirty.txt", `host = ${TERM}\n`, `chore: ${TERM} cwd`);
+    const command = `git ${PUSH} && git -C ${wtSingle} --git-dir=X stash ${PUSH} -u -m wip`;
+    const { exec, reads } = recorder();
+    const hit = await inspectAt(repo, command, { executor: exec });
+    assert(
+      hit?.verdict.kind === "denylist",
+      "a later clean stash directory cannot hide the earlier dirty push",
+    );
+    assert(
+      reads.some((read) => read.argv[0] === "log" && read.cwd === repo),
+      "the earlier push is scanned in its own directory",
+    );
+    await reset();
+  }
+
   // The same `-C` and `cd` spellings with a real push stay refused-or-scanned:
   // narrowing the trigger may not reach past the sub-verb.
   for (const command of [
