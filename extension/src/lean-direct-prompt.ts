@@ -18,7 +18,7 @@ export const DIRECT_COMPLETE_FIX_CONTRACT = [
 
 /** Tests ship with the change; only weakening them to obtain a green run is forbidden. */
 export const DIRECT_TESTS_RULE =
-  "**Tests are welcome.** Write them in the project's test directory and in its own style, and they ship with the change. Update an existing test when the issue changes what it asserts. Never delete a test, remove an assertion or skip a test to get a green run, because that blocks the change.";
+  "**Tests are welcome.** Write them in the project's test directory and in its own style, and they ship with the change. Update an existing test when the issue changes what it asserts. Never delete a test, remove an assertion or skip a test to get a green run: that can hold the change back.";
 
 /** The prompt's first line, so a harness and a test can name the child without paraphrasing it. */
 export const DIRECT_PROMPT_LEAD = "You implement this issue on your own.";

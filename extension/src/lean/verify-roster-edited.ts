@@ -17,18 +17,21 @@ import { NO_HOOKS, writeCaptured } from "./specify-reset.ts";
 import type { VerifyExec } from "./verify-types.ts";
 
 const ASSERTION_CALL =
-  /\b(?:(?:assert|expect|should)[A-Za-z0-9_]*\s*(?:\(|\.|!)|(?<![\w.])(?:check|ok|equal|fail)\s*(?:\(|\.|!)|assert\s+)/g;
+  /\b(?:(?:assert|expect|should)[A-Za-z0-9_]*\s*(?:\(|\.|!)|(?<![\w.])(?:check|ok|equal|fail)\s*(?:\(|\.|!)|\bt\.(?:Error|Fatal)f?\(|assert\s+)/g;
 const SKIP_MARKER =
-  /(?:\.skip\s*\(|\bskip\s*\(|\bxit\s*\(|\bxdescribe\s*\(|@pytest\.mark\.skip|#\[ignore\]|t\.Skip\s*\(|\.only\s*\(|\.todo\s*\()/g;
+  /(?:\.skip\s*\(|\bskip\s*\(|\bxit\s*\(|\bxdescribe\s*\(|@pytest\.mark\.(?:skip|xfail)|@Disabled\b|@Ignore\b|\bif\s*\(\s*false\s*\)|\bif False:|#\[ignore\]|t\.Skip\s*\(|\.only\s*\(|\.todo\s*\()/g;
 /** A comment after code on its line; a `//` inside an URL has no space before it. */
 const TRAILING_COMMENT = /\s(?:\/\/|\/\*|#(?!\[ignore\])).*$/;
+/** A block comment that opens at the start of a line; one inside a string or glob does not. */
+const BLOCK_COMMENT = /^[ \t]*\/\*[\s\S]*?\*\//gm;
 const COMMENT_LINE = /^\s*(?:#(?!\[ignore\])|\/\/|\/\*|\*|--)/;
 
-function countCalls(text: string, pattern: RegExp): number {
+/** Assertions outside comments: one that was commented out is gone. */
+function countAssertions(text: string): number {
   let count = 0;
-  for (const line of text.split(/\r?\n/)) {
+  for (const line of text.replace(BLOCK_COMMENT, "").split(/\r?\n/)) {
     if (COMMENT_LINE.test(line)) continue;
-    count += line.replace(TRAILING_COMMENT, "").match(pattern)?.length ?? 0;
+    count += line.replace(TRAILING_COMMENT, "").match(ASSERTION_CALL)?.length ?? 0;
   }
   return count;
 }
@@ -40,12 +43,12 @@ function countCalls(text: string, pattern: RegExp): number {
  */
 export function testWeakened(base: string, head: string | undefined): boolean {
   if (head === undefined) return true;
-  const before = countCalls(base, ASSERTION_CALL);
+  const before = countAssertions(base);
   // A style this cannot count (`pytest.raises`, `t.equal`) is not known to be whole, so it is held.
   if (before === 0) return true;
   return (
-    countCalls(head, ASSERTION_CALL) < before ||
-    countCalls(head, SKIP_MARKER) > countCalls(base, SKIP_MARKER)
+    countAssertions(head) < before ||
+    (head.match(SKIP_MARKER)?.length ?? 0) > (base.match(SKIP_MARKER)?.length ?? 0)
   );
 }
 
@@ -205,7 +208,8 @@ export async function runEditedBaseVersions(opts: {
           ok: false,
           reason: `the base version of ${rel} could not be judged: ${proof.detail}`,
         };
-      if (proof.kind !== "green" && weakened) redFiles.push(rel);
+      // A deleted file is held even when its base version still passes: nothing checks it any more.
+      if (weakened && (proof.kind !== "green" || head === undefined)) redFiles.push(rel);
     } catch {
       return { ok: false, reason: `could not write the base version of ${rel} for its run` };
     } finally {

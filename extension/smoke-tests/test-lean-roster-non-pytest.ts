@@ -40,6 +40,17 @@ const { assert, failures } = makeAssert();
     testWeakened(base, `${base}skip(\"slow\");\n`),
     "(testWeakened) an added skip marker is weakened",
   );
+  for (const [head, how] of [
+    [`if (false) {\n${base}}\n`, "an if (false) around it"],
+    [`@Disabled\n${base}`, "a @Disabled above it"],
+    [`@pytest.mark.xfail\n${base}`, "an xfail above it"],
+    [`/*\n${base}*/\n`, "a block comment around it"],
+  ] as const)
+    assert(testWeakened(base, head), `(testWeakened) ${how} is weakened`);
+  assert(
+    !testWeakened('t.Errorf("got %d, want 3", n)', 't.Errorf("got %d, want 4", n)'),
+    "(testWeakened) a changed Go expectation is not weakened",
+  );
   assert(
     !testWeakened("expect(value).toBe(old);", "expect(value).toBe(new);"),
     "(testWeakened) a changed expectation with the same assertion count is not weakened",
@@ -163,8 +174,8 @@ try {
   git(repo.dir, "commit", "-qm", "delete");
   const deleted = await run();
   assert(
-    deleted.ok && deleted.redFiles.length === 0 && !existsSync(abs),
-    `(b) a file the run deleted is run at its path and removed again (${JSON.stringify(deleted)})`,
+    deleted.ok && deleted.redFiles.includes(rel) && !existsSync(abs),
+    `(b) a file the run deleted is held, run at its path and removed again (${JSON.stringify(deleted)})`,
   );
   assert(git(repo.dir, "status", "--porcelain") === "", "(b) the tree is clean after a deletion");
 } finally {
