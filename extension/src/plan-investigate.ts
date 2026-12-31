@@ -125,9 +125,13 @@ export interface ExcludedDuplicate {
   reason: string;
 }
 
+export type DuplicateCheck = "ran" | "skipped-by-type" | "failed";
+
 export interface InvestigationResult {
-  /** Undefined when the duplicate-risk dispatch failed (ok=false). */
+  /** Undefined when the check was skipped or its dispatch failed. */
   duplicateRisk?: DuplicateRisk;
+  /** Whether the duplicate-risk child ran, was skipped by type, or failed. */
+  duplicateCheck: DuplicateCheck;
   findings: AngleFindings[];
   /**
    * #677: disclosure lines from the NEVER CLAIM post-filter (one per
@@ -255,6 +259,7 @@ export async function runInvestigation(
   },
 ): Promise<InvestigationResult> {
   const { type, descriptor, repoRoot, inv, priorContext, codeIdentifiers } = args;
+  const skipDuplicateCheck = type === "chore" || type === "spike";
   // #893 — pre-spawn stat of the plan-reporter extension. The Phase-2 angle
   // children carry PLAN_EXTRA_ARGS; the duplicate-risk child carries only
   // --no-skills (no reporter). The check is keyed off the actual reporter
@@ -291,7 +296,11 @@ export async function runInvestigation(
         // record, not the item array the post-filter may later empty.
         delivered: false as const,
       }));
-      return { findings: failed, neverClaimDisclosure: [] };
+      return {
+        duplicateCheck: skipDuplicateCheck ? "skipped-by-type" : "failed",
+        findings: failed,
+        neverClaimDisclosure: [],
+      };
     }
   }
   const angles = anglePromptsFor(
@@ -326,27 +335,29 @@ export async function runInvestigation(
     known.set(r.number, { state: normaliseIssueState(r.state), title: r.title });
   }
 
-  const duplicatePromise = dispatch(
-    pi,
-    {
-      role: "explore",
-      prompt: duplicateRiskPrompt(
-        type,
-        descriptor,
-        riskInv,
-        riskPrior,
-        args.forbiddenPhrases,
-        sourceIssue,
-      ),
-      cwd: repoRoot,
-    },
-    {
-      label: "plan-duplicate-risk",
-      timeoutMs: PLAN_DISPATCH_TIMEOUT_MS,
-      ...(args.signal ? { signal: args.signal } : {}),
-      extraArgs: PLAN_MARKER_CHILD_ARGS,
-    },
-  );
+  const duplicatePromise = skipDuplicateCheck
+    ? undefined
+    : dispatch(
+        pi,
+        {
+          role: "explore",
+          prompt: duplicateRiskPrompt(
+            type,
+            descriptor,
+            riskInv,
+            riskPrior,
+            args.forbiddenPhrases,
+            sourceIssue,
+          ),
+          cwd: repoRoot,
+        },
+        {
+          label: "plan-duplicate-risk",
+          timeoutMs: PLAN_DISPATCH_TIMEOUT_MS,
+          ...(args.signal ? { signal: args.signal } : {}),
+          extraArgs: PLAN_MARKER_CHILD_ARGS,
+        },
+      );
 
   // Phase 2 — the children run with the plan-reporter extension (the
   // report_plan_item tool) so the driver reads structured items from
@@ -425,6 +436,7 @@ export async function runInvestigation(
     );
   }
 
+  let duplicateCheck: DuplicateCheck = skipDuplicateCheck ? "skipped-by-type" : "failed";
   let duplicateRisk: DuplicateRisk | undefined;
   // Structured-first, as for the angles (#893): a reply that failed or errored
   // mid-stream is NOT a verdict, so no value is produced for the driver's halt
@@ -443,7 +455,8 @@ export async function runInvestigation(
   // exits `ok` with no `killCause`, and a reply cut off at the bound is still
   // only a partial rationale whatever signalled at the end. The same reasoning
   // applies, so the same gate covers it.
-  if (dup.ok && !dup.errorStop && dup.killCause === undefined && dup.endedAsDone === undefined) {
+  if (dup?.ok && !dup.errorStop && dup.killCause === undefined && dup.endedAsDone === undefined) {
+    duplicateCheck = "ran";
     // #1856 lens round 1 (H1) — the post-filter reads the child's FULL reply via
     // `fullText`, not the 400-char display slice `parseDuplicateRisk` keeps: an
     // OPEN duplicate named past that cut would otherwise be invisible to the
@@ -460,7 +473,7 @@ export async function runInvestigation(
       ...(sourceIssue === undefined ? {} : { sourceIssue }),
       fullText: dup.text,
     });
-  } else {
+  } else if (dup) {
     // A non-fatal kill (the child ended as DONE at its bound) still leaves no
     // verdict here, and `traceWarn` rather than `trace` is the point: this run
     // proceeds with NO duplicate check, which is the one condition under which a
@@ -470,6 +483,7 @@ export async function runInvestigation(
     );
   }
   return {
+    duplicateCheck,
     duplicateRisk,
     findings: filtered.findings,
     neverClaimDisclosure: filtered.disclosure,

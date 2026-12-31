@@ -33,13 +33,19 @@ export function fmtMs(ms: number): string {
   return `${Math.floor(s / 60)}m${s % 60 ? `${s % 60}s` : ""}`;
 }
 
+function duplicateCheckNote(r: PlanResult): string {
+  return r.type === "chore" || r.type === "spike"
+    ? `\nDuplicate check: skipped for ${r.type} (mechanical inventory still ran)`
+    : "";
+}
+
 export function renderPlanResult(r: PlanResult, dryRun: boolean): string {
   // #1541 review (MEDIUM) — a cancelled run reports what it was, not the
   // outcome it never reached: `dispatch_kill` and session shutdown now abort
   // the job, and the steer must not render a half-built draft under a
   // "PLAN FILED" / "PLAN DRY-RUN" head the run never earned.
   if (r.cancelled) {
-    return `PLAN CANCELLED — killed by ${r.cancelled.by}${r.cancelled.phase ? ` during the ${r.cancelled.phase} phase` : ""}; nothing was filed${dryRun ? " (this was a dry run)" : ""}. Re-call start_plan_driver to run it again.`;
+    return `PLAN CANCELLED — killed by ${r.cancelled.by}${r.cancelled.phase ? ` during the ${r.cancelled.phase} phase` : ""}; nothing was filed${dryRun ? " (this was a dry run)" : ""}. Re-call start_plan_driver to run it again.${duplicateCheckNote(r)}`;
   }
   // The head must NEVER invite filing a halted draft (vipune fixture run,
   // C1: a draft-invalid halt on a dryRun rendered as a clean pass and the
@@ -199,7 +205,7 @@ export function renderPlanResult(r: PlanResult, dryRun: boolean): string {
   return `${head}
 
 Title: ${r.title}
-Type: ${r.type}
+Type: ${r.type}${duplicateCheckNote(r)}
 
 === SPEC (the issue body) ===
 ${r.spec}
