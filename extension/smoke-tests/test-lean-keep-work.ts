@@ -118,5 +118,58 @@ async function saved(
   }
 }
 
+{
+  const issue = 3126;
+  const { root, base, dispose } = await saved(issue, {
+    "src/a.ts": "export const a = 2;\n",
+    "src/keep.ts": "export const keep = 1;\n",
+  });
+  try {
+    git(root, "stash", "-u");
+    put(root, "src/keep.ts", "export const keep = 2;\n");
+    assert(await lostWork(exec, root, issue, base), "re-entry sees a missing saved path");
+    await saveInterrupted(exec, root, issue, base);
+    git(root, "reset", "--hard", base);
+    git(root, "clean", "-fdq");
+    assert(
+      await restoreWork(exec, root, issue, base, `lean/issue-${issue}`),
+      "re-entry restores the merged saved tree",
+    );
+    assert(git(root, "show", ":src/a.ts") === "export const a = 2;", "the missing path returns");
+    assert(
+      git(root, "show", ":src/keep.ts") === "export const keep = 2;",
+      "the further edit survives the re-entry reset",
+    );
+  } finally {
+    dispose();
+  }
+}
+
+{
+  const issue = 3127;
+  const { root, base, dispose } = await saved(issue, { "src/keep.ts": "export const keep = 1;\n" });
+  try {
+    git(root, "stash", "-u");
+    put(root, "coverage.xml", "finisher\n");
+    const ref = `refs/pi-rukas/lean-keep/lean-${issue}`;
+    const failingExec: ExecFn = (cmd, opts) => {
+      const argv = opts?.argv ?? [];
+      if (cmd === "git" && argv.includes("diff") && argv.includes(base) && argv.includes(ref))
+        throw new Error("saved diff unavailable");
+      return exec(cmd, opts);
+    };
+    let error: unknown;
+    try {
+      await restoreWork(failingExec, root, issue, base, `lean/issue-${issue}`, true);
+    } catch (err) {
+      error = err;
+    }
+    assert(error instanceof Error, "an unreadable saved diff aborts restoration");
+    assert(existsSync(path.join(root, "coverage.xml")), "the abort happens before the reset");
+  } finally {
+    dispose();
+  }
+}
+
 console.log(failures() === 0 ? "✓ test-lean-keep-work" : "FAILURES");
 process.exit(failures() === 0 ? 0 : 1);

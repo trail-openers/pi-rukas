@@ -17,6 +17,64 @@ async function read(exec: ExecFn, wt: string, argv: string[]): Promise<string | 
   return (await gitQuiet(exec, wt, argv, { timeout: 60_000 }))?.stdout.trim();
 }
 
+/** A git read that must not be mistaken for an empty answer. */
+async function requiredRead(
+  exec: ExecFn,
+  wt: string,
+  argv: string[],
+  ref: string,
+): Promise<string> {
+  const out = await read(exec, wt, argv);
+  if (out === undefined)
+    throw new SpecifyResetError(`could not put the saved work back on ${wt} (${ref} holds it)`);
+  return out;
+}
+
+/** The paths changed by the saved commit; an unreadable diff is not an empty saved set. */
+async function savedPaths(exec: ExecFn, wt: string, base: string, ref: string): Promise<string[]> {
+  const out = await requiredRead(
+    exec,
+    wt,
+    ["diff", "--no-renames", "--name-only", "-z", base, ref],
+    ref,
+  );
+  return out.split("\0").filter((p) => p !== "");
+}
+
+/** Overlay current edits to saved paths on the saved tree, leaving unrelated files out. */
+async function overlayCurrent(
+  exec: ExecFn,
+  wt: string,
+  base: string,
+  ref: string,
+  run: (argv: string[]) => Promise<string>,
+): Promise<string | undefined> {
+  const saved = await savedPaths(exec, wt, base, ref);
+  const now = new Set(await changedSet(exec, wt, base));
+  const current = saved.filter((p) => now.has(p));
+  if (current.length === 0) return undefined;
+  await run(["add", "-A", "--"]);
+  const currentTree = await run(["write-tree"]);
+  await run(["read-tree", ref]);
+  for (const p of current) {
+    const entry = await run([
+      "--literal-pathspecs",
+      "ls-tree",
+      "--name-only",
+      "-z",
+      currentTree,
+      "--",
+      p,
+    ]);
+    await run(
+      entry === ""
+        ? ["--literal-pathspecs", "rm", "-q", "--ignore-unmatch", "--", p]
+        : ["--literal-pathspecs", "checkout", "-q", currentTree, "--", p],
+    );
+  }
+  return run(["write-tree"]);
+}
+
 /** What the ref says about a visit on `base`: `open` with nothing saved, `saved`, or no visit on that base. */
 async function visitOf(exec: ExecFn, wt: string, issue: number, base: string) {
   const at = async (rev: string) => read(exec, wt, ["rev-parse", "-q", "--verify", rev]);
@@ -46,8 +104,7 @@ export async function saveWork(exec: ExecFn, wt: string, issue: number, base: st
 /** Is any saved path missing from the tree's changes against base? A recreated stray file must not hide another missing path. */
 export async function lostWork(exec: ExecFn, wt: string, issue: number, base: string) {
   if ((await visitOf(exec, wt, issue, base)) !== "saved") return false;
-  const diff = ["diff", "--no-renames", "--name-only", "-z", base, refOf(issue)];
-  const saved = ((await read(exec, wt, diff)) ?? "").split("\0").filter((p) => p !== "");
+  const saved = await savedPaths(exec, wt, base, refOf(issue));
   const now = new Set(await changedSet(exec, wt, base));
   return saved.length > 0 && saved.some((p) => !now.has(p));
 }
@@ -55,7 +112,23 @@ export async function lostWork(exec: ExecFn, wt: string, issue: number, base: st
 /** Before a re-entry resets `wt`, a tree proven the run's own: save what an unanswered visit left there. */
 export async function saveInterrupted(exec: ExecFn, wt: string, issue: number, base: string) {
   if ((await visitOf(exec, wt, issue, base)) === undefined) return;
-  if (!(await lostWork(exec, wt, issue, base))) await saveWork(exec, wt, issue, base);
+  if (!(await lostWork(exec, wt, issue, base))) {
+    await saveWork(exec, wt, issue, base);
+    return;
+  }
+  // A missing saved path makes lostWork true even when another saved path has a further edit.
+  // Merge that edit into the saved ref before the provisioning reset, rather than saving only the
+  // current tree (which would also discard the missing path) or skipping the save altogether.
+  const ref = refOf(issue);
+  const run = (argv: string[]) => requiredRead(exec, wt, argv, ref);
+  const tree = await overlayCurrent(exec, wt, base, ref, run);
+  if (tree === undefined) return;
+  const sha = await run(["commit-tree", tree, "-p", base, "-m", "lean: unfinished work"]);
+  if (sha === "")
+    throw new SpecifyResetError(
+      `could not save the unfinished work in ${wt}: git commit-tree failed`,
+    );
+  await run(["update-ref", ref, sha]);
 }
 
 /** Put the saved work back on `branch` at `base`, staged. False when there is none on that base.
@@ -71,42 +144,13 @@ export async function restoreWork(
 ): Promise<boolean> {
   if ((await visitOf(exec, wt, issue, base)) !== "saved") return false;
   const ref = refOf(issue);
-  const run = async (argv: string[]): Promise<string> => {
-    const out = await read(exec, wt, argv);
-    if (out === undefined)
-      throw new SpecifyResetError(`could not put the saved work back on ${wt} (${ref} holds it)`);
-    return out;
-  };
+  const run = (argv: string[]) => requiredRead(exec, wt, argv, ref);
   let tree = ref;
   if (preserveCurrent) {
-    const diff = ["diff", "--no-renames", "--name-only", "-z", base, ref];
-    const saved = ((await read(exec, wt, diff)) ?? "").split("\0").filter((p) => p !== "");
-    const now = new Set(await changedSet(exec, wt, base));
-    const current = saved.filter((p) => now.has(p));
     // Start with the saved tree, then overlay only current edits to those paths. Other current
-    // files are stray output and are removed by the clean below.
-    if (current.length > 0) {
-      await run(["add", "-A", "--"]);
-      const currentTree = await run(["write-tree"]);
-      await run(["read-tree", ref]);
-      for (const p of current) {
-        const entry = await run([
-          "--literal-pathspecs",
-          "ls-tree",
-          "--name-only",
-          "-z",
-          currentTree,
-          "--",
-          p,
-        ]);
-        const argv =
-          entry === ""
-            ? ["--literal-pathspecs", "rm", "-q", "--ignore-unmatch", "--", p]
-            : ["--literal-pathspecs", "checkout", "-q", currentTree, "--", p];
-        await run(argv);
-      }
-      tree = await run(["write-tree"]);
-    }
+    // files are stray output and are removed by the clean below. A failed read throws before any
+    // of these mutations, so an unreadable overlay cannot reset away the current edits.
+    tree = (await overlayCurrent(exec, wt, base, ref, run)) ?? ref;
   }
   for (const argv of [
     ["checkout", "-q", "-f", "-B", branch, base],
