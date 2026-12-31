@@ -337,12 +337,24 @@ function compiled(entry: string): RegExp {
   return re;
 }
 
+/** A literal final segment is required at the end even when earlier `**` segments absorb directories. */
+function requiredLiteralSuffix(entry: string): string | undefined {
+  const { segments, trailing } = entrySegments(entry);
+  const last = segments[segments.length - 1];
+  if (trailing || last === undefined || last === DEPTH_STAR_TEXT || /[*?]/.test(last)) {
+    return undefined;
+  }
+  return last;
+}
+
 /** Does `entry` (validated or not — an entry the loader would refuse simply matches
  *  nothing) name `file`? A path past {@link PATH_CEILING} or {@link SEGMENT_CEILING} is answered
  *  PROTECTED without running the regex: no real changed path is that shape, and for one that
  *  somehow is, reverting it is the direction that cannot lose the child's work. */
 export function protectedGlobMatches(entry: string, file: string): boolean {
   if (!pathWithinLimits(file)) return true;
+  const suffix = requiredLiteralSuffix(entry);
+  if (suffix !== undefined && !file.endsWith(suffix)) return false;
   return compiled(entry).test(file);
 }
 

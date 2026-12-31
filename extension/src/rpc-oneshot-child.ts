@@ -242,12 +242,10 @@ export function attachAgentEndStdinClose(child: OneShotChildStreams): {
     // so the child runs to the caller's bound — the answer may still be in the retained
     // tail for the caller's reader.
     if (tail.length > ONE_SHOT_STDOUT_TAIL_BYTES) tail = tail.slice(-ONE_SHOT_STDOUT_TAIL_BYTES);
-    let nl = tail.indexOf("\n");
-    while (nl >= 0) {
-      const line = tail.slice(0, nl);
-      tail = tail.slice(nl + 1);
+    const lines = tail.split("\n");
+    tail = lines.pop() ?? "";
+    for (const line of lines) {
       if (isFinalAgentEndLine(line)) closeStdin();
-      nl = tail.indexOf("\n");
     }
   });
   // A final line with no newline is still the answer: an unbuffered child can write
