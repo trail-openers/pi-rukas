@@ -1,3 +1,4 @@
+import { clipRefusalCommand } from "./refusal-loop.ts";
 import type { CapSession } from "./spawn-caps.ts";
 import { tokenBudgetEnvKey } from "./spawn-support.ts";
 import type { DispatchResult } from "./types.ts";
@@ -6,7 +7,7 @@ function appendRefusalLoopLine(caps: CapSession, appendStderr: (s: string) => vo
   if (!caps.refusalLoopKilled?.()) return;
   const ev = caps.refusalLoopEvidence?.();
   appendStderr(
-    `\n[pi-rukas] killed: refusal-loop (${ev?.tool ?? "unknown"} × ${ev?.count ?? 0}: ${ev?.command ?? "repeated guard-refused command"}; override: PI_ENSEMBLE_REFUSAL_LOOP / PI_ENSEMBLE_DISPATCH_CAPS)`,
+    `\n[pi-rukas] killed: refusal-loop (${clipRefusalCommand(ev?.tool ?? "unknown")} × ${ev?.count ?? 0}: ${clipRefusalCommand(ev?.command ?? "repeated guard-refused command")}; override: PI_ENSEMBLE_REFUSAL_LOOP / PI_ENSEMBLE_DISPATCH_CAPS)`,
   );
 }
 
@@ -68,6 +69,7 @@ export function capKillAttribution(
       if (ev) result.loopEvidence = ev;
     }
     if (includeRefusalLoop && killCause === "refusal-loop") {
+      result.ok = false;
       result.endedAsDone = undefined;
       const ev = caps.refusalLoopEvidence?.();
       if (ev) {
@@ -102,6 +104,7 @@ export function applyRefusalLoopAttribution(
   )
     return;
   const ev = caps.refusalLoopEvidence?.();
+  result.ok = false;
   result.endedAsDone = undefined;
   result.killCause = "refusal-loop";
   if (ev) {

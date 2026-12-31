@@ -5,15 +5,18 @@
  * not evidence that a guard refused a call. Each child therefore wraps its
  * guard registrations and appends only actual `{block: true}` results to a
  * per-child JSONL file. The parent reads that file and owns the steer/kill.
- * Counts live for the whole child lifetime, keyed by the loop detector's
- * normalised tool+arguments fingerprint; another call never clears them.
+ * Counts live for the whole child lifetime, keyed by a worker-independent
+ * canonical identity; the normalised fingerprint remains report evidence and
+ * another call never clears a command's count.
  */
 
+import { createHash } from "node:crypto";
 import { appendFileSync } from "node:fs";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { sanitizeForStorage } from "./dispatch-deck-line.ts";
 import { normalizeFingerprint } from "./loop-detector.ts";
+import { redactSecrets } from "./secret-patterns.ts";
 import { trace } from "./trace.ts";
 
 /** Steer at 3: early enough to stop a repeat of the field's 23-identical-refusal loop. */
@@ -42,6 +45,8 @@ export function refusalLoopLogPath(dir: string): string {
 export interface RefusalLoopEntry {
   tool: string;
   fingerprint: string;
+  /** Worker-independent identity for lifetime aggregation. */
+  key?: string;
   count: number;
   command?: string;
   at?: number;
@@ -79,18 +84,37 @@ function canonicalArgs(args: unknown, ancestors = new WeakSet<object>()): unknow
   if (ancestors.has(args)) return "[circular]";
   ancestors.add(args);
   const record = args as Record<string, unknown>;
-  const out: Record<string, unknown> = {};
+  const out = Object.create(null) as Record<string, unknown>;
   for (const key of Object.keys(record).sort()) out[key] = canonicalArgs(record[key], ancestors);
   ancestors.delete(args);
   return out;
 }
 
 function refusalFingerprint(tool: string, args: unknown, registry: Map<string, number>): string {
+  let fingerprint: string;
   try {
-    return normalizeFingerprint(tool, canonicalArgs(args), registry);
+    fingerprint = normalizeFingerprint(tool, canonicalArgs(args), registry);
   } catch {
-    return normalizeFingerprint(tool, stringifyArgs(args), registry);
+    fingerprint = normalizeFingerprint(tool, stringifyArgs(args), registry);
   }
+  return redactSecrets(fingerprint).text;
+}
+
+/** A stable identity for records crossing independent child workers. */
+function refusalKey(tool: string, args: unknown): string {
+  const canonical = canonicalArgs(args);
+  let serialized: string;
+  if (canonical == null) serialized = "";
+  else if (typeof canonical === "string") serialized = canonical;
+  else {
+    try {
+      serialized = JSON.stringify(canonical) ?? "";
+    } catch {
+      serialized = String(canonical);
+    }
+  }
+  const digest = createHash("sha256").update(serialized).digest("hex");
+  return `${tool}:${digest}`;
 }
 
 function stringifyArgs(args: unknown): string {
@@ -107,14 +131,14 @@ function stringifyArgs(args: unknown): string {
 export function refusalCommand(tool: string, args: unknown): string {
   if (tool === "bash" && typeof args === "object" && args !== null) {
     const command = (args as { command?: unknown }).command;
-    if (typeof command === "string") return command;
+    if (typeof command === "string") return redactSecrets(command).text;
   }
-  return stringifyArgs(args) || tool;
+  return redactSecrets(stringifyArgs(args) || tool).text;
 }
 
 /** Terminal-safe, single-line command evidence clipped to the report budget. */
 export function clipRefusalCommand(command: string): string {
-  const clean = sanitizeForStorage(command).replaceAll(/\s+/g, " ").trim();
+  const clean = sanitizeForStorage(redactSecrets(command).text).replaceAll(/\s+/g, " ").trim();
   if (clean.length <= REFUSAL_LOOP_COMMAND_CHARS) return clean;
   return `${clean.slice(0, REFUSAL_LOOP_COMMAND_CHARS - 1).trimEnd()}…`;
 }
@@ -147,11 +171,8 @@ export function createRefusalLoopCounter(
   let killed = false;
   let killEvidence: RefusalLoopEvidence | undefined;
 
-  const record = (
-    entry: RefusalLoopEntry,
-    count = Math.max(counts.get(entry.fingerprint) ?? 0, entry.count),
-  ): RefusalLoopEvent | null => {
-    counts.set(entry.fingerprint, count);
+  const record = (entry: RefusalLoopEntry, count: number, key: string): RefusalLoopEvent | null => {
+    counts.set(key, count);
     const current = { ...entry, count };
     if (count >= REFUSAL_LOOP_KILL_AT && !killed) {
       killed = true;
@@ -174,10 +195,12 @@ export function createRefusalLoopCounter(
     observe(tool, args, refused = true) {
       if (!refused) return null;
       const fingerprint = refusalFingerprint(tool, args, pathRegistry);
-      const count = (counts.get(fingerprint) ?? 0) + 1;
+      const key = refusalKey(tool, args);
+      const count = (counts.get(key) ?? 0) + 1;
       const entry: RefusalLoopEntry = {
         tool,
         fingerprint,
+        key,
         count,
         command: refusalCommand(tool, args),
         at: Date.now(),
@@ -187,22 +210,24 @@ export function createRefusalLoopCounter(
       } catch (err) {
         trace(`refusal-loop: could not record refusal: ${String(err)}`);
       }
-      return record(entry);
+      return record(entry, count, key);
     },
     observeEntry(entry, useEntryCount = true) {
       if (
         typeof entry?.tool !== "string" ||
         typeof entry.fingerprint !== "string" ||
         (entry.command !== undefined && typeof entry.command !== "string") ||
+        (entry.key !== undefined && typeof entry.key !== "string") ||
         !Number.isFinite(entry.count) ||
         entry.count < 1
       ) {
         return null;
       }
+      const key = entry.key ?? entry.fingerprint;
       const count = useEntryCount
-        ? Math.max(counts.get(entry.fingerprint) ?? 0, entry.count)
-        : (counts.get(entry.fingerprint) ?? 0) + 1;
-      return record(entry, count);
+        ? Math.max(counts.get(key) ?? 0, entry.count)
+        : (counts.get(key) ?? 0) + 1;
+      return record(entry, count, key);
     },
     evidence: () => killEvidence,
   };

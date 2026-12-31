@@ -37,8 +37,10 @@ export function createRefusalLoopParent(opts: {
   let killed = false;
 
   const handle = (event: RefusalLoopEvent | null): void => {
-    if (!event || killed || opts.childExited()) return;
+    if (!event || killed) return;
+    const exited = opts.childExited();
     if (event.kind === "steer") {
+      if (exited) return;
       try {
         if (opts.onSteer) opts.onSteer(event.text, "driver-refusal-loop");
         else opts.writeSteer?.(event.text);
@@ -48,6 +50,7 @@ export function createRefusalLoopParent(opts: {
       return;
     }
     killed = true;
+    if (exited) return;
     try {
       opts.kill();
     } catch (err) {
@@ -58,7 +61,7 @@ export function createRefusalLoopParent(opts: {
   };
 
   const observe = (entry: RefusalLoopEntry, fromFile = false): void => {
-    if (!refusalLoopEnabled() || killed || opts.childExited()) return;
+    if (!refusalLoopEnabled() || killed) return;
     // File records are one refusal each. Replay them as records rather than
     // trusting a worker-local count; direct callers may supply either records
     // or a snapshot whose count is greater than one.
@@ -66,7 +69,7 @@ export function createRefusalLoopParent(opts: {
   };
 
   const poll = (): void => {
-    if (!logPath || !refusalLoopEnabled() || killed || opts.childExited()) return;
+    if (!logPath || !refusalLoopEnabled() || killed) return;
     let data: Buffer;
     try {
       data = readFileSync(logPath);
