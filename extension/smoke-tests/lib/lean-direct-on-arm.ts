@@ -148,6 +148,8 @@ export async function runDirectCase(opts: {
    * fixture cannot answer would refuse the base run before the ask was ever submitted.
    */
   setupHook?: string;
+  /** The ticket reviewers of the direct step; absent, the step buys none. */
+  ticketReview?: DirectStepDeps["review"];
   /** Drive `review` through this handler instead of the scripted verdict (a real review step). */
   review?: LeanHandlers["review"];
   /** The forge holds no PR for the branch, so publish OPENS one and `created` records its body. */
@@ -350,7 +352,7 @@ export async function runDirectCase(opts: {
     direct: (ctx) =>
       directOutcome(ctx, {
         ...(directDeps(false, repo.repoRoot, ctx) as DirectStepDeps),
-        review: undefined,
+        review: opts.ticketReview,
         // The fold commits through the step's executor; a child of this process needs the
         // harness's git identity in its env or `git commit` refuses for want of a committer.
         exec: (cmd: string, o?: Parameters<DirectStepDeps["exec"]>[1]) =>
