@@ -477,6 +477,18 @@ for env in "${ENVIRONMENTS[@]}"; do
   echo ""
 done
 
+# Remove retired prompts only after every publish has succeeded.
+for output in "$OUTPUT_DIR"/*.md; do
+  [[ -e "$output" || -L "$output" ]] || continue
+  keep=false
+  for agent in "${AGENTS[@]}"; do
+    [[ "$output" == "$OUTPUT_DIR/$agent.md" ]] && keep=true && break
+  done
+  if ! $keep; then
+    rm -f "$output"
+  fi
+done
+
 echo "Build complete!"
 echo ""
 echo "Generated prompts:"
