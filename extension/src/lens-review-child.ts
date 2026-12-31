@@ -56,6 +56,7 @@ export async function runLensChild(opts: {
     processGroup?: boolean;
     /** #1666 — a headless /work cycle's lens children run under trust. */
     workCycleTrust?: boolean;
+    importsFromCwd?: boolean;
     childBoundMs?: number; // #1242 — the round's lens bound (default: lensChildBoundMs)
     /** #2644 — the dispatching step's armed hung-request window, whole minutes. Threaded by lean's
      * review step (the only caller that arms one); absent means the child is bounded by its wall
@@ -311,6 +312,7 @@ export async function runLensChild(opts: {
             signal: kill.signal,
             processGroup: runOpts.processGroup,
             workCycleTrust: runOpts.workCycleTrust,
+            importsFromCwd: runOpts.importsFromCwd,
             onProgress: (state) => {
               dispatchDeck.updateEntry(deckKey, state);
               feedSlowProgress(deckKey, state);

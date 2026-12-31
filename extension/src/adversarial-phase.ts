@@ -40,6 +40,8 @@ export type RunPhaseOpts = ReviewerBoundGraceOpt & {
   processGroup?: boolean;
   /** #1666 — a headless /work cycle's inner children run under trust. */
   workCycleTrust?: boolean;
+  /** Python in the child imports from its own tree. */
+  importsFromCwd?: boolean;
   /** #799 — the slow-run recorder for this loop's inner children. */
   onSlow?: OnSlowCallback;
   /** The parent pi for the slow-run watch (the PM notice half). */
@@ -74,6 +76,7 @@ export function makeRunPhase(opts: RunPhaseOpts): RunPhase {
     orchestratorJobId,
     processGroup,
     workCycleTrust,
+    importsFromCwd,
     childBoundMs: budgetChildBoundMs,
     stallWindowMinutes: budgetStallWindowMinutes,
     childBoundGraceMs: budgetChildBoundGraceMs,
@@ -171,6 +174,7 @@ export function makeRunPhase(opts: RunPhaseOpts): RunPhase {
           signal: kill.signal,
           processGroup,
           workCycleTrust,
+          importsFromCwd,
           runId,
           tag,
           ...(reviewer

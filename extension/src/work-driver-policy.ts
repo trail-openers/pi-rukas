@@ -374,9 +374,11 @@ export function judgePolicy(
     signal?: AbortSignal;
     /** #1666 — the judge child of a headless /work cycle runs under trust. */
     workCycleTrust?: boolean;
+    /** Python in the judge imports from the tree it reviews. */
+    importsFromCwd?: boolean;
   } = {},
 ): PolicyJudgeFn {
-  const { statFn, processGroup = false, signal, workCycleTrust } = opts;
+  const { statFn, processGroup = false, signal, workCycleTrust, importsFromCwd } = opts;
   const extraArgs = ["--no-skills", "--extension", POLICY_REPORTER_PATH];
   const reporterPath = reporterPathFromArgs(extraArgs);
   return async (prompt: string, callSignal?: AbortSignal) => {
@@ -397,6 +399,7 @@ export function judgePolicy(
         processGroup,
         signal: killSignal,
         workCycleTrust,
+        importsFromCwd,
       },
     );
     return result.ok ? { toolUses: result.toolUses ?? [] } : undefined;

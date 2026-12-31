@@ -59,7 +59,8 @@ export function createReaskSpawnStage(label: string): {
   /** The tree the round was reviewed in — distinct from this process's cwd, which
    * is exactly the confusion a dropped `cwd` produces. */
   const REVIEW_TREE = path.join(dir, "reviewed-tree");
-  mkdirSync(REVIEW_TREE, { recursive: true });
+  mkdirSync(path.join(REVIEW_TREE, "src"), { recursive: true });
+  writeFileSync(path.join(REVIEW_TREE, "pyproject.toml"), "");
 
   /** A stub `pi` that records its invocation and answers like a resumed reviewer:
    * first the replayed fenced report, then the one-line answer, then a hang (so

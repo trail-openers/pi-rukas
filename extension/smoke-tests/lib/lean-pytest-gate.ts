@@ -45,7 +45,8 @@ def parametrize(_, values):
     def mark(f): f.values = values; return f
     return mark
 sys.modules["pytest"] = types.SimpleNamespace(mark=types.SimpleNamespace(parametrize=parametrize))
-sys.path.insert(0, str(cwd))
+ini = cwd / "pytest.ini"
+if (cwd / "conftest.py").exists() or (ini.exists() and "pythonpath" in ini.read_text()): sys.path.insert(0, str(cwd))
 files = []
 for a in [a for a in sys.argv[1:] if not a.startswith("-")]:
     p = cwd / a
@@ -94,6 +95,7 @@ export async function gate(
     PATH?: string;
     real?: boolean;
     body?: string;
+    setup?: (dir: string, wt: string, bin: string) => Promise<string>;
   } = {},
 ) {
   const { dir, cleanup } = tempGitRepo("pytest-gate");
@@ -108,10 +110,11 @@ export async function gate(
   worktreeCommit(wt, { note: "the change\n", ...head });
   rmSync(log, { force: true });
   try {
+    const PATH = (await opts.setup?.(dir, wt, bin)) ?? opts.PATH;
     return await withEnv(
       {
         PATH:
-          opts.PATH ?? (opts.real === true ? process.env.PATH : `${bin}:${process.env.PATH ?? ""}`),
+          PATH ?? (opts.real === true ? process.env.PATH : `${bin}:${process.env.PATH ?? ""}`),
         GH_TOKEN: "secret",
         ...opts.env,
       },

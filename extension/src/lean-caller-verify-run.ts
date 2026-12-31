@@ -52,7 +52,7 @@ async function missingInShell(word: string, cwd: string): Promise<string | undef
   if (word.includes("/") && !word.startsWith("/")) return undefined;
   const argv = ["-c", `command -v "$1" >/dev/null 2>&1 || exit ${String(NOT_FOUND)}`, "sh", word];
   try {
-    await execp("sh", { argv, cwd, env: projectCommandEnv() });
+    await execp("sh", { argv, cwd, env: projectCommandEnv(process.env, cwd) });
     return undefined;
   } catch (err) {
     if ((err as { code?: unknown }).code === NOT_FOUND) return word;
@@ -63,7 +63,9 @@ async function missingInShell(word: string, cwd: string): Promise<string | undef
 /** The same question of a command started without a shell: a file on PATH that may be executed. */
 function missingOnPath(word: string, cwd: string): string | undefined {
   if (word.includes("/") && !word.startsWith("/")) return undefined;
-  const dirs = word.startsWith("/") ? [""] : (projectCommandEnv().PATH ?? "").split(path.delimiter);
+  const dirs = word.startsWith("/")
+    ? [""]
+    : (projectCommandEnv(process.env, cwd).PATH ?? "").split(path.delimiter);
   const runs = (file: string): boolean => {
     try {
       accessSync(file, constants.X_OK);

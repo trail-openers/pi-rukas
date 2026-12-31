@@ -108,6 +108,8 @@ export async function runLensReview(opts: {
   processGroup?: boolean;
   /** #1666 — a headless /work cycle's lens children run under trust. */
   workCycleTrust?: boolean;
+  /** Python in each lens child imports from its own tree. */
+  importsFromCwd?: boolean;
   /** #1242 — each lens child's run bound (default: lensChildBoundMs). */
   childBoundMs?: number;
   /** #2644 — the step's armed hung-request window, whole minutes; reaches each lens child. */

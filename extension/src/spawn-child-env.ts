@@ -2,7 +2,7 @@
  * spawn-child-env — the child's `env` object, assembled in one place (#2160).
  *
  * `spawnSpecialistInner` sits at the AGENTS.md §12 size cap, and the env it
- * hands `spawn()` is a concern of its own: five separate rules stack into it,
+ * hands `spawn()` is a concern of its own: the rules stack into it,
  * each with its own reason, and reading them inline in the spawn body hides the
  * ORDER those rules are applied in. The order is the contract:
  *
@@ -14,15 +14,17 @@
  *   2. the vipune, write-fence and codemode-worker additions the dispatch owns;
  *   3. `scrubGitLocation` — an inherited GIT_DIR & co. would point the child's
  *      git at another tree (git-env.ts, #1571);
- *   4. the GIT_* non-interactive pins — they MUST come after the inherited copy
+ *   4. `importEnv` — when the spawn opts in, the child's own source root and tree
+ *      precede the caller's PYTHONPATH;
+ *   5. the GIT_* non-interactive pins — they MUST come after the inherited copy
  *      to win over the host's values (#605; the layout is pinned by
  *      test-subagent-git-guard.ts's lexical canary);
- *   5. `applyChildPermissionEnv` — the permission-mode marker and socket;
+ *   6. `applyChildPermissionEnv` — the permission-mode marker and socket;
  *   7. `childTempEnv` — the child's own temp root, LAST, so no inherited
  *      `TMPDIR`/`TMP`/`TEMP` can win (#2241; the placement is pinned by
  *      test-child-tmpdir-2241.ts's canary, which reads this call site in
  *      `spawn.ts` — the caller passes the per-spawn dir and nothing after this
- *      line may touch the env). The same six rules are what
+ *      line may touch the env). The same rules are what
  *      {@link buildResumedChildEnv} stacks for a child that resumes a session
  *      outside `spawnSpecialist`, so "the child's env" has one definition.
  *
@@ -42,6 +44,7 @@ import { childCodemodeWorkersEnv } from "./child-codemode.ts";
 import { linkWarmJitiCache } from "./child-extension-load.ts";
 import { CHILD_ROLE_ENV, childRoleEnvEnabled, childRoleEnvValue } from "./child-role-env.ts";
 import { scrubGitLocation } from "./git-env.ts";
+import { importEnv } from "./lean-import-env.ts";
 import {
   reviewerScratchHomeEnabled,
   reviewerScratchHomeEnv,
@@ -72,7 +75,9 @@ import { CHILD_TMP_ENV } from "./write-fence-deletion.ts";
  * and, when the guard that makes it meaningful is on, a scratch `HOME`/XDG set
  * derived from that same dir (#2352 R12). `failOpen` is the spec's mark that the
  * reviewer-isolation choke point left this child in the reviewed tree, and it
- * becomes the env name that rule reads (#2352 C2).
+ * becomes the env name that rule reads (#2352 C2). `importTree` is the child's
+ * cwd when Python imports from that tree are enabled; absent leaves the caller's
+ * environment untouched.
  */
 export function buildChildEnv(
   role: string,
@@ -80,6 +85,7 @@ export function buildChildEnv(
   writeFence?: WriteFence,
   childTmp?: string,
   failOpen?: boolean,
+  importTree?: string,
 ): Record<string, string> {
   // #2160 — the base env comes from the one helper both spawn paths call: it
   // strips a non-ops child's forge tokens, points its config roots at a fresh
@@ -113,6 +119,7 @@ export function buildChildEnv(
   // #1571 — the child works in `cwd`; an inherited GIT_DIR & co. would point
   // its git at another tree (git-env.ts).
   scrubGitLocation(childEnv);
+  if (importTree !== undefined) Object.assign(childEnv, importEnv(importTree, childEnv));
   // Interactive-git hang prevention (#605). These win over the inherited
   // host env: a child that reaches an editor, sequence editor, terminal
   // prompt, or full-screen pager (git rebase -i, bare git commit, any

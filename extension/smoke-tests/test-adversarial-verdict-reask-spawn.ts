@@ -105,6 +105,7 @@ try {
       PI_ENSEMBLE_ROLE: undefined,
       ...Object.fromEntries(TOKENS.map((t) => [t, "operator-login-must-not-travel"])),
       GH_CONFIG_DIR: path.join(dir, "operator-config"),
+      PYTHONPATH: "caller",
       [ROLE_MODEL_ENV]: "role-owned-model",
       [GLOBAL_MODEL_ENV]: "the-global-fallback",
     },
@@ -206,6 +207,10 @@ try {
   assert(
     rec.cwd !== "" && sameTree(rec.cwd, REVIEW_TREE),
     `(13) the child ran in the REVIEWED tree, not the parent's cwd (child ${JSON.stringify(rec.cwd)}, parent ${JSON.stringify(process.cwd())})`,
+  );
+  assert(
+    rec.env.PYTHONPATH === `${path.join(REVIEW_TREE, "src")}:${REVIEW_TREE}:caller`,
+    `(13) the re-ask child imports from the reviewed tree (${rec.env.PYTHONPATH})`,
   );
   assert(
     recovered !== undefined && recovered.verdict.status === "ISSUES_FOUND",
