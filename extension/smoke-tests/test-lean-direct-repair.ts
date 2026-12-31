@@ -12,6 +12,7 @@ import {
   directRepairVisit,
   runDirectRepair,
 } from "../src/lean-direct-repair.ts";
+import { isRepairable } from "../src/lean-direct-certificate-read.ts";
 import type { DirectStepDeps } from "../src/lean-direct-step.ts";
 import { defaultConfig } from "../src/lean/config.ts";
 import type { HandlerCtx } from "../src/lean/engine.ts";
@@ -208,6 +209,19 @@ const spec: PiSpec = {
   assert(prompt.includes("Do not weaken any test"));
   assert(prompt.includes("say so in your reply and leave it"));
   assert(prompt.includes("```text"));
+  assert(!prompt.includes("Project tests that are red"));
+  const red = directRepairPrompt({
+    issue: 7,
+    worktree: "/tmp/worktree",
+    head: A,
+    spec,
+    rows,
+    gate: { verdict: "red", reason: "the gate's words", newlyFailing: ["tests/t.py::broke"] },
+  });
+  assert(red.includes("tests/t.py::broke") && red.includes("the gate's words"));
+  assert(isRepairable(["gate-red", "finding-remaining"]) && isRepairable(["finding-remaining"]));
+  assert(!isRepairable(["gate-red"]) && !isRepairable([]));
+  assert(!isRepairable(["finding-remaining", "review-incomplete"]));
   console.log("✓ the repair brief redacts claims, clips checks and fences evidence");
 }
 
