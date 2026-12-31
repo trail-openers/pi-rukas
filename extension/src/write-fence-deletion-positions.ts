@@ -26,7 +26,7 @@
  */
 
 import path from "node:path";
-import { commandEnvAssignments } from "./git-config-command-env.ts";
+import { commandEnvAssignments, leadingAssignments } from "./git-config-command-env.ts";
 import { envSplitStringCall } from "./git-config-env-split.ts";
 import { type Tok, type Word, lex } from "./write-fence-bash-lex.ts";
 import {
@@ -95,6 +95,43 @@ function commandEnvironment(words: Word[]): Record<string, Word> {
   return env;
 }
 
+const GIT_ENV_NAMES = new Set([
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_CONFIG_COUNT",
+  "GIT_CONFIG_PARAMETERS",
+]);
+const UNKNOWN_GIT_ENV = { text: "", dyn: true, glob: false };
+
+/** Carry shell-persistent Git selectors into later simple commands; inline assignments stay local. */
+function updateShellGitEnv(env: Record<string, Word>, words: Word[]): void {
+  const first = words[0];
+  if (first === undefined) return;
+  const name = commandName(first.text);
+  if (name === "export") {
+    for (const word of words.slice(1)) {
+      const equals = word.text.indexOf("=");
+      const variable = equals < 0 ? word.text : word.text.slice(0, equals);
+      if (!GIT_ENV_NAMES.has(variable)) continue;
+      env[variable] =
+        equals < 0
+          ? UNKNOWN_GIT_ENV
+          : { text: word.text.slice(equals + 1), dyn: word.dyn, glob: word.glob };
+    }
+    return;
+  }
+  if (name === "unset") {
+    for (const word of words.slice(1))
+      if (GIT_ENV_NAMES.has(word.text)) env[word.text] = UNKNOWN_GIT_ENV;
+    return;
+  }
+  // A bare assignment persists in the shell. An assignment before a command is local to that
+  // command and is already read by commandEnvironment instead.
+  if (stripPrefix(words).words.length !== 0) return;
+  for (const assignment of leadingAssignments(words))
+    if (GIT_ENV_NAMES.has(assignment.name)) env[assignment.name] = assignment.word;
+}
+
 /** Resolve a deletion word the way the child's shell would, from `dir`. */
 function absolutise(text: string, dir: string): string {
   const expanded = expandHome(text);
@@ -115,6 +152,7 @@ function commands(command: string, cwd: string): { parsed: boolean; list: Comman
   const dirs = walkDirs(command, cwd, chdirOperands(lexed.toks));
   const list: Command[] = [];
   let cur: Word[] = [];
+  const shellGitEnv: Record<string, Word> = {};
   let index = 0;
   // Whether the pending separator is a pipe. Whether the segment that follows a pipe
   // is a remover with no operands is answered when that segment ends, and written back
@@ -153,7 +191,8 @@ function commands(command: string, cwd: string): { parsed: boolean; list: Comman
       return;
     }
     const words = judgedWords(cur);
-    const env = commandEnvironment(cur);
+    updateShellGitEnv(shellGitEnv, cur);
+    const env = { ...shellGitEnv, ...commandEnvironment(cur) };
     const first = words[0];
     if (first !== undefined) {
       const name = commandName(first.text);
@@ -342,8 +381,19 @@ function deletedWords(cmd: Command): Word[] {
     return [...named, ...fromFind];
   }
   if (cmd.name === "find") return findRemovals(cmd.args, cmd.pipedIntoRemover);
-  if (cmd.name === "git")
-    return [...(gitCleanTrees(cmd.args, cmd.env) ?? []), ...gitWorktreeRemovals(cmd.args, cmd.env)];
+  if (cmd.name === "git") {
+    const removals = gitWorktreeRemovals(cmd.args, cmd.env);
+    if (removals.length > 0 && cmd.xargs.some((word) => commandName(word.text) === "xargs"))
+      return [
+        {
+          text: "",
+          dyn: false,
+          glob: false,
+          refusal: "xargs can supply git worktree remove targets; name each path literally",
+        },
+      ];
+    return [...(gitCleanTrees(cmd.args, cmd.env) ?? []), ...removals];
+  }
   return [];
 }
 

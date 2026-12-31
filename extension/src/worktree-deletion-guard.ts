@@ -90,15 +90,29 @@ function ownedBySpecificRoot(target: string, roots: DeletionRoots, repoRoot: str
   });
 }
 
+function nearestCheckoutRoot(target: string): string | undefined {
+  let ancestor = real(target);
+  for (;;) {
+    if (existsSync(path.join(ancestor, ".git"))) return ancestor;
+    const parent = path.dirname(ancestor);
+    if (parent === ancestor) return undefined;
+    ancestor = parent;
+  }
+}
+
 function protectedHit(
   target: string,
   roots: DeletionRoots,
   repoRoot: string,
 ): DeletionHit | undefined {
-  if (!relatedToWorktrees(target, repoRoot)) return undefined;
+  // A linked worktree is physically below the main checkout's .worktrees, but its own files are
+  // governed by that worktree and the ownership/listing checks below, not by the main subtree.
+  const nearest = nearestCheckoutRoot(target);
+  const protectionRoot = nearest !== undefined && nearest !== real(target) ? nearest : repoRoot;
+  if (!relatedToWorktrees(target, protectionRoot)) return undefined;
   if (
-    isInside(real(target), real(worktreesRoot(repoRoot))) &&
-    ownedBySpecificRoot(target, roots, repoRoot)
+    isInside(real(target), real(worktreesRoot(protectionRoot))) &&
+    ownedBySpecificRoot(target, roots, protectionRoot)
   )
     return undefined;
   return { token: DELETION_LOG_TOKEN, reason: WORKTREES_PROTECTED_REASON };
@@ -114,7 +128,9 @@ function judge(abs: string, roots: DeletionRoots, token: string): DeletionHit | 
 
 function repoRootOf(roots: DeletionRoots, context: DeletionContext): string | undefined {
   const repoRoot = context.repoRoot ?? roots.repoRoot;
-  return repoRoot !== undefined && path.isAbsolute(repoRoot) ? path.resolve(repoRoot) : undefined;
+  if (repoRoot === undefined || !path.isAbsolute(repoRoot) || !isGitCheckout(repoRoot))
+    return undefined;
+  return path.resolve(repoRoot);
 }
 
 function isGitCheckout(repoRoot: string): boolean {
@@ -182,7 +198,13 @@ async function judgeCommand(
   };
 
   for (const position of positions) {
-    repoRoot ??= repoRootForWorktreeTarget(position.path ?? roots.cwd);
+    const inferredRoot = repoRootForWorktreeTarget(position.path ?? roots.cwd);
+    if (inferredRoot !== undefined && inferredRoot !== repoRoot) {
+      repoRoot = inferredRoot;
+      listingState = "unloaded";
+      listed = [];
+    }
+    repoRoot ??= repoRootForWorktreeTarget(roots.cwd);
     if (
       position.path === undefined &&
       repoRoot !== undefined &&
@@ -242,7 +264,7 @@ async function judgeCommand(
     const verdict = first === undefined ? "allowed" : "refused";
     for (const { target } of audits.values())
       recordWorktreeDeletion({
-        repoRoot,
+        repoRoot: repoRootForWorktreeTarget(target) ?? repoRoot,
         role: context.role ?? "unknown",
         command,
         target,
@@ -259,7 +281,8 @@ export function firstDeletionOutside(
 ): DeletionHit | undefined {
   let repoRoot = repoRootOf(roots, {}) ?? repoRootForWorktreeTarget(roots.cwd);
   for (const position of deletePositions(command, roots.cwd)) {
-    repoRoot ??= repoRootForWorktreeTarget(position.path ?? roots.cwd);
+    repoRoot = repoRootForWorktreeTarget(position.path ?? roots.cwd) ?? repoRoot;
+    repoRoot ??= repoRootForWorktreeTarget(roots.cwd);
     if (position.reason !== "") return { token: position.token, reason: position.reason };
     const absolute = position.path ?? "";
     const judged = judge(absolute, roots, position.token);

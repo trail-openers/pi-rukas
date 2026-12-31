@@ -101,6 +101,16 @@ export function gitWorktreeRemovals(args: Word[], env: Record<string, Word> = {}
   // checkout named by a literal main .git directory. A linked/custom gitdir
   // does not identify that checkout from the command alone.
   const operandsAfter = operands(args.slice(k + 2));
+  if (operandsAfter.length === 0)
+    return [
+      {
+        text: "",
+        dyn: false,
+        glob: false,
+        refusal:
+          "git worktree remove has no literal target; targets from standard input cannot be judged",
+      },
+    ];
   if (ambiguous)
     return operandsAfter.map((word) =>
       word.text.startsWith("/") || word.refusal !== undefined

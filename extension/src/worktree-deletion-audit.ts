@@ -2,7 +2,6 @@
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
-import { traceWarn } from "./trace.ts";
 import { workStateDir } from "./workflow-state.ts";
 import { safeResolve } from "./write-fence-path.ts";
 
@@ -105,9 +104,9 @@ export function recordWorktreeDeletion(entry: WorktreeDeletionEntry): void {
     const file = worktreeDeletionLogFile(repoRoot);
     mkdirSync(path.dirname(file), { recursive: true });
     appendFileSync(file, `${JSON.stringify(record)}\n`, "utf8");
-  } catch {
-    // Attribution is best-effort, like the existing write-fence log; the deletion verdict is not
-    // changed by a filesystem failure while writing the record.
-    traceWarn("worktree-deletion: could not append the attribution record");
+  } catch (err) {
+    // A deletion without its durable record is not an allowed deletion. Let the caller refuse or
+    // abort before it reaches the filesystem removal.
+    throw new Error(`could not record worktree deletion attribution: ${(err as Error).message}`);
   }
 }

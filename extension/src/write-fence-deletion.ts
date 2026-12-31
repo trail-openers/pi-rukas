@@ -356,8 +356,7 @@ export function deletionRootsFrom(
   const envRepo = env.PI_ENSEMBLE_WRITE_REPO;
   const repoRoot =
     (envRepo !== undefined && path.isAbsolute(envRepo) ? envRepo : undefined) ??
-    repoRootForWorktreeTarget(cwd) ??
-    (isUnscopedRole(env.PI_ENSEMBLE_ROLE) ? cwd : undefined);
+    repoRootForWorktreeTarget(cwd);
   return {
     cwd,
     labels: usable.map((r) => r.label),

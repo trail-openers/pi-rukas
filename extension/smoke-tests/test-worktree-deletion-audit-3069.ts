@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { lay } from "../src/lean-direct-attempts-tree.ts";
-import { closeScratch, sweepScratch } from "../src/lean-direct-proof-review-tree.ts";
+import { closeScratch, openScratch, sweepScratch } from "../src/lean-direct-proof-review-tree.ts";
 import { removeReviewerTree } from "../src/reviewer-tree.ts";
 import { worktreeRemove } from "../src/worktree.ts";
 import { firstDeletionOutside, registerDeletionGuard } from "../src/write-fence-deletion.ts";
@@ -140,6 +140,50 @@ registerDeletionGuard(emptyListing, {
   execFn: async () => ({ stdout: "" }),
 });
 const emptyListingResult = await toolCall(emptyListing, outsideCommand);
+const exportedSelectorResult = await toolCall(
+  developer,
+  `export GIT_DIR=${repo}/.git GIT_WORK_TREE=${repo}; git worktree remove --force .worktrees/other`,
+);
+const assignedSelectorResult = await toolCall(
+  developer,
+  `GIT_DIR=${repo}/.git GIT_WORK_TREE=${repo}; git worktree remove --force .worktrees/other`,
+);
+const xargsGitResult = await toolCall(
+  ops,
+  `printf '${other}\\n' | xargs git worktree remove --force`,
+);
+const xargsGitPlaceholderResult = await toolCall(
+  ops,
+  `printf '${other}\\n' | xargs git worktree remove --force {}`,
+);
+const nonGitOps = fakePi();
+registerDeletionGuard(nonGitOps, {
+  env: { ...opsEnv, PI_ENSEMBLE_WRITE_ROOT: repo },
+  cwd: base,
+});
+const nonGitOpsResult = await toolCall(nonGitOps, otherCommand);
+const blockedRepo = path.join(base, "audit-blocked");
+const blockedOwn = path.join(blockedRepo, ".worktrees", "own");
+mkdirSync(blockedRepo, { recursive: true });
+mkdirSync(path.join(blockedRepo, ".git"));
+mkdirSync(blockedOwn, { recursive: true });
+writeFileSync(path.join(blockedRepo, ".pi"), "not a directory");
+const blocked = fakePi();
+registerDeletionGuard(blocked, {
+  env: { ...ownEnv, PI_ENSEMBLE_WRITE_ROOT: blockedOwn },
+  cwd: blockedOwn,
+  repoRoot: blockedRepo,
+  execFn: async () => ({
+    stdout: `worktree ${blockedRepo}\\nworktree ${blockedOwn}\\n`,
+  }),
+});
+const blockedResult = await toolCall(blocked, `rm -rf ${blockedOwn}`);
+let driverAuditRefused = false;
+try {
+  closeScratch(blockedOwn);
+} catch {
+  driverAuditRefused = true;
+}
 const protectedCommands = [
   `rmdir ${other}`,
   `unlink ${other}/secret.txt`,
@@ -230,6 +274,30 @@ assert(
   "an empty registered-worktree listing is not treated as permission to delete",
 );
 assert(
+  exportedSelectorResult?.block === true,
+  "exported git selectors cannot change a later removal's target",
+);
+assert(
+  assignedSelectorResult?.block === true,
+  "persistent shell assignments cannot change a later removal's target",
+);
+assert(
+  xargsGitResult?.block === true && xargsGitPlaceholderResult?.block === true,
+  "xargs cannot supply an unjudged path to git worktree remove",
+);
+assert(
+  nonGitOpsResult?.block === true,
+  "a non-git ops cwd cannot disable .worktrees protection",
+);
+assert(
+  blockedResult?.block === true && blockedResult.reason.includes("attribution"),
+  "an attribution failure refuses the child deletion",
+);
+assert(
+  driverAuditRefused && existsSync(blockedOwn),
+  "an attribution failure aborts a driver deletion before it removes anything",
+);
+assert(
   git(outside, "rev-parse", "HEAD") === outsideHead,
   "the outside worktree fixture is still registered",
 );
@@ -282,6 +350,19 @@ mkdirSync(driverTree, { recursive: true });
 mkdirSync(driverMain);
 git(driverMain, "init", "-q", "-b", "main");
 closeScratch(driverTree);
+const openTree = path.join(repo, ".worktrees", "open-scratch");
+mkdirSync(openTree, { recursive: true });
+mkdirSync(`${openTree}.main`);
+await openScratch(
+  depsWith({
+    exec: async () => {
+      throw new Error("stop after the scratch cleanup");
+    },
+  }),
+  repo,
+  openTree,
+  "HEAD",
+);
 const reviewerTree = path.join(repo, ".worktrees", "reviewer-scratch");
 mkdirSync(reviewerTree, { recursive: true });
 await removeReviewerTree(async () => ({ stdout: "" }), repo, reviewerTree, path.join(repo, ".git"));
@@ -299,6 +380,8 @@ const driverRecords = readRecords();
 for (const [command, target] of [
   ["lean-direct-proof-review-tree.ts", driverTree],
   ["lean-direct-proof-review-tree.ts", driverMain],
+  ["lean-direct-proof-review-tree.ts", openTree],
+  ["lean-direct-proof-review-tree.ts", `${openTree}.main`],
   ["reviewer-tree.ts", reviewerTree],
   ["lean-direct-proof-review-tree.ts", sweepTree],
   ["lean-direct-attempts-tree.ts", path.join(attemptTree, "file")],
