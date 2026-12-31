@@ -5,10 +5,11 @@
  * the semantics table in that test stays readable on its own; the two files together are the
  * matcher's contract — what it matches, and what a match or a non-match costs.
  *
- * Why the probes are the shapes they are: a doublestar's cost is driven by the length it has to
- * reject, not by how many separators a path offers. A column of one-character segments is cheap
- * per character because `**` swallows separators whole, so the interesting inputs are dense — the
- * widest segment the filesystem can hold, and the longest path it can hold. The over-limit probes
+ * Why the probes are the shapes they are: on the regex compatibility arm, a doublestar's cost is
+ * driven by the length it has to reject, not by how many separators a path offers. A column of
+ * one-character segments is cheap per character because `**` swallows separators whole, so the
+ * interesting inputs are dense — the widest segment the filesystem can hold, and the longest path
+ * it can hold. The linear arm uses the same probes with its tighter ceiling. The over-limit probes
  * are timed too, because the guard that answers them in microseconds is exactly what they measure.
  *
  * Two costs are bounded, and by different counts of the entry: DEPTH, by the `**` SEGMENT ceiling
@@ -20,11 +21,12 @@
  * never satisfy, and five wildcards on the same input reaches 813 ms — which is why the ceiling is
  * four and not five.
  */
+import { leanGlobLinearEnabled } from "../../src/lean/protected-glob-linear-switch.ts";
 import { protectedGlobMatches } from "../../src/lean/protected-globs.ts";
 
-/** How long one accepted entry may take against a path it does NOT match. A regex over
- *  wildcards backtracks, so this is the one cost a project's own config file can choose. */
+/** The regex compatibility arm's ceiling; the linear arm uses LINEAR_CEILING_MS below. */
 const SLOW_CEILING_MS = 50;
+const LINEAR_CEILING_MS = 5;
 
 /** How many timed passes each row makes per probe, of which the FASTEST decides the verdict.
  *  A single pass is a coin flip against this ceiling on a loaded host: the same entry on the same
@@ -67,9 +69,9 @@ const DENSE_OVERLONG = "q-".repeat(2000);
 /**
  * The 4,096-character path the filesystem can actually hold: 16 segments of exactly
  * {@link SEGMENT_255} sit at 4,095, one under PATH_MAX. Every segment here is legal, so the guard
- * lets the regex run and this is the most length a real path can hand a backtracking matcher.
+ * lets the matcher run and this is the most length a real path can hand it.
  */
-const PATH_255S = `${`${SEGMENT_255}/`.repeat(15)}${SEGMENT_255}`;
+export const PATH_255S = `${`${SEGMENT_255}/`.repeat(15)}${SEGMENT_255}`;
 
 /** One probe: a label for the failure line, the path, and what the row's assertion is for that
  *  path. "matched" means an entry that names it must match; "refused" means an entry the loader
@@ -171,7 +173,10 @@ const SLOW_ACCEPTED: Array<[string, string, RowExpectation]> = [
   ["realistic: sources at any depth under src", "**/src/**/*.ts", DENSE_REFUSED],
 ];
 
-export function runSlowShapeCases(): number {
+/** Run every shape probe with the current arm's ceiling, unless a test overrides it. */
+export function runSlowShapeCases(
+  ceilingMs = leanGlobLinearEnabled() ? LINEAR_CEILING_MS : SLOW_CEILING_MS,
+): number {
   let failures = 0;
   for (const [name, pattern, expect] of SLOW_ACCEPTED) {
     // EVERY probe is timed and the MAXIMUM is the verdict: a short-circuiting `some` stops at the
@@ -181,8 +186,8 @@ export function runSlowShapeCases(): number {
     let worst = 0;
     let worstProbe = "";
     for (const [probeName, probe, probeKind] of PROBES) {
-      // Repeated passes, fastest kept (see TIMED_PASSES). The matcher caches its regex per entry,
-      // so every pass after the first measures backtracking alone — the cost this ceiling is for.
+      // Repeated passes, fastest kept (see TIMED_PASSES). The matcher caches its compiled entry,
+      // so every pass after the first measures matching alone — the cost this ceiling is for.
       let ms = Number.POSITIVE_INFINITY;
       let hit = false;
       for (let pass = 0; pass < TIMED_PASSES; pass++) {
@@ -223,10 +228,10 @@ export function runSlowShapeCases(): number {
       failures++;
       console.error(`FAIL  ${name}: ${JSON.stringify(pattern)} vs probe ${wrong}: ${wrongDetail}`);
     }
-    if (worst > SLOW_CEILING_MS) {
+    if (worst > ceilingMs) {
       failures++;
       console.error(
-        `FAIL  ${name}: ${JSON.stringify(pattern)} vs ${String(PROBES.length)} paths (deepest ${String(DEEP_NO_MATCH_PATH.split("/").length)} segments, longest legal ${String(PATH_255S.length)} chars) took ${worst.toFixed(1)}ms on ${worstProbe}, over the ${String(SLOW_CEILING_MS)}ms ceiling`,
+        `FAIL  ${name}: ${JSON.stringify(pattern)} vs ${String(PROBES.length)} paths (deepest ${String(DEEP_NO_MATCH_PATH.split("/").length)} segments, longest legal ${String(PATH_255S.length)} chars) took ${worst.toFixed(1)}ms on ${worstProbe}, over the ${String(ceilingMs)}ms ceiling`,
       );
     } else {
       console.log(
