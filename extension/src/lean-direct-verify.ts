@@ -307,9 +307,7 @@ export async function directVerifyOutcome(
           ? refused("project roster", ROSTER_NO_PASS)
           : { name: "project roster", kind: "pass" },
       );
-      // A roster that passed nothing covers nothing, whatever its exit: `fullSatisfiedBy` is the gate
-      // saying the roster's own head run stood in for the `full` tier, and a run with no passing test
-      // cannot be that stand-in. Without this the tier is skipped as covered and never judged.
+      // A roster that passed nothing covers nothing, whatever its exit, so `full` is still judged.
       if (passedNothing(roster.passed)) fullSatisfiedBy = undefined;
     } else if (built.status === "red") {
       if (built.record !== undefined) {
@@ -325,9 +323,15 @@ export async function directVerifyOutcome(
     // Only a green roster run answers for `full`. Failures equal to the base's do not: the
     // roster covers the whole tree and `full` may name one directory of it, so the two can differ.
     if (name === "full" && roster?.fullSatisfied === true) {
-      fullSatisfiedBy = sameCommand(cmd, renderRosterCommand(config.verify, wt))
-        ? "identical"
-        : "covering";
+      // A `full` written as the roster is, placeholders included, is the same command, unless it holds a
+      // character the shell that runs `full` may read and the roster's plain argv does not (`*`, `(`, `{a,b}`).
+      const written =
+        cmd.trim() === config.verify.roster?.trim() &&
+        /^(?:[\w ./:=@%+-]|\{dir\}|\{report\})+$/.test(cmd.trim());
+      fullSatisfiedBy =
+        written || sameCommand(cmd, renderRosterCommand(config.verify, wt))
+          ? "identical"
+          : "covering";
       continue;
     }
     if (left() <= 0) {

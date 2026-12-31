@@ -74,6 +74,20 @@ const { assert, failures } = makeAssert();
       !String(identical.verify.reason).includes("a different command"),
     `(identical) (${String(identical.reloaded.fullSatisfiedBy)}: ${String(identical.verify.reason)})`,
   );
+  const placed = "pytest -q --junitxml {report} {dir}";
+  const written = await gate({}, { verify: { roster: placed, full: placed } });
+  assert(
+    written.reloaded.fullSatisfiedBy === "identical",
+    `(identical) a full tier written as the roster, placeholders included (${String(written.verify.reason)})`,
+  );
+  for (const word of ["not(slow)", "{a,b}"]) {
+    const read = `pytest -q -k ${word} --junitxml {report} {dir}`;
+    const shell = await gate({}, { verify: { roster: read, full: read } });
+    assert(
+      shell.reloaded.fullSatisfiedBy !== "identical",
+      `(identical) a shell would read ${word} differently (${String(shell.verify.reason)})`,
+    );
+  }
 }
 
 // A red has to repeat: a test that fails once and passes at the same head was upset by the host.
