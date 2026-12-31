@@ -10,8 +10,8 @@
  *      still running: an unfinished check is not a failed one. A `BLOCKED` with every
  *      required check passed is no red: it waits for a person, and `land` leaves it to one;
  *   2. the project's FULL-tier verify command, run locally in the run's own worktree
- *      at the head the run's gate certified. The gate's own green over the same tests at
- *      that exact head is that run; they are not run twice.
+ *      at the head the run's gate certified. The gate's own green of the same command at
+ *      that exact head is that run; it is not run twice.
  *
  * The second half is the reason `land` may trust `ci` at all: a run must not reach
  * the merge on the fast tier plus the frozen tests alone. With no full tier
@@ -262,7 +262,9 @@ export async function ciOutcome(ctx: HandlerCtx, deps: CiDeps): Promise<Outcome>
   await assertDiskAtVerifiedHead(deps, wt, verified, specifyBranch(ctx.run.branch, ctx.issue));
 
   const gate = newestDecided(ctx.steps, "direct")?.outcome?.directVerify;
-  if (gate?.verdict === "green" && gate.fullSatisfied === true && gate.verifiedHead === verified)
+  // Only the same command stands in for it: a `covering` roster may do less (no coverage floor).
+  const ran = gate?.verdict === "green" && gate.fullSatisfiedBy === "identical";
+  if (ran && gate.fullSatisfied === true && gate.verifiedHead === verified)
     return {
       kind: "green",
       reason: `the checks passed, and the run's own gate had already passed the full tests at ${verified}`,

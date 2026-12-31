@@ -74,7 +74,7 @@ function assert(cond: boolean, msg: string): void {
 
 // ── (a2) the gate's green over the full tests at this very head is not run again ──
 {
-  const gate = { verdict: "green", fullSatisfied: true } as const;
+  const gate = { verdict: "green", fullSatisfied: true, fullSatisfiedBy: "identical" } as const;
   const once = await run({ full: "true", gate });
   assert(
     once.outcome?.kind === "green" && once.tierRuns === 0,
@@ -85,6 +85,7 @@ function assert(cond: boolean, msg: string): void {
   for (const [other, how] of [
     [{ ...gate, verifiedHead: "b".repeat(40) }, "about another head"],
     [{ ...gate, fullSatisfied: false }, "without the full tests"],
+    [{ ...gate, fullSatisfiedBy: "covering" }, "that ran another command"],
     [{ ...gate, verdict: "red" }, "that was red"],
   ] as const) {
     const r = await run({ full: "tier", tierExit: 3, gate: other });

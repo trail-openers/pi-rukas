@@ -74,6 +74,12 @@ const { assert, failures } = makeAssert();
       !String(identical.verify.reason).includes("a different command"),
     `(identical) (${String(identical.reloaded.fullSatisfiedBy)}: ${String(identical.verify.reason)})`,
   );
+  const placed = "pytest -q --junitxml={report} {dir}";
+  const written = await gate({}, { verify: { roster: placed, full: placed } });
+  assert(
+    written.reloaded.fullSatisfiedBy === "identical",
+    `(identical) a full tier written as the roster, placeholders included (${String(written.verify.reason)})`,
+  );
 }
 
 // An executor that RESOLVES with a non-zero code did not exit 0 either.

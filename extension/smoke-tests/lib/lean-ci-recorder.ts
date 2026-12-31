@@ -64,7 +64,7 @@ export interface CiCase {
   /** The oid the verify step records, in place of the repo's own head. */
   verifiedHead?: string;
   /** What the direct gate recorded; its head is the run's own unless the case names another. */
-  gate?: { verdict: "green" | "red"; fullSatisfied: boolean; verifiedHead?: string };
+  gate?: { verdict: "green" | "red"; fullSatisfied: boolean; fullSatisfiedBy?: "identical" | "covering"; verifiedHead?: string };
   /** The log carries no verified head at all. */
   noHead?: boolean;
   /** The `gh pr view` head; defaults to the log's real verified head. */
