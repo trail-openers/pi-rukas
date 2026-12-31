@@ -858,13 +858,11 @@ the run drops it and changes nothing else.
 
 | Field | What it says |
 |---|---|
-| `certified.unprovenWithholds` / `certified.unprovenDisclosed` | the answer when an unproven HIGH or CRITICAL finding withholds the merge, and when it is only disclosed |
-| `withheldOnlyByUnproven` | withheld, and an unproven HIGH or CRITICAL finding is the only cause |
 | `causes` | every reason it is withheld, empty on a certified head; the closed list is `CERTIFICATE_CAUSES` in `lean-direct-certificate.ts` |
 | `head`, `shas`, `shasEqual` | the delivered head, and the seven commits that have to be one: `direct`, `gate`, `reviewed`, `published`, `origin`, `worktree`, `pr`. `null` is a commit nobody read |
 | `gate` | the gate reading: `from`, always the `direct` step (`fix-loop` appears only in certificates an older release wrote), the `head` it was taken at, the verdict (`unreadable`: a record the state loader would refuse), whether the clock cut it, whether `PI_ENSEMBLE_LEAN_DIRECT_CERTIFY=0` kept it from certifying (`certifySwitchedOff`), seconds per leg, and the suite's numbers. The direct step's reading is evidence about the direct head only |
 | `criteria` | each `command` criterion as `passed`, `not-run` or `unrecorded`, and how many are `manual` or `test` |
-| `review` | completeness, the proven HIGH/CRITICAL findings left, the unproven HIGH/CRITICAL findings, the refused checks, and the `unfixed`, `disputed` and `witnesses` counts (no repair loop runs, so these are `0`, `0` and `null`) |
+| `review` | completeness, the HIGH/CRITICAL findings proven to be regressions (`blocking`), the unproven HIGH/CRITICAL findings, which do not withhold, and the refused checks |
 | `autoMerge`, `authorAllowed`, `gateFiles` | the grant at the base, the merge author, and the gate files `base..head` touches |
 
 `shas.pr` and `authorAllowed` are always `null`: reading them takes a forge call this step does

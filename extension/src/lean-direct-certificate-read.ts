@@ -30,7 +30,7 @@ import { directProofReview } from "./lean-direct-proof-review.ts";
  * that fails is a fact nobody has; a gathering that fails leaves the outcome as it was, without a
  * certificate. A review that THROWS has none either, as a run killed inside it has none.
  */
-import { disclosure } from "./lean-direct-proof-telemetry.ts";
+import { findingsComment } from "./lean-direct-proof-telemetry.ts";
 import type { PrReadBack } from "./lean-pr-read-back.ts";
 import { isUnprepared } from "./lean-unprepared.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
@@ -142,9 +142,7 @@ async function markReady(
   if (deps.readyPr === undefined)
     throw new ReviewInfraError("the direct head is certified, but no seam marks the PR ready", []);
   try {
-    const found = disclosure(facts.judged ?? []).replace("; DISCLOSED: ", "");
-    const listed =
-      found === "" ? "" : `The review found these and does not hold the change: ${found}`;
+    const listed = findingsComment(facts.judged ?? []);
     return await deps.readyPr(ctx.repoRoot, branch, listed);
   } catch (err) {
     throw new ReviewInfraError(
