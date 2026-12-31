@@ -396,10 +396,13 @@ export async function loadPromptBody(name: SlashCommand): Promise<string> {
 }
 
 export function expandArgs(body: string, args: string) {
-  const tokens = args.trim().length === 0 ? [] : args.trim().split(/\s+/);
-  let out = body.replaceAll("$ARGUMENTS", args.trim()).replaceAll("$@", args.trim());
-  for (let i = 0; i < tokens.length; i++) {
-    out = out.replaceAll(`$${i + 1}`, tokens[i] ?? "");
-  }
-  return out;
+  const trimmed = args.trim();
+  const tokens = trimmed.length === 0 ? [] : trimmed.split(/\s+/);
+  // Expand in one pass so placeholder-like bytes in caller text are data, not
+  // new placeholders. A replacer function also keeps dollar patterns inert.
+  return body.replaceAll(/\$ARGUMENTS|\$@|\$[1-9]/g, (match) => {
+    if (match === "$ARGUMENTS" || match === "$@") return trimmed;
+    const index = Number(match.slice(1));
+    return index <= tokens.length ? (tokens[index - 1] ?? "") : match;
+  });
 }
