@@ -5,12 +5,12 @@
  * Real temp repos, computed from the dispatch cwd. A non-repo, a git error or
  * a timeout must read "unverified (<reason>)" — never "clean".
  */
-import { execFileSync } from "node:child_process";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { reportsGitState } from "../src/async-jobs-report.ts";
 import { type GitRunner, gitStateLine, runGit } from "../src/git-state.ts";
-import { gitTestEnv, trackedTempDir } from "./lib/git-test-env.ts";
+import { trackedTempDir } from "./lib/git-test-env.ts";
+import { git, mkRepo, PREFIX } from "./lib/git-state-report-fixtures.ts";
 
 let exit = 0;
 function assert(cond: boolean, msg: string) {
@@ -19,30 +19,6 @@ function assert(cond: boolean, msg: string) {
     console.error(`✗ ${msg}`);
     exit = 1;
   }
-}
-
-const git = (cwd: string, ...args: string[]) =>
-  execFileSync("git", args, { cwd, env: gitTestEnv(), stdio: "pipe" });
-const PREFIX = "git state (at report time):";
-
-function mkRepo(withCommit = true): string {
-  const dir = trackedTempDir("git-state-");
-  git(dir, "init", "-q");
-  if (withCommit) {
-    git(
-      dir,
-      "-c",
-      "user.email=t@t",
-      "-c",
-      "user.name=t",
-      "commit",
-      "-q",
-      "--allow-empty",
-      "-m",
-      "init",
-    );
-  }
-  return dir;
 }
 
 // 1. clean repo
