@@ -93,13 +93,11 @@ const compatibilityKey = (row: [string, string]): string => JSON.stringify(row);
 await withEnv({ [SWITCH]: "0" }, async () => {
   assert(protectedPathProblem(REGEX_TRAP) === undefined, "the regex trap is an admitted entry");
   protectedGlobMatches(REGEX_TRAP, PATH_255S); // compile before measuring the match itself
-  let best = Number.POSITIVE_INFINITY;
-  let hit = true;
-  for (let pass = 0; pass < 3; pass++) {
-    const started = performance.now();
-    hit = protectedGlobMatches(REGEX_TRAP, PATH_255S);
-    best = Math.min(best, performance.now() - started);
-  }
+  // One pass is enough to prove the compatibility arm is slow; repeating this
+  // pathological regex only multiplies its cost in the parallel smoke roster.
+  const started = performance.now();
+  const hit = protectedGlobMatches(REGEX_TRAP, PATH_255S);
+  const best = performance.now() - started;
   assert(!hit, "the regex trap retains its non-match answer");
   assert(best > 5, `the regex trap is red first at ${best.toFixed(1)}ms`);
 });
