@@ -17,7 +17,7 @@
  * are what distinguishes a re-gate from a re-grade: a round that was followed by a real re-gate paid
  * for the roster's HEAD run again at the new head.
  */
-import { writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { execp } from "../../src/exec.ts";
 import type { DirectStepDeps } from "../../src/lean-direct-step.ts";
@@ -165,6 +165,10 @@ export async function gate(
     const passes = seen.filter((l) => l === leg).length - (rerun ? 1 : 0);
     if (rerun) reruns += 1;
     else seen.push(leg);
+    // The first head run leaves a file behind; a rerun that still finds it stays red.
+    const left = path.join(cwd, "left-by-the-first-run.txt");
+    const stale = rerun && existsSync(left);
+    if (leg === "roster@head" && !rerun && opts.rerun !== undefined) writeFileSync(left, "x");
     const a = answers[leg] ?? {};
     // A row that says its tier was red at the base too answers the base probe RED, so the gate reads that
     // red as the mainline's and does not attribute it to the run. Without a word, the harness's green legs
@@ -181,7 +185,7 @@ export async function gate(
     // asked at a head whose seat has repaired the source is a different run, and a row that says what
     // the re-gate saw must be believed.
     const answered =
-      (rerun ? opts.rerun : undefined) ??
+      (rerun && !stale ? opts.rerun : undefined) ??
       (passes > 0 ? opts.after?.[leg] : undefined) ??
       (leg === "roster@base" && answers[leg] === undefined ? (answers["roster@head"] ?? {}) : a);
     // The gate's own parse rule: a roster report names each test `classname::name`, so a row that

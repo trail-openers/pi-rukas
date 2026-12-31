@@ -299,7 +299,7 @@ export async function directVerifyOutcome(
     if (built.status === "roster") {
       roster = built.record;
       if (built.unstable !== undefined)
-        unstable = `failed once and passed when the same head was run again: ${built.unstable.slice(0, 10).join(", ")}; `;
+        unstable = `failed once and passed when the same head was run again: ${built.unstable}; `;
       own = rosterNewlyFailing(roster);
       // Every head test failed and the base excused each one: no test judged the head.
       legs.push(

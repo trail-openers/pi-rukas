@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { idleCallerSuite } from "../lean-caller-verify.ts";
+import { resetGateTree } from "../lean-direct-tree.ts";
 import { runHookProvisioning } from "../lean-project-provision.ts";
 import { verifyHostEnv } from "../work-driver-verify-cmd.ts";
 import { WORKTREE_SETUP_HOOK, linkShareableDeps } from "../worktree-provision.ts";
@@ -34,7 +35,7 @@ export type ProjectRosterOutcome =
       status: "roster";
       record: ProjectRosterRecord;
       /** Tests that failed in the first head run and passed when the same head was run again. */
-      unstable?: readonly string[];
+      unstable?: string;
     }
   | {
       status: "red";
@@ -189,7 +190,7 @@ export async function buildProjectRoster(opts: {
   /** The gate's time left, in ms, when the whole base suite is asked for (an excused failure). Absent is `timeoutMs`. */
   remainingMs?: () => number;
   /** A second head run that passed everything, standing in for the first, and what the first had failing. */
-  rerun?: { head: SuiteRun; unstable: readonly string[] };
+  rerun?: { head: SuiteRun; unstable: string };
 }): Promise<ProjectRosterOutcome> {
   const { exec, repoRoot, wt, baseSha, timeoutMs, config } = opts;
   const loc = testLocationOf(config);
@@ -213,13 +214,13 @@ export async function buildProjectRoster(opts: {
 
   const clock = opts.now ?? Date.now;
   const headAt = clock();
-  const runHead = (): Promise<SuiteRun> =>
+  const runHead = (ms = timeoutMs): Promise<SuiteRun> =>
     runProjectSuite(exec, {
       cwd: wt,
       bin: rendered.bin,
       args: rendered.args,
       report: rendered.report,
-      timeoutMs,
+      timeoutMs: ms,
       // Read from the WORKTREE: the probe tree is removed before the caller reads anything.
       reportCwd: wt,
     });
@@ -337,10 +338,12 @@ export async function buildProjectRoster(opts: {
   if (newlyFailing.length > 0) {
     // A test this run broke fails again on the same bytes; one that a loaded host upset does not. So the
     // red has to repeat: only a second head run that passes every test takes its place.
-    const roomy = (opts.remainingMs?.() ?? Number.POSITIVE_INFINITY) > 2 * headMs;
-    if (opts.rerun === undefined && absent.length === 0 && roomy) {
+    const room = Math.floor(opts.remainingMs?.() ?? timeoutMs);
+    if (opts.rerun === undefined && absent.length === 0 && room > 2 * headMs) {
       const againAt = clock();
-      const again = await runHead();
+      // What the first run left in the tree must not be what makes the second one pass.
+      await resetGateTree(exec, wt, "HEAD");
+      const again = await runHead(Math.min(timeoutMs, room));
       opts.legSeconds?.({ head: secondsOf(clock, againAt - headMs) });
       if (
         again.ran &&
@@ -348,7 +351,7 @@ export async function buildProjectRoster(opts: {
         again.failed.length === 0 &&
         headFailed.every((name) => again.passed.includes(name))
       )
-        return buildProjectRoster({ ...opts, rerun: { head: again, unstable: headFailed } });
+        return buildProjectRoster({ ...opts, rerun: { head: again, unstable: clip(headFailed) } });
     }
     return redWith(newlyFailingReason(newlyFailing, baseSha), absent);
   }
