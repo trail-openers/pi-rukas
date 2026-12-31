@@ -220,7 +220,6 @@ export async function runAngleBarrier<D, T>(
     duplicateResult = duplicate === undefined ? undefined : await duplicate;
   } catch (error) {
     abortRunning();
-    await settleAngles(states);
     throw error;
   }
 
