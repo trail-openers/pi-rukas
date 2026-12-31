@@ -229,6 +229,8 @@ async function unpushedClause(run: GitRunner, cwd: string): Promise<string> {
       ahead > 0
         ? `${ahead} commit(s) not on ${quoteName(ownRef, MAX_REF_BYTES)}`
         : `pushed to ${quoteName(ownRef, MAX_REF_BYTES)}`;
+  } else if (upstream === undefined) {
+    return legacyClause(run, cwd);
   } else {
     // With no own ref there is no remote ancestry to exclude. An all-remotes
     // count would mislabel commits pushed to another branch as present here.

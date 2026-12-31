@@ -195,7 +195,7 @@ function assert(cond: boolean, msg: string) {
   assert(local.includes(JSON.stringify("up2/local")), `local upstream is named without a remote (got: ${local})`);
 }
 
-// 3d. a remote without the branch's own ref is not a no-remote repository
+// 3d. a configured remote without the branch's own ref keeps the legacy fallback
 {
   const bare = trackedTempDir("git-state-bare-");
   git(bare, "init", "-q", "--bare");
@@ -204,10 +204,13 @@ function assert(cond: boolean, msg: string) {
   git(dir, "remote", "add", "origin", bare);
   const line = await gitStateLine(dir);
   assert(
-    line.includes(`1 commit(s) not on ${JSON.stringify("origin/feature/no-upstream")}`),
-    `missing own ref uses the configured remote (got: ${line})`,
+    line.includes("no upstream, 1 commit(s) not on any remote"),
+    `missing own ref without an upstream uses the legacy fallback (got: ${line})`,
   );
-  assert(!line.includes("not on any remote"), `remote branch never says no remote (got: ${line})`);
+  assert(
+    !line.includes(`not on ${JSON.stringify("origin/feature/no-upstream")}`),
+    `missing own ref does not invent a branch-specific count (got: ${line})`,
+  );
 }
 
 // 3e. detached HEAD retains the legacy fallback
