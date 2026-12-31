@@ -6,7 +6,7 @@
  * cancellation, without threading a field through each halt builder.
  */
 import { type PlanBase, withPlanBase } from "./plan-base-tree.ts";
-import type { PlanChildDuration } from "./plan-child-timing.ts";
+import { type PlanChildDuration, attachPlanChildDurations } from "./plan-child-timing.ts";
 import type { PlanTarget } from "./plan-target.ts";
 import type { PlanDriverInput, PlanResult } from "./plan-types.ts";
 import type { DriverHost } from "./work-driver-host.ts";
@@ -43,7 +43,7 @@ export type PlanPipelineRun = (
   opts: PlanPipelineRunOptions,
 ) => Promise<PlanResult>;
 
-/** Run the pipeline body and attach every row earned before any return. */
+/** Run the pipeline body and attach every row earned before any return or rejection. */
 export async function runPlanPipelineTimed(
   pi: DriverHost,
   input: PlanDriverInput,
@@ -54,10 +54,17 @@ export async function runPlanPipelineTimed(
   const root = opts.target?.repoRoot ?? repoRoot;
   const childDurations: PlanChildDuration[] = [];
   return withPlanBase(root, async (base) => {
-    const result = await run(pi, input, root, base, {
-      ...opts,
-      childDurations,
-    });
+    let result: PlanResult;
+    try {
+      result = await run(pi, input, root, base, {
+        ...opts,
+        childDurations,
+      });
+    } catch (error) {
+      // Transport failures keep their rejection semantics; the report can still
+      // name the children that finished before the failure.
+      throw attachPlanChildDurations(error, childDurations);
+    }
     // A verbatim confirm can already carry replayed rows; a live pipeline
     // fills the collector instead. Never replace an existing result's rows
     // with an empty collector.

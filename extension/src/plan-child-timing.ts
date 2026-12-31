@@ -38,6 +38,32 @@ export function reportedPlanModel(value: unknown): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
+/** A rejected pipeline keeps its original error, with the rows earned so far. */
+export function attachPlanChildDurations(error: unknown, rows: PlanChildDuration[]): unknown {
+  if (error instanceof Error) {
+    (error as Error & { childDurations?: PlanChildDuration[] }).childDurations = rows;
+  }
+  return error;
+}
+
+/** Render the observations attached to a rejected plan pipeline, if any. */
+export function formatPlanChildDurationFailure(error: unknown): string {
+  if (!(error instanceof Error)) return "";
+  const rows = (error as Error & { childDurations?: PlanChildDuration[] }).childDurations;
+  if (!rows?.length) return "";
+  const lines = rows.map((row) => {
+    const duration =
+      row.durationMs === undefined ? "duration unknown" : `durationMs=${row.durationMs}`;
+    const tags = [
+      row.model === undefined ? undefined : `model=${row.model}`,
+      row.replayed ? "replayed-from-cache" : undefined,
+      row.retry ? "strict-retry" : undefined,
+    ].filter((tag): tag is string => tag !== undefined);
+    return `- ${row.name}: ${duration}${tags.length ? ` · ${tags.join(" · ")}` : ""}`;
+  });
+  return `\n\n=== CHILD DURATIONS ===\n${lines.join("\n")}`;
+}
+
 /**
  * Run one child and record its row in `finally`, so an ok:false result, a
  * killed child, and a rejected dispatch all retain the elapsed observation.

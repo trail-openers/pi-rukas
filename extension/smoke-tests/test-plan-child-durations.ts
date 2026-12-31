@@ -5,11 +5,13 @@
  * 320 children, 67 percent straggler spread, 3.6/8.8-minute straggler tax,
  * and 664/1014-second p90/p95; those are measurements, not targets.
  */
+import { formatFailReport } from "../src/async-jobs-report.ts";
 import {
   isPlanChildDurationShape,
   recordPlanChildDispatch,
   replayedPlanChildDurations,
 } from "../src/plan-child-timing.ts";
+import { runPlanPipelineTimed } from "../src/plan-driver-entry.ts";
 import { runPlanPipeline, setPlanDispatch } from "../src/plan-driver.ts";
 import { duplicateRiskHalt } from "../src/plan-driver-phases.ts";
 import { runInvestigation } from "../src/plan-investigate.ts";
@@ -95,6 +97,47 @@ function assert(cond: boolean, msg: string) {
     "timing helper: legacy replay never invents zeroes or models",
   );
   assert(!isPlanChildDurationShape({ name: "bad", kind: "investigation", durationMs: -1 }), "timing helper: invalid cached rows are refused");
+}
+
+{
+  const previousCacheSetting = process.env.PI_ENSEMBLE_PLAN_CACHE;
+  process.env.PI_ENSEMBLE_PLAN_CACHE = "0";
+  const failure = new Error("spawn transport failed");
+  let caught: unknown;
+  try {
+    await runPlanPipelineTimed(
+      {} as never,
+      { descriptor: "add a plan tool in extension/src/plan-tool.ts" },
+      process.cwd(),
+      {},
+      async (_pi, _input, _root, _base, opts) => {
+        await recordPlanChildDispatch(
+          () => Promise.reject(failure),
+          { name: "interfaces-and-contracts", kind: "investigation" },
+          (row) => opts.childDurations.push(row),
+        );
+        throw new Error("unreachable");
+      },
+    );
+  } catch (error) {
+    caught = error;
+  } finally {
+    if (previousCacheSetting === undefined) delete process.env.PI_ENSEMBLE_PLAN_CACHE;
+    else process.env.PI_ENSEMBLE_PLAN_CACHE = previousCacheSetting;
+  }
+  const rows = (caught as Error & { childDurations?: { name: string; durationMs?: number }[] })
+    .childDurations;
+  assert(caught === failure, "pipeline: a rejected dispatch keeps its original rejection");
+  assert(
+    rows?.length === 1 && rows[0]?.name === "interfaces-and-contracts" &&
+      typeof rows[0]?.durationMs === "number" && rows[0].durationMs >= 0,
+    "pipeline: a rejected dispatch retains its earned child row",
+  );
+  const report = formatFailReport("job", "plan-driver", caught as Error);
+  assert(
+    report.includes("=== CHILD DURATIONS ===") && report.includes("interfaces-and-contracts"),
+    "failure report: the earned child row is reachable by the caller",
+  );
 }
 
 {
