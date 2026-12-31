@@ -21,6 +21,8 @@
   "include": [
     "src/**/*",
     "scripts/**/*",
+    "smoke-tests/test-dispatch-deck-parent.ts",
+    "smoke-tests/test-dispatch-deck-parent-mutants.ts",
     "smoke-tests/test-issues-rest-quoted-endpoint.ts",
     "smoke-tests/test-issues-rest-bypasses.ts",
     "smoke-tests/test-issues-rest-golden-table.ts",

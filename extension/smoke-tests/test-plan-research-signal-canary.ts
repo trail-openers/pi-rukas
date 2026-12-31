@@ -24,10 +24,10 @@
  * `test-dispatch-cwd-audit.ts` made the same call for the same reason (a
  * missing `cwd` is invisible until a workstream happens to lack an entry).
  *
- * The shape required: `startJob({ work: (signal) => ... })` — the job's
- * controller's signal — reaches the pipeline call as `{ signal }`. A call
- * passing anything else (an outer-scope `_signal`/`signal` from `execute`)
- * fails the "the threaded value is the callback parameter" check below.
+ * The shape required: `startJob({ work: (signal, hooks) => ... })` — the job's
+ * controller's signal and id — reaches the pipeline call as `{ signal,
+ * parentKey: hooks.jobId }`. A call passing anything else (an outer-scope
+ * `_signal`/`signal` from `execute`) fails the threading checks below.
  */
 
 import { readFileSync } from "node:fs";
@@ -50,12 +50,12 @@ const read = (f: string) =>
 
 interface Site {
   file: string;
-  /** The tool's `startJob({ work: (signal) => ... })` callback. */
+  /** The tool's `startJob({ work: ... })` callback. */
   work: RegExp;
   /** The pipeline call that must receive the threaded signal. */
   pipeline: RegExp;
-  /** `runXPipeline(..., { signal })` — the object position it must land in. The
-   *  object is written multi-line by the formatter, so whitespace is optional. */
+  /** The pipeline options object containing the threaded signal (and, for
+   *  research, parentKey). Whitespace is optional because it is multi-line. */
   signalArg: RegExp;
   /** Human name for the failure messages. */
   label: string;
@@ -74,10 +74,10 @@ const SITES: Site[] = [
   },
   {
     file: "research-tool.ts",
-    work: /work:\s*\(signal\)\s*=>\s*runResearchJob\(signal\)/,
+    work: /work:\s*\(signal,\s*hooks\)\s*=>\s*runResearchJob\(signal,\s*hooks\.jobId\)/,
     pipeline:
-      /const runResearchJob = async \(signal: AbortSignal\) =>[\s\S]{0,200}?runResearchPipeline\(/,
-    signalArg: /runResearchPipeline\([\s\S]{0,400}?\{\s*signal\s*[,]?\s*\}\s*,?\s*\)/,
+      /const runResearchJob = async \(signal: AbortSignal,\s*parentKey: string\)\s*=>[\s\S]{0,200}?runResearchPipeline\(/,
+    signalArg: /runResearchPipeline\([\s\S]{0,400}?\{\s*signal\s*,\s*parentKey\s*,?\s*\}\s*,?\s*\)/,
     label: "/research → runResearchPipeline",
   },
 ];
@@ -123,6 +123,17 @@ for (const site of SITES) {
   assert(
     pipelineCalls === 1,
     `${site.file}: exactly one ${site.label} call site, inside the job wrapper (found ${pipelineCalls})`,
+  );
+}
+
+{
+  const src = read("research-tool.ts");
+  assert(
+    /work:\s*\(signal,\s*hooks\)\s*=>\s*runResearchJob\(signal,\s*hooks\.jobId\)/.test(src) &&
+      /runResearchPipeline\([\s\S]{0,400}?\{\s*signal\s*,\s*parentKey\s*,?\s*\}\s*,?\s*\)/.test(
+        src,
+      ),
+    "research-tool.ts threads the driver's hooks.jobId as parentKey into the pipeline",
   );
 }
 

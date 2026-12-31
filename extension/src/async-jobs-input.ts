@@ -91,6 +91,8 @@ export interface StartJobInput {
   /** #838 — batch key the job's deck entry groups under (the driver's
    *  per-cycle header, "work:<issue>"); ignored when `skipDeck`. */
   batchKey?: string;
+  /** Optional id of the job that dispatched this child. */
+  parentKey?: string;
   /** #838 — display label for the deck entry (row + batch grouping); the
    *  job's own events keep `label` (the driver's cap checkpoint parses the
    *  workstream id out of it). Absent → the deck entry shows `label`. */
