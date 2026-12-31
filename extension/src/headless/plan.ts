@@ -40,8 +40,9 @@
 
 import { planPublicHygieneHalt } from "../plan-driver-phases.ts";
 import { runPlanPipeline } from "../plan-driver.ts";
-import { getPlanForge, planForgeFor } from "../plan-filing.ts";
+import { getPlanForge } from "../plan-filing.ts";
 import { type PlanOriginal, planOriginal, readOriginalFile } from "../plan-original.ts";
+import { planForgeForPreflight } from "../plan-pre-git.ts";
 import { precheckDescriptor } from "../plan-precheck.ts";
 import { type PlanTemplate, readPlanTemplate, slotsOf } from "../plan-template.ts";
 import { PLAN_TYPES, type PlanResult, type PlanType, classifyPlanType } from "../plan-types.ts";
@@ -268,7 +269,7 @@ async function withIssueBody<T extends { context?: string; sourceIssue?: number 
 ): Promise<T | { error: string }> {
   const n = a.sourceIssue;
   if (n === undefined) return a;
-  const forge = await (getPlanForge() ?? (() => planForgeFor(repoRoot)))();
+  const forge = await (getPlanForge() ?? (() => planForgeForPreflight(repoRoot)))();
   if (!forge) return { error: `no forge resolved to read issue #${n}` };
   let body: string;
   try {

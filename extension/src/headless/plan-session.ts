@@ -19,6 +19,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import { gitCommonDirFromFilesystem } from "../git-filesystem.ts";
 import type { PlanProvenance } from "../plan-provenance.ts";
 import type { PlanType } from "../plan-types.ts";
 import { processAlive } from "../process-liveness.ts";
@@ -96,44 +97,6 @@ const ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** A session id is a UUID; anything else never reaches a path. */
 export function isSessionId(id: string): boolean {
   return ID_RE.test(id);
-}
-
-/** Resolve a git common directory from checkout metadata without running git. */
-async function gitCommonDirFromFilesystem(repoRoot: string): Promise<string | undefined> {
-  let current = path.resolve(repoRoot);
-  const rootStat = await fs.stat(current).catch(() => undefined);
-  if (!rootStat?.isDirectory()) return undefined;
-  while (true) {
-    const dotgit = path.join(current, ".git");
-    const stat = await fs.stat(dotgit).catch(() => undefined);
-    if (stat?.isDirectory()) return withCommonDir(dotgit);
-    if (stat?.isFile()) {
-      const raw = await fs.readFile(dotgit, "utf8").catch(() => "");
-      const match = /^gitdir:\s*(.+)$/m.exec(raw);
-      const gitdir = match?.[1]?.trim();
-      if (gitdir) return withCommonDir(path.resolve(current, gitdir));
-      return undefined;
-    }
-    if (stat) return undefined;
-    // A bare repository has no .git entry; recognise its git directory from disk.
-    const head = await fs.stat(path.join(current, "HEAD")).catch(() => undefined);
-    if (head?.isFile()) {
-      const [objects, refs] = await Promise.all([
-        fs.stat(path.join(current, "objects")).catch(() => undefined),
-        fs.stat(path.join(current, "refs")).catch(() => undefined),
-      ]);
-      if (objects?.isDirectory() && refs?.isDirectory()) return withCommonDir(current);
-    }
-    const parent = path.dirname(current);
-    if (parent === current) return undefined;
-    current = parent;
-  }
-}
-
-async function withCommonDir(gitDir: string): Promise<string> {
-  const raw = await fs.readFile(path.join(gitDir, "commondir"), "utf8").catch(() => "");
-  const common = raw.trim();
-  return common ? path.resolve(gitDir, common) : gitDir;
 }
 
 /** Where sessions live. Undefined when there is no override and no git directory. */

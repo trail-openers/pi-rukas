@@ -38,6 +38,7 @@
 
 import { execp } from "./exec.ts";
 import { defaultProbe, shouldProbe } from "./forge-probe.ts";
+import { type ForgeRemote, resolveRemote } from "./forge-remote.ts";
 // The segment grammar is imported, not restated: what a remote URL may name and
 // what a plan target may name are the same set of strings, and a second copy of
 // the predicate is a second copy that can drift — the divergence this parser
@@ -111,6 +112,8 @@ export interface DetectForgeOpts {
   allowProbe?: boolean;
   /** The per-call bound on the remote-resolution git calls (default `FORGE_EXEC_TIMEOUT_MS`). */
   execTimeoutMs?: number;
+  /** A remotely supplied URL skips git; null explicitly means no remote. */
+  remote?: ForgeRemote | null;
 }
 
 /**
@@ -309,58 +312,6 @@ export function parseForgeConfig(content: string): ForgeConfig | undefined {
 }
 
 /**
- * Resolve which remote to use: `origin` → `upstream` → first remote.
- *
- * Returns `{ remote, url }` or `undefined` if no remotes exist.
- */
-async function resolveRemote(
-  execFn: typeof execp,
-  cwd: string,
-  timeoutMs: number,
-): Promise<{ remote: string; url: string } | undefined> {
-  // The timeout is passed to the exec AND raced here: an exec that ignores
-  // it (or never settles) still cannot outlive the bound (#962).
-  const git = (cmd: string) => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const deadline = new Promise<never>((_, reject) => {
-      timer = setTimeout(
-        () => reject(new Error(`${cmd} timed out after ${timeoutMs}ms`)),
-        timeoutMs,
-      );
-    });
-    return Promise.race([
-      execFn(cmd, { cwd, maxBuffer: 64 * 1024, timeout: timeoutMs }),
-      deadline,
-    ]).finally(() => clearTimeout(timer));
-  };
-  const urlOf = async (name: string): Promise<string | undefined> => {
-    try {
-      const { stdout } = await git(`git config --get remote.${name}.url`);
-      const url = stdout.trim();
-      return url || undefined;
-    } catch {
-      return undefined;
-    }
-  };
-  for (const name of ["origin", "upstream"]) {
-    const url = await urlOf(name);
-    if (url) return { remote: name, url };
-  }
-  // Fall back to the first remote in `git remote` order.
-  try {
-    const { stdout } = await git("git remote");
-    const first = stdout.trim().split("\n")[0]?.trim();
-    if (first) {
-      const url = await urlOf(first);
-      if (url) return { remote: first, url };
-    }
-  } catch {
-    /* no remotes at all */
-  }
-  return undefined;
-}
-
-/**
  * The main entry point. See the module header for the resolution precedence.
  *
  * `repoRoot` is the directory the git commands run in. Every failure path
@@ -391,6 +342,10 @@ export async function detectForge(
     config = undefined; // no config file, or unreadable — fall through
   }
   const backend: ForgeBackend = config?.backend === "tehas" ? "tehas" : "cli";
+  const remote =
+    opts.remote === undefined
+      ? await resolveRemote(execFn, repoRoot, timeoutMs)
+      : (opts.remote ?? undefined);
 
   // 1. Hard override: PI_ENSEMBLE_FORGE. Wins over config, remote, everything.
   const envForge = env[FORGE_ENV_KEY]?.trim().toLowerCase();
@@ -399,7 +354,6 @@ export async function detectForge(
     // effort). `tehas` picks the transport, never a forge: the forge comes
     // from the known-host table over the parsed remote, and a remote that
     // names no known forge fails closed to `unknown`, refused by `createForge`.
-    const remote = await resolveRemote(execFn, repoRoot, timeoutMs);
     const parsed = remote?.url ? parseRemoteUrl(remote.url) : undefined;
     const known = envForge === "tehas" && parsed?.host ? KNOWN_HOSTS[parsed.host] : undefined;
     return {
@@ -417,8 +371,7 @@ export async function detectForge(
     trace(`forge-detect: unrecognized ${FORGE_ENV_KEY}="${envForge}", ignoring`);
   }
 
-  // 2. Resolve the remote URL.
-  const remote = await resolveRemote(execFn, repoRoot, timeoutMs);
+  // 2. Use the remote resolved above (or supplied without git).
   const parsed = remote?.url ? parseRemoteUrl(remote.url) : undefined;
   const host = parsed?.host;
 

@@ -32,8 +32,11 @@ registerPlanTool({
 } as never);
 installNoPlanCacheStub();
 installOfflineVipuneStub();
-setPlanDispatch((() =>
-  Promise.resolve({ role: "explore", ok: true, text: "", toolUses: [], ms: 1, exitCode: 0 })) as never);
+let dispatches = 0;
+setPlanDispatch((() => {
+  dispatches++;
+  return Promise.resolve({ role: "explore", ok: true, text: "", toolUses: [], ms: 1, exitCode: 0 });
+}) as never);
 
 {
   const dir = scratchDir("plan-tool-hygiene-");
@@ -61,6 +64,19 @@ setPlanDispatch((() =>
       leaks(JSON.stringify(details), "tool: hygiene details");
     },
   );
+}
+
+{
+  dispatches = 0;
+  const { text, details } = await invokePlanTool(tools, {
+    descriptor: "A unique descriptor for the title budget entry-point pin.",
+    type: "bug",
+    title: "x".repeat(72),
+    dryRun: true,
+  });
+  assert(details.started === false, "AC8: an over-budget caller title starts no job");
+  assert(text.includes("77 characters"), "AC8: the type prefix is charged before dispatch");
+  assert(dispatches === 0, "AC8: the title refusal dispatches zero children");
 }
 
 setPlanDispatch(null);

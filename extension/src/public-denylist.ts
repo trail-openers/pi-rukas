@@ -188,13 +188,16 @@ const CLOCK_TIME = /^\d{1,2}:\d{2}(?::\d{2})?(?:\.\d+)?$/;
  * issue's acceptance criteria pin in both directions).
  */
 export function genericCategoryOf(text: string): GenericCategory | undefined {
-  if (HOME_PATH.test(withoutEmailTokens(text))) return "home-path";
-  if (!text.includes(".")) return undefined;
-  IPV4_QUAD.lastIndex = 0;
-  for (const m of text.matchAll(IPV4_QUAD)) {
-    if (CLOCK_TIME.test(m[0] as string)) continue;
-    if (isPrivateIpv4(m[0] as string)) return "private-ipv4";
+  // The address rule is more specific than a home path: text can contain both,
+  // and the private-network refusal must not be hidden by the path rule.
+  if (text.includes(".")) {
+    IPV4_QUAD.lastIndex = 0;
+    for (const m of text.matchAll(IPV4_QUAD)) {
+      if (CLOCK_TIME.test(m[0] as string)) continue;
+      if (isPrivateIpv4(m[0] as string)) return "private-ipv4";
+    }
   }
+  if (HOME_PATH.test(withoutEmailTokens(text))) return "home-path";
   return undefined;
 }
 

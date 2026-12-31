@@ -29,18 +29,26 @@ export function planPublicTextRefusal(
   context: unknown,
   deny?: DenylistRead,
 ): PlanPublicTextRefusal | undefined {
+  const contextText =
+    context === undefined
+      ? undefined
+      : typeof context === "string"
+        ? context
+        : JSON.stringify(context);
   const targets: readonly (readonly ["descriptor" | "context", string])[] = [
     ["descriptor", descriptor],
-    ...(typeof context === "string" ? [["context", context] as const] : []),
+    ...(contextText === undefined ? [] : [["context", contextText] as const]),
   ];
   const denylist = deny ?? readPublicDenylist();
+  // Check every target for the built-in address rule before reporting a
+  // denylist hit or an unreadable list on an earlier target.
   for (const [surface, text] of targets) {
-    // A denylist hit or an unreadable list must not obscure the built-in
-    // private-IPv4 rule that this precheck promises to name.
     if (genericCategoryOf(text) === "private-ipv4") {
       const refusal = publicTextRefusal(surface, text, GENERIC_ONLY);
       if (refusal !== undefined) return { surface, refusal };
     }
+  }
+  for (const [surface, text] of targets) {
     const refusal = publicTextRefusal(surface, text, denylist);
     if (refusal !== undefined) return { surface, refusal };
   }

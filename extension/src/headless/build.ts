@@ -126,6 +126,9 @@ export function readCheckoutCommit(root: string): string | null {
 }
 
 /** The commit this build was made from, or `null` when nothing records it. */
-export function readBuildCommit(root: string = INSTALL_ROOT): string | null {
-  return readBakedCommit(root) ?? readCheckoutCommit(root);
+export function readBuildCommit(
+  root: string = INSTALL_ROOT,
+  opts: { allowGit?: boolean } = {},
+): string | null {
+  return readBakedCommit(root) ?? (opts.allowGit === false ? null : readCheckoutCommit(root));
 }

@@ -49,6 +49,7 @@
  */
 
 import { scrubGitLocation } from "../git-env.ts";
+import { repoRootFromFilesystem } from "../git-filesystem.ts";
 import { withoutCallerMerge } from "../lean-caller-merge.ts";
 import { resolveRepoRoot } from "../repo-root.ts";
 import { killLiveProcessGroups } from "../spawn-kill.ts";
@@ -129,7 +130,13 @@ export async function runSubcommand(
   // would put two documents on the host's stream — the property #1863 exists to
   // keep. Every other verb returns a `doc` and stays on this path.
   if (doc === undefined) return exitCode;
-  const build = { buildCommit: readBuildCommit(), buildVersion: readBuildVersion() };
+  const failure = doc?.failure as { reason?: unknown } | undefined;
+  const build = {
+    buildCommit: readBuildCommit(undefined, {
+      allowGit: verb !== "plan" || failure?.reason !== "public-hygiene-refused",
+    }),
+    buildVersion: readBuildVersion(),
+  };
   process.stdout.write(`${JSON.stringify({ ...build, ...doc })}\n`);
   return exitCode;
 }
@@ -246,7 +253,13 @@ export async function main(argv: readonly string[]): Promise<number> {
   }
   if (verb !== undefined && Object.hasOwn(SUBCOMMANDS, verb)) {
     capture = captureStrayOutput();
-    return runSubcommand(verb, rest, await resolveRepoRoot(process.cwd()), capture.write);
+    // Plan hygiene is an entry-point guarantee: even repo-root discovery must
+    // not execute git before it has checked the operator's text.
+    const repoRoot =
+      verb === "plan"
+        ? await repoRootFromFilesystem(process.cwd())
+        : await resolveRepoRoot(process.cwd());
+    return runSubcommand(verb, rest, repoRoot, capture.write);
   }
   if (verb === "work" || verb === "work-lean") {
     capture = captureStrayOutput();

@@ -188,7 +188,32 @@ await withEnv({ ...hygieneEnv, PI_ENSEMBLE_PUBLIC_DENYLIST: hygieneRepo }, async
     refusal?.refusal.includes("private network address") === true,
     "an unreadable denylist does not hide the private IPv4 rule",
   );
+  const crossTarget = planPublicTextRefusal("clean descriptor", `context ${term(1)}`);
+  assert(
+    crossTarget?.surface === "context" &&
+      crossTarget.refusal.includes("private network address"),
+    "an unreadable denylist on the descriptor does not hide a context private IPv4",
+  );
   leaks(refusal?.refusal ?? "", "unreadable denylist: plan refusal");
+  leaks(crossTarget?.refusal ?? "", "cross-target unreadable denylist: plan refusal");
+});
+
+await withEnv({ ...hygieneEnv, PI_ENSEMBLE_PUBLIC_HYGIENE: "1" }, async () => {
+  resetDenylistCacheForTests();
+  const mixed = planPublicTextRefusal(`/home/alice/project ${term(1)}`, undefined, {
+    state: "absent",
+  });
+  assert(
+    mixed?.refusal.includes("private network address") === true,
+    "a home path does not mask the private IPv4 rule",
+  );
+  const nonString = planPublicTextRefusal("clean descriptor", [term(1)], { state: "absent" });
+  assert(
+    nonString?.surface === "context" && nonString.refusal.includes("private network address"),
+    "a non-string stored context is scanned before the pipeline starts",
+  );
+  leaks(mixed?.refusal ?? "", "mixed category: plan refusal");
+  leaks(nonString?.refusal ?? "", "non-string context: plan refusal");
 });
 
 const listedDenylist = path.join(hygieneRepo, "listed-denylist");
