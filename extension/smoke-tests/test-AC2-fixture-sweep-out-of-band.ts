@@ -75,7 +75,7 @@ export const GENERATED_NAMES: string[] = [
  * and nothing else writes. It never becomes a loop argument, so the `-live` exclusion is
  * not in play for it. */
 const TAG = `${process.pid}-2719ac2`;
-const STRAY = `generated-timing-stray-not-in-the-list-${TAG}.ts`;
+const STRAY = `generated-timing-stray-not-in-the-list-${TAG}-stray.ts`;
 
 /** Remove this file's own scratch. Matched on the tag every name above carries, so nothing
  * this file did not create can be reached: the only other `generated-timing-*` entries in
@@ -100,7 +100,7 @@ function removeOwnScratch(): void {
  * backstop reach them at all.
  *
  * A given name is honoured only if it also carries one of this concern's scratch tags
- * (`-2719ac1-`, `-2719ac2-`, `-2719ac3-`). Two conditions, because each closes a different
+ * (`-2719ac1-`, `-2719ac2-`, `-2719ac3-`; the tag may also end at `.ts`). Two conditions, because each closes a different
  * hole on its own: the tag keeps this sweep from deleting a pool sibling's in-flight input
  * (a `generated-timing-*` name written by another file is not this sweep's to take, even
  * if a caller names it), and being asked keeps two guards running in the same pool from
@@ -111,7 +111,7 @@ const REQUESTED = (process.argv[2] ?? "")
   .split(",")
   .map((n) => n.trim())
   .filter((n) => /^generated-timing-[a-z0-9-]*\.ts$/.test(n) && !n.endsWith("-live.ts"))
-  .filter((n) => /-2719ac[123]-/.test(n));
+  .filter((n) => /-2719ac[123](?:-|\.ts$)/.test(n));
 
 /** Every generated-timing-* name in the directory right now. */
 function generated(): string[] {
@@ -123,7 +123,10 @@ function generated(): string[] {
  * sweep. Anything else is unattributed, and an unattributed `generated-timing-*` file is
  * what the rows below are looking for. */
 function ownedByAnother(f: string): boolean {
-  return GENERATED_NAMES.includes(f) || (/-2719ac[123]-/.test(f) && !f.includes(`${process.pid}-2719ac`));
+  return (
+    GENERATED_NAMES.includes(f) ||
+    (/-2719ac[123](?:-|\.ts$)/.test(f) && !f.includes(`${process.pid}-2719ac`))
+  );
 }
 
 /** What this file judges: the directory with the names another job owns set aside.

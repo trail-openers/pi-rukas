@@ -44,8 +44,8 @@ import { spawn, spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
+  readdirSync,
   rmSync,
   unlinkSync,
   writeFileSync,
@@ -98,7 +98,9 @@ function siblingNames(): string[] {
     ...GENERATED.readMany,
     GENERATED.listSlow,
   ]);
-  return generated().filter((f) => listed.has(f) || (/-2719ac[123]-/.test(f) && !f.includes(TAG)));
+  return generated().filter(
+    (f) => listed.has(f) || (/-2719ac[123](?:-|\.ts$)/.test(f) && !f.includes(TAG)),
+  );
 }
 
 /** What this file judges: the directory with every sibling-owned name set aside. */
