@@ -155,6 +155,7 @@ export function armCapSession(
     /** Steering seam (F2); undefined for callers without a job. */
     onSteer?: (message: string, source: SteerSource) => void;
     runningState: RunningState;
+    refusalLoopLogDir?: string;
     /** #1827 — see `CapSessionOpts.boundArmed`. */
     boundArmed?: () => boolean;
     /** #1991 — set when the spawn armed a budget-progress steer, which is the
@@ -174,6 +175,7 @@ export function armCapSession(
   return createCapSession({
     role: session.role,
     child,
+    refusalLoopLogDir: session.refusalLoopLogDir,
     onSteer: session.onSteer,
     totalTokens: () => session.runningState.totalTokens,
     timedOut: flags.timedOut,

@@ -89,6 +89,7 @@ function retryClause(attempts: number): string {
 function selfInflictedCap(killCause: DispatchResult["killCause"]): boolean {
   return (
     killCause === "loop" ||
+    killCause === "refusal-loop" ||
     killCause === "token-budget" ||
     // #1827 — `review-skill-reread` belongs HERE, not with the timeout / abort
     // kills: it fires only in a child that was actively working (it opened its
@@ -203,6 +204,9 @@ export function failedLensRow(input: LensFailureInput): LensRunResult {
     ...(result?.killCause ? { killCause: result.killCause } : {}),
     ...(result?.killCause === "loop" && result.loopEvidence
       ? { loopEvidence: result.loopEvidence }
+      : {}),
+    ...(result?.killCause === "refusal-loop" && result.refusalLoopEvidence
+      ? { refusalLoopEvidence: result.refusalLoopEvidence }
       : {}),
     ...(result?.killCause === "token-budget" && result.tokenBudget
       ? { tokenBudget: result.tokenBudget }

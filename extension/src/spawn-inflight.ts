@@ -263,6 +263,7 @@ export function createStdoutLineHandler(opts: {
       budgetProgress.onAssistantTurn(runningState.turns, Date.now(), runningState.totalTokens);
       onProgress?.({ ...runningState, usage: { ...runningState.usage } });
     }
+    caps.pollRefusalLoop?.();
     // #839 — raw-event observer for the dispatch deck's live view. Fires
     // for EVERY parsed child event; the observer (dispatch-deck-live.ts)
     // keeps only assistant message_end blocks and toolResult messages.

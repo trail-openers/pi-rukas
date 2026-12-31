@@ -46,6 +46,7 @@ import { enableChildCodemode } from "./child-codemode.ts";
 import { enableChildForgeRead, registerChildForgeReadTool } from "./child-forge-read-activation.ts";
 import { SRC_DIR } from "./extension-dir.ts";
 import { registerProviderEnvOverrides } from "./provider-env.ts";
+import { withRefusalLoopCounter } from "./refusal-loop.ts";
 import { registerModeIndependentGuards } from "./subagent-guard-guards.ts";
 import { trace } from "./trace.ts";
 import { registerDeletionGuard } from "./write-fence-deletion.ts";
@@ -98,7 +99,8 @@ export function preflightChildGuards(): void {
  * would install a second `tool_call` hook and run the merge guard's gh/git
  * exec chain twice per merge attempt.
  */
-export default function registerChildGuards(pi: ExtensionAPI): void {
+export default function registerChildGuards(api: ExtensionAPI): void {
+  const pi = withRefusalLoopCounter(api);
   // #2200 — the deletion rule is registered FIRST and unconditionally: it has no
   // env switch, so a reviewer (no write root), a read-only role, and a child under
   // the developer's `PI_ENSEMBLE_WRITE_FENCE=0` hatch are all still judged. It sits

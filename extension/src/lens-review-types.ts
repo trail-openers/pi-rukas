@@ -129,6 +129,7 @@ export interface LensRunResult {
   /** #543 — the F1 streak evidence at a loop kill, threaded so the
    * driver's capEvidence write has the tool + count to render. */
   loopEvidence?: { tool: string; count: number };
+  refusalLoopEvidence?: { tool: string; fingerprint?: string; count: number; command: string };
   /** #543 — the F6 budget + used tokens at a token-budget kill, threaded
    * for the same reason. */
   tokenBudget?: { budget: number; used: number };

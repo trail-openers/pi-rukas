@@ -214,7 +214,14 @@ export type WorkEvent =
        * persisted on `pipelineState.capEvidence` so `explainCap` renders WHAT looped.
        * #772 — `kind` names which counter fired ("streak" vs the success-keyed
        * "success") so the handoff rendering can tell the #753 shape apart. */
-      loopEvidence?: { tool: string; count: number; kind?: "streak" | "success" };
+      loopEvidence?: {
+        tool: string;
+        count: number;
+        kind?: "streak" | "success" | "refusal";
+        fingerprint?: string;
+        command?: string;
+      };
+      refusalLoopEvidence?: { tool: string; fingerprint?: string; count: number; command: string };
       /** #543 — the F6 budget + used tokens at a token-budget kill; same purpose as loopEvidence. */
       tokenBudget?: { budget: number; used: number };
       /** #1593/#1789 — a kill the caller's cycle deadline armed. */

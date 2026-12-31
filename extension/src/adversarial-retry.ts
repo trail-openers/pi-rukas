@@ -118,7 +118,10 @@ export const runPhaseWithInfraRetry = async (
 function capKillOrWatchdogKillCause(r: DispatchResult): DispatchResult["killCause"] | undefined {
   const cause = r.killCause;
   if (cause === undefined) return undefined;
-  return cause === "loop" || cause === "token-budget" || retryLadderKillCause(r)
+  return cause === "loop" ||
+    cause === "refusal-loop" ||
+    cause === "token-budget" ||
+    retryLadderKillCause(r)
     ? cause
     : undefined;
 }

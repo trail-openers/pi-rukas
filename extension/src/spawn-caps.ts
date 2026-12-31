@@ -7,7 +7,7 @@
  * 5s SIGKILL, with the structured cause set BEFORE the kill, so
  * DispatchResult.killCause, lastActivity and the stderr attribution line
  * follow #296's structured-kill contract. killCause priority
- * (resolveKillCause): loop > inactivity = tool-inactivity > token-budget >
+ * (resolveKillCause): loop > refusal-loop > inactivity = tool-inactivity > token-budget >
  * stuck-tool > no-progress > child-bound (#1567) > timeout > abort — the most specific wins (the #296 invariant; #296's three
  * values are untouched). Inactivity and tool-inactivity rank equal: both are
  * wall-clock silence kills of the same poll (the #951 exemption swaps which
@@ -32,9 +32,12 @@ import type { LoopObserver } from "./progress.ts";
 // re-exported here so the caps module keeps the surface its callers and tests
 // import — the split is a file boundary, not an API change.
 export { resolveKillCause } from "./spawn-kill-cause.ts";
+export { applyRefusalLoopAttribution, capKillAttribution } from "./spawn-cap-attribution.ts";
+import type { RefusalLoopEvidence } from "./refusal-loop.ts";
 import { resolveKillCause } from "./spawn-kill-cause.ts";
 import { killProcessTree } from "./spawn-kill.ts";
-import { TokenBudgetTracker, tokenBudgetEnvKey } from "./spawn-support.ts";
+import { createRefusalLoopParent } from "./spawn-refusal-loop.ts";
+import { TokenBudgetTracker } from "./spawn-support.ts";
 import { trace, traceWarn } from "./trace.ts";
 import { turnNudgeEnabled, turnNudgeText, turnNudgeThreshold } from "./turn-nudge.ts";
 import type { DispatchResult } from "./types.ts";
@@ -42,69 +45,6 @@ import type { DispatchResult } from "./types.ts";
 /** The shared kill: SIGTERM to the whole process group, then SIGKILL (#1024). */
 function killChild(child: ChildProcess): void {
   killProcessTree(child);
-}
-
-/**
- * #543 — the post-exit cap-kill attribution. Called after the child's `exit`:
- * populates `killCause` + the structured trigger evidence
- * (`loopEvidence` / `tokenBudget`) from the cap session, so the stderr
- * attribution line and the DispatchResult follow #296's structured-kill
- * contract. `appendStderr` receives the human-readable kill lines; the
- * evidence counters are snapshotted at kill time inside the session.
- */
-export function capKillAttribution(
-  caps: CapSession,
-  spec: { role: string },
-  totalTokens: number,
-  appendStderr: (s: string) => void,
-  result: DispatchResult,
-): void {
-  if (caps.loopKilled()) {
-    const ev = caps.loopEvidence();
-    const what =
-      ev?.kind === "success"
-        ? `repeated an already-successful ${ev.tool} call (${ev.count} times, identical output)`
-        : `${ev?.tool ?? "unknown"} repeated ${ev?.count ?? 0} times after normalization`;
-    appendStderr(
-      `\n[pi-rukas] killed: loop detected (${what}; override: PI_ENSEMBLE_DISPATCH_CAPS / PI_ENSEMBLE_CAP_KILL_GRACE_MS)`,
-    );
-  }
-  if (caps.tokenBudgetTracker?.killed) {
-    appendStderr(
-      `\n[pi-rukas] killed: token budget exceeded (${totalTokens} tokens used; override: ${tokenBudgetEnvKey(spec.role)})`,
-    );
-  }
-  // #1569 — a child that crossed the budget and then exited cleanly inside
-  // the grace window (it heeded the wrap-up steer) was never killed, so no
-  // cause above names it, yet it did not finish its assignment. Applied only
-  // when nothing else ended the child and its exit looked clean: an abort, a
-  // timeout or a crash keeps its own cause and retry semantics.
-  const endedOverBudget =
-    caps.killCause() === undefined && result.ok && caps.tokenBudgetTracker?.exceeded === true;
-  if (endedOverBudget) {
-    appendStderr(
-      `\n[pi-rukas] token budget exceeded; the child exited before the kill (${totalTokens} tokens used; override: ${tokenBudgetEnvKey(spec.role)})`,
-    );
-  }
-  const killCause = caps.killCause() ?? (endedOverBudget ? "token-budget" : undefined);
-  if (killCause) {
-    result.killCause = killCause;
-    if (killCause === "loop") {
-      const ev = caps.loopEvidence();
-      if (ev) result.loopEvidence = ev;
-    }
-    if (killCause === "token-budget") {
-      // The tracker's budget + the used count are the PAIR the kill fired
-      // on: the budget the tracker was armed with, the token total its
-      // check() read when it triggered. Attribution records exactly that
-      // pair — not a re-read of the role env (a mid-spawn env mutation
-      // could desync it from what actually killed the child).
-      const tracker = caps.tokenBudgetTracker;
-      if (tracker) {
-        result.tokenBudget = { budget: tracker.budgetTokens, used: totalTokens };
-      }
-    }
-  }
 }
 
 export interface CapSession {
@@ -133,6 +73,10 @@ export interface CapSession {
    * the dispatch report can label a success-keyed kill distinctly.
    */
   loopEvidence(): { tool: string; count: number; kind?: "streak" | "success" } | undefined;
+  /** Independent guard-refusal cap; unlike the older loop cap this includes ops. */
+  refusalLoopKilled?(): boolean;
+  refusalLoopEvidence?(): RefusalLoopEvidence | undefined;
+  pollRefusalLoop?(): void;
   /** #543 (spawn#6) test seam — the fingerprint the armed kill is tracking. */
   loopArmedFingerprint(): string | undefined;
   /** #546 AC4 — the soft turn-count nudge (undefined when off, when there is
@@ -148,7 +92,7 @@ export interface CapSession {
    * for the same child. */
   budgetProgressActive?: () => boolean;
   /** The single structured kill cause, by priority (loop first). */
-  killCause(): DispatchResult["killCause"];
+  killCause(excludeRefusalLoop?: boolean): DispatchResult["killCause"];
   /** Tear down the grace-window timers (call in the finally block). */
   cleanup(): void;
 }
@@ -177,6 +121,9 @@ export interface CapSessionOpts {
   stalled?: () => boolean;
   aborted: () => boolean;
   capKillGraceMs: number;
+  /** Per-child directory shared with the child guard companion's refusal log. */
+  refusalLoopLogDir?: string;
+  refusalLoopPollMs?: number;
   /**
    * #546 AC4 — the soft turn-count nudge's turn counter. `spawn.ts` passes
    * `() => runningState.turns`; absent (or `turnNudgeAt() === 0`) makes the
@@ -317,6 +264,16 @@ export function createCapSession(opts: CapSessionOpts): CapSession {
         )
       : undefined;
   const tokenBudgetTracker = tracker;
+  const refusalLoop = createRefusalLoopParent({
+    logDir: opts.refusalLoopLogDir,
+    onSteer: opts.onSteer,
+    writeSteer: (message) => {
+      opts.child.stdin?.write(`${JSON.stringify({ type: "steer", message })}\n`);
+    },
+    childExited: opts.childExited,
+    kill: () => killChild(opts.child),
+    pollMs: opts.refusalLoopPollMs,
+  });
 
   // #546 AC4 — the soft turn-count nudge (opt-in, `turnNudgeAt() > 0`).
   // Steer-only: it never kills, so it is exempt from the #543 capsOn gating
@@ -469,13 +426,17 @@ export function createCapSession(opts: CapSessionOpts): CapSession {
       : undefined,
     toolResultObserver,
     tokenBudgetTracker,
+    refusalLoopKilled: refusalLoop.killed,
+    refusalLoopEvidence: refusalLoop.evidence,
+    pollRefusalLoop: refusalLoop.poll,
     loopKilled: () => loopKilled,
     loopEvidence: () => loopEvidenceAtKill,
     loopArmedFingerprint: () => (loopKillArmed ? armedFingerprint : undefined),
     turnNudge,
-    killCause: () =>
+    killCause: (excludeRefusalLoop = false) =>
       resolveKillCause({
         loopKilled,
+        refusalLoopKilled: !excludeRefusalLoop && refusalLoop.killed(),
         inactivityKilled: opts.inactivityKilled(),
         toolInactivityKilled: opts.toolInactivityKilled(),
         timedOut: opts.timedOut(),
@@ -487,6 +448,7 @@ export function createCapSession(opts: CapSessionOpts): CapSession {
     cleanup: () => {
       if (loopGracePoll) clearInterval(loopGracePoll);
       if (budgetGracePoll) clearInterval(budgetGracePoll);
+      refusalLoop.cleanup();
     },
   };
 }

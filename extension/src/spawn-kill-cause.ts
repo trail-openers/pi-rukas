@@ -12,7 +12,7 @@
 import type { DispatchResult } from "./types.ts";
 
 /**
- * #543 — killCause priority: loop > inactivity = tool-inactivity >
+ * killCause priority: loop > refusal-loop > inactivity = tool-inactivity >
  * token-budget > stuck-tool > no-progress > child-bound (#1567) > timeout > abort (the most specific wins — the #296
  * invariant; #296's three values are untouched). The two silence kills rank
  * equal: same poll, one budget armed at a time (#951), so their relative
@@ -27,6 +27,8 @@ import type { DispatchResult } from "./types.ts";
  */
 export function resolveKillCause(facts: {
   loopKilled: boolean;
+  /** Guard-refusal loop; ranked directly after the older repetition cap. */
+  refusalLoopKilled?: boolean;
   inactivityKilled: boolean;
   toolInactivityKilled: boolean;
   timedOut: boolean;
@@ -44,6 +46,7 @@ export function resolveKillCause(facts: {
   aborted: boolean;
 }): DispatchResult["killCause"] {
   if (facts.loopKilled) return "loop";
+  if (facts.refusalLoopKilled) return "refusal-loop";
   // #951 — the two silence kills are ranked equal (see module doc): a poll
   // sets at most one, so the order here cannot matter.
   if (facts.inactivityKilled) return "inactivity";

@@ -77,6 +77,7 @@ export type DispatchFailKillCause =
   | "inactivity"
   | "abort"
   | "loop"
+  | "refusal-loop"
   | "token-budget"
   | "plan-timeout"
   | "tool-inactivity"

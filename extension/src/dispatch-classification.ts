@@ -80,6 +80,7 @@ export type DispatchFailureCause =
   | "provider-model-unavailable"
   /** #543 — the F1 loop detector ended the child; a repeating call is not a provider fault. */
   | "self-killed:loop"
+  | "self-killed:refusal-loop"
   /** #543 — the F6 cumulative token budget was crossed; spend cap, not a provider fault. */
   | "self-killed:token-budget"
   /** #754 — the plan step's own wall-clock bound expired; a budget kill, not a provider fault — the plan step's corrective re-dispatch is the recovery, not a wholesale retry. */

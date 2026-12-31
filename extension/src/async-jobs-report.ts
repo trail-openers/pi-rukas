@@ -4,6 +4,7 @@
  * that async-jobs.ts pushes back to the parent agent via
  * `pi.sendUserMessage(report, { deliverAs: "steer" })`.
  */
+import { clipRefusalCommand } from "./refusal-loop.ts";
 import { endedAtVerdictStop } from "./spawn-review-bounds.ts";
 import { type DispatchResult, isRateLimit429Msg } from "./types.ts";
 import { classifyFailureCause } from "./work-driver-failure-taxonomy.ts";
@@ -154,6 +155,18 @@ export function describeOutcome(result: DispatchResult): {
     }
     return {
       status: "FAILED (self-killed: loop detected)",
+      bodyPrefix: null,
+    };
+  }
+  if (result.killCause === "refusal-loop") {
+    const ev =
+      result.refusalLoopEvidence ??
+      (result.loopEvidence?.kind === "refusal" ? result.loopEvidence : undefined);
+    const command = ev
+      ? clipRefusalCommand(ev.command ?? "repeated guard-refused command")
+      : "repeated guard-refused command";
+    return {
+      status: `FAILED (self-killed: refusal-loop — ${clipRefusalCommand(ev?.tool ?? "unknown")} × ${ev?.count ?? "?"}: ${command})`,
       bodyPrefix: null,
     };
   }
@@ -330,6 +343,14 @@ export function isFinishedDeveloper(label: string, result: DispatchResult): bool
   return isDeveloperLabel(label) && describeOutcome(result).status === "finished";
 }
 
+/** The child narrative is not evidence for a guard-refusal cap. */
+export function reportBody(result: DispatchResult): string {
+  if (result.killCause === "refusal-loop") {
+    return "Stopped for repeated guard refusals; the repeated command is named in the outcome above.";
+  }
+  return result.text?.trim() || "(no output)";
+}
+
 export function formatSingleReport(
   jobId: string,
   label: string,
@@ -355,7 +376,7 @@ export function formatSingleReport(
     isTruncatedNarration(result.text, turns);
 
   const head = `[ensemble:async] Subagent \`${label}\` (job ${jobId}) ${status} — ${turns} turns, ${elapsed}${fmtObservedWork(result)}${fmtUsage(result)}${truncated ? truncationBadge(result) : ""}`;
-  let body = result.text?.trim() || "(no output)";
+  let body = reportBody(result);
   if (bodyPrefix) {
     body = [
       bodyPrefix,

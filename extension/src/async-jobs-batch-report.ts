@@ -24,6 +24,7 @@ import {
   fmtUsage,
   isFinishedDeveloper,
   isTruncatedNarration,
+  reportBody,
   truncationBadge,
 } from "./async-jobs-report.ts";
 import type { DispatchResult } from "./types.ts";
@@ -64,7 +65,7 @@ export function formatBatchReport(input: BatchReportInput): string {
     const text = m.result.text?.trim();
     const body = bodyPrefix
       ? [bodyPrefix, ...(text ? ["", text] : [])].join("\n")
-      : text || "(no output)";
+      : reportBody(m.result);
     // #546 — the same truncation tag the single-job report earns, so a
     // narration-tail child cannot hide inside a batch.
     const truncated =

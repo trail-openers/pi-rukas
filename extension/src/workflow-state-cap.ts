@@ -33,6 +33,13 @@ export type CapEvidence =
       turnRange?: [number, number];
     }
   | {
+      kind: "refusal-loop";
+      tool: string;
+      count: number;
+      fingerprint?: string;
+      command?: string;
+    }
+  | {
       kind: "token-budget";
       /** The configured budget — required: the arithmetic is the evidence. */
       budgetTokens: number;

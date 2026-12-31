@@ -40,6 +40,8 @@ export function failureCauseReason(tail: {
       return "cancelled (abort signal)";
     case "self-killed:loop":
       return "killed by pi-rukas (loop detected — the same tool call repeated; retrying would loop again)";
+    case "self-killed:refusal-loop":
+      return "killed by pi-rukas (refusal-loop — the same guard-refused command repeated; retrying would repeat it)";
     case "self-killed:token-budget":
       return "killed by pi-rukas (token budget crossed — a cost cap, not a provider fault)";
     case "self-killed:plan-timeout":
@@ -98,6 +100,8 @@ export function failureCauseReasonForClass(
       return "cancelled (abort signal)";
     case "self-killed:loop":
       return "killed by pi-rukas (loop detected — the same tool call repeated; retrying would loop again)";
+    case "self-killed:refusal-loop":
+      return "killed by pi-rukas (refusal-loop — the same guard-refused command repeated; retrying would repeat it)";
     case "self-killed:token-budget":
       return "killed by pi-rukas (token budget crossed — a cost cap, not a provider fault)";
     case "self-killed:plan-timeout":

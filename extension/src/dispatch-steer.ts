@@ -72,6 +72,7 @@ export type SteerSource =
   | "driver-budget-progress"
   | "pm-tool"
   | "driver-loop-detector"
+  | "driver-refusal-loop"
   | "driver-budget"
   | "driver-turn-nudge"
   /** #607 d3 — deck UI steer (user confirms a row in the interactive deck). */

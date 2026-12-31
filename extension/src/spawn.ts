@@ -34,7 +34,7 @@ import { excludeToolsFor } from "./role-tools.ts";
 import { ROLES, isRoleName } from "./roles.ts";
 import { createBoundArmed } from "./spawn-bound-armed.ts";
 import { armChildBounds } from "./spawn-budget-arms.ts";
-import { capKillAttribution } from "./spawn-caps.ts";
+import { applyRefusalLoopAttribution, capKillAttribution } from "./spawn-caps.ts";
 import { applyChildBound } from "./spawn-child-bound.ts";
 import { buildChildEnv } from "./spawn-child-env.ts";
 import { installExitKillSeam, settleChildExit, startExitWait } from "./spawn-exit-await-session.ts";
@@ -78,7 +78,6 @@ import { trace, traceWarn } from "./trace.ts";
 import type { DispatchResult, DispatchSpec } from "./types.ts";
 
 export { buildChildArgs, buildCwdHint, makeRunId };
-
 /**
  * Spawn one specialist child, bounded by the global spawn semaphore.
  *
@@ -104,7 +103,6 @@ export async function spawnSpecialist(
     ),
   );
 }
-
 async function spawnSpecialistInner(
   spec: DispatchSpec,
   opts: SpawnOptions = {},
@@ -223,7 +221,6 @@ async function spawnSpecialistInner(
   // handle rides along so the same registry can KILL the process it launched
   // rather than a pid the caller recorded for itself (spawn-kill.ts `liveByKey`).
   opts.onStdin?.(child.stdin, child);
-
   // Send the kickoff prompt via the RPC channel (Pi's first user turn). With
   // `spec.cwd`, a runtime note names the concrete working directory from line
   // 1: weak local models skim past generic "do not cd" doctrine, and a runtime
@@ -251,7 +248,6 @@ async function spawnSpecialistInner(
   // `armBound` also notifies the caller, whose slow watch lives outside spawn.
   const boundArmedState = createBoundArmed(() => opts.onBoundArmed?.());
   const armBound = boundArmedState.arm;
-
   // #543 F1/F6 — dispatch caps (loop detector + token budget), and the kill
   // flags the session reads by closure, now live in spawn-watchdog.ts (#1470).
   // Ordering is load-bearing: `declareKillFlags` runs first (the session
@@ -284,6 +280,7 @@ async function spawnSpecialistInner(
   });
   const caps = armCapSession(child, flags, {
     role: spec.role,
+    refusalLoopLogDir: tmpDir,
     onSteer: opts.onSteer,
     runningState,
     boundArmed: boundArmedState.armed,
@@ -458,8 +455,11 @@ async function spawnSpecialistInner(
   // #543 F1/F6 — the cap-kill stderr lines + killCause + structured trigger
   // evidence (loopEvidence / tokenBudget) follow #296's structured-kill
   // contract, resolved by priority in spawn-caps.ts's capKillAttribution.
-  capKillAttribution(caps, spec, runningState.totalTokens, appendStderr, result);
+  capKillAttribution(caps, spec, runningState.totalTokens, appendStderr, result, {
+    includeRefusalLoop: false,
+  });
   applyChildBound(childBound, result);
+  applyRefusalLoopAttribution(caps, appendStderr, result);
   // #1827 / #2943 — the reviewers' supervisors land HERE, after both attribution
   // passes (the ordering is load-bearing: spawn-review-supervisors.ts).
   reviewSupervisors.supervisors.apply(result, appendStderr, traceWarn);

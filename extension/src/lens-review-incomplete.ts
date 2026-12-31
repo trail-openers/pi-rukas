@@ -72,7 +72,7 @@ function laneReason(r: LensRunResult): string {
   // step derived. The row names the stall rather than leaving the operator on "unknown failure".
   if (r.killCause === "stall")
     return "not reviewed — its model request went quiet past the step's request-stall window (not retried)";
-  if (r.killCause === "loop" || r.killCause === "token-budget") {
+  if (r.killCause === "loop" || r.killCause === "refusal-loop" || r.killCause === "token-budget") {
     return `stopped by the ${r.killCause} cap (not retried)`;
   }
   // #1827 — a lens ended for re-reading its skill file is blocked ONLY when it
