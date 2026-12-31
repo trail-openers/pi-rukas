@@ -46,6 +46,8 @@ export interface ProofFinding {
   claim: string;
   /** The reviewer's own command, when the project's runner replaced it (`lean-direct-proof-runner.ts`). */
   reviewerCommand?: string;
+  /** The check's bytes, on a finding an earlier review proved (`lean-direct-proof-recheck.ts`). */
+  checkText?: string;
 }
 
 export type ProofReply =

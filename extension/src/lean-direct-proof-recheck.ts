@@ -6,7 +6,7 @@
  * finding is settled only when its own check, in the bytes that proved it, now passes on every run;
  * anything else — still red, not runnable any more, too long to have been kept whole — still holds.
  */
-import { PROOF_CHECK_TEXT_MAX } from "./lean-direct-fields.ts";
+import { PROOF_CHECK_TEXT_MAX, type ProofBlocking } from "./lean-direct-fields.ts";
 import type { ProofRunRecord } from "./lean-direct-proof-record.ts";
 import {
   PROOF_RUNS,
@@ -18,7 +18,13 @@ import { layChecks } from "./lean-direct-proof-review-tree.ts";
 import type { Judged } from "./lean-direct-proof-telemetry.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
 import { ReviewInfraError } from "./lean/review-errors.ts";
-import { type Step, newestDecided } from "./lean/state.ts";
+import type { Step } from "./lean/state.ts";
+
+/** Every finding an earlier review of this run held a head over, each once. */
+export function earlierBlocking(steps: readonly Step[]): ProofBlocking[] {
+  const rows = steps.flatMap((s) => s.outcome?.proofBlocking ?? []);
+  return [...new Map(rows.map((row) => [JSON.stringify(row), row])).values()];
+}
 
 /** The earlier findings that still hold at `head`; the scratch tree is left clean at `head`. */
 export async function stillHeld(
@@ -26,14 +32,16 @@ export async function stillHeld(
   steps: Step[],
   o: { repoRoot: string; scratch: string; head: string; env: NodeJS.ProcessEnv; clock: ProofClock },
 ): Promise<Judged[]> {
-  const rows = newestDecided(steps, "review")?.outcome?.proofBlocking ?? [];
+  const rows = earlierBlocking(steps);
   const held: Judged[] = [];
-  for (const { checkText, ...row } of rows) {
-    const finding: ProofFinding = row;
+  for (const row of rows) {
+    const { checkText } = row;
+    const finding: ProofFinding = { ...row };
     const checks = new Map([[row.check, Buffer.from(checkText)]]);
     let passed = 0;
-    let why = "its check was too long to keep";
-    while (checkText.length < PROOF_CHECK_TEXT_MAX && passed < PROOF_RUNS) {
+    let why = "its check was not kept whole";
+    const whole = checkText !== "" && checkText.length < PROOF_CHECK_TEXT_MAX;
+    while (whole && passed < PROOF_RUNS) {
       const runs: ProofRunRecord[] = [];
       if (!(await layChecks(deps, o.repoRoot, o.scratch, o.head, checks))) {
         why = "its check could not be laid";

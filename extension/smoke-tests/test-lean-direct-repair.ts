@@ -95,37 +95,15 @@ process.env[SWITCH] = "1";
   assert.equal(first.counters.buildAttempts, 2);
   assert.equal(first.counters.reviewDone, false);
 
-  const secondOutcome = certificate(["finding-remaining"]);
-  const second = next(
-    routingRun(
-      [
-        directStep(),
-        publishStep(),
-        reviewStep(outcome),
-        directStep(B, "7:direct:1"),
-        publishStep(B, "7:publish:1"),
-      ],
-      2,
-    ),
-    secondOutcome,
-  );
-  assert.equal(second.state, "handback");
-  assert.equal(second.counters.reviewDone, true);
-  const secondWithCurrent = next(
-    routingRun(
-      [
-        directStep(),
-        publishStep(),
-        reviewStep(outcome),
-        directStep(B, "7:direct:1"),
-        publishStep(B, "7:publish:1"),
-        reviewStep(secondOutcome, "7:review:1"),
-      ],
-      2,
-    ),
-    secondOutcome,
-  );
-  assert.equal(secondWithCurrent.state, "handback");
+  // A second hold buys the second repair, a third hands back.
+  const again = [reviewStep(outcome), directStep(B, "7:direct:1"), publishStep(B, "7:publish:1")];
+  const second = next(routingRun([directStep(), publishStep(), ...again], 2), outcome);
+  assert.equal(second.state, "direct");
+  assert.equal(second.counters.buildAttempts, 3);
+  assert.equal(second.counters.reviewDone, false);
+  const third = next(routingRun([directStep(), publishStep(), ...again, ...again], 3), outcome);
+  assert.equal(third.state, "handback");
+  assert.equal(third.counters.reviewDone, true);
 
   assert.equal(
     next(routingRun([directStep(), publishStep()]), certificate(["gate-red"])).state,

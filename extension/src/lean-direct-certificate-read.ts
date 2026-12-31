@@ -7,6 +7,7 @@ import {
 import { leanDirectCertifyEnabled } from "./lean-direct-certify-switch.ts";
 import {
   type DirectVerifyRecord,
+  PROOF_BLOCKING_MAX,
   buildDirectVerify,
   buildTicketReview,
   directVerifyProblem,
@@ -131,7 +132,11 @@ export async function certifiedReview(ctx: HandlerCtx, deps: ReviewDeps): Promis
   const causes = directCertificate.causes;
   const blocking =
     leanDirectLandEnabled() && isRepairable(causes) ? blockingOf(facts.judged ?? []) : [];
-  const rows = proofBlockingRows(blocking, facts.checks ?? new Map());
+  // More than the record holds is not repaired: the next review could not ask about the rest again.
+  const rows =
+    blocking.length > PROOF_BLOCKING_MAX
+      ? []
+      : proofBlockingRows(blocking, facts.checks ?? new Map());
   const out: Outcome = {
     ...proof,
     directCertificate,
