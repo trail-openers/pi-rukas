@@ -24,5 +24,10 @@ export interface ReviewDeps {
    * Answers what the forge was READ to say about the PR afterwards, never the state asked for, and
    * `undefined` when it did not say. Throws only when the mark itself failed.
    */
-  readyPr?: (repoRoot: string, branch: string) => Promise<PrReadBack | undefined>;
+  readyPr?: (
+    repoRoot: string,
+    branch: string,
+    /** What the review found and lets ship, posted on the PR; `""` for nothing. */
+    listed: string,
+  ) => Promise<PrReadBack | undefined>;
 }

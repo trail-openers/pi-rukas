@@ -199,7 +199,7 @@ for (const [tag, c, moved] of [
 }
 
 function factsOnly(d: DirectCertificate) {
-  const { schema, certified, withheldOnlyByUnproven, causes, shasEqual, seal, ...facts } = d;
+  const { schema, causes, shasEqual, seal, ...facts } = d;
   return facts;
 }
 

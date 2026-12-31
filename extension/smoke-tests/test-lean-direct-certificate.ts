@@ -1,13 +1,14 @@
 /**
  * smoke-tests/test-lean-direct-certificate — the shadow certificate's rule and its load (#2676).
  *
- *  - (C) a clean direct head is certified under both answers to the open question about unproven
- *    findings, and the record survives its own round trip through the state loader;
+ *  - (C) a clean direct head is certified, and the record survives its own round trip through the state
+ *    loader;
  *  - (W) every cause that keeps a draft has a row: one fact changed, exactly that cause listed;
  *  - (B) a gate record counts only at the head it names, which is the one `shas.gate` names, and the
  *    direct one only at the direct head;
  *  - (Z) a green gate with no leg behind it, or with no test, is no certificate;
- *  - (Q) `withheldOnlyByUnproven` is true for an unproven HIGH/CRITICAL alone, and for nothing else;
+ *  - (U) an unproven HIGH/CRITICAL finding, and a HIGH red at the base too, do not withhold; a ticket
+ *    review's leftovers are not a cause either;
  *  - (L) an edited, older, reordered or garbage record is dropped on load, the load never fails, and the
  *    rest of the outcome is untouched; a certificate on a step that is not `review` is dropped too, and
  *    so is one whose roster is not the compact form the rule reads;
@@ -46,8 +47,6 @@ const CLEAN: CertificateFacts = {
     complete: true,
     refMoved: false,
     blocking: 0,
-    unfixed: 0,
-    disputed: 0,
     unproven: 0,
     refused: 0,
     witnesses: null,
@@ -77,10 +76,7 @@ const withCommands = (commands: Record<string, "passed" | "not-run" | "unrecorde
 // (C) certified, and loaded back byte for byte.
 {
   const c = certify(CLEAN);
-  assert(
-    c.certified.unprovenWithholds && c.certified.unprovenDisclosed && c.causes.length === 0,
-    `(C) a clean head is certified (${c.causes.join()})`,
-  );
+  assert(c.causes.length === 0, `(C) a clean head is certified (${c.causes.join()})`);
   assert(c.shasEqual === null, "(C) an unread PR head is neither equal nor different");
   const all = certify({ ...CLEAN, shas: { ...CLEAN.shas, pr: H } });
   assert(all.shasEqual === true, "(C) seven equal shas are equal");
@@ -122,10 +118,7 @@ const ROWS: [string, CertificateFacts, CertificateCause][] = [
   ["the review is switched off", withReview({ switchedOff: true }), "review-switched-off"],
   ["the review did not complete", withReview({ complete: false }), "review-incomplete"],
   ["a ref moved", withReview({ refMoved: true }), "ref-moved"],
-  ["a finding is UNFIXED", withReview({ unfixed: 1 }), "finding-unfixed"],
   ["a finding remains", withReview({ blocking: 1 }), "finding-remaining"],
-  ["a finding is disputed", withReview({ disputed: 1 }), "finding-disputed"],
-  ["a HIGH is unproven", withReview({ unproven: 1 }), "unproven-high-critical"],
   ["the criteria are unread", { ...CLEAN, criteria: null }, "criteria-unread"],
   [
     "a criterion is manual",
@@ -154,30 +147,22 @@ for (const [what, facts] of [
   ["autoMerge is unread", { ...CLEAN, autoMerge: null }],
 ] as const) {
   const c = certify(facts);
-  assert(c.causes.length === 0 && c.certified.unprovenWithholds, `(P) ${what}: certifies (${c.causes.join()})`);
+  assert(c.causes.length === 0, `(P) ${what}: certifies (${c.causes.join()})`);
 }
 // `direct` and `gate` have rows of their own (B): the gate's record is bound to them as well.
 for (const sha of Object.keys(CLEAN.shas).filter((s) => s !== "direct" && s !== "gate"))
   ROWS.push([`${sha} differs`, { ...CLEAN, shas: { ...CLEAN.shas, [sha]: OTHER } }, "shas-differ"]);
 for (const [what, facts, cause] of ROWS) {
   const c = certify(facts);
-  assert(
-    c.causes.join() === cause && !c.certified.unprovenWithholds,
-    `(W) ${what}: ${cause} alone (${c.causes.join()})`,
-  );
-  assert(
-    c.withheldOnlyByUnproven === (cause === "unproven-high-critical") &&
-      c.certified.unprovenDisclosed === c.withheldOnlyByUnproven,
-    `(Q) ${what}: withheldOnlyByUnproven is ${String(c.withheldOnlyByUnproven)}`,
-  );
+  assert(c.causes.join() === cause, `(W) ${what}: ${cause} alone (${c.causes.join()})`);
   const back = directCertificateField({ kind: "error", directCertificate: c }, "review");
   assert(JSON.stringify(back.directCertificate) === JSON.stringify(c), `(W) ${what}: loads back`);
 }
 {
   const c = certify(withRoster({ total: 250, failed: 200, passed: 50 }));
   assert(
-    c.causes.length === 0 && c.schema === 6,
-    `(W) a counted pass above the cap certifies, schema 6 (${c.causes.join()})`,
+    c.causes.length === 0 && c.schema === 7,
+    `(W) a counted pass above the cap certifies, schema 7 (${c.causes.join()})`,
   );
 }
 for (const cause of CERTIFICATE_CAUSES)
@@ -222,18 +207,19 @@ for (const [what, facts] of [
     `(Z) a green gate with ${what} is no certificate`,
   );
 
-// (Q) beside any other cause the question does not decide the head.
-{
-  const c = certify({ ...withReview({ unproven: 1 }), criteria: null });
-  assert(
-    !c.withheldOnlyByUnproven && !c.certified.unprovenDisclosed && c.causes.length === 2,
-    "(Q) an unproven finding beside another cause is not the only cause",
-  );
+// (U) an unproven HIGH merges; a proven HIGH blocks only with its regression (the driver's `blocking`).
+for (const [what, facts] of [
+  ["a HIGH is unproven", withReview({ unproven: 1 })],
+  ["a CRITICAL is unproven and a check was refused", withReview({ unproven: 2, refused: 1 })],
+  ["a HIGH is red at the base too", withReview({ blocking: 0 })],
+] as const) {
+  const c = certify(facts);
+  assert(c.causes.length === 0, `(U) ${what}: merges (${c.causes.join()})`);
 }
 
 // (L) dropped, never refused.
 {
-  const c = certify(withReview({ disputed: 1 }));
+  const c = certify(withReview({ blocking: 1 }));
   const edit = (f: (o: Record<string, never>) => void): unknown => {
     const copy = JSON.parse(JSON.stringify(c));
     f(copy);
@@ -242,8 +228,7 @@ for (const [what, facts] of [
   const note = { note: "ok" };
   const bad: [string, unknown][] = [
     ["causes emptied", edit((o) => Object.assign(o, { causes: [] }))],
-    ["certified set", edit((o) => Object.assign(o.certified, { unprovenWithholds: true }))],
-    ["a fact edited", edit((o) => Object.assign(o.review, { disputed: 0 }))],
+    ["a fact edited", edit((o) => Object.assign(o.review, { refused: 3 }))],
     ["a fact and every answer edited under the old seal", { ...certify(CLEAN), seal: c.seal }],
     ["another schema", edit((o) => Object.assign(o, { schema: 0 }))],
     ["no schema", edit((o) => Reflect.deleteProperty(o, "schema"))],

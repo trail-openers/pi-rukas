@@ -15,8 +15,8 @@
  *  - the DECISION keys on the grammar-valid KEPT count, not the disclosure: an all-invalid reply is
  *    still `incomplete` with its SKIPPED rows;
  *  - the review is still NOT complete: `facts.complete` is set only on the genuine done path, so the
- *    certificate read off the driven run keeps `review-incomplete` (and `unproven-high-critical` for
- *    a salvaged HIGH) with an empty blocking set, and the host's `reviewComplete` — which reads only
+ *    certificate read off the driven run keeps `review-incomplete` (a salvaged HIGH is counted as
+ *    unproven, which withholds nothing by itself) with an empty blocking set, and the host's `reviewComplete` — which reads only
  *    the outcome kind — stays false. Setting the completion fact on this arm turns the certificate
  *    row red, and letting the arm's `done` through `reviewCompleteOf` turns the host row red.
  *
@@ -177,8 +177,8 @@ for (const bound of DONE_BOUNDS) {
 }
 
 // ── (D4) CRITICAL #1 of #2996, and the detector for the mutant that sets the completion fact on the
-// new arm: the certificate read off the DRIVEN run keeps `review-incomplete`, adds
-// `unproven-high-critical` for the salvaged HIGH, and the blocking set stays empty.
+// new arm: the certificate read off the DRIVEN run keeps `review-incomplete`, counts the salvaged HIGH
+// as unproven, and the blocking set stays empty.
 {
   const { r } = await seat(`${WANDER}\n${FINDING}`, BOUND);
   const cert = r.outcome?.directCertificate;
@@ -191,16 +191,16 @@ for (const bound of DONE_BOUNDS) {
     `(D4) a bound-cut done stays fail-closed: review-incomplete on the causes (${cert?.causes.join(",")})`,
   );
   assert(
-    cert?.causes.includes("unproven-high-critical") === true,
-    `(D4) the salvaged HIGH is disclosed as an unproven HIGH (${cert?.causes.join(",")})`,
+    cert?.review.unproven === 1,
+    `(D4) the salvaged HIGH is disclosed as an unproven HIGH (${JSON.stringify(cert?.review)})`,
   );
   assert(
     cert?.review.complete === false && cert.review.blocking === 0,
     `(D4) no new path to a certified head: complete false, blocking 0 (${JSON.stringify(cert?.review)})`,
   );
   assert(
-    cert?.certified.unprovenWithholds === false,
-    `(D4) and the head certifies nothing (${JSON.stringify(cert?.certified)})`,
+    (cert?.causes.length ?? 0) > 0,
+    `(D4) and the head certifies nothing (${cert?.causes.join(",")})`,
   );
 }
 

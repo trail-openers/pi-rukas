@@ -11,6 +11,7 @@ import { spawnDeveloperContinuationChild } from "../developer-session-continuati
 import { execp } from "../exec.ts";
 import { prReadBackField } from "../lean-pr-read-back.ts";
 import { spawnSpecialist } from "../spawn.ts";
+import { trace } from "../trace.ts";
 import { netGitEnv } from "../work-driver-net-git.ts";
 import { leanChildOpts } from "./child-opts.ts";
 import { loadWorkConfig } from "./config.ts";
@@ -21,12 +22,16 @@ import type { ReviewDeps } from "./review-args.ts";
 export function reviewDeps(headless: boolean): ReviewDeps {
   return {
     headless,
-    readyPr: async (repoRoot, branch) => {
+    readyPr: async (repoRoot, branch, listed) => {
       const f = await forgeFor(repoRoot);
       if (f === undefined) throw new Error("no forge adapter for this clone");
       const rows = await f.prList({ state: "open", sourceBranch: branch });
       const number = rows.find((row) => row?.headRefName === branch)?.number;
       if (number === undefined) throw new Error(`no open PR on ${branch}`);
+      if (listed !== "")
+        await f
+          .prComment(number, listed)
+          .catch((err: unknown) => trace(`lean/review: findings not posted (${String(err)})`));
       await f.prReady(number);
       // One reply carries both halves, so the draft state cannot be about another head than the one named.
       const pr = await f.prView(number).catch(() => undefined);

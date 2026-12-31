@@ -278,8 +278,6 @@ type Dispatch = Parameters<typeof direct>[0];
       complete: false,
       refMoved: false,
       blocking: 0,
-      unfixed: 0,
-      disputed: 0,
       unproven: 1,
       refused: 0,
       witnesses: null,

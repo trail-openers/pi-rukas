@@ -47,8 +47,6 @@ export function cleanCertificate(head: string): DirectCertificate {
       complete: true,
       refMoved: false,
       blocking: 0,
-      unfixed: 0,
-      disputed: 0,
       unproven: 0,
       refused: 0,
       witnesses: null,

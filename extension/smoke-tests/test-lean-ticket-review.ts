@@ -390,14 +390,20 @@ const certificateDeps = {
 
 // Certificate facts consume the record, including the production missing-record arm.
 {
+  // What the ticket review left is listed in the PR and raises no cause: the same head, with and without it.
   const open = await gatherCertificate(
     certificateCtx({ rounds: 2, complete: true, left: [finding] }),
     certificateDeps,
     { head: HEAD, complete: true },
   );
+  const clean = await gatherCertificate(
+    certificateCtx({ rounds: 2, complete: true, left: [] }),
+    certificateDeps,
+    { head: HEAD, complete: true },
+  );
   assert(
-    open.causes.includes("finding-unfixed"),
-    "(certificate) open findings raise finding-unfixed",
+    JSON.stringify(open.causes) === JSON.stringify(clean.causes),
+    `(certificate) ticket leftovers raise no cause (${open.causes.join()} vs ${clean.causes.join()})`,
   );
   const incomplete = await gatherCertificate(
     certificateCtx({ rounds: 1, complete: false, left: [] }),
@@ -434,13 +440,16 @@ await withEnv({ PI_ENSEMBLE_LEAN_DIRECT_LAND: "1" }, async () => {
       key: "1:review:1",
       state: "review",
       startedAt: 0,
-      outcome: { kind: "done", directCertificate: { causes: ["finding-unfixed"] } },
+      outcome: { kind: "done", directCertificate: { causes: ["finding-remaining"] } },
     },
   ] as Step[];
   const cause = directReviewCause(steps);
-  assert(cause?.includes(finding), "(hand-back) the certificate cause names the remaining finding");
+  assert(
+    cause?.includes("finding-remaining") && cause.includes(`ticket review left: `),
+    "(hand-back) a withheld head names its cause and the ticket review's leftovers",
+  );
   const reason = reasonFor("handed-back", { kind: "done", reason: "handback comment posted" }, steps);
-  assert(reason.includes(finding), "(hand-back) the result reason names the remaining finding");
+  assert(reason.includes(finding), "(hand-back) the result reason names the ticket leftover");
 });
 
 if (failures() > 0) process.exit(1);
