@@ -25,6 +25,7 @@
  */
 
 import { dispatchCore } from "./dispatch.ts";
+import { unresolvedBaseConfirm } from "./plan-base-confirm.ts";
 import type { PlanBase } from "./plan-base-tree.ts";
 import { type PlanChildDuration, replayedPlanChildDurations } from "./plan-child-timing.ts";
 import { confirmVerbatim, heldForReview, settlePlanCache } from "./plan-confirm.ts";
@@ -138,6 +139,8 @@ async function runPipelineOn(
     inputs: cacheInputs,
     settled,
   } = await openRunCache(repoRoot, base, lineage, dryRun === true);
+  const earlyBaseConfirm = unresolvedBaseConfirm(input, base, gitState, finishTimings);
+  if (earlyBaseConfirm) return earlyBaseConfirm;
   // Phase 0b — deterministic under-specification triage (plan-precheck.ts)
   // BEFORE any dispatch; fires only on the strongest signal.
   const pre = precheckDescriptor(type, descriptor, context);

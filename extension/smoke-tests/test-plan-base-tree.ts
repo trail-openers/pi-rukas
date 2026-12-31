@@ -139,13 +139,39 @@ try {
     (await resolvePlanGitState(clone, badName)) === undefined,
     "a base fallback skips the investigation cache for the run",
   );
-  // A name git rejects (check-ref-format) is a bad name, and the reason says so.
-  // git's check-ref-format rejects a name (exit 1) → a bad-name reason; a name it
-  // accepts has no problem. (git itself refuses to read an invalid symref, so the
-  // rejection is asserted on the check directly.)
+  // A failed check-ref-format is a failed probe, not a verdict about the name.
+  // The reason carries its argv, exit status and captured output.
+  const invalidNameProblem = (await branchNameProblem(clone, "bad..name")) ?? "";
   assert(
-    (await branchNameProblem(clone, "bad..name"))?.includes("is not a usable branch name") === true,
-    "a name check-ref-format rejects is reported as a bad name",
+    invalidNameProblem.includes("branch-name check failed") &&
+      invalidNameProblem.includes("check-ref-format") &&
+      invalidNameProblem.includes("exit="),
+    "a failed name check is reported with its probe and exit status",
+  );
+  const emptyNameProblem = (await branchNameProblem(clone, "")) ?? "";
+  assert(
+    emptyNameProblem.includes("branch-name check failed") &&
+      emptyNameProblem.includes("check-ref-format") &&
+      emptyNameProblem.includes(clone) &&
+      emptyNameProblem.includes("exit=") &&
+      emptyNameProblem.includes("stdout=") &&
+      emptyNameProblem.includes("stderr=") &&
+      !emptyNameProblem.includes('default branch name "" is not a usable branch name'),
+    "an empty name is a failed probe with command evidence, not a silent name verdict",
+  );
+  const optionLikeNameProblem = (await branchNameProblem(clone, "-bad")) ?? "";
+  assert(
+    optionLikeNameProblem.includes("branch-name check failed") &&
+      optionLikeNameProblem.includes("check-ref-format") &&
+      optionLikeNameProblem.includes("exit="),
+    "an option-like name is checked safely and reports the failed probe",
+  );
+  const originNameProblem = (await branchNameProblem(clone, "origin")) ?? "";
+  assert(
+    originNameProblem.includes('default branch name "origin" is not a usable branch name') &&
+      originNameProblem.includes("check-ref-format") &&
+      originNameProblem.includes("exit="),
+    "the bare origin candidate is rejected with its probe evidence",
   );
   assert((await branchNameProblem(clone, "main")) === undefined, "a valid name has no problem");
   await git(clone, ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
@@ -260,8 +286,11 @@ try {
   const soloBase = await openPlanBase(solo);
   assert(soloBase.baseSha === undefined, "no origin/HEAD: no base SHA");
   assert(
-    soloBase.baseFallback === "origin/HEAD is not set; investigators read the local checkout",
-    "no origin/HEAD: the fallback is disclosed",
+    (soloBase.baseFallback ?? "").includes("could not resolve origin/<default>") &&
+      (soloBase.baseFallback ?? "").includes("symbolic-ref") &&
+      (soloBase.baseFallback ?? "").includes("rev-parse --abbrev-ref") &&
+      (soloBase.baseFallback ?? "").includes("detectMainline"),
+    "no origin/HEAD: all three resolvers and their diagnostics are disclosed",
   );
   assert(soloBase.readRoot === solo, "no origin/HEAD: investigators read the checkout");
   assert(
@@ -273,9 +302,12 @@ try {
   const notARepo = path.join(root, "does-not-exist");
   const brokenRead = await openPlanBase(notARepo);
   assert(
-    (brokenRead.baseFallback ?? "").startsWith("could not read origin/HEAD: ") &&
+    (brokenRead.baseFallback ?? "").includes("could not resolve origin/<default>") &&
+      (brokenRead.baseFallback ?? "").includes("git argv=") &&
+      (brokenRead.baseFallback ?? "").includes("exit=") &&
+      (brokenRead.baseFallback ?? "").includes("stderr=") &&
       !(brokenRead.baseFallback ?? "").includes("is not set"),
-    "an unreadable repo is reported as a read failure, not as origin/HEAD unset",
+    "an unreadable repo reports its git probes, not origin/HEAD unset",
   );
 
   // #1132: a crashed run's base tree (older than 24h) is swept on the next run;

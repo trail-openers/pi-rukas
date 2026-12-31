@@ -87,7 +87,11 @@ export function parseReportDetails(
     if (first) details.firstGapSeverity = first[1] ?? "";
   }
   if (/FILED FROM REVIEWED DRY RUN/.test(report)) details.filedFromDryRun = { ageMs: 0 };
-  if (/THE REVIEWED SPEC CHANGED/.test(report))
+  const baseFailure = report.match(
+    /^PLAN NOT FILED — the plan base did not resolve \(([\s\S]*?)\)\. Nothing was re-drafted\./m,
+  );
+  if (baseFailure) details.baseResolutionFailed = { reason: baseFailure[1] ?? "rendered" };
+  if (!details.baseResolutionFailed && /THE REVIEWED SPEC CHANGED/.test(report))
     details.reviewedSpecChanged = { reason: "rendered" };
   const halt = report.match(/NOT FILEABLE AS-IS \(([^)]+)\)/);
   if (halt) {

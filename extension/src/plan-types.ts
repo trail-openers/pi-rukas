@@ -109,6 +109,8 @@ export interface PlanResult {
    * on the result; the investigation cache was not used for the run.
    */
   baseFallback?: string;
+  /** A reviewed confirm stopped before drafting because its base did not resolve. */
+  baseResolutionFailed?: { reason: string };
   capHit?: boolean;
   /**
    * The residual union (non-blocking findings across ALL gate rounds,

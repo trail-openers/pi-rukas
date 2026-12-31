@@ -3683,6 +3683,12 @@ The deterministic pre-triage (`plan-precheck.ts`) fired: the descriptor is below
 
 If none applies, supply the outcome via the `context` param — a `Done when:` block is the shortest form. A headless plan for an existing issue reads that issue's body as context when started with `--issue <n>`, so an issue whose body already has `## Acceptance criteria` needs nothing more; one started without `--issue` never sees the body. Before #1855 this row named only the directive block, so an operator whose context already said "Done when: …" was told to restate it in a different syntax while the plan halted exit 40.
 
+### "PLAN NOT FILED — the plan base did not resolve"
+
+A confirm echoed a dry run's `reviewedDigest`, but `origin/<default>` could not be resolved. The driver returns before inventory, investigation, drafting or the gap gate; nothing was re-drafted and no issue was filed. Make the base resolvable (for example `git remote set-head origin --auto`) and re-call with the same `reviewedDigest`. The result's base-fallback reason includes the probe cwd, exact git argv, exit status and bounded stdout/stderr so a wrapped, refused or environment-polluted git call can be diagnosed without `PI_ENSEMBLE_DEBUG`.
+
+`PI_ENSEMBLE_PLAN_BASE_PROBE=0` restores the previous fallback strings and confirm missReason. With `PI_ENSEMBLE_PLAN_CACHE=0`, the cache is off and the early return does not apply; the reviewed confirm runs as it did before. The new early return requires both the probe and cache to be on.
+
 ### "PLAN NOT FILED — THE REVIEWED SPEC CHANGED"
 
 A confirm echoed a dry run's `reviewedDigest`, but the reviewed spec could not be filed verbatim — the reason is in the result (the dry run expired, origin/<default> moved, or no cached dry run was found, e.g. in a fresh clone). The full pipeline re-ran and drafted different bytes, so nothing was filed: the confirmation covered the reviewed spec, not the new one. Show the new spec and confirm with the new `reviewedDigest` — read from the dry run's **delivered report**, which is where it actually arrives since #1044 (a confirm launched off a launch notice's placeholder digests nothing). For long gaps between dry run and confirm, set `PI_ENSEMBLE_PLAN_CACHE_TTL_MS` (`0` = no expiry); for a fresh clone per turn, set `PI_ENSEMBLE_PLAN_CACHE_DIR` to a directory outside the clone; a confirm then files verbatim as long as origin/<default> has not moved since the dry run ([#1224](https://github.com/trail-openers/pi-rukas/issues/1224)).

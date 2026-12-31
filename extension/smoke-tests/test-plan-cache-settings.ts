@@ -143,14 +143,23 @@ function withEnv<T>(name: string, value: string | undefined, fn: () => T): T {
 
 {
   // No cache at all (a fresh clone, caching off): a digest-carrying confirm is still held.
-  setPlanGitStateFn(async () => undefined);
-  forgeStub.created.length = 0;
-  installChangedDispatch();
-  const nocache = await pipeline({ reviewedDigest: "0123456789abcdef" });
-  assert(
-    !nocache.filed && nocache.reviewedSpecChanged !== undefined,
-    "(1) without a cache, a digest-carrying confirm whose spec differs is held",
-  );
+  // The master cache switch off is deliberate: an unresolved base with caching on now
+  // takes the new early-return arm instead of re-running the pipeline.
+  const priorCache = process.env.PI_ENSEMBLE_PLAN_CACHE;
+  process.env.PI_ENSEMBLE_PLAN_CACHE = "0";
+  try {
+    setPlanGitStateFn(async () => undefined);
+    forgeStub.created.length = 0;
+    installChangedDispatch();
+    const nocache = await pipeline({ reviewedDigest: "0123456789abcdef" });
+    assert(
+      !nocache.filed && nocache.reviewedSpecChanged !== undefined,
+      "(1) without a cache, a digest-carrying confirm whose spec differs is held",
+    );
+  } finally {
+    if (priorCache === undefined) delete process.env.PI_ENSEMBLE_PLAN_CACHE;
+    else process.env.PI_ENSEMBLE_PLAN_CACHE = priorCache;
+  }
 }
 
 {
