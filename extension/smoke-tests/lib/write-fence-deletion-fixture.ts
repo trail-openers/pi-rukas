@@ -135,7 +135,8 @@ export function buildDeletionFixture(tag: string): DeletionFixture {
   // called `tmp`; and the ancestor walk climbs the seed's PARENT into the forbidden set for its
   // whole subtree, so a temp root parked among the other scratch trees would put every one of
   // them — this suite's own `wt` among them — behind a refusal no row asked for.
-  const ruleTrees = path.join(scratchParent, `${tag}-rules`);
+  // Its name is unique per run: two runs in one checkout would otherwise delete each other's tree.
+  const ruleTrees = mkdtempSync(path.join(scratchParent, `${tag}-rules-`));
   process.on("exit", () => rmSync(ruleTrees, { recursive: true, force: true }));
   // A shared root no basename rule recognises (`runs`, not `tmp`, not what this env calls its temp
   // dir), sharing a parent with the synthetic temp root. So the ONLY thing that can refuse a cwd
