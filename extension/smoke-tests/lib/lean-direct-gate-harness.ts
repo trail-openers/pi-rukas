@@ -89,6 +89,8 @@ export async function gate(
      *  seat's bytes differ, and what a row means by "what the re-gate saw" is its own second ask. Absent
      *  is the first row's answer again. */
     after?: Partial<Record<Leg, Answer>>;
+    /** What a red head's second roster run says. Absent is the same red again. */
+    rerun?: Answer;
     /** The fix round's child: what it leaves on the tree, or how it died. Absent is one child only —
      *  the row that asks what no round bought. */
     fixTurn?: ChildTurn;
@@ -109,6 +111,8 @@ export async function gate(
   } = {},
 ): Promise<{
   runs: string;
+  /** How often the roster ran a red head again. */
+  reruns: number;
   verify: Record<string, unknown>;
   reloaded: Record<string, unknown>;
   /** The base checkout's runner invocations: its argv per ask, so a row counts the asks and reads
@@ -136,6 +140,7 @@ export async function gate(
   head: string;
 }> {
   const seen: Leg[] = [];
+  let reruns = 0;
   /** The argv of every call the stub answered, in the order it saw them. */
   const argvSeen: string[][] = [];
   /** The tests named in each base-leg report, as the stub wrote them. */
@@ -150,8 +155,12 @@ export async function gate(
     // How many times this leg has already been asked: the attempt's gate is the first pass at every
     // leg, and everything from the second is the re-gate the fix round bought. Counted BEFORE the leg
     // is recorded, or the attempt's own first ask would read as a re-gate's.
-    const passes = seen.filter((l) => l === leg).length;
-    seen.push(leg);
+    // The roster asks a red head once more, straight after its base run (`verify-roster.ts`). That ask
+    // gives the head's last answer again unless the row says otherwise, and `reruns` counts it, not `runs`.
+    const rerun = leg === "roster@head" && seen.at(-1) === "roster@base";
+    const passes = seen.filter((l) => l === leg).length - (rerun ? 1 : 0);
+    if (rerun) reruns += 1;
+    else seen.push(leg);
     const a = answers[leg] ?? {};
     // A row that says its tier was red at the base too answers the base probe RED, so the gate reads that
     // red as the mainline's and does not attribute it to the run. Without a word, the harness's green legs
@@ -168,6 +177,7 @@ export async function gate(
     // asked at a head whose seat has repaired the source is a different run, and a row that says what
     // the re-gate saw must be believed.
     const answered =
+      (rerun ? opts.rerun : undefined) ??
       (passes > 0 ? opts.after?.[leg] : undefined) ??
       (leg === "roster@base" && answers[leg] === undefined ? (answers["roster@head"] ?? {}) : a);
     // The gate's own parse rule: a roster report names each test `classname::name`, so a row that
@@ -197,7 +207,7 @@ export async function gate(
         !WHOLE_SUITE(argv);
       const cases = askedFiles
         ? [...(answers["roster@head"]?.failing ?? []), ...reported]
-        : ["a", "b", ...reported];
+        : ["a", "b", ...((rerun && answers["roster@head"]?.failing) || []), ...reported];
       const names = [...new Set(cases)];
       const caseOf = (n: string): [string, string] => {
         const cut = n.lastIndexOf("::");
@@ -318,6 +328,7 @@ export async function gate(
   const direct = of(ran.result.run.steps);
   return {
     runs: seen.join(" "),
+    reruns,
     verify: direct,
     legs,
     legsAfter,

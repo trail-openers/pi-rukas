@@ -200,11 +200,13 @@ for (const runner of real ? ["stand-in", "real pytest"] : ["stand-in"]) {
       `${runner}, ${label}: ${want.verdict ?? "red"}, broken ${JSON.stringify(want.broke)} (${JSON.stringify(broke)} ${r.said})`,
     );
     if (runner === "stand-in") {
+      // A red head is run once more after its base run; that run is not the base's.
+      const ran = r.ran.filter((argv, i) => i === 0 || argv.includes("-roster-base"));
       const runs = want.runs ?? (want.asked === undefined ? 1 : 2);
       assert(
-        r.ran.length === runs &&
-          (want.asked === undefined || want.asked.test(r.ran[runs - 1] ?? "")),
-        `${label}: the base run's operands (${r.ran.slice(1).join(" | ")})`,
+        ran.length === runs &&
+          (want.asked === undefined || want.asked.test(ran[runs - 1] ?? "")),
+        `${label}: the base run's operands (${ran.slice(1).join(" | ")})`,
       );
     }
   }
