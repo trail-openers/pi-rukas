@@ -63,6 +63,8 @@ export interface CiCase {
   tierStdout?: string;
   /** The oid the verify step records, in place of the repo's own head. */
   verifiedHead?: string;
+  /** What the direct gate recorded; its head is the run's own unless the case names another. */
+  gate?: { verdict: "green" | "red"; fullSatisfied: boolean; verifiedHead?: string };
   /** The log carries no verified head at all. */
   noHead?: boolean;
   /** The `gh pr view` head; defaults to the log's real verified head. */
@@ -285,6 +287,9 @@ export async function run(c: CiCase): Promise<Ran> {
   // check about the commit the run verified, and a case that wants a disagreement
   // says so in the rows it names (`verifiedHead`, `mr`, `pipelines`).
   const committed = c.verifiedHead ?? f.head;
+  const direct = f.ctx.steps.find((s) => s.state === "direct")?.outcome;
+  if (c.gate !== undefined && direct !== undefined)
+    direct.directVerify = { reason: "gate", verifiedHead: committed, ...c.gate };
   // The engine writes the resolved cycle deadline onto the record; a case that
   // wants the poll to see one sets it here, on the object the handler is given.
   if (c.deadlineMs !== undefined) f.ctx.run = { ...f.ctx.run, deadlineMs: c.deadlineMs };
