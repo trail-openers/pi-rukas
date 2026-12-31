@@ -48,6 +48,7 @@
     "smoke-tests/test-auto-delta-carry-provenance.ts",
     
     "smoke-tests/test-plan-ac-outcome.ts",
+    "smoke-tests/test-plan-directive-inline.ts",
     "smoke-tests/plan-ac-outcome-round2.ts",
     
     

@@ -146,6 +146,45 @@ const HEADING_RE = new RegExp(
   "i",
 );
 
+/**
+ * A bold heading can leave its closing `**` in the colon residual. Only that
+ * exact closing run is a wrapper; every other leading character is criterion
+ * content.
+ */
+const BOLD_HEADING_RE = new RegExp(
+  `^\\*\\*\\s*${KEYWORD_SOURCE}(?:\\s*\\([^)]*\\))?\\s*(?:\\*\\*\\s*)?[:：]\\s*(?<closing>\\*+)`,
+  "i",
+);
+
+function wrappedResidualWrapper(line: string): string | undefined {
+  const closing = line.match(BOLD_HEADING_RE)?.groups?.closing;
+  return closing === "**" ? closing : undefined;
+}
+
+const ACCEPTANCE_KEYWORD_RE = /(\bACCEPTANCE[\s-]*CRITERIA\b|\bDONE[\s-]*WHEN\b|\bACCEPTANCE\b)/i;
+
+/**
+ * Warn about acceptance keywords left in prose. This is deliberately separate
+ * from parsing: cache probes and other parser callers must not emit warnings.
+ */
+export function warnUnconsumedAcceptanceKeywords(
+  context: string | undefined,
+  consumedLines: readonly number[],
+): void {
+  if (!context || !context.trim()) return;
+  const consumed = new Set(consumedLines);
+  const lines = context.trim().split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const line = (lines[i] ?? "").trim();
+    if (!line || consumed.has(i) || HEADING_RE.test(line)) continue;
+    const match = line.match(ACCEPTANCE_KEYWORD_RE);
+    if (!match) continue;
+    traceWarn(
+      `plan: unconsumed acceptance keyword ${match[1]} at line ${i} (${line.length} chars) — expected the heading at the start of its own line`,
+    );
+  }
+}
+
 function channelFor(name: string): keyof OperatorDirectives {
   const up = name.toUpperCase();
   return up.startsWith("ACCEPTANCE")
@@ -243,6 +282,12 @@ export function parseOperatorDirectivesWithLines(
     if (m) {
       const channel = channelFor(m[1] ?? "");
       const rest = (m[2] ?? "").trim();
+      const splitResidual = channel === "acceptanceCriteria" || channel === "operatorOutcomes";
+      const residualWrapper = splitResidual ? wrappedResidualWrapper(line) : undefined;
+      const walkResidual =
+        residualWrapper && rest.startsWith(residualWrapper)
+          ? rest.slice(residualWrapper.length).trim()
+          : rest;
       // ONE walk answers both questions the loop asks about a block (#1855): what
       // it contains, and — for an OUTCOME heading — whether it contains ANY item
       // at all. `walkBlock` applies the loop's own per-block rules (`stepLine`
@@ -260,7 +305,11 @@ export function parseOperatorDirectivesWithLines(
       // the first of them (#858) and the walk reports it here rather than
       // deciding it, since the branch that owns that line is in this file.
       const demotedBlanks: number[] = [];
-      const walk = walkBlock(lines, i, rest, { fenceClosed, demotedBlanks });
+      const walk = walkBlock(lines, i, walkResidual, {
+        fenceClosed,
+        demotedBlanks,
+        splitResidual,
+      });
       const hasItem = walk.items.some((item: string) => item.length > 0);
       const outcomeDemoted = channel === "operatorOutcomes" && !hasItem;
       if (outcomeDemoted) {

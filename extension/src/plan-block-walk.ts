@@ -140,6 +140,18 @@ function itemCandidate(text: string): boolean {
   return !!text && !/^[#=*`]+$/.test(text) && !/^BEGIN$/i.test(text) && !/^END$/i.test(text);
 }
 
+/** Turn a heading residual into items; only acceptance-authority channels split it. */
+function residualItems(residual: string, split: boolean): string[] {
+  if (!split) return itemCandidate(residual) ? [residual] : [];
+  const parts = residual.trim().split(";");
+  const items: string[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    const part = (parts[i] ?? "").trim();
+    if (itemCandidate(part)) items.push(part);
+  }
+  return items;
+}
+
 /**
  * THE per-block rule for one line (#1855). Everything the parser does with a
  * line that sits under an open heading lives here: the main loop's body for a
@@ -211,6 +223,8 @@ export function walkBlock(
   opts: {
     /** The heading closes its own block on its own line (see `fenceClosed`). */
     fenceClosed: boolean;
+    /** Split semicolon-separated residuals for acceptance-authority channels. */
+    splitResidual?: boolean;
     /** Sink for the one blank the loop's blank branch keeps on a demotion (see
      *  the blank-run branch below). The caller that owns that branch passes an
      *  array it will fold into its own consumed set; the gate passes none. */
@@ -226,7 +240,9 @@ export function walkBlock(
   // belongs in `stepLine`; both belong here, so there is still exactly one
   // place that decides what a block contains.
   if (opts.fenceClosed) return { consumed, items: [], nextIndex: headingIndex + 1 };
-  const items: string[] = itemCandidate(residual) ? [residual] : [];
+  // The caller has already judged the WHOLE residual as a fence. Split only
+  // after that decision, so `END` closes while `a; END` does not.
+  const items = residualItems(residual, opts.splitResidual === true);
   let i = headingIndex + 1;
   while (i < lines.length) {
     // A HEADING_RE keyword ENDS this block: the loop leaves the block open only

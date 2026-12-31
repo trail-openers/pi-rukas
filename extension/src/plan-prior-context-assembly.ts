@@ -19,10 +19,15 @@
  * `consumedLines` index the SAME array (see the line-index invariant on
  * OperatorDirectiveParse there).
  */
-import { type OperatorDirectives, parseOperatorDirectivesWithLines } from "./plan-directives.ts";
+import {
+  type OperatorDirectives,
+  parseOperatorDirectivesWithLines,
+  warnUnconsumedAcceptanceKeywords,
+} from "./plan-directives.ts";
 import { type MechanicalInventory, VIPUNE_PRIOR_SOURCE } from "./plan-draft.ts";
 import { relatedExcludingSource } from "./plan-duplicate-self.ts";
 import { OPERATOR_SOURCE } from "./plan-prior-context.ts";
+import type { PlanType } from "./plan-types.ts";
 
 export interface PriorContextAssembly {
   /**
@@ -55,6 +60,7 @@ export function assemblePriorContext(
   context: string | undefined,
   inv: MechanicalInventory,
   sourceIssue?: number,
+  type?: PlanType,
 ): PriorContextAssembly {
   // D7: operator typed blocks override specialist output for their fields.
   // #858: `withLines` reports which source lines the typed blocks CONSUMED;
@@ -62,6 +68,10 @@ export function assemblePriorContext(
   // section) but stay in the child-prompt channel. The one loop below feeds
   // both uses.
   const { directives, consumedLines } = parseOperatorDirectivesWithLines(context);
+  // Only the pipeline supplies the type; cache probes and other callers stay silent.
+  if (type === "bug" || type === "feature") {
+    warnUnconsumedAcceptanceKeywords(context, consumedLines);
+  }
   const consumed = new Set(consumedLines);
   const priorContext: { source: string; fact: string }[] = [];
   const inventoryContext: { source: string; fact: string }[] = [];

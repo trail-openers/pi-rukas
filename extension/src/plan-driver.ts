@@ -213,7 +213,7 @@ async function runPipelineOn(
   // so there is no second channel that a round could drop.
   // #1856: the planned issue leaves the risk child's view and the FILED-body
   // inventory (the result's and cache's prior context); angles and gate keep it.
-  const assembled = assemblePriorContext(context, inv, input.sourceIssue);
+  const assembled = assemblePriorContext(context, inv, input.sourceIssue, type);
   const { priorContext, inventoryContext, directives } = assembled;
   if (signal?.aborted)
     return cancelledResult(signal, input, "inventory", priorContext, finishTimings());
