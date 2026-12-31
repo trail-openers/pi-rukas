@@ -225,6 +225,39 @@ const configurationDoc = readFileSync(new URL("../../docs/configuration.md", imp
   );
 }
 
+// An edited-file infrastructure failure does not erase the independent cap red.
+{
+  const red = { code: 1, out: "FAILED tests/x.py::a" };
+  const many = Array.from({ length: 200 }, (_, i) => `tests/t${String(i)}.py::test`);
+  const r = await gate(
+    {
+      "roster@head": {
+        ...red,
+        failing: many,
+        passing: ["t::green"],
+        edited: { killed: true },
+      },
+      "full@head": red,
+    },
+    {
+      turn: {
+        writes: {
+          ...SOURCE_WRITE,
+          "tests/retry_test.ts": "# edited expectation\n#!/bin/sh\nexit 0\n",
+        },
+      },
+    },
+  );
+  assert(
+    r.runs.startsWith("roster@head roster@head") &&
+      r.verify.verdict === "red" &&
+      String(r.verify.reason).includes("base skipped: head failures reach the names cap") &&
+      r.baseAsk.asks === 0 &&
+      r.baseAsk.checkouts === 0,
+    `(cap + edited leg failure) the cap red survives (${String(r.verify.verdict)}: ${String(r.verify.reason).slice(0, 180)})`,
+  );
+}
+
 // At the names cap the base leg is skipped before its checkout: the head failure set is too large
 // for the base excuse to cover, and no whole-suite base run is paid for.
 {

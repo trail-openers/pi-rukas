@@ -41,6 +41,8 @@ export interface Answer {
   failing?: string[] | null;
   /** Additional passing tests to write beside the standing cases. */
   passing?: string[];
+  /** The per-file base-version run, when a row also edits a pre-existing test. */
+  edited?: Answer;
   /** A base leg whose report names `a`/`b` rather than the ids it was handed. */
   ids?: boolean;
   out?: string;
@@ -180,9 +182,16 @@ export async function gate(
     // On the rounds after the attempt's own gate, the round's own answer comes first: the same leg
     // asked at a head whose seat has repaired the source is a different run, and a row that says what
     // the re-gate saw must be believed.
-    const answered =
+    const primary =
       (passes > 0 ? opts.after?.[leg] : undefined) ??
       (leg === "roster@base" && answers[leg] === undefined ? (answers["roster@head"] ?? {}) : a);
+    const answered =
+      leg === "roster@head" &&
+      argv !== undefined &&
+      !argv.some((word) => REPORT_WORD.test(word)) &&
+      primary.edited !== undefined
+        ? primary.edited
+        : primary;
     // The gate's own parse rule: a roster report names each test `classname::name`, so a row that
     // asks for a head failure hands the id in THAT shape — a row naming a bare `a` gets the same
     // test the gate sees as `t::a`.

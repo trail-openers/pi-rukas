@@ -377,7 +377,10 @@ export async function buildProjectRoster(opts: {
   // The figure is said whether or not anything was re-run: an unedited run paid nothing, and a leg
   // that took no time is a different fact from a leg that was never asked.
   opts.legSeconds?.({ edited: secondsOf(clock, editedAt) });
-  if (!baseVersions.ok) return none(baseVersions.reason);
+  // The cap red is already a judgement; an infrastructure failure in the independent edited leg
+  // must not erase it (the edited leg still had its own run and timing).
+  if (!baseVersions.ok)
+    return capReason === undefined ? none(baseVersions.reason) : redWith(capReason, absent);
   // A failing base version of a WEAKENED test is not builder-fixable — no build round makes the old
   // expectation pass — so it is RECORDED for review to accept or withhold, and land refuses it
   // unaccepted. Other edited tests remain in editedFiles even when their base version is red. A list
