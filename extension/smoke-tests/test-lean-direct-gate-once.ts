@@ -96,6 +96,12 @@ const { assert, failures } = makeAssert();
   const red = { "roster@head": { code: 1, failing: [FAILING_ID] }, "roster@base": { failing: [] } };
   const r = await gate(red, { verify: { roster, full: roster } });
   checkRow(assert, "red, same command", r, "red", "roster@head roster@base fast@head", false);
+  // The base never ran this test, so no broken test is named: the tier's words buy the fix round.
+  const tier = r.reloaded.tierRed as { name?: string; reason?: string } | undefined;
+  assert(
+    r.verify.newlyFailing === undefined && tier?.name === "full" && !!tier.reason?.includes(FAILING_ID),
+    `(red, same command) the fix round still gets the red's words (${JSON.stringify(tier)})`,
+  );
 }
 
 // A red has to repeat: a test that fails once and passes at the same head was upset by the host.

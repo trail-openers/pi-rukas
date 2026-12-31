@@ -319,7 +319,7 @@ export async function directVerifyOutcome(
     else legs.push(refused("project roster", built.reason));
   }
 
-  const rosterRed = legs.some((l) => l.name === "project roster" && l.kind === "judged");
+  const rosterRed = legs.flatMap((l) => (l.kind === "judged" ? [l.reason] : []))[0];
   for (const [name, cmd] of tiers) {
     // Only a green roster run answers for `full`. Failures equal to the base's do not: the
     // roster covers the whole tree and `full` may name one directory of it, so the two can differ.
@@ -327,8 +327,12 @@ export async function directVerifyOutcome(
       fullSatisfiedBy = isRosterCommand(cmd, config.verify, wt) ? "identical" : "covering";
       continue;
     }
-    // A red roster already is this command's red: running it at both commits again would say it twice.
-    if (name === "full" && rosterRed && isRosterCommand(cmd, config.verify, wt)) continue;
+    // A red roster already is this command's red, and its words are what the fix round is briefed with:
+    // running it at both commits again would say it twice.
+    if (name === "full" && rosterRed !== undefined && isRosterCommand(cmd, config.verify, wt)) {
+      tierRed ??= { name, reason: rosterRed };
+      continue;
+    }
     if (left() <= 0) {
       legs.push(wallLeg(`verify.${name}`));
       continue;
