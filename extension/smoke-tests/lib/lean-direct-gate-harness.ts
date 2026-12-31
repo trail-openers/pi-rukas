@@ -35,6 +35,8 @@ export interface Answer {
   code?: number;
   /** The executor RESOLVES with `code` instead of rejecting. */
   resolves?: boolean;
+  /** The report leaves out the standing case `b`. */
+  partial?: boolean;
   /** The run is killed at its bound. */
   killed?: boolean;
   /** The report's failing tests; `a` and `b` are the suite. `null` writes no report. */
@@ -218,7 +220,7 @@ export async function gate(
         (headAsks > 1 ? opts.after?.["roster@head"] : undefined) ?? answers["roster@head"];
       const cases = askedFiles
         ? [...(headRoster?.failing ?? []), ...reported]
-        : ["a", "b", ...((rerun && headRoster?.failing) || []), ...reported];
+        : ["a", ...(answered.partial === true ? [] : ["b"]), ...((rerun && headRoster?.failing) || []), ...reported];
       const names = [...new Set(cases)];
       const caseOf = (n: string): [string, string] => {
         const cut = n.lastIndexOf("::");

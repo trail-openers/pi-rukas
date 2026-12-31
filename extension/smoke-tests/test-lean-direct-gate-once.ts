@@ -106,6 +106,7 @@ const { assert, failures } = makeAssert();
     ["the same red", undefined],
     ["another red", { code: 1, failing: ["tests/other.py::b"] }],
     ["a passing report with a non-zero exit", { code: 1 }],
+    ["a passing report without a test of the first run", { partial: true }],
   ] as const) {
     const r = await gate(red, rerun === undefined ? {} : { rerun });
     assert(

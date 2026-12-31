@@ -337,19 +337,20 @@ export async function buildProjectRoster(opts: {
   const absent = headFailed.filter((name) => !passedAtBase(name) && !baseFailed.has(name));
   if (newlyFailing.length > 0) {
     // A test this run broke fails again on the same bytes; one that a loaded host upset does not. So the
-    // red has to repeat: only a second head run that passes every test takes its place.
+    // red has to repeat: only a second head run that passes every test of the first takes its place.
     const room = Math.floor(opts.remainingMs?.() ?? timeoutMs);
     if (opts.rerun === undefined && absent.length === 0 && room > 2 * headMs) {
       const againAt = clock();
       // What the first run left in the tree must not be what makes the second one pass.
       await resetGateTree(exec, wt, "HEAD");
       const again = await runHead(Math.min(timeoutMs, room));
+      const passedAgain = new Set(again.ran ? again.passed : []);
       opts.legSeconds?.({ head: secondsOf(clock, againAt - headMs) });
       if (
         again.ran &&
         again.exitCode === 0 &&
         again.failed.length === 0 &&
-        headFailed.every((name) => again.passed.includes(name))
+        [...headFailed, ...head.passed].every((name) => passedAgain.has(name))
       )
         return buildProjectRoster({ ...opts, rerun: { head: again, unstable: clip(headFailed) } });
     }
