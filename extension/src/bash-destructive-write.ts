@@ -19,6 +19,12 @@
  */
 
 import path from "node:path";
+import {
+  REDIRECT,
+  REDIRECT_OPERATOR_ONLY,
+  quoteWord,
+  redirectWordParts,
+} from "./bash-redirects.ts";
 
 /**
  * How deep `bash -c` / `eval` / `find -exec` bodies are followed before the
@@ -31,10 +37,6 @@ const MAX_DEPTH = 4;
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
 /** `find` actions that run their argument words as a command, up to a `;` or `+`. */
 const FIND_EXEC = new Set(["-exec", "-execdir", "-ok", "-okdir"]);
-/** A redirection word, with or without its target: `2>/dev/null`, `>out`, `2>&1`, `&>out`. */
-const REDIRECT = /^(?:\d*[<>]|&>)/;
-/** A redirection operator whose target is the next word: `>`, `2>`, `>>`, `>&`, `&>`, `&>>`. */
-const REDIRECT_OPERATOR_ONLY = /^(?:\d*[<>][>&|]?|&>>?)$/;
 /**
  * Process wrappers the predicate sees through. `timeout` also takes one DURATION
  * word before the command.
@@ -105,8 +107,6 @@ function isRedirectAmp(src: string, i: number): boolean {
   return backslashes % 2 === 0;
 }
 
-/** Shell-quote one word, so it re-tokenises as the same word. */
-const quoteWord = (w: string): string => `'${w.replace(/'/g, "'\\''")}'`;
 const SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh"]);
 
 /**
@@ -117,17 +117,26 @@ const SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh"]);
  * closing `)` or backtick restores the quoting the substitution interrupted,
  * inside double quotes too, because a substitution there still runs.
  */
-export function simpleCommands(src: string): string[][] {
+export function simpleCommands(src: string, preserveRedirectQuotes = false): string[][] {
   const cmds: string[][] = [];
   let words: string[] = [];
   let word = "";
   let inWord = false;
+  let quoted: boolean[] = [];
   let quote: '"' | "'" | null = null;
   // Open substitutions: the quoting to restore and the character that closes it.
   const subst: Array<{ restore: '"' | null; closer: ")" | "`" }> = [];
+  const append = (ch: string, isQuoted: boolean): void => {
+    word += ch;
+    if (preserveRedirectQuotes) quoted.push(isQuoted);
+  };
   const endWord = (): void => {
-    if (inWord) words.push(word);
+    if (inWord) {
+      if (preserveRedirectQuotes) words.push(...redirectWordParts(word, quoted));
+      else words.push(word);
+    }
     word = "";
+    quoted = [];
     inWord = false;
   };
   const endCmd = (): void => {
@@ -139,7 +148,7 @@ export function simpleCommands(src: string): string[][] {
     const ch = src[i] ?? "";
     if (quote === "'") {
       if (ch === "'") quote = null;
-      else word += ch;
+      else append(ch, true);
       continue;
     }
     const top = subst[subst.length - 1];
@@ -161,8 +170,8 @@ export function simpleCommands(src: string): string[][] {
     if (quote === '"') {
       if (ch === '"') quote = null;
       else if (ch === "\\" && src[i + 1] === "\n") i++;
-      else if (ch === "\\" && i + 1 < src.length) word += src[++i] ?? "";
-      else word += ch;
+      else if (ch === "\\" && i + 1 < src.length) append(src[++i] ?? "", true);
+      else append(ch, true);
       continue;
     }
     if (ch === "'" || ch === '"') {
@@ -176,7 +185,7 @@ export function simpleCommands(src: string): string[][] {
       continue;
     }
     if (ch === "\\" && i + 1 < src.length) {
-      word += src[++i] ?? "";
+      append(src[++i] ?? "", true);
       inWord = true;
       continue;
     }
@@ -194,7 +203,7 @@ export function simpleCommands(src: string): string[][] {
       endWord();
       continue;
     }
-    word += ch;
+    append(ch, false);
     inWord = true;
   }
   endCmd();

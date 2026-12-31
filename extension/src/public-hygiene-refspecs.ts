@@ -37,6 +37,12 @@
  * inferring the range from HEAD instead of from the command.
  */
 
+import {
+  markPushWordsNormalized,
+  protectRawQuotedRedirects,
+  pushWordsAreNormalized,
+  withoutRedirects,
+} from "./bash-redirects.ts";
 import { publishCommandLines } from "./public-hygiene-command.ts";
 import { type ListingReader, listCommits } from "./public-hygiene-listing.ts";
 import { pushSourceRefusal } from "./public-hygiene-push-source.ts";
@@ -74,8 +80,9 @@ const DELETE_FLAGS = new Set(["-d", "--delete"]);
  * The push verb and the remote name are the two anchors a refspec sits after;
  * both arrive as data from the caller rather than as literals here (see
  * `PushScanDeps.pushVerb`). After the remote, a flag is dropped and anything
- * else is a refspec — a rule that needs no table of git's push options except
- * for one case: an option whose value is a SEPARATE word (`-o ci.skip`,
+ * else is a refspec, after shell redirects and their separate targets are
+ * removed — a rule that needs no table of git's push options except for one
+ * case: an option whose value is a SEPARATE word (`-o ci.skip`,
  * `--repo origin2`) is a flag plus its operand, and treating that operand as a
  * refspec makes the scan resolve `ci.skip` as a revision and refuse a push that
  * publishes nothing dirty. `VALUE_OPTIONS` is that short table, kept short on
@@ -87,10 +94,13 @@ const DELETE_FLAGS = new Set(["-d", "--delete"]);
  * try to resolve as a revision.
  */
 export function pushRefspecs(
-  words: readonly string[],
+  rawWords: readonly string[],
   pushVerb: string,
   remoteNames: ReadonlySet<string>,
 ): { refspecs: string[]; branches: boolean; tags: boolean; deletes: boolean } {
+  const words = pushWordsAreNormalized(rawWords)
+    ? [...rawWords]
+    : withoutRedirects(protectRawQuotedRedirects(rawWords), true);
   const refspecs: string[] = [];
   let branches = false;
   let tags = false;
@@ -425,8 +435,8 @@ async function resolveOne(
 }
 
 /**
- * Every word of the push command, with the shell's quote delimiters removed and
- * WITHOUT the separators between simple commands.
+ * Every word of the push command, with the shell's quote delimiters and
+ * redirect tokens removed and WITHOUT the separators between simple commands.
  *
  * A branch name may legitimately contain a space, and the shell protects it with
  * quotes — `git push origin 'feat/two words'` names ONE refspec. Splitting the
@@ -456,7 +466,7 @@ async function resolveOne(
  * (#2168).
  */
 export function splitPushWords(command: string, pushVerb = ""): string[] {
-  const lines = publishCommandLines(command);
+  const lines = publishCommandLines(command, true);
   const at = pushVerb === "" ? -1 : lines.findIndex((argv) => pushVerbAt(argv, pushVerb) >= 0);
   const words: string[] = [];
   // Without a verb to anchor on there is no segment to stop at, and the whole
@@ -468,6 +478,7 @@ export function splitPushWords(command: string, pushVerb = ""): string[] {
       if (w !== "") words.push(w);
     }
   }
+  markPushWordsNormalized(words);
   return words;
 }
 

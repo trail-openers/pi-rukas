@@ -19,6 +19,7 @@
  */
 
 import { simpleCommands, unwrap } from "./bash-destructive-write.ts";
+import { quotePushOperands, withoutRedirects } from "./bash-redirects.ts";
 import { commandPrefixLength } from "./public-hygiene-prefix.ts";
 
 /**
@@ -46,16 +47,21 @@ export function publishArgv(argv: readonly string[]): string[] {
  * misread as a publish — the conservative side, which is the only side a guard
  * may take.
  */
-export function publishCommandLines(command: string): string[][] {
+export function publishCommandLines(command: string, preserveRedirectQuotes = false): string[][] {
   const lines: string[][] = [];
-  for (const words of simpleCommands(command)) {
+  for (const rawWords of simpleCommands(command, preserveRedirectQuotes)) {
+    // Push readers remove real redirects before wrapper expansion. In particular,
+    // an env -S tail redirect must not be quoted into a literal payload operand.
+    const words = preserveRedirectQuotes ? withoutRedirects(rawWords) : rawWords;
     const { argv, split } = unwrap(words);
     if (split === undefined) {
-      lines.push(argv.slice(commandPrefixLength(argv)));
+      const rest = argv.slice(commandPrefixLength(argv));
+      lines.push(preserveRedirectQuotes ? withoutRedirects(rest, true) : rest);
       continue;
     }
     const [payload = "", ...tail] = split;
-    lines.push(...publishCommandLines([payload, ...tail.map(quoteWord)].join(" ")));
+    const operands = preserveRedirectQuotes ? quotePushOperands(tail) : tail.map(quoteWord);
+    lines.push(...publishCommandLines([payload, ...operands].join(" "), preserveRedirectQuotes));
   }
   return lines;
 }

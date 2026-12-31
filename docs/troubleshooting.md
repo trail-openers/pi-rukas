@@ -1315,6 +1315,13 @@ above is drawn from the EXIT SHAPE and nothing here greps for `Needed a single
 revision`. Non-github.com remotes are not push-scanned (a private remote is
 not the public forge).
 
+Shell redirections are not refspecs. The push word reader removes attached
+redirects (`2>&1`, `2>/dev/null`, `>out`) and spaced operator/target pairs
+(`2> file`) before choosing sources and destinations. Quoted redirect-shaped
+words remain literal refs. A trailing redirect therefore has the same verdict
+as the same push without it; an actually absent source is still refused and
+named.
+
 **The remote may be a URL, and then the URL is the target.** `git push
 https://github.com/owner/repo.git main` names its destination in the command, and no
 remote in the clone has anything to say about where those commits go. Both readers of

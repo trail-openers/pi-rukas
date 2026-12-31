@@ -26,6 +26,7 @@
 
 import path from "node:path";
 import { simpleCommands, unwrap } from "./bash-destructive-write.ts";
+import { literalWord, quotePushOperands, withoutRedirects } from "./bash-redirects.ts";
 import { parseRemoteUrl } from "./forge-detect.ts";
 import { COMMIT_TREE_VERB } from "./public-hygiene-plumbing.ts";
 import { commandPrefixLength } from "./public-hygiene-prefix.ts";
@@ -88,8 +89,11 @@ function cleanSlug(raw: string): RepoTarget | undefined {
 function repoFlag(argv: readonly string[]): string | undefined {
   for (let i = 0; i < argv.length; i++) {
     const w = argv[i] ?? "";
-    if (w === "-R" || w === "--repo") return argv[i + 1];
-    if (w.startsWith("--repo=")) return w.slice(7);
+    if (w === "-R" || w === "--repo") {
+      const value = argv[i + 1];
+      return value === undefined ? undefined : literalWord(value);
+    }
+    if (w.startsWith("--repo=")) return literalWord(w.slice(7));
   }
   return undefined;
 }
@@ -107,7 +111,7 @@ function apiEndpoint(argv: readonly string[]): string | undefined {
       continue;
     }
     if (w.startsWith("-")) continue;
-    return w;
+    return literalWord(w);
   }
   return undefined;
 }
@@ -319,7 +323,8 @@ export function isGitProgramWord(word: string | undefined): boolean {
  */
 function segmentCwd(words: readonly string[], cwd: string): string {
   const { dir } = walkGitGlobals(words);
-  return dir === undefined || dir === "" ? cwd : path.resolve(cwd, dir);
+  const decoded = dir === undefined ? undefined : literalWord(dir);
+  return decoded === undefined || decoded === "" ? cwd : path.resolve(cwd, decoded);
 }
 
 /** This clone's remote names, or an empty set when git cannot say. */
@@ -422,13 +427,18 @@ export async function resolveCommandTarget(
     };
   };
 
-  for (const argv of simpleCommands(command)) {
-    if (argv.length === 0) continue;
+  for (const rawArgv of simpleCommands(command, true)) {
+    if (rawArgv.length === 0) continue;
     // `env -S STRING` hands its payload to the kernel as the command line, so it
     // is re-split as one here — the same reading `publishCommandLines` gives the
     // scan, which is what keeps target resolution and the scan in agreement.
-    const { split } = unwrap(argv);
-    const inner = split === undefined ? [argv] : simpleCommands(split.join(" "));
+    // Keep quote markers through wrapper expansion. Push readers decode them
+    // after removing real redirects; segmentCwd does the same for a -C operand.
+    const { argv, split } = unwrap(withoutRedirects(rawArgv));
+    const inner =
+      split === undefined
+        ? [argv]
+        : simpleCommands([split[0] ?? "", ...quotePushOperands(split.slice(1))].join(" "), true);
     for (const words0 of inner) {
       if (words0.length === 0) continue;
       const noun = ghNoun(words0);
