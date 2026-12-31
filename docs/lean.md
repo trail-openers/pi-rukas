@@ -992,6 +992,7 @@ verb only, and it is stored when the run is created, so a resume keeps it.
     which the reason does not call broken). The first kind buys the one fix round a prepared run gets.
     When all of those passed at the base, the whole suite runs once more at the same head: only if that run
     exits 0 with every test of the first run passing is the head not red, and the gate's reason names the tests.
+    A `verify.full` that is the same command is not run after a red roster: it could only say the same red again.
   - `green`: tests passed at the head, and every failure is one the base has too. A test that passed at the base
     and neither passes nor fails at the head (deleted, skipped or not collected) is `unknown`, when the base run named
     every test. With no failure at the head the base is not run; the reason says so, and that a missing or skipped
