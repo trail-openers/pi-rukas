@@ -471,5 +471,30 @@ const passes = (r: Row): number => r.legs["fast@head"] ?? 0;
   );
 }
 
+// ── (7) A red the ticket review's fix caused gets its own single round.
+{
+  const reviewed = async (request: { round: 1 | 2 }) => ({
+    complete: true,
+    findings: request.round === 1 ? ["CRITICAL src/backoff.ts:1 off by one"] : [],
+  });
+  const r = await gate(
+    {},
+    {
+      after: OWN,
+      ticketReview: reviewed,
+      fixTurn: { writes: REWRITTEN },
+      moreTurns: [{ writes: { "src/backoff.ts": "export const backoff = (n: number) => 2 * n;\n" } }],
+    },
+  );
+  assert(
+    r.prompts.length === WITH_ROUND + 1 && r.prompts.at(-1)?.includes(FAILING_ID) === true,
+    `(7) the review's fix, then one gate fix briefed with the failing id (${String(r.prompts.length)} briefs)`,
+  );
+  assert(
+    passes(r) === 3 && r.reloaded.verifiedHead === r.head,
+    `(7) the record is the gate's reading of the last head (${String(passes(r))} passes)`,
+  );
+}
+
 cleanupRoots();
 process.exit(failures() === 0 ? 0 : 1);

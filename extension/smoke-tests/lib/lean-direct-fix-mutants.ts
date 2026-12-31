@@ -74,7 +74,7 @@ const HARNESS_LIB_DIR = join(EXTENSION, "smoke-tests", "lib");
 /** The shipped source's decision points, as they read today. Each mutant replaces exactly one. */
 const SKIP_THE_ROUND = "  for (let round = 0; round < DIRECT_GATE_FIX_ROUNDS; round++) {";
 const KEEP_STALE_RECORD =
-  "    head = at;\n    verify = await askGate();\n    trace(`lean/direct: fix round delivered";
+  "      head = at;\n      verify = await askGate();\n      trace(\n        `lean/direct: fix round delivered";
 
 /** What each mutant does to that source. */
 const MUTATIONS: Record<string, { from: string; to: string }> = {
@@ -93,7 +93,7 @@ const MUTATIONS: Record<string, { from: string; to: string }> = {
   // certificate, publish and review act on the verdict of a commit the branch no longer holds.
   "keep-stale-record": {
     from: KEEP_STALE_RECORD,
-    to: "    head = at;\n    trace(`lean/direct: fix round delivered",
+    to: "      head = at;\n      trace(\n        `lean/direct: fix round delivered",
   },
   // The tier rows' round is gone: the step still refuses, still in the shipped words, on the one red the
   // tier rows stage. Same rig as `tier-buys-nothing` below, opposite verdict to the shipped row.

@@ -415,54 +415,54 @@ export async function runDirectAttempt(
   // passed and this head failed. Every other red (a failure the base never observed, an `unknown`, a gate
   // the clock cut, a head with no commit the gate judged) is disclosed and ships as it always did: a
   // round bought on a red nobody can name is the #2748 lesson. The round is bounded by the named constant.
-  for (let round = 0; round < DIRECT_GATE_FIX_ROUNDS; round++) {
-    // The cut is read once, here, so a wall refusal has one site: `directGateFixSkip` is handed the answer
-    // rather than reading the flag itself, and `gateRoom` is the only other reader of the same two fields.
-    const cut = verify.wallCut === true || gateWasCut(verify.reason);
-    const skip = directGateFixSkip(verify, cut);
-    if (skip !== undefined) {
-      if (verify.verdict === "red") trace(`lean/direct: no fix round — the head's gate ${skip}`);
-      break;
+  const fixGate = async (): Promise<void> => {
+    for (let round = 0; round < DIRECT_GATE_FIX_ROUNDS; round++) {
+      const cut = verify.wallCut === true || gateWasCut(verify.reason);
+      const skip = directGateFixSkip(verify, cut);
+      if (skip !== undefined) {
+        if (verify.verdict === "red") trace(`lean/direct: no fix round — the head's gate ${skip}`);
+        break;
+      }
+      // The gate's clock is the round's room too: a round bought with none left would be a child the run
+      // cannot pay for, so the gate wall is read before anyone is dispatched.
+      if (gateRoom(verify) <= 0) {
+        trace("lean/direct: no fix round — the gate's wall has no room left for a child");
+        break;
+      }
+      const ids = verify.newlyFailing ?? [];
+      trace(
+        `lean/direct: fix round on ${String(ids.length)} newly failing test(s) at ${head.slice(0, 8)}`,
+      );
+      await child(
+        directGateFixPrompt({
+          issue: ctx.issue,
+          worktree: wt,
+          head,
+          ...(cfg.testRunner === undefined ? {} : { testRunner: cfg.testRunner }),
+          ids,
+          truncated: verify.newlyFailingTruncated === true,
+          ...(verify.tierRed === undefined ? {} : { tierRed: verify.tierRed }),
+          reason: verify.reason,
+          ...guard,
+        }),
+      );
+      // The step folds and commits the round's bytes, and never pushes them. The head is read back from git
+      // rather than trusted from the report: the re-gate must be taken AT it.
+      const at = (await foldAt(head, -1)).report?.files.length ? await readHead() : "";
+      if (at === "" || at === head) {
+        trace("lean/direct: the fix round left no new commit — delivering the attempt's head");
+        break;
+      }
+      // The gate is re-run at the head that ships, and its reading REPLACES the step's: what follows is
+      // judged on the bytes it acts on. Still red ships a draft, and this gate buys no second round.
+      head = at;
+      verify = await askGate();
+      trace(
+        `lean/direct: fix round delivered ${at.slice(0, 8)} (${verify.verdict} on its own gate)`,
+      );
     }
-    // The gate's clock is the round's room too: a round bought with none left would be a child the run
-    // cannot pay for, so the gate wall is read before anyone is dispatched.
-    if (gateRoom(verify) <= 0) {
-      trace("lean/direct: no fix round — the gate's wall has no room left for a child");
-      break;
-    }
-    const ids = verify.newlyFailing ?? [];
-    trace(
-      `lean/direct: fix round on ${String(ids.length)} newly failing test(s) at ${head.slice(0, 8)}`,
-    );
-    await child(
-      directGateFixPrompt({
-        issue: ctx.issue,
-        worktree: wt,
-        head,
-        ...(cfg.testRunner === undefined ? {} : { testRunner: cfg.testRunner }),
-        ids,
-        truncated: verify.newlyFailingTruncated === true,
-        ...(verify.tierRed === undefined ? {} : { tierRed: verify.tierRed }),
-        reason: verify.reason,
-        ...guard,
-      }),
-    );
-    // The round's bytes are folded by the step's OWN rule and committed by it — never pushed. Publish is
-    // the first push of this branch, and a round that wrote nothing leaves the delivered head as it was.
-    // The head is read back from git rather than trusted from the report: the re-gate must be taken AT it.
-    const at = (await foldAt(head, -1)).report?.files.length ? await readHead() : "";
-    if (at === "" || at === head) {
-      trace("lean/direct: the fix round left no new commit — delivering the attempt's head");
-      break;
-    }
-    // The gate is re-run at the head that ships, and its reading REPLACES the step's: certification,
-    // publish and the proof review are then judged on the verdict of the bytes they act on, never on the
-    // verdict of a commit the branch no longer holds. Green ships as it always did; still red ships a
-    // draft, and no second round is bought.
-    head = at;
-    verify = await askGate();
-    trace(`lean/direct: fix round delivered ${at.slice(0, 8)} (${verify.verdict} on its own gate)`);
-  }
+  };
+  await fixGate();
   let ticketReview: TicketReviewRecord | undefined;
   if (deps.review !== undefined && ctx.run.notConfigured !== true) {
     const reviewed = await reviewDirect({
@@ -483,7 +483,10 @@ export async function runDirectAttempt(
       askGate,
       ...guard,
     });
+    const before = head;
     ({ head, verify, record: ticketReview } = reviewed);
+    // The review's fix is a new head with a new gate, so a red it caused gets the same one round.
+    if (head !== before) await fixGate();
     rows.push(...reviewed.rows);
   }
   return {
