@@ -18,11 +18,14 @@ import { forgeReadMac, newForgeReadNonce, newForgeReadSecret } from "../src/forg
 import { bindForgeReadSocket } from "../src/forge-read-broker.ts";
 import { resolveForgeReadTarget } from "../src/forge-read-target.ts";
 import { parseForgeReadRequest, validateForgeRead } from "../src/forge-read-tool.ts";
+import { runPlanPipeline, setPlanDispatch } from "../src/plan-driver.ts";
+import { setPlanVipuneSearch } from "../src/plan-inventory.ts";
+import { setPlanGitStateFn } from "../src/plan-investigation-cache.ts";
 import { currentSessionRepoRoot, runWithSessionRepoRoot } from "../src/session-repo-root.ts";
 import { planChildPermissions, spawnRepoRoot } from "../src/spawn-permission.ts";
-import { assert, check, forgeExitCode } from "./lib/forge-harness.ts";
 import { GH_ISSUE, GH_REPO } from "./forge-fixtures.ts";
 import { withEnv } from "./lib/env-scope.ts";
+import { assert, check, forgeExitCode } from "./lib/forge-harness.ts";
 
 const root = mkdtempSync(path.join(os.tmpdir(), "forge-read-slug-"));
 const remotes = new Map<string, string>();
@@ -282,6 +285,112 @@ await check("the spawn plan keeps the parent session root for a scratch-cwd slug
   } finally {
     plan.stopForgeBroker();
   }
+});
+
+await check("a cross-repo plan keeps the session clone for a scratch-cwd read", async () => {
+  const fakeBin = mkdtempSync(path.join(root, "fake-plan-gh-"));
+  const ghLog = path.join(fakeBin, "cwd.log");
+  const payload = JSON.stringify({ ...GH_ISSUE, body: "slugged issue" }).replaceAll("'", "'\"'\"'");
+  writeFileSync(
+    path.join(fakeBin, "gh"),
+    `#!/bin/sh\nprintf '%s\\n' "$PWD" >> '${ghLog}'\nprintf '%s\\n' '${payload}'\n`,
+    { mode: 0o755 },
+  );
+  chmodSync(path.join(fakeBin, "gh"), 0o755);
+  let readOk = false;
+  let readText = "";
+  setPlanGitStateFn(async () => undefined);
+  setPlanVipuneSearch(async () => ({ kind: "hits", hits: [] }));
+  const readFromScratch = async () => {
+    const permissions = planChildPermissions({
+      runId: "forge-read-slug-cross-repo-plan",
+      role: "developer",
+      cwd: scratch,
+    });
+    await permissions.ready;
+    try {
+      let tool:
+        | { execute: (id: string, raw: unknown) => Promise<{ content: Array<{ type: string; text: string }>; details?: { ok?: boolean } }> }
+        | undefined;
+      const fakePi = {
+        registerTool: (def: typeof tool) => {
+          tool = def;
+        },
+      };
+      await withEnv(
+        {
+          PI_ENSEMBLE_ROLE: "developer",
+          [FORGE_READ_SOCKET_ENV]: permissions.forge.socketPath ?? "",
+          [FORGE_READ_SECRET_ENV]: permissions.forge.secret ?? "",
+          PATH: `${fakeBin}:/usr/bin:/bin`,
+        },
+        async () => {
+          registerChildForgeReadTool(fakePi as never);
+          assert(tool !== undefined, "the plan child tool was not registered");
+          const result = await tool.execute("cross-repo-slug-row", {
+            verb: "issue_view",
+            number: 42,
+            repository: "github.com/acme/session",
+          });
+          readOk = result.details?.ok === true;
+          readText = result.content[0]?.text ?? "";
+        },
+      );
+    } finally {
+      permissions.stopForgeBroker();
+    }
+  };
+  let probePending = true;
+  setPlanDispatch((async (_pi: unknown, spec: { prompt: string }) => {
+    const base = { ok: true, toolUses: [], ms: 1, exitCode: 0 };
+    if (spec.prompt.includes("DUPLICATE RISK CHECK")) {
+      return { ...base, role: "explore", text: "DUPLICATE_RISK: none — no overlapping open work" };
+    }
+    if (probePending) {
+      probePending = false;
+      await readFromScratch();
+    }
+    return {
+      ...base,
+      role: "explore",
+      text: "summary prose",
+      toolUses: [
+        {
+          name: "report_plan_item",
+          arguments: { kind: "acceptance-criterion", text: "the session clone remains readable", angle: "x" },
+        },
+      ],
+    };
+  }) as never);
+  try {
+    await withEnv(
+      {
+        PI_ENSEMBLE_PLAN_CACHE: "0",
+        PI_ENSEMBLE_FORGE: "none",
+        PI_ENSEMBLE_FORGE_READ_OFF_GUARD: "0",
+        PI_ENSEMBLE_DISABLE_SUBAGENT_GUARD: "1",
+      },
+      () =>
+        runPlanPipeline(
+          {} as never,
+          {
+            descriptor: "fix the forge_read repository slug resolver in extension/src/forge-read-target.ts so scratch-cwd helpers can read the session clone",
+            type: "chore",
+            dryRun: true,
+          },
+          session,
+          { target: { repoRoot: target, crossRepo: true } },
+        ),
+    );
+  } finally {
+    setPlanDispatch(null);
+    setPlanGitStateFn(null);
+    setPlanVipuneSearch(null);
+  }
+  assert(readOk, `the cross-repo plan could not read the original session slug (${readText})`);
+  assert(readText.includes("slugged issue"), "the scratch-cwd helper received the session issue");
+  const cwds = readFileSync(ghLog, "utf8").trim().split("\n");
+  assert(cwds.includes(session), `the read ran in the original session clone (${JSON.stringify(cwds)})`);
 });
 
 await forgeExitCode("forge_read repository slugs select known clones without fallback");

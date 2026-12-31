@@ -94,7 +94,9 @@ export interface PlanPipelineOptions {
    * the TARGET: the base tree the children read, the cache lineage, the inventory's
    * forge, the label gate, the create call and the dropped artifact. A property of
    * the options rather than a fifth positional argument, so the signal stays in the
-   * call's object position where the kill-path canary reads it.
+   * call's object position where the kill-path canary reads it. The original session
+   * root is threaded separately for forge_read slug resolution; filing and child cwd
+   * still use the target.
    */
   target?: PlanTarget;
 }
@@ -108,7 +110,7 @@ export async function runPlanPipeline(
   const root = opts.target?.repoRoot ?? repoRoot;
   // #1132: one origin fetch per run; the base tree is removed when the run ends.
   return withPlanBase(root, async (base) => {
-    const result = await runPipelineOn(pi, input, root, base, opts);
+    const result = await runPipelineOn(pi, input, root, base, opts, repoRoot);
     return base.baseFallback ? { ...result, baseFallback: base.baseFallback } : result;
   });
 }
@@ -123,11 +125,12 @@ async function runPipelineOn(
   repoRoot: string,
   base: PlanBase,
   opts: PlanPipelineOptions,
+  sessionRepoRoot: string,
 ): Promise<PlanResult> {
   const signal = opts.signal;
   // The source issue's images (plan-images.ts): with every child, links in the body.
   const images = await loadPlanImages();
-  const dispatch = withPlanImages(images, planDispatchFor(repoRoot));
+  const dispatch = withPlanImages(images, planDispatchFor(sessionRepoRoot));
   const { descriptor, context, dryRun } = input;
   const type = classifyPlanType(descriptor, input.type);
   const depth = input.depth ?? 0;
