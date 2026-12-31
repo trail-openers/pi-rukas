@@ -204,15 +204,32 @@ console.log("4. enumeration of driver network git call sites");
 const SRC = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../src");
 // Raw = a network git exec issued directly: a shell string or an argv form.
 // The wrapper's own argv sits inside `runNetGit(execFn, "git", {`, which the
-// leading `runNetGit(` keeps out.
+// leading `runNetGit(` keeps out. Argv may carry global -C options before the
+// subcommand. The module-private execFileP helper is correlated with its call
+// sites so a fetch routed through it cannot hide behind a variable argv.
 const RAW =
-  /(?:\bexecFn|\bexecp|\bexec|\bverifyExec|\bexecFileP)\(\s*["'`]git (?:fetch|pull|push|ls-remote)\b|\b(?:execFn|execp|exec|verifyExec|execFileP)\(\s*["']git["'],\s*\{[\s\S]{0,240}?argv:\s*\[\s*["'](?:fetch|pull|push|ls-remote)["']|\b(?:execFn|execp|exec|verifyExec|execFileP)\(\s*["']git["'],\s*\[\s*["'](?:fetch|pull|push|ls-remote)["']/g;
+  /(?:\bexecFn|\bexecp|\bexec|\bverifyExec|\bexecFileP)\(\s*["'`]git (?:fetch|pull|push|ls-remote)\b|\b(?:execFn|execp|exec|verifyExec|execFileP)\(\s*["']git["'],\s*\{[\s\S]{0,240}?argv:\s*\[(?:\s*["']-C["']\s*,\s*[^,\]]+\s*,)*\s*["'](?:fetch|pull|push|ls-remote)["']|\b(?:execFn|execp|exec|verifyExec|execFileP)\(\s*["']git["'],\s*\[(?:\s*["']-C["']\s*,\s*[^,\]]+\s*,)*\s*["'](?:fetch|pull|push|ls-remote)["']/g;
+const RAW_HELPER =
+  /execFileP\(\s*["']git["'],\s*\[\s*["']-C["'][^\]]*\.\.\./;
+const HELPER_NETWORK_CALL =
+  /\bgit\(\s*[^,]+,\s*\[(?:\s*["']-C["']\s*,\s*[^,\]]+\s*,)*\s*["'](?:fetch|pull|push|ls-remote)["']/;
 const WRAPPED = /\brunNetGit\(/g;
-const rawDetected = (source: string) => new RegExp(RAW.source, RAW.flags).test(source);
+const rawDetected = (source: string) =>
+  new RegExp(RAW.source, RAW.flags).test(source) ||
+  (RAW_HELPER.test(source) && HELPER_NETWORK_CALL.test(source));
+const rawHelperSource = `const git = async (cwd, args) => execFileP("git", ["-C", cwd, ...args]);`;
 assert(
   rawDetected(`execFileP("git", ["fetch", "origin", "main"], { timeout });`) &&
-    rawDetected(`execp("git", { argv: ["fetch", "origin", "main"] });`),
-  "raw argv-form network git execution is detected",
+    rawDetected(
+      `execFileP("git", ["-C", repoRoot, "fetch", "origin", "main"], { timeout });`,
+    ) &&
+    rawDetected(`execp("git", { argv: ["fetch", "origin", "main"] });`) &&
+    rawDetected(`execp("git", { argv: ["-C", repoRoot, "fetch", "origin", "main"] });`) &&
+    rawDetected(`${rawHelperSource}
+      git(repoRoot, ["fetch", "origin", "main"], 120_000);`) &&
+    rawDetected(`${rawHelperSource}
+      git(repoRoot, ["-C", repoRoot, "fetch", "origin", "main"], 120_000);`),
+  "raw argv-form network git execution, including global options and the local helper, is detected",
 );
 assert(
   /timeoutMs:\s*120_?000/.test(readFileSync(path.join(SRC, "plan-base-tree.ts"), "utf8")),
@@ -286,6 +303,13 @@ for (const file of sourceFiles(SRC)) {
   for (const m of code.matchAll(RAW)) {
     const line = code.slice(0, m.index).split("\n").length;
     rawHits.push(`${base}:${line}`);
+  }
+  if (RAW_HELPER.test(code)) {
+    const m = HELPER_NETWORK_CALL.exec(code);
+    if (m) {
+      const line = code.slice(0, m.index).split("\n").length;
+      rawHits.push(`${base}:${line}`);
+    }
   }
   if (base === "work-driver-net-git.ts") continue; // the definition, not a caller
   const text = lines.filter((l) => !l.trim().startsWith("//")).join("\n");
