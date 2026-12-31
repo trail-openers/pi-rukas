@@ -119,8 +119,8 @@ export function killedAtDispatchBound(
 export function angleDelivered(
   f: Pick<AngleFindings, "ok" | "delivered" | "toolUses" | "failure">,
 ): boolean {
-  if (f.delivered === false) return false;
   if (f.failure === PLAN_CUT_SHORT_FAILURE) return true;
+  if (f.delivered === false) return false;
   if (!f.ok && f.toolUses.length === 0 && f.failure === reporterMissingFailure) return false;
   return true;
 }

@@ -10,14 +10,14 @@ import {
 } from "../src/plan-straggler.ts";
 import {
   PLAN_CUT_SHORT_FAILURE,
+  PLAN_KILLED_FAILURE,
   angleDelivered,
   angleFailure,
 } from "../src/plan-findings.ts";
 import { cutAngleFinding } from "../src/plan-angle-finding.ts";
 import { angleFailureDetail } from "../src/plan-findings.ts";
 import { allAnglesFailedHalt } from "../src/plan-driver-halt.ts";
-import { runInvestigation } from "../src/plan-investigate.ts";
-import type { MechanicalInventory } from "../src/plan-draft.ts";
+import { barrier } from "./plan-angle-delivery-pipeline-fixture.ts";
 import { isCacheEntry } from "../src/plan-investigation-guard.ts";
 import { HEADLESS_INPUTS } from "../src/headless/inputs.ts";
 import { LIVE_INPUTS } from "./lib/headless-live-inputs.ts";
@@ -29,6 +29,15 @@ function assert(condition: boolean, message: string): void {
   else {
     console.error(`✗ ${message}`);
     exit = 1;
+  }
+}
+
+async function rejected(promise: Promise<unknown>): Promise<unknown> {
+  try {
+    await promise;
+    return undefined;
+  } catch (error) {
+    return error;
   }
 }
 
@@ -106,6 +115,15 @@ for (const elapsedMs of [-1, Number.NaN, Number.POSITIVE_INFINITY, "12"]) {
     `a non-conforming cached elapsed value (${String(elapsedMs)}) is a miss`,
   );
 }
+for (const malformed of [
+  { ...cutFinding, delivered: false as const },
+  { ...cutFinding, ok: true },
+]) {
+  assert(
+    !isCacheEntry({ ...entry, barrier: { ...entry.barrier, findings: [malformed] } }),
+    "a contradictory cached cut is a miss",
+  );
+}
 
 {
   let now = 0;
@@ -156,7 +174,6 @@ for (const elapsedMs of [-1, Number.NaN, Number.POSITIVE_INFINITY, "12"]) {
   );
 }
 
-const INV: MechanicalInventory = { memory: [], related: [], errors: [] };
 const VALID = [
   {
     name: "report_plan_item",
@@ -164,31 +181,174 @@ const VALID = [
   },
 ];
 
+{
+  let settled = false;
+  const pending = runAngleBarrier<void, { ok: boolean }>(
+    undefined,
+    [
+      {
+        name: "slow-exit",
+        run: (signal) =>
+          new Promise<{ ok: boolean }>((resolve) => {
+            signal.addEventListener(
+              "abort",
+              () => {
+                setTimeout(() => {
+                  settled = true;
+                  resolve({ ok: false });
+                }, 25);
+              },
+              { once: true },
+            );
+          }),
+      },
+    ],
+    { graceMs: 1, wait: async () => undefined },
+  );
+  const result = await pending;
+  assert(settled && "cut" in result.angles[0]!, "a cut waits for dispatch exit before returning");
+}
+
+{
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => {
+    unhandled.push(reason);
+  };
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    let resolveDuplicate!: () => void;
+    const duplicate = new Promise<void>((resolve) => {
+      resolveDuplicate = resolve;
+    });
+    const early = runAngleBarrier<void, { ok: boolean }>(
+      duplicate,
+      [{ name: "bad", run: () => Promise.reject(new Error("angle transport")) }],
+      { graceMs: 100 },
+    );
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert(unhandled.length === 0, "an early angle rejection is observed immediately");
+    resolveDuplicate();
+    const earlyError = await rejected(early);
+    assert(
+      earlyError instanceof Error && earlyError.message === "angle transport",
+      "the early angle rejection still reaches the barrier caller",
+    );
+
+    const duplicateFailure = runAngleBarrier<void, { ok: boolean }>(
+      Promise.reject(new Error("duplicate transport")),
+      [
+        {
+          name: "aborting",
+          run: (signal) =>
+            new Promise<{ ok: boolean }>((_resolve, reject) => {
+              signal.addEventListener("abort", () => reject(new Error("angle abort")), {
+                once: true,
+              });
+            }),
+        },
+      ],
+      { graceMs: 100 },
+    );
+    const duplicateError = await rejected(duplicateFailure);
+    assert(
+      duplicateError instanceof Error && duplicateError.message === "duplicate transport",
+      "duplicate failure remains the barrier error",
+    );
+
+    const waitFailure = runAngleBarrier<void, { ok: boolean }>(
+      undefined,
+      [
+        {
+          name: "aborting",
+          run: (signal) =>
+            new Promise<{ ok: boolean }>((_resolve, reject) => {
+              signal.addEventListener("abort", () => reject(new Error("angle abort")), {
+                once: true,
+              });
+            }),
+        },
+      ],
+      {
+        graceMs: 100,
+        wait: async () => {
+          throw new Error("wait failed");
+        },
+      },
+    );
+    const waitError = await rejected(waitFailure);
+    assert(
+      waitError instanceof Error && waitError.message === "wait failed",
+      "wait failure remains the barrier error",
+    );
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert(unhandled.length === 0, "duplicate and wait error paths leave no unhandled rejection");
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+  }
+}
+
+{
+  let resolveDuplicate!: (value: unknown) => void;
+  const duplicate = new Promise<unknown>((resolve) => {
+    resolveDuplicate = resolve;
+  });
+  let now = 0;
+  let waits = 0;
+  const pending = barrier(VALID, {}, {
+    holdAngle: "test-surface",
+    duplicate,
+    straggler: {
+      graceMs: 100,
+      now: () => now,
+      wait: async (ms) => {
+        waits++;
+        now += ms;
+      },
+    },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert(waits === 0, "the shared fixture does not start grace before duplicate settles");
+  resolveDuplicate({
+    ok: true,
+    toolUses: [],
+    ms: 1,
+    exitCode: 0,
+    role: "explore",
+    text: "DUPLICATE_RISK: none",
+  });
+  const findings = await pending;
+  assert(
+    waits === 1 && findings.some((f) => f.failure === PLAN_CUT_SHORT_FAILURE),
+    "the shared fixture cuts only after the duplicate settles",
+  );
+  const cached = { ...entry, barrier: { ...entry.barrier, findings } };
+  assert(
+    isCacheEntry(cached) && isCacheEntry(JSON.parse(JSON.stringify(cached))),
+    "the shared fixture's findings survive the cache round trip",
+  );
+}
+
+{
+  const controller = new AbortController();
+  const pending = barrier(VALID, {}, {
+    holdAngle: "test-surface",
+    signal: controller.signal,
+    straggler: { graceMs: "off" },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  controller.abort();
+  const findings = await pending;
+  assert(
+    findings.some((f) => f.failure?.includes("dispatch failed")),
+    "the shared fixture combines the job and per-angle abort signals",
+  );
+}
+
 async function investigate(allCut: boolean) {
   let now = 0;
-  const dispatch = ((_pi: unknown, spec: { prompt: string }, opts?: { signal?: AbortSignal }) => {
-    const base = { ok: true, toolUses: [], ms: 1, exitCode: 0, role: "explore", text: "prose" };
-    if (spec.prompt.includes("DUPLICATE RISK CHECK")) {
-      return Promise.resolve({ ...base, text: "DUPLICATE_RISK: none" });
-    }
-    const angle = /INVESTIGATION \(angle: ([^,]+),/.exec(spec.prompt)?.[1];
-    if (allCut || angle === "test-surface") {
-      return new Promise((resolve) => {
-        const finish = () => resolve({ ...base, ok: false, toolUses: [], exitCode: 137 });
-        if (opts?.signal?.aborted) finish();
-        else opts?.signal?.addEventListener("abort", finish, { once: true });
-      });
-    }
-    return Promise.resolve({ ...base, toolUses: VALID });
-  }) as never;
-  return runInvestigation(dispatch, {} as never, {
-    type: "bug",
-    descriptor: "exercise the plan straggler barrier in extension/src/plan-investigate.ts",
-    repoRoot: process.cwd(),
-    inv: INV,
-    priorContext: [],
-    codeIdentifiers: [],
-    statFn: async () => ({}),
+  return barrier(VALID, {}, {
+    holdAngle: allCut ? undefined : "test-surface",
+    holdAllAngles: allCut,
     straggler: {
       graceMs: 1000,
       extensionMs: 300_000,
@@ -201,8 +361,8 @@ async function investigate(allCut: boolean) {
 }
 
 {
-  const result = await investigate(false);
-  const cutRows = result.findings.filter((f) => f.failure === PLAN_CUT_SHORT_FAILURE);
+  const findings = await investigate(false);
+  const cutRows = findings.filter((f) => f.failure === PLAN_CUT_SHORT_FAILURE);
   assert(cutRows.length === 1, "one straggler is cut while the other angles deliver");
   assert(cutRows[0]?.elapsedMs === 1000, "the barrier records the angle's elapsed milliseconds");
   const detail = angleFailureDetail(cutRows[0]!);
@@ -211,23 +371,23 @@ async function investigate(allCut: boolean) {
     `the cut detail names elapsed, grace and extension (${detail})`,
   );
   assert(
-    result.findings.some((f) => f.ok && f.toolUses.length > 0),
+    findings.some((f) => f.ok && f.toolUses.length > 0),
     "the mixed run retains a delivered angle",
   );
 }
 
 {
-  const result = await investigate(true);
+  const findings = await investigate(true);
   assert(
-    result.findings.every((f) => f.failure === PLAN_CUT_SHORT_FAILURE),
+    findings.every((f) => f.failure === PLAN_CUT_SHORT_FAILURE),
     "the all-cut control cuts every angle",
   );
   const halt = allAnglesFailedHalt({
     type: "bug",
     descriptor: "exercise the all-cut halt",
-    findings: result.findings,
+    findings,
     priorContext: [],
-    failedAngles: result.findings.map((f) => ({ name: f.name, detail: angleFailureDetail(f) })),
+    failedAngles: findings.map((f) => ({ name: f.name, detail: angleFailureDetail(f) })),
     dryRun: true,
     timings: () => [],
   });
@@ -252,6 +412,22 @@ async function investigate(allCut: boolean) {
   assert(
     mixedFailure?.filingFailure?.reason === "skipped-all-angles-failed",
     "failed and cut angles together fail closed",
+  );
+  const cutAndKilled = allAnglesFailedHalt({
+    type: "bug",
+    descriptor: "cut and bound-killed angles fail closed",
+    findings: [
+      cutFinding,
+      { ...cutFinding, name: "bound-killed", failure: PLAN_KILLED_FAILURE, elapsedMs: undefined },
+    ],
+    priorContext: [],
+    failedAngles: [],
+    dryRun: true,
+    timings: () => [],
+  });
+  assert(
+    cutAndKilled?.filingFailure?.reason === "skipped-all-angles-failed",
+    "a cut cannot be rescued by a zero-item bound kill",
   );
 }
 

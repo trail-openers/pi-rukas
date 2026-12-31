@@ -131,7 +131,7 @@ export function buildPlanResult(f: PlanResultFields): PlanResult {
 /** Project failed angles once for every result and disclosure consumer. */
 export function failedRows(findings: AngleFindings[]): { name: string; detail: string }[] {
   return findings
-    .filter((f) => !f.ok)
+    .filter((f) => !f.ok || f.failure === PLAN_CUT_SHORT_FAILURE)
     .map((f) => ({ name: f.name, detail: angleFailureDetail(f) }));
 }
 
@@ -210,11 +210,13 @@ export function allAnglesFailedHalt(args: {
   // emptied-but-delivered angle is not one of them. The zero-item failed/cut
   // rule below is the additional fail-closed aggregate guard.
   // A cut is delivered for ladder purposes, but it supplied no investigation
-  // content. The existing bound-kill exception stays intact; other failed
-  // zero-item angles must not turn an all-failed run into a thin spec.
+  // content. A bound kill retains its historical exception only when no cut
+  // is present: a cut plus a zero-item kill is still an all-failed run and must
+  // not draft a thin spec. Other failed zero-item angles never rescue it.
+  const hasCut = findings.some((f) => f.failure === PLAN_CUT_SHORT_FAILURE);
   const withItems = findings.filter((f) => {
     if (!angleDelivered(f) || f.failure === PLAN_CUT_SHORT_FAILURE) return false;
-    return f.ok || f.toolUses.length > 0 || f.failure === PLAN_KILLED_FAILURE;
+    return f.ok || f.toolUses.length > 0 || (f.failure === PLAN_KILLED_FAILURE && !hasCut);
   }).length;
   if (findings.length === 0 || withItems > 0) return undefined;
   trace(

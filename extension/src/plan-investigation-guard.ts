@@ -4,6 +4,7 @@ import {
   EXCLUSION_TITLE_MAX_CHARS,
 } from "./plan-duplicate-disclosure.ts";
 import { isIssueState } from "./plan-duplicate-self.ts";
+import { PLAN_CUT_SHORT_FAILURE } from "./plan-findings.ts";
 /**
  * plan-investigation-guard — the shape guard for a cached /plan dry run (#1377).
  *
@@ -170,7 +171,8 @@ const isFinding = (x: unknown): boolean =>
   isNonNegativeFinite(x.elapsedMs) &&
   isNonNegativeFinite(x.graceMs) &&
   isNonNegativeFinite(x.extensionMs) &&
-  isDeliveryGroup(x);
+  isDeliveryGroup(x) &&
+  (x.failure !== PLAN_CUT_SHORT_FAILURE || (x.ok === false && x.delivered === undefined));
 
 const isGap = (x: unknown): boolean =>
   isShape(x) &&

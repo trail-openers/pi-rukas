@@ -141,6 +141,10 @@ function startAngle<T>(angle: AngleDispatch<T>, now: () => number): AngleState<T
     if (outcome.kind === "error") throw outcome.error;
     return { result: outcome.result as T };
   })();
+  // The aggregate is attached only after the duplicate and grace phases. Mark
+  // every rejection observed now so an early transport failure cannot become
+  // an unhandled rejection before that aggregate is reached.
+  void state.outcome.catch(() => undefined);
   return state;
 }
 
@@ -155,16 +159,22 @@ async function cutAngle<T>(
   // its abort listener, and that result must not displace the cut finding.
   state.cutRequested = true;
   state.controller.abort();
-  // The finding is not built until the abort is observed (or the dispatch has
-  // already settled); an abort-shaped result cannot race ahead of the cut.
+  // The abort event is synchronous, but it is not dispatch completion. Wait
+  // for the dispatch's own bounded exit/reap path before publishing the cut:
+  // dispatchCore settles only after spawn has reaped the process group.
   await state.abortObserved;
   const elapsed = now() - state.startedAt;
+  await state.done;
   state.cut = {
     elapsedMs: Number.isFinite(elapsed) && elapsed >= 0 ? elapsed : 0,
     graceMs,
     extensionMs,
   };
   state.resolveCut(state.cut);
+}
+
+async function settleAngles<T>(states: readonly AngleState<T>[]): Promise<void> {
+  await Promise.allSettled(states.map((state) => state.outcome));
 }
 
 function defaultWait(ms: number, signal: AbortSignal): Promise<void> {
@@ -210,6 +220,7 @@ export async function runAngleBarrier<D, T>(
     duplicateResult = duplicate === undefined ? undefined : await duplicate;
   } catch (error) {
     abortRunning();
+    await settleAngles(states);
     throw error;
   }
 
@@ -226,6 +237,7 @@ export async function runAngleBarrier<D, T>(
     } catch (error) {
       grace.abort();
       abortRunning();
+      await settleAngles(states);
       throw error;
     } finally {
       grace.abort();

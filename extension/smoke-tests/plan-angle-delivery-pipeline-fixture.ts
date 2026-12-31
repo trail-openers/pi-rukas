@@ -34,6 +34,10 @@ export const DESC =
 export interface BarrierOptions {
   /** Hold this angle until its per-angle signal aborts, for a grace-cut row. */
   holdAngle?: string;
+  /** Hold every investigation angle, for the all-cut control. */
+  holdAllAngles?: boolean;
+  /** A deferred duplicate-risk result, used to prove grace starts after it settles. */
+  duplicate?: Promise<unknown>;
   straggler?: StragglerOptions;
   signal?: AbortSignal;
 }
@@ -45,9 +49,11 @@ export async function barrier(
 ): Promise<AngleFindings[]> {
   const dispatch = ((_pi: unknown, spec: { role: string; prompt: string }, opts?: { signal?: AbortSignal }) => {
     const base = { ok: true, toolUses: [], ms: 1, exitCode: 0, role: "explore", text: "prose" };
-    if (spec.prompt.includes("DUPLICATE RISK CHECK")) return Promise.resolve({ ...base });
+    if (spec.prompt.includes("DUPLICATE RISK CHECK")) {
+      return options.duplicate ?? Promise.resolve({ ...base });
+    }
     const angle = /INVESTIGATION \(angle: ([^,]+),/.exec(spec.prompt)?.[1];
-    if (options.holdAngle === angle) {
+    if (options.holdAllAngles || options.holdAngle === angle) {
       return new Promise((resolve) => {
         const finish = () =>
           resolve({ ...base, ok: false, toolUses: [], exitCode: 137, killCause: "abort" });
