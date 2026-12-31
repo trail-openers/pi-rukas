@@ -48,6 +48,9 @@ const { assert, failures } = makeAssert();
     [`#[ignore = "flaky"]\n${base}`, "an ignore with a reason above it"],
     [`t.SkipNow()\n${base}`, "a SkipNow above it"],
     [`/*\n${base}*/\n`, "a block comment around it"],
+    [`it.skip ("x", run);\n${base}`, "a skip with a space before its bracket"],
+    [`/* x\n */ t.skip("x");\n${base}`, "a skip after a closing comment"],
+    [`log("a # b"); t.skip("x");\n${base}`, "a skip after a string with a comment sign"],
   ] as const)
     assert(testWeakened(base, head), `(testWeakened) ${how} is weakened`);
   assert(
@@ -55,8 +58,8 @@ const { assert, failures } = makeAssert();
     "(testWeakened) a changed Go expectation is not weakened",
   );
   assert(
-    !testWeakened(base, `${base}// if false, skip(this)\nlog("says the cap skip (3 of 4)");\n`),
-    "(testWeakened) a skip word in a comment or a message is not weakened",
+    !testWeakened(base, `${base}log("says the cap skip (3 of 4)");\n`),
+    "(testWeakened) the word skip in a message is not weakened",
   );
   assert(
     !testWeakened("expect(value).toBe(old);", "expect(value).toBe(new);"),

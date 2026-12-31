@@ -19,19 +19,19 @@ import type { VerifyExec } from "./verify-types.ts";
 const ASSERTION_CALL =
   /\b(?:(?:assert|expect|should)[A-Za-z0-9_]*\s*(?:\(|\.|!)|(?<![\w.])(?:check|ok|equal|fail)\s*(?:\(|\.|!)|\bt\.(?:Error|Fatal)f?\(|assert\s+)/g;
 const SKIP_MARKER =
-  /\bskip(?:If|Unless|Now|f)?\(|\b(?:xit|xtest|xdescribe)\s*\(|\.(?:only|todo)\s*\(|@pytest\.mark\.(?:skip|xfail)|@(?:Disabled|Ignore)\b|\benabled\s*=\s*false\b|#\[ignore\b|\bif\s*\(\s*false\s*\)|\bif (?:False:|false\b)/gi;
+  /(?:\bskip(?:If|Unless|Now|f)?|\.skip(?:If|Unless|Now|f)?\s+)\(|\b(?:xit|xtest|xdescribe)\s*\(|\.(?:only|todo)\s*\(|@pytest\.mark\.(?:skip|xfail)|@(?:Disabled|Ignore)\b|\benabled\s*=\s*false\b|#\[ignore\b|\bif\s*\(\s*false\s*\)|\bif (?:False:|false\b)/gi;
 /** A comment after code on its line; a `//` inside an URL has no space before it. */
 const TRAILING_COMMENT = /\s(?:\/\/|\/\*|#(?!\[ignore\b)).*$/;
 /** A block comment that opens at the start of a line; one inside a string or glob does not. */
 const BLOCK_COMMENT = /^[ \t]*\/\*[\s\S]*?\*\//gm;
 const COMMENT_LINE = /^\s*(?:#(?!\[ignore\b)|\/\/|\/\*|\*|--)/;
 
-/** Matches outside comments: an assertion that was commented out is gone, and prose switches nothing off. */
-function countInCode(text: string, pattern: RegExp): number {
+/** Assertions outside comments: one that was commented out is gone. */
+function countAssertions(text: string): number {
   let count = 0;
   for (const line of text.replace(BLOCK_COMMENT, "").split(/\r?\n/)) {
     if (COMMENT_LINE.test(line)) continue;
-    count += line.replace(TRAILING_COMMENT, "").match(pattern)?.length ?? 0;
+    count += line.replace(TRAILING_COMMENT, "").match(ASSERTION_CALL)?.length ?? 0;
   }
   return count;
 }
@@ -43,12 +43,12 @@ function countInCode(text: string, pattern: RegExp): number {
  */
 export function testWeakened(base: string, head: string | undefined): boolean {
   if (head === undefined) return true;
-  const before = countInCode(base, ASSERTION_CALL);
+  const before = countAssertions(base);
   // A style this cannot count (`pytest.raises`, `t.equal`) is not known to be whole, so it is held.
   if (before === 0) return true;
   return (
-    countInCode(head, ASSERTION_CALL) < before ||
-    countInCode(head, SKIP_MARKER) > countInCode(base, SKIP_MARKER)
+    countAssertions(head) < before ||
+    (head.match(SKIP_MARKER)?.length ?? 0) > (base.match(SKIP_MARKER)?.length ?? 0)
   );
 }
 
