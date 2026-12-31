@@ -373,13 +373,14 @@ export async function directVerifyOutcome(
       issue,
       cmd,
       timeoutMs: bounded(),
+      remainingMs: left,
       exec: deps.exec,
     }).catch(() => undefined);
     if (left() <= 0) {
       legs.push(wallLeg(`verify.${name}`, `red at head on two runs: ${one.reason}`));
       continue;
     }
-    if (probe === undefined || probe.status === "unusable") {
+    if (probe === undefined || probe.status === "unusable" || probe.status === "unknown") {
       // The hardened baseline gate's own refusal to call a tier pre-existing: recorded, never
       // thrown, so a red the mainline authored cannot be mistaken for the run's and cannot bill a
       // round that could not fix it.

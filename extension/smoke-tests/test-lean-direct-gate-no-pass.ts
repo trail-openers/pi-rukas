@@ -129,8 +129,8 @@ const NAMES_IT = /not one test of the project roster passed at head/;
   );
   const one = await gate({ status: "roster", record: record(["t0"], names(3, 1)) }, "false");
   assert(
-    one.verdict === "green",
-    `(tier red at both, 1 passing) green as today (${one.verdict}: ${one.reason})`,
+    one.verdict === "unknown" && /base probe: the base run returned no output/.test(one.reason),
+    `(tier red at both, 1 passing) an unjudged base is not an excuse (${one.verdict}: ${one.reason})`,
   );
 }
 
