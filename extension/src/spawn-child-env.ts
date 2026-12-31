@@ -42,6 +42,7 @@ import { childCodemodeWorkersEnv } from "./child-codemode.ts";
 import { linkWarmJitiCache } from "./child-extension-load.ts";
 import { CHILD_ROLE_ENV, childRoleEnvEnabled, childRoleEnvValue } from "./child-role-env.ts";
 import { scrubGitLocation } from "./git-env.ts";
+import { importEnv } from "./lean-import-env.ts";
 import {
   reviewerScratchHomeEnabled,
   reviewerScratchHomeEnv,
@@ -80,6 +81,7 @@ export function buildChildEnv(
   writeFence?: WriteFence,
   childTmp?: string,
   failOpen?: boolean,
+  importTree?: string,
 ): Record<string, string> {
   // #2160 — the base env comes from the one helper both spawn paths call: it
   // strips a non-ops child's forge tokens, points its config roots at a fresh
@@ -113,6 +115,7 @@ export function buildChildEnv(
   // #1571 — the child works in `cwd`; an inherited GIT_DIR & co. would point
   // its git at another tree (git-env.ts).
   scrubGitLocation(childEnv);
+  if (importTree !== undefined) Object.assign(childEnv, importEnv(importTree, childEnv));
   // Interactive-git hang prevention (#605). These win over the inherited
   // host env: a child that reaches an editor, sequence editor, terminal
   // prompt, or full-screen pager (git rebase -i, bare git commit, any
@@ -153,6 +156,25 @@ export function buildChildEnv(
   return childEnv;
 }
 
+/** Compose a dispatch's env without growing `spawn.ts` past its line cap. Python imports from the
+ * child's cwd by default; `importsFromCwd: false` remains the explicit opt-out. */
+export function buildSpawnChildEnv(
+  role: string,
+  plan: ChildPermissionPlan,
+  opts: { writeFence?: WriteFence; failOpen?: boolean; importsFromCwd?: boolean },
+  childTmp: string | undefined,
+  cwd: string,
+): Record<string, string> {
+  return buildChildEnv(
+    role,
+    plan,
+    opts.writeFence,
+    childTmp,
+    opts.failOpen,
+    opts.importsFromCwd === false ? undefined : cwd,
+  );
+}
+
 /**
  * The env of a child that RESUMES an existing session outside `spawnSpecialist`
  * (#2611): the same rules the dispatch path stacks, over a permission plan that
@@ -170,10 +192,15 @@ export function buildChildEnv(
  * role with every one of those guards inert.
  *
  * `childTmp` is the caller's own per-child dir — this names a tree it does not
- * allocate, so the caller creates it and its `finally` removes it. Nothing writes
- * the env after this returns: the caller hands the result straight to `spawn()`.
+ * allocate, so the caller creates it and its `finally` removes it. `importTree` is the child's cwd when
+ * Python must import from that tree. Nothing writes the env after this returns: the caller hands the result
+ * straight to `spawn()`.
  */
-export function buildResumedChildEnv(role: string, childTmp: string): Record<string, string> {
+export function buildResumedChildEnv(
+  role: string,
+  childTmp: string,
+  importTree?: string,
+): Record<string, string> {
   const noPlan = {
     subagentGuardEnabled: false,
     trustChild: false,
@@ -181,5 +208,5 @@ export function buildResumedChildEnv(role: string, childTmp: string): Record<str
     ready: Promise.resolve(),
     stopForgeBroker: (): void => {},
   } satisfies ChildPermissionPlan;
-  return buildChildEnv(role, noPlan, undefined, childTmp);
+  return buildChildEnv(role, noPlan, undefined, childTmp, undefined, importTree);
 }

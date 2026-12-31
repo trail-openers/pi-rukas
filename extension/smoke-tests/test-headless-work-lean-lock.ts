@@ -200,7 +200,10 @@ const { assert, state } = makeAssert();
   assert(headless.workCycleTrust === true, "a headless lean dispatch carries workCycleTrust: true");
   const interactive = leanChildOpts(false);
   assert(interactive.workCycleTrust === false, "an interactive lean run's children carry no stamp");
-  assert(Object.keys(interactive).length === 1, "the stamp is the only field it adds");
+  assert(
+    interactive.importsFromCwd && Object.keys(interactive).length === 2,
+    "beside the stamp it adds only that python imports from the child's own tree",
+  );
 
   const seen: Record<string, unknown>[] = [];
   // The stamp is asserted at the real boundary: `spawnSpecialist` is the only

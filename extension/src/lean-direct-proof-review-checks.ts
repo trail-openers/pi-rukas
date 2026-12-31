@@ -31,6 +31,7 @@ import {
 } from "./lean-direct-proof-review-normalise.ts";
 import { runnerCouldNotStart } from "./lean-direct-proof-runner.ts";
 import { redNotAnAssertion } from "./lean-direct-proof-verdict.ts";
+import { importEnv } from "./lean-import-env.ts";
 import { gitConfigEnv, gitResets, toolchainHomeEnv } from "./lean-project-env.ts";
 
 export const PROOF_SEVERITIES = ["CRITICAL", "HIGH", "MEDIUM", "LOW"] as const;
@@ -224,13 +225,14 @@ const CHECK_ENV_ALLOW = [
   "CONDA_PREFIX",
   "NVM_DIR",
   "NODE_PATH",
+  "PYTHONPATH",
   "BUN_INSTALL",
   "VOLTA_HOME",
 ];
 
 /**
- * The env a check runs with: an ALLOW-LIST, not a scrub. The locale and the toolchain locators pass;
- * every other variable — model keys, cloud keys, forge tokens, driver knobs — does not exist for it.
+ * The env a check runs with: an ALLOW-LIST, not a scrub. The locale, toolchain locators and Python
+ * import path pass; every other variable — model keys, cloud keys, forge tokens, driver knobs — does not exist for it.
  * `HOME` and `TMPDIR` are a throwaway directory, so no credential file under the operator's home is
  * read, and git refuses every transport (`protocol.allow=never`) and every prompt, so a check cannot
  * push even to a path.
@@ -283,7 +285,7 @@ async function runOnceTimed(
   try {
     const r = await execp(command, {
       cwd,
-      env,
+      env: { ...env, ...importEnv(cwd, env) },
       timeout: timeoutMs,
       killGroup: true,
       maxBuffer: OUTPUT_MAX,

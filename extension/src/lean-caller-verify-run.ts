@@ -52,7 +52,7 @@ async function missingInShell(word: string, cwd: string): Promise<string | undef
   if (word.includes("/") && !word.startsWith("/")) return undefined;
   const argv = ["-c", `command -v "$1" >/dev/null 2>&1 || exit ${String(NOT_FOUND)}`, "sh", word];
   try {
-    await execp("sh", { argv, cwd, env: projectCommandEnv() });
+    await execp("sh", { argv, cwd, env: projectCommandEnv(process.env, cwd) });
     return undefined;
   } catch (err) {
     if ((err as { code?: unknown }).code === NOT_FOUND) return word;

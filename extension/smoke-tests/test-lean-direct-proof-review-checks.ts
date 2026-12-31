@@ -8,7 +8,7 @@
  * and a check red on only one of three runs are each unproven. The reply parser is pinned here
  * too: a reply the driver cannot read is never a clean one.
  */
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
@@ -143,6 +143,27 @@ const noAssertion = finding("bare.sh", 'echo "something went wrong"; exit 1\n');
   }
   const early = parseProofReply("REVIEW: DONE\nFINDING: CRITICAL | a.sh | sh a.sh | broken\n");
   assert(!early.ok, "(P13) REVIEW: DONE must be the last non-empty line");
+}
+
+// (E) A caller-supplied environment keeps its own PYTHONPATH behind the check tree's root.
+{
+  const tree = path.join(scratch, "python-project");
+  mkdirSync(tree);
+  writeFileSync(path.join(tree, "setup.py"), "");
+  writeFileSync(
+    path.join(tree, "env.sh"),
+    'printf "%s" "$PYTHONPATH" > seen\necho "AssertionError: env"; exit 1\n',
+  );
+  const verdict = await proveFinding(
+    tree,
+    { severity: "HIGH", check: "env.sh", command: "sh env.sh", claim: "environment" },
+    { env: { PATH: process.env.PATH ?? "", PYTHONPATH: "caller-lib" }, timeoutMs: 10_000 },
+  );
+  assert(verdict.proven, `(E1) the environment check runs (${verdict.why})`);
+  assert(
+    readFileSync(path.join(tree, "seen"), "utf8") === `${tree}:caller-lib`,
+    `(E2) the supplied PYTHONPATH stays behind the tree (${readFileSync(path.join(tree, "seen"), "utf8")})`,
+  );
 }
 
 rmSync(scratch, { recursive: true, force: true });

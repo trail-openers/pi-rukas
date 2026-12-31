@@ -60,6 +60,9 @@ export function createReaskSpawnStage(label: string): {
    * is exactly the confusion a dropped `cwd` produces. */
   const REVIEW_TREE = path.join(dir, "reviewed-tree");
   mkdirSync(REVIEW_TREE, { recursive: true });
+  writeFileSync(path.join(REVIEW_TREE, "setup.py"), "");
+  mkdirSync(path.join(REVIEW_TREE, "src"));
+  writeFileSync(path.join(REVIEW_TREE, "src", "p.py"), "");
 
   /** A stub `pi` that records its invocation and answers like a resumed reviewer:
    * first the replayed fenced report, then the one-line answer, then a hang (so

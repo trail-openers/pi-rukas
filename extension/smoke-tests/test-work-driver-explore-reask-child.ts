@@ -65,6 +65,9 @@ writeFileSync(SESSION, '{"type":"session"}\n');
 /** The explore child's own tree — distinct from this process's cwd. */
 const TREE = path.join(dir, "worktree");
 mkdirSync(TREE, { recursive: true });
+writeFileSync(path.join(TREE, "setup.py"), "");
+mkdirSync(path.join(TREE, "src"));
+writeFileSync(path.join(TREE, "src", "p.py"), "");
 
 const ASK = {
   transcriptPath: SESSION,
@@ -259,6 +262,7 @@ try {
         // either — the re-ask's own dir is the only root it may delete into.
         [CHILD_TMP_ENV]: path.join(dir, "inherited-child-tmp"),
         GH_TOKEN: "operator-login-must-not-travel",
+        PYTHONPATH: "caller-lib",
       },
       async () => {
         out = await spawnExploreReaskChild(ASK);
@@ -326,6 +330,10 @@ try {
     assert(
       rec.cwd !== "" && (rec.cwd === TREE || rec.cwd.replace(/\/$/, "") === TREE),
       `(3) the child started in the explore child's tree, not this process's cwd (child ${JSON.stringify(rec.cwd)})`,
+    );
+    assert(
+      rec.env.PYTHONPATH === `${TREE}/src:${TREE}:caller-lib`,
+      `(3) python imports from the child's tree before the caller's path (${rec.env.PYTHONPATH})`,
     );
   }
 
