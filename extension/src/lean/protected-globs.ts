@@ -19,16 +19,16 @@
  * the author never named, on a case-sensitive filesystem. The landing hold reverts nothing, so
  * `lean-land-grant.ts` asks a second time in lower case.
  *
- * What the regex costs is bounded by what {@link protectedPathProblem} admits, not by the
- * compiler: a regex over unbounded wildcards backtracks, so a non-matching path can cost depth to
- * the power of the entry's doublestar count and its LENGTH to the power of its TOTAL wildcard
- * count. The entry is therefore normalised before it is compiled (a spelling change, never a
- * meaning change) and four counts of it are capped: 256 characters, two `**` SEGMENTS, four `*`/`?`
- * wildcards in one segment, and four wildcards in TOTAL (a `**` segment counting one). Position
- * decides what a shape costs where counts cannot see it, so {@link wildcardBesideDoublestar} refuses
- * the wildcards a doublestar would retry at every offset. The rows of
- * `test-lean-protected-globs.ts` are the matcher's contract; the caps and those refusals are the
- * entry's.
+ * The default matcher walks segments with memoised reachable offsets instead of constructing a
+ * regex over a path. The regex compatibility arm (`PI_ENSEMBLE_LEAN_GLOB_LINEAR=0`) keeps the old compiler and
+ * its cost bound: a non-matching path can cost depth to the power of the entry's doublestar count
+ * and its LENGTH to the power of its TOTAL wildcard count. Both arms normalise the entry (a
+ * spelling change, never a meaning change) and retain the same four caps: 256 characters, two `**`
+ * SEGMENTS, four `*`/`?` wildcards in one segment, and four wildcards in TOTAL (a `**` segment
+ * counting one). Position decides what a shape costs on the regex arm where counts cannot see it,
+ * so {@link wildcardBesideDoublestar} refuses the wildcards a doublestar would retry at every
+ * offset. The rows of `test-lean-protected-globs.ts` are the matcher's contract; the caps and those
+ * refusals are the entry's.
  *
  * The other half of that bound is the INPUT, and it belongs to the filesystem rather than the
  * config: {@link SEGMENT_CEILING} and {@link PATH_CEILING}. A path past either cannot exist on
@@ -36,6 +36,8 @@
  * is answered as PROTECTED, because one this module cannot read is not one it can vouch for.
  */
 import { isProtectedPath as isCanonicalProtectedPath } from "../work-driver-doctrine.ts";
+import { leanGlobLinearEnabled } from "./protected-glob-linear-switch.ts";
+import { linearGlobMatches } from "./protected-glob-linear.ts";
 /**
  * Characters no entry may contain: shell metacharacters, quotes, and the INVISIBLE class —
  * `\p{Cf}`, the format characters (zero-width, the bidi overrides and isolates, BOM, the TAGS
@@ -339,10 +341,11 @@ function compiled(entry: string): RegExp {
 
 /** Does `entry` (validated or not — an entry the loader would refuse simply matches
  *  nothing) name `file`? A path past {@link PATH_CEILING} or {@link SEGMENT_CEILING} is answered
- *  PROTECTED without running the regex: no real changed path is that shape, and for one that
+ *  PROTECTED without running either matcher: no real changed path is that shape, and for one that
  *  somehow is, reverting it is the direction that cannot lose the child's work. */
 export function protectedGlobMatches(entry: string, file: string): boolean {
   if (!pathWithinLimits(file)) return true;
+  if (leanGlobLinearEnabled()) return linearGlobMatches(normaliseEntry(entry), file);
   return compiled(entry).test(file);
 }
 
@@ -359,7 +362,7 @@ export function isBuiltInProtectedPath(rel: string): boolean {
 
 /**
  * The fold's protected predicate: the built-in rule plus every configured glob, built once per
- * fold so the compiled patterns are shared by every reader of one fold — the revert arm, the
+ * fold so the compiled matchers are shared by every reader of one fold — the revert arm, the
  * commit's leak filter, and the direct fold's split of what it took back — which must agree, or a
  * routine revert also throws as a leak. Configured entries match VERBATIM: `changedSet` and
  * `commitDiff` print repo-relative paths with no `./` and no doubling, which is the spelling the
