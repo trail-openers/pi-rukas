@@ -133,14 +133,10 @@ export function next(run: LeanRun, outcome: Outcome): Transition {
       // below, not to a default route.
       if (outcome.kind !== "done") break;
       // `proofBlocking` is written only with the switch on, for a certificate withheld by proven findings
-      // (a red gate may stand beside them), so a run recorded before the repair round existed keeps the route its log holds. The
-      // reviews before the newest `direct` visit are the rounds already spent; the current review may or
-      // may not be in `run.steps` yet.
-      const directAt = run.steps.map((s) => s.state).lastIndexOf("direct");
-      const spent = run.steps.slice(0, Math.max(0, directAt)).some((s) => s.outcome?.proofBlocking);
+      // (a red gate may stand beside them), so a run recorded before the repair round existed keeps the
+      // route its log holds. Each repair is a build round: `MAX_BUILD_ATTEMPTS` ends them.
       if (
         outcome.proofBlocking !== undefined &&
-        !spent &&
         leanDirectLandEnabled() &&
         !isUnprepared(run.steps) &&
         isDirectOnlyRun(run.steps) &&

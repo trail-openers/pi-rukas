@@ -14,6 +14,7 @@ import path from "node:path";
 
 import { blockingOf } from "../src/lean-direct-certificate-read.ts";
 import type { ProofFinding, ProofVerdict } from "../src/lean-direct-proof-review-checks.ts";
+import { earlierBlocking } from "../src/lean-direct-proof-recheck.ts";
 import { layChecks } from "../src/lean-direct-proof-review-tree.ts";
 import { put } from "./lib/lean-build-fixture.ts";
 import {
@@ -118,6 +119,50 @@ const again = (check: string, checkText: string) =>
   assert(
     green.outcome?.reason?.includes("findings=0 proven=0") === true,
     `(R) an earlier fault whose check passes is settled (${green.outcome?.reason ?? green.threw})`,
+  );
+}
+
+// (R) a third review runs the checks of BOTH earlier ones. A finding the second review held again has a
+// row without its check's text, since only the first review read the file: the first row's text decides.
+{
+  const b = (check: string, checkText: string) => ({
+    severity: "HIGH" as const,
+    claim: `fault of ${check}`,
+    check,
+    command: `sh ${check}`,
+    checkText,
+  });
+  const review = (key: string, proofBlocking: ReturnType<typeof b>[]) => ({
+    key,
+    state: "review" as const,
+    startedAt: 0,
+    outcome: { kind: "done", proofBlocking },
+  });
+  const first = b("proof-checks/a.sh", REGRESSION_CHECK);
+  const steps = [
+    review("7:review:0", [first]),
+    review("7:review:1", [{ ...first, checkText: "" }, b("proof-checks/ok.sh", "exit 0\n")]),
+  ];
+  assert(
+    JSON.stringify(earlierBlocking(steps).map((x) => [x.check, x.checkText])) ===
+      JSON.stringify([
+        ["proof-checks/a.sh", REGRESSION_CHECK],
+        ["proof-checks/ok.sh", "exit 0\n"],
+      ]),
+    "(R) every earlier finding is taken once, with the text that proved it",
+  );
+  const r = await direct(
+    reviewer({}, "REVIEW: DONE"),
+    deps,
+    () => {},
+    (ctx) => {
+      ctx.steps.unshift(...steps);
+    },
+  );
+  const said = r.outcome?.reason ?? r.threw ?? "";
+  assert(
+    said.includes("findings=1 proven=1") && said.includes("fault of proof-checks/a.sh"),
+    `(R) a fault of the first review still holds at the third (${said})`,
   );
 }
 

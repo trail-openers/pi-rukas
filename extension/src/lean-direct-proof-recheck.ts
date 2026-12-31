@@ -6,7 +6,7 @@
  * finding is settled only when its own check, in the bytes that proved it, now passes on every run;
  * anything else — still red, not runnable any more, too long to have been kept whole — still holds.
  */
-import { PROOF_CHECK_TEXT_MAX } from "./lean-direct-fields.ts";
+import { PROOF_CHECK_TEXT_MAX, type ProofBlocking } from "./lean-direct-fields.ts";
 import type { ProofRunRecord } from "./lean-direct-proof-record.ts";
 import {
   PROOF_RUNS,
@@ -18,7 +18,20 @@ import { layChecks } from "./lean-direct-proof-review-tree.ts";
 import type { Judged } from "./lean-direct-proof-telemetry.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
 import { ReviewInfraError } from "./lean/review-errors.ts";
-import { type Step, newestDecided } from "./lean/state.ts";
+import type { Step } from "./lean/state.ts";
+
+/**
+ * Every finding an earlier review of this run held a head over, each once and in the bytes that proved
+ * it first: a later review that held one again never read the check's file, so its row has no text.
+ */
+export function earlierBlocking(steps: readonly Step[]): ProofBlocking[] {
+  const rows = new Map<string, ProofBlocking>();
+  for (const row of steps.flatMap((s) => s.outcome?.proofBlocking ?? [])) {
+    const key = JSON.stringify([row.check, row.command, row.claim]);
+    if (!rows.has(key)) rows.set(key, row);
+  }
+  return [...rows.values()];
+}
 
 /** The earlier findings that still hold at `head`; the scratch tree is left clean at `head`. */
 export async function stillHeld(
@@ -26,7 +39,7 @@ export async function stillHeld(
   steps: Step[],
   o: { repoRoot: string; scratch: string; head: string; env: NodeJS.ProcessEnv; clock: ProofClock },
 ): Promise<Judged[]> {
-  const rows = newestDecided(steps, "review")?.outcome?.proofBlocking ?? [];
+  const rows = earlierBlocking(steps);
   const held: Judged[] = [];
   for (const { checkText, ...row } of rows) {
     const finding: ProofFinding = row;
