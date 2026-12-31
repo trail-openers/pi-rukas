@@ -10,6 +10,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import ts from "typescript";
+import { rewordNotRun } from "../src/lean-direct-proof-review-budget-end.ts";
 
 let exit = 0;
 function assert(condition: boolean, message: string): void {
@@ -22,77 +23,106 @@ function assert(condition: boolean, message: string): void {
 
 interface Exemption {
   file: string;
-  replacement?: string;
+  line: number;
+  column: number;
+  replacement: string;
   reason: string;
 }
 
-// Keep these as site-specific decisions, not a blanket exemption for a file.
-// Historical entries document safe sites even after their module is removed.
+// Each exemption names one call site, not a file or a replacement shape. Line
+// and column are 1-based positions of the call expression; historical entries
+// document sites in deleted modules without authorizing a new site in them.
 const EXEMPTIONS: Exemption[] = [
   {
     file: "work-driver-handoff-recovery.ts",
+    line: 110,
+    column: 7,
     replacement: "`rm ${repoRoot}/.pi/`",
     reason: "the rm path template requalifies a constant command prefix with the repo path",
   },
   {
     file: "work-driver-handoff-recovery.ts",
+    line: 111,
+    column: 7,
     replacement: "`cat ${scratchDirAbs}/`",
     reason: "the cat path template requalifies a constant command prefix with the scratch path",
   },
   {
     file: "work-driver-handoff-recovery.ts",
+    line: 112,
+    column: 7,
     replacement: "`cat ${repoRoot}/.pi/`",
     reason: "the cat path template requalifies a constant command prefix with the repo path",
   },
   {
     file: "dispatch-deck-line.ts",
+    line: 171,
+    column: 22,
+    replacement: "NEWLINE_SEP",
+    reason: "NEWLINE_SEP is the fixed visible newline separator, not caller text",
+  },
+  {
+    file: "dispatch-deck-line.ts",
+    line: 206,
+    column: 10,
     replacement: "NEWLINE_SEP",
     reason: "NEWLINE_SEP is the fixed visible newline separator, not caller text",
   },
   {
     file: "probe-cause.ts",
+    line: 291,
+    column: 51,
+    replacement: "REDACTED",
+    reason: "REDACTED is the fixed redaction marker used as replacement text",
+  },
+  {
+    file: "probe-cause.ts",
+    line: 324,
+    column: 49,
     replacement: "REDACTED",
     reason: "REDACTED is the fixed redaction marker used as replacement text",
   },
   {
     file: "forge-commands.ts",
+    line: 23,
+    column: 14,
     replacement: "`'\\\\''`",
     reason: "the shell-quote replacement is a constant quote sequence",
   },
   {
     file: "comment-evidence.ts",
+    line: 40,
+    column: 41,
     replacement: '"\\\\$&"',
     reason: "escapeRe intentionally reinserts the matched character with $&",
   },
   {
     file: "plan-writeback.ts",
+    line: 351,
+    column: 10,
     replacement: '"\\\\$&"',
     reason: "escapeRe intentionally reinserts the matched character with $&; this file stays byte-identical",
   },
   {
     file: "lean/verify-roster-command.ts",
+    line: 147,
+    column: 10,
     replacement: '"\\\\$&"',
     reason: "escapeRegExp intentionally reinserts the matched character with $&",
   },
   {
     file: "work-driver-toolchain-canary.ts",
+    line: 241,
+    column: 10,
     replacement: '"\\\\$&"',
     reason: "escapeRegExp intentionally reinserts the matched character with $&",
   },
   {
-    file: "claim-scan.ts",
-    replacement: '"\\\\$&"',
-    reason: "claim scanning uses a constant regex-escape replacement",
-  },
-  {
     file: "work-driver-plan-unfence-defines.ts",
+    line: 49,
+    column: 19,
     replacement: '"\\\\$&"',
     reason: "symbol unfencing uses a constant regex-escape replacement",
-  },
-  {
-    file: "lean-direct-proof-review-budget-end.ts",
-    replacement: "`the ${lever}`",
-    reason: "the lever is internal bound metadata from endedByLever, not model or caller item text",
   },
 ];
 
@@ -100,12 +130,21 @@ function normalise(text: string): string {
   return text.replace(/\s+/g, " ").trim();
 }
 
-function exemptionFor(file: string, replacement: ts.Expression, source: ts.SourceFile): Exemption | undefined {
+function exemptionFor(
+  file: string,
+  call: ts.CallExpression,
+  source: ts.SourceFile,
+): Exemption | undefined {
+  const replacement = call.arguments[1];
+  if (replacement === undefined) return undefined;
+  const at = source.getLineAndCharacterOfPosition(call.getStart(source));
   const text = normalise(replacement.getText(source));
   return EXEMPTIONS.find(
     (entry) =>
       entry.file === file &&
-      (entry.replacement === undefined || entry.replacement === text),
+      entry.line === at.line + 1 &&
+      entry.column === at.character + 1 &&
+      entry.replacement === text,
   );
 }
 
@@ -165,15 +204,17 @@ function unwrapExpression(expression: ts.Expression): ts.Expression {
 }
 
 function replacementIsSafe(
-  replacement: ts.Expression,
+  call: ts.CallExpression,
   file: string,
   source: ts.SourceFile,
 ): boolean {
+  const replacement = call.arguments[1];
+  if (replacement === undefined) return true;
   const unwrapped = unwrapExpression(replacement);
   if (ts.isArrowFunction(unwrapped) || ts.isFunctionExpression(unwrapped)) return true;
   if (ts.isStringLiteral(unwrapped) || ts.isNoSubstitutionTemplateLiteral(unwrapped)) return true;
   if (ts.isIdentifier(unwrapped) && identifierIsSafe(unwrapped, source)) return true;
-  return exemptionFor(file, unwrapped, source) !== undefined;
+  return exemptionFor(file, call, source) !== undefined;
 }
 
 function scanSource(file: string, text: string): string[] {
@@ -187,7 +228,7 @@ function scanSource(file: string, text: string): string[] {
       node.arguments.length >= 2
     ) {
       const replacement = node.arguments[1];
-      if (replacement && !replacementIsSafe(replacement, file, source)) {
+      if (replacement && !replacementIsSafe(node, file, source)) {
         const at = source.getLineAndCharacterOfPosition(node.getStart(source));
         bad.push(`${file}:${at.line + 1}:${at.character + 1} ${node.expression.name.text} replacement ${normalise(replacement.getText(source))}`);
       }
@@ -222,6 +263,32 @@ body.replace(/safe/, (namedReplacer));
 `;
 const mutantBad = scanSource("mutant.ts", mutant);
 assert(mutantBad.length === 2, `canary rejects interpolated and identifier replacements, ignores comments/functions (${mutantBad.length})`);
+
+// The same file and replacement at a different call site must not inherit an
+// exemption for the historical path-template site.
+const scopedMutant = `
+const repoRoot = "/repo";
+const body = "body";
+body.replace(
+  /x/,
+  \`rm \${repoRoot}/.pi/\`,
+);
+`;
+const scopedBad = scanSource("work-driver-handoff-recovery.ts", scopedMutant);
+assert(scopedBad.length === 1, "canary does not leak an exemption to another call site");
+
+// The exported lever is an arbitrary string, so replacement patterns in it
+// must remain data rather than becoming replacement directives.
+const judged = [
+  { verdict: { why: "ended by the undefined bound" } },
+] as unknown as Parameters<typeof rewordNotRun>[0];
+for (const lever of ["$&", "$`", "$'", "$$", "$1"]) {
+  const [row] = rewordNotRun(judged, lever);
+  assert(
+    row?.verdict.why === `ended by the ${lever}`,
+    `rewordNotRun inserts ${JSON.stringify(lever)} verbatim`,
+  );
+}
 
 const root = path.resolve(import.meta.dirname, "..", "src");
 const files = sourceFiles(root);

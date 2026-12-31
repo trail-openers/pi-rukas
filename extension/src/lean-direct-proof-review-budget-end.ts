@@ -64,7 +64,7 @@ export function rewordNotRun(judged: readonly Judged[], lever: string): Judged[]
           ...j,
           verdict: {
             ...j.verdict,
-            why: j.verdict.why.replace(/the undefined bound/, `the ${lever}`),
+            why: j.verdict.why.replace(/the undefined bound/, () => `the ${lever}`),
           },
         }
       : j,
