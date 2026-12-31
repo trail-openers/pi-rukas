@@ -396,10 +396,20 @@ export async function loadPromptBody(name: SlashCommand): Promise<string> {
 }
 
 export function expandArgs(body: string, args: string) {
-  const tokens = args.trim().length === 0 ? [] : args.trim().split(/\s+/);
-  let out = body.replaceAll("$ARGUMENTS", args.trim()).replaceAll("$@", args.trim());
+  const trimmed = args.trim();
+  const tokens = trimmed.length === 0 ? [] : trimmed.split(/\s+/);
+  const replacements = new Map<string, string>([
+    ["$ARGUMENTS", trimmed],
+    ["$@", trimmed],
+  ]);
   for (let i = 0; i < tokens.length; i++) {
-    out = out.replaceAll(`$${i + 1}`, tokens[i] ?? "");
+    replacements.set(`$${i + 1}`, tokens[i] ?? "");
   }
-  return out;
+  // Expand the original body in one pass. A sequential replace would also
+  // rewrite placeholder-like text inside an argument after inserting it.
+  const placeholders = ["\\$ARGUMENTS", "\\$@", ...tokens.map((_, i) => `\\$${i + 1}`).reverse()];
+  return body.replace(
+    new RegExp(placeholders.join("|"), "g"),
+    (match) => replacements.get(match) ?? match,
+  );
 }
