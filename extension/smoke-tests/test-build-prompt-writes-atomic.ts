@@ -36,8 +36,8 @@
  *    dir or in the copied `agents-base/`, and the prompts already published stay
  *    byte-identical.
  * 4. **A successful rebuild prunes retired prompts.** Build once to establish
- *    the live set, seed a stale prompt, rebuild, and require the stale file to
- *    disappear while every live prompt stays byte-identical.
+ *    the live set, seed a stale prompt and a dangling stale symlink, rebuild,
+ *    and require both to disappear while every live prompt stays byte-identical.
  */
 
 import { spawn } from "node:child_process";
@@ -52,6 +52,7 @@ import {
   readdirSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -321,9 +322,15 @@ try {
 
     const stale = path.join(publishedDir, "retired-agent.md");
     writeFileSync(stale, "retired\n");
+    const dangling = path.join(publishedDir, "retired-link.md");
+    symlinkSync("missing-target", dangling);
     const rebuilt = await runBuild(base, prompts, path.join(scratch, "arm4-rebuild.log"));
     assert(rebuilt.code === 0, "arm 4: rebuild exited 0");
     assert(!existsSync(stale), "arm 4: the stale prompt was pruned");
+    assert(
+      !readdirSync(publishedDir).includes("retired-link.md"),
+      "arm 4: the dangling stale symlink was pruned",
+    );
 
     const after = readdirSync(publishedDir);
     assert(

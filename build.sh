@@ -479,7 +479,7 @@ done
 
 # Remove retired prompts only after every publish has succeeded.
 for output in "$OUTPUT_DIR"/*.md; do
-  [[ -e "$output" ]] || continue
+  [[ -e "$output" || -L "$output" ]] || continue
   keep=false
   for agent in "${AGENTS[@]}"; do
     [[ "$output" == "$OUTPUT_DIR/$agent.md" ]] && keep=true && break
