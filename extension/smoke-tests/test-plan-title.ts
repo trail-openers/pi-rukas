@@ -3,11 +3,11 @@
  * The plan-title contract (#858, #1773):
  *
  *   - a descriptor that fits renders verbatim after the type prefix,
- *   - a long one is never cut to the budget: the summary is the caller's
- *     `title`, else the descriptor's first sentence, whole,
+ *   - a long one is derived from its first sentence or clause and capped at
+ *     72 characters including the prefix,
  *   - a summary that already opens with the prefix carries it once,
- *   - the only cut is the forge's own 256-char limit, on a word, no ellipsis,
- *   - start_plan_driver asks once for a title that does not fit (plan-title-ask.ts).
+ *   - the cut backs off at a space, with no ellipsis or unclosed markup,
+ *   - start_plan_driver asks once for a caller title that does not fit (plan-title-ask.ts).
  *
  * Also carries the D4 operator-typed-field precedence block (moved from
  * test-plan-gap-parser.ts along the same seam).
@@ -44,24 +44,23 @@ function assert(cond: boolean, msg: string) {
   );
 }
 
-// #1773: a long descriptor is never cut to the budget. With no `title` the
-// summary is the descriptor's FIRST SENTENCE, whole; a caller-written title is
-// used as given.
+// #2184: a long descriptor is derived from its FIRST SENTENCE or clause and
+// capped at the total budget; a caller-written title is used when it fits.
 {
   const d =
     "Make report_workstream accept a planner's call when one workstream is malformed. Today one bad row refuses the whole call, and every other workstream is lost with it.";
   const t = planTitle(d, "bug");
   assert(
-    t === "Bug: Make report_workstream accept a planner's call when one workstream is malformed",
-    `#1773: the first sentence is the summary, whole (got ${JSON.stringify(t)})`,
+    t === "Bug: Make report_workstream accept a planner's call when one workstream",
+    `#2184: the first sentence is bounded at a word (got ${JSON.stringify(t)})`,
   );
-  // #1744's filed title stopped at "when one": the same descriptor shape now ends on its last word.
+  // #2184: a cut must not leave the dangling phrase "when one".
   const issue1744 =
     "report_workstream refuses a planner's whole call when one workstream row fails validation, so every valid workstream in the call is lost";
   const t1744 = planTitle(issue1744, "bug");
   assert(
-    t1744 === `Bug: ${issue1744}`,
-    `#1773: #1744's descriptor files whole, not stopped at "when one" (got ${JSON.stringify(t1744)})`,
+    t1744 === "Bug: report_workstream refuses a planner's whole call",
+    `#2184: the long descriptor is capped without a dangling phrase (got ${JSON.stringify(t1744)})`,
   );
   const given = planTitle(d, "bug", "Accept a planner's call when one workstream is malformed");
   assert(
@@ -108,20 +107,21 @@ function assert(cond: boolean, msg: string) {
   );
 }
 
-// #1773: the one cut left is the forge's own 256-character limit, which the
-// forge would refuse; it lands on a word, keeps the prefix and adds no ellipsis.
+// #2184: the total budget is 72 including the prefix, lands on a word, keeps
+// the prefix and adds no ellipsis.
 {
   const t = planTitle(`${"word ".repeat(80)}end`, "bug");
-  assert(t.length <= 256, `#1773: a title over the forge limit fits it (${t.length})`);
+  assert(t.length <= 72, `#2184: the derived title fits the total budget (${t.length})`);
+  assert(t.length <= 256, `#2184: the derived title also fits the forge limit (${t.length})`);
   assert(
     t.startsWith("Bug: ") && t.endsWith("word"),
-    "#1773: the forge-limit cut keeps the prefix and a whole word",
+    "#2184: the budget cut keeps the prefix and a whole word",
   );
-  assert(!t.includes("…"), "#1773: the forge-limit cut carries NO ellipsis");
+  assert(!t.includes("…"), "#2184: the budget cut carries NO ellipsis");
 }
 
-// #1773: the tool asks ONCE per descriptor for a given title that does not
-// fit, then files whatever the next call carries, whole. No title → no ask.
+// #2184: the tool asks ONCE per descriptor for a caller title that does not
+// fit, then uses the bounded title derivation. No title → no ask.
 {
   const d = "Make the plan driver careful about titles.";
   const long = `Make the plan driver ${"really ".repeat(12)}careful about titles`;

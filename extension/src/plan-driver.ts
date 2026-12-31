@@ -419,6 +419,7 @@ async function runPipelineOn(
     capReason,
     dryRun: asDryRun,
     title,
+    descriptor,
     finalBody,
     context,
     originalSha256: input.original?.sha256,

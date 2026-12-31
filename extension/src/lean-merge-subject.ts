@@ -5,6 +5,7 @@
 import { execp } from "./exec.ts";
 import type { Forge } from "./forge-types.ts";
 import { forgeFor } from "./lean/io.ts";
+import { isStubTitle, stripTitlePrefix } from "./plan-types.ts";
 import {
   deriveConsolidationSubject,
   parseConventionalTitle,
@@ -65,9 +66,10 @@ export async function primeMergeSubject(
     subjectCache.set(key, undefined);
     return undefined;
   }
-  const text = parseConventionalTitle(title).description || title;
+  const parsed = stripTitlePrefix(parseConventionalTitle(title).description || title);
+  const text = isStubTitle(parsed) ? `issue #${issue}` : parsed;
   const value = (await usesConventionalCommits(repoRoot, undefined, execp))
-    ? deriveConsolidationSubject(title, text)
+    ? deriveConsolidationSubject(title, text, issue)
     : text;
   subjectCache.set(key, value);
   return value;

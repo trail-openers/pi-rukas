@@ -441,9 +441,14 @@ async function fileClaimed(
     number: issueNumber,
     failure,
     keptSpec,
-  } = await fileIssue(repoRoot, title, spec, () => Promise.resolve(forge), {
-    labels,
-  }).catch(async (err: unknown) => {
+  } = await fileIssue(
+    repoRoot,
+    title,
+    spec,
+    () => Promise.resolve(forge),
+    { labels },
+    inputs.descriptor,
+  ).catch(async (err: unknown) => {
     await claimed.release();
     throw err;
   });

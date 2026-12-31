@@ -217,7 +217,7 @@ export interface PlanResult {
 
 export interface PlanDriverInput {
   descriptor: string;
-  /** The caller's issue title summary, filed whole (plan-title-ask.ts checks its length). */
+  /** The caller's issue title summary, derived and bounded by planTitle. */
   title?: string;
   type?: PlanType;
   context?: string;
@@ -296,7 +296,7 @@ export function classifyPlanType(descriptor: string, param?: PlanType): PlanType
   return "feature";
 }
 
-const TITLE_PREFIX: Record<PlanType, string> = {
+export const TITLE_PREFIX: Record<PlanType, string> = {
   bug: "Bug: ",
   feature: "feat: ",
   epic: "EPIC: ",
@@ -304,32 +304,114 @@ const TITLE_PREFIX: Record<PlanType, string> = {
   spike: "research: ",
 };
 
-/** The forge's own title limit (GitHub: 256). The one length a title is ever cut to. */
-const FORGE_TITLE_LIMIT = 256;
+/** The filed title budget, including the type prefix. */
+export const TOTAL_TITLE_BUDGET = 72;
+
+/** A conventional or plan-driver prefix at the start of a title. */
+const LEADING_TITLE_PREFIX_RE =
+  /^(?:(?:feat|fix|perf|refactor|docs|build|style|test|ci|chore|revert|bug|feature|epic|research|spike)(?:\([^)]*\))?!?):\s*/i;
+
+// “when one” is one dangling phrase; remove it in the same single pass.
+const TRAILING_FRAGMENT_RE = /\s+(?:when one|when|and|or|with|to|the|a|an|of|for|in|on|at|by)$/i;
+const STUB_TYPE_WORDS = new Set([
+  "bug",
+  "fix",
+  "feature",
+  "feat",
+  "chore",
+  "spike",
+  "research",
+  "epic",
+]);
 
 /**
- * The filed issue title: the type prefix and a complete summary, never cut to
- * the budget. The summary is the caller's `title` when it gave one (plan-tool.ts
- * checks the length and asks once more), else the descriptor's first sentence,
- * whole. A summary that already opens with the prefix carries it once. Only a
- * title over the forge's own limit, which the forge would refuse, is cut there.
+ * Remove leading conventional/plan prefixes before deriving a title. Repeating
+ * the strip prevents an already-prefixed descriptor from producing a doubled
+ * prefix; each iteration consumes at least one prefix.
+ */
+export function stripTitlePrefix(title: string): string {
+  let text = title.trim();
+  while (LEADING_TITLE_PREFIX_RE.test(text)) {
+    text = text.replace(LEADING_TITLE_PREFIX_RE, "").trim();
+  }
+  return text;
+}
+
+/** True when a title is only a type word after its prefix and punctuation are removed. */
+export function isStubTitle(title: string): boolean {
+  const text = stripTitlePrefix(title)
+    .replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "")
+    .toLowerCase();
+  return text.length === 0 || STUB_TYPE_WORDS.has(text);
+}
+
+/** The discriminated refusal for a type-word-only title. */
+export function stubTitleFailure(descriptor: string): { failure: FilingFailure } {
+  return {
+    failure: {
+      reason: "stub-title",
+      detail: `the descriptor ${JSON.stringify(descriptor)} produced a stub title; nothing was filed`,
+    },
+  };
+}
+
+/** The first sentence or clause, at the earliest supported delimiter. */
+function firstTitleClause(text: string): string {
+  const at = text.search(/[.?!]\s+| — |; |: /);
+  return at < 0 ? text : text.slice(0, at);
+}
+
+/** Find the earliest opening delimiter that was never closed. */
+function unclosedMarkupStart(text: string): number {
+  const parentheses: number[] = [];
+  let backtick: number | undefined;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === "(") parentheses.push(i);
+    else if (ch === ")" && parentheses.length > 0) parentheses.pop();
+    else if (ch === "`") backtick = backtick === undefined ? i : undefined;
+  }
+  const firstParenthesis = parentheses[0];
+  const candidates = [
+    ...(firstParenthesis === undefined ? [] : [firstParenthesis]),
+    ...(backtick === undefined ? [] : [backtick]),
+  ];
+  return candidates.length === 0 ? -1 : Math.min(...candidates);
+}
+
+/** Clean a derived summary without adding an ellipsis or repeatedly stripping words. */
+function cleanTitleSummary(summary: string, clipped: boolean): string {
+  const unclosedAt = unclosedMarkupStart(summary);
+  const markupRemoved = unclosedAt >= 0;
+  let text = (markupRemoved ? summary.slice(0, unclosedAt) : summary)
+    .replace(/[\s.,;:!?…\-–—/\\|]+$/g, "")
+    .trim();
+  if ((clipped || markupRemoved) && TRAILING_FRAGMENT_RE.test(text)) {
+    text = text.replace(TRAILING_FRAGMENT_RE, "").trim();
+  }
+  return text;
+}
+
+/**
+ * Derive a bounded, readable issue title. The source is the caller's title when
+ * supplied, otherwise the descriptor; leading conventional/plan prefixes are
+ * removed before the first sentence/clause is selected. Long summaries back off only at a space,
+ * never at a hyphen, and unclosed markup is removed with its fragment.
  */
 export function planTitle(descriptor: string, type: PlanType, title?: string): string {
   const prefix = TITLE_PREFIX[type] ?? "";
-  const given = title?.trim().replace(/\s+/g, " ");
-  let summary =
-    given ||
-    (
-      descriptor
-        .trim()
-        .replace(/\s+/g, " ")
-        .split(/(?<=[.!?])\s+/)[0] ?? ""
-    ).replace(/\.$/, "");
-  const own = prefix.trim().toLowerCase();
-  while (own !== "" && summary.toLowerCase().startsWith(own))
-    summary = summary.slice(own.length).trim();
-  const full = `${prefix}${summary}`;
-  if (full.length <= FORGE_TITLE_LIMIT) return full;
-  const cut = full.slice(0, FORGE_TITLE_LIMIT);
-  return cut.slice(0, Math.max(cut.lastIndexOf(" "), prefix.length + 1)).trim();
+  const source = title?.trim().replace(/\s+/g, " ") || descriptor.trim().replace(/\s+/g, " ");
+  const stripped = stripTitlePrefix(source);
+  const clause = firstTitleClause(stripped);
+  const clauseCut = clause !== stripped;
+  let summary = clause.trim();
+  const budget = TOTAL_TITLE_BUDGET - prefix.length;
+  let clipped = false;
+  if (summary.length > budget) {
+    const cut = summary.slice(0, budget);
+    const boundary = cut.lastIndexOf(" ");
+    summary = boundary > 0 ? cut.slice(0, boundary) : cut;
+    clipped = true;
+  }
+  return `${prefix}${cleanTitleSummary(summary, clauseCut || clipped)}`;
 }

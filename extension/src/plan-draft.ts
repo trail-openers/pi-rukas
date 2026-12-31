@@ -234,7 +234,7 @@ export function draftSpec(
   // #1855: the operator-outcome AC source travels ONLY inside `directives`, never
   // as a parameter: a second channel could hand round 2 other criteria than round 1.
   // `directives` reaches both draftSpec call sites from the ONE parse.
-  titleSummary?: string, // the caller's title summary, filed whole (planTitle)
+  titleSummary?: string, // the caller's title summary, derived and bounded by planTitle
 ): {
   title: string;
   body: string;

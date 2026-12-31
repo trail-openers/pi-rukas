@@ -218,7 +218,8 @@ function parseTurnArgs(p: ParsedFlags): { turn: TurnArgv } | { error: string } {
 /** The exit code and status a plan result maps to. */
 export function planExit(r: PlanResult, dryRun: boolean): { exitCode: number; status: string } {
   const reason = r.filingFailure?.reason;
-  if (reason === "needs-clarification") return { exitCode: EXIT.clarification, status: reason };
+  if (reason === "needs-clarification" || reason === "stub-title")
+    return { exitCode: EXIT.clarification, status: reason };
   if (reason === "duplicate-risk") return { exitCode: EXIT.handoff, status: reason };
   // #2940: an issue EXISTS and only the overflow comment is missing. Its own exit
   // status, not "failed": a caller that retried on a failure would file a second

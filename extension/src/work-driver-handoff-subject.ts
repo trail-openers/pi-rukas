@@ -26,6 +26,8 @@
  * not `chore`.
  */
 
+import { isStubTitle, stripTitlePrefix } from "./plan-types.ts";
+
 /** The conventional-commit types release-please actually bumps for. */
 const BUMP_TYPES = new Set(["feat", "fix", "perf", "refactor", "docs", "build"]);
 
@@ -101,7 +103,7 @@ export function parseConventionalTitle(title: string): {
   // conventional type or a known plan-driver prefix; anything else (a
   // `spike:`-ish typo, a question, prose) returns `{ type: null, raw }`.
   const m = title.match(
-    /^(feat|fix|perf|refactor|docs|build|style|test|ci|chore|revert|bug|feature|epic|research|spike)(!)?(\(([^)]*)\))?:\s*(.+)$/i,
+    /^(feat|fix|perf|refactor|docs|build|style|test|ci|chore|revert|bug|feature|epic|research|spike)(!)?(\(([^)]*)\))?:\s*(.*)$/i,
   );
   if (!m) {
     return { type: null, scope: undefined, description: "", breaking: false, raw: title.trim() };
@@ -146,11 +148,13 @@ export function parseConventionalTitle(title: string): {
  *
  * @param title the issue's title (fetched verbatim; may be empty or malformed)
  * @param description replaces the title's own description (a spec-written PR title)
+ * @param issueNumber supplies the fallback description for a stub issue title
  * @returns the subject for `git commit -m <subject>` — a `type(scope): description`
  */
 export function deriveConsolidationSubject(
   title: string,
   description?: string,
+  issueNumber?: number,
 ): string | undefined {
   // Nothing to describe — a caller that reaches this with an empty title has
   // no usable subject and keeps the old `chore(handoff):` line rather than
@@ -183,10 +187,14 @@ export function deriveConsolidationSubject(
   }
   scope = scope ?? "work";
 
-  // Description: the conventional description, or the raw title when there
-  // is no prefix. A cycle that reaches this point has an issue number to
-  // name, so the subject is never a bare `type(scope):`.
-  const text = description ?? (parsed.description || parsed.raw);
+  // Description: strip the same leading prefixes as planTitle. A type-word-only
+  // description is not usable work text; use the issue number when the caller
+  // has one, and fail closed rather than emitting the stub verbatim.
+  let text = stripTitlePrefix(description ?? (parsed.description || parsed.raw));
+  if (isStubTitle(text)) {
+    if (issueNumber === undefined) return undefined;
+    text = `issue #${issueNumber}`;
+  }
 
   return `${type}${breaking ? "!" : ""}(${scope}): ${text}`;
 }

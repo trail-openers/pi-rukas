@@ -13,7 +13,7 @@
 import { haltResult } from "./plan-driver-halt.ts";
 import type { GapGateLoopCapReason } from "./plan-gaps.ts";
 import type { PlanPhaseTiming, PlanResult, PlanType } from "./plan-types.ts";
-import { planTitle } from "./plan-types.ts";
+import { isStubTitle, planTitle, stubTitleFailure } from "./plan-types.ts";
 
 /**
  * Phase 0b — the deterministic under-specification halt. Fires only on the
@@ -28,9 +28,20 @@ export function needsClarificationHalt(args: {
   questions: string[];
   timings: PlanPhaseTiming[];
 }): PlanResult {
+  const title = planTitle(args.descriptor, args.type, args.title);
+  if (isStubTitle(title)) {
+    return haltResult({
+      type: args.type,
+      title,
+      spec: "(spec not filed — the descriptor produced a type-word-only title)\n\nRe-run with a descriptor that names the change.",
+      priorContext: [],
+      failure: stubTitleFailure(args.descriptor).failure,
+      timings: args.timings,
+    });
+  }
   return haltResult({
     type: args.type,
-    title: planTitle(args.descriptor, args.type, args.title),
+    title,
     spec: `(spec not drafted — the descriptor is too thin to ground an investigation)\n\nAnswer these and re-run start_plan_driver with a fuller descriptor or a context param:\n${args.questions.map((q) => `- ${q}`).join("\n")}`,
     priorContext: [],
     failure: {

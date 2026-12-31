@@ -39,6 +39,7 @@ export interface PlanQuestion {
 /** What a turn ended in. */
 export type TurnStatus =
   | "question"
+  | "stub-title"
   | "shown"
   | "duplicate-risk"
   | "failed"

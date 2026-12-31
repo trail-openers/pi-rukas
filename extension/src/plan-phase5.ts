@@ -20,6 +20,7 @@ export interface Phase5Args {
   capReason: string | undefined;
   dryRun?: boolean;
   title: string;
+  descriptor?: string;
   finalBody: string;
   /** The operator context: its NEVER CLAIM block is re-checked on the final body (#1043). */
   context?: string;
@@ -112,9 +113,14 @@ export async function phase5FilingFailure(args: Phase5Args): Promise<Phase5Resul
         }
         const gate = await labelGate(labels, forge);
         if (gate) return { failure: gate };
-        return fileIssue(args.repoRoot, args.title, args.finalBody, () => Promise.resolve(forge), {
-          labels,
-        });
+        return fileIssue(
+          args.repoRoot,
+          args.title,
+          args.finalBody,
+          () => Promise.resolve(forge),
+          { labels },
+          args.descriptor,
+        );
       });
       issueUrl = fr.url;
       issueNumber = fr.number;

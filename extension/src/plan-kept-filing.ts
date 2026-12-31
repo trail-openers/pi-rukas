@@ -134,10 +134,14 @@ export async function fileKeptSpec(
     url,
     number: issueNumber,
     failure,
-  } = await fileIssue(repoRoot, kept.title, kept.spec, () => Promise.resolve(forge), {
-    labels,
-    claimSuffix: suffix,
-  });
+  } = await fileIssue(
+    repoRoot,
+    kept.title,
+    kept.spec,
+    () => Promise.resolve(forge),
+    { labels, claimSuffix: suffix },
+    input.descriptor,
+  );
   // The markers go by the OUTCOME, not by the url: `fileIssue` answers a url on the
   // `created-comment-failed` arm as well, and there the report tells the operator to
   // POST THE KEPT TEXT as the issue's first comment and NOT to re-file — so those
