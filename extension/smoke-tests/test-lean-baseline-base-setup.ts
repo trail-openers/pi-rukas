@@ -73,6 +73,34 @@ echo disposable > hook-scratch.txt
   assert(!readdirSync(marks).includes("marks"), "literal 0 does not run the hook");
 }
 
+// AC6: generated UNTRACKED inputs are provisioning, but a hook may not rewrite the base commit's
+// tracked bytes (staged or not) and have that rewritten tree judged as the base.
+for (const staged of [false, true]) {
+  const { repoRoot, baseSha } = makeRepo({
+    ".gitignore": ".worktrees/\ngen.txt\n",
+    "src/value.txt": "base\n",
+    ".pi/worktree-setup": `echo generated > gen.txt\necho changed > src/value.txt\n${staged ? "git add src/value.txt\n" : ""}`,
+  });
+  let tierRan = false;
+  const exec: VerifyExec = (cmd, opts) => {
+    if (cmd.includes("if [ -f gen.txt ]")) tierRan = true;
+    return execp(cmd, opts);
+  };
+  const result = await probeTierAtBase({
+    repoRoot,
+    baseSha,
+    issue: 2666,
+    cmd: GREEN_TIER,
+    timeoutMs: 5_000,
+    exec,
+  });
+  assert(
+    result.status === "unknown" && /tracked/.test(result.reason),
+    `a hook ${staged ? "staged" : "unstaged"} tracked edit is no base colour (${result.status}: ${"reason" in result ? result.reason : ""})`,
+  );
+  assert(!tierRan, `a hook ${staged ? "staged" : "unstaged"} tracked edit is refused before the tier runs`);
+}
+
 {
   const { repoRoot, baseSha } = makeRepo({
     ".gitignore": ".worktrees/\ngen.txt\n",

@@ -8,9 +8,11 @@
  * scripted (`buildProjectRoster` is mocked); the worktree, the tiers and their base probe are real.
  */
 import { mock } from "bun:test";
+import { rmSync, writeFileSync } from "node:fs";
 import { renderPiSpec } from "../src/lean/spec.ts";
 import { specifyWorktreePath } from "../src/lean/specify-tree.ts";
 import type { ProjectRosterOutcome } from "../src/lean/verify-roster.ts";
+import { VerifyInfraError } from "../src/lean/verify-types.ts";
 import { defaultSpec } from "./lib/lean-publish-fixture.ts";
 import { tempGitRepo, worktreeCommit } from "./lib/lean-spec-intake-fixtures.ts";
 
@@ -33,7 +35,11 @@ const { directVerifyOutcome } = await import("../src/lean-direct-verify.ts");
 const { execp } = await import("../src/exec.ts");
 
 const { dir, cleanup } = tempGitRepo("gate-no-pass");
-const base = worktreeCommit(dir, { README: "x\n" });
+const hookMarker = `${dir}-hook-fail`;
+const base = worktreeCommit(dir, {
+  README: "x\n",
+  ".pi/worktree-setup": `if [ -f ${JSON.stringify(hookMarker)} ]; then exit 7; fi\nexit 0\n`,
+});
 const branch = "lean/issue-7";
 await execp("git", {
   argv: ["worktree", "add", "-q", "-b", branch, specifyWorktreePath(dir, 7), base],
@@ -143,6 +149,24 @@ const RED_TIER = `sh -c 'echo "FAIL tests/a.py::t" 1>&2; exit 1'`;
   assert(
     unknown.verdict === "unknown" && /base probe/.test(unknown.reason),
     `(unobserved base) unknown with the probe refusal (${unknown.verdict}: ${unknown.reason})`,
+  );
+}
+// A hook failure is infrastructure for the direct caller too, not an unknown telemetry refusal.
+{
+  writeFileSync(hookMarker, "fail the hook\n");
+  let thrown: unknown;
+  try {
+    await gate({ status: "roster", record: record(["t0"], names(3, 1)) }, RED_TIER);
+  } catch (err) {
+    thrown = err;
+  } finally {
+    rmSync(hookMarker, { force: true });
+  }
+  assert(
+    thrown instanceof VerifyInfraError &&
+      thrown.message.includes(".pi/worktree-setup") &&
+      thrown.message.includes("exit 7"),
+    `(direct hook failure) infrastructure refusal, not unknown or an excuse (${String(thrown)})`,
   );
 }
 

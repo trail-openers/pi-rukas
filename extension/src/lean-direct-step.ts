@@ -32,6 +32,7 @@ import { lostWork, restoreWork, saveWork } from "./lean/keep-work.ts";
 import type { ensureSpecifyWorktreeWithProvision } from "./lean/specify-tree.ts";
 import { type BudgetArms, type DispatchUsageRow, dispatchUsageRow } from "./lean/step-budget.ts";
 import { NO_HOOKS } from "./lean/submodule-reads.ts";
+import { VerifyInfraError } from "./lean/verify-types.ts";
 import { tighterBound } from "./spawn-child-bound.ts";
 import { trace, traceWarn } from "./trace.ts";
 import type { WriteFence } from "./write-fence-contract.ts";
@@ -387,10 +388,11 @@ export async function runDirectAttempt(
   let head = await readHead();
   if (!/^[0-9a-f]{40}$/.test(head) || head === headBefore) return fell(DIRECT_FELL_NO_HEAD);
 
-  // The head's own gate, as telemetry and as the one reader of "whose red is this". It never routes and
-  // it never throws at the caller: an infra throw from inside it is recorded as one named refusal,
-  // because a head that was already red at the base is worth a reviewer's eyes and costs the run no
-  // builder round. A red the roster calls the run's own buys one fix round below.
+  // The head's own gate, as telemetry and as the one reader of "whose red is this". Ordinary refusals
+  // are recorded as one named unknown, because a head that was already red at the base is worth a
+  // reviewer's eyes and costs the run no builder round. A base probe that could not be provisioned is
+  // infrastructure instead: it escapes here so the engine hands the run back. A red the roster calls
+  // the run's own buys one fix round below.
   const askGate = async (): Promise<DirectVerify> => {
     try {
       // The review reserve plus half the room above the review's stop line rides on top of the
@@ -401,6 +403,7 @@ export async function runDirectAttempt(
         deps.verifyDeps ?? directVerifyDeps(),
       );
     } catch (err) {
+      if (err instanceof VerifyInfraError) throw err;
       return {
         verdict: "unknown",
         reason: `direct verify (telemetry only): the gate could not run (${(err as Error).message})`,

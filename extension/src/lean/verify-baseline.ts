@@ -74,6 +74,24 @@ async function tierCode(
   }).catch((err: unknown) => err);
 }
 
+/** Tracked bytes changed by provisioning, including staged edits and commits; untracked generated inputs are allowed. */
+async function trackedChangesAtBase(
+  exec: VerifyExec,
+  cwd: string,
+  baseSha: string,
+  env: NodeJS.ProcessEnv,
+): Promise<string[] | undefined> {
+  const ran = await exec("git", {
+    argv: [...NO_HOOKS, "diff", "--no-renames", "--name-only", "-z", baseSha, "--"],
+    cwd,
+    timeout: 30_000,
+    maxBuffer: 1024 * 1024,
+    env,
+  }).catch(() => undefined);
+  if (ran === undefined) return undefined;
+  return (ran.stdout ?? "").split("\0").filter((name) => name !== "");
+}
+
 /**
  * Did the tier's second run at HEAD agree with its first?
  *
@@ -154,6 +172,20 @@ export async function probeTierAtBase(opts: {
         return {
           status: "unusable",
           reason: `the baseline probe could not provision the base checkout: ${provisioned.problem ?? `${WORKTREE_SETUP_HOOK} failed`}`,
+        };
+      // The hook may generate untracked inputs, but it may not make the probe judge different
+      // tracked bytes. `git diff <base>` sees staged, unstaged and committed tracked changes;
+      // untracked files (including ignored generated inputs) are deliberately not listed.
+      const tracked = await trackedChangesAtBase(exec, abs, baseSha, hostEnv);
+      if (tracked === undefined)
+        return {
+          status: "unknown",
+          reason: `the base checkout's dependencies and tracked state could not be confirmed after ${WORKTREE_SETUP_HOOK}, so its tier result is not a base colour`,
+        };
+      if (tracked.length > 0)
+        return {
+          status: "unknown",
+          reason: `the base checkout was not confirmed at the base commit after ${WORKTREE_SETUP_HOOK}: tracked changes (${tracked.slice(0, 8).join(", ")}); its dependencies and tier result are not a base colour`,
         };
       // Ask the BASE COMMIT which shareable dependencies it tracked, then look in THIS tree.
       // The hook runner's source-side problem is not a verdict on a hook that installs from scratch.

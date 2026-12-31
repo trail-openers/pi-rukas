@@ -19,6 +19,7 @@ async function excuse(
 ) {
   const { repoRoot, baseSha } = makeRepo({
     ".gitignore": ".worktrees/\ngen.txt\n",
+    "src/value.txt": "base\n",
     ".pi/worktree-setup": hook,
   });
   const ctx = {
@@ -45,6 +46,17 @@ async function excuse(
   assert(on.kind === "excused", `the hook lets the base reach the same red and the tier is excused (${JSON.stringify(on)})`);
   const off = await excuse("0");
   assert(off.kind === "refused", `literal 0 leaves the hook-dependent base unexcused (${JSON.stringify(off)})`);
+}
+
+{
+  const dirty = await excuse(
+    undefined,
+    "#!/bin/sh\necho generated > gen.txt\necho changed > src/value.txt\n",
+  );
+  assert(
+    dirty.kind === "refused" && dirty.why.includes("tracked"),
+    `a hook that rewrites a tracked base file cannot license an excuse (${JSON.stringify(dirty)})`,
+  );
 }
 
 {
