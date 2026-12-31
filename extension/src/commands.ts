@@ -12,10 +12,10 @@
  *      and are loaded fresh per invocation so hot-edits during dev take
  *      effect without an extension reload.
  *
- *   2. `/ensemble-debug` — synchronous introspection: registered
- *      commands, registered tools, per-role model resolution, prompt-dir
- *      paths, recent-runs summary. Used by AGENTS.md §1 verification and
- *      by users debugging their setup.
+ *   2. `/ensemble-debug` and `/pi-rukas-version` — synchronous introspection:
+ *      registered commands, registered tools, per-role model resolution,
+ *      prompt-dir paths, recent-runs summary, and build identity. The build
+ *      identity is also announced once on the parent's `session_start`.
  *
  *   3. PM doctrine injection — the `before_agent_start` handler injects
  *      project-manager.md doctrine the first time PM enters orchestrator
@@ -40,6 +40,7 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import { notifyAgent } from "./agent-message.ts";
 import { backlogReminderSection } from "./backlog-reminder.ts";
+import { buildVersionLine, registerBuildVersion } from "./build-version.ts";
 import { execp } from "./exec.ts";
 import { registerWorkLeanCommand } from "./lean/command-work-registration.ts";
 import { buildMemoryPanel } from "./memory-panel.ts";
@@ -153,6 +154,7 @@ If you catch yourself about to call \`edit\`, \`write\`, or \`bash\` for anythin
 `;
 
 export function registerCommands(pi: ExtensionAPI) {
+  registerBuildVersion(pi);
   for (const name of SLASH_COMMANDS) {
     pi.registerCommand(name, {
       description: descriptionFor(name),
@@ -258,6 +260,7 @@ export function registerCommands(pi: ExtensionAPI) {
           : "active (sticky preamble injected every turn; strip not yet performed)"
         : "idle";
       const lines = [
+        buildVersionLine(),
         `prompts dir:      ${PI_PROMPTS_DIR}`,
         `PM prompt file:   ${PM_PROMPT_FILE}`,
         `PM mode:          ${pmModeLine}`,
@@ -267,7 +270,7 @@ export function registerCommands(pi: ExtensionAPI) {
               `PM tools stripped:  ${stripInfo.removed} from ${stripInfo.total} active: ${stripInfo.names.join(", ") || "(none)"}`,
             ]
           : []),
-        "commands:         /start /research /plan /work /review /audit /runs /ensemble-model /ensemble-debug",
+        "commands:         /start /research /plan /work /review /audit /runs /ensemble-model /ensemble-debug /pi-rukas-version",
         "tools:            dispatch_specialist, dispatch_parallel, adversarial_loop, dispatch_lens_review (all async),",
         "                  dispatch_status, dispatch_kill, dispatch_peek, dispatch_steer",
         ...(runsLine ? [`transcripts:      ${runsLine}`] : []),

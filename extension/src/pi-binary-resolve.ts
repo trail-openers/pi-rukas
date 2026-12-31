@@ -184,6 +184,12 @@ export function resolvePiBinarySync(): SyncResolution {
   if (cachedSync) return cachedSync;
 
   const currentScript = process.argv[1];
+  let currentScriptReal: string | undefined;
+  try {
+    currentScriptReal = currentScript ? realpathSync(currentScript) : undefined;
+  } catch {
+    currentScriptReal = undefined;
+  }
 
   /*
    * Resolve the pi binary. When this code runs inside a pi process (the
@@ -197,7 +203,12 @@ export function resolvePiBinarySync(): SyncResolution {
   // 1. Pi process: argv[1] is the Pi CLI entrypoint.
   // Fallback order when argv[1] is not a Pi CLI entrypoint:
   // PI_ENSEMBLE_PI_BIN → package bin → PATH.
-  if (looksLikePiCli(currentScript)) {
+  // npm launchers are commonly symlinks; recognize the real entrypoint too
+  // so the version probe re-invokes this Pi instead of a different PATH install.
+  if (
+    looksLikePiCli(currentScript) ||
+    (currentScriptReal !== undefined && looksLikePiCli(currentScriptReal))
+  ) {
     cachedSync = {
       path: currentScript as string,
       source: "argv",

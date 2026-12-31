@@ -19,6 +19,7 @@ import fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { buildVersionLine } from "../src/build-version.ts";
 import extensionEntry from "../src/index.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -140,6 +141,7 @@ assert(
   "/do registered (PR7 — free-form work counterpart to /work)",
 );
 assert(rec.registeredCommands.includes("ensemble-debug"), "/ensemble-debug registered");
+assert(rec.registeredCommands.includes("pi-rukas-version"), "/pi-rukas-version registered");
 assert(rec.registeredCommands.includes("runs"), "/runs registered");
 
 // PR7 — pi-prompts/do.md exists and uses the expected placeholders +
@@ -324,6 +326,15 @@ assert(
   assert(
     promptMessages()[before].includes("**Request**: fix the typo in README.md"),
     "/do: $ARGUMENTS expanded into the **Request** field of do.md",
+  );
+}
+
+{
+  const { ctx: ctxDebug, notifies: debugNotifies } = makeCtx();
+  await handlers["ensemble-debug"]?.("", ctxDebug);
+  assert(
+    debugNotifies[0]?.msg.split("\n")[0] === buildVersionLine(),
+    "/ensemble-debug leads with the same version line as startup",
   );
 }
 
