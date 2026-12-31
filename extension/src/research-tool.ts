@@ -119,7 +119,7 @@ export function registerResearchTool(pi: ExtensionAPI) {
       trace(
         `start_research_driver → topic="${params.topic.slice(0, 60)}" tier=${tier} repoRoot=${repoRoot}`,
       );
-      const runResearchJob = async (signal: AbortSignal) => {
+      const runResearchJob = async (signal: AbortSignal, parentKey: string) => {
         const result = await runResearchPipeline(
           piSessionHost(pi),
           params,
@@ -127,6 +127,7 @@ export function registerResearchTool(pi: ExtensionAPI) {
           {},
           {
             signal,
+            parentKey,
           },
         );
         return {
@@ -172,7 +173,7 @@ export function registerResearchTool(pi: ExtensionAPI) {
           // the pipeline, so dispatch_kill and session shutdown stop a run at
           // its phase boundaries instead of waiting out the 30-minute child
           // bound. A cancelled run is still delivered — see runResearchJob.
-          work: (signal) => runResearchJob(signal),
+          work: (signal, hooks) => runResearchJob(signal, hooks.jobId),
         }).jobId;
       } catch (err) {
         // #1541 review (LOW) — startJob throws at its MAX_JOBS cap; hand the

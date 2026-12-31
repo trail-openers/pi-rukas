@@ -43,6 +43,7 @@ import {
   buildLinesBatchOnly as buildLinesBatchOnlyImpl,
   buildLines as buildLinesImpl,
 } from "./dispatch-deck-rows.ts";
+import type { DeckEntry, StartEntryOpts } from "./dispatch-deck-types.ts";
 import { type RunningState, emptyRunningState } from "./progress.ts";
 import { trace } from "./trace.ts";
 
@@ -60,15 +61,6 @@ function getDeckMaxRows(): number {
 /** Test seam: override the focus probe's focused-component read. */
 export function setFocusedComponentProbe(probe: (() => unknown) | undefined): void {
   focusedComponentProbe = probe;
-}
-
-export interface DeckEntry {
-  key: string;
-  label: string;
-  state: RunningState;
-  seq: number;
-  startedAt: number;
-  batchKey?: string;
 }
 
 export interface BatchDeckEntry {
@@ -240,13 +232,6 @@ function tryAttachNav(ctx: ExtensionContext): boolean {
   return true;
 }
 
-export interface StartEntryOpts {
-  label: string;
-  role: string;
-  tag?: string;
-  batchKey?: string;
-}
-
 export function startEntry(key: string, opts: StartEntryOpts): void {
   if (isQuiet()) return;
   entries.set(key, {
@@ -256,6 +241,7 @@ export function startEntry(key: string, opts: StartEntryOpts): void {
     seq: nextSeq(),
     startedAt: Date.now(),
     batchKey: opts.batchKey,
+    ...(opts.parentKey === undefined ? {} : { parentKey: opts.parentKey }),
   });
   startTickerIfNeeded();
   scheduleRender();
@@ -496,3 +482,4 @@ export function buildLinesBatchOnly(now: number = Date.now()): string[] {
 // paths unchanged — the deck module stays the stable public surface for
 // the row-shape API.
 export { formatBatchRow, formatRow, formatAgentRow } from "./dispatch-deck-rows.ts";
+export type { DeckEntry, StartEntryOpts } from "./dispatch-deck-types.ts";

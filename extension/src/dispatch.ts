@@ -148,6 +148,8 @@ export function dispatchCore(
   opts: WriteFenceOpt & {
     label?: string;
     skipDeck?: boolean;
+    /** Optional id of the job that dispatched this child. */
+    parentKey?: string;
     /** #838 — the driver's per-cycle deck option (batch key + row label;
      *  see DriverDeckOpts above). When present the deck entry is created
      *  (skipDeck false, exactly like a PM job); the PM steer-back stays
@@ -217,6 +219,7 @@ export function dispatchCore(
     // registered exactly like a PM job (the deck row is display/steer-only).
     skipDeck: opts.deck ? false : opts.skipDeck,
     batchKey: opts.deck?.cycleKey,
+    parentKey: opts.parentKey,
     deckLabel: opts.deck?.deckLabel ?? opts.deck?.label ?? label,
     onSlow,
     work: (signal, hooks) =>

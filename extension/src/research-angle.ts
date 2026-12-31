@@ -41,6 +41,8 @@ export async function runResearchAngle(
     /** #1541 — the async job's signal, so dispatch_kill SIGTERMs a live angle
      *  instead of only refusing the next phase. */
     signal?: AbortSignal;
+    /** The research job that dispatched this angle. */
+    parentKey?: string;
   },
 ): Promise<AngleRun & { fullText: string }> {
   const prompt =
@@ -56,6 +58,7 @@ export async function runResearchAngle(
         label: `research-${a.name}`.slice(0, 24),
         timeoutMs: RESEARCH_DISPATCH_TIMEOUT_MS,
         ...(ctx.signal ? { signal: ctx.signal } : {}),
+        ...(ctx.parentKey === undefined ? {} : { parentKey: ctx.parentKey }),
         extraArgs: RESEARCH_EXTRA_ARGS,
       },
     );
