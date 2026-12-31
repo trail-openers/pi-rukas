@@ -72,6 +72,30 @@ function assert(cond: boolean, msg: string): void {
   assert(r.cmds.includes("true"), "(a) the full tier actually ran");
 }
 
+// ── (a2) the gate's green over the full tests at this very head is not run again ──
+{
+  const gate = { verdict: "green", fullSatisfied: true, fullSatisfiedBy: "identical" } as const;
+  const once = await run({ full: "true", gate });
+  assert(
+    once.outcome?.kind === "green" && once.tierRuns === 0,
+    `(a2) the gate's own full run at the head stands (${JSON.stringify(once.outcome ?? once.threw?.message)})`,
+  );
+  const failing = await run({ full: "true", gate, checks: [{ name: "test", bucket: "fail" }] });
+  assert(failing.outcome?.kind === "red", "(a2) and it excuses no failing check");
+  for (const [other, how] of [
+    [{ ...gate, verifiedHead: "b".repeat(40) }, "about another head"],
+    [{ ...gate, fullSatisfied: false }, "without the full tests"],
+    [{ ...gate, fullSatisfiedBy: "covering" }, "that ran another command"],
+    [{ ...gate, verdict: "red" }, "that was red"],
+  ] as const) {
+    const r = await run({ full: "tier", tierExit: 3, gate: other });
+    assert(
+      r.outcome?.kind === "red" && (r.tierRuns ?? 0) > 0,
+      `(a2) a gate ${how} does not stand in for the full tier`,
+    );
+  }
+}
+
 // ── (b) no full tier -> red naming the gap, and the tier never ran ─────────
 {
   const r = await run({});
