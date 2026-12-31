@@ -187,6 +187,7 @@ export function specBlockAt(headless: boolean): SpecBlockAt {
     const headFiles = new Set(ls.stdout.split("\0").filter((p) => p !== ""));
     const checked = await specCheckLines({ spec, worktree, head, headFiles }, (s, arms) =>
       spawnSpecialist(s, {
+        sessionRepoRoot: worktree,
         ...arms.opts,
         ...leanChildOpts(headless),
         // The budget's kill reaches the child's tool tree only via its own group.

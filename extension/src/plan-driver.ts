@@ -24,7 +24,6 @@
  * of the gap gate. Per-phase seams live in their own `plan-driver-*.ts` module.
  */
 
-import { dispatchCore } from "./dispatch.ts";
 import { type PlanBase, withPlanBase } from "./plan-base-tree.ts";
 import { confirmVerbatim, heldForReview, settlePlanCache } from "./plan-confirm.ts";
 import { codeIdentifiersIn, mechanicalInventory } from "./plan-draft.ts";
@@ -41,11 +40,7 @@ import {
 } from "./plan-driver-phases.ts";
 import { correctiveRedraft } from "./plan-driver-redraft.ts";
 import { buildFinalPlanResult } from "./plan-driver-result.ts";
-import {
-  type PlanDispatchFn,
-  getPlanDispatchOverride,
-  getPlanStatFnOverride,
-} from "./plan-driver-seams.ts";
+import { getPlanStatFnOverride, planDispatchFor } from "./plan-driver-seams.ts";
 import { validatePhase3Draft } from "./plan-driver-validate.ts";
 import {
   compactedDisclosure,
@@ -132,7 +127,7 @@ async function runPipelineOn(
   const signal = opts.signal;
   // The source issue's images (plan-images.ts): with every child, links in the body.
   const images = await loadPlanImages();
-  const dispatch = withPlanImages(images, getPlanDispatchOverride() ?? dispatchCore);
+  const dispatch = withPlanImages(images, planDispatchFor(repoRoot));
   const { descriptor, context, dryRun } = input;
   const type = classifyPlanType(descriptor, input.type);
   const depth = input.depth ?? 0;

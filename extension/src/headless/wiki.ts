@@ -124,6 +124,7 @@ export async function runWikiVerb(
       { role: "developer", prompt: wikiPrompt(ctx.repoRoot, raw, out, full), cwd: ctx.repoRoot },
       {
         writeFence: { root: out, repo: ctx.repoRoot, scratch },
+        sessionRepoRoot: ctx.repoRoot,
         processGroup: true,
         ...cycleChildOpts({ headless: true }),
       },

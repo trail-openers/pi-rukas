@@ -36,6 +36,8 @@ export type RunPhaseOpts = ReviewerBoundGraceOpt & {
   runId: string;
   signal: AbortSignal;
   orchestratorJobId: string;
+  /** Parent session repository used for forge_read slug resolution. */
+  sessionRepoRoot?: string;
   /** #1024 — headless only: each inner child leads its own process group. */
   processGroup?: boolean;
   /** #1666 — a headless /work cycle's inner children run under trust. */
@@ -169,6 +171,7 @@ export function makeRunPhase(opts: RunPhaseOpts): RunPhase {
         { role, prompt, cwd },
         {
           signal: kill.signal,
+          sessionRepoRoot: opts.sessionRepoRoot,
           processGroup,
           workCycleTrust,
           runId,

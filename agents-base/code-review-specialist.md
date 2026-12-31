@@ -54,7 +54,7 @@ say so in your report and stop; do not go and find the file yourself.
 
 Determine the forge from the repo's remote (`git remote -v`) — `github.com` → `gh`, `gitlab.com` → `glab`.
 
-The call shape is one JSON object: `forge_read` with a verb and the target. A PR/MR read takes `number`, a CI read takes the run/pipeline id, a list may take `state` (and `pr_list` a `sourceBranch`). Below, `N` is that target.
+The call shape is one JSON object: `forge_read` with a verb and the target. A PR/MR read takes `number`, a CI read takes the run/pipeline id, a list may take `state` (and `pr_list` a `sourceBranch`). Below, `N` is that target. An optional repository slug (`owner/repo` or `host/owner/repo`) selects a known session clone when the child cwd is not a checkout.
 
 ### GitHub (`gh`)
 - Read a PR: `forge_read { verb: "pr_view", number: N }`

@@ -59,7 +59,7 @@ authenticate.
 ### Read an issue
 
 Read issue content with `forge_read` (verb `issue_view`, the issue's `number`) —
-one call shape for either forge, and the read a helper role uses. For the
+one call shape for either forge, and the read a helper role uses. A helper dispatched outside a checkout can add `repository: "owner/repo"` (or `host/owner/repo`) to select a known session clone. For the
 discussion the `issue_comments` verb; for a search the `issue_search` verb with
 its search text (the parent bounds that text, so a search is a search rather than
 a dump); for a listing `issue_list`, which may take its `state` filter. The CLI
