@@ -34,6 +34,7 @@ import {
 } from "../src/plan-kept-spec.ts";
 import { RECENT_KEPT_CLAIM_MS } from "../src/plan-kept-filing.ts";
 import { fileIssue, setPlanForge } from "../src/plan-filing.ts";
+import { phase5FilingFailure } from "../src/plan-phase5.ts";
 import { type PlanDriverInput, classifyPlanType, planTitle } from "../src/plan-types.ts";
 import { FILING_ROOT, installOfflineVipuneStub } from "./plan-test-stubs.ts";
 
@@ -463,6 +464,31 @@ async function writeMarker(
     );
   }
   assert(created.length === 0 && resolves === 0, "the refusal happens before forge resolution/create");
+}
+
+// Phase 5 refuses a stub before dry-run or forge-resolution branches.
+{
+  const timed = <T>(_phase: string, fn: () => Promise<T>): Promise<T> => fn();
+  const args = {
+    capReason: undefined,
+    title: "Bug: Bug",
+    descriptor: "Bug",
+    finalBody: "body",
+    repoRoot: await FILING_ROOT,
+    timed,
+  };
+  setPlanForge(async () => undefined);
+  const dry = await phase5FilingFailure({ ...args, dryRun: true });
+  assert(
+    dry.filingFailure?.reason === "stub-title",
+    `a dry run refuses the stub before filing (got ${String(dry.filingFailure?.reason)})`,
+  );
+  const unresolved = await phase5FilingFailure({ ...args, dryRun: false });
+  assert(
+    unresolved.filingFailure?.reason === "stub-title",
+    `an unresolved forge cannot mask the stub refusal (got ${String(unresolved.filingFailure?.reason)})`,
+  );
+  setPlanForge(null);
 }
 
 console.log(exitCode === 0 ? "\nOK" : "\nFAILURES");

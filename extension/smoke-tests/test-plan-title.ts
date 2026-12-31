@@ -7,7 +7,7 @@
  *     72 characters including the prefix,
  *   - a summary that already opens with the prefix carries it once,
  *   - the cut backs off at a space, with no ellipsis or unclosed markup,
- *   - start_plan_driver asks once for a caller title that does not fit (plan-title-ask.ts).
+ *   - start_plan_driver asks once for a title that cannot fit (plan-title-ask.ts).
  *
  * Also carries the D4 operator-typed-field precedence block (moved from
  * test-plan-gap-parser.ts along the same seam).
@@ -84,26 +84,27 @@ function assert(cond: boolean, msg: string) {
   );
 }
 
-// #858 review: the dangling-fragment strip is ONE-PASS — a descriptor that
-// already ends in a connector is not stripped past the intended word
-// (the old loop turned "…registers with" into "…registers" and could
-// empty a short summary; a loop is also what would eat the legitimately
-// complete "…with the plan pipeline").
+// The dangling-connector strip is ONE-PASS, including on an unclipped
+// descriptor: remove the connector, but never repeatedly eat the phrase.
 {
   const t1 = planTitle("the tool registers with", "feature");
   assert(
-    t1 === "feat: the tool registers with",
-    `#858: a descriptor ending in "with" is not over-stripped (got ${JSON.stringify(t1)})`,
+    t1 === "feat: the tool registers",
+    `#2184: an unclipped dangling connector is removed once (got ${JSON.stringify(t1)})`,
   );
   const t2 = planTitle("add a seam to", "feature");
   assert(
-    t2 === "feat: add a seam to",
-    `#858: a descriptor ending in "to" is not over-stripped (got ${JSON.stringify(t2)})`,
+    t2 === "feat: add a seam",
+    `#2184: a second dangling connector is removed once (got ${JSON.stringify(t2)})`,
   );
   const t3 = planTitle("remove the guard of", "chore");
   assert(
-    t3 === "chore: remove the guard of",
-    `#858: a descriptor ending in "of" is not over-stripped (got ${JSON.stringify(t3)})`,
+    t3 === "chore: remove the guard",
+    `#2184: punctuation and a connector are cleaned without a loop (got ${JSON.stringify(t3)})`,
+  );
+  assert(
+    planTitle("fix and or", "bug") === "Bug: fix and",
+    "the connector cleanup remains one-pass",
   );
 }
 
@@ -120,8 +121,8 @@ function assert(cond: boolean, msg: string) {
   assert(!t.includes("…"), "#2184: the budget cut carries NO ellipsis");
 }
 
-// #2184: the tool asks ONCE per descriptor for a caller title that does not
-// fit, then uses the bounded title derivation. No title → no ask.
+// #2184: the tool asks ONCE per descriptor for a title that does not fit,
+// then uses the bounded title derivation. A usable descriptor needs no ask.
 {
   const d = "Make the plan driver careful about titles.";
   const long = `Make the plan driver ${"really ".repeat(12)}careful about titles`;
@@ -136,7 +137,7 @@ function assert(cond: boolean, msg: string) {
   );
   assert(
     planTitleAsk(`${long}.`, "feature", undefined) === undefined,
-    "#1773: a call with no title is never asked",
+    "#1773: a descriptor with a usable word boundary is not asked",
   );
   assert(
     planTitleAsk("Another descriptor.", "feature", "Keep plan titles whole") === undefined,
@@ -381,6 +382,26 @@ function assert(cond: boolean, msg: string) {
   assert(colon === "Bug: fix the parser", `the first colon clause wins (got ${JSON.stringify(colon)})`);
   const dash = planTitle("repair the parser -", "bug");
   assert(dash === "Bug: repair the parser", `a dangling dash is removed (got ${JSON.stringify(dash)})`);
+  const tightColon = planTitle("fix the parser:retry transient failures", "bug");
+  assert(
+    tightColon === "Bug: fix the parser",
+    `a colon clause does not need a following space (got ${JSON.stringify(tightColon)})`,
+  );
+  const tightSemicolon = planTitle("fix the parser;retry transient failures", "bug");
+  assert(
+    tightSemicolon === "Bug: fix the parser",
+    `a semicolon clause does not need a following space (got ${JSON.stringify(tightSemicolon)})`,
+  );
+  const connector = planTitle("fix the parser and", "bug");
+  assert(
+    connector === "Bug: fix the parser",
+    `an unclipped trailing connector is removed (got ${JSON.stringify(connector)})`,
+  );
+  const mixed = planTitle("fix (retry `helper)", "bug");
+  assert(
+    mixed === "Bug: fix",
+    `mixed unclosed markup leaves neither delimiter open (got ${JSON.stringify(mixed)})`,
+  );
 }
 
 // Clauses, existing prefixes, balanced markup, and the total budget.
@@ -401,6 +422,10 @@ function assert(cond: boolean, msg: string) {
   assert(
     planTitle("fix(work)!: the queue halts", "feature") === "feat: the queue halts",
     "a breaking conventional prefix is stripped too",
+  );
+  assert(
+    planTitle("fix!(work): the queue halts", "feature") === "feat: the queue halts",
+    "the legacy breaking-prefix order is stripped too",
   );
   const doubled = planTitle("Bug: Bug: the driver leaves temp dirs", "bug");
   assert(
@@ -426,6 +451,20 @@ function assert(cond: boolean, msg: string) {
     `a long first sentence is capped at 72 including the prefix (got ${JSON.stringify(long)})`,
   );
   assert(long.length <= 72 && !long.includes("…"), "the long title is bounded without an ellipsis");
+}
+
+// A token with no legal word boundary is a refusal sentinel, never a
+// mid-word 72-character title. The tool asks for a shorter title instead.
+{
+  const token = "x".repeat(100);
+  const title = planTitle(token, "bug");
+  assert(title === "Bug: ", `an unbounded token does not emit a partial word (got ${JSON.stringify(title)})`);
+  assert(isStubTitle(title), "the refusal sentinel cannot be filed");
+  const ask = planTitleAsk(token, "bug", undefined);
+  assert(
+    ask?.includes("shorter") === true && ask.includes("72 characters"),
+    `the title-length path asks for a shorter title (got ${JSON.stringify(ask)})`,
+  );
 }
 
 // The shared predicate recognises every type word after prefix/punctuation trimming.

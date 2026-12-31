@@ -226,6 +226,11 @@ assert(
     "fix(spawn): close stdin",
   "an existing conventional scope is preserved",
 );
+assert(
+  deriveConsolidationSubject("fix(work)!: close stdin", undefined, 818) ===
+    "fix(work)!: close stdin",
+  "a scoped breaking conventional prefix keeps its type, scope and marker",
+);
 
 {
   const resolve = async () =>
@@ -237,6 +242,18 @@ assert(
   assert(
     subject === "fix(work): issue #818",
     `primeMergeSubject uses the stub fallback (got ${JSON.stringify(subject)})`,
+  );
+}
+{
+  const resolve = async () =>
+    ({
+      forge: "github" as const,
+      issueView: async () => ({ title: "fix(work)!: close stdin" }),
+    }) as never;
+  const subject = await primeMergeSubject("/tmp/lean-title-breaking", 818, resolve);
+  assert(
+    subject === "fix(work)!: close stdin",
+    `primeMergeSubject preserves a scoped breaking prefix (got ${JSON.stringify(subject)})`,
   );
 }
 {

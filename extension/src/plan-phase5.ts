@@ -14,6 +14,7 @@ import {
   planForgeFor,
 } from "./plan-filing.ts";
 import { labelGate } from "./plan-labels.ts";
+import { isStubTitle, stubTitleFailure } from "./plan-types.ts";
 import { validateFinalSpec } from "./plan-validate.ts";
 
 export interface Phase5Args {
@@ -60,6 +61,8 @@ export interface Phase5Result {
  * filed in the body as open points, so the iteration cap does not prevent filing.
  */
 export async function phase5FilingFailure(args: Phase5Args): Promise<Phase5Result> {
+  if (isStubTitle(args.title))
+    return { filingFailure: stubTitleFailure(args.descriptor ?? args.title).failure };
   let issueUrl: string | undefined;
   let issueNumber: number | undefined;
   let filingFailure: FilingFailure | undefined;

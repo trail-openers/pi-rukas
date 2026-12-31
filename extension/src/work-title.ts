@@ -5,9 +5,9 @@
  * A title is a complete phrase written by the model that understood the change
  * (explore's `### Title`, the /plan caller's `title`). /work PR and commit
  * titles keep that complete source text; /plan instead derives a bounded first
- * sentence or clause. The driver checks a caller title and asks once more when
- * it does not fit. GitHub allows 256 characters, so a long whole /work title is
- * always valid.
+ * sentence or clause. The driver checks a caller title or an unbounded
+ * descriptor and asks once more when it does not fit. GitHub allows 256 characters,
+ * so a long whole /work title is always valid.
  *
  * The `type(scope):` prefix is the target repository's convention, not the
  * driver's: it is added only when the repo's own recent history uses it, or

@@ -309,7 +309,7 @@ export const TOTAL_TITLE_BUDGET = 72;
 
 /** A conventional or plan-driver prefix at the start of a title. */
 const LEADING_TITLE_PREFIX_RE =
-  /^(?:(?:feat|fix|perf|refactor|docs|build|style|test|ci|chore|revert|bug|feature|epic|research|spike)(?:\([^)]*\))?!?):\s*/i;
+  /^(?:(?:feat|fix|perf|refactor|docs|build|style|test|ci|chore|revert|bug|feature|epic|research|spike)!?(?:\([^)]*\))?!?):\s*/i;
 
 // “when one” is one dangling phrase; remove it in the same single pass.
 const TRAILING_FRAGMENT_RE = /\s+(?:when one|when|and|or|with|to|the|a|an|of|for|in|on|at|by)$/i;
@@ -357,61 +357,109 @@ export function stubTitleFailure(descriptor: string): { failure: FilingFailure }
 
 /** The first sentence or clause, at the earliest supported delimiter. */
 function firstTitleClause(text: string): string {
-  const at = text.search(/[.?!]\s+| — |; |: /);
+  const at = text.search(/[.?!]\s+|[;:]| — /);
   return at < 0 ? text : text.slice(0, at);
 }
 
 /** Find the earliest opening delimiter that was never closed. */
 function unclosedMarkupStart(text: string): number {
-  const parentheses: number[] = [];
-  let backtick: number | undefined;
+  const open: { delimiter: "(" | "`"; at: number }[] = [];
+  let inBacktick = false;
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
-    if (ch === "(") parentheses.push(i);
-    else if (ch === ")" && parentheses.length > 0) parentheses.pop();
-    else if (ch === "`") backtick = backtick === undefined ? i : undefined;
+    if (ch === "`") {
+      if (inBacktick) {
+        inBacktick = false;
+        const at = open.map((entry) => entry.delimiter).lastIndexOf("`");
+        if (at >= 0) open.splice(at, 1);
+      } else {
+        inBacktick = true;
+        open.push({ delimiter: "`", at: i });
+      }
+    } else if (!inBacktick) {
+      if (ch === "(") open.push({ delimiter: "(", at: i });
+      else if (ch === ")") {
+        const at = open.map((entry) => entry.delimiter).lastIndexOf("(");
+        if (at >= 0) open.splice(at, 1);
+      }
+    }
   }
-  const firstParenthesis = parentheses[0];
-  const candidates = [
-    ...(firstParenthesis === undefined ? [] : [firstParenthesis]),
-    ...(backtick === undefined ? [] : [backtick]),
-  ];
-  return candidates.length === 0 ? -1 : Math.min(...candidates);
+  return open.length === 0 ? -1 : Math.min(...open.map((entry) => entry.at));
+}
+
+/** Remove an unclosed markup fragment, including delimiters exposed by the cut. */
+function stripUnclosedMarkup(text: string): string {
+  let summary = text;
+  for (;;) {
+    const at = unclosedMarkupStart(summary);
+    if (at < 0) return summary;
+    summary = summary.slice(0, at);
+  }
 }
 
 /** Clean a derived summary without adding an ellipsis or repeatedly stripping words. */
-function cleanTitleSummary(summary: string, clipped: boolean): string {
-  const unclosedAt = unclosedMarkupStart(summary);
-  const markupRemoved = unclosedAt >= 0;
-  let text = (markupRemoved ? summary.slice(0, unclosedAt) : summary)
+function cleanTitleSummary(summary: string): string {
+  let text = stripUnclosedMarkup(summary)
     .replace(/[\s.,;:!?…\-–—/\\|]+$/g, "")
     .trim();
-  if ((clipped || markupRemoved) && TRAILING_FRAGMENT_RE.test(text)) {
-    text = text.replace(TRAILING_FRAGMENT_RE, "").trim();
-  }
+  if (TRAILING_FRAGMENT_RE.test(text)) text = text.replace(TRAILING_FRAGMENT_RE, "").trim();
   return text;
+}
+
+type TitleDerivationProblem = "title-too-long";
+
+interface DerivedTitleSummary {
+  text: string;
+  problem?: TitleDerivationProblem;
+}
+
+function deriveTitleSummary(
+  descriptor: string,
+  type: PlanType,
+  title?: string,
+): DerivedTitleSummary {
+  const prefix = TITLE_PREFIX[type] ?? "";
+  const source = title?.trim().replace(/\s+/g, " ") || descriptor.trim().replace(/\s+/g, " ");
+  const clause = firstTitleClause(stripTitlePrefix(source));
+  let summary = stripUnclosedMarkup(clause);
+  const budget = TOTAL_TITLE_BUDGET - prefix.length;
+  if (summary.length > budget) {
+    const cut = summary.slice(0, budget);
+    const boundary = cut.lastIndexOf(" ");
+    if (boundary <= 0) return { text: "", problem: "title-too-long" };
+    summary = cut.slice(0, boundary);
+  }
+  return { text: cleanTitleSummary(summary) };
+}
+
+/** Why a descriptor cannot produce a bounded title without cutting a word. */
+export function titleDerivationProblem(
+  descriptor: string,
+  type: PlanType,
+  title?: string,
+): TitleDerivationProblem | undefined {
+  return deriveTitleSummary(descriptor, type, title).problem;
+}
+
+/** Ask for a shorter title when no word boundary fits the total budget. */
+export function titleLengthFailure(descriptor: string): { failure: FilingFailure } {
+  return {
+    failure: {
+      reason: "needs-clarification",
+      detail: `the descriptor ${JSON.stringify(descriptor)} cannot be bounded at a word boundary within ${TOTAL_TITLE_BUDGET} characters; re-run with a shorter descriptor or title`,
+    },
+  };
 }
 
 /**
  * Derive a bounded, readable issue title. The source is the caller's title when
  * supplied, otherwise the descriptor; leading conventional/plan prefixes are
- * removed before the first sentence/clause is selected. Long summaries back off only at a space,
- * never at a hyphen, and unclosed markup is removed with its fragment.
+ * removed before the first sentence/clause is selected. Long summaries back off
+ * only at a space, never at a hyphen, and unclosed markup is removed with its
+ * fragment. An unbounded token returns the prefix as a refusal sentinel.
  */
 export function planTitle(descriptor: string, type: PlanType, title?: string): string {
   const prefix = TITLE_PREFIX[type] ?? "";
-  const source = title?.trim().replace(/\s+/g, " ") || descriptor.trim().replace(/\s+/g, " ");
-  const stripped = stripTitlePrefix(source);
-  const clause = firstTitleClause(stripped);
-  const clauseCut = clause !== stripped;
-  let summary = clause.trim();
-  const budget = TOTAL_TITLE_BUDGET - prefix.length;
-  let clipped = false;
-  if (summary.length > budget) {
-    const cut = summary.slice(0, budget);
-    const boundary = cut.lastIndexOf(" ");
-    summary = boundary > 0 ? cut.slice(0, boundary) : cut;
-    clipped = true;
-  }
-  return `${prefix}${cleanTitleSummary(summary, clauseCut || clipped)}`;
+  const derived = deriveTitleSummary(descriptor, type, title);
+  return derived.problem === undefined ? `${prefix}${derived.text}` : prefix;
 }

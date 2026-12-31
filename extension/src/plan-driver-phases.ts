@@ -13,7 +13,13 @@
 import { haltResult } from "./plan-driver-halt.ts";
 import type { GapGateLoopCapReason } from "./plan-gaps.ts";
 import type { PlanPhaseTiming, PlanResult, PlanType } from "./plan-types.ts";
-import { isStubTitle, planTitle, stubTitleFailure } from "./plan-types.ts";
+import {
+  isStubTitle,
+  planTitle,
+  stubTitleFailure,
+  titleDerivationProblem,
+  titleLengthFailure,
+} from "./plan-types.ts";
 
 /**
  * Phase 0b — the deterministic under-specification halt. Fires only on the
@@ -29,6 +35,16 @@ export function needsClarificationHalt(args: {
   timings: PlanPhaseTiming[];
 }): PlanResult {
   const title = planTitle(args.descriptor, args.type, args.title);
+  if (titleDerivationProblem(args.descriptor, args.type, args.title)) {
+    return haltResult({
+      type: args.type,
+      title,
+      spec: "(spec not filed — the descriptor has no word boundary that fits the title budget)\n\nRe-run with a shorter descriptor or title.",
+      priorContext: [],
+      failure: titleLengthFailure(args.descriptor).failure,
+      timings: args.timings,
+    });
+  }
   if (isStubTitle(title)) {
     return haltResult({
       type: args.type,

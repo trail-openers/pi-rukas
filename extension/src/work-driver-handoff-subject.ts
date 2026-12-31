@@ -74,7 +74,7 @@ const PLAN_DRIVER_PREFIXES: Record<string, string> = {
  * The conventional-commit prefix at the START of an issue title.
  *
  * Matches the shape AGENTS.md §9 requires for commit subjects —
- * `type:`, `type!:` and `type(scope):` — so `fix(work): restore …` in a
+ * `type:`, `type!:`, `type(scope):` and `type(scope)!:` — so `fix(work): restore …` in a
  * title maps to `fix`/`work` and `feat: add …` maps to `feat`. A title that
  * does not begin with a recognized prefix (a typo, a question, prose)
  * returns `{ type: null, raw: title }` so the caller falls back to an
@@ -103,15 +103,21 @@ export function parseConventionalTitle(title: string): {
   // conventional type or a known plan-driver prefix; anything else (a
   // `spike:`-ish typo, a question, prose) returns `{ type: null, raw }`.
   const m = title.match(
-    /^(feat|fix|perf|refactor|docs|build|style|test|ci|chore|revert|bug|feature|epic|research|spike)(!)?(\(([^)]*)\))?:\s*(.*)$/i,
+    /^(feat|fix|perf|refactor|docs|build|style|test|ci|chore|revert|bug|feature|epic|research|spike)(?:(!)(?:\(([^)]*)\))?|\(([^)]*)\)(!)?)?:\s*(.*)$/i,
   );
   if (!m) {
     return { type: null, scope: undefined, description: "", breaking: false, raw: title.trim() };
   }
   const type = m[1]?.toLowerCase() ?? null;
-  const scope = m[4]?.trim() || undefined;
-  const description = (m[5] ?? "").trim();
-  return { type, scope, description, breaking: m[2] === "!", raw: title.trim() };
+  const scope = (m[3] ?? m[4])?.trim() || undefined;
+  const description = (m[6] ?? "").trim();
+  return {
+    type,
+    scope,
+    description,
+    breaking: m[2] === "!" || m[5] === "!",
+    raw: title.trim(),
+  };
 }
 
 /**
@@ -196,5 +202,7 @@ export function deriveConsolidationSubject(
     text = `issue #${issueNumber}`;
   }
 
-  return `${type}${breaking ? "!" : ""}(${scope}): ${text}`;
+  return parsed.scope === undefined
+    ? `${type}${breaking ? "!" : ""}(${scope}): ${text}`
+    : `${type}(${scope})${breaking ? "!" : ""}: ${text}`;
 }

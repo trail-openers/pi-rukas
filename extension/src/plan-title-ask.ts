@@ -5,8 +5,9 @@
  * would not fit {@link TOTAL_TITLE_BUDGET} (prefix included), the launch is refused
  * ONCE per descriptor with a request for a shorter one; the next launch for
  * that descriptor files the bounded title derivation. A call with no `title`
- * is never refused: its title comes from the descriptor's first sentence or clause.
- * A refused launch costs one tool call and dispatches nothing.
+ * is refused only when the descriptor has no word boundary that fits; its title
+ * otherwise comes from the descriptor's first sentence or clause. A refused
+ * launch costs one tool call and dispatches nothing.
  */
 
 import {
@@ -15,6 +16,7 @@ import {
   classifyPlanType,
   planTitle,
   stripTitlePrefix,
+  titleDerivationProblem,
 } from "./plan-types.ts";
 import type { PlanType } from "./plan-types.ts";
 import { fitsTitle } from "./work-title.ts";
@@ -29,14 +31,15 @@ export function planTitleAsk(
   type: PlanType | undefined,
   title: string | undefined,
 ): string | undefined {
-  if (title === undefined) return undefined;
   const resolvedType = classifyPlanType(descriptor, type);
+  const problem = titleDerivationProblem(descriptor, resolvedType, title);
+  if (title === undefined && problem === undefined) return undefined;
   const filed = planTitle(descriptor, resolvedType, title);
   const prefix = TITLE_PREFIX[resolvedType] ?? "";
-  const summary = stripTitlePrefix(title.trim().replace(/\s+/g, " "));
+  const summary = stripTitlePrefix((title ?? descriptor).trim().replace(/\s+/g, " "));
   const prospective = `${prefix}${summary}`;
   const shown = `${prospective.length} characters (${JSON.stringify(prospective)})`;
-  const tooLong = prospective.length > TOTAL_TITLE_BUDGET;
+  const tooLong = problem !== undefined || prospective.length > TOTAL_TITLE_BUDGET;
   if (!tooLong && fitsTitle(filed, TOTAL_TITLE_BUDGET)) return undefined;
   const key = descriptor.trim();
   if (asked.includes(key)) return undefined;

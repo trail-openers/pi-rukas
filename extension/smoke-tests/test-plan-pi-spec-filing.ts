@@ -466,6 +466,19 @@ installCountingDispatch(GAP_HIGH);
   );
   assert(forgeStub.created.length === 0, "the uncontextualized stub leaves the forge empty");
 }
+{
+  forgeStub.created.length = 0;
+  const result = await runPlanPipeline(
+    {} as never,
+    { descriptor: "x".repeat(100), type: "bug" },
+    await FILING_ROOT,
+  );
+  assert(
+    result.filingFailure?.reason === "needs-clarification",
+    `an unbounded token asks for clarification instead of cutting (got ${String(result.filingFailure?.reason)})`,
+  );
+  assert(forgeStub.created.length === 0, "the unbounded token files nothing");
+}
 setPlanDispatch(null);
 
 console.log(`\n${specExit() === 0 ? "PASS" : "FAIL"} test-plan-pi-spec-filing`);

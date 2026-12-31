@@ -238,7 +238,7 @@ export function registerPlanTool(pi: ExtensionAPI) {
       title: Type.Optional(
         Type.String({
           description:
-            "The issue title: one complete phrase saying what the change does, at most 72 characters including the type prefix the driver adds (`Bug: `, `feat: `, …). Omitted → a bounded derivation of the descriptor's first sentence or clause. A caller title that does not fit is asked for once.",
+            "The issue title: one complete phrase saying what the change does, at most 72 characters including the type prefix the driver adds (`Bug: `, `feat: `, …). Omitted → a bounded derivation of the descriptor's first sentence or clause. A caller title or unbounded descriptor that cannot fit is asked for once.",
         }),
       ),
     }),

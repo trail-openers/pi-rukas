@@ -29,7 +29,7 @@ import { type PlanOriginal, planOriginal } from "../plan-original.ts";
 import { precheckDescriptor } from "../plan-precheck.ts";
 import { markerLineOf } from "../plan-provenance.ts";
 import { type PlanTemplate, parsePlanTemplate } from "../plan-template.ts";
-import { type PlanResult, classifyPlanType } from "../plan-types.ts";
+import { type PlanResult, classifyPlanType, titleDerivationProblem } from "../plan-types.ts";
 import { validateFinalSpec } from "../plan-validate.ts";
 import { EXIT } from "./exit-code.ts";
 import {
@@ -265,7 +265,20 @@ function outcomeOf(
   const reason = r.filingFailure?.reason;
   if (reason === "stub-title") return { status: "stub-title", questions: [] };
   if (reason === "needs-clarification") {
-    const pre = precheckDescriptor(classifyPlanType(s.descriptor, s.type), s.descriptor, context);
+    const type = classifyPlanType(s.descriptor, s.type);
+    if (titleDerivationProblem(s.descriptor, type)) {
+      return {
+        status: "question",
+        questions: numbered([
+          {
+            question:
+              r.filingFailure?.detail ??
+              "Provide a shorter descriptor or title with a word boundary within the title budget.",
+          },
+        ]),
+      };
+    }
+    const pre = precheckDescriptor(type, s.descriptor, context);
     return { status: "question", questions: numbered(pre.questions.map((q) => ({ question: q }))) };
   }
   if (reason === "duplicate-risk") return { status: "duplicate-risk", questions: [] };
