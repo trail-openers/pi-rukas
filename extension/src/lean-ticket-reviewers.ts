@@ -1,5 +1,6 @@
 import { adversarialFindingRows } from "./adversarial-verdict.ts";
 import { runAdversarialLoop } from "./adversarial.ts";
+import { execWithSignal } from "./exec-cancel.ts";
 import { TICKET_REVIEW_ROW_MAX } from "./lean-direct-fields.ts";
 import { closeScratch, openScratch } from "./lean-direct-proof-review-tree.ts";
 import type { BuildExec } from "./lean/build-types.ts";
@@ -25,6 +26,8 @@ export interface TicketReviewRequest {
   criteria: string;
   context: string;
   childBoundMs?: number;
+  /** The run's kill signal; no reviewer or retry may start after it aborts. */
+  signal?: AbortSignal;
 }
 
 export interface TicketReviewRoundResult {
@@ -126,6 +129,7 @@ async function adversarialReviewer(
   const rows: DispatchUsageRow[] = [];
   let why: string | undefined;
   for (let attempt = 0; attempt < 2; attempt++) {
+    if (o.signal?.aborted) return { complete: false, why: "ticket review killed", rows };
     const stopped = noTime(o, rows);
     if (stopped !== undefined) return stopped;
     const childBoundMs = remainingBound(o);
@@ -145,7 +149,7 @@ async function adversarialReviewer(
           workCycleTrust: leanChildOpts(o.headless).workCycleTrust,
           ...(childBoundMs === undefined ? {} : { childBoundMs }),
         },
-        new AbortController().signal,
+        o.signal ?? new AbortController().signal,
         makeRunId(),
       );
       rows.push(adversarialRow(result));
@@ -175,6 +179,7 @@ async function lensReviewer(
   const rows: DispatchUsageRow[] = [];
   let why: string | undefined;
   for (let attempt = 0; attempt < 2; attempt++) {
+    if (o.signal?.aborted) return { complete: false, why: "ticket review killed", rows };
     const stopped = noTime(o, rows);
     if (stopped !== undefined) return stopped;
     const childBoundMs = remainingBound(o);
@@ -185,6 +190,10 @@ async function lensReviewer(
         why: admission.refusal.note ?? "lens round admission refused",
         rows,
       };
+    if (o.signal?.aborted) {
+      await admission.release(undefined);
+      return { complete: false, why: "ticket review killed", rows };
+    }
     let ledgerWrite: Promise<import("./lens-ledger.ts").LensLedgerOutcome> | undefined;
     let released = false;
     try {
@@ -199,6 +208,7 @@ async function lensReviewer(
         processGroup: true,
         workCycleTrust: leanChildOpts(o.headless).workCycleTrust,
         ...(childBoundMs === undefined ? {} : { childBoundMs }),
+        ...(o.signal === undefined ? {} : { signal: o.signal }),
         identityHead: o.head,
         overrideCap: admission.overrideCap,
         ledgerKey: admission.key,
@@ -246,11 +256,14 @@ export async function runTicketReviewRound(
     `lean-${String(o.issue)}-ticket-lens-${String(stamp)}-${String(o.round)}`,
   );
   const deadlineMs = o.childBoundMs === undefined ? undefined : started + o.childBoundMs;
+  if (o.signal?.aborted) return { complete: false, why: "ticket review killed", rows: [] };
+  const exec = execWithSignal(o.exec, o.signal);
   try {
     const opened = await Promise.all([
-      openScratch({ exec: o.exec }, o.repoRoot, adversarialScratch, o.head).catch(() => false),
-      openScratch({ exec: o.exec }, o.repoRoot, lensScratch, o.head).catch(() => false),
+      openScratch({ exec }, o.repoRoot, adversarialScratch, o.head).catch(() => false),
+      openScratch({ exec }, o.repoRoot, lensScratch, o.head).catch(() => false),
     ]);
+    if (o.signal?.aborted) return { complete: false, why: "ticket review killed", rows: [] };
     if (!opened[0] || !opened[1])
       return { complete: false, why: "could not create a ticket review scratch tree" };
     if (deadlineMs !== undefined && deadlineMs <= Date.now())

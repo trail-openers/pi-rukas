@@ -234,6 +234,7 @@ export async function runDirectRepair(
     verify: cfg.verify,
     ...(cfg.protectedPaths === undefined ? {} : { protectedPaths: cfg.protectedPaths }),
     nonTestFilesChanged: -1,
+    ...(ctx.signal === undefined ? {} : { signal: ctx.signal }),
   });
   if (killed()) return fellKilled();
   const earlier = visit.direct.outcome;

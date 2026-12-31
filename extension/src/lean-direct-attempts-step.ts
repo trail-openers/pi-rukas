@@ -18,6 +18,7 @@
  * ignorance of the paths: this is a guardrail against a session copying, not a security boundary.
  */
 import path from "node:path";
+import { execWithSignal } from "./exec-cancel.ts";
 import {
   type AttemptSnapshot,
   differingPaths,
@@ -184,6 +185,7 @@ export async function runAttempts(
   const numbers = Array.from({ length: ATTEMPT_COUNT }, (_, i) => i + 1);
   const cross = tree("cross");
   const rows: DispatchUsageRow[] = [];
+  const exec = execWithSignal(deps.exec, ctx.signal);
   // The protected paths the commit's fold took back (#3269), said on either verdict.
   let takenBack: string[] = [];
   const takenBackField = () => (takenBack.length === 0 ? {} : { takenBack });
@@ -381,7 +383,7 @@ export async function runAttempts(
     const wanted = [...pick.other, ...pick.tests];
     if (directKilled(ctx.signal)) return fell(DIRECT_FELL_KILLED, record);
     try {
-      await resetWorktreeToBase(deps.exec, wt, headBefore, ctx.run.branch);
+      await resetWorktreeToBase(exec, wt, headBefore, ctx.run.branch);
       if (directKilled(ctx.signal)) return fell(DIRECT_FELL_KILLED, record);
       lay(pick.snapshot, wt, wanted);
       if (directKilled(ctx.signal)) return fell(DIRECT_FELL_KILLED, record);
@@ -394,6 +396,7 @@ export async function runAttempts(
     if (directKilled(ctx.signal)) return fell(DIRECT_FELL_KILLED, record);
     const fold = await normaliseBuild({
       exec: deps.exec,
+      ...(ctx.signal === undefined ? {} : { signal: ctx.signal }),
       wt,
       repoRoot: ctx.repoRoot,
       branch: ctx.run.branch,

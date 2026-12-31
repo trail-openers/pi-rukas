@@ -1,5 +1,7 @@
+import { execWithSignal } from "./exec-cancel.ts";
 import { buildDirectFellCause } from "./lean-direct-fell-cause.ts";
 import type { DirectFellCause } from "./lean-direct-fell-cause.ts";
+import { normaliseDirectBuild } from "./lean-direct-fold.ts";
 /**
  * lean-direct-fell-fold — the step's own fold, and the cause a fall-through records from it.
  *
@@ -10,7 +12,6 @@ import type { DirectFellCause } from "./lean-direct-fell-cause.ts";
  * carries its refusal. Every other fall-through arm (purse, config, an empty answer that reverted
  * nothing) has no report to record and keeps its reason alone.
  */
-import { normaliseDirectBuild } from "./lean-direct-fold.ts";
 import type { NormaliseReport } from "./lean/build-types.ts";
 import { resetWorktreeToBase } from "./lean/specify-reset.ts";
 import { trace } from "./trace.ts";
@@ -61,8 +62,13 @@ export async function directFold(opts: {
    *  here: the fold's outcome decides it (`kept-nothing` when the report kept nothing, `threw` when
    *  the fold refused to account for the tree). */
   recordCause?: boolean;
+  /** The run's kill signal; an aborted fold must not reset or commit. */
+  signal?: AbortSignal;
 }): Promise<DirectFoldOutcome> {
   const { recordCause, nonTestFilesChanged } = opts;
+  const killed = (): boolean => opts.signal?.aborted === true;
+  if (killed()) return { report: undefined };
+  const exec = execWithSignal(opts.exec, opts.signal);
   const report = await normaliseDirectBuild({
     exec: opts.exec,
     wt: opts.wt,
@@ -73,11 +79,13 @@ export async function directFold(opts: {
     issue: opts.issue,
     verify: opts.verify,
     ...(opts.protectedPaths === undefined ? {} : { protected: opts.protectedPaths }),
+    ...(opts.signal === undefined ? {} : { signal: opts.signal }),
   }).catch(async (err: unknown): Promise<Refused> => {
+    if (killed()) return { refused: (err as Error).message };
     trace(`lean/direct: the fold could not account for the tree (${(err as Error).message})`);
     // A refusal here would leave the child's own commits on the branch, and a later start refuses over work no
     // remote has.
-    await resetWorktreeToBase(opts.exec, opts.wt, opts.at, opts.branch).catch((e: unknown) => {
+    await resetWorktreeToBase(exec, opts.wt, opts.at, opts.branch).catch((e: unknown) => {
       trace(`lean/direct: the tree could not be put back (${(e as Error).message})`);
     });
     const taken = (err as { protectedReverted?: string[] }).protectedReverted;
@@ -94,6 +102,7 @@ export async function directFold(opts: {
       }),
     };
   });
+  if (killed()) return { report: undefined };
   if (report === undefined) return { report: undefined };
   if ("refused" in report)
     return {

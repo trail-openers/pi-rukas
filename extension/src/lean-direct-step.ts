@@ -249,6 +249,7 @@ export async function runDirectAttempt(
       ...(cfg.protectedPaths === undefined ? {} : { protectedPaths: cfg.protectedPaths }),
       nonTestFilesChanged: nonTest,
       ...(recordCause === undefined ? {} : { recordCause }),
+      ...(ctx.signal === undefined ? {} : { signal: ctx.signal }),
     });
     takenBack.add(outcome.protectedReverted);
     return outcome;
@@ -456,6 +457,7 @@ export async function runDirectAttempt(
       branch: ctx.run.branch,
       ...(deps.issueBody === undefined ? {} : { issueBody: deps.issueBody }),
       spec,
+      ...(ctx.signal === undefined ? {} : { signal: ctx.signal }),
       review: async (request) => {
         if (killed()) throw new Error(DIRECT_FELL_KILLED);
         return review(request);

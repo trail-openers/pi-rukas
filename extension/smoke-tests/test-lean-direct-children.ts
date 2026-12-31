@@ -158,8 +158,13 @@ async function visit(
       }
       for (const argv of child.git ?? []) spawnGit(cwd, ...argv);
       if (child.throws === true) throw new Error("the child died");
-      if (!finisher) opts.killOnFirst?.();
-      return answer(true);
+      const result = Promise.resolve(answer(true));
+      if (!finisher) {
+        // Let the answer promise resolve first, then abort in a later microtask. The parent's
+        // continuation is queued behind this abort, so the kill lands between the two children.
+        Promise.resolve(result).then(() => queueMicrotask(() => opts.killOnFirst?.()));
+      }
+      return result;
     },
     buildAttempts: opts.buildAttempts ?? 1,
     maxBuildAttempts: MAX_BUILD_ATTEMPTS,

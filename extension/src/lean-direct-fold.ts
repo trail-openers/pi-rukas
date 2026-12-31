@@ -19,6 +19,7 @@
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { execWithSignal } from "./exec-cancel.ts";
 import { leanDirectFoldDepGuardEnabled } from "./lean-direct-fold-dep-guard-switch.ts";
 import { BuildInfraError } from "./lean/build-errors.ts";
 import { changedSet } from "./lean/build-git.ts";
@@ -235,10 +236,13 @@ export async function normaliseDirectBuild(opts: {
   verify: { testDir?: string; testDirs?: readonly string[]; testGlob?: string };
   /** The project's configured protected globs, from the run's base-commit config. */
   protected?: readonly string[];
+  /** The run's kill signal, applied to every git call in the fold. */
+  signal?: AbortSignal;
 }): Promise<NormaliseReport> {
-  const { exec, wt } = opts;
+  const { wt } = opts;
+  const exec = execWithSignal(opts.exec, opts.signal);
   const report = await normaliseBuild({
-    exec,
+    exec: opts.exec,
     wt,
     repoRoot: opts.repoRoot,
     branch: opts.branch,
@@ -249,6 +253,7 @@ export async function normaliseDirectBuild(opts: {
     attempt: opts.attempt,
     issue: opts.issue,
     protected: opts.protected,
+    ...(opts.signal === undefined ? {} : { signal: opts.signal }),
   });
   // What the fold took back that the PROJECT protects (#3269): the built-in list and the
   // configured globs, asked through the fold's own predicate.

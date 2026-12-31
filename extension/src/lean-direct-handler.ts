@@ -276,6 +276,7 @@ export function directDeps(headless: boolean, repoRoot: string, ctx: HandlerCtx)
         issue: ctx.issue,
         exec: execp,
         headless,
+        ...(request.signal === undefined ? {} : { signal: request.signal }),
       }),
     // The config is read ONCE per visit, at the run's base commit: one read arms the child, names
     // the protected globs, quotes the runner and locates the project's tests, so the prompt's rule

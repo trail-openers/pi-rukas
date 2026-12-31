@@ -56,6 +56,8 @@ export type ExecFn = (
     argv?: string[];
     /** #1095 — network git calls carry the non-interactive env (work-driver-net-git.ts). */
     env?: NodeJS.ProcessEnv;
+    /** Cancel the command when the caller's run is killed. */
+    signal?: AbortSignal;
     /** `latin1` returns stdout byte-for-byte (see ExecOpts.stdoutEncoding); the default is utf8. */
     stdoutEncoding?: "utf8" | "latin1";
   },
