@@ -83,6 +83,28 @@ function lensResult(
   assert(row.blocked === false, "a cap-killed lens keeps its partial review instead of blocking");
 }
 
+// A promise-only cap tail is not a review summary or evidence of review.
+{
+  const row = failedLensRow({
+    lens: "SECURITY",
+    result: {
+      role: "code-review-specialist",
+      ok: false,
+      text: "writing the report now",
+      toolUses: [],
+      ms: 1000,
+      exitCode: 143,
+      killCause: "tool-call-cap",
+    },
+    attempts: 1,
+    findings: [],
+    startMs: 0,
+    boundMs: undefined,
+  });
+  assert(row.blocked === true, "a promise-only capped tail blocks the lens");
+  assert(row.summary === undefined, "a promise-only capped tail is not a review summary");
+}
+
 // #878 — killCause render scenarios (d4)
 const _sv = { CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 0 };
 const _bs = (l: LensRunResult, ...r: LensRunResult[]) =>
