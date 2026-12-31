@@ -48,12 +48,16 @@ import type { LandDeps } from "./land-deps.ts";
 import { specifyBranch } from "./specify-tree.ts";
 import type { Outcome } from "./state.ts";
 
+/** How often, and how many more times, a forge that is still working out mergeability is asked: 2 minutes. */
+const UNKNOWN_WAIT_MS = 5_000;
+const UNKNOWN_READS = 24;
+
 /**
  * The branch's PR as the forge holds it now, or why it is not the verified head in a mergeable state. `waits`
  * is the one such state a person can end: every check of the head passed and the forge still says BLOCKED.
  */
 async function verifiedPr(
-  deps: Pick<LandDeps, "openPr" | "evidence" | "blocked">,
+  deps: Pick<LandDeps, "openPr" | "evidence" | "blocked" | "wait">,
   ctx: HandlerCtx,
   branch: string,
   head: string,
@@ -61,7 +65,13 @@ async function verifiedPr(
   const { repoRoot } = ctx;
   const number = await deps.openPr(repoRoot, branch);
   if (number === undefined) return { why: `no open PR on ${branch}` };
-  const ev = await deps.evidence(repoRoot, number);
+  let ev = await deps.evidence(repoRoot, number);
+  // UNKNOWN is no answer: the forge works mergeability out anew each time the target branch moves, which
+  // another run's merge does seconds before this one. Asked again until it says something.
+  for (let i = 0; i < UNKNOWN_READS && ev?.mergeStateStatus === "UNKNOWN" && deps.wait; i++) {
+    await deps.wait(UNKNOWN_WAIT_MS);
+    ev = await deps.evidence(repoRoot, number);
+  }
   if (ev === undefined) return { why: `the merge evidence for PR #${number} could not be read` };
   if (ev.ok !== true && ev.mergeStateStatus === "BLOCKED") {
     const gap = await Promise.resolve(deps.blocked(ctx, number, head)).catch(

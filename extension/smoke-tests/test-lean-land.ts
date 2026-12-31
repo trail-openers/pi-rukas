@@ -87,6 +87,8 @@ interface LandCase {
 	authorBlockedReason?: string;
 	/** #2181 — the author gate's read itself fails (an unreadable gate file). */
 	allowlistThrows?: boolean;
+	/** The forge says UNKNOWN for this many reads before its real answer. */
+	unknownReads?: number;
 }
 
 /** Run `land` on a real verified log with the forge replaced by a recorder. */
@@ -99,9 +101,18 @@ async function run(
 	});
 	const head = c.verifiedHead ?? f.head;
 	const calls: MergeCall[] = [];
+	let unknown = c.unknownReads ?? 0;
 	const deps: LandDeps = {
+		wait: async () => {},
 		evidence: async () => {
 			if (c.forgeThrows === true) throw new Error("the forge is down");
+			if (unknown-- > 0)
+				return evidence({
+					ok: false,
+					headOid: head,
+					mergeStateStatus: "UNKNOWN",
+					reason: "mergeStateStatus is UNKNOWN",
+				});
 			return (
 				c.ev ??
 				evidence({ headOid: head, mergeStateStatus: "CLEAN", baseBranch: c.baseBranch ?? "main" })
@@ -159,6 +170,20 @@ async function run(
 	assert(
 		r.calls[0]?.number === 42,
 		"(a) on the PR the branch actually carries",
+	);
+}
+
+// ── (a2) the forge is still working out mergeability -> asked again ──────
+{
+	const r = await run({ unknownReads: 3 });
+	assert(
+		r.outcome?.kind === "merged" && r.calls[0]?.headOid === r.head,
+		`(a2) UNKNOWN three times, then clean -> merged (${JSON.stringify(r.outcome)})`,
+	);
+	const never = await run({ unknownReads: 1000 });
+	assert(
+		never.outcome?.kind === "refused" && never.calls.length === 0,
+		`(a2) UNKNOWN for good -> refused (${JSON.stringify(never.outcome)})`,
 	);
 }
 
