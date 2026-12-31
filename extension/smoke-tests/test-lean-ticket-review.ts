@@ -411,8 +411,8 @@ const certificateDeps = {
     { head: HEAD, complete: true },
   );
   assert(
-    incomplete.causes.includes("review-incomplete"),
-    "(certificate) an incomplete ticket review withholds",
+    JSON.stringify(incomplete.causes) === JSON.stringify(clean.causes),
+    "(certificate) an unfinished ticket review raises no cause",
   );
   const missing = await gatherCertificate(certificateCtx(), certificateDeps, {
     head: HEAD,

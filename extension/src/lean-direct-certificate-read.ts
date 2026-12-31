@@ -211,7 +211,8 @@ export async function gatherCertificate(
     review: {
       // Kept in the certificate's shape for records written while the review could be switched off.
       switchedOff: false,
-      complete: facts.complete === true && (!ticketRequired || ticket?.complete === true),
+      // The ticket review must have run; one that a reviewer left unfinished is listed in the PR.
+      complete: facts.complete === true && (!ticketRequired || ticket !== undefined),
       refMoved: facts.refMoved === true,
       blocking,
       unproven: severe.filter((j) => !j.verdict.proven).length,
