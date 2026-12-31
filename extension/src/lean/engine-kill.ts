@@ -7,11 +7,11 @@ import type { HandlerCtx } from "./engine.ts";
  * issue, and every later start refused over a run that had been killed. A kill has to be a bound,
  * which means the wait on a running handler needs an expiry of its own.
  *
- * The bound is deliberately wait-then-cut and never an abort of the handler: a handler is a model
- * call that is allowed to be long, and no stopwatch belongs on it while nobody has asked it to
- * stop (the same rule `awaitExitWithin` learned the hard way). Only the caller having asked the
- * step to stop starts the countdown, and past it the run is stopped exactly as the step boundary
- * would have stopped it — so the record keeps the one shape a kill has always written.
+ * The bound is deliberately wait-then-cut. The engine does not cancel the handler's promise; it
+ * gives the handler the caller's signal so a cooperative step can stop starting children or folds,
+ * then cuts the wait at the bound. Only the caller having asked the step to stop starts the
+ * countdown, and past it the run is stopped exactly as the step boundary would have stopped it — so
+ * the record keeps the one shape a kill has always written.
  *
  * Reporting states are exempt, on both arms: a run that was killed still owes its report, exactly
  * as the boundary stop exempts them.

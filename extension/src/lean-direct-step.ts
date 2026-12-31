@@ -1,6 +1,6 @@
 import path from "node:path";
 import { runAttempts } from "./lean-direct-attempts-step.ts";
-import type { AttemptsRecord } from "./lean-direct-attempts.ts";
+import { DIRECT_FELL_KILLED, combinedSignal, directKilled } from "./lean-direct-cancel.ts";
 import { directFold } from "./lean-direct-fell-fold.ts";
 import type { DirectFellCause, DirectFoldOutcome } from "./lean-direct-fell-fold.ts";
 import { changedSourceCount } from "./lean-direct-fold.ts";
@@ -8,6 +8,7 @@ import { directGateFixPrompt, directGateFixSkip } from "./lean-direct-gate-fix-p
 import { directGateReserveMs, gateClock, gateWasCut } from "./lean-direct-gate-wall.ts";
 import { directFinisherPrompt, directPrompt, projectProtected } from "./lean-direct-prompt.ts";
 import { takenBackCollector } from "./lean-direct-taken-back.ts";
+import type { DirectCtx, DirectVerdict } from "./lean-direct-types.ts";
 import { directVerifyDeps, directVerifyOutcome } from "./lean-direct-verify.ts";
 import type { DirectVerify } from "./lean-direct-verify.ts";
 import { type TicketReviewRecord, reviewDirect } from "./lean-ticket-review.ts";
@@ -23,8 +24,8 @@ import { type TicketReviewRecord, reviewDirect } from "./lean-ticket-review.ts";
  * The verdict is `delivered` (the fold made a commit) or `fell-through` (neither child kept a change).
  * A child that died with work on its tree still counts, and a finisher that lost the first child's work gives
  * it back. When nothing was kept and a child could not run, the verdict carries that error: "changed nothing"
- * is only said of children that ran. The visit bills one build round, at the edge that
- * entered `direct`; the children here are not billed again.
+ * is only said of children that ran. A killed visit falls through without starting another child or folding.
+ * The visit bills one build round, at the edge that entered `direct`; the children here are not billed again.
  */
 import type { BuildDispatch } from "./lean/build-types.ts";
 import type { BuildExec } from "./lean/build-types.ts";
@@ -35,6 +36,9 @@ import { NO_HOOKS } from "./lean/submodule-reads.ts";
 import { tighterBound } from "./spawn-child-bound.ts";
 import { trace, traceWarn } from "./trace.ts";
 import type { WriteFence } from "./write-fence-contract.ts";
+
+export { DIRECT_FELL_KILLED };
+export type { DirectCtx, DirectVerdict } from "./lean-direct-types.ts";
 
 /** What the run's base-commit config says about this project, as the step needs it. */
 export interface DirectConfig {
@@ -60,7 +64,6 @@ export const DIRECT_FELL_NO_HEAD = "the direct attempt left no commit";
 export const DIRECT_FELL_PURSE = "the run's build purse was already spent";
 /** The run's base-commit config could not be read. */
 export const DIRECT_FELL_CONFIG = "the project config could not be read at the run's base";
-
 /**
  * How many fix rounds a red direct gate buys. ONE, deliberately: bench cells c42–c48 of #2748 had a
  * round fire on every red and help on none, so what is bought here is bounded to the one case that has
@@ -75,30 +78,6 @@ export const DIRECT_GATE_FIX_ROUNDS = 1;
  * time the finisher needs, and the finisher would never run.
  */
 export const FIRST_CHILD_TIME_SHARE = 0.6;
-
-/** The slice of the engine's handler context this step reads: the run, the repo and git. */
-export interface DirectCtx {
-  repoRoot: string;
-  issue: number;
-  exec: BuildExec;
-  /** `run.branch` is the DERIVED branch — `specifyBranch(ctx.run.branch, issue)`, which the handler
-   *  derives once (`lean-direct-handler.ts`) exactly as every sibling step derives it. The fold
-   *  reads THIS, never the raw record field: `resetWorktreeToBase` reads an empty branch as "own no
-   *  branch" and checks out detached, so a raw read would drop the attempt's commit on a HEAD no
-   *  later step can name. */
-  run: {
-    branch: string;
-    baseSha: string;
-    /** The host deadline, or `undefined`; it clamps the head's gate (`lean-direct-gate-wall.ts`). */
-    deadlineMs: number | undefined;
-    /** The tree holds the work of a visit that never answered. */
-    resumed?: boolean;
-    /** The run is unprepared: its gate only compares the project's tests (`lean-unprepared.ts`). */
-    notConfigured?: boolean;
-  };
-  /** The run's clock, the deadline's reference. */
-  now: () => number;
-}
 
 /** The step's outside calls; production wires them from the engine's own seams. */
 export interface DirectStepDeps {
@@ -138,31 +117,6 @@ export function directWriteFence(wt: string, repoRoot: string, issue: number): W
   };
 }
 
-/** What the step decided; the machine reads `kind`. */
-export interface DirectVerdict {
-  kind: "delivered" | "fell-through";
-  /** The commit the delivered head is. */
-  head?: string;
-  /** Why not, when the attempt fell through. */
-  reason?: string;
-  /** Which fold arm dropped the work, when a fold arm is why. The purse, config and no-head arms
-   *  answer for themselves and carry no cause (`lean-direct-fell-cause.ts`). */
-  fellCause?: DirectFellCause;
-  /** The direct gate's own reading of the head it delivered. */
-  verify?: DirectVerify;
-  /** The protected paths this step's folds took back (#3269), on either verdict: the record's
-   *  `directTakenBack` (`lean-direct-taken-back.ts`). */
-  takenBack?: string[];
-  /** The error a child died of, when the attempt fell through with nothing kept. */
-  died?: Error;
-  /** The dispatch rows this step bought, for the outcome's `dispatches`. */
-  dispatches?: DispatchUsageRow[];
-  /** The `attempts` mode's record, when that mode ran the step. */
-  attempts?: AttemptsRecord;
-  /** The whole-change reviews and any findings left after their one fix round. */
-  ticketReview?: TicketReviewRecord;
-}
-
 /**
  * Run the direct attempt: the two children, the fold, the telemetry gate.
  *
@@ -181,6 +135,7 @@ export async function runDirectAttempt(
   spec: import("./lean/spec.ts").PiSpec,
 ): Promise<DirectVerdict> {
   const rows: DispatchUsageRow[] = [];
+  const killed = (): boolean => directKilled(ctx.signal);
   // The fold arm's cause, set once the step's fold has run; `fell()` reads it when called.
   const folded: { cause?: DirectFellCause } = {};
   // What every fold of this visit took back as protected, said on either verdict (#3269).
@@ -192,6 +147,7 @@ export async function runDirectAttempt(
     ...takenBack.field(),
     ...(rows.length === 0 ? {} : { dispatches: rows }),
   });
+  if (killed()) return fell(DIRECT_FELL_KILLED);
   // Asked BEFORE anyone is bought. The edge that entered `direct` already billed the round this
   // visit is running, so `buildAttempts` at or over the cap means the run has no round left to pay
   // a child with — buying one here would spend a dispatch the table never billed.
@@ -208,11 +164,16 @@ export async function runDirectAttempt(
       trace(`lean/direct: the base config could not be read (${(err as Error).message})`);
       return { ok: false as const };
     });
+  if (killed()) return fell(DIRECT_FELL_KILLED);
   if (config.ok === false) return fell(DIRECT_FELL_CONFIG);
   // Named once, past the refusal above: `foldAt` is declared below and TypeScript cannot carry the
   // narrowing of `config.ok` into it.
   const cfg = config.config;
-  if (cfg.attempts === true) return runAttempts(ctx, deps, { wt, headBefore, spec, cfg });
+  if (cfg.attempts === true) {
+    const verdict = await runAttempts(ctx, deps, { wt, headBefore, spec, cfg });
+    if (killed()) return fell(DIRECT_FELL_KILLED);
+    return verdict;
+  }
   const testRunner = cfg.testRunner === undefined ? {} : { testRunner: cfg.testRunner };
   const issueBody = deps.issueBody === undefined ? {} : { issueBody: deps.issueBody };
   // The project's own protected list, which every child is told beside the built-ins (#3269).
@@ -224,13 +185,17 @@ export async function runDirectAttempt(
   /** One developer child in the run's own tree. A child that throws died without an answer; what it
    *  left on the tree is still folded. False for a child that died or was cut. */
   async function child(prompt: string, share?: number, bound?: number): Promise<boolean> {
+    if (killed()) return false;
     const budget = deps.arm(cfg.buildRow, share);
+    if (killed()) return false;
+    const signal = combinedSignal(ctx.signal, budget.opts.signal);
     try {
       const result = await deps.dispatch(
         { role: "developer", prompt, cwd: wt },
         {
           writeFence: directWriteFence(wt, ctx.repoRoot, ctx.issue),
           ...budget.opts,
+          ...(signal === undefined ? {} : { signal }),
           childBoundMs: tighterBound(budget.opts.childBoundMs, bound),
           extraArgs: ["--no-skills"],
         },
@@ -251,6 +216,7 @@ export async function runDirectAttempt(
   // visit has a developer's work on the tree already, so it goes straight to the finisher.
   const brief = { issue: ctx.issue, spec, worktree: wt, ...testRunner, ...issueBody, ...guard };
   if (ctx.run.resumed !== true) await child(directPrompt(brief), FIRST_CHILD_TIME_SHARE);
+  if (killed()) return fell(DIRECT_FELL_KILLED);
 
   // The finisher takes over whatever the first child left, when the clock has room for it.
   // It runs whether the first child kept a change, died or was cut: the tree as it stands is what it finishes.
@@ -258,7 +224,9 @@ export async function runDirectAttempt(
   let cut = false;
   if (childRoom() > 0) {
     saved = await handOver();
+    if (killed()) return fell(DIRECT_FELL_KILLED);
     cut = !(await child(directFinisherPrompt(brief)));
+    if (killed()) return fell(DIRECT_FELL_KILLED);
   } else trace("lean/direct: no finisher — the clock has no room for a second child");
 
   /** Fold the run's tree into one commit on `at`, with the changed-path reading the cause needs. */
@@ -267,6 +235,7 @@ export async function runDirectAttempt(
     nonTest: number,
     recordCause?: boolean,
   ): Promise<DirectFoldOutcome> {
+    if (killed()) return { report: undefined };
     const outcome = await directFold({
       exec: deps.exec,
       wt,
@@ -369,13 +338,20 @@ export async function runDirectAttempt(
   };
   // A finisher cut inside a `git stash` leaves the base, with whatever its test run wrote. One that ended
   // by itself is taken at its word: it may have moved the change to other files.
-  if (saved && cut && (await lostWork(deps.exec, wt, ctx.issue, headBefore))) await giveBack();
+  if (saved && cut) {
+    const lost = await lostWork(deps.exec, wt, ctx.issue, headBefore);
+    if (killed()) return fell(DIRECT_FELL_KILLED);
+    if (lost) await giveBack();
+  }
+  if (killed()) return fell(DIRECT_FELL_KILLED);
   let attempt = await foldAttempt();
+  if (killed()) return fell(DIRECT_FELL_KILLED);
   // The same for a finisher that emptied the tree or moved the branch off the base.
   if (saved && !attempt.report?.files.length && (await giveBack())) {
     const again = await foldAttempt();
     if (again.report?.files.length) attempt = again;
   }
+  if (killed()) return fell(DIRECT_FELL_KILLED);
   folded.cause = attempt.fellCause;
   const fold = attempt.report;
 
@@ -385,6 +361,7 @@ export async function runDirectAttempt(
   }
 
   let head = await readHead();
+  if (killed()) return fell(DIRECT_FELL_KILLED);
   if (!/^[0-9a-f]{40}$/.test(head) || head === headBefore) return fell(DIRECT_FELL_NO_HEAD);
 
   // The head's own gate, as telemetry and as the one reader of "whose red is this". It never routes and
@@ -407,7 +384,9 @@ export async function runDirectAttempt(
       };
     }
   };
+  if (killed()) return fell(DIRECT_FELL_KILLED);
   let verify = await askGate();
+  if (killed()) return fell(DIRECT_FELL_KILLED);
   trace(`lean/direct: delivered ${head.slice(0, 8)} (${verify.verdict} on its own gate)`);
 
   // ONE fix round, bought on the roster's own newly failing tests — the tests that passed at the run's
@@ -446,9 +425,11 @@ export async function runDirectAttempt(
           ...guard,
         }),
       );
+      if (killed()) break;
       // The step folds and commits the round's bytes, and never pushes them. The head is read back from git
       // rather than trusted from the report: the re-gate must be taken AT it.
       const at = (await foldAt(head, -1)).report?.files.length ? await readHead() : "";
+      if (killed()) break;
       if (at === "" || at === head) {
         trace("lean/direct: the fix round left no new commit — delivering the attempt's head");
         break;
@@ -463,8 +444,10 @@ export async function runDirectAttempt(
     }
   };
   await fixGate();
+  if (killed()) return fell(DIRECT_FELL_KILLED);
   let ticketReview: TicketReviewRecord | undefined;
-  if (deps.review !== undefined && ctx.run.notConfigured !== true) {
+  const review = deps.review;
+  if (review !== undefined && ctx.run.notConfigured !== true) {
     const reviewed = await reviewDirect({
       issue: ctx.issue,
       base: ctx.run.baseSha,
@@ -473,7 +456,10 @@ export async function runDirectAttempt(
       branch: ctx.run.branch,
       ...(deps.issueBody === undefined ? {} : { issueBody: deps.issueBody }),
       spec,
-      review: deps.review,
+      review: async (request) => {
+        if (killed()) throw new Error(DIRECT_FELL_KILLED);
+        return review(request);
+      },
       room: childRoom,
       exec: deps.exec,
       wt,
@@ -483,12 +469,14 @@ export async function runDirectAttempt(
       askGate,
       ...guard,
     });
+    rows.push(...reviewed.rows);
+    if (killed()) return fell(DIRECT_FELL_KILLED);
     const before = head;
     ({ head, verify, record: ticketReview } = reviewed);
     // The review's fix is a new head with a new gate, so a red it caused gets the same one round.
     if (head !== before) await fixGate();
-    rows.push(...reviewed.rows);
   }
+  if (killed()) return fell(DIRECT_FELL_KILLED);
   return {
     kind: "delivered",
     head,

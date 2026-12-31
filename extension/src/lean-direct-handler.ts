@@ -22,6 +22,7 @@
  * (`lean-direct-step.ts`).
  */
 import { execp } from "./exec.ts";
+import { DIRECT_FELL_KILLED, directKilled } from "./lean-direct-cancel.ts";
 import { buildDirectVerify } from "./lean-direct-fields.ts";
 import { directGateReserveMs } from "./lean-direct-gate-wall.ts";
 import { directRepairVisit, runDirectRepair } from "./lean-direct-repair.ts";
@@ -66,6 +67,9 @@ const MINUTE_MS = 60_000;
  */
 export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Promise<Outcome> {
   const { repoRoot, issue } = ctx;
+  const killed = (): boolean => directKilled(ctx.signal);
+  const killedOutcome = (): Outcome => ({ kind: "fell-through", reason: DIRECT_FELL_KILLED });
+  if (killed()) return killedOutcome();
   // The branch the run is ON, derived the way every sibling step derives it: `run.branch` is "" on a
   // fresh run, because no step before `direct` fills it.
   const branch = specifyBranch(ctx.run.branch, issue);
@@ -81,7 +85,8 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
       ctx.run,
       (m) => new Error(m),
     );
-    return runDirectRepair(ctx, deps, repair, { spec, body });
+    const repaired = await runDirectRepair(ctx, deps, repair, { spec, body });
+    return killed() ? killedOutcome() : repaired;
   }
   // The tree, put at the run's base BEFORE the attempt's starting commit is read: `headBefore` is what
   // the fold diffs against and what a delivered head must DIFFER from, so a head read off a tree nobody
@@ -89,9 +94,11 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
   // leftover reset to it, with the dependency links rebuilt. `allowAheadOfBase` is what makes a tree the
   // previous visit left on the run's branch safe to adopt rather than a directory to refuse.
   const { wt, resumed } = await provisionTree(deps, ctx, branch);
+  if (killed()) return killedOutcome();
   // The commit the attempt starts from, read before its child touches anything: a delivered head
   // must DIFFER from it, and a head read afterwards cannot say what the child changed.
   const headBefore = await headSha(deps.exec, wt);
+  if (killed()) return killedOutcome();
 
   // The contract, through the accessor every later step reads: an authored block on the issue, or
   // the derived one the record holds. An unread body or unusable contract is infrastructure — the
@@ -102,6 +109,7 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
     (m) => new Error(m),
   );
 
+  if (killed()) return killedOutcome();
   const notConfigured = isUnprepared(ctx.steps);
   const verdict = await runDirectAttempt(
     {
@@ -109,6 +117,7 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
       issue,
       exec: deps.exec,
       now: ctx.now,
+      signal: ctx.signal,
       run: {
         branch,
         baseSha: ctx.run.baseSha,
@@ -123,6 +132,12 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
     headBefore,
     spec,
   );
+  if (verdict.reason === DIRECT_FELL_KILLED || killed())
+    return {
+      kind: "fell-through",
+      reason: DIRECT_FELL_KILLED,
+      ...(verdict.dispatches === undefined ? {} : { dispatches: verdict.dispatches }),
+    };
   await closeVisit(deps.exec, wt, issue);
   // Children that could not run are the engine's crash to report, with what was spent on them.
   if (verdict.died !== undefined)

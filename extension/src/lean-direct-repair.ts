@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { DIRECT_FELL_KILLED, combinedSignal, directKilled } from "./lean-direct-cancel.ts";
 import { directFold } from "./lean-direct-fell-fold.ts";
 import { type ProofBlocking, buildDirectVerify } from "./lean-direct-fields.ts";
 import { directGateReserveMs } from "./lean-direct-gate-wall.ts";
@@ -18,7 +19,7 @@ import type { PiSpec } from "./lean/spec.ts";
 import { specifyBranch, specifyWorktreePath } from "./lean/specify-tree.ts";
 import type { Outcome, Step } from "./lean/state.ts";
 import { newestDecided } from "./lean/state.ts";
-import { dispatchUsageRow } from "./lean/step-budget.ts";
+import { type DispatchUsageRow, dispatchUsageRow } from "./lean/step-budget.ts";
 import { NO_HOOKS } from "./lean/submodule-reads.ts";
 import { fenceText } from "./lean/text-fence.ts";
 
@@ -179,8 +180,18 @@ export async function runDirectRepair(
 ): Promise<Outcome> {
   const branch = specifyBranch(ctx.run.branch, ctx.issue);
   const wt = specifyWorktreePath(ctx.repoRoot, ctx.issue);
+  let dispatches: DispatchUsageRow[] = [];
+  const killed = (): boolean => directKilled(ctx.signal);
+  const fellKilled = (): Outcome => ({
+    kind: "fell-through",
+    reason: DIRECT_FELL_KILLED,
+    ...(dispatches.length === 0 ? {} : { dispatches }),
+  });
+  if (killed()) return fellKilled();
   await assertDeliveredHead(deps, visit, branch, wt);
+  if (killed()) return fellKilled();
   const cfg = await deps.configure();
+  if (killed()) return fellKilled();
   if (cfg.attempts === true)
     throw new Error("lean direct repair: attempts mode does not take a proof-repair visit");
   const prompt = directRepairPrompt({
@@ -196,17 +207,22 @@ export async function runDirectRepair(
     ...(cfg.testRunner === undefined ? {} : { testRunner: cfg.testRunner }),
     ...(cfg.protectedPaths === undefined ? {} : { protectedPaths: cfg.protectedPaths }),
   });
+  if (killed()) return fellKilled();
   const budget = deps.arm(cfg.buildRow);
+  if (killed()) return fellKilled();
+  const signal = combinedSignal(ctx.signal, budget.opts.signal);
   const result = await deps.dispatch(
     { role: "developer", prompt, cwd: wt },
     {
       writeFence: directWriteFence(wt, ctx.repoRoot, ctx.issue),
       ...budget.opts,
+      ...(signal === undefined ? {} : { signal }),
       extraArgs: ["--no-skills"],
     },
   );
   budget.fired(result);
-  const dispatches = [dispatchUsageRow(result)];
+  dispatches = [dispatchUsageRow(result)];
+  if (killed()) return fellKilled();
   const folded = await directFold({
     exec: deps.exec,
     wt,
@@ -219,6 +235,7 @@ export async function runDirectRepair(
     ...(cfg.protectedPaths === undefined ? {} : { protectedPaths: cfg.protectedPaths }),
     nonTestFilesChanged: -1,
   });
+  if (killed()) return fellKilled();
   const earlier = visit.direct.outcome;
   const takenBack = buildDirectTakenBack(folded.protectedReverted ?? []);
   const carried = {
@@ -243,6 +260,7 @@ export async function runDirectRepair(
       ...(takenBack === undefined ? {} : { directTakenBack: takenBack }),
       ...carried,
     };
+  if (killed()) return fellKilled();
   let verify: DirectVerify;
   try {
     verify = await directVerifyOutcome(
@@ -266,6 +284,7 @@ export async function runDirectRepair(
       reason: `direct verify (telemetry only): the gate could not run (${(err as Error).message})`,
     };
   }
+  if (killed()) return fellKilled();
   return {
     kind: "delivered",
     reason: `direct proof repair delivered ${head.slice(0, 12)} — ${verify.verdict} on its own gate`,

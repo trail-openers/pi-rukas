@@ -61,7 +61,10 @@ interface Visit {
   dispatches: number;
   cwds: string[];
   prompts: string[];
+  dispatchSignals: Array<AbortSignal | undefined>;
   cleanAtDispatch: boolean;
+  /** Git calls made after the first child answered; a killed visit must make none. */
+  execAfterKill: number;
   /** What the finisher found in the tree when it was dispatched: the first child's work, uncommitted. */
   finisherSaw?: { status: string; diffHead: string };
   /** A program the first child planted ran in the parent's git calls between the two children. */
@@ -81,7 +84,7 @@ async function visit(
   repoRoot: string,
   baseSha: string,
   script: Script,
-  opts: { buildAttempts?: number } = {},
+  opts: { buildAttempts?: number; signal?: AbortSignal; killOnFirst?: () => void } = {},
 ): Promise<Visit> {
   const branch = specifyBranch("", ISSUE);
   const own = await ensureSpecifyWorktreeWithProvision(execp, {
@@ -97,7 +100,9 @@ async function visit(
     dispatches: 0,
     cwds: [],
     prompts: [],
+    dispatchSignals: [],
     cleanAtDispatch: true,
+    execAfterKill: 0,
   };
   const parsed = parsePiSpec(
     renderPiSpec({
@@ -108,13 +113,17 @@ async function visit(
   );
   if (!parsed.ok) throw new Error(`spec did not parse: ${parsed.reason}`);
   const deps: DirectStepDeps = {
-    exec: (cmd, o) => execp(cmd, o ?? {}),
+    exec: (cmd, o) => {
+      if (record.dispatches > 0) record.execAfterKill++;
+      return execp(cmd, o ?? {});
+    },
     ensureTree: (o) => ensureSpecifyWorktreeWithProvision(execp, o),
     configure: async () => ({ verify: {} }),
     arm: () => ({ opts: {}, fired: () => undefined }),
-    dispatch: async (spec: DispatchSpec) => {
+    dispatch: async (spec: DispatchSpec, dispatchOpts) => {
       const finisher = record.dispatches === 1;
       record.dispatches++;
+      record.dispatchSignals.push(dispatchOpts.signal);
       record.cwds.push(spec.cwd ?? "");
       record.prompts.push(spec.prompt);
       const cwd = spec.cwd ?? "";
@@ -149,6 +158,7 @@ async function visit(
       }
       for (const argv of child.git ?? []) spawnGit(cwd, ...argv);
       if (child.throws === true) throw new Error("the child died");
+      if (!finisher) opts.killOnFirst?.();
       return answer(true);
     },
     buildAttempts: opts.buildAttempts ?? 1,
@@ -160,6 +170,7 @@ async function visit(
       issue: ISSUE,
       exec: deps.exec,
       now: () => NOW,
+      ...(opts.signal === undefined ? {} : { signal: opts.signal }),
       run: { branch, baseSha, deadlineMs: undefined, notConfigured: true },
     },
     deps,
@@ -419,6 +430,33 @@ await withEnv(onGitEnv(), async () => {
         v.kind === "fell-through" && v.died === "the child died",
         `(9) two dead children are an error (${v.kind}, ${String(v.died)})`,
       );
+    } finally {
+      repo.dispose();
+    }
+  }
+
+  // (10) A kill after the first child answers stops the finisher and every later fold.
+  {
+    const repo = originRepo({ files: { "src/a.ts": "export const a = 1;\n" } });
+    try {
+      const base = spawnGit(repo.repoRoot, "rev-parse", "HEAD");
+      const controller = new AbortController();
+      const v = await visit(
+        repo.repoRoot,
+        base,
+        {
+          first: { writes: { "src/first.ts": "export const first = 1;\n" } },
+          finisher: { writes: { "src/second.ts": "export const second = 1;\n" } },
+        },
+        { signal: controller.signal, killOnFirst: () => controller.abort() },
+      );
+      check(v.dispatches === 1, `(10) a killed visit dispatches only the first child (${v.dispatches})`);
+      check(
+        v.dispatchSignals[0] === controller.signal,
+        "(10) the first child receives the run's kill signal",
+      );
+      check(v.execAfterKill === 0, `(10) a killed visit makes no handover or fold git calls (${v.execAfterKill})`);
+      check(v.kind === "fell-through" && v.head === undefined, `(10) a killed visit does not deliver a fold (${v.kind})`);
     } finally {
       repo.dispose();
     }
