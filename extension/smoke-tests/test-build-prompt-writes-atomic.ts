@@ -10,7 +10,7 @@
  * fix is in the writer: assemble into `<agent>.md.tmp-<pid>` beside the target
  * and `mv -f` onto it as the sole publish step.
  *
- * Three arms, all run against a PROMPTS_DIR this test owns and a copied module
+ * Four arms, all run against a PROMPTS_DIR this test owns and a copied module
  * tree, so none disturbs the checkout's real dist/ or its sources:
  *
  * 1. **No gap.** Seed every agent prompt, run build.sh in the background while
@@ -35,6 +35,9 @@
  *    specialist, after the others published. Nothing may be left in the output
  *    dir or in the copied `agents-base/`, and the prompts already published stay
  *    byte-identical.
+ * 4. **A successful rebuild prunes retired prompts.** Build once to establish
+ *    the live set, seed a stale prompt, rebuild, and require the stale file to
+ *    disappear while every live prompt stays byte-identical.
  */
 
 import { spawn } from "node:child_process";
@@ -171,13 +174,16 @@ try {
     const pre = await runBuild(base, prompts, path.join(scratch, "arm2-pre.log"));
     assert(pre.code === 0, `arm 2: pre-abort build exited 0`);
     const publishedDir = path.join(prompts, "standard");
+    // A stale prompt must survive an abort too: pruning is post-publish only.
+    const stale = path.join(publishedDir, "retired-agent.md");
+    writeFileSync(stale, "retired\n");
     const before = new Map(
       readdirSync(publishedDir).map((f) => [
         f,
         readFileSync(path.join(publishedDir, f), "utf8"),
       ]),
     );
-    assert(before.size === AGENTS.length, `arm 2: ${AGENTS.length} prompts published`);
+    assert(before.size === AGENTS.length + 1, `arm 2: ${AGENTS.length} prompts plus one stale seed`);
 
     // Break the build the way a missing module does, and break it MID-LOOP:
     // the module the loop dies on is referenced by the last-built manifest only,
@@ -218,7 +224,7 @@ try {
     const unchanged =
       after.length === before.size &&
       after.every((f) => before.get(f) === readFileSync(path.join(publishedDir, f), "utf8"));
-    assert(unchanged, "arm 2: an aborted build leaves every published prompt byte-identical");
+    assert(unchanged, "arm 2: an aborted build leaves every prompt and the stale seed byte-identical");
   }
 
   // --- Arm 3: an abort INSIDE the capabilities writer leaves nothing. -------
@@ -292,6 +298,38 @@ try {
       after.length === before.size &&
         after.every((f) => before.get(f) === readFileSync(path.join(publishedDir, f), "utf8")),
       "arm 3: a capabilities abort leaves every previously published prompt byte-identical",
+    );
+  }
+
+  // --- Arm 4: a successful rebuild removes only retired prompts. -----------
+  {
+    const base = path.join(scratch, "tree-prune");
+    const prompts = path.join(scratch, "prune");
+    copyTree(base);
+    mkdirSync(path.join(prompts, "standard"), { recursive: true });
+
+    const seed = await runBuild(base, prompts, path.join(scratch, "arm4-seed.log"));
+    assert(seed.code === 0, "arm 4: seed build exited 0");
+    const publishedDir = path.join(prompts, "standard");
+    const before = new Map(
+      readdirSync(publishedDir).map((f) => [
+        f,
+        readFileSync(path.join(publishedDir, f), "utf8"),
+      ]),
+    );
+    assert(before.size === AGENTS.length, `arm 4: ${AGENTS.length} prompts published`);
+
+    const stale = path.join(publishedDir, "retired-agent.md");
+    writeFileSync(stale, "retired\n");
+    const rebuilt = await runBuild(base, prompts, path.join(scratch, "arm4-rebuild.log"));
+    assert(rebuilt.code === 0, "arm 4: rebuild exited 0");
+    assert(!existsSync(stale), "arm 4: the stale prompt was pruned");
+
+    const after = readdirSync(publishedDir);
+    assert(
+      after.length === before.size &&
+        after.every((f) => before.get(f) === readFileSync(path.join(publishedDir, f), "utf8")),
+      `arm 4: exactly the ${AGENTS.length} live prompts remain, byte-identical`,
     );
   }
 } finally {
