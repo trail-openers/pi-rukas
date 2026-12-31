@@ -38,6 +38,9 @@ export function publishArgv(argv: readonly string[]): string[] {
  * Every simple command of `command`, wrapper-stripped and prefix-skipped — the
  * one word list every publish reader and every publish target read walks.
  *
+ * With `preserveRedirectQuotes`, quoted redirect-shaped words retain their
+ * quotes for the push reader's literal-versus-redirect decision.
+ *
  * The `env -S STRING` form is re-split here rather than passed through: its
  * payload is itself a command line, so it is split as one and words after it
  * become quoted operands of that line (the same reading the memory write guard
@@ -46,16 +49,18 @@ export function publishArgv(argv: readonly string[]): string[] {
  * misread as a publish — the conservative side, which is the only side a guard
  * may take.
  */
-export function publishCommandLines(command: string): string[][] {
+export function publishCommandLines(command: string, preserveRedirectQuotes = false): string[][] {
   const lines: string[][] = [];
-  for (const words of simpleCommands(command)) {
+  for (const words of simpleCommands(command, preserveRedirectQuotes)) {
     const { argv, split } = unwrap(words);
     if (split === undefined) {
       lines.push(argv.slice(commandPrefixLength(argv)));
       continue;
     }
     const [payload = "", ...tail] = split;
-    lines.push(...publishCommandLines([payload, ...tail.map(quoteWord)].join(" ")));
+    lines.push(
+      ...publishCommandLines([payload, ...tail.map(quoteWord)].join(" "), preserveRedirectQuotes),
+    );
   }
   return lines;
 }

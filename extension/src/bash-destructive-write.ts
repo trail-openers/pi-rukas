@@ -105,9 +105,10 @@ function isRedirectAmp(src: string, i: number): boolean {
   return backslashes % 2 === 0;
 }
 
+const SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh"]);
+
 /** Shell-quote one word, so it re-tokenises as the same word. */
 const quoteWord = (w: string): string => `'${w.replace(/'/g, "'\\''")}'`;
-const SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh"]);
 
 /**
  * Split a command into simple commands, each a list of unquoted words. Quotes
@@ -115,19 +116,32 @@ const SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh"]);
  * `$(…)` and backticks are command substitutions: each opens a new command,
  * quoting restarts inside it (a `"` before it does not carry in), and the
  * closing `)` or backtick restores the quoting the substitution interrupted,
- * inside double quotes too, because a substitution there still runs.
+ * inside double quotes too, because a substitution there still runs. With
+ * `preserveRedirectQuotes`, quoted redirect-shaped words keep their quotes so
+ * push readers can distinguish them from actual redirects.
  */
-export function simpleCommands(src: string): string[][] {
+export function simpleCommands(src: string, preserveRedirectQuotes = false): string[][] {
   const cmds: string[][] = [];
   let words: string[] = [];
   let word = "";
   let inWord = false;
+  let quoted: boolean[] = [];
   let quote: '"' | "'" | null = null;
   // Open substitutions: the quoting to restore and the character that closes it.
   const subst: Array<{ restore: '"' | null; closer: ")" | "`" }> = [];
+  const append = (ch: string, isQuoted: boolean): void => {
+    word += ch;
+    if (preserveRedirectQuotes) quoted.push(isQuoted);
+  };
   const endWord = (): void => {
-    if (inWord) words.push(word);
+    if (inWord) {
+      const angle = word.search(/[<>]/);
+      const quotedRedirect =
+        preserveRedirectQuotes && REDIRECT.test(word) && angle >= 0 && quoted[angle] === true;
+      words.push(quotedRedirect ? quoteWord(word) : word);
+    }
     word = "";
+    quoted = [];
     inWord = false;
   };
   const endCmd = (): void => {
@@ -139,7 +153,7 @@ export function simpleCommands(src: string): string[][] {
     const ch = src[i] ?? "";
     if (quote === "'") {
       if (ch === "'") quote = null;
-      else word += ch;
+      else append(ch, true);
       continue;
     }
     const top = subst[subst.length - 1];
@@ -161,8 +175,8 @@ export function simpleCommands(src: string): string[][] {
     if (quote === '"') {
       if (ch === '"') quote = null;
       else if (ch === "\\" && src[i + 1] === "\n") i++;
-      else if (ch === "\\" && i + 1 < src.length) word += src[++i] ?? "";
-      else word += ch;
+      else if (ch === "\\" && i + 1 < src.length) append(src[++i] ?? "", true);
+      else append(ch, true);
       continue;
     }
     if (ch === "'" || ch === '"') {
@@ -176,7 +190,7 @@ export function simpleCommands(src: string): string[][] {
       continue;
     }
     if (ch === "\\" && i + 1 < src.length) {
-      word += src[++i] ?? "";
+      append(src[++i] ?? "", true);
       inWord = true;
       continue;
     }
@@ -194,7 +208,7 @@ export function simpleCommands(src: string): string[][] {
       endWord();
       continue;
     }
-    word += ch;
+    append(ch, false);
     inWord = true;
   }
   endCmd();
@@ -211,6 +225,47 @@ function isTextFlag(w: string): boolean {
 export interface Unwrapped {
   argv: string[];
   split?: string[];
+}
+
+/** Decode a quoted redirect-shaped word, or undefined for an ordinary word. */
+function quotedRedirectWord(word: string): string | undefined {
+  const quote = word[0];
+  if ((quote !== "'" && quote !== '"') || !word.endsWith(quote)) return undefined;
+  const decoded = simpleCommands(word)[0]?.[0] ?? "";
+  return REDIRECT.test(decoded) ? decoded : undefined;
+}
+
+/**
+ * Remove shell redirect words and, for a separate operator, their target.
+ * Attached targets stay in the operator word; `2> file` consumes both words.
+ * Quoted redirect-shaped words are literals; optionally decode them after the
+ * redirect decision so a second push-reader pass cannot discard them.
+ */
+export function withoutRedirects(words: readonly string[], unquoteLiterals = false): string[] {
+  const rest: string[] = [];
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i] ?? "";
+    const literal = unquoteLiterals ? quotedRedirectWord(w) : undefined;
+    if (literal !== undefined) rest.push(literal);
+    else if (!REDIRECT.test(w)) {
+      if (w !== "") rest.push(w);
+    } else if (REDIRECT_OPERATOR_ONLY.test(w)) {
+      i++;
+    }
+  }
+  return rest;
+}
+
+/**
+ * Arrays returned by splitPushWords have already had redirects removed. Identity
+ * preserves the distinction between a quoted literal and an actual redirect.
+ */
+const normalizedPushWords = new WeakSet<readonly string[]>();
+export function markPushWordsNormalized(words: readonly string[]): void {
+  normalizedPushWords.add(words);
+}
+export function pushWordsAreNormalized(words: readonly string[]): boolean {
+  return normalizedPushWords.has(words);
 }
 
 /** Drop leading redirections (and their targets), which may sit before the command name. */
