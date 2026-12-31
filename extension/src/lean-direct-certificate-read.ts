@@ -7,6 +7,7 @@ import {
 import { leanDirectCertifyEnabled } from "./lean-direct-certify-switch.ts";
 import {
   type DirectVerifyRecord,
+  PROOF_BLOCKING_MAX,
   buildDirectVerify,
   buildTicketReview,
   directVerifyProblem,
@@ -28,7 +29,6 @@ import { certifiedHead } from "./lean-direct-land.ts";
  * that fails is a fact nobody has; a gathering that fails leaves the outcome as it was, without a
  * certificate. A review that THROWS has none either, as a run killed inside it has none.
  */
-import { earlierBlocking } from "./lean-direct-proof-recheck.ts";
 import { proofBlockingRows } from "./lean-direct-proof-record.ts";
 import type { ProofFinding, ProofVerdict } from "./lean-direct-proof-review-checks.ts";
 import { directProofReview } from "./lean-direct-proof-review.ts";
@@ -132,12 +132,11 @@ export async function certifiedReview(ctx: HandlerCtx, deps: ReviewDeps): Promis
   const causes = directCertificate.causes;
   const blocking =
     leanDirectLandEnabled() && isRepairable(causes) ? blockingOf(facts.judged ?? []) : [];
-  const earlier = earlierBlocking(ctx.steps);
-  const rows = proofBlockingRows(blocking, facts.checks ?? new Map()).map(
-    (r) =>
-      earlier.find((e) => e.check === r.check && e.command === r.command && e.claim === r.claim) ??
-      r,
-  );
+  // More than the record holds is not repaired: the next review could not ask about the rest again.
+  const rows =
+    blocking.length > PROOF_BLOCKING_MAX
+      ? []
+      : proofBlockingRows(blocking, facts.checks ?? new Map());
   const out: Outcome = {
     ...proof,
     directCertificate,

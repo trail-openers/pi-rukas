@@ -15,6 +15,7 @@ import path from "node:path";
 import { blockingOf } from "../src/lean-direct-certificate-read.ts";
 import type { ProofFinding, ProofVerdict } from "../src/lean-direct-proof-review-checks.ts";
 import { earlierBlocking } from "../src/lean-direct-proof-recheck.ts";
+import { proofBlockingRows } from "../src/lean-direct-proof-record.ts";
 import { layChecks } from "../src/lean-direct-proof-review-tree.ts";
 import { put } from "./lib/lean-build-fixture.ts";
 import {
@@ -102,14 +103,16 @@ const again = (check: string, checkText: string) =>
     },
   );
 {
-  const [red, broken, tracked, green] = await Promise.all([
+  const [red, broken, tracked, empty, green] = await Promise.all([
     again("proof-checks/a.sh", REGRESSION_CHECK),
     again("proof-checks/a.sh", "exit 127\n"),
     // The repair committed its own version at the check's path: the bytes that proved the fault decide.
     again("a.ts", REGRESSION_CHECK.replace("a.ts", "gone.ts")),
+    // Nothing was kept of the check: an empty file would exit 0 and prove nothing.
+    again("proof-checks/a.sh", ""),
     again("proof-checks/a.sh", "test -f feature.ts\n"),
   ]);
-  for (const [name, r] of Object.entries({ red, broken, tracked }))
+  for (const [name, r] of Object.entries({ red, broken, tracked, empty }))
     assert(
       r.outcome?.reason?.includes("findings=1 proven=1") === true &&
         r.outcome.reason.includes("an earlier fault") &&
@@ -122,8 +125,8 @@ const again = (check: string, checkText: string) =>
   );
 }
 
-// (R) a third review runs the checks of BOTH earlier ones. A finding the second review held again has a
-// row without its check's text, since only the first review read the file: the first row's text decides.
+// (R) a third review runs the checks of BOTH earlier ones. A finding held twice keeps the text that proved
+// it, also when the newer reviewer wrote another check at the same path.
 {
   const b = (check: string, checkText: string) => ({
     severity: "HIGH" as const,
@@ -139,17 +142,16 @@ const again = (check: string, checkText: string) =>
     outcome: { kind: "done", proofBlocking },
   });
   const first = b("proof-checks/a.sh", REGRESSION_CHECK);
-  const steps = [
-    review("7:review:0", [first]),
-    review("7:review:1", [{ ...first, checkText: "" }, b("proof-checks/ok.sh", "exit 0\n")]),
-  ];
+  const kept = proofBlockingRows([first], new Map([[first.check, Buffer.from("exit 0\n")]]));
   assert(
-    JSON.stringify(earlierBlocking(steps).map((x) => [x.check, x.checkText])) ===
-      JSON.stringify([
-        ["proof-checks/a.sh", REGRESSION_CHECK],
-        ["proof-checks/ok.sh", "exit 0\n"],
-      ]),
-    "(R) every earlier finding is taken once, with the text that proved it",
+    kept[0]?.checkText === REGRESSION_CHECK,
+    `(R) a finding held again keeps its own check's text (${String(kept[0]?.checkText)})`,
+  );
+  const other = b("proof-checks/a.sh", "exit 0\n");
+  const steps = [review("7:review:0", [first]), review("7:review:1", [...kept, other])];
+  assert(
+    JSON.stringify(earlierBlocking(steps)) === JSON.stringify([first, other]),
+    "(R) every earlier finding is taken once, and two checks at one path are two findings",
   );
   const r = await direct(
     reviewer({}, "REVIEW: DONE"),

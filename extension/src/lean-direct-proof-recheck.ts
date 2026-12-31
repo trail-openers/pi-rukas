@@ -20,17 +20,10 @@ import type { ReviewDeps } from "./lean/review-args.ts";
 import { ReviewInfraError } from "./lean/review-errors.ts";
 import type { Step } from "./lean/state.ts";
 
-/**
- * Every finding an earlier review of this run held a head over, each once and in the bytes that proved
- * it first: a later review that held one again never read the check's file, so its row has no text.
- */
+/** Every finding an earlier review of this run held a head over, each once. */
 export function earlierBlocking(steps: readonly Step[]): ProofBlocking[] {
-  const rows = new Map<string, ProofBlocking>();
-  for (const row of steps.flatMap((s) => s.outcome?.proofBlocking ?? [])) {
-    const key = JSON.stringify([row.check, row.command, row.claim]);
-    if (!rows.has(key)) rows.set(key, row);
-  }
-  return [...rows.values()];
+  const rows = steps.flatMap((s) => s.outcome?.proofBlocking ?? []);
+  return [...new Map(rows.map((row) => [JSON.stringify(row), row])).values()];
 }
 
 /** The earlier findings that still hold at `head`; the scratch tree is left clean at `head`. */
@@ -41,12 +34,14 @@ export async function stillHeld(
 ): Promise<Judged[]> {
   const rows = earlierBlocking(steps);
   const held: Judged[] = [];
-  for (const { checkText, ...row } of rows) {
-    const finding: ProofFinding = row;
+  for (const row of rows) {
+    const { checkText } = row;
+    const finding: ProofFinding = { ...row };
     const checks = new Map([[row.check, Buffer.from(checkText)]]);
     let passed = 0;
-    let why = "its check was too long to keep";
-    while (checkText.length < PROOF_CHECK_TEXT_MAX && passed < PROOF_RUNS) {
+    let why = "its check was not kept whole";
+    const whole = checkText !== "" && checkText.length < PROOF_CHECK_TEXT_MAX;
+    while (whole && passed < PROOF_RUNS) {
       const runs: ProofRunRecord[] = [];
       if (!(await layChecks(deps, o.repoRoot, o.scratch, o.head, checks))) {
         why = "its check could not be laid";

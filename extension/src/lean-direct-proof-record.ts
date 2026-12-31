@@ -147,8 +147,7 @@ export function proofBlockingRows(
   checks: ReadonlyMap<string, Buffer>,
 ): ProofBlocking[] {
   return findings.slice(0, PROOF_BLOCKING_MAX).map((f) => {
-    const bytes = checks.get(f.check);
-    const text = bytes === undefined ? "" : bytes.toString("utf8");
+    const text = f.checkText ?? checks.get(f.check)?.toString("utf8") ?? "";
     return {
       severity: f.severity as ProofBlocking["severity"],
       claim: redactSecrets(f.claim).text,
