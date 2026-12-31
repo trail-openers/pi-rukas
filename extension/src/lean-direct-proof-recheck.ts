@@ -17,6 +17,7 @@ import {
 import { layChecks } from "./lean-direct-proof-review-tree.ts";
 import type { Judged } from "./lean-direct-proof-telemetry.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
+import { ReviewInfraError } from "./lean/review-errors.ts";
 import { type Step, newestDecided } from "./lean/state.ts";
 
 /** The earlier findings that still hold at `head`; the scratch tree is left clean at `head`. */
@@ -45,6 +46,7 @@ export async function stillHeld(
     if (passed < PROOF_RUNS)
       held.push({ finding, verdict: { proven: true, why: `not repaired: ${why}` } });
   }
-  if (rows.length > 0) await layChecks(deps, o.repoRoot, o.scratch, o.head, new Map());
+  if (rows.length > 0 && !(await layChecks(deps, o.repoRoot, o.scratch, o.head, new Map())))
+    throw new ReviewInfraError(`could not reset the scratch tree to ${o.head}`);
   return held;
 }

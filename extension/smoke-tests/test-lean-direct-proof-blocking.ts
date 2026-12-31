@@ -8,10 +8,13 @@
  *  - (X8, X19) an unproven finding and any MEDIUM or LOW never block;
  */
 
+import { lstatSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { blockingOf } from "../src/lean-direct-certificate-read.ts";
 import type { ProofFinding, ProofVerdict } from "../src/lean-direct-proof-review-checks.ts";
+import { layChecks } from "../src/lean-direct-proof-review-tree.ts";
 import { put } from "./lib/lean-build-fixture.ts";
 import {
   ADD,
@@ -30,7 +33,7 @@ import {
   reviewer,
 } from "./lib/lean-direct-proof-fixture.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
-import { cleanupRoots } from "./lib/lean-review-fixtures.ts";
+import { cleanupRoots, depsWith, git, makeRepo } from "./lib/lean-review-fixtures.ts";
 
 const { assert, failures } = makeAssert();
 const deps = { fetchIssueBody: async () => ISSUE };
@@ -116,6 +119,34 @@ const again = (check: string, checkText: string) =>
     green.outcome?.reason?.includes("findings=0 proven=0") === true,
     `(R) an earlier fault whose check passes is settled (${green.outcome?.reason ?? green.threw})`,
   );
+}
+
+// (R) a link the repaired head holds at the check's path is replaced, never written through.
+{
+  const dir = mkdtempSync(path.join(tmpdir(), "proof-link-"));
+  const target = path.join(dir, "outside");
+  writeFileSync(target, "untouched");
+  const r = makeRepo();
+  git(r.repoRoot, "worktree", "add", "-q", "--detach", path.join(dir, "seed"));
+  symlinkSync(target, path.join(dir, "seed", "chk.sh"));
+  git(path.join(dir, "seed"), "add", "-A");
+  git(path.join(dir, "seed"), "commit", "-qm", "test: a link");
+  const head = git(path.join(dir, "seed"), "rev-parse", "HEAD");
+  const wt = path.join(r.repoRoot, ".worktrees", "scratch");
+  const laid = await layChecks(
+    depsWith({}),
+    r.repoRoot,
+    wt,
+    head,
+    new Map([["chk.sh", Buffer.from("exit 1\n")]]),
+  );
+  assert(
+    laid &&
+      readFileSync(target, "utf8") === "untouched" &&
+      !lstatSync(path.join(wt, "chk.sh")).isSymbolicLink(),
+    "(R) a check is never written through a link the head holds",
+  );
+  rmSync(dir, { recursive: true, force: true });
 }
 
 // (X8, X19) what blocks, answered by the function the certificate counts with. A HIGH or CRITICAL blocks
