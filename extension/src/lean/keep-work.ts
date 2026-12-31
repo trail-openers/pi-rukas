@@ -7,7 +7,7 @@
  * whatever a finished run left on the tree.
  */
 import type { ExecFn } from "../worktree.ts";
-import { fields, must } from "./build-git.ts";
+import { changedSet, fields, must } from "./build-git.ts";
 import { SpecifyResetError, gitQuiet } from "./specify-reset.ts";
 
 const refOf = (issue: number): string => `refs/pi-rukas/lean-keep/lean-${String(issue)}`;
@@ -44,23 +44,33 @@ export async function saveWork(exec: ExecFn, wt: string, issue: number, base: st
 }
 
 /** Is every path of the saved work back at its base state on the tree? Then whoever was cut last lost it.
- * Only tracked/index changes count: `saveWork` stages the saved files, while a test run can recreate
- * an untracked file after a stash took that work away.
+ * An untracked recreation counts only for the sole saved path: with other saved paths it may be the
+ * stray file that must not hide lost source work.
  */
 export async function lostWork(exec: ExecFn, wt: string, issue: number, base: string) {
   if ((await visitOf(exec, wt, issue, base)) !== "saved") return false;
   const saved = fields(
     (await read(exec, wt, ["diff", "--no-renames", "--name-only", "-z", base, refOf(issue)])) ?? "",
   );
-  const now = new Set(
-    fields(
-      await must(
-        exec,
-        wt,
-        ["diff", "--no-renames", "--name-only", "-z", base],
-        "read the tracked changes against the head",
-      ),
+  const added = fields(
+    await must(
+      exec,
+      wt,
+      ["diff", "--no-renames", "--name-only", "--diff-filter=A", "-z", base, refOf(issue)],
+      "read the added paths in the saved work",
     ),
+  );
+  const now = new Set(
+    saved.length === 1 && added.length === 1
+      ? await changedSet(exec, wt, base)
+      : fields(
+          await must(
+            exec,
+            wt,
+            ["diff", "--no-renames", "--name-only", "-z", base],
+            "read the tracked changes against the head",
+          ),
+        ),
   );
   return saved.length > 0 && !saved.some((p) => now.has(p));
 }
