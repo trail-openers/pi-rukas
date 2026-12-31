@@ -146,11 +146,20 @@ const HEADING_RE = new RegExp(
   "i",
 );
 
-/** A bold heading with its colon inside the closing wrapper leaves a wrapper in the residual. */
-const WRAPPED_COLON_HEADING_RE = new RegExp(
-  `^[#=*\`-]+\\s*${KEYWORD_SOURCE}(?:\\s*\\([^)]*\\))?\\s*[:：]\\s*[#=*\`]+`,
+/**
+ * A bold heading can leave its closing `**` in the colon residual. Only that
+ * exact closing run is a wrapper; every other leading character is criterion
+ * content.
+ */
+const BOLD_HEADING_RE = new RegExp(
+  `^\\*\\*\\s*${KEYWORD_SOURCE}(?:\\s*\\([^)]*\\))?\\s*(?:\\*\\*\\s*)?[:：]\\s*(?<closing>\\*+)`,
   "i",
 );
+
+function wrappedResidualWrapper(line: string): string | undefined {
+  const closing = line.match(BOLD_HEADING_RE)?.groups?.closing;
+  return closing === "**" ? closing : undefined;
+}
 
 const ACCEPTANCE_KEYWORD_RE = /(\bACCEPTANCE[\s-]*CRITERIA\b|\bDONE[\s-]*WHEN\b|\bACCEPTANCE\b)/i;
 
@@ -273,6 +282,12 @@ export function parseOperatorDirectivesWithLines(
     if (m) {
       const channel = channelFor(m[1] ?? "");
       const rest = (m[2] ?? "").trim();
+      const splitResidual = channel === "acceptanceCriteria" || channel === "operatorOutcomes";
+      const residualWrapper = splitResidual ? wrappedResidualWrapper(line) : undefined;
+      const walkResidual =
+        residualWrapper && rest.startsWith(residualWrapper)
+          ? rest.slice(residualWrapper.length).trim()
+          : rest;
       // ONE walk answers both questions the loop asks about a block (#1855): what
       // it contains, and — for an OUTCOME heading — whether it contains ANY item
       // at all. `walkBlock` applies the loop's own per-block rules (`stepLine`
@@ -290,12 +305,10 @@ export function parseOperatorDirectivesWithLines(
       // the first of them (#858) and the walk reports it here rather than
       // deciding it, since the branch that owns that line is in this file.
       const demotedBlanks: number[] = [];
-      const splitResidual = channel === "acceptanceCriteria" || channel === "operatorOutcomes";
-      const walk = walkBlock(lines, i, rest, {
+      const walk = walkBlock(lines, i, walkResidual, {
         fenceClosed,
         demotedBlanks,
         splitResidual,
-        stripResidualWrapper: splitResidual && WRAPPED_COLON_HEADING_RE.test(line),
       });
       const hasItem = walk.items.some((item: string) => item.length > 0);
       const outcomeDemoted = channel === "operatorOutcomes" && !hasItem;

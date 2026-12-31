@@ -141,13 +141,12 @@ function itemCandidate(text: string): boolean {
 }
 
 /** Turn a heading residual into items; only acceptance-authority channels split it. */
-function residualItems(residual: string, split: boolean, stripWrapper: boolean): string[] {
+function residualItems(residual: string, split: boolean): string[] {
   if (!split) return itemCandidate(residual) ? [residual] : [];
   const parts = residual.trim().split(";");
   const items: string[] = [];
   for (let i = 0; i < parts.length; i++) {
-    let part = (parts[i] ?? "").trim();
-    if (i === 0 && stripWrapper) part = part.replace(/^[#=*`]+\s*/, "").trim();
+    const part = (parts[i] ?? "").trim();
     if (itemCandidate(part)) items.push(part);
   }
   return items;
@@ -226,8 +225,6 @@ export function walkBlock(
     fenceClosed: boolean;
     /** Split semicolon-separated residuals for acceptance-authority channels. */
     splitResidual?: boolean;
-    /** Remove a heading wrapper left in the first residual part. */
-    stripResidualWrapper?: boolean;
     /** Sink for the one blank the loop's blank branch keeps on a demotion (see
      *  the blank-run branch below). The caller that owns that branch passes an
      *  array it will fold into its own consumed set; the gate passes none. */
@@ -245,11 +242,7 @@ export function walkBlock(
   if (opts.fenceClosed) return { consumed, items: [], nextIndex: headingIndex + 1 };
   // The caller has already judged the WHOLE residual as a fence. Split only
   // after that decision, so `END` closes while `a; END` does not.
-  const items = residualItems(
-    residual,
-    opts.splitResidual === true,
-    opts.stripResidualWrapper === true,
-  );
+  const items = residualItems(residual, opts.splitResidual === true);
   let i = headingIndex + 1;
   while (i < lines.length) {
     // A HEADING_RE keyword ENDS this block: the loop leaves the block open only

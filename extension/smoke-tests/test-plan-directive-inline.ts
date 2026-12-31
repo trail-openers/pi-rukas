@@ -77,6 +77,21 @@ items(
   ["**a**", "b"],
   "criterion asterisks are preserved",
 );
+items(
+  parseOperatorDirectives("## ACCEPTANCE CRITERIA: #1 fix; b").acceptanceCriteria,
+  ["#1 fix", "b"],
+  "heading marks do not become criterion content",
+);
+items(
+  parseOperatorDirectives("## ACCEPTANCE CRITERIA: **a**; b").acceptanceCriteria,
+  ["**a**", "b"],
+  "a prefixed heading preserves criterion asterisks",
+);
+items(
+  parseOperatorDirectives("**ACCEPTANCE CRITERIA**:** a; b").acceptanceCriteria,
+  ["a", "b"],
+  "bold heading with wrappers on both sides of the colon",
+);
 
 // The whole residual is judged as a fence before its parts are filtered.
 items(
