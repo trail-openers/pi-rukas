@@ -74,7 +74,7 @@ const { assert, failures } = makeAssert();
       !String(identical.verify.reason).includes("a different command"),
     `(identical) (${String(identical.reloaded.fullSatisfiedBy)}: ${String(identical.verify.reason)})`,
   );
-  const placed = "pytest -q --junitxml={report} {dir}";
+  const placed = "pytest -q --junitxml {report} {dir}";
   const written = await gate({}, { verify: { roster: placed, full: placed } });
   assert(
     written.reloaded.fullSatisfiedBy === "identical",
