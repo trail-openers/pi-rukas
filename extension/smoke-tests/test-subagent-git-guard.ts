@@ -158,7 +158,7 @@ for (const cmd of [
   // moved the whole assembly into spawn-child-env.ts (spawn.ts sits at the size
   // cap), so the canary pins both halves: the inherited env is copied first, and
   // the builder assigns GIT_* after calling it.
-  const spreadIdx = src.indexOf("childBaseEnv(role, plan.forge)");
+  const spreadIdx = src.indexOf("childBaseEnv(role, plan.forge");
   const gitEditorIdx = src.indexOf('GIT_EDITOR = "true"');
   const envHelper = readFileSync(path.join(SRC, "child-forge-env.ts"), "utf8");
   assert(

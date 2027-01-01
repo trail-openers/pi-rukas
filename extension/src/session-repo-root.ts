@@ -19,3 +19,8 @@ export function runWithSessionRepoRoot<T>(repoRoot: string, work: () => T): T {
 export function currentSessionRepoRoot(): string | undefined {
   return storage.getStore();
 }
+
+/** Resolve the parent root for a spawn without confusing it with the child cwd. */
+export function spawnRepoRoot(opts: { sessionRepoRoot?: string }): string {
+  return opts.sessionRepoRoot ?? currentSessionRepoRoot() ?? process.cwd();
+}

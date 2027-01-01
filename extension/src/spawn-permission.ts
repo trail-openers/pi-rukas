@@ -46,7 +46,8 @@ import { type ForgeReadBrokerHandle, bindForgeReadSocket } from "./forge-read-br
 import { forgeReadRefusalText } from "./forge-read-refusal.ts";
 import { type BrokerHandle, startBroker } from "./permission-broker.ts";
 import { isParentInTrustMode, makeBrokerDeps } from "./permission-guard.ts";
-import { currentSessionRepoRoot } from "./session-repo-root.ts";
+import { spawnRepoRoot } from "./session-repo-root.ts";
+export { spawnRepoRoot };
 import { trace } from "./trace.ts";
 import { strictOptIn, workCycleTrustEnabled } from "./work-cycle-trust.ts";
 
@@ -177,11 +178,6 @@ function isDirectoryAndEmpty(dir: string): boolean {
   } catch {
     return false;
   }
-}
-
-/** Resolve the parent root for a spawn without confusing it with the child cwd. */
-export function spawnRepoRoot(opts: { sessionRepoRoot?: string }): string {
-  return opts.sessionRepoRoot ?? currentSessionRepoRoot() ?? process.cwd();
 }
 
 /**
