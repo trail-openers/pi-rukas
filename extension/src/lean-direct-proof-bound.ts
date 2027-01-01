@@ -93,6 +93,13 @@ export function failedChild(
   return `the proof reviewer failed (${why})${boundEnd === undefined ? "" : `; ${boundEnd}`}`;
 }
 
+/** A child ended by silence before its model gave one token: a hung call, not a review. */
+export function neverAnswered(result: DispatchResult): boolean {
+  return (
+    result.killCause === "inactivity" && result.usage?.output === 0 && result.usage.toolCalls === 0
+  );
+}
+
 /**
  * The bound's clause with its `said="…"` quote removed — for the reason of a review that was ENDED
  * rather than one that answered. The quote is the child's own prose (`clip(result.text)`), and

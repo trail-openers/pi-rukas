@@ -45,6 +45,7 @@ import {
   boundEndWithoutQuote,
   budgetStopped,
   failedChild,
+  neverAnswered,
 } from "./lean-direct-proof-bound.ts";
 import { directProofClock } from "./lean-direct-proof-clock.ts";
 import { stillHeld } from "./lean-direct-proof-recheck.ts";
@@ -187,52 +188,61 @@ export async function directProofReview(
     // Asked and armed as the child is sent: the snapshot and the scratch tree took their own time.
     const late = stopped();
     if (late !== undefined) return incomplete(late);
-    const budget = arm();
-    const { childBoundMs: budgetBoundMs, ...arms } = budget.opts;
     // The seat's whole scope, named by its merge-base (#3011, `proofReviewRange`).
     const range = await proofReviewRange(deps, repoRoot, base, head);
-    let result: Awaited<ReturnType<ReviewDeps["dispatch"]>>;
-    try {
-      result = await deps.dispatch(
-        {
-          role: FIXER_ROLE,
-          cwd: scratch,
-          prompt: proofReviewPrompt({
-            issue,
-            issueBody,
-            run: ctx.run,
-            base,
-            head,
-            directVerify,
-            testRunner: config.verify.test,
-            range,
-            // One source for the number the brief states: the arms' turns ceiling, also the
-            // budget-progress steer's denominator, so brief and steer cannot disagree (#3011).
-            ...(arms.budgetTurns === undefined ? {} : { turnBudget: arms.budgetTurns }),
-          }),
-        },
-        {
-          childBoundMs: tighterBound(budgetBoundMs, adversarialChildBoundMs()),
-          writeFence: fixWriteFence(scratch, repoRoot, issue),
-          // #2969 — the seat, not the role: this child IS a reviewer, dispatched under
-          // `developer` only because it must write its proof checks. This one flag is what puts
-          // it under the repeated-message bound (#2943); no other child the step dispatches has it.
-          reviewerSeat: true,
-          ...arms,
-        },
-      );
-    } catch (err) {
-      throw new ReviewInfraError(
-        `the proof reviewer could not be started: ${(err as Error)?.message ?? String(err)}`,
-        rows,
-      );
+    const send = async (budget: ReturnType<typeof arm>) => {
+      const { childBoundMs: budgetBoundMs, ...arms } = budget.opts;
+      let result: Awaited<ReturnType<ReviewDeps["dispatch"]>>;
+      try {
+        result = await deps.dispatch(
+          {
+            role: FIXER_ROLE,
+            cwd: scratch,
+            prompt: proofReviewPrompt({
+              issue,
+              issueBody,
+              run: ctx.run,
+              base,
+              head,
+              directVerify,
+              testRunner: config.verify.test,
+              range,
+              // One source for the number the brief states: the arms' turns ceiling, also the
+              // budget-progress steer's denominator, so brief and steer cannot disagree (#3011).
+              ...(arms.budgetTurns === undefined ? {} : { turnBudget: arms.budgetTurns }),
+            }),
+          },
+          {
+            childBoundMs: tighterBound(budgetBoundMs, adversarialChildBoundMs()),
+            writeFence: fixWriteFence(scratch, repoRoot, issue),
+            // #2969 — the seat, not the role: this child IS a reviewer, dispatched under
+            // `developer` only because it must write its proof checks. This one flag is what puts
+            // it under the repeated-message bound (#2943); no other child the step dispatches has it.
+            reviewerSeat: true,
+            ...arms,
+          },
+        );
+      } catch (err) {
+        throw new ReviewInfraError(
+          `the proof reviewer could not be started: ${(err as Error)?.message ?? String(err)}`,
+          rows,
+        );
+      }
+      // Billed under its own label: the seat is a developer child so it can write its checks, so a
+      // reader counting developer rows as the direct builder's must not count this one.
+      // #3017 AC2 — `dispatchUsageRow` reads `ok`/`killCause`, so the row of a child the inactivity
+      // bound ended already carries `ok: false` and the kill attribution: nothing here fabricates a
+      // green row for a child the supervisor killed.
+      rows.push({ ...dispatchUsageRow(result), role: PROOF_REVIEWER_ROLE });
+      return result;
+    };
+    let budget = arm();
+    let result = await send(budget);
+    // Its model never answered, so it did nothing and nothing of it is kept: one more is sent.
+    if (neverAnswered(result) && stopped() === undefined) {
+      budget = arm();
+      result = await send(budget);
     }
-    // Billed under its own label: the seat is a developer child so it can write its checks, so a
-    // reader counting developer rows as the direct builder's must not count this one.
-    // #3017 AC2 — `dispatchUsageRow` reads `ok`/`killCause`, so the row of a child the inactivity
-    // bound ended already carries `ok: false` and the kill attribution: nothing here fabricates a
-    // green row for a child the supervisor killed.
-    rows.push({ ...dispatchUsageRow(result), role: PROOF_REVIEWER_ROLE });
     const fired = budget.fired(result);
     // #2943 AC4 — the budget sentence the step's clock produced, plus the bound's own
     // facts when a bound (rather than the step) ended the child.
