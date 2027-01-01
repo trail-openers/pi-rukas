@@ -93,6 +93,7 @@ export function isPathTokenBody(body: string): boolean {
  */
 export type BodyWriter =
   | "issue comment"
+  | "issue comment edit"
   | "issue create"
   | "issue edit"
   | "pull request comment"

@@ -120,6 +120,37 @@ export async function readStoredIssueBody(
   });
 }
 
+/** The stored body of one comment, used after replacing an existing note. */
+export async function readStoredCommentById(
+  forge: ForgeType,
+  run: ReadBackRun,
+  number: number,
+  commentId: number,
+): Promise<string | undefined> {
+  return run(cmds.issueCommentsCmd(forge, number), (stdout) => {
+    if (stdout.trim() === "") return undefined;
+    let rows: unknown[];
+    if (stdout.trimStart().startsWith("[")) {
+      try {
+        rows = asArray(stdout);
+      } catch {
+        return undefined;
+      }
+    } else {
+      const object = row(stdout);
+      if (object === undefined || !Array.isArray(object.comments)) return undefined;
+      rows = object.comments;
+    }
+    for (const raw of rows) {
+      if (typeof raw !== "object" || raw === null) continue;
+      const comment = raw as Record<string, unknown>;
+      if (comment.id !== commentId) continue;
+      return typeof comment.body === "string" ? comment.body : undefined;
+    }
+    return undefined;
+  });
+}
+
 /**
  * The comment rows of a thread read, in either shape the forges answer.
  *

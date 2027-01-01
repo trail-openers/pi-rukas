@@ -159,6 +159,8 @@ export interface NormalizedComment {
   body: string;
   url: string | undefined;
   createdAt: string | undefined;
+  /** The author, when the forge exposes it; required for overflow ownership checks. */
+  author?: string;
 }
 
 /**
@@ -268,6 +270,8 @@ export interface Forge {
    */
   issueCreate(title: string, body: string, opts?: FileIssueOpts): Promise<NormalizedIssue>;
   issueEdit(number: number, body: string): Promise<NormalizedIssue>;
+  /** Replace one existing issue comment, when the backend supports it. */
+  issueCommentEdit?(number: number, commentId: number, body: string): Promise<string>;
   issueComment(number: number, body: string): Promise<string>;
   /** #775 — list the issue's comments (idempotency check before re-posting). */
   issueComments(number: number): Promise<NormalizedComment[]>;

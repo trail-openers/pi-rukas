@@ -255,6 +255,8 @@ export function createForge(det: ForgeDetection, opts: CreateForgeOpts = {}): Fo
    */
   const writes = forgeWrites({
     forge,
+    owner,
+    repo,
     run,
     withBodyFile,
     checkPublicText,

@@ -11,6 +11,7 @@
  * rows — facts no other family shares.
  */
 
+import { FORGE_LIST_LIMIT } from "./forge-commands.ts";
 import {
   TehasForgeError,
   mapTehasComment,
@@ -63,6 +64,19 @@ export function tehasIssueMethods(deps: TehasIssueDeps) {
     runData(blueprintCommentsCmd(number, mine), `blueprint comments ${String(number)}`).then(
       (data) => tehasRows(data, ["comments"], `blueprint comments ${String(number)}`),
     );
+
+  /** `ticket recent` has no page argument or cursor. A short answer is complete;
+   * a truncated answer is refused rather than replayed as though it were all. */
+  const listAll = async (listOpts?: IssueListOpts): Promise<NormalizedIssue[]> => {
+    if (listOpts?.label !== undefined) throw new Error("ticket recent cannot list issues by label");
+    const { env } = await runEnvelope(ticketRecentCmd(listOpts?.state), "ticket recent");
+    const rows = mapTehasIssueRows(env.data, ["issues", "tickets"], "ticket recent");
+    if (env.more === true)
+      throw new Error("ticket recent is truncated; a complete issue listing is not available");
+    if (rows.length >= FORGE_LIST_LIMIT && env.more !== false)
+      throw new Error("ticket recent did not say whether more issues exist");
+    return rows;
+  };
 
   return {
     // The view is two reads merged into one answer: the blueprint carries the
@@ -165,6 +179,8 @@ export function tehasIssueMethods(deps: TehasIssueDeps) {
         "ticket recent",
       );
     },
+
+    issueListAll: listAll,
 
     // Raw twins: the SAME builders, answering the whole envelope text as
     // printed — the mapped rows cannot show page-boundary truncation, the

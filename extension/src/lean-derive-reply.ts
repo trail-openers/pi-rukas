@@ -247,13 +247,15 @@ export function parseDerivedBlock(text: string): DerivedContract | undefined {
   // contract that looks valid instead of refusing the reply by name.
   const rawGuardRows = [...listedRows, ...bullets.filter(isRegressionGuard)];
   const rawGuards = rawGuardRows.filter((g): g is string => typeof g === "string");
-  const listedOverflow = listedRows.length > GUARD_MAX;
+  const rawOverflow = rawGuardRows.length > GUARD_MAX;
   const guardClipped = rawGuards.some(
     (g) => neutraliseFenceRuns(mapOneLine(g)).length > CRITERION_MAX_CHARS,
   );
   const invalidListed =
     listed !== undefined &&
     (!Array.isArray(listed) || listedRows.some((g) => typeof g !== "string"));
+  const emptyGuard = rawGuards.some((g) => g.trim() === "");
+  const emptyListed = listed !== undefined && Array.isArray(listed) && listedRows.length === 0;
   // One sentence is one guard: a child that lists a line under `guards` AND leaves it in
   // `criteria`, or repeats it with other trailing punctuation, must not count it twice.
   const key = (g: string) =>
@@ -266,7 +268,12 @@ export function parseDerivedBlock(text: string): DerivedContract | undefined {
     .filter((g, i, all) => key(g) !== "" && all.findIndex((o) => key(o) === key(g)) === i);
   const kept = bullets.filter((b) => !isRegressionGuard(b) && !listedKeys.has(key(b)));
   const preserveRawGuards =
-    listedOverflow || guards.length > GUARD_MAX || guardClipped || invalidListed;
+    rawOverflow ||
+    guards.length > GUARD_MAX ||
+    guardClipped ||
+    invalidListed ||
+    emptyGuard ||
+    emptyListed;
   const rawGuardField = [
     ...rawGuardRows,
     ...(listed !== undefined && !Array.isArray(listed) ? [listed] : []),

@@ -133,6 +133,29 @@ async function main(): Promise<void> {
     );
   });
 
+  await check("issueListAll returns a short list and refuses a truncated one", async () => {
+    const short = mkTehasExec({
+      "ticket recent": { stdout: tehasOkText({ tickets: [BLUEPRINT] }) },
+    });
+    const forge = createTehasForge(det, { execFn: short.fn });
+    const rows = await forge.issueListAll?.({ state: "open" });
+    assert(rows?.length === 1 && rows[0]?.number === 42, `short rows: ${rows?.length}`);
+
+    const first = Array.from({ length: FORGE_LIST_LIMIT }, (_, i) => ({
+      ...BLUEPRINT,
+      number: i + 1,
+    }));
+    const truncated = mkTehasExec({
+      "ticket recent": { stdout: tehasOkText({ tickets: first }, { more: true }) },
+    });
+    const limitedForge = createTehasForge(det, { execFn: truncated.fn });
+    const error = await refused(() => limitedForge.issueListAll?.({ state: "open" }));
+    assert(
+      error.message.includes("truncated") && truncated.calls.length === 1,
+      `a truncated list is refused once, not replayed: ${error.message}`,
+    );
+  });
+
   await check("issueListRaw answers the WHOLE envelope text, more flag and all", async () => {
     const { fn } = mkTehasExec({
       "ticket recent": { stdout: tehasOkText({ tickets: [BLUEPRINT] }, { more: true }) },

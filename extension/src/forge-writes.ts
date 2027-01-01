@@ -43,6 +43,7 @@ import { createIssue } from "./forge-issue-create.ts";
 import { asRecord, mapGhIssue, mapGlIssue } from "./forge-mapping.ts";
 import { createPullRequest } from "./forge-pr-create.ts";
 import {
+  readStoredCommentById,
   readStoredIssueBody,
   readStoredNewestComment,
   storedTextFromReply,
@@ -81,6 +82,8 @@ type Mapped<R> = { ok: true; value: R } | { ok: false; error: string };
 /** What the write family needs from the adapter — nothing else. */
 export interface ForgeWritesDeps {
   forge: ForgeType;
+  owner: string;
+  repo: string;
   run: WriteRun;
   withBodyFile: WriteWithBodyFile;
   checkPublicText: WriteCheck;
@@ -333,6 +336,22 @@ export function forgeWrites(deps: ForgeWritesDeps) {
         },
       });
       return unwritten("issue edit", posted.mapped);
+    },
+
+    /** Replace an existing note, preserving the overflow comment's identity. */
+    issueCommentEdit: async (number: number, commentId: number, body: string): Promise<string> => {
+      const checked = (await checkPublicText("issue comment", body)).text;
+      const posted = await postBody(deps, "issue comment edit", checked, {
+        command: (file) =>
+          cmds.issueCommentEditCmd(forge, deps.owner, deps.repo, number, commentId, file),
+        map: (stdout) => stdout,
+        replyField: "body",
+        readStored: async () => {
+          const stored = await readStoredCommentById(forge, readRun, number, commentId);
+          return stored === undefined ? undefined : [stored];
+        },
+      });
+      return unwritten("issue comment edit", posted.mapped);
     },
 
     /** Post a note on an issue. */

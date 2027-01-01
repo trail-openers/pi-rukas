@@ -15,6 +15,7 @@
  * fail-closed result shape.
  */
 
+import { authorNameOf } from "./forge-author.ts";
 import { glJobIsBlocking } from "./forge-gl-grade.ts";
 import type {
   NormalizedCICheck,
@@ -86,6 +87,7 @@ export function mapGhComment(raw: unknown): NormalizedComment {
     body: str(o.body) ?? "",
     url: str(o.html_url),
     createdAt: str(o.created_at),
+    author: authorNameOf("github", raw),
   };
 }
 
@@ -97,6 +99,7 @@ export function mapGlComment(raw: unknown): NormalizedComment {
     body: str(o.body) ?? "",
     url: str(o.web_url),
     createdAt: str(o.created_at),
+    author: authorNameOf("gitlab", raw),
   };
 }
 

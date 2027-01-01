@@ -80,6 +80,22 @@ export function issueCommentCmd(forge: ForgeType, number: number, bodyFile: stri
   return `glab api --method POST --header "Content-Type: application/json" --field "body=@${bodyFile}" /projects/:id/issues/${number}/notes`;
 }
 
+/** Replace an existing issue comment/note without creating a second one. */
+export function issueCommentEditCmd(
+  forge: ForgeType,
+  owner: string,
+  repo: string,
+  number: number,
+  commentId: number,
+  bodyFile: string,
+): string {
+  if (forge === "github") {
+    const endpoint = `/repos/${owner}/${repo}/issues/comments/${commentId}`;
+    return `gh api -X PATCH ${shq(endpoint)} --field "body=@${shq(bodyFile)}"`;
+  }
+  return `glab api -X PUT --field "body=@${shq(bodyFile)}" /projects/:id/issues/${number}/notes/${commentId}`;
+}
+
 /**
  * List an issue's comments. GitHub: `gh issue view N --json comments` (the
  * `comments` field is a `gh issue view` GraphQL field — each row carries

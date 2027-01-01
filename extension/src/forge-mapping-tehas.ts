@@ -229,6 +229,7 @@ export function mapTehasComment(raw: unknown, ctx: string): NormalizedComment {
     body: str(o.body) ?? "",
     url: str(o.url),
     createdAt: str(o.created_at),
+    author: authorOf(o),
   };
 }
 

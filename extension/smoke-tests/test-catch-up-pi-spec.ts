@@ -8,7 +8,7 @@ import {
   runCatchUp,
 } from "../scripts/catch-up-pi-spec.ts";
 import { listAllIssues } from "../src/forge-issue-list-all.ts";
-import { overflowMarker } from "../src/forge-overflow.ts";
+import { issueText as joinIssueText, overflowMarker } from "../src/forge-overflow.ts";
 import type { NormalizedIssue } from "../src/forge-types.ts";
 import { parsePiSpec } from "../src/lean/spec.ts";
 import { originalSha256, renderOriginalBlock } from "../src/plan-original.ts";
@@ -131,6 +131,7 @@ const issues = [
 const edits: { number: number; body: string }[] = [];
 const forge = {
   issueList: async () => issues.map((row) => ({ ...row, body: "" })),
+  issueListAll: async () => issues.map((row) => ({ ...row, body: "" })),
   issueView: async (number: number) => {
     const row = issues.find((candidate) => candidate.number === number);
     if (row === undefined) throw new Error(`missing issue ${number}`);
@@ -184,31 +185,52 @@ assert(issues[1]?.body === overLong, "an unrepairable ticket remains byte-identi
       `_[pi-rukas: the full spec is the issue's first comment, marked \`${overflowMarker()}\`]_`,
     ].join("\n"),
   );
-  const full = [draftBody([criterion, "the second criterion remains in the overflow"]), ""].join(
-    "\n",
-  );
-  let compactEdits = 0;
+  let overflow = `${overflowMarker()}\n\nthe second criterion remains in the overflow`;
+  let descriptionEdits = 0;
+  let commentEdits = 0;
   const compactForge = {
     issueList: async () => [{ ...compact, body: "" }],
+    issueListAll: async () => [{ ...compact, body: "" }],
     issueView: async () => compact,
-    issueText: async () => full,
-    issueEdit: async () => {
-      compactEdits++;
+    issueText: async () => joinIssueText(compact.body, [overflow]),
+    issueComments: async () => [
+      {
+        id: 61,
+        body: overflow,
+        url: undefined,
+        createdAt: undefined,
+        author: compact.author,
+      },
+    ],
+    issueCommentEdit: async (_number: number, id: number, body: string) => {
+      if (id !== 61) throw new Error("wrong overflow comment");
+      commentEdits++;
+      overflow = body;
+      return body;
+    },
+    issueEdit: async (_number: number, body: string) => {
+      descriptionEdits++;
+      compact.body = body;
       return compact;
     },
   } as CatchUpForge;
   const report = await runCatchUp(compactForge, true);
+  const actual = joinIssueText(compact.body, [overflow]);
   assert(
-    compactEdits === 0 &&
-      report.lines.some((line) => line.includes("#6") && line.includes("compact")),
-    "a compacted ticket is skipped rather than rewritten from a partial description",
+    descriptionEdits === 1 &&
+      commentEdits === 1 &&
+      report.code === 0 &&
+      !actual.includes(PI_SPEC_OMISSION_PREFIX) &&
+      parsePiSpec(actual).ok,
+    "a compacted ticket updates its overflow comment and description consistently",
   );
 }
 
 {
   const rows = Array.from({ length: 101 }, (_, i) => issue(100 + i, repairable));
   const pageForge = {
-    issueList: async (opts?: { state?: string; page?: number }) => {
+    issueList: async () => [],
+    issueListPage: async (opts?: { state?: string; page: number }) => {
       const page = opts?.page ?? 1;
       return rows.slice((page - 1) * 100, page * 100).map((row) => ({ ...row, body: "" }));
     },
@@ -234,23 +256,25 @@ assert(issues[1]?.body === overLong, "an unrepairable ticket remains byte-identi
 }
 
 {
-  const changed = repairable.replace(criterion, "changed criterion");
-  let views = 0;
-  let staleEdits = 0;
-  const staleForge = {
-    issueList: async () => [{ ...issue(7, repairable), body: "" }],
-    issueView: async () => {
-      views++;
-      return issue(7, views === 1 ? repairable : changed);
+  let listCalls = 0;
+  const noCompleteList = {
+    issueList: async () => {
+      listCalls++;
+      return [issue(8, repairable)];
     },
-    issueText: async () => (views === 1 ? repairable : changed),
+    issueView: async () => issue(8, repairable),
+    issueText: async () => repairable,
     issueEdit: async () => {
-      staleEdits++;
-      return issue(7, changed);
+      throw new Error("dry run must not edit");
     },
   } as CatchUpForge;
-  await runCatchUp(staleForge, true);
-  assert(staleEdits === 0, "a body changed after the full read is not overwritten");
+  const report = await runCatchUp(noCompleteList, false);
+  assert(
+    report.code === 1 &&
+      listCalls === 0 &&
+      report.lines.some((line) => line.includes("complete issue listing")),
+    "an adapter without a complete-list contract is refused rather than paged blindly",
+  );
 }
 
 {

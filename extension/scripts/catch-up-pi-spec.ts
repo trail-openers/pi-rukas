@@ -4,14 +4,20 @@
  *
  * The default is a read-only report. `--write` is required before issueEdit is
  * called. A whole-body ticket is rebuilt through the current plan mapper and
- * placer after its disclosure line is removed; compacted tickets are skipped
- * explicitly. If the current whole-criterion rule still refuses a ticket, the
+ * placer after its disclosure line is removed; compacted tickets update their
+ * marked overflow comment and description together. If the current
+ * whole-criterion rule still refuses a ticket, the
  * original body is left alone and the report says why.
  */
 import path from "node:path";
 import { FORGE_LIST_LIMIT } from "../src/forge-commands.ts";
-import { overflowMarker } from "../src/forge-overflow.ts";
-import type { IssueListOpts, NormalizedIssue } from "../src/forge-types.ts";
+import {
+  hasOverflowMarker,
+  issueText as joinIssueText,
+  overflowComment,
+  overflowMarker,
+} from "../src/forge-overflow.ts";
+import type { IssueListOpts, NormalizedComment, NormalizedIssue } from "../src/forge-types.ts";
 import {
   fencedBlocks,
   opensOriginalFence,
@@ -19,6 +25,7 @@ import {
   parsePiSpec,
   unterminatedFenceLine,
 } from "../src/lean/spec.ts";
+import { planFiledBodies } from "../src/plan-body-budget.ts";
 import { type PlanOriginal, originalReadBack } from "../src/plan-original.ts";
 import { PI_SPEC_OMISSION_PREFIX, placePiSpecSection } from "../src/plan-pi-spec.ts";
 import { PROVENANCE_MARKER_PREFIX } from "../src/plan-provenance.ts";
@@ -26,10 +33,13 @@ import { PLAN_TYPES, type PlanType } from "../src/plan-types.ts";
 import { resolveCycleForge } from "../src/work-driver-forge-ctx.ts";
 
 export interface CatchUpForge {
-  issueList(opts?: IssueListOpts & { page?: number }): Promise<NormalizedIssue[]>;
+  issueList(opts?: IssueListOpts): Promise<NormalizedIssue[]>;
   issueListAll?(opts?: IssueListOpts): Promise<NormalizedIssue[]>;
+  issueListPage?(opts?: IssueListOpts & { page: number }): Promise<NormalizedIssue[]>;
   issueView(number: number): Promise<NormalizedIssue>;
   issueText?(number: number): Promise<string>;
+  issueComments?(number: number): Promise<NormalizedComment[]>;
+  issueCommentEdit?(number: number, commentId: number, body: string): Promise<string>;
   issueEdit(number: number, body: string): Promise<NormalizedIssue>;
 }
 
@@ -130,15 +140,15 @@ function originalOf(body: string): { original?: PlanOriginal; reason?: string } 
   return { original };
 }
 
-/** List every open issue, using the adapter's page-aware read when available. */
+/** List every open issue without guessing at an adapter's pagination contract. */
 async function listCatchUpIssues(forge: CatchUpForge): Promise<NormalizedIssue[]> {
   if (forge.issueListAll !== undefined) return forge.issueListAll({ state: "open" });
-  // Older adapters and scripted fakes may not expose issueListAll. Ask for
-  // successive pages anyway; a repeated full page is refused, not guessed at.
+  if (forge.issueListPage === undefined)
+    throw new Error("the forge adapter does not expose a complete issue listing");
   const all: NormalizedIssue[] = [];
   const seen = new Set<number>();
   for (let page = 1; ; page++) {
-    const rows = await forge.issueList({ state: "open", page });
+    const rows = await forge.issueListPage({ state: "open", page });
     if (rows.length > FORGE_LIST_LIMIT)
       throw new Error(`issue list page ${String(page)} exceeded the page size`);
     for (const row of rows) {
@@ -186,6 +196,41 @@ export function rewritePiSpecCatchUp(body: string, title: string): CatchUpRewrit
   const back = parsePiSpec(placed.body);
   if (!back.ok) return { body, rewritten: false, reason: back.reason };
   return { body: placed.body, rewritten: true };
+}
+
+interface OverflowEdit {
+  id: number;
+  body: string;
+}
+
+/** Find the one author-owned overflow comment that makes up the full text. */
+async function overflowEditOf(
+  forge: CatchUpForge,
+  current: NormalizedIssue,
+  fullText: string,
+): Promise<OverflowEdit | undefined> {
+  if (forge.issueComments === undefined || forge.issueCommentEdit === undefined) return undefined;
+  const comments = await forge.issueComments(current.number);
+  const marked = comments.filter(
+    (comment) => comment.author === current.author && hasOverflowMarker(comment.body),
+  );
+  if (marked.length !== 1) return undefined;
+  const comment = marked[0];
+  if (comment?.id === undefined) return undefined;
+  const bodies = marked.map((row) => row.body).filter((body) => body !== current.body);
+  const reconstructed = bodies.length === 0 ? current.body : joinIssueText(current.body, bodies);
+  return reconstructed === fullText ? { id: comment.id, body: comment.body } : undefined;
+}
+
+/** Split a rewritten full ticket back into its description and marked overflow. */
+function compactedRewrite(
+  fullText: string,
+): { description: string; comment: string; fullText: string } | undefined {
+  const filed = planFiledBodies(fullText, overflowMarker());
+  if (filed.body === undefined) return undefined;
+  const comment =
+    filed.overflow === undefined ? overflowComment("") : overflowComment(filed.overflow);
+  return { description: filed.body, comment, fullText: joinIssueText(filed.body, [comment]) };
 }
 
 export function parseCatchUpArgs(argv: readonly string[]): { write: boolean } | string {
@@ -240,15 +285,62 @@ export async function runCatchUp(forge: CatchUpForge, write = false): Promise<Ca
     }
     if (!bodyHasOmission && !hasOmissionLine(fullText)) continue;
     candidates++;
-    if (current.body.includes(overflowMarker()) || fullText !== current.body) {
-      lines.push(
-        `skipped #${String(current.number)}: compacted ticket requires an overflow-aware rewrite`,
-      );
-      continue;
-    }
     const rewrite = rewritePiSpecCatchUp(fullText, current.title);
     if (!rewrite.rewritten) {
       lines.push(`skipped #${String(current.number)}: ${rewrite.reason ?? "not repairable"}`);
+      continue;
+    }
+    const compacted = current.body.includes(overflowMarker()) || fullText !== current.body;
+    if (compacted) {
+      let overflow: OverflowEdit | undefined;
+      let compact: ReturnType<typeof compactedRewrite>;
+      try {
+        overflow = await overflowEditOf(forge, current, fullText);
+        compact = overflow === undefined ? undefined : compactedRewrite(rewrite.body);
+      } catch (error) {
+        code = 1;
+        lines.push(
+          `skipped #${String(current.number)}: could not read the overflow comment: ${(error as Error).message}`,
+        );
+        continue;
+      }
+      if (overflow === undefined || compact === undefined) {
+        code = 1;
+        lines.push(
+          `skipped #${String(current.number)}: compacted ticket needs one editable author-owned overflow comment`,
+        );
+        continue;
+      }
+      const expected = parsePiSpec(compact.fullText);
+      if (!expected.ok || hasOmissionLine(compact.fullText)) {
+        code = 1;
+        lines.push(`skipped #${String(current.number)}: the compacted rewrite did not read back`);
+        continue;
+      }
+      if (!write) {
+        rewritten++;
+        lines.push(`would rewrite #${String(current.number)}`);
+        continue;
+      }
+      try {
+        if (forge.issueCommentEdit === undefined)
+          throw new Error("the forge adapter cannot edit an overflow comment");
+        await forge.issueCommentEdit(current.number, overflow.id, compact.comment);
+        await forge.issueEdit(current.number, compact.description);
+        const actual = await fullTextOf(current);
+        const back = parsePiSpec(actual);
+        if (
+          !back.ok ||
+          hasOmissionLine(actual) ||
+          JSON.stringify(back.spec) !== JSON.stringify(expected.spec)
+        )
+          throw new Error("the description and overflow comment did not read back consistently");
+        rewritten++;
+        lines.push(`rewrote #${String(current.number)}`);
+      } catch (error) {
+        code = 1;
+        lines.push(`failed #${String(current.number)}: ${(error as Error).message}`);
+      }
       continue;
     }
     if (!write) {
@@ -256,29 +348,9 @@ export async function runCatchUp(forge: CatchUpForge, write = false): Promise<Ca
       lines.push(`would rewrite #${String(current.number)}`);
       continue;
     }
-
-    // issueEdit replaces the whole description. Read the ticket and its full
-    // text once more immediately before writing so a concurrent edit or close
-    // is not silently overwritten.
-    let latest: NormalizedIssue;
-    let latestText: string;
     try {
-      latest = await forge.issueView(current.number);
-      if (String(latest.state).toUpperCase() !== "OPEN") continue;
-      latestText = await fullTextOf(latest);
-    } catch (error) {
-      code = 1;
-      lines.push(
-        `skipped #${String(current.number)}: could not re-read before writing: ${(error as Error).message}`,
-      );
-      continue;
-    }
-    if (latest.body !== current.body || latestText !== fullText || latest.title !== current.title) {
-      code = 1;
-      lines.push(`skipped #${String(current.number)}: stale ticket body; re-run catch-up`);
-      continue;
-    }
-    try {
+      // This is deliberately a whole-body edit, not an optimistic concurrency
+      // guarantee; the operator-facing documentation states that limitation.
       await forge.issueEdit(current.number, rewrite.body);
       rewritten++;
       lines.push(`rewrote #${String(current.number)}`);

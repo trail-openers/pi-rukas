@@ -88,6 +88,39 @@ for (const [label, guards] of [
   );
 }
 
+for (const [label, criteria] of [
+  [
+    "duplicate regression-guard criteria",
+    ["new behaviour", ...Array.from({ length: GUARD_MAX + 1 }, () => "the existing checks still pass")],
+  ],
+  [
+    "duplicate rows representing distinct guards",
+    [
+      "new behaviour",
+      ...Array.from({ length: GUARD_MAX + 1 }, (_, i) =>
+        i < 2 ? "the existing checks still pass" : `the existing check ${i + 1} still passes`,
+      ),
+    ],
+  ],
+] as const) {
+  const thrown = await deriveError(deriveReply(criteria));
+  const message = thrown instanceof Error ? thrown.message : "";
+  assert(
+    thrown instanceof SpecDeriveError &&
+      message.includes(`derivedSpec.guards must be 1 to ${String(GUARD_MAX)} guards`),
+    `${label}: raw over-ceiling rows are refused before de-duplication (got ${JSON.stringify(message).slice(0, 180)})`,
+  );
+}
+
+{
+  const thrown = await deriveError(deriveReply(["new behaviour"], "p", [""]));
+  const message = thrown instanceof Error ? thrown.message : "";
+  assert(
+    thrown instanceof SpecDeriveError && message.includes("not one bounded line"),
+    `an empty guard within the ceiling is not dropped (got ${JSON.stringify(message).slice(0, 180)})`,
+  );
+}
+
 {
   const overBound = `the existing check ${"x".repeat(CRITERION_MAX_CHARS)} still passes`;
   const thrown = await deriveError(deriveReply(["new behaviour"], "p", [overBound]));
