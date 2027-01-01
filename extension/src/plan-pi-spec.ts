@@ -439,14 +439,15 @@ export function piSpecReservation(
   // render's fence-aware reader. Include the fence-blind reading only when a
   // fence is present; ordinary drafts keep the cheap actual-criteria path.
   const fenced = /^(?: {0,3})(?:`{3,}|~{3,})/m.test(body);
-  const possible =
-    additionalCriteria === undefined && fenced
-      ? mergeReservationBullets(visible, criteriaBulletsForReservation(body))
-      : visible;
+  const bodyBullets = fenced
+    ? mergeReservationBullets(visible, criteriaBulletsForReservation(body))
+    : visible;
+  // The body readings are alternative views of one body; additional criteria
+  // are independent occurrences and must be added, not collapsed by text.
   const bullets =
     additionalCriteria === undefined
-      ? possible
-      : mergeReservationBullets(visible, additionalCriteria);
+      ? bodyBullets
+      : mergeReservationBullets(bodyBullets, additionalCriteria, true);
   const omission = 2 + PI_SPEC_OMISSION_LINE_MAX_CHARS + draftedPiLabelGrowth(body);
   if (title.trim() === "") return omission;
   const spec = piSpecFromBullets(descriptorProblem(body) || title, bullets);

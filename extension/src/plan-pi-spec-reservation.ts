@@ -167,20 +167,21 @@ export function draftedPiLabelGrowth(body: string): number {
   return broadLabelGrowth(body) + narrow;
 }
 
-/** Merge two readings without counting the same bullet twice. */
+/** Merge two readings, optionally adding independent occurrences. */
 export function mergeReservationBullets(
   visible: readonly string[],
   possible: readonly string[],
+  additive = false,
 ): string[] {
   const visibleCounts = new Map<string, number>();
   const possibleCounts = new Map<string, number>();
   for (const bullet of visible) visibleCounts.set(bullet, (visibleCounts.get(bullet) ?? 0) + 1);
   for (const bullet of possible) possibleCounts.set(bullet, (possibleCounts.get(bullet) ?? 0) + 1);
   const keys = new Set([...visibleCounts.keys(), ...possibleCounts.keys()]);
-  return [...keys].flatMap((bullet) =>
-    Array.from(
-      { length: Math.max(visibleCounts.get(bullet) ?? 0, possibleCounts.get(bullet) ?? 0) },
-      () => bullet,
-    ),
-  );
+  return [...keys].flatMap((bullet) => {
+    const visibleCount = visibleCounts.get(bullet) ?? 0;
+    const possibleCount = possibleCounts.get(bullet) ?? 0;
+    const count = additive ? visibleCount + possibleCount : Math.max(visibleCount, possibleCount);
+    return Array.from({ length: count }, () => bullet);
+  });
 }

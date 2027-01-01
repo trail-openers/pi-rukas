@@ -12,6 +12,8 @@
  */
 import type { PlanChildDuration } from "./plan-child-timing.ts";
 import type { OperatorDirectives } from "./plan-directives.ts";
+import { applyOperatorConflicts } from "./plan-draft-conflicts.ts";
+import { applyOperatorDedupe } from "./plan-draft-dedupe.ts";
 import type { AngleFindings } from "./plan-draft.ts";
 import { draftSpec, itemsByKind } from "./plan-draft.ts";
 import { haltResult } from "./plan-driver-halt.ts";
@@ -26,8 +28,11 @@ import type { OperatorOmission, RenderBudget } from "./plan-validate.ts";
 import {
   FORGE_BODY_MAX,
   RENDER_BUDGETS,
+  capOperatorItems,
   clipItem,
+  dedupeByNormalised,
   fitDraftToBudget,
+  normalisedTextKey,
   operatorAcSource,
 } from "./plan-validate.ts";
 import { trace } from "./trace.ts";
@@ -101,9 +106,10 @@ export type Phase3Outcome = { halt: PlanResult } | ({ halt?: undefined } & Phase
  * the budget test, which asserts a fitted body plus its reservation stays under
  * BODY_BUDGET (a reservation nothing checks is a reservation that drifts).
  *
- * The block's reservation is derived once from the first drafted body's criteria
- * and problem, plus the width of the omission line. It is an upper bound on the
- * placer's append, not a second render: the earlier measured version made a third
+ * The block's reservation is derived before the fitter from the first drafted
+ * body and the post-filter criteria available at each budget, plus the width of
+ * the omission line. It is an upper bound on the placer's append, not a second
+ * render: the earlier measured version made a third
  * `draftSpec` call per run and computed on a render the fitter had thrown away
  * (#1383).
  */
@@ -128,21 +134,44 @@ export function codeAppendReservation(
   );
 }
 
-/** AC bullet texts that either budget render can retain. */
-function possibleReservationCriteria(args: Phase3Args): string[] {
-  const operator = operatorAcSource(args.directives);
-  const items = itemsByKind(args.findings, "acceptance-criterion");
-  // With operator ACs, draftSpec moves angle ACs to Suggested additional
-  // criteria. Only an embedded AC heading can make one readable as AC after a
-  // fence changes; plain suggested items are not reservation input.
-  const relevant =
-    operator.length > 0
-      ? items.filter((item) => /^## Acceptance criteria/m.test(item.text))
-      : items;
-  const angle = relevant.flatMap((item) =>
-    RENDER_BUDGETS.map((budget) => clipItem(item.text, budget.itemClipChars)),
+/** The findings left after the same two operator-filtering stages as draftSpec. */
+function reservationFindings(args: Phase3Args): AngleFindings[] {
+  const conflicts = applyOperatorConflicts(args.findings, args.directives, args.inventoryContext);
+  return applyOperatorDedupe(
+    conflicts.findings,
+    args.directives,
+    args.inventoryContext,
+    conflicts.endorsed,
+  ).findings;
+}
+
+/** AC bullet texts that one budget render can retain. */
+function possibleReservationCriteria(
+  args: Phase3Args,
+  findings: AngleFindings[],
+  budget: RenderBudget,
+  includeSuggested: boolean,
+): string[] {
+  const operatorRaw = operatorAcSource(args.directives);
+  const operator = capOperatorItems(operatorRaw).items;
+  const angle = dedupeByNormalised(
+    itemsByKind(findings, "acceptance-criterion").map((item) =>
+      clipItem(item.text, budget.itemClipChars),
+    ),
   );
-  return [...operator, ...angle].flatMap(criteriaBulletsFromItem);
+  const opKeys = new Set(operatorRaw.map(normalisedTextKey));
+  const suggested = angle
+    .filter((text) => !opKeys.has(normalisedTextKey(text)))
+    .slice(0, budget.maxItemsPerSection);
+  const selected =
+    operator.length > 0
+      ? includeSuggested
+        ? suggested
+        : suggested.filter((text) => /^## Acceptance criteria/m.test(text))
+      : angle.slice(0, budget.maxItemsPerSection);
+  // Operator bullets are already covered by the body's visible and fence-blind
+  // readings; only angle survivors can add later occurrences.
+  return selected.flatMap(criteriaBulletsFromItem);
 }
 
 export function phase3Draft(args: Phase3Args): Phase3Outcome {
@@ -165,20 +194,29 @@ export function phase3Draft(args: Phase3Args): Phase3Outcome {
     );
   // Render stage 0 once, outside the fitter's stage loop. Caching it keeps the
   // dropped-render holder on the same render the fitter would have produced and
-  // adds no draftSpec call; the reservation is derived from this body once.
+  // adds no draftSpec call; the reservation inputs come from this body and the
+  // surviving criteria.
   const stage0 = RENDER_BUDGETS[0] as RenderBudget;
   const first = render(stage0);
-  const reservation = codeAppendReservation(
-    args.provenance,
-    args.type,
-    {
-      type: args.type,
-      body: first.body,
-      title: first.title,
-      reservationCriteria: possibleReservationCriteria(args),
-    },
-    args.template,
-    args.original,
+  const survivors = reservationFindings(args);
+  const fenced = /^(?: {0,3})(?:`{3,}|~{3,})/m.test(first.body);
+  // Each budget has its own clip and item cap. Take the wider hold-back before
+  // entering the fitter's stage loop; no additional draftSpec call is needed.
+  const reservation = Math.max(
+    ...RENDER_BUDGETS.map((budget) =>
+      codeAppendReservation(
+        args.provenance,
+        args.type,
+        {
+          type: args.type,
+          body: first.body,
+          title: first.title,
+          reservationCriteria: possibleReservationCriteria(args, survivors, budget, fenced),
+        },
+        args.template,
+        args.original,
+      ),
+    ),
   );
   const specReservation =
     reservation -
