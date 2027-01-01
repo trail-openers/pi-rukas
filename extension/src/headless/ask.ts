@@ -5,8 +5,9 @@
  *   ask --resume <session> --answer <file> [--json]
  *
  * The child has the explore role's tool set, with write/edit/multiedit
- * structurally excluded. Its session and transient spawn state live under
- * plan's session directory; no research artifact or forge write is produced.
+ * structurally excluded. Its session and transient spawn state live in plan's
+ * session directory or its read-only-checkout fallback; no research artifact or
+ * forge write is produced.
  */
 import { NO_TEXT_PLACEHOLDER } from "../lens-review-incomplete.ts";
 import { spawnSpecialist } from "../spawn.ts";
@@ -14,13 +15,14 @@ import type { DispatchResult } from "../types.ts";
 import {
   type AskSession,
   type AskTurn,
+  askSessionDir,
   newAskSession,
   readAskSession,
   writeAskSession,
 } from "./ask-session.ts";
 import { codeIndexProject, withAskSpawnEnv } from "./ask-spawn.ts";
 import { EXIT } from "./exit-code.ts";
-import { isSessionId, lockSession, planSessionDir } from "./plan-session.ts";
+import { isSessionId, lockSession } from "./plan-session.ts";
 import { readAnswer } from "./plan-turn.ts";
 import { type VerbContext, type VerbOutcome, parseFlags } from "./verb.ts";
 
@@ -267,7 +269,7 @@ export async function runAskVerb(
     id = parsed.id;
   }
 
-  const dir = await planSessionDir(ctx.repoRoot);
+  const dir = await askSessionDir(ctx.repoRoot);
   if (!dir) {
     return failure(
       "no-session-dir",

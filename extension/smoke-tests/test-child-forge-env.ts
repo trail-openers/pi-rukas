@@ -53,6 +53,7 @@ const forgeReadEnv = (
 const TOKENS = [
   "GH_TOKEN",
   "GITHUB_TOKEN",
+  "GLAB_TOKEN",
   "GITLAB_TOKEN",
   "GH_ENTERPRISE_TOKEN",
   "GITLAB_ACCESS_TOKEN",
@@ -87,6 +88,7 @@ async function main(): Promise<void> {
         ...childBase(),
         GH_TOKEN: "tok",
         GITHUB_TOKEN: "tok",
+        GLAB_TOKEN: "tok",
         GITLAB_TOKEN: "tok",
         GH_ENTERPRISE_TOKEN: "tok",
         GITLAB_ACCESS_TOKEN: "tok",

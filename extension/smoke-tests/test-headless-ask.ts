@@ -312,6 +312,43 @@ reply = { ...reply, ok: true, text: "ok", errorStop: undefined, textFromStderr: 
 }
 
 {
+  const defaultRepo = path.join(dir, "default-readonly");
+  await execFileP("git", ["init", "-q", defaultRepo]);
+  const previous = process.env.PI_ENSEMBLE_PLAN_SESSION_DIR;
+  delete process.env.PI_ENSEMBLE_PLAN_SESSION_DIR;
+  await chmod(path.join(defaultRepo, ".git"), 0o555);
+  await chmod(defaultRepo, 0o555);
+  const before = calls.length;
+  try {
+    const r = await runVerb("ask", ["read-only default"], defaultRepo, (args, ctx) =>
+      runAskVerb(args, ctx, seams),
+    );
+    assert(r.code === 0, "ask answers without an override on a read-only checkout");
+    assert(calls.length === before + 1, "the default read-only turn reaches the explore child");
+    assert(
+      !(await readdir(path.join(defaultRepo, ".git"))).includes("pi-plan-sessions"),
+      "the fallback session directory is outside the checkout",
+    );
+    const session = r.doc.session as { id?: string; turn?: number };
+    const resumed = await runVerb(
+      "ask",
+      ["--resume", session.id ?? "", "--answer", await answerFile("follow-up")],
+      defaultRepo,
+      (args, ctx) => runAskVerb(args, ctx, seams),
+    );
+    assert(
+      resumed.code === 0 && (resumed.doc.session as { turn?: number }).turn === 2,
+      "a default-location session resumes on the read-only checkout",
+    );
+  } finally {
+    if (previous === undefined) delete process.env.PI_ENSEMBLE_PLAN_SESSION_DIR;
+    else process.env.PI_ENSEMBLE_PLAN_SESSION_DIR = previous;
+    await chmod(path.join(defaultRepo, ".git"), 0o755).catch(() => {});
+    await chmod(defaultRepo, 0o755).catch(() => {});
+  }
+}
+
+{
   const main = path.join(dir, "main");
   const worktree = path.join(dir, "worktree");
   const cache = path.join(dir, "worktree-cache");

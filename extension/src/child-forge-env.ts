@@ -1,7 +1,7 @@
 /**
  * child-forge-env — the child half of the ambient-forge-login split (#2160).
  *
- * Every helper subagent used to inherit the operator's forge login: the five
+ * Every helper subagent used to inherit the operator's forge login: the six
  * forge token variables pass straight through the child env, and `gh`/`glab`
  * fall back to the operator's own config dir when no token is set. A child
  * that ran one `gh pr merge` was acting with the operator's credentials, so
@@ -72,10 +72,11 @@ import { CHILD_ROLE_ENV } from "./child-role-env.ts";
 import { withoutCallerMerge } from "./lean-caller-merge.ts";
 import { trace } from "./trace.ts";
 
-/** The five variables that carry a forge login to `gh` / `glab`. */
+/** The six variables that carry a forge login to `gh` / `glab`. */
 export const FORGE_TOKEN_VARS = [
   "GH_TOKEN",
   "GITHUB_TOKEN",
+  "GLAB_TOKEN",
   "GITLAB_TOKEN",
   "GH_ENTERPRISE_TOKEN",
   "GITLAB_ACCESS_TOKEN",
@@ -164,7 +165,7 @@ export function createChildForgeConfigDir(root?: string): string {
 }
 
 /**
- * Strip the ambient forge login from a child env, in place: the five token
+ * Strip the ambient forge login from a child env, in place: the six token
  * variables are DELETED and both config roots point at `configDir`.
  *
  * Returns the names it removed, so a caller can trace what it took. An ops

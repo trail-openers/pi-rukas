@@ -122,7 +122,7 @@ export interface ChildPermissionPlan {
  * The env a child starts from: the parent's, with a non-ops child's forge
  * login stripped and its config roots pointed at a fresh empty directory
  * (child-forge-env.ts). Ops keeps every credential; every other helper role
- * loses all five tokens and gains the parent's forge-read socket path so its
+ * loses all six tokens and gains the parent's forge-read socket path so its
  * `forge_read` tool can reach the broker the parent serves.
  */
 export function childBaseEnv(role: string, forge: ChildForgePlan): Record<string, string> {
@@ -281,7 +281,7 @@ function startForgeBroker(
       // than being deleted with the tokens. What must never happen is an
       // inherited operator root in a token-less child: a config root is half a
       // login (`gh` reads an `hosts.yml`/`oauth_token` out of it with no token in
-      // the env), so it is the fallback this strip exists to close. The five
+      // the env), so it is the fallback this strip exists to close. The six
       // token variables are deleted whatever happens here.
       try {
         forge.configDir = createChildForgeConfigDir(bound.dir);

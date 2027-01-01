@@ -37,6 +37,7 @@ assert(args.includes("--no-skills"), "the ask child receives its headless spawn 
 const childEnv: Record<string, string | undefined> = {
   GH_TOKEN: "secret",
   GITHUB_TOKEN: "secret",
+  GLAB_TOKEN: "secret",
   GH_CONFIG_DIR: "/operator/config",
   GLAB_CONFIG_DIR: "/operator/config",
 };
@@ -44,6 +45,7 @@ stripForgeCredentials(childEnv, "explore", "/session/forge-config");
 assert(
   childEnv.GH_TOKEN === undefined &&
     childEnv.GITHUB_TOKEN === undefined &&
+    childEnv.GLAB_TOKEN === undefined &&
     childEnv.GH_CONFIG_DIR === "/session/forge-config" &&
     childEnv.GLAB_CONFIG_DIR === "/session/forge-config",
   "the explore child cannot inherit forge write credentials",

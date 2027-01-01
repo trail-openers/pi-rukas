@@ -1,12 +1,16 @@
 /**
  * Persistent turns for `pi-rukas-headless ask`.
  *
- * Ask sessions use plan's directory and lock, but have their own record shape:
+ * Ask sessions use plan's directory and lock when it is writable, with a
+ * temporary fallback for read-only checkouts, but have their own record shape:
  * a plan record is not an ask record and must never be resumed as one.
  */
 import { randomUUID } from "node:crypto";
+import { constants } from "node:fs";
 import fs from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
+import { planSessionDir } from "./plan-session.ts";
 
 export const ASK_SESSION_VERSION = 1 as const;
 
@@ -44,6 +48,37 @@ export function newAskSession(context?: string): AskSession {
 }
 
 const fileOf = (dir: string, id: string) => path.join(dir, `${id}.json`);
+
+async function writableSessionDir(dir: string): Promise<boolean> {
+  try {
+    const stat = await fs.stat(dir);
+    if (!stat.isDirectory()) return false;
+    await fs.access(dir, constants.W_OK);
+    return true;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") return false;
+  }
+  try {
+    await fs.mkdir(dir, { recursive: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Ask keeps plan's session location when it is writable. A read-only checkout
+ * cannot hold plan's default directory under `.git`, so use the same temporary
+ * session root outside the checkout instead; an explicit absolute override is
+ * always honoured.
+ */
+export async function askSessionDir(repoRoot: string): Promise<string | undefined> {
+  const dir = await planSessionDir(repoRoot);
+  if (!dir) return undefined;
+  const override = process.env.PI_ENSEMBLE_PLAN_SESSION_DIR?.trim();
+  if (override && path.isAbsolute(override)) return dir;
+  return (await writableSessionDir(dir)) ? dir : path.join(os.tmpdir(), "pi-plan-sessions");
+}
 
 export async function readAskSession(
   dir: string,

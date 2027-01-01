@@ -61,7 +61,7 @@ export const WRITE_FENCE_ENV = [
  * `configDir` is optional and its absence is meaningful. When the caller has a
  * per-child forge-config dir already — the spawn path's broker made one inside
  * its own 0700 tree and will remove it — the strip redirects both config roots
- * into it. When the caller passes none, this function strips the five token
+ * into it. When the caller passes none, this function strips the six token
  * variables AND deletes both config roots: it will not allocate a directory it
  * has no way to clean up, and it will not leave a populated inherited root
  * either, because `gh`/`glab` read an `hosts.yml` out of a config root and the
