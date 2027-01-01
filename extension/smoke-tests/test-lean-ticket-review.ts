@@ -1,13 +1,11 @@
-import { adversarialFindings } from "../src/lean-ticket-reviewers.ts";
 import { adversarialFindingRows } from "../src/adversarial-verdict.ts";
 import { gatherCertificate } from "../src/lean-direct-certificate-read.ts";
-import { directReviewCause } from "../src/lean-direct-review-switch.ts";
 import {
   TICKET_REVIEW_LEFT_MAX,
   TICKET_REVIEW_ROW_MAX,
   ticketReviewProblem,
 } from "../src/lean-direct-fields.ts";
-import { reasonFor } from "../src/lean/engine-facts.ts";
+import { directReviewCause } from "../src/lean-direct-review-switch.ts";
 import type { DirectVerify } from "../src/lean-direct-verify.ts";
 import {
   reviewDelivered,
@@ -15,7 +13,9 @@ import {
   ticketReviewDisclosure,
 } from "../src/lean-ticket-review.ts";
 import type { TicketReviewRequest } from "../src/lean-ticket-review.ts";
+import { adversarialFindings } from "../src/lean-ticket-reviewers.ts";
 import type { BuildExec } from "../src/lean/build-types.ts";
+import { reasonFor } from "../src/lean/engine-facts.ts";
 import type { HandlerCtx } from "../src/lean/engine.ts";
 import type { ReviewDeps } from "../src/lean/review-args.ts";
 import type { PiSpec } from "../src/lean/spec.ts";
@@ -61,9 +61,12 @@ function options(
 // The adversarial report is split into findings, not one opaque blob.
 {
   const rows = adversarialFindingRows(
-    "CRITICAL ISSUES:\n1. First: broken - src/a.ts:2\n   Quote: \"x\"\n2. Second: broken - src/b.ts:3\n   Quote: \"y\"\nISSUES:\n1. Nonblocking\nVERDICT: CRITICAL_ISSUES_FOUND",
+    'CRITICAL ISSUES:\n1. First: broken - src/a.ts:2\n   Quote: "x"\n2. Second: broken - src/b.ts:3\n   Quote: "y"\nISSUES:\n1. Nonblocking\nVERDICT: CRITICAL_ISSUES_FOUND',
   );
-  assert(rows.length === 2 && rows[0]?.includes("src/a.ts:2") && rows[1]?.includes("src/b.ts:3"), "(findings) adversarial critical rows stay separate");
+  assert(
+    rows.length === 2 && rows[0]?.includes("src/a.ts:2") && rows[1]?.includes("src/b.ts:3"),
+    "(findings) adversarial critical rows stay separate",
+  );
 }
 
 // The verdict word does not hide a critical row, and an empty list is no finding.
@@ -103,6 +106,7 @@ function options(
   );
   assert(
     requests[0]?.context.includes("The change may add and edit tests") &&
+      requests.every((r) => r.context.includes("The issue can be older than the base")) &&
       requests[0]?.context.includes("every requirement"),
     "(clean) the route and requirement instructions reach the reviewer",
   );
@@ -156,7 +160,7 @@ function options(
       requests[1]?.head === NEXT &&
       requests[1]?.context.includes(finding) &&
       requests[1]?.context.includes("correction included") &&
-    requests.every((request) => request.signal === controller.signal),
+      requests.every((request) => request.signal === controller.signal),
     "(fix) round two sees the new head, findings and the run's kill signal",
   );
   assert(
@@ -451,7 +455,11 @@ await withEnv({ PI_ENSEMBLE_LEAN_DIRECT_LAND: "1" }, async () => {
     cause?.includes("finding-remaining") && cause.includes(`ticket review left: `),
     "(hand-back) a withheld head names its cause and the ticket review's leftovers",
   );
-  const reason = reasonFor("handed-back", { kind: "done", reason: "handback comment posted" }, steps);
+  const reason = reasonFor(
+    "handed-back",
+    { kind: "done", reason: "handback comment posted" },
+    steps,
+  );
   assert(reason.includes(finding), "(hand-back) the result reason names the ticket leftover");
 });
 

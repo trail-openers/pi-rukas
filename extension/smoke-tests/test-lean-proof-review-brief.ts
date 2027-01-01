@@ -5,6 +5,7 @@
  * issue asks for that change, or the check demands behaviour the issue never asked for, the finding is
  * the reviewer's misreading, and a HIGH or CRITICAL one that passes at the base withholds a correct head from landing.
  */
+import { DIRECT_COMPLETE_FIX_CONTRACT } from "../src/lean-direct-prompt.ts";
 import {
   ISSUE_AGE_NOTE,
   TESTS_NOTE,
@@ -45,6 +46,11 @@ assert(direct.includes(TESTS_NOTE), "a direct head's reviewer gets the test-edit
 assert(
   direct.includes(ISSUE_AGE_NOTE) && brief.includes(ISSUE_AGE_NOTE),
   "every reviewer is told that the issue can be older than the base",
+);
+assert(
+  ISSUE_AGE_NOTE.includes("A rule the issue itself asks to change is not this case") &&
+    DIRECT_COMPLETE_FIX_CONTRACT.includes("Make every change it asks for. Where it only takes"),
+  "a change the issue asks for is never turned down because the base states the old rule",
 );
 assert(!brief.includes(TESTS_NOTE), "an adopted head's reviewer is not given the direct note");
 

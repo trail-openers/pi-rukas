@@ -36,7 +36,7 @@ export const TESTS_NOTE =
 
 /** An issue is a text from the day it was written; the base may have been changed on purpose since. */
 export const ISSUE_AGE_NOTE =
-  "The issue can be older than the base. What it calls current, unchanged or protected may be something the base has since changed on purpose: read the base's documentation, comments and tests of every rule the change turns round. Where they state the opposite of what the issue takes for granted, the base is right, and a change that brings the old rule back is a CRITICAL regression even if a criterion words it as something to keep. Prove it with a check of what the base does.";
+  "The issue can be older than the base. What it takes for granted, as current, unchanged or something to keep, may be a rule the base has since changed on purpose: read the base's documentation, comments and tests of every rule the change turns round. Where they state the opposite of what the issue takes for granted, the base is right: keeping the base's rule is no unmet requirement, and a change that brings the old rule back is a CRITICAL regression, also when a criterion lists the old rule as one to keep. That is the one exception to what the issue and its criteria decide. A rule the issue itself asks to change is not this case: changing it is the work.";
 
 export function proofReviewPrompt(o: {
   issue: number;
@@ -96,7 +96,7 @@ export function proofReviewPrompt(o: {
       ...(o.directVerify === undefined ? [] : [TESTS_NOTE, ""]),
       "A regression is behaviour that worked at the base and that the problem and criteria neither ask to change nor make obsolete. A check that asserts the old behaviour of something the issue asks to change, or that demands behaviour the problem and criteria do not ask for, is not a finding: it is red at the head and green at the base because the change did what was asked.",
       "",
-      ISSUE_AGE_NOTE,
+      `${ISSUE_AGE_NOTE} Prove it with a check of what the base does.`,
       "",
       `Write each check as a NEW file: never edit an existing file (a test or source file git already tracks is not a check and is refused), and name it in your finding by its path relative to the tree root, not an absolute path.${runnerNote(o.testRunner, EXAMPLE_CHECK)} Example: FINDING: HIGH | ${EXAMPLE_CHECK} | ${example} | parse("") raises instead of returning []`,
       "",
