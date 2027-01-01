@@ -20,6 +20,7 @@ import {
   makeExecFn,
 } from "./comment-retention.ts";
 import { MARKER_CONTRACTS } from "./reply-markers.ts";
+import { redactSecrets } from "./secret-patterns.ts";
 import type { WorkState } from "./workflow-state.ts";
 import type { ExecFn } from "./worktree.ts";
 
@@ -68,9 +69,11 @@ const clip = (s: string): string =>
 
 /**
  * Make diff-derived text safe to embed in a prompt or a verdict-bearing reply:
- * one bounded line, no code fences, no fence delimiters, and no marker token a
- * reader would parse. The replacement brackets the token so the reader's own
- * `TOKEN :` / `TOKEN APPROVED` shape can no longer match.
+ * redact credentials first, then produce one bounded line with no code fences,
+ * fence delimiters, or marker token a reader would parse. Redaction precedes the
+ * clip so a credential cannot survive as a recognisable fragment at the cut. The
+ * replacement brackets the token so the reader's own `TOKEN :` / `TOKEN APPROVED`
+ * shape can no longer match.
  *
  * Lone backticks are deliberately NOT stripped. Every caller here embeds its
  * text inside a `<<<` / `>>>` DATA fence or a fenced report line, where one
@@ -81,7 +84,7 @@ const clip = (s: string): string =>
  * rule locally rather than changing what every other caller renders.
  */
 export function neutraliseEvidence(s: string): string {
-  const flat = s
+  const flat = redactSecrets(s).text
     .replace(/\s+/g, " ")
     .replace(/`{3,}/g, "'''")
     .replace(/<{3,}/g, "‹‹‹")

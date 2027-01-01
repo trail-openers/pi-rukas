@@ -307,6 +307,36 @@ async function drivenReview(events: readonly PiJsonEvent[], tokens: number) {
   );
 }
 
+// Reviewer-controlled salvage is evidence, but it is still untrusted text: credentials must not
+// reach the durable outcome or the handback through either grammar-valid or prose-stated rows.
+{
+  const credential = "sk-ant-api03-aB3dE5fG7hJ9kL1mN2pQ4rS6tU8vW0xY2zA4bC6d";
+  const { r } = await drivenReview(
+    [assistant(`HIGH: exposed ${credential}`, 500), toolResult(300), toolResult(300)],
+    1_000,
+  );
+  const steps: Step[] = [
+    {
+      key: "7:direct:0",
+      state: "direct",
+      startedAt: 1,
+      outcome: { kind: "delivered", directHead: r.head },
+    },
+    {
+      key: "7:review:0",
+      state: "review",
+      startedAt: 2,
+      outcome: r.outcome ?? { kind: "error", message: r.threw?.message ?? "missing" },
+    },
+  ];
+  const handback = neededFromLog(steps, r.head);
+  const published = JSON.stringify(r.outcome) + handback;
+  assert(
+    !published.includes(credential) && published.includes("[REDACTED]"),
+    `salvage redacts reviewer-supplied credentials before the outcome and handback (${published.slice(0, 500)})`,
+  );
+}
+
 // A budget stop with no findings still names the stop and the zero count in the handback.
 {
   const { r } = await drivenReview(
