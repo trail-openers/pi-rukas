@@ -61,7 +61,7 @@ import {
   PLAN_MARKER_CHILD_ARGS,
   runInvestigation,
 } from "./plan-investigate.ts";
-import { readInvestigationCache } from "./plan-investigation-cache.ts";
+import { readInvestigationCache, resolvePlanGitState } from "./plan-investigation-cache.ts";
 import { phase5FilingFailure } from "./plan-phase5.ts";
 import { precheckDescriptor } from "./plan-precheck.ts";
 import { assemblePriorContext } from "./plan-prior-context-assembly.ts";
@@ -74,7 +74,11 @@ import {
   classifyPlanType,
   planTitle,
 } from "./plan-types.ts";
-import { FORGE_BODY_MAX, parsePinnedSubIssueCount } from "./plan-validate.ts";
+import {
+  FORGE_BODY_MAX,
+  PLAN_PATH_SCRUB_PROBE_DETAIL,
+  parsePinnedSubIssueCount,
+} from "./plan-validate.ts";
 import { scrubPlanPublicText } from "./public-hygiene-normalise.ts";
 import { runWithSessionRepoRoot } from "./session-repo-root.ts";
 import { trace } from "./trace.ts";
@@ -134,6 +138,22 @@ async function runPipelineOn(
   // here is origin/<default>, not local HEAD; #1854: the target repository is part of
   // the lineage, so two repositories cannot read each other's cached barrier.
   const lineage = cacheLineage(input, descriptor, context, type, depth, targetIdentity);
+  if (opts.pathScrubFailed) {
+    const gitState = await resolvePlanGitState(repoRoot, base);
+    const baseHalt = unresolvedBaseConfirm(input, base, gitState, finishTimings, targetIdentity);
+    if (baseHalt) return baseHalt;
+    return haltResult({
+      type,
+      title: "(not filed)",
+      spec: "(spec not filed — repository path scrubbing unavailable)",
+      priorContext: [],
+      failure: {
+        reason: "home-path-in-public-text",
+        detail: PLAN_PATH_SCRUB_PROBE_DETAIL,
+      },
+      timings: finishTimings(),
+    });
+  }
   const {
     git: gitState,
     inputs: cacheInputs,

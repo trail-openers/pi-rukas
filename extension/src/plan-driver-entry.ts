@@ -8,11 +8,9 @@
 import { planGitCommonDir } from "./plan-base-probe.ts";
 import { type PlanBase, withPlanBase } from "./plan-base-tree.ts";
 import { type PlanChildDuration, attachPlanChildDurations } from "./plan-child-timing.ts";
-import { haltResult } from "./plan-driver-halt.ts";
 import { scrubPlanOriginal } from "./plan-original.ts";
 import type { PlanTarget } from "./plan-target.ts";
-import { type PlanDriverInput, type PlanResult, classifyPlanType } from "./plan-types.ts";
-import { PLAN_PATH_SCRUB_PROBE_DETAIL } from "./plan-validate.ts";
+import { type PlanDriverInput, type PlanResult } from "./plan-types.ts";
 import { type PlanPublicTextOptions, scrubPlanPublicText } from "./public-hygiene-normalise.ts";
 import type { DriverHost } from "./work-driver-host.ts";
 
@@ -50,6 +48,8 @@ export type PlanPipelineRunOptions = PlanPipelineOptions & {
   childDurations: PlanChildDuration[];
   hygiene: PlanPublicTextOptions;
   publicText: PlanRunPublicText;
+  /** The common-dir probe failed; the run refuses after any unresolved-base early return. */
+  pathScrubFailed?: boolean;
 };
 
 export type PlanPipelineRun = (
@@ -70,21 +70,12 @@ export async function runPlanPipelineTimed(
 ): Promise<PlanResult> {
   const root = opts.target?.repoRoot ?? repoRoot;
   let gitCommonDir = opts.gitCommonDir;
+  let pathScrubFailed = false;
   if (gitCommonDir === undefined) {
     try {
       gitCommonDir = await planGitCommonDir(root);
     } catch {
-      return haltResult({
-        type: classifyPlanType(input.descriptor, input.type),
-        title: "(not filed)",
-        spec: "(spec not filed — repository path scrubbing unavailable)",
-        priorContext: [],
-        failure: {
-          reason: "home-path-in-public-text",
-          detail: PLAN_PATH_SCRUB_PROBE_DETAIL,
-        },
-        timings: [],
-      });
+      pathScrubFailed = true;
     }
   }
   const hygiene = { repoRoot: root, gitCommonDir, homeDir: opts.homeDir, realpath: opts.realpath };
@@ -119,6 +110,7 @@ export async function runPlanPipelineTimed(
         childDurations,
         hygiene,
         publicText,
+        pathScrubFailed,
       });
     } catch (error) {
       // Transport failures keep their rejection semantics; the report can still
