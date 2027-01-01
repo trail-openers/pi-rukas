@@ -269,6 +269,22 @@ try {
       `(5) and the sub-bound child ended on its agent_end too — ${String(tookSmall)}ms`,
     );
   }
+  // ── (6) THE CALLER'S ABORT ENDS THE CONTINUATION, NOT JUST THE FIRST CHILD ──
+  {
+    const controller = new AbortController();
+    const started = Date.now();
+    const pending = ask(
+      { stdoutLines: [agentEndLine("too late")], hang: true },
+      { boundMs: 5_000, signal: controller.signal },
+    );
+    setTimeout(() => controller.abort(), 100);
+    const out = await pending;
+    assert(
+      out.ok === false && out.reason === "aborted",
+      `(6) abort during the required-output continuation is propagated (${JSON.stringify(out)})`,
+    );
+    assert(Date.now() - started < 2_000, "(6) the aborted child does not run to its own bound");
+  }
 } finally {
   stage.dispose();
   rmSync(dir, { recursive: true, force: true });

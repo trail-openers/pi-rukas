@@ -329,6 +329,26 @@ function repairRepo() {
 }
 
 {
+  const { repoRoot, wt, delivered, ctx, deps } = repairRepo();
+  try {
+    ctx.requiredOutputs = ["Gate table"];
+    deps.dispatch = async (spec) => {
+      put(spec.cwd as string, "src.ts", "export const value = 5;\n");
+      return result({ role: "developer", text: "Task complete: fixed" });
+    };
+    const visit = directRepairVisit(ctx.steps, ctx.stepKey);
+    assert(visit !== undefined);
+    const outcome = await runDirectRepair(ctx, deps, visit, { spec, body: "" });
+    assert.equal(outcome.kind, "fell-through");
+    assert.equal(git(wt, "rev-parse", "HEAD"), delivered);
+    assert.equal(git(wt, "status", "--porcelain"), "");
+    console.log("✓ a refused repair report restores the delivered head and leaves a clean tree");
+  } finally {
+    rmSync(repoRoot, { recursive: true, force: true });
+  }
+}
+
+{
   const { repoRoot, wt, ctx, deps } = repairRepo();
   try {
     put(wt, "src.ts", "export const value = 99;\n");

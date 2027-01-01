@@ -1,5 +1,8 @@
 #!/usr/bin/env bun
 /** Required-output enforcement, same-session re-ask, and harness verification. */
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { dispatchReportDone } from "../src/async-jobs-report.ts";
 import { enforceRequiredOutputs } from "../src/required-outputs-dispatch.ts";
 import { verifyRequiredOutputs } from "../src/required-outputs-verify.ts";
@@ -150,6 +153,33 @@ const missing = complete.replace(/## Mutant table[\s\S]*$/, "");
     "a continuation cut off by a bound stays cut off with its own exit code",
   );
 
+  const continuedFailure = await enforceRequiredOutputs(
+    result({ text: missing, transcriptPath: "/tmp/required-output-session" }),
+    { role: "developer", prompt: "p", requiredOutputs: declaration },
+    {
+      reask: async () =>
+        result({
+          text: complete,
+          exitCode: 1,
+          transcriptPath: "/tmp/required-output-session",
+        }),
+    },
+  );
+  assert(
+    !continuedFailure.ok && continuedFailure.requiredOutputs?.status === "truncated",
+    "a continuation that exits nonzero cannot turn into a successful dispatch",
+  );
+
+  const providerFailure = result({
+    text: complete,
+    errorStop: { reason: "error", message: "provider failed" },
+  });
+  providerFailure.requiredOutputs = checkRequiredOutputs(providerFailure, declaration)!;
+  assert(!dispatchReportDone(providerFailure), "a provider error is never done");
+  const nonzero = result({ text: complete, exitCode: 1 });
+  nonzero.requiredOutputs = checkRequiredOutputs(nonzero, declaration)!;
+  assert(!dispatchReportDone(nonzero), "a nonzero exit is never done");
+
   calls = 0;
   const otherRole = await enforceRequiredOutputs(
     result({
@@ -250,25 +280,78 @@ const missing = complete.replace(/## Mutant table[\s\S]*$/, "");
     "the verifier records the git-derived list, not the child claim",
   );
 
-  const lineDeclaration = [
-    {
-      name: "Line count",
-      verify: "line-count" as const,
-      path: "src/a.ts",
-      expected: 2,
-    },
+  const untrackedDeclaration = [
+    { name: "Changed files", verify: "changed-files" as const },
   ];
-  const line = checkRequiredOutputs(
-    result({ text: "Task complete\n## Line count\n3" }),
-    lineDeclaration,
+  const untracked = checkRequiredOutputs(
+    result({ text: "Task complete\n## Changed files\nclaim" }),
+    untrackedDeclaration,
   )!;
-  const lineVerified = await verifyRequiredOutputs(line, lineDeclaration, "/repo", {
-    read: async () => "one\ntwo\n",
+  const untrackedVerified = await verifyRequiredOutputs(untracked, untrackedDeclaration, "/repo", {
+    run: async (_command, _cwd, argv) => ({
+      stdout: argv?.[0] === "ls-files" ? "src/new.ts\n" : "",
+    }),
   });
   assert(
-    lineVerified.checks[0]?.verification === "verified" && lineVerified.checks[0]?.value === 2,
-    "the harness reads the file line count itself",
+    untrackedVerified.checks[0]?.value?.includes("src/new.ts") === true,
+    "the harness changed-file list includes untracked files",
   );
+
+  const baseDeclaration = [
+    { name: "Changed files", verify: "changed-files" as const },
+  ];
+  const based = checkRequiredOutputs(
+    result({ text: "Task complete\n## Changed files\nclaim" }),
+    baseDeclaration,
+  )!;
+  let diffBase: string | undefined;
+  const basedVerified = await verifyRequiredOutputs(based, baseDeclaration, "/repo", {
+    base: "dispatch-base",
+    run: async (_command, _cwd, argv) => {
+      if (argv?.[0] === "diff") diffBase = argv.at(-1);
+      return { stdout: "" };
+    },
+  });
+  assert(
+    diffBase === "dispatch-base" && basedVerified.checks[0]?.verification === "verified",
+    "the harness can diff committed child work against the dispatch base",
+  );
+
+  const root = mkdtempSync(path.join(tmpdir(), "required-output-lines-"));
+  try {
+    mkdirSync(path.join(root, "src"));
+    writeFileSync(path.join(root, "src", "a.ts"), "one\ntwo\n");
+    const lineDeclaration = [
+      { name: "Line count", verify: "line-count" as const, path: "src/a.ts", expected: 2 },
+    ];
+    const line = checkRequiredOutputs(
+      result({ text: "Task complete\n## Line count\n3" }),
+      lineDeclaration,
+    )!;
+    const lineVerified = await verifyRequiredOutputs(line, lineDeclaration, root);
+    assert(
+      lineVerified.checks[0]?.verification === "verified" && lineVerified.checks[0]?.value === 2,
+      "the harness reads the file line count itself",
+    );
+
+    const outside = path.join(root, "outside.txt");
+    writeFileSync(outside, "one\ntwo\n");
+    symlinkSync(outside, path.join(root, "src", "link.ts"));
+    const linkDeclaration = [
+      { name: "Line count", verify: "line-count" as const, path: "src/link.ts", expected: 2 },
+    ];
+    const linked = checkRequiredOutputs(
+      result({ text: "Task complete\n## Line count\n2" }),
+      linkDeclaration,
+    )!;
+    const linkedVerified = await verifyRequiredOutputs(linked, linkDeclaration, root);
+    assert(
+      linkedVerified.checks[0]?.verification === "not-verified",
+      "a symlink cannot escape the dispatch tree during line-count verification",
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 }
 
 process.exit(exit);

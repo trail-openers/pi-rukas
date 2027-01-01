@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { execWithSignal } from "./exec-cancel.ts";
 import { DIRECT_FELL_KILLED, combinedSignal, directKilled } from "./lean-direct-cancel.ts";
 import { directFold } from "./lean-direct-fell-fold.ts";
 import { type ProofBlocking, buildDirectVerify } from "./lean-direct-fields.ts";
@@ -17,6 +18,7 @@ import { RequiredOutputTracker } from "./lean-required-outputs.ts";
 import { porcelain } from "./lean/build-git.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
 import type { PiSpec } from "./lean/spec.ts";
+import { resetWorktreeToBase } from "./lean/specify-reset.ts";
 import { specifyBranch, specifyWorktreePath } from "./lean/specify-tree.ts";
 import type { Outcome, Step } from "./lean/state.ts";
 import { newestDecided } from "./lean/state.ts";
@@ -236,7 +238,9 @@ export async function runDirectRepair(
   budget.fired(result);
   dispatches = [dispatchUsageRow(result)];
   if (killed()) return fellKilled();
-  if (required.failedReport)
+  if (required.failedReport) {
+    // Repair starts at a delivered head; refusal must restore that head, not leave edits dirty.
+    await resetWorktreeToBase(execWithSignal(deps.exec, ctx.signal), wt, visit.head, branch);
     return {
       kind: "fell-through",
       reason: required.fellReason,
@@ -245,6 +249,7 @@ export async function runDirectRepair(
         : { missingRequiredOutputs: required.missingNames }),
       dispatches,
     };
+  }
   const folded = await directFold({
     exec: deps.exec,
     wt,

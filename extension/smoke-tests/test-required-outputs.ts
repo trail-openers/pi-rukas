@@ -133,6 +133,23 @@ const empty = complete.replace("| gate | exit |\n| smoke | 0 |", "");
   );
   assert(blank?.empty.includes("Gate table"), "an empty section is named separately");
   assert(cut?.status === "truncated", "a length stop is cut off even when labels are present");
+  const noSummary = complete.replace(/^Task complete:[^\n]*\n\n/, "");
+  assert(
+    checkRequiredOutputs(result({ text: noSummary }), declaration)?.status === "truncated",
+    "a short report without a completion summary is cut off",
+  );
+  assert(
+    checkRequiredOutputs(
+      result({ text: complete, errorStop: { reason: "error", message: "provider failed" } }),
+      declaration,
+    )?.status === "truncated",
+    "a provider error cannot become a complete declared report",
+  );
+  assert(
+    checkRequiredOutputs(result({ text: complete, exitCode: 1 }), declaration)?.status ===
+      "truncated",
+    "a nonzero exit cannot become a complete declared report",
+  );
   assert(
     requiredOutputReportLine(
       all ?? {

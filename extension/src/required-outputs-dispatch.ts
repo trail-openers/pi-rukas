@@ -1,18 +1,37 @@
 /** Dispatch-completion enforcement and the single same-session re-ask for missing labels. */
 import type { SpawnOptions } from "./pi-event-shapes.ts";
-import { type RequiredOutputVerifyDeps, verifyRequiredOutputs } from "./required-outputs-verify.ts";
+import {
+  type RequiredOutputVerifyDeps,
+  captureRequiredOutputBase,
+  verifyRequiredOutputs,
+} from "./required-outputs-verify.ts";
 import {
   type RequiredOutputReport,
   checkRequiredOutputs,
   normaliseRequiredOutputs,
+  withRequiredOutputs,
 } from "./required-outputs.ts";
 import type { DispatchResult, DispatchSpec } from "./types.ts";
 import type { WriteFence } from "./write-fence-contract.ts";
+
+/** Arm the report contract and capture its git base before the child can commit. */
+export async function withOutputBase(
+  spec: DispatchSpec,
+  opts: SpawnOptions,
+): Promise<{ spec: DispatchSpec; opts: SpawnOptions }> {
+  const armed = withRequiredOutputs(spec);
+  const base = await captureRequiredOutputBase(armed);
+  return {
+    spec: armed,
+    opts: base === undefined ? opts : { ...opts, requiredOutputBase: base },
+  };
+}
 
 export interface RequiredOutputReaskArgs {
   result: DispatchResult;
   spec: DispatchSpec;
   missing: string[];
+  signal?: AbortSignal;
 }
 
 export type RequiredOutputReask = (
@@ -26,6 +45,9 @@ export interface RequiredOutputEnforceOpts {
   timeoutMs?: number;
   workCycleTrust?: boolean;
   cwd?: string;
+  /** The dispatch's original HEAD, captured before the child starts. */
+  base?: string | null;
+  signal?: AbortSignal;
   verify?: RequiredOutputVerifyDeps;
 }
 
@@ -58,6 +80,7 @@ async function defaultReask(
     writeFence: opts.writeFence,
     boundMs: opts.childBoundMs ?? opts.timeoutMs ?? 300_000,
     workCycleTrust: opts.workCycleTrust,
+    signal: opts.signal,
     prompt: [
       "Your previous final report did not satisfy the harness's required-output contract.",
       `Add the missing labelled section(s): ${missing}. Use the exact ## heading and non-empty content.`,
@@ -68,7 +91,7 @@ async function defaultReask(
   if (!outcome.ok) throw new Error(outcome.reason);
   return {
     ...args.result,
-    ok: true,
+    ok: outcome.ok,
     text: outcome.text,
     ...(outcome.usage === undefined ? {} : { usage: outcome.usage }),
     ms: outcome.ms ?? 0,
@@ -102,6 +125,8 @@ export function withRequiredOutputCompletion(
       childBoundMs: opts.childBoundMs,
       timeoutMs: opts.timeoutMs,
       workCycleTrust: opts.workCycleTrust,
+      signal: opts.signal,
+      base: opts.requiredOutputBase,
       reask: opts.requiredOutputReask,
     }),
   );
@@ -178,6 +203,7 @@ export async function enforceRequiredOutputs(
         result,
         spec,
         missing: [...report.missing, ...report.failed],
+        ...(opts.signal === undefined ? {} : { signal: opts.signal }),
       });
       if (continued === undefined) {
         report = {
@@ -206,7 +232,10 @@ export async function enforceRequiredOutputs(
         report,
         spec.requiredOutputs,
         opts.cwd ?? spec.cwd ?? process.cwd(),
-        opts.verify,
+        {
+          ...opts.verify,
+          ...(opts.base === undefined ? {} : { base: opts.base }),
+        },
       );
     } catch (err) {
       const failed = report.checks

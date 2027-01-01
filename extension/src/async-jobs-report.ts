@@ -4,12 +4,9 @@
  * that async-jobs.ts pushes back to the parent agent via
  * `pi.sendUserMessage(report, { deliverAs: "steer" })`.
  */
+import { dispatchReportDone } from "./dispatch-report-done.ts";
 import { formatPlanChildDurationFailure } from "./plan-child-timing.ts";
-import {
-  TRUNCATION_TURN_THRESHOLD,
-  isTruncatedNarration,
-  looksLikeCompletion,
-} from "./report-truncation.ts";
+import { TRUNCATION_TURN_THRESHOLD, isTruncatedNarration } from "./report-truncation.ts";
 import { requiredOutputReportLine } from "./required-outputs.ts";
 import { endedAtVerdictStop } from "./spawn-review-bounds.ts";
 import { type DispatchResult, isRateLimit429Msg } from "./types.ts";
@@ -124,16 +121,7 @@ export function fmtObservedWork(result: DispatchResult): string {
   return ` · ${result.observedToolCalls} tool calls before it died`;
 }
 
-export function dispatchReportDone(result: DispatchResult): boolean {
-  const report = result.requiredOutputs;
-  return (
-    result.ok &&
-    (report === undefined ||
-      (report.status === "complete" &&
-        report.failed.length === 0 &&
-        !report.checks.some((check) => check.verification === "not-verified")))
-  );
-}
+export { dispatchReportDone } from "./dispatch-report-done.ts";
 
 export function describeOutcome(result: DispatchResult): {
   status: string;

@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 /** The lean direct step carries declared report labels into its durable outcome. */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { execp } from "../src/exec.ts";
 import type { DispatchHost } from "../src/async-jobs-lifecycle.ts";
 import { runLean } from "../src/lean/engine.ts";
 import { registerLeanTool, startLeanRun } from "../src/lean-tool.ts";
@@ -56,6 +57,11 @@ function directOutcome(run: Awaited<ReturnType<typeof runDirectCase>>): Record<s
         (prompt) => prompt.includes("## Gate table") && prompt.includes("## Mutant table"),
       ),
       "the declaration reaches every developer brief",
+    );
+    const status = await execp("git", { argv: ["status", "--porcelain"], cwd: run.wt });
+    assert(
+      status.stdout.trim() === "" && run.head === run.stateFile.baseSha,
+      "a refused direct report leaves no commit and no dirty worktree",
     );
   } finally {
     run.repository.dispose();

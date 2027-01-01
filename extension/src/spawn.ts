@@ -30,8 +30,7 @@ import { getPiInvocation } from "./pi-binary-resolve.ts";
 import type { PiJsonEvent, SpawnOptions } from "./pi-event-shapes.ts";
 import { kickPiResolutionProbe } from "./pi-version-probe.ts";
 import { emptyRunningState } from "./progress.ts";
-import { withRequiredOutputCompletion } from "./required-outputs-dispatch.ts";
-import { withRequiredOutputs } from "./required-outputs.ts";
+import { withOutputBase, withRequiredOutputCompletion } from "./required-outputs-dispatch.ts";
 import { excludeToolsFor } from "./role-tools.ts";
 import { ROLES, isRoleName } from "./roles.ts";
 import { createBoundArmed } from "./spawn-bound-armed.ts";
@@ -92,7 +91,7 @@ export async function spawnSpecialist(
   spec: DispatchSpec,
   opts: SpawnOptions = {},
 ): Promise<DispatchResult> {
-  const armed = withRequiredOutputs(spec);
+  const { spec: armed, opts: outputOpts } = await withOutputBase(spec, opts);
   // #1528 — the per-process cap first, then the host-wide one (host-spawn-slots.ts).
   // #1975 — the reviewer isolation choke point: `runWithReviewerTree` relocates
   // a reviewer child's cwd and releases the tree in its own finally. #2019 — the
@@ -101,7 +100,7 @@ export async function spawnSpecialist(
   return runWithReviewerTree(armed, (s) =>
     withSpawnSlot(() =>
       withHostSpawnSlot(
-        () => withOperatorConfigGuard(s.role, () => spawnSpecialistInner(s, opts)),
+        () => withOperatorConfigGuard(s.role, () => spawnSpecialistInner(s, outputOpts)),
         opts.signal,
       ),
     ),

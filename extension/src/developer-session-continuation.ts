@@ -60,6 +60,7 @@ import {
 } from "./rpc-oneshot-child.ts";
 import { groupSpawnOpts, killProcessTree, leadsProcessGroup, registerChild } from "./spawn-kill.ts";
 import { withOperatorConfigGuard } from "./spawn-operator-config.ts";
+import { attachAbortKill } from "./spawn-supervision.ts";
 import { attachStdinErrorGuard } from "./stdin-guard.ts";
 import { trace, traceWarn } from "./trace.ts";
 import type { DispatchUsage } from "./types.ts";
@@ -87,6 +88,9 @@ export type ContinuationFailure =
   | "unverified-role"
   | "spawn-failed"
   | "timeout"
+  | "aborted"
+  | "exit"
+  | "error"
   | "no-answer";
 
 /** What a continuation returned: the resumed child's own final reply, or why it did not. There is
@@ -137,6 +141,7 @@ export type DeveloperContinuationFn = (args: {
    *  `leanChildOpts`). Absent means no stamp, which is what an interactive run carries and what a
    *  harness with no mode to speak of gets; it is never inferred from the environment here. */
   workCycleTrust?: boolean;
+  signal?: AbortSignal;
 }) => Promise<ContinuationOutcome>;
 
 /** The continuation child's argv: the developer's own role, system prompt and tool roster, on the
@@ -214,12 +219,14 @@ export async function spawnDeveloperContinuationChild(
     prompt: string;
     /** See `DeveloperContinuationFn.workCycleTrust`. */
     workCycleTrust?: boolean;
+    signal?: AbortSignal;
   },
   // The one outside-world call the child needs, injected for the same reason every other one is: a
   // case asserts what the resumed child was HANDED (its argv, its env, its fence) and answers it with
   // a canned rpc stream, without a model, a token, or a real process.
   deps: { spawn?: typeof spawn } = {},
 ): Promise<ContinuationOutcome> {
+  if (args.signal?.aborted === true) return { ok: false, reason: "aborted" };
   // Absent or unreadable, and the session holds nothing to continue: the caller's answer is today's
   // outcome, not a fresh child started in ignorance of what the first one read.
   if (!existsSync(args.transcriptPath)) return { ok: false, reason: "no-session" };
@@ -288,6 +295,7 @@ async function runContinuationChild(
     boundMs: number;
     prompt: string;
     workCycleTrust?: boolean;
+    signal?: AbortSignal;
   },
   deps: { spawn?: typeof spawn },
 ): Promise<ContinuationOutcome> {
@@ -362,6 +370,10 @@ async function runContinuationChild(
   // ONE prompt, stdin held open, and the close done by the first `agent_end`. The
   // bound below stays the backstop — this kills nothing, so a hung child that never
   // answers is still ended by the timer, and its group is still killed as a tree.
+  let aborted = false;
+  const detachAbort = attachAbortKill(child, args.signal, () => {
+    aborted = true;
+  });
   const run = await runOneShotChild(child, args.prompt, () => {
     let done = false;
     let timer: ReturnType<typeof setTimeout>;
@@ -390,7 +402,8 @@ async function runContinuationChild(
         finish({ timedOut: false, spawnError: err.code ?? String(err) }),
       );
     });
-  });
+  }).finally(detachAbort);
+  if (aborted) return { ok: false, reason: "aborted", ...detailFields(run) };
   if (run.spawnError !== undefined) {
     trace(`${CONTINUATION_SOURCE_TAG}: child spawn failed (${run.spawnError})`);
     return { ok: false, reason: "spawn-failed", ...detailFields(run) };
@@ -412,6 +425,11 @@ async function runContinuationChild(
   // step's row tells the truth even though the one-shot flag means it is never
   // asked again.
   const final = lastAgentEndFinalTurn(run.rawStdout);
+  if (final.stopReason === "error") return { ok: false, reason: "error", ...detailFields(run) };
+  if (final.stopReason === "aborted") return { ok: false, reason: "aborted", ...detailFields(run) };
+  const exit = run.exit;
+  if (exit === undefined || exit.exitCode !== 0 || exit.signal !== undefined)
+    return { ok: false, reason: "exit", ...detailFields(run) };
   return {
     ok: true,
     text,

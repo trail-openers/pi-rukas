@@ -33,8 +33,19 @@ export class RequiredOutputTracker {
     const settled = await enforceRequiredOutputs(result, brief, { cwd });
     const report = settled.requiredOutputs ?? checkRequiredOutputs(settled, this.declaration);
     if (report !== undefined) {
-      if (report.status === "truncated") this.truncated = true;
-      else if (report.status !== "complete" || report.failed.length > 0) {
+      if (report.status === "truncated") {
+        this.truncated = true;
+        const explicitCut =
+          settled.stopReason === "length" ||
+          settled.stopReason === "error" ||
+          settled.stopReason === "aborted" ||
+          settled.killCause !== undefined ||
+          settled.errorStop !== undefined ||
+          (settled.exitCode !== undefined && settled.exitCode !== null && settled.exitCode !== 0);
+        // A short report can be cut off and missing labels at once. Keep the
+        // names, but do not invent them for an explicit bound/provider cut.
+        if (!explicitCut) for (const name of report.missing) this.missing.add(name);
+      } else if (report.status !== "complete" || report.failed.length > 0) {
         this.failed = true;
         for (const name of [...report.missing, ...report.failed]) this.missing.add(name);
       }

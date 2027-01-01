@@ -9,7 +9,7 @@
  * presence, not truth: gate results and other child-supplied content remain
  * claims unless a separate harness-derived verifier says otherwise.
  */
-import { isTruncatedNarration } from "./report-truncation.ts";
+import { isTruncatedNarration, looksLikeCompletion } from "./report-truncation.ts";
 
 export const REQUIRED_OUTPUTS_PROMPT_HEADING = "## Harness-required report sections";
 export const REQUIRED_OUTPUT_NAME_MAX = 160;
@@ -64,6 +64,7 @@ export interface RequiredOutputResult {
   stopReason?: string;
   killCause?: string;
   errorStop?: unknown;
+  exitCode?: number | null;
   usage?: { turns?: number };
 }
 
@@ -266,9 +267,15 @@ export function readRequiredOutputSection(text: string, name: string): string | 
 function cutOff(result: RequiredOutputResult): boolean {
   const text = result.text ?? "";
   if (result.stopReason === "length") return true;
+  if (result.stopReason === "error" || result.stopReason === "aborted") return true;
+  if (result.errorStop !== undefined) return true;
+  if (result.exitCode !== undefined && result.exitCode !== 0) return true;
   // A harness kill is cut off even if the child managed to write a completion
   // line before the bound fired. The bound, not the prose, owns that verdict.
   if (result.killCause !== undefined) return true;
+  // A declared report has its own completion contract, including for a short
+  // run: labels alone do not prove that the child finished its answer.
+  if (!looksLikeCompletion(text)) return true;
   return isTruncatedNarration(text, result.usage?.turns ?? 0);
 }
 

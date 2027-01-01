@@ -8,6 +8,7 @@ import { changedSourceCount } from "./lean-direct-fold.ts";
 import { directGateFixPrompt, directGateFixSkip } from "./lean-direct-gate-fix-prompt.ts";
 import { directGateReserveMs, gateClock, gateWasCut } from "./lean-direct-gate-wall.ts";
 import { directFinisherPrompt, directPrompt, projectProtected } from "./lean-direct-prompt.ts";
+import { refuseDirectReport } from "./lean-direct-refusal.ts";
 import { takenBackCollector } from "./lean-direct-taken-back.ts";
 import type { DirectCtx, DirectVerdict } from "./lean-direct-types.ts";
 import { directVerifyDeps, directVerifyOutcome } from "./lean-direct-verify.ts";
@@ -350,6 +351,8 @@ export async function runDirectAttempt(
     if (lost && (await giveBack())) saved = false;
   }
   if (killed()) return fell(DIRECT_FELL_KILLED);
+  if (required.failedReport)
+    return refuseDirectReport(exec, wt, headBefore, ctx.run.branch, required, fell, died);
   let attempt = await foldAttempt();
   if (killed()) return fell(DIRECT_FELL_KILLED);
   // The same for a finisher that emptied the tree or moved the branch off the base.
@@ -359,8 +362,6 @@ export async function runDirectAttempt(
   }
   if (killed()) return fell(DIRECT_FELL_KILLED);
   folded.cause = attempt.fellCause;
-  if (required.failedReport)
-    return died === undefined ? fell(required.fellReason) : { ...fell(required.fellReason), died };
   const fold = attempt.report;
 
   if (fold === undefined || fold.files.length === 0) {

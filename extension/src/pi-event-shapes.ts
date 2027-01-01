@@ -257,6 +257,8 @@ export interface SpawnOptions extends WriteFenceOpt {
   onSteer?: SteerDelivery;
   /** Test/internal seam for the one required-output continuation; production uses the developer session. */
   requiredOutputReask?: RequiredOutputReask;
+  /** The dispatch's original HEAD for harness-derived changed-file checks. */
+  requiredOutputBase?: string | null;
   /**
    * #839 — raw-event observer for the dispatch deck's live view (epic #833
    * G5). Invoked from spawn.ts's stdout line handler for EVERY parsed child
