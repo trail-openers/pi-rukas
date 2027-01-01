@@ -64,9 +64,9 @@ const PACKAGE_MARKERS = ["__init__.py", "index.ts", "index.js", "index.mjs", "in
  * classification: a marker file
  * ({@link PACKAGE_MARKERS}) sits directly in them. Such a directory does not make every file under it
  * a test, because its tests sit beside the source (pi-ab-bench c39, toqito: `verify.testDir` was the
- * package root and the attempts rule misclassified 445 lines of source). The name rules still
- * classify tests in it. Any other test directory, whatever its name (`e2e`, `integration`, `t`), keeps
- * the strict rule.
+ * package root and the attempts rule misclassified 445 lines of source). Basename and test-support
+ * rules still classify tests in it; the source root's own directory name does not. Any other test
+ * directory, whatever its name (`e2e`, `integration`, `t`), keeps the strict rule.
  */
 export async function directSourceRoots(
   exec: BuildExec,
@@ -102,6 +102,7 @@ export function directTestFileProblem(
 ): string | undefined {
   const base = rel.split("/").pop() ?? "";
   const loc = testLocationOf(verify);
+  const inSourceRoot = sourceRoots.some((d) => rel.startsWith(`${d}/`));
   if (loc !== undefined) {
     if (loc.testDirs.some((d) => rel.startsWith(`${d}/`) && !sourceRoots.includes(d)))
       return "inside the project's test directory";
@@ -119,7 +120,10 @@ export function directTestFileProblem(
   // Precedence: configured testDir/testGlob, then test-data directory, then document, then the rest.
   const document = !loc?.testDirs.some((d) => rel.startsWith(`${d}/`)) && isDocument(rel);
   if (!document && TEST_BASENAME.test(base)) return "its name reads as a test file";
-  if (!document && SELF_TEST_DIR.test(rel)) return "a directory on its path is a test directory";
+  // A source package root may itself be named `tests`; its directory name does not make its
+  // source files tests. Basename and test-support rules still apply inside the root.
+  if (!document && !inSourceRoot && SELF_TEST_DIR.test(rel))
+    return "a directory on its path is a test directory";
   if (SELF_TEST_SUPPORT.test(base)) return "its name is a test-support file";
   return undefined;
 }
