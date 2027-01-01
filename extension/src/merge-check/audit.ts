@@ -264,8 +264,10 @@ export async function readAudit(input: AuditInput, file: string): Promise<AuditR
   }
 }
 
+/** GitHub matches label names without regard to case: a `Merge-Paused` issue is in its answer and counts. */
 function labelled(issue: NormalizedIssue, name: string): boolean {
-  return issue.labels.some((label) => label.name === name);
+  const wanted = name.toLowerCase();
+  return issue.labels.some((label) => label.name.toLowerCase() === wanted);
 }
 
 /** Newest first, as every forge lists them: a page of one label is enough for the recent ones. */

@@ -371,6 +371,20 @@ const cleanDeps: MergeAuditSeams = {
   );
 }
 
+// GitHub matches label names without regard to case: so does the pause. A longer name does not pause.
+{
+  for (const name of ["Merge-Paused", "MERGE-PAUSED"])
+    assert(
+      (await mergingPaused(new FakeForge([issue(7, [name])]))).paused,
+      `an open ${name} issue pauses merging`,
+    );
+  for (const name of ["not-merge-paused", "merge-paused-later", "merge paused"])
+    assert(
+      !(await mergingPaused(new FakeForge([issue(8, [name])]))).paused,
+      `an open ${name} issue does not pause merging`,
+    );
+}
+
 // Bad arguments are refused before any repository work.
 {
   const { repo } = fixture(["root"]);
