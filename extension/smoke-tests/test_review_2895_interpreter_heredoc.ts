@@ -22,6 +22,11 @@ const writeCount = (text: string): number =>
 
 assert.equal(writeCount("cat > f <<'EOF'\ngit config user.name j\nEOF"), 0);
 assert.equal(writeCount("cat > f <<EOF\ngit config user.name j\nEOF"), 1);
+assert.equal(writeCount("(bash) <<'EOF'\ngit config user.name j\nEOF"), 1);
+assert.equal(
+  writeCount("xargs -I{} bash -c '{}' <<'EOF'\ngit config user.name j\nEOF"),
+  1,
+);
 assert.equal(writeCount("bash -s <<'EOF'\ngit config user.name j\nEOF"), 1);
 assert.equal(writeCount("sudo bash <<'EOF'\ngit config user.name j\nEOF"), 1);
 assert.equal(writeCount("$SHELL <<'EOF'\ngit config user.name j\nEOF"), 1);

@@ -23,7 +23,12 @@ import {
   heredocSubstitutions,
   skipHeredocBodies,
 } from "./write-fence-bash-heredoc.ts";
-import { commandName, simpleCommands, stripPrefix } from "./write-fence-bash-split.ts";
+import {
+  commandName,
+  simpleCommands,
+  stripPrefix,
+  xargsPlaceholders,
+} from "./write-fence-bash-split.ts";
 import {
   decodeAnsiC,
   dollarExpansion,
@@ -128,25 +133,68 @@ const SHELL_C_FLAG = /^-[a-zA-Z]*c[a-zA-Z]*$/;
 const SHELL_S_FLAG = /^-[a-zA-Z]*s[a-zA-Z]*$/;
 const SHELL_VALUE_OPTIONS = new Set(["-O", "-o", "--init-file", "--rcfile"]);
 
-/** Whether the current simple command may execute this heredoc as commands. */
-function readsStdin(toks: Tok[]): boolean {
-  const steps = simpleCommands(toks);
-  const step = steps[steps.length - 1];
-  if (step?.kind !== "command") return false;
-  const { words } = stripPrefix(step.simple.words);
-  const head = words[0];
+const STATEMENT_SEPARATORS = new Set(["&&", "||", "|", "|&", ";", "&", "\n"]);
+
+/** Whether one simple command executes the heredoc as a shell script. */
+function commandReadsStdin(words: Word[]): boolean {
+  const { words: argv } = stripPrefix(words);
+  const head = argv[0];
   if (head === undefined) return false;
   // A dynamic head cannot prove the body is inert data rather than a shell script.
   if (head.dyn) return true;
   if (!STDIN_SHELLS.has(commandName(head.text))) return false;
-  const args = words.slice(1);
-  if (args.some((word) => SHELL_C_FLAG.test(word.text))) return false;
+  const headAt = words.indexOf(head);
+  const xargsAt = words.slice(0, headAt).findIndex((word) => commandName(word.text) === "xargs");
+  const xargs = xargsAt >= 0;
+  const args = argv.slice(1);
+  const cAt = args.findIndex((word) => SHELL_C_FLAG.test(word.text));
+  if (cAt >= 0) {
+    if (!xargs) return false;
+    // xargs replaces the placeholder in the template before invoking bash -c.
+    const script = args[cAt + 1];
+    if (script === undefined) return false;
+    const placeholders = xargsPlaceholders(words.slice(xargsAt + 1));
+    return script.dyn || placeholders.some((placeholder) => script.text.includes(placeholder));
+  }
+  // Without -c, xargs supplies its input as arguments rather than as bash's stdin.
+  if (xargs) return false;
   if (args.some((word) => word.dyn)) return true;
   const script = args.find(
     (word, index) =>
       !word.text.startsWith("-") && !SHELL_VALUE_OPTIONS.has(args[index - 1]?.text ?? ""),
   );
   return script === undefined || args.some((word) => SHELL_S_FLAG.test(word.text));
+}
+
+/** Whether any command in the heredoc's current scope reads it as a script. */
+function readsStdin(toks: Tok[]): boolean {
+  // A redirection on `( … )` applies to the whole subshell. Otherwise only the
+  // simple command after the last statement separator owns this redirection.
+  let depth = 0;
+  let start = 0;
+  for (let k = toks.length - 1; k >= 0; k--) {
+    const tok = toks[k];
+    if (tok?.kind !== "op") continue;
+    if (tok.text === ")") {
+      depth++;
+      continue;
+    }
+    if (tok.text === "(") {
+      if (depth > 0) depth--;
+      if (depth === 0) {
+        start = k + 1;
+        break;
+      }
+      continue;
+    }
+    if (depth === 0 && STATEMENT_SEPARATORS.has(tok.text)) {
+      start = k + 1;
+      break;
+    }
+  }
+  return simpleCommands(toks.slice(start)).some(
+    (step) => step.kind === "command" && commandReadsStdin(step.simple.words),
+  );
 }
 
 /** A bare fd number before a redirect (`2>file`) names the redirect's fd, not an argument. */
