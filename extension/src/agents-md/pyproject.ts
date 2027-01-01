@@ -300,9 +300,11 @@ function manifestListsTool(pyprojectContent: string, tool: string, keyed: boolea
 export function pyprojectNamesPytest(pyprojectContent: string, root: string): boolean {
   const keyed = pyprojectKeyedWalkEnabled();
   const content = keyed ? sanitizeKeyedToml(pyprojectContent) : pyprojectContent;
-  const pytestTable = keyed ? /^[ \t]*\[tool\.pytest[ \t]*(?:[.\]])/m : /^[ \t]*\[tool\.pytest/m;
+  const pytestTable = keyed ? /^[ \t]*\[tool\.pytest[ \t]*(?:[.\]])/ : /^[ \t]*\[tool\.pytest/m;
   return (
-    pytestTable.test(content) ||
+    (keyed
+      ? content.split(/\r\n|\n|\r/).some((line) => pytestTable.test(line))
+      : pytestTable.test(content)) ||
     manifestListsTool(pyprojectContent, "pytest", keyed) ||
     isFile(root, "pytest.ini") ||
     isFile(root, "conftest.py")
@@ -317,8 +319,11 @@ export function pyprojectNamesPytest(pyprojectContent: string, root: string): bo
 export function pyprojectConfiguresRuff(pyprojectContent: string, root: string): boolean {
   const keyed = pyprojectKeyedWalkEnabled();
   const content = keyed ? sanitizeKeyedToml(pyprojectContent) : pyprojectContent;
+  const ruffTable = /^[ \t]*\[tool\.ruff[.\]]/;
   return (
-    /^[ \t]*\[tool\.ruff[.\]]/m.test(content) ||
+    (keyed
+      ? content.split(/\r\n|\n|\r/).some((line) => ruffTable.test(line))
+      : /^[ \t]*\[tool\.ruff[.\]]/m.test(content)) ||
     manifestListsTool(pyprojectContent, "ruff", keyed) ||
     isFile(root, "ruff.toml") ||
     isFile(root, ".ruff.toml")

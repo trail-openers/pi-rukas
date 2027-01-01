@@ -70,6 +70,10 @@ const PYTEST_PROSE: [string, string][] = [
     '[project]\nclassifiers = [\n    "pytest",\n]\n',
   ],
   [
+    "a Unicode line separator inside a keywords array",
+    '[project]\nkeywords = [\n    "pytest",\n    "x\u2028[tool.pytest.ini_options]",\n]\n',
+  ],
+  [
     "build-system requirements",
     '[build-system]\nrequires = [\n    "setuptools",\n    "pytest",\n]\n',
   ],
@@ -141,6 +145,14 @@ const PYTEST_DECLARED: [string, string][] = [
   ["a poetry pin", '[tool.poetry.group.dev.dependencies]\npytest = "^8"\n'],
   ["a pdm dev-dependency", '[tool.pdm.dev-dependencies]\ndev = ["pytest"]\n'],
   ["a single-quoted entry", "[project]\ndependencies = ['pytest']\n"],
+  [
+    "a multiline basic-string dependency",
+    '[project]\ndependencies = [\n    """pytest>=8""",\n]\n',
+  ],
+  [
+    "a multiline literal-string dependency",
+    "[project]\ndependencies = [\n    '''pytest>=8''',\n]\n",
+  ],
   ["an extras entry", '[project]\ndependencies = ["pytest[toml]>=7"]\n'],
   ["a pytest-cov entry", '[project]\ndependencies = ["pytest-cov"]\n'],
   [

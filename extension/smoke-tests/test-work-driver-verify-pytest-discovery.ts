@@ -62,6 +62,10 @@ try {
         { "uv.lock": "" },
       ],
       [
+        "a Unicode line separator inside a keywords array",
+        '[project]\nkeywords = [\n    "pytest",\n    "x\u2028[tool.pytest.ini_options]",\n]\n',
+      ],
+      [
         "CRLF and tab-indented keywords",
         '[project]\r\nkeywords = [\r\n\t"pytest",\r\n]\r\n',
       ],
@@ -127,6 +131,14 @@ description = "pytest"
       [
         "multi-line project dependencies",
         '[project]\ndependencies = [\n    "pydantic>=2",\n    "pytest>=8",\n]\n',
+      ],
+      [
+        "a multiline basic-string dependency",
+        '[project]\ndependencies = [\n    """pytest>=8""",\n]\n',
+      ],
+      [
+        "a multiline literal-string dependency",
+        "[project]\ndependencies = [\n    '''pytest>=8''',\n]\n",
       ],
       [
         "multi-line optional-dependencies",
