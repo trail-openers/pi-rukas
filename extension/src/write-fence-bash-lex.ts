@@ -135,6 +135,33 @@ const SHELL_VALUE_OPTIONS = new Set(["-O", "-o", "--init-file", "--rcfile"]);
 
 const STATEMENT_SEPARATORS = new Set(["&&", "||", "|", "|&", ";", "&", "\n"]);
 
+/** Placeholders a heredoc-fed xargs template may substitute, including attached long and equals forms. */
+function xargsScriptPlaceholders(words: Word[], xargsAt: number): string[] {
+  const args = words.slice(xargsAt + 1);
+  const out = new Set(xargsPlaceholders(args));
+  for (let k = 0; k < args.length; k++) {
+    const text = args[k]?.text ?? "";
+    const next = args[k + 1]?.text;
+    if (text === "-I" || text === "-i" || text === "--replace") {
+      out.add("{}");
+      if (next !== undefined && /^(?:\{\}|[-%+^@#~]+)/.test(next)) out.add(next);
+    }
+    const attached = /^(?:-I|-i|--replace)=?(.*)$/.exec(text);
+    if (attached?.[1] !== undefined && attached[1] !== "") out.add(attached[1]);
+  }
+  return [...out];
+}
+
+/** Whether a literal `bash -c` script can read the outer heredoc through another shell. */
+function scriptReadsStdin(word: Word): boolean {
+  if (word.dyn) return true;
+  const parsed = lex(word.text);
+  if (parsed === undefined || parsed.unterminated) return true;
+  return simpleCommands(parsed.toks).some(
+    (step) => step.kind === "command" && commandReadsStdin(step.simple.words),
+  );
+}
+
 /** Whether one simple command executes the heredoc as a shell script. */
 function commandReadsStdin(words: Word[]): boolean {
   const { words: argv } = stripPrefix(words);
@@ -149,15 +176,23 @@ function commandReadsStdin(words: Word[]): boolean {
   const args = argv.slice(1);
   const cAt = args.findIndex((word) => SHELL_C_FLAG.test(word.text));
   if (cAt >= 0) {
-    if (!xargs) return false;
-    // xargs replaces the placeholder in the template before invoking bash -c.
     const script = args[cAt + 1];
+    if (!xargs) return script === undefined || scriptReadsStdin(script);
+    // xargs replaces the placeholder in the template before invoking bash -c.
     if (script === undefined) return false;
-    const placeholders = xargsPlaceholders(words.slice(xargsAt + 1));
+    const placeholders = xargsScriptPlaceholders(words, xargsAt);
     return script.dyn || placeholders.some((placeholder) => script.text.includes(placeholder));
   }
   // Without -c, xargs supplies its input as arguments rather than as bash's stdin.
   if (xargs) return false;
+  if (
+    args.some(
+      (word, index) =>
+        word.text === "/dev/stdin" && !SHELL_VALUE_OPTIONS.has(args[index - 1]?.text ?? ""),
+    )
+  ) {
+    return true;
+  }
   if (args.some((word) => word.dyn)) return true;
   const script = args.find(
     (word, index) =>
@@ -348,6 +383,9 @@ export function lex(src: string): Lexed | undefined {
       continue;
     }
     if (ch === "\n") {
+      // The command words may follow the redirection, so decide only after this line is lexed.
+      endWord(s);
+      for (const doc of heredocs) doc.executes = readsStdin(s.toks);
       op(s, "\n");
       const unquoted: string[] = [];
       const all: string[] = [];
@@ -421,7 +459,6 @@ export function lex(src: string): Lexed | undefined {
           delim: heredoc.delim,
           strip: heredoc.strip,
           quoted: heredoc.quoted,
-          executes: readsStdin(s.toks),
         });
         i = heredoc.end;
       } else {

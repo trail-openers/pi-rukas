@@ -362,6 +362,31 @@ for (const row of ALLOWED) {
       "A10: a real write beside the body keeps the write refusal, not the unreadable refusal",
     );
   }
+  for (const command of [
+    "<<'EOF' bash\ngit config user.name j\nEOF",
+    "bash -c bash <<'EOF'\ngit config user.name j\nEOF",
+    "bash /dev/stdin <<'EOF'\ngit config user.name j\nEOF",
+    ...[
+      "xargs -I % bash -c '%'",
+      "xargs -i=% bash -c '%'",
+      "xargs --replace=% bash -c '%'",
+      "xargs -I q bash -c 'q'",
+    ].map((prefix) => `${prefix} <<'EOF'\ngit config user.name j\nEOF`),
+  ]) {
+    const result = await sharedConfigWriteRefusal(
+      command,
+      fx.main,
+      shippedExecutor(),
+      process.env,
+      contextOf(fx.main),
+    );
+    assert(
+      result.refused !== undefined &&
+        result.refused.reason.includes("shared repository configuration") &&
+        !result.refused.reason.includes("could not be read"),
+      `A10: shell/xargs heredoc keeps the write refusal (${JSON.stringify(command.split("\n")[0])})`,
+    );
+  }
   for (const malformed of [
     "cat > f <<'EOF'",
     "cat > f <<'EOF'\nplain body",
