@@ -14,11 +14,11 @@
  * case again.
  *
  * Every step but the ones the case names is scripted, so the case pays no model and states its own
- * verdicts. `direct`, `specify` and `publish` are production steps over production git.
+ * verdicts. `direct` and `publish` are production steps over production git.
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { execp } from "../../src/exec.ts";
+import type { ExecOpts, ExecResult } from "../../src/exec.ts";
 import { directDeps, directOutcome } from "../../src/lean-direct-handler.ts";
 import type { DirectStepDeps } from "../../src/lean-direct-step.ts";
 import { loadWorkConfig } from "../../src/lean/config.ts";
@@ -27,7 +27,6 @@ import type { LeanHandlers, RunLeanResult } from "../../src/lean/engine.ts";
 import { runLean } from "../../src/lean/engine.ts";
 import { handbackOutcome } from "../../src/lean/handback.ts";
 import { publishOutcome } from "../../src/lean/publish.ts";
-import type { PublishDeps } from "../../src/lean/publish-deps.ts";
 import { assertSpecifyWorktreeOwned } from "../../src/lean/specify-tree.ts";
 import { ensureSpecifyWorktreeWithProvision } from "../../src/lean/specify-tree.ts";
 import { specifyBranch, specifyWorktreePath } from "../../src/lean/specify-tree.ts";
@@ -139,8 +138,7 @@ export function put(dir: string, rel: string, text: string): void {
 }
 
 /** The git the engine's steps run under: the harness's isolated view and identity. */
-const stepExec = async (cmd: string, o?: Record<string, unknown>): Promise<never> =>
-  (await gitExec(cmd, { ...(o ?? {}) })) as never;
+const stepExec = async (cmd: string, o: ExecOpts = {}): Promise<ExecResult> => gitExec(cmd, o);
 
 /** The state names a scripted step may be asked for. */
 type Scripted = Partial<Record<Step["state"], Outcome>>;
@@ -157,7 +155,7 @@ export async function runFreshCase(opts: {
    * in parallel, where dispatch order names nobody. */
   child?: (spec: DispatchSpec) => FreshChildTurn;
   /** Told every command the default `direct` deps execute, before it runs. */
-  onExec?: (cmd: string, o?: Record<string, unknown>) => void;
+  onExec?: (cmd: string, o?: ExecOpts) => void;
   /** More files for the base commit. */
   files?: Record<string, string>;
   /** The `lean` block of the committed `.pi/work.json`. */
@@ -274,12 +272,11 @@ export async function runFreshCase(opts: {
       exitCode: 0,
       // The numbers a real child reports, so a step's cost row is judged against a real shape.
       usage: { input: 5, output: 6, cacheRead: 1, cacheWrite: 2, cost: 0.125, turns: 3 },
-    } as unknown as DispatchResult;
+    };
   };
 
   const scripted: Scripted = {
     ready: { kind: "ok" },
-    verify: { kind: "green", verifiedHead: seed.baseSha },
     review: { kind: "done", reason: "review is scripted in this case" },
     ci: { kind: "green" },
     land: { kind: "merged" },
@@ -293,74 +290,56 @@ export async function runFreshCase(opts: {
     return o;
   };
 
+  const directOverride = opts.direct;
   const handlers: LeanHandlers = {
     ...handlersFor(repoRoot, FRESH_ISSUE, {}, seed),
     ready: async () => of("ready"),
-    verify: async () => of("verify"),
     publish: (ctx) =>
       publishOutcome(ctx, {
         exec: stepExec,
         fetchBody: async () => FRESH_SPEC_BODY,
-        forge: () =>
-          recordingForge(created, FRESH_PR_URL, FRESH_ISSUE, FRESH_SPEC_BODY)().then((f) => ({
-            ...f,
-            prList: async () =>
-              opts.freshPr === true
-                ? []
-                : [
-                    {
-                      number: 9,
-                      title: "t",
-                      body: "",
-                      state: "OPEN",
-                      url: FRESH_PR_URL,
-                      headRefName: branch,
-                      baseRefName: "main",
-                      crossRepository: false,
-                      isDraft: true,
-                      labels: [],
-                    },
-                  ],
-          })) as unknown as PublishDeps["forge"],
+        forge: recordingForge(
+          created,
+          FRESH_PR_URL,
+          FRESH_ISSUE,
+          FRESH_SPEC_BODY,
+          opts.freshPr === true,
+        ),
         issueSpec: async () => undefined,
         specBlock: async () => {
           throw new Error("this case's issue carries no spec block read");
         },
-      } as unknown as PublishDeps),
+        sleep: async () => {},
+      }),
     handback: (ctx) =>
-      handbackOutcome(
-        ctx,
-        async () => {},
-        async () => ({ shipped: false }),
-        async () => undefined,
-      ),
+      handbackOutcome(ctx, async () => {}, async () => undefined),
     ci: async () => of("ci"),
     direct:
-      opts.direct === undefined
+      directOverride === undefined
         ? (ctx) =>
             directOutcome(
               ctx,
               {
-                ...(directDeps(false, repoRoot, ctx) as DirectStepDeps),
+                ...directDeps(false, repoRoot, ctx),
                 review: undefined,
                 exec: (cmd, o) => {
                   opts.onExec?.(cmd, o);
-                  return gitExec(cmd, { ...(o ?? {}) }) as never;
+                  return gitExec(cmd, o);
                 },
                 // The tree primitive is the production one AND runs through the fixture's git view, so a
                 // case can watch the argv the step's own provisioning issued rather than reason about
                 // source it cannot execute.
                 ensureTree: (o) =>
                   ensureSpecifyWorktreeWithProvision(
-                    (cmd, po) => gitExec(cmd, { ...(po ?? {}) }) as never,
+                    (cmd, po) => gitExec(cmd, po),
                     o,
-                  ) as never,
-                dispatch: dispatch as DirectStepDeps["dispatch"],
+                  ),
+                dispatch,
                 arm: () =>
                   ({ opts: {}, fired: () => undefined }) as never,
               },
             )
-        : (ctx) => directOutcome(ctx, opts.direct?.(ctx) as DirectStepDeps),
+        : (ctx) => directOutcome(ctx, directOverride(ctx)),
     review: async () => of("review"),
     land: async () => of("land"),
     decline: async () => of("decline"),
@@ -374,7 +353,7 @@ export async function runFreshCase(opts: {
       repoRoot,
       issue: FRESH_ISSUE,
       handlers,
-      seed: { version: seed.version, baseSha: seed.baseSha, branch, directFirst: true },
+      seed: { version: seed.version, baseSha: seed.baseSha, branch },
       now: () => FRESH_NOW,
     }),
   );

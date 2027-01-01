@@ -23,6 +23,7 @@ import { directRevertedReferenceHits } from "../src/lean-direct-fold.ts";
 import { directDeps, directOutcome } from "../src/lean-direct-handler.ts";
 import type { DirectStepDeps } from "../src/lean-direct-step.ts";
 import type { HandlerCtx } from "../src/lean/engine.ts";
+import { createRun } from "../src/lean/state.ts";
 import { renderPiSpec } from "../src/lean/spec.ts";
 import { ensureSpecifyWorktreeWithProvision } from "../src/lean/specify-tree.ts";
 import { withEnv } from "./lib/env-scope.ts";
@@ -146,27 +147,17 @@ async function runWriting(
   const { repoRoot } = repository;
   const exec = (cmd: string, o?: Record<string, unknown>) => gitExec(cmd, { ...(o ?? {}) });
   const base = spawnGit(repoRoot, "rev-parse", "main");
+  const steps: HandlerCtx["steps"] = [];
   const ctx: HandlerCtx = {
     repoRoot,
     issue: ISSUE,
-    exec: exec as HandlerCtx["exec"],
     run: {
-      issue: ISSUE,
-      version: "test",
+      ...createRun({ issue: ISSUE, version: "test", models: {}, baseSha: base, branch: "" }),
       state: "direct",
-      baseSha: base,
-      branch: "",
-      models: {},
-      counters: {
-        buildAttempts: 1,
-        challengeDone: false,
-        reviewDone: false,
-        ciFixUsed: false,
-        repairsSpent: 0,
-      },
-      steps: [],
-    } as unknown as HandlerCtx["run"],
-    steps: [],
+      counters: { buildAttempts: 1, reviewDone: false, draft: false },
+      steps,
+    },
+    steps,
     stepKey: `${String(ISSUE)}:direct:1`,
     now: () => 1700000001000,
   };
@@ -291,12 +282,12 @@ for (const [arm, want] of [
   ["", true],
   ["1", true],
 ] as const) {
-  await withEnv({ [SWITCH]: arm }, () =>
+  await withEnv({ [SWITCH]: arm }, async () => {
     assert(
       leanDirectFoldDepGuardEnabled() === want,
       `(3) switch ${String(arm)} reads ${String(want)}`,
-    ),
-  );
+    );
+  });
 }
 const doc = readFileSync(new URL("../../docs/configuration.md", import.meta.url), "utf8");
 assert(doc.includes(`\`${SWITCH}\``), "(3) docs/configuration.md carries a row for the switch");

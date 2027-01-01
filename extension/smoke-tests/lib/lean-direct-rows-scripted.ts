@@ -18,7 +18,7 @@
  */
 import { mock } from "bun:test";
 import type { DirectTierRed } from "../../src/lean-direct-fields.ts";
-import { execp } from "../../src/exec.ts";
+import { type ExecOpts, execp } from "../../src/exec.ts";
 import { loadWorkConfig } from "../../src/lean/config.ts";
 import type { ProjectRosterOutcome } from "../../src/lean/verify-roster.ts";
 import { withEnv } from "./env-scope.ts";
@@ -131,7 +131,7 @@ export async function scriptedGate(o: {
   // Counting the tier's own asks (not the tree) is what separates them: the fixture's git cannot provision
   // the probe's checkout, so the probe never reaches this executor.
   let tierAsks = 0;
-  const exec = async (cmd: string, opts: Record<string, unknown> = {}): Promise<unknown> => {
+  const exec = async (cmd: string, opts: ExecOpts = {}) => {
     if (cmd === "git") return gitExec(cmd, opts);
     await new Promise((r) => setTimeout(r, 10));
     // Only the command the row named reds — the tier whose tail the brief must carry. Every other leg

@@ -37,6 +37,7 @@ import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "no
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { ExecOpts } from "../src/exec.ts";
 import { handlersFor, leanSeed } from "../src/lean/command.ts";
 import { runLean } from "../src/lean/engine.ts";
 import { renderPiSpec } from "../src/lean/spec.ts";
@@ -67,13 +68,13 @@ async function normaliseDirectProbe(): Promise<string> {
   if (base === "" || !existsSync(wt)) return "no tree";
   try {
     const r = await normaliseDirectBuild({
-      exec: async (cmd: string, o: Record<string, unknown>) => {
+      exec: async (cmd: string, o: ExecOpts = {}) => {
         const { execFile } = await import("node:child_process");
         const { promisify } = await import("node:util");
         const { onGitEnv } = await import("./lib/lean-direct-git.ts");
-        const argv = (o.argv as string[]) ?? [];
+        const argv = o.argv ?? [];
         return await promisify(execFile)(cmd, argv, {
-          cwd: (o.cwd as string) ?? wt,
+          cwd: o.cwd ?? wt,
           encoding: "utf8",
           env: onGitEnv(),
         });

@@ -63,12 +63,12 @@ export async function slowGateRun(o: {
           reviewOutcome(
             ctx,
             depsWith({
-              exec: gitExec as never,
+              exec: gitExec,
               fetchIssueBody: async () => body,
               loadConfig: (root, base) => loadWorkConfig(execp, root, base),
-              dispatch: async (spec, d) => {
+              dispatch: async (spec) => {
                 reviewers++;
-                return reviewer({}, "REVIEW: DONE")(spec, d);
+                return reviewer({}, "REVIEW: DONE")(spec);
               },
             }),
           ),

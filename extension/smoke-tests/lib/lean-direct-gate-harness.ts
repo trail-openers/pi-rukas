@@ -19,10 +19,11 @@
  */
 import { existsSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { execp } from "../../src/exec.ts";
+import { type ExecOpts, execp } from "../../src/exec.ts";
+import type { DirectRoster, DirectVerifyRecord } from "../../src/lean-direct-fields.ts";
 import type { DirectStepDeps } from "../../src/lean-direct-step.ts";
 import { loadWorkConfig } from "../../src/lean/config.ts";
-import { loadRun } from "../../src/lean/state.ts";
+import { type Outcome, type Step, loadRun } from "../../src/lean/state.ts";
 import { probeWorktreePath } from "../../src/lean/verify-baseline.ts";
 import { withEnv } from "./env-scope.ts";
 import type { ChildTurn } from "./lean-direct-child-turn.ts";
@@ -41,16 +42,22 @@ export interface Answer {
   /** The run is killed at its bound. */
   killed?: boolean;
   /** The report's failing tests; `a` and `b` are the suite. `null` writes no report. */
-  failing?: string[] | null;
+  failing?: readonly string[] | null;
   /** Additional passing tests to write beside the standing cases. */
-  passing?: string[];
+  passing?: readonly string[];
   /** The per-file base-version run, when a row also edits a pre-existing test. */
   edited?: Answer;
   /** A base leg whose report names `a`/`b` rather than the ids it was handed. */
   ids?: boolean;
   out?: string;
 }
-export type Leg = "roster@head" | "roster@base" | "fast@head" | "full@head" | "full@base";
+export type Leg =
+  | "roster@head"
+  | "roster@base"
+  | "fast@head"
+  | "fast@base"
+  | "full@head"
+  | "full@base";
 
 /** What the base run was ASKED to run, as its argv carries it. */
 export interface NarrowAsk {
@@ -126,8 +133,8 @@ export async function gate(
   runs: string;
   /** How often the roster ran a red head again. */
   reruns: number;
-  verify: Record<string, unknown>;
-  reloaded: Record<string, unknown>;
+  verify: Partial<DirectVerifyRecord>;
+  reloaded: Partial<DirectVerifyRecord>;
   /** The base checkout's runner invocations: its argv per ask, so a row counts the asks and reads
    *  what the last one carried. */
   baseAsk: NarrowAsk;
@@ -142,9 +149,9 @@ export async function gate(
    *  first is also what says the gate ran AGAIN. */
   legsAfter: Partial<Record<Leg, number>>;
   /** The gate's own roster figures, from the record the step persisted. */
-  roster: Record<string, unknown>;
+  roster: Partial<DirectRoster>;
   /** The direct step's outcome, as the engine recorded it (dispatch rows, head, reason). */
-  outcome: Record<string, unknown>;
+  outcome: Partial<Outcome>;
   /** Every brief the step's children were given, one per dispatch. */
   prompts: string[];
   /** The worktree the run owns — the seat's own tree, which its brief must name. */
@@ -159,8 +166,8 @@ export async function gate(
   const argvSeen: string[][] = [];
   /** The tests named in each base-leg report, as the stub wrote them. */
   const baseReports: string[][] = [];
-  const exec = async (cmd: string, o: Record<string, unknown> = {}): Promise<unknown> => {
-    const argv = o.argv as string[] | undefined;
+  const exec = async (cmd: string, o: ExecOpts = {}) => {
+    const argv = o.argv;
     if (cmd === "git") {
       const at = argv?.findIndex((word, i) => word === "worktree" && argv[i + 1] === "add") ?? -1;
       const rosterBase =
@@ -329,9 +336,10 @@ export async function gate(
         ...(opts.setupHook === undefined ? {} : { setupHook: opts.setupHook }),
       }),
   );
-  const of = (steps: readonly { state: string; outcome?: unknown }[] | undefined) =>
-    ((steps?.find((s) => s.state === "direct")?.outcome as Record<string, unknown> | undefined)
-      ?.directVerify ?? {}) as Record<string, unknown>;
+  const directOutcome = (steps: readonly Step[] | undefined): Partial<Outcome> =>
+    steps?.find((s) => s.state === "direct")?.outcome ?? {};
+  const of = (steps: readonly Step[] | undefined): Partial<DirectVerifyRecord> =>
+    directOutcome(steps).directVerify ?? {};
   // The base checkout's runner invocations: its argv per ask, so a row counts the asks and reads
   // what the last one carried.
   const baseAsks = seen
@@ -373,14 +381,11 @@ export async function gate(
     legs,
     legsAfter,
     reloaded: of(loadRun(ran.repoRoot, ON_ISSUE)?.steps),
-    outcome: (ran.result.run.steps.find((s) => s.state === "direct")?.outcome ?? {}) as Record<
-      string,
-      unknown
-    >,
+    outcome: directOutcome(ran.result.run.steps),
     prompts: ran.prompts,
     wt: ran.wt,
     head: ran.head,
-    roster: (of(ran.result.run.steps).projectRoster ?? {}) as Record<string, unknown>,
+    roster: direct.roster === undefined ? {} : { ...direct.roster },
     baseAsk: {
       argv: ask,
       operands: ask.filter((w) => !REPORT_WORD.test(w) && w !== FULL.split(" ")[0]),

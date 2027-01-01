@@ -150,14 +150,9 @@ function runnerFor(fixHand: string, tierOnly = false, tierRed = false): string {
     imports.push('import { REPAIRED } from "./smoke-tests/lib/lean-direct-greped-suite.ts";');
   if (tierOnly)
     imports.push('import { SOURCE_WRITE } from "./smoke-tests/lib/lean-direct-rows.ts";');
-  return (
-    imports.join("\n") +
-    "\n" +
-    `const r = await driveMutant({ turns: [${fixHand}]${tierOnly ? ", tierOnly: true" : ""}${
-      tierRed ? ", tierRed: true" : ""
-    } });\n` +
-    'process.stdout.write("\\u0000REPLY\\u0000" + JSON.stringify(r));\n'
-  );
+  return `${imports.join("\n")}\nconst r = await driveMutant({ turns: [${fixHand}]${tierOnly ? ", tierOnly: true" : ""}${
+    tierRed ? ", tierRed: true" : ""
+  } });\nprocess.stdout.write("\\u0000REPLY\\u0000" + JSON.stringify(r));\n`;
 }
 
 /**
@@ -279,6 +274,7 @@ export function assertMutantsBehave(
   assert: ReturnType<typeof makeAssert>["assert"],
 ): void {
   const tier = reports["accept-tier-only"];
+  if (tier === undefined) throw new Error("missing accept-tier-only mutant report");
   assert(
     tier.dispatches === WITH_ROUND &&
       (tier.newlyFailing?.length ?? 0) === 0 &&
@@ -286,11 +282,13 @@ export function assertMutantsBehave(
     `(m1) without the skip rule a tier-only red buys a round, briefed on an empty list (${String(tier.dispatches)} dispatches, ${JSON.stringify(tier.newlyFailing)}, ${String(tier.prompts.length)} brief(s))`,
   );
   const skip = reports["skip-the-round"];
+  if (skip === undefined) throw new Error("missing skip-the-round mutant report");
   assert(
     skip.dispatches === ATTEMPT_CHILDREN && skip.verdict === "red",
     `(m2) without the round the run's own red ships unexamined, on the attempt's head alone (${String(skip.dispatches)} dispatches, ${String(skip.verdict)})`,
   );
   const stale = reports["keep-stale-record"];
+  if (stale === undefined) throw new Error("missing keep-stale-record mutant report");
   assert(
     stale.dispatches === WITH_ROUND &&
       stale.recordVerdict === "red" &&
@@ -298,6 +296,7 @@ export function assertMutantsBehave(
     `(m3) without the re-gate the record keeps the PRE-round verdict for a head the branch no longer holds (${String(stale.recordVerdict)}, ids ${JSON.stringify(stale.recordNewlyFailing)})`,
   );
   const dropped = reports["drop-tier-disjunct"];
+  if (dropped === undefined) throw new Error("missing drop-tier-disjunct mutant report");
   // The rig is the tier row's own red — the gate attributed it to `fast`, and shipped that buys the round
   // and leads its brief with this tail (`test-lean-direct-own-gate-fix-tier.ts` (1)–(2)). With the tier
   // half of the skip gone the round is never dispatched: the second brief, the tier's, is what is missing.

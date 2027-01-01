@@ -12,6 +12,7 @@ import { DIRECT_FINISHER_LEAD } from "../src/lean-direct-prompt.ts";
 import type { DirectStepDeps } from "../src/lean-direct-step.ts";
 import { leanStepBound } from "../src/lean-step-bound.ts";
 import type { HandlerCtx } from "../src/lean/engine.ts";
+import { createRun } from "../src/lean/state.ts";
 import { openVisit, saveWork } from "../src/lean/keep-work.ts";
 import {
   ensureSpecifyWorktreeWithProvision,
@@ -45,29 +46,18 @@ for (const held of ["on the tree", "in a commit", "only on the ref"]) {
   const base = spawnGit(repoRoot, "rev-parse", "main");
   const wt = specifyWorktreePath(repoRoot, REISSUE);
   const ghDir = fakeGhDir(FRESH_SPEC_BODY);
+  const steps: HandlerCtx["steps"] = [];
 
   const ctx = (): HandlerCtx => ({
     repoRoot,
     issue: REISSUE,
-    exec: ((cmd: string, o?: Record<string, unknown>) =>
-      gitExec(cmd, { ...(o ?? {}) })) as HandlerCtx["exec"],
     run: {
-      issue: REISSUE,
-      version: "test",
+      ...createRun({ issue: REISSUE, version: "test", models: {}, baseSha: base, branch: "" }),
       state: "direct",
-      baseSha: base,
-      branch: "",
-      models: {},
-      counters: {
-        buildAttempts: 1,
-        challengeDone: false,
-        reviewDone: false,
-        ciFixUsed: false,
-        repairsSpent: 0,
-      },
-      steps: [],
-    } as unknown as HandlerCtx["run"],
-    steps: [],
+      counters: { buildAttempts: 1, reviewDone: false, draft: false },
+      steps,
+    },
+    steps,
     stepKey: `${String(REISSUE)}:direct:0`,
     now: () => 1700000001000,
   });

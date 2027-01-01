@@ -187,7 +187,7 @@ const configurationDoc = readFileSync(
     raw.length === 205 &&
       r.baseAsk.asks === 1 &&
       r.baseAsk.checkouts === 1 &&
-      (r.reloaded.roster as Record<string, unknown>).failed === 199,
+      r.reloaded.roster?.failed === 199,
     `(dedupe) 205 raw entries with six duplicates still narrow (${r.baseAsk.asks}/${r.baseAsk.checkouts})`,
   );
 }
@@ -247,8 +247,7 @@ const configurationDoc = readFileSync(
   );
   assert(capped.reloaded.baseSkipped === true, "(names cap) the skipped record says baseSkipped");
   assert(
-    (capped.reloaded.roster as Record<string, unknown>).failed === 200 &&
-      (capped.reloaded.roster as Record<string, unknown>).passed === 3,
+    capped.reloaded.roster?.failed === 200 && capped.reloaded.roster?.passed === 3,
     `(names cap) the compact record keeps the capped head sets (${JSON.stringify(capped.reloaded.roster)})`,
   );
   assert(capped.verify.fullSatisfied === false, "(names cap) fullSatisfied is false");
@@ -350,10 +349,9 @@ const configurationDoc = readFileSync(
     "rosterEdited" in legs && legs.rosterBase === undefined,
     `(cap + edited file) the edited leg keeps its own figure (${JSON.stringify(legs)})`,
   );
-  const compact = r.reloaded.roster as Record<string, unknown>;
   assert(
-    Array.isArray(compact.editedFiles) && compact.editedFiles.includes("tests/retry_test.ts"),
-    `(cap + edited file) the edited leg keeps its record (${JSON.stringify(compact)})`,
+    r.reloaded.roster?.editedFiles.includes("tests/retry_test.ts") === true,
+    `(cap + edited file) the edited leg keeps its record (${JSON.stringify(r.reloaded.roster)})`,
   );
 }
 

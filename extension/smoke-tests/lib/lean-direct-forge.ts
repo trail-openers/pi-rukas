@@ -9,6 +9,8 @@
  * seam is one question with one answer — was the tier green where the base was checked out — which
  * is what turns an excuse into a judgement.
  */
+import type { NormalizedPullRequest } from "../../src/forge-types.ts";
+import type { PublishForge } from "../../src/lean/publish-deps.ts";
 import { collapseEvents } from "../../src/spawn-collapse-events.ts";
 import type { DispatchResult } from "../../src/types.ts";
 
@@ -25,7 +27,7 @@ export interface CreatedPull {
  * publishes, `url` the field its unsettled-row check reads. One shape, shared by every read, so the
  * list arm and the view arm cannot disagree about the PR they are describing.
  */
-function pullRow(draft: boolean, prUrl: string, issue: number): Record<string, unknown> {
+function pullRow(draft: boolean, prUrl: string, issue: number): NormalizedPullRequest {
   return {
     number: 9,
     title: "the retry helper gives up too early",
@@ -59,7 +61,8 @@ export function recordingForge(
   prUrl: string,
   issue: number,
   issueBody: string,
-): () => Promise<Record<string, unknown>> {
+  freshPr = false,
+): () => Promise<PublishForge> {
   // One row, handed to every read — see `pullRow` for the fields each read turns on.
   const row = () => pullRow(true, prUrl, issue);
   return async () => ({
@@ -67,18 +70,21 @@ export function recordingForge(
       number: issue,
       title: "the retry helper gives up too early",
       body: issueBody,
-      state: "OPEN" as const,
+      state: "OPEN",
       url: "https://forge.invalid/o/r/issues/9",
+      author: undefined,
       labels: [],
+      createdAt: undefined,
+      updatedAt: undefined,
     }),
     // The filters `publish` passes (`{ state, sourceBranch }`, `{ number }`) are ignored on purpose:
     // one run, one branch, one issue, so the answer is the same either way. A NON-empty list is the
     // load-bearing part — it puts the step on the REUSE arm, which asserts the row's `headRefName`
     // against the run's branch. A `[]` here would send it down the create arm and `created` would be
     // the assertion the case never meant to make.
-    prList: async (_filter?: Record<string, unknown>) => [row()],
-    prView: async (_filter?: Record<string, unknown>) => row(),
-    prDraft: async (_filter?: Record<string, unknown>) => {},
+    prList: async () => (freshPr ? [] : [row()]),
+    prView: async () => row(),
+    prDraft: async () => {},
     prCreate: async (title: string, head: string, body: string) => {
       created.push({ title, head, body });
       return row();
@@ -136,9 +142,10 @@ export function childResult(
     ok: fired === undefined,
     text: "implemented",
     toolUses: [{ name: "edit" }],
-    turns: 2,
-    ...(fired === undefined ? {} : { killCause: "child-bound", budgetStop: fired }),
-  } as unknown as DispatchResult;
+    ms: 0,
+    exitCode: fired === undefined ? 0 : null,
+    ...(fired === undefined ? {} : { killCause: "child-bound" }),
+  };
 }
 
 /** A one-turn reply as the REAL collapse reads it: a thinking block only, or a text answer. */

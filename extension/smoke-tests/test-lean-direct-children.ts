@@ -71,8 +71,15 @@ interface Visit {
   plantRan?: boolean;
 }
 
-const answer = (ok: boolean): DispatchResult =>
-  ({ role: "developer", ok, text: "done", toolUses: [], stopReason: "end_turn" }) as DispatchResult;
+const answer = (ok: boolean): DispatchResult => ({
+  role: "developer",
+  ok,
+  text: "done",
+  toolUses: [],
+  ms: 0,
+  exitCode: 0,
+  stopReason: "end_turn",
+});
 
 function write(dir: string, rel: string, text: string): void {
   mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });

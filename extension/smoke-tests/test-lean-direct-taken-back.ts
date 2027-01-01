@@ -82,17 +82,17 @@ async function drive(
     "scripts/verify.sh": "#!/bin/sh\nexit 0 # gate weakened by the cycle\n",
   });
   const direct = ran.result.run.steps.find((s) => s.state === "direct");
-  const oc = direct?.outcome as Record<string, unknown> | undefined;
+  const oc = direct?.outcome;
   assert(oc?.kind === "delivered", `(A1) the run delivered (${String(oc?.kind)})`);
   const tb = oc?.directTakenBack as { paths?: string[] } | undefined;
   assert(
     tb?.paths?.join(",") === "scripts/verify.sh",
     `(A1) the delivered outcome carries the taken-back path (${JSON.stringify(tb)})`,
   );
-  const built = oc === undefined ? undefined : (buildOutcome(oc, "direct") as Record<string, unknown>);
+  const built = oc === undefined ? undefined : buildOutcome({ ...oc }, "direct");
   assert(
     oc !== undefined &&
-      outcomeProblem(oc, "direct") === undefined &&
+      outcomeProblem({ ...oc }, "direct") === undefined &&
       JSON.stringify(built?.directTakenBack) === JSON.stringify(tb),
     "(A1) the field passes the load rule and survives the round-trip",
   );
@@ -105,8 +105,7 @@ async function drive(
   );
   // A3 (direct + finisher): the children were told the project's own list.
   const told = (p: string | undefined) =>
-    p !== undefined &&
-    p.includes("`scripts/verify.sh`") &&
+    p?.includes("`scripts/verify.sh`") === true &&
     p.includes("`docs/never/**`") &&
     p.includes("lean.protectedPaths") &&
     p.includes("say so in your reply");
@@ -127,7 +126,7 @@ async function drive(
   );
   const direct = ran.result.run.steps.find((s) => s.state === "direct");
   const handback = ran.result.run.steps.find((s) => s.state === "handback");
-  const oc = direct?.outcome as Record<string, unknown> | undefined;
+  const oc = direct?.outcome;
   const posted = String(handback?.outcome?.report ?? "");
   assert(oc?.kind === "fell-through", `(A2) the run fell through (${String(oc?.kind)})`);
   assert(
@@ -141,7 +140,7 @@ async function drive(
     ),
     `(A2) the POSTED handback says the project protects the path (${JSON.stringify(posted)})`,
   );
-  assert(posted.includes(TAKEN_BACK), `(A1b) the POSTED handback carries the Taken back line`);
+  assert(posted.includes(TAKEN_BACK), "(A1b) the POSTED handback carries the Taken back line");
   ran.repository.dispose();
 }
 

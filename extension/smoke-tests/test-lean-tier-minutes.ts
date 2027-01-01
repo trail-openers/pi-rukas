@@ -5,7 +5,7 @@
  * What is read is the timeout the executor is GIVEN: a test that waited for a tier to be killed
  * would take the smallest bound the setting allows, a minute, and say no more.
  */
-import { execp } from "../src/exec.ts";
+import { type ExecOpts, execp } from "../src/exec.ts";
 import { loadWorkConfig } from "../src/lean/config.ts";
 import { fullFact } from "../src/merge-check/full.ts";
 import type { MergedTree } from "../src/merge-check/types.ts";
@@ -17,7 +17,7 @@ import { gitExec } from "./lib/lean-direct-git.ts";
 import { PROJECT_SUITE, SOURCE_WRITE, suiteFilesOf } from "./lib/lean-direct-rows.ts";
 
 const MINUTE = 60_000;
-type Options = { timeout?: number };
+type Options = ExecOpts;
 const SUITE = { ...PROJECT_SUITE, full: "sh ./run-all.sh" };
 
 // ── the field ──────────────────────────────────────────────────────────────
@@ -50,7 +50,7 @@ async function gateBounds(verify: Record<string, unknown>): Promise<Map<string, 
     ] as const)
       if (cmd === words) seen.set(leg, o?.timeout ?? -1);
     if (cmd === "bash") seen.set("roster", o?.timeout ?? -1);
-    return gitExec(cmd, o as never);
+    return gitExec(cmd, o);
   };
   await withEnv(
     { PI_ENSEMBLE_LEAN_DIRECT_FIRST: "1", PI_ENSEMBLE_LEAN_PROJECT_ROSTER: "1" },
