@@ -96,6 +96,42 @@ function isTopLevelVariable(declaration: ts.VariableDeclaration): boolean {
   return ts.isVariableStatement(statement) && ts.isSourceFile(statement.parent);
 }
 
+function nearestScope(node: ts.Node): ts.Node | undefined {
+  let current: ts.Node | undefined = node;
+  while (current) {
+    if (
+      ts.isSourceFile(current) ||
+      ts.isBlock(current) ||
+      ts.isModuleBlock(current) ||
+      ts.isFunctionLike(current) ||
+      ts.isForStatement(current) ||
+      ts.isForInStatement(current) ||
+      ts.isForOfStatement(current)
+    ) {
+      return current;
+    }
+    current = current.parent;
+  }
+  return undefined;
+}
+
+function declarationScope(declaration: ts.Node): ts.Node {
+  if (ts.isFunctionDeclaration(declaration)) return declaration.parent;
+  if (ts.isFunctionExpression(declaration)) return declaration;
+  if (ts.isParameter(declaration)) return declaration.parent;
+  return nearestScope(declaration.parent) ?? declaration;
+}
+
+function resolvesToDeclaration(identifier: ts.Identifier, declaration: ts.Node): boolean {
+  const scope = declarationScope(declaration);
+  let current: ts.Node | undefined = identifier.parent;
+  while (current) {
+    if (current === scope) return true;
+    current = current.parent;
+  }
+  return false;
+}
+
 function analyseBindings(source: ts.SourceFile): Map<string, Binding> {
   const bindings = new Map<string, Binding>();
   const binding = (name: string): Binding => {
@@ -122,6 +158,15 @@ function analyseBindings(source: ts.SourceFile): Map<string, Binding> {
   };
   const markTarget = (target: ts.Expression): void => {
     const value = unwrap(target);
+    const isGlobalObject = (expression: ts.Expression): boolean =>
+      ts.isIdentifier(expression) &&
+      ["globalThis", "global", "window", "self"].includes(expression.text);
+    if (ts.isPropertyAccessExpression(value) && isGlobalObject(value.expression)) {
+      binding(value.name.text).writes = true;
+    } else if (ts.isElementAccessExpression(value) && isGlobalObject(value.expression)) {
+      const property = literalText(value.argumentExpression);
+      if (property !== undefined) binding(property).writes = true;
+    }
     if (ts.isIdentifier(value)) {
       binding(value.text).writes = true;
     } else if (ts.isArrayLiteralExpression(value)) {
@@ -220,6 +265,8 @@ function stableBinding(
 ): Binding | undefined {
   const info = bindings.get(identifier.text);
   if (!info || info.writes || info.declarations.length !== 1) return undefined;
+  const [declaration] = info.declarations;
+  if (!declaration || !resolvesToDeclaration(identifier, declaration)) return undefined;
   return info.declarationKind === "function" ||
     info.declarationKind === "constant" ||
     info.declarationKind === "import"
@@ -234,13 +281,14 @@ function exemptionFor(
 ): Exemption | undefined {
   const replacement = call.arguments[1];
   if (!replacement) return undefined;
-  const at = source.getLineAndCharacterOfPosition(call.getStart(source));
-  const text = normalise(replacement.getText(source));
+  const at = source.getLineAndCharacterOfPosition(replacement.getStart(source));
+  const text = replacement.getText(source);
   return EXEMPTIONS.find(
     (entry) =>
       !entry.historical &&
       entry.file === file &&
       entry.line === at.line + 1 &&
+      entry.column === at.character + 1 &&
       entry.replacement === text,
   );
 }
@@ -393,6 +441,19 @@ const reassigned = scanSource(
   'function dynamic() { return "x"; }\n[...dynamic] = [];\n"x".replace(/x/, dynamic);',
 );
 assert(reassigned.bad.length === 1, "canary rejects a function binding changed by destructuring");
+const blockScoped = scanSource(
+  "block-scoped.ts",
+  '{ function dynamic() { return "safe"; } }\nglobalThis.dynamic = "$`"; "abc".replace(/b/, dynamic);',
+);
+assert(
+  blockScoped.bad.length === 1,
+  "canary rejects a block-local function used outside its scope",
+);
+const globalWrite = scanSource(
+  "global-write.ts",
+  'function dynamic() { return "x"; }\nglobalThis.dynamic = "$&"; "x".replace(/x/, dynamic);',
+);
+assert(globalWrite.bad.length === 1, "canary rejects a function changed through a global object");
 const scoped = scanSource(
   "dispatch-deck-line.ts",
   'const NEWLINE_SEP = "x";\n"x".replace(/x/, NEWLINE_SEP);',
@@ -400,6 +461,20 @@ const scoped = scanSource(
 assert(scoped.bad.length === 1, "canary does not leak an exemption to another call site");
 
 const root = path.resolve(import.meta.dirname, "..", "src");
+const issueSpec = readFileSync(path.join(root, "issue-spec-block.ts"), "utf8");
+const chained = issueSpec.replace(
+  '"$1")\n      .replaceAll("**", "")',
+  () => '"$1").replace(/./, "$1")\n      .replaceAll("**", "")',
+);
+const chainedResult = scanSource("issue-spec-block.ts", chained);
+assert(chainedResult.bad.length === 1, "canary does not share an exemption across chained calls");
+const baseline = readFileSync(path.join(root, "lean/verify-baseline-excuse.ts"), "utf8");
+const whitespace = baseline.replace(
+  '"$1 (<time>)")\n    .replace(/^(Time:',
+  () => '"$1 (<time>)").replace(/./, "$1  (<time>)")\n    .replace(/^(Time:',
+);
+const whitespaceResult = scanSource("lean/verify-baseline-excuse.ts", whitespace);
+assert(whitespaceResult.bad.length === 1, "canary does not alias whitespace-distinct replacements");
 const files = sourceFiles(root);
 const matched = new Set<Exemption>();
 const bad = files.flatMap((full) => {

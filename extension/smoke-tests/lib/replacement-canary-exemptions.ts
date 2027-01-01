@@ -2,6 +2,7 @@
 export interface Exemption {
   file: string;
   line?: number;
+  column?: number;
   replacement: string;
   reason: string;
   literalPatterns?: boolean;
@@ -10,7 +11,7 @@ export interface Exemption {
 }
 
 // Historical entries document deleted modules and never authorize a new site.
-// Active entries name the exact call line and replacement text.
+// Active entries name the exact replacement line, column, and source text.
 export const EXEMPTIONS: Exemption[] = [
   {
     file: "work-driver-handoff-recovery.ts",
@@ -36,36 +37,42 @@ export const EXEMPTIONS: Exemption[] = [
   {
     file: "dispatch-deck-line.ts",
     line: 171,
+    column: 57,
     replacement: "NEWLINE_SEP",
     reason: "NEWLINE_SEP is the fixed visible newline separator, not caller text",
   },
   {
     file: "dispatch-deck-line.ts",
     line: 206,
+    column: 45,
     replacement: "NEWLINE_SEP",
     reason: "NEWLINE_SEP is the fixed visible newline separator, not caller text",
   },
   {
     file: "probe-cause.ts",
     line: 312,
+    column: 67,
     replacement: "REDACTED",
     reason: "REDACTED is the fixed redaction marker used as replacement text",
   },
   {
     file: "probe-cause.ts",
     line: 345,
+    column: 65,
     replacement: "REDACTED",
     reason: "REDACTED is the fixed redaction marker used as replacement text",
   },
   {
     file: "forge-commands.ts",
     line: 23,
+    column: 34,
     replacement: "`'\\\\''`",
     reason: "the shell-quote replacement is a constant quote sequence",
   },
   {
     file: "comment-evidence.ts",
     line: 40,
+    column: 74,
     replacement: '"\\\\$&"',
     reason: "escapeRe intentionally reinserts the matched character with $&",
     literalPatterns: true,
@@ -73,6 +80,7 @@ export const EXEMPTIONS: Exemption[] = [
   {
     file: "plan-writeback.ts",
     line: 351,
+    column: 43,
     replacement: '"\\\\$&"',
     reason:
       "escapeRe intentionally reinserts the matched character with $&; this file stays byte-identical",
@@ -81,6 +89,7 @@ export const EXEMPTIONS: Exemption[] = [
   {
     file: "lean/verify-roster-command.ts",
     line: 147,
+    column: 46,
     replacement: '"\\\\$&"',
     reason: "escapeRegExp intentionally reinserts the matched character with $&",
     literalPatterns: true,
@@ -88,6 +97,7 @@ export const EXEMPTIONS: Exemption[] = [
   {
     file: "lean/verify-roster-command.ts",
     line: 164,
+    column: 58,
     replacement: '"\\\\$&"',
     reason: "the second escapeRegExp intentionally reinserts the matched character with $&",
     literalPatterns: true,
@@ -95,6 +105,7 @@ export const EXEMPTIONS: Exemption[] = [
   {
     file: "work-driver-toolchain-canary.ts",
     line: 241,
+    column: 47,
     replacement: '"\\\\$&"',
     reason: "escapeRegExp intentionally reinserts the matched character with $&",
     literalPatterns: true,
@@ -116,12 +127,14 @@ export const EXEMPTIONS: Exemption[] = [
   {
     file: "lean-public-words.ts",
     line: 23,
+    column: 32,
     replacement: "WITHHELD",
     reason: "WITHHELD is a fixed public-refusal sentence with no replacement patterns",
   },
   {
     file: "agents-md/boilerplate-detect.ts",
     line: 28,
+    column: 63,
     replacement: '"\\\\$&"',
     reason: "constant regex escape intentionally reinserts the matched character",
     literalPatterns: true,
@@ -129,6 +142,7 @@ export const EXEMPTIONS: Exemption[] = [
   {
     file: "bash-pattern-wildcard.ts",
     line: 15,
+    column: 43,
     replacement: '"\\\\$&"',
     reason: "constant regex escape intentionally reinserts the matched character",
     literalPatterns: true,
@@ -136,20 +150,23 @@ export const EXEMPTIONS: Exemption[] = [
   {
     file: "invariant-scan.ts",
     line: 146,
+    column: 69,
     replacement: '"\\\\$&"',
     reason: "constant regex escape intentionally reinserts the matched character",
     literalPatterns: true,
   },
   {
     file: "issue-spec-block.ts",
-    line: 138,
+    line: 139,
+    column: 47,
     replacement: '"$1"',
     reason: "intentional constant capture-group substitution, not inserted item text",
     literalPatterns: true,
   },
   {
     file: "lean-derive-inert.ts",
-    line: 77,
+    line: 81,
+    column: 42,
     replacement: '"$1"',
     reason: "intentional constant capture-group substitution, not inserted item text",
     literalPatterns: true,
@@ -157,6 +174,7 @@ export const EXEMPTIONS: Exemption[] = [
   {
     file: "lean-direct-attempts.ts",
     line: 91,
+    column: 57,
     replacement: '"$1"',
     reason: "intentional constant capture-group substitution, not inserted item text",
     literalPatterns: true,
@@ -164,6 +182,7 @@ export const EXEMPTIONS: Exemption[] = [
   {
     file: "lean-direct-fold.ts",
     line: 190,
+    column: 53,
     replacement: '"\\\\$&"',
     reason: "constant regex escape intentionally reinserts the matched character",
     literalPatterns: true,
@@ -171,6 +190,7 @@ export const EXEMPTIONS: Exemption[] = [
   {
     file: "lean-direct-proof-review-checks.ts",
     line: 321,
+    column: 54,
     replacement: '"\\\\$&"',
     reason: "constant regex escape intentionally reinserts the matched character",
     literalPatterns: true,
@@ -178,34 +198,39 @@ export const EXEMPTIONS: Exemption[] = [
   {
     file: "lean/protected-globs.ts",
     line: 194,
+    column: 38,
     replacement: '"\\\\$&"',
     reason: "constant regex escape intentionally reinserts the matched character",
     literalPatterns: true,
   },
   {
     file: "lean/verify-baseline-excuse.ts",
-    line: 82,
+    line: 84,
+    column: 5,
     replacement: '"$1<addr>>"',
     reason: "intentional constant address capture substitution",
     literalPatterns: true,
   },
   {
     file: "lean/verify-baseline-excuse.ts",
-    line: 96,
+    line: 99,
+    column: 51,
     replacement: '"$1<time>"',
     reason: "intentional constant timestamp capture substitution",
     literalPatterns: true,
   },
   {
     file: "lean/verify-baseline-excuse.ts",
-    line: 96,
+    line: 98,
+    column: 77,
     replacement: '"$1 (<time>)"',
     reason: "intentional constant timestamp capture substitution",
     literalPatterns: true,
   },
   {
     file: "lean/verify-baseline-excuse.ts",
-    line: 96,
+    line: 97,
+    column: 22,
     replacement: '"$1$2 in <time>$3"',
     reason: "intentional constant capture-group substitution in the baseline excuse",
     literalPatterns: true,
@@ -213,6 +238,7 @@ export const EXEMPTIONS: Exemption[] = [
   {
     file: "merge-check/person.ts",
     line: 346,
+    column: 70,
     replacement: "'\"$1\"'",
     reason: "intentional constant quoted capture substitution",
     literalPatterns: true,
@@ -220,6 +246,7 @@ export const EXEMPTIONS: Exemption[] = [
   {
     file: "merge-command-classify.ts",
     line: 173,
+    column: 50,
     replacement: '"\\\\$&"',
     reason: "constant regex escape intentionally reinserts the matched character",
     literalPatterns: true,
@@ -227,6 +254,7 @@ export const EXEMPTIONS: Exemption[] = [
   {
     file: "open-points-contract.ts",
     line: 53,
+    column: 46,
     replacement: '"\\\\$&"',
     reason: "constant regex escape intentionally reinserts the matched character",
     literalPatterns: true,
@@ -234,27 +262,31 @@ export const EXEMPTIONS: Exemption[] = [
   {
     file: "plan-pi-spec-descriptor.ts",
     line: 104,
+    column: 60,
     replacement: '"\\\\$&"',
     reason: "constant regex escape intentionally reinserts the matched character",
     literalPatterns: true,
   },
   {
     file: "plan-template-plain.ts",
-    line: 31,
+    line: 35,
+    column: 45,
     replacement: '"\\\\$1"',
     reason: "intentional constant capture escaping for template placeholders",
     literalPatterns: true,
   },
   {
     file: "plan-template-plain.ts",
-    line: 31,
+    line: 34,
+    column: 34,
     replacement: '"$1\\\\$2"',
     reason: "intentional constant capture escaping for template placeholders",
     literalPatterns: true,
   },
   {
     file: "probe-cause.ts",
-    line: 128,
+    line: 130,
+    column: 48,
     replacement: '"‹$1›($2)"',
     reason: "intentional constant marker capture substitution",
     literalPatterns: true,
@@ -262,6 +294,7 @@ export const EXEMPTIONS: Exemption[] = [
   {
     file: "probe-cause.ts",
     line: 313,
+    column: 46,
     replacement: '"$1"',
     reason: "intentional constant capture-group substitution in redaction",
     literalPatterns: true,
@@ -269,6 +302,7 @@ export const EXEMPTIONS: Exemption[] = [
   {
     file: "probe-cause.ts",
     line: 314,
+    column: 44,
     replacement: '"$1"',
     reason: "intentional constant capture-group substitution in redaction",
     literalPatterns: true,
@@ -276,6 +310,7 @@ export const EXEMPTIONS: Exemption[] = [
   {
     file: "reply-markers.ts",
     line: 74,
+    column: 67,
     replacement: '"\\\\$&"',
     reason: "constant regex escape intentionally reinserts the matched character",
     literalPatterns: true,
@@ -283,6 +318,7 @@ export const EXEMPTIONS: Exemption[] = [
   {
     file: "skill-frontmatter.ts",
     line: 40,
+    column: 54,
     replacement: '"\\\\$&"',
     reason: "constant regex escape intentionally reinserts the matched character",
     literalPatterns: true,
@@ -290,6 +326,7 @@ export const EXEMPTIONS: Exemption[] = [
   {
     file: "work-driver-git-exclude.ts",
     line: 51,
+    column: 63,
     replacement: '"\\\\$&"',
     reason: "constant regex escape intentionally reinserts the matched character",
     literalPatterns: true,
