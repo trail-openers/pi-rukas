@@ -21,10 +21,12 @@ export interface FakeForgeState {
   merged: boolean;
   /** The draft write answers an error, so the PR stays ready. */
   draftFails?: boolean;
-  /** Every view that asks for the draft state answers an error. */
+  /** Every view that asks for the draft state of a PR that is not a draft answers an error. */
   viewFails?: boolean;
   /** Fields the PR/MR row answers differently; `null` leaves the field out. */
   row?: Record<string, unknown>;
+  /** GitHub PRs the list names BEFORE the run's own, as it does for newer ones. Each holds its own draft state. */
+  others?: (Record<string, unknown> & { number: number })[];
   /** What GitHub answers differently from the second merge-evidence read on: `ci` takes the first, `land` the
    *  next. `bucket` is the check's. */
   late?: Record<string, unknown>;
@@ -62,13 +64,17 @@ const out = (v) => { save(); process.stdout.write(typeof v === "string" ? v : JS
 const fail = (m) => { save(); process.stderr.write(m); process.exit(1); };
 if (s.issueBody === "__issueFails" && a[0] === "issue" && a[1] === "view")
   fail("issue view: could not read the issue (HTTP 502)");
-const head = () => cp.execFileSync("git", ["--git-dir", s.origin, "rev-parse", "refs/heads/" + s.branch], { encoding: "utf8" }).trim();
+const head = () => {
+  // Before the run's first push the branch is not there, and the list can hold another PR by then.
+  const r = cp.spawnSync("git", ["--git-dir", s.origin, "rev-parse", "--verify", "-q", "refs/heads/" + s.branch], { encoding: "utf8" });
+  return r.status === 0 ? r.stdout.trim() : "c".repeat(40);
+};
 const has = (f) => a.includes(f);
 const val = (f) => a[a.indexOf(f) + 1];
 const body = () => fs.readFileSync(val("--body-file"), "utf8");
 const at = "2026-01-01T00:00:00Z";
 const AUTHOR = ${JSON.stringify(LEAN_FIXTURE_AUTHOR)};
-const late = s.calls.filter((c) => c.join(" ").includes("isCrossRepository")).length > 1 ? s.late || {} : {};
+const late = s.calls.filter((c) => c[2] === "view" && c.join(" ").includes("--json mergeStateStatus,")).length > 1 ? s.late || {} : {};
 const over = (r) => {
   for (const [k, v] of Object.entries(s.row || {})) if (v === null) delete r[k]; else r[k] = v;
   return r;
@@ -81,15 +87,19 @@ if (cli === "gh") {
   const url = "https://github.com/o/r/pull/42";
   const pr = () => over({ number: 42, title: "t", body: "", state: s.merged ? "MERGED" : "OPEN", url, headRefName: s.branch, baseRefName: "main", author: { login: AUTHOR }, mergeable: "MERGEABLE", mergeStateStatus: s.draft ? "DRAFT" : "CLEAN", isDraft: s.draft, labels: [], createdAt: at, updatedAt: at, headRefOid: head(), isCrossRepository: false, ...late });
   const k = a[0] + " " + a[1];
+  const other = a[0] === "pr" && (s.others || []).find((o) => String(o.number) === a[2]);
+  const row = (o) => ({ ...pr(), url: "https://github.com/o/r/pull/" + o.number, ...o });
+  if (other && k === "pr view") { const r = row(other); out(Object.fromEntries(val("--json").split(",").filter((f) => f in r).map((f) => [f, r[f]]))); }
+  if (other && k === "pr ready") { other.isDraft = has("--undo"); out(""); }
   if (k === "issue view") out({ number: 7, title: "fix: the work", body: s.issueBody, state: "OPEN", url: "https://github.com/o/r/issues/7", createdAt: at, updatedAt: at, labels: [], author: { login: AUTHOR }, comments: [] });
   if (k === "issue list") out(s.issueLabel === undefined ? [] : [{ number: 9, title: "paused", body: "", state: "OPEN", url: "https://github.com/o/r/issues/9", createdAt: at, updatedAt: at, labels: [{ name: s.issueLabel }], author: { login: AUTHOR } }]);
-  if (k === "pr list") out(s.opened && !s.merged ? [pr()] : []);
+  if (k === "pr list") out([...(s.others || []).map(row), ...(s.opened && !s.merged ? [pr()] : [])]);
   if (k === "pr create") { s.prBody = body(); s.opened = true; s.draft = has("--draft"); out(url + "\n"); }
   // As gh does: only the fields the command names.
-  if (k === "pr view" && s.viewFails && val("--json").includes("isDraft")) fail("view refused");
+  if (k === "pr view" && s.viewFails && !s.draft && val("--json").includes("isDraft")) fail("view refused");
   if (k === "pr view") { const row = pr(); out(Object.fromEntries(val("--json").split(",").filter((f) => f in row).map((f) => [f, row[f]]))); }
-  if (a[0] === "api" && /\/rules\/branches\/main\?/.test(a[1]) && s.rules !== undefined) out(s.rules);
-  if (a[0] === "api" && /\/branches\/main$/.test(a[1]) && s.branchRow !== undefined) out(s.branchRow);
+  if (a[0] === "api" && /\/rules\/branches\/[^/?]+\?/.test(a[1]) && s.rules !== undefined) out(s.rules);
+  if (a[0] === "api" && /\/branches\/[^/]+$/.test(a[1]) && s.branchRow !== undefined) out(s.branchRow);
   if (k === "pr checks") out(s.checks || [{ name: "ci", state: "SUCCESS", bucket: late.bucket || "pass" }]);
   if (k === "pr merge") { s.merged = true; s.mergedAt = val("--match-head-commit"); out(""); }
   if (k === "pr ready") { if (s.draftFails) fail("draft refused"); s.draft = has("--undo"); out(""); }

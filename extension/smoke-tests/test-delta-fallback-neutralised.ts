@@ -64,7 +64,7 @@ const execFn = async (cmd0: string, o?: { argv?: string[] }): Promise<{ stdout: 
   const cmd = commandOf(cmd0, o);
   calls.push(cmd);
   if (cmd.includes("pr list --state open --head feature/x")) {
-    return { stdout: JSON.stringify([{ number: 12 }]) };
+    return { stdout: JSON.stringify([{ number: 12, state: "OPEN", headRefName: "feature/x", isCrossRepository: false }]) };
   }
   if (cmd.includes("pr view 12 --json headRefName,baseRefName")) {
     return { stdout: JSON.stringify({ headRefName: "feature/x", baseRefName: "main" }) };

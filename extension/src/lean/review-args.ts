@@ -26,7 +26,8 @@ export interface ReviewDeps {
    */
   readyPr?: (
     repoRoot: string,
-    branch: string,
+    /** The PR that `publish` recorded. */
+    prNumber: number,
     /** What the review found and lets ship, posted on the PR; `""` for nothing. */
     listed: string,
   ) => Promise<PrReadBack | undefined>;

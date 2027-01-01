@@ -281,7 +281,7 @@ function argvProbe(seen: string[][]) {
     needed: "retry() gives up too early",
     frozen: ["src/retry.test.ts"],
     branch: specifyBranch("", ISSUE),
-    prUrl: `https://forge.invalid/o/r/pull/${String(ISSUE)}`,
+    pr: { kind: "ours", url: `https://forge.invalid/o/r/pull/${String(ISSUE)}`, number: ISSUE },
   });
   const branchLines = (s: string): string =>
     JSON.stringify(
@@ -295,7 +295,7 @@ function argvProbe(seen: string[][]) {
     `(5) the handback names the derived branch (${branchLines(body)})`,
   );
   // And the field it used to carry — the empty one — never reaches the reader as a bare pair of backticks.
-  const untouched = handbackBody(ISSUE, {
+  const untouched = handbackBody(ISSUE, { pr: { kind: "none" },
     needed: "retry() gives up too early",
     frozen: [],
     branch: "",

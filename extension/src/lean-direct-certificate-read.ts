@@ -39,9 +39,10 @@ import type { HandlerCtx } from "./lean/engine.ts";
 import { MAX_BUILD_ATTEMPTS } from "./lean/machine.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
 import { ReviewInfraError } from "./lean/review-errors.ts";
+import { prNumberFromLog } from "./lean/review-log.ts";
 import { specFor } from "./lean/spec-for.ts";
 import { gitQuiet } from "./lean/specify-reset.ts";
-import { specifyBranch, specifyWorktreePath } from "./lean/specify-tree.ts";
+import { specifyWorktreePath } from "./lean/specify-tree.ts";
 import { type Outcome, newestDecided } from "./lean/state.ts";
 import { trace } from "./trace.ts";
 import { isDoctrineProsePath, isProtectedPath } from "./work-driver-doctrine.ts";
@@ -157,12 +158,13 @@ async function markReady(
   deps: ReviewDeps,
   facts: ProofFacts,
 ): Promise<PrReadBack | undefined> {
-  const branch = specifyBranch(ctx.run.branch, ctx.issue);
   if (deps.readyPr === undefined)
     throw new ReviewInfraError("the direct head is certified, but no seam marks the PR ready", []);
   try {
+    const number = prNumberFromLog(ctx.steps);
+    if (number === undefined) throw new Error("the step log records no PR");
     const listed = findingsComment(facts.judged ?? []);
-    return await deps.readyPr(ctx.repoRoot, branch, listed);
+    return await deps.readyPr(ctx.repoRoot, number, listed);
   } catch (err) {
     throw new ReviewInfraError(
       `could not mark the certified direct head's PR ready: ${(err as Error)?.message ?? String(err)}`,

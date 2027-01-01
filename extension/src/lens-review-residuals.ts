@@ -44,8 +44,10 @@ import { execp } from "./exec.ts";
 import * as cmds from "./forge-commands.ts";
 import { postPrComment } from "./forge-comments.ts";
 import { detectForge } from "./forge-detect.ts";
+import { mapPrListReply } from "./forge-list.ts";
 import { readStoredNewestComment } from "./forge-read-back.ts";
 import type { ReadBackRun } from "./forge-read-back.ts";
+import { onlyElsewhere, ownPr } from "./lean/own-pr.ts";
 import { memoryDisclosureSections, severityLabel, suppressedSection } from "./lens-residuals.ts";
 import { advisorySection } from "./lens-review-advisory.ts";
 import { deltaFallbackText } from "./lens-review-delta-disclose.ts";
@@ -154,37 +156,19 @@ async function doPost(
   // sentinel branch string).
   let prNumber: number | undefined = opts.pr;
   if (prNumber === undefined) {
-    // The PR for the branch (the guard resolves it the same way — the forge
-    // CLI on the current branch; the caller runs from the branch's repo).
-    if (detection.forge === "gitlab") {
-      // The PR/MR for the BRANCH (the canonical by-source-branch lookup,
-      // forge-commands.ts prListCmd — `glab mr view` with no argument reads the
-      // MR for the CURRENT branch, not necessarily this one). A list that is
-      // empty or does not name a number is "no open PR/MR" (fail closed).
-      const { stdout } = await execFn(
-        cmds.prListCmd("gitlab", { sourceBranch: branch, state: "open" }),
-        {
-          cwd,
-          maxBuffer: 8 * 1024,
-          timeout: 30_000,
-        },
+    // The PR/MR for the BRANCH, by the one rule of `lean/own-pr.ts`, which throws when the forge does not
+    // say which repository the row is from.
+    // `glab mr view` with no argument would read the MR of the CURRENT branch, not necessarily this one.
+    const { stdout } = await execFn(
+      cmds.prListCmd(detection.forge, { sourceBranch: branch, state: "open" }),
+      { cwd, maxBuffer: 1024 * 1024, timeout: 30_000 },
+    );
+    const rows = mapPrListReply(detection.forge, stdout);
+    prNumber = ownPr(rows, branch ?? "")?.number;
+    if (onlyElsewhere(rows, branch ?? ""))
+      throw new Error(
+        `the open PR/MR comes from another repository; if it is yours, run the review again with its number in \`pr\` (branch ${branch})`,
       );
-      const rows = JSON.parse(stdout) as Array<{ iid?: number }>;
-      const first = rows[0];
-      prNumber = Array.isArray(rows) && first ? first.iid : undefined;
-    } else {
-      const { stdout } = await execFn(
-        cmds.prListCmd("github", { sourceBranch: branch, state: "open" }),
-        {
-          cwd,
-          maxBuffer: 8 * 1024,
-          timeout: 30_000,
-        },
-      );
-      const rows = JSON.parse(stdout) as Array<{ number?: number }>;
-      const first = rows[0];
-      prNumber = Array.isArray(rows) && first ? first.number : undefined;
-    }
     if (typeof prNumber !== "number") {
       throw new Error(`no open PR/MR for branch ${branch} (no PR number resolved)`);
     }

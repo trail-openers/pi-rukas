@@ -224,7 +224,7 @@ async function run(
 	);
 	assert(
 		(r.outcome?.reason ?? "").includes("no open PR"),
-		"(d) naming the branch it looked on",
+		"(d) and says that none is open",
 	);
 	assert(r.calls.length === 0, "(d) no merge was attempted");
 }

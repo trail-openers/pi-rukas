@@ -11,8 +11,9 @@ import { handbackMarker, notReadyBody, refusalMarker, refusalNext } from "./lean
 import { unpreparedLines } from "./lean-unprepared.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
 import { handbackOutcome } from "./lean/handback.ts";
-import { deliverComment, postAttention, startHandbackReads } from "./lean/io.ts";
+import { askRecordedPr, deliverComment, postAttention, startHandbackReads } from "./lean/io.ts";
 import { REPORT_FAILED_KIND } from "./lean/machine.ts";
+import type { RecordedPr } from "./lean/recorded-pr.ts";
 import type { Outcome, Step } from "./lean/state.ts";
 import { oneLine } from "./lean/text-fence.ts";
 import { PublicHygieneError } from "./public-hygiene-config.ts";
@@ -48,9 +49,9 @@ const FOUND = "an earlier comment already says this";
 async function asking(
   repoRoot: string,
   issue: number,
-  steps: Step[],
+  recorded: Promise<RecordedPr>,
 ): Promise<Pick<Outcome, "attention">> {
-  const attention = await postAttention(repoRoot, issue, steps);
+  const attention = await postAttention(repoRoot, issue, recorded);
   return attention === undefined ? {} : { attention };
 }
 
@@ -94,7 +95,7 @@ export async function forgeDecline(
   steps: Step[],
 ): Promise<Outcome> {
   const { rules, marker, next } = refusalParts(issue, steps);
-  const asked = asking(repoRoot, issue, steps);
+  const asked = asking(repoRoot, issue, askRecordedPr(repoRoot, steps));
   const own = notReadyBody(issue, rules, next);
   try {
     const { how, withheld } = await deliver(own, (words) => {
@@ -149,6 +150,7 @@ export async function forgeHandback(
   ctx: HandlerCtx,
 ): Promise<Outcome> {
   const reads = startHandbackReads(repoRoot, issue);
+  const recorded = askRecordedPr(repoRoot, ctx.steps);
   let sent: { how?: "posted" | "found"; withheld?: string } = {};
   const post = async (root: string, n: number, body: string): Promise<void> => {
     const text = await reads?.text;
@@ -159,8 +161,8 @@ export async function forgeHandback(
     });
   };
   const [outcome, asked] = await Promise.all([
-    handbackOutcome(quotable(ctx), post),
-    asking(repoRoot, issue, ctx.steps),
+    handbackOutcome(quotable(ctx), post, undefined, recorded),
+    asking(repoRoot, issue, recorded),
   ]);
   return {
     ...outcome,
@@ -176,9 +178,11 @@ export async function hostHandback(
   issue: number,
   ctx: HandlerCtx,
 ): Promise<Outcome> {
-  const outcome = await handbackOutcome(quotable(ctx), async () => {
+  const post = async () => {
     /* the host delivers the body from the result */
-  });
+  };
+  const recorded = askRecordedPr(repoRoot, ctx.steps);
+  const outcome = await handbackOutcome(quotable(ctx), post, undefined, recorded);
   if (outcome.report === undefined) return outcome;
   const checked = await checkedForPublish(repoRoot, outcome.report);
   return checked === undefined

@@ -34,7 +34,7 @@ export function landReviewRefusal(steps: readonly Step[], head: string): string 
 export async function heldForReview(
   deps: Pick<LandDeps, "openPr" | "toDraft">,
   repoRoot: string,
-  branch: string,
+  recorded: number | undefined,
   why: string,
 ): Promise<Outcome> {
   const refused = (note: string): Outcome => ({
@@ -42,8 +42,9 @@ export async function heldForReview(
     reason: `land refused: ${why} — ${note}`,
   });
   try {
-    const number = await deps.openPr(repoRoot, branch);
-    if (number === undefined) return refused(`no open PR on ${branch}`);
+    const number = await deps.openPr(repoRoot, recorded);
+    if (number === undefined)
+      return refused("no open PR: the one this run published is closed or gone");
     await deps.toDraft(repoRoot, number);
     return { ...refused(`PR #${number} was put back to draft`), draft: true };
   } catch (err) {

@@ -24,7 +24,7 @@ import { assertSafeRef } from "../worktree-loss.ts";
 import type { HandlerCtx } from "./engine.ts";
 import { handbackHeads, newestDecidedWorkStep } from "./handback-heads.ts";
 import { originBranchHead } from "./handback-rewind.ts";
-import { validPrUrl } from "./state-outcome.ts";
+import { type RecordedPr, recordedPrLine, unaskedPr } from "./recorded-pr.ts";
 import type { Outcome, Step } from "./state.ts";
 import { fenceText } from "./text-fence.ts";
 
@@ -107,28 +107,13 @@ export function neededFromLog(steps: Step[], onOrigin?: string): string {
   return [reason, ...directTakenBackLines(steps)].join("\n");
 }
 
-/** The PR URL the publish step recorded, or `undefined` when there is none. */
-function prUrlFromLog(steps: Step[]): string | undefined {
-  for (let i = steps.length - 1; i >= 0; i--) {
-    const step = steps[i];
-    if (step?.state !== "publish") continue;
-    // `Outcome.prUrl` is the one field a publish step may carry a URL in, and `state.ts` refuses to load one
-    // that is not https text. Re-checked here rather than trusted.
-    const url = step.outcome?.prUrl;
-    const valid = validPrUrl(url);
-    if (valid === undefined) continue;
-    return valid;
-  }
-  return undefined;
-}
-
 /** The comment body: what is needed, and where the work is. */
 export function handbackBody(
   issue: number,
   opts: {
     needed: string;
     branch: string;
-    prUrl?: string;
+    pr: RecordedPr;
     heads?: Heads;
   },
 ): string {
@@ -139,7 +124,7 @@ export function handbackBody(
     "",
     ...(headLines(opts.heads) ?? []),
     ...branchLine(opts.branch),
-    `PR: ${opts.prUrl ?? "no PR yet"}`,
+    recordedPrLine(opts.pr),
   ].join("\n");
 }
 
@@ -201,11 +186,12 @@ export async function handbackOutcome(
   readOrigin: (
     ctx: Pick<HandlerCtx, "repoRoot" | "issue" | "run">,
   ) => Promise<string | undefined> = (ctx) => originBranchHead(execp, ctx),
+  /** The recorded PR as the forge answers for it; without it the comment says that nobody asked. */
+  recorded: Promise<RecordedPr> = Promise.resolve(unaskedPr(ctx.steps)),
 ): Promise<Outcome> {
   let body: string | undefined;
   try {
     // This step never throws, so a body that failed to build is reported like a refused post.
-    const prUrl = prUrlFromLog(ctx.steps);
     const heads = handbackHeads(ctx.steps);
     // Nothing moves on this route: origin is read, and the comment says what it holds, uncertified. The
     // draft-publish arm takes no read: nothing moved, and origin is never asked.
@@ -227,7 +213,7 @@ export async function handbackOutcome(
     body = handbackBody(ctx.issue, {
       needed: neededFromLog(ctx.steps, onOrigin),
       branch: ctx.run.branch,
-      ...(prUrl === undefined ? {} : { prUrl }),
+      pr: await recorded,
       ...(render ? { heads: facts } : {}),
     });
     // First, so no clip of the report cuts it.

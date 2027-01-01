@@ -19,6 +19,7 @@ import { resolveCycleForge } from "../work-driver-forge-ctx.ts";
 import { netRefProblem } from "../work-driver-net-git.ts";
 import { fetchMainlineRef, fetchRefHeads } from "./base-fetch.ts";
 import type { Guard } from "./derive-guards.ts";
+import { type RecordedPr, recordedPr } from "./recorded-pr.ts";
 import { type PiSpec, renderPiSpec } from "./spec.ts";
 import type { Step } from "./state.ts";
 import { oneLine } from "./text-fence.ts";
@@ -350,11 +351,19 @@ export function startHandbackReads(repoRoot: string, issue: number) {
 export async function postAttention(
   repoRoot: string,
   issue: number,
-  steps: Step[],
+  recorded: Promise<RecordedPr>,
 ): Promise<AttentionOutcome | undefined> {
   if (commentPoster !== undefined) return undefined;
   const forge = await forgeFor(repoRoot);
-  return forge && askForAttention(forge, issue, steps);
+  return forge && askForAttention(forge, issue, recorded);
+}
+
+/** The PR the run recorded, asked of the forge once for a whole report. With a seam that takes the comment no
+ * forge is asked. */
+export function askRecordedPr(repoRoot: string, steps: readonly Step[]): Promise<RecordedPr> {
+  return recordedPr(steps, async () =>
+    commentPoster === undefined ? forgeFor(repoRoot) : undefined,
+  );
 }
 
 /**

@@ -388,6 +388,7 @@ function repairRepo() {
       url: "https://forge.invalid/o/r/pull/9",
       headRefName: ctx.run.branch,
       baseRefName: "main",
+      crossRepository: false,
       isDraft: true,
       labels: [],
     };

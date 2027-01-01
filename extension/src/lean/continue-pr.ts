@@ -25,6 +25,7 @@ import type { Forge } from "../forge-types.ts";
 import { directVerifyDeps, directVerifyOutcome } from "../lean-direct-verify.ts";
 import { netGitEnv, netRefProblem } from "../work-driver-net-git.ts";
 import { forgeFor } from "./io.ts";
+import { ownPr } from "./own-pr.ts";
 import { reusedDraftState } from "./publish-draft.ts";
 import { NO_HOOKS } from "./specify-reset.ts";
 import { ensureSpecifyWorktreeWithProvision, specifyBranch } from "./specify-tree.ts";
@@ -228,7 +229,10 @@ export async function continuePrAdopt(
       );
     },
   );
-  const pr = prs.find((p) => p.state === "OPEN" && p.headRefName === branch);
+  const pr = ownPr(
+    prs.filter((p) => p.state === "OPEN"),
+    branch,
+  );
   if (pr === undefined)
     return fail("no-open-pr-for-issue", `issue #${issue} has no open pull request on ${branch}`);
   const base = pr.baseRefName ?? "";

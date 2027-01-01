@@ -247,7 +247,7 @@ assert(next(runAt("direct", []), { kind: "fell-through" }).state === "handback",
     !plain.includes("Not verified locally") && marked.replace(`- ${SENTENCE}\n`, "") === plain && marked !== plain,
     "the PR body gains one line, and only when marked",
   );
-  const body = handbackBody(7, { needed: "n", frozen: [], branch: "b" });
+  const body = handbackBody(7, { needed: "n", frozen: [], branch: "b", pr: { kind: "none" } });
   assert(!body.includes("Not verified locally"), "the handback of any other run has no such line");
 
   const posts: string[] = [];

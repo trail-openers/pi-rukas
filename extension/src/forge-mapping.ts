@@ -177,6 +177,9 @@ export function mapGhPr(raw: Record<string, unknown>): NormalizedPullRequest {
     mergeStateStatus: typeof mergeState === "string" ? mergeState : null,
     isDraft,
     ...(typeof raw.headRefOid === "string" ? { headRefOid: raw.headRefOid } : {}),
+    ...(typeof raw.isCrossRepository === "boolean"
+      ? { crossRepository: raw.isCrossRepository }
+      : {}),
     labels,
     createdAt: str(raw.createdAt),
     updatedAt: str(raw.updatedAt),
@@ -231,6 +234,9 @@ export function mapGlMr(raw: Record<string, unknown>): NormalizedPullRequest {
     isDraft: glDraftOf(raw),
     // GitLab names the MR's head commit `sha`.
     ...(typeof raw.sha === "string" ? { headRefOid: raw.sha } : {}),
+    ...(typeof raw.source_project_id === "number" && typeof raw.target_project_id === "number"
+      ? { crossRepository: raw.source_project_id !== raw.target_project_id }
+      : {}),
     labels,
     createdAt: str(raw.created_at),
     updatedAt: str(raw.updated_at),

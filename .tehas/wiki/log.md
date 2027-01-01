@@ -151,3 +151,10 @@ Unknown:
 - why: issue #3292. One server error at the create handed back a finished change whose branch was pushed.
 - tests: `test-lean-publish-create-again.ts`, `test-gh-failure.ts`. Observed red before the fix.
 - docs: docs/lean.md. The push, and the reads before it, are still asked once.
+
+## [2027-01-01] one rule says which pull request is the run's own | trail-openers/pi-rukas work-lean
+
+- what: `ownPr` (`lean/own-pr.ts`) takes a PR on the run's branch from this repository alone, and against the run's base when one was given. `publish`, the look after a lost create, `--continue-pr` and the comment with a review's open findings use it. `review` and `land` go by the number `publish` recorded, and ask for its repository before they write to it; so does a hand-back, before it labels the PR or gives its address (`lean/recorded-pr.ts`). `land` asks for it before it leaves a merge to a person, and holds the target against the run's own base. `publish` refuses to rewrite a branch when the list of PRs is full. The list of PRs asks for `isCrossRepository`, and the evidence of a `BLOCKED` PR carries its repository and base.
+- why: five places each had a comparison of their own.
+- tests: `test-lean-own-pr-rule.ts`, `test-lean-own-pull-request*.ts`, `test-lens-residuals-own-pr.ts`, `test-pull-request-list-law.ts`. Observed red before the change.
+- docs: docs/lean.md.

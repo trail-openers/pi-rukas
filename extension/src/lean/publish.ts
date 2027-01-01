@@ -43,6 +43,7 @@ import { readLedgerAt } from "../review-ledger-read.ts";
 import { incompleteHeadSha } from "../review-ledger-round.ts";
 import { netRefProblem } from "../work-driver-net-git.ts";
 import type { HandlerCtx } from "./engine.ts";
+import { ownPr } from "./own-pr.ts";
 import { publishBody } from "./publish-body.ts";
 import { createOnce } from "./publish-create.ts";
 import { type PublishDeps, PublishInfraError, assertPublishableBranch } from "./publish-deps.ts";
@@ -215,14 +216,14 @@ async function openPr(
   baseBranch?: string,
 ): Promise<NormalizedPullRequest> {
   const open = await listOpenPrs(f, branch);
-  const found = open.find((pr) => pr.headRefName === branch);
+  const found = ownPr(open, branch, baseBranch);
   if (found === undefined) {
     const title = (await f.issueView(issue)).title.replace(/\s+/g, " ").trim();
     if (title === "")
       throw new PublishInfraError(`issue #${issue} has no title to open the PR with`);
     // Built only here: a reused PR keeps its creation body, so nothing is paid for it.
     const text = await body();
-    const opened = await createOnce(f, branch, sleep, () =>
+    const opened = await createOnce(f, branch, baseBranch, sleep, () =>
       f.prCreate(`work-lean #${issue}: ${title}`, branch, text, {
         draft,
         ...(baseBranch === undefined ? {} : { baseBranch }),
@@ -305,6 +306,7 @@ export async function publishOutcome(ctx: HandlerCtx, deps: PublishDeps): Promis
     branch,
     () => remoteBranchSha(deps, wt, branch),
     ownPublishRecord(ctx.steps),
+    ctx.run.callerBase,
   );
   const wrote = remote !== head;
   if (wrote) {

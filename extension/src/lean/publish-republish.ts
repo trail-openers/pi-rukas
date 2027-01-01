@@ -12,7 +12,9 @@
  * the run's own step log, and the forge's row list.
  */
 import { isFullCommitSha } from "../commit-sha.ts";
+import { FORGE_LIST_LIMIT } from "../forge-commands.ts";
 import type { NormalizedPullRequest } from "../forge-types.ts";
+import { fromHere, ownPr } from "./own-pr.ts";
 import type { PublishDeps, PublishForge } from "./publish-deps.ts";
 import { PublishInfraError } from "./publish-deps.ts";
 import { NO_HOOKS } from "./specify-reset.ts";
@@ -64,7 +66,8 @@ const isSettled = (s: unknown) => typeof s === "string" && SETTLED_STATES.includ
  * `standing` is the open PR that will carry the pushed head, out of the same list the
  * refusal was decided on, so the caller drafts only a PR this check has cleared. A branch
  * origin does not hold is listed too: a forge can keep a PR open without its branch. More
- * than one unsettled row there, or a list that cannot be read, stops the push.
+ * than one unsettled row there, or a list that cannot be read, stops the push. Over another head a full list
+ * stops it too.
  */
 export async function pushLeaseTarget(
   deps: PublishDeps,
@@ -74,6 +77,7 @@ export async function pushLeaseTarget(
   branch: string,
   readRemote: () => Promise<string | undefined>,
   own: OwnPublishRecord | undefined,
+  base?: string,
 ): Promise<{ remote: string; standing?: NormalizedPullRequest }> {
   // The ref is read first and the forge is asked second, so the lease is bound to
   // the value the forge check was about. A move after this read fails the lease
@@ -81,8 +85,15 @@ export async function pushLeaseTarget(
   const remote = (await readRemote()) ?? "";
   if (remote === head) return { remote };
   // Not having looked is no licence to rewrite a branch somebody may be reading.
-  const unsettled = (await listOpenPrs(f, branch)).filter((pr) => !isSettled(pr.state));
-  const cleared = { remote, standing: unsettled.find((pr) => pr.headRefName === branch) };
+  // The push moves this repository's branch alone, so a row from another one is no reason to refuse.
+  const listed = await listOpenPrs(f, branch);
+  // A full list may leave out the run's own PR, so it cannot be put back to draft before the push.
+  if (remote !== "" && listed.length >= FORGE_LIST_LIMIT)
+    throw new PublishInfraError(
+      `refusing to rewrite ${branch}: the forge listed ${listed.length} open PRs for it, as many as one list holds, so there may be more; close those nobody needs, then start the run again`,
+    );
+  const unsettled = fromHere(listed).filter((pr) => !isSettled(pr.state));
+  const cleared = { remote, standing: ownPr(unsettled, branch, base) };
   if (remote === "") {
     if (unsettled.length < 2) return cleared;
     // The push would put this head on every one of them, and the caller drafts only one.
@@ -92,7 +103,8 @@ export async function pushLeaseTarget(
   }
   // The forge is asked on the exempt arm too — the row's identity is READ, never
   // inferred from the record.
-  if (await ownOpenPrExemption(deps, wt, branch, head, remote, own, unsettled)) return cleared;
+  if (await ownOpenPrExemption(deps, wt, branch, head, remote, own, unsettled, cleared.standing))
+    return cleared;
   // The refusal is byte-identical on every arm: with no record to compare against, or
   // with a row that is not this run's own.
   const blocking = unsettled[0];
@@ -135,7 +147,7 @@ export function ownPublishRecord(steps: Step[]): OwnPublishRecord | undefined {
  *     fast-forward over the run's own history rather than a rewrite of someone's;
  *   - the forge returned EXACTLY ONE unsettled row for the branch, its `url` is
  *     byte-for-byte the recorded `prUrl`, and it is the row `openPr` will reuse
- *     (`headRefName === branch`) — so a second open row, or a row `openPr` would
+ *     (`ownPr`) — so a second open row, or a row `openPr` would
  *     resolve instead, keeps the refusal.
  *
  * The ancestry read fails CLOSED as infrastructure: git's own exit 1 is the definitive
@@ -151,6 +163,7 @@ async function ownOpenPrExemption(
   remote: string,
   own: OwnPublishRecord | undefined,
   unsettled: readonly NormalizedPullRequest[],
+  standing: NormalizedPullRequest | undefined,
 ): Promise<boolean> {
   if (own === undefined) return false;
   // Two unsettled rows on one branch have no single identity for "this run's own PR".
@@ -159,7 +172,7 @@ async function ownOpenPrExemption(
   if (row === undefined) return false;
   if (row.url !== own.prUrl) return false;
   // Not the row `openPr` reuses is not the row this run opened.
-  if (row.headRefName !== branch) return false;
+  if (row !== standing) return false;
   if (remote !== own.publishedHead) return false;
   return headDescendsFrom(deps, wt, own.publishedHead, head, branch);
 }

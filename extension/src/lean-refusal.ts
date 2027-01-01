@@ -23,6 +23,7 @@ import { checkedForPublish, replyPublishProblem } from "./lean-derive-publish.ts
 import { DECISION_NEXT, NEEDS_DECISION, decisionQuestions } from "./lean-derive-reply.ts";
 import { WITHHELD } from "./lean-public-words.ts";
 import type { AttentionOutcome } from "./lean-refusal-fields.ts";
+import type { RecordedPr } from "./lean/recorded-pr.ts";
 import { validPrUrl } from "./lean/state-outcome.ts";
 import {
   type LeanRun,
@@ -196,23 +197,27 @@ export async function refusalIsStale(run: LeanRun, fetchBody: () => Promise<stri
   }
 }
 
-/** Apply the attention label the way the `work` driver's handoff does. Never throws: a label that did
+/** Apply the attention label the way the `work` driver's handoff does, to the issue and to the run's own PR. Never throws: a label that did
  * not arrive is `failed` on the record, and a closed issue is owed none. */
 export async function askForAttention(
   forge: Forge,
   issue: number,
-  steps: Step[],
+  recorded: Promise<RecordedPr>,
 ): Promise<AttentionOutcome> {
   const state = await forge.issueView(issue).then(
     (v) => v.state,
     () => undefined,
   );
   if (state?.toLowerCase() === "closed") return "issue-closed";
-  const url = validPrUrl(newestDecided(steps, "publish")?.outcome?.prUrl);
-  const pr = url === undefined ? undefined : parsePrNumberFromResponse(url)?.number;
+  const onPr = recorded.then((pr) => {
+    if (pr.kind === "ours")
+      return applyAttentionLabel(forge, "pr", pr.number, "lean PR label failed");
+    // One of another repository is owed no label; one nobody could ask about did not get its own.
+    return pr.kind !== "unsaid";
+  });
   const done = await Promise.all([
     applyAttentionLabel(forge, "issue", issue, "lean issue label failed"),
-    ...(pr === undefined ? [] : [applyAttentionLabel(forge, "pr", pr, "lean PR label failed")]),
+    onPr,
   ]);
   return done.every(Boolean) ? "applied" : "failed";
 }

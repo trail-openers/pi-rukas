@@ -35,6 +35,8 @@ interface Case {
   lostReads?: number[];
   /** The list also names an open PR of another branch, before ours. */
   another?: boolean;
+  /** The run has the base `main` of its own, and the list names a PR of our branch against another one first. */
+  anotherBase?: boolean;
   /** How many lists that answer do not show the PR yet. */
   lateLists?: number;
   /** Throws in place of the next of `creates`, as an adapter would. */
@@ -55,6 +57,7 @@ async function publish(c: Case) {
   let late = c.lateLists ?? 0;
   const r = await runPublish({
     issue: c.issue,
+    ...(c.anotherBase ? { stackOn: "main" } : {}),
     forgeOver: {
       prList: async () => {
         if (creates === 0) return [];
@@ -62,7 +65,8 @@ async function publish(c: Case) {
         if (c.lostReads?.includes(reads++)) throw failed("dial tcp: i/o timeout\n");
         if (late-- > 0) return [];
         const other = fakePr(80, "https://forge.example/pull/80", `${branch}1`, true);
-        return [...(c.another ? [other] : []), ...(held ? [row as NormalizedPullRequest] : [])];
+        const based = { ...fakePr(79, "https://forge.example/pull/79", branch, true), baseRefName: "other" };
+        return [...(c.another ? [other] : []), ...(c.anotherBase ? [based] : []), ...(held ? [row as NormalizedPullRequest] : [])];
       },
       prCreate: async () => {
         calls.push("create");
@@ -180,6 +184,13 @@ for (const [issue, text] of [
   assert(
     r.outcome?.prUrl === "https://forge.example/pull/81",
     `a PR of another branch on the list is not taken (${r.outcome?.prUrl}; ${r.threw?.message})`,
+  );
+}
+{
+  const r = await publish({ issue: 921, creates: [LOST], openedBy: 0, anotherBase: true });
+  assert(
+    r.outcome?.prUrl === "https://forge.example/pull/81",
+    `a PR of our branch against another base is not taken (${r.outcome?.prUrl}; ${r.threw?.message})`,
   );
 }
 {

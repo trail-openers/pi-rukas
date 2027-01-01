@@ -16,18 +16,18 @@ import { netGitEnv } from "../work-driver-net-git.ts";
 import { leanChildOpts } from "./child-opts.ts";
 import { loadWorkConfig } from "./config.ts";
 import { fetchIssueBody, forgeFor } from "./io.ts";
+import { mustBeFromHere } from "./own-pr.ts";
 import type { ReviewDeps } from "./review-args.ts";
 
 /** Production dependencies: the real executor, the spawner, the issue and the config reads. */
 export function reviewDeps(headless: boolean): ReviewDeps {
   return {
     headless,
-    readyPr: async (repoRoot, branch, listed) => {
+    readyPr: async (repoRoot, number, listed) => {
       const f = await forgeFor(repoRoot);
       if (f === undefined) throw new Error("no forge adapter for this clone");
-      const rows = await f.prList({ state: "open", sourceBranch: branch });
-      const number = rows.find((row) => row?.headRefName === branch)?.number;
-      if (number === undefined) throw new Error(`no open PR on ${branch}`);
+      // Asked before the first write, as `land` asks it before the merge.
+      mustBeFromHere(await f.prView(number));
       if (listed !== "")
         await f
           .prComment(number, listed)

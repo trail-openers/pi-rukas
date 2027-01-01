@@ -25,6 +25,7 @@ import type { GlForge } from "./ci-forge-gl.ts";
 import { checksRedReason } from "./ci-tier.ts";
 import type { HandlerCtx } from "./engine.ts";
 import { forgeFor } from "./io.ts";
+import { mustBeFromHere } from "./own-pr.ts";
 import { reusedDraftState } from "./publish-draft.ts";
 
 /** The merge call as this step records it, so a test can assert on the pin. */
@@ -43,8 +44,8 @@ export interface LandDeps {
   wait?: (ms: number) => Promise<void>;
   /** Why a PR the forge calls BLOCKED lacks more than what a person gives, or `undefined`. A throw is no answer. */
   blocked: (ctx: HandlerCtx, prNumber: number, head: string) => PromiseLike<string | undefined>;
-  /** The open PR standing on a branch, or `undefined` when there is none. */
-  openPr: (repoRoot: string, branch: string) => PromiseLike<number | undefined>;
+  /** The PR that `publish` recorded, while the forge holds it open; `undefined` when it does not. */
+  openPr: (repoRoot: string, recorded: number | undefined) => PromiseLike<number | undefined>;
   /** Whether an open pause issue or an unreadable forge holds the merge, and why. */
   paused: (repoRoot: string) => PromiseLike<{ paused: boolean; why: string }>;
   /** Perform the merge pinned to `headOid`. */
@@ -91,11 +92,10 @@ export function landDeps(headless = false): LandDeps {
     // BLOCKED, so the GitLab seam is never touched.
     blocked: (ctx, prNumber, head) =>
       checksRedReason(ciDeps(), ctx, ctx.repoRoot, prNumber, head, 0, false, {} as GlForge),
-    openPr: async (repoRoot, branch) => {
+    openPr: async (repoRoot, recorded) => {
       const f = await adapter(repoRoot);
-      if (f === undefined) return undefined;
-      const rows = await f.prList({ state: "open", sourceBranch: branch });
-      return rows.find((row) => row?.headRefName === branch)?.number;
+      if (f === undefined || recorded === undefined) return undefined;
+      return (await f.prView(recorded)).state === "OPEN" ? recorded : undefined;
     },
     paused: async (repoRoot) => mergingPaused(await forgeFor(repoRoot)),
     merge: async (repoRoot, call) => {
@@ -111,7 +111,9 @@ export function landDeps(headless = false): LandDeps {
     toDraft: async (repoRoot, prNumber) => {
       const f = await adapter(repoRoot);
       if (f === undefined) throw new Error("no forge adapter for this clone");
-      await reusedDraftState(f, await f.prView(prNumber), true);
+      const pr = await f.prView(prNumber);
+      mustBeFromHere(pr);
+      await reusedDraftState(f, pr, true);
     },
     loadConfig: landConfig,
     judge: (repoRoot) => judgePolicy(repoRoot, { processGroup: true, ...leanChildOpts(headless) }),
