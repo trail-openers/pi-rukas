@@ -137,7 +137,12 @@ export async function scriptedGate(o: {
     // Only the command the row named reds — the tier whose tail the brief must carry. Every other leg
     // (the `full` tier, the roster's runner) answers green, so the tier is the ONLY red the gate sees.
     if (o.tierOut === undefined || cmd !== o.verify?.fast)
-      return { code: 0, stdout: "", stderr: "" };
+      return {
+        code: 0,
+        stdout:
+          String(opts.cwd).includes("-base") && opts.argv === undefined ? "tier passed" : "",
+        stderr: "",
+      };
     // The fifth ask of the tier is the re-gate's, at the head the fix round left: clean, because the
     // round's child repaired the tier. Everything before it is the attempt's gate judging the same red.
     if (++tierAsks === 5) return { code: 0, stdout: "repaired\n", stderr: "" };

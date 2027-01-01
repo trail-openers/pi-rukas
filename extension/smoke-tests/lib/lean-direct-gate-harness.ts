@@ -312,7 +312,11 @@ export async function gate(
         stdout: answered.out ?? "the tier was red at the base commit",
         stderr: "",
       });
-    return { stdout: a.out ?? "", stderr: "" };
+    return {
+      stdout:
+        a.out ?? (leg === "fast@base" || leg === "full@base" ? "tier passed" : ""),
+      stderr: "",
+    };
   };
   const ran = await withEnv(
     { PI_ENSEMBLE_LEAN_DIRECT_FIRST: "1", PI_ENSEMBLE_LEAN_PROJECT_ROSTER: "1" },

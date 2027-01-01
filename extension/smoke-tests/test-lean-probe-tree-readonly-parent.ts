@@ -58,7 +58,7 @@ try {
       repoRoot: repo,
       baseSha,
       issue: 7,
-      cmd: "true",
+      cmd: "echo tier passed",
       timeoutMs: 30_000,
       exec: real,
       frozen: {},

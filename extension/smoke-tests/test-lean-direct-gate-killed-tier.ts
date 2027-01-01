@@ -244,7 +244,7 @@ for (const verdict of ["green", "red"] as const) {
   const judged = foldCommit(`export const retry = () => "${verdict}";\n`);
   const v = await gate(
     "fast",
-    "mkdir -p litter; echo x > litter/a; ! grep -qs red src/retry.ts",
+    "mkdir -p litter; echo x > litter/a; if grep -qs red src/retry.ts; then echo red >&2; exit 1; else echo tier passed; fi",
     20_000,
   );
   assert(v.verdict === verdict, `(litter) the ${verdict} tier keeps its verdict (${v.verdict})`);

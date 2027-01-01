@@ -231,7 +231,10 @@ for (const fix of ["fixes it", "leaves it red", "dies", "has no time"] as const)
       },
       loadConfig: async (root) => {
         const config = await loadConfig(root);
-        return { ...config, verify: { ...config.verify, fast: "! grep -q SLIP src.ts" } };
+        return {
+          ...config,
+          verify: { ...config.verify, fast: "! grep -q SLIP src.ts && echo tier passed" },
+        };
       },
     };
     const prompts: string[] = [];

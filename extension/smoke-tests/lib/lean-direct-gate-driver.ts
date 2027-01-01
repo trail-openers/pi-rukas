@@ -139,7 +139,10 @@ function gateStub(answers: Partial<Record<Leg, Answer>>): VerifyDeps {
         stdout: a.out ?? "",
         stderr: "",
       });
-    return { stdout: a.out ?? "", stderr: "" };
+    return {
+      stdout: a.out ?? (leg.endsWith("@base") ? "tier passed" : ""),
+      stderr: "",
+    };
   };
   return {
     exec,

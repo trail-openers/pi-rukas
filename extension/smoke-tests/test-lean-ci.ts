@@ -335,6 +335,7 @@ if [ "$report" != "$tree/${ROSTER_REPORT_FILE}" ]; then
 fi
 [ -d "$tree/extension" ] || exit 5
 printf '<testsuite/>\\n' >"$report"
+echo "tier passed"
 `,
     { mode: 0o755 },
   );

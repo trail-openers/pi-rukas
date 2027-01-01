@@ -64,8 +64,8 @@ assert(
   `(empty) an empty base selection is unknown with that reason (${empty.status}: ${"reason" in empty ? empty.reason : ""})`,
 );
 
-// The real executor resolves a successful command without a numeric exit code. Silence alone
-// does not say that no tests were selected, so this ordinary successful probe remains green.
+// The real executor resolves a successful command without a numeric exit code. A silent
+// zero-test probe must not turn that executor shape into a green baseline either.
 const silentRepo = makeRepo({
   ".gitignore": ".worktrees/\n",
   "tier.sh": "#!/bin/sh\nexit 0\n",
@@ -79,8 +79,8 @@ const silent = await probeTierAtBase({
   exec: execp,
 });
 assert(
-  silent.status === "green",
-  `(silent probe) an ordinary successful base run stays green without a no-test answer (${silent.status})`,
+  silent.status === "unknown" && /no tests selected/.test("reason" in silent ? silent.reason : ""),
+  `(silent probe) a real empty base run is unknown (${silent.status}: ${"reason" in silent ? silent.reason : ""})`,
 );
 
 for (const [label, ran] of [
