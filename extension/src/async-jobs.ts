@@ -204,8 +204,8 @@ export function startJob(pi: DispatchHost, input: StartJobInput): StartJobHandle
   ).then(
     (result) =>
       pendingJobs.releaseAfter(jobId, async () => {
-        finalizeDispatchResult(result);
         try {
+          finalizeDispatchResult(result);
           jobs.delete(jobId);
           childHandles.delete(jobId);
           unregisterKeyedChild(jobId, keyed.get(jobId));

@@ -155,7 +155,6 @@ function startJobWithCause(
     return { completion: Promise.resolve(noChildResultFromError(input.role, error)) };
   }
 }
-
 export function dispatchCore(
   pi: DispatchHost,
   spec: DispatchSpec,
@@ -302,11 +301,7 @@ export function registerDispatchTools(pi: ExtensionAPI) {
   // validator and codemode's tags state it; the live minutes ceiling is parsed.
   const budgetParams = {
     maxTurns: Type.Optional(
-      Type.Integer({
-        minimum: 1,
-        maximum: MAX_TURNS_LIMIT,
-        description: MAX_TURNS_DESCRIPTION,
-      }),
+      Type.Integer({ minimum: 1, maximum: MAX_TURNS_LIMIT, description: MAX_TURNS_DESCRIPTION }),
     ),
     maxMinutes: Type.Optional(Type.Integer({ minimum: 1, description: MAX_MINUTES_DESCRIPTION })),
   };
@@ -318,9 +313,7 @@ export function registerDispatchTools(pi: ExtensionAPI) {
       "Spawn EXACTLY ONE specialist (developer, ops, explore, adversarial-developer, code-review-specialist) and return a job handle immediately. **Use this whenever you need a single subagent.** If you need TWO OR MORE subagents to run simultaneously, use `dispatch_parallel` instead — never use `dispatch_parallel` with a single spec. The final report arrives later as a user message starting with `[ensemble:async]`. End your turn after dispatching unless you have other independent work to do.",
     parameters: Type.Object({
       role: Type.String({ description: roleDesc }),
-      prompt: Type.String({
-        description: "Task description for the specialist.",
-      }),
+      prompt: Type.String({ description: "Task description for the specialist." }),
       cwd: Type.Optional(
         Type.String({
           description: "Working directory; defaults to current cwd.",

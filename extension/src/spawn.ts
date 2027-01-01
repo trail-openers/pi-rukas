@@ -45,6 +45,7 @@ import { discoverPackageExtensions, extensionForwardArgs } from "./spawn-extensi
 import { createInactivityPoll, stallLever } from "./spawn-inactivity-poll.ts";
 import { InFlightTools, attachStdoutLinePump, createStdoutLineHandler } from "./spawn-inflight.ts";
 import { groupSpawnOpts, leadsProcessGroup, registerChild } from "./spawn-kill.ts";
+import { withOperatorConfigGuard } from "./spawn-operator-config.ts";
 import { planChildPermissions } from "./spawn-permission.ts";
 import { failedByKill, lastActivitySilence, recordKillBudgets } from "./spawn-review-bounds.ts";
 import { wireReviewSupervisors } from "./spawn-review-supervisors.ts";
@@ -93,7 +94,9 @@ export async function spawnSpecialist(
   // a reviewer child's cwd and releases the tree in its own finally. #2019 — the
   // operator-config guard is innermost, inside BOTH holds: a snapshot taken
   // before a queue wait would blame this child for the other's write.
-  const result = await spawnSpecialistEntry(spec, opts, spawnSpecialistInner);
+  const result = await spawnSpecialistEntry(spec, opts, (s, o, onChildStarted) =>
+    withOperatorConfigGuard(s.role, () => spawnSpecialistInner(s, o, onChildStarted)),
+  );
   emitNoChildProgress(spec, opts, result);
   return result;
 }

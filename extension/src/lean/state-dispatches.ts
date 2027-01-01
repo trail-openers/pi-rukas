@@ -146,9 +146,11 @@ export function dispatchesProblem(value: unknown): string | undefined {
       return `outcome dispatches[${String(i)}].previousCause is not in the empty-dispatch vocabulary`;
     if (row.aggregate !== undefined && row.aggregate !== true)
       return `outcome dispatches[${String(i)}].aggregate must be true when present`;
+    const hasSpawnFacts = row.started !== undefined || row.terminal !== undefined;
     if (
       row.cause === undefined &&
       row.aggregate !== true &&
+      hasSpawnFacts &&
       (row.ok === false || row.started === false)
     )
       return `outcome dispatches[${String(i)}].cause is required for a failed or unstarted dispatch`;

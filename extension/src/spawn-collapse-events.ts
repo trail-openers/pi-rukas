@@ -37,6 +37,7 @@
 import {
   type DispatchTerminal,
   finalizeDispatchResult,
+  isEmptyDispatchText,
   terminalFromExit,
 } from "./dispatch-empty-cause.ts";
 import { CREDITED_NESTED_TOOLS } from "./lean-reporter-tools.ts";
@@ -357,10 +358,6 @@ export function collapseEvents(
     ...(toolResults.length > 0 ? { toolResults } : {}),
     ms,
     exitCode,
-    // This collapse is the real-child seam: its caller has already awaited a
-    // spawned process. Rebuilt callers must pass their own spawn facts instead.
-    started: started ?? true,
-    terminal: terminal ?? terminalFromExit(exitCode, undefined),
     usage: { ...usage, turns },
     model,
     provider,
@@ -369,5 +366,12 @@ export function collapseEvents(
     ...(finalStopReason === undefined ? {} : { stopReason: finalStopReason }),
     thinkingOnly,
   };
+  // Keep the established shape for ordinary replies. Spawn facts are needed
+  // only to distinguish an empty outcome from a refusal; explicit facts are
+  // retained when a rebuilt caller supplies them.
+  if (isEmptyDispatchText(result) || started !== undefined || terminal !== undefined) {
+    result.started = started ?? true;
+    result.terminal = terminal ?? terminalFromExit(exitCode, undefined);
+  }
   return finalizeDispatchResult(result);
 }

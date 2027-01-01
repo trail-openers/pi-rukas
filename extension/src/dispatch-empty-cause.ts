@@ -101,7 +101,7 @@ function normaliseTerminal(value: unknown): DispatchTerminal | undefined {
 export function isEmptyDispatchText(
   result: Pick<DispatchResult, "text" | "thinkingOnly">,
 ): boolean {
-  const text = result.text?.trim() ?? "";
+  const text = typeof result.text === "string" ? result.text.trim() : "";
   return (
     result.thinkingOnly === true ||
     text === "" ||
@@ -223,10 +223,15 @@ export function dispatchResultFromError(role: string, error: unknown, ms = 0): D
   };
 }
 
-/** Run one spawn chain, turning only pre-pid throws into a no-child result. */
+/**
+ * Run one spawn chain, turning pre-pid throws into a no-child result. The
+ * explicit rethrow arm preserves the legacy direct-spawn rejection contract;
+ * injected process seams use the result cause instead.
+ */
 export async function withDispatchSpawnCause(
   role: string,
   work: (onChildStarted: () => void) => Promise<DispatchResult>,
+  opts: { rethrowWithoutInjection?: boolean } = {},
 ): Promise<DispatchResult> {
   const startedAt = Date.now();
   let childStarted = false;
@@ -235,22 +240,34 @@ export async function withDispatchSpawnCause(
       childStarted = true;
     });
   } catch (error) {
-    if (!childStarted) return noChildResultFromError(role, error, Date.now() - startedAt);
+    if (!childStarted && opts.rethrowWithoutInjection !== true) {
+      return noChildResultFromError(role, error, Date.now() - startedAt);
+    }
+    if (!childStarted && opts.rethrowWithoutInjection === true) throw error;
     const object = errorObject(error);
     if (object !== undefined) startedSpawnErrors.add(object);
     throw error;
   }
 }
 
-/** Record the real process terminal state on a collapsed child result. */
+/**
+ * Record the real process terminal state when an empty outcome or an existing
+ * spawn record needs it; ordinary replies keep their established shape.
+ */
 export function recordSpawnTerminal(
   result: DispatchResult,
   exitCode: number | null,
   signalCode: NodeJS.Signals | null,
 ): DispatchResult {
-  result.started = true;
-  result.terminal = terminalFromExit(exitCode, signalCode);
-  if (signalCode !== null) result.signalCode = signalCode;
+  if (
+    isEmptyDispatchText(result) ||
+    result.started !== undefined ||
+    result.terminal !== undefined
+  ) {
+    result.started = true;
+    result.terminal = terminalFromExit(exitCode, signalCode);
+    if (signalCode !== null) result.signalCode = signalCode;
+  }
   return finalizeDispatchResult(result);
 }
 
@@ -261,15 +278,17 @@ function inferStarted(result: DispatchResult): boolean {
   // A terminal record is already process evidence. For older callers which
   // predate `started`, a real process status (or a recorded kill/signal) is
   // also evidence once the dispatch is not in the field run's fast-empty
-  // window. A duration or `ok` alone never proves that a child exists.
+  // window. A recorded non-abort kill is itself evidence that a child existed.
+  // A duration or `ok` alone never proves that a child exists.
   const terminal = normaliseTerminal(result.terminal);
   if (terminal?.kind === "status" || terminal?.kind === "signal") return true;
+  if (result.killCause !== undefined && result.killCause !== "abort") return true;
   if (result.ms < LEGACY_PROCESS_MS) return false;
   return (
     isRealExitCode(result.exitCode) ||
     result.signalCode !== undefined ||
     result.signal !== undefined ||
-    result.killCause !== undefined
+    (result.killCause !== undefined && result.killCause !== "abort")
   );
 }
 

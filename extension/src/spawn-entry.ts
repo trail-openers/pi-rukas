@@ -3,7 +3,6 @@ import { dispatchCauseDetail, withDispatchSpawnCause } from "./dispatch-empty-ca
 import { withHostSpawnSlot } from "./host-spawn-slots.ts";
 import type { SpawnOptions } from "./pi-event-shapes.ts";
 import { emptyRunningState } from "./progress.ts";
-import { withOperatorConfigGuard } from "./spawn-operator-config.ts";
 import { runWithReviewerTree } from "./spawn-reviewer-isolation.ts";
 import { withSpawnSlot } from "./spawn-semaphore.ts";
 import type { DispatchResult, DispatchSpec } from "./types.ts";
@@ -20,15 +19,13 @@ export function spawnSpecialistEntry(
   opts: SpawnOptions,
   inner: SpawnInner,
 ): Promise<DispatchResult> {
-  return withDispatchSpawnCause(spec.role, (onChildStarted) =>
-    runWithReviewerTree(spec, (s) =>
-      withSpawnSlot(() =>
-        withHostSpawnSlot(
-          () => withOperatorConfigGuard(s.role, () => inner(s, opts, onChildStarted)),
-          opts.signal,
-        ),
+  return withDispatchSpawnCause(
+    spec.role,
+    (onChildStarted) =>
+      runWithReviewerTree(spec, (s) =>
+        withSpawnSlot(() => withHostSpawnSlot(() => inner(s, opts, onChildStarted), opts.signal)),
       ),
-    ),
+    { rethrowWithoutInjection: opts.spawnFn === undefined },
   );
 }
 
