@@ -338,7 +338,8 @@ export async function inspectCommand(
       verdict: { kind: "unreadable", location: "denylist", length: 0 },
     };
   }
-  const scan = scanPublishSurfaces(command, cwd);
+  const segmentDirs = segmentCwds(opts.toolCwd ?? cwd, command);
+  const scan = scanPublishSurfaces(command, cwd, segmentDirs);
   const push = commandPushes(command);
   // THE BACKSTOP. A command whose words name a publish is scanned; a command
   // that only LOOKS like one in its raw text — a wrapper or interpreter the
@@ -389,7 +390,6 @@ export async function inspectCommand(
     // so the text IS judged. That is the fail-closed direction the module header
     // states as this guard's standing rule, and it is why timing out costs a
     // checked private repository rather than a leak.
-    const segmentDirs = segmentCwds(opts.toolCwd ?? cwd, command);
     target = await boundedTarget(
       command,
       cwd,

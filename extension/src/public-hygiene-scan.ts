@@ -141,22 +141,27 @@ export function publishesText(argv: readonly string[]): boolean {
  * async and the caller decides whether to pay for it (only a command that
  * actually contains a push verb does).
  */
-export function scanPublishSurfaces(command: string, cwd: string): PublishScan {
+export function scanPublishSurfaces(
+  command: string,
+  cwd: string,
+  segmentDirs: readonly string[] = [],
+): PublishScan {
   const scan: PublishScan = { publishes: false, texts: [], problems: [] };
   // Asked ONCE of the raw command, not per simple command: `simpleCommands` ends
   // a command at `$(` and throws the rest of the operand away, so an argv cut
   // that way can be missing the very flag that names the publish.
   const substitutes = containsShellExpansion(command);
   const words = publishCommandLines(command);
-  for (const argv of words) {
+  for (const [index, argv] of words.entries()) {
     if (argv.length === 0) continue;
-    scanGhPublish(argv, cwd, scan);
-    scanGhApi(argv, cwd, scan);
-    scanGitCommit(argv, cwd, scan);
+    const segmentCwd = segmentDirs[index] ?? cwd;
+    scanGhPublish(argv, segmentCwd, scan);
+    scanGhApi(argv, segmentCwd, scan);
+    scanGitCommit(argv, segmentCwd, scan);
     // The plumbing verb that writes a commit object is a publish whose message the
     // commit reader declines (`commit-tree` is not the word `commit`), so it is
     // registered here rather than by loosening the raw-text backstop.
-    scanCommitTree(argv, cwd, scan);
+    scanCommitTree(argv, segmentCwd, scan);
     // A publish-text flag whose value the shell builds (`--body "$(cat x)"`,
     // `--body $BODY`, a backtick, a process substitution) is a surface this
     // module cannot read, and the rule for one of those has never changed: it is
@@ -183,10 +188,10 @@ export function scanPublishSurfaces(command: string, cwd: string): PublishScan {
     const nested = shellBody(argv);
     if (nested !== undefined) {
       for (const inner of publishCommandLines(nested)) {
-        scanGhPublish(inner, cwd, scan);
-        scanGhApi(inner, cwd, scan);
-        scanGitCommit(inner, cwd, scan);
-        scanCommitTree(inner, cwd, scan);
+        scanGhPublish(inner, segmentCwd, scan);
+        scanGhApi(inner, segmentCwd, scan);
+        scanGitCommit(inner, segmentCwd, scan);
+        scanCommitTree(inner, segmentCwd, scan);
         if (publishesText(inner)) {
           for (const operand of unreadableOperands(inner, substitutes ? nested : undefined)) {
             scan.problems.push({ location: operand.location, reason: SHELL_BUILT_REASON });

@@ -435,29 +435,30 @@ export async function resolveCommandTarget(
     // The shared word pass removed redirects; keep literal refs literal for the
     // remote reader when it walks this argv.
     markPushWordsNormalized(words0);
+    const segmentDir = opts.segmentDirs?.[index];
+    const publishCwd = segmentDir ?? cwd;
     const noun = ghNoun(words0);
     if (noun !== undefined) {
       const flagged = repoFlag(words0);
       if (flagged !== undefined) {
         const t = cleanSlug(flagged);
-        if (t) return withHost(t, cwd, askUrl);
+        if (t) return withHost(t, publishCwd, askUrl);
         continue;
       }
       if (noun === "api") {
         const endpoint = apiEndpoint(words0);
         const t = endpoint === undefined ? undefined : targetFromEndpoint(endpoint);
-        if (t) return withHost(t, cwd, askUrl);
+        if (t) return withHost(t, publishCwd, askUrl);
         // An endpoint that names no repository falls through to the cwd's own
         // origin, which is the repository `gh` itself would resolve it against.
       }
-      const fromCwd = await ask("origin", cwd);
+      const fromCwd = await ask("origin", publishCwd);
       if (isRepoTarget(fromCwd)) return fromCwd;
     }
     const words = gitWords(words0);
     if (words === undefined) continue;
     markPushWordsNormalized(words);
     const walk = walkGitGlobals(words);
-    const segmentDir = opts.segmentDirs?.[index];
     const dir = segmentDir !== undefined && !walk.refused ? segmentDir : segmentCwd(words, cwd);
     const verb = gitVerb(words);
     // A commit becomes public text when it is pushed, so the remote it would go
