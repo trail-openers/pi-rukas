@@ -157,6 +157,11 @@ function hasShortOption(args: readonly string[], chars: string): boolean {
   );
 }
 
+function hasGitOption(args: readonly string[], name: string): boolean {
+  const end = args.indexOf("--");
+  return args.slice(0, end === -1 ? args.length : end).includes(name);
+}
+
 function askGit(args: readonly string[]): boolean {
   if (args[0] === "--version" || args[0] === "--help" || args[0] === "-h") return true;
   let at = 0;
@@ -178,14 +183,23 @@ function askGit(args: readonly string[]): boolean {
   if (command === undefined) return true;
   const rest = args.slice(at + 1);
   if (GIT_READ_COMMANDS.has(command)) {
-    return !rest.some(
-      (arg) =>
-        arg === "--ext-diff" ||
-        arg === "--textconv" ||
-        arg.startsWith("--out") ||
-        arg.startsWith("--ext-") ||
-        arg.startsWith("--textc"),
-    );
+    if (
+      rest.some(
+        (arg) =>
+          arg === "--ext-diff" ||
+          arg === "--textconv" ||
+          arg.startsWith("--out") ||
+          arg.startsWith("--ext-") ||
+          arg.startsWith("--textc"),
+      ) ||
+      (command === "cat-file" && hasLongOptionPrefix(rest, ["--filters"]))
+    )
+      return false;
+    // Repository config can name an external diff or textconv helper even when
+    // the command has no explicit helper flag. Require both opt-outs for diffs.
+    if (command === "diff")
+      return hasGitOption(rest, "--no-ext-diff") && hasGitOption(rest, "--no-textconv");
+    return true;
   }
   if (command === "branch") return askBranch(rest);
   if (command === "tag") return askTag(rest);

@@ -4,7 +4,8 @@ import { askBashReadOnly } from "../src/ask-read-only.ts";
 
 for (const command of [
   "git status",
-  "git diff -- src/example.ts",
+  "git diff --no-ext-diff --no-textconv -- src/example.ts",
+  "git cat-file -p HEAD:README.md",
   "git log -3 --oneline",
   "git show HEAD:README.md",
   "git ls-files",
@@ -41,6 +42,11 @@ for (const command of [
   "git remote show origin",
   "git remote show --upd origin",
   "git symbolic-ref --del HEAD",
+  "git diff",
+  "git diff -- src/example.ts",
+  "git diff --no-ext-diff -- src/example.ts",
+  "git diff --no-textconv -- src/example.ts",
+  "git cat-file --filters --path=file.txt HEAD:file.txt",
   "git diff --out=/tmp/diff.patch",
   "git remote add origin elsewhere",
   "git remote -v add origin elsewhere",
