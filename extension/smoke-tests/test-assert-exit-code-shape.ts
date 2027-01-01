@@ -31,6 +31,8 @@ function checkFailureAccessorType(failures: ReturnType<typeof makeAssert>["failu
   const length: number = failures.length;
   // @ts-expect-error -- comparing the accessor itself to a number is not a count check.
   const compared: boolean = failures > 0;
+  // @ts-expect-error -- truthiness of the arity is not a failure count either.
+  if (failures.length) console.log("dead gate");
   console.log(count, length, compared);
 }
 
