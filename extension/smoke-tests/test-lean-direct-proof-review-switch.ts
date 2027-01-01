@@ -33,7 +33,7 @@ import { cleanupRoots, ctxFor, depsWith } from "./lib/lean-review-fixtures.ts";
 const { assert, failures } = makeAssert();
 const SWITCH = "PI_ENSEMBLE_LEAN_DIRECT_REVIEW_SKIP";
 const RETIRED = "PI_ENSEMBLE_LEAN_DIRECT_PROOF_REVIEW";
-const ARM = { name: SWITCH, value: "0" };
+const ARM = { name: SWITCH, value: "1" };
 
 async function row(value: string | undefined) {
   const comments: string[] = [];
@@ -62,13 +62,13 @@ async function row(value: string | undefined) {
   return { r, comments, progress };
 }
 
-// The reader's truth table is also the dispatch counter: only the new literal 0 skips.
+// The reader's truth table is also the dispatch counter: only the new literal 1 skips.
 for (const [value, children] of [
   [undefined, 1],
-  ["0", 0],
+  ["0", 1],
   ["", 1],
   ["arbitrary", 1],
-  ["1", 1],
+  ["1", 0],
 ] as [string | undefined, number][]) {
   const { r } = await row(value);
   assert(
@@ -119,21 +119,21 @@ for (const [value, children] of [
   );
   const docRow = docs.split("\n").find((l) => l.startsWith(`| \`${SWITCH}\``));
   assert(
-    docRow?.includes("Sources:") && docRow.includes("`0`") && docRow.includes("engine"),
+    docRow?.includes("Sources:") && docRow.includes("`1`") && docRow.includes("engine"),
     "the configuration row names the off value, Sources and the engine environment",
   );
   assert(lean.includes(SWITCH), "docs/lean.md names the switch");
-  await withEnv({ [SWITCH]: "0" }, () => {
+  await withEnv({ [SWITCH]: "1" }, () => {
     const check = proofCheckEnv();
     assert(check.env[SWITCH] === undefined, "proof checks cannot inherit the review arm");
     check.dispose();
-    const child = buildChildForgeEnv({ [SWITCH]: "0", PATH: "/usr/bin" }, "developer", "");
+    const child = buildChildForgeEnv({ [SWITCH]: "1", PATH: "/usr/bin" }, "developer", "");
     assert(child[SWITCH] === undefined, "the shared child-env strip removes the review arm");
   });
 }
 
 // A clean gate still carries only the switched-off cause; it is never a passed review.
-const { r, comments, progress } = await row("0");
+const { r, comments, progress } = await row("1");
 assert(
   r.children === 0 && r.sameHead && r.sameTree,
   "the skip leaves the branch and worktree alone",
@@ -167,11 +167,11 @@ assert(
 );
 assert(
   outcomeProblem(
-    { ...r.outcome, directReviewSwitchedOff: { value: "0", name: SWITCH } },
+    { ...r.outcome, directReviewSwitchedOff: { value: "1", name: SWITCH } },
     "review",
   ) === undefined &&
     outcomeProblem(
-      { ...r.outcome, directReviewSwitchedOff: { name: "other", value: "0" } },
+      { ...r.outcome, directReviewSwitchedOff: { name: "other", value: "1" } },
       "review",
     ) !== undefined &&
     outcomeProblem({ ...r.outcome, kind: "error", directReviewSwitchedOff: ARM }, "review") !==
@@ -249,14 +249,24 @@ assert(
   "the handback names the skip instead of approving it",
 );
 const reviewSteps = run.steps.slice(0, 3);
-await withEnv({ PI_ENSEMBLE_LEAN_DIRECT_LAND: "1" }, async () => {
-  const routed = next(
-    { ...run, state: "review", steps: reviewSteps },
-    r.outcome as NonNullable<LeanRun["steps"][number]["outcome"]>,
-  );
-  assert(routed.state === "handback", "direct landing on still hands a skipped review back");
+const reviewOutcome = r.outcome as NonNullable<LeanRun["steps"][number]["outcome"]>;
+await withEnv({ PI_ENSEMBLE_LEAN_DIRECT_LAND: "0" }, () => {
+  const routed = next({ ...run, state: "review", steps: reviewSteps }, reviewOutcome);
+  assert(routed.state === "handback", "without the separate opt-in a skipped review hands back");
   const ci: Step = { key: "7:ci:0", state: "ci", startedAt: 4, outcome: { kind: "green" } };
-  assert(!directLandEarned([...reviewSteps, ci]), "CI green does not make a skipped review land");
+  assert(!directLandEarned([...reviewSteps, ci]), "green CI cannot bypass the missing opt-in");
+});
+await withEnv({ PI_ENSEMBLE_LEAN_DIRECT_LAND: "1" }, () => {
+  const routed = next({ ...run, state: "review", steps: reviewSteps }, reviewOutcome);
+  assert(
+    routed.state === "ci",
+    "the explicit direct-land opt-in lets an otherwise green skipped arm reach ci",
+  );
+  const ci: Step = { key: "7:ci:0", state: "ci", startedAt: 4, outcome: { kind: "green" } };
+  assert(
+    directLandEarned([...reviewSteps, ci]),
+    "the explicit direct-land opt-in lets an otherwise green skipped review land after green CI",
+  );
 });
 
 // A recorded arm and a certificate are one fact: a clean certificate cannot be paired with a skip.
@@ -334,7 +344,7 @@ await withEnv({ PI_ENSEMBLE_LEAN_DIRECT_LAND: "1" }, async () => {
       const published = ctx.steps.find((s) => s.state === "publish")?.outcome;
       if (published !== undefined) published.prUrl = "https://github.com/o/r/pull/42";
     },
-    { [SWITCH]: "0", PI_ENSEMBLE_LEAN_DIRECT_LAND: "0" },
+    { [SWITCH]: "1", PI_ENSEMBLE_LEAN_DIRECT_LAND: "0" },
   );
   assert(
     failed.threw !== undefined && failed.outcome === undefined,

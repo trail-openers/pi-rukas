@@ -51,17 +51,18 @@ A certificate withheld by proven findings, a red gate, or both, and by nothing e
 
 ## Direct proof review skip arm
 
-`PI_ENSEMBLE_LEAN_DIRECT_REVIEW_SKIP=0` skips the direct proof review for a measurement arm. The
+`PI_ENSEMBLE_LEAN_DIRECT_REVIEW_SKIP=1` skips the direct proof review for a measurement arm. The
 reader is `directProofReviewSkip`, read once from the engine's own process environment when the
-review step starts; unset, `1`, empty and every other value run the review normally. A skip still
+review step starts; unset, `0`, empty and every other value run the review normally. A skip still
 checks the branch and entry, but dispatches no reviewer, opens no scratch tree and runs no proof
 checks. Its `done` outcome carries `directReviewSwitchedOff: { name, value }`, and the certificate
 carries `review.switchedOff: true` with `review.complete: false`; `review-switched-off` remains a
 blocking cause. The result's `issues[].gates.review.skipped` is true and the review-complete
 predicate is false, so no skipped arm is reported complete; the handback and PR disclosure name the
 arm and never call it a passed review. A skipped head
-lands only behind a separately named opt-in with a recorded operator decision; no such opt-in is
-enabled by this switch. Only the engine/host process may set the variable: it is never read from
+lands only when the separate `PI_ENSEMBLE_LEAN_DIRECT_LAND=1` opt-in is set as the operator's
+recorded decision; without it the certificate's `review-switched-off` cause keeps the run a draft
+handback. Only the engine/host process may set the variable: it is never read from
 committed configuration, is removed from child environments, and is absent from proof checks' env
 allow-list. See [configuration.md](configuration.md#environment-variables).
 

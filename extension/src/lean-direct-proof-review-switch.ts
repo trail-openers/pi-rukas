@@ -16,13 +16,13 @@ export interface DirectReviewSwitchRecord {
   value: string;
 }
 
-/** Read the engine's environment once, unless the step already saved its arm. Only `0` skips. */
+/** Read the engine's environment once, unless the step already saved its arm. Only `1` skips. */
 export function directProofReviewSkip(
   saved?: DirectReviewSwitchRecord,
 ): DirectReviewSwitchRecord | undefined {
   if (saved !== undefined) return saved;
   const value = process.env.PI_ENSEMBLE_LEAN_DIRECT_REVIEW_SKIP;
-  return value === "0" ? { name: DIRECT_REVIEW_SKIP_ENV, value } : undefined;
+  return value === "1" ? { name: DIRECT_REVIEW_SKIP_ENV, value } : undefined;
 }
 
 /** The disclosure shared by the outcome, handback and PR comment. */
@@ -47,9 +47,9 @@ export function directReviewSwitchedOffProblem(value: unknown): string | undefin
   if (
     Object.keys(record).sort().join(",") !== "name,value" ||
     record.name !== DIRECT_REVIEW_SKIP_ENV ||
-    record.value !== "0"
+    record.value !== "1"
   )
-    return `outcome directReviewSwitchedOff must name ${DIRECT_REVIEW_SKIP_ENV} with value "0"`;
+    return `outcome directReviewSwitchedOff must name ${DIRECT_REVIEW_SKIP_ENV} with value "1"`;
   return undefined;
 }
 

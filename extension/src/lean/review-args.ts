@@ -17,8 +17,9 @@ export interface ReviewDeps {
   fetchIssueBody: (repoRoot: string, issue: number) => Promise<string>;
   loadConfig: (repoRoot: string, baseSha: string) => Promise<WorkConfig>;
   /**
-   * Mark the run's PR ready for review. Called by a direct-only run whose certificate is clean, with
-   * `PI_ENSEMBLE_LEAN_DIRECT_LAND` on, BEFORE `review` hands the head to `ci`. Absent, a clean direct
+   * Mark the run's PR ready for review. Called by a direct-only run whose certificate is clean, or
+   * whose skipped-review arm has the explicit `PI_ENSEMBLE_LEAN_DIRECT_LAND` opt-in, BEFORE `review`
+   * hands the head to `ci`. Absent, a clean direct
    * head cannot be marked ready, so the step refuses it. Production is `forge.prReady`.
    *
    * Answers what the forge was READ to say about the PR afterwards, never the state asked for, and

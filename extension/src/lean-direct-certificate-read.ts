@@ -14,7 +14,7 @@ import {
   isDirectHead,
 } from "./lean-direct-fields.ts";
 import { leanDirectLandEnabled } from "./lean-direct-land-switch.ts";
-import { certifiedHead } from "./lean-direct-land.ts";
+import { landableReviewHead } from "./lean-direct-land.ts";
 /**
  * lean-direct-certificate-read — gathers the facts of the shadow certificate (`lean-direct-certificate.ts`,
  * #2676) around the `review` step of a run the proof review covers — a delivered direct head, or an
@@ -153,13 +153,13 @@ export async function certifiedReview(ctx: HandlerCtx, deps: ReviewDeps): Promis
     // No rows is a red gate alone: the repair reads the gate's own words.
     ...(repair ? { proofBlocking: proofBlockingRows(blocking, facts.checks ?? new Map()) } : {}),
   };
-  // A clean certificate is what puts the PR up for merge, so it is marked ready here, before `ci` runs.
-  if (!leanDirectLandEnabled() || certifiedHead(out) === undefined) return out;
+  // A clean certificate, or an explicitly opted-in skipped review, puts the PR up for merge here, before `ci` runs.
+  if (!leanDirectLandEnabled() || landableReviewHead(out) === undefined) return out;
   const prReadBack = await markReady(ctx, deps, facts);
   return prReadBack === undefined ? out : { ...out, prReadBack };
 }
 
-/** Disclose a skipped arm on the PR without marking it ready. */
+/** Disclose a skipped arm on the PR before the landing decision. */
 async function discloseSkippedReview(
   ctx: HandlerCtx,
   deps: ReviewDeps,
@@ -167,7 +167,7 @@ async function discloseSkippedReview(
 ): Promise<void> {
   const number = prNumberFromLog(ctx.steps);
   if (number === undefined || deps.prComment === undefined) return;
-  const text = `${proofReviewSkipDisclosure(arm)}. Only the lean engine's own process environment (the host that starts work-lean) can set it; child processes and proof checks cannot change a later run. This is not a completed review, and landing remains fail-closed.`;
+  const text = `${proofReviewSkipDisclosure(arm)}. Only the lean engine's own process environment (the host that starts work-lean) can set it; child processes and proof checks cannot change a later run. This is not a completed review. Landing requires the separate PI_ENSEMBLE_LEAN_DIRECT_LAND=1 opt-in and every other certificate, CI and merge gate.`;
   try {
     await deps.prComment(ctx.repoRoot, number, text);
   } catch (err) {

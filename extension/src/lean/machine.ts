@@ -1,6 +1,6 @@
 import { attemptsOf } from "../lean-direct-attempts-ready.ts";
 import { leanDirectLandEnabled } from "../lean-direct-land-switch.ts";
-import { certifiedHead } from "../lean-direct-land.ts";
+import { landableReviewHead } from "../lean-direct-land.ts";
 import { isDirectOnlyRun } from "../lean-direct-review-switch.ts";
 import { isUnprepared } from "../lean-unprepared.ts";
 /**
@@ -128,8 +128,9 @@ export function next(run: LeanRun, outcome: Outcome): Transition {
     case "review": {
       // The review judges a delivered direct head, which no `verify` gate ever certified. The run reports
       // what review judged, as a draft, unless its certificate is clean and `PI_ENSEMBLE_LEAN_DIRECT_LAND`
-      // is on: then it goes on to `ci`. Asked of the record first: a switch turned off since must not send
-      // an unprepared run to `ci`. An outcome kind the step does not declare falls through to the refusal
+      // is on: then it goes on to `ci` (a recorded skip needs that explicit opt-in too). Asked of the
+      // record first: a switch turned off since must not send an unprepared run to `ci`. An outcome kind
+      // the step does not declare falls through to the refusal
       // below, not to a default route.
       if (outcome.kind !== "done") break;
       // `proofBlocking` is written only with the switch on, for a certificate withheld by proven findings
@@ -145,7 +146,7 @@ export function next(run: LeanRun, outcome: Outcome): Transition {
       )
         return viaBuild(run, "direct", undefined, { reviewDone: false });
       if (isUnprepared(run.steps)) return to(run, "handback", { reviewDone: true });
-      if (!(leanDirectLandEnabled() && certifiedHead(outcome) !== undefined))
+      if (!(leanDirectLandEnabled() && landableReviewHead(outcome) !== undefined))
         return to(run, "handback", { reviewDone: true });
       return to(run, "ci", { reviewDone: true });
     }
