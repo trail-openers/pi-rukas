@@ -131,6 +131,7 @@ function execBody(words: readonly Word[], start: number): Word[] {
 
 /** The option that supplies a shell/script program body, if present. */
 function shellCommandOption(words: readonly Word[]): number {
+  if (commandName(words[0]?.text ?? "") === "eval") return -1;
   for (let i = 1; i < words.length; i++) {
     const word = words[i]?.text ?? "";
     if (word === "--") return -1;
@@ -204,6 +205,14 @@ function shellBodyText(words: readonly Word[], option: number): string | undefin
   return bodyIndex < 0 ? undefined : words[bodyIndex]?.text;
 }
 
+/** The command string eval joins and executes. */
+function evalBody(words: readonly Word[]): string | undefined {
+  const args = words.slice(1);
+  if (args[0]?.text === "--") args.shift();
+  if (args.length === 0 || args.some(isDynamic)) return undefined;
+  return args.map((word) => word.text).join(" ");
+}
+
 /** Whether a shell body reads commands from its standard input. */
 function commandBodyReadsStdin(body: string, depth: number): boolean {
   if (depth > MAX_DEPTH) return true;
@@ -212,6 +221,10 @@ function commandBodyReadsStdin(body: string, depth: number): boolean {
   return commandWords(parsed.toks, parsed.bodies).some((command) => {
     const words = stripAuthPrefix(command.words).words;
     const head = commandName(words[0]?.text ?? "");
+    if (head === "eval") {
+      const body = evalBody(words);
+      return body !== undefined && commandBodyReadsStdin(body, depth + 1);
+    }
     if (!SHELLS.has(head) && head !== "source" && head !== ".") return false;
     const option = shellCommandOption(words);
     if (option >= 0) {
@@ -380,9 +393,14 @@ function isShellConsumer(words: readonly Word[]): boolean {
   ) {
     return true;
   }
-  const head = stripAuthPrefix(words).words[0];
+  const stripped = stripAuthPrefix(words).words;
+  const head = stripped[0];
   if (head === undefined || isDynamic(head)) return false;
   const name = commandName(head.text);
+  if (name === "eval") {
+    const body = evalBody(stripped);
+    return body !== undefined && commandBodyReadsStdin(body, 0);
+  }
   return SHELLS.has(name) || name === "source" || name === ".";
 }
 
