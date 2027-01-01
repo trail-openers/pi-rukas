@@ -124,60 +124,6 @@ export function directTestFileProblem(
   return undefined;
 }
 
-export interface DirectChangedSet {
-  changed: string[];
-  tests: string[];
-}
-
-/** Read the changed set and the exact test paths, keeping rename endpoints together. */
-export async function directChangedPaths(
-  exec: BuildExec,
-  wt: string,
-  headBefore: string,
-  verify: Parameters<typeof directTestFileProblem>[1],
-): Promise<DirectChangedSet> {
-  const roots = await directSourceRoots(exec, wt, headBefore, verify);
-  const changed = await changedSet(exec, wt, headBefore);
-  const tests = new Set(
-    changed.filter((rel) => directTestFileProblem(rel, verify, roots) !== undefined),
-  );
-  // A rename is one change, not two independent classifications. Git's --no-renames changed set
-  // contains both endpoints; ask for the pairs separately and protect both when either is test-side.
-  const renameCommands: string[][] = [
-    ["diff", "--find-renames", "--diff-filter=R", "--name-status", "-z", headBefore],
-    ["diff", "--cached", "--find-renames", "--diff-filter=R", "--name-status", "-z", headBefore],
-    ["diff", "--find-renames", "--diff-filter=R", "--name-status", "-z"],
-  ];
-  const renameOutputs: string[] = [];
-  for (const argv of renameCommands)
-    renameOutputs.push(await must(exec, wt, argv, "read rename pairs against the head"));
-  for (const renameOutput of renameOutputs) {
-    const renameFields = renameOutput.split("\0").filter((field) => field !== "");
-    if (renameFields.length % 3 !== 0)
-      throw new BuildInfraError("could not parse the rename pairs against the head");
-    for (let i = 0; i < renameFields.length; i += 3) {
-      const kind = renameFields[i];
-      const oldPath = renameFields[i + 1];
-      const newPath = renameFields[i + 2];
-      if (
-        kind === undefined ||
-        !kind.startsWith("R") ||
-        oldPath === undefined ||
-        newPath === undefined
-      )
-        throw new BuildInfraError("could not parse the rename pairs against the head");
-      if (
-        directTestFileProblem(oldPath, verify, roots) !== undefined ||
-        directTestFileProblem(newPath, verify, roots) !== undefined
-      ) {
-        tests.add(oldPath);
-        tests.add(newPath);
-      }
-    }
-  }
-  return { changed, tests: [...tests] };
-}
-
 /** Module words too generic to identify a reference: a bare-name match on these fires on nearly
  *  every project and says nothing. The full-path and basename forms still judge such files. */
 const GENERIC_STEMS = new Set(["mod", "index", "init", "__init__", "main", "lib"]);
@@ -242,6 +188,7 @@ export function directRevertedReferenceHits(
   const hits: Array<{ kept: string; reverted: string }> = [];
   for (const rev of reverted) {
     const stem = stemOf(rev);
+    const names = [rev, rev.split("/").pop() ?? ""].filter((n) => n !== "");
     const esc = stem.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const usable =
       stem.length >= 2 &&
@@ -258,13 +205,66 @@ export function directRevertedReferenceHits(
       );
       if (!sitsInTestPlace(rev, verify)) forms.push(new RegExp(`(?<![\\w$.])${esc}(?![\\w$])`));
     }
-    const names = [rev, rev.split("/").pop() ?? ""].filter((n) => n !== "");
     for (const [keptRel, text] of texts) {
       if (names.some((n) => text.includes(n)) || forms.some((re) => re.test(text)))
         hits.push({ kept: keptRel, reverted: rev });
     }
   }
   return hits;
+}
+
+export interface DirectChangedSet {
+  changed: string[];
+  tests: string[];
+}
+
+/** Read the changed set and the exact test paths, keeping rename endpoints together. */
+export async function directChangedPaths(
+  exec: BuildExec,
+  wt: string,
+  headBefore: string,
+  verify: Parameters<typeof directTestFileProblem>[1],
+): Promise<DirectChangedSet> {
+  const roots = await directSourceRoots(exec, wt, headBefore, verify);
+  const changed = await changedSet(exec, wt, headBefore);
+  const tests = new Set(
+    changed.filter((rel) => directTestFileProblem(rel, verify, roots) !== undefined),
+  );
+  // A rename is one change, not two independent classifications. Git's --no-renames changed set
+  // contains both endpoints; ask for the pairs separately and protect both when either is test-side.
+  const renameCommands: string[][] = [
+    ["diff", "--find-renames", "--diff-filter=R", "--name-status", "-z", headBefore],
+    ["diff", "--cached", "--find-renames", "--diff-filter=R", "--name-status", "-z", headBefore],
+    ["diff", "--find-renames", "--diff-filter=R", "--name-status", "-z"],
+  ];
+  const renameOutputs: string[] = [];
+  for (const argv of renameCommands)
+    renameOutputs.push(await must(exec, wt, argv, "read rename pairs against the head"));
+  for (const renameOutput of renameOutputs) {
+    const renameFields = renameOutput.split("\0").filter((field) => field !== "");
+    if (renameFields.length % 3 !== 0)
+      throw new BuildInfraError("could not parse the rename pairs against the head");
+    for (let i = 0; i < renameFields.length; i += 3) {
+      const kind = renameFields[i];
+      const oldPath = renameFields[i + 1];
+      const newPath = renameFields[i + 2];
+      if (
+        kind === undefined ||
+        !kind.startsWith("R") ||
+        oldPath === undefined ||
+        newPath === undefined
+      )
+        throw new BuildInfraError("could not parse the rename pairs against the head");
+      if (
+        directTestFileProblem(oldPath, verify, roots) !== undefined ||
+        directTestFileProblem(newPath, verify, roots) !== undefined
+      ) {
+        tests.add(oldPath);
+        tests.add(newPath);
+      }
+    }
+  }
+  return { changed, tests: [...tests] };
 }
 
 /**
