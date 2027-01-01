@@ -62,7 +62,15 @@ async function readConfig(file: string): Promise<ConfigRead> {
   } catch (err) {
     // Only a missing file falls through to the shared config. An existing but
     // unreadable local file stays authoritative and fails closed instead.
-    return { read: (err as NodeJS.ErrnoException).code !== "ENOENT" };
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") return { read: true };
+    const { lstatSync } = await import("node:fs");
+    try {
+      // readFileSync reports ENOENT for a dangling symlink too; lstat does not.
+      lstatSync(file);
+      return { read: true };
+    } catch (lstatErr) {
+      return { read: (lstatErr as NodeJS.ErrnoException).code !== "ENOENT" };
+    }
   }
 }
 
@@ -82,6 +90,7 @@ async function gitOutput(
   cwd: string,
   command: string,
   timeoutMs: number,
+  argv?: string[],
 ): Promise<string> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<never>((_, reject) => {
@@ -92,7 +101,12 @@ async function gitOutput(
   });
   try {
     const { stdout } = await Promise.race([
-      execFn(command, { cwd, maxBuffer: 8 * 1024, timeout: timeoutMs }),
+      execFn(argv ? "git" : command, {
+        cwd,
+        maxBuffer: 8 * 1024,
+        timeout: timeoutMs,
+        ...(argv ? { argv } : {}),
+      }),
       deadline,
     ]);
     return stdout.trim();
@@ -120,7 +134,13 @@ async function sharedConfig(
     );
     if (!common) return undefined;
     const commonDir = path.resolve(repoRoot, common);
-    const bare = await gitOutput(execFn, repoRoot, "git rev-parse --is-bare-repository", timeoutMs);
+    const bare = await gitOutput(
+      execFn,
+      repoRoot,
+      "git rev-parse --is-bare-repository",
+      timeoutMs,
+      ["--git-dir", commonDir, "rev-parse", "--is-bare-repository"],
+    );
     if (bare !== "false") return undefined;
     const mainRoot = path.dirname(commonDir);
     const worktrees = `${path.sep}.git${path.sep}worktrees${path.sep}`;

@@ -2,7 +2,7 @@
 /** Real-worktree coverage for .pi/forge discovery. */
 
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { detectForge } from "../src/forge-detect.ts";
@@ -80,6 +80,10 @@ try {
   eq(local.source, "config", "local config remains the source");
 
   rmSync(path.join(linked, ".pi", "forge"));
+  symlinkSync(path.join(root, "missing-forge"), path.join(linked, ".pi", "forge"));
+  const dangling = await detect(linked);
+  eq(dangling.forge, "unknown", "a dangling worktree-local config does not fall through to shared config");
+  rmSync(path.join(linked, ".pi", "forge"));
   mkdirSync(path.join(linked, ".pi", "forge"));
   const unreadableLocal = await detect(linked);
   eq(
@@ -120,6 +124,16 @@ try {
   putConfig(root, "type=gitlab\nhost=gitlab.selfhosted.example\n");
   const bareResult = await detect(bare);
   eq(bareResult.forge, "unknown", "a bare repository never reads a parent shared config");
+
+  const bareLinked = path.join(root, "bare-linked");
+  git(bare, "fetch", "-q", main, "main:main");
+  git(bare, "worktree", "add", "-q", "--detach", bareLinked, "main");
+  const bareLinkedResult = await detect(bareLinked);
+  eq(
+    bareLinkedResult.forge,
+    "unknown",
+    "a linked worktree of a bare repository never reads a parent shared config",
+  );
 
   putConfig(main, "type=gitlab\nhost=gitlab.selfhosted.example\n");
   const { postLensResidualDisclosure } = await import("../src/lens-review-residuals.ts");
