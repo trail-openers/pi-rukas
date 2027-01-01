@@ -142,6 +142,7 @@
     "smoke-tests/test-plan-criterion-budget.ts",
     "smoke-tests/lib/plan-pi-spec-fixture.ts",
     "smoke-tests/test-lean-config.ts",
+    "smoke-tests/test-lean-default-budgets.ts",
     "smoke-tests/lib/lean-engine-fixtures.ts",
     "smoke-tests/lib/lean-caller-verify-fixture.ts",
     "smoke-tests/lib/lean-seed-fixtures.ts",

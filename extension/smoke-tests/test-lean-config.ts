@@ -340,8 +340,8 @@ assert(defaultConfig().verify.full === undefined, "defaultConfig() without one l
 const EXPECTED_BUDGETS: Record<string, Budget> = {
   // #2753: the four step rows ship NO minutes — absent, not 0 — so only a repository's
   // own row or the host deadline bounds those children.
-  build: { turns: 400, tokens: 60_000_000 },
-  review: { turns: 400, tokens: 60_000_000 },
+  build: { turns: 800, tokens: 150_000_000 },
+  review: { turns: 600, tokens: 100_000_000 },
   ci: { turns: 0, tokens: 0, minutes: 30 },
   // The spec-intake child: one bounded drafting pass, its own row so an operator
   // can price it without touching a step's ceiling. #2759: no minutes either (was 10).
