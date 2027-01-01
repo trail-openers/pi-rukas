@@ -11,8 +11,8 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { isConfinedRole } from "./reviewer-scratch-home.ts";
-import { isInside, safeResolve } from "./write-fence-path.ts";
 import { trace, traceWarn } from "./trace.ts";
+import { isInside, safeResolve } from "./write-fence-path.ts";
 
 /** The child-only name of the sanctioned scratch directory. */
 export const CHILD_SCRATCH_ENV = "PI_ENSEMBLE_CHILD_SCRATCH";
@@ -52,11 +52,11 @@ export function assertChildScratchLocation(childTmp: string, cwd: string): void 
   const tree = safeResolve(cwd);
   const home = safeResolve(os.homedir());
   const overlaps = (other: string | undefined): boolean =>
-    tmp !== undefined &&
-    other !== undefined &&
-    (isInside(tmp, other) || isInside(other, tmp));
+    tmp !== undefined && other !== undefined && (isInside(tmp, other) || isInside(other, tmp));
   if (overlaps(tree) || overlaps(home))
-    throw new Error(`child-scratch: per-spawn temp directory ${childTmp} overlaps the review tree or home`);
+    throw new Error(
+      `child-scratch: per-spawn temp directory ${childTmp} overlaps the review tree or home`,
+    );
 }
 
 /** The kickoff-brief note that tells the child where its scratch belongs. */
