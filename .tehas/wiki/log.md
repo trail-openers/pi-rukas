@@ -144,3 +144,10 @@ Unknown:
 - why: issue #3339. One read that failed during a few seconds without network handed back a run whose checks were all green.
 - tests: `test-lean-ci-read-again.ts`, `test-gh-failure.ts`. Observed red before the fix.
 - docs: docs/lean.md, docs/troubleshooting.md. `land` still reads once.
+
+## [2027-01-01] publish reads a lost create back before it opens a pull request again | trail-openers/pi-rukas work-lean
+
+- what: when `prCreate` fails and its end is not known (a server fault, a time limit, a dropped line), `publish` waits 15 seconds and asks for an open PR on the branch. One that is there is taken and is a draft before the run goes on; with none there the create is sent once more. A list that cannot be read is asked four times, and nothing is opened without its answer. A second create that is refused because a PR exists is looked up too. Any other refusal by GitHub hands back at once.
+- why: issue #3292. One server error at the create handed back a finished change whose branch was pushed.
+- tests: `test-lean-publish-create-again.ts`, `test-gh-failure.ts`. Observed red before the fix.
+- docs: docs/lean.md. The push, and the reads before it, are still asked once.

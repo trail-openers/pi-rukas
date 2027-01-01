@@ -923,6 +923,17 @@ The rule ships default-on with no switch of its own. Pinned by
 `test-lean-publish-republish-own-pr.ts`, which drives the exemption and every refusal
 beside it against a real origin.
 
+### A create whose answer is lost
+
+A call that opens the PR can fail and open it all the same: a server fault, a time limit, a dropped line.
+`publish` (`lean/publish-create.ts`) then waits 15 seconds and asks for an open PR on the branch. One that is
+there is taken, and is a draft before the run goes on. With none there the call is sent once more, and a
+second failure is read back the same way. The list is asked four times at most; if it never answers, nothing
+more is opened, and the run hands back and says that a PR may be there. When the second call is refused
+because a PR exists already, the list was late: it is asked again, and the PR is taken. Any other refusal by
+GitHub (a 4xx, a login, a GraphQL error that is not its own fault) hands back at once; one that `gh-failure.ts`
+does not know, as a refusal by GitLab, is looked up first. Pinned by `test-lean-publish-create-again.ts`.
+
 ### The publishable-branch guard, and the mainline it refuses against
 
 Both sites that force-push the run's branch — `publish` and the review step's fix
