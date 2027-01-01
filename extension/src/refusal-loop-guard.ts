@@ -1,6 +1,7 @@
 /** refusal-loop-guard — observe guard-layer tool_call refusals inside a child. */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { claudeAuthVerdictOf } from "./bash-claude-auth.ts";
 import { createRefusalLoopDetector, refusalLoopEnabled } from "./refusal-loop-detector.ts";
 import {
   appendRefusalLoopEntry,
@@ -89,6 +90,31 @@ export function captureGuardRefusalEvent(_pi: ExtensionAPI, event: unknown): voi
   }
 }
 
+const CLAUDE_AUTH_LOOP_LABEL = "Claude Code authentication change";
+
+/** Read a bash command without allowing a throwing input getter into a log. */
+function claudeAuthRefusal(input: unknown): boolean | undefined {
+  try {
+    let command: unknown;
+    if (typeof input === "string") {
+      command = input;
+      try {
+        const parsed = JSON.parse(input) as unknown;
+        if (parsed !== null && typeof parsed === "object") {
+          command = (parsed as { command?: unknown }).command;
+        }
+      } catch {
+        // An ordinary command string is not JSON.
+      }
+    } else if (input !== null && typeof input === "object") {
+      command = (input as { command?: unknown }).command;
+    }
+    return typeof command === "string" && claudeAuthVerdictOf(command) !== undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Record a returned guard block. Non-block results are allowed calls/errors. */
 export function recordGuardRefusal(_pi: ExtensionAPI, event: unknown, result: unknown): void {
   if (!refusalLoopEnabled() || typeof result !== "object" || result === null) return;
@@ -108,14 +134,23 @@ export function recordGuardRefusal(_pi: ExtensionAPI, event: unknown, result: un
     const lease = refusedEvents.get(event);
     if (lease?.sessionKey === state.sessionKey && lease.callId === callId) return;
     refusedEvents.set(event, { sessionKey: state.sessionKey, callId });
-    state.detector.observe(call.toolName, call.input);
+    let authRefusal = false;
+    if (call.toolName === "bash") {
+      const auth = claudeAuthRefusal(call.input);
+      if (auth === undefined) return;
+      authRefusal = auth;
+    }
+    // Auth commands can contain credentials. Count a fixed-label observation
+    // instead of passing the original input through any output channel.
+    const observation = authRefusal ? { command: CLAUDE_AUTH_LOOP_LABEL } : call.input;
+    state.detector.observe(call.toolName, observation);
     const refusal = state.detector.last();
     if (!refusal) return;
     const entry = {
       tool: refusal.tool,
       fingerprint: refusal.fingerprint,
       count: refusal.count,
-      command: refusal.command,
+      command: authRefusal ? CLAUDE_AUTH_LOOP_LABEL : refusal.command,
     };
     const [primary, fallback] = state.logPaths;
     // Both paths are best-effort copies. In particular, deleting the primary
