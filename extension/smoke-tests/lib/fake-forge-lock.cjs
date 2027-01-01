@@ -8,14 +8,49 @@
  * may leave a client running past its end, and one that read before an edit must not write over it.
  */
 const fs = require("node:fs");
+const { randomUUID } = require("node:crypto");
 
 const alive = (pid) => {
   try {
     process.kill(pid, 0);
     return true;
-  } catch {
-    return false;
+  } catch (e) {
+    // EPERM means the process exists but belongs to another user.
+    return e.code === "EPERM";
   }
+};
+
+/** Claim a dead owner's lock by renaming it, so a replacement cannot be deleted by path. */
+const stealStale = (lock, expected, expectedIno) => {
+  const moved = `${lock}.stale-${process.pid}-${randomUUID()}`;
+  try {
+    fs.renameSync(lock, moved);
+  } catch (e) {
+    if (e.code === "ENOENT" || e.code === "ENOTDIR") return;
+    throw e;
+  }
+  let claimed;
+  let claimedIno;
+  try {
+    claimedIno = fs.statSync(moved).ino;
+    claimed = fs.readFileSync(moved, "utf8");
+  } catch {}
+  if (claimed !== expected || (expectedIno !== undefined && claimedIno !== expectedIno)) {
+    // The rename claimed a replacement, not the owner that was judged dead. Put it back without
+    // overwriting a client that won the path while the claim was being checked.
+    try {
+      fs.linkSync(moved, lock);
+      try {
+        fs.unlinkSync(moved);
+      } catch {}
+    } catch (e) {
+      if (e.code !== "EEXIST" && e.code !== "ENOENT" && e.code !== "ENOTDIR") throw e;
+    }
+    return;
+  }
+  try {
+    fs.unlinkSync(moved);
+  } catch {}
 };
 
 /** Take the lock and return its path; the caller releases it. */
@@ -32,10 +67,12 @@ const take = (file) => {
       if (e.code !== "EEXIST") throw e;
     }
     let owner = "";
+    let ownerIno;
     try {
+      ownerIno = fs.statSync(lock).ino;
       owner = fs.readFileSync(lock, "utf8");
     } catch {}
-    if (owner !== "" && !alive(Number(owner))) fs.rmSync(lock, { force: true });
+    if (owner !== "" && !alive(Number(owner))) stealStale(lock, owner, ownerIno);
     else Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
   }
   fs.rmSync(mine, { force: true });
