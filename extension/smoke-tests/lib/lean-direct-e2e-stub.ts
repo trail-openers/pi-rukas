@@ -57,7 +57,7 @@ export function writeStubPi(dir: string): string {
     "exit 0",
     "fi",
     // A reviewer's reply is the event the harness's done-detection reads, and whose collapsed text
-    // the adversarial loop parses for its verdict. Then wait for the stdin close that event triggers.
+    // the proof-review parser reads. Then wait for the stdin close that event triggers.
     `printf '%s\\n' ${JSON.stringify(e2eAgentEndLine(E2E_VERDICT_TEXT))}`,
     "while IFS= read -r LINE; do :; done",
     "exit 0",

@@ -9,12 +9,21 @@
  */
 import type { DispatchResult } from "../../src/types.ts";
 
-/** The verdict the reviewer seat answers with, and the line the loop's parser reads. */
-export const E2E_VERDICT_TEXT = "VERDICT: APPROVED\nNo blocking findings.";
+/** The clean proof-review reply the reviewer seat answers with. */
+export const E2E_VERDICT_TEXT = "REVIEW: DONE";
 
 /** The dispatch cost a stubbed child reports: real fields, all accounted for. */
 function stubUsage(input: number, output: number): DispatchResult["usage"] {
-  return { input, output, cacheRead: 0, cacheWrite: 0, cost: 0, turns: 1, toolCalls: 0, toolErrors: 0 };
+  return {
+    input,
+    output,
+    cacheRead: 0,
+    cacheWrite: 0,
+    cost: 0,
+    turns: 1,
+    toolCalls: 0,
+    toolErrors: 0,
+  };
 }
 
 /** The fixer's answer: a completed child that changed nothing, which the step routes as no-change. */
@@ -27,7 +36,12 @@ export function e2eFixerAnswer(role: string): DispatchResult {
     ms: 1,
     exitCode: 0,
     usage: stubUsage(2, 2),
-  } as unknown as DispatchResult;
+  };
+}
+
+/** The proof reviewer's clean answer; only the reviewer seat uses this grammar. */
+export function e2eReviewerAnswer(role: string): DispatchResult {
+  return { ...e2eFixerAnswer(role), text: E2E_VERDICT_TEXT };
 }
 
 /**

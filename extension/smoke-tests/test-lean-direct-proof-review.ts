@@ -13,6 +13,7 @@
  *  - `"0"` runs today's adversarial + six-lens review.
  */
 import { defaultConfig } from "../src/lean/config.ts";
+import { e2eReviewHandler } from "./lib/lean-direct-e2e-review.ts";
 import {
   NEW_BEHAVIOUR_CHECK,
   type ProofRow,
@@ -122,6 +123,34 @@ const invariants = (tag: string, r: ProofRow, o?: { moved?: boolean }) => holds(
     r.outcome?.kind === "error" &&
       /review incomplete: review stopped: minutes budget 1 exceeded/.test(r.outcome?.reason ?? ""),
     `(B4) a budget stop is incomplete with a reason (${r.outcome?.kind}: ${r.outcome?.reason ?? r.threw?.message})`,
+  );
+}
+
+// (E2E) the offline review fixture answers the proof reviewer in the current grammar.
+{
+  const r = await direct(
+    async () => {
+      throw new Error("the e2e fixture must answer the reviewer itself");
+    },
+    {},
+    () => {},
+    () => {},
+    {},
+    async (ctx, deps) => {
+      try {
+        return { outcome: await e2eReviewHandler(deps)(ctx) };
+      } catch (err) {
+        return { threw: err as Error };
+      }
+    },
+  );
+  assert(
+    r.threw === undefined && r.outcome?.kind === "done",
+    `(E2E) the offline reviewer completes the production review (${r.outcome?.kind}: ${r.threw?.message ?? r.outcome?.reason ?? ""})`,
+  );
+  assert(
+    r.sameHead && r.sameTree && r.leftovers.length === 0,
+    "(E2E) the offline review leaves the run tree and refs untouched",
   );
 }
 

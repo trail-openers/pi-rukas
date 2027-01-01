@@ -9,17 +9,18 @@
  * This module is the ONLY place the row may substitute review behaviour. `directDeps`, and therefore
  * the step under test, is never touched.
  */
-import type { LeanHandler } from "../../src/lean/engine.ts";
-import { reviewDeps } from "../../src/lean/review-deps.ts";
 import { certifiedReview as reviewOutcome } from "../../src/lean-direct-certificate-read.ts";
-import { e2eFixerAnswer } from "./lean-direct-e2e-seats.ts";
+import type { LeanHandler } from "../../src/lean/engine.ts";
+import type { ReviewDeps } from "../../src/lean/review-args.ts";
+import { reviewDeps } from "../../src/lean/review-deps.ts";
+import { e2eFixerAnswer, e2eReviewerAnswer } from "./lean-direct-e2e-seats.ts";
 
 /** The production review handler with deterministic reviewer and fixer children. */
-export function e2eReviewHandler(): LeanHandler {
-  const deps = reviewDeps(true);
+export function e2eReviewHandler(deps: ReviewDeps = reviewDeps(true)): LeanHandler {
   return (ctx) =>
     reviewOutcome(ctx, {
       ...deps,
-      dispatch: async (spec) => e2eFixerAnswer(spec.role),
+      dispatch: async (spec, opts) =>
+        opts.reviewerSeat === true ? e2eReviewerAnswer(spec.role) : e2eFixerAnswer(spec.role),
     });
 }
