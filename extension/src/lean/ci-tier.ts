@@ -337,6 +337,7 @@ async function requiredCheckGap(
   return `required checks not reported: ${shown.join(", ")}`;
 }
 
+export const CHECKS_FAILED = "checks not passing";
 export const NO_CHECKS_REASON =
   "no checks reported — refusing to read the absence of evidence as green";
 
@@ -434,7 +435,7 @@ export async function checksRedReason(
         !deadlineStopsSteps(ctx.run.deadlineMs, ctx.now() + CI_POLL_MS, "ci");
       const gh = (cmd: string) => cli(deps, repoRoot, cmd, "could not run the failed checks again");
       if (gitlab || failed.length === 0 || !timeLeft || !(await redMayChange(gh, verified, asked)))
-        return `checks not passing: ${red.join(", ")}`;
+        return `${failed.length === 0 ? "skipped " : ""}${CHECKS_FAILED}: ${red.join(", ")}`;
       await deps.sleep(CI_POLL_MS);
       continue;
     }

@@ -39,6 +39,7 @@ delivered, and no other gate judges it. `review` is the proof review of that hea
 and reports the certificate's causes. With the switch on and a clean certificate, `review` marks the PR
 ready, the run goes to `ci`, and `land` merges the certified head.
 A certificate withheld by proven findings, a red gate, or both, and by nothing else, buys a repair first: `review → direct → publish → review`. Each further hold buys one more, at most three, and a fourth hands back.
+A red `ci` in which a check or the full tier failed at the head buys a repair from the same three: `ci → direct → publish → review`. Any other red `ci` hands back: no check reported, a skipped check, a pull request that moved or closed. Every repair's brief quotes what the failed GitHub Actions jobs of the delivered head printed, if any had failed by then.
 
 | Step | Who | What it does |
 |---|---|---|

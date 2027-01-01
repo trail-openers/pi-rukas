@@ -72,6 +72,8 @@ export interface Outcome extends DirectReviewFields, RefusalFields, UnpreparedFi
   red?: RedRecord;
   /** `ci` only, on a RED: the CI checks themselves did not run (no full tier or no forge rows). The kind stays red for routing, but attempt readiness reads this as unverified. */
   ciNotRun?: true;
+  /** A check or the full tier failed at the head: the `ci` red that buys a repair. */
+  ciFailed?: true;
   /** `ci` only, on a GREEN: the full tier it excused over the base commit — the failures the base run also printed, and the base sha. Absent on every other outcome. */
   preexistingFailures?: Record<string, PreexistingTierRecord>;
   /** `handback` only: the head origin's branch holds once this step finished — the verified one it moved back to, or the unverified one it left standing. Without it a run whose `fixed` review pushed and never re-verified reports a head no gate certified. Absent means nothing was moved and no head needed naming. */

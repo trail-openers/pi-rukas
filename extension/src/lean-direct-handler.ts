@@ -23,6 +23,7 @@
  */
 import { execp } from "./exec.ts";
 import { DIRECT_FELL_KILLED, directKilled } from "./lean-direct-cancel.ts";
+import { ciFailure } from "./lean-direct-ci-failure.ts";
 import { buildDirectVerify } from "./lean-direct-fields.ts";
 import { directGateReserveMs } from "./lean-direct-gate-wall.ts";
 import { directRepairVisit, runDirectRepair } from "./lean-direct-repair.ts";
@@ -54,6 +55,7 @@ import { spawnSpecialist } from "./spawn.ts";
 import { traceWarn } from "./trace.ts";
 import type { DispatchSpec } from "./types.ts";
 import { handoffDispatchTimeoutMs } from "./work-driver-handoff.ts";
+import { verifyHostEnv } from "./work-driver-verify-cmd.ts";
 import { assertSafeRef } from "./worktree-loss.ts";
 
 /** The minutes a `build` row's ceiling names, in ms — the bound the direct child is armed with. */
@@ -269,6 +271,19 @@ export function directDeps(headless: boolean, repoRoot: string, ctx: HandlerCtx)
     buildAttempts: ctx.run.counters.buildAttempts,
     maxBuildAttempts: MAX_BUILD_ATTEMPTS,
     verifyDeps: directVerifyDeps(),
+    ciFailure: (head) =>
+      ciFailure(
+        async (cmd) =>
+          (
+            await execp(cmd, {
+              cwd: repoRoot,
+              timeout: 60_000,
+              maxBuffer: 64 * 1024 * 1024,
+              env: verifyHostEnv(),
+            })
+          ).stdout,
+        head,
+      ),
     review: (request) =>
       runTicketReviewRound({
         ...request,

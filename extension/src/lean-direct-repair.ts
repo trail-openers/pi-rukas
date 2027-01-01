@@ -27,38 +27,43 @@ import { NO_HOOKS } from "./lean/submodule-reads.ts";
 import { fenceText } from "./lean/text-fence.ts";
 import { traceWarn } from "./trace.ts";
 
-/** The review and earlier direct delivery that make this a proof-repair visit. */
+/** The review or red `ci`, and the earlier direct delivery, that make this a repair visit. */
 export interface DirectRepairVisit {
-  review: Step;
   direct: Step;
   rows: ProofBlocking[];
+  /** Why `ci` was red, when that step asked for the repair. */
+  ciRed?: string;
   head: string;
 }
 
 /**
- * The newest decided step before the current direct write-ahead must be the review that asked for
- * repair. In particular, an ordinary direct visit has `ready` or `publish` as that step and stays on
- * the original path. The current step is excluded by key, not by outcome: a crash leaves it undecided.
+ * The newest decided step before the current direct write-ahead must be the review or the red `ci`
+ * that asked for repair. In particular, an ordinary direct visit has `ready` or `publish` as that step
+ * and stays on the original path. The current step is excluded by key, not by outcome: a crash leaves it
+ * undecided.
  */
 export function directRepairVisit(
   steps: readonly Step[],
   currentKey: string,
 ): DirectRepairVisit | undefined {
   const earlier = steps.filter((s) => s.key !== currentKey);
-  let review: Step | undefined;
+  let asked: Step | undefined;
   for (let i = earlier.length - 1; i >= 0; i--) {
     const step = earlier[i];
     if (step?.outcome === undefined) continue;
-    if (step.state !== "review") return undefined;
-    review = step;
+    asked = step;
     break;
   }
-  const rows = review?.outcome?.proofBlocking;
-  if (review === undefined || rows === undefined) return undefined;
+  const ciRed =
+    asked?.state === "ci" && asked.outcome?.ciFailed === true
+      ? (asked.outcome.reason ?? "ci was red")
+      : undefined;
+  const rows = asked?.state === "review" ? asked.outcome?.proofBlocking : undefined;
+  if (rows === undefined && ciRed === undefined) return undefined;
   const direct = newestDecided([...earlier], "direct");
   const head = direct?.outcome?.directHead;
   if (direct?.outcome?.kind !== "delivered" || typeof head !== "string") return undefined;
-  return { review, direct, rows, head };
+  return { direct, rows: rows ?? [], head, ...(ciRed === undefined ? {} : { ciRed }) };
 }
 
 /** The repair child's brief. Every reviewer-authored value is data inside its own fence. */
@@ -71,9 +76,24 @@ export function directRepairPrompt(o: {
   rows: readonly ProofBlocking[];
   /** The delivered head's own gate, when it was red: its words and the tests it broke. */
   gate?: Pick<DirectVerify, "verdict" | "reason" | "newlyFailing">;
+  /** What the project's CI says against that head; "" when nothing. */
+  ci?: string;
   testRunner?: string;
   protectedPaths?: readonly string[];
 }): string {
+  const ci =
+    o.ci === undefined || o.ci === ""
+      ? []
+      : [
+          "## The project's CI is red at this head",
+          "",
+          "It may hold a rule your own test run does not, such as a limit on how long a test takes.",
+          "",
+          fenceText(o.ci, 8_000),
+          "",
+          "Find what makes it fail and fix that. Do not raise a limit or skip a test to get past it.",
+          "",
+        ];
   const red =
     o.gate?.verdict === "red"
       ? [
@@ -139,6 +159,7 @@ export function directRepairPrompt(o: {
     "",
     ...findings,
     ...red,
+    ...ci,
     "## Your repair",
     "",
     ...repair,
@@ -210,6 +231,8 @@ export async function runDirectRepair(
   if (killed()) return fellKilled();
   if (cfg.attempts === true)
     throw new Error("lean direct repair: attempts mode does not take a proof-repair visit");
+  const ci = [visit.ciRed, await deps.ciFailure?.(visit.head)].filter(Boolean).join("\n\n");
+  if (killed()) return fellKilled();
   const prompt = directRepairPrompt({
     issue: ctx.issue,
     worktree: wt,
@@ -217,6 +240,7 @@ export async function runDirectRepair(
     spec: contract.spec,
     issueBody: contract.body,
     rows: visit.rows,
+    ci,
     ...(visit.direct.outcome?.directVerify === undefined
       ? {}
       : { gate: visit.direct.outcome.directVerify }),

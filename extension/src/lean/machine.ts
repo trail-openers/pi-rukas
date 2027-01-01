@@ -73,6 +73,17 @@ export function outcomeKindsFor(state: LeanState): readonly string[] {
   return (OUTCOME_KINDS as Partial<Record<LeanState, readonly string[]>>)[state] ?? [];
 }
 
+/** May this run buy one more repair of its delivered head? */
+function mayRepair(run: LeanRun): boolean {
+  return (
+    leanDirectLandEnabled() &&
+    !isUnprepared(run.steps) &&
+    isDirectOnlyRun(run.steps) &&
+    attemptsOf(run.steps) === undefined &&
+    run.counters.buildAttempts < MAX_BUILD_ATTEMPTS
+  );
+}
+
 /**
  * The table. One branch per state, one case per legal kind. `run` is read, never mutated; a terminal state
  * has no case at all, and `next()` refusing one is a bug in a caller.
@@ -135,14 +146,7 @@ export function next(run: LeanRun, outcome: Outcome): Transition {
       // `proofBlocking` is written only with the switch on, for a certificate withheld by proven findings
       // (a red gate may stand beside them), so a run recorded before the repair round existed keeps the
       // route its log holds. Each repair is a build round: `MAX_BUILD_ATTEMPTS` ends them.
-      if (
-        outcome.proofBlocking !== undefined &&
-        leanDirectLandEnabled() &&
-        !isUnprepared(run.steps) &&
-        isDirectOnlyRun(run.steps) &&
-        attemptsOf(run.steps) === undefined &&
-        c.buildAttempts < MAX_BUILD_ATTEMPTS
-      )
+      if (outcome.proofBlocking !== undefined && mayRepair(run))
         return viaBuild(run, "direct", undefined, { reviewDone: false });
       if (isUnprepared(run.steps)) return to(run, "handback", { reviewDone: true });
       if (!(leanDirectLandEnabled() && certifiedHead(outcome) !== undefined))
@@ -157,7 +161,10 @@ export function next(run: LeanRun, outcome: Outcome): Transition {
           // A run of the `attempts` mode reports its verdict and never merges.
           return to(run, attemptsOf(run.steps) === undefined ? "land" : "handback");
         case "red":
-          // The run's own CI judged the head red: hand back, there is no rebuild.
+          // A check that failed twice at the head buys a repair, as a proven finding does, and by the same
+          // count. `ciFailed` is written since that route exists, so an older log keeps its handback.
+          if (outcome.ciFailed === true && mayRepair(run))
+            return viaBuild(run, "direct", undefined, { reviewDone: false });
           return to(run, "handback");
       }
       break;
