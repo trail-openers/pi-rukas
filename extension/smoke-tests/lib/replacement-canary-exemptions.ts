@@ -205,7 +205,7 @@ export const EXEMPTIONS: Exemption[] = [
   },
   {
     file: "lean/verify-baseline-excuse.ts",
-    line: 93,
+    line: 84,
     column: 5,
     replacement: '"$1<addr>>"',
     reason: "intentional constant address capture substitution",
@@ -213,7 +213,7 @@ export const EXEMPTIONS: Exemption[] = [
   },
   {
     file: "lean/verify-baseline-excuse.ts",
-    line: 108,
+    line: 99,
     column: 51,
     replacement: '"$1<time>"',
     reason: "intentional constant timestamp capture substitution",
@@ -221,7 +221,7 @@ export const EXEMPTIONS: Exemption[] = [
   },
   {
     file: "lean/verify-baseline-excuse.ts",
-    line: 107,
+    line: 98,
     column: 77,
     replacement: '"$1 (<time>)"',
     reason: "intentional constant timestamp capture substitution",
@@ -229,7 +229,7 @@ export const EXEMPTIONS: Exemption[] = [
   },
   {
     file: "lean/verify-baseline-excuse.ts",
-    line: 106,
+    line: 97,
     column: 22,
     replacement: '"$1$2 in <time>$3"',
     reason: "intentional constant capture-group substitution in the baseline excuse",

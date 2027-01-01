@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 /** The direct gate compares failures with the base and discloses every excused one. */
-import { directBaselineExcuse } from "../src/lean-direct-baseline.ts";
-import { directVerifyProblem } from "../src/lean-direct-fields.ts";
+import { directBaselineExcuse, directRosterBaseline } from "../src/lean-direct-baseline.ts";
+import { buildDirectVerify, directVerifyProblem } from "../src/lean-direct-fields.ts";
 import { gate } from "./lib/lean-direct-gate-harness.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import { ROOTS, defaultSpec, runPublish } from "./lib/lean-publish-fixture.ts";
@@ -51,7 +51,7 @@ const NEW = "FAILED tests/new.py::new - AssertionError";
   assert(names.every((name) => String(r.verify.reason).includes(name)), "(complete) every name reaches the reason");
 }
 
-// Raw failures are disclosed too, while a passing line beside them is not called a failure.
+// Only classifier-read failures are disclosure; shared raw output remains comparison evidence.
 {
   const raw = "E501 line too long";
   const pass = "PASSED tests/new.py::new";
@@ -65,8 +65,9 @@ const NEW = "FAILED tests/new.py::new - AssertionError";
   );
   const names = r.reloaded.preexistingFailures?.fast?.names ?? [];
   assert(r.verify.verdict === "green", `(mixed) ${r.verify.verdict}`);
-  assert(names.includes(OLD) && names.includes(raw), `(mixed) ${JSON.stringify(names)}`);
+  assert(names.includes(OLD) && !names.includes(raw), `(mixed) ${JSON.stringify(names)}`);
   assert(!names.includes(pass) && !String(r.verify.reason).includes(pass), "(mixed) passing line is not disclosed as a failure");
+  assert(!String(r.verify.reason).includes(raw), "(mixed) raw output is not published as a failure name");
 }
 
 // An unread-only red has no failure name to disclose and therefore stays red.
@@ -82,6 +83,20 @@ const NEW = "FAILED tests/new.py::new - AssertionError";
   assert(r.verify.verdict === "red", `(raw only) ${r.verify.verdict}: ${r.verify.reason}`);
   assert(String(r.verify.reason).includes("base excuse refused"), "(raw only) the refusal is disclosed");
   assert(r.reloaded.preexistingFailures?.fast === undefined, "(raw only) no false excused record");
+}
+
+// An unclassified head-only line beside a classified one still keeps the tier red.
+{
+  const raw = "E501 line too long";
+  const r = await gate(
+    {
+      "fast@head": { code: 1, out: `${OLD}\n${raw}` },
+      "fast@base": { code: 1, out: OLD },
+    },
+    { tierRedAtBase: true },
+  );
+  assert(r.verify.verdict === "red", `(head-only raw) ${r.verify.verdict}`);
+  assert(r.reloaded.preexistingFailures?.fast === undefined, "(head-only raw) no false disclosure");
 }
 
 // The roster arm discloses shared ids, and keeps a head-only id red beside them.
@@ -113,6 +128,34 @@ const NEW = "FAILED tests/new.py::new - AssertionError";
       mixed.reloaded.preexistingFailures?.roster?.names.includes("t::b") !== true,
     "(roster mixed) only the shared id is recorded as pre-existing",
   );
+}
+
+// A red roster keeps its shared disclosure beside another excused tier.
+{
+  const r = await gate({
+    "roster@head": { code: 1, failing: ["a", "b"] },
+    "roster@base": { code: 1, failing: ["a"] },
+    "full@head": { code: 1, out: OLD },
+    "full@base": { code: 1, out: OLD },
+  });
+  assert(r.verify.verdict === "red", `(roster plus tier) ${r.verify.verdict}`);
+  assert(
+    r.reloaded.preexistingFailures?.roster?.names.includes("t::a") === true &&
+      r.reloaded.preexistingFailures?.full?.names.includes(OLD) === true,
+    `(roster plus tier) ${JSON.stringify(r.reloaded.preexistingFailures)}`,
+  );
+}
+
+// A shared roster id that cannot be persisted safely keeps the roster leg red.
+{
+  const bad = `t::${"x".repeat(210)}\u0007`;
+  const r = await gate({
+    "roster@head": { code: 1, failing: [bad] },
+    "roster@base": { code: 1, failing: [bad] },
+    "full@head": { code: 0 },
+  });
+  assert(r.verify.verdict === "red", `(roster invalid) ${r.verify.verdict}: ${r.verify.reason}`);
+  assert(r.reloaded.preexistingFailures?.roster === undefined, "(roster invalid) no invalid disclosure");
 }
 
 // A second failure at the head is not excused by the one failure the base also had.
@@ -186,6 +229,33 @@ const NEW = "FAILED tests/new.py::new - AssertionError";
   assert(r.kind === "refused" && r.why.includes("exited"), `(exit) ${JSON.stringify(r)}`);
 }
 
+// An invalid complete roster disclosure refuses the excuse instead of disappearing on reload.
+{
+  const bad = `t::${"x".repeat(210)}\u0007`;
+  const built = {
+    status: "roster",
+    record: {
+      baseSha: "a".repeat(40),
+      files: ["tests/t.py"],
+      passed: ["t::b"],
+      failed: [bad.slice(0, 200)],
+      baseFailed: [bad.slice(0, 200)],
+      total: 2,
+      baseTotal: 2,
+    },
+    preexisting: [bad],
+  } as never;
+  const r = directRosterBaseline(built, "pytest");
+  assert(
+    r.record === undefined && r.reason.includes("base excuse refused"),
+    `(roster control) ${JSON.stringify(r)}`,
+  );
+  assert(
+    (r as { problem?: string }).problem?.includes("control character") === true,
+    `(roster control) ${JSON.stringify(r)}`,
+  );
+}
+
 // A control character beyond the display limit still refuses an otherwise identical pair.
 {
   const named = `FAILED tests/old.py::old - AssertionError ${"x".repeat(210)}\u0007`;
@@ -215,7 +285,7 @@ const NEW = "FAILED tests/new.py::new - AssertionError";
     noPush: true,
     directVerify: {
       verdict: "green",
-      reason: `all non-excused legs passed; pre-existing: ${OLD}; ${OLD2}`,
+      reason: `all non-excused legs passed\npre-existing at base ${"a".repeat(40).slice(0, 12)} (fast): ${JSON.stringify([OLD, OLD2])}`,
       preexistingFailures,
     },
   });
@@ -231,6 +301,31 @@ const NEW = "FAILED tests/new.py::new - AssertionError";
     }) !== undefined,
     "(record) a disclosure missing from the reason is refused",
   );
+  const rebuilt = buildDirectVerify({
+    verdict: "green",
+    verifiedHead: "b".repeat(40),
+    reason: "all passed",
+    preexistingFailures: {
+      fast: { cmd: "lint", names: [`bad\u0007`], total: 1, baseSha: "a".repeat(40) },
+    },
+  });
+  assert(
+    rebuilt.verdict === "red" && rebuilt.preexistingFailures === undefined,
+    "(builder) an invalid disclosure cannot become an undisclosed green",
+  );
+  for (const reason of [`unrelated prose mentioning ${OLD}`, `${OLD} trailing text`]) {
+    assert(
+      directVerifyProblem({
+        verdict: "green",
+        verifiedHead: "b".repeat(40),
+        reason,
+        preexistingFailures: {
+          fast: { cmd: "lint", names: [OLD], total: 1, baseSha: "a".repeat(40) },
+        },
+      }) !== undefined,
+      `(record) a name outside a complete entry is not a disclosure: ${reason}`,
+    );
+  }
 }
 
 cleanupRoots();

@@ -353,6 +353,21 @@ export function directMovedField(oc: Record<string, unknown>): { directMoved?: D
 /** The direct gate's telemetry, rebuilt from the fields its rules admitted. */
 export function buildDirectVerify(value: unknown): DirectVerifyRecord {
   const v = value as Record<string, unknown>;
+  const disclosureProblem = directPreexistingProblem(v.preexistingFailures);
+  const disclosureComplete =
+    v.preexistingFailures === undefined ||
+    (typeof v.reason === "string" && reasonNamesEveryFailure(v.reason, v.preexistingFailures));
+  if (v.preexistingFailures !== undefined && (disclosureProblem !== undefined || !disclosureComplete)) {
+    // Never turn an undisclosed excuse into an unqualified green by dropping its invalid field.
+    const verifiedHead =
+      typeof v.verifiedHead === "string" && isFullCommitSha(v.verifiedHead) ? v.verifiedHead : undefined;
+    return {
+      verdict: verifiedHead === undefined ? "unknown" : "red",
+      ...(verifiedHead === undefined ? {} : { verifiedHead }),
+      reason:
+        "direct verify (telemetry only): pre-existing failure disclosure refused; the leg remains red",
+    };
+  }
   // The gate hands over its full roster; the record keeps the compact one.
   const roster = directRoster(v.roster ?? v.projectRoster);
   const preexisting = buildDirectPreexisting(v.preexistingFailures);

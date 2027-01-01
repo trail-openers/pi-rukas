@@ -5,7 +5,11 @@
  * printed also appeared at the base. Base-only output does not keep the leg red. The record and the
  * reason carry the names, so an excused red is disclosure rather than a silent pass.
  */
-import type { PreexistingTierRecord } from "./lean/state-outcome-maps.ts";
+import {
+  type PreexistingTierRecord,
+  preexistingDisclosureReason,
+  preexistingFailuresProblem,
+} from "./lean/state-outcome-maps.ts";
 import { baselineExcuse } from "./lean/verify-baseline-excuse.ts";
 import { type BaseProbe, baselineProbeWorktreePath } from "./lean/verify-baseline.ts";
 import type { ProjectRosterOutcome } from "./lean/verify-roster.ts";
@@ -24,11 +28,10 @@ export function tierOutputStream(ran: unknown): string {
 export function directRosterBaseline(
   built: ProjectRosterOutcome,
   cmd: string | undefined,
-): { record?: PreexistingTierRecord; reason: string } {
+): { record?: PreexistingTierRecord; reason: string; problem?: string } {
   if (
     (built.status !== "roster" && built.status !== "red") ||
-    built.record === undefined ||
-    cmd === undefined
+    built.record === undefined
   )
     return { reason: "" };
   const record = built.record;
@@ -41,9 +44,18 @@ export function directRosterBaseline(
     ),
   ];
   if (names.length === 0) return { reason: "" };
+  if (cmd === undefined)
+    return {
+      reason: "base excuse refused: the roster command is unavailable",
+      problem: "the roster command is unavailable",
+    };
+  const disclosure = { cmd, names, total: names.length, baseSha: record.baseSha };
+  const problem = preexistingFailuresProblem({ full: disclosure }, { complete: true });
+  if (problem !== undefined)
+    return { reason: `base excuse refused: ${problem}`, problem };
   return {
-    record: { cmd, names, total: names.length, baseSha: record.baseSha },
-    reason: `pre-existing at base ${record.baseSha.slice(0, 12)}: ${names.join("; ")}`,
+    record: disclosure,
+    reason: preexistingDisclosureReason("roster", record.baseSha, names),
   };
 }
 
@@ -89,7 +101,6 @@ export function directBaselineExcuse(opts: {
       baseStream: opts.baseStream,
       headRoot: opts.headRoot,
       probeRoot: baselineProbeWorktreePath(opts.repoRoot, opts.issue),
-      includeUnclassified: true,
     });
     if (excuse.kind === "refused")
       return {
@@ -107,9 +118,13 @@ export function directBaselineExcuse(opts: {
     total: names.length,
     baseSha: opts.baseSha,
   };
+  if (opts.tierName.trim() === "" || /\p{Cc}/u.test(opts.tierName))
+    return { kind: "refused", why: "the tier name is not a bounded disclosure name" };
+  const problem = preexistingFailuresProblem({ full: record }, { complete: true });
+  if (problem !== undefined) return { kind: "refused", why: problem };
   return {
     kind: "excused",
     record,
-    reason: `pre-existing at base ${opts.baseSha.slice(0, 12)}: ${names.join("; ")}`,
+    reason: preexistingDisclosureReason(opts.tierName, opts.baseSha, names),
   };
 }

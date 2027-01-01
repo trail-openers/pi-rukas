@@ -1,5 +1,8 @@
 import { DIRECT_VERIFY_REASON_CAP } from "./lean-direct-fields.ts";
 
+/** Keeps a complete disclosure suffix intact while the surrounding prose is clipped. */
+const PREEXISTING_DISCLOSURE_MARKER = "\nPRE-EXISTING FAILURES\n";
+
 /**
  * The direct gate's reason, bounded to the cap its OWN record reader enforces. The gate joins the
  * legs' raw tier and roster output, which runs to thousands of characters, and the loader of the
@@ -9,8 +12,13 @@ import { DIRECT_VERIFY_REASON_CAP } from "./lean-direct-fields.ts";
  * last; a cap-skip marker keeps its complete roster leg instead.
  */
 export function directReason(reason: string, preserveDisclosure = false): string {
-  // A complete pre-existing disclosure is evidence, not prose to clip away.
-  if (reason.length <= DIRECT_VERIFY_REASON_CAP || preserveDisclosure) return reason;
+  if (reason.length <= DIRECT_VERIFY_REASON_CAP) return reason;
+  if (preserveDisclosure) {
+    const at = reason.indexOf(PREEXISTING_DISCLOSURE_MARKER);
+    // Every disclosure is in this suffix; clip only the surrounding prose.
+    if (at < 0) return reason;
+    return `${directReason(reason.slice(0, at))}${reason.slice(at)}`;
+  }
   const marker = "base skipped: head failures reach the names cap";
   const at = reason.indexOf(marker);
   const tail = Math.min(DIRECT_REASON_TAIL, DIRECT_VERIFY_REASON_CAP - 1);
@@ -47,6 +55,7 @@ export function directLegReason(
     name: string;
     kind: "pass" | "judged" | "refused";
     reason?: string;
+    disclosure?: string;
   }[],
   head: string,
   unstable: string,
@@ -57,14 +66,17 @@ export function directLegReason(
     .filter((l) => l.kind !== "pass")
     .map((l) => `${l.name}: ${l.reason}`)
     .join(" | ");
-  const disclosed = legs.flatMap((l) =>
-    l.kind === "pass" && l.reason !== undefined ? [`${l.name}: ${l.reason}`] : [],
-  );
+  const disclosed = legs.flatMap((l) => {
+    const disclosure = l.disclosure ?? (l.kind === "pass" ? l.reason : undefined);
+    return disclosure === undefined ? [] : [disclosure];
+  });
   const base =
     said === ""
       ? disclosed.length === 0
         ? `no frozen contract, and every leg that ran passed at ${head}`
         : `no frozen contract; all non-excused legs passed at ${head}`
       : said;
-  return `direct verify (telemetry only): ${note}${base}${disclosed.length === 0 ? "" : ` | ${disclosed.join(" | ")}`}`;
+  const disclosure =
+    disclosed.length === 0 ? "" : `${PREEXISTING_DISCLOSURE_MARKER}${disclosed.join("\n")}`;
+  return `direct verify (telemetry only): ${note}${base}${disclosure}`;
 }

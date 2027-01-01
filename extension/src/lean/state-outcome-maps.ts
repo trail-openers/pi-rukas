@@ -205,20 +205,34 @@ export function validatedPreexistingFailures(
   };
 }
 
-/** Does a direct gate reason carry every name in a complete disclosure map? */
+/** The one canonical reason entry for a tier's complete disclosure. */
+export function preexistingDisclosureReason(
+  tier: string,
+  baseSha: string,
+  names: readonly string[],
+): string {
+  return `pre-existing at base ${baseSha.slice(0, 12)} (${tier}): ${JSON.stringify(names)}`;
+}
+
+/** Does a direct gate reason carry every complete disclosure entry, not just name substrings? */
 export function reasonNamesEveryFailure(reason: string, value: unknown): boolean {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
-  const entries = Object.values(value);
+  const entries = Object.entries(value);
   return (
     entries.length > 0 &&
-    entries.every((entry) => {
+    entries.every(([tier, entry]) => {
       if (typeof entry !== "object" || entry === null) return false;
       const names = (entry as { names?: unknown }).names;
-      return (
-        Array.isArray(names) &&
-        names.length > 0 &&
-        names.every((name) => typeof name === "string" && reason.includes(name))
-      );
+      const baseSha = (entry as { baseSha?: unknown }).baseSha;
+      if (
+        !Array.isArray(names) ||
+        names.length === 0 ||
+        !names.every((name): name is string => typeof name === "string") ||
+        typeof baseSha !== "string" ||
+        !/^[0-9a-f]{40}$/.test(baseSha)
+      )
+        return false;
+      return reason.split("\n").includes(preexistingDisclosureReason(tier, baseSha, names));
     })
   );
 }

@@ -130,15 +130,15 @@ export interface DirectVerifyCtx {
 }
 
 /** One leg's answer: `undefined` passed, `judged` failed the work, `refused` declined to grade. */
-type Leg = { name: string } & (
+type Leg = { name: string; disclosure?: string } & (
   | { kind: "pass"; reason?: string }
   | { kind: "judged"; reason: string }
   | { kind: "refused"; reason: string }
 );
 
 /** Why a leg declined to grade, in its own words. */
-function refused(name: string, reason: string): Leg {
-  return { name, kind: "refused", reason };
+function refused(name: string, reason: string, disclosure?: string): Leg {
+  return { name, kind: "refused", reason, ...(disclosure === undefined ? {} : { disclosure }) };
 }
 
 /**
@@ -281,24 +281,26 @@ export async function directVerifyOutcome(
     }));
     const rosterBaseline = directRosterBaseline(built, config.verify.roster ?? config.verify.test);
     const rosterDisclosure = rosterBaseline.reason;
+    const rosterLegDisclosure =
+      rosterBaseline.problem === undefined && rosterDisclosure !== "" ? rosterDisclosure : undefined;
     if (rosterBaseline.record !== undefined) preexistingFailures.roster = rosterBaseline.record;
     if (built.status === "roster") {
       roster = built.record;
       if (built.unstable !== undefined)
         unstable = `failed once and passed when the same head was run again: ${built.unstable}; `;
       own = rosterNewlyFailing(roster);
-      // Every head test failed and the base excused each one: no test judged the head.
+      // Every head test failed and the base excused each one: no test judged the head. An
+      // undisclosable shared id refuses the excuse instead of becoming an undisclosed green.
       legs.push(
-        passedNothing(roster.passed)
-          ? refused(
-              "project roster",
-              [ROSTER_NO_PASS, rosterDisclosure].filter((part) => part !== "").join("; "),
-            )
-          : {
-              name: "project roster",
-              kind: "pass",
-              ...(rosterDisclosure === "" ? {} : { reason: rosterDisclosure }),
-            },
+        rosterBaseline.problem !== undefined
+          ? { name: "project roster", kind: "judged", reason: rosterDisclosure }
+          : passedNothing(roster.passed)
+            ? refused("project roster", ROSTER_NO_PASS, rosterLegDisclosure)
+            : {
+                name: "project roster",
+                kind: "pass",
+                ...(rosterLegDisclosure === undefined ? {} : { reason: rosterLegDisclosure }),
+              },
       );
       // A roster that passed nothing covers nothing, whatever its exit, so `full` is still judged.
       if (passedNothing(roster.passed)) fullSatisfiedBy = undefined;
@@ -311,12 +313,13 @@ export async function directVerifyOutcome(
       }
       // A cap-skipped head with no passing witness keeps the existing no-pass refusal.
       if (built.record?.baseSkipped === true && passedNothing(built.record.passed))
-        legs.push(refused("project roster", ROSTER_NO_PASS));
+        legs.push(refused("project roster", ROSTER_NO_PASS, rosterLegDisclosure));
       else
         legs.push({
           name: "project roster",
           kind: "judged",
-          reason: `${built.reason}${rosterDisclosure === "" ? "" : `; ${rosterDisclosure}`}`,
+          reason: `${built.reason}${rosterBaseline.problem !== undefined && rosterDisclosure !== "" ? `\n${rosterDisclosure}` : ""}`,
+          ...(rosterLegDisclosure === undefined ? {} : { disclosure: rosterLegDisclosure }),
         });
     } else if (left() <= 0) legs.push(wallLeg("project roster", built.reason));
     else legs.push(refused("project roster", built.reason));
@@ -460,7 +463,7 @@ export async function directVerifyOutcome(
     verdict,
     verifiedHead: head,
     reason: directReason(
-      directLegReason(legs, head, unstable, fullSatisfiedBy) + note,
+      directLegReason(legs, head, unstable, fullSatisfiedBy) + (note === "" ? "" : `\n${note}`),
       hasPreexisting,
     ),
     ...(roster === undefined ? {} : { projectRoster: roster }),

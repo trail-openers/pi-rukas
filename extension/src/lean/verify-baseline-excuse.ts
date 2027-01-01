@@ -17,11 +17,7 @@
  * probe's provisioning, not the commit's.
  */
 import { realpathSync } from "node:fs";
-import {
-  FAILURE_LINE_SCAN_MAX,
-  failureLines,
-  isSuccessLine,
-} from "../work-driver-verify-failures.ts";
+import { FAILURE_LINE_SCAN_MAX, failureLines } from "../work-driver-verify-failures.ts";
 import { splitLines } from "../work-driver-verify-support.ts";
 import { PREEXISTING_NAME_MAX_CHARS } from "./state-outcome-maps.ts";
 import type { BaseProbe } from "./verify-baseline.ts";
@@ -48,11 +44,6 @@ export function failureLinesOf(stream: string): string[] {
     out.push(key);
   }
   return out;
-}
-
-/** A shell diagnostic that names the command or script it could not start. */
-function namedCommandFailure(line: string): boolean {
-  return /^(?:sh|bash|zsh):.*(?:No such file|not found)/i.test(line);
 }
 
 /**
@@ -210,8 +201,6 @@ export function baselineExcuse(opts: {
    * early prints a subset of the base's lines while hiding the checks it never ran.
    */
   bothWays?: boolean;
-  /** The direct gate also discloses comparable unclassified lines beside a classified failure. */
-  includeUnclassified?: boolean;
 }): { kind: "excused"; failed: string[] } | { kind: "refused"; why: string } {
   if (opts.probe.status !== "red") {
     const said = "reason" in opts.probe ? `: ${opts.probe.reason}` : "";
@@ -260,37 +249,14 @@ export function baselineExcuse(opts: {
     if (baseOnly !== undefined)
       return { kind: "refused", why: `the base printed a line the head did not: ${baseOnly}` };
   }
-  // An unread-only stream has no failure name to disclose and therefore refuses. With a classified
-  // anchor, the direct gate discloses comparable non-success lines as well; CI keeps the classifier-only
-  // list. A passing line is output evidence for the comparison, never a pre-existing failure disclosure.
-  const classified = failureLinesOf(headStream)
+  // Only failures the classifier read are disclosure names. Every other line still participates in
+  // the whole-line comparison above, so a head-only unread line refuses without publishing raw output.
+  const matched = failureLinesOf(headStream)
     .map((line) => stripRoot(line, headRoot))
     .filter((line) => line.length > 0);
-  const classifiedKeys = new Set(classified);
-  const disclosed = head
-    .map((line) => stripRoot(line, headRoot))
-    .filter(
-      (line) =>
-        line.length > 0 &&
-        (!residue(line) || classifiedKeys.has(line)) &&
-        (classifiedKeys.has(line) || (!isSuccessLine(line) && !/^\s*PASSED\b/i.test(line))),
-    );
-  const commandFailure = disclosed.some(namedCommandFailure);
-  const matched =
-    classified.length === 0 && !commandFailure
-      ? []
-      : opts.includeUnclassified === true
-        ? [...new Set(disclosed)]
-        : classified;
   if (matched.length === 0)
     return { kind: "refused", why: "the head printed no failure line the classifier reads" };
-  if (
-    matched.some((line) =>
-      /\p{Cc}/u.test(
-        opts.includeUnclassified === true ? line : line.slice(0, PREEXISTING_NAME_MAX_CHARS),
-      ),
-    )
-  )
+  if (matched.some((line) => /\p{Cc}/u.test(line.slice(0, PREEXISTING_NAME_MAX_CHARS))))
     return { kind: "refused", why: "a failure line carries a control character" };
   return { kind: "excused", failed: matched };
 }
