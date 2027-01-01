@@ -220,6 +220,7 @@ export function collapseEvents(
   let api: string | undefined;
   let hasThinking = false;
   let hasText = false;
+  let finalAssistantText = "";
 
   // #1032 — Pi stamps the SUMMED usage of every nested (codemode) tool call
   // onto the parent call's OWN toolResult message (see `NestedCallSummary`
@@ -234,6 +235,7 @@ export function collapseEvents(
 
   for (const msg of messages) {
     if (msg.role !== "assistant") continue;
+    finalAssistantText = "";
     turns++;
     if (msg.model && !model) model = msg.model;
     if (msg.provider && !provider) provider = msg.provider;
@@ -247,6 +249,7 @@ export function collapseEvents(
       if (block.type === "text" && typeof block.text === "string") {
         if (adapter.isArtifactText?.(block.text)) continue;
         textParts.push(block.text);
+        finalAssistantText += block.text;
         hasText = true;
       } else if (block.type === "thinking" && typeof block.thinking === "string") {
         // Track thinking existence separately from text
@@ -342,7 +345,7 @@ export function collapseEvents(
     role,
     ok: exitCode === 0 && !errorStop,
     text: resolvedText,
-    ...(includeAnswerProvenance ? { answerFromAssistant: text.trim() !== "" } : {}),
+    ...(includeAnswerProvenance ? { answerFromAssistant: finalAssistantText.trim() !== "" } : {}),
     toolUses,
     ...(toolResults.length > 0 ? { toolResults } : {}),
     ms,

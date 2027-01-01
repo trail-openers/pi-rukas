@@ -47,4 +47,33 @@ const answered = collapseEvents(
 );
 assert.equal(answered.answerFromAssistant, true);
 assert.equal(answered.text, "Markdown answer");
+
+const finalThinkingOnly = collapseEvents(
+  {
+    type: "agent_end",
+    messages: [
+      {
+        role: "assistant",
+        stopReason: "tool_use",
+        content: [{ type: "text", text: "I will inspect the file." }],
+      },
+      {
+        role: "assistant",
+        stopReason: "end_turn",
+        content: [{ type: "thinking", thinking: "final reasoning only" }],
+      },
+    ],
+  } as never,
+  null,
+  "explore",
+  1,
+  0,
+  "",
+  true,
+);
+assert.equal(
+  finalThinkingOnly.answerFromAssistant,
+  false,
+  "earlier progress text is not the final answer when the last turn is thinking-only",
+);
 console.log("ask answer provenance: all groups passed");
