@@ -23,7 +23,7 @@
  * symlink is skipped with a trace, like the escape case.
  */
 
-import { constants, accessSync, existsSync, readFileSync, realpathSync } from "node:fs";
+import { constants, accessSync, existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { aotExtensionArgs } from "./child-extension-load.ts";
 import { trace } from "./trace.ts";
@@ -43,15 +43,29 @@ export interface PiBinaryResolution {
 
 /** The unified Pi CLI path pattern. Replaces the three divergent regexes. */
 const PI_CLI_PATTERN = /pi-coding-agent.*\/(dist\/)?cli\.(js|cjs|mjs)$/i;
+const PI_LAUNCHER_PATTERN = /(?:^|\/)pi(?:\.exe)?$/i;
 
 /**
  * Test whether a path looks like the Pi CLI entrypoint script.
  * Shared by spawn and resume-reattach to eliminate the regex divergence.
+ * Bun's global launcher is a small Node script rather than dist/cli.js, so
+ * recognise that launcher by its runtime contents as well as symlinked bins.
  */
 export function looksLikePiCli(script: string | undefined): boolean {
   if (!script) return false;
   if (script.startsWith("/$bunfs/")) return false;
-  return PI_CLI_PATTERN.test(script);
+  if (PI_CLI_PATTERN.test(script)) return true;
+  if (!PI_LAUNCHER_PATTERN.test(script)) return false;
+  try {
+    const real = realpathSync(script);
+    if (PI_CLI_PATTERN.test(real)) return true;
+    const stat = statSync(real);
+    if (!stat.isFile() || stat.size > 64 * 1024) return false;
+    const source = readFileSync(real, "utf8");
+    return source.includes("createRequire") && source.includes("cli-runtime.js");
+  } catch {
+    return false;
+  }
 }
 
 /**
