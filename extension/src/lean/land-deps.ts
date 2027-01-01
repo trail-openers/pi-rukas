@@ -48,6 +48,8 @@ export interface LandDeps {
   blocked: (ctx: HandlerCtx, prNumber: number, head: string) => PromiseLike<string | undefined>;
   /** The PR that `publish` recorded, while the forge holds it open; `undefined` when it does not. */
   openPr: (repoRoot: string, recorded: number | undefined) => PromiseLike<number | undefined>;
+  /** The recorded PR when it is already MERGED, so a replay can retry the post-merge backstop. */
+  mergedPr: (repoRoot: string, recorded: number | undefined) => PromiseLike<number | undefined>;
   /** Whether an open pause issue or an unreadable forge holds the merge, and why. */
   paused: (repoRoot: string) => PromiseLike<{ paused: boolean; why: string }>;
   /** Perform the merge pinned to `headOid`. */
@@ -89,6 +91,9 @@ export interface LandDeps {
 }
 
 const CLOSING_LINE = /^\s*(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?|implement(?:s|ed)?)\b/i;
+
+/** Close-comment markers delivered by this process; the forge check remains the cross-process authority. */
+const deliveredLandCloseComments = new Set<string>();
 
 function issueNumber(value: string): number | undefined {
   const number = Number(value);
@@ -132,6 +137,11 @@ export function landDeps(headless = false): LandDeps {
       if (f === undefined || recorded === undefined) return undefined;
       return (await f.prView(recorded)).state === "OPEN" ? recorded : undefined;
     },
+    mergedPr: async (repoRoot, recorded) => {
+      const f = await adapter(repoRoot);
+      if (f === undefined || recorded === undefined) return undefined;
+      return (await f.prView(recorded)).state === "MERGED" ? recorded : undefined;
+    },
     paused: async (repoRoot) => mergingPaused(await forgeFor(repoRoot)),
     merge: async (repoRoot, call) => {
       const f = await adapter(repoRoot);
@@ -167,7 +177,12 @@ export function landDeps(headless = false): LandDeps {
         // deliverComment owns marker-based dedupe and the lean comment seam.
         // A replay can find the comment but still need the state change, so
         // the close is never skipped when the comment was already present.
-        await deliverComment(repoRoot, issue, rest.join("\n"), "land-close", marker);
+        const key = JSON.stringify([repoRoot, issue, marker]);
+        if (!deliveredLandCloseComments.has(key)) {
+          await deliverComment(repoRoot, issue, rest.join("\n"), "land-close", marker);
+          // Also cover a same-process replay when own-comment history is unavailable.
+          deliveredLandCloseComments.add(key);
+        }
       }
       await f.issueClose(issue);
     },

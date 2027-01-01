@@ -59,6 +59,7 @@ import type { Outcome } from "./state.ts";
 /** How often, and how many more times, a forge that is still working out mergeability is asked: 2 minutes. */
 const UNKNOWN_WAIT_MS = 5_000;
 const UNKNOWN_READS = 24;
+const NO_OPEN_PR = "no open PR: the one this run published is closed or gone";
 
 /**
  * The run's PR as the forge holds it now, or why it is not the verified head in a mergeable state. `waits`
@@ -71,8 +72,7 @@ async function verifiedPr(
 ): Promise<{ number: number; ev: MergeEvidence; waits?: string } | { why: string }> {
   const { repoRoot } = ctx;
   const number = await deps.openPr(repoRoot, prNumberFromLog(ctx.steps));
-  if (number === undefined)
-    return { why: "no open PR: the one this run published is closed or gone" };
+  if (number === undefined) return { why: NO_OPEN_PR };
   let ev = await deps.evidence(repoRoot, number);
   // UNKNOWN is no answer: the forge works mergeability out anew each time the target branch moves, which
   // another run's merge does seconds before this one. Asked again until it says something.
@@ -216,12 +216,34 @@ export async function landOutcome(ctx: HandlerCtx, deps: LandDeps): Promise<Outc
     return leave([pr.waits, grant.why, target].filter((why) => why !== undefined).join("; "));
   }
 
+  const merged = async (number: number): Promise<Outcome> => {
+    const issueClose = await closeIssueAfterMerge(ctx, deps, number).catch((err: unknown) =>
+      issueCloseFailed(
+        `could not close issue #${String(ctx.issue)}: ${(err as Error)?.message ?? String(err)}`,
+      ),
+    );
+    return {
+      kind: "merged",
+      reason: `merged PR #${String(number)} at ${head.slice(0, 12)} — ${grant.why}`,
+      ...issueClose,
+    };
+  };
+
   const unreviewed = landReviewRefusal(ctx.steps, head);
   if (unreviewed !== undefined)
     return heldForReview(deps, ctx.repoRoot, prNumberFromLog(ctx.steps), unreviewed);
   try {
     const pr = await verifiedPr(deps, ctx, head);
-    if ("why" in pr) return refuse(pr.why);
+    if ("why" in pr) {
+      // A previous attempt may have merged before its issue backstop failed. The
+      // PR is no longer open, but its merged read-back is enough to retry only
+      // that backstop; never issue a second merge.
+      if (pr.why === NO_OPEN_PR && deps.mergedPr !== undefined) {
+        const number = await deps.mergedPr(ctx.repoRoot, prNumberFromLog(ctx.steps));
+        if (number !== undefined) return merged(number);
+      }
+      return refuse(pr.why);
+    }
     // A grant permits a merge the forge would do, not one it blocks.
     if (pr.waits !== undefined) {
       const target = await otherTarget(ctx, branch, head, pr.ev, deps);
@@ -263,16 +285,7 @@ export async function landOutcome(ctx: HandlerCtx, deps: LandDeps): Promise<Outc
     const after = await deps.stateAfter(ctx.repoRoot, number);
     if (after !== "MERGED")
       return refuse(`the PR reports ${String(after)} after the merge, not MERGED`);
-    const issueClose = await closeIssueAfterMerge(ctx, deps, number).catch((err: unknown) =>
-      issueCloseFailed(
-        `could not close issue #${String(ctx.issue)}: ${(err as Error)?.message ?? String(err)}`,
-      ),
-    );
-    return {
-      kind: "merged",
-      reason: `merged PR #${String(number)} at ${head.slice(0, 12)} — ${grant.why}`,
-      ...issueClose,
-    };
+    return merged(number);
   } catch (err) {
     return refuse(`the forge refused the pinned merge — ${(err as Error)?.message ?? String(err)}`);
   }
