@@ -26,7 +26,7 @@
  * work any more than a `gh` outage does.
  */
 
-import { type ForgeDetection, detectForge } from "./forge-detect.ts";
+import { type DetectForgeOpts, type ForgeDetection, detectForge } from "./forge-detect.ts";
 import { forgeEnvIsOff } from "./forge-off.ts";
 import { type Forge, type ForgeExecFn, createForge } from "./forge.ts";
 import { trace } from "./trace.ts";
@@ -73,6 +73,7 @@ export async function resolveCycleForge(
     execFn?: VerifyExecFn;
     env?: Record<string, string | undefined>;
     traceLabel?: string;
+    remote?: DetectForgeOpts["remote"];
   } = {},
 ): Promise<Forge | undefined> {
   if (forgeEnvIsOff(opts.env ?? process.env)) return undefined;
@@ -80,6 +81,7 @@ export async function resolveCycleForge(
   try {
     const det: ForgeDetection = await detectForge(repoRoot, {
       allowProbe: false,
+      ...(opts.remote === undefined ? {} : { remote: opts.remote }),
       ...(opts.env === undefined ? {} : { env: opts.env }),
       ...(opts.execFn === undefined ? {} : { execFn: opts.execFn as unknown as DetectForgeExecFn }),
     });

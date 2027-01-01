@@ -173,6 +173,7 @@ export function renderPlanResult(r: PlanResult, dryRun: boolean): string {
       f.reason === "duplicate-risk" ||
       f.reason === "review-unparseable" ||
       f.reason === "body-too-large" ||
+      f.reason === "public-hygiene-refused" ||
       f.reason === "stub-title" ||
       // #1541 — a cancellation is neither a policy skip nor a forge fault, but
       // it is not a filing failure either; the head already says CANCELLED.

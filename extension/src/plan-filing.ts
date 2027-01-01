@@ -120,6 +120,7 @@ export interface FilingFailure {
     | "filing-in-progress"
     | "label-missing"
     | "label-list-unreadable"
+    | "public-hygiene-refused"
     | "stub-title"
     | "cancelled";
   detail?: string;

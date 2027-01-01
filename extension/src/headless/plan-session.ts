@@ -19,6 +19,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import { gitCommonDirFromFilesystem } from "../git-filesystem.ts";
 import type { PlanProvenance } from "../plan-provenance.ts";
 import type { PlanType } from "../plan-types.ts";
 import { processAlive } from "../process-liveness.ts";
@@ -100,9 +101,16 @@ export function isSessionId(id: string): boolean {
 }
 
 /** Where sessions live. Undefined when there is no override and no git directory. */
-export async function planSessionDir(repoRoot: string): Promise<string | undefined> {
+export async function planSessionDir(
+  repoRoot: string,
+  opts: { allowGit?: boolean } = {},
+): Promise<string | undefined> {
   const override = process.env.PI_ENSEMBLE_PLAN_SESSION_DIR?.trim();
   if (override && path.isAbsolute(override)) return override;
+  if (opts.allowGit === false) {
+    const common = await gitCommonDirFromFilesystem(repoRoot);
+    return common ? path.join(common, "pi-plan-sessions") : undefined;
+  }
   try {
     const { stdout } = await execFileP(
       "git",
@@ -267,7 +275,13 @@ export function sessionProvenance(id: string): PlanProvenance {
 
 /** The operator's context plus every answer so far, in the order given. */
 export function sessionContext(s: PlanSession): string | undefined {
-  if (s.answers.length === 0) return s.context;
+  const context =
+    typeof s.context === "string"
+      ? s.context
+      : s.context === undefined
+        ? undefined
+        : (JSON.stringify(s.context) ?? String(s.context));
+  if (s.answers.length === 0) return context;
   const parts = s.answers.map((a, i) => {
     const asked = a.asked.map((q) => `- ${q.id}: ${q.question}`).join("\n");
     const lead = a.shownTitle
@@ -276,5 +290,5 @@ export function sessionContext(s: PlanSession): string | undefined {
     return `### Answer ${i + 1}\n\n${asked ? `Questions asked:\n${asked}\n\n` : ""}${lead}\n\n${a.text}`;
   });
   const answers = `## Operator answers in this planning session\n\n${parts.join("\n\n")}`;
-  return s.context ? `${s.context}\n\n${answers}` : answers;
+  return context ? `${context}\n\n${answers}` : answers;
 }

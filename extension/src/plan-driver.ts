@@ -44,6 +44,7 @@ import {
   correctiveRedraftHalt,
   duplicateRiskHalt,
   needsClarificationHalt,
+  planPublicHygieneHalt,
 } from "./plan-driver-phases.ts";
 import { correctiveRedraft } from "./plan-driver-redraft.ts";
 import { buildFinalPlanResult } from "./plan-driver-result.ts";
@@ -99,6 +100,8 @@ export async function runPlanPipeline(
   repoRoot: string,
   opts: PlanPipelineOptions = {},
 ): Promise<PlanResult> {
+  const hygieneHalt = planPublicHygieneHalt(input);
+  if (hygieneHalt) return hygieneHalt;
   return runPlanPipelineTimed(pi, input, repoRoot, opts, runPipelineOn);
 }
 
