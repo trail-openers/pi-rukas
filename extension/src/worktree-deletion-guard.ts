@@ -385,7 +385,16 @@ async function judgeCommand(
       position.reason !== ""
         ? { token: position.token, reason: position.reason }
         : judgeRoots(absolute, roots, position.token);
-    if (hit === undefined) hit = unresolvedWorktreeHit(absolute, roots) ?? hit;
+    const broad = broadAllowedRoot(absolute, roots);
+    const nestedCheckout =
+      broad !== undefined && repoRoots.roots.some((root) => isInside(real(root), broad));
+    if (
+      hit === undefined &&
+      (!repoRoots.roots.some((root) => needsListing(absolute, root)) ||
+        broad === real(absolute) ||
+        nestedCheckout)
+    )
+      hit = unresolvedWorktreeHit(absolute, roots) ?? hit;
     for (const repoRoot of repoRoots.roots) {
       const protectedHit = protectedWorktreesHit(absolute, roots, repoRoot);
       if (protectedHit !== undefined) hit ??= protectedHit;
@@ -441,7 +450,16 @@ function judgeCommandSync(
       position.reason !== ""
         ? { token: position.token, reason: position.reason }
         : judgeRoots(absolute, roots, position.token);
-    if (hit === undefined) hit = unresolvedWorktreeHit(absolute, roots) ?? hit;
+    const broad = broadAllowedRoot(absolute, roots);
+    const nestedCheckout =
+      broad !== undefined && repoRoots.roots.some((root) => isInside(real(root), broad));
+    if (
+      hit === undefined &&
+      (!repoRoots.roots.some((root) => needsListing(absolute, root)) ||
+        broad === real(absolute) ||
+        nestedCheckout)
+    )
+      hit = unresolvedWorktreeHit(absolute, roots) ?? hit;
     for (const repoRoot of repoRoots.roots) {
       const protectedHit = protectedWorktreesHit(absolute, roots, repoRoot);
       if (protectedHit !== undefined) hit ??= protectedHit;
