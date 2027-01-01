@@ -374,17 +374,20 @@ export function classifyBaseRun(ran: unknown): BaseProbe {
   const noTests =
     [
       /\bno\s+(?:tests?|test cases?|test files?|checks?)\s+(?:were\s+)?(?:selected|chosen|found|collected|ran|run|to run|to test|to execute|changed|executed|discovered)\b/i,
-      /\b(?:selected|chosen|found|collected|ran)\s+(?:no|zero|0)\s+(?:tests?|test cases?|test files?|checks?)\b/i,
-      /\bcollected\s+(?:no|zero|0)\s+(?:tests?|test cases?|items?)\b/i,
+      /\b(?:0|zero)\s+(?:tests?|test cases?|test files?|checks?|items?)\s+(?:were\s+)?(?:selected|chosen|found|collected|ran|run|changed|executed|discovered)\b/i,
+      /\b(?:selected|chosen|found|collected|ran|running)\s+(?:no|zero|0)\s+(?:tests?|test cases?|test files?|checks?|items?)\b/i,
       /\bNO_TESTS_(?:SELECTED|FOUND|RAN)\b/i,
     ].some((re) => re.test(noTestsOut)) || tierExitCode(ran) === BASELINE_NO_TESTS_EXIT_CODE;
   if (noTests) return { status: "unknown", reason: NO_TESTS_SELECTED_REASON };
-  // Both executor shapes occur: a resolved success has no code, while a stub may carry code 0.
-  if (tierExitCode(ran) === undefined || tierExitCode(ran) === 0) return { status: "green" };
+  const exitCode = tierExitCode(ran);
+  // A resolved success has no code; retain that executor shape's existing meaning.
+  if (exitCode === undefined) return { status: "green" };
   if (looksLikeMissingDeps(out))
     return { status: "unknown", reason: "the base checkout failed for want of dependencies" };
   if (out.trim() === "")
     return { status: "unknown", reason: "the base run returned no output from the tier itself" };
+  // A stub may stamp code 0; only an observed, non-empty, dependency-complete run is green.
+  if (exitCode === 0) return { status: "green" };
   return { status: "red" };
 }
 

@@ -70,6 +70,11 @@ for (const [label, ran] of [
   ["marker", { code: 0, stdout: "NO_TESTS_SELECTED\n", stderr: "" }],
   ["changed", { code: 0, stdout: "No tests changed\n", stderr: "" }],
   ["zero selected", { code: 0, stdout: "selected 0 tests\n", stderr: "" }],
+  ["numeric selected", { code: 0, stdout: "0 tests selected\n", stderr: "" }],
+  ["numeric ran", { code: 0, stdout: "0 tests ran\n", stderr: "" }],
+  ["numeric collected", { code: 0, stdout: "0 tests collected\n", stderr: "" }],
+  ["zero tests selected", { code: 0, stdout: "zero tests selected\n", stderr: "" }],
+  ["cargo running", { code: 0, stdout: "running 0 tests\n", stderr: "" }],
   ["executed", { code: 0, stdout: "no tests were executed\n", stderr: "" }],
   ["executor message", { code: 1, message: "no tests selected", stdout: "", stderr: "" }],
   ["pytest status", { code: 5, stdout: "runner detail", stderr: "" }],
@@ -83,6 +88,19 @@ for (const [label, ran] of [
 assert(
   classifyBaseRun({ code: 0, stdout: "all tests passed\n", stderr: "" }).status === "green",
   "(control) an ordinary green tier remains green",
+);
+assert(
+  classifyBaseRun({ code: 0, stdout: "", stderr: "" }).status === "unknown",
+  "(silent) a code-0 run with no tier output is not green",
+);
+const missingDeps = classifyBaseRun({
+  code: 0,
+  stdout: "Cannot find module x\n",
+  stderr: "",
+});
+assert(
+  missingDeps.status === "unknown" && /dependencies/.test(missingDeps.reason),
+  "(dependencies) missing-dependency output is not green at code 0",
 );
 
 for (const dir of ROOTS) rmSync(dir, { recursive: true, force: true });
