@@ -90,8 +90,8 @@ export function neededFromLog(steps: Step[], onOrigin?: string): string {
   const reason =
     // A run of the `attempts` mode ends on its verdict, whatever step ended it.
     (ready === undefined ? undefined : readyLines(ready).join("\n")) ??
-    directReviewCause(steps, onOrigin) ??
     landHeldCause(steps, newestDecidedWorkStep(steps)) ??
+    directReviewCause(steps, onOrigin) ??
     endedBy(steps) ??
     // After `endedBy`: an unprepared run's `no-runner` line stays the wording `test-lean-unprepared-run.ts` pins.
     // The fall-through's reason with its fold cause appended when one was recorded — before these

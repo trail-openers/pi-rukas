@@ -5,6 +5,8 @@
  *
  * Offline and pure.
  */
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { buildCapabilities } from "../src/headless/capabilities.ts";
 import { FAILURE_KINDS } from "../src/headless/failure.ts";
 
@@ -39,6 +41,27 @@ function assert(cond: boolean, msg: string) {
 assert(
   (FAILURE_KINDS as readonly string[]).includes("forge-refused"),
   "#1702: `forge-refused` is a published failure kind (additive — a host treats an unknown kind like `cap`)",
+);
+
+// ── A refused lean landing has its own published kind and host documentation.
+assert(
+  (FAILURE_KINDS as readonly string[]).includes("land-refused") &&
+    (buildCapabilities().contracts.resultSchema.failureKinds as readonly string[]).includes(
+      "land-refused",
+    ),
+  "land-refused is published by FAILURE_KINDS and --capabilities",
+);
+const headless = readFileSync(
+  path.resolve(import.meta.dirname, "..", "..", "docs", "headless.md"),
+  "utf8",
+);
+assert(
+  headless.includes("| `land-refused` |") && headless.includes('"land-refused", "cap"'),
+  "docs/headless.md publishes land-refused in the failure table and capabilities example",
+);
+assert(
+  headless.includes("`gates.handback.reason` keeps the handback step's own line"),
+  "docs/headless.md distinguishes the handback reason from a refused land reason",
 );
 
 process.exit(exit);
