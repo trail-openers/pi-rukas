@@ -6,10 +6,14 @@
  * Every row runs with the strict stand-in of `lib/lean-pytest-gate.ts`, and again with the host's own
  * pytest when there is one. CI installs none, so there the second pass says that it was skipped.
  */
-import { makeAssert } from "./lib/lean-engine-fixtures.ts";
-import { buildProjectRoster } from "../src/lean/verify-roster.ts";
-import { baseFilesFor } from "../src/lean/verify-roster-ids.ts";
+import { writeFileSync } from "node:fs";
 import { execp } from "../src/exec.ts";
+import { specifyWorktreePath } from "../src/lean/specify-tree.ts";
+import { projectRosterProblem } from "../src/lean/state-outcome-maps.ts";
+import { baseFilesFor } from "../src/lean/verify-roster-ids.ts";
+import { buildProjectRoster } from "../src/lean/verify-roster.ts";
+import type { VerifyExec } from "../src/lean/verify-types.ts";
+import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import { bin, cleanupPytest, gate } from "./lib/lean-pytest-gate.ts";
 import { tempGitRepo, worktreeCommit } from "./lib/lean-spec-intake-fixtures.ts";
 
@@ -204,8 +208,7 @@ for (const runner of real ? ["stand-in", "real pytest"] : ["stand-in"]) {
       const ran = r.ran.filter((argv, i) => i === 0 || argv.includes("-roster-base"));
       const runs = want.runs ?? (want.asked === undefined ? 1 : 2);
       assert(
-        ran.length === runs &&
-          (want.asked === undefined || want.asked.test(ran[runs - 1] ?? "")),
+        ran.length === runs && (want.asked === undefined || want.asked.test(ran[runs - 1] ?? "")),
         `${label}: the base run's operands (${ran.slice(1).join(" | ")})`,
       );
     }
@@ -221,6 +224,130 @@ for (const runner of real ? ["stand-in", "real pytest"] : ["stand-in"]) {
     `${runner}, a project without a setup file: the same answer (${r.said})`,
   );
 }
+// A cap-skipped head also keeps the full record when the base file enumeration exceeds its cap.
+{
+  const generated = Object.fromEntries(
+    Array.from({ length: 201 }, (_, i) => [
+      `tests/test_${String(i).padStart(3, "0")}.py`,
+      i < 200 ? holds("test_x") : "def test_ok():\n    pass\n",
+    ]),
+  );
+  const base = { ...PLAIN, ...generated, "n.txt": "1" };
+  const r = await gate(base, { ...base, "n.txt": "2" }, { prepared: true });
+  const roster = r.v.projectRoster;
+  assert(
+    r.v.verdict === "red" &&
+      r.ran.length === 1 &&
+      roster?.baseSkipped === true &&
+      roster.baseTotal === 0 &&
+      roster.baseFailed.length === 0 &&
+      roster.fileCount === 202 &&
+      roster.files.length === 200 &&
+      r.v.fullSatisfied === false,
+    `(names cap + files cap) the skipped full record keeps its shape and runs no base (${JSON.stringify(r.v).slice(0, 240)})`,
+  );
+  assert(
+    projectRosterProblem(roster) === undefined,
+    `(names cap + files cap) the full record still loads (${JSON.stringify(roster).slice(0, 240)})`,
+  );
+}
+
+// The raw head list, unlike a parsed JUnit report, can carry duplicates and blank names. Drive the
+// roster with that list directly so the cap is proved over the deduped set, not over the fixture's
+// already-deduplicated XML names.
+{
+  const { dir, cleanup } = tempGitRepo("roster-raw-dedupe");
+  try {
+    const baseSha = worktreeCommit(dir, { ...PLAIN, "tests/test_a.py": holds("test_x") });
+    const wt = specifyWorktreePath(dir, 7);
+    await execp("git", {
+      argv: ["worktree", "add", "-q", "-b", "lean/issue-7", wt, baseSha],
+      cwd: dir,
+    });
+    const run = async (failed: string[]) => {
+      let runs = 0;
+      let checkouts = 0;
+      const exec: VerifyExec = async (cmd, o = {}) => {
+        const argv = o.argv;
+        if (cmd === "pytest") {
+          runs++;
+          const report = argv
+            ?.find((word) => word.startsWith("--junitxml="))
+            ?.replace(/^--junitxml=/, "");
+          if (report !== undefined)
+            writeFileSync(
+              report,
+              '<testsuite><testcase classname="tests.test_a" name="test_x"></testcase></testsuite>',
+            );
+          return { stdout: "", stderr: "" };
+        }
+        if (cmd === "git" && argv?.some((word, i) => word === "worktree" && argv[i + 1] === "add"))
+          checkouts++;
+        return execp(cmd, o);
+      };
+      const result = await buildProjectRoster({
+        exec,
+        repoRoot: dir,
+        wt,
+        baseSha,
+        issue: 7,
+        timeoutMs: 30_000,
+        config: { test: "pytest -q {file}", testDir: "tests", testGlob: "test_*.py" },
+        rerun: {
+          head: { ran: true, passed: ["tests.test_a::test_x"], failed },
+          unstable: "seed",
+        },
+      });
+      return { result, runs, checkouts };
+    };
+    const distinct = Array.from({ length: 199 }, (_, i) => `tests.test_a::test${String(i)}`);
+    const raw = [...distinct, ...distinct.slice(0, 6)];
+    const narrow = await run(raw);
+    assert(
+      raw.length === 205 &&
+        new Set(raw).size === 199 &&
+        narrow.result.status === "red" &&
+        narrow.runs === 1 &&
+        narrow.checkouts === 1 &&
+        !(
+          "reason" in narrow.result &&
+          narrow.result.reason.includes("base skipped: head failures reach the names cap")
+        ),
+      `(raw dedupe) 205 entries are 199 distinct ids and still narrow (${narrow.runs}/${narrow.checkouts})`,
+    );
+    const withBlanks = await run([...raw, "", " "]);
+    assert(
+      withBlanks.result.status === "red" &&
+        withBlanks.runs === 1 &&
+        withBlanks.checkouts === 1 &&
+        !(
+          "reason" in withBlanks.result &&
+          withBlanks.result.reason.includes("base skipped: head failures reach the names cap")
+        ),
+      `(raw blank names) blank entries do not reach the cap (${withBlanks.runs}/${withBlanks.checkouts})`,
+    );
+    const blank = await run(["", " "]);
+    assert(
+      blank.result.status === "roster" &&
+        blank.runs === 0 &&
+        blank.checkouts === 0 &&
+        blank.result.record.baseSkipped === true,
+      `(blank-only head) dropping blanks keeps the head-green skip (${blank.runs}/${blank.checkouts})`,
+    );
+    const capped = await run([...distinct, "tests.test_a::test200"]);
+    assert(
+      capped.result.status === "red" &&
+        capped.runs === 0 &&
+        capped.checkouts === 0 &&
+        "reason" in capped.result &&
+        capped.result.reason.includes("base skipped: head failures reach the names cap"),
+      `(raw cap) 200 distinct ids skip the base (${capped.runs}/${capped.checkouts})`,
+    );
+  } finally {
+    cleanup();
+  }
+}
+
 if (!real) console.log("- SKIPPED: no pytest on PATH, so no row ran with the real one");
 {
   // The record holds the same name cut to its bound, so a host that reads it sees a name the record accepts.

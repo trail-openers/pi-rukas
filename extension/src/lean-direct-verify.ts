@@ -29,12 +29,12 @@ import { commandLeg } from "./lean-direct-command.ts";
  * handback, never a reason to drop the head: the machine routes to `review` whatever this says.
  */
 import {
-  DIRECT_VERIFY_REASON_CAP,
   type DirectTierRed,
   type DirectVerifyMeasures,
   NEWLY_FAILING_MAX,
 } from "./lean-direct-fields.ts";
 import { gateClock } from "./lean-direct-gate-wall.ts";
+import { directReason } from "./lean-direct-reason.ts";
 import { legLedger, resetGateTree } from "./lean-direct-tree.ts";
 import { ROSTER_NO_PASS, passedNothing } from "./lean-roster-no-pass.ts";
 import { UNPREPARED_GATE, detectedNote } from "./lean-unprepared.ts";
@@ -133,24 +133,6 @@ type Leg = { name: string } & (
 function refused(name: string, reason: string): Leg {
   return { name, kind: "refused", reason };
 }
-
-/**
- * The direct gate's reason, bounded to the cap its OWN record reader enforces. The gate joins the
- * legs' raw tier and roster output, which runs to thousands of characters, and the loader of the
- * record this lands in refuses a reason over {@link DIRECT_VERIFY_REASON_CAP}: clipped here, at that
- * cap, no answer the gate gives can become the record that ends the run after its PR was opened.
- * The TAIL is the larger half, as everywhere a reason is clipped: a runner prints what it died of
- * last.
- */
-function directReason(reason: string): string {
-  if (reason.length <= DIRECT_VERIFY_REASON_CAP) return reason;
-  const tail = Math.min(DIRECT_REASON_TAIL, DIRECT_VERIFY_REASON_CAP - 1);
-  const head = DIRECT_VERIFY_REASON_CAP - tail - 1;
-  return `${reason.slice(0, head)}…${reason.slice(reason.length - tail)}`;
-}
-
-/** How much TAIL one leg's words may hold inside the record's cap. */
-const DIRECT_REASON_TAIL = 800;
 
 /**
  * Run the direct head's gate. Returns telemetry; NEVER routes, and throws only when git cannot read an
@@ -312,9 +294,14 @@ export async function directVerifyOutcome(
     } else if (built.status === "red") {
       if (built.record !== undefined) {
         roster = built.record;
-        own = rosterNewlyFailing(built.record)?.filter((name) => !built.absent?.includes(name));
+        if (built.record.baseSkipped === true) own = undefined;
+        else
+          own = rosterNewlyFailing(built.record)?.filter((name) => !built.absent?.includes(name));
       }
-      legs.push({ name: "project roster", kind: "judged", reason: built.reason });
+      // A cap-skipped head with no passing witness keeps the existing no-pass refusal.
+      if (built.record?.baseSkipped === true && passedNothing(built.record.passed))
+        legs.push(refused("project roster", ROSTER_NO_PASS));
+      else legs.push({ name: "project roster", kind: "judged", reason: built.reason });
     } else if (left() <= 0) legs.push(wallLeg("project roster", built.reason));
     else legs.push(refused("project roster", built.reason));
   }

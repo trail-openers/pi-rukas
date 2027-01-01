@@ -12,16 +12,16 @@
  * roster failures do not answer what `full` would).
  */
 import { buildDirectVerify, directVerifyProblem } from "../src/lean-direct-fields.ts";
-import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import {
   FAILING_FILE,
   FAILING_ID,
   REPORT_WORD,
+  type Row,
   WHOLE_SUITE,
   checkRow,
   gate,
-  type Row,
 } from "./lib/lean-direct-gate-harness.ts";
+import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import { cleanupRoots } from "./lib/lean-review-fixtures.ts";
 
 const { assert, failures } = makeAssert();
@@ -31,6 +31,11 @@ const { assert, failures } = makeAssert();
   const r = await gate({});
   checkRow(assert, "green", r, "green", "roster@head fast@head", true);
   assert(r.verify.baseSkipped === true, "(green) the record says the base suite did not run");
+  assert(
+    String(r.verify.reason).includes("verify.full was not run") &&
+      !String(r.verify.reason).includes("base skipped: head failures reach the names cap"),
+    "(green) the head-green skip keeps its own reason, distinct from the cap skip",
+  );
   const legs = (r.reloaded.legSeconds ?? {}) as Record<string, number>;
   assert(
     // The roster's own figures are the split three plus the combined one every reader wrote before
@@ -99,7 +104,9 @@ const { assert, failures } = makeAssert();
   // The base never ran this test, so no broken test is named: the tier's words buy the fix round.
   const tier = r.reloaded.tierRed as { name?: string; reason?: string } | undefined;
   assert(
-    r.verify.newlyFailing === undefined && tier?.name === "full" && !!tier.reason?.includes(FAILING_ID),
+    r.verify.newlyFailing === undefined &&
+      tier?.name === "full" &&
+      !!tier.reason?.includes(FAILING_ID),
     `(red, same command) the fix round still gets the red's words (${JSON.stringify(tier)})`,
   );
 }
@@ -272,22 +279,69 @@ const { assert, failures } = makeAssert();
   );
 }
 
-// #2893, fallback 4 (the head failures reach the names cap): the whole suite answers a failure set
-// the record cannot name in full, so no partial ask is ever taken down to the cap.
+// At the names cap the roster skips its base leg, including its checkout.
 {
   const red = { code: 1, out: "FAILED tests/x.py::a" };
   const many = Array.from({ length: 200 }, (_, i) => `tests/t${String(i)}.py::test`);
   const capped = await gate({
-    "roster@head": { ...red, failing: many },
+    "roster@head": { ...red, failing: many, passing: ["t::green"] },
     "full@head": red,
   });
   assert(
-    capped.runs === "roster@head roster@base fast@head full@head full@head full@base",
-    `(names cap) 200 failing ids fall back to the whole suite (${capped.runs})`,
+    capped.runs === "roster@head fast@head full@head full@head full@base",
+    `(names cap) 200 failing ids skip the roster base leg (${capped.runs})`,
   );
   assert(
-    WHOLE_SUITE(capped.baseAsk.argv),
-    `(names cap) no capped ask is ever recorded (${JSON.stringify(capped.baseAsk.argv.slice(0, 4))})`,
+    capped.baseAsk.asks === 0,
+    `(names cap) zero base invocations (${String(capped.baseAsk.asks)})`,
+  );
+  assert(
+    capped.baseAsk.checkouts === 0,
+    `(names cap) zero base checkouts (${String(capped.baseAsk.checkouts)})`,
+  );
+  assert(
+    capped.verify.verdict === "red" &&
+      String(capped.verify.reason).includes("base skipped: head failures reach the names cap") &&
+      capped.verify.fullSatisfied === false,
+    "(names cap) red verdict, cap reason, and fullSatisfied false",
+  );
+  assert(
+    capped.reloaded.baseSkipped === true &&
+      (capped.reloaded.roster as Record<string, unknown>).failed === 200 &&
+      (capped.reloaded.roster as Record<string, unknown>).passed === 3,
+    "(names cap) the record keeps baseSkipped and the capped head failure set",
+  );
+}
+
+// An all-failing cap head keeps the existing no-pass refusal; the passing-test cap row above is
+// the judged-red case. The base leg is still skipped in both.
+{
+  const red = { code: 1, out: "FAILED tests/x.py::a" };
+  const many = ["a", "b", ...Array.from({ length: 198 }, (_, i) => `tests/t${String(i)}.py::test`)];
+  const r = await gate({ "roster@head": { ...red, failing: many } });
+  assert(
+    r.verify.verdict === "unknown" &&
+      String(r.verify.reason).includes("not one test of the project roster passed at head") &&
+      r.baseAsk.asks === 0 &&
+      r.baseAsk.checkouts === 0,
+    `(all-fail cap) the no-pass refusal is unchanged without a base run (${String(r.verify.verdict)}: ${String(r.verify.reason).slice(0, 180)})`,
+  );
+}
+
+// A cap red has no base comparison, even when persisted names are truncated.
+{
+  const red = { code: 1, out: "FAILED tests/x.py::a" };
+  const many = Array.from({ length: 200 }, (_, i) => `tests/t${i}.py::test${"x".repeat(250)}${i}`);
+  const r = await gate({
+    "roster@head": { ...red, failing: many, passing: ["t::green"] },
+    "full@head": red,
+  });
+  assert(
+    r.verify.verdict === "red" &&
+      r.verify.newlyFailing === undefined &&
+      r.baseAsk.asks === 0 &&
+      r.baseAsk.checkouts === 0,
+    `(names cap, long ids) an unexplained cap red does not invent newly failing tests (${String(r.verify.newlyFailing).slice(0, 160)})`,
   );
 }
 
