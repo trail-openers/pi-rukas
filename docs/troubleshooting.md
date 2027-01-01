@@ -2,6 +2,16 @@
 
 Symptoms → causes → fixes. Most issues here come from running an older sandbox image; the first move on anything weird is usually `pi update --extensions`, then pulling the image again.
 
+## Forge write verification
+
+### A filed issue is reported with a missing full-text comment
+
+**Symptom:** the issue exists and its full-spec comment is present, but the filing reports `created-comment-failed` with `the stored text differs from what was sent`.
+
+**Cause:** GitHub removes ASCII control characters (C0 controls plus DEL), including a lone carriage return, when it stores a comment. `gh issue comment --body-file` prints only a URL, so the confirmation reads the normalized body through `gh issue view --json comments`; comparing that body byte-for-byte with the file rejects a write that succeeded.
+
+**Fix:** the read-back accepts the sent text after that control removal, while still refusing truncation, ordinary content changes, and controls inserted into the stored text. Do not retry the comment post: retrying can publish a duplicate.
+
 ## Plan timing reports
 
 The interactive plan report keeps the existing `=== TIMINGS ===` phase totals and adds `=== CHILD DURATIONS ===` immediately after them. Each investigation child and each gap-gate round has its own row, including the strict-format retry; cached rows are marked `replayed-from-cache`, and an unreported model is left unnamed rather than defaulted.

@@ -23,7 +23,9 @@
  * Runtime: mocked exec (no network).
  */
 
+import { readBackStoredText } from "../src/forge-body-transport.ts";
 import { createForge } from "../src/forge.ts";
+import { overflowComment } from "../src/forge-overflow.ts";
 import { ghDetection, glDetection } from "./forge-fixtures.ts";
 import { POINTER, refusalOf, rig } from "./lib/forge-body-transport-rig.ts";
 
@@ -110,6 +112,117 @@ function assert(cond: unknown, msg: string): void {
       `${label} (${String(err).slice(0, 70)})`,
     );
   }
+}
+
+// ── AC2/AC4: GitHub drops ASCII control characters from a stored body ─────
+
+{
+  // The overflow writer uses --body-file on GitHub. Model the forge's storage
+  // normalisation explicitly: BEL, VT, FF, NUL and a lone CR are absent from
+  // the row returned by `gh issue view --json comments`.
+  const sent = overflowComment(
+    "alpha\u0007bravo\u000bcharlie\u000cdelta\u0000echo\rfoxtrot",
+  );
+  const stored = sent
+    .replaceAll("\u0007", "")
+    .replaceAll("\u000b", "")
+    .replaceAll("\u000c", "")
+    .replaceAll("\u0000", "")
+    .replaceAll("\r", "");
+  const { fn, calls } = rig({
+    write: () => "https://github.com/acme/widget/issues/7#issuecomment-1",
+    read: () => JSON.stringify({ comments: [{ id: 1, body: stored }] }),
+  });
+  const forge = createForge(ghDetection("acme", "widget"), { execFn: fn });
+  const err = await refusalOf(() => forge.issueComment(7, sent));
+  assert(
+    err === undefined,
+    `a comment differing only by the forge's control-character normalisation is verified (${String(err).slice(0, 100)})`,
+  );
+  assert(
+    calls.includes("gh issue view 7 --json comments"),
+    "the regression exercises the GitHub thread read used after gh prints only a URL",
+  );
+}
+
+{
+  // Tolerating that normalisation must not turn an actual rewrite into a pass.
+  const sent = overflowComment("alpha\u0007bravo\u000bcharlie");
+  const stored = overflowComment("alpha\u0007bravo\u000bCHANGED");
+  const { fn } = rig({
+    write: () => "https://github.com/acme/widget/issues/7#issuecomment-1",
+    read: () => JSON.stringify({ comments: [{ id: 1, body: stored }] }),
+  });
+  const forge = createForge(ghDetection("acme", "widget"), { execFn: fn });
+  const err = await refusalOf(() => forge.issueComment(7, sent));
+  assert(
+    err !== undefined && /write failed/.test(err),
+    `a genuine content change alongside the normalisation is still refused (${String(err).slice(0, 100)})`,
+  );
+}
+
+{
+  // GitHub's storage normalisation is not a licence to accept a GitLab rewrite:
+  // the GitLab write reply is the stored text, and a missing control is a real
+  // difference unless that forge is known to remove it.
+  const sent = "alpha\u0007bravo";
+  const stored = "alphabravo";
+  const { fn } = rig({
+    write: () => JSON.stringify({ id: 1, body: stored, created_at: "2026-01-01T00:00:00Z" }),
+    read: () => JSON.stringify([{ id: 1, body: stored, author: { username: "bot" } }]),
+  });
+  const forge = createForge(glDetection("acme", "widget"), { execFn: fn });
+  const err = await refusalOf(() => forge.issueComment(7, sent));
+  assert(
+    err !== undefined && /write failed/.test(err),
+    `GitLab control removal remains a genuine difference (${String(err).slice(0, 100)})`,
+  );
+}
+
+{
+  // The tolerance is for the forge's ASCII controls, not a general whitespace
+  // or invisible-character rewrite.
+  for (const [sent, stored, label] of [
+    ["a\tb", "ab", "a tab"],
+    ["a\u00a0b", "ab", "NBSP"],
+    ["a\u200bb", "ab", "ZWSP"],
+    ["a ", "a", "a trailing space"],
+  ] as Array<[string, string, string]>) {
+    const back = await readBackStoredText("issue comment", sent, () => stored);
+    assert(back.ok === false, `${label} remains a genuine difference`);
+  }
+}
+
+{
+  const preserved = await readBackStoredText("issue comment", "a\u0007b", () => "a\u0007b");
+  assert(preserved.ok === true, "a forge that preserved the controls still confirms exactly");
+  for (const [sent, stored, label] of [
+    ["ab", "a\u0007b", "an inserted control"],
+    ["a\u0007b", "a\u0008b", "a substituted control"],
+  ] as Array<[string, string, string]>) {
+    const back = await readBackStoredText("issue comment", sent, () => stored);
+    assert(back.ok === false, `${label} in the stored text is still refused`);
+  }
+}
+
+{
+  // Removing a control can expose a trailing newline; normalise in storage order.
+  for (const [sent, stored, label] of [
+    ["a\n\u0007", "a\n", "a newline before a removed control"],
+    ["a\n\u0007", "a", "a newline and removed control at the end"],
+  ] as Array<[string, string, string]>) {
+    const back = await readBackStoredText("issue comment", sent, () => stored);
+    assert(back.ok === true, `${label} is confirmed after transport normalisation`);
+  }
+}
+
+{
+  // Control removal must not turn a stored path reference into a confirmed body.
+  const back = await readBackStoredText("issue comment", "@/x/\u000bbody", () => "@/x/body");
+  assert(
+    back.ok === false && /path reference/.test(back.reason ?? ""),
+    `a stored path token remains a failed write after control removal (${String(back.reason)})`,
+  );
 }
 
 // ── AC2: a read the forge will not answer is a NAMED SKIP, never a pass/failed write ──

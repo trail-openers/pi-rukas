@@ -189,15 +189,20 @@ export async function postPrComment(
     // and with the guarantees off the seam must issue exactly the command it issued
     // before this module existed — that is what makes the switch a baseline.
     const back = readBackEnabled()
-      ? await readBackStoredText(writer, checked.text, async () => {
-          // The write's own reply first, and the thread read only when it carried no
-          // text at all: a reply that carried text and disagrees is already a verdict,
-          // and re-reading a mutable note a moment later could turn a real disagreement
-          // into an agreement. `undefined` therefore means "the reply said nothing".
-          const found = storedTextFromReply(deps.forge, stdout, "body") ?? (await threadRead());
-          if (found === undefined) throw new Error("the forge gave no stored text for this post");
-          return found;
-        })
+      ? await readBackStoredText(
+          writer,
+          checked.text,
+          async () => {
+            // The write's own reply first, and the thread read only when it carried no
+            // text at all: a reply that carried text and disagrees is already a verdict,
+            // and re-reading a mutable note a moment later could turn a real disagreement
+            // into an agreement. `undefined` therefore means "the reply said nothing".
+            const found = storedTextFromReply(deps.forge, stdout, "body") ?? (await threadRead());
+            if (found === undefined) throw new Error("the forge gave no stored text for this post");
+            return found;
+          },
+          deps.forge,
+        )
       : { ok: true as const };
     if (back.ok === false) throw new Error(back.reason);
     if (back.ok !== true) trace(`${back.reason} (comment reported as posted)`);

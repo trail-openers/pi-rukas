@@ -2,8 +2,9 @@
  * forge-read-back — the seam that asks the forge what it stored for a write that
  * just landed.
  *
- * `forge-body-transport.ts` holds the RULE (equal after a trailing newline, a
- * stored path token is a failed write, an unreadable forge is a named skip). This
+ * `forge-body-transport.ts` holds the RULE (equal after line-ending/trailing-newline
+ * normalisation and, on GitHub, ASCII control removal, a stored path token is a
+ * failed write, an unreadable forge is a named skip). This
  * module holds the READS that rule consults, and why each seam's read is the one
  * it is:
  *

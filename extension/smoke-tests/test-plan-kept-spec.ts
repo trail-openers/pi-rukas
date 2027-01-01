@@ -21,8 +21,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { renderPlanResult } from "../src/plan-report.ts";
 import { fileIssue } from "../src/plan-filing.ts";
+import { createForge } from "../src/forge.ts";
 import type { Forge } from "../src/forge.ts";
 import { keptSpecDir } from "../src/plan-kept-spec.ts";
+import { GH_ISSUE, ghDetection } from "./forge-fixtures.ts";
+import { bodyEcho } from "./lib/forge-body-echo.ts";
 
 let exitCode = 0;
 function assert(cond: boolean, msg: string) {
@@ -259,6 +262,75 @@ const bigBody = `${"## Acceptance criteria\n\n- 汉字 criterion\n".repeat(200)}
   assert(
     rendered.includes("AN ISSUE WAS CREATED"),
     "the report warns that re-filing would duplicate the issue",
+  );
+}
+
+// ------------------------------------------- AC2/AC4: a normalised overflow comment files cleanly
+
+{
+  const repo = await scratch();
+  const specBody = [
+    "## Spec (pi-spec v1)",
+    "",
+    "```pi-spec v1",
+    JSON.stringify({
+      problem: "A filing whose overflow contains transport controls.",
+      criteria: [{ id: "AC1", text: "The filing succeeds.", verify: "test" }],
+      size: "S",
+    }),
+    "```",
+    "",
+    "## Acceptance criteria",
+    "",
+    "- The filing succeeds.",
+    "",
+    "## Context & motivation",
+    "",
+    `alpha\u0007bravo\u000bcharlie\u000cdelta\u0000echo\rfoxtrot ${"x".repeat(5000)}`,
+  ].join("\n");
+  let createdBody = "";
+  let postedComment = "";
+  const execFn = async (cmd: string) => {
+    if (cmd.startsWith("gh issue create")) {
+      createdBody = bodyEcho(cmd) ?? "";
+      return { stdout: "https://github.com/acme/widget/issues/9\n" };
+    }
+    if (cmd.startsWith("gh issue comment")) {
+      postedComment = bodyEcho(cmd) ?? "";
+      return { stdout: "https://github.com/acme/widget/issues/9#issuecomment-1\n" };
+    }
+    if (cmd === "gh issue view 9 --json comments") {
+      const stored = postedComment
+        .replaceAll("\u0007", "")
+        .replaceAll("\u000b", "")
+        .replaceAll("\u000c", "")
+        .replaceAll("\u0000", "")
+        .replaceAll("\r", "");
+      return { stdout: JSON.stringify({ comments: [{ id: 1, body: stored }] }) };
+    }
+    if (cmd.startsWith("gh issue view 9 --json")) {
+      return {
+        stdout: JSON.stringify({
+          ...GH_ISSUE,
+          number: 9,
+          body: createdBody,
+          url: "https://github.com/acme/widget/issues/9",
+        }),
+      };
+    }
+    throw new Error(`unexpected forge command: ${cmd}`);
+  };
+  const forge = createForge(ghDetection("acme", "widget"), {
+    execFn,
+    visibility: async () => false,
+  });
+  const result = await fileIssue(repo, "Control filing", specBody, () => Promise.resolve(forge));
+  assert(result.failure === undefined, `the filing is reported as complete (${String(result.failure?.reason)})`);
+  assert(result.url === "https://github.com/acme/widget/issues/9", "the filed issue URL is returned");
+  assert(postedComment.length > 0, "the full spec travelled as the overflow comment");
+  assert(
+    postedComment.includes("\u0007") && postedComment.includes("\r"),
+    "the fake received the offending characters in the full-text comment",
   );
 }
 
