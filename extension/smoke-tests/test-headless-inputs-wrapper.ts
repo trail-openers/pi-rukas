@@ -125,6 +125,10 @@ const same = (a: readonly string[] | undefined, b: readonly string[]) =>
 // ── Every wrapper read is listed; every wrapper-scope entry is wrapper-only.
 const reads = wrapperEnvReads();
 assert(reads.has("PI_ENSEMBLE_NO_SSH"), `the wrapper scan finds its reads (${reads.size} names)`);
+assert(
+  reads.get("PI_ENSEMBLE_RUNS_DIR") === "bin/pi-rukas",
+  "the wrapper explicitly forwards the transcript runs root to the sandbox",
+);
 {
   const unlisted = [...reads].filter(([n]) => !byName(n)).map(([n, f]) => `${n} (${f})`);
   assert(
@@ -164,6 +168,10 @@ assert(reads.has("PI_ENSEMBLE_NO_SSH"), `the wrapper scan finds its reads (${rea
 // ── Listed wrapper defaults agree with the wrapper's own fallbacks.
 {
   const wrapper = readFileSync(path.join(REPO_ROOT, "bin", "pi-rukas"), "utf8");
+  assert(
+    wrapper.includes('envs+=(-e "PI_ENSEMBLE_RUNS_DIR=$PI_ENSEMBLE_RUNS_DIR")'),
+    "the wrapper passes PI_ENSEMBLE_RUNS_DIR through to the container",
+  );
   const image = wrapper.match(/\$\{PI_ENSEMBLE_IMAGE:-([^}]+)\}/)?.[1];
   assert(
     image !== undefined && byName("PI_ENSEMBLE_IMAGE")?.default === image,

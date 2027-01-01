@@ -51,6 +51,7 @@ const ROOT = path.resolve(import.meta.dirname, "..", "..");
 const headless = readFileSync(path.join(ROOT, "docs", "headless.md"), "utf8");
 const troubleshooting = readFileSync(path.join(ROOT, "docs", "troubleshooting.md"), "utf8");
 const configuration = readFileSync(path.join(ROOT, "docs", "configuration.md"), "utf8");
+const sandbox = readFileSync(path.join(ROOT, "docs", "sandbox.md"), "utf8");
 
 /** The classic verb is deleted (#2950): no work verb besides the lean entry may
  * exist, and no sentence of the runner contract may name it. Both directions are
@@ -178,6 +179,22 @@ assert(
     configuration.includes("moves BOTH the plan gap gate and the work adversarial reviewer") &&
     configuration.includes("weaker model"),
   "docs/configuration.md warns that the adversarial model knob moves both reviewers",
+);
+
+// The transcript root is operator-facing in both the configuration reference
+// and the sandbox mount guide; keep the relocation and path contract beside the
+// capability inventory rather than letting those documents drift independently.
+assert(
+  configuration.includes("`PI_ENSEMBLE_RUNS_DIR`") &&
+    configuration.includes("reads **and writes**") &&
+    configuration.includes("~/.pi/agent/ensemble-runs"),
+  "docs/configuration.md states the shared default and relocates transcript reads and writes",
+);
+assert(
+  sandbox.includes("PI_ENSEMBLE_RUNS_DIR") &&
+    sandbox.includes("writes and reads") &&
+    sandbox.includes("mounted agent directory"),
+  "docs/sandbox.md states transcript relocation and the mounted-path requirement",
 );
 
 process.exit(exit);

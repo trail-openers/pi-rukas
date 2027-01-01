@@ -18,24 +18,16 @@
  */
 
 import fs from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
 import type { ExtensionUIContext } from "@earendil-works/pi-coding-agent";
 import type { SteerSource } from "./dispatch-steer.ts";
+import { runsRoot } from "./runs-root.ts";
 
 // d2 surface (transcript viewer below) — retained for the /runs
 // finished-run integration (#836); see `openTranscriptViewer`.
 interface TranscriptMeta {
   role: string;
   sizeBytes: number;
-}
-
-function runsRoot(rootDir?: string): string | undefined {
-  return (
-    rootDir ??
-    process.env.PI_ENSEMBLE_RUNS_DIR ??
-    path.join(os.homedir(), ".pi", "agent", "ensemble-runs")
-  );
 }
 
 /**

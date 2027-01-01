@@ -75,10 +75,9 @@ import {
 import { armCapSession, declareKillFlags, traceKillCauses } from "./spawn-watchdog.ts";
 import { attachStdinErrorGuard } from "./stdin-guard.ts";
 import { trace, traceWarn } from "./trace.ts";
+import { scrubTranscript } from "./transcript-scrub.ts";
 import type { DispatchResult, DispatchSpec } from "./types.ts";
-
 export { buildChildArgs, buildCwdHint, makeRunId };
-
 /**
  * Spawn one specialist child, bounded by the global spawn semaphore.
  *
@@ -422,6 +421,7 @@ async function spawnSpecialistInner(
     caps.cleanup();
     detachAbortKill();
     stdoutPump.close(); // #1827 — why, at `attachStdoutLinePump`
+    await scrubTranscript(transcriptPath);
     // Best-effort cleanup of the temp prompt file; ignore errors.
     fs.rm(tmpDir, { recursive: true, force: true }).catch(() => undefined);
     // Stop the per-spawn permission broker; unlinks the socket file. Neither

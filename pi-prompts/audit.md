@@ -299,7 +299,7 @@ After all pass reports arrive, merge findings into a single report:
 
 ## Phase 4: Transcript Access Guidance
 
-Audit transcripts are auto-saved to `~/.pi/agent/ensemble-runs/` under the same rules as `/work` and `/review`. Surface the run IDs in the final report so users can inspect via `/runs`.
+Audit transcripts are auto-saved to `~/.pi/agent/ensemble-runs/` (or the `PI_ENSEMBLE_RUNS_DIR` root, which relocates both reads and writes) under the same rules as `/work` and `/review`. Surface the run IDs in the final report so users can inspect via `/runs`.
 
 DO NOT read transcript files yourself — that bloats context and defeats the bounded-summary invariant of async dispatch.
 

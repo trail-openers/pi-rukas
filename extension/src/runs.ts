@@ -1,14 +1,12 @@
 import fs from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { PRUNE_MIN_AGE_MS, transcriptRetentionDays } from "./runs-retention.ts";
+import { runsRoot } from "./runs-root.ts";
 import { isPruneCandidate } from "./runs-shared.ts";
 import type { Batch, RunFile } from "./runs-shared.ts";
 import { fmtRelative, fmtSize } from "./runs-shared.ts";
 import { pickBatch, renderTranscript, summariseTranscript } from "./runs-viewer.ts";
-
-const ENSEMBLE_DIR_DEFAULT = path.join(os.homedir(), ".pi", "agent", "ensemble-runs");
 
 /**
  * Filename shape (from spawn.ts/transcriptPathFor):
@@ -108,7 +106,7 @@ export interface PruneSummary {
  * Cheap to call repeatedly: a single dir walk + filtered unlinks.
  */
 export async function pruneOldRuns(
-  rootDir: string = process.env.PI_ENSEMBLE_RUNS_DIR ?? ENSEMBLE_DIR_DEFAULT,
+  rootDir: string = runsRoot(),
   retentionDays: number = transcriptRetentionDays(),
 ): Promise<PruneSummary> {
   const summary: PruneSummary = {
@@ -168,9 +166,7 @@ export async function pruneOldRuns(
  * One-line summary for /ensemble-debug: file count, batch count, oldest age,
  * total size on disk. Returns an empty string when no runs exist yet.
  */
-export async function transcriptsSummary(
-  rootDir: string = process.env.PI_ENSEMBLE_RUNS_DIR ?? ENSEMBLE_DIR_DEFAULT,
-): Promise<string> {
+export async function transcriptsSummary(rootDir: string = runsRoot()): Promise<string> {
   const files = await listRunFiles(rootDir);
   if (files.length === 0) return "";
   const batches = groupIntoBatches(files);
@@ -190,7 +186,7 @@ export function registerRunsCommand(pi: ExtensionAPI) {
   pi.registerCommand("runs", {
     description: "Browse recent pi-rukas subagent runs (or `/runs all`, `/runs prune [N]`)",
     handler: async (args, ctx) => {
-      const rootDir = process.env.PI_ENSEMBLE_RUNS_DIR ?? ENSEMBLE_DIR_DEFAULT;
+      const rootDir = runsRoot();
       const trimmed = args.trim().toLowerCase();
 
       // `/runs prune [days]` — manual cleanup (days defaults to the configured window)

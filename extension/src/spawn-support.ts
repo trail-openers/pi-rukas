@@ -18,6 +18,7 @@ import { childGuardsArgs } from "./child-guards.ts";
 import type { ResolvedModelChoice } from "./models.ts";
 import type { PiJsonEvent } from "./pi-event-shapes.ts";
 import { excludeToolsFor } from "./role-tools.ts";
+import { runsRoot } from "./runs-root.ts";
 import {
   applyUserExtension,
   discoverInstalledExtensions,
@@ -228,12 +229,11 @@ export function buildCwdHint(cwd: string | undefined): string {
  * to replay or just open the JSON.
  */
 export function transcriptPathFor(role: string, runId: string, seq?: number, tag?: string): string {
-  const piAgentDir = process.env.PI_AGENT_DIR ?? path.join(os.homedir(), ".pi", "agent");
   const date = new Date().toISOString().slice(0, 10); // YYYY-MM-DD
   const parts = [role];
   if (tag) parts.push(tag);
   if (seq != null) parts.push(String(seq));
-  return path.join(piAgentDir, "ensemble-runs", date, `${runId}-${parts.join("-")}.json`);
+  return path.join(runsRoot(), date, `${runId}-${parts.join("-")}.json`);
 }
 
 export function makeRunId(): string {

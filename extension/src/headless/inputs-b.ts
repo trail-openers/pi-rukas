@@ -17,6 +17,7 @@
 
 import { SHUTDOWN_SETTLE_MS } from "../pending-jobs-signal.ts";
 import { PLAN_STRAGGLER_GRACE_DEFAULT_MS } from "../plan-straggler.ts";
+import { RUNS_DIR_DEFAULT } from "../runs-root.ts";
 import {
   type HostInput,
   LENS_MEMBERS,
@@ -325,7 +326,7 @@ export const HEADLESS_INPUTS_B: readonly HostInput[] = [
   flag("REVIEWER_ISOLATION", true),
   ...HEADLESS_INPUTS_C,
   str("ROLE", null, "internal"),
-  dir("RUNS_DIR", "~/.pi/agent/ensemble-runs"),
+  dir("RUNS_DIR", RUNS_DIR_DEFAULT),
   ...HEADLESS_INPUTS_D,
   // #1250 — 0 disables ONLY the N=1 docs/test unfence, so a single-workstream
   // plan keeps the planner's docs and test fences and the develop gate parks on

@@ -11,7 +11,7 @@
 | `$PWD` (the project) | same absolute path | bind | Workspace. Mounted at the host's absolute path (not `/workspace`) so Pi's session-scope buckets match host-mode `pi`. |
 | `~/.vipune/` | same | bind / volume fallback | Cross-session project memory. If host has none, a named volume `pi-ensemble-vipune` is used. |
 | `~/.pi/agent/sessions/` | same | bind / volume fallback | Pi conversation sessions — drives `pi-rukas -r`. |
-| `~/.pi/agent/ensemble-runs/` | same | bind / volume fallback | Subagent transcripts (`/runs` slash command). |
+| `~/.pi/agent/ensemble-runs/` | same | bind / volume fallback | Subagent transcripts (`/runs` slash command); `PI_ENSEMBLE_RUNS_DIR` relocates both reads and writes. |
 | `~/.pi/agent/ensemble-models.json` | same | bind (ro) | pi-rukas per-role model picks. |
 | `~/.pi/agent/models.json` | same | bind (ro) | Pi PROVIDER config (anthropic / openai / a local GPU provider / a private gateway / etc.). |
 | `~/.pi/agent/mcp.json` | same | bind (ro) | Pi 1.0.0's native MCP config (codebase-memory-mcp wiring + your other MCP servers). Issue #959 moved the wiring from the adapter-era `~/.config/mcp/mcp.json` to this path; the devcontainer.json bind-mount of `~/.config/mcp` is removed (see docs/mcp.md). |
@@ -21,6 +21,8 @@
 | — | `~/.bun/` | named volume `pi-ensemble-bun-cache` | bun download cache. |
 | — | `~/.cargo/` | named volume `pi-ensemble-cargo-cache` | cargo download cache. |
 | — | `/commandhistory` | named volume `pi-ensemble-history` | shell history. |
+
+`PI_ENSEMBLE_RUNS_DIR` relocates both transcript writes and reads. In sandbox mode it must be an absolute path inside the mounted agent directory as seen inside the container (normally `~/.pi/agent/ensemble-runs/`); a host-only path or one outside that mount is not visible to the host.
 
 **Cross-mode persistence:** vipune memories, transcripts, sessions, model picks, MCP config, and gh auth all share state between host-mode `pi` and sandbox-mode `pi-rukas` (same bind-mount targets, same Pi scope-bucket keys post-#207). Container-local caches (above) don't — they're container-scoped and survive container restarts via named volumes, but the host runs against its own caches.
 

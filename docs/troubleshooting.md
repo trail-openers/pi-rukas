@@ -451,7 +451,7 @@ The real cause was almost always a provider 429 (see [Tuning](#tuning) above). M
 
 **Fix:** the parser accepts both spellings. Turn counts were always correct; only the tool call/result lists were empty.
 
-Check the raw transcript under `~/.pi/agent/ensemble-runs/<date>/` before concluding a child did no work.
+Check the raw transcript under `~/.pi/agent/ensemble-runs/<date>/` (or the root set by `PI_ENSEMBLE_RUNS_DIR`, which relocates both reads and writes) before concluding a child did no work.
 
 ## Review gates
 
@@ -682,7 +682,7 @@ Every handoff carries three things it previously withheld.
 
 ### The six-pass review said APPROVED but nothing looks reviewed
 
-A lens that exits 0 without calling `report_finding` used to be indistinguishable from one that reviewed carefully and found nothing, so a silent review reported APPROVED. It now reports `REVIEW_INCOMPLETE` unless every lens produced either findings or a closing summary. If you see REVIEW_INCOMPLETE with no obvious failure, check the lens transcripts under `~/.pi/agent/ensemble-runs/<date>/` — a lens that returned only thinking content is the usual cause.
+A lens that exits 0 without calling `report_finding` used to be indistinguishable from one that reviewed carefully and found nothing, so a silent review reported APPROVED. It now reports `REVIEW_INCOMPLETE` unless every lens produced either findings or a closing summary. If you see REVIEW_INCOMPLETE with no obvious failure, check the lens transcripts under `~/.pi/agent/ensemble-runs/<date>/` (or the root set by `PI_ENSEMBLE_RUNS_DIR`, which relocates both reads and writes) — a lens that returned only thinking content is the usual cause.
 
 ### `NO REVIEW — no changes since the last lens review` right after a round failed
 
@@ -943,7 +943,7 @@ The handoff used to print the **repo root's** `HEAD` on the branch line. A succe
 
 ### A restarted cycle erased its own history
 
-`/work <n> --restart` overwrites `.pi/work-state/<n>.json`, including the event log of the run you are trying to diagnose. Copy the state file before restarting. The subagent transcripts under `~/.pi/agent/ensemble-runs/<date>/` survive longer but are pruned to the last 20 batches (`runs.ts`); the durable record is `~/.pi/agent/sessions/`, which is not pruned.
+`/work <n> --restart` overwrites `.pi/work-state/<n>.json`, including the event log of the run you are trying to diagnose. Copy the state file before restarting. The subagent transcripts under `~/.pi/agent/ensemble-runs/<date>/` (or the `PI_ENSEMBLE_RUNS_DIR` root, which relocates both reads and writes) survive longer but are pruned to the last 20 batches (`runs.ts`); the durable record is `~/.pi/agent/sessions/`, which is not pruned.
 
 ## Permissions
 
@@ -3743,7 +3743,7 @@ error: crash — the runner process exited 0 without a result
 ```
 
 The state file exists and shows the cycle was mid-`adversarial`. Nothing in the run's
-output says which child died or why. `~/.pi/agent/ensemble-runs/<date>/` shows the
+output says which child died or why. `~/.pi/agent/ensemble-runs/<date>/` (or the `PI_ENSEMBLE_RUNS_DIR` root, which relocates both reads and writes) shows the
 round-review children killed at their run bound, and the driver never advanced past them.
 
 ### What was wrong
@@ -3783,7 +3783,7 @@ Four defects between the child boundary and the host, all on the same path:
 ### What it is not
 
 `driver-wedged` is not a diagnosis — it says nothing answered in time. Read the state file
-and the per-child transcripts under `~/.pi/agent/ensemble-runs/` to find which child the
+and the per-child transcripts under `~/.pi/agent/ensemble-runs/` (or the `PI_ENSEMBLE_RUNS_DIR` root, which relocates both reads and writes) to find which child the
 cycle was waiting on. A genuinely dead runner child still reports `crash` with the signal
 or exit code it died with; that path is deliberately unchanged, because a child that died
 and a child that was still thinking are different facts and the host should see the

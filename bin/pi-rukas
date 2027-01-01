@@ -317,8 +317,9 @@ build_env() {
     envs+=(-e "SSH_AUTH_SOCK=/run/host-ssh-auth.sock")
   fi
 
-  # Container-only flags
+  # Container-only flags; the runs root needs explicit forwarding past the PI_ENSEMBLE_* blocklist.
   envs+=(-e PI_ENSEMBLE_SANDBOX_MODE=1)
+  [ -z "${PI_ENSEMBLE_RUNS_DIR-}" ] || envs+=(-e "PI_ENSEMBLE_RUNS_DIR=$PI_ENSEMBLE_RUNS_DIR")
   # Workspace root — used by sandbox-fs-guard to enforce the FS boundary.
   # Set to PROJECT_ROOT (the host absolute path mounted in by build_mounts)
   # so the guard's "outside the workspace" check works for the new mount
