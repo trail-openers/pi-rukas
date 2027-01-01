@@ -9,6 +9,7 @@ import type { ChildProcess } from "node:child_process";
 import type { Writable } from "node:stream";
 import type { SteerSource } from "./dispatch-steer.ts";
 import type { PiContentBlock, PiJsonEvent } from "./pi-event-shapes.ts";
+import type { RoleName } from "./roles.ts";
 import { killProcessTree } from "./spawn-kill.ts";
 import { traceWarn } from "./trace.ts";
 import type { DispatchResult } from "./types.ts";
@@ -85,6 +86,8 @@ function contentText(blocks: readonly PiContentBlock[]): string {
 export function createActivitySupervision(deps: {
   child: ChildProcess;
   stdin: Writable;
+  /** Ops retains the existing exemption from dispatch-cap kills. */
+  role?: RoleName;
   state: () => ActivityRunningState;
   /** Absent or non-positive disables only the tool-call ceiling. */
   cap?: number;
@@ -98,7 +101,7 @@ export function createActivitySupervision(deps: {
   /** Test seam; production uses the process-group kill. */
   kill?: (child: ChildProcess) => void;
 }): ActivitySupervision {
-  const enabled = process.env.PI_ENSEMBLE_DISPATCH_CAPS !== "0";
+  const enabled = process.env.PI_ENSEMBLE_DISPATCH_CAPS !== "0" && deps.role !== "ops";
   const cap = enabled && deps.cap !== undefined && deps.cap > 0 ? deps.cap : undefined;
   const graceTurns = deps.graceTurns !== undefined && deps.graceTurns > 0 ? deps.graceTurns : 5;
   const kill = deps.kill ?? killProcessTree;

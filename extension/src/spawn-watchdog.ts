@@ -180,6 +180,7 @@ export function armCapSession(
   });
   const activity = createActivitySupervision({
     child,
+    role: session.role,
     stdin: child.stdin ?? ({ write: () => true } as unknown as import("node:stream").Writable),
     state: () => ({
       turns: session.runningState.turns,
