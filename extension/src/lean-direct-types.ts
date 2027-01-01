@@ -41,6 +41,8 @@ export interface DirectVerdict {
   /** Which fold arm dropped the work, when a fold arm is why. The purse, config and no-head arms
    *  answer for themselves and carry no cause (`lean-direct-fell-cause.ts`). */
   fellCause?: DirectFellCause;
+  /** The finisher ended by itself, no later child was cut, and its work is what shipped. */
+  childEnded?: boolean;
   /** The direct gate's own reading of the head it delivered. */
   verify?: DirectVerify;
   /** The protected paths this step's folds took back (#3269), on either verdict: the record's

@@ -3,6 +3,7 @@ import type { DirectReviewFields } from "../lean-direct-certificate.ts";
 import type { DirectFellCause } from "../lean-direct-fell-cause.ts";
 import type { DirectVerifyRecord, TicketReviewRecord } from "../lean-direct-fields.ts";
 import type { DirectTakenBack } from "../lean-direct-taken-back.ts";
+import type { ReadyFields } from "../lean-ready-facts.ts";
 import type { RefusalFields } from "../lean-refusal-fields.ts";
 import type { UnpreparedFields } from "../lean-unprepared.ts";
 /**
@@ -23,7 +24,7 @@ import type { DispatchUsageRow } from "./step-budget.ts";
  * index signature: a handler that adds a scratch field is a compile error, which
  * is what keeps the durable log a record of verdicts an operator reads.
  */
-export interface Outcome extends DirectReviewFields, RefusalFields, UnpreparedFields {
+export interface Outcome extends DirectReviewFields, RefusalFields, UnpreparedFields, ReadyFields {
   kind: string;
   reason?: string;
   message?: string;

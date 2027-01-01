@@ -77,7 +77,9 @@ const CASES: [string, string, { passed: string[]; failed: string[] }][] = [
   ],
 ];
 for (const [what, xml, want] of CASES) {
-  const got = parseJUnitCases(suite(xml));
+  const { skipped, ...got } = parseJUnitCases(suite(xml));
+  if (what.startsWith("a skipped-only"))
+    assert(skipped?.join() === "s", `(parse) and names the skipped case (${String(skipped)})`);
   assert(
     JSON.stringify(got) === JSON.stringify(want),
     `(parse) ${what} reads as ${JSON.stringify(want)} (got ${JSON.stringify(got)})`,

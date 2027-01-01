@@ -17,6 +17,7 @@ import type { DirectStepDeps } from "./lean-direct-step.ts";
 import { buildDirectTakenBack } from "./lean-direct-taken-back.ts";
 import { directVerifyDeps, directVerifyOutcome } from "./lean-direct-verify.ts";
 import type { DirectVerify } from "./lean-direct-verify.ts";
+import { childEndings } from "./lean-ready-facts.ts";
 import { porcelain } from "./lean/build-git.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
 import type { PiSpec } from "./lean/spec.ts";
@@ -249,7 +250,9 @@ export async function runDirectRepair(
     ...(cfg.protectedPaths === undefined ? {} : { protectedPaths: cfg.protectedPaths }),
   });
   if (killed()) return fellKilled();
+  const endings = childEndings();
   const child = async (text: string): Promise<void> => {
+    endings.start();
     const budget = deps.arm(cfg.buildRow);
     if (killed()) return;
     const signal = combinedSignal(ctx.signal, budget.opts.signal);
@@ -262,7 +265,7 @@ export async function runDirectRepair(
         extraArgs: ["--no-skills"],
       },
     );
-    budget.fired(result);
+    endings.saw(result, budget.fired(result));
     dispatches = [...dispatches, dispatchUsageRow(result)];
   };
   const reverted: string[] = [];
@@ -285,6 +288,8 @@ export async function runDirectRepair(
   };
   await child(prompt);
   if (killed()) return fellKilled();
+  // The repair child stands where the finisher stands; a fix round after it can only make it worse.
+  endings.finisher();
   const folded = await foldAt(visit.head);
   if (killed()) return fellKilled();
   const earlier = visit.direct.outcome;
@@ -293,6 +298,8 @@ export async function runDirectRepair(
     ...(earlier?.directVerify === undefined ? {} : { directVerify: earlier.directVerify }),
     ...(earlier?.ticketReview === undefined ? {} : { ticketReview: earlier.ticketReview }),
     dispatches,
+    // Nothing of this child shipped, so no child's own end speaks for the head.
+    childEnded: false,
   };
   if (folded.report === undefined || folded.report.files.length === 0)
     return {
@@ -366,9 +373,10 @@ export async function runDirectRepair(
         reason: verify.reason,
         ...projectProtected(cfg.protectedPaths),
       }),
-    ).catch((err: unknown) =>
-      traceWarn(`lean/direct: the repair's fix round died (${(err as Error).message})`),
-    );
+    ).catch((err: unknown) => {
+      endings.lost();
+      traceWarn(`lean/direct: the repair's fix round died (${(err as Error).message})`);
+    });
     if (killed()) return fellKilled();
     const kept = (await foldAt(head)).report?.files.length ?? 0;
     takenBack = buildDirectTakenBack(reverted);
@@ -388,5 +396,6 @@ export async function runDirectRepair(
     ...(earlier?.ticketReview === undefined ? {} : { ticketReview: earlier.ticketReview }),
     ...(takenBack === undefined ? {} : { directTakenBack: takenBack }),
     dispatches,
+    childEnded: endings.ended(),
   };
 }

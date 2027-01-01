@@ -36,6 +36,8 @@ export type ProjectRosterOutcome =
       record: ProjectRosterRecord;
       /** Tests that failed in the first head run and passed when the same head was run again. */
       unstable?: string;
+      /** The tests the head run skipped. */
+      skipped?: string[] | undefined;
     }
   | {
       status: "red";
@@ -436,7 +438,13 @@ export async function buildProjectRoster(opts: {
     return none("the roster this run built is not a record the step log would accept");
   if (capReason !== undefined) return redWith(capReason, absent, roster);
   const unstable = opts.rerun?.unstable;
-  return { status: "roster", record: roster, ...(unstable === undefined ? {} : { unstable }) };
+  const skipped = head.skipped;
+  return {
+    status: "roster",
+    record: roster,
+    skipped,
+    ...(unstable === undefined ? {} : { unstable }),
+  };
 }
 
 /**

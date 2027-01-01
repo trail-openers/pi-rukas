@@ -189,7 +189,7 @@ export const EXEMPTIONS: Exemption[] = [
   },
   {
     file: "lean-direct-proof-review-checks.ts",
-    line: 324,
+    line: 326,
     column: 54,
     replacement: '"\\\\$&"',
     reason: "constant regex escape intentionally reinserts the matched character",

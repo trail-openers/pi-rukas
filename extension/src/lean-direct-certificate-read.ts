@@ -36,8 +36,10 @@ import { type Judged, findingsComment } from "./lean-direct-proof-telemetry.ts";
 import { holds } from "./lean-direct-proof-weigh.ts";
 import { reviewOutOfTime } from "./lean-direct-repair-room.ts";
 import type { PrReadBack } from "./lean-pr-read-back.ts";
+import { isGateFile, reviewReady } from "./lean-ready-facts.ts";
 import { isUnprepared } from "./lean-unprepared.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
+import { MAX_BUILD_ATTEMPTS } from "./lean/machine.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
 import { ReviewInfraError } from "./lean/review-errors.ts";
 import { prNumberFromLog } from "./lean/review-log.ts";
@@ -46,7 +48,6 @@ import { gitQuiet } from "./lean/specify-reset.ts";
 import { specifyWorktreePath } from "./lean/specify-tree.ts";
 import { type Outcome, newestDecided } from "./lean/state.ts";
 import { trace } from "./trace.ts";
-import { isDoctrineProsePath, isProtectedPath } from "./work-driver-doctrine.ts";
 
 /** What the proof review leaves behind as it goes; a field it never reached is absent. */
 export interface ProofFacts {
@@ -68,10 +69,6 @@ export interface ProofFacts {
    */
   gateRun?: DirectVerifyRecord;
 }
-
-/** The paths that decide what a later run is checked by: the run's protected set, and these. */
-const isGateFile = (rel: string): boolean =>
-  isProtectedPath(rel) || isDoctrineProsePath(rel) || /(^|\/)\.gitmodules$/i.test(rel);
 
 /**
  * The one name the proof reviewer's brief gives its diff (#3011).
@@ -124,6 +121,7 @@ export async function certifiedReview(ctx: HandlerCtx, deps: ReviewDeps): Promis
     throw new ReviewInfraError(
       "the proof review did not run: the run has no direct head, delivered or adopted",
     );
+  Object.assign(proof, { readyFacts: reviewReady(ctx.run, facts, noRepairLeft(ctx)) });
   let directCertificate: DirectCertificate;
   try {
     directCertificate = await gatherCertificate(ctx, deps, facts);
@@ -261,6 +259,10 @@ export async function gatherCertificate(
 export function blockingOf(judged: readonly Judged[]): ProofFinding[] {
   return judged.filter(holds).map((j) => j.finding);
 }
+
+/** Whether the run has no repair left, so that this review's word on the change is the last one. */
+const noRepairLeft = (ctx: HandlerCtx): boolean =>
+  ctx.run.counters.buildAttempts >= MAX_BUILD_ATTEMPTS;
 
 /** The spec's criteria against the gate's two maps. */
 function criteriaOf(

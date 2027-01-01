@@ -25,6 +25,8 @@ export interface ChildTurn {
     killCause?: DispatchResult["killCause"];
     errorStop?: DispatchResult["errorStop"];
   };
+  /** The child's dispatch threw after its writes: it died without any answer at all. */
+  throws?: boolean;
 }
 
 /** The reply one turn hands the step, after its bytes already sit in the tree. `fired` is the

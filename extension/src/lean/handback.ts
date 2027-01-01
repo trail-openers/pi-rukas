@@ -190,16 +190,22 @@ export async function handbackOutcome(
   recorded: Promise<RecordedPr> = Promise.resolve(unaskedPr(ctx.steps)),
 ): Promise<Outcome> {
   let body: string | undefined;
+  /** Origin's head of a run that published one, recorded for the ready verdict. */
+  let standing: string | undefined;
   try {
     // This step never throws, so a body that failed to build is reported like a refused post.
     const heads = handbackHeads(ctx.steps);
     // Nothing moves on this route: origin is read, and the comment says what it holds, uncertified. The
-    // draft-publish arm takes no read: nothing moved, and origin is never asked.
+    // draft-publish arm's heads are its own publish record; origin is read there only for the verdict.
+    // Either way origin is read at most once.
+    const published = ctx.steps.some((s) => s.outcome?.publishedHead !== undefined);
+    const rewind = heads.applies && heads.shippedHead === undefined;
+    const read = rewind || published ? await readOrigin(ctx) : undefined;
     let originHead: string | undefined;
     let onOrigin: string | undefined;
     let noHeadReason: string | undefined;
-    if (heads.applies && heads.shippedHead === undefined) {
-      onOrigin = await readOrigin(ctx);
+    if (rewind) {
+      onOrigin = read;
       originHead = onOrigin ?? heads.fallbackHead;
       // This answers why the head origin holds was never certified.
       noHeadReason = handbackHeads(ctx.steps, onOrigin).reason;
@@ -210,6 +216,7 @@ export async function handbackOutcome(
       ? { render: true, shippedHead: heads.shippedHead, shippedVerified: false }
       : headFacts(originHead, noHeadReason ?? NOTHING_MOVED);
     const { render } = facts;
+    standing = read;
     body = handbackBody(ctx.issue, {
       needed: neededFromLog(ctx.steps, onOrigin),
       branch: ctx.run.branch,
@@ -226,6 +233,7 @@ export async function handbackOutcome(
       reason: "handback comment posted",
       posted: true,
       report: body,
+      ...(standing === undefined ? {} : { originHead: standing }),
       ...(facts.shippedHead === undefined
         ? {}
         : { shippedHead: facts.shippedHead, shippedVerified: facts.shippedVerified }),
@@ -237,6 +245,7 @@ export async function handbackOutcome(
       posted: false,
       reason: `handback comment NOT posted: ${(err as Error)?.message || String(err)}`,
       ...(body === undefined ? {} : { report: body }),
+      ...(standing === undefined ? {} : { originHead: standing }),
     };
   }
 }
