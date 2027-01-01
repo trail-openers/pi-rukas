@@ -50,6 +50,8 @@ export function proofReviewPrompt(o: {
    *  (`lean/step-budget.ts`), and the brief may state no other number. Absent means no turns ceiling is
    *  armed, and the brief says nothing about turns rather than naming a number the steer will not print. */
   turnBudget?: number;
+  /** The cumulative-token ceiling the dispatch arms, from the same `budgetTokens` row. */
+  tokenBudget?: number;
 }): string {
   const example = renderTestCommand(
     usableRunner(o.testRunner) ?? "python -m pytest -q {file}",
@@ -69,6 +71,10 @@ export function proofReviewPrompt(o: {
     o.turnBudget === undefined
       ? undefined
       : `## Turn budget\n\nYou have ${String(o.turnBudget)} assistant turns. The driver steers you as you approach them; when it does, write your findings and end your turn.`;
+  const tokens =
+    o.tokenBudget === undefined
+      ? undefined
+      : `## Token budget\n\nYou have ${String(o.tokenBudget)} cumulative tokens (input, output, cache reads and writes). The driver steers you at the pace points; when it asks you to report, write your findings and end your turn. Do not commit your checks.`;
   const gate =
     o.directVerify === undefined
       ? "The direct step recorded no gate verdict for this head."
@@ -83,6 +89,7 @@ export function proofReviewPrompt(o: {
     ...(background === "" ? [] : [background.trimEnd()]),
     `## The change\n\n${scope}\n\nRead it with \`git diff ${o.base}..${o.head}\`. Your working directory is a throwaway copy of the head, not the run's tree: nothing you write here ships.`,
     ...(turns === undefined ? [] : [turns]),
+    ...(tokens === undefined ? [] : [tokens]),
     `## The direct step's own gate\n\n${gate}`,
     [
       "## Your job",
@@ -100,7 +107,7 @@ export function proofReviewPrompt(o: {
       "",
       "## Reply",
       "",
-      "End your reply with one line per finding, then the done line as the very last line. Write each line exactly as shown: no bullet, bold or backticks, and no `|` inside the path or the command. A line the driver cannot read makes the whole review unreadable. A reply that reaches your turn budget without the done line reports nothing, so report what you have before it runs out.",
+      "End your reply with one line per finding, then the done line as the very last line. Write each line exactly as shown: no bullet, bold or backticks, and no `|` inside the path or the command. A line the driver cannot read makes the whole review unreadable. A reply that reaches your turn or token budget without the done line reports nothing, so report what you have before it runs out. Do not commit; your checks are read by the driver.",
       "",
       "FINDING: <CRITICAL|HIGH|MEDIUM|LOW> | <check path relative to this tree> | <command that runs it from this tree's root> | <one-line claim>",
       REVIEW_DONE,

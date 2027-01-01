@@ -76,6 +76,8 @@ export interface SpawnBudgetOpts {
    *  explicit `false` says the line did not reach the child, which leaves the
    *  progress steer's stage open so the next turn retries it. */
   onSteer?: SteerDelivery;
+  /** The lean proof reviewer writes checks but must never commit them. */
+  reviewerSeat?: true;
 }
 
 export interface ChildBounds {
@@ -106,11 +108,12 @@ export function childBoundScheduleFor(opts: SpawnBudgetOpts, start: number): Chi
   );
 }
 
-/** A child that can commit: a developer with a tree of its own. One definition,
- * read by both arms — the wrap-up steer's done-signal and the close-out
- * instruction must agree or one of them lies. */
-function commitsWork(spec: { role: string; cwd?: string }): boolean {
-  return spec.role === "developer" && spec.cwd !== undefined;
+/** A child that can commit: a developer with a tree of its own, except the
+ * proof-review seat, whose checks are evidence for the driver rather than work
+ * to land. One definition, read by both arms — the wrap-up steer's done-signal
+ * and the close-out instruction must agree or one of them lies. */
+function commitsWork(spec: { role: string; cwd?: string }, reviewerSeat?: true): boolean {
+  return spec.role === "developer" && spec.cwd !== undefined && reviewerSeat !== true;
 }
 
 /**
@@ -179,7 +182,7 @@ export function armChildBounds(o: {
       o.flags.timedOut() ||
       o.flags.inactivityKilled() ||
       o.flags.toolInactivityKilled(),
-    commits: commitsWork(o.spec),
+    commits: commitsWork(o.spec, o.opts.reviewerSeat),
     boundArmed: o.boundArmed,
     graceMs,
     schedule,
@@ -212,7 +215,7 @@ export function armChildBounds(o: {
 
   const steer = createBudgetProgressSteer({
     role: o.spec.role,
-    commits: commitsWork(o.spec),
+    commits: commitsWork(o.spec, o.opts.reviewerSeat),
     ...(turnsArmed ? { turns } : {}),
     ...(tokensArmed ? { tokens } : {}),
     ...(clock === undefined ? {} : { clock }),

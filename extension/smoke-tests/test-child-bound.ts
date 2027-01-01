@@ -140,6 +140,15 @@ assert(exploreChildBoundMs() === 30 * 60_000, "explore bound defaults to 30 min"
   );
 }
 
+// ── A non-committing child is asked to report, not to commit.
+{
+  const r = await run({ commits: false });
+  assert(
+    /send your final report/.test(r.steers[0] ?? "") && !/commit what works/.test(r.steers[0] ?? ""),
+    "a child that cannot commit is told to report its findings",
+  );
+}
+
 // ── Reported completion: ended as done, not killed.
 {
   const r = await run({ reported: true });

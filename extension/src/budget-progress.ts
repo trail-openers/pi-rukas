@@ -220,7 +220,7 @@ export function closestBudgetLever(o: {
  */
 export interface BudgetProgressSteer {
   /**
-   * Drive the levers after an assistant turn completed. Never throws.
+   * Drive the levers after an assistant turn or a token-usage event. Never throws.
    * `tokens` is the child's cumulative spend (#3043) — supplied only when a tokens
    * ceiling exists; absent reads as 0, which keeps a turns/minutes child unchanged.
    */

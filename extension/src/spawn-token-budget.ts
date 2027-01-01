@@ -13,7 +13,7 @@ import { budgetSteerText } from "./progress.ts";
  * #543 F6 — per-role cumulative token budget, read per-call so tests can
  * override. `PI_ENSEMBLE_TOKEN_BUDGET_<ROLE>` where `<ROLE>` is the upper-cased
  * role name (e.g. `PI_ENSEMBLE_TOKEN_BUDGET_DEVELOPER`). Value is a TOTAL token
- * count (input + output + cacheRead + cacheWrite, accumulated per `message_end`
+ * count (input + output + cacheRead + cacheWrite, accumulated per usage event
  * — the same sum `progress.ts` tracks). `0` / unset / non-numeric = OFF.
  *
  * EVERY ROLE SHIPS DEFAULT-OFF. #952 gave code-review-specialist a measured
@@ -85,8 +85,8 @@ export function capKillGraceMs(): number {
 /**
  * #543 F6 — per-spawn token-budget state, extracted from spawn.ts to keep it
  * under the module-size guideline. Holds the trigger/kill/steer state for the
- * cumulative-token cap. spawn.ts calls `check()` on every assistant
- * `message_end` and reads `killed` for kill-cause attribution.
+ * cumulative-token cap. spawn.ts calls `check()` whenever usage advances and
+ * reads `killed` for kill-cause attribution.
  */
 export class TokenBudgetTracker {
   private triggered = false;
@@ -139,7 +139,7 @@ export class TokenBudgetTracker {
     return this.budget > 0 && (this.triggered || this.tokens() >= this.budget);
   }
 
-  /** Called on every assistant message_end. Triggers the budget cap once. */
+  /** Called whenever cumulative usage advances. Triggers the budget cap once. */
   check(now: number): void {
     if (this.budget <= 0 || this.triggered || this.killed) return;
     if (this.tokens() < this.budget) return;

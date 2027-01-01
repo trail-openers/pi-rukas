@@ -171,12 +171,12 @@ export function createStdoutLineHandler(opts: {
   /** The #543 F1/F6 cap session; owns the per-spawn observers and caps. */
   caps: CapSession;
   /**
-   * #1991 — the budget-progress steer (budget-progress.ts), driven on the same
-   * per-assistant-turn seam as `turnNudge`: the only place the spawn's turn
-   * count and the child's own clock are both current. Inert and cheap for a
-   * child with no bound armed, so the call site stays unconditional.
+   * #1991 — the budget-progress steer (budget-progress.ts), driven when an
+   * assistant turn ends or tool-result usage advances the token tally. Inert
+   * and cheap for a child with no bound armed, so the call site stays unconditional.
    */
   budgetProgress: BudgetProgressSteer;
+  /** Live progress, including token-only tool-result events needed by the budget hook. */
   onProgress?: (snapshot: RunningState) => void;
   onRawEvent?: (event: PiJsonEvent) => void;
   onAgentEnd: (parsed: PiJsonEvent) => void;
@@ -238,25 +238,32 @@ export function createStdoutLineHandler(opts: {
     // builds the observer, but nothing routes the event stream to it
     // (the "second detector that silently does not fire" class — exactly
     // what the ticket's gap gate condemned).
-    if (
-      ingestEvent(
-        runningState,
-        parsed as Parameters<typeof ingestEvent>[1],
-        start,
-        caps.loopObserver,
-        caps.toolResultObserver,
-      )
-    ) {
-      // #543 F6 — check the token budget on every assistant turn end. There is
+    const tokensBefore = runningState.totalTokens;
+    const assistantTurn = ingestEvent(
+      runningState,
+      parsed as Parameters<typeof ingestEvent>[1],
+      start,
+      caps.loopObserver,
+      caps.toolResultObserver,
+    );
+    // Tool results carry usage too. A toolResult can therefore cross a token
+    // ceiling without another assistant message_end; pace and abort on that
+    // spend as well as on an assistant turn.
+    const tokensChanged = runningState.totalTokens !== tokensBefore;
+    if (assistantTurn || tokensChanged) {
+      // #543 F6 — check the token budget whenever usage advances. There is
       // deliberately NO onMessageEnd() call here: the budget's grace window is
-      // absolute from the trigger, because new turns ARE the violation (each
+      // absolute from the trigger, because new work IS the violation (each
       // one costs tokens). Resetting it per turn made the kill unreachable for
       // exactly the chatty child the cap exists to stop.
       caps.tokenBudgetTracker?.check(Date.now());
-      // #1991 — the two advisories on this seam are mutually exclusive by
-      // construction: the nudge stands down when a bound is armed (inside
-      // `turnNudge`), and the progress steer is inert when none is.
-      caps.turnNudge?.(runningState.turns);
+    }
+    // #1991 — the two advisories on this seam are mutually exclusive by
+    // construction: the nudge stands down when a bound is armed (inside
+    // `turnNudge`), and the progress steer is inert when none is. The turn
+    // nudge remains assistant-turn-only; token usage does not invent a turn.
+    if (assistantTurn) caps.turnNudge?.(runningState.turns);
+    if (assistantTurn || tokensChanged) {
       // #3043 — the child's cumulative spend rides the same call so the steer can
       // pace on the tokens lever: the closest-to-its-limit lever gets the line, and
       // a seat burning 150k a turn hears "conclude" before the ceiling aborts it.

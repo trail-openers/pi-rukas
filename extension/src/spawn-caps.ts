@@ -121,7 +121,7 @@ export interface CapSession {
     resultText: string,
     isError: boolean,
   ) => void;
-  /** The F6 tracker; call `check` on every assistant turn end (a no-op once
+  /** The F6 tracker; call `check` whenever usage advances (a no-op once
    * the budget is crossed) and `poll` on the grace interval. */
   tokenBudgetTracker?: TokenBudgetTracker;
   /** True when the F1 loop kill fired. */

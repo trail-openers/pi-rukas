@@ -111,8 +111,6 @@ export function directReviewCause(steps: readonly Step[], onOrigin?: string): st
   const ticket = newestDecided([...steps], "direct")?.outcome?.ticketReview;
   const ticketNote = ticket === undefined ? "" : ticketReviewDisclosure(ticket);
   const ticketSuffix = ticketNote === "" ? "" : `; ${ticketNote}`;
-  if (leanDirectLandEnabled() && withheld.length > 0)
-    return `review's certificate withholds the direct head (${withheld.join(", ")})${ticketSuffix}; it stays a draft`;
   // #2996: a review the bound ended mid-work is `done`, and it names on its own record the findings
   // the reviewer had reached — `directSalvage`, which nothing but the cut arm writes. The handback
   // says which bound, how many turns it ran, and lists them; the clipped `said=` clause is the
@@ -134,6 +132,12 @@ export function directReviewCause(steps: readonly Step[], onOrigin?: string): st
       return `review ended at its ${bound} bound after ${turns} turns with ${String(rows.length)} salvaged finding${rows.length === 1 ? "" : "s"}: ${list}${ticketSuffix}; the head stays a draft because ${directUnverifiedReason(steps, onOrigin)}`;
     }
   }
+  // An incomplete review must say why it is incomplete, and a bound-cut review
+  // must name its salvaged findings. The generic certificate cause is only for
+  // an ordinary completed review; letting it mask either would hide the stop or
+  // the evidence the step kept.
+  if (leanDirectLandEnabled() && withheld.length > 0 && kind !== "error")
+    return `review's certificate withholds the direct head (${withheld.join(", ")})${ticketSuffix}; it stays a draft`;
   if (kind === "done")
     return `${movedOf(steps, onOrigin) === undefined ? "review approved the direct head; it" : "review ended done; the shipped head"}${ticketSuffix} stays a draft because ${directUnverifiedReason(steps, onOrigin)}`;
   return undefined;

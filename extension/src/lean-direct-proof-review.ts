@@ -212,6 +212,7 @@ export async function directProofReview(
               // One source for the number the brief states: the arms' turns ceiling, also the
               // budget-progress steer's denominator, so brief and steer cannot disagree (#3011).
               ...(arms.budgetTurns === undefined ? {} : { turnBudget: arms.budgetTurns }),
+              ...(arms.budgetTokens === undefined ? {} : { tokenBudget: arms.budgetTokens }),
             }),
           },
           {

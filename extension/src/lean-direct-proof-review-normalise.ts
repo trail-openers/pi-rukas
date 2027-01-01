@@ -134,12 +134,14 @@ export function unmatchedStatements(
   lines: readonly string[],
   findings: readonly { severity: string; claim: string }[],
 ): string[] {
+  // A salvaged reply can be long; index the exact restatement rule once rather
+  // than comparing every prose line with every grammar finding.
+  const restated = new Set(findings.map((f) => JSON.stringify([f.severity, plain(f.claim)])));
   return lines.filter((line) => {
     if (!statesFinding(line)) return false;
     const m = RESTATED.exec(plain(line));
-    return !findings.some(
-      (f) => m?.[1]?.toUpperCase() === f.severity && plain(m?.[2] ?? "") === plain(f.claim),
-    );
+    const key = m === null ? "" : JSON.stringify([m[1]?.toUpperCase() ?? "", plain(m[2] ?? "")]);
+    return !restated.has(key);
   });
 }
 
