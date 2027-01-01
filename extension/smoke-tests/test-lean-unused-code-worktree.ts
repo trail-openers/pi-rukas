@@ -118,7 +118,7 @@ function main(): void {
     const scoped = gateFiles(fx.extRoot).filter((f) => fx.files.includes(f.rel));
     assert(
       scoped.length === fx.files.length,
-      `the fixture's four lean files are all in the gate's scope (${String(scoped.length)})`,
+      `the fixture's lean files are all in the gate's scope (${String(scoped.length)})`,
     );
     if (ignored !== "ignored") {
       console.log(

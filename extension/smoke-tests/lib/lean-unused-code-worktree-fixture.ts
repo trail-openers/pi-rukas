@@ -75,13 +75,14 @@ export function checkIgnoreState(
 
 /**
  * The lean files the gate's predicate counts: one file in the directory set, one
- * sibling, and the two headless files the gate names by hand.
+ * sibling, and the headless files the gate names by hand.
  */
 const CLEAN_FILES: Record<string, string> = {
   "extension/src/lean/quiet.ts": "export const quiet = 1;\n",
   "extension/src/lean-brother.ts": "export const brother = 2;\n",
   "extension/src/headless/work-lean.ts": "export const verb = 3;\n",
   "extension/src/headless/work-lean-result.ts": "export const projection = 4;\n",
+  "extension/src/headless/work-lean-restart.ts": "export const restart = 5;\n",
 };
 
 export type WorktreeFixture = {
@@ -91,7 +92,7 @@ export type WorktreeFixture = {
   worktree: string;
   /** The worktree's extension root — what `gateFiles`/`runBiome` are handed. */
   extRoot: string;
-  /** The four lean files, gate-relative (the mixed-list row's ignored half). */
+  /** The lean files, gate-relative (the mixed-list row's ignored half). */
   files: string[];
   /** One lean file's path relative to `repoRoot`, for `checkIgnoreState` at the top level. */
   sentinel: string;
