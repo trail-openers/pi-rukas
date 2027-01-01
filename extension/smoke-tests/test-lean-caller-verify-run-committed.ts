@@ -70,16 +70,25 @@ for (const over of [{ full: "sh t/no-such-file.sh" }, { roster: MIXED_ROSTER }] 
   // at all (#2812), and the caller's ignored roster is the all-red one — so the colour the run answers with
   // is proof of WHICH roster the gate read.
   const verify = { ...COMMITTED, full: over.full ?? COMMITTED.full, roster: over.roster ?? MIXED_ROSTER };
+  // An unclassified tier red cannot be excused without a failure name; a mixed roster still passes.
+  const expected = over.full === undefined ? "green" : "red";
   const ignoredRoster = "sh t/broken.sh {report}";
   const rig = await unpreparedRig({ files: { ...PROJECT, ".pi/work.json": JSON.stringify({ version: 1, verify }) } });
   const plain = await rig.verb([String(ISSUE)]);
-  assert(gateOf(plain)?.verdict === "green" && !("callerCommands" in plain.issue), `${JSON.stringify(over)} committed: as today (${JSON.stringify(gateOf(plain))})`);
+  assert(
+    gateOf(plain)?.verdict === expected &&
+      !("callerCommands" in plain.issue) &&
+      (expected === "green" || String(gateOf(plain)?.reason).includes("base excuse refused")),
+    `${JSON.stringify(over)} committed: the base command counts (${JSON.stringify(gateOf(plain))})`,
+  );
   // And a caller's value that is ignored changes nothing, even when it is the same text.
   const again = await unpreparedRig({ files: { ...PROJECT, ".pi/work.json": JSON.stringify({ version: 1, verify }) } });
   const ignored = await again.verb([String(ISSUE), ...commands({ ...over, roster: ignoredRoster })]);
   assert(
-    gateOf(ignored)?.verdict === "green" && (ignored.issue.callerCommands as { used?: string[] })?.used?.length === 0 &&
-      ignored.said.split("--verify-full is ignored: the base commit states its own").length === 2,
+    gateOf(ignored)?.verdict === expected &&
+      (ignored.issue.callerCommands as { used?: string[] })?.used?.length === 0 &&
+      ignored.said.split("--verify-full is ignored: the base commit states its own").length === 2 &&
+      (expected === "green" || String(gateOf(ignored)?.reason).includes("base excuse refused")),
     `${JSON.stringify(over)} committed and given: the committed one counts (${JSON.stringify(gateOf(ignored))})`,
   );
 }
