@@ -15,11 +15,12 @@
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import type { RefuseRow, TargetRole } from "./git-config-guard-tables.ts";
-import { type GitConfigFixture, materialise } from "./git-config-guard-fixture.ts";
-import { registerGitConfigWriteGuard } from "../../src/git-config-write-guard.ts";
 import type { GuardContext } from "../../src/git-config-target.ts";
+import { registerGitConfigWriteGuard } from "../../src/git-config-write-guard.ts";
+import { type ExitAccessor, exitAccessor } from "./exit-accessor.ts";
+import { type GitConfigFixture, materialise } from "./git-config-guard-fixture.ts";
 import { shippedExecutor } from "./git-config-guard-mutant.ts";
+import type { RefuseRow, TargetRole } from "./git-config-guard-tables.ts";
 
 /** A handler as Pi hands it: `(event, ctx) => {block?, reason?} | undefined`. */
 export type ToolCallHandler = (event: unknown, ctx: unknown) => unknown;
@@ -144,7 +145,7 @@ export async function withEnv<T>(
 /** The failure counter a suite reports through: a non-zero count fails the file. */
 export function counter(): {
   check: (ok: boolean, label: string) => void;
-  failures: () => number;
+  failures: ExitAccessor<number>;
 } {
   let failures = 0;
   return {
@@ -153,6 +154,6 @@ export function counter(): {
       failures++;
       console.log(`✗ ${label}`);
     },
-    failures: () => failures,
+    failures: exitAccessor(() => failures),
   };
 }

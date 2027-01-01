@@ -20,6 +20,7 @@
 import { lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { type ExitAccessor, exitAccessor } from "./exit-accessor.ts";
 import { countsAsSource, isLeanSibling } from "./lean-size-gate.ts";
 
 /** Running as root, mode bits cannot deny a read, so that arm is unobservable. */
@@ -39,9 +40,9 @@ export function assert(cond: boolean, msg: string): void {
 }
 
 /** Non-zero once any `assert` has failed. */
-export function failures(): number {
+export const failures: ExitAccessor<number> = exitAccessor(function failures(): number {
   return exit;
-}
+});
 
 /**
  * A fixture tree in the OS temp directory, or under `parent` when the row needs

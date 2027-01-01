@@ -10,6 +10,8 @@
  * Not a test: no assertions here, so the offline loop never runs it alone.
  */
 
+import { type ExitAccessor, exitAccessor } from "./exit-accessor.ts";
+
 /** The command the harness builder composes with (same shape as the
  * `test-work-driver-corrective-decide.ts` fixtures). */
 export const CMD = "sh check.sh";
@@ -401,7 +403,7 @@ export const LIBTEST_GREEN_TALLY_STREAM = [
 /** The assertion helper both suites print through. */
 export function makeAssert(): {
   assert: (cond: boolean, msg: string) => void;
-  failed: () => boolean;
+  failed: ExitAccessor<boolean>;
 } {
   let failed = false;
   const assert = (cond: boolean, msg: string): void => {
@@ -411,5 +413,5 @@ export function makeAssert(): {
       failed = true;
     }
   };
-  return { assert, failed: () => failed };
+  return { assert, failed: exitAccessor(() => failed) };
 }

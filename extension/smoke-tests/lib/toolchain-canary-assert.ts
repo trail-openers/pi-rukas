@@ -7,6 +7,8 @@
  * never testing anything.
  */
 
+import { type ExitAccessor, exitAccessor } from "./exit-accessor.ts";
+
 let exit = 0;
 
 export function assert(cond: boolean, msg: string) {
@@ -26,6 +28,6 @@ export function assertRed(cond: boolean, msg: string) {
   }
 }
 
-export function exitCode(): number {
+export const exitCode: ExitAccessor<number> = exitAccessor(function exitCode(): number {
   return exit;
-}
+});
