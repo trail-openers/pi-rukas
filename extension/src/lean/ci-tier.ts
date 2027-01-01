@@ -15,6 +15,7 @@ import { RULES_PAGE, ghReads, ghRequiredReads } from "./ci-deps.ts";
 import { glRead, glRowGrade } from "./ci-forge-gl.ts";
 import type { GlForge } from "./ci-forge-gl.ts";
 import { CI_POLL_MS, READ_AGAIN_FOR_MS, READ_AGAIN_MS } from "./ci-poll.ts";
+import { redMayChange } from "./ci-rerun.ts";
 import type { WorkConfig } from "./config.ts";
 import { MINUTE_MS, deadlineStopsSteps } from "./deadline.ts";
 import type { HandlerCtx } from "./engine.ts";
@@ -358,7 +359,8 @@ export const NO_CHECKS_REASON =
  * `preparing`, `approvals_syncing` and `ci_still_running` — rather than the single word this step once
  * knew. The arms, in the order they decide:
  *
- *   - a red or not-passing JOB ROW is red immediately, whatever the readiness says — including UNKNOWN.
+ *   - on GitHub a red row is red once it repeats ({@link redMayChange}), or when no time is left to ask;
+ *   - a GitLab red or any not-passing JOB ROW is red immediately, whatever the readiness says.
  *     The rows are evidence about this commit and they have already answered; the readiness only says the
  *     forge has not finished deciding, and waiting on it would spend the `ci` budget on a build that is
  *     already red and hand back instead of routing a fix round;
@@ -389,6 +391,7 @@ export async function checksRedReason(
 ): Promise<string | undefined> {
   const start = deps.now();
   const waitMs = deps.waitTimeoutMs ?? ciMinutes * 60_000;
+  const asked = new Set<unknown>();
   let failures = 0;
   let failingSince = start;
   /** Wait to ask again after a failed read, or throw when this was the last time. */
@@ -423,11 +426,18 @@ export async function checksRedReason(
     if (read.prHead !== verified)
       return `the PR head ${read.prHead.slice(0, 12)} is not the verified head ${verified.slice(0, 12)}`;
     if (read.rows === undefined || read.rows.length === 0) return NO_CHECKS_REASON;
-    const red = [
-      ...namesOf(read.rows, "red", gitlab),
-      ...namesOf(read.rows, "not-passing", gitlab),
-    ];
-    if (red.length > 0) return `checks not passing: ${red.join(", ")}`;
+    const failed = namesOf(read.rows, "red", gitlab);
+    const red = [...failed, ...namesOf(read.rows, "not-passing", gitlab)];
+    if (red.length > 0) {
+      const timeLeft =
+        deps.now() - start + CI_POLL_MS < waitMs &&
+        !deadlineStopsSteps(ctx.run.deadlineMs, ctx.now() + CI_POLL_MS, "ci");
+      const gh = (cmd: string) => cli(deps, repoRoot, cmd, "could not run the failed checks again");
+      if (gitlab || failed.length === 0 || !timeLeft || !(await redMayChange(gh, verified, asked)))
+        return `checks not passing: ${red.join(", ")}`;
+      await deps.sleep(CI_POLL_MS);
+      continue;
+    }
     // A row in no list is not evidence of a pass either: it waits, and an expired wait hands back — an
     // unreadable forge state never becomes red.
     const waiting = [
