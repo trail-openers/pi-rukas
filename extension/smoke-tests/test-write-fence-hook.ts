@@ -59,6 +59,7 @@ async function toolCall(
 }
 
 const ENV_KEYS = [
+  "PI_ENSEMBLE_ALLOW_CLAUDE_AUTH",
   "PI_ENSEMBLE_WRITE_ROOT",
   "PI_ENSEMBLE_WRITE_REPO",
   "PI_ENSEMBLE_WRITE_SCRATCH",
@@ -87,6 +88,7 @@ process.env.PI_ENSEMBLE_WRITE_REPO = fx.repo;
 process.env.PI_ENSEMBLE_WRITE_SCRATCH = fx.scratch;
 Reflect.deleteProperty(process.env, "PI_ENSEMBLE_WRITE_FENCE");
 Reflect.deleteProperty(process.env, "PI_ENSEMBLE_SUBAGENT_MODE");
+Reflect.deleteProperty(process.env, "PI_ENSEMBLE_ALLOW_CLAUDE_AUTH");
 // #1879: the dependency rule registers on the ROLE alone, so an ambient reviewer
 // role in the caller's environment would add a second tool_call hook to every
 // fakePi below and shift the counts in D/E.
@@ -196,8 +198,8 @@ for (const [tool, input] of directAllowed) {
   const trust = fakePi();
   childGuards(trust);
   assert(
-    (trust.handlers.tool_call ?? []).length === 14,
-    `D: trust mode: the twelve mode-independent guards plus the fence and the #2200 deletion rule (got ${trust.handlers.tool_call?.length ?? 0}, want 14)`,
+    (trust.handlers.tool_call ?? []).length === 15,
+    `D: trust mode: the thirteen mode-independent guards plus the fence and the #2200 deletion rule (got ${trust.handlers.tool_call?.length ?? 0}, want 15)`,
   );
   const refusal = await toolCall(trust, {
     toolName: "write",
@@ -243,8 +245,8 @@ for (const [tool, input] of directAllowed) {
   const bare = fakePi();
   childGuards(bare);
   assert(
-    (bare.handlers.tool_call ?? []).length === 12,
-    "E: no root, writer role: the companion keeps its eleven guards, no fence, and the #2200 deletion rule (which has no switch)",
+    (bare.handlers.tool_call ?? []).length === 13,
+    "E: no root, writer role: the companion keeps its twelve guards, no fence, and the #2200 deletion rule (which has no switch)",
   );
   process.env.PI_ENSEMBLE_WRITE_ROOT = savedRoot;
 

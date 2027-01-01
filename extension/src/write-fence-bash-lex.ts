@@ -68,6 +68,8 @@ export type Tok = { kind: "word"; word: Word } | { kind: "op"; text: string };
 export interface Lexed {
   toks: Tok[];
   subs: string[];
+  /** Backtick bodies containing escaped backticks, for nested-substitution judges. */
+  backtickSubs?: string[];
   /**
    * Every heredoc body, quoted delimiter or not. A heredoc is how a child hands a
    * PROGRAM to an interpreter (`python3 - << 'PY'`, `bash << 'EOF'`), so the caller
@@ -81,6 +83,7 @@ export interface Lexed {
 interface State {
   toks: Tok[];
   subs: string[];
+  backtickSubs: string[];
   bodies: string[];
   word?: string;
   dyn: boolean;
@@ -129,7 +132,9 @@ function expansionAt(s: State, src: string, k: number): Expanded {
   if (src[k] === "`") {
     const end = skipBacktick(src, k);
     if (end < 0) return { status: "unclosed" };
-    s.subs.push(src.slice(k + 1, end - 1));
+    const body = src.slice(k + 1, end - 1);
+    s.subs.push(body);
+    if (body.includes("\\`")) s.backtickSubs.push(body);
     mark(s);
     return { status: "ok", end };
   }
@@ -203,7 +208,7 @@ function lexTilde(s: State, src: string, i: number): number {
 
 /** Lex a command. Undefined when it does not lex (see the module doc). */
 export function lex(src: string): Lexed | undefined {
-  const s: State = { toks: [], subs: [], bodies: [], dyn: false, glob: false };
+  const s: State = { toks: [], subs: [], backtickSubs: [], bodies: [], dyn: false, glob: false };
   const heredocs: Heredoc[] = [];
   let i = 0;
   while (i < src.length) {
@@ -337,5 +342,10 @@ export function lex(src: string): Lexed | undefined {
     }
   }
   endWord(s);
-  return { toks: s.toks, subs: s.subs, bodies: s.bodies };
+  return {
+    toks: s.toks,
+    subs: s.subs,
+    ...(s.backtickSubs.length > 0 ? { backtickSubs: s.backtickSubs } : {}),
+    bodies: s.bodies,
+  };
 }
