@@ -418,6 +418,8 @@ function childArgsBase(): string[] {
  *     provider catalog (custom providers need explicit provider IDs).
  *   - Extension `--extension` flags are appended after model flags so Pi
  *     resolves the model before extensions can override it.
+ *   - Ask suppresses third-party extension forwarding; the harness-owned
+ *     companion and strict guard are still added below.
  */
 export function buildChildArgs(
   role: string,
@@ -426,6 +428,7 @@ export function buildChildArgs(
   modelChoice: ResolvedModelChoice,
   subagentGuardEnabled: boolean,
   extraArgs?: readonly string[],
+  askReadOnly = false,
 ): string[] {
   const args: string[] = childArgsBase();
   // `--mode rpc` keeps stdin open for JSON command injection
@@ -466,8 +469,10 @@ export function buildChildArgs(
   if (modelChoice.model) {
     args.push("--model", modelChoice.model);
   }
-  args.push(...extensionForwardArgs(discoverInstalledExtensions(role)));
-  applyUserExtension(args, role);
+  if (!askReadOnly) {
+    args.push(...extensionForwardArgs(discoverInstalledExtensions(role)));
+    applyUserExtension(args, role);
+  }
   if (subagentGuardEnabled) {
     const ensemblePath = piEnsembleExtensionPath();
     if (ensemblePath) {

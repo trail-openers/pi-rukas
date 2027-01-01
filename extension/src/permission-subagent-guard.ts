@@ -15,7 +15,7 @@
 
 import { type Socket, createConnection } from "node:net";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { registerAskReadOnlyGuard } from "./ask-guard.ts";
+import { ASK_READ_ONLY_ENV, registerAskReadOnlyGuard } from "./ask-guard.ts";
 import { discardsUncommittedWork, rejectsInteractiveGit } from "./bash-command-parser.ts";
 import { enableChildCodemode } from "./child-codemode.ts";
 import { enableChildForgeRead } from "./child-forge-read-activation.ts";
@@ -53,6 +53,13 @@ export function registerSubagentGuard(originalPi: ExtensionAPI): void {
   // byte-identical to today without touching agents.json. When the `oo`
   // binary is absent at registration the hook is inert for the whole session.
   registerOoRewriteGuard(pi);
+  // Ask has its own read-only policy, also registered by the companion when
+  // this extension is absent. The generic overlay would deny safe inspection
+  // in headless mode because there is no parent UI to approve it.
+  if (process.env[ASK_READ_ONLY_ENV] === "1") {
+    trace("subagent-guard: ask read-only policy owns tool permissions");
+    return;
+  }
 
   // Sandbox mode short-circuit (PR #197). When pi-rukas runs inside the
   // Docker sandbox (`pi-rukas` wrapper sets PI_ENSEMBLE_SANDBOX_MODE=1),

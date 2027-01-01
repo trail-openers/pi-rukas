@@ -150,18 +150,18 @@ async function spawnSpecialistInner(
   preflightChildGuards();
   // Package extensions resolve through Pi's async package manager, so they
   // reach the sync argv builder as extra args.
-  const packageExtensions = await discoverPackageExtensions(spec.role);
+  const packages = opts.askReadOnly ? [] : await discoverPackageExtensions(spec.role);
   const childArgs = buildChildArgs(
     spec.role,
     tmpPromptFile,
     transcriptPath,
     modelChoice,
     subagentGuardEnabled,
-    [...extensionForwardArgs(packageExtensions), ...(opts.extraArgs ?? [])],
+    [...extensionForwardArgs(packages), ...(opts.extraArgs ?? [])],
+    opts.askReadOnly,
   );
   // No positional prompt — sent over stdin RPC channel below.
   const invocation = getPiInvocation(childArgs);
-
   // #2160 — the ONE child-env construction for this spawn site. Its rules and their
   // order are documented by the builder itself (spawn-child-env.ts), which names the
   // child's temp root LAST (#2241), so nothing between here and `spawn()` may write
