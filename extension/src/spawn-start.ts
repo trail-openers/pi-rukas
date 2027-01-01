@@ -8,7 +8,6 @@ import { withHostSpawnSlot } from "./host-spawn-slots.ts";
 import type { SpawnOptions } from "./pi-event-shapes.ts";
 import { emptyRunningState } from "./progress.ts";
 import { killProcessTree } from "./spawn-kill.ts";
-import { withOperatorConfigGuard } from "./spawn-operator-config.ts";
 import { runWithReviewerTree } from "./spawn-reviewer-isolation.ts";
 import { withSpawnSlot } from "./spawn-semaphore.ts";
 import type { DispatchResult, DispatchSpec } from "./types.ts";
@@ -41,16 +40,10 @@ export async function runSpawnSpecialist(
   try {
     // #1528 — the per-process cap first, then the host-wide one (host-spawn-slots.ts).
     // #1975 — the reviewer isolation choke point: `runWithReviewerTree` relocates
-    // a reviewer child's cwd and releases the tree in its own finally. #2019 — the
-    // operator-config guard is innermost, inside BOTH holds: a snapshot taken
-    // before a queue wait would blame this child for the other's write.
+    // a reviewer child's cwd and releases the tree in its own finally. The caller
+    // applies the operator-config guard inside both spawn holds.
     return await runWithReviewerTree(spec, (s) =>
-      withSpawnSlot(() =>
-        withHostSpawnSlot(
-          () => withOperatorConfigGuard(s.role, () => inner(s, opts, startState)),
-          opts.signal,
-        ),
-      ),
+      withSpawnSlot(() => withHostSpawnSlot(() => inner(s, opts, startState), opts.signal)),
     );
   } catch (err) {
     // Once a pid was recorded, a later failure is a real child failure and must

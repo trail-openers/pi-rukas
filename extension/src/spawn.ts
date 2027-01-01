@@ -49,6 +49,7 @@ import { discoverPackageExtensions, extensionForwardArgs } from "./spawn-extensi
 import { createInactivityPoll, stallLever } from "./spawn-inactivity-poll.ts";
 import { InFlightTools, attachStdoutLinePump, createStdoutLineHandler } from "./spawn-inflight.ts";
 import { groupSpawnOpts, leadsProcessGroup, registerChild } from "./spawn-kill.ts";
+import { withOperatorConfigGuard } from "./spawn-operator-config.ts";
 import { planChildPermissions } from "./spawn-permission.ts";
 import { failedByKill, lastActivitySilence, recordKillBudgets } from "./spawn-review-bounds.ts";
 import { wireReviewSupervisors } from "./spawn-review-supervisors.ts";
@@ -93,7 +94,9 @@ export function spawnSpecialist(
   spec: DispatchSpec,
   opts: SpawnOptions = {},
 ): Promise<DispatchResult> {
-  return runSpawnSpecialist(spec, opts, spawnSpecialistInner);
+  return runSpawnSpecialist(spec, opts, (s, o, state) =>
+    withOperatorConfigGuard(s.role, () => spawnSpecialistInner(s, o, state)),
+  );
 }
 
 async function spawnSpecialistInner(
@@ -137,7 +140,8 @@ async function spawnSpecialistInner(
   // #926 — the argv names CHILD_GUARDS_PATH, so verify it BEFORE building the
   // args: a missing companion must be a named dispatch failure, never a child
   // without the mode-independent guards.
-  (opts.preflightFn ?? preflightChildGuards)();
+  if (opts.preflightFn) opts.preflightFn();
+  else preflightChildGuards();
   // Package extensions resolve through Pi's async package manager, so they
   // reach the sync argv builder as extra args.
   const packageExtensions = await discoverPackageExtensions(spec.role);
