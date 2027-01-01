@@ -11,7 +11,9 @@
 import { certify } from "../src/lean-direct-certificate.ts";
 import type { DirectCertificate } from "../src/lean-direct-certificate.ts";
 import { directProofReview } from "../src/lean-direct-proof-review.ts";
+import { reviewReady } from "../src/lean-ready-facts.ts";
 import { runLean } from "../src/lean/engine.ts";
+import { MAX_BUILD_ATTEMPTS } from "../src/lean/machine.ts";
 import { handbackOutcome } from "../src/lean/handback.ts";
 import { certifiedReview as reviewOutcome } from "../src/lean-direct-certificate-read.ts";
 import { put } from "./lib/lean-build-fixture.ts";
@@ -130,9 +132,11 @@ async function whole(c: Case, shadow: boolean) {
           publish: of("publish"),
           review: async (h) => {
             if (shadow) return reviewOutcome(h, spied);
-            const before = await directProofReview(h, spied);
+            const facts = {};
+            const before = await directProofReview(h, spied, facts);
             if (before === undefined) throw new Error("not the proof review's run");
-            return before;
+            const last = h.run.counters.buildAttempts >= MAX_BUILD_ATTEMPTS;
+            return { ...before, readyFacts: reviewReady(h.run, facts, last) };
           },
           handback: (h) =>
             handbackOutcome(h, async (_r, _i, b) => {

@@ -190,6 +190,8 @@ export async function handbackOutcome(
   recorded: Promise<RecordedPr> = Promise.resolve(unaskedPr(ctx.steps)),
 ): Promise<Outcome> {
   let body: string | undefined;
+  /** Origin's head of a run that published one, recorded for the ready verdict. */
+  let standing: string | undefined;
   try {
     // This step never throws, so a body that failed to build is reported like a refused post.
     const heads = handbackHeads(ctx.steps);
@@ -210,6 +212,8 @@ export async function handbackOutcome(
       ? { render: true, shippedHead: heads.shippedHead, shippedVerified: false }
       : headFacts(originHead, noHeadReason ?? NOTHING_MOVED);
     const { render } = facts;
+    const published = ctx.steps.some((s) => s.outcome?.publishedHead !== undefined);
+    standing = onOrigin ?? (published ? await readOrigin(ctx) : undefined);
     body = handbackBody(ctx.issue, {
       needed: neededFromLog(ctx.steps, onOrigin),
       branch: ctx.run.branch,
@@ -226,6 +230,7 @@ export async function handbackOutcome(
       reason: "handback comment posted",
       posted: true,
       report: body,
+      ...(standing === undefined ? {} : { originHead: standing }),
       ...(facts.shippedHead === undefined
         ? {}
         : { shippedHead: facts.shippedHead, shippedVerified: facts.shippedVerified }),
@@ -237,6 +242,7 @@ export async function handbackOutcome(
       posted: false,
       reason: `handback comment NOT posted: ${(err as Error)?.message || String(err)}`,
       ...(body === undefined ? {} : { report: body }),
+      ...(standing === undefined ? {} : { originHead: standing }),
     };
   }
 }

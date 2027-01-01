@@ -357,9 +357,12 @@ export function assertRunFile(obj: unknown, file: string): LeanRun {
     ) as Record<string, string>,
     baseSha: r.baseSha as string,
     ...(typeof r.baseRef === "string" && r.baseRef !== "" ? { baseRef: r.baseRef } : {}),
-    ...(typeof r.callerBase === "string" && r.callerBase !== ""
-      ? { callerBase: r.callerBase }
-      : {}),
+    // Refused, not dropped: without it the run would pass for one into the mainline.
+    ...(r.callerBase === undefined
+      ? {}
+      : typeof r.callerBase === "string" && r.callerBase !== ""
+        ? { callerBase: r.callerBase }
+        : bad("callerBase must be a branch name")),
     branch: r.branch as string,
     state: r.state as LeanState,
     counters: {

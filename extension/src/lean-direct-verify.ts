@@ -36,12 +36,13 @@ import {
 import { gateClock } from "./lean-direct-gate-wall.ts";
 import { directReason } from "./lean-direct-reason.ts";
 import { legLedger, resetGateTree } from "./lean-direct-tree.ts";
+import { gateReady } from "./lean-ready-facts.ts";
 import { ROSTER_NO_PASS, passedNothing } from "./lean-roster-no-pass.ts";
 import { UNPREPARED_GATE, detectedNote } from "./lean-unprepared.ts";
 import { assertSafeRef } from "./lean/../worktree-loss.ts";
 import { porcelain } from "./lean/build-git.ts";
 import { detectSuite } from "./lean/config-detect.ts";
-import { loadWorkConfig } from "./lean/config.ts";
+import { type WorkConfig, loadWorkConfig } from "./lean/config.ts";
 import { fetchIssueBody } from "./lean/io.ts";
 import {
   assertSpecifyWorktreeOwned,
@@ -122,8 +123,8 @@ export interface DirectVerifyCtx {
   reserveMs: number;
 }
 
-/** One leg's answer: `undefined` passed, `judged` failed the work, `refused` declined to grade. */
-type Leg = { name: string } & (
+/** One leg's answer: `judged` failed the work, `refused` declined to grade. `doubts`: what a pass leaves open. */
+type Leg = { name: string; doubts?: string[] | undefined } & (
   | { kind: "pass" }
   | { kind: "judged"; reason: string }
   | { kind: "refused"; reason: string }
@@ -280,7 +281,7 @@ export async function directVerifyOutcome(
       legs.push(
         passedNothing(roster.passed)
           ? refused("project roster", ROSTER_NO_PASS)
-          : { name: "project roster", kind: "pass" },
+          : { name: "project roster", kind: "pass", doubts: built.skipped },
       );
       // A roster that passed nothing covers nothing, whatever its exit, so `full` is still judged.
       if (passedNothing(roster.passed)) fullSatisfiedBy = undefined;
@@ -340,6 +341,7 @@ export async function directVerifyOutcome(
     }
     if (rerun === undefined || !confirmTierRedFrom(rerun.ran)) {
       trace(`lean/direct: verify.${name} did not repeat at HEAD — treated as a flake`);
+      legs.push({ name: `verify.${name}`, kind: "pass", doubts: [`verify.${name}`] });
       continue;
     }
     const probe = await probeTierAtBase({
@@ -375,7 +377,7 @@ export async function directVerifyOutcome(
       tierRed ??= { name, reason: one.reason };
     }
     // Red at the base too: the mainline authored it. Disclosed by the reason, excused as a verdict.
-    else legs.push({ name: `verify.${name}`, kind: "pass" });
+    else legs.push({ name: `verify.${name}`, kind: "pass", doubts: [`verify.${name}`] });
   }
 
   // The `command` tier, over the same reader the ordinary gate uses and recorded in the same two maps
@@ -387,10 +389,8 @@ export async function directVerifyOutcome(
     left() <= 0
       ? undefined
       : await commandLeg({
-          criteria:
-            found !== undefined
-              ? []
-              : await specCriteriaFor(deps, repoRoot, issue, ctx.run).catch(() => undefined),
+          criteria: await specCriteriaFor(deps, repoRoot, issue, ctx.run).catch(() => undefined),
+          unprepared: found !== undefined,
           template: config.verify.test,
           wt,
           baseSha: ctx.run.baseSha,
@@ -409,6 +409,8 @@ export async function directVerifyOutcome(
   }
 
   const verdict = verdictOf(legs);
+  const at = { wt, baseSha: ctx.run.baseSha, head, config: config as WorkConfig };
+  const ready = await gateReady(deps.exec, at, legs, commands).catch(() => undefined);
   const note = found === undefined ? "" : detectedNote(found.from, verdict, roster);
   return answer({
     verdict,
@@ -423,6 +425,7 @@ export async function directVerifyOutcome(
           newlyFailing: own.slice(0, NEWLY_FAILING_MAX),
           ...(own.length > NEWLY_FAILING_MAX ? { newlyFailingTruncated: true } : {}),
         }),
+    ready,
     ...(tierRed === undefined ? {} : { tierRed }),
     ...(commands === undefined || Object.keys(commands.executed).length === 0
       ? {}

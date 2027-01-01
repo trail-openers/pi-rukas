@@ -12,6 +12,7 @@ import { takenBackCollector } from "./lean-direct-taken-back.ts";
 import type { DirectCtx, DirectVerdict } from "./lean-direct-types.ts";
 import { directVerifyDeps, directVerifyOutcome } from "./lean-direct-verify.ts";
 import type { DirectVerify } from "./lean-direct-verify.ts";
+import { childEndings } from "./lean-ready-facts.ts";
 import { type TicketReviewRecord, reviewDirect } from "./lean-ticket-review.ts";
 /**
  * lean-direct-step — the `direct` step: a first developer child, a finisher, one fold, one telemetry gate.
@@ -186,10 +187,12 @@ export async function runDirectAttempt(
 
   /** The first error a child died of; it is the answer when nothing was kept. */
   let died: Error | undefined;
+  const endings = childEndings();
 
   /** One developer child in the run's own tree. A child that throws died without an answer; what it
    *  left on the tree is still folded. False for a child that died or was cut. */
   async function child(prompt: string, share?: number, bound?: number): Promise<boolean> {
+    endings.start();
     if (killed()) return false;
     const budget = deps.arm(cfg.buildRow, share);
     if (killed()) return false;
@@ -206,8 +209,7 @@ export async function runDirectAttempt(
         },
       );
       rows.push(dispatchUsageRow(result));
-      budget.fired(result);
-      return result.ok && result.stopReason !== "length";
+      return endings.saw(result, budget.fired(result));
     } catch (err) {
       died ??= err as Error;
       traceWarn(
@@ -231,6 +233,7 @@ export async function runDirectAttempt(
     saved = await handOver();
     if (killed()) return fell(DIRECT_FELL_KILLED);
     cut = !(await child(directFinisherPrompt(brief)));
+    endings.finisher();
     if (killed()) return fell(DIRECT_FELL_KILLED);
   } else trace("lean/direct: no finisher — the clock has no room for a second child");
 
@@ -349,6 +352,7 @@ export async function runDirectAttempt(
   if (killed()) return fell(DIRECT_FELL_KILLED);
   // The same for a finisher that emptied the tree or moved the branch off the base.
   if (saved && !attempt.report?.files.length && (await giveBack())) {
+    endings.lost();
     const again = await foldAttempt();
     if (again.report?.files.length) attempt = again;
   }
@@ -484,6 +488,7 @@ export async function runDirectAttempt(
   return {
     kind: "delivered",
     head,
+    childEnded: endings.ended(),
     verify,
     ...(ticketReview === undefined ? {} : { ticketReview }),
     ...takenBack.field(),
