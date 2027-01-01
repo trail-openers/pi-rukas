@@ -41,6 +41,7 @@ export const AUDITED: Record<string, number> = {
   // The direct proof review's one reviewer: the spec (cwd included) is built HERE, at the scratch
   // worktree detached at the reviewed head — never the run's worktree.
   "lean-direct-proof-review.ts": 1, // the proof reviewer — cwd: scratch
+  "lean-direct-proof-weigh.ts": 1, // the readers that weigh a finding — cwd: the same scratch tree
 };
 
 /**

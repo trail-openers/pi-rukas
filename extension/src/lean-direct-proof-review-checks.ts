@@ -67,6 +67,8 @@ export interface ProofVerdict {
   notRun?: true;
   /** The driver would not run it: its path or its command is against the rules. */
   refused?: true;
+  /** Proven, but every reader asked would list it and let the change ship (`lean-direct-proof-weigh.ts`). */
+  listed?: true;
   why: string;
 }
 
