@@ -111,6 +111,7 @@ export async function checkBranchName(
   return undefined;
 }
 
+/** Normalise ref-probe output; detectMainline already returns a bare branch. */
 export function candidateName(output: string): string {
   const ref = output.trim();
   return ref.startsWith("origin/") ? ref.slice(7) : ref;
@@ -227,11 +228,10 @@ interface CandidateResult {
 /** Validate a name, then fetch and verify its commit before accepting it. */
 async function validateCandidate(
   repoRoot: string,
-  output: string,
+  branch: string,
   source: string,
   allowOrigin: boolean,
 ): Promise<CandidateResult> {
-  const branch = candidateName(output);
   const problem = await checkBranchName(repoRoot, branch, allowOrigin);
   if (problem) return { problem: `${problem} (${source})` };
   const fetched = await fetchBase(repoRoot, branch);
@@ -250,15 +250,14 @@ export async function resolvePlanBaseBranch(repoRoot: string): Promise<PlanBaseB
   const failures: string[] = [];
   const attempts = new Map<string, CandidateResult>();
   const tryCandidate = async (
-    output: string,
+    branch: string,
     source: string,
     allowOrigin: boolean,
   ): Promise<CandidateResult | undefined> => {
-    const branch = candidateName(output);
     const key = `${allowOrigin ? "named" : "ambiguous"}:${branch}`;
     let result = attempts.get(key);
     if (!result) {
-      result = await validateCandidate(repoRoot, output, source, allowOrigin);
+      result = await validateCandidate(repoRoot, branch, source, allowOrigin);
       attempts.set(key, result);
     }
     if (result.branch && result.sha) return result;
@@ -274,7 +273,7 @@ export async function resolvePlanBaseBranch(repoRoot: string): Promise<PlanBaseB
   const symbolicName = candidateName(symbolic.stdout);
   if (symbolic.code === 0 && symbolicName) {
     const candidate = await tryCandidate(
-      symbolic.stdout,
+      symbolicName,
       describeGitProbe(symbolic),
       symbolic.stdout.trim().startsWith("origin/"),
     );
@@ -289,7 +288,7 @@ export async function resolvePlanBaseBranch(repoRoot: string): Promise<PlanBaseB
   const abbreviatedName = candidateName(abbreviated.stdout);
   if (abbreviated.code === 0 && abbreviatedName) {
     const candidate = await tryCandidate(
-      abbreviated.stdout,
+      abbreviatedName,
       describeGitProbe(abbreviated),
       abbreviated.stdout.trim().startsWith("origin/"),
     );
@@ -307,6 +306,7 @@ export async function resolvePlanBaseBranch(repoRoot: string): Promise<PlanBaseB
     mainline = { ok: false, reason: bounded(err instanceof Error ? err.message : String(err)) };
   }
   if (mainline.ok) {
+    // Unlike the ref probes, detectMainline has already removed any remote prefix.
     const candidate = await tryCandidate(
       mainline.branch,
       "detectMainline (shared mainline resolver)",
