@@ -219,6 +219,7 @@ export type ForgeExecFn = (
     shell?: string;
     argv?: string[];
     env?: NodeJS.ProcessEnv;
+    cooperativeSignal?: AbortSignal;
   },
 ) => Promise<{ stdout: string; stderr?: string }>;
 

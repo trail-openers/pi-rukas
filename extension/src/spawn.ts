@@ -37,7 +37,8 @@ import { armChildBounds } from "./spawn-budget-arms.ts";
 import { capKillAttribution } from "./spawn-caps.ts";
 import { applyChildBound } from "./spawn-child-bound.ts";
 import { buildSpawnChildEnv } from "./spawn-child-env.ts";
-import { installExitKillSeam, settleChildExit, startExitWait } from "./spawn-exit-await-session.ts";
+import { installExitKillSeam, startExitWait } from "./spawn-exit-await-session.ts";
+import { settleCooperativeChildExit } from "./spawn-exit-await-session.ts";
 import { parentEndStdin } from "./spawn-stdin-close.ts";
 
 import { discoverPackageExtensions, extensionForwardArgs } from "./spawn-extension-forward.ts";
@@ -59,6 +60,7 @@ import { withSpawnSlot } from "./spawn-semaphore.ts";
 // bound (§12 size cap). A child is ended from outside by four owners: these two,
 // the inactivity poll (spawn-inflight.ts), the caps (spawn-caps.ts), the bound.
 import { attachAbortKill, createWallClockBackstop, spawnWallClockMs } from "./spawn-supervision.ts";
+import { attachCooperativeAbort } from "./spawn-supervision.ts";
 import {
   assertLiveSpawnAllowed,
   attachStderrTail,
@@ -395,9 +397,9 @@ async function spawnSpecialistInner(
   // #1863 — nothing supervising this child keeps the event loop alive (bound,
   // caps and inactivity timers are all `unref()`d), so the exit await needs a
   // ref'd handle of its own. That handle: `awaitExitWithin`.
-  const detachAbortKill = attachAbortKill(child, opts.signal, () => {
-    flags.setAborted(true);
-  });
+  const onAbort = () => flags.setAborted(true);
+  const detachAbortKill = attachAbortKill(child, opts.signal, onAbort);
+  const detachCooperativeAbort = attachCooperativeAbort(child, opts.cooperativeSignal, onAbort);
   // #1863 hotfix (v0.14.30) — the grace clock starts AT THE KILL; the observer /
   // seam / wait wiring lives in `spawn-exit-await-session.ts` rather than inline:
   // `spawn.ts` sits at the AGENTS.md §12 size cap, and the point of the fix is
@@ -407,9 +409,9 @@ async function spawnSpecialistInner(
   let exitCode: number | null = null;
   try {
     // #3074 — the settle REAPS the child's process group (SIGTERM then SIGKILL,
-    // awaited) whenever it leads one — the orphan incident was a review that
-    // deleted its scratch dir while the tree it started ran on (settleChildExit).
-    [exitCode] = await settleChildExit(child, exitWait);
+    // awaited) whenever it leads one, except after a cooperative signal stop —
+    // the orphan incident was a review that deleted its scratch dir while the tree it started ran on (settleChildExit).
+    [exitCode] = await settleCooperativeChildExit(child, exitWait, opts.cooperativeSignal);
   } finally {
     stopWallClockBackstop();
     childBound.stop();
@@ -418,6 +420,7 @@ async function spawnSpecialistInner(
     caps.refusalLoopPollFinal?.();
     caps.cleanup();
     detachAbortKill();
+    detachCooperativeAbort();
     stdoutPump.close(); // #1827 — why, at `attachStdoutLinePump`
     // Best-effort cleanup of the temp prompt file; ignore errors.
     fs.rm(tmpDir, { recursive: true, force: true }).catch(() => undefined);

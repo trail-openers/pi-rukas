@@ -6,23 +6,34 @@ export function execAbortError(): Error {
 }
 
 /**
- * Bind a command executor to a run's kill signal. The executor receives the signal so it can kill
- * the process; the race also stops callers whose injected executor does not implement it.
+ * Bind a command executor to a run's kill signal and, optionally, a separate
+ * cooperative signal. The executor receives each through its own channel; the
+ * race also stops callers whose injected executor does not implement them.
  */
-export function execWithSignal(exec: ExecFn, signal: AbortSignal | undefined): ExecFn {
-  if (signal === undefined) return exec;
+export function execWithSignal(
+  exec: ExecFn,
+  signal: AbortSignal | undefined,
+  cooperativeSignal?: AbortSignal,
+): ExecFn {
+  if (signal === undefined && cooperativeSignal === undefined) return exec;
+  const runSignal =
+    signal === undefined
+      ? cooperativeSignal
+      : cooperativeSignal === undefined
+        ? signal
+        : AbortSignal.any([signal, cooperativeSignal]);
   return (cmd, opts) => {
-    if (signal.aborted) return Promise.reject(execAbortError());
+    if (runSignal?.aborted) return Promise.reject(execAbortError());
     return new Promise((resolve, reject) => {
       let done = false;
-      const cleanup = (): void => signal.removeEventListener("abort", onAbort);
+      const cleanup = (): void => runSignal?.removeEventListener("abort", onAbort);
       const onAbort = (): void => {
         if (done) return;
         done = true;
         cleanup();
         reject(execAbortError());
       };
-      signal.addEventListener("abort", onAbort, { once: true });
+      runSignal?.addEventListener("abort", onAbort, { once: true });
       const settle = (callback: () => void): void => {
         if (done) return;
         done = true;
@@ -30,22 +41,28 @@ export function execWithSignal(exec: ExecFn, signal: AbortSignal | undefined): E
         callback();
       };
       try {
-        Promise.resolve(exec(cmd, { ...opts, signal })).then(
+        Promise.resolve(
+          exec(cmd, {
+            ...opts,
+            ...(signal === undefined ? {} : { signal }),
+            ...(cooperativeSignal === undefined ? {} : { cooperativeSignal }),
+          }),
+        ).then(
           (result) =>
             settle(() => {
-              if (signal.aborted) reject(execAbortError());
+              if (runSignal?.aborted) reject(execAbortError());
               else resolve(result);
             }),
           (err: unknown) =>
             settle(() => {
-              if (signal.aborted) reject(execAbortError());
+              if (runSignal?.aborted) reject(execAbortError());
               else reject(err);
             }),
         );
       } catch (err) {
         settle(() => reject(err));
       }
-      if (signal.aborted) onAbort();
+      if (runSignal?.aborted) onAbort();
     });
   };
 }

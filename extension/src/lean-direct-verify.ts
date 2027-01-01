@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { execp } from "./exec.ts";
+import { execp, withCooperativeSignal } from "./exec.ts";
 import { commandLeg } from "./lean-direct-command.ts";
 /**
  * lean-direct-verify — the DIRECT head's own gate, recorded as TELEMETRY and never as a gate.
@@ -464,10 +464,11 @@ function reasonOf(
 }
 
 /** The direct gate's dependencies in production form: the same wiring `verifyDeps()` builds. */
-export function directVerifyDeps(): VerifyDeps {
+export function directVerifyDeps(signal?: AbortSignal): VerifyDeps {
+  const exec = withCooperativeSignal(execp, signal);
   return {
-    exec: (cmd, opts) => execp(cmd, opts ?? {}),
-    loadConfig: (repoRoot, baseSha) => loadWorkConfig(execp, repoRoot, baseSha),
-    fetchIssueBody,
+    exec: (cmd, opts) => exec(cmd, opts ?? {}),
+    loadConfig: (repoRoot, baseSha) => loadWorkConfig(exec, repoRoot, baseSha),
+    fetchIssueBody: (repoRoot, issue) => fetchIssueBody(repoRoot, issue, signal),
   };
 }

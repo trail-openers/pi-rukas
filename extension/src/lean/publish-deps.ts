@@ -9,7 +9,7 @@
  * dependency for a machine that would not answer.
  */
 import { setTimeout as sleep } from "node:timers/promises";
-import { type ExecOpts, execp } from "../exec.ts";
+import { type ExecOpts, execp, withCooperativeSignal } from "../exec.ts";
 import type { Forge } from "../forge-types.ts";
 import { type IssueSpec, type SpecBlockAt, issueSpecOrThrow, specBlockAt } from "../issue-spec.ts";
 import { MAINLINE_PROBE_TIMEOUT_MS, type MainlineExecFn, resolveMainline } from "../mainline.ts";
@@ -168,7 +168,8 @@ export const MAINLINE_PROBE_COMMANDS = [
 ] as const;
 
 /** Production dependencies: the real executor, the real issue read, the real forge. */
-export function publishDeps(headless: boolean): PublishDeps {
+export function publishDeps(headless: boolean, signal?: AbortSignal): PublishDeps {
+  const exec = withCooperativeSignal(execp, signal);
   return {
     // One executor for both shapes: `execp`'s opts type declares every field this step passes.
     //
@@ -178,15 +179,15 @@ export function publishDeps(headless: boolean): PublishDeps {
     // `o?.cwd` is passed through because `netGitEnv` reads the repo's `core.sshCommand` in that directory:
     // with no cwd the lookup is skipped and plain `ssh` is promoted ahead of the config.
     exec: (cmd, o) =>
-      execp(cmd, {
+      exec(cmd, {
         ...(o ?? {}),
         ...(cmd === "git" && o?.env === undefined ? { env: netGitEnv(process.env, o?.cwd) } : {}),
       }),
-    fetchBody: fetchIssueBody,
+    fetchBody: (repoRoot, issue) => fetchIssueBody(repoRoot, issue, signal),
     // `forgeFor` is io.ts's one lookup; `Forge` is structurally assignable to the `Pick`, so no cast.
     // `undefined` is an ANSWER ("this clone has no forge the harness can drive"), and a detection that
     // THREW also comes back undefined — an unresolvable forge is not a step the run can finish either way.
-    forge: forgeFor,
+    forge: (repoRoot) => forgeFor(repoRoot, signal),
     issueSpec: (issue) => issueSpecOrThrow(issue),
     specBlock: specBlockAt(headless),
     sleep: (ms) => sleep(ms),

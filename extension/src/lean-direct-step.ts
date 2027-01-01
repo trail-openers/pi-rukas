@@ -140,9 +140,10 @@ export async function runDirectAttempt(
 ): Promise<DirectVerdict> {
   const rows: DispatchUsageRow[] = [];
   const killed = (): boolean => directKilled(ctx.signal);
+  const jobSignal = ctx.jobSignal ?? (ctx.childSignal === undefined ? ctx.signal : undefined);
   // Handover spans several git commands; bind every direct-step probe to the run's kill signal so
   // an abort cannot leave saveWork() or a later read running in the worktree.
-  const exec = execWithSignal(deps.exec, ctx.signal);
+  const exec = execWithSignal(deps.exec, jobSignal, ctx.childSignal);
   // The fold arm's cause, set once the step's fold has run; `fell()` reads it when called.
   const folded: { cause?: DirectFellCause } = {};
   // What every fold of this visit took back as protected, said on either verdict (#3269).
@@ -195,7 +196,7 @@ export async function runDirectAttempt(
     if (killed()) return false;
     const budget = deps.arm(cfg.buildRow, share);
     if (killed()) return false;
-    const signal = combinedSignal(ctx.signal, budget.opts.signal);
+    const signal = combinedSignal(jobSignal, budget.opts.signal);
     try {
       const result = await deps.dispatch(
         { role: "developer", prompt, cwd: wt },
@@ -203,6 +204,7 @@ export async function runDirectAttempt(
           writeFence: directWriteFence(wt, ctx.repoRoot, ctx.issue),
           ...budget.opts,
           ...(signal === undefined ? {} : { signal }),
+          ...(ctx.childSignal === undefined ? {} : { cooperativeSignal: ctx.childSignal }),
           childBoundMs: tighterBound(budget.opts.childBoundMs, bound),
           extraArgs: ["--no-skills"],
         },
@@ -244,7 +246,7 @@ export async function runDirectAttempt(
   ): Promise<DirectFoldOutcome> {
     if (killed()) return { report: undefined };
     const outcome = await directFold({
-      exec: deps.exec,
+      exec: execWithSignal(deps.exec, jobSignal, ctx.childSignal),
       wt,
       repoRoot: ctx.repoRoot,
       // The DERIVED branch, never the raw record field. See `DirectCtx.run`.
@@ -256,7 +258,7 @@ export async function runDirectAttempt(
       ...(cfg.protectedPaths === undefined ? {} : { protectedPaths: cfg.protectedPaths }),
       nonTestFilesChanged: nonTest,
       ...(recordCause === undefined ? {} : { recordCause }),
-      ...(ctx.signal === undefined ? {} : { signal: ctx.signal }),
+      ...(jobSignal === undefined ? {} : { signal: jobSignal }),
     });
     takenBack.add(outcome.protectedReverted);
     return outcome;
@@ -461,7 +463,8 @@ export async function runDirectAttempt(
       branch: ctx.run.branch,
       ...(deps.issueBody === undefined ? {} : { issueBody: deps.issueBody }),
       spec,
-      ...(ctx.signal === undefined ? {} : { signal: ctx.signal }),
+      ...(jobSignal === undefined ? {} : { signal: jobSignal }),
+      ...(ctx.childSignal === undefined ? {} : { cooperativeSignal: ctx.childSignal }),
       review: async (request) => {
         if (killed()) throw new Error(DIRECT_FELL_KILLED);
         return review(request);

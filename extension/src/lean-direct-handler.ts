@@ -21,7 +21,7 @@
  * `direct`, because a developer went on the wire. The finisher and the gate-fix child are not billed again
  * (`lean-direct-step.ts`).
  */
-import { execp } from "./exec.ts";
+import { execp, withCooperativeSignal } from "./exec.ts";
 import { DIRECT_FELL_KILLED, combinedSignal, directKilled } from "./lean-direct-cancel.ts";
 import { ciFailure } from "./lean-direct-ci-failure.ts";
 import { buildDirectVerify } from "./lean-direct-fields.ts";
@@ -69,7 +69,7 @@ const MINUTE_MS = 60_000;
  */
 export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Promise<Outcome> {
   const { repoRoot, issue } = ctx;
-  const killed = (): boolean => directKilled(ctx.signal);
+  const killed = (): boolean => directKilled(ctx.runSignal ?? ctx.signal);
   const killedOutcome = (): Outcome => ({ kind: "fell-through", reason: DIRECT_FELL_KILLED });
   if (killed()) return killedOutcome();
   // The branch the run is ON, derived the way every sibling step derives it: `run.branch` is "" on a
@@ -83,7 +83,7 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
   const repair = directRepairVisit(ctx.steps, ctx.stepKey);
   if (repair !== undefined) {
     const { spec, body } = await rereadSpec(
-      () => fetchIssueBody(repoRoot, issue),
+      () => fetchIssueBody(repoRoot, issue, ctx.childSignal),
       ctx.run,
       (m) => new Error(m),
     );
@@ -106,7 +106,7 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
   // the derived one the record holds. An unread body or unusable contract is infrastructure — the
   // same rule `build` applies, for the same reason: building against an unread spec is fiction.
   const { spec, body } = await rereadSpec(
-    () => fetchIssueBody(repoRoot, issue),
+    () => fetchIssueBody(repoRoot, issue, ctx.childSignal),
     ctx.run,
     (m) => new Error(m),
   );
@@ -119,7 +119,9 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
       issue,
       exec: deps.exec,
       now: ctx.now,
-      signal: ctx.signal,
+      signal: ctx.runSignal ?? ctx.signal,
+      jobSignal: ctx.signal,
+      childSignal: ctx.childSignal,
       run: {
         branch,
         baseSha: ctx.run.baseSha,
@@ -248,9 +250,10 @@ export function sharedDeadline(ctx: HandlerCtx, share: number): HandlerCtx {
 
 /** The step's dependencies in production form: the seams the other steps use, wired for this run. */
 export function directDeps(headless: boolean, repoRoot: string, ctx: HandlerCtx): DirectStepDeps {
+  const exec = withCooperativeSignal(execp, ctx.childSignal);
   return {
-    exec: (cmd: string, o?: Parameters<BuildExec>[1]) => execp(cmd, o ?? {}),
-    ensureTree: (o) => ensureSpecifyWorktreeWithProvision(execp, o),
+    exec: (cmd: string, o?: Parameters<BuildExec>[1]) => exec(cmd, o ?? {}),
+    ensureTree: (o) => ensureSpecifyWorktreeWithProvision(exec, o),
     dispatch: (spec: DispatchSpec, o: Parameters<DirectStepDeps["dispatch"]>[1]) =>
       spawnSpecialist(spec, {
         sessionRepoRoot: repoRoot,
@@ -261,7 +264,8 @@ export function directDeps(headless: boolean, repoRoot: string, ctx: HandlerCtx)
         // deadline-derived bound from killing a full grace late — the same arms `build` forwards.
         childBoundMs: o.childBoundMs,
         childBoundGraceMs: o.childBoundGraceMs,
-        signal: combinedSignal(ctx.signal, o.signal),
+        signal: o.signal,
+        cooperativeSignal: combinedSignal(ctx.childSignal, o.cooperativeSignal),
         onProgress: o.onProgress,
         budgetTurns: o.budgetTurns,
         ...(o.stall === undefined ? {} : { stall: o.stall }),
@@ -272,12 +276,12 @@ export function directDeps(headless: boolean, repoRoot: string, ctx: HandlerCtx)
       }),
     buildAttempts: ctx.run.counters.buildAttempts,
     maxBuildAttempts: MAX_BUILD_ATTEMPTS,
-    verifyDeps: directVerifyDeps(),
+    verifyDeps: directVerifyDeps(ctx.childSignal),
     ciFailure: (head) =>
       ciFailure(
         async (cmd) =>
           (
-            await execp(cmd, {
+            await exec(cmd, {
               cwd: repoRoot,
               timeout: 60_000,
               maxBuffer: 64 * 1024 * 1024,
@@ -292,15 +296,18 @@ export function directDeps(headless: boolean, repoRoot: string, ctx: HandlerCtx)
         repoRoot,
         ledgerCwd: specifyWorktreePath(repoRoot, ctx.issue),
         issue: ctx.issue,
-        exec: execp,
+        exec,
         headless,
         ...(request.signal === undefined ? {} : { signal: request.signal }),
+        ...(request.cooperativeSignal === undefined
+          ? {}
+          : { cooperativeSignal: request.cooperativeSignal }),
       }),
     // The config is read ONCE per visit, at the run's base commit: one read arms the child, names
     // the protected globs, quotes the runner and locates the project's tests, so the prompt's rule
     // and the fold's rule cannot disagree about what counts as a test in this project.
     configure: () =>
-      loadWorkConfig(execp, repoRoot, ctx.run.baseSha).then((read) => {
+      loadWorkConfig(exec, repoRoot, ctx.run.baseSha).then((read) => {
         const c = runConfig(ctx.steps, read);
         return {
           buildRow: c.budgets.build,

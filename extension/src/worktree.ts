@@ -58,6 +58,8 @@ export type ExecFn = (
     env?: NodeJS.ProcessEnv;
     /** Cancel the command when the caller's run is killed. */
     signal?: AbortSignal;
+    /** Cooperative cancellation without a process-group kill. */
+    cooperativeSignal?: AbortSignal;
     /** `latin1` returns stdout byte-for-byte (see ExecOpts.stdoutEncoding); the default is utf8. */
     stdoutEncoding?: "utf8" | "latin1";
   },

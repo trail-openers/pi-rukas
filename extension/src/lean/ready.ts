@@ -29,7 +29,7 @@ import { isFullCommitSha } from "../commit-sha.ts";
  * run that brought its own head — the entry check (`lean/adopt.ts`) judged the work, so this
  * judgement reads nothing and answers with the resolved head.
  */
-import { execp } from "../exec.ts";
+import { execp, withCooperativeSignal } from "../exec.ts";
 import type { UnpreparedRun } from "../lean-unprepared.ts";
 import { proveBaseSha, unresolvedMainlineRule } from "./base-proof.ts";
 import { type Budget, type WorkConfig, loadWorkConfig } from "./config.ts";
@@ -105,10 +105,11 @@ export interface ReadyDeps {
 /** Production wiring: the real forge reads, the real config load, the real child. */
 export function readyDeps(headless: boolean, signal?: AbortSignal): ReadyDeps {
   const derive = deriveDeps(headless, signal);
+  const exec = withCooperativeSignal(execp, signal);
   return {
-    fetchBody: fetchIssueBody,
+    fetchBody: (repoRoot, issue) => fetchIssueBody(repoRoot, issue, signal),
     issueTitle: derive.issueTitle,
-    loadConfig: (repoRoot, baseSha) => loadWorkConfig(execp, repoRoot, baseSha),
+    loadConfig: (repoRoot, baseSha) => loadWorkConfig(exec, repoRoot, baseSha),
     dispatch: derive.dispatch,
     ...(derive.signal === undefined ? {} : { signal: derive.signal }),
     ...(derive.arm === undefined ? {} : { arm: derive.arm }),

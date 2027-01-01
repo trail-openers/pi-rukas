@@ -164,6 +164,8 @@ export type AdversarialLoopParams = ReportPolicy & {
    * `test-adversarial-reviewer-bound.ts` asserts.
    */
   signal?: AbortSignal;
+  /** Cooperative headless cancellation for the reviewer and fixer children. */
+  cooperativeSignal?: AbortSignal;
   /**
    * A progress hook composed with (never replacing) the deck / slow-run feed
    * the phase already installs. Set ONLY by lean's review step — it is what

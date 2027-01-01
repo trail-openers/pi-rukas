@@ -27,8 +27,12 @@ export interface DirectCtx {
   };
   /** The run's clock, the deadline's reference. */
   now: () => number;
-  /** The caller's kill signal; no later child or fold may start after it aborts. */
+  /** Either cancellation source, used for handler-level stop checks. */
   signal?: AbortSignal;
+  /** The job kill, retained as a killing signal for child and executor seams. */
+  jobSignal?: AbortSignal;
+  /** The headless signal, used cooperatively by child and executor seams. */
+  childSignal?: AbortSignal;
 }
 
 /** What the step decided; the machine reads `kind`. */

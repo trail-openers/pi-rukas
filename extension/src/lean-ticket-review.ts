@@ -31,6 +31,8 @@ export interface TicketReviewDeliveredOptions {
   review: (request: TicketReviewRequest) => Promise<TicketReviewRoundResult>;
   /** The run's kill signal, forwarded to every reviewer request. */
   signal?: AbortSignal;
+  /** Cooperative headless cancellation, forwarded beside the killing signal. */
+  cooperativeSignal?: AbortSignal;
   diff: () => Promise<string>;
   fix: (prompt: string) => Promise<{ head: string; verify: DirectVerify }>;
   room: () => number;
@@ -104,6 +106,7 @@ export async function reviewDelivered(
         context: contextOf(o, n, first),
         ...(childBoundMs === undefined ? {} : { childBoundMs }),
         ...(o.signal === undefined ? {} : { signal: o.signal }),
+        ...(o.cooperativeSignal === undefined ? {} : { cooperativeSignal: o.cooperativeSignal }),
       });
       rows.push(...(result.rows ?? []));
       const why = whyOf(result.why);
@@ -207,6 +210,7 @@ export interface TicketReviewDirectOptions {
   spec: PiSpec;
   review: TicketReviewDeliveredOptions["review"];
   signal?: AbortSignal;
+  cooperativeSignal?: AbortSignal;
   room: () => number;
   exec: BuildExec;
   wt: string;
@@ -236,6 +240,7 @@ export async function reviewDirect(o: TicketReviewDirectOptions): Promise<{
     criteria: criteriaBlock(o.spec),
     review: o.review,
     ...(o.signal === undefined ? {} : { signal: o.signal }),
+    ...(o.cooperativeSignal === undefined ? {} : { cooperativeSignal: o.cooperativeSignal }),
     room: o.room,
     diff: () =>
       o

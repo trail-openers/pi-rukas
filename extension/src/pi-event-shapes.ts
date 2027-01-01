@@ -144,6 +144,12 @@ export interface SpawnOptions extends WriteFenceOpt {
    */
   signal?: AbortSignal;
   /**
+   * A cooperative cancellation signal. Lean's headless signals use this arm:
+   * Pi receives its RPC abort command and shuts down through the normal channel,
+   * rather than the process-group kill used by `signal`.
+   */
+  cooperativeSignal?: AbortSignal;
+  /**
    * Headless S4 (#1024): give the child its own process group, so an abort
    * reaches its grandchildren (spawn-kill.ts). Interactive spawns leave this
    * unset: the child stays in the terminal's group and Ctrl-C reaches it.

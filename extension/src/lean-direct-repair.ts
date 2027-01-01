@@ -219,7 +219,7 @@ export async function runDirectRepair(
   const branch = specifyBranch(ctx.run.branch, ctx.issue);
   const wt = specifyWorktreePath(ctx.repoRoot, ctx.issue);
   let dispatches: DispatchUsageRow[] = [];
-  const killed = (): boolean => directKilled(ctx.signal);
+  const killed = (): boolean => directKilled(ctx.runSignal ?? ctx.signal);
   const fellKilled = (): Outcome => ({
     kind: "fell-through",
     reason: DIRECT_FELL_KILLED,
@@ -259,6 +259,7 @@ export async function runDirectRepair(
         writeFence: directWriteFence(wt, ctx.repoRoot, ctx.issue),
         ...budget.opts,
         ...(signal === undefined ? {} : { signal }),
+        ...(ctx.childSignal === undefined ? {} : { cooperativeSignal: ctx.childSignal }),
         extraArgs: ["--no-skills"],
       },
     );
@@ -327,7 +328,7 @@ export async function runDirectRepair(
           now: ctx.now,
           reserveMs: directGateReserveMs(ctx.run.deadlineMs, ctx.now()),
         },
-        deps.verifyDeps ?? directVerifyDeps(),
+        deps.verifyDeps ?? directVerifyDeps(ctx.childSignal),
       );
     } catch (err) {
       return {

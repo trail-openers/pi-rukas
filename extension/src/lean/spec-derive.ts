@@ -25,7 +25,7 @@
  * Every outside call is a field of {@link DeriveDeps}, so a case drives
  * the whole boundary with a stubbed reply and no model is contacted.
  */
-import { execp } from "../exec.ts";
+import { execp, withCooperativeSignal } from "../exec.ts";
 import { inert } from "../lean-derive-inert.ts";
 import { replyPublishProblem } from "../lean-derive-publish.ts";
 import {
@@ -208,7 +208,7 @@ export async function deriveSpecForRun(
           deps.dispatch(spec, {
             opts: {
               ...arms.opts,
-              signal: combinedSignal(deps.signal, arms.opts.signal),
+              cooperativeSignal: combinedSignal(deps.signal, arms.opts.cooperativeSignal),
             },
           });
   return deriveSpec({ title, body }, dispatch, {
@@ -241,16 +241,17 @@ export function traceDerive(issue: number, stage: "refused" | "unposted", why: s
 
 /** Production wiring: the real forge read, the real config load, the real child. */
 export function deriveDeps(headless: boolean, signal?: AbortSignal): DeriveDeps {
+  const exec = withCooperativeSignal(execp, signal);
   return {
     signal,
     issueTitle: async (repoRoot, issue) => {
       const { forgeFor } = await import("./io.ts");
-      const forge = await forgeFor(repoRoot);
+      const forge = await forgeFor(repoRoot, signal);
       if (forge === undefined) throw new Error("no forge adapter: cannot read the issue title");
       const viewed = await forge.issueView(issue);
       return typeof viewed.title === "string" ? viewed.title : "";
     },
-    loadConfig: (repoRoot, baseSha) => loadWorkConfig(execp, repoRoot, baseSha),
+    loadConfig: (repoRoot, baseSha) => loadWorkConfig(exec, repoRoot, baseSha),
     dispatch: (spec, arms) =>
       spawnSpecialist(spec, {
         // All three arms, spread whole: dropping one would leave the child unbounded

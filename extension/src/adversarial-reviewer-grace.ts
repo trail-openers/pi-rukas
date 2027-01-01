@@ -22,9 +22,17 @@
 /** #2660 — the step's deadline-derived child-bound grace, ms, beside `childBoundMs`. */
 export interface ReviewerBoundGraceOpt {
   childBoundGraceMs?: number;
+  /** Cooperative headless cancellation, carried beside the reviewer bound. */
+  cooperativeSignal?: AbortSignal;
 }
 
 /** The spread arm for one spawn-options object: empty when the caller has no deadline-derived grace. */
-export function reviewerBoundGrace(graceMs: number | undefined): ReviewerBoundGraceOpt {
-  return graceMs === undefined ? {} : { childBoundGraceMs: graceMs };
+export function reviewerBoundGrace(
+  graceMs: number | undefined,
+  cooperativeSignal?: AbortSignal,
+): ReviewerBoundGraceOpt {
+  return {
+    ...(graceMs === undefined ? {} : { childBoundGraceMs: graceMs }),
+    ...(cooperativeSignal === undefined ? {} : { cooperativeSignal }),
+  };
 }

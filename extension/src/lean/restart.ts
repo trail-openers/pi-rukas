@@ -35,15 +35,17 @@ export function restartRefusalFor(issue: number, state: LeanState): LeanRestartR
  * The restart arm of the `isStale` question, ORed in beside the other stale rules by the caller:
  * `false` without the flag (nothing to say), `true` for a finished record (drop it — the fresh
  * run replaces it on the first `saveRun`), and a {@link LeanRestartRefusal} for a record still
- * in flight. The judgement is the state alone: a run that has not reached a terminal state has no
- * verdict to supersede, stamped or not — a stamp is what a finished run writes at its end, not
- * what makes it finished, and a mid-flight record never has one.
+ * in flight. A terminal snapshot alone is not enough when `stopCode` marks an
+ * unfinished signal stop: its open step log must be resumed, not superseded.
  *
  * `startLeanRun` asks it with the record's DERIVED position in place, so one judgement answers
  * both entries: replay the verdict, supersede it, or refuse.
  */
 export function restartSupersedes(run: LeanRun, restart: boolean | undefined): boolean {
   if (restart !== true) return false;
+  // A signal stop has a terminal snapshot for projection only; its open step
+  // log is still unfinished and must be resumed, never discarded.
+  if (run.stopCode !== undefined) throw restartRefusalFor(run.issue, run.state);
   if (isTerminal(run.state)) return true;
   throw restartRefusalFor(run.issue, run.state);
 }

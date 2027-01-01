@@ -209,6 +209,12 @@ export async function adoptPrecheck(
  */
 export function adoptSupersedes(run: LeanRun, head: string | undefined): boolean {
   if (head === undefined || run.adopt === head) return false;
+  if (run.stopCode !== undefined) {
+    throw new LeanAdoptRefusal(
+      "unfinished",
+      `--adopt ${head.slice(0, 12)} needs a finished run, but issue ${String(run.issue)} has an interrupted run still at ${run.state} — resume it without --adopt, or wait for it to end`,
+    );
+  }
   if (isTerminal(run.state)) return true;
   const of = run.adopt === undefined ? "" : ` of ${run.adopt.slice(0, 12)}`;
   throw new LeanAdoptRefusal(

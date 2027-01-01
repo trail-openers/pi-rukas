@@ -49,6 +49,8 @@ export interface ExecOpts {
   killGroup?: boolean;
   /** Cancel the command and its process group when the caller's run is killed. */
   signal?: AbortSignal;
+  /** Cooperatively cancel the direct child without signalling its process group. */
+  cooperativeSignal?: AbortSignal;
   /**
    * How stdout is decoded. The default `utf8` is for text. `latin1` maps every
    * byte to one character, so `Buffer.from(stdout, "latin1")` returns the
@@ -84,13 +86,18 @@ function execGroup(cmd: string, argv: string[] | undefined, opts: ExecOpts): Pro
     // alone on the overflow path let every consumer read a chatty run as a
     // hung one — the checkpoint's typecheck classifier is such a consumer
     // (finding 3), and `isTimedOutKill` is the shared reader.
-    const groupKillError = (message: string, streamOverflowed?: string, aborted = false) =>
+    const groupKillError = (
+      message: string,
+      streamOverflowed?: string,
+      aborted = false,
+      signal: NodeJS.Signals = "SIGKILL",
+    ) =>
       Object.assign(new Error(message), {
         killed: true,
         timedOutKill: !aborted && streamOverflowed === undefined,
         ...(aborted ? { aborted: true } : {}),
         ...(streamOverflowed === undefined ? {} : { overflow: streamOverflowed }),
-        signal: "SIGKILL",
+        signal,
         code: null,
         stdout,
         stderr,
@@ -103,21 +110,45 @@ function execGroup(cmd: string, argv: string[] | undefined, opts: ExecOpts): Pro
         // group already gone
       }
     };
-    let onAbort: (() => void) | undefined;
+    let onKillAbort: (() => void) | undefined;
+    let onCooperativeAbort: (() => void) | undefined;
     const finish = (settle: () => void) => {
       if (done) return;
       done = true;
       if (timer !== undefined) clearTimeout(timer);
-      if (onAbort !== undefined) opts.signal?.removeEventListener("abort", onAbort);
+      if (onKillAbort !== undefined) opts.signal?.removeEventListener("abort", onKillAbort);
+      if (onCooperativeAbort !== undefined)
+        opts.cooperativeSignal?.removeEventListener("abort", onCooperativeAbort);
       settle();
     };
-    onAbort = () => {
-      killGroup();
-      finish(() => reject(groupKillError(`command aborted: ${cmd}`, undefined, true)));
+    const abort = (cooperative: boolean) => {
+      if (cooperative) {
+        try {
+          child.kill("SIGTERM");
+        } catch {
+          // The direct child already exited; no group signal is needed.
+        }
+      } else killGroup();
+      finish(() =>
+        reject(
+          groupKillError(
+            `command aborted: ${cmd}`,
+            undefined,
+            true,
+            cooperative ? "SIGTERM" : "SIGKILL",
+          ),
+        ),
+      );
     };
+    onKillAbort = () => abort(false);
+    onCooperativeAbort = () => abort(true);
     if (opts.signal !== undefined) {
-      if (opts.signal.aborted) onAbort();
-      else opts.signal.addEventListener("abort", onAbort, { once: true });
+      if (opts.signal.aborted) onKillAbort();
+      else opts.signal.addEventListener("abort", onKillAbort, { once: true });
+    }
+    if (opts.cooperativeSignal !== undefined && opts.cooperativeSignal !== opts.signal) {
+      if (opts.cooperativeSignal.aborted) onCooperativeAbort();
+      else opts.cooperativeSignal.addEventListener("abort", onCooperativeAbort, { once: true });
     }
     if (!done && opts.timeout !== undefined) {
       timer = setTimeout(() => {
@@ -161,8 +192,10 @@ function execGroup(cmd: string, argv: string[] | undefined, opts: ExecOpts): Pro
 
 /** The shared executor. The argv form never reaches a shell, so `opts.shell` is not forwarded to it. */
 export function execp(cmd: string, opts: ExecOpts = {}): Promise<ExecResult> {
-  if (opts.signal?.aborted) return Promise.reject(execAbortError());
-  if (opts.killGroup || opts.signal !== undefined) return execGroup(cmd, opts.argv, opts);
+  if (opts.signal?.aborted || opts.cooperativeSignal?.aborted)
+    return Promise.reject(execAbortError());
+  if (opts.killGroup || opts.signal !== undefined || opts.cooperativeSignal !== undefined)
+    return execGroup(cmd, opts.argv, opts);
   const { cwd, timeout, maxBuffer, env, shell } = opts;
   const encoding = opts.stdoutEncoding ?? "utf8";
   if (opts.argv) {
@@ -189,4 +222,20 @@ export function execp(cmd: string, opts: ExecOpts = {}): Promise<ExecResult> {
     return run;
   }
   return execShell(cmd, { cwd, timeout, maxBuffer, env, shell, encoding });
+}
+
+/** Bind cooperative cancellation to an executor without changing its killing-signal behavior. */
+export function withCooperativeSignal(
+  exec: typeof execp,
+  signal: AbortSignal | undefined,
+): typeof execp {
+  if (signal === undefined) return exec;
+  return (cmd, opts = {}) =>
+    exec(cmd, {
+      ...opts,
+      cooperativeSignal:
+        opts.cooperativeSignal === undefined
+          ? signal
+          : AbortSignal.any([signal, opts.cooperativeSignal]),
+    });
 }

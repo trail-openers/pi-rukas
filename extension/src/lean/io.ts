@@ -7,7 +7,7 @@
  * Every call is argv-form, so `gh` and `git` never see a shell string here. An issue title or a provider
  * error message cannot become a word the shell re-parses.
  */
-import { execp } from "../exec.ts";
+import { execp, withCooperativeSignal } from "../exec.ts";
 import type { Forge } from "../forge.ts";
 import { issueSpecOrThrow, withApprovedSpec } from "../issue-spec.ts";
 import type { AttentionOutcome } from "../lean-refusal-fields.ts";
@@ -31,14 +31,21 @@ import { oneLine } from "./text-fence.ts";
  * Exported because `publish` asks for the same adapter in a narrower shape (`PublishForge` is a `Pick` of
  * `Forge`), and a second lookup here would be a second detection path with its own failure modes.
  */
-export async function forgeFor(repoRoot: string): Promise<Forge | undefined> {
-  return resolveCycleForge(repoRoot, { traceLabel: "lean" });
+export async function forgeFor(repoRoot: string, signal?: AbortSignal): Promise<Forge | undefined> {
+  return resolveCycleForge(repoRoot, {
+    execFn: withCooperativeSignal(execp, signal),
+    traceLabel: "lean",
+  });
 }
 
 /** The body every step reads: the approved text and spec when a host handed them (`issue-spec.ts`). */
-export async function fetchIssueBody(repoRoot: string, issue: number): Promise<string> {
+export async function fetchIssueBody(
+  repoRoot: string,
+  issue: number,
+  signal?: AbortSignal,
+): Promise<string> {
   const s = await issueSpecOrThrow(issue);
-  const body = s?.approved?.body ?? (await fetchLiveIssueBody(repoRoot, issue));
+  const body = s?.approved?.body ?? (await fetchLiveIssueBody(repoRoot, issue, signal));
   return s === undefined ? body : withApprovedSpec(body, s);
 }
 
@@ -55,12 +62,16 @@ export async function fetchIssueBody(repoRoot: string, issue: number): Promise<s
  * returns body plus our own marked comment(s), so a spec split across two writes
  * reads exactly as one written whole.
  */
-async function fetchLiveIssueBody(repoRoot: string, issue: number): Promise<string> {
-  const forge = await forgeFor(repoRoot);
+async function fetchLiveIssueBody(
+  repoRoot: string,
+  issue: number,
+  signal?: AbortSignal,
+): Promise<string> {
+  const forge = await forgeFor(repoRoot, signal);
   if (forge) {
     return forge.issueText(issue);
   }
-  const { stdout } = await execp("gh", {
+  const { stdout } = await withCooperativeSignal(execp, signal)("gh", {
     argv: ["issue", "view", String(issue), "--json", "body"],
     cwd: repoRoot,
     timeout: 60_000,

@@ -8,7 +8,7 @@
  */
 import path from "node:path";
 import { spawnDeveloperContinuationChild } from "../developer-session-continuation.ts";
-import { execp } from "../exec.ts";
+import { execp, withCooperativeSignal } from "../exec.ts";
 import { combinedSignal } from "../lean-direct-cancel.ts";
 import { prReadBackField } from "../lean-pr-read-back.ts";
 import { spawnSpecialist } from "../spawn.ts";
@@ -22,10 +22,11 @@ import type { ReviewDeps } from "./review-args.ts";
 
 /** Production dependencies: the real executor, the spawner, the issue and the config reads. */
 export function reviewDeps(headless: boolean, signal?: AbortSignal): ReviewDeps {
+  const exec = withCooperativeSignal(execp, signal);
   return {
     headless,
     readyPr: async (repoRoot, number, listed) => {
-      const f = await forgeFor(repoRoot);
+      const f = await forgeFor(repoRoot, signal);
       if (f === undefined) throw new Error("no forge adapter for this clone");
       // Asked before the first write, as `land` asks it before the merge.
       mustBeFromHere(await f.prView(number));
@@ -39,7 +40,7 @@ export function reviewDeps(headless: boolean, signal?: AbortSignal): ReviewDeps 
       return prReadBackField({ head: pr?.headRefOid, draft: pr?.isDraft }).prReadBack;
     },
     exec: (cmd, o) =>
-      execp(cmd, {
+      exec(cmd, {
         ...(o ?? {}),
         ...(cmd === "git" && o?.env === undefined ? { env: netGitEnv(process.env, o?.cwd) } : {}),
       }),
@@ -60,15 +61,16 @@ export function reviewDeps(headless: boolean, signal?: AbortSignal): ReviewDeps 
         // necessity) falls under the repeated-message bound. A worker child of the same step
         // never carries it.
         ...(o.reviewerSeat === undefined ? {} : { reviewerSeat: o.reviewerSeat }),
-        ...(combinedSignal(signal, o.signal) === undefined
+        ...(o.signal === undefined ? {} : { signal: o.signal }),
+        ...(combinedSignal(signal, o.cooperativeSignal) === undefined
           ? {}
-          : { signal: combinedSignal(signal, o.signal) }),
+          : { cooperativeSignal: combinedSignal(signal, o.cooperativeSignal) }),
         ...(o.onProgress === undefined ? {} : { onProgress: o.onProgress }),
         ...leanChildOpts(headless),
       }),
-    fetchIssueBody,
+    fetchIssueBody: (repoRoot, issue) => fetchIssueBody(repoRoot, issue, signal),
     continueSession: spawnDeveloperContinuationChild,
-    loadConfig: (repoRoot, baseSha) => loadWorkConfig(execp, repoRoot, baseSha),
+    loadConfig: (repoRoot, baseSha) => loadWorkConfig(exec, repoRoot, baseSha),
   };
 }
 

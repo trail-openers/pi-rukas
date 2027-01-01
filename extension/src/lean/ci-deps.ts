@@ -5,7 +5,7 @@
  * this file is the wiring to the forge CLI and the project's verify tier. A test
  * injects a recorder here and stays offline.
  */
-import { execp } from "../exec.ts";
+import { execp, withCooperativeSignal } from "../exec.ts";
 import { mergeEvidenceViewCmd, prChecksCmd, shq } from "../forge-commands.ts";
 import type { Forge } from "../forge-types.ts";
 import { type WorkConfig, loadWorkConfig } from "./config.ts";
@@ -75,13 +75,14 @@ function realSleep(ms: number): Promise<void> {
 }
 
 /** Production dependencies: the real executor, config read, timer and clock. */
-export function ciDeps(): CiDeps {
+export function ciDeps(signal?: AbortSignal): CiDeps {
+  const exec = withCooperativeSignal(execp, signal);
   return {
-    exec: (cmd, opts) => execp(cmd, opts ?? {}),
-    loadConfig: (repoRoot, baseSha) => loadWorkConfig(execp, repoRoot, baseSha),
+    exec: (cmd, opts) => exec(cmd, opts ?? {}),
+    loadConfig: (repoRoot, baseSha) => loadWorkConfig(exec, repoRoot, baseSha),
     sleep: realSleep,
     now: Date.now,
-    forge: forgeFor,
+    forge: (repoRoot) => forgeFor(repoRoot, signal),
   };
 }
 

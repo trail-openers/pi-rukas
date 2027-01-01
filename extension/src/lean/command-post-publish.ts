@@ -37,8 +37,8 @@ export function ciLandHandlers(
 ): Pick<LeanHandlers, "ci" | "land"> {
   void primeMergeSubject(repoRoot, issue).catch(() => undefined);
   return {
-    ci: (ctx: HandlerCtx) => ciOutcome(ctx, ciDeps()),
-    land: (ctx: HandlerCtx) => landOutcome(ctx, landDeps(headless, signal)),
+    ci: (ctx: HandlerCtx) => ciOutcome(ctx, ciDeps(ctx.childSignal ?? signal)),
+    land: (ctx: HandlerCtx) => landOutcome(ctx, landDeps(headless, ctx.childSignal ?? signal)),
   };
 }
 
@@ -46,6 +46,12 @@ export function ciLandHandlers(
  * Same for `publish`, so the whole post-specify spine is assembled in one place
  * and `command.ts` keeps only the steps whose deps builders it owns.
  */
-export function publishHandler(headless: boolean): Pick<LeanHandlers, "publish"> {
-  return { publish: (ctx: HandlerCtx) => publishOutcome(ctx, publishDeps(headless)) };
+export function publishHandler(
+  headless: boolean,
+  signal?: AbortSignal,
+): Pick<LeanHandlers, "publish"> {
+  return {
+    publish: (ctx: HandlerCtx) =>
+      publishOutcome(ctx, publishDeps(headless, ctx.childSignal ?? signal)),
+  };
 }

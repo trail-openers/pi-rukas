@@ -107,6 +107,8 @@ export async function runLensReview(opts: {
   /** #859 — head ref for the tool-computed diff (with base). */
   head?: string;
   signal?: AbortSignal;
+  /** Cooperative headless cancellation for each lens child. */
+  cooperativeSignal?: AbortSignal;
   processGroup?: boolean;
   /** #1666 — a headless /work cycle's lens children run under trust. */
   workCycleTrust?: boolean;
@@ -356,7 +358,7 @@ export async function runLensReview(opts: {
   // in-loop signal check inside runLensChild still governs children that
   // were already spawned before an abort arrives mid-fan-out; the normal
   // fan-out path clears its batch via `clearBatchEntry(batchKey)` below.
-  if (opts.signal?.aborted) {
+  if (opts.signal?.aborted || opts.cooperativeSignal?.aborted) {
     const blockRows = blockedRowsForRoster(roster, "aborted before start");
     return finishWith(blockedReviewSummary(runId, roster, blockRows, threshold));
   }

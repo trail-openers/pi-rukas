@@ -42,6 +42,8 @@ export type NetExec = (
     env?: NodeJS.ProcessEnv;
     /** Run in its own process group and kill the group on timeout (exec.ts). */
     killGroup?: boolean;
+    /** Cooperative cancellation without a process-group kill. */
+    cooperativeSignal?: AbortSignal;
   },
 ) => Promise<{ stdout: string; stderr?: string }>;
 

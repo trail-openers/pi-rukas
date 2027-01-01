@@ -226,7 +226,8 @@ export async function directProofReview(
             // it under the repeated-message bound (#2943); no other child the step dispatches has it.
             reviewerSeat: true,
             ...arms,
-            signal: combinedSignal(ctx.childSignal, arms.signal),
+            signal: arms.signal,
+            cooperativeSignal: combinedSignal(ctx.childSignal, arms.cooperativeSignal),
           },
         );
       } catch (err) {

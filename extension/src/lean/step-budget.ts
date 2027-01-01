@@ -32,6 +32,8 @@ export interface BudgetFired {
 export interface BudgetOpts {
   childBoundMs?: number;
   signal?: AbortSignal;
+  /** Headless run cancellation, kept separate from the budget's killing signal. */
+  cooperativeSignal?: AbortSignal;
   onProgress?: (s: RunningState) => void;
   budgetTurns?: number;
   /**

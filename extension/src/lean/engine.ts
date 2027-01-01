@@ -17,15 +17,9 @@ import { combinedSignal } from "../lean-direct-cancel.ts";
 import { reportErroredReview } from "../lean-errored-review-report.ts";
 import { handlerErrorReason } from "../lean-handler-error-reason.ts";
 import { runWithSessionRepoRoot } from "../session-repo-root.ts";
-import { trace } from "../trace.ts";
-import {
-  type CycleBudgetMs,
-  cycleDeadlineVerdict,
-  flagBudgetMs,
-  warnTimeoutFlagPrecedence,
-} from "../work-driver-deadline.ts";
-import { deadlineStopsSteps, leanDeadline } from "./deadline.ts";
+import type { CycleBudgetMs } from "../work-driver-deadline.ts";
 import { apply, buildRun, installEndRun, newRunSeedProblem } from "./engine-apply.ts";
+import { driveLoop } from "./engine-drive.ts";
 import { engineFacts } from "./engine-facts.ts";
 import { killCause, settleHandler } from "./engine-kill.ts";
 import { type HandbackHandler, stopAtBoundary } from "./engine-report.ts";
@@ -33,7 +27,7 @@ import { clearStopCode, endRun, ended, stopForSignal, withOutcome } from "./engi
 import { errorOutcome } from "./error-outcome.ts";
 import { refuseLegacyWorkState } from "./legacy-work-state.ts";
 import { acquireLock } from "./lock.ts";
-import { exitCodeFor, hasTransition } from "./machine.ts";
+import { hasTransition } from "./machine.ts";
 import { verifiedPosition } from "./resume.ts";
 import type { SeedFields } from "./run-opts.ts";
 import { progressProblem } from "./state-outcome.ts";
@@ -42,12 +36,9 @@ import {
   type LeanState,
   LeanStateError,
   type Outcome,
-  REPORT_STATES,
   type Step,
   leanStateFile,
   loadRun,
-  newestDecided,
-  nextAttempt,
   saveRun,
   stepKey,
 } from "./state.ts";
@@ -67,9 +58,11 @@ export interface HandlerCtx {
   stepKey: string;
   /** The injected clock. The only way a handler sees time. */
   now: () => number;
-  /** The caller's kill and headless signal combined, so a handler can stop starting work. */
+  /** The caller's job kill, which retains its existing killing behavior. */
   signal?: AbortSignal;
-  /** The headless signal alone, for seams that must not inherit the job kill. */
+  /** Either cancellation source, for handler-level stop checks. */
+  runSignal?: AbortSignal;
+  /** The headless signal alone, for cooperative child and executor seams. */
   childSignal?: AbortSignal;
   /**
    * Save fields the step owns onto its own write-ahead entry before it decides, so a crash
@@ -236,10 +229,25 @@ async function settle(
   };
   const signalled = (): boolean => opts.childSignal?.aborted === true;
   if (signalled()) return stopForSignal(drive, current);
+  let handlerFinished = false;
+  let finishedAtSignal: boolean | undefined;
+  const onSignal = (): void => {
+    finishedAtSignal = handlerFinished;
+  };
+  opts.childSignal?.addEventListener("abort", onSignal, { once: true });
   try {
     const settled = await settleHandler(
       state,
-      handler,
+      async (ctx) => {
+        try {
+          const outcome = await handler(ctx);
+          handlerFinished = true;
+          return outcome;
+        } catch (err) {
+          handlerFinished = true;
+          throw err;
+        }
+      },
       {
         repoRoot: opts.repoRoot,
         issue: opts.issue,
@@ -248,15 +256,16 @@ async function settle(
         steps: run.steps,
         stepKey: key,
         now,
-        signal: combinedSignal(opts.signal, opts.childSignal),
+        signal: opts.signal,
+        runSignal: combinedSignal(opts.signal, opts.childSignal),
         childSignal: opts.childSignal,
         noteProgress,
       },
       opts.signal,
       opts.stepKillGraceMs,
     );
-    if (signalled()) return stopForSignal(drive, current);
     if (settled === "cut") {
+      if (signalled()) return stopForSignal(drive, current);
       // The step never answered. Save the log as it stands — the open entry is what makes a
       // resume re-run this one step and nothing else — and stop the run the way the boundary
       // would have, so a kill cannot leave a run registered as running behind a wedged child.
@@ -273,10 +282,11 @@ async function settle(
     }
     outcome = settled;
   } catch (err) {
-    if (signalled()) return stopForSignal(drive, current);
+    if (signalled() && finishedAtSignal === false) return stopForSignal(drive, current);
     outcome = errorOutcome(state, err);
+  } finally {
+    opts.childSignal?.removeEventListener("abort", onSignal);
   }
-  if (signalled()) return stopForSignal(drive, current);
   // What the step saved before it decided rides its outcome on every arm, a throw included.
   const progress = current.steps.find((s) => s.key === key)?.progress;
   const logged = withOutcome(current, key, { ...progress, ...outcome }, now());
@@ -284,6 +294,24 @@ async function settle(
   // `derivedSpec` is the only copy of a contract that exists on no issue. Keyed on the
   // step's STATE — `key` is `<issue>:<state>:<n>`, so it is never the bare `ready`.
   const withFacts = state === "ready" ? applyReadyFacts(logged, outcome) : logged;
+  const lyingAdoption =
+    outcome.kind === "adopted" && !isFullCommitSha(outcome.adoptedHead ?? "")
+      ? `an adopted verdict must carry adoptedHead, the 40-hex commit the entry check resolved (${JSON.stringify(outcome.adoptedHead)})`
+      : undefined;
+  if (signalled()) {
+    // A handler that finished before the signal owes its outcome: save it and
+    // stop before the next transition. A handler still running at signal time
+    // stays undecided, so the resume reruns exactly that step.
+    if (
+      handlerFinished &&
+      finishedAtSignal !== false &&
+      outcome.kind !== "error" &&
+      hasTransition(state, outcome.kind) &&
+      lyingAdoption === undefined
+    )
+      return stopForSignal(drive, withFacts);
+    return stopForSignal(drive, current);
+  }
   if (outcome.kind === "error") {
     drive.save(withFacts);
     const reason = handlerErrorReason(state, outcome.message);
@@ -308,10 +336,6 @@ async function settle(
       `no transition for ${state} + ${JSON.stringify(outcome.kind)}`,
     );
   }
-  const lyingAdoption =
-    outcome.kind === "adopted" && !isFullCommitSha(outcome.adoptedHead ?? "")
-      ? `an adopted verdict must carry adoptedHead, the 40-hex commit the entry check resolved (${JSON.stringify(outcome.adoptedHead)})`
-      : undefined;
   if (lyingAdoption !== undefined) {
     drive.save(withFacts);
     return endRun(drive, withFacts, "handed-back", lyingAdoption);
@@ -347,7 +371,12 @@ async function runLeanInner(opts: RunLeanOpts): Promise<RunLeanResult> {
   try {
     const file = leanStateFile(opts.repoRoot, opts.issue);
     const found = loadRun(opts.repoRoot, opts.issue);
-    const loaded = found !== undefined && (await opts.isStale?.(found)) ? undefined : found;
+    const stale = found !== undefined && (await opts.isStale?.(found));
+    if (stale === true && found?.stopCode !== undefined)
+      throw new LeanStateError(
+        `${file}: a signal-stopped run is unfinished and cannot be superseded`,
+      );
+    const loaded = stale ? undefined : found;
     // The drive carries the deadline once, so every boundary reads one value.
     const drive: Drive = {
       repoRoot: opts.repoRoot,
@@ -382,116 +411,16 @@ async function runLeanInner(opts: RunLeanOpts): Promise<RunLeanResult> {
         // Otherwise a record could assert its own merge by writing the step that says so.
         return ended(drive, run, "handed-back", landRefusal(run));
     }
-    return await driveLoop(drive, opts, run, now, maxSteps);
+    return await driveLoop(
+      drive,
+      opts,
+      run,
+      now,
+      maxSteps,
+      settle,
+      reportWriters(drive, opts, now),
+    );
   } finally {
     release();
   }
-}
-
-async function driveLoop(
-  drive: Drive,
-  opts: RunLeanOpts,
-  initial: LeanRun,
-  now: () => number,
-  maxSteps: number,
-): Promise<RunLeanResult> {
-  let iterations = 0;
-  // The loop's current position, not the parameter: biome's noParameterAssign forbids reassigning.
-  let run = initial;
-
-  while (run.result === undefined && run.stopCode === undefined) {
-    if (opts.childSignal?.aborted === true) {
-      run = stopForSignal(drive, run);
-      break;
-    }
-    if (++iterations > maxSteps) {
-      run = endRun(drive, run, "handed-back", `step cap ${maxSteps} reached at ${run.state}`);
-      break;
-    }
-    const state = run.state;
-    // Resolved BEFORE the handler test below so a run the clock stops says so in its own words
-    // rather than in `no handler for state …`. ONE clock reading per resolve: the arm and the
-    // line that quotes the arms are both struck from it, so a line can never name an arm the
-    // run did not arm.
-    const at = now();
-    const flag = flagBudgetMs(opts.budgetMs);
-    // `drive.deadlineMs` is the arm this run ALREADY holds — a resume, or any boundary after
-    // the first — and a run that holds an arm has no disagreement left to report: R1 keeps the
-    // arm its first round persisted. The verdict is therefore asked only where the run is
-    // still un-armed, and it is the same object the reader answers from, so the line cannot
-    // contradict the record. It carries the run's arm (`resolved`) beside the flag's
-    // (`flagArm`), both struck at the one instant `at`.
-    const armed =
-      drive.deadlineMs === undefined && run.deadlineMs === undefined
-        ? cycleDeadlineVerdict(process.env, undefined, at, flag)
-        : undefined;
-    const deadline = drive.deadlineMs ?? leanDeadline(run.deadlineMs, at, flag);
-    if (deadline !== undefined && deadline !== run.deadlineMs) {
-      run = { ...run, deadlineMs: deadline };
-      drive.save(run);
-      // The disagreement is said HERE, once, where the arm is first persisted — never inside
-      // the pure reader, which every later boundary of the same run also calls.
-      warnTimeoutFlagPrecedence(armed, opts.budgetMs, `work-lean #${opts.issue}`);
-    }
-    const killed = opts.signal?.aborted === true && !REPORT_STATES.includes(state);
-    const timedOut = deadline !== undefined && deadlineStopsSteps(deadline, now(), state);
-    if (timedOut || killed) {
-      // One call decides and performs the whole stop; `stopAtBoundary`'s jsdoc is the contract.
-      // This side of the seam must not start WORK here: `endRun` ends the loop.
-      run = await stopAtBoundary({
-        end: (r, reason) => endRun(drive, r, "handed-back", reason),
-        request: reportWriters(drive, opts, now),
-        run,
-        stoppedAt: state,
-        cause: timedOut ? `cycle deadline ${deadline} reached` : killCause(run, state),
-        reportCause: timedOut ? "cycle deadline reached" : "job killed",
-        now,
-      });
-      break;
-    }
-    if (!opts.handlers[state]) {
-      // Every state the table routes through has a handler, so this is a state nobody built.
-      run = endRun(drive, run, "handed-back", `no handler for state ${state}`);
-      break;
-    }
-
-    const pending = run.steps.find((s) => s.state === state && s.outcome === undefined);
-    if (pending) {
-      // Crash mid-step: same key, same startedAt, so the re-run is visibly the same step.
-      run = await settle(drive, opts, run, pending.key, state, now);
-      continue;
-    }
-
-    // No "already decided, apply it" branch: the position the loop drives from is DERIVED by
-    // folding the log, which consumes one entry per visit.
-    run = await startStep(drive, opts, run, state, now);
-  }
-
-  return {
-    run,
-    code: run.result?.code ?? run.stopCode ?? exitCodeFor(run.state),
-    state: run.state,
-  };
-}
-
-/** Write one step ahead and run it: the half of the loop's body that touches the record. */
-async function startStep(
-  drive: Drive,
-  opts: RunLeanOpts,
-  run: LeanRun,
-  state: LeanState,
-  now: () => number,
-): Promise<LeanRun> {
-  const key = stepKey(opts.issue, state, nextAttempt(run, state));
-  // Write-ahead BEFORE the handler runs: a process that dies here leaves a step with no outcome,
-  // which is the "re-run this one" signal.
-  const started = { ...run, steps: [...run.steps, { key, state, startedAt: now() }] };
-  drive.save(started);
-  // A line at each boundary: a step can sit inside one model call for twenty minutes. Stderr,
-  // because stdout is the JSON stream in `-p` mode.
-  trace(`lean #${opts.issue} ${key} start`);
-  const done = await settle(drive, opts, started, key, state, now);
-  const verdict = newestDecided(done.steps, state)?.outcome?.kind ?? "undecided";
-  trace(`lean #${opts.issue} ${key} end: ${verdict}`);
-  return done;
 }

@@ -238,10 +238,10 @@ export async function runAdversarialLoop(
   // Whether THIS loop may swallow a failed re-read — decided where the
   // substitution above decides, from the one fact that settles it (#1634).
   const rereadIsLoopOwn = getDiff !== params.getDiff;
-
   const runPhase = makeRunPhase({
     runId,
     signal,
+    cooperativeSignal: params.cooperativeSignal,
     orchestratorJobId,
     sessionRepoRoot: params.sessionRepoRoot,
     // An absent optional stays absent rather than becoming `undefined`, so the
@@ -263,7 +263,7 @@ export async function runAdversarialLoop(
 
   const firstRound = params.reportRound ?? 1;
   for (let round = firstRound; round <= MAX_ROUNDS; round++) {
-    if (signal.aborted) break;
+    if (signal.aborted || params.cooperativeSignal?.aborted) break;
     if (round > firstRound && getDiff) {
       // One attempt per round, deliberately: a diff read is deterministic, so a
       // second try says the same thing (#1634's park skips the retry ladders for
@@ -311,7 +311,7 @@ export async function runAdversarialLoop(
     reviewerKillCause = undefined;
     // The loop's OWN abort ends the pass; the step's BUDGET abort is refused in
     // `makeRunPhase`, whose cause the `rejected` tail below cannot carry.
-    if (signal.aborted) break;
+    if (signal.aborted || params.cooperativeSignal?.aborted) break;
     const adv = await runPhaseWithInfraRetry(
       "adversarial-developer",
       `round${round}-review`,

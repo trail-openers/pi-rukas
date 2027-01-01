@@ -29,6 +29,8 @@ export interface TicketReviewRequest {
   childBoundMs?: number;
   /** The run's kill signal; no reviewer or retry may start after it aborts. */
   signal?: AbortSignal;
+  /** Cooperative headless cancellation for reviewer children and scratch commands. */
+  cooperativeSignal?: AbortSignal;
 }
 
 export interface TicketReviewRoundResult {
@@ -148,6 +150,7 @@ async function adversarialReviewer(
           reviewCriteria: o.criteria === "" ? undefined : reviewData(o.criteria),
           context: o.context,
           processGroup: true,
+          cooperativeSignal: o.cooperativeSignal,
           workCycleTrust: leanChildOpts(o.headless).workCycleTrust,
           ...(childBoundMs === undefined ? {} : { childBoundMs }),
         },
@@ -223,6 +226,7 @@ async function lensReviewer(
         workCycleTrust: leanChildOpts(o.headless).workCycleTrust,
         ...(childBoundMs === undefined ? {} : { childBoundMs }),
         ...(o.signal === undefined ? {} : { signal: o.signal }),
+        ...(o.cooperativeSignal === undefined ? {} : { cooperativeSignal: o.cooperativeSignal }),
         identityHead: o.head,
         overrideCap: admission.overrideCap,
         ledgerKey: admission.key,
@@ -289,7 +293,7 @@ export async function runTicketReviewRound(
   );
   const deadlineMs = o.childBoundMs === undefined ? undefined : started + o.childBoundMs;
   if (o.signal?.aborted) return { complete: false, why: "ticket review killed", rows: [] };
-  const exec = execWithSignal(o.exec, o.signal);
+  const exec = execWithSignal(o.exec, o.signal, o.cooperativeSignal);
   try {
     const opened = await Promise.all([
       openScratch({ exec }, o.repoRoot, adversarialScratch, o.head).catch(() => false),

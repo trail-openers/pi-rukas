@@ -166,7 +166,7 @@ export function phase1Handlers(
   Object.assign(
     handlers,
     ciLandHandlers(repoRoot, issue, headless, runSignal),
-    publishHandler(headless),
+    publishHandler(headless, runSignal),
   );
   handlers.review = (ctx) => certifiedReview(ctx, reviewDeps(headless, runSignal));
   // The two steps that REPORT how the run ended live in `lean/report-handlers.ts`: the only
@@ -264,11 +264,19 @@ export async function runWorkLean(
     // stale rules already drop never reaches the restart judgement. `--adopt` excludes `--restart`
     // and asks the same question of a record that is not of its head (`adoptSupersedes`).
     // `startsFresh` is awaited here: a bare promise is truthy, and ends the chain at its own answer.
-    isStale: async (run) =>
-      bringsSetup(opts, run) ||
-      (await startsFresh(repoRoot, run, () => fetchIssueBody(repoRoot, issue))) ||
-      restartSupersedes(run, restart) ||
-      adoptSupersedes(run, adopt),
+    isStale: async (run) => {
+      if (run.stopCode !== undefined) {
+        restartSupersedes(run, restart);
+        adoptSupersedes(run, adopt);
+        return false;
+      }
+      return (
+        bringsSetup(opts, run) ||
+        (await startsFresh(repoRoot, run, () => fetchIssueBody(repoRoot, issue))) ||
+        restartSupersedes(run, restart) ||
+        adoptSupersedes(run, adopt)
+      );
+    },
   });
   return { summary: summarize(result, issue), result };
 }

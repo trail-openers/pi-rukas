@@ -79,6 +79,15 @@ export function startExitWait(child: ChildProcess, killed: () => boolean): Child
   };
 }
 
+/** Settle a child whose cooperative signal must not trigger a group reap. */
+export function settleCooperativeChildExit(
+  child: ChildProcess,
+  wait: ChildExitWait,
+  signal: AbortSignal | undefined,
+): Promise<[number | null, NodeJS.Signals | null]> {
+  return settleChildExit(child, wait, () => signal?.aborted !== true);
+}
+
 /**
  * End the wait and REAP the child's process group (#3074).
  *
@@ -94,9 +103,11 @@ export function startExitWait(child: ChildProcess, killed: () => boolean): Child
 export async function settleChildExit(
   child: ChildProcess,
   wait: ChildExitWait,
+  reapGroup: boolean | (() => boolean) = true,
 ): Promise<[number | null, NodeJS.Signals | null]> {
   const settled = await wait.promise;
-  if (!isGroupChild(child)) return settled;
+  const shouldReap = typeof reapGroup === "function" ? reapGroup() : reapGroup;
+  if (!shouldReap || !isGroupChild(child)) return settled;
   // #3074 — the reap runs AFTER the wait resolves, and re-probes the group from
   // scratch: a leader that exited on its own left any SIGTERM-ignoring
   // descendant running, and `killProcessTree`'s SIGKILL rides a timer no one

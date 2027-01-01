@@ -373,13 +373,22 @@ export function judgePolicy(
     statFn?: PolicyStatFn;
     processGroup?: boolean;
     signal?: AbortSignal;
+    /** Cooperative run cancellation, separate from the judge's killing bound. */
+    cooperativeSignal?: AbortSignal;
     /** #1666 — the judge child of a headless /work cycle runs under trust. */
     workCycleTrust?: boolean;
     /** Parent session clone used for forge_read slugs, distinct from the review cwd. */
     sessionRepoRoot?: string;
   } = {},
 ): PolicyJudgeFn {
-  const { statFn, processGroup = false, signal, workCycleTrust, sessionRepoRoot } = opts;
+  const {
+    statFn,
+    processGroup = false,
+    signal,
+    cooperativeSignal,
+    workCycleTrust,
+    sessionRepoRoot,
+  } = opts;
   const parentSessionRepoRoot = sessionRepoRoot ?? currentSessionRepoRoot();
   const extraArgs = ["--no-skills", "--extension", POLICY_REPORTER_PATH];
   const reporterPath = reporterPathFromArgs(extraArgs);
@@ -401,6 +410,7 @@ export function judgePolicy(
         timeoutMs: POLICY_JUDGE_TIMEOUT_MS,
         processGroup,
         signal: killSignal,
+        cooperativeSignal,
         workCycleTrust,
       },
     );

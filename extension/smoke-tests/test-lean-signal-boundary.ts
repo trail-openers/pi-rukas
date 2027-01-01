@@ -2,8 +2,10 @@
 /** Signal stops are resumable step boundaries, not terminal verdicts. */
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { adoptSupersedes, LeanAdoptRefusal } from "../src/lean/adopt.ts";
 import { runLean, type LeanHandlers } from "../src/lean/engine.ts";
-import { createRun, leanStateFile, loadRun } from "../src/lean/state.ts";
+import { LeanRestartRefusal, restartSupersedes } from "../src/lean/restart.ts";
+import { createRun, LeanStateError, leanStateFile, loadRun } from "../src/lean/state.ts";
 import { FIXTURE_BASE_SHA, makeAssert, tempDir } from "./lib/lean-engine-fixtures.ts";
 
 const { assert, failures } = makeAssert();
@@ -95,6 +97,70 @@ const seed = {
 {
   const { dir, cleanup } = tempDir();
   try {
+    const child = new AbortController();
+    let resolveDirect!: (outcome: { kind: "fell-through" }) => void;
+    const directPromise = new Promise<{ kind: "fell-through" }>((resolve) => {
+      resolveDirect = resolve;
+    });
+    let markStarted!: () => void;
+    const directStarted = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
+    let directCalls = 0;
+    const firstPromise = runLean({
+      repoRoot: dir,
+      issue: 2839,
+      childSignal: child.signal,
+      seed,
+      handlers: {
+        ready: async () => ({ kind: "ok" }),
+        direct: () => {
+          directCalls++;
+          markStarted();
+          return directPromise;
+        },
+        handback: async () => ({ kind: "done" }),
+      },
+    });
+    await directStarted;
+    // The engine's await reaction is registered before this one. Resolving the
+    // handler therefore marks it finished before the signal reaches settle().
+    void directPromise.then(() => child.abort("signal"));
+    resolveDirect({ kind: "fell-through" });
+    const first = await firstPromise;
+    const stopped = loadRun(dir, 2839);
+    assert(first.code === 21, "a completed step still stops with 21");
+    assert(
+      stopped?.steps.find((s) => s.state === "direct")?.outcome?.kind === "fell-through",
+      "a handler that finished before the signal keeps its outcome",
+    );
+    assert(stopped?.result === undefined, "the completed step is not stamped as a terminal result");
+    let resumedDirectCalls = 0;
+    const second = await runLean({
+      repoRoot: dir,
+      issue: 2839,
+      seed,
+      handlers: {
+        ready: async () => {
+          throw new Error("ready must not replay");
+        },
+        direct: async () => {
+          resumedDirectCalls++;
+          return { kind: "fell-through" };
+        },
+        handback: async () => ({ kind: "done" }),
+      },
+    });
+    assert(second.code === 10, "the rerun derives the next state from the saved outcome");
+    assert(directCalls === 1 && resumedDirectCalls === 0, "the completed step is not run again");
+  } finally {
+    cleanup();
+  }
+}
+
+{
+  const { dir, cleanup } = tempDir();
+  try {
     const file = leanStateFile(dir, 2839);
     mkdirSync(path.dirname(file), { recursive: true });
     const valid = {
@@ -127,6 +193,70 @@ const seed = {
       }
       assert(thrown instanceof Error, `the loader rejects ${label}`);
     }
+  } finally {
+    cleanup();
+  }
+}
+
+{
+  const stopped = {
+    ...createRun({
+      issue: 2839,
+      version: "test",
+      models: {},
+      baseSha: FIXTURE_BASE_SHA,
+      branch: "feature/issue-2839",
+    }),
+    state: "handed-back" as const,
+    stopCode: 21,
+  };
+  let restartRefused = false;
+  try {
+    restartSupersedes(stopped, true);
+  } catch (err) {
+    restartRefused = err instanceof LeanRestartRefusal;
+  }
+  assert(restartRefused, "--restart refuses an unfinished signal stop");
+  let adoptRefused = false;
+  try {
+    adoptSupersedes({ ...stopped, adopt: "a".repeat(40) }, "b".repeat(40));
+  } catch (err) {
+    adoptRefused = err instanceof LeanAdoptRefusal;
+  }
+  assert(adoptRefused, "--adopt refuses a different head for an unfinished signal stop");
+}
+
+{
+  const { dir, cleanup } = tempDir();
+  try {
+    const file = leanStateFile(dir, 2839);
+    mkdirSync(path.dirname(file), { recursive: true });
+    const stopped = {
+      ...createRun({
+        issue: 2839,
+        version: "test",
+        models: {},
+        baseSha: FIXTURE_BASE_SHA,
+        branch: "feature/issue-2839",
+      }),
+      state: "handed-back" as const,
+      stopCode: 21,
+    };
+    writeFileSync(file, JSON.stringify(stopped), "utf8");
+    let refused = false;
+    try {
+      await runLean({
+        repoRoot: dir,
+        issue: 2839,
+        handlers: {},
+        seed,
+        isStale: async () => true,
+      });
+    } catch (err) {
+      refused = err instanceof LeanStateError;
+    }
+    assert(refused, "a stale callback cannot discard a signal-stopped record");
+    assert(loadRun(dir, 2839)?.stopCode === 21, "the signal-stopped record survives the refusal");
   } finally {
     cleanup();
   }

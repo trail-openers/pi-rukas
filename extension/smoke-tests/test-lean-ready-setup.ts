@@ -42,7 +42,10 @@ async function drive(
   body: () => Promise<string>,
   intake = "derive",
   childSignal?: AbortSignal,
-  onDispatch?: (signal: AbortSignal | undefined) => void,
+  onDispatch?: (
+    signal: AbortSignal | undefined,
+    cooperativeSignal: AbortSignal | undefined,
+  ) => void,
 ) {
   const { dir, cleanup } = tempGitRepo(tag);
   const base = worktreeCommit(
@@ -66,7 +69,7 @@ async function drive(
         issueTitle: async () => "t",
         dispatch: async (_spec, arms) => {
           calls.children++;
-          onDispatch?.(arms.opts.signal);
+          onDispatch?.(arms.opts.signal, arms.opts.cooperativeSignal);
           return NO_BLOCK_REPLY;
         },
         mainlineWhy: async () => undefined,
@@ -166,19 +169,22 @@ for (const [tag, body, state, intake] of [
 {
   const controller = new AbortController();
   let seen: AbortSignal | undefined;
+  let killing: AbortSignal | undefined;
   const driven = await drive(
     "signal",
     USABLE,
     async () => "prose with no block",
     "derive",
     controller.signal,
-    (signal) => {
-      seen = signal;
+    (signal, cooperativeSignal) => {
+      killing = signal;
+      seen = cooperativeSignal;
       controller.abort("signal");
     },
   );
   assert(driven.calls.children === 1, "the derivation child was dispatched once");
-  assert(seen?.aborted === true, "the derivation child receives the run's aborted signal");
+  assert(seen?.aborted === true, "the derivation child receives the run's cooperative abort");
+  assert(killing?.aborted !== true, "the derivation child's killing signal is not the run signal");
   assert(driven.result.code === 21, "the ready signal stops at the step boundary with 21");
 }
 

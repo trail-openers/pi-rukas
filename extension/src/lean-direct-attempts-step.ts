@@ -185,7 +185,8 @@ export async function runAttempts(
   const numbers = Array.from({ length: ATTEMPT_COUNT }, (_, i) => i + 1);
   const cross = tree("cross");
   const rows: DispatchUsageRow[] = [];
-  const exec = execWithSignal(deps.exec, ctx.signal);
+  const jobSignal = ctx.jobSignal ?? (ctx.childSignal === undefined ? ctx.signal : undefined);
+  const exec = execWithSignal(deps.exec, jobSignal, ctx.childSignal);
   // The protected paths the commit's fold took back (#3269), said on either verdict.
   let takenBack: string[] = [];
   const takenBackField = () => (takenBack.length === 0 ? {} : { takenBack });
@@ -235,7 +236,7 @@ export async function runAttempts(
         const fence = directWriteFence(dir, ctx.repoRoot, ctx.issue);
         const budget = deps.arm(cfg.buildRow);
         if (directKilled(ctx.signal)) return none;
-        const signal = combinedSignal(ctx.signal, budget.opts.signal);
+        const signal = combinedSignal(jobSignal, budget.opts.signal);
         const result = await deps
           .dispatch(
             {
@@ -254,6 +255,7 @@ export async function runAttempts(
               writeFence: { ...fence, scratch: `${fence.scratch}-attempt-${String(n)}` },
               ...budget.opts,
               ...(signal === undefined ? {} : { signal }),
+              ...(ctx.childSignal === undefined ? {} : { cooperativeSignal: ctx.childSignal }),
               extraArgs: ["--no-skills"],
             },
           )
@@ -395,8 +397,8 @@ export async function runAttempts(
     }
     if (directKilled(ctx.signal)) return fell(DIRECT_FELL_KILLED, record);
     const fold = await normaliseBuild({
-      exec: deps.exec,
-      ...(ctx.signal === undefined ? {} : { signal: ctx.signal }),
+      exec,
+      ...(jobSignal === undefined ? {} : { signal: jobSignal }),
       wt,
       repoRoot: ctx.repoRoot,
       branch: ctx.run.branch,

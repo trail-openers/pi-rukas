@@ -9,7 +9,7 @@
  * A test injects a recorder into `LandDeps` and the suite never touches a real PR: every `merged` claim came
  * from an evidence read saying `ok` plus a merge read back as `MERGED`.
  */
-import { execp } from "../exec.ts";
+import { execp, withCooperativeSignal } from "../exec.ts";
 import { type LandConfig, landConfig } from "../lean-land-grant.ts";
 import { mergeSubjectFor } from "../lean-merge-subject.ts";
 import type { AuthorRead } from "../merge-author-allowlist.ts";
@@ -80,18 +80,19 @@ export interface LandDeps {
 
 /** Production wiring: the real evidence gatherer and the real adapter. */
 export function landDeps(headless = false, signal?: AbortSignal): LandDeps {
-  const adapter = async (repoRoot: string) => forgeFor(repoRoot);
+  const exec = withCooperativeSignal(execp, signal);
+  const adapter = async (repoRoot: string) => forgeFor(repoRoot, signal);
   return {
     // The forge this seam already resolves for every other operation, named on the evidence read rather than
     // left to the gatherer's last-resort detection: a clone whose remote it cannot read should refuse on its
     // CI verdict, not a forge fault nothing else here would hit. `undefined` falls through to its refusal.
     evidence: async (repoRoot, prNumber) =>
-      gatherMergeEvidence(execp, repoRoot, prNumber, (await adapter(repoRoot))?.forge),
-    wait: (ms) => ciDeps().sleep(ms),
+      gatherMergeEvidence(exec, repoRoot, prNumber, (await adapter(repoRoot))?.forge),
+    wait: (ms) => ciDeps(signal).sleep(ms),
     // `ci`'s own judgement, read afresh with no wait: a check still running is a throw. Only GitHub says
     // BLOCKED, so the GitLab seam is never touched.
     blocked: (ctx, prNumber, head) =>
-      checksRedReason(ciDeps(), ctx, ctx.repoRoot, prNumber, head, 0, false, {} as GlForge),
+      checksRedReason(ciDeps(signal), ctx, ctx.repoRoot, prNumber, head, 0, false, {} as GlForge),
     openPr: async (repoRoot, recorded) => {
       const f = await adapter(repoRoot);
       if (f === undefined || recorded === undefined) return undefined;
@@ -115,18 +116,18 @@ export function landDeps(headless = false, signal?: AbortSignal): LandDeps {
       mustBeFromHere(pr);
       await reusedDraftState(f, pr, true);
     },
-    loadConfig: landConfig,
+    loadConfig: (repoRoot, baseSha) => landConfig(repoRoot, baseSha, signal),
     judge: (repoRoot) =>
       judgePolicy(repoRoot, {
         processGroup: true,
         ...leanChildOpts(headless),
-        ...(signal === undefined ? {} : { signal }),
+        ...(signal === undefined ? {} : { cooperativeSignal: signal }),
       }),
-    changedPaths: (root, branch, head) => mergeDeclaredGateFileChanges(execp, root, branch, head),
+    changedPaths: (root, branch, head) => mergeDeclaredGateFileChanges(exec, root, branch, head),
     // The shared gate on this process's executor: reads the allowlist at the run's base sha, so a run cannot
     // land its own PR by widening the file it is judged by.
     checkAuthor: (repoRoot, baseSha, author) =>
-      heldForMergeAuthor({ exec: execp, cwd: repoRoot, baseSha, author }),
+      heldForMergeAuthor({ exec, cwd: repoRoot, baseSha, author }),
     // From the cache `primeMergeSubject` fills at wiring time. The format is the driver's ONE
     // conventional-subject parser and convention check — the commit-pr path derives its title the same
     // way; a lean merge inventing one would be a second parser disagreeing.

@@ -19,7 +19,7 @@
 import { lstatSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { isFullCommitSha } from "./commit-sha.ts";
-import { execp } from "./exec.ts";
+import { execp, withCooperativeSignal } from "./exec.ts";
 import type { CallerMerge } from "./lean-caller-merge.ts";
 import { inert } from "./lean-derive-inert.ts";
 import { replyPublishProblem } from "./lean-derive-publish.ts";
@@ -60,10 +60,10 @@ async function published(repoRoot: string, text: string): Promise<string> {
   return problem === undefined ? flattenAndClip(inert(text), PROSE_MAX) : `(${problem})`;
 }
 
-async function git(cwd: string, argv: string[]): Promise<string> {
+async function git(cwd: string, argv: string[], signal?: AbortSignal): Promise<string> {
   try {
     const opts = { argv, cwd, timeout: LOCAL_GIT_TIMEOUT_MS, maxBuffer: 1024 * 1024 };
-    return (await execp("git", opts)).stdout;
+    return (await withCooperativeSignal(execp, signal)("git", opts)).stdout;
   } catch (err) {
     // Not git's own words: they name this host's paths.
     const { code } = err as { code?: unknown };
@@ -76,20 +76,25 @@ async function readAtBase(
   repoRoot: string,
   base: string,
   file: string,
+  signal?: AbortSignal,
 ): Promise<{ text: string; link: boolean } | undefined> {
   if (!isFullCommitSha(base)) throw new Error("the run recorded no base commit");
-  const row = await git(repoRoot, ["ls-tree", "-z", "--full-tree", base, "--", file]);
+  const row = await git(repoRoot, ["ls-tree", "-z", "--full-tree", base, "--", file], signal);
   if (row === "") return undefined;
   const [, mode, oid] = /^(\d{6}) blob ([0-9a-f]+)\t/.exec(row) ?? [];
   if (oid === undefined) throw new Error(`${file} is not a file`);
-  return { text: await git(repoRoot, ["cat-file", "blob", oid]), link: mode === "120000" };
+  return { text: await git(repoRoot, ["cat-file", "blob", oid], signal), link: mode === "120000" };
 }
 
 /** `.pi/work.json` at the base, judged by lean's own loader, with "no key" kept apart from `false`. */
-export async function landConfig(repoRoot: string, baseSha: string): Promise<LandConfig> {
-  const raw = await readAtBase(repoRoot, baseSha, WORK_CONFIG_FILE);
+export async function landConfig(
+  repoRoot: string,
+  baseSha: string,
+  signal?: AbortSignal,
+): Promise<LandConfig> {
+  const raw = await readAtBase(repoRoot, baseSha, WORK_CONFIG_FILE, signal);
   if (raw === undefined) return {};
-  const config = await loadWorkConfig(execp, repoRoot, baseSha);
+  const config = await loadWorkConfig(withCooperativeSignal(execp, signal), repoRoot, baseSha);
   const { autoMerge } = JSON.parse(raw.text) as { autoMerge?: unknown };
   if (autoMerge !== undefined && typeof autoMerge !== "boolean")
     throw new Error(`${WORK_CONFIG_FILE} autoMerge must be a boolean`);

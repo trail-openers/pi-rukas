@@ -297,7 +297,7 @@ export async function runLensChild(opts: {
             // holding the round until the 2-h spawn backstop.
             childBoundMs: boundMs,
             // #2660 — the grace the step armed with, beside the bound above.
-            ...reviewerBoundGrace(runOpts.childBoundGraceMs),
+            ...reviewerBoundGrace(runOpts.childBoundGraceMs, runOpts.cooperativeSignal),
             ...lensStall,
             // #2127 — the diff-scaled ADVISORY turn ceiling beside the wall
             // clock, never instead of it: it arms the 50 %/80 % progress steers

@@ -83,6 +83,31 @@ export function spawnWallClockMs(
   return clampToCycleDeadline(timeoutMs ?? spawnBackstopMs() ?? Number.POSITIVE_INFINITY, now);
 }
 
+/** Deliver a cooperative RPC abort without killing the child or its group. */
+export function attachCooperativeAbort(
+  child: ChildProcess,
+  signal: AbortSignal | undefined,
+  onAbort: () => void,
+): () => void {
+  if (!signal) return () => undefined;
+  const abort = () => {
+    onAbort();
+    // Pi's RPC abort is the cooperative path. Leave stdin open: its normal
+    // agent_end/EOF shutdown owns the exit, and no process or group is signalled here.
+    try {
+      child.stdin?.write(`${JSON.stringify({ type: "abort" })}\n`);
+    } catch {
+      // A child that already exited needs no further cancellation.
+    }
+  };
+  if (signal.aborted) {
+    abort();
+    return () => undefined;
+  }
+  signal.addEventListener("abort", abort, { once: true });
+  return () => signal.removeEventListener("abort", abort);
+}
+
 /**
  * Propagate Pi's user-cancel (Esc) signal: kill the child so the tool-execute
  * promise resolves and Pi un-sticks immediately (#1510 sibling of the two timer
