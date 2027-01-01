@@ -5,6 +5,8 @@
  * from a probe that never ran.
  */
 import { baselineExcuse } from "../src/lean/verify-baseline-excuse.ts";
+import { RED_REASON_CLIP } from "../src/lean/verify-deps.ts";
+import { FAILURE_LINE_SCAN_MAX } from "../src/work-driver-verify-failures.ts";
 import { assert, exit } from "./lib/assert-rig.ts";
 import { cleanUp, run } from "./lib/lean-ci-recorder.ts";
 
@@ -12,6 +14,11 @@ const FAIL = "FAIL src/math.test.ts > adds two numbers";
 const OTHER = "FAIL src/other.test.ts > a different check";
 const refusal = (reason: string | undefined): string =>
   /base excuse refused: (.*)$/m.exec(reason ?? "")?.[1] ?? "";
+const REFUSAL_MARKER = "base excuse refused: ";
+// oneLine slices to max and then adds its ellipsis, so the quoted why has one extra character.
+const EXCUSE_WHY_CHARS = 400;
+const LONG_BASE_LINE = `not ok 1 - checkout ${"x".repeat(FAILURE_LINE_SCAN_MAX - 128)} variant\talpha`;
+const LONG_COMMON_LINE = `not ok 2 - checkout ${"z".repeat(FAILURE_LINE_SCAN_MAX - 128)} variant common`;
 
 // ── through `ci`: the reason carries the refusal ──
 {
@@ -81,6 +88,63 @@ const refusal = (reason: string | undefined): string =>
   assert(
     why === "the head printed no failure line the classifier reads",
     `an empty failure set is named (${why})`,
+  );
+}
+
+// ── both refusal-reason bounds, through the recorder ──
+assert(
+  LONG_BASE_LINE.length > 8_000 &&
+    LONG_BASE_LINE.length <= FAILURE_LINE_SCAN_MAX &&
+    LONG_COMMON_LINE.length <= FAILURE_LINE_SCAN_MAX,
+  "(bounded why) the fixtures are about 8 KiB and inside the comparison window",
+);
+{
+  // The long line is on the base only, so the head tier's own reason stays short and this row
+  // isolates the quoted why's one-line and EXCUSE_WHY_CHARS bounds.
+  const r = await run({
+    full: "tier",
+    tierExit: 1,
+    tierStdout: `${FAIL}\n`,
+    baseTierOutput: `${FAIL}\n${LONG_BASE_LINE}\n`,
+  });
+  const reason = r.outcome?.reason ?? "";
+  const at = reason.indexOf(REFUSAL_MARKER);
+  const appended = at < 0 ? "" : reason.slice(at + REFUSAL_MARKER.length);
+  const line = at < 0 ? "" : reason.slice(at);
+  assert(r.outcome?.kind === "red" && at >= 0, "(bounded why) the refusal marker survives");
+  assert(
+    appended.startsWith("the base printed a line the head did not:"),
+    "(bounded why) the refusal quotes the differing base line",
+  );
+  assert(
+    !/[\n\r\t\u2028\u2029\u0085]/.test(appended),
+    "(bounded why) the quoted refusal is one line even when the source contains a control character",
+  );
+  assert(
+    line.length <= REFUSAL_MARKER.length + EXCUSE_WHY_CHARS + 1,
+    `(bounded why) the appended line is at most EXCUSE_WHY_CHARS plus the marker and ellipsis (${String(line.length)} chars)`,
+  );
+}
+{
+  // A chatty head tier already fills RED_REASON_CLIP. The base-only long line then forces the
+  // refusal through the second clip, whose tail must retain the marker inside the exact bound.
+  const many = Array.from({ length: 400 }, (_, i) => `line ${String(i)} of a chatty suite`).join(
+    "\n",
+  );
+  const r = await run({
+    full: "tier",
+    tierExit: 1,
+    tierStdout: `${many}\n${LONG_COMMON_LINE}\nend of the chatty suite\n`,
+    baseTierOutput: `${many}\n${LONG_COMMON_LINE}\n${LONG_BASE_LINE}\nend of the chatty suite\n`,
+  });
+  const reason = r.outcome?.reason ?? "";
+  assert(
+    r.outcome?.kind === "red" && reason.includes(REFUSAL_MARKER),
+    "(bounded composed reason) the refusal marker survives the composed clip",
+  );
+  assert(
+    reason.length === RED_REASON_CLIP,
+    `(bounded composed reason) the persisted reason is exactly RED_REASON_CLIP (${String(reason.length)} chars)`,
   );
 }
 
