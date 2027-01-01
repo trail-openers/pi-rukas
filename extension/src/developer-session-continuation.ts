@@ -61,6 +61,7 @@ import { groupSpawnOpts, killProcessTree, leadsProcessGroup, registerChild } fro
 import { withOperatorConfigGuard } from "./spawn-operator-config.ts";
 import { attachStdinErrorGuard } from "./stdin-guard.ts";
 import { trace, traceWarn } from "./trace.ts";
+import { scrubTranscript } from "./transcript-scrub.ts";
 import type { DispatchUsage } from "./types.ts";
 import { workCycleTrustEnabled } from "./work-cycle-trust.ts";
 import type { WriteFence } from "./write-fence-contract.ts";
@@ -282,6 +283,7 @@ async function runContinuationChild(
   command: string,
   argv: string[],
   args: {
+    transcriptPath: string;
     role: string;
     cwd: string;
     writeFence: WriteFence;
@@ -358,6 +360,7 @@ async function runContinuationChild(
     let done = false;
     let timer: ReturnType<typeof setTimeout>;
     return new Promise<{ timedOut: boolean; spawnError?: string }>((resolve) => {
+      let timedOut = false;
       const finish = (r: { timedOut: boolean; spawnError?: string }): void => {
         if (done) return;
         done = true;
@@ -371,10 +374,13 @@ async function runContinuationChild(
       };
       timer = setTimeout(() => {
         // SIGTERM to the whole group first, exactly as the fixer's bound ends its child.
+        timedOut = true;
         killProcessTree(child);
-        finish({ timedOut: true });
+        // The settle contract resolves only after the child is gone. Waiting for
+        // its exit also puts the transcript scrub after any shutdown writes.
+        if (child.exitCode != null || child.signalCode != null) finish({ timedOut: true });
       }, args.boundMs);
-      child.on("exit", () => finish({ timedOut: false }));
+      child.on("exit", () => finish({ timedOut }));
       // A child that never started emits `error` and NEVER `exit`, so a promise
       // listening only for `exit` would hold the review step for the life of the
       // parent.
@@ -382,7 +388,7 @@ async function runContinuationChild(
         finish({ timedOut: false, spawnError: err.code ?? String(err) }),
       );
     });
-  });
+  }).finally(() => scrubTranscript(args.transcriptPath));
   if (run.spawnError !== undefined) {
     trace(`${CONTINUATION_SOURCE_TAG}: child spawn failed (${run.spawnError})`);
     return { ok: false, reason: "spawn-failed", ...detailFields(run) };

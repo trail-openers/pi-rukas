@@ -74,7 +74,8 @@ export async function scrubTranscript(transcriptPath: string): Promise<void> {
   let handle: FileHandle | undefined;
   let created = false;
   try {
-    handle = await fs.open(temporary, "wx");
+    const mode = (await fs.stat(transcriptPath)).mode & 0o777;
+    handle = await fs.open(temporary, "wx", mode);
     created = true;
     await handle.writeFile(next, "utf8");
     await handle.close();
