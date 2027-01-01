@@ -268,6 +268,7 @@ assert(
   `(READ) each other line is its own row (${why.join(" / ")})`,
 );
 const rows = await judgeParts({} as never, read, {
+  issue: 7,
   repoRoot: root,
   scratch: root,
   head,

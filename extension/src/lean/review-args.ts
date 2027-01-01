@@ -41,11 +41,20 @@ export interface ReviewDeps {
   /** The bodies of the run's PR comments, so a comment the PR already holds is not posted again. */
   readComments?: (repoRoot: string, prNumber: number) => Promise<string[]>;
   /**
-   * Judge the breaks the proof reviewer made of the issue's parts, in the review's scratch tree at the
-   * head: one row each, `held`, `unseen` or `not-judged`. Absent, no break is judged.
+   * Judge the breaks the proof review made of the issue's parts, at the head: one row each, `held`,
+   * `unseen` or `not-judged`. Absent, no break is judged and the review is asked for none. Production
+   * runs the package's tests in a plant tree of the issue's own (`lean-direct-parts-judge.ts`).
    */
   judgeParts?: (
     plants: readonly PartPlant[],
-    at: { repoRoot: string; scratch: string; head: string; stop: () => string | undefined },
+    at: {
+      repoRoot: string;
+      scratch: string;
+      head: string;
+      issue: number;
+      stop: () => string | undefined;
+      /** The ms the review has left before `stop` says stop. */
+      left: () => number;
+    },
   ) => Promise<PartRow[]>;
 }

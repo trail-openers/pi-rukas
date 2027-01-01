@@ -31,6 +31,8 @@ export interface DirectProofClock {
   arm: () => BudgetArms;
   /** `; <the deadline's clause>` once a child ended at the deadline's bound, else `""`. */
   ended: () => string;
+  /** The ms left before `stopped` says stop, from the same two levers; infinite with caps off. */
+  left: () => number;
 }
 
 export function directProofClock(
@@ -49,6 +51,20 @@ export function directProofClock(
     const left = deadlineMs - now;
     if (left > allowance + MIN_DEADLINE_GRACE_MS) return undefined;
     return `review STEP stopped: cycle deadline left ${String(Math.max(0, Math.floor(left / MINUTE_MS)))} min, inside the ${String(Math.round(allowance / MINUTE_MS))} min handoff allowance and the ${String(MIN_DEADLINE_GRACE_MS / 1_000)} s a child needs (used ${String(own.usedMinutes)})`;
+  };
+  const left = (): number => {
+    if (!capsEnabled()) return Number.POSITIVE_INFINITY;
+    const now = ctx.now();
+    let at = now;
+    for (const step of ctx.steps) if (step.state === "review") at = step.startedAt;
+    const own =
+      minutes > 0 ? minutes * MINUTE_MS - Math.max(0, now - at) : Number.POSITIVE_INFINITY;
+    const { deadlineMs } = ctx.run;
+    const room =
+      deadlineMs === undefined
+        ? Number.POSITIVE_INFINITY
+        : deadlineMs - now - handoffAllowanceMs() - MIN_DEADLINE_GRACE_MS;
+    return Math.max(0, Math.min(own, room));
   };
   const arm = (): BudgetArms => {
     const levers = stepDispatchArms(ctx, minutes * MINUTE_MS, "review");
@@ -70,5 +86,5 @@ export function directProofClock(
       },
     };
   };
-  return { stopped, arm, ended: () => ended };
+  return { stopped, arm, ended: () => ended, left };
 }

@@ -20,6 +20,8 @@ export interface PartRow {
   why: string;
   /** The package whose tests judged it. */
   package?: string;
+  /** Held: every test red in both runs with the break, in name order, capped. */
+  reds?: string[];
   /** How many of that package's tests skipped themselves on this host. */
   skipped?: number;
   /** The break and the probe as written, so a person can rule whether a row is right. */
@@ -31,8 +33,15 @@ export interface PartRow {
 const ROWS_MAX = 12;
 const TEXT_MAX = 600;
 const PROBE_MAX = 4_000;
+const REDS_MAX = 20;
 
 const clip = (s: unknown, max = TEXT_MAX): string => (typeof s === "string" ? s.slice(0, max) : "");
+
+/** The twice-red names of a row, as strings, capped in count and in length. */
+const redsOf = (v: unknown): { reds?: string[] } => {
+  const names = Array.isArray(v) ? v.filter((n) => typeof n === "string").slice(0, REDS_MAX) : [];
+  return names.length === 0 ? {} : { reds: names.map((n) => clip(n, 300)) };
+};
 
 /** The record's two fields: the rows, and how many refused rows past the cap are only counted. */
 export interface PartsFields {
@@ -61,6 +70,7 @@ export function directPartsField(
         class: o.class as PartClass,
         why: clip(o.why),
         ...(typeof o.package === "string" ? { package: clip(o.package, 100) } : {}),
+        ...redsOf(o.reds),
         ...(count ? { skipped: o.skipped as number } : {}),
         ...(typeof o.file === "string" ? { file: clip(o.file, 300) } : {}),
         ...(typeof o.probe === "string" ? { probe: clip(o.probe, PROBE_MAX) } : {}),

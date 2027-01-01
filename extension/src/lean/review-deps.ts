@@ -9,6 +9,7 @@
 import path from "node:path";
 import { spawnDeveloperContinuationChild } from "../developer-session-continuation.ts";
 import { execp } from "../exec.ts";
+import { wiredJudge } from "../lean-direct-parts-judge.ts";
 import { prReadBackField } from "../lean-pr-read-back.ts";
 import { spawnSpecialist } from "../spawn.ts";
 import { trace } from "../trace.ts";
@@ -21,7 +22,7 @@ import type { ReviewDeps } from "./review-args.ts";
 
 /** Production dependencies: the real executor, the spawner, the issue and the config reads. */
 export function reviewDeps(headless: boolean): ReviewDeps {
-  return {
+  const deps: ReviewDeps = {
     headless,
     readyPr: async (repoRoot, number, listed) => {
       const f = await forgeFor(repoRoot);
@@ -78,6 +79,9 @@ export function reviewDeps(headless: boolean): ReviewDeps {
     continueSession: spawnDeveloperContinuationChild,
     loadConfig: (repoRoot, baseSha) => loadWorkConfig(execp, repoRoot, baseSha),
   };
+  // The breaks of the issue's parts are judged by the package's own tests, in a plant tree of their
+  // own, with the land switch on only: a shadow run builds nothing for them.
+  return { ...deps, judgeParts: wiredJudge(deps.exec) };
 }
 
 /**

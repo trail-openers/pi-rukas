@@ -213,8 +213,9 @@ export async function trackedAt(
 /**
  * Remove the scratch trees an earlier attempt of this issue's review left — a crash or a kill skips
  * the step's `finally` — named `lean-<issue>-proof-<stamp>` (and `-base`) or this step's
- * `lean-<issue>-ticket-<reviewer>-<stamp>-<round>`, with a stamp older than this step's. A tree an
- * older release registered as a worktree is unregistered first.
+ * `lean-<issue>-ticket-<reviewer>-<stamp>-<round>`, with a stamp older than this step's, and the
+ * issue's plant tree `lean-<issue>-plant`, whose one fixed path carries no stamp. A tree an older
+ * release registered as a worktree is unregistered first.
  */
 export async function sweepScratch(
   deps: ReviewDeps,
@@ -227,6 +228,8 @@ export async function sweepScratch(
   const ticket = new RegExp(
     `^lean-${String(issue)}-ticket-(?:adversarial|lens)-(\\d+)-\\d+(?:\\.main)?$`,
   );
+  // The plant tree has one fixed path per issue and no stamp: whatever is there is an earlier review's.
+  const plant = new RegExp(`^lean-${String(issue)}-plant(?:\\.main)?$`);
   let names: string[];
   try {
     names = readdirSync(parent);
@@ -237,7 +240,7 @@ export async function sweepScratch(
   for (const name of names) {
     const proofMatch = proof.exec(name);
     const ticketMatch = ticket.exec(name);
-    const at = Number(proofMatch?.[1] ?? ticketMatch?.[1]);
+    const at = plant.test(name) ? -1 : Number(proofMatch?.[1] ?? ticketMatch?.[1]);
     if (!Number.isFinite(at) || at >= stamp) continue;
     const dir = path.join(parent, name);
     const tree = dir.replace(/\.main$/, "");

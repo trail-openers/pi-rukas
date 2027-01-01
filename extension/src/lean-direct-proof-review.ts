@@ -139,7 +139,7 @@ export async function directProofReview(
   // Everything every arm reports from, and the three formatters over it, in `arms` — this body decides
   // what the review found; the arms module states it (the reason's clauses, the record, the error route).
   // This route's own stop: the handoff allowance, with no room for steps that do not follow it.
-  const { stopped, arm, ended } = directProofClock(ctx, budgetFor(config, "review"));
+  const { stopped, arm, ended, left } = directProofClock(ctx, budgetFor(config, "review"));
   let stamp = 0;
   const { state, incomplete, tail, cost, numbers, counts } = proofReviewArms(
     newProofReviewState(new ProofEvidence()),
@@ -490,7 +490,7 @@ export async function directProofReview(
       reason: `direct proof review at ${head.slice(0, 12)}, disclose-only${ended()}: ${numbers()}${tail()}`,
       ...counts(),
       ...cost(),
-      ...(await judgedParts(deps, parts, { repoRoot, scratch, head, stop: stopped })),
+      ...(await judgedParts(deps, parts, { repoRoot, scratch, head, issue, stop: stopped, left })),
     };
   } finally {
     tail();

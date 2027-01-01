@@ -247,7 +247,7 @@ async function isTestModule(env: PlantEnv, file: string): Promise<boolean> {
 export async function judgeParts(
   deps: ReviewDeps,
   read: ReadParts,
-  at: { repoRoot: string; scratch: string; head: string; stop: () => string | undefined },
+  at: Parameters<NonNullable<ReviewDeps["judgeParts"]>>[1],
 ): Promise<PartRow[]> {
   if (read.plants.length === 0) return read.rows;
   const unjudged = (why: string): PartRow[] =>
