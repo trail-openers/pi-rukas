@@ -55,6 +55,7 @@ import {
   finalizeDroppedDisclosure,
   neverClaimDisclosureSection,
 } from "./plan-dropped-artifact.ts";
+import { scrubPlanFindings } from "./plan-findings.ts";
 import { loadPlanImages, planImageLinksSection, withPlanImages } from "./plan-images.ts";
 import {
   type InvestigationResult,
@@ -253,7 +254,8 @@ async function runPipelineOn(
           onChildDuration: (row: PlanChildDuration) => opts.childDurations.push(row),
         }),
       );
-  const { duplicateRisk, findings, neverClaimDisclosure } = barrier;
+  const { duplicateRisk, findings: rawFindings, neverClaimDisclosure } = barrier;
+  const findings = scrubPlanFindings(rawFindings, opts.hygiene);
   if (signal?.aborted)
     return cancelledResult(signal, input, "investigate", priorContext, finishTimings());
 

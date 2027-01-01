@@ -197,7 +197,8 @@ export function techContextLine(x: {
 // scan) SURVIVES where the sub-issue prose fallback does not: a file-path regex
 // is narrow and high-precision. Structured reference items take precedence; the
 // scan fires only when an angle made zero reference calls.
-const REF_RE = /\b[\w./-]+\.(?:ts|tsx|js|rs|go|py|md)\b/g;
+// The optional slash is load-bearing: a word boundary cannot start at `/`.
+const REF_RE = /\/?[\w./-]+\.(?:ts|tsx|js|rs|go|py|md)\b/g;
 
 /**
  * #638 deliverable 3 (task-b): the REF_RE prose fallback renders as a TO-BE

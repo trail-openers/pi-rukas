@@ -10,6 +10,7 @@ import { originalReadBack, planOriginal, scrubPlanOriginal } from "../src/plan-o
 import { reviewedDigestOf } from "../src/plan-filing-claim.ts";
 import { renderPlanResult } from "../src/plan-report.ts";
 import { scrubPlanPublicText } from "../src/public-hygiene-normalise.ts";
+import { codebaseMemoryProject } from "../src/reviewer-tree.ts";
 import { withEnv } from "./lib/env-scope.ts";
 import { assert, exit } from "./merge-guard-helpers.ts";
 import {
@@ -20,6 +21,7 @@ import {
   forgeStub,
   installCountingDispatch,
   installForgeStub,
+  installOverflowDispatch,
   installOfflineVipuneStub,
   mutateEntry,
   newPlanCache,
@@ -276,6 +278,27 @@ try {
   assert(
     report.includes("Not filed (by policy)") && !report.includes(home),
     "the plan report renders a policy skip without quoting the path",
+  );
+  await newPlanCache();
+  const clippedHome = path.join(root, "home", "dev", "x".repeat(80));
+  mkdirSync(clippedHome, { recursive: true });
+  const dashedHome = codebaseMemoryProject(clippedHome);
+  installOverflowDispatch(`see ${"x".repeat(300)} ${dashedHome}`, 1);
+  await withEnv(
+    { PI_ENSEMBLE_PLAN_BODY_BYTES: "65536", PI_ENSEMBLE_PUBLIC_HYGIENE: "0" },
+    async () => {
+      const clipped = await run({ descriptor: DESC, type: "bug" }, { homeDir: clippedHome });
+      assert(
+        forgeStub.created.length > 0 || clipped.filingFailure?.reason === "home-path-in-public-text",
+        "the clipped-home fixture reaches filing or the policy refusal",
+      );
+      for (const created of forgeStub.created) {
+        assert(
+          !created.body.includes(dashedHome.slice(0, 40)),
+          "scrubbing precedes item clipping, so no dashed home fragment is filed",
+        );
+      }
+    },
   );
 } finally {
   await teardownPlanCache();

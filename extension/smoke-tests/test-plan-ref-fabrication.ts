@@ -179,6 +179,14 @@ function referencesSection(body: string): string {
     "fallback: the old 'existing pattern or affected surface' label is GONE",
   );
   assert(refs.includes(PROSE_REF_SUFFIX), "fallback: the honest to-be-created suffix is rendered");
+  const absolute = findingsFor("affected-code", "Investigator read /home/dev/src/foo.ts", []);
+  const absoluteRefs = referencesSection(
+    draftSpec("bug", "a tool crashes on a stale verdict", absolute, [], [], [], 0, NO_DIRS, []).body,
+  );
+  assert(
+    absoluteRefs.includes("/home/dev/src/foo.ts"),
+    "fallback: an absolute prose path keeps its leading slash for the later scrub",
+  );
   assert(
     /NOT confirmed to exist/i.test(refs),
     "fallback: the suffix flags the path as NOT confirmed to exist",

@@ -12,6 +12,7 @@
  */
 import type { PlanItemKind } from "./plan-draft.ts";
 import { PLAN_STRAGGLER_EXTENSION_MS, PLAN_STRAGGLER_GRACE_DEFAULT_MS } from "./plan-straggler.ts";
+import { type PlanPublicTextOptions, scrubPlanPublicText } from "./public-hygiene-normalise.ts";
 import type { DispatchResult } from "./types.ts";
 
 /**
@@ -170,6 +171,24 @@ export interface AngleFindings {
    * no consumer can observe.
    */
   delivered?: false;
+}
+
+/** Scrub rendered investigator fields before clipping; failure literals stay intact for preflight checks. */
+export function scrubPlanFindings(
+  findings: readonly AngleFindings[],
+  opts: PlanPublicTextOptions,
+): AngleFindings[] {
+  const clean = (text: string): string => scrubPlanPublicText(text, opts).text;
+  return findings.map((finding) => ({
+    ...finding,
+    name: clean(finding.name),
+    text: clean(finding.text),
+    toolUses: finding.toolUses.map((item) => ({
+      ...item,
+      text: clean(item.text),
+      angle: clean(item.angle),
+    })),
+  }));
 }
 
 /** A barrier-imposed cut after the other investigation angles had settled. */
