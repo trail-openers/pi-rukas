@@ -20,7 +20,7 @@
  *
  * - the SAME role, so the same prompt file, the same model resolution and the same tool roster — and
  *   that role has to be {@link FIXER_ROLE}, which is the only role a lean fix wave dispatches;
- * - the same write fence, so a resumed child cannot write where the fenced one could not;
+ * - the same write fence when the first child had one; an unfenced dispatch stays unfenced;
  * - `cwd` = the tree the first child ran in — a child that resumes the session but starts in the
  *   parent's directory edits a checkout nobody will integrate;
  * - **the run's own permission stamp**, carried in as `workCycleTrust` by the caller that owns the
@@ -129,9 +129,8 @@ export type DeveloperContinuationFn = (args: {
   role: string;
   /** The tree the resumed child starts in: the one the first child worked in. */
   cwd: string;
-  /** The fence the first child ran behind — passed here, not re-derived, so a continuation cannot
-   *  be handed a wider one than the dispatch it resumes. */
-  writeFence: WriteFence;
+  /** The fence the first child ran behind, when it had one; never a wider one. */
+  writeFence?: WriteFence;
   boundMs: number;
   prompt: string;
   /** The run's permission stamp, threaded from the caller that owns the run's mode (see
@@ -192,9 +191,9 @@ async function writeRolePromptFileFor(): Promise<{ dir: string; promptFile: stri
  *
  * The env comes from the same helper the spawn path uses, because this is the same helper role with
  * the same credentials; the strip is asked for with `args.role`, never a literal, so it matches the
- * child rather than the first caller. The fence env is applied HERE rather than left to the caller:
- * a continuation that lost the fence would be the #1655 hole reopened through the one dispatch path
- * that does not go through `spawnSpecialist`. `withOperatorConfigGuard` wraps the window for the
+ * child rather than the first caller. A fence the first child had is applied HERE rather than left
+ * to the caller, so a continuation cannot lose it; an unfenced dispatch remains unfenced.
+ * `withOperatorConfigGuard` wraps the window for the
  * same reason the reattach path wraps its own spawn — this child runs outside `spawnSpecialist`, so
  * it guards its own operator-config window. The two remaining things `spawnSpecialist` owns for a
  * review child — the permission stamp and the process-group kill — are threaded in as arguments
@@ -210,7 +209,7 @@ export async function spawnDeveloperContinuationChild(
     transcriptPath: string;
     role: string;
     cwd: string;
-    writeFence: WriteFence;
+    writeFence?: WriteFence;
     boundMs: number;
     prompt: string;
     /** See `DeveloperContinuationFn.workCycleTrust`. */
@@ -285,7 +284,7 @@ async function runContinuationChild(
   args: {
     role: string;
     cwd: string;
-    writeFence: WriteFence;
+    writeFence?: WriteFence;
     boundMs: number;
     prompt: string;
     workCycleTrust?: boolean;
@@ -294,11 +293,17 @@ async function runContinuationChild(
 ): Promise<ContinuationOutcome> {
   const childEnv = forgeReadChildEnv(process.env, args.role);
 
-  // The fence the first child ran behind, re-applied: the env names the root, the repo and the
-  // scratch the child-guards companion judges every write against.
-  childEnv.PI_ENSEMBLE_WRITE_ROOT = args.writeFence.root;
-  childEnv.PI_ENSEMBLE_WRITE_REPO = args.writeFence.repo;
-  childEnv.PI_ENSEMBLE_WRITE_SCRATCH = args.writeFence.scratch;
+  // Re-apply the first child's fence when it had one; an unfenced dispatch gains no new fence.
+  if (args.writeFence !== undefined) {
+    childEnv.PI_ENSEMBLE_WRITE_ROOT = args.writeFence.root;
+    childEnv.PI_ENSEMBLE_WRITE_REPO = args.writeFence.repo;
+    childEnv.PI_ENSEMBLE_WRITE_SCRATCH = args.writeFence.scratch;
+  } else {
+    // An unfenced original must not inherit a fence from the parent process.
+    Reflect.deleteProperty(childEnv, "PI_ENSEMBLE_WRITE_ROOT");
+    Reflect.deleteProperty(childEnv, "PI_ENSEMBLE_WRITE_REPO");
+    Reflect.deleteProperty(childEnv, "PI_ENSEMBLE_WRITE_SCRATCH");
+  }
   // The kill bound, named in the child's own environment beside the fence. The continuation has no
   // supervisor of its own — no `spawn-child-bound.ts`, no steer, no grace phase — so the value that
   // decides when its group is killed would otherwise exist only inside this closure, invisible to
@@ -324,7 +329,8 @@ async function runContinuationChild(
     Reflect.deleteProperty(childEnv, "PI_ENSEMBLE_PERM_SOCKET");
   }
   scrubGitLocation(childEnv);
-  Object.assign(childEnv, importEnv(args.writeFence.root, childEnv));
+  if (args.writeFence !== undefined)
+    Object.assign(childEnv, importEnv(args.writeFence.root, childEnv));
   // Same non-interactive git pins the spawn path stacks — a continuation child that reached a
   // credential prompt or an editor would wait for a TTY it does not have.
   childEnv.GIT_EDITOR = "true";

@@ -13,6 +13,7 @@ import type { DirectStepDeps } from "./lean-direct-step.ts";
 import { buildDirectTakenBack } from "./lean-direct-taken-back.ts";
 import { directVerifyDeps, directVerifyOutcome } from "./lean-direct-verify.ts";
 import type { DirectVerify } from "./lean-direct-verify.ts";
+import { RequiredOutputTracker } from "./lean-required-outputs.ts";
 import { porcelain } from "./lean/build-git.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
 import type { PiSpec } from "./lean/spec.ts";
@@ -193,6 +194,7 @@ export async function runDirectRepair(
   const branch = specifyBranch(ctx.run.branch, ctx.issue);
   const wt = specifyWorktreePath(ctx.repoRoot, ctx.issue);
   let dispatches: DispatchUsageRow[] = [];
+  const required = new RequiredOutputTracker(ctx.requiredOutputs ?? deps.requiredOutputs);
   const killed = (): boolean => directKilled(ctx.signal);
   const fellKilled = (): Outcome => ({
     kind: "fell-through",
@@ -223,18 +225,26 @@ export async function runDirectRepair(
   const budget = deps.arm(cfg.buildRow);
   if (killed()) return fellKilled();
   const signal = combinedSignal(ctx.signal, budget.opts.signal);
-  const result = await deps.dispatch(
-    { role: "developer", prompt, cwd: wt },
-    {
-      writeFence: directWriteFence(wt, ctx.repoRoot, ctx.issue),
-      ...budget.opts,
-      ...(signal === undefined ? {} : { signal }),
-      extraArgs: ["--no-skills"],
-    },
-  );
+  const brief = required.prepare({ role: "developer", prompt, cwd: wt });
+  let result = await deps.dispatch(brief, {
+    writeFence: directWriteFence(wt, ctx.repoRoot, ctx.issue),
+    ...budget.opts,
+    ...(signal === undefined ? {} : { signal }),
+    extraArgs: ["--no-skills"],
+  });
+  result = await required.inspect(result, brief, wt);
   budget.fired(result);
   dispatches = [dispatchUsageRow(result)];
   if (killed()) return fellKilled();
+  if (required.failedReport)
+    return {
+      kind: "fell-through",
+      reason: required.fellReason,
+      ...(required.missingNames.length === 0
+        ? {}
+        : { missingRequiredOutputs: required.missingNames }),
+      dispatches,
+    };
   const folded = await directFold({
     exec: deps.exec,
     wt,

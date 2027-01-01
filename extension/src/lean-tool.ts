@@ -35,6 +35,7 @@ import { fetchIssueBody } from "./lean/io.ts";
 import { clearStaleLock, judgeLock } from "./lean/lock.ts";
 import { LeanRestartRefusal, restartRefusalFor, restartSupersedes } from "./lean/restart.ts";
 import { verifiedPosition } from "./lean/resume.ts";
+import { type LeanRunOpts, validateRunRequiredOutputs } from "./lean/run-opts.ts";
 import { SPEC_INTAKE_VALUES, type SpecIntake } from "./lean/spec-intake-switch.ts";
 import {
   type LeanRun,
@@ -47,12 +48,13 @@ import {
 import { oneLine } from "./lean/text-fence.ts";
 import { formatIdentity, parseIdentity } from "./process-liveness.ts";
 import { resolveRepoRoot } from "./repo-root.ts";
+import { requiredOutputsParam } from "./required-outputs-schema.ts";
 import { trace } from "./trace.ts";
 
 /** The run seam: `runWorkLean`'s signature, so a test drives the tool without spawning children. */
 export type RunLean = typeof runWorkLean;
 
-export interface LeanToolParams {
+export interface LeanToolParams extends Pick<LeanRunOpts, "requiredOutputs"> {
   issue: number;
   specIntake?: SpecIntake;
   timeoutMinutes?: number;
@@ -76,7 +78,7 @@ export interface LeanStart {
   detail?: string;
 }
 
-/** The argument rules of the headless verb, stated once for the tool's three inputs. */
+/** The argument rules of the headless verb, stated once for the tool's inputs. */
 function argumentProblem(p: LeanToolParams): string | undefined {
   if (!Number.isInteger(p.issue) || p.issue <= 0) return "issue must be a positive integer";
   if (p.specIntake !== undefined && !SPEC_INTAKE_VALUES.includes(p.specIntake))
@@ -86,6 +88,13 @@ function argumentProblem(p: LeanToolParams): string | undefined {
     (!Number.isFinite(p.timeoutMinutes) || p.timeoutMinutes <= 0)
   )
     return "timeoutMinutes needs minutes > 0";
+  if (p.requiredOutputs !== undefined) {
+    try {
+      validateRunRequiredOutputs(p);
+    } catch (err) {
+      return err instanceof Error ? err.message : String(err);
+    }
+  }
   return undefined;
 }
 
@@ -251,6 +260,7 @@ export async function startLeanRun(
     headless,
     ...(p.specIntake === undefined ? {} : { specIntake: p.specIntake }),
     ...(p.timeoutMinutes === undefined ? {} : { timeoutMs: p.timeoutMinutes * MINUTE_MS }),
+    ...(p.requiredOutputs === undefined ? {} : { requiredOutputs: p.requiredOutputs }),
     // A value into THIS run's options, never a `process.env` write: one run's restart must not
     // arm every later run in the same host.
     ...(p.restart === true ? { restart: true } : {}),
@@ -327,6 +337,7 @@ export function registerLeanTool(pi: ExtensionAPI, run: RunLean = runWorkLean): 
             "Supersede a FINISHED run's record and start a fresh attempt, as the operator's /work-lean --restart does. Against a run that has not finished it is refused and starts nothing; call again without it to resume that run.",
         }),
       ),
+      ...requiredOutputsParam,
     }),
     async execute(_id, raw, _signal, _onUpdate, ctx: ExtensionContext) {
       const p = raw as LeanToolParams;

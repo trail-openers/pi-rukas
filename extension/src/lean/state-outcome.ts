@@ -26,7 +26,7 @@ import { refusalFields } from "../lean-refusal-fields.ts";
 import { unpreparedFields } from "../lean-unprepared.ts";
 import { HANDOFF_CHANNELS } from "../work-driver-handoff-channel.ts";
 import { derivedSpecProblem } from "./state-derived-spec.ts";
-import { validatedDispatches } from "./state-dispatches.ts";
+import { validatedDispatches, validatedRequiredOutputNames } from "./state-dispatches.ts";
 import { buildRedRecord } from "./state-outcome-gates.ts";
 import { type PreexistingTierRecord, validatedPreexistingFailures } from "./state-outcome-maps.ts";
 import { RECORD_RULES } from "./state-outcome-records.ts";
@@ -111,6 +111,8 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   // The only steps that may name the channel they reported on.
   channel: REPORTING_STATES,
   dispatches: DISPATCH_STATES,
+  // Only the direct developer step can record its own missing report labels.
+  missingRequiredOutputs: "direct",
   // Only `ready` may record a derived contract: a step that never ran the deriving
   // child has no evidence for a contract no author wrote.
   derivedSpec: "ready",
@@ -169,7 +171,9 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
  * never dispatched records nothing: `[]` would put a key saying "zero children" where the
  * truth is "this step is not one that dispatches".
  */
-function rowsField(rows: DispatchUsageRow[]): { dispatches?: DispatchUsageRow[] } {
+function rowsField(rows: DispatchUsageRow[]): {
+  dispatches?: DispatchUsageRow[];
+} {
   return rows.length === 0 ? {} : { dispatches: rows };
 }
 
@@ -190,6 +194,8 @@ export function outcomeProblem(oc: Record<string, unknown>, state?: LeanState): 
         return `outcome ${field} is only recorded by a ${String(owner)} step, not a ${state} step`;
     }
   }
+  if (oc.kind === "delivered" && oc.missingRequiredOutputs !== undefined)
+    return "outcome missingRequiredOutputs is only carried by a fell-through direct verdict";
   // `next()` calls `.join` on this when it routes a refusal, so a string-valued
   // `failedRules` is a crash waiting in the report path.
   if (
@@ -339,6 +345,11 @@ export function buildOutcome(oc: Record<string, unknown>, state?: LeanState): Ou
     ...(oc.channel === "host" || oc.channel === "forge" ? { channel: oc.channel } : {}),
     ...(typeof oc.report === "string" ? { report: oc.report } : {}),
     ...rowsField(validatedDispatches(oc.dispatches)),
+    ...(oc.missingRequiredOutputs === undefined
+      ? {}
+      : {
+          missingRequiredOutputs: validatedRequiredOutputNames(oc.missingRequiredOutputs),
+        }),
     ...(isDirectHead(oc.directHead) ? { directHead: oc.directHead } : {}),
     // #2929 — the seeded adoption head survives the whitelist the loader runs every record
     // through, beside the kind that owns it (`adopted`, refused without it above).

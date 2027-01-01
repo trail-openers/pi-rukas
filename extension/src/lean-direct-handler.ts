@@ -68,7 +68,10 @@ const MINUTE_MS = 60_000;
 export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Promise<Outcome> {
   const { repoRoot, issue } = ctx;
   const killed = (): boolean => directKilled(ctx.signal);
-  const killedOutcome = (): Outcome => ({ kind: "fell-through", reason: DIRECT_FELL_KILLED });
+  const killedOutcome = (): Outcome => ({
+    kind: "fell-through",
+    reason: DIRECT_FELL_KILLED,
+  });
   if (killed()) return killedOutcome();
   // The branch the run is ON, derived the way every sibling step derives it: `run.branch` is "" on a
   // fresh run, because no step before `direct` fills it.
@@ -118,6 +121,7 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
       exec: deps.exec,
       now: ctx.now,
       signal: ctx.signal,
+      ...(ctx.requiredOutputs === undefined ? {} : { requiredOutputs: ctx.requiredOutputs }),
       run: {
         branch,
         baseSha: ctx.run.baseSha,
@@ -137,6 +141,9 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
       kind: "fell-through",
       reason: DIRECT_FELL_KILLED,
       ...(verdict.dispatches === undefined ? {} : { dispatches: verdict.dispatches }),
+      ...(verdict.missingRequiredOutputs === undefined
+        ? {}
+        : { missingRequiredOutputs: verdict.missingRequiredOutputs }),
     };
   await closeVisit(deps.exec, wt, issue);
   // Children that could not run are the engine's crash to report, with what was spent on them.
@@ -150,7 +157,10 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
     return {
       // The test runner this run does not have.
       ...(notConfigured
-        ? { kind: "no-runner", reason: noRunnerReason(verdict.reason ?? DIRECT_FELL_EMPTY) }
+        ? {
+            kind: "no-runner",
+            reason: noRunnerReason(verdict.reason ?? DIRECT_FELL_EMPTY),
+          }
         : { kind: "fell-through", reason: verdict.reason }),
       // The fold-arm cause, when a fold arm is why — the handback's reader for it lives in
       // `lean-handback-cause.ts`.
@@ -158,6 +168,9 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
       ...takenBack,
       ...(verdict.dispatches === undefined ? {} : { dispatches: verdict.dispatches }),
       ...(verdict.attempts === undefined ? {} : { attempts: verdict.attempts }),
+      ...(verdict.missingRequiredOutputs === undefined
+        ? {}
+        : { missingRequiredOutputs: verdict.missingRequiredOutputs }),
     };
 
   const v = verdict.verify;
@@ -177,6 +190,9 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
     ...(verdict.ticketReview === undefined ? {} : { ticketReview: verdict.ticketReview }),
     ...takenBack,
     ...(verdict.attempts === undefined ? {} : { attempts: verdict.attempts }),
+    ...(verdict.missingRequiredOutputs === undefined
+      ? {}
+      : { missingRequiredOutputs: verdict.missingRequiredOutputs }),
   };
 }
 

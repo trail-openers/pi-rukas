@@ -5,6 +5,12 @@
  * `pi.sendUserMessage(report, { deliverAs: "steer" })`.
  */
 import { formatPlanChildDurationFailure } from "./plan-child-timing.ts";
+import {
+  TRUNCATION_TURN_THRESHOLD,
+  isTruncatedNarration,
+  looksLikeCompletion,
+} from "./report-truncation.ts";
+import { requiredOutputReportLine } from "./required-outputs.ts";
 import { endedAtVerdictStop } from "./spawn-review-bounds.ts";
 import { type DispatchResult, isRateLimit429Msg } from "./types.ts";
 import { classifyFailureCause } from "./work-driver-failure-taxonomy.ts";
@@ -52,7 +58,12 @@ export function fmtTokens(n: number | undefined): string {
  * cost from the token count if needed.
  */
 export function fmtUsage(result: {
-  usage?: { input: number; output: number; cacheRead: number; cacheWrite: number };
+  usage?: {
+    input: number;
+    output: number;
+    cacheRead: number;
+    cacheWrite: number;
+  };
   model?: string;
   provider?: string;
 }): string {
@@ -113,6 +124,17 @@ export function fmtObservedWork(result: DispatchResult): string {
   return ` · ${result.observedToolCalls} tool calls before it died`;
 }
 
+export function dispatchReportDone(result: DispatchResult): boolean {
+  const report = result.requiredOutputs;
+  return (
+    result.ok &&
+    (report === undefined ||
+      (report.status === "complete" &&
+        report.failed.length === 0 &&
+        !report.checks.some((check) => check.verification === "not-verified")))
+  );
+}
+
 export function describeOutcome(result: DispatchResult): {
   status: string;
   bodyPrefix: string | null;
@@ -126,13 +148,19 @@ export function describeOutcome(result: DispatchResult): {
     };
   }
   if (result.killCause === "inactivity") {
-    return { status: "FAILED (self-killed: inactivity watchdog)", bodyPrefix: null };
+    return {
+      status: "FAILED (self-killed: inactivity watchdog)",
+      bodyPrefix: null,
+    };
   }
   // #951 — a distinct headline from the model-silence watchdog: this child
   // had a tool call in flight when it went silent (the tool bound fired), so
   // the operator can tell a silent model from a silent tool.
   if (result.killCause === "tool-inactivity") {
-    return { status: "FAILED (self-killed: tool-inactivity watchdog)", bodyPrefix: null };
+    return {
+      status: "FAILED (self-killed: tool-inactivity watchdog)",
+      bodyPrefix: null,
+    };
   }
   if (result.killCause === "abort") {
     return { status: "FAILED (cancelled: abort signal)", bodyPrefix: null };
@@ -159,7 +187,10 @@ export function describeOutcome(result: DispatchResult): {
     };
   }
   if (result.killCause === "token-budget") {
-    return { status: "FAILED (self-killed: token budget crossed)", bodyPrefix: null };
+    return {
+      status: "FAILED (self-killed: token budget crossed)",
+      bodyPrefix: null,
+    };
   }
   if (result.killCause === "no-progress") {
     return {
@@ -217,7 +248,19 @@ export function describeOutcome(result: DispatchResult): {
         : "Provider request error: (no error message captured from pi-ai)",
     };
   }
-  if (result.ok) {
+  if (result.requiredOutputs?.status === "missing") {
+    return {
+      status: `FAILED (required outputs missing: ${result.requiredOutputs.missing.join(", ")}${result.requiredOutputs.failed.length > 0 ? `; not verified: ${result.requiredOutputs.failed.join(", ")}` : ""})`,
+      bodyPrefix: null,
+    };
+  }
+  if (result.requiredOutputs?.status === "truncated" && !result.killCause && !result.errorStop) {
+    return {
+      status: "FAILED (report cut off before completion)",
+      bodyPrefix: null,
+    };
+  }
+  if (dispatchReportDone(result)) {
     // #1827 round 2 — the clean post-verdict end has a reader: the stop sets
     // no `killCause` (it rides on `reviewStopReason`), so without this branch
     // it would fall through to the plain `finished` headline and an operator
@@ -229,7 +272,10 @@ export function describeOutcome(result: DispatchResult): {
       bodyPrefix: null,
     };
   }
-  return { status: `FAILED (exit ${result.exitCode ?? "?"})`, bodyPrefix: null };
+  return {
+    status: `FAILED (exit ${result.exitCode ?? "?"})`,
+    bodyPrefix: null,
+  };
 }
 
 /**
@@ -246,39 +292,11 @@ export function describeOutcome(result: DispatchResult): {
  * The heuristic is intentionally conservative: a false positive costs one
  * "verify on disk" line, a false negative reproduces the failure.
  */
-export const TRUNCATION_TURN_THRESHOLD = 80;
-
-// The completion shapes a healthy subagent's final text contains
-// (output-standards.md § Subagent Output Contract): a "Task complete" status
-// line, a "Status:" line, or an explicit test-gate verdict. Matched on the
-// whole text because a structured report can carry the completion line
-// several lines above its trailing sections.
-const COMPLETION_MARKER_RE = /task complete|\bstatus:|all tests pass|offline gate/i;
-
-/**
- * True when the final text contains a completion marker. Matched on the
- * whole text (not just the last line) because a structured report can end
- * with a trailing "Key findings:" or similar after the "Task complete" line.
- */
-export function looksLikeCompletion(text: string): boolean {
-  if (!text || !text.trim()) return false;
-  // Scan every line. A healthy subagent's final text contains a
-  // completion-shaped line ("Task complete" / "Status:" / "All tests pass" /
-  // "Offline gate"). A truncated run's final text is a tool-narration line
-  // with no completion marker anywhere.
-  return COMPLETION_MARKER_RE.test(text);
-}
-
-/**
- * True when a run that ended without an explicit kill/provider failure looks
- * truncated mid-narration: more than {@link TRUNCATION_TURN_THRESHOLD} turns
- * and a final line that is not completion-shaped. The caller owns conditions
- * (a) and (b) — no killCause, no errorStop — this predicate is (b)+(c).
- */
-export function isTruncatedNarration(text: string, turns: number): boolean {
-  if (turns <= TRUNCATION_TURN_THRESHOLD) return false;
-  return !looksLikeCompletion(text);
-}
+export {
+  isTruncatedNarration,
+  looksLikeCompletion,
+  TRUNCATION_TURN_THRESHOLD,
+} from "./report-truncation.ts";
 
 /**
  * The tag a truncated long run earns. Suggests the resume-from-disk pattern
@@ -355,7 +373,11 @@ export function formatSingleReport(
     result.text.trim().length > 0 &&
     isTruncatedNarration(result.text, turns);
 
-  const head = `[ensemble:async] Subagent \`${label}\` (job ${jobId}) ${status} — ${turns} turns, ${elapsed}${fmtObservedWork(result)}${fmtUsage(result)}${truncated ? truncationBadge(result) : ""}`;
+  const requiredBadge =
+    result.requiredOutputs === undefined
+      ? ""
+      : ` — ${requiredOutputReportLine(result.requiredOutputs)}`;
+  const head = `[ensemble:async] Subagent \`${label}\` (job ${jobId}) ${status} — ${turns} turns, ${elapsed}${fmtObservedWork(result)}${fmtUsage(result)}${truncated ? truncationBadge(result) : ""}${requiredBadge}`;
   let body = result.text?.trim() || "(no output)";
   if (bodyPrefix) {
     body = [
@@ -370,7 +392,7 @@ export function formatSingleReport(
   const footer =
     status === "finished" && isDeveloperLabel(label)
       ? `---\n${truncated ? GATE_LINE_TRUNCATED : GATE_LINE}\n\nYou started this async dispatch earlier. Continue the workflow.`
-      : result.ok
+      : dispatchReportDone(result)
         ? "---\nYou started this async dispatch earlier. Continue the workflow."
         : `---\n(See /runs for full transcript at ${result.transcriptPath ?? "ensemble-runs/"}.)`;
   // The operator's git/gh config was changed and restored (`spawn-operator-
@@ -468,4 +490,7 @@ export function formatFailReport(jobId: string, label: string, err: Error): stri
 // The batch report lives in async-jobs-batch-report.ts (§12 size split) and
 // is re-exported here so every caller keeps importing the report layer from one
 // module — the split is a file boundary, not an API change.
-export { type BatchReportInput, formatBatchReport } from "./async-jobs-batch-report.ts";
+export {
+  type BatchReportInput,
+  formatBatchReport,
+} from "./async-jobs-batch-report.ts";

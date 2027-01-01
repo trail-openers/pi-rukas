@@ -18,6 +18,8 @@ export interface ChildTurn {
   /** The child's final turn's stop reason (`"length"`: cut at its output cap). The reply is silent —
    *  the shape a child cut at its bound leaves to the step: a reply that reads like nothing, no fold run. */
   stopReason?: string;
+  /** A custom final reply for report-contract cases. */
+  text?: string;
   /** Git commands the child runs in the tree after its writes (amend, reset, detach). */
   git?: string[][];
   /** The child died: `ok:false`, with these fields. */
@@ -28,7 +30,11 @@ export interface ChildTurn {
  *  ceiling a purse row named for this child: a fired child answers with its stop marker. */
 export function childReply(
   turn: ChildTurn,
-  fired?: { limit: "minutes" | "turns" | "tokens" | "stall"; value: number; used: number },
+  fired?: {
+    limit: "minutes" | "turns" | "tokens" | "stall";
+    value: number;
+    used: number;
+  },
 ): DispatchResult {
   if (fired !== undefined) return childResult(fired);
   if (turn.stopReason !== undefined)
@@ -60,5 +66,6 @@ export function childReply(
       ...(turn.dies.killCause === undefined ? {} : { killCause: turn.dies.killCause }),
       ...(turn.dies.errorStop === undefined ? {} : { errorStop: turn.dies.errorStop }),
     };
-  return childResult();
+  const base = childResult();
+  return turn.text === undefined ? base : { ...base, text: turn.text };
 }

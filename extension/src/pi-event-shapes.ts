@@ -10,6 +10,7 @@
  */
 
 import type { RunningState } from "./progress.ts";
+import type { RequiredOutputReask } from "./required-outputs-dispatch.ts";
 import type { WriteFenceOpt } from "./types.ts";
 
 import type { SteerDelivery } from "./dispatch-steer.ts";
@@ -254,6 +255,8 @@ export interface SpawnOptions extends WriteFenceOpt {
    * open and retry; a caller that returns nothing is read as "delivered".
    */
   onSteer?: SteerDelivery;
+  /** Test/internal seam for the one required-output continuation; production uses the developer session. */
+  requiredOutputReask?: RequiredOutputReask;
   /**
    * #839 — raw-event observer for the dispatch deck's live view (epic #833
    * G5). Invoked from spawn.ts's stdout line handler for EVERY parsed child

@@ -16,7 +16,12 @@ import {
   jobs,
   newJobId,
 } from "./async-jobs-registry.ts";
-import { type BatchReportInput, reportsGitState, totalTokens } from "./async-jobs-report.ts";
+import {
+  type BatchReportInput,
+  dispatchReportDone,
+  reportsGitState,
+  totalTokens,
+} from "./async-jobs-report.ts";
 import { makeSlowWatch } from "./async-jobs-slow.ts";
 import * as live from "./dispatch-deck-live.ts";
 import * as dispatchDeck from "./dispatch-deck.ts";
@@ -114,7 +119,9 @@ async function settleBatch(
     jobs.delete(batchId);
     dispatchDeck.clearBatchEntry(batchId);
     const batchMs = Date.now() - startedAt;
-    const anyFailed = memberResults.some((m) => "failed" in m.result || !m.result.ok);
+    const anyFailed = memberResults.some(
+      (m) => "failed" in m.result || !dispatchReportDone(m.result),
+    );
     // #1389 — every read of a member's `usage` is a read of UNTRUSTED data a
     // child produced, so the whole pre-report block sits in its own try: a
     // getter that throws here must land in the same stand-in path as a report
@@ -342,7 +349,7 @@ export function startBatch(
             if (memberState.killedBySetupFailure) return;
             // #916 — the settle outcome for the live view (member finished).
             releaseBatchMember(jobId, memberSlow.stop, "finished", memberState);
-            sessionAutosave.recordOutcome(result.ok);
+            sessionAutosave.recordOutcome(dispatchReportDone(result));
             memberResults.push({ jobId, label: m.label, result });
           },
           (err: Error) => {

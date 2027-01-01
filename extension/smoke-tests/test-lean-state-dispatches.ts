@@ -28,7 +28,14 @@ const { assert, failures } = makeAssert();
 const CLOCK = 1000;
 
 /** A usage report and a dispatch row, in the shape the dispatching steps write. */
-const USAGE = { input: 10, output: 3, cacheRead: 2, cacheWrite: 1, turns: 4, cost: 0.5 };
+const USAGE = {
+  input: 10,
+  output: 3,
+  cacheRead: 2,
+  cacheWrite: 1,
+  turns: 4,
+  cost: 0.5,
+};
 const ROW = { role: "developer", ms: 1_000, ok: true, usage: USAGE };
 
 /** The same row with a distinct `role`, so a byRole fold cannot merge the two. */
@@ -55,7 +62,15 @@ function seedWithOutcome(
     branch: `feature/issue-${issue}`,
     state: "handback",
     counters: INITIAL_COUNTERS,
-    steps: [{ key: `${issue}:${state}:0`, state, startedAt: CLOCK, endedAt: CLOCK, outcome }],
+    steps: [
+      {
+        key: `${issue}:${state}:0`,
+        state,
+        startedAt: CLOCK,
+        endedAt: CLOCK,
+        outcome,
+      },
+    ],
   };
   writeFileSync(leanStateFile(dir, issue), JSON.stringify(seed, null, 2), "utf8");
 }
@@ -84,7 +99,10 @@ const BAD: readonly [string, number, ReturnType<typeof direct>, RegExp][] = [
   [
     "a row with no usage report",
     72,
-    direct(72, { kind: "delivered", dispatches: [{ role: "developer", ms: 1, ok: true }] }),
+    direct(72, {
+      kind: "delivered",
+      dispatches: [{ role: "developer", ms: 1, ok: true }],
+    }),
     /usage must carry non-negative integer/,
   ],
   [
@@ -110,26 +128,42 @@ const BAD: readonly [string, number, ReturnType<typeof direct>, RegExp][] = [
     75,
     direct(75, {
       kind: "delivered",
-      dispatches: [{ role: "developer", ms: 1, ok: true, usage: { ...USAGE, input: 1e400 } }],
+      dispatches: [
+        {
+          role: "developer",
+          ms: 1,
+          ok: true,
+          usage: { ...USAGE, input: 1e400 },
+        },
+      ],
     }),
     /usage must carry non-negative integer/,
   ],
   [
     "a row whose ok is a string",
     76,
-    direct(76, { kind: "delivered", dispatches: [{ role: "developer", ms: 1, ok: "yes", usage: USAGE }] }),
+    direct(76, {
+      kind: "delivered",
+      dispatches: [{ role: "developer", ms: 1, ok: "yes", usage: USAGE }],
+    }),
     /\.ok must be a boolean/,
   ],
   [
     "a row with no role, which no byRole row can hold it",
     77,
-    direct(77, { kind: "delivered", dispatches: [{ role: "", ms: 1, ok: true, usage: USAGE }] }),
+    direct(77, {
+      kind: "delivered",
+      dispatches: [{ role: "", ms: 1, ok: true, usage: USAGE }],
+    }),
     /\.role must be a non-empty string/,
   ],
   [
     "a row whose ms is not finite",
     78,
-    direct(78, { kind: "delivered", dispatches: [{ role: "developer", ms: 1e400, ok: true, usage: USAGE }] }),
+    direct(78, {
+      kind: "delivered",
+      dispatches: [{ role: "developer", ms: 1e400, ok: true, usage: USAGE }],
+    }),
     /\.ms must be a finite number/,
   ],
   [
@@ -137,7 +171,10 @@ const BAD: readonly [string, number, ReturnType<typeof direct>, RegExp][] = [
     80,
     direct(80, {
       kind: "delivered",
-      dispatches: Array.from({ length: 17 }, (_, i) => ({ ...ROW, role: `r${String(i)}` })),
+      dispatches: Array.from({ length: 17 }, (_, i) => ({
+        ...ROW,
+        role: `r${String(i)}`,
+      })),
     }),
     /must hold at most 16 rows/,
   ],
@@ -231,7 +268,7 @@ for (const [label, issue, outcome, expected] of [
   // The throw path: the same rows, off an error, onto the record the handback
   // writes. `ReviewInfraError` carries `dispatches` for exactly this.
   const thrown = new Error("the fixer rewrote a frozen test") as Error & {
-    dispatches: typeof ROW[];
+    dispatches: (typeof ROW)[];
   };
   thrown.dispatches = [ROW];
   assert(
@@ -252,6 +289,69 @@ for (const [label, issue, outcome, expected] of [
     errorOutcome("not-ready", thrown).dispatches === undefined,
     "a step that dispatches nothing still records no rows — `review` and `ready` are added, not everything",
   );
+}
+
+// A missing-required-output list belongs to the direct step that observed it.
+{
+  const { dir, cleanup } = tempDir();
+  try {
+    seedWithOutcome(dir, 91, "direct", {
+      kind: "fell-through",
+      missingRequiredOutputs: ["Gate table", "Mutant table"],
+    });
+    const loaded = loadRun(dir, 91);
+    assert(
+      JSON.stringify(loaded?.steps[0]?.outcome?.missingRequiredOutputs) ===
+        JSON.stringify(["Gate table", "Mutant table"]),
+      "the direct step keeps its missing declared labels through loadRun",
+    );
+  } finally {
+    cleanup();
+  }
+}
+for (const [issue, state, outcome, pattern] of [
+  [
+    92,
+    "ready",
+    { kind: "ok", missingRequiredOutputs: ["Gate table"] },
+    /only recorded by a direct step/,
+  ],
+  [93, "direct", { kind: "fell-through", missingRequiredOutputs: [""] }, /non-empty printable/],
+  [
+    94,
+    "direct",
+    { kind: "delivered", missingRequiredOutputs: ["Gate table"] },
+    /fell-through/,
+  ],
+  [
+    95,
+    "direct",
+    { kind: "fell-through", missingRequiredOutputs: [] },
+    /at least one/,
+  ],
+  [
+    96,
+    "direct",
+    { kind: "fell-through", missingRequiredOutputs: ["Gate table", "gate table:"] },
+    /duplicate/,
+  ],
+] as const) {
+  const { dir, cleanup } = tempDir();
+  try {
+    seedWithOutcome(dir, issue, state, outcome);
+    let thrown: unknown;
+    try {
+      loadRun(dir, issue);
+    } catch (err) {
+      thrown = err;
+    }
+    assert(
+      thrown instanceof Error && pattern.test(thrown.message),
+      `invalid missing-output record ${issue} is refused`,
+    );
+  } finally {
+    cleanup();
+  }
 }
 
 process.exit(failures());

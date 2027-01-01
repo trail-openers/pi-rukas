@@ -12,6 +12,7 @@ import { takenBackCollector } from "./lean-direct-taken-back.ts";
 import type { DirectCtx, DirectVerdict } from "./lean-direct-types.ts";
 import { directVerifyDeps, directVerifyOutcome } from "./lean-direct-verify.ts";
 import type { DirectVerify } from "./lean-direct-verify.ts";
+import { RequiredOutputTracker } from "./lean-required-outputs.ts";
 import { type TicketReviewRecord, reviewDirect } from "./lean-ticket-review.ts";
 /**
  * lean-direct-step — the `direct` step: a first developer child, a finisher, one fold, one telemetry gate.
@@ -102,6 +103,7 @@ export interface DirectStepDeps {
   maxBuildAttempts: number;
   /** The issue body, for the prompt's issue section. */
   issueBody?: string;
+  requiredOutputs?: DirectCtx["requiredOutputs"];
   /** The direct gate's deps; production is `directVerifyDeps()`. */
   verifyDeps?: ReturnType<typeof directVerifyDeps>;
   /** One whole-change review round; older deps omit it and keep the old behaviour. */
@@ -137,6 +139,7 @@ export async function runDirectAttempt(
   spec: import("./lean/spec.ts").PiSpec,
 ): Promise<DirectVerdict> {
   const rows: DispatchUsageRow[] = [];
+  const required = new RequiredOutputTracker(ctx.requiredOutputs ?? deps.requiredOutputs);
   const killed = (): boolean => directKilled(ctx.signal);
   // Handover spans several git commands; bind every direct-step probe to the run's kill signal so
   // an abort cannot leave saveWork() or a later read running in the worktree.
@@ -148,6 +151,9 @@ export async function runDirectAttempt(
   const fell = (reason: string): DirectVerdict => ({
     kind: "fell-through",
     reason,
+    ...(required.missingNames.length === 0
+      ? {}
+      : { missingRequiredOutputs: required.missingNames }),
     ...(folded.cause === undefined ? {} : { fellCause: folded.cause }),
     ...takenBack.field(),
     ...(rows.length === 0 ? {} : { dispatches: rows }),
@@ -195,19 +201,18 @@ export async function runDirectAttempt(
     if (killed()) return false;
     const signal = combinedSignal(ctx.signal, budget.opts.signal);
     try {
-      const result = await deps.dispatch(
-        { role: "developer", prompt, cwd: wt },
-        {
-          writeFence: directWriteFence(wt, ctx.repoRoot, ctx.issue),
-          ...budget.opts,
-          ...(signal === undefined ? {} : { signal }),
-          childBoundMs: tighterBound(budget.opts.childBoundMs, bound),
-          extraArgs: ["--no-skills"],
-        },
-      );
+      const brief = required.prepare({ role: "developer", prompt, cwd: wt });
+      let result = await deps.dispatch(brief, {
+        writeFence: directWriteFence(wt, ctx.repoRoot, ctx.issue),
+        ...budget.opts,
+        ...(signal === undefined ? {} : { signal }),
+        childBoundMs: tighterBound(budget.opts.childBoundMs, bound),
+        extraArgs: ["--no-skills"],
+      });
+      result = await required.inspect(result, brief, wt);
       rows.push(dispatchUsageRow(result));
       budget.fired(result);
-      return result.ok && result.stopReason !== "length";
+      return result.ok && result.stopReason !== "length" && !required.failedReport;
     } catch (err) {
       died ??= err as Error;
       traceWarn(
@@ -354,6 +359,8 @@ export async function runDirectAttempt(
   }
   if (killed()) return fell(DIRECT_FELL_KILLED);
   folded.cause = attempt.fellCause;
+  if (required.failedReport)
+    return died === undefined ? fell(required.fellReason) : { ...fell(required.fellReason), died };
   const fold = attempt.report;
 
   if (fold === undefined || fold.files.length === 0) {

@@ -148,6 +148,8 @@ export async function runDirectCase(opts: {
    * fixture cannot answer would refuse the base run before the ask was ever submitted.
    */
   setupHook?: string;
+  /** Required final-report labels for the direct developer children. */
+  requiredOutputs?: DispatchSpec["requiredOutputs"];
   /** The ticket reviewers of the direct step; absent, the step buys none. */
   ticketReview?: DirectStepDeps["review"];
   /** Drive `review` through this handler instead of the scripted verdict (a real review step). */
@@ -472,6 +474,7 @@ export async function runDirectCase(opts: {
         ...(opts.directFirst === undefined ? {} : { directFirst: opts.directFirst }),
       },
       now: opts.now ?? (() => ON_NOW),
+      ...(opts.requiredOutputs === undefined ? {} : { requiredOutputs: opts.requiredOutputs }),
     }),
   );
   const stateFile = JSON.parse(readFileSync(statePath, "utf8")) as Record<string, unknown>;

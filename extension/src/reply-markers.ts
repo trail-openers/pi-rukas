@@ -117,6 +117,13 @@ export interface MarkerContract {
 
 export const MARKER_CONTRACTS: readonly MarkerContract[] = [
   {
+    token: "REQUIRED OUTPUTS",
+    values: ["COMPLETE", "MISSING", "CUT OFF"],
+    consumer: "required-outputs.ts",
+    onAbsence:
+      "no declaration means no required-output check and no result field; a declared missing or empty label fails the dispatch, and a cut-off report stays distinct",
+  },
+  {
     token: "VERDICT",
     values: ["CRITICAL_ISSUES_FOUND", "ISSUES_FOUND", "MINOR_OBSERVATIONS", "APPROVED"],
     // Two consumers read this token and must not be conflated: the loop's own

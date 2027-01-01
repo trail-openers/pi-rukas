@@ -33,7 +33,8 @@ import { refuseLegacyWorkState } from "./legacy-work-state.ts";
 import { acquireLock } from "./lock.ts";
 import { exitCodeFor, hasTransition } from "./machine.ts";
 import { verifiedPosition } from "./resume.ts";
-import type { SeedFields } from "./run-opts.ts";
+import type { LeanRunOpts } from "./run-opts.ts";
+import { type SeedFields, requiredOutputContext, validateRunRequiredOutputs } from "./run-opts.ts";
 import { progressProblem } from "./state-outcome.ts";
 import {
   type LeanRun,
@@ -67,6 +68,8 @@ export interface HandlerCtx {
   now: () => number;
   /** The caller's kill signal, so a handler can stop starting work after the engine cuts it off. */
   signal?: AbortSignal;
+  /** Required final-report labels supplied to this run's direct developer step. */
+  requiredOutputs?: LeanRunOpts["requiredOutputs"];
   /**
    * Save fields the step owns onto its own write-ahead entry before it decides, so a crash
    * mid-step leaves them for the re-run; the decided outcome carries them too. Throws on a
@@ -80,7 +83,7 @@ export type LeanHandler = (ctx: HandlerCtx) => Promise<Outcome>;
 /** One handler per non-terminal state; a missing handler ends the run handed-back. */
 export type LeanHandlers = Partial<Record<LeanState, LeanHandler>>;
 
-export interface RunLeanOpts {
+export interface RunLeanOpts extends Pick<LeanRunOpts, "requiredOutputs"> {
   repoRoot: string;
   issue: number;
   handlers: LeanHandlers;
@@ -260,6 +263,7 @@ async function settle(
         stepKey: key,
         now,
         signal: opts.signal,
+        ...requiredOutputContext(opts),
         noteProgress,
       },
       opts.signal,
@@ -331,6 +335,7 @@ async function settle(
  * `{kind: "error", message}` and the run ends `handed-back`.
  */
 export async function runLean(opts: RunLeanOpts): Promise<RunLeanResult> {
+  validateRunRequiredOutputs(opts);
   return runWithSessionRepoRoot(opts.repoRoot, () => runLeanInner(opts));
 }
 

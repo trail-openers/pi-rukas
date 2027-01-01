@@ -4,6 +4,7 @@ import type { DirectVerify } from "./lean-direct-verify.ts";
 import type { TicketReviewRecord } from "./lean-ticket-review.ts";
 import type { BuildExec } from "./lean/build-types.ts";
 import type { DispatchUsageRow } from "./lean/step-budget.ts";
+import type { RequiredOutputDeclaration } from "./required-outputs.ts";
 
 /** The slice of the engine's handler context this step reads: the run, the repo and git. */
 export interface DirectCtx {
@@ -29,6 +30,8 @@ export interface DirectCtx {
   now: () => number;
   /** The caller's kill signal; no later child or fold may start after it aborts. */
   signal?: AbortSignal;
+  /** Declared final-report labels for this direct developer step. */
+  requiredOutputs?: readonly RequiredOutputDeclaration[];
 }
 
 /** What the step decided; the machine reads `kind`. */
@@ -54,4 +57,6 @@ export interface DirectVerdict {
   attempts?: AttemptsRecord;
   /** The whole-change reviews and any findings left after their one fix round. */
   ticketReview?: TicketReviewRecord;
+  /** Declared labels missing or empty in the developer report, when the step fell through. */
+  missingRequiredOutputs?: string[];
 }

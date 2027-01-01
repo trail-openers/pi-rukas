@@ -73,6 +73,32 @@ export function isRunId(value: unknown): boolean {
  * with `isLine` so writer and loader cannot drift on where it sits. */
 export const STOP_REASON_MAX = 40;
 
+export const REQUIRED_OUTPUT_NAMES_MAX = 32;
+export const REQUIRED_OUTPUT_NAME_MAX = 160;
+
+/** The step-level list of declared labels a developer report did not deliver. */
+export function requiredOutputNamesProblem(value: unknown): string | undefined {
+  if (!Array.isArray(value)) return "outcome missingRequiredOutputs must be an array";
+  if (value.length === 0) return "outcome missingRequiredOutputs must name at least one item";
+  if (value.length > REQUIRED_OUTPUT_NAMES_MAX)
+    return `outcome missingRequiredOutputs must hold at most ${String(REQUIRED_OUTPUT_NAMES_MAX)} names`;
+  const seen = new Set<string>();
+  for (const name of value) {
+    if (!isLine(name, REQUIRED_OUTPUT_NAME_MAX))
+      return "outcome missingRequiredOutputs must contain non-empty printable single-line names";
+    const key = (name as string).replace(/:$/, "").replace(/\s+/gu, " ").toLocaleLowerCase();
+    if (seen.has(key)) return `outcome missingRequiredOutputs contains duplicate ${String(name)}`;
+    seen.add(key);
+  }
+  return undefined;
+}
+
+/** Rebuild the validated names; called only after `outcomeProblem` accepted the field. */
+export function validatedRequiredOutputNames(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((name): name is string => isLine(name, REQUIRED_OUTPUT_NAME_MAX));
+}
+
 /** Is this value a usage row of the shape `DispatchUsage` describes? */
 function isUsageRow(value: unknown): boolean {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;

@@ -18,6 +18,7 @@
 import {
   GATE_LINE,
   describeOutcome,
+  dispatchReportDone,
   fmtElapsed,
   fmtObservedWork,
   fmtTokens,
@@ -26,6 +27,7 @@ import {
   isTruncatedNarration,
   truncationBadge,
 } from "./async-jobs-report.ts";
+import { requiredOutputReportLine } from "./required-outputs.ts";
 import type { DispatchResult } from "./types.ts";
 
 export interface BatchReportInput {
@@ -48,7 +50,9 @@ export function formatBatchReport(input: BatchReportInput): string {
     const u = m.result.usage;
     return acc + (u ? u.input + u.output + u.cacheRead + u.cacheWrite : 0);
   }, 0);
-  const okCount = input.members.filter((m) => !("failed" in m.result) && m.result.ok).length;
+  const okCount = input.members.filter(
+    (m) => !("failed" in m.result) && dispatchReportDone(m.result),
+  ).length;
   const tokenTag = totalTokens > 0 ? ` · ${fmtTokens(totalTokens)} tokens` : "";
   const head = `[ensemble:async] Batch \`${input.batchLabel}\` (batch ${input.batchId}) finished — ${okCount}/${input.members.length} ok, ${fmtElapsed(ms)}${tokenTag}`;
   const sections = input.members.map((m) => {
@@ -73,6 +77,10 @@ export function formatBatchReport(input: BatchReportInput): string {
       text !== "" &&
       isTruncatedNarration(text, turns);
     const badge = truncated ? truncationBadge(m.result) : "";
+    const requiredBadge =
+      m.result.requiredOutputs === undefined
+        ? ""
+        : ` — ${requiredOutputReportLine(m.result.requiredOutputs)}`;
     const gitTail = m.gitLine ? `\n${m.gitLine}` : "";
     // The operator-config violations render in BOTH report shapes — the single
     // report does it via the same block (`async-jobs-report.ts`). A member of a
@@ -85,7 +93,7 @@ export function formatBatchReport(input: BatchReportInput): string {
     // failed dispatch.
     const violations = (m.result.operatorConfig ?? []).map((line) => `VIOLATION: ${line}`);
     const violationBlock = violations.length > 0 ? `\n${violations.join("\n")}` : "";
-    return `=== ${m.label} (job ${m.jobId}) — ${status} · ${turns} turns · ${elapsed}${fmtObservedWork(m.result)}${fmtUsage(m.result)}${badge} ===\n${body}${violationBlock}${gitTail}`;
+    return `=== ${m.label} (job ${m.jobId}) — ${status} · ${turns} turns · ${elapsed}${fmtObservedWork(m.result)}${fmtUsage(m.result)}${badge}${requiredBadge} ===\n${body}${violationBlock}${gitTail}`;
   });
   // #911 — the gate line appears at most once in the shared footer: any
   // developer member that actually finished ("finished" via the shared

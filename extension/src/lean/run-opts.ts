@@ -9,6 +9,7 @@
 import type { CallerMerge } from "../lean-caller-merge.ts";
 import type { CallerVerify } from "../lean-caller-verify.ts";
 import type { Unprepared } from "../lean-unprepared.ts";
+import { type RequiredOutputDeclaration, normaliseRequiredOutputs } from "../required-outputs.ts";
 import type { SpecIntake } from "./spec-intake-switch.ts";
 import type { LeanRun } from "./state.ts";
 
@@ -48,6 +49,8 @@ export type LeanRunOpts = {
   unprepared?: Unprepared;
   callerVerify?: CallerVerify;
   specIntake?: SpecIntake;
+  /** Named final-report sections required from this run's direct developer children. */
+  requiredOutputs?: readonly RequiredOutputDeclaration[];
   /**
    * Run the whole run without the project-test roster, the way the release before it ran: `ready`
    * asks nothing of `verify.roster` and `verify` builds none. Test-only — the specify goldens record
@@ -76,3 +79,15 @@ export type LeanRunOpts = {
    */
   adopt?: string;
 };
+
+/** Refuse a malformed declaration before a run record or child is created. */
+export function validateRunRequiredOutputs(opts: Pick<LeanRunOpts, "requiredOutputs">): void {
+  if (opts.requiredOutputs !== undefined) normaliseRequiredOutputs(opts.requiredOutputs);
+}
+
+/** Project an optional declaration into a handler context without adding an undefined key. */
+export function requiredOutputContext(
+  opts: Pick<LeanRunOpts, "requiredOutputs">,
+): Pick<LeanRunOpts, "requiredOutputs"> {
+  return opts.requiredOutputs === undefined ? {} : { requiredOutputs: opts.requiredOutputs };
+}

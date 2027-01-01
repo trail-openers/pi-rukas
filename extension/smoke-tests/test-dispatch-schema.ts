@@ -63,7 +63,15 @@ assert(!("model" in parallelItemProps), "dispatch_parallel.specs[] schema does N
 assert("role" in specialistProps, "dispatch_specialist still declares `role`");
 assert("prompt" in specialistProps, "dispatch_specialist still declares `prompt`");
 assert("cwd" in specialistProps, "dispatch_specialist still declares `cwd`");
+assert(
+  "requiredOutputs" in specialistProps,
+  "dispatch_specialist declares optional `requiredOutputs`",
+);
 assert("role" in parallelItemProps, "dispatch_parallel.specs[] still declares `role`");
+assert(
+  "requiredOutputs" in parallelItemProps,
+  "dispatch_parallel.specs[] declares optional `requiredOutputs`",
+);
 assert("prompt" in parallelItemProps, "dispatch_parallel.specs[] still declares `prompt`");
 
 // --- Runtime defence: stripModelOverride drops `model` ---
@@ -102,6 +110,14 @@ const clean = { role: "ops", prompt: "yo" } as DispatchSpec;
 const passthrough = stripModelOverride(clean);
 assert(passthrough.role === "ops", "stripModelOverride is a no-op on specs without `model`");
 assert(passthrough.prompt === "yo", "stripModelOverride preserves `prompt` on no-op");
+
+let invalidDeclarationThrew = false;
+try {
+  stripModelOverride({ role: "developer", prompt: "p", requiredOutputs: [] });
+} catch {
+  invalidDeclarationThrew = true;
+}
+assert(invalidDeclarationThrew, "an invalid declaration is refused before dispatch");
 
 console.log(exit === 0 ? "\nAll dispatch-schema checks passed." : "\nFAILED");
 process.exit(exit);

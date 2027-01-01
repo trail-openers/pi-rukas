@@ -30,6 +30,8 @@ import { getPiInvocation } from "./pi-binary-resolve.ts";
 import type { PiJsonEvent, SpawnOptions } from "./pi-event-shapes.ts";
 import { kickPiResolutionProbe } from "./pi-version-probe.ts";
 import { emptyRunningState } from "./progress.ts";
+import { withRequiredOutputCompletion } from "./required-outputs-dispatch.ts";
+import { withRequiredOutputs } from "./required-outputs.ts";
 import { excludeToolsFor } from "./role-tools.ts";
 import { ROLES, isRoleName } from "./roles.ts";
 import { createBoundArmed } from "./spawn-bound-armed.ts";
@@ -90,12 +92,13 @@ export async function spawnSpecialist(
   spec: DispatchSpec,
   opts: SpawnOptions = {},
 ): Promise<DispatchResult> {
+  const armed = withRequiredOutputs(spec);
   // #1528 — the per-process cap first, then the host-wide one (host-spawn-slots.ts).
   // #1975 — the reviewer isolation choke point: `runWithReviewerTree` relocates
   // a reviewer child's cwd and releases the tree in its own finally. #2019 — the
   // operator-config guard is innermost, inside BOTH holds: a snapshot taken
   // before a queue wait would blame this child for the other's write.
-  return runWithReviewerTree(spec, (s) =>
+  return runWithReviewerTree(armed, (s) =>
     withSpawnSlot(() =>
       withHostSpawnSlot(
         () => withOperatorConfigGuard(s.role, () => spawnSpecialistInner(s, opts)),
@@ -134,7 +137,12 @@ async function spawnSpecialistInner(
   // Subagent-permission wiring (spawn-permission.ts, #1666): strict children get
   // a broker, trust children (interactive parent, or a headless /work cycle via
   // opts.workCycleTrust) get the trust marker and no socket.
-  const permissions = planChildPermissions({ ...opts, runId, role: spec.role, cwd });
+  const permissions = planChildPermissions({
+    ...opts,
+    runId,
+    role: spec.role,
+    cwd,
+  });
   const { subagentGuardEnabled, broker } = permissions;
   // #2160 — wait for the forge-read bind before the env is built. A bind
   // failure resolves the same way a success does (with no socket), so this
@@ -314,7 +322,10 @@ async function spawnSpecialistInner(
     // REPLAYED — the same gate `onAgentEnd` below applies.
     willRetry: () => willRetryAfter(lastAgentEnd),
     // The child's own tally, and the wall clock `armChildBounds` armed it with.
-    usage: () => ({ turns: runningState.turns, tokens: runningState.totalTokens }),
+    usage: () => ({
+      turns: runningState.turns,
+      tokens: runningState.totalTokens,
+    }),
     boundMs: childBound.boundMs,
     // #1847 — the ONE liveness seam, shared with the caps stack and child bound.
     exited: childExited,
@@ -442,14 +453,7 @@ async function spawnSpecialistInner(
 
   const stderr = appendStderr.toString();
   const ms = Date.now() - start;
-  const result = collapseDispatch(
-    segments,
-    lastAssistantMessageEnd,
-    spec.role,
-    ms,
-    exitCode,
-    stderr,
-  );
+  let result = collapseDispatch(segments, lastAssistantMessageEnd, spec.role, ms, exitCode, stderr);
   // #543 F1/F6 — the cap-kill stderr lines + killCause + structured trigger
   // evidence (loopEvidence / tokenBudget) follow #296's structured-kill
   // contract, resolved by priority in spawn-caps.ts's capKillAttribution.
@@ -483,6 +487,7 @@ async function spawnSpecialistInner(
   }
 
   reconcileObservedCounts(result, runningState);
+  result = await withRequiredOutputCompletion(Promise.resolve(result), spec, opts);
   // Final onProgress emit — flips the child from running to done so the
   // aggregator's last render shows the resolved icon (✓ / ✗) instead of the
   // running spinner.

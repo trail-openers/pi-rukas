@@ -56,6 +56,7 @@ import {
 } from "./lean-direct-step.ts";
 import { type DirectVerify, directVerifyDeps, directVerifyOutcome } from "./lean-direct-verify.ts";
 import { personMergedPaths } from "./lean-land-grant.ts";
+import { RequiredOutputTracker } from "./lean-required-outputs.ts";
 import { entryAt } from "./lean/build-capture.ts";
 import { changedSet, headSha } from "./lean/build-git.ts";
 import { normaliseBuild } from "./lean/build-normalise.ts";
@@ -185,6 +186,7 @@ export async function runAttempts(
   const numbers = Array.from({ length: ATTEMPT_COUNT }, (_, i) => i + 1);
   const cross = tree("cross");
   const rows: DispatchUsageRow[] = [];
+  const required = new RequiredOutputTracker(ctx.requiredOutputs ?? deps.requiredOutputs);
   const exec = execWithSignal(deps.exec, ctx.signal);
   // The protected paths the commit's fold took back (#3269), said on either verdict.
   let takenBack: string[] = [];
@@ -192,6 +194,9 @@ export async function runAttempts(
   const fell = (reason: string, attempts?: AttemptsRecord): DirectVerdict => ({
     kind: "fell-through",
     reason,
+    ...(required.missingNames.length === 0
+      ? {}
+      : { missingRequiredOutputs: required.missingNames }),
     ...takenBackField(),
     ...(rows.length === 0 ? {} : { dispatches: rows }),
     ...(attempts === undefined ? {} : { attempts }),
@@ -236,27 +241,28 @@ export async function runAttempts(
         const budget = deps.arm(cfg.buildRow);
         if (directKilled(ctx.signal)) return none;
         const signal = combinedSignal(ctx.signal, budget.opts.signal);
-        const result = await deps
-          .dispatch(
-            {
-              role: "developer",
-              prompt: attemptPrompt({
-                issue: ctx.issue,
-                spec: o.spec,
-                worktree: dir,
-                ...(cfg.testRunner === undefined ? {} : { testRunner: cfg.testRunner }),
-                ...(deps.issueBody === undefined ? {} : { issueBody: deps.issueBody }),
-                ...(cfg.protectedPaths === undefined ? {} : { protectedPaths: cfg.protectedPaths }),
-              }),
-              cwd: dir,
+        const brief = required.prepare({
+          role: "developer",
+          prompt: attemptPrompt({
+            issue: ctx.issue,
+            spec: o.spec,
+            worktree: dir,
+            ...(cfg.testRunner === undefined ? {} : { testRunner: cfg.testRunner }),
+            ...(deps.issueBody === undefined ? {} : { issueBody: deps.issueBody }),
+            ...(cfg.protectedPaths === undefined ? {} : { protectedPaths: cfg.protectedPaths }),
+          }),
+          cwd: dir,
+        });
+        let result = await deps
+          .dispatch(brief, {
+            writeFence: {
+              ...fence,
+              scratch: `${fence.scratch}-attempt-${String(n)}`,
             },
-            {
-              writeFence: { ...fence, scratch: `${fence.scratch}-attempt-${String(n)}` },
-              ...budget.opts,
-              ...(signal === undefined ? {} : { signal }),
-              extraArgs: ["--no-skills"],
-            },
-          )
+            ...budget.opts,
+            ...(signal === undefined ? {} : { signal }),
+            extraArgs: ["--no-skills"],
+          })
           .catch((err: unknown) => {
             trace(
               `lean/direct attempts: attempt ${String(n)} dispatch rejected: ${errorMessage(err)}`,
@@ -264,6 +270,7 @@ export async function runAttempts(
             return undefined;
           });
         if (result === undefined) return none;
+        result = await required.inspect(result, brief, dir);
         const row = dispatchUsageRow(result);
         rows.push(row);
         if (directKilled(ctx.signal)) return { ...none, tokens: row.usage.output };
@@ -361,6 +368,7 @@ export async function runAttempts(
       }
     }
     if (directKilled(ctx.signal)) return fell(DIRECT_FELL_KILLED);
+    if (required.failedReport) return fell(required.fellReason);
     const judged = judgeAttempts(observed);
     const record: AttemptsRecord = {
       rows: judged.rows,
@@ -439,7 +447,10 @@ export async function runAttempts(
     let verify: DirectVerify;
     try {
       verify = await directVerifyOutcome(
-        { ...ctx, reserveMs: directGateReserveMs(ctx.run.deadlineMs, ctx.now()) },
+        {
+          ...ctx,
+          reserveMs: directGateReserveMs(ctx.run.deadlineMs, ctx.now()),
+        },
         deps.verifyDeps ?? directVerifyDeps(),
       );
     } catch (err) {

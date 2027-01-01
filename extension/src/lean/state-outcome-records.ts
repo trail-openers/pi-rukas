@@ -18,7 +18,7 @@ import { UNPREPARED_RULES } from "../lean-unprepared.ts";
  * entry is reached only when the field is present and quotes the owner module's wording. A field
  * missing from this table is a field nobody validates.
  */
-import { dispatchesProblem } from "./state-dispatches.ts";
+import { dispatchesProblem, requiredOutputNamesProblem } from "./state-dispatches.ts";
 import { redRecordProblem } from "./state-outcome-gates.ts";
 import {
   commandCriteriaProblem,
@@ -45,6 +45,7 @@ export const RECORD_RULES: Readonly<Record<string, RecordRule>> = {
   projectRoster: projectRosterProblem,
   preexistingFailures: preexistingFailuresProblem,
   dispatches: dispatchesProblem,
+  missingRequiredOutputs: requiredOutputNamesProblem,
   red: redRecordProblem,
   ...REFUSAL_RULES,
   ...UNPREPARED_RULES,
