@@ -381,12 +381,12 @@ export function classifyBaseRun(ran: unknown): BaseProbe {
   if (noTests) return { status: "unknown", reason: NO_TESTS_SELECTED_REASON };
   const exitCode = tierExitCode(ran);
   const silent = out.trim() === "";
-  // A successful exec resolves without a numeric code. An empty successful stream is still no
-  // evidence that any test ran, so it is an unknown empty selection rather than a green baseline.
-  if (silent && (exitCode === undefined || exitCode === 0))
-    return { status: "unknown", reason: NO_TESTS_SELECTED_REASON };
-  // A resolved success with output has no code; retain that executor shape's existing meaning.
+  // A resolved success without a numeric code is green unless the child explicitly said it
+  // selected no tests. A silent command is not itself such an answer.
   if (exitCode === undefined) return { status: "green" };
+  // An explicitly stamped code 0 with no tier output still has no evidence of a test run.
+  if (silent && exitCode === 0)
+    return { status: "unknown", reason: NO_TESTS_SELECTED_REASON };
   if (looksLikeMissingDeps(out))
     return { status: "unknown", reason: "the base checkout failed for want of dependencies" };
   if (silent)
