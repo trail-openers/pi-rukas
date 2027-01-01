@@ -470,6 +470,7 @@
     "smoke-tests/test-lean-guessed-walls-retired.ts",
     "smoke-tests/test-lean-guessed-walls-review-room.ts",
     "smoke-tests/test-lean-keep-work.ts",
+    "smoke-tests/test-lean-commit-identity.ts",
     "smoke-tests/test-lean-tier-minutes.ts",
     "smoke-tests/lib/lean-direct-gate-harness.ts",
     "smoke-tests/lib/lean-direct-on-arm.ts",

@@ -19,6 +19,7 @@ import { existsSync, lstatSync, mkdirSync, renameSync, rmSync, writeFileSync } f
 import path from "node:path";
 // The error every reset here throws lives with the tree-input refusals, outside the capped tree, and is
 // re-exported for the call sites that have always read it from here.
+import { gitWithDriverIdentity } from "../git-commit-identity.ts";
 import { SpecifyResetError } from "../lean-tree-inputs.ts";
 import type { ExecFn } from "../worktree.ts";
 import {
@@ -57,9 +58,7 @@ export async function gitQuiet(
   opts: { timeout?: number; maxBuffer?: number; env?: NodeJS.ProcessEnv } = {},
 ): Promise<{ stdout: string } | undefined> {
   try {
-    const r = await exec("git", {
-      argv: [...NO_HOOKS, ...argv],
-      cwd,
+    const r = await gitWithDriverIdentity(exec, cwd, [...NO_HOOKS, ...argv], {
       timeout: opts.timeout ?? LOCAL_GIT_MS,
       maxBuffer: opts.maxBuffer ?? GIT_MAX_BUFFER,
       ...(opts.env === undefined ? {} : { env: opts.env }),
