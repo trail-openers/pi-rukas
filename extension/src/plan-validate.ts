@@ -34,12 +34,14 @@
 import { outsideFences, stripFencedBlocks } from "./lean/spec.ts";
 import { type OperatorDirectives, parseOperatorDirectives } from "./plan-directives.ts";
 import { keptOriginalInfo } from "./plan-original.ts";
+import type { PlanProvenance } from "./plan-provenance.ts";
 import {
   FORGE_BODY_MAX,
   OPERATOR_ITEM_CEILING,
   type OperatorOmission,
 } from "./plan-render-budget.ts";
 import { EPIC_SUB_ISSUE_DEPTH_LIMIT, type PlanType } from "./plan-types.ts";
+import { type PlanPublicTextOptions, hasPlanHomeSpelling } from "./public-hygiene-normalise.ts";
 /**
  * #677: normalise text the same way the NEVER CLAIM post-filter and
  * sub-issue reconciliation do — trim, collapse internal whitespace,
@@ -188,6 +190,29 @@ export const EPIC_SUB_ISSUE_MAX = 20;
 export interface DraftValidation {
   ok: boolean;
   problems: string[];
+  reason?: "home-path-in-public-text";
+}
+
+export const HOME_PATH_PUBLIC_TEXT_DETAIL =
+  "the plan contains a home-directory path or derived code-index name; replace it with a placeholder and file again";
+
+/** The fixed, path-free refusal shared by pipeline and confirmation filing paths. */
+export function homePathPublicTextFailure(
+  title: string,
+  body: string,
+  labels: readonly string[] | undefined,
+  provenance: PlanProvenance | undefined,
+  opts: PlanPublicTextOptions,
+): { reason: "home-path-in-public-text"; detail: string } | undefined {
+  const values = [title, body, ...(labels ?? []), ...Object.values(provenance?.marker ?? {})].join(
+    "\n",
+  );
+  return hasPlanHomeSpelling(values, opts)
+    ? {
+        reason: "home-path-in-public-text",
+        detail: HOME_PATH_PUBLIC_TEXT_DETAIL,
+      }
+    : undefined;
 }
 
 /** Extract one `## <heading>` section's content (up to the next `## `). */
@@ -318,11 +343,18 @@ export function validateDraft(
  * `originalSha256` aside; a body within the forge limit.
  * Deterministic and cheap — the LLM gates are not re-run here.
  */
+export interface FinalSpecOptions extends PlanPublicTextOptions {
+  hygiene?: PlanPublicTextOptions;
+  labels?: readonly string[];
+  provenance?: PlanProvenance;
+}
+
 export function validateFinalSpec(
   title: string,
   body: string,
   context: string | undefined,
   originalSha256?: string,
+  opts: FinalSpecOptions = {},
 ): DraftValidation {
   const problems: string[] = [];
   if (title.trim().length === 0) problems.push("the title is empty");
@@ -337,6 +369,22 @@ export function validateFinalSpec(
     problems.push(
       `the spec is ${body.length} chars, over the forge's ${FORGE_BODY_MAX}-char body limit`,
     );
+  }
+  const hygiene =
+    opts.hygiene ??
+    (opts.repoRoot || opts.gitCommonDir || opts.homeDir || opts.realpath ? opts : undefined);
+  if (hygiene) {
+    const homeFailure = homePathPublicTextFailure(
+      title,
+      body,
+      opts.labels,
+      opts.provenance,
+      hygiene,
+    );
+    if (homeFailure) {
+      problems.push(homeFailure.detail);
+      return { ok: false, problems, reason: homeFailure.reason };
+    }
   }
   return { ok: problems.length === 0, problems };
 }

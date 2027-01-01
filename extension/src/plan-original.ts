@@ -59,6 +59,15 @@ export function originalSha256(text: string): string {
   return createHash("sha256").update(text, "utf8").digest("hex");
 }
 
+/** Apply the publish scrub to an original and keep its advisory hash in sync. */
+export function scrubPlanOriginal(
+  original: PlanOriginal,
+  scrub: (text: string) => string,
+): PlanOriginal {
+  const text = scrub(original.text);
+  return text === original.text ? original : { ...original, text, sha256: originalSha256(text) };
+}
+
 /**
  * The original from the caller's raw text: its line breaks made LF, its hash, and an id
  * minted from the issue the plan is for, else the planning session, else the hash.

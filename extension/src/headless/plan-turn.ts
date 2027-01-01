@@ -25,13 +25,14 @@ import type { Forge } from "../forge.ts";
 import { runPlanPipeline } from "../plan-driver.ts";
 import { reviewedDigestOf } from "../plan-filing-claim.ts";
 import { fileIssue, getPlanForge, planForgeFor } from "../plan-filing.ts";
-import { type PlanOriginal, planOriginal } from "../plan-original.ts";
+import type { PlanOriginal } from "../plan-original.ts";
 import { precheckDescriptor } from "../plan-precheck.ts";
 import { markerLineOf } from "../plan-provenance.ts";
 import { type PlanTemplate, parsePlanTemplate } from "../plan-template.ts";
 import { type PlanResult, classifyPlanType, titleDerivationProblem } from "../plan-types.ts";
-import { validateFinalSpec } from "../plan-validate.ts";
+import { HOME_PATH_PUBLIC_TEXT_DETAIL } from "../plan-validate.ts";
 import { EXIT } from "./exit-code.ts";
+import { prepareShownPlan, publicSessionOriginal } from "./plan-public-text.ts";
 import {
   type PlanQuestion,
   type PlanSession,
@@ -189,20 +190,13 @@ function sessionTemplate(s: PlanSession): PlanTemplate | undefined | { error: st
   return s.template === undefined ? undefined : parsePlanTemplate(s.template);
 }
 
-/** The session's original request, its id minted from the issue or the session; undefined for none. */
-function sessionOriginal(s: PlanSession): PlanOriginal | undefined | { error: string } {
-  return s.original === undefined
-    ? undefined
-    : planOriginal(s.original, { issue: s.sourceIssue, session: s.id });
-}
-
 /** Run one turn: a dry run of the pipeline with every answer so far. */
 async function turn(dir: string, s: PlanSession, ctx: VerbContext): Promise<VerbOutcome> {
   const template = sessionTemplate(s);
   if (template && "error" in template) {
     return refused("template-invalid", template.error, { session: { id: s.id } });
   }
-  const original = sessionOriginal(s);
+  const original = await publicSessionOriginal(s, ctx.repoRoot);
   if (original && "error" in original) {
     return refused("original-invalid", original.error, { session: { id: s.id } });
   }
@@ -336,23 +330,45 @@ async function confirm(dir: string, s: PlanSession, ctx: VerbContext): Promise<V
   if (template && "error" in template) {
     return refused("template-invalid", template.error, { session });
   }
-  const original = sessionOriginal(s);
+  const original = await publicSessionOriginal(s, ctx.repoRoot);
   if (original && "error" in original) {
     return refused("original-invalid", original.error, { session });
   }
-  const digest = reviewedDigestOf(shown.title, shown.spec, {
-    provenance: sessionProvenance(s.id),
+  const provenance = sessionProvenance(s.id);
+  const prepared = await prepareShownPlan({
+    title: shown.title,
+    spec: shown.spec,
+    repoRoot: ctx.repoRoot,
+    provenance,
+    context: sessionContext(s),
+    originalSha256: original?.sha256,
+    templateSha256: template?.sha256,
+    originalRequestSha256: original?.sha256,
+  });
+  if (prepared.homeFailure) return failedOutcome(s, prepared.homeFailure);
+  const shownDigest = reviewedDigestOf(shown.title, shown.spec, {
+    provenance,
     template: template?.sha256,
     original: original?.sha256,
   });
-  if (digest !== shown.digest) {
+  if (shownDigest !== shown.digest) {
     return refused("shown-plan-changed", "the recorded plan no longer matches what was shown", {
       session,
     });
   }
-  const check = validateFinalSpec(shown.title, shown.spec, sessionContext(s), original?.sha256);
+  const { title, spec, digest, check } = prepared;
+  if (title !== shown.title || spec !== shown.spec || digest !== shown.digest) {
+    s.shown = { ...shown, title, spec, digest };
+    await writeSession(dir, s);
+  }
   if (!check.ok) {
-    return failedOutcome(s, { reason: "draft-invalid", detail: check.problems.join("; ") });
+    return failedOutcome(s, {
+      reason: check.reason ?? "draft-invalid",
+      detail:
+        check.reason === "home-path-in-public-text"
+          ? HOME_PATH_PUBLIC_TEXT_DETAIL
+          : check.problems.join("; "),
+    });
   }
   const forge = await (getPlanForge() ?? (() => planForgeFor(ctx.repoRoot)))();
   if (s.filing) {
@@ -365,7 +381,7 @@ async function confirm(dir: string, s: PlanSession, ctx: VerbContext): Promise<V
         detail: `an earlier confirm of this session may have filed it, and the forge could not be searched to check (${search.error}); nothing was filed`,
       });
     }
-    const same = search.hits.find((h) => h.title === shown.title);
+    const same = search.hits.find((h) => h.title === title);
     if (same && s.filing.digest === digest) {
       s.filed = { url: same.url, number: same.number, at: new Date().toISOString(), digest };
       s.filing = undefined;
@@ -393,8 +409,8 @@ async function confirm(dir: string, s: PlanSession, ctx: VerbContext): Promise<V
   await writeSession(dir, s);
   const r = await fileIssue(
     ctx.repoRoot,
-    shown.title,
-    shown.spec,
+    title,
+    spec,
     () => Promise.resolve(forge),
     {},
     s.descriptor,

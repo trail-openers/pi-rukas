@@ -44,6 +44,8 @@ import {
   classifyPlanType,
   planTitle,
 } from "./plan-types.ts";
+import { HOME_PATH_PUBLIC_TEXT_DETAIL, homePathPublicTextFailure } from "./plan-validate.ts";
+import { type PlanPublicTextOptions, scrubPlanPublicText } from "./public-hygiene-normalise.ts";
 import { trace } from "./trace.ts";
 
 /**
@@ -76,16 +78,29 @@ export async function fileKeptSpec(
   repoRoot: string,
   finishTimings: () => PlanPhaseTiming[],
   currentTarget?: string,
+  hygiene?: PlanPublicTextOptions,
 ): Promise<PlanResult | undefined> {
-  const title = planTitle(
+  const publicText = hygiene ?? { repoRoot };
+  const derivedRawTitle = planTitle(
     input.descriptor,
     classifyPlanType(input.descriptor, input.type),
     input.title,
   );
-  const file = await findKeptSpec(repoRoot, title);
+  const derivedCleanTitle = planTitle(
+    scrubPlanPublicText(input.descriptor, publicText).text,
+    classifyPlanType(input.descriptor, input.type),
+    input.title === undefined ? undefined : scrubPlanPublicText(input.title, publicText).text,
+  );
+  const cleanTitle = scrubPlanPublicText(derivedCleanTitle, publicText).text;
+  let lookupTitle = cleanTitle;
+  let file = await findKeptSpec(repoRoot, cleanTitle);
+  if (file === undefined && derivedRawTitle !== derivedCleanTitle) {
+    lookupTitle = derivedRawTitle;
+    file = await findKeptSpec(repoRoot, derivedRawTitle);
+  }
   if (file === undefined) return undefined;
   const suffix = planRunSuffix();
-  const kept = await claimKeptSpec(file, title);
+  const kept = await claimKeptSpec(file, lookupTitle);
   if (kept === undefined) return undefined;
   // The claim is what makes a second confirm of these same bytes refuse: the marker
   // is written BEFORE the create, and the filed marker stays after it lands, so
@@ -118,6 +133,27 @@ export async function fileKeptSpec(
       "this filing could not write its in-flight marker, so it refused to file a kept spec that a concurrent identical confirm could not see",
     );
   }
+  const title = scrubPlanPublicText(kept.title, publicText).text;
+  const spec = scrubPlanPublicText(kept.spec, publicText).text;
+  const homeFailure = homePathPublicTextFailure(
+    title,
+    spec,
+    input.labels,
+    input.provenance,
+    publicText,
+  );
+  if (homeFailure) {
+    await discardKeptClaim(repoRoot, suffix, kept.title);
+    await restoreKeptSpec(file, kept);
+    return keptRefusal(
+      input,
+      finishTimings,
+      currentTarget,
+      kept,
+      HOME_PATH_PUBLIC_TEXT_DETAIL,
+      "home-path-in-public-text",
+    );
+  }
   const forge = (await (getPlanForge() ?? (() => planForgeFor(repoRoot)))()) ?? undefined;
   const labels = input.labels ?? [];
   if (forge) {
@@ -136,8 +172,8 @@ export async function fileKeptSpec(
     failure,
   } = await fileIssue(
     repoRoot,
-    kept.title,
-    kept.spec,
+    title,
+    spec,
     () => Promise.resolve(forge),
     { labels, claimSuffix: suffix },
     input.descriptor,
@@ -164,8 +200,8 @@ export async function fileKeptSpec(
   else restoredTo = await restoreKeptSpecUnderFreshName(file, kept);
   return buildPlanResult({
     type: classifyPlanType(input.descriptor, input.type),
-    title: kept.title,
-    spec: kept.spec,
+    title,
+    spec,
     ...(currentTarget ? { targetRepository: currentTarget } : {}),
     gaps: [],
     priorContext: [],
@@ -311,12 +347,13 @@ function keptRefusal(
   detail: string,
   reason: FilingFailure["reason"] = "filing-in-progress",
 ): PlanResult {
+  const home = reason === "home-path-in-public-text";
   return haltResult({
     type: classifyPlanType(input.descriptor, input.type),
-    title: kept.title,
-    spec: `(not filed — ${detail})`,
+    title: home ? "(not filed)" : kept.title,
+    spec: home ? "(spec not filed — home path in public text)" : `(not filed — ${detail})`,
     priorContext: [],
-    failure: { reason, detail },
+    failure: { reason, detail: home ? HOME_PATH_PUBLIC_TEXT_DETAIL : detail },
     timings: finishTimings(),
   });
 }

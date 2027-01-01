@@ -225,9 +225,11 @@ const isBarrier = (x: unknown): boolean =>
  * refuses — and a shape-only guard files those verbatim while the same bytes are
  * refused on the fresh-call path. `!ok` is the miss, on every rule the tool's own
  * gate applies: line length, forbidden characters, marker key/value patterns and
- * the pair cap.
+ * the pair cap. The cache alone permits the fixed placeholders written by the
+ * /plan scrub; fresh callers keep the strict validator.
  */
-const isProvenance = (x: unknown): boolean => validateProvenance(x).ok === true;
+const isProvenance = (x: unknown): boolean =>
+  validateProvenance(x, { allowPlanPlaceholders: true }).ok === true;
 
 const isReviewed = (x: unknown): boolean => {
   if (!isShape(x)) return false;

@@ -213,6 +213,7 @@ export function normalizeLabels(
  */
 export function validateProvenance(
   v: unknown,
+  opts: { allowPlanPlaceholders?: boolean } = {},
 ): { ok: true; provenance: PlanProvenance } | { ok: false; problems: string[] } {
   if (!isProvenanceShape(v)) {
     return {
@@ -222,13 +223,21 @@ export function validateProvenance(
   }
   const problems: string[] = [];
   const line = v.line.trim();
+  // The cache guard admits the fixed placeholders written by the /plan scrub;
+  // callers keep the strict validator and never gain angle-bracket input.
+  const validationLine = opts.allowPlanPlaceholders
+    ? line
+        .replaceAll("<git common dir>", "git common dir")
+        .replaceAll("<home>", "home")
+        .replaceAll("<repo>", "repo")
+    : line;
   if (line === "") {
     problems.push("provenance.line is empty");
   } else if (line.length > MAX_PROVENANCE_LINE) {
     problems.push(
       `provenance.line is ${line.length} chars, over the ${MAX_PROVENANCE_LINE}-char limit`,
     );
-  } else if (FORBIDDEN_LINE_CHARS.test(line)) {
+  } else if (FORBIDDEN_LINE_CHARS.test(validationLine)) {
     problems.push(
       "provenance.line contains a forbidden character (@, <, >, backtick, or a control / line-terminator character: CR, LF, form feed, NEL, U+2028, U+2029) — it is rejected, not escaped or stripped: the line renders as ONE line of the body and can never open a heading",
     );

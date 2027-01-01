@@ -27,7 +27,7 @@
 import { dispatchCore } from "./dispatch.ts";
 import type { PlanBase } from "./plan-base-tree.ts";
 import { type PlanChildDuration, replayedPlanChildDurations } from "./plan-child-timing.ts";
-import { confirmVerbatim, heldForReview, settlePlanCache } from "./plan-confirm.ts";
+import { confirmVerbatim, heldForReview } from "./plan-confirm.ts";
 import { codeIdentifiersIn, mechanicalInventory } from "./plan-draft.ts";
 import { cacheLineage, openRunCache, unresolvedBaseConfirm } from "./plan-driver-cache.ts";
 import { cancelledResult } from "./plan-driver-cancel.ts";
@@ -37,6 +37,7 @@ import {
   runPlanPipelineTimed,
 } from "./plan-driver-entry.ts";
 import { assembleFinalBody, proseRefusedHalt } from "./plan-driver-final-body.ts";
+import { finalizePlanRun } from "./plan-driver-finalize.ts";
 import { gapGateApplies, phase4GapGate } from "./plan-driver-gate.ts";
 import { allAnglesFailedHalt, failedRows, haltResult, phaseTimer } from "./plan-driver-halt.ts";
 import { phase3Draft } from "./plan-driver-phase3.ts";
@@ -46,14 +47,12 @@ import {
   needsClarificationHalt,
 } from "./plan-driver-phases.ts";
 import { correctiveRedraft } from "./plan-driver-redraft.ts";
-import { buildFinalPlanResult } from "./plan-driver-result.ts";
 import { getPlanDispatchOverride, getPlanStatFnOverride } from "./plan-driver-seams.ts";
 import { validatePhase3Draft } from "./plan-driver-validate.ts";
 import {
   compactedDisclosure,
   finalizeDroppedDisclosure,
   neverClaimDisclosureSection,
-  tracePlanRun,
 } from "./plan-dropped-artifact.ts";
 import { loadPlanImages, planImageLinksSection, withPlanImages } from "./plan-images.ts";
 import {
@@ -76,6 +75,7 @@ import {
   planTitle,
 } from "./plan-types.ts";
 import { FORGE_BODY_MAX, parsePinnedSubIssueCount } from "./plan-validate.ts";
+import { scrubPlanPublicText } from "./public-hygiene-normalise.ts";
 import { runWithSessionRepoRoot } from "./session-repo-root.ts";
 import { trace } from "./trace.ts";
 import type { DriverHost } from "./work-driver-host.ts";
@@ -117,6 +117,8 @@ async function runPipelineOn(
   const images = await loadPlanImages();
   const dispatch = withPlanImages(images, getPlanDispatchOverride() ?? dispatchCore);
   const { descriptor, context, dryRun } = input;
+  const publicTitle =
+    input.title === undefined ? undefined : scrubPlanPublicText(input.title, opts.hygiene).text;
   const type = classifyPlanType(descriptor, input.type);
   const depth = input.depth ?? 0;
   // #1854: the digest/lineage term for the destination, derived once by the
@@ -174,6 +176,7 @@ async function runPipelineOn(
     repoRoot,
     finishTimings,
     targetIdentity,
+    opts.hygiene,
   );
   if (confirmed.result) return confirmed.result;
   // A filing run reuses a confirmed dry run's inventory + barrier in the expiry.
@@ -282,13 +285,13 @@ async function runPipelineOn(
   // operator OUTCOME block is in `directives`, so round 2 and a re-draft keep its criteria.
   const phase3 = phase3Draft({
     type,
-    descriptor,
-    title: input.title,
+    descriptor: scrubPlanPublicText(descriptor, opts.hygiene).text,
+    title: publicTitle,
     findings,
     inventoryContext,
     directives,
     depth,
-    provenance: input.provenance,
+    provenance: opts.publicText.provenance,
     template: input.template,
     original: input.original,
     priorContext,
@@ -350,8 +353,8 @@ async function runPipelineOn(
       repoRoot,
       ...(signal ? { signal } : {}),
       type,
-      descriptor,
-      title: input.title,
+      descriptor: scrubPlanPublicText(descriptor, opts.hygiene).text,
+      title: publicTitle,
       getBody: () => body,
       setTitleBody: (t, b) => {
         title = t;
@@ -388,6 +391,7 @@ async function runPipelineOn(
   // #1383: plan-dropped-artifact.ts decides where the omitted items live.
   const dl = await finalizeDroppedDisclosure({ repoRoot, descriptor, type, openPoints });
   if (dl.omitted) body = dl.repoint(body);
+  title = scrubPlanPublicText(title, opts.hygiene).text;
   // The filed/shown body, at its ONE home (plan-gap-disclosure.ts; §12 seam); a refused prose halts.
   const finalBody = assembleFinalBody({
     body,
@@ -395,19 +399,25 @@ async function runPipelineOn(
     openPoints,
     baseFallback: base.baseFallback,
     images,
-    provenance: input.provenance,
+    provenance: opts.publicText.provenance,
     // #1856: the exclusion disclosure renders only for the issue this plan is for.
     duplicate: { risk: duplicateRisk, sourceIssue: input.sourceIssue },
     piSpec: { type, title },
     template: input.template,
     original: input.original,
+    hygiene: opts.hygiene,
   });
   if (typeof finalBody !== "string")
     return proseRefusedHalt(finalBody.refused, type, title, priorContext, finishTimings());
 
-  const resolvedGaps = gateRan ? gaps : [];
-  const held = heldForReview(input, confirmed.missReason, title, finalBody, targetIdentity);
-  const asDryRun = dryRun || !!held;
+  const held = heldForReview(
+    input,
+    confirmed.missReason,
+    title,
+    finalBody,
+    targetIdentity,
+    opts.publicText,
+  );
 
   // Phase 5 — file (unless dryRun OR the cap routed to surface). D2: the cap-routing to
   // "surface" (a CRITICAL remains — the CRITICAL-only terminal rule, #664 transposed)
@@ -416,7 +426,7 @@ async function runPipelineOn(
   // stderr without requiring PI_ENSEMBLE_DEBUG. Cap-skip and filing: plan-phase5.ts.
   const { issueUrl, issueNumber, filingFailure, keptSpec } = await phase5FilingFailure({
     capReason,
-    dryRun: asDryRun,
+    dryRun: dryRun || !!held,
     title,
     descriptor,
     finalBody,
@@ -424,64 +434,39 @@ async function runPipelineOn(
     originalSha256: input.original?.sha256,
     repoRoot,
     rawUnparsedHead,
-    labels: input.labels,
+    ...opts.publicText,
     timed,
   });
 
-  // #1043: every dry run that reached the end is cached with its reviewed spec
-  // (the earlier "successful dry run only" rule was superseded); a filed run
-  // consumes the entry (plan-confirm.ts settlePlanCache). #1854: the entry also
-  // records the repository it was reviewed FOR, so a confirm aimed at another one
-  // is named as such instead of surfacing as an opaque digest mismatch.
-  await settlePlanCache(gitState, cacheInputs, {
-    dryRun: asDryRun,
+  return finalizePlanRun({
+    git: gitState,
+    inputs: cacheInputs,
+    input,
+    type,
+    findings,
+    dryRun: dryRun || !!held,
+    traceDryRun: !!dryRun,
     issueUrl,
+    issueNumber,
     filingFailure,
+    keptSpec,
     inventory: inv,
     barrier,
-    gaps: resolvedGaps,
+    gaps: gateRan ? gaps : [],
     title,
     spec: finalBody,
     priorContext: inventoryContext.slice(0, 15),
     failedAngles,
-    // #1377: the reviewed entry records what the filing would send beyond the
-    // body, so the verbatim confirm files the same labels and provenance.
-    labels: input.labels,
-    provenance: input.provenance,
-    target: targetIdentity,
-  });
-
-  // #633: angles AND how many produced structured items (plan-dropped-artifact.ts).
-  tracePlanRun({ type, findings, gaps, issueUrl, dryRun: !!dryRun, capReason });
-
-  return buildFinalPlanResult({
-    type,
-    title,
-    spec: finalBody,
-    gaps: resolvedGaps,
-    priorContext: inventoryContext.slice(0, 15),
-    issueUrl,
     capHit,
     capReason,
     residualForDisclosure,
-    filingFailure,
-    failedAngles,
     compacted,
-    issueNumber,
-    // #2940: the kept spec is named by the report whatever the create did.
-    keptSpec,
-    // #1854: the destination + the digest inputs (plan-driver-result.ts).
-    targetIdentity,
-    labels: input.labels,
-    provenance: input.provenance,
-    template: input.template?.sha256,
-    original: input.original?.sha256,
-    asDryRun,
-    // #1383: the durable full dropped list, so plan-tool.ts names real bytes.
     droppedListFile: dl.file,
-    investigationReused: reused ? { ageMs: reused.ageMs } : undefined,
-    reviewedSpecChanged: held,
-    timings: finishTimings(),
+    reused,
+    held,
+    provenance: opts.publicText.provenance,
+    targetIdentity,
+    timings: finishTimings,
   });
 }
 

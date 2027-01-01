@@ -11,9 +11,10 @@ import { duplicateExclusionSection } from "./plan-duplicate-disclosure.ts";
 import { GAP_RESOLUTION_PLACEHOLDER } from "./plan-gap-parse.ts";
 import { planImageLinksSection } from "./plan-images.ts";
 import type { DuplicateRisk } from "./plan-investigate.ts";
-import type { PlanOriginal } from "./plan-original.ts";
+import { type PlanOriginal, scrubPlanOriginal } from "./plan-original.ts";
 import { type PlanTemplate, templateLayout } from "./plan-template.ts";
 import type { PlanDriverInput, PlanGap, PlanType } from "./plan-types.ts";
+import { type PlanPublicTextOptions, scrubPlanPublicText } from "./public-hygiene-normalise.ts";
 import type { IssueImage } from "./work-driver-issue-images.ts";
 
 /**
@@ -180,18 +181,29 @@ export function finalDraftBody(
   template?: PlanTemplate,
   // The person's request kept verbatim (`plan --original`); absent = none.
   original?: PlanOriginal,
+  hygiene?: PlanPublicTextOptions,
 ): string {
-  return (template ? templateLayout(template) : DEFAULT_PLAN_LAYOUT)({
-    drafted: body,
+  const clean = (text: string): string =>
+    hygiene ? scrubPlanPublicText(text, hygiene).text : text;
+  const contract = hygiene && piSpec ? { ...piSpec, title: clean(piSpec.title) } : piSpec;
+  const cleanProvenance =
+    hygiene && provenance ? { ...provenance, line: clean(provenance.line) } : provenance;
+  const cleanOriginal = hygiene && original ? scrubPlanOriginal(original, clean) : original;
+  const assembled = (template ? templateLayout(template) : DEFAULT_PLAN_LAYOUT)({
+    // Scrub the drafted parts before the placer derives its contract. Otherwise
+    // a path that pushes a criterion over its bound omits the block before the
+    // final fold can make it fit, and the block no longer read-back matches.
+    drafted: clean(body),
     disclosures: disclosureSections(
       residual,
       openPoints,
       baseFallback,
       duplicateExclusionSection(duplicate.risk, duplicate.sourceIssue),
-    ),
-    images: planImageLinksSection(images),
-    contract: piSpec,
-    provenance,
-    ...(original ? { original } : {}),
+    ).map(clean),
+    images: clean(planImageLinksSection(images)),
+    contract,
+    provenance: cleanProvenance,
+    ...(cleanOriginal ? { original: cleanOriginal } : {}),
   });
+  return hygiene ? scrubPlanPublicText(assembled, hygiene).text : assembled;
 }

@@ -10,6 +10,7 @@ import type {
   PlanResult,
   PlanType,
 } from "./plan-types.ts";
+import type { PlanPublicTextOptions } from "./public-hygiene-normalise.ts";
 import type { IssueImage } from "./work-driver-issue-images.ts";
 
 /**
@@ -35,7 +36,22 @@ export function assembleFinalBody(args: {
   template: PlanDriverInput["template"];
   /** The person's request kept verbatim (`plan --original`); absent = none. */
   original: PlanDriverInput["original"];
+  hygiene?: PlanPublicTextOptions;
+  repoRoot?: string;
+  gitCommonDir?: string;
+  homeDir?: string;
+  realpath?: (dir: string) => string;
 }): string | { refused: string } {
+  const hygiene =
+    args.hygiene ??
+    (args.repoRoot || args.gitCommonDir || args.homeDir || args.realpath
+      ? {
+          repoRoot: args.repoRoot,
+          gitCommonDir: args.gitCommonDir,
+          homeDir: args.homeDir,
+          realpath: args.realpath,
+        }
+      : undefined);
   try {
     return finalDraftBody(
       args.body,
@@ -48,6 +64,7 @@ export function assembleFinalBody(args: {
       args.piSpec,
       args.template,
       args.original,
+      hygiene,
     );
   } catch (err) {
     if (err instanceof PlanProseRefused) return { refused: err.message };

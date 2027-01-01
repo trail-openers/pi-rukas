@@ -38,15 +38,11 @@
  */
 import { stat as fsStat } from "node:fs/promises";
 import { basename, join } from "node:path";
+import { claimVerbatim, fileClaimed } from "./plan-confirm-file.ts";
 import type { MechanicalInventory } from "./plan-draft.ts";
-import { buildPlanResult, haltResult } from "./plan-driver-halt.ts";
-import {
-  type ClaimedDryRun,
-  claimFileableDryRun,
-  concurrentFilingOf,
-  reviewedDigestOf,
-} from "./plan-filing-claim.ts";
-import { type FilingFailure, fileIssue, getPlanForge, planForgeFor } from "./plan-filing.ts";
+import { haltResult } from "./plan-driver-halt.ts";
+import { concurrentFilingOf, reviewedDigestOf } from "./plan-filing-claim.ts";
+import type { FilingFailure } from "./plan-filing.ts";
 import type { InvestigationResult } from "./plan-investigate.ts";
 import {
   type CacheInputs,
@@ -68,7 +64,8 @@ import {
   classifyPlanType,
   planTitle,
 } from "./plan-types.ts";
-import { validateFinalSpec } from "./plan-validate.ts";
+import { homePathPublicTextFailure } from "./plan-validate.ts";
+import type { PlanPublicTextOptions } from "./public-hygiene-normalise.ts";
 import { trace } from "./trace.ts";
 
 /** What a finished pipeline run hands the cache: its inputs' outputs and verdict. */
@@ -110,6 +107,7 @@ export async function settlePlanCache(
   inputs: CacheInputs | undefined,
   run: SettleRun,
 ): Promise<void> {
+  if (run.filingFailure?.reason === "home-path-in-public-text") return;
   if (!git || !inputs) return;
   const cacheDir = git.cacheDir;
   if (run.dryRun) {
@@ -155,6 +153,7 @@ export async function confirmVerbatim(
   finishTimings: () => PlanPhaseTiming[],
   /** #1854: this call's canonical target identity (absent → the session repo). */
   targetIdentity?: string,
+  hygiene?: PlanPublicTextOptions,
 ): Promise<{ result?: PlanResult; missReason?: string }> {
   if (input.dryRun) return {};
   const digest = input.reviewedDigest;
@@ -188,7 +187,7 @@ export async function confirmVerbatim(
       }
       if (entry) return undefined;
     }
-    return fileKeptSpec(input, repoRoot, finishTimings, targetIdentity);
+    return fileKeptSpec(input, repoRoot, finishTimings, targetIdentity, hygiene);
   };
   if (!git || !inputs) {
     if (digest === undefined) return {};
@@ -209,6 +208,9 @@ export async function confirmVerbatim(
     // with the target the entry recorded, and what the filed report names as the
     // destination.
     targetIdentity,
+    hygiene,
+    input.labels,
+    input.provenance,
   );
   if (result || digest === undefined) return { result };
   const kept = await keptWhenCacheAbsent();
@@ -308,14 +310,29 @@ export function heldForReview(
    * session-repo run passes `undefined` — the same term its dry run hashed.
    */
   targetIdentity: string | undefined,
-): { reason: string } | undefined {
+  publicText?: {
+    hygiene: PlanPublicTextOptions;
+    labels?: readonly string[];
+    provenance?: PlanProvenance;
+  },
+): { reason: string; filingFailure?: FilingFailure } | undefined {
+  if (publicText) {
+    const failure = homePathPublicTextFailure(
+      title,
+      spec,
+      publicText.labels,
+      publicText.provenance,
+      publicText.hygiene,
+    );
+    if (failure) return { reason: failure.reason, filingFailure: failure };
+  }
   if (input.dryRun || input.reviewedDigest === undefined) return undefined;
   // #1377: the same inputs the dry run hashed — labels and provenance are part
   // of what was reviewed, so a re-draft is compared on all of them.
   if (
     reviewedDigestOf(title, spec, {
       labels: input.labels,
-      provenance: input.provenance,
+      provenance: publicText?.provenance ?? input.provenance,
       // #1854: the destination is part of what was reviewed, so a re-draft is
       // compared on it too — the same rule #1377 applies to labels.
       target: targetIdentity,
@@ -330,40 +347,6 @@ export function heldForReview(
     `plan-confirm: confirm held — the re-drafted spec differs from the reviewed one (${reason})`,
   );
   return { reason };
-}
-
-/**
- * Claim a matching entry AND check it, failing closed: any exception while the
- * entry is claimed or checked is a miss (traced), and a claim that did not pass
- * the final-spec checks is put back. Only the forge call (fileClaimed) may throw
- * out of the verbatim path.
- */
-async function claimVerbatim(
-  cacheDir: string,
-  inputs: CacheInputs,
-  digest: string,
-): Promise<ClaimedDryRun | undefined> {
-  let claimed: ClaimedDryRun | undefined;
-  try {
-    claimed = await claimFileableDryRun(cacheDir, inputs, { digest });
-    if (!claimed) return undefined;
-    const check = validateFinalSpec(
-      claimed.reviewed.title,
-      claimed.reviewed.spec,
-      inputs.context,
-      inputs.original,
-    );
-    if (check.ok) return claimed;
-    trace(
-      `plan-confirm: verbatim filing refused — running the full pipeline (${check.problems.join("; ")})`,
-    );
-  } catch (err) {
-    trace(
-      `plan-confirm: cached dry run unusable for verbatim filing — treated as a miss (${(err as Error).message})`,
-    );
-  }
-  await claimed?.release().catch(() => undefined);
-  return undefined;
 }
 
 /**
@@ -385,10 +368,43 @@ export async function fileReviewedDryRun(
    * the filed report's target section.
    */
   currentTarget?: string,
+  hygiene?: PlanPublicTextOptions,
+  currentLabels?: readonly string[],
+  currentProvenance?: PlanProvenance,
 ): Promise<PlanResult | undefined> {
+  const publicText = hygiene ?? { repoRoot };
+  const currentFailure = homePathPublicTextFailure(
+    "",
+    "",
+    currentLabels,
+    currentProvenance,
+    publicText,
+  );
+  if (currentFailure) {
+    return haltResult({
+      type: inputs.type,
+      title: "(not filed)",
+      spec: "(spec not filed — home path in public text)",
+      priorContext: [],
+      failure: currentFailure,
+      timings: finishTimings(),
+    });
+  }
   if (reviewedDigest !== undefined) {
-    const claimed = await claimVerbatim(cacheDir, inputs, reviewedDigest);
-    if (claimed) return fileClaimed(claimed, inputs, repoRoot, finishTimings, currentTarget);
+    const outcome = await claimVerbatim(cacheDir, inputs, reviewedDigest, publicText);
+    if (outcome?.refusal) {
+      return haltResult({
+        type: inputs.type,
+        title: "(not filed)",
+        spec: "(spec not filed — home path in public text)",
+        priorContext: [],
+        failure: outcome.refusal.failure,
+        timings: finishTimings(),
+      });
+    }
+    if (outcome?.claimed) {
+      return fileClaimed(outcome.claimed, inputs, repoRoot, finishTimings, currentTarget);
+    }
   }
   // A miss runs the pipeline. An identical confirm that is already filing (or
   // just filed) must NOT: the pipeline would re-investigate and could file a
@@ -405,73 +421,5 @@ export async function fileReviewedDryRun(
     priorContext: [],
     failure: { reason: "filing-in-progress", detail },
     timings: finishTimings(),
-  });
-}
-
-/** File a claimed entry's reviewed bytes; a failed forge call keeps the entry. */
-async function fileClaimed(
-  claimed: ClaimedDryRun,
-  inputs: CacheInputs,
-  repoRoot: string,
-  finishTimings: () => PlanPhaseTiming[],
-  /**
-   * #1854: this call's canonical target identity, so the steer for the one run
-   * that mints the issue names the destination. Verbatim filing builds its result
-   * directly (no re-draft to report on), so without this the field is absent and
-   * `renderPlanResult` emits no `TARGET REPOSITORY` section — the dry run for the
-   * same spec showed one, and the run that actually filed does not.
-   */
-  currentTarget?: string,
-): Promise<PlanResult> {
-  const { title, spec, priorContext, failedAngles } = claimed.reviewed;
-  // #1377: the reviewed entry's OWN labels and provenance — the bytes the
-  // operator saw, which the digest just proved match. The call's own inputs are
-  // never consulted here (that is what makes it verbatim), and the label check
-  // does not re-run: the dry run already refused to call these fileable unless
-  // every label existed.
-  const labels = claimed.reviewed.labels ?? [];
-  // #1377: the forge is resolved ONCE and the same adapter files — the label
-  // gate does not re-run here (the dry run already refused to call these
-  // fileable unless every label existed), but a filing that resolved its forge
-  // per call would pay the detection read again for no benefit.
-  const forge = (await (getPlanForge() ?? (() => planForgeFor(repoRoot)))()) ?? undefined;
-  // A throw from the forge releases the claim before propagating.
-  const {
-    url,
-    number: issueNumber,
-    failure,
-    keptSpec,
-  } = await fileIssue(
-    repoRoot,
-    title,
-    spec,
-    () => Promise.resolve(forge),
-    { labels },
-    inputs.descriptor,
-  ).catch(async (err: unknown) => {
-    await claimed.release();
-    throw err;
-  });
-  // Consume only once the forge answered: a failed filing keeps the entry.
-  if (url) await claimed.commit(url);
-  else await claimed.release();
-  return buildPlanResult({
-    type: inputs.type,
-    title,
-    spec,
-    // Absent for a session-repo run, exactly as in the final result: an omitted
-    // input keeps the pre-#1854 report bytes.
-    ...(currentTarget ? { targetRepository: currentTarget } : {}),
-    gaps: claimed.gaps,
-    priorContext,
-    issueUrl: url,
-    issueNumber,
-    filingFailure: failure,
-    failedAngles,
-    filedFromDryRun: url ? { ageMs: claimed.ageMs } : undefined,
-    // #2940: the kept-spec path is the report's pointer to the bytes on disk.
-    keptSpec,
-    timings: finishTimings(),
-    childDurations: claimed.childDurations,
   });
 }

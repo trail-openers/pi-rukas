@@ -84,7 +84,7 @@ function isStandalonePath(text: string, start: number, end: number): boolean {
 const MARKER = /<!--\s*pi-rukas:.*?-->/gs;
 
 /** What one rewrite did — enough for the trace, never the rewritten text. */
-export type NormaliseKind = "repo" | "home";
+export type NormaliseKind = "repo" | "home" | "git-common-dir";
 
 /** The outcome: the bytes to publish, and whether they differ from the input. */
 export interface NormaliseResult {
@@ -231,6 +231,174 @@ export function normaliseDriverPublishPaths(
     roots,
     isUsableRoot(home) ? [home, ...realpathsOf(home, realpath)] : [],
   );
+}
+
+/** Host facts used by the /plan body scrub. Tests inject them instead of reading the host home. */
+export interface PlanPublicTextOptions {
+  repoRoot?: string;
+  gitCommonDir?: string;
+  homeDir?: string;
+  realpath?: (dir: string) => string;
+}
+
+export interface PlanPublicTextResult extends NormaliseResult {
+  /** A home spelling remains after the fold, including inside a protected marker. */
+  residual: boolean;
+}
+
+interface PlanReplacement {
+  root: string;
+  placeholder: string;
+  kind: NormaliseKind;
+  dashed: boolean;
+  project?: boolean;
+}
+
+/**
+ * Scrub one composed /plan body. Unlike the /work fold this always runs and
+ * uses explicit placeholders; provenance marker bytes are masked, then checked
+ * for a residual home spelling so their values are refused rather than rewritten.
+ */
+export function scrubPlanPublicText(
+  text: string,
+  opts: PlanPublicTextOptions = {},
+): PlanPublicTextResult {
+  const realpath = opts.realpath ?? realpathOf;
+  const repo = planSpellings(opts.repoRoot, realpath);
+  const common = planSpellings(opts.gitCommonDir, realpath);
+  const home = planSpellings(opts.homeDir ?? homeFromEnv(), realpath);
+  const replacements: PlanReplacement[] = [];
+  const add = (
+    dirs: readonly string[],
+    placeholder: string,
+    kind: NormaliseKind,
+    dashed = false,
+    project = false,
+  ) => {
+    for (const root of dirs) replacements.push({ root, placeholder, kind, dashed, project });
+  };
+  add(repo, "<repo>", "repo");
+  add(common, "<git common dir>", "git-common-dir");
+  add(home, "<home>", "home");
+  add(repo.flatMap(dashedSpellings), "<repo>", "repo", true);
+  add(common.flatMap(dashedSpellings), "<git common dir>", "git-common-dir", true);
+  add(home.flatMap(dashedSpellings), "<home>", "home", true);
+  for (const root of [...repo, ...common, ...home]) {
+    const kind: NormaliseKind = repo.includes(root)
+      ? "repo"
+      : common.includes(root)
+        ? "git-common-dir"
+        : "home";
+    const placeholder =
+      kind === "repo" ? "<repo>" : kind === "home" ? "<home>" : "<git common dir>";
+    add(
+      dashedSpellings(path.join(root, "pi-plan-base")).map((prefix) => prefix),
+      placeholder,
+      kind,
+      true,
+      true,
+    );
+  }
+  const unique = new Map<string, PlanReplacement>();
+  for (const replacement of replacements) {
+    const key = `${replacement.kind}\u0000${replacement.root}\u0000${replacement.placeholder}`;
+    unique.set(key, replacement);
+  }
+  const ordered = [...unique.values()].sort(
+    (a, b) =>
+      b.root.length - a.root.length || Number(a.kind === "home") - Number(b.kind === "home"),
+  );
+  const spans = markers(text);
+  const masked = maskMarkers(text, spans);
+  if (masked === undefined) {
+    return { text, rewritten: false, kinds: [], residual: hasPlanHomeSpelling(text, opts) };
+  }
+  let out = masked;
+  const kinds: NormaliseKind[] = [];
+  for (const replacement of ordered) {
+    const next = replacement.dashed
+      ? replaceDashedRoot(out, replacement.root, replacement.placeholder, replacement.project)
+      : replaceRoot(out, replacement.root, replacement.placeholder);
+    if (next !== out) kinds.push(replacement.kind);
+    out = next;
+  }
+  const restored = unmaskMarkers(out, spans);
+  if (restored === undefined) {
+    return { text, rewritten: false, kinds: [], residual: hasPlanHomeSpelling(text, opts) };
+  }
+  return {
+    text: restored,
+    rewritten: kinds.length > 0,
+    kinds,
+    residual: hasPlanHomeSpelling(restored, opts),
+  };
+}
+
+/** Plain-substring residual test for literal, realpath and dashed home spellings. */
+export function hasPlanHomeSpelling(text: string, opts: PlanPublicTextOptions = {}): boolean {
+  if (text === "") return false;
+  const realpath = opts.realpath ?? realpathOf;
+  const home = planSpellings(opts.homeDir ?? homeFromEnv(), realpath);
+  const needles = new Set<string>(home);
+  for (const root of home) for (const dashed of dashedSpellings(root)) needles.add(dashed);
+  return [...needles].some((needle) => text.includes(needle));
+}
+
+function planSpellings(dir: string | undefined, realpath: (dir: string) => string): string[] {
+  return isUsableRoot(dir) ? spellings([dir, ...realpathsOf(dir, realpath)]) : [];
+}
+
+/** Raw slash-to-dash and the code-index normalised spelling of one absolute path. */
+function dashedSpellings(dir: string): string[] {
+  return [...new Set([dir.replace(/\//g, "-"), dashedIndexName(dir)])];
+}
+
+/** The codebase-memory project-name alphabet and trimming rules, kept local to avoid a reviewer import. */
+function dashedIndexName(dir: string): string {
+  let name = "";
+  for (const byte of Buffer.from(dir)) {
+    const c = String.fromCharCode(byte);
+    name += /[A-Za-z0-9._-]/.test(c) ? c : byte >= 0x80 ? byte.toString(16) : "-";
+  }
+  return (
+    name
+      .replace(/-+/g, "-")
+      .replace(/\.+/g, ".")
+      .replace(/^[-.]+/, "")
+      .replace(/-+$/, "") || "root"
+  );
+}
+
+/** Dashed names use the code-index token boundary, not the absolute-path boundary. */
+function replaceDashedRoot(
+  text: string,
+  root: string,
+  placeholder: string,
+  project = false,
+): string {
+  if (root === "" || !text.includes(root)) return text;
+  const flank = /[A-Za-z0-9_-]/;
+  let out = "";
+  let from = 0;
+  let cursor = text.indexOf(root, from);
+  while (cursor >= 0) {
+    let end = cursor + root.length;
+    if (project) while (end < text.length && /[A-Za-z0-9._-]/.test(text[end] ?? "")) end++;
+    const before = cursor === 0 ? undefined : text[cursor - 1];
+    const after = text[end];
+    if (
+      (before === undefined || !flank.test(before)) &&
+      (after === undefined || !flank.test(after))
+    ) {
+      out += text.slice(from, cursor) + placeholder;
+      from = end;
+    } else {
+      out += text.slice(from, end);
+      from = end;
+    }
+    cursor = text.indexOf(root, from);
+  }
+  return out + text.slice(from);
 }
 
 /** A root this rewrite can act on: a string, non-empty after trimming. */

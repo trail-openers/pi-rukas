@@ -1141,10 +1141,19 @@ before any rewrite and restored verbatim, so a marker is never rewritten even wh
 path; if a body ever carried the mask character, the rewrite is skipped for the whole text rather
 than applied inside a marker. `~` and `<repo>` are conventions, not secrets: the fold is applied
 to a PUBLIC or unresolvable target only, a positively private repository keeps its real paths (an
-operator reading that handoff wants the path it names), and `PI_ENSEMBLE_PUBLIC_HYGIENE=0` turns
+operator reading that handoff wants the path it names), and on the `/work` publish seam,
+`PI_ENSEMBLE_PUBLIC_HYGIENE=0` turns
 the rewrite off together with the check — a fold applied with no check would be a silent content
-change. Where the text is not published at all — the chat message, the local `/work-status`
+change. The `/plan` scrub described below is independent of that hatch. Where the text is not published at all — the chat message, the local `/work-status`
 recovery block — nothing is folded.
+
+### `/plan` refuses a home path in provenance or labels
+
+**Symptom:** a plan is not filed with `home-path-in-public-text`, even though its ordinary body paths were replaced by `<home>`, `<repo>` or `<git common dir>`.
+
+**Cause:** `/plan` scrubs the assembled title and body before it computes the reviewed digest, caches the spec or calls the forge. The scrub also covers the fenced `pi-spec v1` block and dashed code-index names derived from the home directory. Provenance marker values and labels are not rewritten: if either contains a home spelling, or any literal, realpath or dashed home spelling remains after scrubbing, filing stops with that policy reason. The refusal detail and rendered policy report do not quote the matched path. Verbatim and headless confirmation apply the same scrub and residual check to the bytes they are about to file.
+
+This check is independent of `PI_ENSEMBLE_PUBLIC_HYGIENE=0` and of repository visibility. The forge's own public-text check remains the last line of defence. Use placeholders such as `/home/dev/` in examples rather than a real home path.
 
 **Fix (the normal case):** the refusal is correct — the publish really does name something private.
 Rewrite the text to describe the thing instead of naming it (`the staging host`, an RFC 5737 address
@@ -1243,8 +1252,9 @@ decision 3 puts the forge boundary at github.com). `merge-guard.ts` is the guard
 `glab mr merge`; nothing else in this area knows glab.
 
 **Escape hatch:** `PI_ENSEMBLE_PUBLIC_HYGIENE=0` disables the guard (only `0`; `false` and `off` are
-not off switches) — and with it the host-path rewrite described above, so a disabled guard changes
-nobody's text rather than applying a fold no check judged. Set it for one command
+not off switches) — and on the `/work` publish seam, with it the host-path rewrite described above,
+so a disabled guard changes nobody's text there rather than applying a fold no check judged. The
+`/plan` scrub and refusal are not disabled by this hatch. Set it for one command
 (`PI_ENSEMBLE_PUBLIC_HYGIENE=0 gh pr create …`) rather than
 in the shell rc — the guard's value is that it runs on every publish, and an rc-level disable is
 permanent and silent. The hook logs one `WARN public-hygiene: BLOCKED …` line per refusal; that line

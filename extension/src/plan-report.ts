@@ -14,7 +14,7 @@
 import { DROPPED_ARTIFACT } from "./plan-dropped-budget.ts";
 import { truncateForDisclosure } from "./plan-gap-disclosure.ts";
 import type { PlanResult } from "./plan-types.ts";
-import { FORGE_BODY_MAX } from "./plan-validate.ts";
+import { FORGE_BODY_MAX, HOME_PATH_PUBLIC_TEXT_DETAIL } from "./plan-validate.ts";
 
 /**
  * The head of the dry-run rendering: the sentence the operator-facing result
@@ -63,6 +63,15 @@ function duplicateCheckNote(r: PlanResult): string {
 }
 
 export function renderPlanResult(r: PlanResult, dryRun: boolean): string {
+  if (r.filingFailure?.reason === "home-path-in-public-text") {
+    return `PLAN ${dryRun ? "DRY-RUN — " : ""}NOT FILEABLE AS-IS (home-path-in-public-text). Nothing was filed${dryRun ? ", and re-calling without dryRun would NOT file this spec either" : ""}.
+
+Title: (not filed)
+Type: ${r.type}
+
+=== FILING STATUS ===
+Not filed (by policy): ${HOME_PATH_PUBLIC_TEXT_DETAIL}`;
+  }
   // #1541 review (MEDIUM) — a cancelled run reports what it was, not the
   // outcome it never reached: `dispatch_kill` and session shutdown now abort
   // the job, and the steer must not render a half-built draft under a
@@ -174,6 +183,7 @@ export function renderPlanResult(r: PlanResult, dryRun: boolean): string {
       f.reason === "gate-unavailable" ||
       f.reason === "needs-clarification" ||
       f.reason === "draft-invalid" ||
+      f.reason === "home-path-in-public-text" ||
       f.reason === "duplicate-risk" ||
       f.reason === "review-unparseable" ||
       f.reason === "body-too-large" ||

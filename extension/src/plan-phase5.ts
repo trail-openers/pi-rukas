@@ -14,8 +14,14 @@ import {
   planForgeFor,
 } from "./plan-filing.ts";
 import { labelGate } from "./plan-labels.ts";
+import type { PlanProvenance } from "./plan-provenance.ts";
 import { isStubTitle, stubTitleFailure } from "./plan-types.ts";
-import { validateFinalSpec } from "./plan-validate.ts";
+import {
+  HOME_PATH_PUBLIC_TEXT_DETAIL,
+  homePathPublicTextFailure,
+  validateFinalSpec,
+} from "./plan-validate.ts";
+import type { PlanPublicTextOptions } from "./public-hygiene-normalise.ts";
 
 export interface Phase5Args {
   capReason: string | undefined;
@@ -36,6 +42,8 @@ export interface Phase5Args {
    * its first moment. Empty/absent → the pre-#1377 code path exactly.
    */
   labels?: string[];
+  provenance?: PlanProvenance;
+  hygiene?: PlanPublicTextOptions;
   timed: <T>(phase: string, fn: () => Promise<T>) => Promise<T>;
 }
 
@@ -61,6 +69,16 @@ export interface Phase5Result {
  * filed in the body as open points, so the iteration cap does not prevent filing.
  */
 export async function phase5FilingFailure(args: Phase5Args): Promise<Phase5Result> {
+  const homeFailure = args.hygiene
+    ? homePathPublicTextFailure(
+        isStubTitle(args.title) ? `${args.title}\n${args.descriptor ?? ""}` : args.title,
+        args.finalBody,
+        args.labels,
+        args.provenance,
+        args.hygiene,
+      )
+    : undefined;
+  if (homeFailure) return { filingFailure: homeFailure };
   if (isStubTitle(args.title))
     return { filingFailure: stubTitleFailure(args.descriptor ?? args.title).failure };
   let issueUrl: string | undefined;
@@ -87,12 +105,19 @@ export async function phase5FilingFailure(args: Phase5Args): Promise<Phase5Resul
   } else {
     // #1043: the final-spec checks run on every path that would file, a dry run
     // included, so a dry run's fileability already reflects them.
-    const check = validateFinalSpec(args.title, args.finalBody, args.context, args.originalSha256);
+    const check = validateFinalSpec(args.title, args.finalBody, args.context, args.originalSha256, {
+      ...(args.hygiene ? { hygiene: args.hygiene } : {}),
+      labels: args.labels,
+      provenance: args.provenance,
+    });
     if (!check.ok) {
-      filingFailure = {
-        reason: "draft-invalid",
-        detail: `the final spec failed deterministic checks, so it was not filed: ${check.problems.join("; ")}`,
-      };
+      filingFailure =
+        check.reason === "home-path-in-public-text"
+          ? { reason: check.reason, detail: HOME_PATH_PUBLIC_TEXT_DETAIL }
+          : {
+              reason: "draft-invalid",
+              detail: `the final spec failed deterministic checks, so it was not filed: ${check.problems.join("; ")}`,
+            };
     } else if (!args.dryRun) {
       // #1043: ONE "filing" timed phase, sequenced inside it — the label
       // existence check, then the create call. Appending two "filing" entries
