@@ -3,9 +3,11 @@
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { optionName } from "./ask-command-options.ts";
 import { askBashReadOnly } from "./ask-read-only-bash.ts";
 import { ASK_READ_ONLY_ENV } from "./ask-read-only.ts";
 import { simpleCommands } from "./bash-destructive-write.ts";
+import { gitCalls, gitConfigWriteCall, gitGlobalOptionSpan } from "./git-config-write-classify.ts";
 import { codebaseMemoryProject } from "./reviewer-tree.ts";
 import { expandHome, isInside, safeResolve } from "./write-fence-path.ts";
 
@@ -164,6 +166,34 @@ function bashReferencesProtectedPath(command: string): boolean {
   );
 }
 
+/**
+ * Git config reads follow include.path unless --no-includes is explicit. The
+ * included file is not named in the shell command, so the literal path checks
+ * above cannot see a credential file reached through one. Judge the Git calls
+ * with the same parser used by the config-write guard and fail closed when the
+ * command cannot be parsed.
+ */
+function configReadCanFollowIncludes(command: string): boolean {
+  let calls: ReturnType<typeof gitCalls>;
+  try {
+    calls = gitCalls(command);
+  } catch {
+    return true;
+  }
+  return calls.some((call) => {
+    if (call.unlexable) return true;
+    const verdict = gitConfigWriteCall(call.args);
+    if (verdict.sub !== "config" || verdict.verdict !== "read") return false;
+    const words = call.args.map((word) => word.text);
+    const span = gitGlobalOptionSpan(words);
+    if (!span.ok) return true;
+    const rest = words.slice(span.span + 1);
+    const includes = rest.some((word) => optionName(word) === "--includes");
+    const noIncludes = rest.some((word) => optionName(word) === "--no-includes");
+    return includes || !noIncludes;
+  });
+}
+
 function projectCandidates(root: string): Set<string> {
   const projects = new Set([codebaseMemoryProject(root)]);
   try {
@@ -234,6 +264,11 @@ export function registerAskReadOnlyGuard(pi: ExtensionAPI): void {
       const toolName = event.toolName;
       if (toolName === "bash") {
         const command = objectInput(event.input).command;
+        if (typeof command === "string" && configReadCanFollowIncludes(command)) {
+          return refusal(
+            "Refused: ask may not read Git config with includes enabled; use --no-includes.",
+          );
+        }
         if (
           typeof command !== "string" ||
           !askBashReadOnly(command) ||

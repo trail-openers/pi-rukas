@@ -192,6 +192,12 @@ const secret = path.join(process.cwd(), "credential-config", "hosts.yml");
 process.env.PI_ENSEMBLE_FORGE_PROTECTED_PATHS = secret;
 assert.equal(await blocked("bash", { command: `cat ${secret}` }), true);
 assert.equal(await blocked("bash", { command: `git config --file=${secret} --list` }), true);
+assert.equal(await blocked("bash", { command: "git config --get secret.key" }), true);
+assert.equal(await blocked("bash", { command: "git config --includes --get secret.key" }), true);
+assert.equal(
+  await blocked("bash", { command: "git config --no-includes --get secret.key" }),
+  false,
+);
 assert.equal(await blocked("rg", { pattern: "secret", path: path.dirname(secret) }), true);
 assert.equal(await blocked("rg", { pattern: "secret", pre: "touch owned" }), true);
 if (oldMarker === undefined) delete process.env[ASK_READ_ONLY_ENV];
