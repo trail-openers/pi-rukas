@@ -6,6 +6,7 @@
  */
 import { existsSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
+import type { SpawnOptions } from "./pi-event-shapes.ts";
 
 const MANIFESTS = ["pyproject.toml", "setup.py", "setup.cfg"];
 
@@ -27,4 +28,15 @@ export function importEnv(
   const first = isDir(src) ? [src] : [];
   const own = base.PYTHONPATH ? [base.PYTHONPATH] : [];
   return { PYTHONPATH: [...first, path.resolve(tree), ...own].join(path.delimiter) };
+}
+
+/** The tree whose Python project a child imports, or undefined when imports are disabled. */
+export function importTreeFor(
+  opts: Pick<SpawnOptions, "importsFromCwd" | "workCycleTrust" | "writeFence">,
+  cwd: string,
+): string | undefined {
+  const imports = opts.importsFromCwd ?? opts.workCycleTrust !== undefined;
+  // A nested child still tests the run's worktree, not a nested project. The
+  // fence root names that worktree; cwd is only the fallback for unfenced children.
+  return imports ? (opts.writeFence?.root ?? cwd) : undefined;
 }

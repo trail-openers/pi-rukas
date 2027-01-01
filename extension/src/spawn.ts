@@ -25,6 +25,7 @@ import { preflightChildGuards } from "./child-guards.ts";
 import { armParentChannelExit } from "./child-parent-channel.ts";
 import { ChildProgress } from "./child-progress.ts";
 import { withHostSpawnSlot } from "./host-spawn-slots.ts";
+import { importTreeFor } from "./lean-import-env.ts";
 import { type ResolvedModelChoice, resolveModel } from "./models.ts";
 import { getPiInvocation } from "./pi-binary-resolve.ts";
 import type { PiJsonEvent, SpawnOptions } from "./pi-event-shapes.ts";
@@ -134,13 +135,13 @@ async function spawnSpecialistInner(
   // Subagent-permission wiring (spawn-permission.ts, #1666): strict children get
   // a broker, trust children (interactive parent, or a headless /work cycle via
   // opts.workCycleTrust) get the trust marker and no socket.
-  const permissions = planChildPermissions({ ...opts, runId, role: spec.role, cwd });
-  const { subagentGuardEnabled, broker } = permissions;
+  const plan = planChildPermissions({ ...opts, runId, role: spec.role, cwd });
+  const { subagentGuardEnabled, broker } = plan;
   // #2160 — wait for the forge-read bind before the env is built. A bind
   // failure resolves the same way a success does (with no socket), so this
   // cannot fail the dispatch; what it prevents is publishing a socket path the
   // parent never bound, which the child would read as a working forge surface.
-  await permissions.ready;
+  await plan.ready;
 
   // #926 — the argv names CHILD_GUARDS_PATH, so verify it BEFORE building the
   // args: a missing companion must be a named dispatch failure, never a child
@@ -166,18 +167,8 @@ async function spawnSpecialistInner(
   // the env. A second build would hand `spawn()` a different env than the one every
   // other step adjusted, and would silently undo the forge strip —
   // test-child-forge-credentials.ts pins the call to exactly one occurrence.
-  const imports = opts.importsFromCwd ?? opts.workCycleTrust !== undefined;
-  // A nested child still tests the run's worktree, not a nested project. The
-  // fence root names that worktree; cwd is only the fallback for unfenced children.
-  const tree = imports ? (opts.writeFence?.root ?? cwd) : undefined;
-  const childEnv = buildChildEnv(
-    spec.role,
-    permissions,
-    opts.writeFence,
-    tmpDir,
-    spec.failOpen,
-    tree,
-  );
+  const tree = importTreeFor(opts, cwd);
+  const childEnv = buildChildEnv(spec.role, plan, opts.writeFence, tmpDir, spec.failOpen, tree);
   const leadsGroup = leadsProcessGroup(opts.processGroup);
   const child = spawn(invocation.command, invocation.args, {
     cwd,
@@ -441,7 +432,7 @@ async function spawnSpecialistInner(
     // #2160 — same finally, same best-effort rule: a leftover forge-read socket
     // says nothing about the child's result.
     try {
-      permissions.stopForgeBroker();
+      plan.stopForgeBroker();
     } catch (err) {
       trace(`spawn[${spec.role}]: forge broker stop failed: ${(err as Error).message}`);
     }
