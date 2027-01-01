@@ -84,7 +84,7 @@ export function ownPushSegment(deps: PushScanDeps): PushSegment {
   const pushVerb = deps.pushVerb ?? "";
   const base = deps.toolCwd ?? deps.cwd;
   let refused = false;
-  for (const argv of publishCommandLines(command)) {
+  for (const argv of publishCommandLines(command, true)) {
     if (!isGitProgramWord(argv[0] ?? "")) continue;
     const walk = walkGitGlobals(argv);
     const isPush = gitPushArgv(argv, pushVerb);
@@ -111,7 +111,7 @@ export function ownPushSegment(deps: PushScanDeps): PushSegment {
  * {@link walkGitGlobals} can be asked of it directly.
  */
 export function pushCommandWords(deps: PushScanDeps): string[][] {
-  return publishCommandLines(deps.command ?? "");
+  return publishCommandLines(deps.command ?? "", true);
 }
 
 /**
@@ -169,7 +169,7 @@ export function pushCommandWords(deps: PushScanDeps): string[][] {
  */
 export function pushSegmentCount(command: string, pushVerb: string): number {
   if (pushVerb === "") return 0;
-  const lines = publishCommandLines(command);
+  const lines = publishCommandLines(command, true);
   // Locatable first: a command with no readable push has NO range to scan, whatever
   // else its words say, and the zero is the fact the parse refusal is built on.
   let locatable = 0;

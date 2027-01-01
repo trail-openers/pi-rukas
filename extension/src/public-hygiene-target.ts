@@ -25,8 +25,10 @@
  */
 
 import path from "node:path";
-import { simpleCommands, unwrap } from "./bash-destructive-write.ts";
+import { unwrap } from "./bash-destructive-write.ts";
+import { markPushWordsNormalized } from "./bash-redirects.ts";
 import { parseRemoteUrl } from "./forge-detect.ts";
+import { publishCommandLines } from "./public-hygiene-command.ts";
 import { COMMIT_TREE_VERB } from "./public-hygiene-plumbing.ts";
 import { commandPrefixLength } from "./public-hygiene-prefix.ts";
 import { parsePushUrlTarget, pushRemoteName } from "./public-hygiene-remote.ts";
@@ -426,65 +428,61 @@ export async function resolveCommandTarget(
     };
   };
 
-  for (const argv of simpleCommands(command)) {
-    if (argv.length === 0) continue;
-    // `env -S STRING` hands its payload to the kernel as the command line, so it
-    // is re-split as one here — the same reading `publishCommandLines` gives the
-    // scan, which is what keeps target resolution and the scan in agreement.
-    const { split } = unwrap(argv);
-    const inner = split === undefined ? [argv] : simpleCommands(split.join(" "));
-    for (const words0 of inner) {
-      if (words0.length === 0) continue;
-      const noun = ghNoun(words0);
-      if (noun !== undefined) {
-        const flagged = repoFlag(words0);
-        if (flagged !== undefined) {
-          const t = cleanSlug(flagged);
-          if (t) return withHost(t, cwd, askUrl);
-          continue;
-        }
-        if (noun === "api") {
-          const endpoint = apiEndpoint(words0);
-          const t = endpoint === undefined ? undefined : targetFromEndpoint(endpoint);
-          if (t) return withHost(t, cwd, askUrl);
-          // An endpoint that names no repository falls through to the cwd's own
-          // origin, which is the repository `gh` itself would resolve it against.
-        }
-        const fromCwd = await ask("origin", cwd);
-        if (isRepoTarget(fromCwd)) return fromCwd;
-      }
-      const words = gitWords(words0);
-      if (words === undefined) continue;
-      const verb = gitVerb(words);
-      // A commit becomes public text when it is pushed, so the remote it would go
-      // to is the right one to ask about — for the plain verb AND for the plumbing
-      // verb that writes the same object. Declining the plumbing verb here left the
-      // command with no target, which the guard reads as "no positive private
-      // answer, so check": a denylisted plumbing message in a PRIVATE repo was
-      // refused while the identical plain commit was excused. Same object, same
-      // remote, same answer.
-      if (verb === "commit" || verb === COMMIT_TREE_VERB) {
-        const t = await ask("origin", segmentCwd(words, cwd));
-        if (isRepoTarget(t)) return t;
-        last = t;
+  for (const words0 of publishCommandLines(command, true)) {
+    if (words0.length === 0) continue;
+    // The shared word pass removed redirects; keep literal refs literal for the
+    // remote reader when it walks this argv.
+    markPushWordsNormalized(words0);
+    const noun = ghNoun(words0);
+    if (noun !== undefined) {
+      const flagged = repoFlag(words0);
+      if (flagged !== undefined) {
+        const t = cleanSlug(flagged);
+        if (t) return withHost(t, cwd, askUrl);
         continue;
       }
-      if (opts.pushVerb !== undefined && verb === opts.pushVerb) {
-        const dir = segmentCwd(words, cwd);
-        const remotes = await remoteList(exec, dir);
-        const remote = pushRemoteName(words, opts.pushVerb, remotes);
-        // A URL in the remote slot names the repository itself, and the clone's
-        // own remotes can say nothing about it: a clone whose `origin` is a
-        // private forge can push straight to the public host, and reading
-        // `origin` would answer the wrong question with confidence. Parse the URL
-        // the command carries; when it is not a repository URL the command named
-        // no target, which is `unknown` and therefore checked.
-        const direct = parsePushUrlTarget(remote);
-        if (direct !== undefined) return direct;
-        const t = await ask(remote, dir);
-        if (isRepoTarget(t)) return t;
-        last = t;
+      if (noun === "api") {
+        const endpoint = apiEndpoint(words0);
+        const t = endpoint === undefined ? undefined : targetFromEndpoint(endpoint);
+        if (t) return withHost(t, cwd, askUrl);
+        // An endpoint that names no repository falls through to the cwd's own
+        // origin, which is the repository `gh` itself would resolve it against.
       }
+      const fromCwd = await ask("origin", cwd);
+      if (isRepoTarget(fromCwd)) return fromCwd;
+    }
+    const words = gitWords(words0);
+    if (words === undefined) continue;
+    markPushWordsNormalized(words);
+    const verb = gitVerb(words);
+    // A commit becomes public text when it is pushed, so the remote it would go
+    // to is the right one to ask about — for the plain verb AND for the plumbing
+    // verb that writes the same object. Declining the plumbing verb here left the
+    // command with no target, which the guard reads as "no positive private
+    // answer, so check": a denylisted plumbing message in a PRIVATE repo was
+    // refused while the identical plain commit was excused. Same object, same
+    // remote, same answer.
+    if (verb === "commit" || verb === COMMIT_TREE_VERB) {
+      const t = await ask("origin", segmentCwd(words, cwd));
+      if (isRepoTarget(t)) return t;
+      last = t;
+      continue;
+    }
+    if (opts.pushVerb !== undefined && verb === opts.pushVerb) {
+      const dir = segmentCwd(words, cwd);
+      const remotes = await remoteList(exec, dir);
+      const remote = pushRemoteName(words, opts.pushVerb, remotes);
+      // A URL in the remote slot names the repository itself, and the clone's
+      // own remotes can say nothing about it: a clone whose `origin` is a
+      // private forge can push straight to the public host, and reading
+      // `origin` would answer the wrong question with confidence. Parse the URL
+      // the command carries; when it is not a repository URL the command named
+      // no target, which is `unknown` and therefore checked.
+      const direct = parsePushUrlTarget(remote);
+      if (direct !== undefined) return direct;
+      const t = await ask(remote, dir);
+      if (isRepoTarget(t)) return t;
+      last = t;
     }
   }
   return last;
