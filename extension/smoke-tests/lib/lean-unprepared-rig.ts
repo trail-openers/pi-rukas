@@ -15,7 +15,11 @@ import { runWorkLeanVerb } from "../../src/headless/work-lean.ts";
 import { renderPiSpec } from "../../src/lean/spec.ts";
 import { type LeanRun, leanStateFile, loadRun } from "../../src/lean/state.ts";
 import { put } from "./lean-build-fixture.ts";
-import { E2E_VERDICT_TEXT, e2eAgentEndLine } from "./lean-direct-e2e-seats.ts";
+import {
+  E2E_TICKET_VERDICT_TEXT,
+  E2E_VERDICT_TEXT,
+  e2eAgentEndLine,
+} from "./lean-direct-e2e-seats.ts";
 import { writeFakeForge } from "./lean-land-fake-forge.ts";
 import { git, gitEnv, makeRepo } from "./lean-review-fixtures.ts";
 
@@ -33,7 +37,7 @@ const SPEC = renderPiSpec({
 
 export interface Drive {
   code: number;
-  doc: Record<string, unknown>;
+  doc: Record<string, unknown> | undefined;
   issue: Record<string, unknown>;
   run: LeanRun;
   walk: string;
@@ -96,7 +100,7 @@ export async function unpreparedRig(opts: {
       `printf '%s\\n' '${e2eAgentEndLine("done")}'`,
       // The ticket reviewers of the direct step: the proof reviewer is the seat told to end on a marker.
       'elif ! printf "%s" "$KICKOFF" | grep -qF "REVIEW: DONE"; then',
-      `printf '%s\\n' '${e2eAgentEndLine(E2E_VERDICT_TEXT)}'`,
+      `printf '%s\\n' '${e2eAgentEndLine(E2E_TICKET_VERDICT_TEXT)}'`,
       "else",
       // The file a finding's check names: a reviewer's own, untracked.
       '[ ! -s "$RIG_DIR/check" ] || cat "$RIG_DIR/check" > "$PWD/$RIG_CHECK"',
@@ -169,7 +173,7 @@ export async function unpreparedRig(opts: {
         return {
           code: out.exitCode,
           doc: out.doc,
-          issue: ((out.doc.issues as unknown[] | undefined)?.[0] ?? {}) as Record<string, unknown>,
+          issue: ((out.doc?.issues as unknown[] | undefined)?.[0] ?? {}) as Record<string, unknown>,
           run,
           walk: (run?.steps ?? [])
             .map((s) => `${s.state}:${s.outcome?.kind ?? "pending"}`)

@@ -25,6 +25,7 @@ import { directDeps, directOutcome } from "../src/lean-direct-handler.ts";
 import type { DirectStepDeps } from "../src/lean-direct-step.ts";
 import type { HandlerCtx } from "../src/lean/engine.ts";
 import { handbackBody } from "../src/lean/handback.ts";
+import { createRun } from "../src/lean/state.ts";
 import {
   ensureSpecifyWorktreeWithProvision,
   specifyBranch,
@@ -108,28 +109,17 @@ function deps(): DirectStepDeps {
 
 /** The engine's handler context for a run whose record carries `branch`. */
 function ctx(branch: string): HandlerCtx {
+  const steps: HandlerCtx["steps"] = [];
   return {
     repoRoot,
     issue: ISSUE,
-    exec: ((cmd: string, o?: Record<string, unknown>) =>
-      gitExec(cmd, { ...(o ?? {}) })) as HandlerCtx["exec"],
     run: {
-      issue: ISSUE,
-      version: "test",
+      ...createRun({ issue: ISSUE, version: "test", models: {}, baseSha: base, branch }),
       state: "direct",
-      baseSha: base,
-      branch,
-      models: {},
-      counters: {
-        buildAttempts: 1,
-        challengeDone: false,
-        reviewDone: false,
-        ciFixUsed: false,
-        repairsSpent: 0,
-      },
-      steps: [],
-    } as unknown as HandlerCtx["run"],
-    steps: [],
+      counters: { buildAttempts: 1, reviewDone: false, draft: false },
+      steps,
+    },
+    steps,
     stepKey: `${String(ISSUE)}:direct:1`,
     now: () => 1700000001000,
   };
@@ -279,7 +269,6 @@ function argvProbe(seen: string[][]) {
 {
   const body = handbackBody(ISSUE, {
     needed: "retry() gives up too early",
-    frozen: ["src/retry.test.ts"],
     branch: specifyBranch("", ISSUE),
     pr: { kind: "ours", url: `https://forge.invalid/o/r/pull/${String(ISSUE)}`, number: ISSUE },
   });
@@ -297,7 +286,6 @@ function argvProbe(seen: string[][]) {
   // And the field it used to carry — the empty one — never reaches the reader as a bare pair of backticks.
   const untouched = handbackBody(ISSUE, { pr: { kind: "none" },
     needed: "retry() gives up too early",
-    frozen: [],
     branch: "",
   });
   assert(

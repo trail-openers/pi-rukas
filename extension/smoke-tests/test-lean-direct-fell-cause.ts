@@ -43,9 +43,8 @@ async function drive(
   return {
     oc: direct?.outcome,
     posted: handback?.outcome?.report ?? "",
-    built: buildOutcome(direct?.outcome as unknown as Record<string, unknown>, "direct") as
-      | Record<string, unknown>
-      | undefined,
+    built:
+      direct?.outcome === undefined ? undefined : buildOutcome({ ...direct.outcome }, "direct"),
     ran,
   };
 }
@@ -59,7 +58,7 @@ async function drive(
       r.oc.directFellCause.nonTestFilesChanged === 0 &&
       (r.oc.directTakenBack as { paths?: string[] } | undefined)?.paths?.includes(
         ".github/workflows/ci.yml",
-      ),
+      ) === true,
     `(protected) the direct outcome carries the fold arm and taken-back path (${JSON.stringify(r.oc)})`,
   );
   assert(r.built?.directFellCause !== undefined, "(protected) the cause survives the load round-trip");

@@ -16,6 +16,7 @@ import {
   FAILING_FILE,
   FAILING_ID,
   REPORT_WORD,
+  type Answer,
   type Row,
   WHOLE_SUITE,
   checkRow,
@@ -307,8 +308,7 @@ const { assert, failures } = makeAssert();
   );
   assert(
     capped.reloaded.baseSkipped === true &&
-      (capped.reloaded.roster as Record<string, unknown>).failed === 200 &&
-      (capped.reloaded.roster as Record<string, unknown>).passed === 3,
+      capped.reloaded.roster?.failed === 200 && capped.reloaded.roster?.passed === 3,
     "(names cap) the record keeps baseSkipped and the capped head failure set",
   );
 }

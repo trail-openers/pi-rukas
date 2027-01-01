@@ -23,19 +23,19 @@ import type { DirectStepDeps } from "../../src/lean-direct-step.ts";
 import { handlersFor, leanSeed } from "../../src/lean/command.ts";
 import { loadWorkConfig, protectedPathsOf } from "../../src/lean/config.ts";
 import { type LeanHandlers, type RunLeanResult, runLean } from "../../src/lean/engine.ts";
+import type { VerifyDeps } from "../../src/lean/verify-deps.ts";
 import { handbackOutcome } from "../../src/lean/handback.ts";
-import type { PublishDeps } from "../../src/lean/publish-deps.ts";
 import { publishOutcome } from "../../src/lean/publish.ts";
-import { certifiedReview as reviewOutcome, type ReviewDeps } from "../../src/lean-direct-certificate-read.ts";
+import { certifiedReview as reviewOutcome } from "../../src/lean-direct-certificate-read.ts";
 import { renderPiSpec } from "../../src/lean/spec.ts";
 import { specifyWorktreePath } from "../../src/lean/specify-tree.ts";
 import { type Outcome, type Step, leanStateFile } from "../../src/lean/state.ts";
-import { commitAsChild, writeAsChild, type ChildWrites } from "./lean-direct-rows.ts";
+import { commitAsChild, writeAsChild } from "./lean-direct-rows.ts";
 import { childReply, type ChildTurn } from "./lean-direct-child-turn.ts";
 import type { DispatchResult, DispatchSpec } from "../../src/types.ts";
 import { foldCounters } from "./lean-direct-crash.ts";
-import { caseArms, childResult, collapsedReply, gateExec, recordingForge } from "./lean-direct-forge.ts";
-import { gitExec, headOf, onGitEnv, spawnGit } from "./lean-direct-git.ts";
+import { caseArms, gateExec, recordingForge } from "./lean-direct-forge.ts";
+import { gitExec, headOf, spawnGit } from "./lean-direct-git.ts";
 import { suiteFile } from "./lean-direct-suite.ts";
 import { SPEC, fakeGhDir, originRepo, withStubForge } from "./lean-seed-fixtures.ts";
 
@@ -45,9 +45,6 @@ export const ON_ISSUE = 2677;
 export const ON_NOW = 1700000000000;
 /** The PR the stub forge reports. */
 export const ON_PR_URL = "https://forge.invalid/o/r/pull/9";
-/** The frozen test the scripted `specify` records, and the file cases may commit. */
-export const ON_FROZEN_REL = "tests/AC1-retry.test.sh";
-
 /** The contract the case's issue carries: one `verify: "test"` criterion. */
 export const ON_SPEC_BODY = renderPiSpec({
   problem: SPEC.problem,
@@ -125,7 +122,7 @@ export async function runDirectCase(opts: {
   /** The gate's deps, given to the step whole: a case that drives the gate's OWN legs over output
    *  only the harness can produce (a tier that floods, a report it cannot read) says so here. Every
    *  other leg is the production read. */
-  telemetry?: unknown;
+  telemetry?: VerifyDeps;
   /** Answer the project's tier commands as GREEN in the base probe's own throwaway checkout, and
    *  let them answer for themselves everywhere else. That is the shape which makes a red tier a
    *  JUDGEMENT rather than an excuse: a tier the base passes is the run's own, so the gate records
@@ -225,28 +222,8 @@ export async function runDirectCase(opts: {
   // file left untracked here would be captured by the fold and read as the child's work.
 
   let childTurns = 0;
-  // A scripted green's roster names the suite this case seeded, never a suite the run never had.
-  const suite = opts.suiteFiles ?? [];
-  const scriptedRoster: NonNullable<Outcome["projectRoster"]> = {
-    baseSha: seed.baseSha,
-    files: suite,
-    passed: suite.map((rel) => `${rel}::passes`),
-    failed: [],
-    baseFailed: [],
-    total: suite.length,
-    baseTotal: suite.length,
-  };
   const scriptedDefaults: Partial<Record<Step["state"], Outcome>> = {
     ready: { kind: "ok" },
-    specify: {
-      kind: "ok",
-      frozen: { [ON_FROZEN_REL]: "0".repeat(64) },
-      tests: { AC1: [ON_FROZEN_REL] },
-    },
-    build: { kind: "ok" },
-    challenge: { kind: "none" },
-    // `landEarned` refuses a green that names no project suite, so the scripted green carries one.
-    verify: { kind: "green", verifiedHead: await headOf(wt), projectRoster: scriptedRoster },
     review: { kind: "done", reason: "review is scripted in this case" },
     ci: { kind: "green" },
     land: { kind: "merged" },
@@ -266,6 +243,7 @@ export async function runDirectCase(opts: {
   const dispatch = async (spec: DispatchSpec): Promise<DispatchResult> => {
     prompts.push(spec.prompt);
     const turn = opts.turns[Math.min(childTurns, opts.turns.length - 1)];
+    if (turn === undefined) throw new Error("the direct case needs at least one child turn");
     childTurns++;
     // The ceiling the case named fires from its own turn index onward: `at` is the first child
     // that stops and `until` how many in all, so a purse row can say exactly how many children
@@ -284,81 +262,59 @@ export async function runDirectCase(opts: {
   const handlers: LeanHandlers = {
     ...handlersFor(repo.repoRoot, ON_ISSUE, {}, seed),
     ready: async () => of("ready"),
-    specify: async () => of("specify"),
-    build: async () => of("build"),
-    challenge: async () => of("challenge"),
-    verify: async () => of("verify"),
     publish: (ctx) =>
       publishOutcome(ctx, {
-        exec: async (cmd, o) => gitExec(cmd, { ...(o ?? {}) }),
+        exec: gitExec,
         fetchBody: async () => ON_SPEC_BODY,
         // The forge the step is handed: a recording stub, so `created` is what the case asserts
         // on. The driver's OWN forge is refused here (see `withStubForge` below) — the one the
         // engine wired by default is not the one these cases mean.
-        forge: () =>
-          recordingForge(created, ON_PR_URL, ON_ISSUE, ON_SPEC_BODY)().then(
-            (f) =>
-              ({
-                ...f,
-                prList: async () =>
-                  opts.freshPr === true
-                    ? []
-                    : [
-                      {
-                        number: 9,
-                        title: "t",
-                        body: "",
-                        state: "OPEN",
-                        url: ON_PR_URL,
-                        headRefName: `lean/issue-${String(ON_ISSUE)}`,
-                        baseRefName: "main",
-                        crossRepository: false,
-                        isDraft: true,
-                        labels: [],
-                      },
-                    ],
-              }) as unknown as Record<string, unknown>,
-          ),
+        forge: recordingForge(
+          created,
+          ON_PR_URL,
+          ON_ISSUE,
+          ON_SPEC_BODY,
+          opts.freshPr === true,
+        ),
         issueSpec: async () => undefined,
         specBlock: async () => {
           throw new Error("this case's issue carries no spec block read");
         },
-      } as unknown as PublishDeps),
+        sleep: async () => {},
+      }),
     // A case that says REVIEW throws drives the production handler over a transport that
     // refuses: the engine must see the real `error` shape its own throw produces, not a
     // fixture's invention, because the handback's head rule reads that row.
-    review: (ctx) =>
+    review: async (ctx) =>
       opts.review !== undefined
         ? opts.review(ctx)
         : opts.stepThrows === "review"
         ? reviewOutcome(ctx, {
+            headless: false,
+            exec: gitExec,
             dispatch: async () => {
               throw new Error("the reviewer could not be reached");
             },
-          } as unknown as ReviewDeps)
+            fetchIssueBody: async () => ON_SPEC_BODY,
+            loadConfig: (root, base) => loadWorkConfig(execp, root, base),
+          })
         : of("review"),
     // A case that says HANDBACK throws has no production arm to drive — the step never
     // throws by contract — so the scripted `done` stands and the case reads the RECORD.
-    handback: (ctx) =>
+    handback: async (ctx) =>
       opts.stepThrows === "handback"
         ? of("handback")
-        : handbackOutcome(
-            ctx,
-            async () => {},
-            async () => ({ shipped: false }),
-            async () => undefined,
-          ),
+        : handbackOutcome(ctx, async () => {}, async () => undefined),
     ci: async () => of("ci"),
     // The step under test, wired to this case's fake child, real fold and stubbed telemetry gate.
     direct: (ctx) =>
       directOutcome(ctx, {
-        ...(directDeps(false, repo.repoRoot, ctx) as DirectStepDeps),
+        ...directDeps(false, repo.repoRoot, ctx),
         review: opts.ticketReview,
         // The fold commits through the step's executor; a child of this process needs the
         // harness's git identity in its env or `git commit` refuses for want of a committer.
-        exec: (cmd: string, o?: Parameters<DirectStepDeps["exec"]>[1]) =>
-          gitExec(cmd, { ...(o ?? {}) }),
-        dispatch: dispatch as DirectStepDeps["dispatch"],
+        exec: gitExec,
+        dispatch,
         // The config is read ONCE, at the run's base commit, through the production reader —
         // the same file the gate's own `loadConfig` reads below, so the fold's rule, the child's
         // brief and the gate cannot disagree about what this project's tests are.
@@ -382,15 +338,15 @@ export async function runDirectCase(opts: {
           ? {}
           : {
               verifyDeps: {
-                ...((opts.telemetry as Record<string, unknown>) ?? {}),
+                ...opts.telemetry,
                 // A case that brings its own executor still gets the base-probe answer it asked
                 // for: without this, a case that both names its gate executor and wants the tier
                 // probe answered green silently gets the raw executor, and its base tier runs for
                 // real rather than reading green.
                 ...(opts.baseTierGreen !== true
                   ? {}
-                  : { exec: gateExec(opts.telemetry as { exec: never }) }),
-              } as unknown as DirectStepDeps["verifyDeps"],
+                  : { exec: gateExec(opts.telemetry) }),
+              },
             }),
         ...(opts.telemetryGate === undefined || opts.telemetry !== undefined
           ? {}
@@ -410,9 +366,9 @@ export async function runDirectCase(opts: {
                 // gate is wired with. A run whose base checkout the harness could not make readable
                 // is a case whose config the gate cannot load, and that is the case's failure to
                 // see — not something the fixture patches over.
-                loadConfig: (root, base) => loadWorkConfig(execp, root, base),
+                loadConfig: (root: string, base: string) => loadWorkConfig(execp, root, base),
                 fetchIssueBody: async () => ON_SPEC_BODY,
-              } as unknown as DirectStepDeps["verifyDeps"],
+              },
             }),
         arm: caseArms(opts.childStop) as DirectStepDeps["arm"],
         buildAttempts: opts.buildAttempts ?? 0,
@@ -455,7 +411,7 @@ export async function runDirectCase(opts: {
     prior.state = "direct";
     // `result` is a CACHE of a run that reached a terminal state, and this record no longer
     // describes one: the engine refuses a stamped result its own log does not replay to.
-    delete prior.result;
+    prior.result = undefined;
     writeFileSync(statePath, JSON.stringify(prior, null, 2));
   }
   const result = await withStubForge(fakeGhDir(ON_SPEC_BODY + (opts.issueProse ?? "")), () =>

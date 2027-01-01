@@ -21,7 +21,10 @@ export interface ChildTurn {
   /** Git commands the child runs in the tree after its writes (amend, reset, detach). */
   git?: string[][];
   /** The child died: `ok:false`, with these fields. */
-  dies?: { killCause?: string; errorStop?: string };
+  dies?: {
+    killCause?: DispatchResult["killCause"];
+    errorStop?: DispatchResult["errorStop"];
+  };
 }
 
 /** The reply one turn hands the step, after its bytes already sit in the tree. `fired` is the

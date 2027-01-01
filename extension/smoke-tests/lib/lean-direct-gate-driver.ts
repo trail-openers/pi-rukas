@@ -15,11 +15,12 @@
  */
 import { writeFileSync } from "node:fs";
 import path from "node:path";
-import { execp } from "../../src/exec.ts";
+import { type ExecOpts, execp } from "../../src/exec.ts";
 import { loadWorkConfig } from "../../src/lean/config.ts";
+import type { VerifyDeps } from "../../src/lean/verify-deps.ts";
 import { withEnv } from "./env-scope.ts";
 import type { ChildTurn } from "./lean-direct-child-turn.ts";
-import type { Leg } from "./lean-direct-gate-harness.ts";
+import type { Answer, Leg } from "./lean-direct-gate-harness.ts";
 import { FULL } from "./lean-direct-gate-harness.ts";
 import { gitExec } from "./lean-direct-git.ts";
 import {
@@ -107,11 +108,11 @@ function attemptChildren(hand: ChildTurn): ChildTurn[] {
  * shown the SAME red the shipped row says buys nobody. Same rig, opposite verdict: the pair is the
  * evidence that the rule does the refusing.
  */
-function gateStub(answers: Partial<Record<Leg, unknown>>): unknown {
+function gateStub(answers: Partial<Record<Leg, Answer>>): VerifyDeps {
   const gateNamed = (n: string): string => (n.includes("::") ? n : `t::${n}`);
-  const exec = async (cmd: string, o: Record<string, unknown> = {}): Promise<unknown> => {
+  const exec = async (cmd: string, o: ExecOpts = {}) => {
     if (cmd === "git") return gitExec(cmd, o);
-    const argv = o.argv as string[] | undefined;
+    const argv = o.argv;
     const cwd = String(o.cwd);
     const kind = argv !== undefined ? "roster" : cmd === "lint" ? "fast" : "full";
     const leg = `${kind}@${cwd.endsWith("-base") ? "base" : "head"}` as Leg;
@@ -151,23 +152,21 @@ function gateStub(answers: Partial<Record<Leg, unknown>>): unknown {
  *  scripts say, so the gate's verdict follows the child's bytes rather than a stub's answer. The legs pass
  *  `killGroup` and a scrubbed `env` (the roster's and the base probe's own); a shim that drops them turns a
  *  killed roster into a hang, so the call forwards what it was given. */
-const realExec = async (cmd: string, opts: Record<string, unknown> = {}): Promise<unknown> => {
+const realExec = async (cmd: string, opts: ExecOpts = {}) => {
   if (cmd === "git") return gitExec(cmd, opts);
   return execp(cmd, {
     cwd: String(opts.cwd),
     timeout: 60_000,
     maxBuffer: 4 * 1024 * 1024,
-    ...(opts.argv === undefined ? {} : { argv: opts.argv as string[] }),
+    ...(opts.argv === undefined ? {} : { argv: opts.argv }),
     ...(opts.killGroup === true ? { killGroup: true } : {}),
-    ...(opts.env === undefined ? {} : { env: opts.env as NodeJS.ProcessEnv }),
+    ...(opts.env === undefined ? {} : { env: opts.env }),
   });
 };
 
 /** The telemetry bundle over one project-command runner: what both drives hand `runDirectCase`, the stub
  *  answering the legs or the tree's own runner answering them. */
-const telemetryOver = (
-  exec: (cmd: string, opts?: Record<string, unknown>) => Promise<unknown>,
-) => ({
+const telemetryOver = (exec: VerifyDeps["exec"]): VerifyDeps => ({
   exec,
   loadConfig: (root: string, base: string) => loadWorkConfig(execp, root, base),
   fetchIssueBody: async () => ON_SPEC_BODY,

@@ -92,7 +92,7 @@ const tmp = mkdtempSync(path.join(tmpdir(), "lean-walls-guards-"));
   const publish = steps.find((s) => s.state === "publish");
   assert(
     publish?.outcome !== undefined && publish.outcome.kind !== "error",
-    `(H1a) publish ran after the gate (got ${JSON.stringify(publish?.outcome ?? ran.result.run.stopReason ?? null).slice(0, 300)})`,
+    `(H1a) publish ran after the gate (got ${JSON.stringify(publish?.outcome ?? ran.result.run.result?.reason ?? null).slice(0, 300)})`,
   );
   const delivered = oc?.kind === "delivered" ? (oc.directHead ?? "") : "";
   const remote = (() => {

@@ -14,7 +14,7 @@
  * the CI scanner (`test-verify-loop-git-env.ts`) refuses one that does not.
  */
 import { spawnSync } from "node:child_process";
-import { execp } from "../../src/exec.ts";
+import { type ExecOpts, type ExecResult, execp } from "../../src/exec.ts";
 import { gitTestEnv } from "./git-test-env.ts";
 
 /**
@@ -36,10 +36,7 @@ export function onGitEnv(): Record<string, string> {
  * the fixtures use: the alternative was a second copy per call site, and each copy is a place where
  * an env scrub can be missing.
  */
-export function spawnGit(
-  dir: string,
-  ...args: (string | { env?: Record<string, string> })[]
-): string {
+export function spawnGit(dir: string, ...args: string[]): string {
   const r = spawnSync("git", args, { cwd: dir, encoding: "utf8", env: onGitEnv() });
   if (r.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${(r.stderr ?? "").trim()}`);
   return (r.stdout ?? "").trim();
@@ -50,10 +47,10 @@ export function spawnGit(
  * over whatever the caller passed, and a project command goes out untouched. A step's own commands
  * are the ones under test, so only git is rewritten here.
  */
-export function gitExec(cmd: string, opts: Record<string, unknown> = {}): Promise<unknown> {
+export function gitExec(cmd: string, opts: ExecOpts = {}): Promise<ExecResult> {
   return execp(cmd, {
     ...opts,
-    ...(cmd === "git" ? { env: { ...onGitEnv(), ...((opts.env as object) ?? {}) } } : {}),
+    ...(cmd === "git" ? { env: { ...onGitEnv(), ...opts.env } } : {}),
   });
 }
 
@@ -64,11 +61,11 @@ export async function listTree(wt: string): Promise<string[]> {
     cwd: wt,
     timeout: 30_000,
   });
-  return (((r as { stdout?: string })?.stdout ?? "").split("\n")).filter((l) => l !== "");
+  return r.stdout.split("\n").filter((l) => l !== "");
 }
 
 /** The full commit the worktree's branch holds. */
 export async function headOf(wt: string): Promise<string> {
   const r = await gitExec("git", { argv: ["rev-parse", "HEAD"], cwd: wt, timeout: 30_000 });
-  return ((r as { stdout?: string })?.stdout ?? "").trim();
+  return r.stdout.trim();
 }
