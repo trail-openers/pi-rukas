@@ -272,6 +272,36 @@ assert(
   "a rejected pre-spawn job report names its no-child cause",
 );
 
+{
+  const eaccesReports: string[] = [];
+  await withEnv(
+    { PI_ENSEMBLE_FORBID_LIVE_SPAWN: "1", PI_ENSEMBLE_ALLOW_LIVE_SPAWN: "1" },
+    async () => {
+      startJob(
+        { sendUserMessage: (content: string) => eaccesReports.push(content) } as never,
+        {
+          label: "developer",
+          role: "developer",
+          work: () =>
+            spawnSpecialist(
+              { role: "developer", prompt: "offline" },
+              {
+                spawnFn: () => {
+                  throw new Error("spawn EACCES");
+                },
+              },
+            ),
+        },
+      );
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    },
+  );
+  assert(
+    eaccesReports.some((message) => message.includes("no child started")),
+    "a pre-pid spawn EACCES refusal produces a no-child-started report",
+  );
+}
+
 const batchReports: string[] = [];
 startBatch(
   { sendUserMessage: (content: string) => batchReports.push(content) } as never,

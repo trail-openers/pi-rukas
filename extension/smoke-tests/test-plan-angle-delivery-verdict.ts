@@ -23,7 +23,7 @@
  */
 
 import type { MechanicalInventory } from "../src/plan-draft.ts";
-import type { AngleFindings } from "../src/plan-findings.ts";
+import { angleFailure, type AngleFindings } from "../src/plan-findings.ts";
 import {
   PLAN_DEGRADED_FAILURE,
   PLAN_REPORTER_PATH,
@@ -208,6 +208,23 @@ const degraded = (f: AngleFindings | undefined): boolean => f?.failure === PLAN_
         !(f.failure ?? "").includes("exit 143"),
     ),
     "AC1: an unrecorded exit 143 is not published as a real process status",
+  );
+}
+
+{
+  const failure = angleFailure(
+    {
+      ok: false,
+      exitCode: 143,
+      errorStop: undefined,
+      ms: 1000,
+      killCause: "child-bound",
+    },
+    { ok: false, rawCalls: 0, killedAtBound: true },
+  );
+  assert(
+    failure?.includes("killed at the dispatch bound") === true,
+    "a slow legacy child-bound result keeps its bound cause",
   );
 }
 

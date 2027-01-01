@@ -1,4 +1,9 @@
 import path from "node:path";
+import {
+  dispatchResultForError,
+  isNoChildFailure,
+  noChildStartedResult,
+} from "./dispatch-empty-cause.ts";
 import { execWithSignal } from "./exec-cancel.ts";
 import { runAttempts } from "./lean-direct-attempts-step.ts";
 import { DIRECT_FELL_KILLED, combinedSignal, directKilled } from "./lean-direct-cancel.ts";
@@ -194,6 +199,7 @@ export async function runDirectAttempt(
     const budget = deps.arm(cfg.buildRow, share);
     if (killed()) return false;
     const signal = combinedSignal(ctx.signal, budget.opts.signal);
+    const childStartedAt = Date.now();
     try {
       const result = await deps.dispatch(
         { role: "developer", prompt, cwd: wt },
@@ -209,6 +215,17 @@ export async function runDirectAttempt(
       budget.fired(result);
       return result.ok && result.stopReason !== "length";
     } catch (err) {
+      const refusal =
+        dispatchResultForError(err) ??
+        (isNoChildFailure(err)
+          ? noChildStartedResult(
+              "developer",
+              err,
+              Date.now() - childStartedAt,
+              ctx.signal?.aborted === true,
+            )
+          : undefined);
+      if (refusal !== undefined) rows.push(dispatchUsageRow(refusal));
       died ??= err as Error;
       traceWarn(
         `lean/direct: the child in ${wt} ended without an answer (${(err as Error).message})`,

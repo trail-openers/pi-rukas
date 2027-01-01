@@ -194,8 +194,14 @@ export function isNoChildFailure(error: unknown): boolean {
   if (isDispatchStartedFailure(error)) return false;
   if (dispatchResultForError(error)?.cause === "no-child-started") return true;
   const message = error instanceof Error ? error.message : String(error);
-  return /spawn\s+(?:failed|refused|enoent|exploded|error)|\bENOENT\b|child-guards|guard companion|pre-?flight|forbid_live_spawn|live spawn|host-wide spawn|slot wait|jobs already in flight|job table|unknown role|prompt file|stdio|reporter.*missing|aborted before start/i.test(
-    message,
+  const spawnRefusal =
+    /spawn\s+(?:failed|refused|enoent|exploded|error)|\bENOENT\b/i.test(message) ||
+    /spawn\s+[A-Z][A-Z0-9_]+\b/.test(message);
+  return (
+    spawnRefusal ||
+    /child-guards|guard companion|pre-?flight|forbid_live_spawn|live spawn|host-wide spawn|slot wait|jobs already in flight|job table|unknown role|prompt file|stdio|reporter.*missing|aborted before start/i.test(
+      message,
+    )
   );
 }
 
@@ -250,16 +256,16 @@ export function dispatchCause(result: DispatchOutcomeFacts): DispatchCause | und
   if (!isEmptyDispatchResult(result)) return "output";
   if (result.cause === "reattached-without-replay") return result.cause;
   if (result.cause === "no-child-started" || result.started === false) return "no-child-started";
-  // An existing harness kill (other than the two synthetic pre-spawn arms)
-  // proves the child existed even on a legacy row without pid fields. Keep its
-  // taxonomy instead of letting the fast-empty compatibility rule erase it.
+  // An existing harness kill proves the child existed even on a legacy row
+  // without pid fields, except an already-aborted pre-spawn arm. Keep a slow
+  // child-bound row's taxonomy too; the fast synthetic shape is handled below.
   if (
     result.started === undefined &&
     result.terminal === undefined &&
     (result.cause === undefined || result.cause === "killed-at-bound") &&
     result.killCause !== undefined &&
     result.killCause !== "abort" &&
-    result.killCause !== "child-bound"
+    (result.killCause !== "child-bound" || !isFastPidLessEmpty(result))
   )
     return "killed-at-bound";
   if (isFastPidLessEmpty(result)) return "no-child-started";

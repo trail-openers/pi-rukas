@@ -151,13 +151,12 @@ assert(dispatchCause(withToolCall) === "output", "a tool-calling child is not cl
 
 const bare = result();
 assert(dispatchCause(bare) === undefined, "an unrecorded legacy shape does not invent a cause");
-let bareRowRefused = false;
-try {
-  dispatchUsageRow(bare);
-} catch {
-  bareRowRefused = true;
-}
-assert(bareRowRefused, "a lean row without process or cause facts is refused loudly");
+const bareRow = dispatchUsageRow(bare);
+assert(
+  bareRow.cause === "no-child-started" && bareRow.started === false,
+  "a legacy empty lean row keeps its paid record with a no-child-started cause",
+);
+assert(dispatchesProblem([bareRow]) === undefined, "the normalised legacy row loads loudly");
 const legacyAbort = result({ exitCode: 137, killCause: "abort" });
 assert(dispatchCause(legacyAbort) === "no-child-started", "the old aborted 137 is a no-child outcome");
 assert(realExitCode(legacyAbort) === null, "the old aborted 137 is never a real exit status");

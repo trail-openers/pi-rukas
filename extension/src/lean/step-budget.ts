@@ -16,6 +16,7 @@ import {
   isEmptyDispatchResult,
   isFastPidLessEmpty,
   terminalFromExit,
+  withDispatchCauseFallback,
 } from "../dispatch-empty-cause.ts";
 import { type StepBound, deadlineTrace } from "../lean-step-bound.ts";
 import type { RunningState } from "../progress.ts";
@@ -291,7 +292,14 @@ export function budgetFor(cfg: WorkConfig, state: LeanState): Budget | undefined
  * The one row a dispatching step records for one child it paid for. A child that never started reports no
  * cost, which is the truth; `ok` is the step's own judgement.
  */
-export function dispatchUsageRow(result: DispatchResult): DispatchUsageRow {
+export function dispatchUsageRow(rawResult: DispatchResult): DispatchUsageRow {
+  // A legacy empty result has no process facts to validate, but it still paid
+  // for a dispatch. Normalise it at the durable-row boundary instead of
+  // dropping the row; the loader still requires the resulting cause explicitly.
+  const result =
+    dispatchCause(rawResult) === undefined && isEmptyDispatchResult(rawResult)
+      ? withDispatchCauseFallback(rawResult)
+      : rawResult;
   const reattached = result.cause === "reattached-without-replay";
   // In-process aggregate builders have no pid of their own. Preserve their
   // output without turning a fabricated numeric status into a child terminal.
