@@ -8,11 +8,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { execp } from "../src/exec.ts";
-import { proveFinding } from "../src/lean-direct-proof-review-checks.ts";
 import type { ProofRunRecord } from "../src/lean-direct-proof-record.ts";
+import { proveFinding } from "../src/lean-direct-proof-review-checks.ts";
 import { importEnv, importTreeFor } from "../src/lean-import-env.ts";
-import { leanChildOpts } from "../src/lean/child-opts.ts";
 import { projectCommandEnv } from "../src/lean-project-env.ts";
+import { leanChildOpts } from "../src/lean/child-opts.ts";
 import { runTestFile } from "../src/lean/specify-proof.ts";
 import { runTier } from "../src/lean/verify-steps.ts";
 import { buildSpawnChildEnv } from "../src/spawn-child-env.ts";
@@ -33,6 +33,7 @@ const join = (...parts: string[]): string => parts.join(path.delimiter);
 const original = path.join(root, "original");
 const base = path.join(root, "base");
 const srcHead = path.join(root, "src-head");
+const manifestless = path.join(root, "manifestless");
 const flatHead = path.join(root, "flat-head");
 const nonPython = path.join(root, "non-python");
 const venv = path.join(root, "venv");
@@ -57,7 +58,12 @@ try {
   setup(original, "src", 1);
   setup(base, "src", 2);
   setup(srcHead, "src", 3);
+  setup(manifestless, "src", 3);
   setup(flatHead, "flat", 3);
+  rmSync(path.join(base, "setup.py"));
+  rmSync(path.join(base, "tests", "__init__.py"));
+  rmSync(path.join(manifestless, "setup.py"));
+  rmSync(path.join(manifestless, "tests", "__init__.py"));
   put(path.join(nonPython, "package.json"), "{}\n");
   put(path.join(nonPython, "src", "a.ts"), "export {};\n");
 
@@ -131,7 +137,9 @@ try {
     );
     assert(
       proofRuns.length > 0 &&
-        proofRuns.every((run) => run.tail.includes(join(path.join(srcHead, "src"), srcHead, "caller-lib"))),
+        proofRuns.every((run) =>
+          run.tail.includes(join(path.join(srcHead, "src"), srcHead, "caller-lib")),
+        ),
       "a Python proof check gets the tree roots ahead of the caller path",
     );
 
@@ -156,13 +164,32 @@ try {
       template: `${python} {file}`,
       file: "tests/check.py",
     });
-    assert(srcProof.kind === "red", `src editable install: the breaking change is red (${srcProof.kind})`);
+    assert(
+      srcProof.kind === "red",
+      `src editable install: the breaking change is red (${srcProof.kind})`,
+    );
     assert(
       await withoutTreeImports(srcHead),
       "the src control is green without the tree prefix, so the regression fails on unfixed code",
     );
+    const manifestlessProof = await runTestFile(execp, {
+      wt: manifestless,
+      template: `${python} {file}`,
+      file: "tests/check.py",
+    });
+    assert(
+      manifestlessProof.kind === "red",
+      `a src package without a packaging manifest is red (${manifestlessProof.kind})`,
+    );
+    assert(
+      await withoutTreeImports(manifestless),
+      "the manifest-less control is green without the tree prefix",
+    );
     const tier = await runTier("full", `${python} tests/check.py`, srcHead, execp);
-    assert(tier.kind === "fail", `the full driver tier also sees the breaking change (${tier.kind})`);
+    assert(
+      tier.kind === "fail",
+      `the full driver tier also sees the breaking change (${tier.kind})`,
+    );
     const customProof = await runTestFile(execp, {
       wt: srcHead,
       template: `${python} {file}`,
@@ -196,7 +223,10 @@ try {
       template: `${python} {file}`,
       file: "tests/check.py",
     });
-    assert(flatProof.kind === "red", `flat editable install: the breaking change is red (${flatProof.kind})`);
+    assert(
+      flatProof.kind === "red",
+      `flat editable install: the breaking change is red (${flatProof.kind})`,
+    );
     assert(
       await withoutTreeImports(flatHead),
       "the flat control is green without the tree prefix, so the regression fails on unfixed code",
@@ -212,7 +242,10 @@ try {
       template: `${python} {file}`,
       file: "tests/check.py",
     });
-    assert(baseProof.kind === "green", `base editable install: the base tree is green (${baseProof.kind})`);
+    assert(
+      baseProof.kind === "green",
+      `base editable install without a manifest: the base tree is green (${baseProof.kind})`,
+    );
 
     const plan = {
       forge: { socketPath: undefined, configDir: undefined, secret: undefined },
@@ -234,7 +267,8 @@ try {
       encoding: "utf8",
     });
     assert(
-      childRun.status === 0 && childRun.stdout.trim() === path.join(srcHead, "src", "proj", "__init__.py"),
+      childRun.status === 0 &&
+        childRun.stdout.trim() === path.join(srcHead, "src", "proj", "__init__.py"),
       `a child imports from its own tree (${childRun.stdout.trim()} ${childRun.stderr.trim()})`,
     );
     const nonPythonChild = buildSpawnChildEnv(
@@ -251,7 +285,10 @@ try {
       nonPythonChild.PYTHONPATH === "caller-lib",
       "a child in a project without Python keeps the caller path",
     );
-    assert(leanChildOpts(false).importsFromCwd === true, "lean children opt into tree-local imports");
+    assert(
+      leanChildOpts(false).importsFromCwd === true,
+      "lean children opt into tree-local imports",
+    );
     assert(
       importTreeFor({ workCycleTrust: false }, srcHead) === srcHead,
       "an interactive work-cycle child also uses its tree",
