@@ -24,7 +24,6 @@ import {
   criteriaBulletsForReservation,
   descriptorProblem,
 } from "./plan-pi-spec-descriptor.ts";
-import { depthZeroLines, opensFenceWith } from "./plan-pi-spec-fences.ts";
 import { draftedPiLabelGrowth as broadLabelGrowth } from "./plan-template-final.ts";
 import type { PlanType } from "./plan-types.ts";
 import { GATE_RESOLUTION_MARKER } from "./plan-writeback.ts";
@@ -209,17 +208,11 @@ export function reservationForSpec(
   );
 }
 
-/** Width added by both drafted-label renamers, without rendering the spec block. */
+/** Width added by the drafted-label renamers, without rendering the spec block. */
 export function draftedPiLabelGrowth(body: string): number {
-  const lines = body.split("\n");
-  const top = depthZeroLines(lines);
-  let narrow = 0;
-  for (let i = 0; i < lines.length; i++) {
-    if (top[i] === true && opensFenceWith(lines[i] as string, SPEC_INFO)) {
-      narrow += "-example".length;
-    }
-  }
-  return broadLabelGrowth(body) + narrow;
+  // The final layout's broad renamer also covers the placer's depth-zero labels.
+  // Counting both would charge the same `-example` suffix twice.
+  return broadLabelGrowth(body);
 }
 
 /**
