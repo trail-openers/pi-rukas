@@ -26,7 +26,7 @@ const SHAPES: Array<[string, () => boolean]> = [
   ],
   [
     "the parent path registers the guard (so its absence is the mutant)",
-    () => /registerGitConfigWriteGuard\(pi\)/.test(read("parent-guards.ts")),
+    () => /registerGitConfigWriteGuard\(pi(?:,\s*opts)?\)/.test(read("parent-guards.ts")),
   ],
   [
     "the resolver tests every worktree in the set (so a main-only arm is the mutant)",
@@ -61,7 +61,7 @@ const SHAPES: Array<[string, () => boolean]> = [
   ],
   [
     "the classifier reads the command-word assignments before the strip (so their absence is the mutant)",
-    () => /commandEnvAssignments\(words\)/.test(read("git-config-write-classify.ts")),
+    () => /commandEnvAssignments\(words\)/.test(read("git-call-scan.ts")),
   ],
   [
     "the scan that reads them exists (so a deleted scan is not the pre-fix shape but a broken tree)",
@@ -69,7 +69,7 @@ const SHAPES: Array<[string, () => boolean]> = [
   ],
   [
     "the split-string fail-closed rule is applied (so its absence is mutant 7)",
-    () => /envSplitStringCall\(words\)/.test(read("git-config-write-classify.ts")),
+    () => /envSplitStringCall\(words\)/.test(read("git-call-scan.ts")),
   ],
   [
     // Mutant 8's drift check: the shipped detector must match the real grammar (an optional

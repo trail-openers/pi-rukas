@@ -26,10 +26,11 @@ import {
   materialise,
   removeGitConfigFixture,
 } from "./lib/git-config-guard-fixture.ts";
-import { HATCH } from "./lib/git-config-guard-mutant.ts";
+import { HATCH, shippedExecutor } from "./lib/git-config-guard-mutant.ts";
 import {
   askHandlers,
   askRow,
+  checkoutContext,
   counter,
   dirOf,
   fakePi,
@@ -42,6 +43,11 @@ import registerChildGuards from "../src/child-guards.ts";
 
 const { check, failures } = counter();
 const fx = buildGitConfigFixture();
+const parentOpts = {
+  execFn: shippedExecutor(),
+  context: checkoutContext(fx.main),
+  cwd: fx.main,
+};
 
 // ============================================================
 // R1. The registered hook, over the same table the predicate test uses.
@@ -146,10 +152,10 @@ const fx = buildGitConfigFixture();
     const notMine = "git config --global user.name j";
     const armedParent = fakePi();
     delete process.env[HATCH];
-    registerParentGuards(armedParent.pi);
+    registerParentGuards(armedParent.pi, parentOpts);
     process.env[HATCH] = "1";
     const disarmedParent = fakePi();
-    registerParentGuards(disarmedParent.pi);
+    registerParentGuards(disarmedParent.pi, parentOpts);
     check((await askHandlers(armedParent.handlers, probe, fx.main)).blocked, "R3: the armed parent refuses a shared-config write");
     const off = await askHandlers(disarmedParent.handlers, probe, fx.main);
     check(
@@ -185,13 +191,13 @@ for (const [mode, value] of [
     const { blocked } = await askHandlers(handlers, "git config user.name j", fx.main);
     check(blocked, `R4/${mode}: a child loaded through the companion refuses a shared-config write`);
     const parent = fakePi();
-    registerParentGuards(parent.pi);
+    registerParentGuards(parent.pi, parentOpts);
     const p = await askHandlers(parent.handlers, "git remote set-url origin https://example.invalid/r", fx.main);
     check(p.blocked, `R4/${mode}: the parent path refuses a remote write`);
     // The parent must not depend on the child half, or a cycle that loads only one entry
     // set enforces half the rule.
     const childless = fakePi();
-    registerParentGuards(childless.pi);
+    registerParentGuards(childless.pi, parentOpts);
     const c = await askHandlers(childless.handlers, "git config user.name j", fx.main);
     check(c.blocked, `R4/${mode}: the parent path enforces on its own, with no child block`);
   });
@@ -216,7 +222,10 @@ for (const [mode, value] of [
     /registerGitConfigWriteGuard\(pi\)/.test(childBlock),
     "R7: the shared child block registers the guard (every child, every mode)",
   );
-  check(/registerGitConfigWriteGuard\(pi\)/.test(parent), "R7: the parent path registers the guard");
+  check(
+    /registerGitConfigWriteGuard\(pi(?:,\s*opts)?\)/.test(parent),
+    "R7: the parent path registers the guard",
+  );
   // Registration SITES, not file order: the block is called at the top of the strict
   // path (before its trust/sandbox short-circuit) and by the trust-mode companion, so
   // the ordering property that matters is membership in that one list. Comparing two

@@ -5,7 +5,7 @@
  *
  *   wiki --raw <dir> --out <dir> [--full] [--json]
  *
- * The working directory is the product's code, read-only. `--raw` holds the
+ * The product's code is read-only at its absolute path; the child runs in a scratch cwd. `--raw` holds the
  * host's sources (`head.json`, `tags.json`, `log.jsonl`, `changed.json`,
  * `changelog.md`), read-only. `--out` is the wiki as the last build left it;
  * its `SCHEMA.md` is the contract the child writes to. The write fence roots
@@ -76,7 +76,7 @@ export function wikiPrompt(code: string, raw: string, out: string, full: boolean
   return [
     "Bring this product's wiki up to date with its code and history.",
     "",
-    `- The product's code at one commit: ${code} (your working directory). Read-only.`,
+    `- The product's code at one commit: ${code}. Read-only.`,
     `- Sources collected for this build: ${raw}. Read-only. head.json (commit, date, describe), tags.json, log.jsonl (one commit per line since the last build), changed.json (paths changed, and the pages whose \`sources\` name them), changelog.md.`,
     `- The wiki: ${out}. Change it in place; it is the only place you may write.`,
     "",
@@ -121,7 +121,7 @@ export async function runWikiVerb(
   let result: Awaited<ReturnType<typeof spawnSpecialist>>;
   try {
     result = await (seams.spawn ?? spawnSpecialist)(
-      { role: "developer", prompt: wikiPrompt(ctx.repoRoot, raw, out, full), cwd: ctx.repoRoot },
+      { role: "developer", prompt: wikiPrompt(ctx.repoRoot, raw, out, full), cwd: scratch },
       {
         sessionRepoRoot: ctx.repoRoot,
         writeFence: { root: out, repo: ctx.repoRoot, scratch },

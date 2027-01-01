@@ -39,6 +39,8 @@ const WRAPPERS = new Set([
   "exec",
   "command",
   "builtin",
+  // The harness's command wrapper; its operand is the command being judged.
+  "oo",
   "nice",
   "ionice",
   "timeout",

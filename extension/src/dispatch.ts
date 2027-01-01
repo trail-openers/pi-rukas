@@ -11,6 +11,7 @@ import {
   parseMaxTurns,
 } from "./dispatch-budget-params.ts";
 import { type RetryNotice, withProviderBackoff } from "./dispatch-retry.ts";
+import { assertDispatchRootCwd } from "./dispatch-root-guard.ts";
 import { type SteerSource, steerChild } from "./dispatch-steer.ts";
 import { excludeToolsFor } from "./role-tools.ts";
 import { ROLE_NAMES } from "./roles.ts";
@@ -143,7 +144,7 @@ export function assertWithinCycleIssues(
  * should catch the rejection and emit a `dispatch-failed-provider`
  * (or similar) event into the state file.
  */
-export function dispatchCore(
+export async function dispatchCore(
   pi: DispatchHost,
   spec: DispatchSpec,
   opts: WriteFenceOpt & {
@@ -202,6 +203,7 @@ export function dispatchCore(
       killCause: "abort",
     });
   }
+  await assertDispatchRootCwd(stripped, { sessionRepoRoot });
   // #573 — derive the transcript path BEFORE dispatch so crash-resume can
   // locate the surviving session file. The driver calls beginDispatch with
   // this path; the spawn-side runId (from spec.runId or freshly minted) is
@@ -325,6 +327,7 @@ export function registerDispatchTools(pi: ExtensionAPI) {
       // #1991 — refused BEFORE the job exists: a job whose child silently got
       // no bound is the failure mode this parameter exists to remove.
       const budget = budgetArms(params as { maxTurns?: unknown; maxMinutes?: unknown });
+      await assertDispatchRootCwd(spec, { sessionRepoRoot: ctx?.cwd });
       assertNotDriverWorktree(spec);
       assertWithinCycleIssues(spec, ctx?.mode);
       const treeNote = await prepareDevelopTree(spec.role, spec.cwd);
@@ -411,6 +414,7 @@ export function registerDispatchTools(pi: ExtensionAPI) {
       // Model choice is user-authority-only (see issue #92).
       const specs = rawSpecs.map(stripModelOverride);
       for (const spec of specs) {
+        await assertDispatchRootCwd(spec, { sessionRepoRoot: ctx?.cwd });
         assertNotDriverWorktree(spec);
         assertWithinCycleIssues(spec, ctx?.mode);
       }

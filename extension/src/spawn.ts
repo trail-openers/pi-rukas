@@ -95,13 +95,16 @@ export async function spawnSpecialist(
   // a reviewer child's cwd and releases the tree in its own finally. #2019 — the
   // operator-config guard is innermost, inside BOTH holds: a snapshot taken
   // before a queue wait would blame this child for the other's write.
-  return runWithReviewerTree(spec, (s) =>
-    withSpawnSlot(() =>
-      withHostSpawnSlot(
-        () => withOperatorConfigGuard(s.role, () => spawnSpecialistInner(s, opts)),
-        opts.signal,
+  return runWithReviewerTree(
+    spec,
+    (s) =>
+      withSpawnSlot(() =>
+        withHostSpawnSlot(
+          () => withOperatorConfigGuard(s.role, () => spawnSpecialistInner(s, opts)),
+          opts.signal,
+        ),
       ),
-    ),
+    opts.sessionRepoRoot,
   );
 }
 

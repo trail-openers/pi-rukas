@@ -7,7 +7,7 @@
  *   log.md untouched, SCHEMA.md changed, or the child failed → 10 `handed-off`
  *   missing --raw/--out, a missing directory or SCHEMA.md, an unknown flag → 40
  *
- * Also pinned: the child runs in the code tree with the write fence rooted at
+ * Also pinned: the child runs in a scratch cwd with the write fence rooted at
  * `--out`, and `--full` reaches its prompt.
  */
 
@@ -70,8 +70,10 @@ const good = child(async () => {
   );
   const c = calls[0];
   assert(
-    c?.spec.cwd === code && c.opts?.writeFence?.root === out && c.opts.writeFence.repo === code,
-    "the child runs in the code tree, fenced to --out",
+    c?.spec.cwd === c.opts?.writeFence?.scratch &&
+      c.opts?.writeFence?.root === out &&
+      c.opts.writeFence.repo === code,
+    "the child runs in a scratch cwd, fenced to --out",
   );
   assert(
     c?.spec.prompt.includes("Change only what the sources say changed") === true,

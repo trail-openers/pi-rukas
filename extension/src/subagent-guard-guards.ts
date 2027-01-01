@@ -13,6 +13,7 @@ import { registerForgeReadGuard } from "./child-forge-read-guard.ts";
 import { registerDeveloperPushGuard } from "./developer-push-guard.ts";
 import { execp } from "./exec.ts";
 import { registerGitConfigWriteGuard } from "./git-config-write-guard.ts";
+import { registerRootCheckoutCommitGuard } from "./git-root-commit-guard.ts";
 import { registerHeadlessDriverGuard } from "./headless-driver-guard.ts";
 import { registerIssueCreationGuard } from "./issue-creation-guard.ts";
 import { registerMemoryWriteGuard } from "./memory-write-guard.ts";
@@ -123,4 +124,5 @@ export function registerModeIndependentGuards(pi: ExtensionAPI): void {
   // split-string payload as a command of its own, since env re-splits it and execs
   // what it gets (`git-config-env-split.ts`).
   registerGitConfigWriteGuard(pi);
+  registerRootCheckoutCommitGuard(pi);
 }

@@ -180,6 +180,8 @@ const stubExec = async (cmd: string): Promise<{ stdout: string }> => {
     // block would otherwise write the one config file every worktree reads. It is role
     // agnostic, and it is additionally registered on the parent path for the PM session.
     "registerGitConfigWriteGuard",
+    // The protected-main-checkout commit guard is registered here for every role.
+    "registerRootCheckoutCommitGuard",
   ];
   // The companion delegates to the shared block — the single list.
   assert(

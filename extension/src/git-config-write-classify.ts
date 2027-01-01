@@ -60,13 +60,12 @@
  * the troubleshooting entry, not silently omitted here.
  */
 
-import { commandEnvAssignments } from "./git-config-command-env.ts";
-import { envSplitStringCall } from "./git-config-env-split.ts";
-import { decodedBodies, execBodies } from "./headless-driver-bodies.ts";
+import { VALUE_TAKING_GLOBAL } from "./git-call-scan.ts";
 import type { Word } from "./write-fence-bash-lex.ts";
-import { lex } from "./write-fence-bash-lex.ts";
-import { stripPrefix } from "./write-fence-bash-split.ts";
-import { operandsWith, simpleCommands } from "./write-fence-bash-split.ts";
+import { operandsWith } from "./write-fence-bash-split.ts";
+
+export { gitCalls } from "./git-call-scan.ts";
+export type { GitCallFound } from "./git-call-scan.ts";
 
 /** How this module reads one `git` invocation. */
 export type GitConfigWriteVerdict = "write" | "read" | "unreadable";
@@ -142,26 +141,6 @@ const VALUELESS_GLOBAL = [
   "--no-optional-locks",
   "--no-lazy-fetch",
   "--no-advice",
-];
-
-/**
- * Globals whose value is the next word, or sits after `=` in this one.
- *
- * `--exec-path[=<path>]` is spelled with an OPTIONAL value in git's synopsis, so it
- * gets its own arm in `gitGlobalOptionSpan` rather than a place here: with `=` it
- * carries its path and spans one word, and bare it consumes no word of its own (git
- * prints the exec dir, exits 0 and runs no subcommand). Listing it as value-taking
- * made the bare form swallow the verb and report the config write behind it as a
- * read.
- */
-const VALUE_TAKING_GLOBAL = [
-  "-c",
-  "-C",
-  "--git-dir",
-  "--work-tree",
-  "--namespace",
-  "--super-prefix",
-  "--config-env",
 ];
 
 /** The globals whose value is a config key, and can therefore define an alias. */
@@ -312,176 +291,4 @@ export function gitConfigWriteCall(args: readonly Word[]): GitConfigCall {
   if (sub === "config") return { verdict: configWrites(rest) ? "write" : "read", sub, dyn };
   if (sub === "remote") return { verdict: remoteWrites(rest) ? "write" : "read", sub, dyn };
   return { verdict: "read", sub, dyn };
-}
-
-/** The basename of a word (`/usr/bin/git` is `git`). */
-const base = (word: string): string => word.slice(word.lastIndexOf("/") + 1);
-
-/** A `git` invocation found inside a command, with the directories that locate it. */
-export interface GitCallFound {
-  /**
-   * The words after `git`, verbatim, with each `-C <dir>` ALSO collected into
-   * `chdir`. A git global is kept in `args` rather than removed: the classifier's
-   * span counts words by position, and a word dropped here shifted every later
-   * global one place left, so `git -C d -c k=v config …` read `-c`'s "value" as the
-   * verb and called a config write a read. Both readers therefore see the same
-   * words, and neither has to guess what the other removed.
-   */
-  args: Word[];
-  /** Each `-C <dir>` the command applied, in order — the last one wins, as it does in git. */
-  chdir: Word[];
-  /**
-   * Environment variables the command word itself assigned (`GIT_DIR=… git …`,
-   * and the `env GIT_DIR=… git …` spelling), read off the RAW words before the
-   * shared prefix strip took them — see `git-config-command-env.ts`. A repeated
-   * assignment keeps its last value, as the shell's does. Without these the
-   * resolver reads nothing, falls back to the call's own directory, and reports a
-   * write aimed at the checkout from a scratch directory as a scratch write.
-   */
-  env: Record<string, Word>;
-  /** True when any word involved is a run-time expansion the caller cannot resolve. */
-  dyn: boolean;
-  /** True when the command did not lex at all: the caller refuses it without inspecting it. */
-  unlexable: boolean;
-}
-
-/**
- * Every `git` invocation a command runs, in the order the command runs them.
- *
- * Chains (`&&`, `;`, `|`), subshells and command substitutions are split into simple
- * commands by the fence's own splitter and each is stripped to its command word;
- * shell bodies (`bash -c '…'`, `eval`, `parallel '…'`, `su -c`) and `find -exec`
- * actions are decoded and asked as commands of their own, which is the shape a
- * word-stripping scan alone misses. An `env` call carrying the split-string flag
- * (`-S`, `--split-string`, glued or abbreviated) yields one `unlexable` call whatever its
- * operand says: env re-splits it and execs the words it gets, so that operand is a command
- * line this scan does not read at all (`git-config-env-split.ts`). A command that does not
- * lex (an unterminated quote, substitution or ANSI-C string) yields one `unlexable`
- * call: the caller refuses rather than guessing its shape, because a command that will
- * not parse is not a command the guard can clear.
- */
-export function gitCalls(command: string): GitCallFound[] {
-  const lexed = lex(command);
-  if (lexed === undefined) {
-    return [{ args: [], chdir: [], env: {}, dyn: true, unlexable: true }];
-  }
-  const found: GitCallFound[] = [];
-  for (const step of simpleCommands(lexed.toks)) {
-    if (step.kind !== "command") continue;
-    collect(step.simple.words, found);
-  }
-  // A substitution body is a command the shell runs; the lexer hands it over rather
-  // than dropping the words that follow it.
-  for (const body of lexed.subs) found.push(...gitCalls(body));
-  for (const body of lexed.bodies) found.push(...gitCalls(body));
-  return found;
-}
-
-/** The git invocations of one simple command's words, and of the shell bodies its head runs. */
-function collect(words: Word[], out: GitCallFound[]): void {
-  // The fail-closed rule for `env`'s split-string flag: an `env` call (`env`, `/usr/bin/env`,
-  // `command env`, `\env` — whatever `stripPrefix` below walks past) carrying the flag in ANY
-  // spelling is an unreadable git call, and so is one whose OPTION words hold a dynamic word
-  // where the flag could have stood. The flag's operand is a command line env re-splits and
-  // execs, and a scan that JUDGED that operand was wrong five times over — spaced payload,
-  // glued payload, bare flag with an assignment word, a run-time-built head word, and a quote
-  // pair env removes itself — each round finding a spelling whose payload read as nothing
-  // while env wrote `.git/config`. Nothing here reads the payload; see
-  // `git-config-env-split.ts`.
-  if (envSplitStringCall(words)) {
-    out.push({ args: [], chdir: [], env: {}, dyn: true, unlexable: true });
-    return;
-  }
-  // The assignments are read from the words BEFORE the strip. `stripPrefix` drops
-  // them (correctly, for every other guard of this family), and an assignment the
-  // resolver never sees is a target the resolver never asked about.
-  const assigned = commandEnvAssignments(words);
-  const argv = stripPrefix(words).words;
-  const head = argv[0]?.text;
-  if (head !== undefined && base(head) === "git") {
-    out.push(gitInvocation(argv.slice(1), assigned));
-    return;
-  }
-  if (argv.length === 0) return;
-  const texts = argv.map((w) => w.text);
-  for (const body of decodedBodies([texts])) out.push(...gitCalls(body.body));
-  for (const body of execBodies([texts])) {
-    out.push(...gitCalls(body.map((t) => `'${t.replace(/'/g, "'\\''")}'`).join(" ")));
-  }
-}
-
-/**
- * Whether a git global option consumes the word after it.
- *
- * `VALUE_TAKING_GLOBAL` is the classifier's list; the split of the words reads the
- * same list, so the two cannot disagree about where a value ends. A glued spelling
- * (`--git-dir=X`) carries its own value and waits for none.
- */
-function globalTakesValue(word: string): boolean {
-  if (word.includes("=")) return false;
-  return VALUE_TAKING_GLOBAL.includes(word);
-}
-
-/**
- * The `git` invocation one stripped word list carries.
- *
- * Words before the first option or operand that are environment assignments
- * (`GIT_DIR=… git config …`) belong to the command rather than to git's argument
- * parser, so they are recorded for the resolver and kept out of the argument list.
- * The command-WORD assignments (`GIT_DIR=… git …`, before the strip ran) are seeded
- * in by the caller, and an assignment typed after the command word overrides one
- * read before it — the shell's own last-wins rule, and the reason a later
- * `GIT_DIR=` cannot re-open a target the earlier one settled.
- * Each `-C <dir>` is collected in order — git applies them one after another, so the
- * last wins — and BOTH its words leave the arguments, where they would otherwise read
- * as the subcommand.
- *
- * Two rules the classifier's span depends on, both learned red:
- *
- * - A git global leaves in git's PAIR. Dropping `-C` but keeping its value (or the
- *   reverse) shifted every later global one place left, so
- *   `git -C d -c k=v config …` read `-c`'s "value" as the verb and called a config
- *   write a read.
- * - An assignment-looking word that is a global's VALUE is not an environment
- *   assignment. `git -c k=v config …` is a config write, but `k=v` recorded as
- *   `env["k"]` also left the list, and the same slide made the verb look like `-c`'s
- *   value. Git sends a word to the environment only while it is still consuming
- *   prefix, which means before the first option; from the first option on, a word is
- *   an operand or a global's value. So an assignment is read as an assignment only
- *   before the first option, and a value-taking global always carries its value with
- *   it. Observed red on the `-c k=v` rows, for both single and `-C`-prefixed spellings.
- */
-function gitInvocation(args: Word[], assigned: Record<string, Word> = {}): GitCallFound {
-  const rest: Word[] = [];
-  const dirs: Word[] = [];
-  const env: Record<string, Word> = { ...assigned };
-  let seenOptionOrOperand = false;
-  // True when the previous word was a global that takes a value, so this word is
-  // that value and git consumes it as part of the global.
-  let expectingValue = false;
-  for (let k = 0; k < args.length; k++) {
-    const a = args[k];
-    if (a === undefined) break;
-    if (!seenOptionOrOperand && !expectingValue) {
-      const assign = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(a.text);
-      if (assign?.[1] !== undefined && assign[2] !== undefined) {
-        env[assign[1]] = { text: assign[2], dyn: a.dyn };
-        continue;
-      }
-    }
-    expectingValue = globalTakesValue(a.text);
-    if (a.text === "-C") {
-      const dir = args[k + 1];
-      if (dir !== undefined) dirs.push(dir);
-      k++;
-      continue;
-    }
-    if (a.text.startsWith("-C") && a.text.length > 2 && !a.text.startsWith("--")) {
-      dirs.push({ text: a.text.slice(2), dyn: a.dyn });
-      continue;
-    }
-    seenOptionOrOperand = true;
-    rest.push(a);
-  }
-  return { args: rest, chdir: dirs, env, dyn: args.some((w) => w.dyn), unlexable: false };
 }

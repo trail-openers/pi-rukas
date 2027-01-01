@@ -33,9 +33,9 @@
  *
  * ## Every directory git would use is resolved, the way git resolves it
  *
- * The bash call's cwd; each `-C <dir>` applied in order (an absolute one restarts
- * the walk, as it does in git); and the `--git-dir` / `GIT_DIR=` that names the
- * repository. A `--work-tree` / `GIT_WORK_TREE=` moves nothing on its own — see
+ * The bash call's cwd; shell `cd` words and each `-C <dir>` applied in order (an
+ * absolute one restarts the walk, as it does in git); and the `--git-dir` / `GIT_DIR=`
+ * that names the repository. A `--work-tree` / `GIT_WORK_TREE=` moves nothing on its own — see
  * {@link treeLocation}. Values are
  * compared by REAL path on both sides — the checkout set and the target — because
  * `git worktree list --porcelain` answers symlink-resolved paths while the caller
@@ -182,7 +182,7 @@ export function processCheckoutContext(
 }
 
 /** Resolve a path the way the OS does, or `undefined` when it cannot be resolved (unreadable ancestor, symlink loop). */
-function real(p: string): string | undefined {
+export function real(p: string): string | undefined {
   return safeResolve(p);
 }
 
@@ -352,7 +352,7 @@ function treeLocation(
  *   "no answer" for either question, and belong to the caller's `unresolved` arm —
  *   never to `outside`.
  */
-async function askToplevel(
+export async function askToplevel(
   ask: GitAsk,
   dir: string,
   /**

@@ -32,6 +32,9 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { execp } from "./exec.ts";
 import { registerGitConfigWriteGuard } from "./git-config-write-guard.ts";
+import type { GitConfigWriteOpts } from "./git-config-write-guard.ts";
+import type { RootCheckoutCommitOpts } from "./git-root-commit-guard.ts";
+import { registerRootCheckoutCommitGuard } from "./git-root-commit-guard.ts";
 import { registerPublicHygieneGuard } from "./public-hygiene-guard.ts";
 
 /**
@@ -39,7 +42,10 @@ import { registerPublicHygieneGuard } from "./public-hygiene-guard.ts";
  * the sandbox short-circuit, the subagent branch, and the trust-mode early
  * return — a hook placed after any of those would, in practice, never run.
  */
-export function registerParentGuards(pi: ExtensionAPI): void {
+export type ParentGuardsOpts = GitConfigWriteOpts & RootCheckoutCommitOpts;
+
+/** Optional guard options let a fixture name its protected checkout; production uses the process context. */
+export function registerParentGuards(pi: ExtensionAPI, opts: ParentGuardsOpts = {}): void {
   // #1788 — a publish whose text carries a private term is refused here. The
   // repository is public, and the modes this must fire in are the defaults.
   // The executor is named at the call site (#1788 round 2): without it the push
@@ -51,5 +57,6 @@ export function registerParentGuards(pi: ExtensionAPI): void {
   // `WeakSet` in `git-config-write-guard.ts`, keyed on the `pi` it was handed, is
   // what keeps a strict child that reaches both sites from installing the rule
   // twice — and re-registers it when a fresh API object means a fresh session.
-  registerGitConfigWriteGuard(pi);
+  registerGitConfigWriteGuard(pi, opts);
+  registerRootCheckoutCommitGuard(pi, opts);
 }

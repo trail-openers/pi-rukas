@@ -167,6 +167,9 @@ and what it does not cover: [troubleshooting.md](../docs/troubleshooting.md) →
    ```bash
    git checkout -b feature/issue-{NUMBER}-description
    ```
+   The root checkout is for fetch, checkout, pull, branch creation, and worktree management.
+   Do **not** run `git add` or `git commit` there: create/use a linked worktree for the branch
+   and commit in that worktree. The root-checkout commit guard refuses those writes for ops too.
 5. **Push and set upstream:**
    ```bash
    git push -u origin feature/issue-{NUMBER}-description
