@@ -21,6 +21,8 @@
  * find the guard companion, which it does in this checkout.
  */
 
+// Must stay first: point role prompts at a test-owned dir before src/roles.ts resolves them.
+import "./lib/cancel-prompts.ts";
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";

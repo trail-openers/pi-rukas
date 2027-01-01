@@ -24,6 +24,8 @@
  * `test-work-driver-explore-reask-child.ts` does, because the stub is not a `pi`.
  */
 
+// Must stay first: point role prompts at a test-owned dir before src/roles.ts resolves them.
+import "./lib/cancel-prompts.ts";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
