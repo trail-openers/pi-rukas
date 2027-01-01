@@ -194,6 +194,51 @@ const DYNAMIC_TARGET =
  */
 const SHELL_MODULE = /\bchild_process\b|\bsubprocess\b/;
 
+const TARGET_STRING = String.raw`(['"])((?:[^'"\\\n]|\\.)*)\1`;
+const KEYWORD_ARGUMENT = String.raw`(?:[A-Za-z_]\w*\s*=\s*)?`;
+
+/** The quoted argument of each deletion call, rather than every string in the body. */
+function targetPatterns(name: string): RegExp[] {
+  const quoted = TARGET_STRING;
+  switch (name) {
+    case "python":
+    case "python3":
+      return [
+        new RegExp(
+          String.raw`\b(?:shutil\.rmtree|os\.(?:remove|unlink|rmdir))\s*\(\s*${KEYWORD_ARGUMENT}${quoted}`,
+          "g",
+        ),
+        new RegExp(String.raw`\bPath\(\s*${KEYWORD_ARGUMENT}${quoted}[^)]*\)\s*\.\s*unlink`, "g"),
+      ];
+    case "ruby":
+      return [
+        new RegExp(
+          String.raw`\b(?:FileUtils\.(?:rm_rf|rm_f|remove_entry|remove_entry_secure)|File\.(?:delete|unlink))\s*(?:\(\s*)?${quoted}`,
+          "g",
+        ),
+      ];
+    case "perl":
+      return [new RegExp(String.raw`\bunlink\s*(?:\(\s*)?${quoted}`, "g")];
+    default:
+      return [
+        new RegExp(
+          String.raw`\b(?:rmSync|unlinkSync|rmdirSync|removeSync|rm|rmdir|unlink)\s*\(\s*${quoted}`,
+          "g",
+        ),
+      ];
+  }
+}
+
+/** Targets of the actual delete calls; undefined when any call has no readable literal target. */
+function deletionTargets(name: string, body: string): string[] | undefined {
+  const calls = body.match(new RegExp(callShape(name).source, "g"))?.length ?? 0;
+  if (calls === 0) return [];
+  const targets = targetPatterns(name).flatMap((pattern) =>
+    [...body.matchAll(pattern)].map((match) => match[2] ?? ""),
+  );
+  return targets.length === calls ? targets : undefined;
+}
+
 /**
  * The paths an interpreter call deletes, already absolute; empty when the call is
  * not an interpreter deletion. A run-time-built body, or a body that deletes without
@@ -223,6 +268,11 @@ export function interpreterDeletions(
   if (DYNAMIC_TARGET.test(body.text) || TEMPLATE_WITH_SUBSTITUTION.test(body.text)) {
     return { reason: INTERPRETER_TARGET_REASON };
   }
+  const targets = deletionTargets(name, body.text);
+  if (targets === undefined || targets.length === 0 || targets.some((p) => !readsAsPath(p)))
+    return { reason: INTERPRETER_TARGET_REASON };
+  // Keep judging every readable literal, as before, but never let an unrelated literal stand in
+  // for a delete call whose own target is dynamic, a module specifier, or otherwise unreadable.
   const literals = interpreterLiterals(body.text);
   if (literals.length === 0) return { reason: INTERPRETER_TARGET_REASON };
   return literals.map((p) => ({ path: absolutise(p, dir) }));

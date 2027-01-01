@@ -50,7 +50,7 @@ import { findRemovals, removesMatches } from "./write-fence-deletion-find.ts";
 import { gitCleanTrees } from "./write-fence-deletion-git-clean.ts";
 import { gitWorktreeRemovals } from "./write-fence-deletion-git.ts";
 import { interpreterDeletions, isInterpreter } from "./write-fence-deletion-interpreter.ts";
-import { aliasBodies, throughCreatedLink } from "./write-fence-deletion-shell.ts";
+import { aliasBodies, commandDirectory, throughCreatedLink } from "./write-fence-deletion-shell.ts";
 import {
   DELETION_LOG_TOKEN,
   DYNAMIC_TARGET_REASON,
@@ -178,6 +178,7 @@ function commands(
       cur = [];
       return;
     }
+    const dir = commandDirectory(cur, dirs[index] ?? cwd);
     const words = judgedWords(cur);
     const env = commandEnvironment(cur);
     if (gitAmbiguous) for (const name of GIT_ENV_NAMES) env[name] ??= UNKNOWN_GIT_ENV;
@@ -197,7 +198,7 @@ function commands(
       list.push({
         name,
         args: words.slice(1),
-        dir: dirs[index] ?? cwd,
+        dir,
         pipedIntoRemover: feeds,
         xargs: cur,
         env,
