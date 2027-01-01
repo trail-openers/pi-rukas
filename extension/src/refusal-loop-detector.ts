@@ -4,7 +4,7 @@
  * A guard refusal is known only inside the child. This module is the pure
  * counter: one map entry per normalised (tool, arguments) fingerprint, with
  * no reset when a different call arrives. The child-side guard wrapper feeds
- * it; the parent reads the resulting JSONL log and owns the process kill.
+ * it; the parent receives an explicit signal and owns the process kill.
  */
 
 import { createHash } from "node:crypto";

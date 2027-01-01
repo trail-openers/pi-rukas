@@ -36,6 +36,7 @@ export function armRefusalLoop(
     ...caps,
     refusalLoopPoll: monitor.poll,
     refusalLoopPollFinal: monitor.pollFinal,
+    refusalLoopObserve: monitor.observe,
     refusalLoopKilled: monitor.killed,
     refusalLoopEvidence: monitor.evidence,
     loopEvidence: () => {

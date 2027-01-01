@@ -28,6 +28,7 @@ import type { SteerSource } from "./dispatch-steer.ts";
 import { type LoopDetector, createLoopDetector, loopDetectorEnabled } from "./loop-detector.ts";
 import type { PiContentBlock } from "./pi-event-shapes.ts";
 import type { LoopObserver } from "./progress.ts";
+import type { RefusalLoopLogEntry } from "./refusal-loop-log.ts";
 // `resolveKillCause` moved to spawn-kill-cause.ts (§12 size split) and is
 // re-exported here so the caps module keeps the surface its callers and tests
 // import — the split is a file boundary, not an API change.
@@ -152,6 +153,7 @@ export interface CapSession {
   killCause(): DispatchResult["killCause"];
   refusalLoopPoll?: () => void;
   refusalLoopPollFinal?: () => void;
+  refusalLoopObserve?: (entry: RefusalLoopLogEntry) => void;
   refusalLoopKilled?: () => boolean;
   refusalLoopEvidence?: () => DispatchResult["loopEvidence"];
   /** Tear down the grace-window timers (call in the finally block). */

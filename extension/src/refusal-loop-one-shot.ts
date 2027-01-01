@@ -8,6 +8,7 @@ import {
   refusalLoopLogPaths,
   refusalLoopTmpRoot,
 } from "./refusal-loop-log.ts";
+import { attachRefusalLoopSignal } from "./refusal-loop-signal.ts";
 import { type OneShotChildRun, type OneShotSettle, runOneShotChild } from "./rpc-oneshot-child.ts";
 import { childHasExited } from "./spawn-support.ts";
 
@@ -38,6 +39,7 @@ export async function runOneShotChildWithRefusalLoop(
     },
     cleanupLogPath: refusalLoopFallbackLogPath(child.pid, childTmp, fallbackRoot),
   });
+  const detachSignal = attachRefusalLoopSignal(child, monitor.observe);
   try {
     const run = await runOneShotChild(child, prompt, settle);
     // Give a still-live child one final poll. An exited child keeps its own
@@ -49,6 +51,7 @@ export async function runOneShotChildWithRefusalLoop(
       ...(evidence === undefined ? {} : { refusalLoopEvidence: evidence }),
     };
   } finally {
+    detachSignal();
     monitor.cleanup();
   }
 }

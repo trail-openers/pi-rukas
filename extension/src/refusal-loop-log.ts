@@ -1,10 +1,11 @@
 /**
- * refusal-loop-log — the child-to-parent refusal channel and its cap monitor.
+ * refusal-loop-log — refusal evidence and the cap monitor.
  *
  * The child appends one JSON line per guard refusal to its own temporary
- * directory and mirrors it to a parent-readable fallback. The parent reads
- * both per-child files; it never guesses a refusal from an
- * isError tool result, so ordinary command failures stay uncounted.
+ * directory and mirrors it to a parent-readable fallback. The parent consumes
+ * the explicit stdout signal for kill decisions and retains these files as
+ * evidence; an arbitrary file line is not a refusal. Ordinary isError tool
+ * results therefore stay uncounted.
  */
 
 import type { ChildProcess } from "node:child_process";
@@ -38,6 +39,12 @@ import { traceWarn } from "./trace.ts";
 // Child temp env deliberately redirects TMPDIR to the per-spawn directory. The
 // fallback must use one parent/child-shared root, not that redirected value.
 const NO_FOLLOW = fsConstants.O_NOFOLLOW ?? 0;
+
+// Appends made in this process are an explicit local signal as well as file
+// evidence. A separate child process has a separate registry, so its raw file
+// writes never become parent trust decisions; cross-process signals use
+// refusal-loop-signal.ts.
+const localEntries = new Map<string, RefusalLoopLogEntry[]>();
 
 /** The parent/child-shared fallback root, independent of redirected TMPDIR values. */
 export function refusalLoopTmpRoot(explicit?: string): string {
@@ -86,7 +93,7 @@ export function refusalLoopFallbackLogPath(
   );
 }
 
-/** Both channels are read by the parent; the fallback preserves evidence after log loss. */
+/** Both files retain evidence; the fallback preserves them after primary log loss. */
 export function refusalLoopLogPaths(
   childTmp: string | undefined,
   pid: number | undefined,
@@ -144,6 +151,7 @@ export function appendRefusalLoopEntry(logPath: string, entry: RefusalLoopLogEnt
     if (fd === undefined) return false;
     try {
       writeSync(fd, `${JSON.stringify(safeEntry)}\n`);
+      localEntries.set(logPath, [...(localEntries.get(logPath) ?? []), safeEntry]);
       return true;
     } finally {
       closeSync(fd);
@@ -198,16 +206,22 @@ export function readRefusalLoopEntries(logPath: string): RefusalLoopLogEntry[] {
   return entries;
 }
 
+function readLocalRefusalLoopEntries(logPath: string): RefusalLoopLogEntry[] {
+  return (localEntries.get(logPath) ?? []).map((entry) => ({ ...entry }));
+}
+
 export interface RefusalLoopMonitor {
   poll(): void;
   /** Drain while the child is live; an exited child is never marked cap-killed. */
   pollFinal(): void;
+  /** Accept an explicit guard signal, never an arbitrary log-file line. */
+  observe(entry: RefusalLoopLogEntry): void;
   killed(): boolean;
   evidence(): RefusalLoopEvidence | undefined;
   cleanup(): void;
 }
 
-/** Parent-side reaction to the child's refusal log. */
+/** Parent-side reaction to explicit local or stdout refusal signals. */
 export function createRefusalLoopMonitor(deps: {
   child: ChildProcess;
   logPath?: string;
@@ -234,6 +248,57 @@ export function createRefusalLoopMonitor(deps: {
     timer.unref();
   };
 
+  const accept = (entry: RefusalLoopLogEntry): void => {
+    if (
+      typeof entry !== "object" ||
+      entry === null ||
+      typeof entry.tool !== "string" ||
+      typeof entry.fingerprint !== "string" ||
+      !Number.isSafeInteger(entry.count) ||
+      entry.count <= 0 ||
+      (entry.command !== undefined && typeof entry.command !== "string") ||
+      !refusalLoopEnabled() ||
+      killed ||
+      evidence !== undefined ||
+      exited()
+    )
+      return;
+    // Mirrored channels and recreated logs can repeat an entry. Keep the
+    // highest count per fingerprint so deletion never resets parent state.
+    const key = JSON.stringify([entry.tool, entry.fingerprint]);
+    const previous = observed.get(key);
+    if (previous !== undefined && previous.count >= entry.count) return;
+    observed.set(key, entry);
+    if (entry.count >= REFUSAL_LOOP_STEER_AT && entry.count < REFUSAL_LOOP_KILL_AT && !steered) {
+      steered = true;
+      const text = refusalLoopSteerText(
+        entry.tool,
+        entry.count,
+        entry.command || entry.fingerprint,
+      );
+      try {
+        if (deps.onSteer) deps.onSteer(text, "driver-refusal-loop");
+        else deps.writeSteer?.(text);
+      } catch {
+        // The stop below does not depend on a steer reaching a dead pipe.
+      }
+    }
+    if (entry.count < REFUSAL_LOOP_KILL_AT) return;
+    killed = true;
+    evidence = {
+      tool: entry.tool,
+      count: entry.count,
+      fingerprint: entry.fingerprint,
+      command: clipRefusalCommand(entry.command || entry.fingerprint),
+      kind: "refusal",
+    };
+    try {
+      killProcessTree(deps.child);
+    } catch (err) {
+      traceWarn(`refusal-loop killProcessTree failed: ${String(err)}`);
+    }
+  };
+
   const poll = (): void => {
     if (
       logPaths.length === 0 ||
@@ -245,48 +310,7 @@ export function createRefusalLoopMonitor(deps: {
       return;
     startTimer();
     for (const logPath of logPaths) {
-      for (const entry of readRefusalLoopEntries(logPath)) {
-        // Mirrored channels and recreated logs can repeat an entry. Keep the
-        // highest count per fingerprint so deletion never resets parent state.
-        const key = JSON.stringify([entry.tool, entry.fingerprint]);
-        const previous = observed.get(key);
-        if (previous !== undefined && previous.count >= entry.count) continue;
-        observed.set(key, entry);
-        if (
-          entry.count >= REFUSAL_LOOP_STEER_AT &&
-          entry.count < REFUSAL_LOOP_KILL_AT &&
-          !steered &&
-          !exited()
-        ) {
-          steered = true;
-          const text = refusalLoopSteerText(
-            entry.tool,
-            entry.count,
-            entry.command || entry.fingerprint,
-          );
-          try {
-            if (deps.onSteer) deps.onSteer(text, "driver-refusal-loop");
-            else deps.writeSteer?.(text);
-          } catch {
-            // The stop below does not depend on a steer reaching a dead pipe.
-          }
-        }
-        if (entry.count < REFUSAL_LOOP_KILL_AT || killed || evidence !== undefined) continue;
-        killed = true;
-        evidence = {
-          tool: entry.tool,
-          count: entry.count,
-          fingerprint: entry.fingerprint,
-          command: clipRefusalCommand(entry.command || entry.fingerprint),
-          kind: "refusal",
-        };
-        try {
-          killProcessTree(deps.child);
-        } catch (err) {
-          traceWarn(`refusal-loop killProcessTree failed: ${String(err)}`);
-        }
-        return;
-      }
+      for (const entry of readLocalRefusalLoopEntries(logPath)) accept(entry);
     }
   };
 
@@ -294,6 +318,7 @@ export function createRefusalLoopMonitor(deps: {
   return {
     poll: () => poll(),
     pollFinal: () => poll(),
+    observe: (entry) => accept(entry),
     killed: () => killed,
     evidence: () => (evidence ? { ...evidence } : undefined),
     cleanup: () => {

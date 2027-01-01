@@ -7,6 +7,7 @@ import {
   refusalLoopLogPaths,
   refusalLoopTmpRoot,
 } from "./refusal-loop-log.ts";
+import { emitRefusalLoopSignal } from "./refusal-loop-signal.ts";
 import { traceWarn } from "./trace.ts";
 
 interface RefusalEventSnapshot {
@@ -95,7 +96,6 @@ export function recordGuardRefusal(_pi: ExtensionAPI, event: unknown, result: un
   if (typeof event !== "object" || event === null) return;
   try {
     const state = stateFor();
-    if (state.logPaths.length === 0) return;
     const recorded = originalEvents.get(event);
     const snapshot = recorded?.sessionKey === state.sessionKey ? recorded : undefined;
     const call =
@@ -118,11 +118,13 @@ export function recordGuardRefusal(_pi: ExtensionAPI, event: unknown, result: un
       command: refusal.command,
     };
     const [primary, fallback] = state.logPaths;
-    if (!primary) return;
     // Both paths are best-effort copies. In particular, deleting the primary
-    // log must not erase evidence the parent has not polled yet.
-    appendRefusalLoopEntry(primary, entry);
+    // log must not erase evidence the parent has not polled yet. The explicit
+    // stdout signal is independent of either file and is the parent's trust
+    // decision: a child-created JSONL line alone is never enough.
+    if (primary) appendRefusalLoopEntry(primary, entry);
     if (fallback && fallback !== primary) appendRefusalLoopEntry(fallback, entry);
+    emitRefusalLoopSignal(entry);
   } catch (err) {
     // The counter is observational: a malformed call or log fault must never
     // turn an allowed call into a refusal or break the guard's verdict.
