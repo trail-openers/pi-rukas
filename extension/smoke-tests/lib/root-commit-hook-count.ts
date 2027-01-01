@@ -1,9 +1,24 @@
-/** Count hooks relative to the set that does not carry the root-commit rule. */
+/** Count hooks relative to the set that does not carry the root-commit rule.
+ * Also supplies a scratch repository for hook rows unrelated to that rule. */
 
 import { execFileSync } from "node:child_process";
-import { gitTestEnv } from "./git-test-env.ts";
+import { gitTestEnv, trackedTempDir } from "./git-test-env.ts";
 
 export type CountHandler = (event: unknown, ctx: unknown) => unknown;
+
+let scratch: string | undefined;
+
+/** A real repository outside the protected checkout for unrelated hook rows. */
+export function scratchRepoRoot(): string {
+  if (scratch !== undefined) return scratch;
+  const dir = trackedTempDir("pi-ens-root-commit-scratch-");
+  execFileSync("git", ["init", "-q", "--initial-branch=main"], {
+    cwd: dir,
+    env: gitTestEnv(),
+  });
+  scratch = dir;
+  return scratch;
+}
 
 function protectedMainRoot(): string {
   const listing = execFileSync("git", ["worktree", "list", "--porcelain"], {

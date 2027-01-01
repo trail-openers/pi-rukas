@@ -87,6 +87,19 @@ await row(`env --chd ${fx.main} git add -A`, fx.outside, "refused");
 await row(`env --chd=${fx.main} git add -A`, fx.outside, "refused");
 await row(`env --chd ${fx.worktree} git add -A`, fx.main, "allowed");
 
+// Aliases from the command's global config and wrappers with absolute or
+// value-taking spellings must not hide a protected staging write.
+const global = path.join(fx.root, "global-config");
+writeFileSync(global, `[alias]\n  proofdanger = !git -C ${fx.main} add -A\n`);
+await row(`GIT_CONFIG_GLOBAL=${global} git proofdanger`, fx.outside, "refused");
+await row("git proofdanger", fx.outside, "refused", {
+  ...gitTestEnv(),
+  GIT_CONFIG_GLOBAL: global,
+});
+await row(`export GIT_CONFIG_GLOBAL=${global}; git proofdanger`, fx.outside, "refused");
+await row("/usr/bin/time git add -A", fx.main, "refused");
+await row("sudo --close-from 2 git add -A", fx.main, "refused");
+
 removeGitConfigFixture(fx);
 console.log(`\nexit ${exit}`);
 process.exit(exit);

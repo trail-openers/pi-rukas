@@ -30,7 +30,7 @@ export function clone(context: ScanContext): ScanContext {
 
 export function initial(ambient: NodeJS.ProcessEnv = {}): ScanContext {
   const env: Record<string, Word> = {};
-  for (const name of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"]) {
+  for (const name of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_CONFIG_GLOBAL"]) {
     const value = ambient[name];
     if (value !== undefined) env[name] = { text: value, dyn: false, glob: false };
   }
@@ -93,7 +93,13 @@ export function commandShape(words: Word[]): {
   return { status, sideEffect, head };
 }
 
-const STATE_VARS = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "HOME"] as const;
+const STATE_VARS = [
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_INDEX_FILE",
+  "GIT_CONFIG_GLOBAL",
+  "HOME",
+] as const;
 
 function markLocationsUnknown(context: ScanContext): void {
   for (const name of STATE_VARS) context.env[name] = UNKNOWN;

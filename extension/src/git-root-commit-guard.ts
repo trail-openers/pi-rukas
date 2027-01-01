@@ -87,11 +87,15 @@ async function repositoryAlias(
 ): Promise<string | undefined> {
   const located = targetDirectory(call, cwd, env);
   const named = located.named === true && located.dir !== undefined;
+  const askEnv: NodeJS.ProcessEnv = namedAskEnv();
+  const global = call.env.GIT_CONFIG_GLOBAL;
+  if (global !== undefined) askEnv.GIT_CONFIG_GLOBAL = global.text;
+  if (named) askEnv.GIT_DIR = located.dir;
   try {
     const result = await ask("git", {
       argv: ["config", "--get", `alias.${name}`],
       cwd: located.runDir ?? location.toplevel ?? cwd,
-      env: named ? { ...namedAskEnv(), GIT_DIR: located.dir } : namedAskEnv(),
+      env: askEnv,
       timeout: GIT_TARGET_TIMEOUT_MS,
       maxBuffer: 1024 * 1024,
     });
@@ -126,6 +130,11 @@ async function classify(
     if (location.answer === "unresolved") {
       verdict = { kind: "unreadable" };
     } else {
+      const global = call.env.GIT_CONFIG_GLOBAL;
+      if (global?.dyn === true || global?.glob === true) {
+        verdict = { kind: "unreadable" };
+        return { call, verdict, location };
+      }
       const target = await repositoryAlias(ask, call, cwd, env, location, aliasName);
       if (
         target === undefined &&

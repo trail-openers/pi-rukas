@@ -17,7 +17,7 @@
 
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { rootCommitGuardBaseline } from "./lib/root-commit-hook-count.ts";
+import { rootCommitGuardBaseline, scratchRepoRoot } from "./lib/root-commit-hook-count.ts";
 
 let exit = 0;
 function assert(cond: boolean, msg: string) {
@@ -299,7 +299,7 @@ function captureGuardHandlers() {
 // sandbox mode: the two mode-independent guards, the legacy handler absent).
 const callAll = async (handlers: Handler[], command: string, hasUI: boolean) => {
   for (const h of handlers) {
-    const r = await h({ toolName: "bash", input: { command } }, { hasUI });
+    const r = await h({ toolName: "bash", input: { command } }, { hasUI, cwd: scratchRepoRoot() });
     if (r) return r;
   }
   return undefined;

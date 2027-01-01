@@ -35,6 +35,7 @@ import childGuards from "../src/child-guards.ts";
 import { resetPublicHygieneRegistrationForTests } from "../src/public-hygiene-guard.ts";
 import { registerDeveloperPushGuard } from "../src/developer-push-guard.ts";
 import { executedBodies, pushRunsCommand, pushesRemote } from "../src/git-push-command.ts";
+import { scratchRepoRoot } from "./lib/root-commit-hook-count.ts";
 
 let exit = 0;
 function assert(cond: boolean, msg: string) {
@@ -166,7 +167,9 @@ function makeFakePi() {
 
 async function refuse(fake: { handlers: Record<string, Handler[]> }, command: string) {
   const results = await Promise.all(
-    (fake.handlers["tool_call"] ?? []).map((h) => h({ toolName: "bash", input: { command } }, {})),
+    (fake.handlers["tool_call"] ?? []).map((h) =>
+      h({ toolName: "bash", input: { command } }, { cwd: scratchRepoRoot() }),
+    ),
   );
   for (const r of results) {
     const o = r as { block?: boolean; reason?: string } | undefined;
