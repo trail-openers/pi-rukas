@@ -294,6 +294,7 @@ export async function directProofReview(
         head,
         base,
         result,
+        budgetStop: firedReason !== undefined,
       });
       if (afterChild !== undefined) return incomplete(afterChild);
       fillStoppedState(state, facts, kept);

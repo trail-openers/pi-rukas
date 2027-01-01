@@ -13,10 +13,11 @@
  * a file the child left behind it (its own mode bits, a half-written script) must not turn the
  * bound's own record into a throw.
  *
- * The salvage reads the child's WHOLE accumulated reply so an early finding is not lost. Every
+ * A budget stop reads the child's WHOLE accumulated reply so an early finding is not lost. Every
  * filed finding stays in `stated`, the record and the handback; `PROOF_MAX_FINDINGS` caps only
  * check probes and verdict rows. The reason's disclosure is a fixed number of rows plus one
- * `+K more` clause, while `total` still counts every shaped line.
+ * `+K more` clause, while `total` still counts every shaped line it read. Other bounds keep the
+ * bounded-tail read: their verdict rules are independent of the budget-stop fix.
  *
  * What a salvage decides about the review is split from what it reads out of the bytes, and the
  * split is the whole contract of this file: a bound that ENDED the child mid-work says the review
@@ -61,11 +62,12 @@ export const BOUND_END_DISCLOSURE_ROWS = 5;
 /** The whole KEPT clause's ceiling, characters — the bound that makes the arm's reason short. */
 const BOUND_END_DISCLOSURE_MAX = 1200;
 
-/** Reference reply size used by the whole-reply salvage regression; it is not a truncation point. */
+/** How much of a non-budget bound's final reply the arm reads. Budget stops use the whole
+ *  accumulated salvage instead; this bound keeps the established bounded-tail verdict behavior. */
 export const BOUND_END_REPLY_MAX = 32 * 1024;
 
-/** How many prose-stated lines the reason discloses. The full reply is read, but the reason stays
- *  bounded; `+K more` says what the handback can still carry in full. */
+/** How many prose-stated lines the reason discloses. The selected reply is read, but the reason
+ *  stays bounded; `+K more` says what the handback can still carry in full. */
 export const BOUND_END_DISCLOSURE_STATED_ROWS = 20;
 
 /** The bounds whose end salvages into a disclose-only `done` (#2996): every bound that ends the
@@ -136,12 +138,19 @@ export async function keepBoundEndFindings(
     head: string;
     base: string;
     result: DispatchResult;
+    /** The step's own budget lever fired, possibly alongside a bound record. */
+    budgetStop?: boolean;
   },
 ): Promise<BoundEndKept> {
   const bound = String(child.result.boundedPartial?.bound);
-  // Read every assistant turn: a finding filed early is still evidence when a later
-  // bound ends the child, and a tail-only or last-message-only read silently loses it.
-  const reply = proofSalvageText(child.result.salvageText ?? child.result.text ?? "");
+  // A budget stop must retain findings from every assistant turn, including findings before the
+  // final segment. A non-budget bound keeps its established bounded-tail read: reading the whole
+  // reply here can turn an incomplete review into a done verdict outside the budget fix.
+  const budgetStop =
+    child.budgetStop === true || child.result.boundedPartial?.bound === "token-budget";
+  const reply = budgetStop
+    ? proofSalvageText(child.result.salvageText ?? child.result.text ?? "")
+    : (child.result.text ?? "").slice(-BOUND_END_REPLY_MAX);
   const read = proofReplyEvidence(reply);
   // CRITICAL first, then the reviewer's own order — the ordering the run path applies before it
   // caps by index, so the cap never skips the most serious findings of an ended review.

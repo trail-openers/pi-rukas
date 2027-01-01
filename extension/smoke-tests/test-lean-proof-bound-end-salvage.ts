@@ -169,8 +169,13 @@ const { assert, failures } = makeAssert();
   );
 }
 
-// ── (S10) the bound-end salvage reads its whole reply while bounding its disclosure (#2969 scoped
-// re-review). Rows: every shaped line is counted, the reason has a ceiling whatever the reply held,
+// ── (S10) the bound-end salvage bounds its INPUT, not just its output (#2969 scoped re-review,
+// micro-fix-2969-salvage-input-cap). The cap above bounds what the arm KEEPS and DISCLOSES; it never
+// bounded what it READ: `proofReplyEvidence` ran over the child's WHOLE accumulated reply — a scan
+// O(valid x stated) — and every prose-stated line it found rode into the reason as its own SKIPPED
+// row, so a 300-line prose reply made a ~48 KB reason. Rows: the arm reads at most the cap of the
+// reply, observed AT the parser's seam and through the step; the reason has a ceiling whatever the
+// reply held; and what it read stays truthful — every shaped line of the tail is counted,
 // `proven + unproven === findings`, and the arm still returns `incomplete`.
 {
   // Far past the cap, so no row can pass on a reply the cap never touched: prose-stated lines only,
@@ -180,7 +185,8 @@ const { assert, failures } = makeAssert();
   const prose = (i: number): string =>
     `HIGH: the parser in a.ts drops the trailing newline on line ${String(i)} and the caller cannot tell it is gone at all, so the report on line 2 is wrong`;
   const long = Array.from({ length: N }, (_, i) => prose(i)).join("\n");
-  const whole = long.split("\n");
+  const tail = long.slice(-BOUND_END_REPLY_MAX);
+  const whole = tail.slice(tail.indexOf("\n") + 1).split("\n");
   const dispatch: Dispatch = async (spec: DispatchSpec) => {
     put(spec.cwd as string, "proof-checks/b.sh", REGRESSION_CHECK);
     return result({ role: "developer", text: long, boundedPartial: BOUND });
@@ -215,19 +221,21 @@ const { assert, failures } = makeAssert();
     skipped.split(" / ").length <= Math.ceil(BOUND_END_REPLY_MAX / 160),
     `(S10) the SKIPPED row count is bounded by the input cap and the clip (${String(skipped.split(" / ").length)})`,
   );
-  // Truthful about WHAT IT READ: the count is over the whole reply, not just its tail.
+  // Truthful about WHAT IT READ. `findings` is the reader's own shaped count of the tail, so
+  // `proven + unproven === findings` holds by construction; what could go wrong is a cap that read
+  // less than it counted, so the row pins the count to the tail's own whole lines.
   assert(
     r.outcome?.findings === whole.length,
-    `(S10) findings counts exactly the shaped lines of the whole reply (${String(r.outcome?.findings)} of ${String(whole.length)})`,
+    `(S10) findings counts exactly the shaped lines of the tail it read (${String(r.outcome?.findings)} of ${String(whole.length)})`,
   );
   assert(
     r.outcome?.proven === 0 &&
       r.outcome?.unproven === (r.outcome?.findings ?? -1) - (r.outcome?.proven ?? 0),
-    `(S10) proven + unproven = findings for the whole reply (${String(r.outcome?.findings)}/${String(r.outcome?.proven)}/${String(r.outcome?.unproven)})`,
+    `(S10) proven + unproven = findings for the tail that was read (${String(r.outcome?.findings)}/${String(r.outcome?.proven)}/${String(r.outcome?.unproven)})`,
   );
   assert(
-    r.outcome?.findings === N && reason.includes("line 0"),
-    "(S10) the head of an over-long reply is read and counted, not discarded",
+    r.outcome?.findings !== undefined && r.outcome.findings < whole.length + 2,
+    "(S10) the head of an over-long reply is not counted, because it was not read",
   );
 }
 
