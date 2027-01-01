@@ -285,6 +285,27 @@ const configurationDoc = readFileSync(
   );
 }
 
+// A long full-tier failure cannot clip the cap skip out of the persisted verdict.
+{
+  const red = { code: 1, out: "FAILED tests/x.py::a" };
+  const many = Array.from({ length: 200 }, (_, i) => `tests/t${String(i)}.py::test`);
+  const r = await gate({
+    "roster@head": { ...red, failing: many, passing: ["t::green"] },
+    "full@head": { ...red, out: "x".repeat(5000) },
+  });
+  const reason = String(r.verify.reason);
+  const base = /could not be collected at ([0-9a-f]{12})/.exec(reason)?.[1] ?? "";
+  const absent = `${many.slice(0, 10).join(", ")} (+190 more)`;
+  const leg = `project roster: project tests fail that the base run never ran: ${absent} — they are new, or could not be collected at ${base}, so this run did not break them, but its head fails them base skipped: head failures reach the names cap`;
+  assert(
+    r.verify.verdict === "red" &&
+      reason.length <= 1200 &&
+      base !== "" &&
+      reason.includes(leg),
+    `(names cap, long full output) the persisted reason keeps the complete cap leg (${reason.length}: ${reason.slice(-300)})`,
+  );
+}
+
 // An all-failing cap head keeps the existing no-pass refusal, without a base run.
 {
   const red = { code: 1, out: "FAILED tests/x.py::a" };
