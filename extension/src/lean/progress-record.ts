@@ -424,7 +424,10 @@ function refreshOutcome(outcome: Outcome, refresh: (fields: ChildFields) => Chil
 }
 
 /** A finished run has no live child, even if its last writer was cut before marking one ended. */
-function endLiveChildren<T extends ChildFields>(fields: T | undefined): T | undefined {
+function endLiveChildren<T extends ChildFields>(
+  fields: T | undefined,
+  preserveProvenLive = false,
+): T | undefined {
   if (fields === undefined) return undefined;
   const live =
     fields.child?.alive === true
@@ -434,6 +437,16 @@ function endLiveChildren<T extends ChildFields>(fields: T | undefined): T | unde
         : undefined;
   if (live === undefined) return fields;
   const ended = { ...fields };
+  if (preserveProvenLive) {
+    // A dead run owner says nothing about a child that its own identity still proves alive.
+    const keepChild = fields.child?.alive === true && fields.child.pid !== undefined;
+    const keepOlder = fields.liveChild?.alive === true && fields.liveChild.pid !== undefined;
+    if (fields.child?.alive === true && !keepChild) ended.child = { ...fields.child, alive: false };
+    if (fields.liveChild?.alive === true && !keepOlder) ended.liveChild = undefined;
+    ended.noChildSince =
+      keepChild || keepOlder ? undefined : (fields.noChildSince ?? live.lastActivityAt);
+    return ended;
+  }
   if (fields.child?.alive === true) ended.child = { ...fields.child, alive: false };
   ended.liveChild = undefined;
   ended.noChildSince = fields.noChildSince ?? live.lastActivityAt;
@@ -464,9 +477,11 @@ export function refreshRunRecord(run: LeanRun): LeanRun {
   const steps = run.steps.map((step) => {
     let progress = step.progress === undefined ? undefined : refresh(step.progress);
     let outcome = step.outcome === undefined ? undefined : refreshOutcome(step.outcome, refresh);
-    if (run.result !== undefined || (step.outcome === undefined && owner?.alive === false)) {
-      progress = endLiveChildren(progress);
-      outcome = endLiveChildren(outcome);
+    const ownerDied = step.outcome === undefined && owner?.alive === false;
+    if (run.result !== undefined || ownerDied) {
+      const preserveProvenLive = run.result === undefined && ownerDied;
+      progress = endLiveChildren(progress, preserveProvenLive);
+      outcome = endLiveChildren(outcome, preserveProvenLive);
     }
     return {
       ...step,

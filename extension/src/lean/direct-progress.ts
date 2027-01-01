@@ -77,8 +77,8 @@ export function createDirectProgress(ctx: HandlerCtx): DirectProgressSession {
   const priorLive = [priorProgress?.child, priorProgress?.liveChild].filter(
     (child): child is ChildProgressRecord => child !== undefined && child.alive === true,
   );
+  // A dispatch boundary does not end a childless interval; only a live child clears it.
   let childlessSince = priorProgress?.noChildSince;
-  let childlessAttempt = priorProgress?.child?.attempt;
   let closed = false;
   let closePromise: Promise<void> | undefined;
 
@@ -97,9 +97,8 @@ export function createDirectProgress(ctx: HandlerCtx): DirectProgressSession {
     const olderLive = live.find((entry) => entry.child.attempt !== latest.child.attempt);
     if (live.length > 0 || latest.child.alive === undefined) {
       childlessSince = undefined;
-    } else if (childlessAttempt !== latest.child.attempt || childlessSince === undefined) {
+    } else if (childlessSince === undefined) {
       childlessSince = at;
-      childlessAttempt = latest.child.attempt;
     }
     ctx.noteProgress?.({
       child: latest.child,
@@ -194,8 +193,6 @@ export function createDirectProgress(ctx: HandlerCtx): DirectProgressSession {
           entry.process.off("exit", entry.exitHandler);
       },
     };
-    childlessSince = undefined;
-    childlessAttempt = undefined;
     entries.set(attempt, entry);
     publishState(at);
 
