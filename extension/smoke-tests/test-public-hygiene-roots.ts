@@ -224,9 +224,30 @@ async function inspectWith(
       both === path.join(work, "two"),
       "the last push of a two-push chain resolves to its own -C directory",
     );
-    // The single answer is a last-mover reading; the per-segment list is what
-    // proves neither push inherited the other's directory. Without the reset
-    // the pair resolves to one/two, a path in neither tree, and the scan either
+    const afterNonPush = pushGitCwd(
+      work,
+      `git -C one ${PUSH} origin main && git -C two status`,
+    );
+    assert(
+      afterNonPush === path.join(work, "one"),
+      "a later non-push -C does not move the push scan",
+    );
+    const afterCd = pushGitCwd(work, `git -C one ${PUSH} origin main && cd two`);
+    assert(
+      afterCd === path.join(work, "one"),
+      "a later cd does not move the push scan",
+    );
+    assert(
+      pushGitCwd(work, `cd one && git ${PUSH} origin main`) === path.join(work, "one"),
+      "a cd before the push still moves the scan",
+    );
+    assert(
+      pushGitCwd(work, `git -C one status && cd two`) === path.join(work, "two"),
+      "with no push the last segment keeps the existing answer",
+    );
+    // The per-segment list proves neither push inherited the other's directory.
+    // Without the reset the pair resolves to one/two, a path in neither tree, and
+    // the scan either
     // reads a range nobody is publishing or refuses a readable command.
     const first = segmentCwds(
       work,

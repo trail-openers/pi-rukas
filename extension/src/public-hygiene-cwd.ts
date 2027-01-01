@@ -94,26 +94,40 @@ export function gitDirRefusal(flag: string): string {
 /**
  * The directory the push's git reads must run in.
  *
- * The answer is the LAST segment that moved the git, because that is the last
- * push this process could have run; a caller that needs one particular push out
- * of a two-push chain asks about that push's own segment. A segment whose git
- * takes the push verb and names itself with a refused global answers with the
- * refusal sentence, which is what the hook prints for that command (see the
- * module header for why the scan never treats it as a directory). A non-push
- * segment with the same globals keeps its ordinary directory.
+ * The answer is the LAST segment whose git takes the push verb. If no segment
+ * is read as a push, the answer stays the last segment's directory. A segment
+ * whose git takes the push verb and names itself with a refused global answers
+ * with the refusal sentence, which is what the hook prints for that command
+ * (see the module header for why the scan never treats it as a directory). A
+ * non-push segment with the same globals keeps its ordinary directory.
  */
 export function pushGitCwd(toolCwdValue: string, command: string): string {
-  const dirs = segmentCwds(toolCwdValue, command);
-  return dirs[dirs.length - 1] ?? toolCwdValue;
+  const entries = segmentCwdEntries(toolCwdValue, command);
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const entry = entries[i];
+    if (entry?.isPush) return entry.dir;
+  }
+  return entries[entries.length - 1]?.dir ?? toolCwdValue;
 }
+
 /**
  * One directory per simple command of `command`, in order: where that segment's
  * git runs. A chain whose segments disagree is exactly what a single answer
- * cannot represent, so the per-segment list is the primitive and `pushGitCwd`
- * is its last-mover reading of it.
+ * cannot represent, so the per-segment list is the primitive. `pushGitCwd`
+ * selects the last push entry, or the last entry when no push is present.
  */
 export function segmentCwds(toolCwdValue: string, command: string): string[] {
-  const dirs: string[] = [];
+  return segmentCwdEntries(toolCwdValue, command).map((entry) => entry.dir);
+}
+
+interface SegmentCwdEntry {
+  dir: string;
+  isPush: boolean;
+}
+
+/** The per-segment walk shared by the directory list and the push answer. */
+function segmentCwdEntries(toolCwdValue: string, command: string): SegmentCwdEntry[] {
+  const entries: SegmentCwdEntry[] = [];
   // The directory a `cd` established, carried forward as a shell carries it;
   // undefined until the first `cd` of the chain.
   let fromCd: string | undefined;
@@ -126,12 +140,13 @@ export function segmentCwds(toolCwdValue: string, command: string): string[] {
     // the git exactly as the bare form does, and a reader that only saw the bare
     // one resolved the scan in the session clone while git ran in the worktree.
     const argv = publishArgv(argv0);
-    if (isGitProgramWord(argv[0])) {
+    const isGit = isGitProgramWord(argv[0]);
+    const isPush = isGit && gitVerbAt(argv)?.verb === PUSH_VERB;
+    if (isGit) {
       // `git -C <dir>` wherever it sits — git's global, and it consumes its
       // operand — plus the `--git-dir`/`--work-tree` pair this guard refuses
       // rather than resolves.
       const walk = walkGitGlobals(argv);
-      const isPush = gitVerbAt(argv)?.verb === PUSH_VERB;
       // A refused global on a non-push segment must not move the directory used
       // for an earlier push's scan. In particular, a later stash with `-C` and
       // `--git-dir` is not a reason to read a different repository.
@@ -149,9 +164,9 @@ export function segmentCwds(toolCwdValue: string, command: string): string[] {
         fromCd = dir;
       }
     }
-    dirs.push(dir);
+    entries.push({ dir, isPush });
   }
-  return dirs;
+  return entries;
 }
 
 /**
