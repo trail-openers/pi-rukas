@@ -4,8 +4,9 @@
  * checkout (`lean-import-env.ts`): in the direct gate over real commits, in a child's shell and in every child
  * of a whole run.
  *
- * Each row has a virtual environment of its own. The stand-in rows write what an editable install leaves
- * there, a path file or an import finder; with pytest, pip and setuptools on the host, pip installs it.
+ * Each stand-in row has a virtual environment of its own and writes what an editable install leaves
+ * there, a path file or an import finder. The src and flat rows also install for real with pip, pytest and
+ * setuptools in one isolated environment, so the required editable-install coverage cannot silently vanish.
  */
 import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -32,7 +33,10 @@ const run = (cmd: string, ...args: string[]): string => {
 };
 const HOST = "import json, sys; print(json.dumps([p for p in sys.path if p.endswith('-packages')]))";
 const packages = JSON.parse(run("python3", "-c", HOST)) as string[];
-const real = spawnSync("python3", ["-c", "import pip, pytest, setuptools"]).status === 0;
+const tools = path.join(root, "tools");
+run("python3", "-m", "venv", tools);
+const toolsPython = path.join(tools, "bin/python3");
+run(toolsPython, "-m", "pip", "install", "-q", "pytest", "setuptools");
 
 /** A virtual environment that sees the host's packages, and `add` after them. */
 let made = 0;
@@ -85,8 +89,11 @@ async function childImports(repoRoot: string, cwd: string, PATH: string): Promis
   return readFileSync(shown, "utf8").trim();
 }
 
-for (const kind of real ? ["stand-in", "pip"] : ["stand-in"])
+const realRows = ["src layout, by finder", "flat layout, by finder"];
+const realSeen = new Set<string>();
+for (const kind of ["stand-in", "pip"])
   for (const [label, files, mode, args] of rows) {
+    if (kind === "pip" && !realRows.includes(label)) continue;
     const code = files === flat ? "proj/__init__.py" : "src/proj/__init__.py";
     for (const [change, text, verdict] of [
       ["a breaking change", "n = 2\n", "red"],
@@ -97,10 +104,12 @@ for (const kind of real ? ["stand-in", "pip"] : ["stand-in"])
       let unaided = "";
       let how = "";
       const r = await gate(files, { [code]: text }, {
+        env: { PYTHONPATH: "caller-lib" },
+        noFixControl: kind === "pip" && change === "a breaking change",
         setup: async (dir, wt, standIn) => {
           const from = path.join(dir, path.dirname(path.dirname(code)));
           const left = mode === "path" ? { "e.pth": `${from}\n` } : { "e.pth": "import e_finder\n", "e_finder.py": finder(from) };
-          const bin = venv(kind === "pip" ? {} : left);
+          const bin = kind === "pip" ? path.join(tools, "bin") : venv(left);
           const python = path.join(bin, "python3");
           if (kind === "pip") {
             run(python, "-m", "pip", "install", "-q", "--no-index", "--no-deps", "--no-build-isolation", ...args, "-e", dir);
@@ -116,12 +125,20 @@ for (const kind of real ? ["stand-in", "pip"] : ["stand-in"])
           return PATH;
         },
       });
-      if (kind === "pip") assert((how !== "0") === (mode === "finder"), `${kind}, ${label}: setuptools installed it so (${how})`);
+      if (kind === "pip") {
+        realSeen.add(label);
+        assert((how !== "0") === (mode === "finder"), `${kind}, ${label}: setuptools installed it so (${how})`);
+      }
       assert(r.v.verdict === verdict, `${kind}, ${label}, ${change}: ${verdict} (${r.said})`);
+      if (kind === "pip" && change === "a breaking change")
+        assert(
+          r.withoutFix?.verdict === "green",
+          `${kind}, ${label}: without tree imports the breaking change is green (${r.withoutFix?.verdict ?? "missing"})`,
+        );
       assert(seen === inTree, `${kind}, ${label}, ${change}: a child's shell imports from its tree (${seen})`);
     }
   }
-if (!real) console.log("- SKIPPED: no pip, pytest and setuptools together on the host, so pip installed no row");
+assert(realRows.every((label) => realSeen.has(label)), `real editable-install rows ran: ${[...realSeen].join(", ")}`);
 
 // ── the value itself ───────────────────────────────────────────────────────────────────────────────
 {

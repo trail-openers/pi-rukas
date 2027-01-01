@@ -96,6 +96,8 @@ export async function gate(
     real?: boolean;
     body?: string;
     setup?: (dir: string, wt: string, bin: string) => Promise<string>;
+    /** Run the same gate again with tree-local Python imports removed at the executor boundary. */
+    noFixControl?: boolean;
   } = {},
 ) {
   const { dir, cleanup } = tempGitRepo("pytest-gate");
@@ -109,6 +111,7 @@ export async function gate(
   });
   worktreeCommit(wt, { note: "the change\n", ...head });
   rmSync(log, { force: true });
+  const ownPythonPath = opts.env?.PYTHONPATH ?? process.env.PYTHONPATH;
   try {
     const PATH = (await opts.setup?.(dir, wt, bin)) ?? opts.PATH;
     return await withEnv(
@@ -119,27 +122,40 @@ export async function gate(
         ...opts.env,
       },
       async () => {
-        const v = await directVerifyOutcome(
-          {
-            repoRoot: dir,
-            issue: 7,
-            run: { branch, baseSha, deadlineMs: undefined, notConfigured: opts.prepared !== true },
-            now: Date.now,
-            reserveMs: 0,
-          },
-          {
-            exec: ((cmd: string, o: object) => execp(cmd, o)) as never,
-            loadConfig: (root, sha) => loadWorkConfig(execp, root, sha),
-            fetchIssueBody: async () => opts.body ?? "",
-          },
-        );
+        const verify = (disableImports: boolean) => {
+          const exec = ((cmd: string, o: object) => {
+            if (!disableImports) return execp(cmd, o);
+            const options = o as { env?: Record<string, string | undefined> };
+            if (options.env?.PYTHONPATH === undefined) return execp(cmd, o);
+            const env = { ...options.env };
+            if (ownPythonPath === undefined) Reflect.deleteProperty(env, "PYTHONPATH");
+            else env.PYTHONPATH = ownPythonPath;
+            return execp(cmd, { ...options, env });
+          }) as never;
+          return directVerifyOutcome(
+            {
+              repoRoot: dir,
+              issue: 7,
+              run: { branch, baseSha, deadlineMs: undefined, notConfigured: opts.prepared !== true },
+              now: Date.now,
+              reserveMs: 0,
+            },
+            {
+              exec,
+              loadConfig: (root, sha) => loadWorkConfig(execp, root, sha),
+              fetchIssueBody: async () => opts.body ?? "",
+            },
+          );
+        };
+        const v = await verify(false);
+        const ran = existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [];
+        const withoutFix = opts.noFixControl === true ? await verify(true) : undefined;
         const { stdout } = await execp("git", {
           argv: ["status", "--porcelain"],
           cwd: wt,
           env: gitTestEnv(),
         });
-        const ran = existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [];
-        return { v, ran, dirt: stdout, said: `${v.verdict}: ${v.reason}` };
+        return { v, withoutFix, ran, dirt: stdout, said: `${v.verdict}: ${v.reason}` };
       },
     );
   } finally {
