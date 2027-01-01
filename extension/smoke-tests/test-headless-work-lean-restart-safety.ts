@@ -11,9 +11,13 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { runWorkLeanVerb } from "../src/headless/work-lean.ts";
+import { execp } from "../src/exec.ts";
 import type { VerbContext } from "../src/headless/verb.ts";
-import { leanStateFile, saveRun } from "../src/lean/state.ts";
+import { runWorkLeanVerb } from "../src/headless/work-lean.ts";
+import { runLean } from "../src/lean/engine.ts";
+import { restartSupersedes } from "../src/lean/restart.ts";
+import { resetWorktreeToBase } from "../src/lean/specify-reset.ts";
+import { type LeanState, leanStateFile, saveRun } from "../src/lean/state.ts";
 import { makeAssert } from "./headless-verb-harness.ts";
 import { ensureGitIdentity, gitIn } from "./lib/git-worktree-fixture.ts";
 import { fakeRun } from "./lib/work-lean-verb-fixture.ts";
@@ -73,6 +77,45 @@ async function refusedRestart(repo: string): Promise<void> {
   writeFileSync(dirty, "keep me\n");
   await refusedRestart(repo);
   assert(existsSync(dirty), "a dirty leftover worktree is not reset or removed by restart");
+  remove(repo);
+}
+
+// Every restart, including a retired record the current loader refuses, must
+// inspect the old tree before a fresh run can reset it.
+for (const retired of [true, false]) {
+  const { repo, base, worktree } = gitRepo();
+  const dirty = path.join(worktree, "dirty.txt");
+  writeFileSync(dirty, "keep me\n");
+  const old = fakeRun({ state: "handed-back", code: 10, steps: [] }).run;
+  old.baseSha = base;
+  old.branch = "feature/issue-7-thing";
+  if (retired) old.state = "specify" as LeanState;
+  saveRun(repo, old);
+  const out = await runWorkLeanVerb(
+    ["7", "--restart"],
+    ctx(repo),
+    async (repoRoot, issue) => {
+      const result = await runLean({
+        repoRoot,
+        issue,
+        handlers: {
+          ready: async () => ({ kind: "ok" }),
+          direct: async () => {
+            await resetWorktreeToBase(execp, worktree, base, "feature/issue-7-thing", undefined, true);
+            return { kind: "fell-through" };
+          },
+        },
+        seed: { version: "proof", baseSha: base, branch: "feature/issue-7-thing" },
+        isStale: async (run) => restartSupersedes(run, true),
+      });
+      return { summary: `work-lean #${issue}: ${result.state}`, result };
+    },
+  );
+  assert(
+    out.exitCode === 40 && existsSync(dirty),
+    `${retired ? "a retired" : "a terminal"} record must not reset a dirty leftover worktree (exit ${out.exitCode})`,
+  );
+  assert(existsSync(leanStateFile(repo, 7)), "a refused restart preserves the old state record");
   remove(repo);
 }
 

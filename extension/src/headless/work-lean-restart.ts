@@ -8,15 +8,24 @@
  * lock is released after the record removal, before the replacement run starts;
  * the engine then takes its own lock for the run.
  */
-import { lstatSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { isFullCommitSha } from "../commit-sha.ts";
 import type { Forge } from "../forge.ts";
-import { startsFresh } from "../lean-refused-tree.ts";
-import { fetchIssueBody, forgeFor } from "../lean/io.ts";
+import { clearRestartTree } from "../lean-refused-tree.ts";
+import { forgeFor } from "../lean/io.ts";
 import { LeanLockError, acquireLock, lockHolder } from "../lean/lock.ts";
 import { restartRefusalFor } from "../lean/restart.ts";
 import { specifyWorktreePath } from "../lean/specify-tree.ts";
-import { LeanStateError, isTerminal, leanLockFile, loadRun, removeRun } from "../lean/state.ts";
+import {
+  type LeanRun,
+  LeanStateError,
+  isTerminal,
+  leanLockFile,
+  leanStateFile,
+  loadRun,
+  removeRun,
+} from "../lean/state.ts";
 import { oneLine } from "../lean/text-fence.ts";
 import { trace } from "../trace.ts";
 import { handoffChannel } from "../work-driver-handoff-channel.ts";
@@ -83,6 +92,32 @@ function pathPresent(file: string): boolean {
   }
 }
 
+type RestartTreeRecord = Pick<LeanRun, "issue" | "baseSha" | "branch">;
+
+/** The fields the leftover-tree guard needs from a record the current schema refuses. */
+function rawRestartTree(repoRoot: string, issue: number): RestartTreeRecord | undefined {
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(leanStateFile(repoRoot, issue), "utf8"));
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return undefined;
+    const record = parsed as Record<string, unknown>;
+    if (
+      typeof record.baseSha !== "string" ||
+      (record.baseSha !== "" && !isFullCommitSha(record.baseSha)) ||
+      typeof record.branch !== "string"
+    )
+      return undefined;
+    return { issue, baseSha: record.baseSha, branch: record.branch };
+  } catch {
+    return undefined;
+  }
+}
+
+function hasPotentialLeftover(repoRoot: string, issue: number): boolean {
+  return (
+    pathPresent(path.join(repoRoot, ".git")) || pathPresent(specifyWorktreePath(repoRoot, issue))
+  );
+}
+
 /** Take the restart lock and discard the old record, or refuse before touching it. */
 export async function prepareLeanRestart(
   repoRoot: string,
@@ -98,25 +133,26 @@ export async function prepareLeanRestart(
   try {
     // An explicit restart may discard a record the current schema no longer reads
     // (a retired route or damaged JSON). A valid unfinished record still refuses.
-    const found = (() => {
-      try {
-        return loadRun(repoRoot, issue);
-      } catch (err) {
-        if (err instanceof LeanStateError && err.kind === "invalid") return undefined;
-        throw err;
-      }
-    })();
+    let found: LeanRun | undefined;
+    let invalid: LeanStateError | undefined;
+    try {
+      found = loadRun(repoRoot, issue);
+    } catch (err) {
+      if (err instanceof LeanStateError && err.kind === "invalid") invalid = err;
+      else throw err;
+    }
     if (found !== undefined) {
       if (!isTerminal(found.state)) throw restartRefusalFor(issue, found.state);
-      // Preserve the record until the same refused-tree check the engine would
-      // run has had its chance to protect uncommitted or unpushed work. A
-      // non-git scratch root with no leftover path has nothing for that check
-      // to protect; any metadata or path uncertainty still enters it fail-closed.
-      if (
-        pathPresent(path.join(repoRoot, ".git")) ||
-        pathPresent(specifyWorktreePath(repoRoot, issue))
-      )
-        await startsFresh(repoRoot, found, () => fetchIssueBody(repoRoot, issue));
+      // Restart takes the old names even when the ticket is unchanged. Inspect
+      // the leftover before the record that describes it is discarded.
+      if (hasPotentialLeftover(repoRoot, issue)) await clearRestartTree(repoRoot, found);
+    } else if (invalid !== undefined && hasPotentialLeftover(repoRoot, issue)) {
+      // A retired or damaged record must not bypass the same protection. Its
+      // raw base and branch are enough for the guard; if they cannot be read,
+      // refuse rather than deleting a tree whose owner is unknown.
+      const tree = rawRestartTree(repoRoot, issue);
+      if (tree === undefined) throw invalid;
+      await clearRestartTree(repoRoot, tree);
     }
     const label = await clearRestartAttention(repoRoot, issue, forge);
     removeRun(repoRoot, issue);

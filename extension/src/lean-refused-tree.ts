@@ -29,14 +29,29 @@ export async function startsFresh(
   return true;
 }
 
-async function clearRefusedTree(repoRoot: string, run: LeanRun): Promise<void> {
+/** Restart always takes the old branch and worktree names, even when the ticket is unchanged. */
+export async function clearRestartTree(
+  repoRoot: string,
+  run: Pick<LeanRun, "issue" | "baseSha" | "branch">,
+): Promise<void> {
+  await clearRefusedTree(repoRoot, run, true);
+}
+
+async function clearRefusedTree(
+  repoRoot: string,
+  run: Pick<LeanRun, "issue" | "baseSha" | "branch">,
+  restart = false,
+): Promise<void> {
   const wt = specifyWorktreePath(repoRoot, run.issue);
   const branch = specifyBranch(run.branch, run.issue);
   const git = async (...argv: string[]): Promise<string> =>
     (await execp("git", { argv: [...NO_HOOKS, ...argv], cwd: repoRoot, timeout: 30_000 })).stdout;
   const refuse = (what: string, why: string): never => {
+    const cause = restart
+      ? `the previous run of issue ${String(run.issue)}, but ${what} ${why}`
+      : `the ticket of issue ${String(run.issue)} changed, but ${what} of its refused run ${why}`;
     throw new LeanLeftoverError(
-      `the ticket of issue ${String(run.issue)} changed, but ${what} of its refused run ${why}; nothing was touched. Push or remove it, then run again.`,
+      `${cause}; nothing was touched. Push or remove it, then run again.`,
     );
   };
   const unpushed = async (rev: string, what: string): Promise<void> => {
