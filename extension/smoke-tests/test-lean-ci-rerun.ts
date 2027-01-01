@@ -88,7 +88,7 @@ async function poll(c: Case) {
       }
       cut("rerun");
       reruns.push(cmd);
-      if (c.refuse === "rerun") throw no("HTTP 403");
+      if (c.refuse === "rerun") throw no("run 5 cannot be rerun; Resource not accessible by integration");
       if (attempt > 1) throw no("run 5 cannot be rerun; This workflow is already running");
       attempt += 1;
       startedAt = clock;

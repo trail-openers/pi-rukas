@@ -49,7 +49,9 @@ export async function redMayChange(
     }
     return once.length > 0 || runs.some((run) => run.status !== "completed");
   } catch (err) {
-    const { cause } = err as { cause?: unknown };
-    return cause !== undefined && !ghAnswered(cause);
+    const cause = (err as { cause?: { stderr?: unknown } }).cause;
+    // `gh run rerun` words a refusal without its HTTP status.
+    const refused = ghAnswered(cause) || / cannot be rerun/.test(String(cause?.stderr));
+    return cause !== undefined && !refused;
   }
 }
