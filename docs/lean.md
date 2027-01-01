@@ -396,10 +396,13 @@ or `ready` refuses the run.
   refused the same way (`verify.roster writes its report to …`). The rule
   is mechanical, not a guess — a wrapper that forwards to pytest without naming
   it sets `verify.roster` to its own derived form (`scripts/test.sh
-  --junitxml={report} {dir}`). With the derived form the base run covers only
-  the files of the head's failing tests, each outcome read by name from its report; a `--rootdir` or `-c` in
-  `verify.test`, or a second pytest configuration above such a file, makes it the whole suite, and a name that
-  fits no tracked file makes the gate `unknown`. Two recipes for runners that are not pytest:
+  --junitxml={report} {dir}`). With a derived roster, the base leg runs the project's runner over the files
+  containing the head's failing ids in one invocation, and the base counts are the narrowed run's own. A
+  configured `verify.roster`, a non-pytest runner, a `--rootdir` or `-c` in `verify.test`, or a second pytest
+  configuration above a selected file uses the whole suite instead. If the narrowed base run still fails a head
+  failure, the whole suite runs again to judge it. A name that fits no tracked file makes the gate `unknown`;
+  when the deduped head failure list reaches the names cap, the base leg is skipped. The gate records head, base
+  and edited-file seconds separately as `rosterHead`, `rosterBase` and `rosterEdited`. Two recipes for runners that are not pytest:
   - **A shell runner** — `"roster": "sh scripts/roster.sh {report}"`, run with
     the tree as its cwd. Names must be the same at head and in the base checkout,
     so they are tree-relative:
