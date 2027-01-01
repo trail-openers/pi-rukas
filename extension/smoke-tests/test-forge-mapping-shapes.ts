@@ -16,6 +16,8 @@
  */
 
 import {
+  asArray,
+  listRowCount,
   mapGlIssue,
   mapGlMr,
   mapGlRepo,
@@ -83,6 +85,28 @@ async function main() {
   await check("garbage (neither URL nor JSON) → undefined", () => {
     const parsed = parsePrNumberFromResponse("some other output\n");
     assert(parsed === undefined, `got ${JSON.stringify(parsed)}`);
+  });
+
+  // ── List replies: no text is not an empty list ─────────────────────────
+  console.log("list replies:");
+  await check("an empty reply is refused by both list parsers", () => {
+    for (const [name, parse] of [
+      ["asArray", asArray],
+      ["listRowCount", listRowCount],
+    ] as const) {
+      let error: unknown;
+      try {
+        parse("");
+      } catch (e) {
+        error = e;
+      }
+      assert(error instanceof Error, `${name} accepted an empty reply`);
+      assert(/empty reply/.test(error.message), `${name} did not name the empty reply: ${error.message}`);
+    }
+  });
+  await check("[] is an empty list, not a missing reply", () => {
+    assert(asArray("[]").length === 0, "asArray returned rows for []");
+    assert(listRowCount("[]") === 0, "listRowCount did not count [] as zero");
   });
 
   // ── Direct mappers (pure functions) ────────────────────────────────────

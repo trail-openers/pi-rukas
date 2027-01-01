@@ -442,9 +442,11 @@ export function asRecord(stdout: string): Record<string, unknown> {
   return JSON.parse(stdout) as Record<string, unknown>;
 }
 
-/** Parse stdout as a JSON array. Throws on non-array JSON. */
+/** Parse stdout as a JSON array. Throws on an empty reply or non-array JSON. */
 export function asArray(stdout: string): unknown[] {
-  const parsed = JSON.parse(stdout || "[]");
+  if (stdout.trim() === "")
+    throw new Error("forge: empty reply from list command; expected a JSON array");
+  const parsed = JSON.parse(stdout);
   if (!Array.isArray(parsed)) throw new Error(`forge: expected a JSON array, got ${typeof parsed}`);
   return parsed;
 }
@@ -453,11 +455,15 @@ export function asArray(stdout: string): unknown[] {
  * The row count of a list reply, or `undefined` when the bytes are not a JSON
  * array. The caller must never treat that `undefined` as zero: the read that
  * decides "was this list truncated?" answering "no rows" for bytes it could not
- * read is how a truncated list is reported as a complete one.
+ * read is how a truncated list is reported as a complete one. An empty reply is
+ * different from an unreadable non-empty one: it is refused explicitly rather
+ * than silently becoming zero rows.
  */
 export function listRowCount(stdout: string): number | undefined {
+  if (stdout.trim() === "")
+    throw new Error("forge: empty reply from list command; expected a JSON array");
   try {
-    const parsed = JSON.parse(stdout || "[]");
+    const parsed = JSON.parse(stdout);
     return Array.isArray(parsed) ? parsed.length : undefined;
   } catch {
     return undefined;
