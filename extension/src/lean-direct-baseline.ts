@@ -8,6 +8,7 @@
 import type { PreexistingTierRecord } from "./lean/state-outcome-maps.ts";
 import { baselineExcuse } from "./lean/verify-baseline-excuse.ts";
 import { type BaseProbe, baselineProbeWorktreePath } from "./lean/verify-baseline.ts";
+import type { ProjectRosterOutcome } from "./lean/verify-roster.ts";
 
 export type DirectBaselineExcuse =
   | { kind: "excused"; record: PreexistingTierRecord; reason: string }
@@ -17,6 +18,30 @@ export type DirectBaselineExcuse =
 export function tierOutputStream(ran: unknown): string {
   const e = ran as { stdout?: unknown; stderr?: unknown } | undefined;
   return [e?.stdout, e?.stderr].filter((s): s is string => typeof s === "string").join("\n");
+}
+
+/** The shared failures a roster observed at both commits, with its durable disclosure. */
+export function directRosterBaseline(
+  built: ProjectRosterOutcome,
+  cmd: string | undefined,
+): { record?: PreexistingTierRecord; reason: string } {
+  if (
+    (built.status !== "roster" && built.status !== "red") ||
+    built.record === undefined ||
+    cmd === undefined
+  )
+    return { reason: "" };
+  const record = built.record;
+  const names =
+    built.preexisting ??
+    (built.status === "roster"
+      ? record.failed
+      : record.failed.filter((name) => record.baseFailed.includes(name)));
+  if (names.length === 0) return { reason: "" };
+  return {
+    record: { cmd, names, total: names.length, baseSha: record.baseSha },
+    reason: `pre-existing at base ${record.baseSha.slice(0, 12)}: ${names.join("; ")}`,
+  };
 }
 
 /** Compare both observed head runs with one base probe and build the disclosure. */

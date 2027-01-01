@@ -1,6 +1,10 @@
 import { existsSync } from "node:fs";
 import { execp } from "./exec.ts";
-import { directBaselineExcuse, tierOutputStream } from "./lean-direct-baseline.ts";
+import {
+  directBaselineExcuse,
+  directRosterBaseline,
+  tierOutputStream,
+} from "./lean-direct-baseline.ts";
 import { commandLeg } from "./lean-direct-command.ts";
 /**
  * lean-direct-verify — the DIRECT head's own gate, recorded as TELEMETRY and never as a gate.
@@ -275,29 +279,9 @@ export async function directVerifyOutcome(
       status: "none" as const,
       reason: (err as Error)?.message ?? String(err),
     }));
-    let rosterDisclosure = "";
-    if (built.status === "roster" || built.status === "red") {
-      const record = built.record;
-      const cmd = config.verify.roster ?? config.verify.test;
-      if (record !== undefined && cmd !== undefined) {
-        // A roster outcome means every head failure was also red at base. A red outcome also has
-        // head-only failures; disclose only the names the base record confirms as shared.
-        const names =
-          built.preexisting ??
-          (built.status === "roster"
-            ? record.failed
-            : record.failed.filter((name) => record.baseFailed.includes(name)));
-        if (names.length > 0) {
-          preexistingFailures.roster = {
-            cmd,
-            names,
-            total: names.length,
-            baseSha: record.baseSha,
-          };
-          rosterDisclosure = `pre-existing at base ${record.baseSha.slice(0, 12)}: ${names.join("; ")}`;
-        }
-      }
-    }
+    const rosterBaseline = directRosterBaseline(built, config.verify.roster ?? config.verify.test);
+    const rosterDisclosure = rosterBaseline.reason;
+    if (rosterBaseline.record !== undefined) preexistingFailures.roster = rosterBaseline.record;
     if (built.status === "roster") {
       roster = built.record;
       if (built.unstable !== undefined)
