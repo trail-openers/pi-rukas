@@ -101,8 +101,8 @@ function assert(cond: boolean, msg: string) {
   const upstreamRef = "origin/main";
   const atMain = await gitStateLine(dir);
   assert(
-    atMain.includes(`1 commit(s) not on ${JSON.stringify(ownRef)}`),
-    `zero-ahead mismatched upstream still names own ref (got: ${atMain})`,
+    !/\d+ commit\(s\) not on/.test(atMain),
+    `zero-ahead mismatched upstream has no missing-commit count (got: ${atMain})`,
   );
   assert(
     atMain.includes(`upstream is ${JSON.stringify(upstreamRef)}, not ${JSON.stringify(ownRef)}`),
@@ -124,8 +124,8 @@ function assert(cond: boolean, msg: string) {
   git(dir, "push", "-q", "origin", "HEAD:main");
   const fieldLine = await gitStateLine(dir);
   assert(
-    fieldLine.includes(`2 commit(s) not on ${JSON.stringify(ownRef)}`),
-    `field case counts commits missing from the feature ref (got: ${fieldLine})`,
+    !/\d+ commit\(s\) not on/.test(fieldLine),
+    `field case has no missing-commit count when its commits are on main (got: ${fieldLine})`,
   );
   assert(
     fieldLine.includes(`upstream is ${JSON.stringify(upstreamRef)}, not ${JSON.stringify(ownRef)}`),
@@ -146,8 +146,8 @@ function assert(cond: boolean, msg: string) {
   );
   const line = await gitStateLine(dir);
   assert(
-    line.includes(`3 commit(s) not on ${JSON.stringify(ownRef)}`),
-    `all commits missing from the absent own ref are counted (got: ${line})`,
+    line.includes("1 commit(s) not on any remote"),
+    `only the commit on no remote is counted (got: ${line})`,
   );
   assert(
     line.includes(`upstream is ${JSON.stringify(upstreamRef)}, not ${JSON.stringify(ownRef)}`),
@@ -159,7 +159,7 @@ function assert(cond: boolean, msg: string) {
   }
   const budgetLine = await gitStateLine(dir);
   assert(
-    budgetLine.includes(`3 commit(s) not on ${JSON.stringify(ownRef)}`),
+    budgetLine.includes("1 commit(s) not on any remote"),
     `long-name budget keeps the unpushed clause (got: ${budgetLine})`,
   );
   assert(
@@ -182,8 +182,8 @@ function assert(cond: boolean, msg: string) {
   git(dir, "config", "branch.feature/up2.merge", "refs/heads/main");
   const line = await gitStateLine(dir);
   assert(
-    line.includes(`1 commit(s) not on ${JSON.stringify("up2/feature/up2")}`),
-    `non-origin own ref counted (got: ${line})`,
+    !/\d+ commit\(s\) not on/.test(line),
+    `non-origin upstream does not count commits already on a remote (got: ${line})`,
   );
   assert(line.includes(JSON.stringify("up2/main")), `non-origin upstream named (got: ${line})`);
   assert(!line.includes("not on any remote"), `remote branch never says no remote (got: ${line})`);
@@ -191,7 +191,7 @@ function assert(cond: boolean, msg: string) {
   git(dir, "config", "branch.feature/up2.remote", ".");
   git(dir, "config", "branch.feature/up2.merge", "refs/heads/up2/local");
   const local = await gitStateLine(dir);
-  assert(local.includes(`not on ${JSON.stringify("origin/feature/up2")}`), `local upstream keeps the origin comparison ref (got: ${local})`);
+  assert(!/\d+ commit\(s\) not on/.test(local), `local upstream has no missing-commit count (got: ${local})`);
   assert(local.includes(JSON.stringify("up2/local")), `local upstream is named without a remote (got: ${local})`);
 }
 
