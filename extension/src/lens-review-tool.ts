@@ -140,7 +140,7 @@ export function registerLensReviewTool(pi: ExtensionAPI) {
             return DEFAULT_REVIEW_THRESHOLD;
           });
           const admission = await admitLensRound({
-            cwd: params.cwd,
+            cwd: reviewCwd,
             head: params.head,
             pr: params.pr,
           });
@@ -156,6 +156,7 @@ export function registerLensReviewTool(pi: ExtensionAPI) {
             try {
               summary = await runLensReview({
                 ...params,
+                cwd: reviewCwd,
                 sessionRepoRoot: ctx?.cwd,
                 threshold,
                 overrideCap: admission.overrideCap,

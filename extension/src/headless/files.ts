@@ -26,7 +26,12 @@ export interface HostFile {
  * state, not input, and are deliberately absent: they are not a host contract.
  */
 export const HEADLESS_FILES: readonly HostFile[] = [
-  { path: ".pi/forge", kind: "config", whenAbsent: "forge detected from the git remote" },
+  {
+    path: ".pi/forge",
+    kind: "config",
+    whenAbsent:
+      "forge detected from the git remote or the main checkout's .pi/forge for a linked worktree",
+  },
   { path: ".pi/permissions.json", kind: "config", whenAbsent: "~/.pi/agent/permissions.json" },
   // #1509 — the per-tier verify budgets a project may declare (#1041). Read
   // like every other `.pi/` config file; an unparseable value is ignored with a
