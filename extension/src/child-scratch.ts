@@ -1,5 +1,5 @@
 /**
- * The private scratch directory handed to a confined child by the spawn layer.
+ * The private scratch directory handed to a spawned child by the spawn layer.
  *
  * It lives below the spawn's own 0700 per-spawn directory, so allocation is
  * unique per dispatch and the spawn's existing cleanup owns the whole tree.
@@ -25,12 +25,19 @@ export function childScratchDir(childTmp: string): string {
   return path.join(childTmp, CHILD_SCRATCH_DIR);
 }
 
+/** Whether the spawn layer allocates its private scratch for this role. */
+export function allocatesChildScratch(role: string | undefined): boolean {
+  // The lean proof reviewer is a developer-role child, so the role must include
+  // developer as well as the read-only reviewer roles.
+  return role === "developer" || isConfinedRole(role);
+}
+
 /**
- * Create and name the scratch directory for a confined role. Other roles keep
- * their existing write-fence scratch contract and receive no new root.
+ * Create and name the scratch directory for a role that receives one. Ops and
+ * other roles keep their existing write-fence scratch contract.
  */
 export function childScratchEnv(role: string, childTmp: string): Record<string, string> {
-  if (!isConfinedRole(role)) return {};
+  if (!allocatesChildScratch(role)) return {};
   const dir = childScratchDir(childTmp);
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -47,14 +54,16 @@ export function childScratchEnv(role: string, childTmp: string): Record<string, 
  * checkout, the child's tree, the current checkout, or the operator's home.
  * The caller supplies the original reviewed cwd and any fenced/session roots;
  * the live HOME matters because the child-side fence resolves `~` from it.
+ * `clonesOnly` limits caller-supplied roots to real checkouts for roles whose
+ * existing write fence already protects arbitrary directories.
  */
 export function assertChildScratchLocation(
   childTmp: string,
   cwd: string,
   protectedRoots: readonly (string | undefined)[] = [],
+  clonesOnly = false,
 ): void {
   const tmp = safeResolve(childTmp);
-  const roots = [cwd, ...protectedRoots, process.cwd(), homeDir(), os.homedir()];
   const inClone = (dir: string): boolean => {
     for (let current = dir; ; current = path.dirname(current)) {
       if (existsSync(path.join(current, ".git"))) return true;
@@ -62,6 +71,17 @@ export function assertChildScratchLocation(
       if (parent === current) return false;
     }
   };
+  const roots = [cwd, ...protectedRoots, process.cwd(), homeDir(), os.homedir()];
+  // Developer children already have a write fence. Their extra location check
+  // protects real checkouts and homes without treating every caller-supplied
+  // directory as a protected tree.
+  const checkedRoots = clonesOnly
+    ? roots.filter(
+        (root) =>
+          root !== undefined &&
+          (root === process.cwd() || root === homeDir() || root === os.homedir() || inClone(root)),
+      )
+    : roots;
   const overlaps = (other: string | undefined): boolean => {
     const resolved = other === undefined ? undefined : safeResolve(other);
     return (
@@ -70,7 +90,7 @@ export function assertChildScratchLocation(
       (isInside(tmp, resolved) || isInside(resolved, tmp))
     );
   };
-  if ((tmp !== undefined && inClone(tmp)) || roots.some(overlaps))
+  if ((tmp !== undefined && inClone(tmp)) || checkedRoots.some(overlaps))
     throw new Error(
       `child-scratch: per-spawn temp directory ${childTmp} overlaps a protected tree or home`,
     );
@@ -108,7 +128,7 @@ export async function removeSpawnTempDir(
   role: string,
   rm: RemoveDir = fs.rm,
 ): Promise<void> {
-  if (isConfinedRole(role)) {
+  if (allocatesChildScratch(role)) {
     await removeOne(childScratchDir(childTmp), rm, "child-scratch");
   }
   await removeOne(childTmp, rm, "spawn cleanup");

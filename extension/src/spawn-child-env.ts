@@ -42,7 +42,11 @@
 import { childCodemodeWorkersEnv } from "./child-codemode.ts";
 import { linkWarmJitiCache } from "./child-extension-load.ts";
 import { CHILD_ROLE_ENV, childRoleEnvEnabled, childRoleEnvValue } from "./child-role-env.ts";
-import { assertChildScratchLocation, childScratchEnv } from "./child-scratch.ts";
+import {
+  allocatesChildScratch,
+  assertChildScratchLocation,
+  childScratchEnv,
+} from "./child-scratch.ts";
 import { scrubGitLocation } from "./git-env.ts";
 import { importEnv, importTreeFor } from "./lean-import-env.ts";
 import type { SpawnOptions } from "./pi-event-shapes.ts";
@@ -77,7 +81,9 @@ import { CHILD_TMP_ENV } from "./write-fence-deletion.ts";
  * is named as its deletion root and, last, as its temp root (#2241). A
  * read-only role's child also gets `PI_ENSEMBLE_ROLE` stamped here (#2352 R11)
  * and, when the guard that makes it meaningful is on, a scratch `HOME`/XDG set
- * derived from that same dir (#2352 R12). `failOpen` is the spec's mark that the
+ * derived from that same dir (#2352 R12). The spawn's private scratch is also
+ * allocated for confined roles and for `developer`, including the lean proof
+ * reviewer. `failOpen` is the spec's mark that the
  * reviewer-isolation choke point left this child in the reviewed tree, and it
  * becomes the env name that rule reads (#2352 C2).
  */
@@ -172,13 +178,14 @@ export function buildSpawnChildEnv(
   childTmp: string,
   cwd: string,
 ): Record<string, string> {
-  if (isConfinedRole(spec.role))
-    assertChildScratchLocation(childTmp, cwd, [
-      spec.reviewedCwd,
-      opts.writeFence?.root,
-      opts.writeFence?.repo,
-      spawnRepoRoot(opts),
-    ]);
+  if (allocatesChildScratch(spec.role)) {
+    assertChildScratchLocation(
+      childTmp,
+      cwd,
+      [spec.reviewedCwd, opts.writeFence?.root, opts.writeFence?.repo, spawnRepoRoot(opts)],
+      !isConfinedRole(spec.role),
+    );
+  }
   return buildChildEnv(
     spec.role,
     plan,

@@ -130,8 +130,8 @@ export const STDERR_TAIL_BYTES = 64 * 1024;
  * The directory is ALSO the child's own temp root (#2200, #2241): the child gets
  * it as `PI_ENSEMBLE_CHILD_TMP` and, through `childTempEnv`, as its `TMPDIR`,
  * `TMP` and `TEMP` — the temp tree the deletion rule lets it remove. The
- * confined child's `PI_ENSEMBLE_CHILD_SCRATCH` is a subdirectory of this same
- * root, so the prompt, temp files and scratch share one cleanup owner.
+ * child's `PI_ENSEMBLE_CHILD_SCRATCH` is a subdirectory of this same root, so
+ * the prompt, temp files and scratch share one cleanup owner.
  *
  * Lives here rather than inline in `spawn.ts` for the AGENTS.md §12 size cap;
  * the seam is the write AND the directory it lives in, so the caller cannot end

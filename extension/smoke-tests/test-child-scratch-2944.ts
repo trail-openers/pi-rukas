@@ -144,10 +144,15 @@ try {
 			"the live HOME, not the startup home snapshot, is protected",
 		);
 	});
+	assert.equal(
+		childScratchEnv("developer", childTmp)[CHILD_SCRATCH_ENV],
+		scratch,
+		"developer and the lean proof reviewer receive the same sanctioned scratch",
+	);
 	assert.deepEqual(
-		childScratchEnv("developer", childTmp),
+		childScratchEnv("ops", childTmp),
 		{},
-		"developer keeps its existing scratch contract",
+		"ops keeps its existing scratch contract",
 	);
 	const blockedTmp = path.join(root, "blocked-scratch");
 	mkdirSync(blockedTmp, { recursive: true });
@@ -409,7 +414,9 @@ try {
 		"explore",
 		"code-review-specialist",
 		"adversarial-developer",
-		"developer and ops",
+		"developer children",
+		"lean direct proof reviewer",
+		"ops",
 		"developer continuation",
 		"refused before the child starts",
 		"tmp/issue-<N>",

@@ -373,8 +373,9 @@ function usableWorkingDirectory(
 
 /**
  * The roots this child may delete into, from the RAW env. Every role receives a
- * per-child temp root; confined children also receive their named scratch
- * subdirectory, and a fenced dispatch has its worktree and cycle scratch dir.
+ * per-child temp root; children allocated the spawn's private scratch also
+ * receive its named subdirectory, and a fenced dispatch has its worktree and
+ * cycle scratch dir.
  * Never `loadFenceConfig` — it is undefined for exactly the reviewer and the
  * hatch cases this rule must still judge. A root the env names that is not a
  * usable directory is left out, so a child the driver gave nothing has NO allowed
