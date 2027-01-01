@@ -134,11 +134,27 @@ function namedCoproc(words: Word[]): boolean {
 
 function environmentForCall(words: Word[], context: ScanContext): Record<string, Word> {
   const first = words.findIndex((word) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(word.text));
-  if (first < 0 || commandName(words[first]?.text ?? "") !== "env") {
+  const runners = ["command", "builtin", "exec", "oo"];
+  let envAt = first;
+  // Only a runner whose operand is env (possibly through another runner) is
+  // transparent here. `command GIT_DIR=…` is not an env assignment prefix.
+  while (envAt >= 0 && runners.includes(commandName(words[envAt]?.text ?? ""))) {
+    const next = commandName(words[envAt + 1]?.text ?? "");
+    if (next === "env") {
+      envAt++;
+      break;
+    }
+    if (!runners.includes(next)) {
+      envAt = -1;
+      break;
+    }
+    envAt++;
+  }
+  if (envAt < 0 || commandName(words[envAt]?.text ?? "") !== "env") {
     return { ...context.env, ...commandEnvAssignments(words) };
   }
   const env = { ...context.env };
-  for (let i = 0; i < first; i++) {
+  for (let i = 0; i < envAt; i++) {
     const match = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(words[i]?.text ?? "");
     if (match?.[1] !== undefined && match[2] !== undefined) {
       env[match[1]] = {
@@ -148,7 +164,7 @@ function environmentForCall(words: Word[], context: ScanContext): Record<string,
       };
     }
   }
-  for (let i = first + 1; i < words.length; i++) {
+  for (let i = envAt + 1; i < words.length; i++) {
     const word = words[i];
     if (word === undefined) break;
     const text = word.text;

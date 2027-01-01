@@ -82,6 +82,7 @@ export function leadingAssignments(words: readonly Word[]): CommandAssignment[] 
   // than reading a word the shell may not have read at all.
   let envOptionsSeen = false;
   let sawEnv = false;
+  const runners = ["command", "builtin", "exec", "oo"];
   for (let k = 0; k < words.length; k++) {
     const w = words[k];
     if (w === undefined) break;
@@ -110,6 +111,13 @@ export function leadingAssignments(words: readonly Word[]): CommandAssignment[] 
     if (w.text === "env") {
       sawEnv = true;
       continue;
+    }
+    // A runner is transparent only when its operand is env (possibly through
+    // another runner). `command GIT_DIR=…` is not an env assignment prefix.
+    if (runners.includes(w.text)) {
+      let next = k + 1;
+      while (next < words.length && runners.includes(words[next]?.text ?? "")) next++;
+      if (words[next]?.text === "env") continue;
     }
     // The command word, or a wrapper other than `env` (`sudo`, `nice`, `timeout`,
     // …) which resets the environment by policy: what an assignment before it said
