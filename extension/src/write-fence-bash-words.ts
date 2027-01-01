@@ -131,7 +131,7 @@ function commandKeywordAt(src: string, open: number, at: number, word: string): 
   if (!keywordAt(src, at, word)) return false;
   let previous = at - 1;
   while (previous > open && /\s/.test(src[previous] ?? "")) previous--;
-  if (previous <= open || /[;(|&{!]/.test(src[previous] ?? "")) return true;
+  if (previous <= open || /[;(|&{!})]/.test(src[previous] ?? "")) return true;
   const priorWord = /([A-Za-z]+)\s*$/.exec(src.slice(open + 1, at))?.[1];
   return (
     priorWord !== undefined &&
