@@ -428,6 +428,7 @@ export async function runPublish(o: PublishOpts): Promise<PublishRun> {
     specBlock: async () => {
       throw new Error("the fixture has no spec block");
     },
+    sleep: async () => undefined,
     ...o.depsOver,
   };
   // The recorder is installed with the object above, so it sees each call exactly as

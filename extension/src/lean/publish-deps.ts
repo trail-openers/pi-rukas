@@ -8,6 +8,7 @@
  * `PublishInfraError` lives here because both halves raise it: the step for a claim it could not verify, a
  * dependency for a machine that would not answer.
  */
+import { setTimeout as sleep } from "node:timers/promises";
 import { type ExecOpts, execp } from "../exec.ts";
 import type { Forge } from "../forge-types.ts";
 import { type IssueSpec, type SpecBlockAt, issueSpecOrThrow, specBlockAt } from "../issue-spec.ts";
@@ -48,6 +49,8 @@ export interface PublishDeps {
   issueSpec: (issue: number) => Promise<IssueSpec | undefined>;
   /** The approved spec's PR-body block at a head, and what its check cost. */
   specBlock: SpecBlockAt;
+  /** The pause before a create without an answer is read back: a real timer in production. */
+  sleep: (ms: number) => Promise<unknown>;
 }
 
 /**
@@ -186,5 +189,6 @@ export function publishDeps(headless: boolean): PublishDeps {
     forge: forgeFor,
     issueSpec: (issue) => issueSpecOrThrow(issue),
     specBlock: specBlockAt(headless),
+    sleep: (ms) => sleep(ms),
   };
 }

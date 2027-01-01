@@ -44,6 +44,7 @@ import { incompleteHeadSha } from "../review-ledger-round.ts";
 import { netRefProblem } from "../work-driver-net-git.ts";
 import type { HandlerCtx } from "./engine.ts";
 import { publishBody } from "./publish-body.ts";
+import { createOnce } from "./publish-create.ts";
 import { type PublishDeps, PublishInfraError, assertPublishableBranch } from "./publish-deps.ts";
 import type { PublishForge } from "./publish-deps.ts";
 import { createdDraftState, reusedDraftState } from "./publish-draft.ts";
@@ -193,7 +194,8 @@ async function pushHead(
 }
 
 /**
- * Reuse an open PR on the branch, or create one. Never both.
+ * Reuse an open PR on the branch, or create one. Never both, also when a create lost its answer
+ * (`publish-create.ts`).
  *
  * A created PR is titled with the issue's WHOLE title, never cut, as the classic driver's PR and the lean
  * squash subject are: a cut title is a sentence that stops. It is an argv value, not markdown, so nothing in
@@ -209,6 +211,7 @@ async function openPr(
   issue: number,
   body: () => Promise<string>,
   draft: boolean,
+  sleep: PublishDeps["sleep"],
   baseBranch?: string,
 ): Promise<NormalizedPullRequest> {
   const open = await listOpenPrs(f, branch);
@@ -217,14 +220,16 @@ async function openPr(
     const title = (await f.issueView(issue)).title.replace(/\s+/g, " ").trim();
     if (title === "")
       throw new PublishInfraError(`issue #${issue} has no title to open the PR with`);
-    const created = await f.prCreate(
-      `work-lean #${issue}: ${title}`,
-      branch,
-      // Built only here: a reused PR keeps its creation body, so nothing is paid for it.
-      await body(),
-      { draft, ...(baseBranch === undefined ? {} : { baseBranch }) },
+    // Built only here: a reused PR keeps its creation body, so nothing is paid for it.
+    const text = await body();
+    const opened = await createOnce(f, branch, sleep, () =>
+      f.prCreate(`work-lean #${issue}: ${title}`, branch, text, {
+        draft,
+        ...(baseBranch === undefined ? {} : { baseBranch }),
+      }),
     );
-    return { ...created, isDraft: await createdDraftState(f, created) };
+    if ("found" in opened) return reusedDraftState(f, opened.found, draft);
+    return { ...opened.created, isDraft: await createdDraftState(f, opened.created) };
   }
   return reusedDraftState(f, found, draft);
 }
@@ -371,6 +376,7 @@ export async function publishOutcome(ctx: HandlerCtx, deps: PublishDeps): Promis
       return text;
     },
     draft,
+    deps.sleep,
     // Read off the RECORD, so a resumed run opens against the same branch its first
     // round was given. The forge layer's `baseBranch` is a branch name, and this is
     // the name as the caller named it; absent is the repository default.
