@@ -106,7 +106,7 @@ import { execp } from "./exec.ts";
 import { type DenylistRead, readPublicDenylist } from "./public-denylist.ts";
 import { boundedScan, boundedTarget } from "./public-hygiene-bounds.ts";
 import { hygieneGuardDisabled } from "./public-hygiene-config.ts";
-import { pushGitCwd } from "./public-hygiene-cwd.ts";
+import { pushGitCwd, segmentCwds, toolCwd } from "./public-hygiene-cwd.ts";
 import { firstHit } from "./public-hygiene-hit.ts";
 import { looksLikePublish, unseenPublishReason } from "./public-hygiene-publish-shapes.ts";
 import { scanPushRange } from "./public-hygiene-push.ts";
@@ -247,11 +247,13 @@ export function registerPublicHygieneGuard(pi: ExtensionAPI, opts: PublicHygiene
     // The tool call's directory, moved to the repository the push runs in
     // (`pushGitCwd` reads the `git -C <dir>` / `cd <dir> &&` shapes PER SEGMENT,
     // so a chain of two pushes in two trees resolves each on its own terms).
-    const cwd = pushGitCwd(toolCwd(ctx), command);
+    const fromToolCwd = toolCwd(ctx);
+    const cwd = pushGitCwd(fromToolCwd, command);
     const decision = await inspectCommand(command, cwd, exec, readDenylist, {
       remoteUrl,
       visibility,
       pushVerb: PUSH_VERB,
+      toolCwd: fromToolCwd,
     });
     if (!decision) return;
     traceVerdict(decision.verdict);
@@ -272,22 +274,6 @@ export function registerPublicHygieneGuard(pi: ExtensionAPI, opts: PublicHygiene
 function visibilityLookupFor(exec: ExecFn | undefined): VisibilityFn | undefined {
   if (exec === undefined) return undefined;
   return (target) => ghVisibility(target, exec, process.cwd());
-}
-
-/**
- * The tool call's own working directory, falling back to this process's.
- *
- * A `--body-file` is relative to the directory the command runs in, which for
- * a /work developer is its detached worktree and not the repo root
- * (`lensWorktree()`). Pi's tool_call context does not carry a
- * cwd, so the best available answer is this process's directory — the child's
- * own cwd, which is the worktree for a child — and the admissible-root rule
- * below is what makes a wrong guess refuse rather than publish.
- */
-function toolCwd(_ctx: unknown): string {
-  const maybeCtx = _ctx as { cwd?: unknown } | undefined;
-  const fromCtx = typeof maybeCtx?.cwd === "string" ? maybeCtx.cwd : undefined;
-  return fromCtx && fromCtx !== "" ? fromCtx : process.cwd();
 }
 
 /** A refusal and the trace label for it. */
@@ -399,7 +385,16 @@ export async function inspectCommand(
     // so the text IS judged. That is the fail-closed direction the module header
     // states as this guard's standing rule, and it is why timing out costs a
     // checked private repository rather than a leak.
-    target = await boundedTarget(command, cwd, exec, viaRemote, opts.pushVerb);
+    const segmentDirs = segmentCwds(opts.toolCwd ?? cwd, command);
+    target = await boundedTarget(
+      command,
+      cwd,
+      exec,
+      viaRemote,
+      opts.pushVerb,
+      undefined,
+      segmentDirs,
+    );
   }
   if (target !== undefined && isRepoTarget(target)) {
     const privateRepo = await isPrivateTarget(target, {

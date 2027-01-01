@@ -330,9 +330,9 @@ import { assert, exit } from "./merge-guard-helpers.ts";
 
   // ── The FIRST push of a two-push chain, not the last (#2168).
   //
-  // `pushGitCwd` answers the LAST segment of a chain — right for the directory a
-  // shell leaves behind, wrong for a scan, because `a && b` never reaches `b`
-  // once `a` is refused. `ownPushSegment` answers the FIRST push segment, and the
+  // `pushGitCwd` answers the LAST PUSH segment of a chain, while `ownPushSegment`
+  // answers the FIRST push segment, because `a && b` never reaches `b` once `a`
+  // is refused. The two readers therefore need different segment choices, and the
   // only evidence that separates the two readers is which tree the git reads
   // actually ran in when the two pushes name two different `-C`s. `pushGitCwd`
   // answers the SECOND directory for both commands below, so a scan built on it

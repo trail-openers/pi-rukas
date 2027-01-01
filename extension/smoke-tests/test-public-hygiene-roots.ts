@@ -23,12 +23,12 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {
-  type DenylistRead,
   readPublicDenylist,
   resetDenylistCacheForTests,
 } from "../src/public-denylist.ts";
 import { admissibleRoots, pushGitCwd, segmentCwds, within } from "../src/public-hygiene-cwd.ts";
 import {
+  type PublicHygieneOpts,
   inspectCommand,
   registerPublicHygieneGuard,
   resetPublicHygieneRegistrationForTests,
@@ -69,7 +69,7 @@ function git(cwd: string, args: string[]): Promise<void> {
 type Handler = (event: unknown, ctx: unknown) => unknown | Promise<unknown>;
 
 /** Register the hook on a fake pi and return a dispatcher, with seams pinned. */
-function hook(opts: { readDenylist?: (env?: NodeJS.ProcessEnv) => DenylistRead } = {}) {
+function hook(opts: PublicHygieneOpts = {}) {
   const handlers: Handler[] = [];
   const pi = {
     on(event: string, fn: Handler) {
@@ -224,7 +224,17 @@ async function inspectWith(
       both === path.join(work, "two"),
       "the last push of a two-push chain resolves to its own -C directory",
     );
-    // The single answer is a last-mover reading; the per-segment list is what
+    const followedByStatus = `git -C one ${PUSH} origin main && git -C two status`;
+    assert(
+      pushGitCwd(work, followedByStatus) === path.join(work, "one"),
+      "a non-push -C after a push does not move the push scan",
+    );
+    const followedByCd = `git -C one ${PUSH} origin main && cd two`;
+    assert(
+      pushGitCwd(work, followedByCd) === path.join(work, "one"),
+      "a cd after a push does not move the push scan",
+    );
+    // The single answer selects the last push; the per-segment list is what
     // proves neither push inherited the other's directory. Without the reset
     // the pair resolves to one/two, a path in neither tree, and the scan either
     // reads a range nobody is publishing or refuses a readable command.
@@ -245,6 +255,37 @@ async function inspectWith(
       ),
       "a cd moves every later segment",
     );
+    assert(
+      pushGitCwd(work, `cd sub && git ${PUSH} origin main`) === path.join(work, "sub"),
+      "a cd before a push still moves the push scan",
+    );
+    assert(
+      pushGitCwd(work, "git -C one status && cd two") === path.join(work, "two"),
+      "a command with no push keeps the last segment's directory",
+    );
+    const readCwds: string[] = [];
+    const execReadCwds = ((_cmd: string, o?: { argv?: string[]; cwd?: string }) => {
+      if (o?.argv && o.cwd !== undefined) readCwds.push(o.cwd);
+      return Promise.resolve({ stdout: "" });
+    }) as unknown as ExecFn;
+    const call = hook({
+      execFn: execReadCwds,
+      remoteUrl: async () => "https://github.com/example-owner/example-repo.git",
+      visibility: async () => false,
+    });
+    for (const [command, expected] of [
+      [`git -C one ${PUSH} origin main && git -C two status`, "one"],
+      [`git -C one ${PUSH} origin main && cd two`, "one"],
+      [`cd sub && git ${PUSH} origin main`, "sub"],
+    ] as const) {
+      readCwds.length = 0;
+      await call(command, { cwd: work });
+      assert(readCwds.length > 0, "the registered hook performs git reads for the push");
+      assert(
+        readCwds.every((cwd) => cwd === path.join(work, expected)),
+        `the registered hook keeps ${command} in ${expected} (${JSON.stringify(readCwds)})`,
+      );
+    }
     const leak = segmentCwds(work, `git -C one ${PUSH} origin main && git ${PUSH} origin main`);
     assert(leak[1] === work, "a git -C does not move the segment that did not write it");
     // #2168: the `-C` has to be read through the same stripping every publish

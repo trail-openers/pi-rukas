@@ -365,6 +365,8 @@ export async function resolveCommandTarget(
     pushVerb?: string;
     /** `git remote get-url <name>` in `dir`, injected so tests never ask git. */
     remoteUrl?: (name: string, dir: string) => Promise<string>;
+    /** Directories from the same per-segment walk used by the push scan. */
+    segmentDirs?: string[];
   } = {},
 ): Promise<Target> {
   let last: UnknownTarget = { reason: "the command names no repository" };
@@ -428,7 +430,7 @@ export async function resolveCommandTarget(
     };
   };
 
-  for (const words0 of publishCommandLines(command, true)) {
+  for (const [index, words0] of publishCommandLines(command, true).entries()) {
     if (words0.length === 0) continue;
     // The shared word pass removed redirects; keep literal refs literal for the
     // remote reader when it walks this argv.
@@ -454,6 +456,9 @@ export async function resolveCommandTarget(
     const words = gitWords(words0);
     if (words === undefined) continue;
     markPushWordsNormalized(words);
+    const walk = walkGitGlobals(words);
+    const segmentDir = opts.segmentDirs?.[index];
+    const dir = segmentDir !== undefined && !walk.refused ? segmentDir : segmentCwd(words, cwd);
     const verb = gitVerb(words);
     // A commit becomes public text when it is pushed, so the remote it would go
     // to is the right one to ask about — for the plain verb AND for the plumbing
@@ -463,13 +468,12 @@ export async function resolveCommandTarget(
     // refused while the identical plain commit was excused. Same object, same
     // remote, same answer.
     if (verb === "commit" || verb === COMMIT_TREE_VERB) {
-      const t = await ask("origin", segmentCwd(words, cwd));
+      const t = await ask("origin", dir);
       if (isRepoTarget(t)) return t;
       last = t;
       continue;
     }
     if (opts.pushVerb !== undefined && verb === opts.pushVerb) {
-      const dir = segmentCwd(words, cwd);
       const remotes = await remoteList(exec, dir);
       const remote = pushRemoteName(words, opts.pushVerb, remotes);
       // A URL in the remote slot names the repository itself, and the clone's

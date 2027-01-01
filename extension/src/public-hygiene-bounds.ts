@@ -121,10 +121,13 @@ export async function boundedTarget(
   remoteUrl: ((name: string, dir: string) => Promise<string>) | undefined,
   pushVerb: string | undefined,
   ms?: number,
+  segmentDirs?: string[],
 ): Promise<Target | undefined> {
   const bound = targetBoundFor(ms);
   const resolved = await underDeadline(bound, () =>
-    resolveCommandTarget(command, cwd, exec, { pushVerb, remoteUrl }).catch(() => undefined),
+    resolveCommandTarget(command, cwd, exec, { pushVerb, remoteUrl, segmentDirs }).catch(
+      () => undefined,
+    ),
   );
   if (resolved === undefined) {
     // Traced, and it says the operative fact: the guard could not name the

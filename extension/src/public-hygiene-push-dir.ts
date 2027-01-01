@@ -11,13 +11,13 @@
  *
  * ## Which segment: the FIRST push, not the last
  *
- * `pushGitCwd` answers the LAST segment of a chain, which is right for the
- * directory a shell leaves behind and wrong for a scan. `a && b` never reaches
- * `b` once `a` is refused, so a scan that read the last segment's tree would judge
- * commits that were never going out while the tree that WAS pushed stayed unread —
- * a chain whose first push is dirty and whose second is clean would be scanned in
- * the clean tree and passed. So the scan locates the first segment whose git takes
- * the push verb as its verb.
+ * `pushGitCwd` answers the LAST segment whose git takes the push verb; a later
+ * non-push segment does not move it. The scan nevertheless locates the FIRST
+ * push segment, because `a && b` never reaches `b` once `a` is refused. A scan
+ * that read the last push's tree would judge commits that were never going out
+ * while the tree that WAS pushed stayed unread — a chain whose first push is
+ * dirty and whose second is clean would be scanned in the clean tree and passed.
+ * So the scan locates the first segment whose git takes the push verb as its verb.
  *
  * The segment is located by its `-C` operand, not by replaying the chain walk:
  * `segmentCwds` carries a `cd` forward, so a replay from a reconstructed start
