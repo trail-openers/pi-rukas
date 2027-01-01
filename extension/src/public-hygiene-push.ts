@@ -167,12 +167,13 @@ export async function scanPushRange(deps: PushScanDeps): Promise<PushScanResult>
   const timeout = deps.timeoutMs ?? PUSH_SCAN_TIMEOUT_MS;
   const maxBuffer = deps.maxBuffer ?? PUSH_SCAN_MAX_BUFFER;
   // THE SEGMENT THIS SCAN IS THE SCAN OF, resolved ONCE and carried to every reader
-  // that needs it. `pushGitCwd` answers the LAST segment of a chain, but `a && b` never
-  // reaches `b` once `a` is refused, so a scan of the last segment's tree would judge
-  // commits that were never going out while the tree that WAS pushed stayed unread — a
-  // fail-OPEN. The segment answers the FIRST push segment's own directory, asked once:
-  // a second reading of the same words is how a push gets refused for the flag one
-  // reader saw while the other reader's directory got scanned (#2168 H1).
+  // that needs it. `pushGitCwd` answers the LAST push segment, but this scan chooses
+  // the FIRST: `a && b` never reaches `b` once `a` is refused, so a scan of the second
+  // push's tree would judge commits that were never going out while the tree that WAS
+  // pushed stayed unread — a fail-OPEN. The segment answers the FIRST push segment's
+  // own directory, asked once: a second reading of the same words is how a push gets
+  // refused for the flag one reader saw while the other reader's directory got scanned
+  // (#2168 H1).
   const segment = ownPushSegment(deps);
   const words = pushCommandWords(deps);
   // THE TWO REFUSALS DECIDED BEFORE THE SCAN IS BUILT, from this one stripped
