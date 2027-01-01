@@ -86,12 +86,14 @@ export function ciDeps(): CiDeps {
 }
 
 /**
- * The two `gh` reads the CI verdict is made of, in their pinned argv form.
+ * The `gh` reads the CI verdict is made of, in their pinned argv form.
  *
- * ONE read carries `mergeStateStatus`, `headRefOid`, `mergeable` and `baseRefOid` — the fields
- * `gh pr view --json` actually exposes — so head, verdict and restart base come from the same moment:
+ * ONE read carries `mergeStateStatus`, `headRefOid` and `mergeable` — the fields
+ * `gh pr view --json` exposes — so head and verdict come from the same moment:
  * a green about another head is no evidence about this one. That is
- * `mergeEvidenceViewCmd`, the read the merge-evidence gate runs too.
+ * `mergeEvidenceViewCmd`, the read the merge-evidence gate runs too. A conflict
+ * restart base is a separate REST read because `baseRefOid` is not supported by
+ * every gh version that supports this view read.
  *
  * The check rows are a SEPARATE read, and `--json` is load-bearing: without it
  * `gh pr checks` prints a human table, every row is discarded, and the
@@ -106,6 +108,11 @@ export function ghReads(prNumber: number): { view: string; checks: string } {
     view: mergeEvidenceViewCmd(prNumber),
     checks: prChecksCmd("github", prNumber),
   };
+}
+
+/** The conflict-only read of the base commit, compatible with older gh versions. */
+export function ghBaseCommitCmd(prNumber: number): string {
+  return `gh api ${shq(`repos/{owner}/{repo}/pulls/${prNumber}`)}`;
 }
 
 /** The most rules one page of the rules endpoint holds. */

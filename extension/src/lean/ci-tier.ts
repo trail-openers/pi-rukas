@@ -11,7 +11,7 @@ import { ghJsonUnsupportedReason, isGhNoChecks } from "../gh-json-unsupported.ts
 import { verifyHostEnv } from "../work-driver-verify-cmd.ts";
 import { baseConflictReason } from "./ci-base-conflict.ts";
 import type { CiDeps } from "./ci-deps.ts";
-import { RULES_PAGE, ghReads, ghRequiredReads } from "./ci-deps.ts";
+import { RULES_PAGE, ghBaseCommitCmd, ghReads, ghRequiredReads } from "./ci-deps.ts";
 import { glRead, glRowGrade } from "./ci-forge-gl.ts";
 import type { GlForge } from "./ci-forge-gl.ts";
 import { CI_POLL_MS, READ_AGAIN_FOR_MS, READ_AGAIN_MS } from "./ci-poll.ts";
@@ -68,7 +68,7 @@ interface ForgeRead {
   base?: unknown;
   /** Whether the forge says the PR cannot merge because its base moved. */
   conflict?: boolean;
-  /** The base commit a restart must use, from the same forge reply as the conflict. */
+  /** The base commit a restart must use, from the forge's conflict evidence. */
   baseHead?: unknown;
   /** The check rows, or `undefined` when the reply was not an array. */
   rows: { name?: unknown; state?: unknown; bucket?: unknown; blocking?: unknown }[] | undefined;
@@ -181,7 +181,8 @@ function json(text: string, why: string): unknown {
  * One read of the forge, from ONE moment: the verdict and the head it is about.
  *
  * GitHub: verdict, rows and head out of the same `gh pr view` — two reads of a moving PR are two
- * moments, and a green about another head is no evidence about this one.
+ * moments, and a green about another head is no evidence about this one. A conflict's restart base
+ * comes from the REST pull-request read because older gh versions cannot request `baseRefOid`.
  *
  * GitLab: readiness is composed from `detailed_merge_status` and its cross-checks, head from
  * `diff_refs.head_sha` of the same reply.
@@ -219,7 +220,6 @@ async function readForge(
     state?: unknown;
     headRefOid?: unknown;
     baseRefName?: unknown;
-    baseRefOid?: unknown;
     mergeable?: unknown;
   };
   const rows = json(
@@ -228,13 +228,22 @@ async function readForge(
     ]),
     "could not read the PR's checks",
   );
+  const conflict = view.mergeable === "CONFLICTING";
+  let baseHead: unknown;
+  if (conflict) {
+    const pr = json(
+      await cli(deps, repoRoot, ghBaseCommitCmd(prNumber), "could not read the PR base"),
+      "could not read the PR base",
+    ) as { base?: { sha?: unknown } };
+    baseHead = pr.base?.sha;
+  }
   return {
     state: view.state,
     mergeStateStatus: typeof view.mergeStateStatus === "string" ? view.mergeStateStatus : "",
     prHead: typeof view.headRefOid === "string" ? view.headRefOid : undefined,
     base: view.baseRefName,
-    conflict: view.mergeable === "CONFLICTING",
-    baseHead: view.baseRefOid,
+    conflict,
+    baseHead,
     rows: Array.isArray(rows) ? (rows as ForgeRead["rows"]) : undefined,
   };
 }

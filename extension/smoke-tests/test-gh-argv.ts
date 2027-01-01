@@ -31,6 +31,7 @@
  * here too.
  */
 
+import { ghBaseCommitCmd } from "../src/lean/ci-deps.ts";
 import {
   GL_JOB_PAGE_SIZE,
   mergeEvidenceGlJobsCmd,
@@ -89,7 +90,6 @@ const GH_PR_VIEW_EVIDENCE_FIELDS = new Set([
 	"headRefOid",
 	"author",
 	"baseRefName",
-	"baseRefOid",
 	"isCrossRepository",
 ]);
 
@@ -122,7 +122,7 @@ function requestedFields(cmd: string, flag: string): string[] {
 	const fields = requestedFields(cmd, "--json");
 	assert(
 		cmd ===
-			"gh pr view 17 --json mergeStateStatus,mergeable,state,headRefOid,author,baseRefName,baseRefOid,isCrossRepository",
+			"gh pr view 17 --json mergeStateStatus,mergeable,state,headRefOid,author,baseRefName,isCrossRepository",
 		`exact argv: ${cmd}`,
 	);
 	assert(
@@ -132,6 +132,10 @@ function requestedFields(cmd: string, flag: string): string[] {
 	assert(
 		fields.includes("author"),
 		"#2181: the author is requested by the evidence read itself — a gate that must ask gh a second time for the login can be handed a different PR state than the one it pinned",
+	);
+	assert(
+		ghBaseCommitCmd(17) === "gh api 'repos/{owner}/{repo}/pulls/17'",
+		`the conflict-only base read uses the REST pulls endpoint: ${ghBaseCommitCmd(17)}`,
 	);
 }
 

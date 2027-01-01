@@ -340,15 +340,17 @@ export function prChecksCmd(forge: ForgeType, number: number): string {
  * reassigned. Verified against gh 2.102.0 (`author` is a field of that
  * subcommand; the guard's own identity read already requests it).
  *
- * `baseRefName`, `baseRefOid` and `isCrossRepository` ride along for lean's landing and base-conflict
- * restart alone, for the same reason. No gate of the old driver decides on them.
+ * `baseRefName` and `isCrossRepository` ride along for lean's landing alone, for
+ * the same reason. A conflict restart reads the base commit through the REST
+ * pull-request endpoint instead: not every gh that supports this view read
+ * supports the `baseRefOid` JSON field.
  */
 export function mergeEvidenceViewCmd(number: number): string {
   // #1533 — `headRefOid` is requested HERE rather than in a second read: the
   // OID the merge is pinned to must be the OID the CI verdict was observed at,
   // and two reads of a moving PR are two moments, not one. Verified against
   // gh 2.102.0 (`gh pr view <n> --json …,headRefOid` returns it).
-  return `gh pr view ${number} --json mergeStateStatus,mergeable,state,headRefOid,author,baseRefName,baseRefOid,isCrossRepository`;
+  return `gh pr view ${number} --json mergeStateStatus,mergeable,state,headRefOid,author,baseRefName,isCrossRepository`;
 }
 
 /**

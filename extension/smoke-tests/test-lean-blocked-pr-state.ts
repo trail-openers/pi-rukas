@@ -66,7 +66,8 @@ for (const [name, env] of [
   const base = "d".repeat(40);
   const r = await direct({
     patch: {
-      row: { mergeable: "CONFLICTING", baseRefOid: base },
+      row: { mergeable: "CONFLICTING" },
+      baseHead: base,
       checks: [],
     },
   });

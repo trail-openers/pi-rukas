@@ -51,6 +51,8 @@ export interface CiCase {
   verifyCmd?: string;
   /** The `gh pr view` reply (a single-read case; a poll uses `viewAt`). */
   view?: unknown;
+  /** The base commit returned by the conflict-only pull-request API read. */
+  baseHead?: string;
   /** The `gh pr checks` reply. */
   checks?: unknown;
   /** Reject the `gh` reads instead of answering them. */
@@ -389,6 +391,9 @@ export async function run(c: CiCase): Promise<Ran> {
             },
           ),
         };
+      }
+      if (cmd.startsWith("gh api ") && cmd.includes("/pulls/")) {
+        return { stdout: JSON.stringify({ base: { sha: c.baseHead } }) };
       }
       if (cmd.startsWith("gh pr checks ")) {
         const n = checksReads++;

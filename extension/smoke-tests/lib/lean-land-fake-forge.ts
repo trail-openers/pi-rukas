@@ -25,6 +25,8 @@ export interface FakeForgeState {
   viewFails?: boolean;
   /** Fields the PR/MR row answers differently; `null` leaves the field out. */
   row?: Record<string, unknown>;
+  /** The base commit returned by the conflict-only GitHub pull-request API read. */
+  baseHead?: string;
   /** GitHub PRs the list names BEFORE the run's own, as it does for newer ones. Each holds its own draft state. */
   others?: (Record<string, unknown> & { number: number })[];
   /** What GitHub answers differently from the second merge-evidence read on: `ci` takes the first, `land` the
@@ -100,6 +102,7 @@ if (cli === "gh") {
   if (k === "pr view") { const row = pr(); out(Object.fromEntries(val("--json").split(",").filter((f) => f in row).map((f) => [f, row[f]]))); }
   if (a[0] === "api" && /\/rules\/branches\/[^/?]+\?/.test(a[1]) && s.rules !== undefined) out(s.rules);
   if (a[0] === "api" && /\/branches\/[^/]+$/.test(a[1]) && s.branchRow !== undefined) out(s.branchRow);
+  if (a[0] === "api" && /\/pulls\/42$/.test(a[1])) out({ base: { sha: s.baseHead } });
   if (k === "pr checks") out(s.checks || [{ name: "ci", state: "SUCCESS", bucket: late.bucket || "pass" }]);
   if (k === "pr merge") { s.merged = true; s.mergedAt = val("--match-head-commit"); out(""); }
   if (k === "pr ready") { if (s.draftFails) fail("draft refused"); s.draft = has("--undo"); out(""); }

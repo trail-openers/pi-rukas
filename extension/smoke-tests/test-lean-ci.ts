@@ -175,7 +175,8 @@ function assert(cond: boolean, msg: string): void {
   const base = "d".repeat(40);
   const r = await run({
     full: "true",
-    viewAt: (head) => viewAt(head, { mergeable: "CONFLICTING", baseRefOid: base }),
+    viewAt: (head) => viewAt(head, { mergeable: "CONFLICTING" }),
+    baseHead: base,
     checks: [],
   });
   assert(
@@ -191,6 +192,10 @@ function assert(cond: boolean, msg: string): void {
     "(conflict) this is a base conflict, not the generic missing-checks refusal",
   );
   assert(r.tierRuns === 0, "(conflict) no tier runs over a PR the forge cannot merge");
+  assert(
+    r.cmds.some((cmd) => cmd.startsWith("gh api ") && cmd.includes("/pulls/77")),
+    "(conflict) an old gh reads the restart base from the pull-request API",
+  );
 }
 
 {
