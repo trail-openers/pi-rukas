@@ -30,6 +30,34 @@ export { codeIndexProject } from "./ask-spawn.ts";
 
 export const ASK_FLAGS = ["--context", "--resume", "--answer", "--json"] as const;
 
+// The headless launcher may inject the parent extension before the child's
+// own flags. Keep that extension's orchestration and index-mutation tools out
+// of an ask turn while retaining the read-only code-index tools.
+const ASK_EXCLUDED_TOOLS = [
+  "write",
+  "edit",
+  "multiedit",
+  "dispatch_specialist",
+  "dispatch_parallel",
+  "dispatch_status",
+  "dispatch_kill",
+  "dispatch_peek",
+  "dispatch_steer",
+  "dispatch_lens_review",
+  "check_review_cap",
+  "adversarial_loop",
+  "agents_md_run",
+  "load_workflow_doctrine",
+  "start_work_driver",
+  "start_plan_driver",
+  "start_research_driver",
+  "start_lean_driver",
+  "mcp__codebase_memory__index_repository",
+  "mcp__codebase_memory__delete_project",
+  "mcp__codebase_memory__manage_adr",
+  "mcp__codebase_memory__ingest_traces",
+];
+
 export interface AskSeams {
   spawn?: typeof spawnSpecialist;
   /** Return the codebase-memory project to name when this checkout has a cache. */
@@ -313,7 +341,7 @@ export async function runAskVerb(
             },
             {
               processGroup: true,
-              extraArgs: ["--no-skills"],
+              extraArgs: ["--no-skills", "--exclude-tools", ASK_EXCLUDED_TOOLS.join(",")],
               writeFence: { root: dir, repo: ctx.repoRoot, scratch: dir },
               sessionRepoRoot: ctx.repoRoot,
             },

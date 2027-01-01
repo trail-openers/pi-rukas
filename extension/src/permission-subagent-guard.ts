@@ -24,6 +24,7 @@ import { loadAgentsJson, loadGlobalConfig, loadProjectConfig } from "./permissio
 import { resolveToolPermission } from "./permission-guard.ts";
 import { registerModeIndependentGuards } from "./subagent-guard-guards.ts";
 import { trace } from "./trace.ts";
+import { isReadOnlyRole } from "./write-fence-deps.ts";
 
 export function registerSubagentGuard(pi: ExtensionAPI): void {
   // #1030 — strict/headless children activate codemode HERE (the companion
@@ -241,7 +242,14 @@ export function registerDestructiveGitGuard(pi: ExtensionAPI): void {
         reason: `Refused: \`${interactive}\` waits on an editor or terminal prompt this child can never answer — it will hang until the inactivity watchdog kills it.\n\nNon-interactive alternatives: commit with the message on the line (\`git commit -m '…'\`); rewrite history non-interactively (\`git rebase <branch>\`); if a rebase is already in flight, drive it with \`git rebase --abort\` / \`--continue\` / \`--skip\`. Any rebase that needs reordering runs on the operator's machine — not here.`,
       };
     }
-    const offending = discardsUncommittedWork(command);
+    const offending = discardsUncommittedWork(command, {
+      // A read-only child with a write fence may not even switch branches:
+      // checkout changes the working tree even when git would refuse to
+      // overwrite local edits.
+      includeBranchCheckout:
+        isReadOnlyRole(process.env.PI_ENSEMBLE_ROLE) &&
+        process.env.PI_ENSEMBLE_WRITE_ROOT !== undefined,
+    });
     if (!offending) return;
     trace(`subagent-guard: BLOCKED destructive git — ${offending}`);
     return {

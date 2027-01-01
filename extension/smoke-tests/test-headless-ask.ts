@@ -136,6 +136,19 @@ assert(
     calls[0]?.opts.excludeTools === undefined,
     "the ask child uses the explore role's structural exclusions",
   );
+  const askArgs = calls[0]?.opts.extraArgs as string[] | undefined;
+  for (const tool of [
+    "start_plan_driver",
+    "start_work_driver",
+    "start_lean_driver",
+    "mcp__codebase_memory__delete_project",
+    "mcp__codebase_memory__index_repository",
+  ]) {
+    assert(
+      askArgs?.some((arg) => arg.split(",").includes(tool)) === true,
+      `the ask child structurally excludes ${tool}`,
+    );
+  }
   assert(
     calls[0]?.env.PI_AGENT_DIR?.startsWith(sessions) === true &&
       calls[0]?.env.TMPDIR?.startsWith(sessions) === true &&

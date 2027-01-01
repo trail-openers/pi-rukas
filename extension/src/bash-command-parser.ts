@@ -371,12 +371,16 @@ export function matchBashSubcommand(
  * sits ahead of it and holds regardless.
  * Deliberately conservative: a false positive makes an agent pick another
  * route, while a false negative destroys work the harness has already paid a
- * developer and a reviewer to produce. NOT included: `git stash` (recoverable
- * via `git stash list`), `git reset` without `--hard` (index only), and plain
- * `git checkout <branch>` (git refuses to switch when that would clobber local
- * modifications).
+ * developer and a reviewer to produce. NOT included by default: `git stash`
+ * (recoverable via `git stash list`), `git reset` without `--hard` (index only),
+ * and plain `git checkout <branch>` (git refuses to switch when that would
+ * clobber local modifications). `includeBranchCheckout` also covers branch
+ * switches for a child that must leave the working tree untouched.
  */
-export function discardsUncommittedWork(command: string): string | undefined {
+export function discardsUncommittedWork(
+  command: string,
+  options: { includeBranchCheckout?: boolean } = {},
+): string | undefined {
   // Compound commands are the norm (`cd x && git checkout .`), and `git -C
   // <path>` moves the target elsewhere, so scan the whole string rather than
   // parsing a single leading verb. Quoted segments are stripped first, so a
@@ -386,7 +390,9 @@ export function discardsUncommittedWork(command: string): string | undefined {
   return (
     // `git checkout .` / `-- <path>` / `-f` restores tracked files from the
     // index or a commit, destroying edits. `-b`/`-B` create a branch instead.
-    hit("checkout\\s+(?!-{1,2}[bB]\\b)(--\\s|-f\\b|--force\\b|\\.(?:\\s|$))") ??
+    (options.includeBranchCheckout
+      ? hit("checkout\\s+(?!--help\\b|-h\\b)")
+      : hit("checkout\\s+(?!-{1,2}[bB]\\b)(--\\s|-f\\b|--force\\b|\\.(?:\\s|$))")) ??
     // `git restore <path>` exists only to discard. `--staged` ALONE merely
     // unstages, which loses nothing.
     hit("restore\\s+(?!--staged(?:\\s|$))") ??

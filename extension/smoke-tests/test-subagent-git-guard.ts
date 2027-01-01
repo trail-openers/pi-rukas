@@ -87,6 +87,15 @@ for (const cmd of [
   assert(discardsUncommittedWork(cmd) === undefined, `allowed — ${cmd}`);
 }
 
+assert(
+  discardsUncommittedWork("oo git checkout other", { includeBranchCheckout: true }) !== undefined,
+  "read-only children cannot switch branches with the wrapped checkout spelling",
+);
+assert(
+  discardsUncommittedWork("oo git checkout other") === undefined,
+  "the default destructive-work predicate keeps its branch-switch contract",
+);
+
 // ------------------------- the guard runs BEFORE trust and sandbox bypass
 
 {
