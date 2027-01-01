@@ -11,13 +11,15 @@
 import { statSync } from "node:fs";
 import path from "node:path";
 import type { Writable } from "node:stream";
-import { type ReviewerBoundGraceOpt, reviewerBoundGrace } from "./adversarial-reviewer-grace.ts";
+import { reviewerBoundGrace } from "./adversarial-reviewer-grace.ts";
 import { childHandles, registerChildHandle } from "./async-jobs-registry.ts";
 import * as dispatchDeck from "./dispatch-deck.ts";
+import { spawnWithDirectProgress } from "./lean/direct-progress.ts";
 import { extractFindings } from "./lens-findings-extract.ts";
 import { isProviderContextLengthFailure } from "./lens-provider-cause.ts";
 import { failedLensRow } from "./lens-review-child-failure.ts";
 import { lensRetryAllowed } from "./lens-review-child-kill-cause.ts";
+import type { LensChildRunOpts } from "./lens-review-child-opts.ts";
 import { deliverLensSteer } from "./lens-review-child-stdin.ts";
 import { lensPromptFor } from "./lens-review-format.ts";
 import { NO_TEXT_PLACEHOLDER } from "./lens-review-incomplete.ts";
@@ -32,7 +34,6 @@ import type { SlowWatchInput } from "./slow-notice.ts";
 import { feedSlowProgress, watchSlowDispatch } from "./slow-notice.ts";
 import { lensChildBoundMs } from "./spawn-child-bound.ts";
 import { unregisterKeyedChild } from "./spawn-kill.ts";
-import { spawnSpecialist } from "./spawn.ts";
 import { trace } from "./trace.ts";
 import type { DispatchResult } from "./types.ts";
 import { jitteredMs } from "./work-driver-failure-taxonomy.ts";
@@ -48,32 +49,7 @@ export async function runLensChild(opts: {
   /** #873 — the full parsed roster, so the prompt's other-lenses list is
    * derived from the data (a seventh lens appears with no code change). */
   roster: RosterEntry[];
-  opts: ReviewerBoundGraceOpt & {
-    diff: string;
-    cwd?: string;
-    /** Parent session repository used for forge_read slug resolution. */
-    sessionRepoRoot?: string;
-    signal?: AbortSignal;
-    /** #1024 — headless only: the child leads its own process group. */
-    processGroup?: boolean;
-    /** #1666 — a headless /work cycle's lens children run under trust. */
-    workCycleTrust?: boolean;
-    childBoundMs?: number; // #1242 — the round's lens bound (default: lensChildBoundMs)
-    /** #2644 — the dispatching step's armed hung-request window, whole minutes. Threaded by lean's
-     * review step (the only caller that arms one); absent means the child is bounded by its wall
-     * clock alone. Unlike the bound above it is not clamped to an operator knob: there is none. */
-    stallWindowMinutes?: number;
-    evidence?: string;
-    /** #1105 — the branch's prior-findings DATA block (lens-residuals.ts). */
-    priorFindings?: string;
-    /** #2261 — the ref range the review computed `diff` from. The bounded prompt
-     * prints the command that re-reads the cut part of the diff from it, so the
-     * lens can read an omitted file with its read-only tools. */
-    diffRange?: { base: string; head: string };
-    /** #2261 — the delta arm's full-branch orientation block, which shares the
-     * prompt's ONE budget with the diff. */
-    fullContext?: string;
-  };
+  opts: LensChildRunOpts;
   bumpBatch: () => void;
   /** #799 — the parent pi for the slow-run watch's PM notice (the driver
    * threads its own; PM-driven lens runs pass nothing — the PM's
@@ -282,7 +258,8 @@ export async function runLensChild(opts: {
         break;
       }
       try {
-        result = await spawnSpecialist(
+        result = await spawnWithDirectProgress(
+          { observer: runOpts.progress, identity: { role: slowRole, tag, runId } },
           { role: "code-review-specialist", prompt, cwd: runOpts.cwd, lens: lens.name },
           {
             runId,

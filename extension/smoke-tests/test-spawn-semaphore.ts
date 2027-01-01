@@ -134,6 +134,32 @@ await withCap("1", async () => {
   );
 });
 
+// ------------------------------------------------------ an aborted waiter
+
+await withCap("1", async () => {
+  const controller = new AbortController();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const first = withSpawnSlot(() => gate);
+  await Promise.resolve();
+  let ran = false;
+  const queued = withSpawnSlot(async () => {
+    ran = true;
+  }, controller.signal);
+  controller.abort();
+  const reason = await queued.then(
+    () => "resolved",
+    (err: unknown) => (err as Error).message,
+  );
+  release();
+  await first;
+  assert(reason === "spawn slot wait aborted", "an aborted queued spawn rejects instead of running");
+  assert(!ran, "an aborted queued spawn never enters the critical section");
+  assert(spawnSlotStats().queued === 0, "the aborted waiter leaves the FIFO queue");
+});
+
 // --------------------------------------------------------------- disabled
 
 await withCap("0", async () => {

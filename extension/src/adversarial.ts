@@ -15,6 +15,7 @@ import {
 import { buildLedgerNote } from "./adversarial-ledger-note.ts";
 import type { AdversarialLoopParams } from "./adversarial-loop-params.ts";
 import { isToolPathProvenance } from "./adversarial-loop-params.ts";
+import { runPhaseOptions } from "./adversarial-phase-opts.ts";
 import { makeRunPhase } from "./adversarial-phase.ts";
 import { NO_DIFF, policyInfraFailureText, reportPolicyError } from "./adversarial-policy.ts";
 import { buildAdversarialPrompt, buildFixPrompt } from "./adversarial-prompts.ts";
@@ -25,7 +26,6 @@ import {
   projectReviewerKillCause,
   synthKillCause,
 } from "./adversarial-reviewer-arm.ts";
-import { reviewerBoundGrace } from "./adversarial-reviewer-grace.ts";
 import { type RoundReview, roundAfterReread } from "./adversarial-round-state.ts";
 import { type RoundRecord, createUsageTally } from "./adversarial-usage.ts";
 import {
@@ -239,27 +239,7 @@ export async function runAdversarialLoop(
   // substitution above decides, from the one fact that settles it (#1634).
   const rereadIsLoopOwn = getDiff !== params.getDiff;
 
-  const runPhase = makeRunPhase({
-    runId,
-    signal,
-    orchestratorJobId,
-    sessionRepoRoot: params.sessionRepoRoot,
-    // An absent optional stays absent rather than becoming `undefined`, so the
-    // phase options are exactly what the caller supplied.
-    ...(params.onSlow ? { onSlow: params.onSlow } : {}),
-    ...(params.pi ? { pi: params.pi } : {}),
-    processGroup: params.processGroup,
-    workCycleTrust: params.workCycleTrust,
-    // #1978 — the caller's budget arms, forwarded verbatim (`budgetSignal` is named apart: the loop's
-    // own `signal` above is a different abort). #2644 — the window beside the bound is that lever.
-    childBoundMs: params.childBoundMs,
-    ...(params.stallWindowMinutes === undefined
-      ? {}
-      : { stallWindowMinutes: params.stallWindowMinutes }),
-    ...(params.signal === undefined ? {} : { budgetSignal: params.signal }),
-    ...reviewerBoundGrace(params.childBoundGraceMs),
-    onProgress: params.onProgress,
-  });
+  const runPhase = makeRunPhase(runPhaseOptions(params, runId, signal, orchestratorJobId));
 
   const firstRound = params.reportRound ?? 1;
   for (let round = firstRound; round <= MAX_ROUNDS; round++) {

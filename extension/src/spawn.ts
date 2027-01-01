@@ -96,11 +96,13 @@ export async function spawnSpecialist(
   // operator-config guard is innermost, inside BOTH holds: a snapshot taken
   // before a queue wait would blame this child for the other's write.
   return runWithReviewerTree(spec, (s) =>
-    withSpawnSlot(() =>
-      withHostSpawnSlot(
-        () => withOperatorConfigGuard(s.role, () => spawnSpecialistInner(s, opts)),
-        opts.signal,
-      ),
+    withSpawnSlot(
+      () =>
+        withHostSpawnSlot(
+          () => withOperatorConfigGuard(s.role, () => spawnSpecialistInner(s, opts)),
+          opts.signal,
+        ),
+      opts.signal,
     ),
   );
 }

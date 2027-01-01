@@ -10,6 +10,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { refreshRunRecord } from "./progress-record.ts";
 import { type LeanRun, LeanStateError, assertRunFile } from "./state.ts";
 
 /** The directory every run's record lives in, under the repo root. */
@@ -44,7 +45,7 @@ export function loadRun(repoRoot: string, issue: number): LeanRun | undefined {
   } catch (err) {
     throw new LeanStateError(`${file} is not valid JSON: ${(err as Error).message}`);
   }
-  return assertRunFile(obj, file);
+  return refreshRunRecord(assertRunFile(obj, file));
 }
 
 /**

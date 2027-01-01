@@ -13,6 +13,7 @@ import type { UnpreparedFields } from "../lean-unprepared.ts";
  * every importer keeps spelling `Outcome` from `state.ts`.
  */
 import type { HandoffChannel } from "../work-driver-handoff-channel.ts";
+import type { ChildProgressRecord } from "./progress-record.ts";
 import type { DerivedSpec } from "./state-derived-spec.ts";
 import type { RedRecord } from "./state-outcome-gates.ts";
 import type { PreexistingTierRecord } from "./state-outcome-maps.ts";
@@ -80,4 +81,10 @@ export interface Outcome extends DirectReviewFields, RefusalFields, UnpreparedFi
   shippedVerified?: boolean;
   /** One row per dispatch the step paid for, dead or budget-stopped children included, so the totals a host reads cannot quietly omit the expensive failures. */
   dispatches?: DispatchUsageRow[];
+  /** `direct` only: the current dispatch while the step is open, or its last ended dispatch. */
+  child?: ChildProgressRecord;
+  /** `direct` only: an older live dispatch when the newest dispatch has already ended. */
+  liveChild?: ChildProgressRecord;
+  /** `direct` only: when the step has had no live child; absent while one is live. */
+  noChildSince?: number;
 }
