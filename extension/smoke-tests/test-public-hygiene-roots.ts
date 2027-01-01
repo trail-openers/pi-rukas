@@ -33,6 +33,7 @@ import {
   registerPublicHygieneGuard,
   resetPublicHygieneRegistrationForTests,
 } from "../src/public-hygiene-guard.ts";
+import { scanPublishSurfaces } from "../src/public-hygiene-scan.ts";
 import type { ExecFn } from "../src/worktree.ts";
 import { withEnv } from "./lib/env-scope.ts";
 import { assert, exit } from "./merge-guard-helpers.ts";
@@ -312,6 +313,55 @@ async function inspectWith(
       "a chain whose pushes name missing trees is refused, not passed",
     );
   });
+}
+
+// ── A body file is read where its own command runs, not in the push's tree.
+{
+  const repo = path.join(dir, "beside");
+  const pushed = path.join(repo, "wt");
+  mkdirSync(pushed, { recursive: true });
+  const read = (command: string) =>
+    scanPublishSurfaces(command, pushGitCwd(repo, command), repo).texts.map((t) => t.text.trim());
+  for (const name of ["body.md", "msg.txt"]) {
+    writeFileSync(path.join(repo, name), "from the start directory\n");
+    writeFileSync(path.join(pushed, name), "from the pushed tree\n");
+  }
+  const comment = "gh pr comment 5 --body-file ./body.md";
+  const push = `git -C wt ${PUSH} origin b`;
+  const START = "from the start directory";
+  const PUSHED = "from the pushed tree";
+  for (const command of [
+    `${push} && ${comment}`,
+    `${comment} && ${push}`,
+    `git commit -F msg.txt && ${push}`,
+    `(cd wt && git ${PUSH} origin b); ${comment}`,
+    `bash -c "cd wt && git ${PUSH} origin b"; ${comment}`,
+  ]) {
+    assert(read(command).includes(START), `${command}: the start directory's file is judged`);
+  }
+  // The same through the hook: the private text is in the start directory only.
+  const call = hook({
+    readDenylist: () => readPublicDenylist({ ...denylistEnv } as NodeJS.ProcessEnv),
+  });
+  writeFileSync(path.join(repo, "body.md"), `host = ${TERM}\n`);
+  const refused = await call(`${comment} && git -C wt status`, { cwd: repo });
+  assert(
+    refused?.block === true && (refused.reason ?? "").includes("denylist line 2"),
+    `a private body before a git in another tree is refused (${refused?.reason})`,
+  );
+  for (const command of [
+    `cd wt && ${comment}`,
+    "git -C wt commit -F msg.txt && git status",
+    `bash -c "cd wt && ${comment}"`,
+  ]) {
+    assert(read(command).includes(PUSHED), `${command}: a command that moves is judged there`);
+  }
+  rmSync(path.join(pushed, "body.md"));
+  const lone = scanPublishSurfaces(`${push} && ${comment}`, pushed, repo);
+  assert(
+    lone.problems.length === 0,
+    "a file that only the command's own directory holds is no problem",
+  );
 }
 
 rmSync(dir, { recursive: true, force: true });

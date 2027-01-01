@@ -244,14 +244,14 @@ export function registerPublicHygieneGuard(pi: ExtensionAPI, opts: PublicHygiene
     if (event.toolName !== "bash") return;
     const command = (event.input as { command?: string })?.command ?? "";
     if (command === "") return;
-    // The tool call's directory, moved to the repository the push runs in
-    // (`pushGitCwd` reads the `git -C <dir>` / `cd <dir> &&` shapes PER SEGMENT,
-    // so a chain of two pushes in two trees resolves each on its own terms).
-    const cwd = pushGitCwd(toolCwd(ctx), command);
+    const startDir = toolCwd(ctx);
+    // Moved to the repository the push runs in (`git -C <dir>`, `cd <dir> &&`).
+    const cwd = pushGitCwd(startDir, command);
     const decision = await inspectCommand(command, cwd, exec, readDenylist, {
       remoteUrl,
       visibility,
       pushVerb: PUSH_VERB,
+      startDir,
     });
     if (!decision) return;
     traceVerdict(decision.verdict);
@@ -321,6 +321,8 @@ export type InspectOpts = {
    * to the `cwd` argument, which is what a caller that resolved no `-C` means.
    */
   toolCwd?: string;
+  /** Where the whole command starts: its body files are read from there, not from the push's tree. */
+  startDir?: string;
 };
 
 /**
@@ -333,10 +335,8 @@ export async function inspectCommand(
   cwd: string,
   exec?: ExecFn,
   readDenylist: (env?: NodeJS.ProcessEnv) => DenylistRead = readPublicDenylist,
-  // An OPTIONS OBJECT, not a bare function. Written as a bare positional this
-  // parameter read as `typeof "object"` at the call site even though the caller
-  // passed a function, so `deps.remoteUrl` downstream became a wrapped object
-  // whose `await` resolved to the object itself, and the scan parsed
+  // An OPTIONS OBJECT, not a bare function: as a bare positional, `deps.remoteUrl` downstream
+  // became a wrapped object whose `await` resolved to the object itself, and the scan parsed
   // "[object Object]" as a remote URL and reported it unreadable. Optional
   // seams go in a bag — the same shape `PushScanDeps` and `PublicHygieneOpts`
   // already use for their own optional seams.
@@ -351,7 +351,7 @@ export async function inspectCommand(
       verdict: { kind: "unreadable", location: "denylist", length: 0 },
     };
   }
-  const scan = scanPublishSurfaces(command, cwd);
+  const scan = scanPublishSurfaces(command, cwd, opts.startDir);
   const push = commandPushes(command);
   // THE BACKSTOP. A command whose words name a publish is scanned; a command
   // that only LOOKS like one in its raw text — a wrapper or interpreter the
