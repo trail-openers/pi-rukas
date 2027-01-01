@@ -62,7 +62,7 @@ function missingIdentity(err: unknown): boolean {
   const text = `${typeof e?.message === "string" ? e.message : String(err)}\n${
     typeof e?.stderr === "string" ? e.stderr : ""
   }`;
-  return /author identity unknown|please tell me who you are|unable to auto-detect email address|empty ident name/i.test(
+  return /(?:author|committer) identity unknown|please tell me who you are|unable to auto-detect email address|empty ident name/i.test(
     text,
   );
 }
@@ -70,11 +70,11 @@ function missingIdentity(err: unknown): boolean {
 /**
  * Run git without changing an identity it already has.
  *
- * The first attempt is the caller's exact argv. Only a commit whose git error
- * reports a missing identity is retried with the driver identity; other
- * commands and failures are surfaced unchanged. On retry, an incomplete
- * environment pair is removed first; if git still cannot identify the commit,
- * the driver identity is supplied. Complete environment identities keep their
+ * The first attempt is the caller's exact argv. Incomplete environment pairs
+ * are removed before that attempt so they cannot combine with config into a
+ * half-authored commit. Only a commit whose git error reports a missing
+ * identity is retried with the driver identity; other commands and failures
+ * are surfaced unchanged. Complete environment identities keep their
  * precedence.
  */
 export async function gitWithDriverIdentity(
@@ -95,19 +95,14 @@ export async function gitWithDriverIdentity(
       maxBuffer: opts.maxBuffer ?? 8 * 1024 * 1024,
       ...(env === undefined ? {} : { env }),
     });
+  if (!isCommit(argv)) return run(argv);
+  const env = opts.env ?? process.env;
+  const cleanEnv = withoutPartialIdentity(env);
+  const partial = hasPartialIdentity(env);
   try {
-    return await run(argv);
+    return await run(argv, partial ? cleanEnv : opts.env);
   } catch (err) {
-    if (!isCommit(argv) || !missingIdentity(err)) throw err;
-    const env = opts.env ?? process.env;
-    const cleanEnv = withoutPartialIdentity(env);
-    if (hasPartialIdentity(env)) {
-      try {
-        return await run(argv, cleanEnv);
-      } catch (retryErr) {
-        if (!missingIdentity(retryErr)) throw retryErr;
-      }
-    }
+    if (!missingIdentity(err)) throw err;
     return run([...DRIVER_COMMIT_IDENTITY, ...argv], cleanEnv);
   }
 }

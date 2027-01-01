@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { execp } from "../src/exec.ts";
-import { gitWithDriverIdentity } from "../src/git-commit-identity.ts";
+import { gitWithDriverIdentity } from "../src/lean-commit-identity.ts";
 import { normaliseDirectBuild } from "../src/lean-direct-fold.ts";
 import { normaliseBuild } from "../src/lean/build-normalise.ts";
 import { openVisit, saveInterrupted, saveWork } from "../src/lean/keep-work.ts";
@@ -16,6 +16,7 @@ const IDENTITY_VARS = [
 	"GIT_AUTHOR_EMAIL",
 	"GIT_COMMITTER_NAME",
 	"GIT_COMMITTER_EMAIL",
+	"EMAIL",
 ] as const;
 
 for (const key of IDENTITY_VARS) delete process.env[key];
@@ -98,7 +99,7 @@ const noIdentity = envWithoutIdentity();
 	writeFileSync(path.join(root, "src", "a.txt"), "changed\n");
 	try {
 		await normaliseDirectBuild({
-			exec: execp,
+			exec: executor(noIdentity),
 			wt: root,
 			repoRoot: root,
 			branch: "",
@@ -126,7 +127,7 @@ const noIdentity = envWithoutIdentity();
 
 {
 	const { root, base } = repo("saved", noIdentity);
-	const exec = execp;
+	const exec = executor(noIdentity);
 	try {
 		await openVisit(exec, root, 42, base);
 		writeFileSync(path.join(root, "src", "a.txt"), "saved\n");
@@ -155,7 +156,7 @@ const noIdentity = envWithoutIdentity();
 
 {
 	const { root, base } = repo("interrupted", noIdentity);
-	const exec = execp;
+	const exec = executor(noIdentity);
 	try {
 		await openVisit(exec, root, 43, base);
 		writeFileSync(path.join(root, "src", "a.txt"), "saved a\n");
@@ -253,7 +254,7 @@ const noIdentity = envWithoutIdentity();
 	ambientIdentity(emptyOverride);
 	try {
 		await normaliseBuild({
-			exec: execp,
+			exec: executor(emptyOverride),
 			wt: root,
 			repoRoot: root,
 			branch: "",
@@ -331,7 +332,7 @@ const noIdentity = envWithoutIdentity();
 	writeFileSync(path.join(root, "src", "a.txt"), "partial\n");
 	try {
 		await normaliseBuild({
-			exec: execp,
+			exec: executor(partial),
 			wt: root,
 			repoRoot: root,
 			branch: "",
@@ -364,7 +365,7 @@ const noIdentity = envWithoutIdentity();
 	writeFileSync(path.join(root, "src", "a.txt"), "committer only\n");
 	try {
 		await normaliseBuild({
-			exec: execp,
+			exec: executor(committerOnly),
 			wt: root,
 			repoRoot: root,
 			branch: "",
@@ -398,7 +399,7 @@ const noIdentity = envWithoutIdentity();
 	writeFileSync(path.join(root, "src", "a.txt"), "incomplete\n");
 	try {
 		await normaliseBuild({
-			exec: execp,
+			exec: executor(incomplete),
 			wt: root,
 			repoRoot: root,
 			branch: "",
@@ -431,7 +432,7 @@ const noIdentity = envWithoutIdentity();
 	writeFileSync(path.join(root, "src", "a.txt"), "repo partial\n");
 	try {
 		await normaliseBuild({
-			exec: execp,
+			exec: executor(noIdentity),
 			wt: root,
 			repoRoot: root,
 			branch: "",
@@ -480,6 +481,16 @@ const noIdentity = envWithoutIdentity();
 		() => undefined,
 	);
 	check(calls.length === 1, "an unrelated commit failure is not retried");
+}
+
+{
+	const calls: string[][] = [];
+	const exec: ExecFn = async (_cmd, opts = {}) => {
+		calls.push(opts.argv ?? []);
+		throw new Error("fatal: Committer identity unknown");
+	};
+	await gitWithDriverIdentity(exec, "/repo", ["commit", "-m", "x"]).catch(() => undefined);
+	check(calls.length === 2 && calls[1]?.[0] === "-c", "a missing committer identity is retried");
 }
 
 process.exit(failed);

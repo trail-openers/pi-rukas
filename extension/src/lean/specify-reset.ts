@@ -19,7 +19,7 @@ import { existsSync, lstatSync, mkdirSync, renameSync, rmSync, writeFileSync } f
 import path from "node:path";
 // The error every reset here throws lives with the tree-input refusals, outside the capped tree, and is
 // re-exported for the call sites that have always read it from here.
-import { gitWithDriverIdentity } from "../git-commit-identity.ts";
+import { gitWithDriverIdentity } from "../lean-commit-identity.ts";
 import { SpecifyResetError } from "../lean-tree-inputs.ts";
 import type { ExecFn } from "../worktree.ts";
 import {
