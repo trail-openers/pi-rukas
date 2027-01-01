@@ -158,7 +158,7 @@ async function gitHead(deps: DirectStepDeps, wt: string, argv: string[]): Promis
 }
 
 /** Refuse to start a repair anywhere but the exact delivered head on the run's own branch. */
-async function assertDeliveredHead(
+export async function assertDeliveredHead(
   deps: DirectStepDeps,
   visit: DirectRepairVisit,
   branch: string,

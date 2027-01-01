@@ -26,7 +26,7 @@ import { preDispatchBaseVerify } from "./lean-direct-base-verify.ts";
 import { DIRECT_FELL_KILLED, directKilled } from "./lean-direct-cancel.ts";
 import { buildDirectVerify } from "./lean-direct-fields.ts";
 import { directGateReserveMs } from "./lean-direct-gate-wall.ts";
-import { directRepairVisit, runDirectRepair } from "./lean-direct-repair.ts";
+import { assertDeliveredHead, directRepairVisit, runDirectRepair } from "./lean-direct-repair.ts";
 import { DIRECT_FELL_EMPTY, runDirectAttempt } from "./lean-direct-step.ts";
 import type { DirectStepDeps } from "./lean-direct-step.ts";
 import { buildDirectTakenBack } from "./lean-direct-taken-back.ts";
@@ -71,6 +71,15 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
   if (directKilled(ctx.signal)) return { kind: "fell-through", reason: DIRECT_FELL_KILLED };
   // Keep the branch refusal ahead of any project command, just as the unwrapped step has it.
   assertSafeRef(specifyBranch(ctx.run.branch, ctx.issue));
+  // A proof repair must refuse a moved or dirty delivered head before a red base can park the run.
+  const repairVisit = directRepairVisit(ctx.steps, ctx.stepKey);
+  if (repairVisit !== undefined)
+    await assertDeliveredHead(
+      deps,
+      repairVisit,
+      specifyBranch(ctx.run.branch, ctx.issue),
+      specifyWorktreePath(ctx.repoRoot, ctx.issue),
+    );
   // The pre-check and the attempt share ONE base-config read, including a rejection.
   let configurePromise: ReturnType<DirectStepDeps["configure"]> | undefined;
   const configure = () => {

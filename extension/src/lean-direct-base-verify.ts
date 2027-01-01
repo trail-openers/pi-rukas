@@ -204,7 +204,6 @@ export async function preDispatchBaseVerify(
         cmd: fast,
         timeoutMs: bound(),
         remainingMs: remaining,
-        useBaseSetupHook: false,
         exec: opts.exec,
       });
     } catch (err) {

@@ -6,9 +6,12 @@ import {
 	directBaseVerifyProblem,
 } from "../src/lean-direct-base-verify-record.ts";
 import { withEnv } from "./lib/env-scope.ts";
+import { gitExec } from "./lib/lean-direct-git.ts";
 import { type Answer, type Row, gate } from "./lib/lean-direct-gate-harness.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import { cleanupRoots } from "./lib/lean-review-fixtures.ts";
+import { tempGitRepo, worktreeCommit } from "./lib/lean-spec-intake-fixtures.ts";
+import { preDispatchBaseVerify } from "../src/lean-direct-base-verify.ts";
 
 const { assert, failures } = makeAssert();
 const red: Answer[] = [
@@ -87,14 +90,30 @@ function assertZeroDispatch(r: Row): void {
 	);
 }
 
-// The pre-dispatch probe uses dependency links, never the project's setup hook.
+// The pre-dispatch probe runs the project's setup hook in its base checkout.
 {
-	const r = await gate({}, { baseVerify: [{}], setupHook: "exit 7" });
-	const record = baseRecord(r.outcome.directBaseVerify);
-	assert(
-		record.status === "green",
-		`(base probe hook) the pre-check did not execute the failing setup hook (${JSON.stringify(record)})`,
-	);
+	const hookRepo = tempGitRepo("direct-base-verify-hook");
+	try {
+		const baseSha = worktreeCommit(hookRepo.dir, {
+			".pi/worktree-setup": "#!/bin/sh\ntouch generated.txt\n",
+		});
+		const record = await preDispatchBaseVerify({
+			repoRoot: hookRepo.dir,
+			issue: 2935,
+			baseSha,
+			deadlineMs: undefined,
+			now: Date.now,
+			exec: gitExec,
+			timeoutMs: 5_000,
+			loadConfig: async () => ({ verify: { fast: "test -f generated.txt" } }),
+		});
+		assert(
+			record.status === "green" && record.runs === 1,
+			`(base probe hook) the hook-generated input makes the base green (${JSON.stringify(record)})`,
+		);
+	} finally {
+		hookRepo.cleanup();
+	}
 }
 
 // A red that the second probe does not confirm is a note, not a baseline-red park.
