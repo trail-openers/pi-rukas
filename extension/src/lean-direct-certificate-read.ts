@@ -15,6 +15,7 @@ import {
 } from "./lean-direct-fields.ts";
 import { leanDirectLandEnabled } from "./lean-direct-land-switch.ts";
 import { certifiedHead } from "./lean-direct-land.ts";
+import { partsComment, postParts } from "./lean-direct-parts-comment.ts";
 /**
  * lean-direct-certificate-read — gathers the facts of the shadow certificate (`lean-direct-certificate.ts`,
  * #2676) around the `review` step of a run the proof review covers — a delivered direct head, or an
@@ -127,6 +128,7 @@ export async function certifiedReview(ctx: HandlerCtx, deps: ReviewDeps): Promis
     directCertificate = await gatherCertificate(ctx, deps, facts);
   } catch (err) {
     trace(`lean/direct: no shadow certificate (${String((err as Error)?.message ?? err)})`);
+    await postParts(ctx, deps, partsOf(ctx, facts, proof), facts.head);
     return proof;
   }
   const causes = directCertificate.causes;
@@ -151,6 +153,9 @@ export async function certifiedReview(ctx: HandlerCtx, deps: ReviewDeps): Promis
     // No rows is a red gate alone: the repair reads the gate's own words.
     ...(repair ? { proofBlocking: proofBlockingRows(blocking, facts.checks ?? new Map()) } : {}),
   };
+  // The parts no test checks get a comment of their own, unless a repair is bought: its child is briefed
+  // with them, and the next review posts its own.
+  if (!repair) await postParts(ctx, deps, partsOf(ctx, facts, proof), facts.head);
   // A clean certificate is what puts the PR up for merge, so it is marked ready here, before `ci` runs.
   if (!leanDirectLandEnabled() || certifiedHead(out) === undefined) return out;
   const prReadBack = await markReady(ctx, deps, facts);
@@ -181,6 +186,13 @@ async function markReady(
       [],
     );
   }
+}
+
+/** The PR's text for the review's parts, with the spec's criteria counted; `""` when no part is unseen. */
+function partsOf(ctx: HandlerCtx, facts: ProofFacts, proof: Outcome): string {
+  const read = facts.issueBody === undefined ? undefined : specFor(facts.issueBody, ctx.run);
+  const ids = read?.ok ? read.spec.criteria.map((c) => c.id) : [];
+  return partsComment(proof.directParts, ids, proof.directPartsRefused);
 }
 
 /** The certificate from the run's records and `facts`. The review always runs, so `switchedOff` is never set. */

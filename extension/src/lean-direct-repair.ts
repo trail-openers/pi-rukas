@@ -5,6 +5,8 @@ import { directFold } from "./lean-direct-fell-fold.ts";
 import { type ProofBlocking, buildDirectVerify } from "./lean-direct-fields.ts";
 import { directGateFixPrompt, directGateFixSkip } from "./lean-direct-gate-fix-prompt.ts";
 import { directGateReserveMs, gateWasCut } from "./lean-direct-gate-wall.ts";
+import { partsBrief, unseenParts } from "./lean-direct-parts-comment.ts";
+import type { PartRow } from "./lean-direct-parts-record.ts";
 import {
   DIRECT_COMPLETE_FIX_CONTRACT,
   directIssueBlocks,
@@ -35,6 +37,8 @@ export interface DirectRepairVisit {
   rows: ProofBlocking[];
   /** Why `ci` was red, when that step asked for the repair. */
   ciRed?: string;
+  /** The parts of the issue the asking review found no test for. */
+  parts?: PartRow[];
   head: string;
 }
 
@@ -65,7 +69,9 @@ export function directRepairVisit(
   const direct = newestDecided([...earlier], "direct");
   const head = direct?.outcome?.directHead;
   if (direct?.outcome?.kind !== "delivered" || typeof head !== "string") return undefined;
-  return { direct, rows: rows ?? [], head, ...(ciRed === undefined ? {} : { ciRed }) };
+  const parts = asked?.state === "review" ? unseenParts(asked.outcome?.directParts) : [];
+  const more = { ...(ciRed === undefined ? {} : { ciRed }), ...(parts[0] ? { parts } : {}) };
+  return { direct, rows: rows ?? [], head, ...more };
 }
 
 /** The repair child's brief. Every reviewer-authored value is data inside its own fence. */
@@ -76,6 +82,8 @@ export function directRepairPrompt(o: {
   spec: PiSpec;
   issueBody?: string;
   rows: readonly ProofBlocking[];
+  /** The parts of the issue no test checks: the child writes a test for each. */
+  parts?: readonly PartRow[];
   /** The delivered head's own gate, when it was red: its words and the tests it broke. */
   gate?: Pick<DirectVerify, "verdict" | "reason" | "newlyFailing">;
   /** What the project's CI says against that head; "" when nothing. */
@@ -160,6 +168,7 @@ export function directRepairPrompt(o: {
     directIssueBlocks(o.spec, o.issueBody),
     "",
     ...findings,
+    ...partsBrief(o.parts),
     ...red,
     ...ci,
     "## Your repair",
@@ -242,6 +251,7 @@ export async function runDirectRepair(
     spec: contract.spec,
     issueBody: contract.body,
     rows: visit.rows,
+    ...(visit.parts === undefined ? {} : { parts: visit.parts }),
     ci,
     ...(visit.direct.outcome?.directVerify === undefined
       ? {}

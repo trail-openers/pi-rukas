@@ -34,6 +34,13 @@ export interface ReviewDeps {
     listed: string,
   ) => Promise<PrReadBack | undefined>;
   /**
+   * Post `body` as a comment of its own on the run's PR: the parts no test checks, on a review that marks
+   * nothing ready and buys no repair. Production asks the PR is the run's own first, as `readyPr` does.
+   */
+  commentPr?: (repoRoot: string, prNumber: number, body: string) => Promise<void>;
+  /** The bodies of the run's PR comments, so a comment the PR already holds is not posted again. */
+  readComments?: (repoRoot: string, prNumber: number) => Promise<string[]>;
+  /**
    * Judge the breaks the proof reviewer made of the issue's parts, in the review's scratch tree at the
    * head: one row each, `held`, `unseen` or `not-judged`. Absent, no break is judged.
    */

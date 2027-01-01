@@ -37,6 +37,17 @@ export function reviewDeps(headless: boolean): ReviewDeps {
       const pr = await f.prView(number).catch(() => undefined);
       return prReadBackField({ head: pr?.headRefOid, draft: pr?.isDraft }).prReadBack;
     },
+    commentPr: async (repoRoot, number, body) => {
+      const f = await forgeFor(repoRoot);
+      if (f === undefined) throw new Error("no forge adapter for this clone");
+      mustBeFromHere(await f.prView(number));
+      await f.prComment(number, body);
+    },
+    readComments: async (repoRoot, number) => {
+      const f = await forgeFor(repoRoot);
+      if (f === undefined) throw new Error("no forge adapter for this clone");
+      return (await f.prComments(number)).map((c) => c.body);
+    },
     exec: (cmd, o) =>
       execp(cmd, {
         ...(o ?? {}),
