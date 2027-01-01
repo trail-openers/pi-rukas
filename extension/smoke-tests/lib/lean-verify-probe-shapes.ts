@@ -33,9 +33,9 @@ export interface ProbeShapeOpts {
   baseRunOverflows?: boolean;
   /**
    * Commit a `.pi/worktree-setup` hook AT THE BASE that writes a marker into `marksDir`
-   * naming the tree it was run against. The probe must never execute it: a throwaway base
-   * checkout is a directory another process's shell can reach, and the hook is the
-   * project's arbitrary code. `marksDir` is the case's own temp dir, read back afterwards.
+   * naming the tree it was run against. The baseline probe runs it in its throwaway base
+   * by default; the lever's literal `0` restores symlink-only provisioning. `marksDir`
+   * is the case's own temp dir, read back afterwards to identify the tree.
    */
   hookAtBase?: { script: string; marksDir: string };
 }

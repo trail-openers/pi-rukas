@@ -12,16 +12,26 @@
  *
  * Both are settled by the child's exit code, read through {@link tierExitCode} — the verdict must be a value,
  * never an absence. A kill, an overflow or an un-startable command observed nothing: that is `unknown`, never a
- * colour. Only a base that cannot be checked out at all is `unusable`, which the caller turns into a throw.
+ * colour. A base that cannot be checked out or provisioned is `unusable`, which the caller turns into a throw.
  */
+import { existsSync } from "node:fs";
+import path from "node:path";
 import { callerTierAtBase } from "../lean-caller-verify.ts";
 import { projectCommandEnv } from "../lean-project-env.ts";
+import { runHookProvisioning } from "../lean-project-provision.ts";
 import { trace, traceWarn } from "../trace.ts";
 import { verifyHostEnv } from "../work-driver-verify-cmd.ts";
-import { linkShareableDeps } from "../worktree-provision.ts";
+import { WORKTREE_SETUP_TIMEOUT_MS } from "../worktree-provision-hook.ts";
+import {
+  WORKTREE_SETUP_HOOK,
+  linkShareableDeps,
+  looksLikeMissingDeps,
+} from "../worktree-provision.ts";
 import { worktreePath } from "../worktree.ts";
+import { leanBaselineBaseSetupEnabled } from "./baseline-base-setup-switch.ts";
 import { neverStarted, wasKilled } from "./specify-proof.ts";
 import { NO_HOOKS } from "./specify-reset.ts";
+import { undeliveredDeps } from "./verify-roster-base.ts";
 import { withShellTier } from "./verify-roster-command.ts";
 import type { VerifyExec } from "./verify-types.ts";
 
@@ -30,7 +40,7 @@ export type BaseProbe =
   | { status: "green" }
   | { status: "red" }
   | { status: "unknown"; reason: string }
-  /** The probe could not run at all: the base is not checkoutable in this clone. */
+  /** The probe could not run at all: checkout or project provisioning refused. */
   | { status: "unusable"; reason: string };
 
 /**
@@ -69,6 +79,66 @@ async function tierCode(
 }
 
 /**
+ * What provisioning changed in the probe's tracked bytes, or `undefined` when git could not answer.
+ * Assume-unchanged and skip-worktree entries are refused explicitly: a diff alone would let either
+ * flag hide a hook's edit. Untracked generated inputs are deliberately not part of this check.
+ */
+async function trackedChangesAtBase(
+  exec: VerifyExec,
+  cwd: string,
+  baseSha: string,
+  env: NodeJS.ProcessEnv,
+): Promise<{ changes: string[]; flagged: string[] } | undefined> {
+  const read = async (argv: string[]) =>
+    await exec("git", {
+      argv: [...NO_HOOKS, ...argv],
+      cwd,
+      timeout: 30_000,
+      maxBuffer: 1024 * 1024,
+      env,
+    }).catch(() => undefined);
+  const flags = await read(["ls-files", "-v", "-z"]);
+  if (flags === undefined) return undefined;
+  const flagged = (flags.stdout ?? "")
+    .split("\0")
+    .filter((entry) => entry.length > 2 && entry[0] !== "H")
+    .map((entry) => entry.slice(2));
+  if (flagged.length > 0) return { changes: [], flagged };
+  const diff = await read([
+    "diff",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--no-renames",
+    "--ignore-submodules=none",
+    "--name-only",
+    "-z",
+    baseSha,
+    "--",
+  ]);
+  const cached = await read([
+    "diff",
+    "--cached",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--no-renames",
+    "--ignore-submodules=none",
+    "--name-only",
+    "-z",
+    baseSha,
+    "--",
+  ]);
+  if (diff === undefined || cached === undefined) return undefined;
+  const changes = [
+    ...new Set(
+      [...(diff.stdout ?? "").split("\0"), ...(cached.stdout ?? "").split("\0")].filter(
+        (name) => name !== "",
+      ),
+    ),
+  ];
+  return { changes, flagged: [] };
+}
+
+/**
  * Did the tier's second run at HEAD agree with its first?
  *
  * `false` — the re-run exited 0 — is the flake: the caller counts the tier green and records it. `true` is a
@@ -92,9 +162,11 @@ export async function probeTierAtBase(opts: {
   issue: number;
   cmd: string;
   timeoutMs: number;
+  /** Time left to the run deadline, read immediately before the project setup hook. */
+  remainingMs?: () => number;
   exec: VerifyExec;
 }): Promise<BaseProbe & { stream?: string; exitCode?: number }> {
-  const { repoRoot, baseSha, cmd, timeoutMs, exec } = opts;
+  const { repoRoot, baseSha, cmd, timeoutMs, exec, remainingMs } = opts;
   const abs = baselineProbeWorktreePath(repoRoot, opts.issue);
   // The probe's OWN git calls are the driver's, so they keep `verifyHostEnv`'s knob; the
   // project command below runs scrubbed.
@@ -124,13 +196,79 @@ export async function probeTierAtBase(opts: {
     };
   }
   try {
-    // A bare worktree holds tracked files only, so a tier needing a dependency tree would fail every command
-    // in it — which says nothing about the base. Symlinks only (`linkShareableDeps`, never
-    // `provisionWorktree`): the project's `.pi/worktree-setup` is arbitrary code.
-    await linkShareableDeps(exec, repoRoot, abs).catch(() => undefined);
+    let dependencyProblem: string | undefined;
+    const hook = path.join(repoRoot, WORKTREE_SETUP_HOOK);
+    const viaHook = leanBaselineBaseSetupEnabled() && existsSync(hook);
+    if (viaHook) {
+      const hookTimeoutMs = Math.floor(
+        Math.min(timeoutMs, remainingMs?.() ?? timeoutMs, WORKTREE_SETUP_TIMEOUT_MS),
+      );
+      if (hookTimeoutMs < 1)
+        return {
+          status: "unusable",
+          reason: `the baseline probe has no time left to run ${WORKTREE_SETUP_HOOK}`,
+        };
+      const provisioned = await runHookProvisioning(exec, repoRoot, abs, hook, hookTimeoutMs).catch(
+        (err: unknown) =>
+          ({
+            via: "hook" as const,
+            linked: [],
+            problem: `${WORKTREE_SETUP_HOOK} could not be provisioned: ${(err as Error)?.message ?? String(err)}`,
+            hookFailed: true as const,
+          }) as const,
+      );
+      if (provisioned.hookFailed === true)
+        return {
+          status: "unusable",
+          reason: provisioned.problem ?? `${WORKTREE_SETUP_HOOK} failed`,
+        };
+      // The hook runner's source-side problem is not a verdict on a hook that installs from
+      // scratch. Ask the BASE COMMIT what dependencies this checkout actually received.
+      const undelivered = await undeliveredDeps(exec, repoRoot, baseSha, abs).catch(
+        () => undefined,
+      );
+      if (undelivered === undefined)
+        dependencyProblem = "the base commit's dependency listing could not be read";
+      else if (undelivered.length > 0) dependencyProblem = `missing: ${undelivered.join(", ")}`;
+      // Generated untracked inputs are provisioning. Tracked edits or hidden index flags are not:
+      // the probe must never judge bytes other than the base commit's. A missing dependency gets
+      // the more specific refusal below; either way the tier result is not a base colour.
+      const tracked = await trackedChangesAtBase(exec, abs, baseSha, hostEnv);
+      if (tracked === undefined)
+        return {
+          status: "unknown",
+          reason: `the base checkout's tracked state could not be confirmed after ${WORKTREE_SETUP_HOOK}, so its tier result is not a base colour`,
+        };
+      if (tracked.flagged.length > 0 || tracked.changes.length > 0) {
+        const changed = [...tracked.flagged, ...tracked.changes];
+        return {
+          status: "unknown",
+          reason:
+            dependencyProblem === undefined
+              ? `the base checkout was not confirmed at the base commit after ${WORKTREE_SETUP_HOOK}: tracked changes or index flags (${changed.slice(0, 8).join(", ")}); its tier result is not a base colour`
+              : `the base checkout's dependencies were not confirmed (${dependencyProblem}), so its tier result is not a base colour`,
+        };
+      }
+    } else {
+      // With no hook (or the lever off), retain the original symlink-only sequence byte for byte.
+      await linkShareableDeps(exec, repoRoot, abs).catch(() => undefined);
+    }
     trace(`lean/verify: baseline probe — running \`${cmd}\` at base ${baseSha.slice(0, 12)}`);
-    const ran = await withShellTier(cmd, abs, (command) => tierCode(exec, command, abs, timeoutMs));
-    const verdict = classifyBaseRun(ran);
+    // Provisioning consumes the same run budget as the tier. The symlink-only path keeps its
+    // original bound and does not read the deadline at all.
+    const tierTimeoutMs = viaHook
+      ? Math.max(0, Math.min(timeoutMs, Math.floor(remainingMs?.() ?? timeoutMs)))
+      : timeoutMs;
+    const ran = await withShellTier(cmd, abs, (command) =>
+      tierCode(exec, command, abs, tierTimeoutMs),
+    );
+    const verdict: BaseProbe =
+      dependencyProblem === undefined
+        ? classifyBaseRun(ran)
+        : {
+            status: "unknown",
+            reason: `the base checkout's dependencies were not confirmed (${dependencyProblem}), so its tier result is not a base colour`,
+          };
     const caller = callerTierAtBase(cmd, verdict.status);
     if (caller !== undefined) return caller;
     const e = ran as { stdout?: string; stderr?: string } | undefined;
@@ -183,6 +321,8 @@ export function classifyBaseRun(ran: unknown): BaseProbe {
     overflow?: string;
   };
   const out = [e.stdout, e.stderr].filter((s) => typeof s === "string").join("\n");
+  if (looksLikeMissingDeps(out))
+    return { status: "unknown", reason: "the base checkout failed for want of dependencies" };
   if (out.trim() === "")
     return { status: "unknown", reason: "the base run returned no output from the tier itself" };
   return { status: "red" };

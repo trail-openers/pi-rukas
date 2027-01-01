@@ -138,9 +138,10 @@ export function fixtureSync(
   if (hook !== undefined) {
     // A project hook COMMITTED AT THE BASE, so both trees this case involves are
     // hook-provisioned trees: the run's own worktree (which the driver must provision
-    // through the hook) and the probe's throwaway checkout (which it must not). The hook
-    // is an `sh` script that marks its `$PI_RUKAS_TEST_HOOK_MARKS` directory, so the case
-    // reads evidence of WHERE it ran rather than trusting a stub's word for it.
+    // through the hook) and the probe's throwaway checkout (which the baseline probe
+    // provisions by default). The hook is an `sh` script that marks its
+    // `$PI_RUKAS_TEST_HOOK_MARKS` directory, so the case reads evidence of WHERE it ran
+    // rather than trusting a stub's word for it.
     mkdirSync(path.join(repoRoot, ".pi"), { recursive: true });
     const hookFile = path.join(repoRoot, ".pi", "worktree-setup");
     writeFileSync(hookFile, hook.script, { mode: 0o755 });

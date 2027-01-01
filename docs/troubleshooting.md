@@ -788,6 +788,14 @@ The hook is the escape hatch for the inexpressible: anything the symlink allowli
 - **A wall clock bounds the hook.** It runs under 10 minutes (`WORKTREE_SETUP_TIMEOUT_MS`). Past that, its whole process group is killed and the problem reads `.pi/worktree-setup exceeded its … ms wall clock; its process tree was killed`. A setup that needs longer splits its work or moves the slow step out of provisioning.
 - **`hook-failed` in a `worktree-provisioned` event means the hook exited non-zero or was killed at its wall clock, nothing else.** A hook that exited 0 is recorded `hook-ran`; it carries a `problem` when any non-empty, gitignored dependency location the project expects (`node_modules` / `.venv` at the root or in a depth-1 package dir) does not resolve to a non-empty directory in the worktree. A project with no such location and no manifest/lockfile expects nothing, so it carries none. A project whose toolchain keeps dependencies outside the tree (Cargo, Go, Bundler) expects nothing here, so a `Cargo.toml` alone never raises one.
 
+### A baseline probe cannot provision its base checkout
+
+**Symptom:** lean hands back with `.pi/worktree-setup failed (exit N)` or `.pi/worktree-setup exceeded its … ms wall clock` while probing a tier at the base commit.
+
+**Cause:** the baseline probe runs the project hook by default. A failed or timed-out hook means the base tier was not judged on a provisioned checkout; it is infrastructure, not a red test or an excuse.
+
+**Fix:** fix the hook and re-run. `PI_ENSEMBLE_LEAN_BASELINE_BASE_SETUP=0` restores the older symlink-only probe for compatibility, but does not make a hook-generated input available.
+
 ### A project command is refused: "git could not list the http headers it would send"
 
 **Symptom:** a project command (a test, an install, the worktree setup) is refused with `ProjectEnvError: git could not list the http headers it would send (…)`.
