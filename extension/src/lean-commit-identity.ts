@@ -1,7 +1,10 @@
 /** A driver-authored commit must not depend on the host's git identity. */
 import type { ExecFn } from "./worktree.ts";
 
-/** The fallback used only after git reports that no identity is available. */
+/** Require an explicit identity instead of letting Git invent a missing half. */
+const CONFIG_ONLY = ["-c", "user.useConfigOnly=true"] as const;
+
+/** The fallback used only after git reports that no complete identity is available. */
 const DRIVER_COMMIT_IDENTITY = [
   "-c",
   "user.name=pi-rukas",
@@ -13,6 +16,7 @@ const GIT_IDENTITY_ROLES = [
   ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL"],
   ["GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"],
 ] as const;
+const EMAIL_KEY = "EMAIL";
 
 function withoutPartialIdentity(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const clean = { ...env };
@@ -43,7 +47,7 @@ const GLOBAL_VALUE_OPTIONS = new Set([
   "--config-env",
 ]);
 
-function isCommit(argv: readonly string[]): boolean {
+function commitCommand(argv: readonly string[]): number | undefined {
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === undefined) continue;
@@ -52,9 +56,20 @@ function isCommit(argv: readonly string[]): boolean {
       continue;
     }
     if (arg.startsWith("-")) continue;
-    return arg === "commit" || arg === "commit-tree";
+    if (arg === "commit" || arg === "commit-tree") return i;
+    return undefined;
   }
-  return false;
+  return undefined;
+}
+
+/** Put git options after caller global options, so a partial `-c user.*` cannot win. */
+function commitArgv(argv: readonly string[], index: number, driver: boolean): string[] {
+  return [
+    ...argv.slice(0, index),
+    ...CONFIG_ONLY,
+    ...(driver ? DRIVER_COMMIT_IDENTITY : []),
+    ...argv.slice(index),
+  ];
 }
 
 function missingIdentity(err: unknown): boolean {
@@ -70,12 +85,13 @@ function missingIdentity(err: unknown): boolean {
 /**
  * Run git without changing an identity it already has.
  *
- * The first attempt is the caller's exact argv. Incomplete environment pairs
- * are removed before that attempt so they cannot combine with config into a
- * half-authored commit. Only a commit whose git error reports a missing
- * identity is retried with the driver identity; other commands and failures
- * are surfaced unchanged. Complete environment identities keep their
- * precedence.
+ * Commit and commit-tree first run with `user.useConfigOnly=true`: Git still
+ * uses a complete environment or configured identity, but refuses to invent
+ * the missing half of a partial one. A missing-identity error is retried with
+ * the driver identity; other commands and failures are surfaced unchanged.
+ * Incomplete environment pairs are removed before either attempt, while
+ * complete environment identities keep their precedence. EMAIL is removed on
+ * fallback for the same reason.
  */
 export async function gitWithDriverIdentity(
   exec: ExecFn,
@@ -95,14 +111,19 @@ export async function gitWithDriverIdentity(
       maxBuffer: opts.maxBuffer ?? 8 * 1024 * 1024,
       ...(env === undefined ? {} : { env }),
     });
-  if (!isCommit(argv)) return run(argv);
+  const commandIndex = commitCommand(argv);
+  if (commandIndex === undefined) return run(argv);
   const env = opts.env ?? process.env;
   const cleanEnv = withoutPartialIdentity(env);
-  const partial = hasPartialIdentity(env);
+  const fallbackEnv = { ...cleanEnv };
+  delete fallbackEnv[EMAIL_KEY];
   try {
-    return await run(argv, partial ? cleanEnv : opts.env);
+    return await run(
+      commitArgv(argv, commandIndex, false),
+      hasPartialIdentity(env) ? cleanEnv : opts.env,
+    );
   } catch (err) {
     if (!missingIdentity(err)) throw err;
-    return run([...DRIVER_COMMIT_IDENTITY, ...argv], cleanEnv);
+    return run(commitArgv(argv, commandIndex, true), fallbackEnv);
   }
 }
