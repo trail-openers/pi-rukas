@@ -385,8 +385,7 @@ export function classifyBaseRun(ran: unknown): BaseProbe {
   // selected no tests. A silent command is not itself such an answer.
   if (exitCode === undefined) return { status: "green" };
   // An explicitly stamped code 0 with no tier output still has no evidence of a test run.
-  if (silent && exitCode === 0)
-    return { status: "unknown", reason: NO_TESTS_SELECTED_REASON };
+  if (silent && exitCode === 0) return { status: "unknown", reason: NO_TESTS_SELECTED_REASON };
   if (looksLikeMissingDeps(out))
     return { status: "unknown", reason: "the base checkout failed for want of dependencies" };
   if (silent)
