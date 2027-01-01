@@ -144,7 +144,7 @@ export function assertWithinCycleIssues(
  * should catch the rejection and emit a `dispatch-failed-provider`
  * (or similar) event into the state file.
  */
-export async function dispatchCore(
+export function dispatchCore(
   pi: DispatchHost,
   spec: DispatchSpec,
   opts: WriteFenceOpt & {
@@ -203,7 +203,6 @@ export async function dispatchCore(
       killCause: "abort",
     });
   }
-  await assertDispatchRootCwd(stripped, { sessionRepoRoot });
   // #573 — derive the transcript path BEFORE dispatch so crash-resume can
   // locate the surviving session file. The driver calls beginDispatch with
   // this path; the spawn-side runId (from spec.runId or freshly minted) is
@@ -230,8 +229,11 @@ export async function dispatchCore(
     parentKey: opts.parentKey,
     deckLabel: opts.deck?.deckLabel ?? opts.deck?.label ?? label,
     onSlow,
-    work: (signal, hooks) =>
-      spawnSpecialist(stripped, {
+    work: async (signal, hooks) => {
+      // Keep startJob's synchronous deck registration; judge the cwd before
+      // spawning, without moving the job row behind an await.
+      await assertDispatchRootCwd(stripped, { sessionRepoRoot });
+      return spawnSpecialist(stripped, {
         sessionRepoRoot,
         signal: opts.signal ? AbortSignal.any([signal, opts.signal]) : signal,
         onProgress: hooks.onProgress,
@@ -258,7 +260,8 @@ export async function dispatchCore(
         processGroup: opts.processGroup,
         workCycleTrust: opts.workCycleTrust,
         writeFence: opts.writeFence,
-      }),
+      });
+    },
   });
   return handle.completion;
 }

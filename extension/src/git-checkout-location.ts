@@ -24,7 +24,6 @@ import {
   targetDirectory,
 } from "./git-config-target.ts";
 import type { GitCallFound } from "./git-config-write-classify.ts";
-import { isInside } from "./write-fence-path.ts";
 
 /** The four location answers, including the main/linked distinction. */
 export type CheckoutLocationAnswer = "main" | "linked" | "outside" | "unresolved";
@@ -162,12 +161,19 @@ export async function resolveCheckoutLocation(
   }
   const top = real(asked.toplevel);
   if (top === undefined) return unresolved("the repository git named could not be resolved");
-  const main = records[0];
-  if (main !== undefined && (top === main.path || isInside(top, main.path))) {
-    return { answer: "main", toplevel: top, branches, worktrees: records };
-  }
-  if (records.some((record) => top === record.path || isInside(top, record.path))) {
-    return { answer: "linked", toplevel: top, branches, worktrees: records };
+  // Match the repository toplevel, not a path prefix. A plain subdirectory of
+  // the main checkout resolves to the main toplevel; a separate clone nested
+  // below it (the proof reviewer's scratch layout) resolves to its own toplevel
+  // and is outside the protected checkout. Linked worktrees may themselves be
+  // nested below the main checkout, so their records must be matched too.
+  const matched = records.find((record) => top === record.path);
+  if (matched !== undefined) {
+    return {
+      answer: matched === records[0] ? "main" : "linked",
+      toplevel: top,
+      branches,
+      worktrees: records,
+    };
   }
   return { answer: "outside", toplevel: top, branches, worktrees: records };
 }

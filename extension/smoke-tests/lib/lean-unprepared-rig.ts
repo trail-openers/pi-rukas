@@ -122,6 +122,9 @@ export async function unpreparedRig(opts: {
     // marks come from this fixture and never from the session that happens to run the suite — otherwise
     // every caller-flag argv is refused with exit 40 on an agent host and green on a plain one.
     PI_ENSEMBLE_LEAN_RUN: undefined,
+    // These fixtures assert the default draft route, not an ambient driver's
+    // direct-landing override.
+    PI_ENSEMBLE_LEAN_DIRECT_LAND: undefined,
     PI_ENSEMBLE_ROLE: undefined,
     PI_ENSEMBLE_SUBAGENT_MODE: undefined,
     PI_ENSEMBLE_FORGE: opts.forge ?? "github",
