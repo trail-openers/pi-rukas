@@ -150,6 +150,9 @@ export interface DirectReviewFields {
   directSalvage?: string[];
   /** What a repair round is asked to fix: proven findings and their checks, or none for a red gate alone. */
   proofBlocking?: ProofBlocking[];
+  /** #3425: why the repair this review would have bought could not finish before the deadline, so the
+   *  review was the run's last. The handback states it beside the certificate's causes. */
+  directNoRepair?: string;
 }
 
 function shasEqualOf(shas: CertificateFacts["shas"]): boolean | null {

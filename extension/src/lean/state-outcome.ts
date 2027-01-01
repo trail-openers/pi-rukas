@@ -51,6 +51,8 @@ export const REPORTING_STATES: readonly LeanState[] = ["handback", "decline"];
  */
 export const PR_URL = /^https:\/\/\S+$/;
 export const PR_URL_MAX_CHARS = 500;
+/** The longest `directNoRepair` line the record keeps: the room's own sentence is well under it. */
+const NO_REPAIR_MAX = 500;
 
 /**
  * The one reader of that rule: `url` as validated text, or `undefined`. Both callers ask
@@ -135,6 +137,7 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   directFellCause: "direct",
   // The protected paths the `direct` step's own folds took back (#3269).
   directTakenBack: "direct",
+  directResumed: "direct",
   attempts: "direct",
   directMoved: "review",
   // The forge's answer after the mark; `review` is the only step that marks a PR ready.
@@ -149,6 +152,8 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   // the record as another step's claim.
   directSalvage: "review",
   proofBlocking: "review",
+  // #3425 — the review that decided no repair could finish in time is the only one that can say why.
+  directNoRepair: "review",
   // Which tier and which criterion a red gate failed on. The two steps that RUN the gate,
   // and no other: `handback` printing a tier nobody ran would send a host to a check this
   // run never made.
@@ -354,6 +359,10 @@ export function buildOutcome(oc: Record<string, unknown>, state?: LeanState): Ou
     ...directCertificateField(oc, state),
     ...directSalvageField(oc, state),
     ...proofBlockingField(oc),
+    ...(typeof oc.directNoRepair === "string" && oc.directNoRepair !== ""
+      ? { directNoRepair: oc.directNoRepair.slice(0, NO_REPAIR_MAX) }
+      : {}),
+    ...(oc.directResumed === true ? { directResumed: true } : {}),
     ...directMovedField(oc),
     ...prReadBackField(oc.prReadBack),
     ...directFellCauseField(oc),

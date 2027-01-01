@@ -15,10 +15,12 @@ import {
 } from "../src/lean-direct-repair.ts";
 import type { DirectStepDeps } from "../src/lean-direct-step.ts";
 import { defaultConfig } from "../src/lean/config.ts";
+import { handoffAllowanceMs } from "../src/lean/deadline.ts";
 import type { HandlerCtx } from "../src/lean/engine.ts";
 import { MAX_BUILD_ATTEMPTS, next } from "../src/lean/machine.ts";
 import type { PublishDeps } from "../src/lean/publish-deps.ts";
 import { pushLeaseTarget } from "../src/lean/publish-republish.ts";
+import { REVIEW_DEADLINE_RESERVE_MS } from "../src/lean/review-bound.ts";
 import { publishOutcome } from "../src/lean/publish.ts";
 import { foldLog } from "../src/lean/resume.ts";
 import { type PiSpec, renderPiSpec } from "../src/lean/spec.ts";
@@ -30,6 +32,7 @@ import {
   loadRun,
   saveRun,
 } from "../src/lean/state.ts";
+import { commandOf } from "./lib/argv-shell.ts";
 import { writeCloneMainlineRef } from "./lib/git-test-env.ts";
 import { put } from "./lib/lean-build-fixture.ts";
 import {
@@ -205,16 +208,27 @@ process.env[SWITCH] = "1";
   }
 }
 
-// A repair that breaks the project's fast tier gets one fix round before it is published.
-for (const fix of ["fixes it", "leaves it red", "dies"] as const) {
+// A repair that breaks the project's fast tier gets one fix round before it is published. With no time for
+// it (a five-minute tier, and 4.5 minutes left for the fix round's gate) the red stands.
+for (const fix of ["fixes it", "leaves it red", "dies", "has no time"] as const) {
   const { repoRoot, wt, delivered, ctx, deps } = repairRepo();
   try {
     const visit = directRepairVisit(ctx.steps, ctx.stepKey);
     assert(visit !== undefined);
     const loadConfig = deps.verifyDeps?.loadConfig;
     assert(loadConfig !== undefined && deps.verifyDeps !== undefined);
+    const late = fix === "has no time";
+    let clock = 1;
+    if (late) ctx.now = () => clock;
+    if (late)
+      ctx.run.deadlineMs = 1 + handoffAllowanceMs() + REVIEW_DEADLINE_RESERVE_MS + 14 * 60_000;
+    const exec = deps.verifyDeps.exec;
     deps.verifyDeps = {
       ...deps.verifyDeps,
+      exec: async (cmd, o) => {
+        if (late && clock === 1 && commandOf(cmd, o).includes("SLIP")) clock += 5 * 60_000;
+        return exec(cmd, o);
+      },
       loadConfig: async (root) => {
         const config = await loadConfig(root);
         return { ...config, verify: { ...config.verify, fast: "! grep -q SLIP src.ts" } };
@@ -231,18 +245,23 @@ for (const fix of ["fixes it", "leaves it red", "dies"] as const) {
     };
     const outcome = await runDirectRepair(ctx, deps, visit, { spec, body: "" });
     const head = git(wt, "rev-parse", "HEAD");
-    assert.equal(prompts.length, 2, `one repair and one fix round when the round ${fix}`);
-    assert.match(prompts[1] ?? "", /The project tier that is red/);
+    assert.equal(prompts.length, late ? 1 : 2, `one repair, and a fix round that ${fix}`);
+    assert.match(prompts[1] ?? "The project tier that is red", /The project tier that is red/);
+    assert.equal(
+      late,
+      /; no fix round: .* gate's 5 min$/.test(outcome.reason ?? ""),
+      outcome.reason,
+    );
     assert.equal(outcome.kind, "delivered");
     assert.equal(outcome.directHead, head);
     assert.equal(outcome.directVerify?.verifiedHead, head);
     assert.equal(outcome.directVerify?.verdict === "red", fix !== "fixes it");
     assert.equal(
       git(wt, "rev-list", "--count", `${delivered}..HEAD`),
-      fix === "dies" ? "1" : "2",
+      fix === "dies" || late ? "1" : "2",
       "the fix is a commit on top of the repair",
     );
-    console.log(`✓ a red repair gets one fix round, which ${fix}`);
+    console.log(`✓ a red repair and its fix round, which ${fix}`);
   } finally {
     rmSync(repoRoot, { recursive: true, force: true });
   }

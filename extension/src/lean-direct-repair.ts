@@ -11,6 +11,7 @@ import {
   projectProtected,
   protectedPromptBlock,
 } from "./lean-direct-prompt.ts";
+import { fixRoundOutOfTime, repairChildMs } from "./lean-direct-repair-room.ts";
 import { directWriteFence } from "./lean-direct-step.ts";
 import type { DirectStepDeps } from "./lean-direct-step.ts";
 import { buildDirectTakenBack } from "./lean-direct-taken-back.ts";
@@ -344,7 +345,14 @@ export async function runDirectRepair(
     deadlineMs === undefined ||
     deadlineMs - ctx.now() - directGateReserveMs(deadlineMs, ctx.now()) > 0;
   const wasCut = verify.wallCut === true || gateWasCut(verify.reason);
-  if (room && directGateFixSkip(verify, wasCut) === undefined) {
+  // Its gate starts after one more child like the repair's and must hold what the gate that just ran took;
+  // a fix round whose gate is cut delivers a head nobody could judge, so the red stands as it is.
+  const fixable = room && directGateFixSkip(verify, wasCut) === undefined;
+  const late = fixable
+    ? fixRoundOutOfTime(ctx, verify.legSeconds, repairChildMs(dispatches))
+    : undefined;
+  if (late !== undefined) traceWarn(`lean/direct: ${late}`);
+  if (fixable && late === undefined) {
     // The repair stands whatever becomes of this child; what it left on the tree is folded all the same.
     await child(
       directGateFixPrompt({
@@ -374,7 +382,7 @@ export async function runDirectRepair(
   }
   return {
     kind: "delivered",
-    reason: `direct proof repair delivered ${head.slice(0, 12)} — ${verify.verdict} on its own gate`,
+    reason: `direct proof repair delivered ${head.slice(0, 12)} — ${verify.verdict} on its own gate${late === undefined ? "" : `; ${late}`}`,
     directHead: head,
     directVerify: buildDirectVerify(verify),
     ...(earlier?.ticketReview === undefined ? {} : { ticketReview: earlier.ticketReview }),
