@@ -1,6 +1,7 @@
 /** Worktree ownership and fail-closed listing for the child deletion hook. */
 
 import { execFile } from "node:child_process";
+import { readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import {
@@ -122,13 +123,19 @@ function ownedBySpecificRoot(
   const repo = real(repoRoot);
   const worktrees = real(worktreesRoot(repoRoot));
   const resolved = real(target);
-  return roots.allowed.some((root) => {
+  const lexicalTarget = path.resolve(target);
+  return roots.allowed.some((root, index) => {
     const allowed = real(root);
+    const lexicalAllowed = path.resolve(roots.labels[index] ?? root);
     if (allowed === repo || allowed === worktrees) return false;
-    if (!isInside(resolved, allowed)) return false;
-    // An ancestor of a worktree is not ownership of that worktree. The declared
-    // root must be inside the tree being judged, not merely contain it.
-    return container === undefined || isInside(allowed, container);
+    if (!isInside(resolved, allowed) || !isInside(lexicalTarget, lexicalAllowed)) return false;
+    // An ancestor of a worktree is not ownership of that worktree. Compare each
+    // path in its own form; a lexical container and a real target are not interchangeable.
+    return (
+      container === undefined ||
+      (isInside(allowed, real(container)) &&
+        isInside(lexicalAllowed, path.resolve(container)))
+    );
   });
 }
 
@@ -179,6 +186,69 @@ function judgeRoots(abs: string, roots: DeletionRoots, token: string): DeletionH
   if (resolved === undefined) return { token, reason: UNRESOLVED_REASON };
   if (roots.allowed.some((allowed) => isInside(resolved, real(allowed)))) return undefined;
   return { token, reason: OUTSIDE_REASON };
+}
+
+/** Whether an unresolved declared root contains anything that could be a worktree. */
+function rootMayContainWorktree(root: string): boolean {
+  try {
+    if (hasWorktreeGitMarker(root)) return true;
+    return readdirSync(root).some((name) => {
+      try {
+        return statSync(path.join(root, name)).isDirectory();
+      } catch {
+        return true;
+      }
+    });
+  } catch {
+    return true;
+  }
+}
+
+/** An unresolved checkout cannot prove that an in-root directory is not a worktree. */
+function unresolvedWorktreeHit(target: string, roots: DeletionRoots): DeletionHit | undefined {
+  const absolute = path.resolve(target);
+  const resolved = real(target);
+  const root = roots.allowed.find(
+    (allowed) =>
+      isInside(resolved, real(allowed)) || isInside(absolute, path.resolve(allowed)),
+  );
+  if (root === undefined) return undefined;
+  const lexicalRoot = path.resolve(root);
+  const realRoot = real(root);
+  const hit = { token: DELETION_LOG_TOKEN, reason: WORKTREE_LIST_UNAVAILABLE_REASON };
+  if (absolute === lexicalRoot || resolved === realRoot)
+    return rootMayContainWorktree(root) ? hit : undefined;
+  const forms = [
+    [absolute, lexicalRoot],
+    [resolved, realRoot],
+  ] as const;
+  for (const [start, boundary] of forms) {
+    let current = start;
+    for (;;) {
+      if (hasWorktreeGitMarker(current)) return hit;
+      if (current === boundary) break;
+      const parent = path.dirname(current);
+      if (parent === current) break;
+      current = parent;
+    }
+  }
+  // A missing .git file leaves no marker to find. An existing directory below
+  // the declared root is therefore not safe to call an ordinary subdirectory
+  // when no registered-worktree listing can answer.
+  for (const [start, boundary] of forms) {
+    let current = start;
+    while (current !== boundary) {
+      try {
+        if (statSync(current).isDirectory()) return hit;
+      } catch {
+        // A missing target is not itself evidence of a registered worktree.
+      }
+      const parent = path.dirname(current);
+      if (parent === current) break;
+      current = parent;
+    }
+  }
+  return undefined;
 }
 
 function listedPaths(list: string): string[] {
@@ -258,6 +328,8 @@ async function judgeCommand(
       position.reason !== ""
         ? { token: position.token, reason: position.reason }
         : judgeRoots(absolute, roots, position.token);
+    if (repoRoot === undefined && hit === undefined)
+      hit = unresolvedWorktreeHit(absolute, roots) ?? hit;
     if (repoRoot !== undefined) {
       const protectedHit = protectedWorktreesHit(absolute, roots, repoRoot);
       if (protectedHit !== undefined) hit = { token: position.token, reason: protectedHit.reason };
@@ -275,9 +347,11 @@ async function judgeCommand(
       }
     }
     const verdict = hit === undefined ? "allowed" : "refused";
-    if (repoRoot !== undefined && isWorktreeDeletionTarget(absolute, repoRoot))
-      audits.set(`${repoRoot}\0${path.resolve(absolute)}\0${verdict}`, {
-        repoRoot,
+    const auditRepo =
+      repoRoot ?? worktreesRepoCandidate(absolute) ?? worktreesRepoCandidate(real(absolute));
+    if (auditRepo !== undefined && isWorktreeDeletionTarget(absolute, auditRepo))
+      audits.set(`${auditRepo}\0${path.resolve(absolute)}\0${verdict}`, {
+        repoRoot: auditRepo,
         target: path.resolve(absolute),
         verdict,
       });
@@ -319,6 +393,10 @@ export function firstDeletionOutside(
     const repoRoot = repoFor(absolute, roots, context);
     if (position.reason !== "") return { token: position.token, reason: position.reason };
     const hit = judgeRoots(absolute, roots, position.token);
+    if (repoRoot === undefined && hit === undefined) {
+      const unresolved = unresolvedWorktreeHit(absolute, roots);
+      if (unresolved !== undefined) return unresolved;
+    }
     if (repoRoot !== undefined) {
       const protectedHit = protectedWorktreesHit(absolute, roots, repoRoot);
       if (protectedHit !== undefined) return { token: position.token, reason: protectedHit.reason };

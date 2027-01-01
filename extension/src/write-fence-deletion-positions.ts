@@ -50,6 +50,7 @@ import { findRemovals, removesMatches } from "./write-fence-deletion-find.ts";
 import { gitCleanTrees } from "./write-fence-deletion-git-clean.ts";
 import { gitWorktreeRemovals } from "./write-fence-deletion-git.ts";
 import { interpreterDeletions, isInterpreter } from "./write-fence-deletion-interpreter.ts";
+import { aliasBodies, throughCreatedLink } from "./write-fence-deletion-shell.ts";
 import {
   DELETION_LOG_TOKEN,
   DYNAMIC_TARGET_REASON,
@@ -395,6 +396,7 @@ function owned(name: string): boolean {
     isRemover(name) ||
     name === "find" ||
     name === "git" ||
+    name === "alias" ||
     SHELL_COMMANDS.has(name) ||
     isInterpreter(name)
   );
@@ -456,8 +458,14 @@ export function deletePositions(
     if ("reason" in interp)
       hits.push({ token: DELETION_LOG_TOKEN, reason: interp.reason, path: cmd.dir });
     else for (const d of interp) hits.push({ token: DELETION_LOG_TOKEN, reason: "", path: d.path });
+    for (const body of cmd.name === "alias" ? aliasBodies(cmd.args) : []) {
+      if (body.dyn)
+        hits.push({ token: DELETION_LOG_TOKEN, reason: DYNAMIC_BODY_REASON, path: cmd.dir });
+      else hits.push(...deletePositions(body.text, cmd.dir, processEnv));
+    }
   }
-  for (const t of bashWriteTargets(command, cwd)) {
+  const writeTargets = bashWriteTargets(command, cwd);
+  for (const t of writeTargets) {
     if (t.opaque === undefined) continue;
     if (!ownedCommands.some((c) => c.dir === t.cwd && !SHELL_COMMANDS.has(c.name))) continue;
     hits.push({
@@ -466,6 +474,10 @@ export function deletePositions(
       path: absolutise(t.path, t.cwd),
     });
   }
+  const links = writeTargets.flatMap((target) => target.throughLinks);
+  for (const hit of hits)
+    if (hit.reason === "" && throughCreatedLink(hit.path, links))
+      hit.reason = "a symbolic link created earlier in this command redirects the deletion";
   return hits;
 }
 

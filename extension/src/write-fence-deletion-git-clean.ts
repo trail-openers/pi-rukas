@@ -128,7 +128,10 @@ export function gitCleanTrees(args: Word[], env: Record<string, Word> = {}): Wor
   if (workTree?.text === "")
     return [{ text: "", dyn: false, refusal: "the clean work tree is unresolved" }];
   const base = workTree === undefined ? cwd : join(cwd, workTree);
-  const targets = [...operands(rest), base ?? { text: ".", dyn: false }];
+  const targets = [
+    ...operands(rest).map((word) => join(cwd, word)),
+    base ?? { text: ".", dyn: false },
+  ];
   if (ambiguous)
     return targets.map((word) => ({
       ...word,
