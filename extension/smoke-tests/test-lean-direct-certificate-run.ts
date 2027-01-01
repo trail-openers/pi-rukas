@@ -11,20 +11,21 @@
 
 import { defaultConfig } from "../src/lean/config.ts";
 import type { HandlerCtx } from "../src/lean/engine.ts";
+import { MAX_BUILD_ATTEMPTS } from "../src/lean/machine.ts";
+import {
+  A,
+  DONE,
+  G,
+  certOf,
+  gated,
+  issue,
+  row,
+  run,
+} from "./lib/lean-direct-certificate-run-rig.ts";
 import { A_FINDING, G_FINDING, N_FINDING } from "./lib/lean-direct-proof-fix-fixture.ts";
 import { NEW_BEHAVIOUR_CHECK, reviewer } from "./lib/lean-direct-proof-fixture.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import { cleanupRoots, git } from "./lib/lean-review-fixtures.ts";
-import {
-  DONE,
-  A,
-  G,
-  issue,
-  gated,
-  run,
-  certOf,
-  row,
-} from "./lib/lean-direct-certificate-run-rig.ts";
 
 const { assert, failures } = makeAssert();
 const N = { "proof-checks/n.sh": NEW_BEHAVIOUR_CHECK };
@@ -54,11 +55,11 @@ await row(
   "finding-remaining",
   (d) => d.review.blocking === 1 && d.review.unproven === 0,
 );
-/** The review after the second repair: the run has no build round left. */
+/** The review after the last repair: the run has no build round left. */
 const lastReview = {
   onCtx: (ctx: HandlerCtx) => {
     gated({})(ctx);
-    ctx.run.counters.buildAttempts = 3;
+    ctx.run.counters.buildAttempts = MAX_BUILD_ATTEMPTS;
   },
 };
 await row(
