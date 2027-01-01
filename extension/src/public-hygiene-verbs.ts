@@ -67,19 +67,22 @@ const API_WRITE_METHODS = new Set(["POST", "PATCH", "PUT"]);
  * `publishArgv` — the one place that rule lives.
  */
 export function ghPublishNoun(argv: string[]): string | undefined {
-  const i = commandPrefixLength(argv);
   // The program word is path-stripped (`/usr/local/bin/gh` IS `gh`) so a
   // path-prefixed gh is SCANNED rather than falling to the backstop unreadable.
   if (commandWord(argv) !== "gh") return undefined;
-  let k = i + 1;
-  // `oo`/`KEY=value` are a runner prefix and already skipped above, so they can
-  // never be consumed as a gh flag here.
-  while (k < argv.length && (argv[k] ?? "").startsWith("-")) {
-    k += ["-R", "--repo"].includes(argv[k] ?? "") ? 2 : 1;
-  }
+  const k = ghSubcommandIndex(argv);
   const noun = argv[k] ?? "";
   const verb = argv[k + 1] ?? "";
   return GH_PUBLISH_VERBS[noun]?.has(verb) ? noun : undefined;
+}
+
+/** The first word after gh's global flags, including the operand of -R/--repo. */
+function ghSubcommandIndex(argv: readonly string[]): number {
+  let k = commandPrefixLength(argv) + 1;
+  while (k < argv.length && (argv[k] ?? "").startsWith("-")) {
+    k += ["-R", "--repo"].includes(argv[k] ?? "") ? 2 : 1;
+  }
+  return k;
 }
 
 /**
@@ -174,7 +177,9 @@ export function scanGhPublish(argv: string[], cwd: string, scan: PublishScan): v
   // by both would read a PATH as prose and never open the file. The pair for
   // this (noun, verb) is built ONCE at module load in `public-hygiene-gh-flags.ts`
   // rather than filtered from the source sets on every publish.
-  const verb = argv[commandPrefixLength(argv) + 2] ?? "";
+  const verb = probeWriteGuardEnabled()
+    ? (argv[ghSubcommandIndex(argv) + 1] ?? "")
+    : (argv[commandPrefixLength(argv) + 2] ?? "");
   // The pair the reader asked for. A MISSING pair is the fail-closed case, not a
   // pass with empty tables: a `gh <noun> <verb>` the verb set admits but no table
   // covers would otherwise collect no text, name no surface, and sail through the
@@ -286,9 +291,9 @@ function flagValueOf(
 
 /** `gh api` writing to a public path: the field values are the published text. */
 export function scanGhApi(argv: string[], cwd: string, scan: PublishScan): void {
-  const i = commandPrefixLength(argv);
-  if (commandWord(argv) !== "gh" || argv[i + 1] !== "api") return;
-  const rest = argv.slice(i + 2);
+  const i = probeWriteGuardEnabled() ? ghSubcommandIndex(argv) : commandPrefixLength(argv) + 1;
+  if (commandWord(argv) !== "gh" || argv[i] !== "api") return;
+  const rest = argv.slice(i + 1);
   let method: string | undefined;
   let endpoint = "";
   let fields = 0;

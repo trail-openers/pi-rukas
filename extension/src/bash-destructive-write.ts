@@ -19,6 +19,7 @@
  */
 
 import path from "node:path";
+import { readDollarQuote } from "./bash-ansi-c.ts";
 import { redirectWordParts } from "./bash-redirects.ts";
 
 /**
@@ -122,8 +123,13 @@ const SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh"]);
  * closing `)` or backtick restores the quoting the substitution interrupted,
  * inside double quotes too, because a substitution there still runs. The
  * optional redirect-preserving pass retains quote provenance for push readers.
+ * `decodeDollarQuotes` is the publish reader's opt-in for dollar-quote bytes.
  */
-export function simpleCommands(src: string, preserveRedirectQuotes = false): string[][] {
+export function simpleCommands(
+  src: string,
+  preserveRedirectQuotes = false,
+  decodeDollarQuotes = false,
+): string[][] {
   const cmds: string[][] = [];
   let words: string[] = [];
   let word = "";
@@ -169,6 +175,16 @@ export function simpleCommands(src: string, preserveRedirectQuotes = false): str
     if (ch === "`" && top?.closer === "`") {
       endCmd();
       quote = subst.pop()?.restore ?? null;
+      continue;
+    }
+    const quoted =
+      decodeDollarQuotes && quote === null && ch === "$" ? readDollarQuote(src, i) : undefined;
+    if (quoted?.kind === "locale") continue;
+    if (quoted !== undefined) {
+      inWord = true;
+      if (preserveRedirectQuotes) quoteCount++;
+      for (let j = 0; j < quoted.text.length; j++) append(quoted.text[j] ?? "", true);
+      i = quoted.end;
       continue;
     }
     if ((ch === "$" && src[i + 1] === "(") || ch === "`") {
