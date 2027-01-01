@@ -33,6 +33,12 @@ interface Case {
   /** A failed check of another app, which no workflow run owns. */
   foreign?: boolean;
   refuse?: "list" | "rerun";
+  /** This call is cut off once by the network, then answers. */
+  away?: "list" | "rerun";
+  /** After a rerun, GitHub goes on showing the first attempt for this long. */
+  stale?: number;
+  /** Another workflow run of the head goes on for this long. */
+  other?: number;
   minutes?: number;
   deadlineMs?: number;
 }
@@ -45,30 +51,45 @@ async function poll(c: Case) {
   const reruns: string[] = [];
   const lists: string[] = [];
   const over = () => clock - startedAt >= takes;
+  const shown = () => (attempt > 1 && clock - startedAt < (c.stale ?? 0) ? attempt - 1 : attempt);
+  const ended = () => shown() !== attempt || over();
+  let away: string | undefined = c.away;
+  const cut = (what: string) => {
+    if (away !== what) return;
+    away = undefined;
+    const stderr = "error connecting to api.github.com\ncheck your internet connection\n";
+    throw Object.assign(new Error(stderr), { code: 1, stdout: "", stderr });
+  };
   const deps = {
     exec: async (cmd: string) => {
       const reply = (v: unknown) => ({ stdout: JSON.stringify(v) });
       if (cmd.startsWith("gh pr view "))
         return reply({ state: "OPEN", mergeStateStatus: "CLEAN", headRefOid: HEAD, baseRefName: "main" });
       if (cmd.startsWith("gh pr checks ")) {
-        const bucket = c.attempts[attempt - 1];
+        const bucket = c.attempts[shown() - 1];
         return reply([
-          { name: "ci", bucket: bucket === "pass" && !over() ? "pending" : bucket },
+          { name: "ci", bucket: bucket === "pass" && !ended() ? "pending" : bucket },
           ...(c.foreign ? [{ name: "other", bucket: "fail" }] : []),
         ]);
       }
       const no = (what: string) => Object.assign(new Error(what), { code: 1, stdout: "", stderr: what });
       if (cmd.startsWith("gh run list ")) {
         lists.push(cmd);
+        cut("list");
         if (c.refuse === "list") throw no("HTTP 403");
-        const conclusion = c.attempts[attempt - 1] === "fail" ? "failure" : "success";
-        return reply([
-          { databaseId: 5, attempt, status: over() ? "completed" : "in_progress", conclusion: over() ? conclusion : "" },
-          { databaseId: 6, attempt: 1, status: "completed", conclusion: "success" },
-        ]);
+        const conclusion = c.attempts[shown() - 1] === "fail" ? "failure" : "success";
+        const row = (databaseId: number, n: number, done: boolean, end: string) => ({
+          databaseId,
+          attempt: n,
+          status: done ? "completed" : "in_progress",
+          conclusion: done ? end : "",
+        });
+        return reply([row(5, shown(), ended(), conclusion), row(6, 1, clock >= (c.other ?? 0), "success")]);
       }
+      cut("rerun");
       reruns.push(cmd);
       if (c.refuse === "rerun") throw no("HTTP 403");
+      if (attempt > 1) throw no("run 5 cannot be rerun; This workflow is already running");
       attempt += 1;
       startedAt = clock;
       return { stdout: "" };
@@ -108,6 +129,18 @@ const RED = "checks not passing: ci";
 for (const refuse of ["list", "rerun"] as const) {
   const r = await poll({ attempts: ["fail", "pass"], refuse });
   assert(r.said === RED && r.waited === 0, `a refused ${refuse} leaves the red (${r.said})`);
+}
+for (const away of ["list", "rerun"] as const) {
+  const r = await poll({ attempts: ["fail", "pass"], away });
+  assert(r.said === undefined && r.reruns.length === 1, `a ${away} the network cut off is asked again (${r.said})`);
+}
+{
+  const r = await poll({ attempts: ["fail", "pass"], stale: 3 * POLL });
+  assert(r.said === undefined && r.reruns.length === 1, `a list that lags is not a repeat (${r.said}; ${String(r.reruns.length)})`);
+}
+{
+  const r = await poll({ attempts: ["fail", "pass"], other: 90 * POLL });
+  assert(r.said === undefined && r.waited === POLL, `another workflow run still going delays nothing (${r.said}; ${String(r.waited)} ms)`);
 }
 {
   const r = await poll({ attempts: ["skipping"] });

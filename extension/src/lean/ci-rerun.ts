@@ -5,8 +5,9 @@
  * that starts over asks for no third attempt.
  */
 import { shq } from "../forge-commands.ts";
+import { ghAnswered } from "../gh-failure.ts";
 
-/** Runs beyond one page are not seen, and a red among them stands. */
+/** A failed run beyond one page is not seen, so its red stands. */
 const RUNS_PAGE = 100;
 
 interface WorkflowRun {
@@ -17,13 +18,16 @@ interface WorkflowRun {
 }
 
 /**
- * Is another poll worth its wait for a head with a red check? Yes while a workflow run of that head is still
- * going, and after this call ran a failed one again. No, so the red stands, when every failure is a repeat,
- * when no workflow run owns it, and when `gh` refuses.
+ * Is another poll worth its wait for a head with a red check? Yes while a workflow run of that head is going,
+ * after a failed one was run again, and when GitHub could not be reached. No, so the red stands, when every
+ * failure is a repeat, when no workflow run owns it, and when GitHub refuses.
+ *
+ * `asked` holds the runs this step ran again: the list may show a first attempt for a while after that.
  */
 export async function redMayChange(
   gh: (cmd: string) => Promise<string>,
   head: string,
+  asked: Set<unknown>,
 ): Promise<boolean> {
   try {
     const runs = JSON.parse(
@@ -31,17 +35,21 @@ export async function redMayChange(
         `gh run list --commit ${shq(head)} --limit ${String(RUNS_PAGE)} --json databaseId,attempt,status,conclusion`,
       ),
     ) as WorkflowRun[];
-    // GitHub runs failed jobs again only after the whole run has ended.
-    if (runs.some((run) => run.status !== "completed")) return true;
     const once = runs.filter(
       (run) =>
+        run.status === "completed" &&
         run.attempt === 1 &&
         Number.isSafeInteger(run.databaseId) &&
         (run.conclusion === "failure" || run.conclusion === "timed_out"),
     );
-    for (const run of once) await gh(`gh run rerun ${String(run.databaseId)} --failed`);
-    return once.length > 0;
-  } catch {
-    return false;
+    for (const { databaseId } of once) {
+      if (asked.has(databaseId)) continue;
+      await gh(`gh run rerun ${String(databaseId)} --failed`);
+      asked.add(databaseId);
+    }
+    return once.length > 0 || runs.some((run) => run.status !== "completed");
+  } catch (err) {
+    const { cause } = err as { cause?: unknown };
+    return cause !== undefined && !ghAnswered(cause);
   }
 }

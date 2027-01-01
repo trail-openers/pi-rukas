@@ -391,6 +391,7 @@ export async function checksRedReason(
 ): Promise<string | undefined> {
   const start = deps.now();
   const waitMs = deps.waitTimeoutMs ?? ciMinutes * 60_000;
+  const asked = new Set<unknown>();
   let failures = 0;
   let failingSince = start;
   /** Wait to ask again after a failed read, or throw when this was the last time. */
@@ -432,7 +433,7 @@ export async function checksRedReason(
         deps.now() - start + CI_POLL_MS < waitMs &&
         !deadlineStopsSteps(ctx.run.deadlineMs, ctx.now() + CI_POLL_MS, "ci");
       const gh = (cmd: string) => cli(deps, repoRoot, cmd, "could not run the failed checks again");
-      if (gitlab || failed.length === 0 || !timeLeft || !(await redMayChange(gh, verified)))
+      if (gitlab || failed.length === 0 || !timeLeft || !(await redMayChange(gh, verified, asked)))
         return `checks not passing: ${red.join(", ")}`;
       await deps.sleep(CI_POLL_MS);
       continue;
