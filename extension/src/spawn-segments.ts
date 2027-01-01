@@ -54,11 +54,11 @@
  *     stopped the fold before the call was kept — is DROPPED: `toolResults` is a
  *     subset of what `toolUses` lists, so no reader joins a row to a call it cannot
  *     see.
- *   - **not the text.** `DispatchResult.text` stays the FINAL segment's text, so a
+ *   - **not the verdict text.** `DispatchResult.text` stays the FINAL segment's text, so a
  *     reader that judges a verdict out of it (the lens retry loop, the adversarial
  *     gate) never starts reading a line the retry superseded as the child's answer.
- *     The calls cover the whole dispatch; the answer is the last thing the child
- *     said.
+ *     A reviewer seat can separately retain assistant text in `salvageText` for a
+ *     bound-end salvage; ordinary children do not pay that memory cost.
  *   - **not the counts.** `turns`, usage and `observedToolCalls` come from what the
  *     pump watched go past, live, and `reconcileObservedCounts` keeps that seam.
  *
@@ -170,13 +170,14 @@ export interface DispatchCallSet {
 }
 
 /** The per-spawn accumulator of `collapseEvents`' inputs — the one shape
- * `spawn.ts` holds for the collapse, so its pump hands it every `agent_end`. */
+ * `spawn.ts` holds for the collapse. Its pump hands it assistant turns and agent ends;
+ * assistant text retention is enabled only for reviewer seats. */
 export interface DispatchSegments {
-  /** Fold one parsed `agent_end` into the dispatch. Idempotent per event: pi re-emits
-   * an assistant turn on a retry, and the fold recognises it as the same call. Never
-   * throws — a malformed line is an event with nothing in it, not a failed dispatch,
-   * and the pump that calls it traces and continues. Returns nothing: the pump keeps
-   * the segment it parsed in its own slot and needs no copy back. */
+  /** Fold one parsed assistant `message_end` or `agent_end` into the dispatch. Assistant turns
+   * contribute their text to the salvage accumulator; agent ends contribute calls. Idempotent per
+   * event: pi re-emits an assistant turn on a retry, and the call fold recognises the same call.
+   * Never throws — a malformed line is an event with nothing in it, not a failed dispatch, and the
+   * pump that calls it traces and continues. */
   observe: (event: PiJsonEvent) => void;
   /** The last `agent_end` pi emitted that was not a retry boundary — the source
    * of the final text, the stop reason and the usage the collapse reads. */
@@ -185,6 +186,8 @@ export interface DispatchSegments {
   calls: () => DispatchCallSet;
   /** How many `agent_end` events were folded in; 0 means no replay at all. */
   observed: () => number;
+  /** Every assistant text block seen, for bound-end salvage after a no-replay kill. */
+  salvageText?: () => string;
 }
 
 /**
@@ -213,6 +216,8 @@ export function collapseDispatch(
     exitCode,
     stderr,
   );
+  const salvageText = segments.salvageText?.() ?? "";
+  if (salvageText !== "") result.salvageText = salvageText;
   if (segments.observed() === 0) return result;
   const { toolUses, toolResults, truncated } = segments.calls();
   result.toolUses = toolUses;
@@ -228,6 +233,7 @@ export function collapseDispatch(
 
 /**
  * Accumulates a dispatch's `agent_end` segments into the inputs of one collapse.
+ * Reviewer seats also retain assistant text for salvage; other children do not.
  * One instance per spawn, owned by `spawn.ts` and fed from its stdout pump; it
  * dies with the child, so a segment cannot leak across dispatches.
  *
@@ -237,7 +243,7 @@ export function collapseDispatch(
  * dispatch at every retry boundary, which is quadratic in the child's stream and
  * retains the child's entire argument text for a result whose job is to list calls.
  */
-export function createDispatchSegments(): DispatchSegments {
+export function createDispatchSegments(retainAssistantText = false): DispatchSegments {
   /** The listed calls, in first-seen order. A call pi re-emits is not listed twice. */
   const kept: PiContentBlock[] = [];
   /** `callIdentity` → the index in `kept` of the call carrying that identity. */
@@ -251,6 +257,7 @@ export function createDispatchSegments(): DispatchSegments {
   let truncated = false;
   let final: PiJsonEvent | null = null;
   let count = 0;
+  const assistantParts: string[] = [];
 
   /** The one place a retention budget is decided: keep what fits, stop at a cap,
    * never evict, and say so once. */
@@ -310,6 +317,17 @@ export function createDispatchSegments(): DispatchSegments {
 
   return {
     observe(event: PiJsonEvent): void {
+      if (event.type !== "agent_end" && event.type !== "message_end") return;
+      if (event.type === "message_end" && event.message?.role === "assistant") {
+        if (retainAssistantText) {
+          for (const block of event.message.content ?? []) {
+            if (block.type === "text" && typeof block.text === "string")
+              assistantParts.push(block.text);
+          }
+        }
+        return;
+      }
+      if (event.type !== "agent_end") return;
       count += 1;
       // A malformed `agent_end` — a Pi older or newer than the shape this file knows —
       // is an event with nothing in it. Nothing here may throw: the fold is an
@@ -360,6 +378,7 @@ export function createDispatchSegments(): DispatchSegments {
     /** How many `agent_end` events were folded in. A dispatch with none has no
      * replay to correct, and the collapse keeps its fallback answer. */
     observed: () => count,
+    salvageText: () => assistantParts.filter((part) => part.trim()).join("\n\n"),
     calls: (): DispatchCallSet => {
       // The nested (`codemode`) reporter rows: Pi records them on the parent's
       // `toolResult` message and not as an assistant block, so the fold above cannot

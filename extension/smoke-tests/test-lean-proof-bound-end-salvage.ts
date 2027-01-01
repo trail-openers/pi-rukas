@@ -6,15 +6,15 @@
  * the flag's own rows.
  *
  * The arm reads the ended child's WHOLE accumulated reply, and a wanderer the bound ends can hold
- * hundreds of finding-shaped lines and the same number of check files. So the salvage is bounded
- * the way the run path bounds itself — the cap on what it keeps, the remainder COUNTED rather than
- * dropped, and a disclosure with a length — and a bound end that also moved the reviewed ref is
- * reported as the moved ref, which the step's failure guard cannot see either.
+ * hundreds of finding-shaped lines and the same number of check files. Every finding stays in the
+ * record and handback; only check probes/reads use the execution cap, and the reason's disclosure
+ * has a length. A bound end that also moved the reviewed ref is reported as the moved ref, which
+ * the step's failure guard cannot see either.
  *
- * Rows: (S7) a reply filing more finding-shaped lines and more check files than the cap keeps at
- * most `PROOF_MAX_FINDINGS` of each, while `findings`/`proven`/`unproven` still count EVERY shaped
- * line; the reason's disclosure is a fixed number of rows plus one `+K more` clause and a bounded
- * length; the record and the `trackedAt`/`readChecks` probes see the cap too. (S9) a bound end whose
+ * Rows: (S7) a reply filing more finding-shaped lines and more check files than the execution cap
+ * keeps EVERY finding in the record and handback, while only `PROOF_MAX_FINDINGS` check files are
+ * probed or read; `findings`/`proven`/`unproven` still count EVERY shaped line and the reason's
+ * disclosure remains bounded. (S9) a bound end whose
  * reviewed ref MOVED is the moved-ref incomplete, never a plain bound end. (S8) the "steered once,
  * then ended" clause belongs to the REPEAT bound alone — the only bound whose escalation steers —
  * and an `inactivity` or `token-budget` end carries its own `key=value` tokens without it.
@@ -32,6 +32,9 @@ import { put } from "./lib/lean-build-fixture.ts";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { REPEAT_BOUND_NAME } from "../src/review-repeat-detector.ts";
+import { directReviewCause } from "../src/lean-direct-review-switch.ts";
+import { buildOutcome } from "../src/lean/state-outcome.ts";
+import type { Step } from "../src/lean/state.ts";
 import {
   BOUND_END_DISCLOSURE_ROWS,
   BOUND_END_DISCLOSURE_STATED_ROWS,
@@ -104,6 +107,10 @@ const { assert, failures } = makeAssert();
     r.outcome?.proven === 0 && r.outcome?.unproven === N,
     `(S7) the remainder is counted, not dropped (${String(r.outcome?.proven)}/${String(r.outcome?.unproven)})`,
   );
+  assert(
+    r.outcome?.directCertificate?.review.unproven === PROOF_MAX_FINDINGS,
+    `(S7) the execution cap still governs certificate verdicts (${String(r.outcome?.directCertificate?.review.unproven)})`,
+  );
   // The KEPT rows specifically — the run path's own `disclosure()` also lists the findings, with a
   // different why, and is bounded by DISCLOSURE_MAX on its own.
   const kept = (reason.match(/unproven \(ended by the repeat bound\)/g) ?? []).length;
@@ -123,7 +130,7 @@ const { assert, failures } = makeAssert();
     /proof-checks\/c0\.sh/.test(reason),
     "(S7) the most serious kept finding is disclosed (CRITICAL first, never skipped by the cap)",
   );
-  // The durable record is written from what the arm KEPT, so the cap is observable there too.
+  // The durable record and the handback retain every finding; only check execution is capped.
   const stateDir = path.join(r.repoRoot, ".pi", "lean-state");
   const records = (existsSync(stateDir) ? readdirSync(stateDir) : [])
     .filter((n) => /^7-proof-.*\.jsonl$/.test(n))
@@ -131,8 +138,39 @@ const { assert, failures } = makeAssert();
     .join("");
   const recordChecks = (records.match(/"kind":"finding"/g) ?? []).length;
   assert(
-    recordChecks === PROOF_MAX_FINDINGS,
-    `(S7) the record holds exactly the cap of kept findings (${String(recordChecks)})`,
+    recordChecks === N,
+    `(S7) the record holds every filed finding, not just the execution cap (${String(recordChecks)} of ${String(N)})`,
+  );
+  assert(
+    (r.outcome?.directSalvage ?? []).length === N &&
+      (r.outcome?.directSalvage ?? []).some((row) => row.includes("claim number 8")),
+    `(S7) the handback rows include the finding past the execution cap (${JSON.stringify(r.outcome?.directSalvage)})`,
+  );
+  const cause = directReviewCause(
+    [
+      {
+        key: "7:direct:0",
+        state: "direct",
+        startedAt: 1,
+        outcome: { kind: "delivered", directHead: r.head },
+      },
+      {
+        key: "7:review:0",
+        state: "review",
+        startedAt: 2,
+        outcome: r.outcome ?? { kind: "error", message: r.threw?.message ?? "missing" },
+      },
+    ] as Step[],
+    r.head,
+  );
+  assert(
+    (cause ?? "").includes("claim number 8"),
+    `(S7) the handback names the finding past the cap (${cause?.slice(-300)})`,
+  );
+  const reloaded = buildOutcome(JSON.parse(JSON.stringify(r.outcome)), "review");
+  assert(
+    reloaded.directSalvage?.length === N,
+    `(S7) the durable outcome reload retains every finding (${String(reloaded.directSalvage?.length)} of ${String(N)})`,
   );
   assert(
     catFile === PROOF_MAX_FINDINGS * 2,
@@ -155,14 +193,14 @@ const { assert, failures } = makeAssert();
     asked.length === PROOF_MAX_FINDINGS,
     `(S7) and the read landed on exactly the cap of check files (${String(asked.length)})`,
   );
-  // The findings past the cap are named by NO `cat-file` probe, so their check files were never
-  // asked about and never laid — `readChecks` can only be handed checks the arm looked up first.
-  const unasked = Array.from({ length: N }, (_, i) => `proof-checks/c${String(i)}.sh`).filter(
-    (c) => !records.includes(`"${c}"`),
+  // Every finding is recorded, but the findings past the execution cap are named by NO `cat-file`
+  // probe and their check files are never laid. Recording evidence is not permission to run it.
+  const unlaid = Array.from({ length: N }, (_, i) => `proof-checks/c${String(i)}.sh`).filter(
+    (c) => !asked.includes(c),
   );
   assert(
-    unasked.length === N - PROOF_MAX_FINDINGS,
-    `(S7) the findings past the cap are counted but never read or recorded (${String(unasked.length)} of ${String(N - PROOF_MAX_FINDINGS)})`,
+    unlaid.length === N - PROOF_MAX_FINDINGS,
+    `(S7) only the execution cap of check files is read (${String(unlaid.length)} left unread)`,
   );
 }
 

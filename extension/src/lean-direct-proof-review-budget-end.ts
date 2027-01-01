@@ -107,7 +107,7 @@ export function budgetStoppedOutcome(
   ctx: BudgetStopCtx,
   arms: { state: ProofReviewState; incomplete: (why: string) => Outcome },
   facts: ProofFacts,
-  kept: { judged: Judged[]; laidPaths: readonly string[] },
+  kept: BoundEndKept,
 ): Outcome {
   const lever = endedByLever(ctx.result, ctx.fired);
   const judged = rewordNotRun(kept.judged, lever);
@@ -117,7 +117,16 @@ export function budgetStoppedOutcome(
     why: `ended at the ${lever} before its check ran`,
   };
   facts.judged = judged;
-  return arms.incomplete(
-    `${ctx.firedReason}${unverifiedChecksClause(kept.laidPaths)}${boundEndDisclosure(judged, lever)}`,
+  return withBoundEndSalvage(
+    arms.incomplete(
+      `${ctx.firedReason}${unverifiedChecksClause(kept.laidPaths)}${boundEndDisclosure(judged, lever)}`,
+    ),
+    kept,
   );
+}
+
+/** Keep the stopped review's finding rows on its outcome for the handback, without changing the
+ *  incomplete verdict or the check-execution cap. */
+export function withBoundEndSalvage(outcome: Outcome, kept: BoundEndKept): Outcome {
+  return kept.rows.length === 0 ? outcome : { ...outcome, directSalvage: kept.rows };
 }

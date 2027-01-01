@@ -2,7 +2,6 @@ import { directGreenOf } from "./lean-certified-head.ts";
 import { leanDirectCertifyEnabled } from "./lean-direct-certify-switch.ts";
 import type { DirectMoved } from "./lean-direct-fields.ts";
 import { leanDirectLandEnabled } from "./lean-direct-land-switch.ts";
-import { BOUND_END_DISCLOSURE_ROWS } from "./lean-direct-proof-review-bound-end.ts";
 import { prReadBackReady } from "./lean-pr-read-back.ts";
 import { ticketReviewDisclosure } from "./lean-ticket-review.ts";
 import { type Step, newestDecided } from "./lean/state.ts";
@@ -111,25 +110,24 @@ export function directReviewCause(steps: readonly Step[], onOrigin?: string): st
   const ticket = newestDecided([...steps], "direct")?.outcome?.ticketReview;
   const ticketNote = ticket === undefined ? "" : ticketReviewDisclosure(ticket);
   const ticketSuffix = ticketNote === "" ? "" : `; ${ticketNote}`;
-  // #2996: a review the bound ended mid-work is `done`, and it names on its own record the findings
-  // the reviewer had reached — `directSalvage`, which nothing but the cut arm writes. The handback
-  // says which bound, how many turns it ran, and lists them; the clipped `said=` clause is the
-  // child's last message, never the vehicle for the findings it filed. A `done` that carries no rows
-  // is not a bound cut, and keeps the ordinary done sentence below.
-  const rows = kind === "done" ? (review?.outcome?.directSalvage ?? []) : [];
-  // The rows are the step's own, clipped per row by the salvage module when it built them; this
-  // reader caps the COUNT and says what fell off, which is the only thing it may decide.
+  // #2996: a stopped review names on its own record the findings the reviewer had reached —
+  // `directSalvage`. The handback lists every row; the clipped `said=` clause is the child's last
+  // message, never the vehicle for the findings it filed. A `done` that carries no rows is not a
+  // bound cut, and keeps the ordinary done sentence below.
+  const rows = review?.outcome?.directSalvage ?? [];
+  // The rows are the step's own, clipped per row by the salvage module when it built them. This
+  // reader preserves every row: a count or a `+K more` clause would hide a filed finding.
   if (rows.length > 0) {
     const bound = BOUND_CUT.exec(reason)?.[1];
     // The bound is named by the arm that wrote the rows, so a `done` whose reason does not read as a
     // bound cut is not one — no sentence about a bound the step never recorded.
     if (bound !== undefined) {
       const turns = /\bturns=(\d+)/.exec(reason)?.[1] ?? "0";
-      const shown = rows.slice(0, BOUND_END_DISCLOSURE_ROWS);
-      const dropped = rows.length - shown.length;
-      const list =
-        dropped > 0 ? `${shown.join("; ")} / +${String(dropped)} more` : shown.join("; ");
-      return `review ended at its ${bound} bound after ${turns} turns with ${String(rows.length)} salvaged finding${rows.length === 1 ? "" : "s"}: ${list}${ticketSuffix}; the head stays a draft because ${directUnverifiedReason(steps, onOrigin)}`;
+      return `review ended at its ${bound} bound after ${turns} turns with ${String(rows.length)} salvaged finding${rows.length === 1 ? "" : "s"}: ${rows.join("; ")}${ticketSuffix}; the head stays a draft because ${directUnverifiedReason(steps, onOrigin)}`;
+    }
+    if (kind === "error") {
+      const stop = review?.outcome?.message ?? reason;
+      return `${stop}; salvaged finding${rows.length === 1 ? "" : "s"}: ${rows.join("; ")}${ticketSuffix}`;
     }
   }
   // An incomplete review must say why it is incomplete, and a bound-cut review

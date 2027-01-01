@@ -28,7 +28,6 @@ import {
   isDirectHead,
   isSeconds,
 } from "./lean-direct-fields.ts";
-import { PROOF_MAX_FINDINGS } from "./lean-direct-proof-review-checks.ts";
 import type { PrReadBack } from "./lean-pr-read-back.ts";
 import { compactPassedNothing } from "./lean-roster-no-pass.ts";
 import type { LeanState } from "./lean/state.ts";
@@ -142,11 +141,12 @@ export interface DirectReviewFields {
   findings?: number;
   proven?: number;
   unproven?: number;
-  /** #2996: the bound-cut arm's salvaged findings, one `severity claim` row each, already neutralised
-   *   and clipped per row by `lean-direct-proof-review-bound-end.ts`. The review kept them but never
-   *   judged them, so they are disclosure and nothing else — no cause, no blocking count and no
-   *   witness read them. The handback lists them because it cannot read them back out of the reason:
-   *   the `KEPT:` clause is clipped as a whole and a claim is free to hold `(`/`)` and `; `. */
+  /** #2996: a stopped arm's salvaged findings, one row each, already neutralised and clipped per row
+   *   by `lean-direct-proof-review-bound-end.ts`. Grammar-valid rows are `severity claim`; prose-stated
+   *   rows retain their finding-shaped text. The review kept them but never judged them, so they are
+   *   disclosure and nothing else — no cause, no blocking count and no witness read them. The handback
+   *   lists them because it cannot read them back out of the reason: the `KEPT:` clause is clipped as
+   *   a whole and a claim is free to hold `(`/`)` and `; `. */
   directSalvage?: string[];
   /** What a repair round is asked to fix: proven findings and their checks, or none for a red gate alone. */
   proofBlocking?: ProofBlocking[];
@@ -283,20 +283,19 @@ export function loadedCertificate(value: unknown): DirectCertificate | undefined
 const REVIEW_KINDS: readonly unknown[] = ["done", "error"];
 
 /**
- * #2996 — the bound-cut arm's salvaged findings, rebuilt for the record: only a `review` step that
- * ended `done` may carry them, and each row is bounded to what the salvage module can emit (one
- * neutralised `severity claim` line, so never more than its per-row clip plus a severity). A row
- * that is not a plain string is dropped rather than carried: this text is printed into the handback
- * comment, and the record is untrusted input by the time it is read back.
+ * #2996 — a stopped review's salvaged findings, rebuilt for the record. Both a bound-cut `done` and
+ * an incomplete `error` may carry them: AC2 requires the findings filed before a budget stop to
+ * survive the durable round trip. Every row is retained; only its display width is bounded, so the
+ * execution cap cannot silently erase evidence. A row that is not a plain string is dropped rather
+ * than carried: this text is printed into the handback comment, and the record is untrusted input.
  */
 export function directSalvageField(
   oc: Raw,
   state: LeanState | undefined,
 ): { directSalvage?: string[] } {
-  if (state !== "review" || oc.kind !== "done" || !Array.isArray(oc.directSalvage)) return {};
-  const rows = oc.directSalvage
-    .filter((r): r is string => typeof r === "string")
-    .slice(0, PROOF_MAX_FINDINGS);
+  if (state !== "review" || !REVIEW_KINDS.includes(oc.kind) || !Array.isArray(oc.directSalvage))
+    return {};
+  const rows = oc.directSalvage.filter((r): r is string => typeof r === "string");
   return rows.length === 0 ? {} : { directSalvage: rows.map((r) => r.slice(0, SALVAGE_ROW_MAX)) };
 }
 

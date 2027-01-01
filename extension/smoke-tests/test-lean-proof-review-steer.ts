@@ -10,22 +10,20 @@
 import { PassThrough } from "node:stream";
 import { ChildProgress } from "../src/child-progress.ts";
 import { defaultConfig } from "../src/lean/config.ts";
-import type { Step } from "../src/lean/state.ts";
 import { neededFromLog } from "../src/lean/handback.ts";
+import { buildOutcome } from "../src/lean/state-outcome.ts";
+import type { Step } from "../src/lean/state.ts";
 import type { PiJsonEvent } from "../src/pi-event-shapes.ts";
 import { emptyRunningState } from "../src/progress.ts";
 import type { CapSession } from "../src/spawn-caps.ts";
 import { InFlightTools, createStdoutLineHandler } from "../src/spawn-inflight.ts";
-import { REGRESSION_CHECK, direct } from "./lib/lean-direct-proof-fixture.ts";
+import { collapseDispatch, createDispatchSegments } from "../src/spawn-segments.ts";
 import { armChild } from "./lib/budget-progress-harness.ts";
-import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import { put } from "./lib/lean-build-fixture.ts";
+import { REGRESSION_CHECK, direct } from "./lib/lean-direct-proof-fixture.ts";
+import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import { FINDING } from "./lib/lean-proof-seat-shared.ts";
-import {
-  type DispatchSpec,
-  cleanupRoots,
-  result,
-} from "./lib/lean-review-fixtures.ts";
+import { type DispatchSpec, cleanupRoots, result } from "./lib/lean-review-fixtures.ts";
 
 const { assert, failures } = makeAssert();
 
@@ -59,14 +57,21 @@ function toolResult(input: number): PiJsonEvent {
   };
 }
 
-async function drivenReview(
-  events: readonly PiJsonEvent[],
-  reply: string,
-  tokens: number,
-) {
+function agentEnd(turns: readonly PiJsonEvent[]): PiJsonEvent {
+  return {
+    type: "agent_end",
+    messages: turns.flatMap((event) =>
+      event.type === "message_end" && event.message?.role === "assistant" ? [event.message] : [],
+    ),
+  };
+}
+
+async function drivenReview(events: readonly PiJsonEvent[], tokens: number) {
   let steers = "";
   let aborted = false;
   let used = 0;
+  let text = "";
+  const segments = createDispatchSegments(true);
   const cfg = defaultConfig();
   cfg.budgets.review = { turns: 400, tokens, minutes: 0 };
   const r = await direct(
@@ -84,6 +89,7 @@ async function drivenReview(
         tokens: () => state.totalTokens,
         opts: o ?? {},
       });
+      let lastAssistant: PiJsonEvent | null = null;
       const handler = createStdoutLineHandler({
         start: Date.now(),
         inFlightTools: new InFlightTools(),
@@ -99,18 +105,29 @@ async function drivenReview(
         budgetProgress: bounds,
         onProgress: o?.onProgress,
         onAgentEnd: () => undefined,
+        observeSegment: segments.observe,
       });
       for (const event of events) {
-        handler(JSON.stringify(event));
+        const seen = handler(JSON.stringify(event));
+        if (seen.assistantMessageEnd !== null) lastAssistant = seen.assistantMessageEnd;
         used = state.totalTokens;
         aborted = o?.signal?.aborted === true;
         if (aborted) break;
       }
       bounds.stop();
+      const collapsed = collapseDispatch(
+        segments,
+        lastAssistant,
+        "developer",
+        0,
+        aborted ? null : 0,
+        "",
+      );
+      text = collapsed.text;
       put(spec.cwd as string, "proof-checks/b.sh", REGRESSION_CHECK);
       return result({
+        ...collapsed,
         role: "developer",
-        text: reply,
         ok: !aborted,
         exitCode: aborted ? null : 0,
         ...(aborted ? { killCause: "abort" as const } : {}),
@@ -119,29 +136,30 @@ async function drivenReview(
     },
     { loadConfig: async () => cfg },
   );
-  return { r, steers, aborted, used };
+  return { r, steers, aborted, used, text };
 }
 
 // A reviewer that answers at 80% gets a report instruction, not a commit instruction, and the
 // review is a recorded no-findings verdict below the ceiling.
 {
-  const { r, steers, aborted, used } = await drivenReview(
-    [
-      assistant("read the diff", 250),
-      assistant("read the checks", 250),
-      assistant("write the verdict", 250),
-      assistant("report", 50),
-    ],
-    "REVIEW: DONE",
-    1_000,
-  );
-  const lines = steers.split("\n").filter(Boolean).map((line) => JSON.parse(line) as { message?: string });
+  const turns = [
+    assistant("read the diff", 250),
+    assistant("read the checks", 250),
+    assistant("write the verdict", 250),
+    assistant("REVIEW: DONE", 50),
+  ];
+  const { r, steers, aborted, used } = await drivenReview([...turns, agentEnd(turns)], 1_000);
+  const lines = steers
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as { message?: string });
   assert(
     !aborted && used === 800 && r.outcome?.kind === "done" && r.outcome.findings === 0,
     `the close-out reviewer answers inside the token budget (${String(aborted)}/${String(used)}/${r.outcome?.kind})`,
   );
   assert(
-    lines.length === 2 && /Report your findings now/.test(lines[1]?.message ?? "") &&
+    lines.length === 2 &&
+      /Report your findings now/.test(lines[1]?.message ?? "") &&
       !/Commit your work now/.test(lines[1]?.message ?? ""),
     `the proof seat is told to report, never to commit (${JSON.stringify(lines)})`,
   );
@@ -152,16 +170,20 @@ async function drivenReview(
 }
 
 // A reviewer that never concludes is stopped when tool-result usage crosses the ceiling. The
-// early finding is before more than 32 KiB of later prose, so a tail-only salvage loses it.
+// early finding is in an earlier assistant message; with no agent_end, result.text has only the
+// later prose, so a last-message-only salvage loses it.
 {
   const prose = Array.from(
     { length: 400 },
     (_, i) => `HIGH: later prose ${String(i)} states another finding without a check`,
   ).join("\n");
-  const { r, steers, aborted, used } = await drivenReview(
-    [assistant("start", 500), toolResult(300), toolResult(300)],
-    `${FINDING}\n${prose}`,
+  const { r, steers, aborted, used, text } = await drivenReview(
+    [assistant(FINDING, 500), assistant(prose, 0), toolResult(300), toolResult(300)],
     1_000,
+  );
+  assert(
+    !text.includes(FINDING),
+    "the no-agent_end result really falls back to only the last assistant message",
   );
   const reason = (r.outcome?.reason ?? "") + (r.outcome?.message ?? "");
   assert(
@@ -193,6 +215,11 @@ async function drivenReview(
     },
   ];
   const handback = neededFromLog(steps, r.head);
+  const reloaded = buildOutcome(JSON.parse(JSON.stringify(r.outcome)), "review");
+  assert(
+    reloaded.directSalvage?.some((row) => row.includes("add() subtracts its operands")) === true,
+    "the durable outcome reload keeps the early finding, not just the in-memory row",
+  );
   assert(
     handback.includes("tokens budget 1000 exceeded (used 1100)") &&
       handback.includes("add() subtracts its operands"),
@@ -221,9 +248,38 @@ async function drivenReview(
       `a certificate cause cannot hide the budget stop or its finding (${withCertificate.slice(0, 500)})`,
     );
   } finally {
-    if (savedLand === undefined) delete process.env.PI_ENSEMBLE_LEAN_DIRECT_LAND;
+    if (savedLand === undefined)
+      Reflect.deleteProperty(process.env, "PI_ENSEMBLE_LEAN_DIRECT_LAND");
     else process.env.PI_ENSEMBLE_LEAN_DIRECT_LAND = savedLand;
   }
+}
+
+// A prose-only budget stop is still a finding the handback must carry, even though it has no
+// grammar-valid check or command to put in the structured finding record.
+{
+  const { r } = await drivenReview(
+    [assistant("HIGH: add() subtracts its operands", 500), toolResult(300), toolResult(300)],
+    1_000,
+  );
+  const steps: Step[] = [
+    {
+      key: "7:direct:0",
+      state: "direct",
+      startedAt: 1,
+      outcome: { kind: "delivered", directHead: r.head },
+    },
+    {
+      key: "7:review:0",
+      state: "review",
+      startedAt: 2,
+      outcome: r.outcome ?? { kind: "error", message: r.threw?.message ?? "missing" },
+    },
+  ];
+  const handback = neededFromLog(steps, r.head);
+  assert(
+    r.outcome?.findings === 1 && handback.includes("HIGH: add() subtracts its operands"),
+    `a prose-stated finding reaches the handback (${handback.slice(0, 500)})`,
+  );
 }
 
 cleanupRoots();

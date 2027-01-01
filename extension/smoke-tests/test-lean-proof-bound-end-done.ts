@@ -118,8 +118,9 @@ for (const bound of DONE_BOUNDS) {
     `(D2) its findings still ride the incomplete arm (${String(r.outcome?.findings)}/${String(r.outcome?.unproven)})`,
   );
   assert(
-    (r.outcome?.directSalvage ?? []).length === 0,
-    "(D2) and the refused arm records no salvaged rows",
+    (r.outcome?.directSalvage ?? []).length === 1 &&
+      (r.outcome?.directSalvage ?? [])[0]?.includes("add() subtracts its operands"),
+    "(D2) the refused arm still records the finding it kept",
   );
 }
 {
@@ -171,8 +172,9 @@ for (const bound of DONE_BOUNDS) {
     "(D3) and its prose-stated lines are still disclosed",
   );
   assert(
-    (r.outcome?.directSalvage ?? []).length === 0,
-    `(D3) no rows are recorded for findings the grammar refused (${JSON.stringify(r.outcome?.directSalvage)})`,
+    (r.outcome?.directSalvage ?? []).length === 3 &&
+      (r.outcome?.directSalvage ?? []).every((row) => row.includes("HIGH:")),
+    `(D3) prose-stated findings are retained for the handback (${JSON.stringify(r.outcome?.directSalvage)})`,
   );
 }
 

@@ -15,11 +15,11 @@
  *
  * The salvage is BOUNDED the way the run path bounds itself. A wanderer ended by the bound can
  * hold hundreds of finding-shaped lines and the same number of check files, and this arm reads the
- * child's WHOLE accumulated reply — so `stated`/`judged` are capped at `PROOF_MAX_FINDINGS` (the
- * run path's own cap, applied by index the way it applies it), at most the cap of check files is
- * read, and the reason's disclosure is a fixed number of rows plus one `+K more` clause. `total`
- * still counts every shaped line, so `findings`/`proven`/`unproven` stay truthful about a review
- * that filed more than it kept.
+ * child's WHOLE accumulated reply. Every grammar-valid finding stays in `stated`, the durable
+ * record and the handback; `judged` keeps the existing `PROOF_MAX_FINDINGS` verdict cap, which also
+ * bounds check probes and file reads, and the reason's
+ * disclosure is a fixed number of rows plus one `+K more` clause. `total` still counts every shaped
+ * line, so `findings`/`proven`/`unproven` stay truthful about a review that filed more than it ran.
  *
  * What a salvage decides about the review is split from what it reads out of the bytes, and the
  * split is the whole contract of this file: a bound that ENDED the child mid-work says the review
@@ -144,20 +144,21 @@ export async function keepBoundEndFindings(
   },
 ): Promise<BoundEndKept> {
   const bound = String(child.result.boundedPartial?.bound);
-  // Read the whole reply: a finding filed early is still evidence when a later
-  // bound ends the child, and a tail-only read silently loses it. The disclosure
-  // below is capped independently, so a long reply cannot grow the reason.
-  const read = proofReplyEvidence(child.result.text ?? "");
-  // CRITICAL first, then the reviewer's own order — the ordering the run path applies before it
-  // caps by index, so the cap never skips the most serious findings of an ended review.
-  const all = read.valid
-    .map((f) => treeRelative(child.scratch, f))
-    .sort((a, b) => PROOF_SEVERITIES.indexOf(a.severity) - PROOF_SEVERITIES.indexOf(b.severity));
-  // The cap, applied the way the run path applies it: the first N are kept, the remainder is
-  // COUNTED (`total` is every shaped line) and never silently dropped.
-  const stated = all.slice(0, PROOF_MAX_FINDINGS);
+  // Read every assistant turn: a finding filed early is still evidence when a later
+  // bound ends the child, and a tail-only or last-message-only read silently loses it.
+  // The disclosure below is capped independently, so a long reply cannot grow the reason.
+  const reply = child.result.salvageText ?? child.result.text ?? "";
+  const read = proofReplyEvidence(reply);
+  // CRITICAL first, then the reviewer's own order, without sorting the whole reply. The four
+  // severity buckets are the run path's ordering; every finding remains in `stated` and the rows.
+  // Only check probing, file reads and verdict rows use PROOF_MAX_FINDINGS: a stopped review runs
+  // no checks, so the cap must not erase the other filed findings from the record or the handback.
+  const buckets = PROOF_SEVERITIES.map((): ProofFinding[] => []);
+  for (const finding of read.valid)
+    buckets[PROOF_SEVERITIES.indexOf(finding.severity)]?.push(treeRelative(child.scratch, finding));
+  const stated = buckets.flat();
   const written: string[] = [];
-  for (const f of stated)
+  for (const f of stated.slice(0, PROOF_MAX_FINDINGS))
     if (!(await trackedAt(deps, child.scratch, [child.head, child.base], f.check)))
       written.push(f.check);
   let laid: ReadonlyMap<string, Buffer> = new Map();
@@ -172,8 +173,8 @@ export async function keepBoundEndFindings(
   // finding-shaped line at all. Decided on the SAME reader's shaped count — `proofReplyEvidence`
   // exempts a lone denial line, and a bound-ended reply's closing prose beside the done sentinel can
   // read as that denial — so a reply whose only "evidence" is its own claim is what gets labelled.
-  const claimRows = read.shaped === 0 ? claimRowsFor(child.result.text, laidPaths.length) : [];
-  const judged: Judged[] = stated.map((finding) => ({
+  const claimRows = read.shaped === 0 ? claimRowsFor(reply, laidPaths.length) : [];
+  const judged: Judged[] = stated.slice(0, PROOF_MAX_FINDINGS).map((finding) => ({
     finding,
     verdict: {
       proven: false,
@@ -181,14 +182,14 @@ export async function keepBoundEndFindings(
       why: `ended by the ${bound} bound before its check ran`,
     },
   }));
-  // One cap rule for the whole arm: every field below is read off `stated`, so the `trackedAt`
-  // probes, the check-file read, the record and the disclosure all describe the same findings.
+  // `stated` and `rows` retain every finding; `judged` deliberately keeps the run path's verdict
+  // cap, so the certificate and severity rules do not change when AC2 preserves the evidence.
   return {
     total: read.shaped,
     stated,
     laid,
     laidPaths,
-    rows: boundEndSalvageRows(stated),
+    rows: [...boundEndSalvageRows(stated), ...read.stated.map((line) => neutraliseEvidence(line))],
     keptCount: stated.length,
     judged,
     normalised: [
@@ -266,9 +267,8 @@ function claimRowsFor(text: string | undefined, checks: number): string[] {
 export type SalvageRow = Pick<ProofFinding, "severity" | "claim">;
 
 /** The kept findings as the handback's rows: severity and claim, clipped per row by the shared
- *  `neutraliseEvidence` bound. The handback caps the COUNT itself and says what fell off, so the
- *  arm can name every finding it kept. The reason's KEPT clause has its own row cap, because a
- *  reason is read at a terminal — the point where two ceilings are one fact, not two. */
+ *  `neutraliseEvidence` bound. Every kept finding gets a row; the reason's KEPT clause has its own
+ *  row cap because a reason is read at a terminal, while the handback must not lose a filed finding. */
 export function boundEndSalvageRows(rows: readonly SalvageRow[]): string[] {
   return rows.map(({ severity, claim }) => neutraliseEvidence(`${severity} ${claim}`));
 }

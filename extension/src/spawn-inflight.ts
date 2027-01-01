@@ -285,28 +285,29 @@ export function createStdoutLineHandler(opts: {
     // becomes a kill, because only the caller holds the stdin handle, the steer
     // seam and the kill path.
     skillRead?.observe(parsed);
-    // Retain only the two events collapseEvents actually reads (the latest
-    // agent_end + the latest assistant message_end as fallback). Everything
-    // else is already absorbed by ingestEvent into runningState above, and
-    // dropping the rest keeps per-spawn memory bounded.
+    // Retain the events collapseEvents reads (the latest agent_end + the latest
+    // assistant message_end as fallback), and feed the segment accumulator both
+    // assistant turns and agent ends. The accumulator keeps only the text and
+    // call evidence it needs, not the raw event history.
     // #2943 — the parsed event, so the caller can drive a per-event bound (the
     // repeated-message detector) on the SAME line the handler already parsed.
-    // The two slots below are the collapse's own inputs and are filled whatever
-    // the fold does.
     kind = parsed.type ?? "unknown event";
     let agentEnd: PiJsonEvent | null = null;
     let assistantMessageEnd: PiJsonEvent | null = null;
-    if (parsed.type === "agent_end") {
-      agentEnd = parsed;
-      // #2782 — the call fold, on the same boundary as every other observer here: an
-      // accumulator that throws is a broken observer, not a broken child, so the
-      // stream keeps flowing and the trace names the fault. The two slots below are
-      // the collapse's own inputs and are filled whatever the fold does.
+    if (
+      parsed.type === "agent_end" ||
+      (parsed.type === "message_end" && parsed.message?.role === "assistant")
+    ) {
+      // An observer failure is a broken observer, not a broken child: keep the
+      // stream flowing and name the fault in the trace.
       try {
         observeSegment?.(parsed);
       } catch (err) {
         traceWarn(`stdout pump: segment accumulator failed: ${String(err)}`);
       }
+    }
+    if (parsed.type === "agent_end") {
+      agentEnd = parsed;
       // Not while the child is retrying — see `willRetryAfter`.
       if (!willRetryAfter(parsed)) onAgentEnd(parsed);
     } else if (parsed.type === "agent_settled") {

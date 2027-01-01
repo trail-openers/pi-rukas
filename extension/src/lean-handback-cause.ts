@@ -49,7 +49,9 @@ export function endedBy(steps: Step[]): string | undefined {
   if (ended?.outcome?.kind === "no-runner") return ended.outcome.reason;
   if (ended?.state !== "review" || ended.outcome?.kind !== "error") return undefined;
   if (steps.some((s) => s.state === "handback" || s.state === "decline")) return undefined;
-  const reason = ended.outcome.message ?? ended.outcome.reason;
+  // The reason carries the salvage and normalisation rows; the message is often only the short
+  // budget sentence. Prefer the complete record so a stopped review's handback cannot hide them.
+  const reason = ended.outcome.reason ?? ended.outcome.message;
   if (typeof reason !== "string" || reason.trim() === "") return undefined;
   // A bare engine error is not a handoff because nobody said which step owed the work; this says so,
   // once. The clause is stated one time with the reason after it, never twice around it.

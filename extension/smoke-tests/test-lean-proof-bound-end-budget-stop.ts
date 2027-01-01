@@ -92,8 +92,16 @@ try {
       `(${row.tag}) the stopped reviewer hands back naming its ${String(row.findings)} filed findings, in the counters and the reason (${String(r.outcome?.findings)}; ${reason.slice(0, 200)})`,
     );
     assert(
-      (r.outcome?.directSalvage ?? []).length === 0,
-      `(${row.tag}) the incomplete arm still publishes no salvage rows (${JSON.stringify(r.outcome?.directSalvage)})`,
+      (r.outcome?.directSalvage ?? []).length === row.findings &&
+        row.reply
+          .split("\n")
+          .filter((line) => line.startsWith("FINDING:"))
+          .every((line) =>
+            (r.outcome?.directSalvage ?? []).some((salvaged) =>
+              salvaged.includes(line.split(" | ").at(-1) ?? line),
+            ),
+          ),
+      `(${row.tag}) the incomplete arm publishes every salvaged finding (${JSON.stringify(r.outcome?.directSalvage)})`,
     );
   }
 } finally {

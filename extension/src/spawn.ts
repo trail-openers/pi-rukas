@@ -297,7 +297,7 @@ async function spawnSpecialistInner(
   // tool-inactivity bound applies to the silence; when it is empty the
   // model-silence bound applies — exactly one budget is armed at any poll.
   const inFlightTools = new InFlightTools();
-  const segments = createDispatchSegments();
+  const segments = createDispatchSegments(opts.reviewerSeat === true);
   // #1567 — what counts as progress, per spawn (child-progress.ts).
   const childProgress = new ChildProgress();
   // #1827 / #2943 — the reviewers' supervisors (skill re-read cap, post-verdict stop,

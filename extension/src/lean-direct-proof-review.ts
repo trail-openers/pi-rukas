@@ -61,7 +61,11 @@ import {
   keepBoundEndFindings,
   unverifiedChecksClause,
 } from "./lean-direct-proof-review-bound-end.ts";
-import { budgetStoppedOutcome, fillStoppedState } from "./lean-direct-proof-review-budget-end.ts";
+import {
+  budgetStoppedOutcome,
+  fillStoppedState,
+  withBoundEndSalvage,
+} from "./lean-direct-proof-review-budget-end.ts";
 import {
   PROOF_SEVERITIES,
   type ProofFinding,
@@ -322,10 +326,14 @@ export async function directProofReview(
       // The bound and its own counters ride this sentence beside the cause — and its `said=` quote
       // never does: the reason is the bound, its counters and what the salvage read, never an ended
       // reviewer's prose quoted as the reason a review has for anything.
-      if (failed !== undefined)
-        return incomplete(
+      if (failed !== undefined) {
+        const outcome = incomplete(
           `${failedChild(result, boundEnd === undefined ? undefined : boundEndWithoutQuote(boundEnd))}${unverifiedChecksClause(kept.laidPaths)}`,
         );
+        return result.boundedPartial?.bound === "token-budget"
+          ? withBoundEndSalvage(outcome, kept)
+          : outcome;
+      }
       if (kept.keptCount > 0 && boundEndIsDone(result.boundedPartial?.bound))
         return {
           kind: "done",
@@ -339,8 +347,11 @@ export async function directProofReview(
           // built from, so the comment and the reason cannot describe two different sets.
           directSalvage: kept.rows,
         };
-      return incomplete(
-        `${boundEndWithoutQuote(boundEnd ?? "")}${unverifiedChecksClause(kept.laidPaths)}${boundEndDisclosure(kept.judged, bound)}`,
+      return withBoundEndSalvage(
+        incomplete(
+          `${boundEndWithoutQuote(boundEnd ?? "")}${unverifiedChecksClause(kept.laidPaths)}${boundEndDisclosure(kept.judged, bound)}`,
+        ),
+        kept,
       );
     }
     if (failed !== undefined) return incomplete(failed);

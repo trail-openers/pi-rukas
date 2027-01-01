@@ -90,6 +90,12 @@ export interface DispatchResult {
   role: string;
   ok: boolean;
   text: string;
+  /**
+   * Assistant text accumulated from every completed assistant message, when the spawn watched the
+   * stream. Unlike `text`, this is not the final-segment reply: bound-end salvage uses it so an
+   * early finding survives a kill that prevents the final `agent_end` from being replayed.
+   */
+  salvageText?: string;
   toolUses: unknown[];
   /**
    * #1652 — the tool RESULTS the child's session recorded, keyed by
