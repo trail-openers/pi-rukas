@@ -15,7 +15,8 @@ export function capKillSummary(
   lensResults: LensRunResult[],
 ): Pick<LensReviewSummary, "capKill" | "capKillEvidence"> {
   const capKillLens = lensResults.find(
-    (r) => r.killCause === "loop" || r.killCause === "token-budget",
+    (r) =>
+      r.killCause === "loop" || r.killCause === "token-budget" || r.killCause === "tool-call-cap",
   );
   const capKill = capKillLens?.killCause;
   const capKillEvidence =

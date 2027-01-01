@@ -52,11 +52,14 @@ import { formatElapsed, formatTokens } from "./progress.ts";
 import { CODE_REVIEW_SPECIALIST_ROLE } from "./roles.ts";
 import type { CiWaitSpanTracker } from "./slow-notice-ci-wait.ts";
 import { createCiWaitSpanTracker, installRawEventSeam } from "./slow-notice-ci-wait.ts";
+import { SlowIdleTracker, slowNoToolTurnsBase, slowToolCallCount } from "./slow-notice-idle.ts";
+import { advanceLevel, dimThreshold } from "./slow-notice-levels.ts";
 import type { OnSlowCallback, SlowWatchHandle, SlowWatchInput } from "./slow-notice-types.ts";
 import { trace } from "./trace.ts";
 import type { WorkEvent, WorkStep } from "./workflow-state.ts";
 
 export type { OnSlowCallback, SlowWatchHandle, SlowWatchInput } from "./slow-notice-types.ts";
+export { levelReached } from "./slow-notice-levels.ts";
 
 /** The thresholds at level n: `base·2^n` per dimension. Level 0 is the
  * first crossing (20 min / 150 turns / 20M tokens, whichever comes first);
@@ -73,18 +76,31 @@ export type { OnSlowCallback, SlowWatchHandle, SlowWatchInput } from "./slow-not
  * tick, re-arm) are then pure arithmetic on `base·2^level` with no env
  * reads, so an env change after arming never moves that watch. The exported
  * helpers remain env-reading, used only at arm time (and by the tests). */
-export function levelThresholds(level: number): { ms: number; turns: number; tokens: number } {
+export function levelThresholds(level: number): {
+  ms: number;
+  turns: number;
+  tokens: number;
+  idleTurns: number;
+} {
   const v = process.env.PI_ENSEMBLE_SLOW_NOTICE;
   const disabled = v === "0";
   return {
     ms: envDimension("PI_ENSEMBLE_SLOW_NOTICE_MS", 20 * 60_000, level, disabled),
     turns: envDimension("PI_ENSEMBLE_SLOW_NOTICE_TURNS", 150, level, disabled),
     tokens: envDimension("PI_ENSEMBLE_SLOW_NOTICE_TOKENS", 20_000_000, level, disabled),
+    idleTurns: disabled
+      ? Number.POSITIVE_INFINITY
+      : slowNoToolTurnsBase() * 2 ** Math.max(0, level),
   };
 }
 
 /** #799 — the doubling schedule, level 0 (the first crossing). */
-export function slowThresholds(): { ms: number; turns: number; tokens: number } {
+export function slowThresholds(): {
+  ms: number;
+  turns: number;
+  tokens: number;
+  idleTurns: number;
+} {
   return levelThresholds(0);
 }
 
@@ -141,33 +157,24 @@ interface Watch {
   /** The pending elapsed-check timer (unref'd in production). */
   timer?: () => void;
   /** #884 — level-0 bases snapshotted ONCE at arm time. */
-  base: { ms: number; turns: number; tokens: number };
+  base: { ms: number; turns: number; tokens: number; idleTurns: number };
+  /** The last logical tool-call count and its turn. */
+  idle: SlowIdleTracker;
 }
 
 const watches = new Map<string, Watch>();
 
-function dimThreshold(base: number, level: number): number {
-  return Number.isFinite(base) ? base * 2 ** Math.max(0, level) : Number.POSITIVE_INFINITY;
-}
-
-/** The highest level a dimension has reached: 0 below `base`, else the
- * largest k with value ≥ base·2^(k-1). Integer doubling, so exact powers
- * stay exact. */
-export function levelReached(value: number, base: number): number {
-  if (base <= 0 || !Number.isFinite(value)) return 0;
-  let k = 1;
-  let t = base;
-  while (value >= t * 2) {
-    t *= 2;
-    k++;
-  }
-  return value >= base ? k : 0;
-}
-
 /** Format `150 turns` / `20.0M tokens` / `42.0m` for the notice + steer text. */
-function fmtSlow(elapsedMs: number, turns: number, tokens: number, excludedMs = 0): string {
+function fmtSlow(
+  elapsedMs: number,
+  turns: number,
+  tokens: number,
+  excludedMs = 0,
+  toolCalls?: number,
+): string {
   const excluded = excludedMs > 0 ? ` (+${formatElapsed(excludedMs)} CI wait excluded)` : "";
-  return `${formatElapsed(elapsedMs)}${excluded} · ${turns} turns · ${formatTokens(tokens)} tokens`;
+  const calls = toolCalls === undefined ? "" : ` · ${toolCalls} tool calls`;
+  return `${formatElapsed(elapsedMs)}${excluded} · ${turns} turns · ${formatTokens(tokens)} tokens${calls}`;
 }
 
 function noticeText(w: Watch, s: RunningState, triggered: string[], excludedMs: number): string {
@@ -176,7 +183,7 @@ function noticeText(w: Watch, s: RunningState, triggered: string[], excludedMs: 
     : "";
   const trigger = triggered.length > 0 ? ` triggered by: ${triggered.join(", ")}.` : "";
   return [
-    `[ensemble:slow] ${w.label} (${w.id}) has been running past a slow-run threshold (level ${w.level})${trigger} ${fmtSlow(s.elapsedMs, s.turns, s.totalTokens, excludedMs)}.`,
+    `[ensemble:slow] ${w.label} (${w.id}) has been running past a slow-run threshold (level ${w.level})${trigger} ${fmtSlow(s.elapsedMs, s.turns, s.totalTokens, excludedMs, slowToolCallCount(s))}.`,
     s.lastToolName ? `Last tool: ${s.lastToolName}` : "",
     snippet,
     w.driverOwned ? driverOwnedNotice() : "",
@@ -193,11 +200,17 @@ function noticeText(w: Watch, s: RunningState, triggered: string[], excludedMs: 
  * summary, stop now and end") because a lens child that has written its
  * summary is done; any other role or no argument produces the original
  * "CONTINUE the task" text byte-for-byte. */
-export function slowSteerText(elapsedMs: number, turns: number, role?: string): string {
+export function slowSteerText(
+  elapsedMs: number,
+  turns: number,
+  role?: string,
+  toolCalls?: number,
+): string {
+  const calls = toolCalls === undefined ? "" : ` / ${toolCalls} tool calls`;
   if (role === CODE_REVIEW_SPECIALIST_ROLE) {
-    return `You have been running for ${formatElapsed(elapsedMs)} / ${turns} turns. If you have already written your closing summary, stop now and end. Otherwise report status in ≤3 lines and finish your review.`;
+    return `You have been running for ${formatElapsed(elapsedMs)} / ${turns} turns${calls}. If you have already written your closing summary, stop now and end. Otherwise report status in ≤3 lines and finish your review.`;
   }
-  return `You have been running for ${formatElapsed(elapsedMs)} / ${turns} turns. Report status in ≤3 lines (done / remaining / blocked), then CONTINUE the task — this is not a stop signal. Only if you are re-running or re-scanning the same checks without progress: stop re-scanning, use the gate's exit code, commit, and finish.`;
+  return `You have been running for ${formatElapsed(elapsedMs)} / ${turns} turns${calls}. Report status in ≤3 lines (done / remaining / blocked), then CONTINUE the task — this is not a stop signal. Only if you are re-running or re-scanning the same checks without progress: stop re-scanning, use the gate's exit code, commit, and finish.`;
 }
 
 function deliver(w: Watch, s: RunningState, triggered: string[], excludedMs: number): void {
@@ -222,7 +235,7 @@ function deliver(w: Watch, s: RunningState, triggered: string[], excludedMs: num
     try {
       r = (w.steerFn ?? ((id, t, src) => steerChild(id, t, src)))(
         w.id,
-        slowSteerText(elapsed, s.turns, w.role),
+        slowSteerText(elapsed, s.turns, w.role, slowToolCallCount(s)),
         "driver-slow-notice",
       );
     } catch (err) {
@@ -254,6 +267,7 @@ function deliver(w: Watch, s: RunningState, triggered: string[], excludedMs: num
       elapsedMs: elapsed,
       turns: s.turns,
       tokens: s.totalTokens,
+      toolCalls: slowToolCallCount(s),
       at: w.now(),
       ...(excludedMs > 0 ? { ciWaitExcludedMs: excludedMs } : {}),
     });
@@ -261,7 +275,7 @@ function deliver(w: Watch, s: RunningState, triggered: string[], excludedMs: num
     trace(`slow-notice: onSlow for ${w.id} failed: ${(err as Error).message}`);
   }
   trace(
-    `slow-notice: ${w.label} (${w.id}) level ${w.level} crossed${triggered.length > 0 ? ` by ${triggered.join(", ")}` : ""} — ${fmtSlow(elapsed, s.turns, s.totalTokens, excludedMs)}`,
+    `slow-notice: ${w.label} (${w.id}) level ${w.level} crossed${triggered.length > 0 ? ` by ${triggered.join(", ")}` : ""} — ${fmtSlow(elapsed, s.turns, s.totalTokens, excludedMs, slowToolCallCount(s))}`,
   );
 }
 
@@ -273,43 +287,6 @@ function scheduleElapsedCheck(w: Watch, ms: number): void {
       const cur = watches.get(w.id);
       if (cur === w) tickElapsed(w);
     }, ms) ?? (() => {});
-}
-
-/**
- * The ONE level-jump rule, shared by `feedSlowProgress` and `tickElapsed`
- * (they must never diverge): the dimensions that now meet the NEXT level's
- * threshold (`base·2^level` from the snapshotted base — no env reads), and
- * the level each crossed dimension has REACHED within its own scale (0 for
- * an un-crossed one). The caller adds the highest reached to the current
- * level, so an overshoot jumps straight to its top level, no catch-up burst.
- */
-function advanceLevel(
-  w: Watch,
-  values: { elapsed: number; turns: number; tokens: number },
-): {
-  crossedMs: boolean;
-  crossedTurns: boolean;
-  crossedTokens: boolean;
-  reachedMs: number;
-  reachedTurns: number;
-  reachedTokens: number;
-} {
-  const thMs = dimThreshold(w.base.ms, w.level);
-  const thTurns = dimThreshold(w.base.turns, w.level);
-  const thTokens = dimThreshold(w.base.tokens, w.level);
-  const crossedMs = Number.isFinite(thMs) && values.elapsed >= thMs;
-  const crossedTurns = Number.isFinite(thTurns) && values.turns >= thTurns;
-  const crossedTokens = Number.isFinite(thTokens) && values.tokens >= thTokens;
-  return {
-    crossedMs,
-    crossedTurns,
-    crossedTokens,
-    // Within this dimension's own scale (starting at 1 at the threshold):
-    // 0 unless it crossed.
-    reachedMs: crossedMs ? levelReached(values.elapsed, thMs) : 0,
-    reachedTurns: crossedTurns ? levelReached(values.turns, thTurns) : 0,
-    reachedTokens: crossedTokens ? levelReached(values.tokens, thTokens) : 0,
-  };
 }
 
 /**
@@ -331,7 +308,12 @@ function tickElapsed(w: Watch): void {
   // Only elapsed can be evaluated from the clock — the snapshot's turns and
   // tokens are unchanged since the last feed (which already evaluated them),
   // so -1 (below every finite threshold) keeps them inert here.
-  const crossed = advanceLevel(w, { elapsed, turns: -1, tokens: -1 });
+  const crossed = advanceLevel(w, {
+    elapsed,
+    turns: -1,
+    tokens: -1,
+    idleTurns: -1,
+  });
   if (crossed.crossedMs) {
     w.level += crossed.reachedMs;
     deliver(w, { ...s, elapsedMs: wall }, ["elapsed"], excluded);
@@ -383,12 +365,16 @@ export function watchSlowDispatch(input: SlowWatchInput): SlowWatchHandle {
     ...(input.driverOwned ? { driverOwned: true } : {}),
     ...(input.boundArmed ? { boundArmed: input.boundArmed } : {}),
     level: 0,
+    idle: new SlowIdleTracker(),
     lastState: undefined,
     seenProgress: false,
     ciWait,
     // #884 — the env overrides are read ONCE here; from this point the watch
     // is pure arithmetic on `base` (see dimThreshold / advanceLevel).
-    base,
+    base: {
+      ...base,
+      idleTurns: slowNoToolTurnsBase(input.noToolTurns ?? input.idleTurns),
+    },
   };
   // #907 — the raw-event seam feeds the span tracker (toolCall block opens
   // a span, the matching toolResult closes it); the caller's onRawEvent is
@@ -437,8 +423,15 @@ export function feedSlowProgress(id: string, s: RunningState): void {
   const wall = s.elapsedMs > 0 ? s.elapsedMs : Math.max(0, w.now() - w.startedAt);
   const excluded = w.ciWait.excludedMs(w.now());
   const elapsed = Math.max(0, wall - excluded);
-  const crossed = advanceLevel(w, { elapsed, turns: s.turns, tokens: s.totalTokens });
-  if (!crossed.crossedMs && !crossed.crossedTurns && !crossed.crossedTokens) return;
+  const idle = w.idle.observe(s);
+  const crossed = advanceLevel(w, {
+    elapsed,
+    turns: s.turns,
+    tokens: s.totalTokens,
+    idleTurns: idle.turnsSinceTool,
+  });
+  if (!crossed.crossedMs && !crossed.crossedTurns && !crossed.crossedTokens && !crossed.crossedIdle)
+    return;
   // Set the level to the HIGHEST level any dimension has now reached, so a
   // simultaneous or overshooting crossing fires once. `reached*` is within
   // the dimension's own scale (1 at the threshold); add `w.level` for the
@@ -448,6 +441,7 @@ export function feedSlowProgress(id: string, s: RunningState): void {
   if (crossed.crossedMs) w.level = Math.max(w.level, prev + crossed.reachedMs);
   if (crossed.crossedTurns) w.level = Math.max(w.level, prev + crossed.reachedTurns);
   if (crossed.crossedTokens) w.level = Math.max(w.level, prev + crossed.reachedTokens);
+  if (crossed.crossedIdle) w.level = Math.max(w.level, prev + crossed.reachedIdle);
   // Re-arm the elapsed timer ABSOLUTELY from the watch start, shifted by
   // the excluded CI-wait time: its next fire is at the wall moment when
   // wall − excluded reaches `start + msBase·2^level` (Infinity → no timer).
@@ -457,6 +451,7 @@ export function feedSlowProgress(id: string, s: RunningState): void {
     crossed.crossedMs && "elapsed",
     crossed.crossedTurns && "turns",
     crossed.crossedTokens && "tokens",
+    crossed.crossedIdle && `no tool calls (no new tool call in ${idle.turnsSinceTool} turns)`,
   ].filter((x): x is string => typeof x === "string");
   deliver(w, { ...s, elapsedMs: wall }, triggered, excluded);
 }

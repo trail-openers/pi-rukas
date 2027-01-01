@@ -99,10 +99,14 @@ function makeFakePi(): FakePi & { handlers: Record<string, Handler[]> } {
     registeredCommands: [],
   };
   (
-    fake as unknown as Record<string, unknown> as { registerTool: (t: { name: string }) => void }
+    fake as unknown as Record<string, unknown> as {
+      registerTool: (t: { name: string }) => void;
+    }
   ).registerTool = (t) => fake.registeredTools.push(t.name);
   (
-    fake as unknown as Record<string, unknown> as { registerCommand: (c: { name: string }) => void }
+    fake as unknown as Record<string, unknown> as {
+      registerCommand: (c: { name: string }) => void;
+    }
   ).registerCommand = (c) => fake.registeredCommands.push(c.name);
   return fake;
 }
@@ -180,6 +184,9 @@ const stubExec = async (cmd: string): Promise<{ stdout: string }> => {
     // block would otherwise write the one config file every worktree reads. It is role
     // agnostic, and it is additionally registered on the parent path for the PM session.
     "registerGitConfigWriteGuard",
+    // #1961 — the optional caller tool-call ceiling is registered by the
+    // shared block in every child mode, before any sandbox/trust return.
+    "registerToolCallCapGuard",
   ];
   // The companion delegates to the shared block — the single list.
   assert(

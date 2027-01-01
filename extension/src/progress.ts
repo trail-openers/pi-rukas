@@ -12,6 +12,7 @@
  * updating roughly once per child turn.
  */
 
+import { LogicalToolCallCounter } from "./logical-tool-calls.ts";
 import type { PiContentBlock, PiUsage } from "./pi-event-shapes.ts";
 import { addUsage } from "./pi-usage.ts";
 import type { DispatchUsage } from "./types.ts";
@@ -215,10 +216,15 @@ export function renderBatch(label: string, states: RunningState[]): string {
 /** Strict subset of Pi's JSON event shape that we care about for progress. */
 interface ProgressEvent {
   type?: string;
+  toolCallId?: string;
+  toolName?: string;
+  args?: unknown;
   message?: {
     role?: string;
+    stopReason?: string;
     content?: Array<{
       type?: string;
+      id?: string;
       text?: string;
       name?: string;
       arguments?: unknown;
@@ -345,6 +351,17 @@ export function toolResultFields(msg: {
   };
 }
 
+const logicalToolCallCounters = new WeakMap<RunningState, LogicalToolCallCounter>();
+
+function logicalToolCallCounter(state: RunningState): LogicalToolCallCounter {
+  let counter = logicalToolCallCounters.get(state);
+  if (!counter) {
+    counter = new LogicalToolCallCounter();
+    logicalToolCallCounters.set(state, counter);
+  }
+  return counter;
+}
+
 export function ingestEvent(
   state: RunningState,
   event: ProgressEvent,
@@ -364,7 +381,10 @@ export function ingestEvent(
   // codemode script's nested calls appear; `toolUses` below counts toolCall
   // blocks for the deck and misses them.
   if (event.type === "tool_execution_start") {
-    state.usage.toolCalls = (state.usage.toolCalls ?? 0) + 1;
+    const counter = logicalToolCallCounter(state);
+    counter.observeExecution(event.toolCallId, event.toolName, event.args);
+    state.usage.toolCalls = counter.executionCount;
+    state.toolUses = counter.count;
     return false;
   }
   if (event.type === "tool_execution_end") {
@@ -403,6 +423,9 @@ export function ingestEvent(
   }
   if (!msg || msg.role !== "assistant") return false;
   state.turns += 1;
+  const counter = logicalToolCallCounter(state);
+  counter.observeMessage(msg);
+  state.toolUses = counter.count;
   if (msg.model && !state.model) state.model = msg.model;
   if (msg.usage) {
     addUsage(state.usage, msg.usage, state);
@@ -416,7 +439,6 @@ export function ingestEvent(
     if (block.type === "toolCall" && block.name) {
       latestToolName = block.name;
       latestToolHint = extractToolHint(block.arguments);
-      state.toolUses += 1;
     } else if (block.type === "text" && typeof block.text === "string") {
       latestText = block.text;
     }

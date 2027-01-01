@@ -18,6 +18,8 @@ export type OnSlowCallback = (info: {
   elapsedMs: number;
   turns: number;
   tokens: number;
+  /** Logical tool calls observed when the notice fired. */
+  toolCalls?: number;
   at: number;
   /** #907 — ms of wall time the child spent in an in-flight CI-watch
    * tool call (excluded from the elapsed dimension); present only when
@@ -61,6 +63,10 @@ export interface SlowWatchInput {
    * that re-arms the watchdog's notion of life.
    */
   boundArmed?: () => boolean;
+  /** Turns without a new logical tool call before the idle notice fires. */
+  noToolTurns?: number;
+  /** Alias for noToolTurns. */
+  idleTurns?: number;
 }
 
 /** The handle `watchSlowDispatch` returns: `stop` releases the watch, and

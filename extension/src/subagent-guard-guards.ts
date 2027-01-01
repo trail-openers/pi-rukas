@@ -20,6 +20,7 @@ import { registerMergeGuard } from "./merge-guard.ts";
 import { registerDestructiveGitGuard } from "./permission-subagent-guard.ts";
 import { registerPublicHygieneGuard } from "./public-hygiene-guard.ts";
 import { registerReviewBashTimeout } from "./review-bash-timeout.ts";
+import { registerToolCallCapGuard } from "./tool-call-cap-guard.ts";
 
 /**
  * The options the hygiene guard is registered with, in every process that loads
@@ -123,4 +124,8 @@ export function registerModeIndependentGuards(pi: ExtensionAPI): void {
   // split-string payload as a command of its own, since env re-splits it and execs
   // what it gets (`git-config-env-split.ts`).
   registerGitConfigWriteGuard(pi);
+  // The companion and the strict child both load this block, but only one of
+  // them reaches it in a given mode. Register the optional cap here so it is
+  // reachable in trust, strict, and sandbox children without a second hook.
+  registerToolCallCapGuard(pi);
 }

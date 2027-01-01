@@ -24,6 +24,7 @@ import {
   extensionForwardArgs,
   piEnsembleExtensionPath,
 } from "./spawn-extension-forward.ts";
+import { parseToolCallCap } from "./tool-call-cap-contract.ts";
 import { traceWarn } from "./trace.ts";
 import type { DispatchUsage } from "./types.ts";
 
@@ -356,7 +357,12 @@ const INJECTION_NAMES: Record<string, string> = {
  * Bypassed by PI_ENSEMBLE_ALLOW_LIVE_SPAWN=1, which the `*-live.ts` tests set.
  * Production never sets the forbidding flag, so this is a no-op there.
  */
-export function assertLiveSpawnAllowed(role: string): void {
+export function assertLiveSpawnAllowed(role: string, toolCallCap?: number): void {
+  if (toolCallCap !== undefined && parseToolCallCap(toolCallCap) === undefined) {
+    throw new Error(
+      `toolCallCap must be a whole number of tool calls at least 1 (got ${JSON.stringify(toolCallCap)}).`,
+    );
+  }
   if (
     process.env.PI_ENSEMBLE_FORBID_LIVE_SPAWN !== "1" ||
     process.env.PI_ENSEMBLE_ALLOW_LIVE_SPAWN === "1"

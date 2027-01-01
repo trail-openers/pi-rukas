@@ -29,12 +29,14 @@ import {
   REVIEW_POST_VERDICT_STOP,
   REVIEW_SKILL_REREAD_KILL,
   type ReviewBoundTargets,
+  SKILL_REREAD_STEER_SOURCE,
   type SkillReadGuard,
   type VerdictStop,
   createReviewBounds,
   observeReviewBounds,
 } from "./review-bounds.ts";
 import { killProcessTree } from "./spawn-kill.ts";
+import { noteSteer } from "./steer-reply-watch.ts";
 import { traceWarn } from "./trace.ts";
 import type { DispatchResult } from "./types.ts";
 
@@ -99,6 +101,7 @@ export function wireReviewBounds(deps: {
   const targets: ReviewBoundTargets = {
     writeSteer: (message) => {
       deps.child.stdin?.write(`${JSON.stringify({ type: "steer", message })}\n`);
+      if (deps.child.stdin) noteSteer(deps.child.stdin, message, SKILL_REREAD_STEER_SOURCE);
     },
     ...(deps.opts.onSteer ? { onSteer: deps.opts.onSteer } : {}),
     kill: () => {

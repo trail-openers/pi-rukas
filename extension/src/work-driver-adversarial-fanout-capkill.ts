@@ -47,6 +47,7 @@ const RETRY_LADDER_KILL_CAUSES: readonly RetryLadderKillCause[] = [
   // handler is what acts on the cause — it records `child-timeout:adversarial`,
   // and that is the consumer whose absence this fixes.
   "child-bound",
+  "tool-call-cap",
   "no-progress",
   // #2644 — the caller's hung-request lever survives the projection for the same reason: a cause
   // this list drops reaches the fan-out with no structured signal, and the classifier reports the

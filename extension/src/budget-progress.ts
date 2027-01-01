@@ -52,6 +52,7 @@
 import type { Writable } from "node:stream";
 import { type SteerDelivery, type SteerSource, steerChild } from "./dispatch-steer.ts";
 import { formatTokens as formatTokensProgress } from "./progress.ts";
+import { noteSteer } from "./steer-reply-watch.ts";
 
 /** Fraction of a bound at which the child is told where it stands. */
 export const BUDGET_PROGRESS_HALF = 0.5;
@@ -287,6 +288,7 @@ function deliver(o: BudgetProgressOpts, text: string): boolean {
     }
     if (gone(o)) return false;
     o.stdin?.write(envelope);
+    if (o.stdin) noteSteer(o.stdin, text, BUDGET_PROGRESS_STEER_SOURCE);
     return true;
   } catch {
     /* child already gone — advice it cannot read is not an error, just undelivered */

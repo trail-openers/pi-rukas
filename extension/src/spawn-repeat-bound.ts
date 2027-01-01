@@ -37,6 +37,7 @@ import {
   createRepeatDetector,
 } from "./review-repeat-detector.ts";
 import { killProcessTree } from "./spawn-kill.ts";
+import { noteSteer } from "./steer-reply-watch.ts";
 import { traceWarn } from "./trace.ts";
 import type { DispatchResult } from "./types.ts";
 
@@ -165,7 +166,8 @@ const STALLED_LANE_ENDS: readonly DispatchResult["killCause"][] = [
 export type BoundedBound =
   | typeof REPEAT_BOUND_NAME
   | (typeof STALLED_LANE_ENDS)[number]
-  | "token-budget";
+  | "token-budget"
+  | "tool-call-cap";
 
 export function boundedLaneEnd(cause: DispatchResult["killCause"] | undefined): boolean {
   return cause !== undefined && STALLED_LANE_ENDS.includes(cause);
@@ -182,6 +184,8 @@ function runBoundOf(result: DispatchResult): BoundedBound | undefined {
   switch (result.killCause) {
     case "child-bound":
       return "child-bound";
+    case "tool-call-cap":
+      return "tool-call-cap";
     case "token-budget":
       return "token-budget";
     case "inactivity":
@@ -217,7 +221,10 @@ export function wireRepeatBound(deps: RepeatBoundDeps): RepeatBound {
       if (ev.kind === "steer") {
         try {
           if (deps.onSteer) deps.onSteer(ev.text, REPEAT_STEER_SOURCE);
-          else deps.writeSteer(ev.text);
+          else {
+            deps.writeSteer(ev.text);
+            noteSteer(deps.child.stdin, ev.text, REPEAT_STEER_SOURCE);
+          }
         } catch {
           /* child already gone — the end below still fires when its window lands */
         }

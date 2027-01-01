@@ -163,6 +163,11 @@ export function armCapSession(
      * AFTER `armCapSession`, whose ordering before the stdout pump is
      * load-bearing, so the caps read it by closure like every other flag here. */
     budgetProgressActive?: () => boolean;
+    toolCallCap?: number;
+    maxToolCalls?: number;
+    toolCallCapGraceTurns?: number;
+    armBound?: () => void;
+    reported?: () => boolean;
   },
 ): CapSession {
   child.on("exit", () => {
@@ -187,6 +192,15 @@ export function armCapSession(
     turns: () => session.runningState.turns,
     boundArmed: session.boundArmed,
     budgetProgressActive: () => session.budgetProgressActive?.() === true,
+    toolCallCap: session.toolCallCap,
+    maxToolCalls: session.maxToolCalls,
+    toolCallCapGraceTurns: session.toolCallCapGraceTurns,
+    armBound: session.armBound,
+    reported: session.reported,
+    activityState: () => ({
+      turns: session.runningState.turns,
+      toolCalls: Math.max(session.runningState.toolUses, session.runningState.usage.toolCalls ?? 0),
+    }),
   });
 }
 

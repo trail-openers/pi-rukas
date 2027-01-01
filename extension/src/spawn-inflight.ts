@@ -228,6 +228,9 @@ export function createStdoutLineHandler(opts: {
       appendStderr(`${trimmed}\n`);
       return { kind, agentEnd: null, assistantMessageEnd: null, parsed: null };
     }
+    // Generic activity bounds observe the raw event before progress callbacks
+    // can send an advisory steer; the triggering turn is not its own reply.
+    caps.observeEvent?.(parsed);
     // Stream into the running state. ingestEvent returns true only when an
     // assistant turn completed (the right cadence to surface to the user).
     // #543 F1 — pass the full block list to the loop detector (ops-role

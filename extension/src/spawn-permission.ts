@@ -116,6 +116,7 @@ export interface ChildPermissionPlan {
   ready: Promise<void>;
   /** Stops the forge-read broker and removes its temp dirs. Idempotent, never throws. */
   stopForgeBroker(): void;
+  toolCallCap?: number;
 }
 
 /**
@@ -388,7 +389,10 @@ export function planChildPermissions(opts: {
   cwd: string;
   sessionRepoRoot?: string;
   workCycleTrust?: boolean;
+  toolCallCap?: number;
+  maxToolCalls?: number;
 }): ChildPermissionPlan {
+  const toolCallCap = opts.toolCallCap ?? opts.maxToolCalls;
   // #2160 — the forge strip is mode-INDEPENDENT: an ops child keeps the login,
   // every other helper role loses it in trust, sandbox, strict and headless
   // alike, so the decision sits above the trust branch rather than inside it.
@@ -411,6 +415,7 @@ export function planChildPermissions(opts: {
     }
   };
   const trustChild = isParentInTrustMode() || workCycleTrustEnabled(opts.workCycleTrust);
+  const cap = toolCallCap === undefined ? {} : { toolCallCap };
   // The operator's strict opt-in suppressed a /work cycle's trust request. Traced so
   // the strict child is explained in the log rather than looking like a regression.
   if (opts.workCycleTrust === true && strictOptIn()) {
@@ -422,7 +427,7 @@ export function planChildPermissions(opts: {
   const subagentGuardEnabled =
     process.env.PI_ENSEMBLE_DISABLE_SUBAGENT_GUARD !== "1" && !trustChild;
   if (!subagentGuardEnabled)
-    return { subagentGuardEnabled, trustChild, forge, ready, stopForgeBroker };
+    return { subagentGuardEnabled, trustChild, forge, ready, stopForgeBroker, ...cap };
   const permSocketPath = path.join(os.tmpdir(), `pi-rukas-perm-${opts.runId}-${opts.role}.sock`);
   const deps = makeBrokerDeps();
   if (!deps) {
@@ -431,7 +436,7 @@ export function planChildPermissions(opts: {
     );
     // No socket env var when no broker could start: the subagent's guard then
     // falls through to the headless deny cleanly.
-    return { subagentGuardEnabled, trustChild, forge, ready, stopForgeBroker };
+    return { subagentGuardEnabled, trustChild, forge, ready, stopForgeBroker, ...cap };
   }
   return {
     subagentGuardEnabled,
@@ -441,6 +446,7 @@ export function planChildPermissions(opts: {
     forge,
     ready,
     stopForgeBroker,
+    ...cap,
   };
 }
 
@@ -449,6 +455,13 @@ export function applyChildPermissionEnv(
   childEnv: NodeJS.ProcessEnv,
   plan: ChildPermissionPlan,
 ): void {
+  if (plan.toolCallCap !== undefined) {
+    childEnv.PI_ENSEMBLE_CHILD_TOOL_CALL_CAP = String(plan.toolCallCap);
+    childEnv.PI_ENSEMBLE_TOOL_CALL_CAP = String(plan.toolCallCap);
+  } else {
+    Reflect.deleteProperty(childEnv, "PI_ENSEMBLE_CHILD_TOOL_CALL_CAP");
+    Reflect.deleteProperty(childEnv, "PI_ENSEMBLE_TOOL_CALL_CAP");
+  }
   if (plan.subagentGuardEnabled) {
     childEnv.PI_ENSEMBLE_SUBAGENT_MODE = "1";
     if (plan.permSocketPath) childEnv.PI_ENSEMBLE_PERM_SOCKET = plan.permSocketPath;

@@ -111,7 +111,7 @@ async function spawnSpecialistInner(
 ): Promise<DispatchResult> {
   if (!isRoleName(spec.role)) throw new Error(`Unknown role: ${spec.role}`);
 
-  assertLiveSpawnAllowed(spec.role);
+  assertLiveSpawnAllowed(spec.role, opts.toolCallCap ?? opts.maxToolCalls);
 
   const role = ROLES[spec.role];
   // First spawn in this process: kick the version probe (fire-and-forget).
@@ -279,9 +279,12 @@ async function spawnSpecialistInner(
   });
   const caps = armCapSession(child, flags, {
     role: spec.role,
+    ...opts,
     onSteer: opts.onSteer,
     runningState,
     boundArmed: boundArmedState.armed,
+    armBound,
+    reported: prompt.reported,
     // #1991 — a child whose bound this spawn armed is paced by the progress
     // steer, so the #546 nudge stands down; a child with no bound keeps it.
     budgetProgressActive: () => budgetProgress.armed(),

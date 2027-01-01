@@ -81,6 +81,7 @@ export type DispatchFailKillCause =
   | "plan-timeout"
   | "tool-inactivity"
   | "child-bound"
+  | "tool-call-cap"
   | "no-progress"
   | "stuck-tool"
   /** #2644 — the caller's hung-request lever ended the child (a failure kill). */

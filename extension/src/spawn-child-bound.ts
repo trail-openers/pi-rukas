@@ -46,6 +46,7 @@ import type { SteerSource } from "./dispatch-steer.ts";
 import type { PiJsonEvent } from "./pi-event-shapes.ts";
 import { killProcessTree } from "./spawn-kill.ts";
 import { childHasExited } from "./spawn-support.ts";
+import { noteSteer } from "./steer-reply-watch.ts";
 import { trace, traceWarn } from "./trace.ts";
 import type { DispatchResult } from "./types.ts";
 
@@ -315,7 +316,10 @@ export function armChildBound(o: {
     const message = wrapUpText(stopInMs);
     try {
       if (o.onSteer) o.onSteer(message, "driver-child-bound");
-      else o.stdin.write(`${JSON.stringify({ type: "steer", message })}\n`);
+      else {
+        o.stdin.write(`${JSON.stringify({ type: "steer", message })}\n`);
+        noteSteer(o.stdin, message, "driver-child-bound");
+      }
     } catch {
       /* child already gone — the kill below still fires */
     }

@@ -26,6 +26,7 @@ import { NO_TEXT_PLACEHOLDER } from "./lens-review-incomplete.ts";
 import type { Finding, LensRunResult } from "./lens-review-types.ts";
 import { lensChildBoundMs } from "./spawn-child-bound.ts";
 import { boundedLaneEnd } from "./spawn-repeat-bound.ts";
+import { isPromiseOnlyReport } from "./tool-call-cap-contract.ts";
 import type { DispatchResult } from "./types.ts";
 
 /** What the caller owes this module to render one failed lane. */
@@ -90,6 +91,7 @@ function selfInflictedCap(killCause: DispatchResult["killCause"]): boolean {
   return (
     killCause === "loop" ||
     killCause === "token-budget" ||
+    killCause === "tool-call-cap" ||
     // #1827 — `review-skill-reread` belongs HERE, not with the timeout / abort
     // kills: it fires only in a child that was actively working (it opened its
     // own SKILL.md too many times), so its prose is the same partial review a
@@ -114,10 +116,14 @@ export function failedLensRow(input: LensFailureInput): LensRunResult {
   const { lens, result, attempts, findings, startMs, boundMs, lastError } = input;
   const summary = result?.text?.trim() || undefined;
   const capKill = selfInflictedCap(result?.killCause);
+  const promiseOnlySummary = summary !== undefined && isPromiseOnlyReport(summary);
   // #966 — one source for the placeholder: NO_TEXT_PLACEHOLDER
   // (lens-review-incomplete.ts, where `collapseEvents` declares it).
   const textIsReviewOutput =
-    !!summary && summary !== NO_TEXT_PLACEHOLDER && (result?.thinkingOnly === true || capKill);
+    !!summary &&
+    summary !== NO_TEXT_PLACEHOLDER &&
+    !promiseOnlySummary &&
+    (result?.thinkingOnly === true || capKill);
   // #1564 — a lens ended at its run bound never gave a verdict: its lane is not
   // reviewed (blocked → REVIEW_INCOMPLETE) even when it reported some findings
   // first, which are kept.
@@ -191,7 +197,7 @@ export function failedLensRow(input: LensFailureInput): LensRunResult {
           : hasEvidence
             ? undefined
             : (lastError ?? "unknown failure"),
-    summary: hasEvidence ? summary : undefined,
+    summary: hasEvidence && !promiseOnlySummary ? summary : undefined,
     usage: result?.usage,
     // #2040 — the calls this child made travel with its findings: a HIGH's
     // reproduction is checked against THIS child, and a row that keeps none
