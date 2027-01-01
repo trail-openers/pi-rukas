@@ -58,8 +58,13 @@ function generated(): string[] {
  * evidence about the arm under test. A name carrying neither is an unattributed leftover
  * and still reddens the row, which is what the ticket is about. */
 function judged(): string[] {
-  const ownedByConcern = /-2719ac\d+(?:-|\.ts$)/;
-  return generated().filter((f) => !ownedByConcern.test(f) && !HARNESS_NAMES.has(f));
+  const ownedByConcern = /-2719ac[123](?:-|\.ts$)/;
+  return generated().filter((f) => {
+    // This process's own names stay in the judgement even when the tag ends at `.ts`.
+    // Only a different process's tagged name is set aside.
+    if (f.includes(TAG)) return true;
+    return !ownedByConcern.test(f) && !HARNESS_NAMES.has(f);
+  });
 }
 
 /** The names the timing harness owns — the set the concurrent timing tests are writing
@@ -78,6 +83,17 @@ const HARNESS_NAMES = new Set<string>([
   ...GENERATED.readMany,
   GENERATED.listSlow,
 ]);
+
+// Regression: a terminal-tag name owned by THIS process is evidence, not a sibling's
+// scratch. In particular, NAMES.arm ends in `-2719ac3.ts`, not `-2719ac3-`.
+{
+  const p = writeGenerated(NAMES.arm, 10);
+  assert(
+    judged().includes(NAMES.arm),
+    `AC3 regression: this process's own terminal-tag leftover remains visible to the directory judgement (${NAMES.arm})`,
+  );
+  rmSync(p, { force: true });
+}
 
 /** Make a file immutable, or report that this host will not do it. `chattr +i` makes
  * even `rmSync(p, {force: true})` fail with EPERM, which is the state AC3 names. */

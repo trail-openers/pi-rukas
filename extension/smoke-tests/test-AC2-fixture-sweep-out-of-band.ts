@@ -35,6 +35,7 @@ import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "no
 import * as path from "node:path";
 import { assert, exit } from "./lib/assert-rig.ts";
 import { GENERATED, HERE, writeGenerated } from "./lib/verify-loop-timing-harness.ts";
+import { isAc2Sibling, reapStaleAc2 } from "./lib/ac2-fixture-owners.ts";
 
 const FIXTURES = path.join(HERE, "fixtures", "verify-loop");
 
@@ -90,15 +91,30 @@ export const GENERATED_NAMES: string[] = HARNESS_NAMES.map(withRunToken);
 const STRAY = `generated-timing-stray-not-in-the-list-${TAG}-stray.ts`;
 
 /** Test-only barrier used by the concurrent regression test. It records the names this
- * run planted before either run is allowed to sweep, so the parent can prove that both
- * runs held disjoint files at the same time. Normal guard runs do not set this variable. */
+ * run planted before either run is allowed to sweep, then holds each run after its sweep
+ * so the parent can inspect the other run's files. Normal guard runs do not set this variable. */
 const BARRIER = process.env.PI_TEST_FIXTURE_SWEEP_BARRIER;
-async function concurrentBarrier(planted: string[]): Promise<void> {
-  if (!BARRIER) return;
-  writeFileSync(path.join(BARRIER, `${process.pid}.json`), JSON.stringify({ tag: TAG, planted }));
-  while (!existsSync(path.join(BARRIER, "release"))) {
+async function waitForBarrier(file: string, all: string): Promise<void> {
+  const dir = BARRIER;
+  if (!dir) return;
+  while (!existsSync(path.join(dir, file)) && !existsSync(path.join(dir, all))) {
     await Bun.sleep(10);
   }
+}
+async function concurrentBarrier(planted: string[], keep: string[]): Promise<void> {
+  const dir = BARRIER;
+  if (!dir) return;
+  writeFileSync(
+    path.join(dir, `${process.pid}.json`),
+    JSON.stringify({ pid: process.pid, tag: TAG, planted, keep }),
+  );
+  await waitForBarrier(`release-${process.pid}`, "release-all");
+}
+async function concurrentSweepBarrier(): Promise<void> {
+  const dir = BARRIER;
+  if (!dir) return;
+  writeFileSync(path.join(dir, `${process.pid}.swept`), "swept");
+  await waitForBarrier(`cleanup-${process.pid}`, "cleanup-all");
 }
 
 /** Remove this file's own scratch. Matched on the tag every name above carries, so nothing
@@ -123,8 +139,8 @@ function removeOwnScratch(): void {
  * its pid token, so they are in no list a sibling could name — this seam is what lets the
  * backstop reach them at all.
  *
- * A given name is honoured only if it also carries one of this concern's scratch tags
- * (`-2719ac...`; the tag may also end at `.ts`). Two conditions, because each closes a different
+ * A given name is honoured only if it also carries this concern's AC2 scratch tag
+ * (`-2719ac2`; the tag may also end at `.ts`). Two conditions, because each closes a different
  * hole on its own: the tag keeps this sweep from deleting a pool sibling's in-flight input
  * (a `generated-timing-*` name written by another file is not this sweep's to take, even
  * if a caller names it), and being asked keeps two guards running in the same pool from
@@ -135,21 +151,21 @@ const REQUESTED = (process.argv[2] ?? "")
   .split(",")
   .map((n) => n.trim())
   .filter((n) => /^generated-timing-[a-z0-9-]*\.ts$/.test(n) && !n.endsWith("-live.ts"))
-  .filter((n) => /-2719ac\d+(?:-|\.ts$)/.test(n));
+  .filter((n) => /-2719ac2(?:-|\.ts$)/.test(n));
 
 /** Every generated-timing-* name in the directory right now. */
 function generated(): string[] {
   return readdirSync(FIXTURES).filter((f) => f.startsWith("generated-timing-"));
 }
 
-/** A name another process owns: it carries one of this concern's scratch tags but not this
- * process's, or it is on the harness' `GENERATED` roster that the timing tests write and
- * sweep. Anything else is unattributed, and an unattributed `generated-timing-*` file is
- * what the rows below are looking for. */
+/** A name another live process owns: the fixed harness roster, a sibling concern's tag,
+ * or a different live AC2 owner. Dead AC2 owners are not set aside: the reaper should
+ * remove them, and if it could not, the judgment below keeps them visible. */
 function ownedByAnother(f: string): boolean {
   return (
     HARNESS_NAMES.includes(f) ||
-    (/-2719ac\d+(?:-|\.ts$)/.test(f) && !f.includes(`${process.pid}-2719ac`))
+    /-2719ac[13](?:-|\.ts$)/.test(f) ||
+    isAc2Sibling(f)
   );
 }
 
@@ -158,7 +174,8 @@ function ownedByAnother(f: string): boolean {
  * names `argv[2]` may bring carry the caller's token and are removed only when explicitly
  * requested. "Clean" here means no name THIS process has any claim on, never an empty
  * directory: a row that counted a sibling's in-flight file would be a judgement about
- * someone else's test. A name carrying no tag at all is still judged. */
+ * someone else's test. Names with no live owner, including dead or unattributed tags,
+ * are still judged. */
 function judged(): string[] {
   return generated().filter((f) => !ownedByAnother(f));
 }
@@ -184,7 +201,9 @@ export function sweepFixtures(): void {
 // ---- 0. Sweep FIRST. Everything below judges the directory this call leaves, which is
 // the whole criterion: an out-of-band sweep is something a guard does BEFORE it asks
 // whether the directory is clean, because the alternative is reporting a leak from a
-// process that had no chance to clear it.
+// process that had no chance to clear it. Reap dead AC2 owners first; live siblings are
+// set aside, while dead-owner leftovers remain judged if removal fails.
+reapStaleAc2(FIXTURES);
 sweepFixtures();
 assert(
   judged().length === 0,
@@ -228,8 +247,9 @@ assert(
     `AC2: the planted generated names are present before the sweep, so the sweep has something to remove (found ${JSON.stringify(before)})`,
   );
 
-  await concurrentBarrier(planted);
+  await concurrentBarrier(planted, [STRAY]);
   sweepFixtures();
+  await concurrentSweepBarrier();
 
   const after = judged();
   // POLARITY. `after` is the directory this run judges, with sibling-owned names set

@@ -54,6 +54,7 @@ import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { assert, exit } from "./lib/assert-rig.ts";
 import { GENERATED, HERE } from "./lib/verify-loop-timing-harness.ts";
+import { isAc2Sibling, reapStaleAc2 } from "./lib/ac2-fixture-owners.ts";
 
 const FIXTURES = path.join(HERE, "fixtures", "verify-loop");
 const CHILD = path.join(HERE, "lib", "sigterm-fixture-child-2719.ts");
@@ -99,7 +100,10 @@ function siblingNames(): string[] {
     GENERATED.listSlow,
   ]);
   return generated().filter(
-    (f) => listed.has(f) || (/-2719ac\d+(?:-|\.ts$)/.test(f) && !f.includes(TAG)),
+    (f) =>
+      listed.has(f) ||
+      /-2719ac[13](?:-|\.ts$)/.test(f) ||
+      isAc2Sibling(f),
   );
 }
 
@@ -120,6 +124,10 @@ const TAG = `${process.pid}-2719ac2`;
  * tracked-fixture guard already judge — a `generated-timing-*` `.ts` that is not `-live` —
  * and the token is what makes them this run's rather than a name a sibling's sweep knows. */
 const LEAK_NAMES = [0, 1].map((i) => `generated-timing-many-${TAG}-${i}.ts`);
+
+// A previous killed parent can leave tokenized names behind. Reap only dead owners;
+// live siblings and this run's own leak evidence remain visible to the judgments.
+reapStaleAc2(FIXTURES);
 
 /** Where the `hooked` arm leaves its SIGTERM witness: this process's own scratch, never a
  * predictable name in a directory another job sweeps. */
@@ -319,6 +327,7 @@ for (const n of generated()) {
   }
 }
 rmSync(SCRATCH, { recursive: true, force: true });
+reapStaleAc2(FIXTURES);
 assert(
   own().length === 0,
   `AC2: this file returns with the fixtures directory free of every generated-timing-* name other than a sibling job's own (left ${JSON.stringify(own())})`,
