@@ -9,7 +9,8 @@
  * A test injects a recorder into `LandDeps` and the suite never touches a real PR: every `merged` claim came
  * from an evidence read saying `ok` plus a merge read back as `MERGED`.
  */
-import { execp, withCooperativeSignal } from "../exec.ts";
+import { execp } from "../exec.ts";
+import { withCooperativeSignal } from "../exec.ts";
 import { type LandConfig, landConfig } from "../lean-land-grant.ts";
 import { mergeSubjectFor } from "../lean-merge-subject.ts";
 import type { AuthorRead } from "../merge-author-allowlist.ts";
