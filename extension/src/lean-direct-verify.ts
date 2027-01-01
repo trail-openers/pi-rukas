@@ -21,12 +21,12 @@ import { commandLeg } from "./lean-direct-command.ts";
  *   5. the spec's `command` criteria, last, on the tree the tiers left.
  *
  * There is no frozen leg and no frozen-integrity leg: with no frozen map both are vacuous, and the
- * ordinary step's refusal is replaced by this module's answer. Nothing here turns a judgement into
- * a throw. Every refusal the hardened gates produce — a roster that could not be built or read, a
- * roster that came back red, a base probe it calls unusable, a tier that could not start or
- * overflowed its bound, an unreadable command leg, a roster in which no test passed at head — is
- * recorded with its named reason and the verdict becomes `unknown`. A verdict of `unknown` is disclosure, never a build round, never a
- * handback, never a reason to drop the head: the machine routes to `review` whatever this says.
+ * ordinary step's refusal is replaced by this module's answer. A base probe that cannot be
+ * provisioned throws `VerifyInfraError`, so the caller hands back instead of disclosing an unknown
+ * verdict. Caller-command and other unjudged probe refusals stay unknown; every other refusal the hardened gates produce — a roster that could not be built or read,
+ * a roster that came back red, an unobserved base, a tier that could not start or overflowed its
+ * bound, an unreadable command leg, a roster in which no test passed at head — is recorded with its
+ * named reason and the verdict becomes `unknown`. A verdict of `unknown` is disclosure, never a build round, never a handback, never a reason to drop the head: the machine routes to `review` whatever this says.
  */
 import {
   type DirectTierRed,
@@ -360,16 +360,20 @@ export async function directVerifyOutcome(
       issue,
       cmd,
       timeoutMs: bounded(),
+      remainingMs: left,
       exec: deps.exec,
-    }).catch(() => undefined);
+    }).catch((err: unknown) => {
+      if (err instanceof VerifyInfraError) throw err;
+      return undefined;
+    });
+    if (probe?.status === "unusable" && probe.infrastructure === true)
+      throw new VerifyInfraError(probe.reason);
     if (left() <= 0) {
       legs.push(wallLeg(`verify.${name}`, `red at head on two runs: ${one.reason}`));
       continue;
     }
-    if (probe === undefined || probe.status === "unusable") {
-      // The hardened baseline gate's own refusal to call a tier pre-existing: recorded, never
-      // thrown, so a red the mainline authored cannot be mistaken for the run's and cannot bill a
-      // round that could not fix it.
+    if (probe === undefined || probe.status === "unusable" || probe.status === "unknown") {
+      // No base colour excuses a head red; an unreadable probe is disclosed as unknown too.
       legs.push(
         refused(
           `verify.${name}`,

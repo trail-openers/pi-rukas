@@ -20,6 +20,10 @@ import { type HostInput, flag, input, ms } from "./entry.ts";
 
 /** The lean switches, in the list's order. */
 export const HEADLESS_INPUTS_LEAN: readonly HostInput[] = [
+  // The baseline tier probe's base checkout runs the project's `.pi/worktree-setup`; only the
+  // literal `0` restores symlinked-deps-only provisioning. The reader is
+  // `leanBaselineBaseSetupEnabled` in lean/baseline-base-setup-switch.ts.
+  flag("LEAN_BASELINE_BASE_SETUP", true),
   // Whether the direct attempt's OWN green certifies the head it delivered — the rule lives in
   // lean-certified-head.ts, which `review`'s acceptance table, its entry guard and `publish`'s push
   // all read. `0` puts the rule of the release before the direct mode certified back: only a

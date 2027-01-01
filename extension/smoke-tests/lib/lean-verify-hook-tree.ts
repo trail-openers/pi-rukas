@@ -1,15 +1,16 @@
 /**
  * lib/lean-verify-hook-tree — the hook-provisioned half of the verify fixture.
  *
- * One case needs to know WHERE the project's `.pi/worktree-setup` ran: the baseline probe
- * must never execute it against a throwaway base checkout, while the run's own worktree must
- * still be provisioned by it. The only honest evidence is the hook writing a marker itself,
- * so the hook is given a directory to mark and the case reads that directory back.
+ * One case needs to know WHERE the project's `.pi/worktree-setup` ran: the run's own
+ * worktree and, with the baseline lever on, its throwaway base checkout. The only honest
+ * evidence is the hook writing a marker itself, so the hook is given a directory to mark
+ * and the case reads that directory back.
  *
  * This lives apart from `lean-verify-fixture.ts` because it is the seam into the driver's
  * real provisioning: the fixture's tree is built with plain git, so the hook has to be run
  * here by hand — through `provisionWorktree`, the same call the branch step makes — for
- * "the hook ran in the run's tree" to be a fact rather than an assumption.
+ * "the hook ran in the run's tree" to be a fact rather than an assumption. The probe's
+ * own marker is read separately when the case checks its throwaway base.
  */
 
 import { execp } from "../../src/exec.ts";

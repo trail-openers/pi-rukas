@@ -1,4 +1,5 @@
 import type { CiDeps } from "./ci-deps.ts";
+import { handoffAllowanceMs } from "./deadline.ts";
 import type { HandlerCtx } from "./engine.ts";
 /**
  * lean/ci-excuse — a red FULL tier whose every failure line the base commit also printed.
@@ -22,6 +23,7 @@ import {
   tierExitCode,
   tierObserved,
 } from "./verify-baseline.ts";
+import { VerifyInfraError } from "./verify-types.ts";
 
 /** The tier name the full tier's record is keyed by, in `ci`'s own outcome. */
 export const CI_FULL_TIER = "full";
@@ -42,7 +44,7 @@ export function ciTierObserved(ran: unknown): boolean {
  * The record of a red full tier excused over the base commit, or `undefined` when it is not excused.
  *
  * `stream` is the head run's combined output and `ran` its executor result. The base side is always this call's
- * own probe of `baseSha`, bounded by `timeoutMs`.
+ * own probe of `baseSha`, bounded by `timeoutMs` and the cycle deadline.
  */
 export async function fullTierExcuse(opts: {
   deps: CiDeps;
@@ -66,8 +68,16 @@ export async function fullTierExcuse(opts: {
     issue: ctx.issue,
     cmd: full,
     timeoutMs,
+    remainingMs: () => {
+      const deadline = ctx.run.deadlineMs;
+      return deadline === undefined
+        ? timeoutMs
+        : Math.max(0, Math.floor(deadline - ctx.now() - handoffAllowanceMs()));
+    },
     exec: deps.exec,
   });
+  if (probe.status === "unusable" && probe.infrastructure === true)
+    throw new VerifyInfraError(probe.reason);
   const excuse = baselineExcuse({
     tierName: CI_FULL_TIER,
     cmd: full,

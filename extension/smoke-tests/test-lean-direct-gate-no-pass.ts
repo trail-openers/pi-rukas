@@ -115,7 +115,8 @@ const NAMES_IT = /not one test of the project roster passed at head/;
     `(not run) unknown (${v.verdict}: ${v.reason})`,
   );
 }
-// A tier red at the head and at the base: excused, so beside an empty roster nothing passed at all.
+// A tier red at the head and at the base: an unobserved base refuses the excuse, so beside an
+// empty roster nothing passed at all.
 {
   const v = await gate({ status: "roster", record: record([], names(3)) }, "false");
   assert(
@@ -129,8 +130,8 @@ const NAMES_IT = /not one test of the project roster passed at head/;
   );
   const one = await gate({ status: "roster", record: record(["t0"], names(3, 1)) }, "false");
   assert(
-    one.verdict === "green",
-    `(tier red at both, 1 passing) green as today (${one.verdict}: ${one.reason})`,
+    one.verdict === "unknown" && /base probe: the base run returned no output/.test(one.reason),
+    `(tier red at both, 1 passing) an unjudged base is not an excuse (${one.verdict}: ${one.reason})`,
   );
 }
 
