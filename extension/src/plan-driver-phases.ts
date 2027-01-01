@@ -83,6 +83,7 @@ export function duplicateRiskHalt(args: {
   rationale: string;
   priorContext: { source: string; fact: string }[];
   failedAngles: { name: string; detail: string }[];
+  degradedAngles?: PlanResult["degradedAngles"];
   timings: PlanPhaseTiming[];
   childDurations?: PlanChildDuration[];
 }): PlanResult {
@@ -96,6 +97,7 @@ export function duplicateRiskHalt(args: {
       detail: `duplicate risk HIGH — ${args.rationale.slice(0, 300)}`,
     },
     failedAngles: args.failedAngles,
+    degradedAngles: args.degradedAngles,
     timings: args.timings,
     childDurations: args.childDurations,
   });
@@ -113,6 +115,7 @@ export function draftInvalidHalt(args: {
   priorContext: { source: string; fact: string }[];
   problems: string[];
   failedAngles: { name: string; detail: string }[];
+  degradedAngles?: PlanResult["degradedAngles"];
   timings: PlanPhaseTiming[];
   childDurations?: PlanChildDuration[];
 }): PlanResult {
@@ -129,6 +132,7 @@ export function draftInvalidHalt(args: {
       detail: `the drafted body failed deterministic validation, so it was not reviewed or filed: ${args.problems.join("; ")}. Re-run start_plan_driver (the angles are re-dispatched), or supply the outcome via the context param — an ACCEPTANCE CRITERIA directive block, or a Done when: / bare Acceptance: heading with bullets (Acceptance criteria: is the directive heading, not an outcome alias).`,
     },
     failedAngles: args.failedAngles,
+    degradedAngles: args.degradedAngles,
     timings: args.timings,
     childDurations: args.childDurations,
   });
@@ -153,6 +157,7 @@ export function correctiveRedraftHalt(args: {
   title?: string;
   priorContext: { source: string; fact: string }[];
   failedAngles: { name: string; detail: string }[];
+  degradedAngles?: PlanResult["degradedAngles"];
   error: unknown;
   timings: () => PlanPhaseTiming[];
   childDurations?: PlanChildDuration[];
@@ -173,6 +178,7 @@ export function correctiveRedraftHalt(args: {
       detail: `the corrective re-draft threw after the gate returned blocking findings, so the re-drafted body was never reviewed and was not filed: ${detail}`,
     },
     failedAngles: args.failedAngles,
+    degradedAngles: args.degradedAngles,
     timings: args.timings(),
     childDurations: args.childDurations,
   });

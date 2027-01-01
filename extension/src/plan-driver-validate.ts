@@ -29,6 +29,7 @@ export interface Phase3bArgs {
   title: string;
   priorContext: { source: string; fact: string }[];
   failedAngles: { name: string; detail: string }[];
+  degradedAngles?: PlanResult["degradedAngles"];
   finishTimings: () => PlanPhaseTiming[];
   childDurations?: PlanChildDuration[];
 }
@@ -55,6 +56,7 @@ export function validatePhase3Draft(args: Phase3bArgs): Phase3bOutcome {
       priorContext: args.priorContext,
       problems: check.problems,
       failedAngles: args.failedAngles,
+      degradedAngles: args.degradedAngles,
       timings: args.finishTimings(),
       childDurations: args.childDurations,
     }),

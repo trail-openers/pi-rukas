@@ -22,8 +22,20 @@
  * reporter-preflight seam, and no cache, provider or live spawn is involved.
  */
 
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { MechanicalInventory } from "../src/plan-draft.ts";
-import type { AngleFindings } from "../src/plan-findings.ts";
+import { settlePlanCache } from "../src/plan-confirm.ts";
+import { proseRefusedHalt } from "../src/plan-driver-final-body.ts";
+import { allAnglesFailedHalt, buildPlanResult, haltResult } from "../src/plan-driver-halt.ts";
+import { buildFinalPlanResult } from "../src/plan-driver-result.ts";
+import { degradedRows } from "../src/plan-degraded.ts";
+import { entryFile, readEntryAt, readInvestigationCache } from "../src/plan-investigation-cache.ts";
+import { tracePlanRun } from "../src/plan-dropped-artifact.ts";
+import { renderPlanResult } from "../src/plan-report.ts";
+import type { DispatchResult } from "../src/types.ts";
+import { PLAN_KILLED_FAILURE, type AngleFindings } from "../src/plan-findings.ts";
 import {
   PLAN_DEGRADED_FAILURE,
   PLAN_REPORTER_PATH,
@@ -74,7 +86,15 @@ const SCHEMA_INVALID = [
 /** A non-reporter tool call, to prove `toolUses.length` and the verdict are not one number. */
 const READ_CALL = { name: "read", arguments: { path: "extension/src/plan-investigate.ts" } };
 
-const USAGE = { input: 100, output: 200, cacheRead: 5_000, cacheWrite: 5, cost: 0.42, turns: 9 };
+const USAGE = {
+  input: 100,
+  output: 200,
+  cacheRead: 5_000,
+  cacheWrite: 5,
+  cost: 0.42,
+  turns: 9,
+  toolCalls: 11,
+};
 
 /**
  * One barrier run: the duplicate-risk child answers `none`, and every angle
@@ -204,6 +224,238 @@ const degraded = (f: AngleFindings | undefined): boolean => f?.failure === PLAN_
     killed.every((f) => (f.failure ?? "").includes("killed at the dispatch bound")),
     "AC1: exit 143 is disclosed as the dispatch bound, not as degradation",
   );
+}
+
+// -------------------------- operator figures and cache disclosure
+
+{
+  const base = {
+    type: "bug" as const,
+    title: "T",
+    spec: "S",
+    gaps: [],
+    priorContext: [],
+    filed: false,
+  };
+  const unknown = renderPlanResult(
+    { ...base, degradedAngles: [{ name: "a", detail: "degraded detail" }] },
+    true,
+  );
+  assert(
+    unknown.includes("turns=unknown; toolCalls=unknown; cost=unknown"),
+    "absent usage figures render as unknown, never zero or omission",
+  );
+  const zero = renderPlanResult(
+    {
+      ...base,
+      degradedAngles: [{ name: "z", detail: "degraded detail", turns: 0, toolCalls: 0, cost: 0 }],
+    },
+    true,
+  );
+  assert(
+    zero.includes("turns=0; toolCalls=0; cost=$0.0000"),
+    "present zero figures remain zero rather than becoming unknown",
+  );
+}
+
+{
+  const emptied: AngleFindings = { name: "a", ok: true, text: "", toolUses: [] };
+  const rows = degradedRows([emptied], undefined, [
+    'NEVER CLAIM filter dropped 1 item(s) from angle "a": matched the operator\'s phrase 1.',
+  ]);
+  assert(
+    rows.length === 1 && rows[0]?.detail.includes("NEVER CLAIM") === true,
+    "NEVER CLAIM-empty angle is disclosed separately",
+  );
+  assert(rows[0]?.detail !== PLAN_DEGRADED_FAILURE, "NEVER CLAIM-empty angle is not mislabelled as never delivered");
+}
+
+{
+  const previousDebug = process.env.PI_ENSEMBLE_DEBUG;
+  const previousWrite = process.stderr.write;
+  let captured = "";
+  process.stderr.write = ((chunk: string | Uint8Array) => {
+    captured += String(chunk);
+    return true;
+  }) as typeof process.stderr.write;
+  process.env.PI_ENSEMBLE_DEBUG = "1";
+  try {
+    tracePlanRun({
+      type: "bug",
+      findings: [
+        {
+          name: "degraded",
+          ok: false,
+          text: "",
+          toolUses: [],
+          failure: PLAN_DEGRADED_FAILURE,
+          delivered: false,
+        },
+        {
+          name: "delivered",
+          ok: true,
+          text: "prose",
+          toolUses: [{ kind: "edge-case", text: "delivered", angle: "delivered" }],
+        },
+      ],
+      gaps: [],
+      dryRun: true,
+    });
+  } finally {
+    process.stderr.write = previousWrite;
+    if (previousDebug === undefined) delete process.env.PI_ENSEMBLE_DEBUG;
+    else process.env.PI_ENSEMBLE_DEBUG = previousDebug;
+  }
+  assert(
+    captured.includes("structured=1 degraded=1"),
+    "trace distinguishes a degraded angle from a contributing one",
+  );
+}
+
+{
+  const legacy: AngleFindings = {
+    name: "legacy-degraded",
+    ok: false,
+    text: "",
+    toolUses: [],
+    delivered: false,
+  };
+  const rows = degradedRows([legacy]);
+  assert(
+    rows.length === 1 && rows[0]?.detail === "failed",
+    "a cached delivered:false marker without a failure string is still disclosed",
+  );
+}
+
+{
+  const degradedAngles = [{ name: "a", detail: "degraded detail", turns: 2 }];
+  const fields = {
+    type: "bug" as const,
+    title: "T",
+    spec: "S",
+    gaps: [],
+    priorContext: [],
+    timings: [],
+    degradedAngles,
+  };
+  assert(
+    buildPlanResult(fields).degradedAngles?.[0]?.name === "a",
+    "buildPlanResult carries degradedAngles",
+  );
+  assert(
+    haltResult({ ...fields, failure: { reason: "draft-invalid", detail: "no" } })
+      .degradedAngles?.[0]?.detail === "degraded detail",
+    "haltResult carries degradedAngles",
+  );
+  assert(
+    buildFinalPlanResult({ ...fields, asDryRun: true }).degradedAngles?.[0]?.turns === 2,
+    "buildFinalPlanResult carries degradedAngles and usage",
+  );
+}
+
+{
+  const result = proseRefusedHalt("bad prose", "bug", "T", [], [], {
+    failedAngles: [{ name: "a", detail: "failed" }],
+    degradedAngles: [{ name: "a", detail: "degraded" }],
+  });
+  assert(
+    result.failedAngles?.[0]?.name === "a" && result.degradedAngles?.[0]?.name === "a",
+    "prose-refusal halt carries both angle disclosure channels",
+  );
+}
+
+{
+  const provider = await barrier(SCHEMA_INVALID, { errorStop: { reason: "error" } });
+  const rows = degradedRows(provider);
+  assert(
+    rows.length === provider.length &&
+      rows.every((row) => row.detail === "provider error mid-stream"),
+    "every delivered:false verdict is disclosed with its original failure detail",
+  );
+}
+
+{
+  const valid = call({
+    kind: "acceptance-criterion",
+    text: "delivered before the transport failed",
+    angle: "x",
+  });
+  const findings = await barrier([valid], { ok: false, exitCode: 1 });
+  assert(
+    findings.every((f) => !f.ok && f.delivered === false),
+    "a failed dispatch with valid items remains non-delivered at the barrier",
+  );
+  const halt = allAnglesFailedHalt({
+    type: "bug",
+    descriptor: DESC,
+    findings,
+    priorContext: [],
+    failedAngles: findings.map((f) => ({ name: f.name, detail: f.failure ?? "failed" })),
+    timings: () => [],
+  });
+  assert(
+    halt?.filingFailure?.reason === "skipped-all-angles-failed",
+    "failed dispatches cannot rescue an all-angles run with valid items",
+  );
+}
+
+{
+  const emptied: AngleFindings = {
+    name: "killed-after-delivery",
+    ok: false,
+    text: "",
+    toolUses: [],
+    failure: PLAN_KILLED_FAILURE,
+  };
+  const rows = degradedRows([emptied], undefined, [
+    'NEVER CLAIM filter dropped an item from angle "killed-after-delivery"',
+  ]);
+  assert(
+    rows.length === 1 && rows[0]?.detail.includes("NEVER CLAIM") === true,
+    "a non-ok delivered absence emptied by NEVER CLAIM is still disclosed",
+  );
+}
+
+{
+  const findings = await barrier(SCHEMA_INVALID);
+  const results = new Map(
+    findings.map((f) => [f.name, { usage: USAGE } as DispatchResult]),
+  );
+  const degradedAngles = degradedRows(findings, results);
+  const cacheDir = await mkdtemp(join(tmpdir(), "plan-degraded-cache-"));
+  const inputs = { descriptor: DESC, type: "bug" as const, keySha: "a".repeat(40) };
+  const barrierResult = {
+    duplicateCheck: "ran" as const,
+    findings,
+    degradedAngles,
+    neverClaimDisclosure: [],
+  };
+  try {
+    await settlePlanCache({ keySha: inputs.keySha, cacheDir }, inputs, {
+      dryRun: true,
+      inventory: INV,
+      barrier: barrierResult,
+      gaps: [],
+      title: "T",
+      spec: "BODY",
+      priorContext: [],
+      degradedAngles,
+    });
+    const entry = await readEntryAt(entryFile(cacheDir, inputs));
+    const reused = await readInvestigationCache(cacheDir, inputs);
+    assert(
+      entry?.reviewed.degradedAngles?.[0]?.turns === 9 &&
+        entry.reviewed.degradedAngles[0].toolCalls === 11 &&
+        entry.reviewed.degradedAngles[0].cost === 0.42,
+      "settlePlanCache persists degraded usage on the reviewed dry run",
+    );
+    assert(
+      reused?.cached.reviewed.degradedAngles?.[0]?.name === findings[0]?.name,
+      "cache replay carries the degraded angle disclosure",
+    );
+  } finally {
+    await rm(cacheDir, { recursive: true, force: true });
+  }
 }
 
 console.log(`\n${exit === 0 ? "PASS" : "FAIL"} test-plan-angle-delivery-verdict`);

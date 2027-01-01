@@ -9,11 +9,13 @@
  * erased at compile time, so no runtime edge between the two modules.
  */
 import type { PlanChildDuration } from "./plan-child-timing.ts";
+import type { DegradedAngle } from "./plan-degraded.ts";
 import type { FilingFailure } from "./plan-filing.ts";
 import type { GapGateLoopCapReason } from "./plan-gaps.ts";
 import type { PlanOriginal } from "./plan-original.ts";
 import type { PlanProvenance } from "./plan-provenance.ts";
 import type { PlanTemplate } from "./plan-template.ts";
+export type { DegradedAngle } from "./plan-degraded.ts";
 
 export const PLAN_TYPES = ["bug", "feature", "epic", "chore", "spike"] as const;
 export type PlanType = (typeof PLAN_TYPES)[number];
@@ -167,6 +169,8 @@ export interface PlanResult {
    * fixture run, 2026-09-09). Present only when at least one angle failed.
    */
   failedAngles?: { name: string; detail: string }[];
+  /** Angles with no surviving structured delivery, with usage when known. */
+  degradedAngles?: DegradedAngle[];
   /**
    * #1043: set when the investigation (inventory, duplicate-risk, angles) was
    * reused from the confirmed dry run; `ageMs` is that dry run's age.

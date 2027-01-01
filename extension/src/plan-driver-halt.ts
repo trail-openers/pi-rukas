@@ -16,14 +16,10 @@
  * The normalisation (empty arrays and false flags become absent) lives here too.
  */
 import type { PlanChildDuration } from "./plan-child-timing.ts";
+import { type DegradedAngle, degradedRows } from "./plan-degraded.ts";
 import type { AngleFindings } from "./plan-draft.ts";
 import type { FilingFailure } from "./plan-filing.ts";
-import {
-  PLAN_CUT_SHORT_FAILURE,
-  PLAN_KILLED_FAILURE,
-  angleDelivered,
-  angleFailureDetail,
-} from "./plan-findings.ts";
+import { PLAN_CUT_SHORT_FAILURE, PLAN_KILLED_FAILURE, angleDelivered } from "./plan-findings.ts";
 import type { GapGateLoopCapReason } from "./plan-gaps.ts";
 import { PLAN_REPORTER_PATH } from "./plan-investigate.ts";
 import {
@@ -35,6 +31,7 @@ import {
 } from "./plan-types.ts";
 import { reporterMissingError } from "./reporter-preflight.ts";
 import { trace } from "./trace.ts";
+export { failedRows } from "./plan-degraded.ts";
 
 /** Every field a PlanResult can carry. Callers pass what they know; the builder normalises. */
 export interface PlanResultFields {
@@ -53,6 +50,7 @@ export interface PlanResultFields {
   capReason?: GapGateLoopCapReason;
   residualForDisclosure?: PlanGap[];
   failedAngles?: { name: string; detail: string }[];
+  degradedAngles?: DegradedAngle[];
   compacted?: boolean;
   /**
    * #1383: the durable file holding the FULL dropped-items list when the
@@ -115,6 +113,7 @@ export function buildPlanResult(f: PlanResultFields): PlanResult {
     residualForDisclosure: f.residualForDisclosure?.length ? f.residualForDisclosure : undefined,
     filingFailure: f.filingFailure,
     failedAngles: f.failedAngles?.length ? f.failedAngles : undefined,
+    degradedAngles: f.degradedAngles?.length ? f.degradedAngles : undefined,
     compacted: f.compacted || undefined,
     droppedListFile: f.droppedListFile,
     // #2940: forwarded by name, like every other field — a builder that dropped it
@@ -131,13 +130,6 @@ export function buildPlanResult(f: PlanResultFields): PlanResult {
     timings: f.timings,
     childDurations: f.childDurations,
   };
-}
-
-/** Project failed angles once for every result and disclosure consumer. */
-export function failedRows(findings: AngleFindings[]): { name: string; detail: string }[] {
-  return findings
-    .filter((f) => !f.ok || f.failure === PLAN_CUT_SHORT_FAILURE)
-    .map((f) => ({ name: f.name, detail: angleFailureDetail(f) }));
 }
 
 /** An early-return halt: nothing filed, zero gaps, the filing failure says why. */
@@ -160,6 +152,7 @@ export function haltResult(args: {
    */
   capReason?: GapGateLoopCapReason;
   failedAngles?: { name: string; detail: string }[];
+  degradedAngles?: DegradedAngle[];
 }): PlanResult {
   return buildPlanResult({
     type: args.type,
@@ -171,6 +164,7 @@ export function haltResult(args: {
     capHit: args.capHit,
     capReason: args.capReason,
     failedAngles: args.failedAngles,
+    degradedAngles: args.degradedAngles,
     timings: args.timings,
     childDurations: args.childDurations,
   });
@@ -228,6 +222,7 @@ export function allAnglesFailedHalt(args: {
   findings: AngleFindings[];
   priorContext: { source: string; fact: string }[];
   failedAngles: { name: string; detail: string }[];
+  degradedAngles?: DegradedAngle[];
   dryRun?: boolean;
   timings: () => PlanPhaseTiming[];
   childDurations?: PlanChildDuration[];
@@ -242,11 +237,13 @@ export function allAnglesFailedHalt(args: {
   // is present: a cut plus a zero-item kill is still an all-failed run and must
   // not draft a thin spec. Other failed zero-item angles never rescue it.
   const hasCut = findings.some((f) => f.failure === PLAN_CUT_SHORT_FAILURE);
-  const withItems = findings.filter((f) => {
-    if (!angleDelivered(f) || f.failure === PLAN_CUT_SHORT_FAILURE) return false;
-    return f.ok || f.toolUses.length > 0 || (f.failure === PLAN_KILLED_FAILURE && !hasCut);
-  }).length;
-  if (findings.length === 0 || withItems > 0) return undefined;
+  const degradedAngles = args.degradedAngles ?? degradedRows(findings);
+  const hasContributingAngle = findings.some((f) => {
+    if (f.failure === PLAN_CUT_SHORT_FAILURE || !angleDelivered(f)) return false;
+    if (f.failure === PLAN_KILLED_FAILURE && !hasCut) return true;
+    return f.ok || f.toolUses.length > 0;
+  });
+  if (findings.length === 0 || hasContributingAngle) return undefined;
   trace(
     `plan-driver: ALL ${findings.length} angles produced zero structured items (prose-only or schema-invalid calls) — halting, no spec filed`,
   );
@@ -254,7 +251,7 @@ export function allAnglesFailedHalt(args: {
   const spec = allAnglesFailedSpec(angleNames, findings);
   const title = planTitle(descriptor, type, args.title);
   trace(
-    `plan-driver: type=${type} angles=${findings.length} structured=${withItems} gaps=0 filed=false dryRun=${!!dryRun} ALL-ANGLES-FAILED`,
+    `plan-driver: type=${type} angles=${findings.length} structured=${findings.filter((f) => angleDelivered(f) && f.toolUses.length > 0).length} degraded=${degradedAngles.length} gaps=0 filed=false dryRun=${!!dryRun} ALL-ANGLES-FAILED`,
   );
   return haltResult({
     type,
@@ -267,6 +264,7 @@ export function allAnglesFailedHalt(args: {
       detail: `all ${findings.length} angles produced zero structured items — filing was deliberately skipped (not a forge failure)`,
     },
     failedAngles,
+    degradedAngles,
     timings: args.timings(),
     childDurations: args.childDurations,
   });

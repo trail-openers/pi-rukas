@@ -116,9 +116,12 @@ export function killedAtDispatchBound(
  * one kill gate decides both the wording and the record, so neither can accuse a
  * cap pi-rukas imposed of being the child's own reporting fault.
  */
-export function angleDelivered(
-  f: Pick<AngleFindings, "ok" | "delivered" | "toolUses" | "failure">,
-): boolean {
+export function angleDelivered(f: {
+  ok?: boolean;
+  delivered?: false;
+  toolUses: unknown[];
+  failure?: string;
+}): boolean {
   if (f.failure === PLAN_CUT_SHORT_FAILURE) return true;
   if (f.delivered === false) return false;
   if (!f.ok && f.toolUses.length === 0 && f.failure === reporterMissingFailure) return false;

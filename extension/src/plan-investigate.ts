@@ -32,6 +32,8 @@ import {
   reportedPlanModel,
   withPlanChildTiming,
 } from "./plan-child-timing.ts";
+import { reaskDegradedAngles } from "./plan-degraded-reask.ts";
+import { type DegradedAngle, degradedRows } from "./plan-degraded.ts";
 import type { AngleFindings, MechanicalInventory, PlanItemKind } from "./plan-draft.ts";
 import { duplicateRiskPrompt, parseDuplicateRisk } from "./plan-duplicate-risk.ts";
 import {
@@ -54,6 +56,7 @@ import type { StragglerOptions } from "./plan-straggler.ts";
 import type { PlanType } from "./plan-types.ts";
 import { reporterPathFromArgs, statReporterPath } from "./reporter-preflight.ts";
 import { trace, traceWarn } from "./trace.ts";
+import type { DispatchResult } from "./types.ts";
 
 /** The dispatch seam (same shape as plan-driver's PlanDispatchFn). */
 export type InvestigateDispatch = typeof dispatchCore;
@@ -154,6 +157,8 @@ export interface InvestigationResult {
   /** Whether the duplicate-risk child ran, was skipped by type, or failed. */
   duplicateCheck: DuplicateCheck;
   findings: AngleFindings[];
+  /** Degraded angles and their usage, captured at the barrier. */
+  degradedAngles?: DegradedAngle[];
   /** One observation per dispatched investigation child. */
   childDurations?: PlanChildDuration[];
   /** The duplicate-risk child's own observations, persisted with the barrier. */
@@ -387,12 +392,27 @@ export async function runInvestigation(
     );
   });
 
+  const usage = new Map<string, DispatchResult | undefined>();
+  barrier.angles.forEach((outcome, index) => {
+    const angle = angles[index];
+    if (angle && "result" in outcome) usage.set(angle.name, outcome.result);
+  });
+  const reasked = await reaskDegradedAngles(angles, rawFindings, usage, {
+    dispatch,
+    pi,
+    repoRoot,
+    extraArgs: PLAN_EXTRA_ARGS,
+    ...(args.signal ? { signal: args.signal } : {}),
+    onChildDuration: recordChild,
+  });
+
   // #677 — the deterministic NEVER CLAIM post-filter, applied AFTER the
   // barrier and BEFORE the driver's all-angles-failed guard (a dropped
-  // item that emptied an angle is the same as a failed angle for that
-  // guard's purposes, and the disclosure is the operator's only record
-  // of why). Verbatim-only, disclosed, never silent.
-  const filtered = applyNeverClaimFilter(rawFindings, args.forbiddenPhrases ?? []);
+  // item that emptied an angle remains delivered at the barrier; the disclosure
+  // distinguishes that operator choice from an angle that never delivered).
+  // Verbatim-only, disclosed, never silent.
+  const filtered = applyNeverClaimFilter(reasked.findings, args.forbiddenPhrases ?? []);
+  const degradedAngles = degradedRows(filtered.findings, reasked.usage, filtered.disclosure);
   if (filtered.droppedCount > 0) {
     trace(
       `plan-investigate: NEVER CLAIM filter dropped ${filtered.droppedCount} item(s) across ${filtered.findings.length} angle(s)`,
@@ -450,6 +470,7 @@ export async function runInvestigation(
     duplicateCheck,
     duplicateRisk,
     findings: filtered.findings,
+    ...(degradedAngles.length > 0 ? { degradedAngles } : {}),
     childDurations,
     ...(reportedPlanDuration(duplicateRow?.durationMs) === undefined
       ? {}

@@ -18,6 +18,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { type PlanChildDuration, replayedPlanChildDurations } from "./plan-child-timing.ts";
+import { degradedRows } from "./plan-degraded.ts";
 import {
   type CacheInputs,
   type InvestigationCacheEntry,
@@ -260,8 +261,18 @@ export async function claimFileableDryRun(
     return undefined;
   }
   const ageMs = now - entry.createdAt;
+  // Entries written before degradedAngles existed still carry the barrier's
+  // delivery verdicts. Rebuild only the missing disclosure; usage was never
+  // stored on AngleFindings, so these legacy rows intentionally render unknown.
+  const degradedAngles =
+    entry.reviewed.degradedAngles ??
+    degradedRows(entry.barrier.findings, undefined, entry.barrier.neverClaimDisclosure);
+  const reviewed = {
+    ...entry.reviewed,
+    ...(degradedAngles.length > 0 ? { degradedAngles } : {}),
+  };
   return {
-    reviewed: entry.reviewed,
+    reviewed,
     gaps: entry.gaps,
     ageMs,
     childDurations: replayedPlanChildDurations(entry.barrier),

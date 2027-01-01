@@ -83,6 +83,7 @@ export interface SettleRun {
   spec: string;
   priorContext: { source: string; fact: string }[];
   failedAngles?: { name: string; detail: string }[];
+  degradedAngles?: PlanResult["degradedAngles"];
   /**
    * #1377: what the filing would send beyond the body — recorded with the
    * reviewed bytes so a verbatim confirm files the same labels and appends the
@@ -123,6 +124,7 @@ export async function settlePlanCache(
         spec: run.spec,
         priorContext: run.priorContext,
         failedAngles: run.failedAngles,
+        degradedAngles: run.degradedAngles,
         // #1377: stored only when the caller asked for them, so a dry run with
         // no labels/provenance writes the byte-identical entry it wrote before.
         labels: run.labels?.length ? run.labels : undefined,
@@ -423,7 +425,7 @@ async function fileClaimed(
    */
   currentTarget?: string,
 ): Promise<PlanResult> {
-  const { title, spec, priorContext, failedAngles } = claimed.reviewed;
+  const { title, spec, priorContext, failedAngles, degradedAngles } = claimed.reviewed;
   // #1377: the reviewed entry's OWN labels and provenance — the bytes the
   // operator saw, which the digest just proved match. The call's own inputs are
   // never consulted here (that is what makes it verbatim), and the label check
@@ -468,6 +470,7 @@ async function fileClaimed(
     issueNumber,
     filingFailure: failure,
     failedAngles,
+    degradedAngles,
     filedFromDryRun: url ? { ageMs: claimed.ageMs } : undefined,
     // #2940: the kept-spec path is the report's pointer to the bytes on disk.
     keptSpec,

@@ -43,6 +43,7 @@ export interface Phase3Args {
   /** Only for the halt result's shape. */
   priorContext: { source: string; fact: string }[];
   failedAngles: { name: string; detail: string }[];
+  degradedAngles?: PlanResult["degradedAngles"];
   timings: () => PlanPhaseTiming[];
   childDurations?: PlanChildDuration[];
 }
@@ -151,6 +152,7 @@ export function phase3Draft(args: Phase3Args): Phase3Outcome {
           detail: `the drafted body is ${fitted.size} chars after maximum compaction; the forge caps bodies at ${FORGE_BODY_MAX}. Per-section sizes: ${fitted.breakdown}`,
         },
         failedAngles: args.failedAngles,
+        degradedAngles: args.degradedAngles,
         timings: args.timings(),
         childDurations: args.childDurations,
       }),
