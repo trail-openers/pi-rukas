@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /** Real-git recovery checks for a cut finisher's saved work. */
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import {
 	closeVisit,
@@ -294,6 +294,107 @@ await withEnv(onGitEnv(), async () => {
 		);
 	} finally {
 		stashedRevert.repository.dispose();
+	}
+
+	const baseFiles = {
+		"src/a.ts": "export const a = 1;\n",
+		"src/other.ts": "export const other = 1;\n",
+	};
+	const moved = await runDirectCase({
+		turns: [
+			{
+				writes: {
+					"src/a.ts": "export const a = 2;\n",
+					"src/other.ts": "export const other = 2;\n",
+				},
+			},
+			{
+				writes: {
+					"src/a.ts": "export const a = 1;\n",
+					"src/new.ts": "export const a = 2;\n",
+				},
+				dies: {},
+			},
+		],
+		directFirst: true,
+		freshPr: true,
+		baseFiles,
+	});
+	try {
+		const at = (file: string) =>
+			spawnGit(moved.repoRoot, "show", `${moved.head}:${file}`);
+		assert(
+			at("src/new.ts") === "export const a = 2;" &&
+				at("src/a.ts") === "export const a = 1;" &&
+				at("src/other.ts") === "export const other = 2;",
+			"a change that a cut finisher moved to a new file survives when nothing was stashed",
+		);
+	} finally {
+		moved.repository.dispose();
+	}
+
+	// The same move after a stash, which took the other saved file with it: both come out.
+	{
+		const repository = originRepo({
+			withOrigin: false,
+			files: { "src/a.ts": "base\n", "src/b.ts": "base\n" },
+		});
+		const root = repository.repoRoot;
+		const base = spawnGit(root, "rev-parse", "HEAD");
+		try {
+			await openVisit(exec, root, 9126, base);
+			put(root, "src/a.ts", "saved a\n");
+			put(root, "src/b.ts", "saved b\n");
+			await saveWork(exec, root, 9126, base);
+			spawnGit(root, "stash", "-u");
+			rmSync(path.join(root, "src/a.ts"));
+			put(root, "src/a2.ts", "saved a\n");
+			assert(
+				(await lostWork(exec, root, 9126, base)) &&
+					(await restoreWork(exec, root, 9126, base, "lean/moved", true)) &&
+					spawnGit(root, "show", ":src/a2.ts") === "saved a" &&
+					spawnGit(root, "show", ":src/b.ts") === "saved b" &&
+					spawnGit(root, "ls-files", "src/a.ts") === "",
+				"a file moved after a stash is kept beside the work the stash took",
+			);
+		} finally {
+			repository.dispose();
+		}
+	}
+
+	// A stash made before the last save is older than it, by either way of saving.
+	for (const lost of [false, true]) {
+		const repository = originRepo({
+			withOrigin: false,
+			files: { "src/a.ts": "base\n", "src/b.ts": "base\n" },
+		});
+		const root = repository.repoRoot;
+		const base = spawnGit(root, "rev-parse", "HEAD");
+		const issue = lost ? 9127 : 9128;
+		try {
+			await openVisit(exec, root, issue, base);
+			put(root, "src/a.ts", "saved\n");
+			if (lost) put(root, "src/b.ts", "saved b\n");
+			await saveWork(exec, root, issue, base);
+			put(root, "src/a.ts", "stashed\n");
+			spawnGit(root, "stash", "-u");
+			put(root, "src/a.ts", "current\n");
+			assert(
+				(await lostWork(exec, root, issue, base)) === lost,
+				`the other saved file is ${lost ? "" : "not "}missing`,
+			);
+			await saveInterrupted(exec, root, issue, base);
+			spawnGit(root, "reset", "--hard", base);
+			put(root, "finisher.txt", "x\n");
+			spawnGit(root, "stash", "-u");
+			await restoreWork(exec, root, issue, base, `lean/older-${issue}`, true);
+			assert(
+				spawnGit(root, "show", ":src/a.ts") === "current",
+				"an older stash does not roll back what was saved after it",
+			);
+		} finally {
+			repository.dispose();
+		}
 	}
 
 	for (const further of [false, true]) {

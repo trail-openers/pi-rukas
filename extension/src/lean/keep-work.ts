@@ -154,6 +154,12 @@ async function overlayCurrent(
     }
   }
 
+  // A saved file the finisher deleted may be one it moved, so the new files beside it are kept too.
+  const deleted = await Promise.all(
+    saved.map(async (p) => now.has(p) && (await entry(currentTree, p)) === ""),
+  );
+  if (deleted.includes(true)) for (const p of now) desired.set(p, currentTree);
+
   const overlays: { path: string; tree: string }[] = [];
   for (const [path, tree] of desired) {
     if ((await entry(tree, path)) !== (await entry(ref, path))) overlays.push({ path, tree });
@@ -184,15 +190,15 @@ export async function openVisit(exec: ExecFn, wt: string, issue: number, base: s
   await read(exec, wt, ["update-ref", "-d", stashMarkOf(issue)]);
 }
 
+/** Every stash that exists now is older than the work being saved, so none of them is laid over it later. */
+async function markStash(exec: ExecFn, wt: string, issue: number, base: string): Promise<void> {
+  const stash = await stashRef(exec, wt);
+  if ((await read(exec, wt, ["update-ref", stashMarkOf(issue), stash || base])) === undefined)
+    throw new SpecifyResetError(`could not save the unfinished work in ${wt}`);
+}
+
 /** Stage everything on the tree and save it on the ref, as a child of `base`. Throws when it could not. */
 export async function saveWork(exec: ExecFn, wt: string, issue: number, base: string) {
-  const mark = stashMarkOf(issue);
-  const marked = await read(exec, wt, ["rev-parse", "-q", "--verify", mark]);
-  if (marked === undefined) {
-    const stash = await stashRef(exec, wt);
-    if ((await read(exec, wt, ["update-ref", mark, stash || base])) === undefined)
-      throw new SpecifyResetError(`could not save the unfinished work in ${wt}`);
-  }
   const staged = await read(exec, wt, ["add", "-A", "--"]);
   const tree = staged === undefined ? undefined : await read(exec, wt, ["write-tree"]);
   const sha =
@@ -203,14 +209,21 @@ export async function saveWork(exec: ExecFn, wt: string, issue: number, base: st
     throw new SpecifyResetError(
       `could not save the unfinished work in ${wt}: \`git add -A\` there says why; repair it, or remove that worktree to start again without it`,
     );
+  await markStash(exec, wt, issue, base);
 }
 
-/** Is any saved path missing from the tree's changes against base? A recreated stray must not hide another missing path. */
+/**
+ * Is saved work gone from the tree? Every path back at the base is a loss. Some of them are one only when
+ * this visit stashed something, so a recreated stray does not hide it; without a stash it is the
+ * finisher's own edit, such as a file moved to a new path.
+ */
 export async function lostWork(exec: ExecFn, wt: string, issue: number, base: string) {
   if ((await visitOf(exec, wt, issue, base)) !== "saved") return false;
   const saved = await savedPaths(exec, wt, base, refOf(issue));
   const now = new Set(await changedSet(exec, wt, base));
-  return saved.length > 0 && saved.some((p) => !now.has(p));
+  const missing = saved.filter((p) => !now.has(p)).length;
+  if (missing === 0 || missing === saved.length) return missing > 0;
+  return (await stashRefs(exec, wt, base, refOf(issue))).length > 0;
 }
 
 /** Before a re-entry resets `wt`, a tree proven the run's own: save what an unanswered visit left there. */
@@ -228,6 +241,7 @@ export async function saveInterrupted(exec: ExecFn, wt: string, issue: number, b
   const sha = await run(["commit-tree", tree, "-p", base, "-m", "lean: unfinished work"]);
   if (sha === "") throw new SpecifyResetError(`could not save the unfinished work in ${wt}`);
   await run(["update-ref", ref, sha]);
+  await markStash(exec, wt, issue, base);
 }
 
 /** Put the saved work back on `branch` at `base`, staged. False when there is none on that base.
