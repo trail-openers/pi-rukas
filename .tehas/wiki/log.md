@@ -137,3 +137,10 @@ Unknown:
 - why: issue #3147. No review follows a refresh, so a new head on a ready PR could be merged by itself without one.
 - tests: `test-lean-continue-pr-draft-before-push.ts` compares the order of forge calls, gate and push, with the refusals. Observed red before the fix.
 - docs: docs/lean.md, docs/headless.md (`--continue-pr` for hosts).
+
+## [2027-01-01] ci asks GitHub again after a failed read | trail-openers/pi-rukas work-lean
+
+- what: a `gh` read of the PR, its checks or its required checks that fails in `ci` starts the poll again every 15 seconds, for two minutes at most and inside the step's bound and the cycle deadline. A failure that is an answer (`ghAnswered` in `gh-failure.ts`) is not asked again. The reason says how often it was asked and the last line `gh` wrote. A failed read of the required checks hands back where it was a red.
+- why: issue #3339. One read that failed during a few seconds without network handed back a run whose checks were all green.
+- tests: `test-lean-ci-read-again.ts`, `test-gh-failure.ts`. Observed red before the fix.
+- docs: docs/lean.md, docs/troubleshooting.md. `land` still reads once.

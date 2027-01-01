@@ -256,7 +256,7 @@ function assert(cond: boolean, msg: string): void {
   );
   // The same exit code carrying NO rows is not data — that is the read failing.
   const emptyExit8 = Object.assign(new Error("Command failed: gh pr checks"), { code: 8, stdout: "" });
-  const bad = await run({ full: "true", checksThrows: [emptyExit8] });
+  const bad = await run({ full: "true", clockMs: 0, checksThrows: Array(9).fill(emptyExit8) });
   assert(
     bad.threw instanceof VerifyInfraError,
     `(s) an exit-8 reply with nothing in it THROWS — an empty stdout is not rows (${String(bad.threw?.message)})`,

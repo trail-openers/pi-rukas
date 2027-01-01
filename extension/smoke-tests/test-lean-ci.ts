@@ -202,7 +202,7 @@ function assert(cond: boolean, msg: string): void {
 
 // ── (h) `gh` did not run -> infrastructure, never a routed red ────────────
 {
-  const r = await run({ full: "true", ghFails: true });
+  const r = await run({ full: "true", clockMs: 0, ghFails: true });
   assert(
     r.threw instanceof VerifyInfraError,
     `(h) an unreadable forge THROWS (${String(r.threw?.message)})`,
