@@ -84,8 +84,8 @@ const clip = (s: string): string =>
  * rule locally rather than changing what every other caller renders.
  */
 export function neutraliseEvidence(s: string): string {
-  const flat = redactSecrets(s).text
-    .replace(/\s+/g, " ")
+  const flat = redactSecrets(s)
+    .text.replace(/\s+/g, " ")
     .replace(/`{3,}/g, "'''")
     .replace(/<{3,}/g, "‹‹‹")
     .replace(/>{3,}/g, "›››");

@@ -71,7 +71,7 @@ export const EXEMPTIONS: Exemption[] = [
   },
   {
     file: "comment-evidence.ts",
-    line: 40,
+    line: 41,
     column: 74,
     replacement: '"\\\\$&"',
     reason: "escapeRe intentionally reinserts the matched character with $&",
