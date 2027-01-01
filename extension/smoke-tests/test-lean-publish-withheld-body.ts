@@ -151,5 +151,42 @@ for (const refusals of [1, 2]) {
   );
 }
 
+// The entry probe's returned bytes are the ones the disclosure publishes.
+{
+  const hostRow = "HIGH quote /host/path";
+  const publicRow = "HIGH quote public finding";
+  const bodies: string[] = [];
+  const reviewStep = {
+    key: "935:direct:review",
+    state: "direct",
+    startedAt: 3,
+    outcome: {
+      kind: "delivered",
+      directHead: "c".repeat(40),
+      ticketReview: { rounds: 1, complete: true, left: [hostRow, publicRow] },
+    },
+  } as Step;
+  const r = await runPublish({
+    issue: 935,
+    extraSteps: [reviewStep],
+    forgeOver: {
+      checkPublicText: async (_label: string, text: string) => ({
+        text: text.replace("/host/path", "~/path"),
+        rewritten: true,
+      }),
+      prCreate: async (_title: string, branch: string, body: string) => {
+        bodies.push(body);
+        return fakePr(84, "https://forge.example/pull/84", branch, true) as NormalizedPullRequest;
+      },
+    },
+  });
+  const body = bodies[0] ?? "";
+  assert(
+    r.outcome?.kind === "ok" && body.includes("~/path") && !body.includes("/host/path"),
+    `the disclosure publishes the text the entry probe checked (${r.threw?.message ?? body})`,
+  );
+  assert(body.includes(publicRow), "a passing row remains after another row is normalised");
+}
+
 for (const dir of ROOTS) rmSync(dir, { recursive: true, force: true });
 process.exit(failures() === 0 ? 0 : 1);

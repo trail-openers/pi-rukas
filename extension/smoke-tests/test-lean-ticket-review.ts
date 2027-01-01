@@ -94,7 +94,7 @@ function options(
     },
     async (text) => {
       seen.push(text);
-      return !text.startsWith("private");
+      return text.startsWith("private") ? undefined : { text, rewritten: false };
     },
   );
   assert(

@@ -359,12 +359,11 @@ export async function publishOutcome(ctx: HandlerCtx, deps: PublishDeps): Promis
       const directOutcome = newestDecided(ctx.steps, "direct")?.outcome;
       const directTicketReview = directOutcome?.ticketReview;
       // This probe isolates refusals; `prCreate` publishes the whole-body check's returned text.
-      const checkReviewRow = async (text: string): Promise<boolean> => {
+      const checkReviewRow = async (text: string) => {
         try {
-          await f.checkPublicText("pull request body", text);
-          return true;
+          return await f.checkPublicText("pull request body", text);
         } catch (err) {
-          if (err instanceof PublicHygieneError) return false;
+          if (err instanceof PublicHygieneError) return undefined;
           throw err;
         }
       };

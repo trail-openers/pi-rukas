@@ -1,4 +1,5 @@
 import { buildFixPrompt, fencedIssueBody } from "./adversarial-prompts.ts";
+import type { PublicTextCheck } from "./forge-comments.ts";
 import { inert } from "./lean-derive-inert.ts";
 import { TICKET_REVIEW_LEFT_MAX, type TicketReviewRecord } from "./lean-direct-fields.ts";
 import { protectedPromptBlock } from "./lean-direct-prompt.ts";
@@ -268,14 +269,15 @@ export async function reviewDirect(o: TicketReviewDirectOptions): Promise<{
 }
 
 /** Check each review row in the form the PR disclosure renders it. A refused row is one fixed
- * sentence; passing rows keep their original text for the whole-body check and normal rendering. */
+ * sentence; passing rows keep the checked text so path normalisation is not lost. */
 export async function ticketReviewForPublish(
   record: TicketReviewRecord,
-  check: (text: string) => Promise<boolean>,
+  check: (text: string) => Promise<PublicTextCheck | undefined>,
 ): Promise<TicketReviewRecord> {
   const left: string[] = [];
-  for (const row of record.left) left.push((await check(inert(row))) ? row : WITHHELD);
-  const why = record.why === undefined || (await check(inert(record.why))) ? record.why : WITHHELD;
+  for (const row of record.left) left.push((await check(inert(row)))?.text ?? WITHHELD);
+  const why =
+    record.why === undefined ? undefined : ((await check(inert(record.why)))?.text ?? WITHHELD);
   return { ...record, left, ...(why === undefined ? {} : { why }) };
 }
 
