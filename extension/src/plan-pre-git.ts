@@ -56,14 +56,29 @@ async function remoteFromFilesystem(repoRoot: string): Promise<ForgeRemote | nul
 function preflightExec(remote: ForgeRemote): VerifyExecFn {
   const parsed = parseRemoteUrl(remote.url);
   const githubRepo = parsed ? `${parsed.host}/${parsed.path.join("/")}` : undefined;
+  const tehasProject = parsed?.path.join("/");
   return (cmd, opts) => {
     // gh has no URL form for GH_REPO. If the remote cannot be parsed, do not
     // let the CLI fall back to its own git discovery.
     if (!githubRepo && /^gh(?:\s|$)/.test(cmd)) {
       return Promise.reject(new Error("the GitHub remote cannot be named without git discovery"));
     }
+    let argv = opts?.argv;
+    if (cmd === "tehas-forge") {
+      // The CLI otherwise reads its configured project, which can be a
+      // different repository from the checkout remote used for detection.
+      if (!tehasProject || !argv) {
+        return Promise.reject(new Error("the tehas remote cannot be named without git discovery"));
+      }
+      const jsonAt = argv.indexOf("--json");
+      argv =
+        jsonAt < 0
+          ? [...argv, "--project", tehasProject]
+          : [...argv.slice(0, jsonAt), "--project", tehasProject, ...argv.slice(jsonAt)];
+    }
     return execp(cmd, {
       ...opts,
+      argv,
       env: {
         ...process.env,
         ...opts?.env,

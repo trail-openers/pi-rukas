@@ -125,7 +125,7 @@ export type GenericCategory = "private-ipv4" | "home-path";
  * spelled out, it is a list a reviewer has to count, and a miscounted entry is
  * a silent hole in the only check between a private address and a public repo.
  */
-const IPV4_QUAD = /(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d.])/g;
+const IPV4_QUAD = /(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?!\d)(?!\.\d)/g;
 
 /** The blocks that make an address private (issue decision 2). */
 const PRIVATE_CIDR: ReadonlyArray<[string, number]> = [

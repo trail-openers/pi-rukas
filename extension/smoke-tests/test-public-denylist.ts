@@ -194,6 +194,10 @@ const file = (name: string, content: string): string => {
       `generic set refuses the private range in \`${text}\``,
     );
   }
+  assert(
+    genericCategoryOf(`connect to ${["10", "1", "2", "3"].join(".")}.`) === "private-ipv4",
+    "a sentence period does not hide a private address",
+  );
   const passes = [
     "192.0.2.10",
     "198.51.100.7",

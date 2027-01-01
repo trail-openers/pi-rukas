@@ -15,6 +15,7 @@ import { setPlanForge } from "../src/plan-filing.ts";
 import { makeAssert, runVerb } from "./headless-verb-harness.ts";
 import { withEnv } from "./lib/env-scope.ts";
 import { leaks, term } from "./lib/hygiene-denylist-fixture.ts";
+import { mkTehasFake, tehasOkText } from "./lib/tehas-fake-forge.ts";
 import {
   DESC,
   FILING_ROOT,
@@ -174,6 +175,71 @@ const env = {
     assert(dispatches === 0 && !existsSync(marker), "source issue refusal does git or dispatches");
     leaks(JSON.stringify(outcome.doc), "source issue document");
   });
+}
+
+{
+  await writeFile(
+    path.join(repo, ".pi", "forge"),
+    "type=gitlab\nhost=gitlab.example.com\nbackend=tehas\n",
+  );
+  const fake = mkTehasFake([
+    {
+      key: "blueprint view 1",
+      flags: ["--project", "group/project"],
+      stdout: tehasOkText({
+        number: 1,
+        title: "source",
+        body: `source ${term(1)}`,
+        state: "OPEN",
+        url: "https://gitlab.example.com/group/project/issues/1",
+        author: "tester",
+      }),
+    },
+    {
+      key: "ticket view 1",
+      flags: ["--project", "group/project"],
+      stdout: tehasOkText({ marks: [] }),
+    },
+  ]);
+  try {
+    await rm(marker, { force: true });
+    dispatches = 0;
+    await withEnv(
+      {
+        ...env,
+        ...fake.env,
+        PATH: `${fake.dir}:${bin}:${process.env.PATH ?? ""}`,
+        PI_ENSEMBLE_FORGE: undefined,
+      },
+      async () => {
+        resetDenylistCacheForTests();
+        const outcome = await runPlanVerb(
+          ["fix the plan driver with enough detail", "--file", "--issue", "1", "--json"],
+          { repoRoot: repo, host: { sendUserMessage: () => undefined } as never },
+        );
+        const f = (outcome.doc as { failure?: { reason?: string; detail?: string } })?.failure;
+        assert(
+          outcome.exitCode === 40 && f?.reason === "public-hygiene-refused",
+          "tehas source body is read from the remote project and refused",
+        );
+        assert(f?.detail?.includes("context"), "tehas source body is checked as context");
+        assert(dispatches === 0 && !existsSync(marker), "tehas source refusal does git or dispatches");
+        const calls = fake.calls();
+        assert(
+          calls.length === 2 &&
+            calls.every((call) => {
+              const at = call.argv.indexOf("--project");
+              return at >= 0 && call.argv[at + 1] === "group/project";
+            }),
+          "every tehas preflight call carries the checkout remote project",
+        );
+        leaks(JSON.stringify(outcome.doc), "tehas source document");
+      },
+    );
+  } finally {
+    fake.cleanup();
+    await writeFile(path.join(repo, ".pi", "forge"), "type=gitlab\nhost=gitlab.example.com\n");
+  }
 }
 
 {
