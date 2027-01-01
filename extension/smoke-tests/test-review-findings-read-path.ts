@@ -19,7 +19,14 @@
  * Offline: no Pi child is spawned; both ledgers are temp dirs.
  */
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import {
   FINDINGS_FILE,
@@ -210,6 +217,47 @@ try {
       (await readBranchRows(broken.repo, "feat/x")).length === 0,
       "the prompt read treats the corrupt file as no memory and does not throw",
     );
+
+    // The same disclosure must survive a path long enough to exceed the
+    // store's bounded read-detail field. Use a long ledger override rather
+    // than relying on the host's TMPDIR, so this regression runs in CI too.
+    const longLedgerDir = mkdtempSync(
+      path.join(broken.ledgerDir, `${"long-ledger-".padEnd(100, "x")}-`),
+    );
+    const longLedger = path.join(longLedgerDir, "review-ledger.json");
+    const longFile = path.join(longLedgerDir, FINDINGS_FILE);
+    writeFileSync(longFile, junk, "utf8");
+    const savedBrokenLedger = process.env.PI_ENSEMBLE_REVIEW_LEDGER_FILE;
+    process.env.PI_ENSEMBLE_REVIEW_LEDGER_FILE = longLedger;
+    try {
+      const longOut = await recordFindingRunOutcome({
+        cwd: broken.repo,
+        branch: "feat/x",
+        headSha: broken.sh("git rev-parse HEAD"),
+        findings: [],
+        review: "full",
+      });
+      const longReason = longOut.ok === false ? longOut.reason : "";
+      const longCopies = readdirSync(longLedgerDir).filter((f) =>
+        f.startsWith(`${FINDINGS_FILE}.corrupt-`),
+      );
+      const longCopy = longCopies[0] ?? "";
+      const longCopySuffix = longCopy.slice(longCopy.indexOf(".corrupt-"));
+      assert(
+        longCopies.length === 1 && longReason.includes(longCopySuffix),
+        "the refusal names the complete corrupt-copy suffix on a long path",
+      );
+      assert(
+        longReason.length <= 360 + "the branch's findings rows could not be read: ".length,
+        "the refusal keeps the 360-character read-detail bound",
+      );
+    } finally {
+      if (savedBrokenLedger === undefined) {
+        Reflect.deleteProperty(process.env, "PI_ENSEMBLE_REVIEW_LEDGER_FILE");
+      } else {
+        process.env.PI_ENSEMBLE_REVIEW_LEDGER_FILE = savedBrokenLedger;
+      }
+    }
 
     // ── 4. present but UNREADABLE (EISDIR) is the same fail-closed disclosure ─
     // A directory where the findings file should be is not "no file": it exists,

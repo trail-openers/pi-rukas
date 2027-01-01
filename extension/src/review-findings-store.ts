@@ -270,14 +270,16 @@ export async function recordFindingRunOutcome(run: FindingRun): Promise<RecordOu
       }
       branchRows = readBranchRowsRaw(loc.file, run.branch) ?? { rows: [], malformed: [] };
     } catch (err) {
-      // The prefix is short and the tail is the load-bearing part (the operator
-      // action and the copy the bytes are in), so this clip keeps the actionable
-      // end of the message rather than the cause's wording.
+      // Keep the actionable prefix and the copy/cause suffix when the detail
+      // exceeds the field bound. A head-only clip can cut the 16-hex copy
+      // suffix on a long path; the ellipsis is part of the 360-char bound.
       const detail = (err as Error).message.replace(
         /^the branch's findings rows could not be read: ?/,
         "",
       );
-      const reason = `the branch's findings rows could not be read: ${detail.slice(0, 360)}`;
+      const clipped =
+        detail.length > 360 ? `${detail.slice(0, 255)} … ${detail.slice(-102)}` : detail;
+      const reason = `the branch's findings rows could not be read: ${clipped}`;
       trace(`review-findings: ${reason}`);
       return { ok: false, reason };
     }
