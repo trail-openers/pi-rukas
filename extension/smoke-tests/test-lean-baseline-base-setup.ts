@@ -21,6 +21,7 @@ if [ ! -f gen.txt ]; then
   echo "generated input missing" >&2
   exit 1
 fi
+echo "tier passed"
 exit 0
 `;
 const MARKING_HOOK = `#!/bin/sh
@@ -158,7 +159,7 @@ async function noHookCalls(
 {
   const { repoRoot, baseSha } = makeRepo({
     ".gitignore": ".worktrees/\nnode_modules\n",
-    "tier.sh": "#!/bin/sh\n[ -f node_modules/dep/index.js ] || { echo 'dependency missing' >&2; exit 1; }\n",
+    "tier.sh": "#!/bin/sh\n[ -f node_modules/dep/index.js ] || { echo 'dependency missing' >&2; exit 1; }\necho 'tier passed'\n",
   });
   put(repoRoot, "node_modules/dep/index.js", "export const dep = 1;\n");
   const result = await probeTierAtBase({

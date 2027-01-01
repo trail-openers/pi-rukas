@@ -380,11 +380,16 @@ export function classifyBaseRun(ran: unknown): BaseProbe {
     ].some((re) => re.test(noTestsOut)) || tierExitCode(ran) === BASELINE_NO_TESTS_EXIT_CODE;
   if (noTests) return { status: "unknown", reason: NO_TESTS_SELECTED_REASON };
   const exitCode = tierExitCode(ran);
-  // A resolved success has no code; retain that executor shape's existing meaning.
+  const silent = out.trim() === "";
+  // A successful exec resolves without a numeric code. An empty successful stream is still no
+  // evidence that any test ran, so it is an unknown empty selection rather than a green baseline.
+  if (silent && (exitCode === undefined || exitCode === 0))
+    return { status: "unknown", reason: NO_TESTS_SELECTED_REASON };
+  // A resolved success with output has no code; retain that executor shape's existing meaning.
   if (exitCode === undefined) return { status: "green" };
   if (looksLikeMissingDeps(out))
     return { status: "unknown", reason: "the base checkout failed for want of dependencies" };
-  if (out.trim() === "")
+  if (silent)
     return { status: "unknown", reason: "the base run returned no output from the tier itself" };
   // A stub may stamp code 0; only an observed, non-empty, dependency-complete run is green.
   if (exitCode === 0) return { status: "green" };
