@@ -328,8 +328,8 @@ assert(
 {
   const committed = readdirSync(FIXTURES).filter((f) => /^(fixture-|allpass-)/.test(f));
   assert(
-    committed.length === 23,
-    `AC2: no committed fixture-*/allpass-* file was lost across the kill arms and the sweep (found ${committed.length} of 23)`,
+    committed.length === 25,
+    `AC2: no committed fixture-*/allpass-* file was lost across the kill arms and the sweep (found ${committed.length} of 25)`,
   );
 }
 

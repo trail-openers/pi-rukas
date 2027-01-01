@@ -19,7 +19,7 @@
  * pool sibling owns the files it is still holding, so a pattern is never the selector.
  * *
  * THE SWEEP DELETES THE NAME LIST, NEVER A PREFIX GLOB, and this file is where that
- * distinction is observable. The directory holds 24 committed files — 23
+ * distinction is observable. The directory holds 26 committed files — 25
  * `fixture-*`/`allpass-*` plus `interrupt-min.sh` — which the other verify-loop tests
  * each name a subset of, and the pool runs test files in parallel — a glob over the
  * directory would delete a sibling test's input mid-run.
@@ -37,12 +37,12 @@ import { GENERATED, HERE, writeGenerated } from "./lib/verify-loop-timing-harnes
 
 const FIXTURES = path.join(HERE, "fixtures", "verify-loop");
 
-/** The committed set the other verify-loop tests name explicitly — 23 `.ts` fixtures
+/** The committed set the other verify-loop tests name explicitly — 25 `.ts` fixtures
  * plus the `interrupt-min.sh` the pool's own fixture uses. The sweep may not touch a
  * single one of them, and the count is stated rather than assumed. */
 const COMMITTED = readdirSync(FIXTURES).filter((f) => /^(fixture-|allpass-)/.test(f));
 assert(
-  COMMITTED.length === 23,
+  COMMITTED.length === 25,
   `AC2 precondition: the tracked fixtures directory holds the committed fixture-*/allpass-* files the other verify-loop tests name (found ${COMMITTED.length})`,
 );
 
@@ -219,8 +219,8 @@ assert(
   );
   const committed = readdirSync(FIXTURES).filter((f) => /^(fixture-|allpass-)/.test(f));
   assert(
-    committed.length === 23,
-    `AC2: the sweep touched none of the committed fixture-*/allpass-* files (found ${committed.length} of 23)`,
+    committed.length === 25,
+    `AC2: the sweep touched none of the committed fixture-*/allpass-* files (found ${committed.length} of 25)`,
   );
   // This file leaves no trace of its own scratch: the tree it judges must be the tree
   // the pre-push gate sees, and an abandoned `generated-timing-*` here would be the very

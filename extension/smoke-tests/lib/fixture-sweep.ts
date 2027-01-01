@@ -22,7 +22,7 @@
  * names by hand (never by a prefix glob) and
  * `test-AC2-fixture-sweep-default-route.ts` asks that guard for the cleanup.
  *
- * SWEEP WHAT WE WROTE, NEVER A GLOB. The directory holds 24 committed files, of which 23
+ * SWEEP WHAT WE WROTE, NEVER A GLOB. The directory holds 26 committed files, of which 25
  * match the `fixture-*`/`allpass-*` prefix the verify-loop tests count (`interrupt-min.sh`
  * is tracked too but matches neither prefix, so that count does not cover it), and each of
  * those tests names a subset of them. A prefix sweep would delete a sibling test's input
