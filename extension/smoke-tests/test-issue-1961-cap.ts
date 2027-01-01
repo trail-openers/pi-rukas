@@ -343,7 +343,10 @@ assert(
     const out = result();
     activity.apply(out, () => undefined);
     assert(out.text === "partial findings", "the forced stop retains earlier findings");
-    assert(out.endedAsDone === "reported" && out.ok === true, "the partial result is delivered");
+    assert(
+      out.endedAsDone === undefined && out.ok === false,
+      "the forced stop is an incomplete partial result",
+    );
   } finally {
     activity.stop();
     childHandles.delete(key);

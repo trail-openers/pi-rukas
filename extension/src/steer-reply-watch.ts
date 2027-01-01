@@ -80,7 +80,13 @@ export function noteSteer(
   message?: string,
   source?: SteerSource,
 ): void {
-  if (!stdin || source === "driver-tool-call-cap") return;
+  if (
+    !stdin ||
+    source === "driver-tool-call-cap" ||
+    source === "driver-slow-notice" ||
+    source === "driver-turn-nudge"
+  )
+    return;
   if (message !== undefined && !isReportDemandingSteer(message)) return;
   const state = states.get(stdin);
   if (!state || state.ended) return;
@@ -141,6 +147,8 @@ export function observeSteerReply(
     state.messageEndPending = false;
     return;
   }
+  // A retrying segment is about to be replayed, not a completed answer.
+  if (event.willRetry === true) return;
   const messages = event.messages ?? [];
   const last = [...messages].reverse().find((message) => message?.role === "assistant");
   if (!last) return;

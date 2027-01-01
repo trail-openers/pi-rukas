@@ -126,10 +126,9 @@ export function createActivitySupervision(deps: {
     apply(result, appendStderr) {
       cap.apply(result, appendStderr);
       if (!promiseEnded) return;
-      if (!result.killCause) {
-        result.endedAsDone = "reported";
-        result.ok = !result.errorStop;
-      }
+      // A forced stop after promises is an incomplete result, not a reported
+      // completion. Keep any existing failure cause, but never call it done.
+      result.ok = false;
       const partial = lastSubstantiveText ?? lastText;
       if (
         partial &&
