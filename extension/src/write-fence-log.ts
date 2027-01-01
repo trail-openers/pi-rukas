@@ -74,6 +74,8 @@ function markUnscratched(repo: string | undefined): void {
   const dir = unscratchedDir(repo);
   try {
     mkdirSync(dir, { recursive: true });
+    // The dir may sit in a run's worktree: it ignores itself, so no marker is committed or stops a publish.
+    writeFileSync(path.join(dir, ".gitignore"), "*\n");
   } catch (err) {
     trace(`write-fence: could not create ${dir}: ${(err as Error).message}`);
     return;
