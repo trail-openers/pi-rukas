@@ -104,6 +104,7 @@ async function confirm(
   sent: string,
   readStored: () => string[] | Promise<string[]>,
   outcome: string,
+  forge: ForgeType,
 ): Promise<void> {
   // The named mutant switch: with it off, the read-back is not run at all and the
   // write reports as posted on the forge's word alone — the state the field run sat
@@ -111,7 +112,7 @@ async function confirm(
   // body-transport.ts` drives it to prove the rows below are the read-back's and not
   // decoration.
   if (!readBackEnabled()) return;
-  const back = await readBackStoredText(writer, sent, readStored);
+  const back = await readBackStoredText(writer, sent, readStored, forge);
   if (back.ok === false) throw new Error(back.reason);
   if (back.ok !== true) trace(`${back.reason} (${outcome})`);
 }
@@ -241,7 +242,13 @@ async function confirmPost(
   const found: string[] | undefined = stored === undefined ? await opts.readStored?.() : [stored];
   // The write's own verdict comes first, from the raw bytes: a stored path reference
   // or any other disagreement throws whatever the mapper made of the reply.
-  await confirm(writer, body, async () => requireStored(found), "write reported as posted");
+  await confirm(
+    writer,
+    body,
+    async () => requireStored(found),
+    "write reported as posted",
+    deps.forge,
+  );
 }
 
 /** The mapper's outcome becomes the seam's value, or the named refusal it earned. */
@@ -305,6 +312,7 @@ export function forgeWrites(deps: ForgeWritesDeps) {
         created.body,
         () => requireStored(stored === undefined ? undefined : [stored]),
         "issue reported as filed",
+        forge,
       );
       return created;
     },

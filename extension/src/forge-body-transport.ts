@@ -21,12 +21,12 @@
  *      upstream of the forge, and posting it files bytes nobody wrote.
  *
  *   2. `readBackStoredText` reads the stored text back from the forge after the
- *      write and compares it with the bytes that were sent (line endings and the
- *      run of trailing newlines normalised, because the CLIs differ in how many
- *      they add and in whether they end the line with CR). A write the forge did
- *      not honour is reported as a failed write naming both lengths, never as a
- *      success — the original defect answered 201 and printed a URL, so exit status
- *      was never the evidence.
+ *      write and compares it with the bytes that were sent (line endings, GitHub's
+ *      ASCII control-character removal, and the run of trailing newlines
+ *      normalised, because the CLIs and forges differ in how they transport them).
+ *      A write the forge did not honour is reported as a failed write naming both
+ *      lengths, never as a success — the original defect answered 201 and printed a URL,
+ *      so exit status was never the evidence.
  *
  * The read-back's reason to exist is the merge guard's disclosure condition,
  * which decides partly on what a PR comment SAYS:
@@ -41,6 +41,7 @@
  */
 
 import { forgeBodyTransportGuardsEnabled } from "./forge-body-transport-switch.ts";
+import type { ForgeType } from "./forge-detect.ts";
 
 /**
  * The shape of the whole rule, spelled once: a leading `@`, then one run of
@@ -155,9 +156,10 @@ export type ReadBack = {
  * forge would not answer is the forge saying NOTHING, never a failed write. Three
  * outcomes, never a fourth:
  *
- *   - equal to what was sent (line endings and trailing newlines normalised), or
- *     MATCHED by any row of a thread page: `ok`. One row is enough because the page
- *     is the forge's own answer for the thread, and a foreign comment posted while
+ *   - equal to what was sent after line-ending/trailing-newline normalisation, or
+ *     equal to the sent text after GitHub's ASCII control removal, or MATCHED
+ *     by any row of a thread page: `ok`. One row is enough because the page is the
+ *     forge's own answer for the thread, and a foreign comment posted while
  *     the confirmation ran must not turn a good post into a failed one — a false
  *     failure costs a public post, because the caller retries and publishes twice.
  *   - the stored text is itself a path token: a failed write naming it, because
@@ -169,11 +171,16 @@ export type ReadBack = {
  *     failure. Absence is distinguishable from agreement — the caller reports
  *     that the write is unconfirmed and why — and a forge that cannot be read
  *     must not turn a good post into a failed one.
+ *
+ * `forge` selects the storage normalisation: GitHub alone drops ASCII controls.
+ * The default keeps the existing three-argument read-back call on GitHub; GitLab
+ * callers pass their forge so a control removed there remains a disagreement.
  */
 export async function readBackStoredText(
   writer: BodyWriter,
   sent: string,
   readStored: () => string | string[] | Promise<string | string[]>,
+  forge: ForgeType = "github",
 ): Promise<ReadBack> {
   let stored: string | string[];
   try {
@@ -186,8 +193,8 @@ export async function readBackStoredText(
       })`,
     };
   }
-  const want = normaliseStoredText(sent);
-  const got = (Array.isArray(stored) ? stored : [stored]).map(normaliseStoredText);
+  const want = normaliseLineEndings(sent);
+  const got = (Array.isArray(stored) ? stored : [stored]).map(normaliseLineEndings);
   // A page with no text rows is the read saying nothing — not a disagreement with
   // texts that were never there.
   if (got.length === 0) {
@@ -196,16 +203,21 @@ export async function readBackStoredText(
       reason: `forge ${writer}: stored text not confirmed — the read-back answered no text`,
     };
   }
-  if (got.includes(want)) return { ok: true };
+  // GitHub control removal is one-directional: it can explain bytes GitHub dropped
+  // from the sent body, never bytes inserted into the stored body. An exact match
+  // above still covers a forge that preserved those controls.
+  const wantWithoutControls = forge === "github" ? normaliseStoredText(sent) : want;
+  if (got.includes(want) || got.includes(wantWithoutControls)) return { ok: true };
   // The page's newest row is the forge's most recent word, so it is the row whose
   // length a reader compares with the one they sent.
   const last = got[got.length - 1] ?? "";
-  if (isPathTokenBody(last)) {
+  const comparableLast = forge === "github" ? normaliseStoredText(last) : last;
+  if (isPathTokenBody(comparableLast)) {
     return {
       ok: false,
       reason:
         `forge ${writer}: write failed — the forge stored the path reference ` +
-        `"${last.slice(0, 120)}" instead of the ${sent.length}-character body that was sent ` +
+        `"${comparableLast.slice(0, 120)}" instead of the ${sent.length}-character body that was sent ` +
         `(${last.length} characters stored)`,
     };
   }
@@ -218,18 +230,43 @@ export async function readBackStoredText(
 }
 
 /**
- * The transport's side of the comparison: line endings and the run of trailing
- * newlines are the CLIs', not the author's.
+ * The transport's side of the comparison: line endings, GitHub's ASCII control
+ * characters and the run of trailing newlines are transport details, not the author's.
+ * Control removal is applied to the SENT baseline only; the stored text is not
+ * stripped independently, so an inserted control cannot become a false match.
  *
  * Each CLI is free to add its own line ending to a body it stores, and the two do
  * it differently — one newline or two, LF or CRLF — so a comparison that stripped
  * exactly ONE newline reported a body ending in two as a failed write, and a false
- * failure costs a public post: the retry re-publishes what already landed. The
- * normalisation is deliberately one-directional in what it may remove: CR inside a
- * line is content and a leading space, an interior blank line or a trailing space
- * all still count as a difference. Everything the transport might have lost is
- * therefore still visible.
+ * failure costs a public post: the retry re-publishes what already landed. GitHub's
+ * storage path also drops ASCII control characters (C0 controls plus DEL, including
+ * a lone CR), so those bytes cannot be used as evidence of a rewrite. The
+ * normalisation remains narrow: tabs, newlines, leading spaces, interior blank lines,
+ * trailing spaces and Unicode
+ * whitespace are not discarded. A genuine truncation or alteration therefore stays
+ * visible.
  */
-export function normaliseStoredText(text: string): string {
+/** Remove the ASCII controls GitHub drops, without putting them in a regex literal. */
+function stripTransportControls(text: string): string {
+  let out = "";
+  for (const c of text) {
+    const code = c.codePointAt(0) ?? 0;
+    const control =
+      code <= 0x08 ||
+      code === 0x0b ||
+      code === 0x0c ||
+      (code >= 0x0e && code <= 0x1f) ||
+      code === 0x0d ||
+      code === 0x7f;
+    if (!control) out += c;
+  }
+  return out;
+}
+
+function normaliseLineEndings(text: string): string {
   return text.replace(/\r\n/g, "\n").replace(/\n+$/, "");
+}
+
+export function normaliseStoredText(text: string): string {
+  return stripTransportControls(normaliseLineEndings(text));
 }
