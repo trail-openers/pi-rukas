@@ -21,14 +21,15 @@
  *    judge the accepted break is not judged;
  *  - (RECORD) the rows survive the record's loader on a review step that ended done, and nowhere else;
  *    past the cap the judged rows are kept first and the refused rows beyond it are a count;
- *  - (BRIEF) the reviewer is told to test the tests only when the run has criteria and a judge is
- *    wired.
+ *  - (BRIEF) the proof reviewer is never told to test the tests: the plant child is, with the
+ *    criteria verbatim, the diff and the PLANT form.
  */
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { execp } from "../src/exec.ts";
 import { isPlantLine, plantPlain, plantsOf, readPlantLine } from "../src/lean-direct-parts-line.ts";
+import { PLANT_FORM, PLANT_NOTE, plantPrompt } from "../src/lean-direct-parts-plant.ts";
 import { type PartRow, directPartsField, partsField } from "../src/lean-direct-parts-record.ts";
 import {
   loadsAsTest,
@@ -39,7 +40,9 @@ import {
 } from "../src/lean-direct-parts-rust.ts";
 import { judgeParts, partWordsProblem, readParts } from "../src/lean-direct-parts.ts";
 import { parseProofReply, proofReplyEvidence } from "../src/lean-direct-proof-review-checks.ts";
-import { PLANT_NOTE, proofReviewPrompt } from "../src/lean-direct-proof-review-prompt.ts";
+import { proofReviewPrompt } from "../src/lean-direct-proof-review-prompt.ts";
+import { criteriaBlock } from "../src/lean/spec-blocks.ts";
+import { specFor } from "../src/lean/spec-for.ts";
 import { buildOutcome, outcomeProblem } from "../src/lean/state-outcome.ts";
 import { issue } from "./lib/lean-direct-certificate-run-rig.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
@@ -333,17 +336,29 @@ assert(
     testRunner: undefined,
     range: "a..b",
   };
-  const judged = proofReviewPrompt({ ...base, issueBody: body, plants: true });
+  const review = proofReviewPrompt({ ...base, issueBody: body });
   assert(
-    judged.includes(PLANT_NOTE) &&
-      judged.includes("PLANT: <criterion id> |") &&
-      !proofReviewPrompt({ ...base, issueBody: "no spec here", plants: true }).includes("PLANT"),
-    "(BRIEF) the reviewer tests the tests only when the run has criteria",
+    !review.includes("PLANT") && !review.includes(PLANT_NOTE.split("\n")[0] as string),
+    "(BRIEF) the proof reviewer's brief carries no PLANT instructions, with criteria or without",
+  );
+  const spec = specFor(body, { baseSha: "", branch: "" } as never);
+  const criteria = spec.ok ? criteriaBlock(spec.spec) : "";
+  const plantBrief = plantPrompt({ issue: 7, criteria, range: "a..b", diff: "+pub fn x() {}\n" });
+  assert(
+    plantBrief.includes("Names are kept in order") &&
+      plantBrief.includes("An empty answer is no address") &&
+      plantBrief.includes(PLANT_NOTE.trimEnd()) &&
+      plantBrief.includes(PLANT_FORM) &&
+      plantBrief.includes("+pub fn x() {}"),
+    "(BRIEF) the plant child's brief holds the criteria verbatim, the diff and the PLANT form",
   );
   assert(
-    !proofReviewPrompt({ ...base, issueBody: body }).includes("PLANT") &&
-      !proofReviewPrompt({ ...base, issueBody: body, plants: false }).includes("PLANT"),
-    "(BRIEF) with no judge wired, the reviewer is not asked to break anything",
+    plantBrief.includes("the breaks are REQUIRED, not optional") &&
+      plantBrief.includes("name each part in a PART line") &&
+      plantBrief.includes("PART: <criterion id> |") &&
+      plantBrief.includes("Do not skip a part because you believe the tests already cover it") &&
+      !plantBrief.includes("skip a part a test plainly checks"),
+    "(BRIEF) the plant child names every part, and must break each, also one it believes tested",
   );
 }
 

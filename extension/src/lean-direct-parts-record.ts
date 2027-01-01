@@ -29,6 +29,12 @@ export interface PartRow {
   probe?: string;
 }
 
+/**
+ * The why of a break the judge could not judge for a fault of its own, not of the break or the
+ * build: counted apart on the PR, so a broken judge never reads as a verdict.
+ */
+export const JUDGE_FAULT = "the judge found no record of the build";
+
 /** How many rows the record keeps, and how long each text of a row may be. */
 const ROWS_MAX = 12;
 const TEXT_MAX = 600;

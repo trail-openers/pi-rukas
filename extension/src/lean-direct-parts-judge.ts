@@ -17,6 +17,10 @@
  *  - when the package is done its files get the head's bytes back, so the next package's build (the
  *    whole workspace) never holds its probes; the workspace's nextest config stays laid to the close.
  * A break whose file the clean build did not compile is not judged, nor one in another language.
+ * Which files it compiled is cargo's word, asked once after the clean run (`locateArgv`, and
+ * `rootArgv` for the folder the files are relative to): each artifact's dep-info file lies where that
+ * cargo puts it, and the files it lists are compared by their real paths. A build that left no record
+ * the judge can read leaves every break not judged as a fault of the judge (`JUDGE_FAULT`).
  * A held row writes down every test red in both runs (capped).
  *
  * Two rules of the counted judge are the proof's judge's, not this one's: the fault is written again
@@ -40,11 +44,14 @@ import {
   brokenVerdict,
   cargoPackageOf,
   cleanProblem,
-  compiledFiles,
+  compiledFrom,
   docTestArgv,
+  locateArgv,
   nextestArgv,
   readSuite,
+  realOf,
   redBy,
+  rootArgv,
   withJUnit,
 } from "./lean-direct-parts-cargo.ts";
 import { Laid } from "./lean-direct-parts-laid.ts";
@@ -208,7 +215,6 @@ async function judgeLaid(
   const junit = withJUnit(files.get(config));
   files.lay(config, junit.text);
   const cwd = path.join(j.tree, pkg.workspace);
-  const target = j.env.CARGO_TARGET_DIR as string;
   /** With no `[store] dir` nextest's store is `<workspace root>/target/nextest`, never `CARGO_TARGET_DIR`. */
   const report = path.resolve(cwd, junit.store ?? path.join("target", "nextest"), junit.report);
   const suite = async (timeoutMs: number): Promise<SuiteRead & { ms: number }> => {
@@ -253,12 +259,17 @@ async function judgeLaid(
     for (const p of laid) say(p, notJudged(why));
     return;
   }
-  const compiled = compiledFiles(path.join(target, "debug", "deps"), cwd);
+  const compiled = await compiledOf(j, cwd);
+  if (typeof compiled === "string") {
+    for (const p of laid) say(p, notJudged(compiled));
+    return;
+  }
   const probes = laid.map((p) => probeName(p.probe));
   for (const p of laid) {
     const probe = probeName(p.probe);
     const text = files.get(p.file) ?? "";
-    const abs = files.abs(p.file);
+    const at = files.abs(p.file);
+    const abs = at === undefined ? undefined : realOf(at);
     const broken = files.broken(p.file, p.old, p.new);
     const before =
       abs === undefined || !compiled.has(abs)
@@ -294,6 +305,13 @@ async function judgeLaid(
     if (one !== undefined && two !== undefined)
       say(p, brokenVerdict(clean, [one, two], probes, pkg.name));
   }
+}
+
+/** The files the clean run's build compiled, as cargo names them, or the judge's fault. */
+async function compiledOf(j: Judging, cwd: string): Promise<Set<string> | string> {
+  const o = () => ({ cwd, env: j.env, timeoutMs: Math.max(1, j.clock.end - j.io.now()) });
+  const root = await j.io.cargo(rootArgv(), o());
+  return compiledFrom(root, await j.io.cargo(locateArgv(), o()));
 }
 
 /** Why no run estimated at `estimateMs` may start now: the review's clock, or the plant time left. */

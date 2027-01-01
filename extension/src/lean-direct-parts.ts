@@ -2,11 +2,11 @@
  * lean-direct-parts — the parts of the issue the proof reviewer broke on purpose, and the record of
  * what became of each break.
  *
- * Beside its findings the reviewer may split each criterion into its parts and break one part in the
- * code, the smallest change that makes that part alone wrong: a PLANT line names the criterion, the
- * part in the issue's words, and a new JSON file that holds the break and its probe (a test that is
- * green at the head and red with the break). The lines are never findings. The files are read from
- * the scratch tree before it is reset, beside the checks, under the same path rule.
+ * After the review a child of its own (`lean-direct-parts-plant.ts`) splits each criterion into its
+ * parts and breaks one part in the code, the smallest change that makes that part alone wrong: a
+ * PLANT line names the criterion, the part in the issue's words, and a new JSON file that holds the
+ * break and its probe (a test that is green at the head and red with the break). The lines are never
+ * findings. The files are read from the scratch tree, under the same path rule as the checks.
  *
  * Each break ends as one {@link PartRow} on the review's outcome (`directParts`): `held` (a test of
  * the package goes red with it), `unseen` (no test does), `not-judged` or `refused`, with why. What
@@ -20,7 +20,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { directSourceRoots, directTestFileProblem, isDocument } from "./lean-direct-fold.ts";
-import { plantsOf, readPlantLine } from "./lean-direct-parts-line.ts";
+import { readPlantLine } from "./lean-direct-parts-line.ts";
 import { type PartRow, type PartsFields, partsField } from "./lean-direct-parts-record.ts";
 import {
   loadsAsTest,
@@ -32,7 +32,7 @@ import {
 import { checkPathProblem } from "./lean-direct-proof-review-checks.ts";
 import { trackedAt } from "./lean-direct-proof-review-tree.ts";
 import type { TestRoundFields } from "./lean-direct-test-round-record.ts";
-import { type RoundToJudge, roundAfterField, roundToJudge } from "./lean-direct-test-round.ts";
+import { type RoundToJudge, roundAfterField } from "./lean-direct-test-round.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
 import { specFor } from "./lean/spec-for.ts";
@@ -88,26 +88,6 @@ export interface ReadParts {
   /** The test round this review judges again (`lean-direct-test-round.ts`), and the judge's rows of it. */
   round?: RoundToJudge;
   roundJudged?: PartRow[];
-}
-
-/**
- * `readParts` of a review's PLANT lines: its first reply's, then the ones a re-ask added; with the test
- * round this review judges again, if any. What was read is left on `facts`.
- */
-export async function partsOfReply(
-  deps: ReviewDeps,
-  ctx: Pick<HandlerCtx, "run" | "steps" | "now">,
-  facts: { head?: string; issueBody?: string; parts?: ReadParts },
-  scratch: string,
-  first: { text?: string },
-  again: { plants?: readonly string[] },
-  verify: Parameters<typeof directSourceRoots>[3],
-): Promise<ReadParts> {
-  const lines = plantsOf(first.text ?? "", again.plants);
-  const read = await readParts(deps, ctx, facts, scratch, lines, verify);
-  const round = roundToJudge(ctx.steps, facts.head, ctx.now);
-  facts.parts = round === undefined ? read : { ...read, round };
-  return facts.parts;
 }
 
 /**

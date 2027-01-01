@@ -7,8 +7,9 @@
  * is held. Only an unseen part is named, one row per part, in the issue's words: the criterion quoted
  * from the spec, the part as the reviewer named it, and the package whose tests ran. Held parts,
  * breaks that could not be judged and refused ones are counts only, so they can never be read as a
- * name. Every criterion and part is model or issue text on a public page, so each row is made
- * {@link inert}, as the findings comment's rows are.
+ * name; a break the judge could not judge for a fault of its own is counted apart. Every criterion
+ * and part is model or issue text on a public page, so each row is made {@link inert}, as the
+ * findings comment's rows are.
  *
  * Where the rows go is `certifiedReview`'s (`lean-direct-certificate-read.ts`): a comment of their
  * own through `ReviewDeps.commentPr`, apart from the findings comment so a forge that refuses one
@@ -19,7 +20,7 @@
  */
 import { inert } from "./lean-derive-inert.ts";
 import { leanDirectLandEnabled } from "./lean-direct-land-switch.ts";
-import type { PartRow } from "./lean-direct-parts-record.ts";
+import { JUDGE_FAULT, type PartRow } from "./lean-direct-parts-record.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
 import { prNumberFromLog } from "./lean/review-log.ts";
@@ -79,7 +80,9 @@ export function partsComment(
   if (unseen.length === 0) return "";
   const all = rows ?? [];
   const held = fold(all).filter((p) => p.class === "held").length;
-  const notJudged = all.filter((r) => r.class === "not-judged").length;
+  const fault = (r: PartRow) => r.class === "not-judged" && r.why.startsWith(JUDGE_FAULT);
+  const faults = all.filter(fault).length;
+  const notJudged = all.filter((r) => r.class === "not-judged" && !fault(r)).length;
   const refused = all.filter((r) => r.class === "refused").length + refusedMore;
   const judged = new Set(fold(all).map((p) => p.row.criterion));
   const none = criteria.filter((c) => !judged.has(c)).length;
@@ -91,6 +94,15 @@ export function partsComment(
     ),
     count(notJudged, "planted break could not be judged", "planted breaks could not be judged"),
     `${String(refused)} ${refused === 1 ? "was" : "were"} refused`,
+    ...(faults === 0
+      ? []
+      : [
+          count(
+            faults,
+            "break was not judged for a fault of the judge",
+            "breaks were not judged for a fault of the judge",
+          ),
+        ]),
     ...(none === 0
       ? []
       : [count(none, "criterion had no part judged", "criteria had no part judged")]),

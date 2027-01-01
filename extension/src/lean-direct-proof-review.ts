@@ -41,7 +41,7 @@
  */
 import { preChildReads } from "./lean-direct-adopt-gate.ts";
 import { type ProofFacts, proofReviewRange } from "./lean-direct-certificate-read.ts";
-import { judgedParts, partsOfReply } from "./lean-direct-parts.ts";
+import { plantedParts } from "./lean-direct-parts-plant.ts";
 import {
   boundClause,
   boundEndWithoutQuote,
@@ -213,7 +213,6 @@ export async function directProofReview(
               directVerify,
               testRunner: config.verify.test,
               range,
-              plants: deps.judgeParts !== undefined,
               // One source for the number the brief states: the arms' turns ceiling, also the
               // budget-progress steer's denominator, so brief and steer cannot disagree (#3011).
               ...(arms.budgetTurns === undefined ? {} : { turnBudget: arms.budgetTurns }),
@@ -431,7 +430,6 @@ export async function directProofReview(
       scratch,
       findings.filter((f) => !refusals.has(f)).map((f) => f.check),
     );
-    const parts = await partsOfReply(deps, ctx, facts, scratch, result, reply, config.verify);
     state.stated = findings;
     state.laid = checks;
     if (repath.ran) {
@@ -483,6 +481,8 @@ export async function directProofReview(
       const afterWeighing = await moved();
       if (afterWeighing !== undefined) return incomplete(afterWeighing);
     }
+    const at = { ctx, facts, scratch, range, rows, verify: config.verify };
+    const parts = await plantedParts(deps, { ...at, clock: { arm, stopped, left } });
     facts.complete = true;
     facts.checks = state.laid;
     return {
@@ -490,7 +490,7 @@ export async function directProofReview(
       reason: `direct proof review at ${head.slice(0, 12)}, disclose-only${ended()}: ${numbers()}${tail()}`,
       ...counts(),
       ...cost(),
-      ...(await judgedParts(deps, parts, { repoRoot, scratch, head, issue, stop: stopped, left })),
+      ...parts,
     };
   } finally {
     tail();

@@ -38,22 +38,6 @@ export const TESTS_NOTE =
 export const ISSUE_AGE_NOTE =
   "The issue can be older than the base. What it takes for granted, as current, unchanged or something to keep, may be a rule the base has since changed on purpose: read the base's documentation, comments and tests of every rule the change turns round. Where they state the opposite of what the issue takes for granted, the base is right: keeping the base's rule is no unmet requirement, and a change that brings the old rule back is a CRITICAL regression, also when a criterion lists the old rule as one to keep. That is the one exception to what the issue and its criteria decide. A rule the issue itself asks to change is not this case: changing it is the work.";
 
-/** The PLANT line, as the reply section states it. */
-const PLANT_FORM =
-  "PLANT: <criterion id> | <the part, in the issue's words> | <plant file path relative to this tree>";
-
-/** After the findings, the reviewer tests the tests: one break per part, read by `lean-direct-parts.ts`. */
-export const PLANT_NOTE = [
-  "## Test the tests",
-  "",
-  "After your findings, test the tests. For each acceptance criterion, split it into its parts, the way the issue says them. First read the change's tests: break first the parts you find no test for, and skip a part a test plainly checks. Break one part of every criterion before a second part of any.",
-  "",
-  'For each part you choose, break it in the code once: the smallest change that makes that part alone wrong, while the rest of what the code does stays the same. Write the break as a plant file, a NEW JSON file: `{"criterion": "<id>", "file": "<source file>", "old": "<exact text, once in the file>", "new": "<the broken text>", "probe_file": "<a source file of the same package>", "probe": "<path of a new file holding the probe>", "probe_before": "<an exact line of probe_file, optional>"}`. The probe is one `#[cfg(test)] mod probe_<word> { ... }` with nothing outside it: a test that asserts what the part states, passes at the head and fails with the break. It may not read source files. The driver runs it at the head and with the break, then the package\'s own tests with the break.',
-  "",
-  "Do not break tests, test helpers, test-only code or documents. Name the part in the issue's own words, never in code names. At most six breaks. End each with a PLANT line before the done line; a PLANT line is never a finding.",
-  "",
-].join("\n");
-
 export function proofReviewPrompt(o: {
   issue: number;
   issueBody: string;
@@ -70,8 +54,6 @@ export function proofReviewPrompt(o: {
    *  (`lean/step-budget.ts`), and the brief may state no other number. Absent means no turns ceiling is
    *  armed, and the brief says nothing about turns rather than naming a number the steer will not print. */
   turnBudget?: number;
-  /** Whether a judge runs the breaks: without one the reviewer is not asked to break anything. */
-  plants?: boolean;
 }): string {
   const example = renderTestCommand(
     usableRunner(o.testRunner) ?? "python -m pytest -q {file}",
@@ -122,13 +104,11 @@ export function proofReviewPrompt(o: {
       "",
       "Severity: imagine the change merged and the project used every day by its users and their agents. CRITICAL: the issue's main purpose is not reached in the case it was written for, or something used every day no longer works, or data, credentials or a protection are lost on a path that is really taken. HIGH: somebody meets the defect in that everyday use without trying. MEDIUM or LOW, however well proven: a rare option or spelling, malformed input, a race, a limit nobody reaches, a side case the issue mentions in passing, wording. A guard on the commands the project's own agents run is there against mistakes, so ask who writes the spelling it misses: one an agent writes in ordinary work (a pipe, `&&`, `bash -c`, a heredoc) keeps its severity, and one that somebody would have to build to get past the guard (`eval` of a built string, a command name kept in a variable, a shell nobody here uses) is MEDIUM, also when the base caught it, unless the issue asks for that spelling. This is for no other filter: one that reads untrusted input, keeps a credential from leaking or is documented as a security boundary is judged by what gets through. The claim names what the check protects: the sentence of the problem or criteria it holds the change to, or the behaviour outside the issue's scope it keeps working. Report at most six findings, the most serious first. No defect you can prove is a valid answer.",
       "",
-      ...(read.ok && o.plants === true ? [PLANT_NOTE, ""] : []),
       "## Reply",
       "",
       "End your reply with one line per finding, then the done line as the very last line. Write each line exactly as shown: no bullet, bold or backticks, and no `|` inside the path or the command. A line the driver cannot read makes the whole review unreadable. A reply that reaches your turn budget without the done line reports nothing, so report what you have before it runs out.",
       "",
       "FINDING: <CRITICAL|HIGH|MEDIUM|LOW> | <check path relative to this tree> | <command that runs it from this tree's root> | <one-line claim>",
-      ...(read.ok && o.plants === true ? [PLANT_FORM] : []),
       REVIEW_DONE,
       "",
       `With no findings, reply with \`${REVIEW_DONE}\` alone on its last line.`,

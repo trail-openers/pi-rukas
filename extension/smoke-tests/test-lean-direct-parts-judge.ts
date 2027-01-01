@@ -107,10 +107,15 @@ const MORE = plant("more", "{ 5 }", "{ 6 }", "console/core/src/more.rs");
                     "-E",
                     "package(tehas-core)",
                   ]
-                : ["test", "--doc", "--locked", "--no-fail-fast", "-p", "tehas-core"],
+                : c.argv.includes("--no-run")
+                  ? ["test", "--no-run", "--locked", "--workspace", "--message-format=json"]
+                  : c.argv[0] === "locate-project"
+                    ? ["locate-project", "--workspace", "--message-format", "plain"]
+                    : ["test", "--doc", "--locked", "--no-fail-fast", "-p", "tehas-core"],
             ) && c.cwd === path.join(tree, "console"),
       ) &&
-      !calls.some((c) => c.argv.some((a) => a.startsWith("--features"))),
+      !calls.some((c) => c.argv.some((a) => a.startsWith("--features"))) &&
+      calls.filter((c) => c.argv.includes("--no-run")).length === 1,
     `(ARGV) the settled commands, exactly, from the workspace (${calls.map((c) => c.argv.join(" ")).join(" / ")})`,
   );
   assert(

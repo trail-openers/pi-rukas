@@ -19,8 +19,9 @@
  * test, a package that has red tests at the clean head is not judged either: one of them may be the
  * test that holds the part. Otherwise the part is unseen.
  */
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
+import { JUDGE_FAULT } from "./lean-direct-parts-record.ts";
 import { parseJUnitCases } from "./lean/verify-roster-command.ts";
 
 export const nextestArgv = (crate: string): string[] => [
@@ -184,25 +185,118 @@ export function readSuite(nextest: CargoRun, doc: CargoRun | undefined, junit?: 
 }
 
 /**
- * The source files a build compiled, as absolute paths, from the dep-info (`.d`) files under `deps`.
- * rustc writes a workspace member's sources relative to the workspace root, where cargo runs it.
+ * The build's own word on what it compiled: cargo's `compiler-artifact` messages of the clean run's
+ * build, asked after it in the same target. It builds nothing new: every unit is fresh by then.
  */
-export function compiledFiles(deps: string, workspace: string): Set<string> {
-  const out = new Set<string>();
-  let names: string[] = [];
+export const locateArgv = (): string[] => [
+  "test",
+  "--no-run",
+  "--locked",
+  "--workspace",
+  "--message-format=json",
+];
+
+/** Cargo's word on the workspace root, the folder rustc runs in and a dep-info file is relative to. */
+export const rootArgv = (): string[] => [
+  "locate-project",
+  "--workspace",
+  "--message-format",
+  "plain",
+];
+
+/** The real path of a file, or `undefined` when there is none. */
+export function realOf(file: string): string | undefined {
   try {
-    names = readdirSync(deps).filter((n) => n.endsWith(".d"));
+    return realpathSync(file);
   } catch {
-    return out;
+    return undefined;
   }
-  for (const name of names) {
-    const text = readFileSync(path.join(deps, name), "utf8").replace(/\\\n/g, " ");
-    for (const line of text.split("\n")) {
-      const colon = line.search(/:(?:\s|$)/);
-      if (colon < 0) continue;
-      for (const dep of line.slice(colon + 1).split(/(?<!\\)\s+/))
-        if (dep !== "") out.add(path.resolve(workspace, dep.replace(/\\ /g, " ")));
+}
+
+/**
+ * The dep-info file beside one artifact cargo named: `<crate>-<hash>.d` in the artifact's folder, for
+ * `lib<crate>-<hash>.rlib` and the test binary `<crate>-<hash>` alike. Its folder is cargo's to choose
+ * (`deps/` before 1.91, `build/<package>/<hash>/out/` since), so it is never guessed.
+ */
+function depInfoOf(artifact: string): string {
+  const base = path.basename(artifact);
+  const lib = /^lib(.+)\.(?:rlib|rmeta|so|a|dylib)$/.exec(base)?.[1];
+  const stem = lib ?? base.replace(/\.(?:exe|rlib|rmeta|so|a|dylib|dll|wasm)$/, "");
+  return path.join(path.dirname(artifact), `${stem}.d`);
+}
+
+/**
+ * The source files a build compiled, as real paths, and how many dep-info files said so: each
+ * `compiler-artifact` message of `messages` names its artifacts, and each artifact's dep-info file its
+ * sources. rustc writes a source of the workspace relative to the workspace root cargo names (`root`),
+ * where cargo runs it, and any other source as an absolute path.
+ */
+export function compiledSources(
+  messages: string,
+  root: string,
+): { files: Set<string>; records: number } {
+  const files = new Set<string>();
+  const seen = new Set<string>();
+  let records = 0;
+  for (const line of messages.split("\n")) {
+    if (!line.startsWith("{")) continue;
+    let m: { reason?: unknown; filenames?: unknown };
+    try {
+      m = JSON.parse(line) as typeof m;
+    } catch {
+      continue;
     }
+    if (m.reason !== "compiler-artifact" || !Array.isArray(m.filenames)) continue;
+    for (const f of m.filenames) {
+      const info = typeof f === "string" ? depInfoOf(f) : undefined;
+      if (info === undefined || seen.has(info)) continue;
+      seen.add(info);
+      const deps = depInfoSources(info);
+      if (deps === undefined) continue;
+      records++;
+      for (const dep of deps) {
+        const found = realOf(path.resolve(root, dep));
+        if (found !== undefined) files.add(found);
+      }
+    }
+  }
+  return { files, records };
+}
+
+/**
+ * The files the clean run's build compiled, from cargo's two answers, or why the judge cannot say: a
+ * fault of the judge ({@link JUDGE_FAULT}), never a verdict on a break. A build that left no record the
+ * judge can read is such a fault, so a judge that cannot find cargo's files never reads as a build
+ * that did not compile the file of a break.
+ */
+export function compiledFrom(root: CargoRun, said: CargoRun): Set<string> | string {
+  const at = root.out
+    .split("\n")
+    .map((l) => l.trim())
+    .find((l) => path.isAbsolute(l) && l.endsWith("Cargo.toml"));
+  if (root.code !== 0 || root.timedOut || at === undefined)
+    return `${JUDGE_FAULT}: cargo named no workspace root`;
+  if (said.code !== 0 || said.timedOut)
+    return `${JUDGE_FAULT}: cargo test --no-run ${said.timedOut ? "timed out" : `exit ${String(said.code)}`}`;
+  const got = compiledSources(said.out, path.dirname(at));
+  return got.records === 0 ? JUDGE_FAULT : got.files;
+}
+
+/** The files one dep-info file lists, as written; `undefined` when it cannot be read. */
+function depInfoSources(file: string): string[] | undefined {
+  let text: string;
+  try {
+    text = readFileSync(file, "utf8").replace(/\\\n/g, " ");
+  } catch {
+    return undefined;
+  }
+  const out: string[] = [];
+  for (const line of text.split("\n")) {
+    if (line.startsWith("#")) continue;
+    const colon = line.search(/:(?:\s|$)/);
+    if (colon < 0) continue;
+    for (const dep of line.slice(colon + 1).split(/(?<!\\)\s+/))
+      if (dep !== "") out.push(dep.replace(/\\ /g, " "));
   }
   return out;
 }

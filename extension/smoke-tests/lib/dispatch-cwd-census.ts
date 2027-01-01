@@ -42,6 +42,7 @@ export const AUDITED: Record<string, number> = {
   // worktree detached at the reviewed head — never the run's worktree.
   "lean-direct-proof-review.ts": 1, // the proof reviewer — cwd: scratch
   "lean-direct-proof-weigh.ts": 1, // the readers that weigh a finding — cwd: the same scratch tree
+  "lean-direct-parts-plant.ts": 1, // the plant child that breaks each part — cwd: the same scratch tree
 };
 
 /**

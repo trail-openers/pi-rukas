@@ -1,7 +1,8 @@
 /**
  * The fake cargo of the Rust break judge's tests (`test-lean-direct-parts-judge*.ts`): a plant tree
  * laid from a fixture, and a cargo that writes the JUnit report and the dep-info files nextest and
- * rustc would, from what the tree holds, with no real build. Lives in `lib/` and runs no case itself.
+ * rustc would, from what the tree holds, with no real build. The dep-info lies where cargo 1.100
+ * puts it, and only cargo's own messages (`cargo test --no-run --message-format=json`) say where. Lives in `lib/` and runs no case itself.
  *
  * What a nextest run says comes from the case's `rule`, asked with the package's Rust text and how
  * many runs with a break came before (`-1` for a clean run), the package and the workspace's text. The fake honours the workspace's nextest config (the report's
@@ -133,6 +134,8 @@ export async function judge(
     left?: () => number;
     fixture?: Record<string, string>;
     open?: boolean;
+    /** What cargo's `--no-run` call answers, in place of the build's messages. */
+    locate?: { code: number; out: string };
   } = {},
 ) {
   const fixture = o.fixture ?? FIXTURE;
@@ -145,6 +148,8 @@ export async function judge(
   let closedFiles: Record<string, string> = {};
   let opened = 0;
   let last: Say = {};
+  /** What the build of the last nextest run said, as cargo's `compiler-artifact` messages. */
+  const built = { messages: "" };
   const dirOf = (name: string): string | undefined =>
     Object.entries(fixture)
       .find(([rel, t]) => rel.endsWith("/Cargo.toml") && t.includes(`name = "${name}"`))?.[0]
@@ -194,6 +199,10 @@ export async function judge(
         config,
         stale,
       });
+      if (argv[0] === "locate-project")
+        return { code: 0, timedOut: false, out: `${path.join(c.cwd, "Cargo.toml")}\n` };
+      if (argv.includes("--no-run"))
+        return { timedOut: false, ...(o.locate ?? { code: 0, out: built.messages }) };
       if (argv[0] !== "nextest") {
         const out = last.doc ?? "test result: ok. 0 passed";
         return { code: /FAILED/.test(out) ? 101 : 0, timedOut: false, out };
@@ -217,7 +226,6 @@ export async function judge(
           timedOut: false,
           out: `error[E0308]: mismatched types\nerror: could not compile \`${name}\` (lib test)`,
         };
-      const target = c.env.CARGO_TARGET_DIR as string;
       const tests = [
         ...(text.includes("fn adds()") ? ["tests::adds"] : []),
         ...[...text.matchAll(/mod (probe_\w+)/g)].map((m) => `${m[1]}::t`),
@@ -235,15 +243,7 @@ export async function judge(
           `<testsuites><testsuite name="${name}">${cases.join("")}</testsuite></testsuites>`,
         );
       }
-      mkdirSync(path.join(target, "debug", "deps"), { recursive: true });
-      const built = rs
-        .map(([rel]) => rel.replace(/^console\//, ""))
-        .filter((r) => !r.endsWith("extra.rs"));
-      const crate = name.replace(/-/g, "_");
-      writeFileSync(
-        path.join(target, "debug", "deps", `${crate}-1.d`),
-        `${target}/debug/deps/lib${crate}-1.rlib: ${built.join(" ")}\n`,
-      );
+      built.messages = depInfo(c.env.CARGO_TARGET_DIR as string, c.cwd, dir, name, rs);
       const red = (say.failed ?? []).length > 0;
       return { code: red ? 100 : 0, timedOut: false, out: say.out ?? "" };
     },
@@ -258,6 +258,40 @@ export async function judge(
   const rows = await judgeRustParts(plants, at, io);
   const tree = plantTree(repoRoot, 7);
   return { rows, calls, closed, closedFiles, opened, tree, repoRoot };
+}
+
+/**
+ * The dep-info cargo 1.100 writes for one package, and its `compiler-artifact` messages: no `deps`
+ * folder, each unit's `.d` file in `debug/build/<package>/<hash>/out/`, beside its artifact, and its
+ * sources relative to the workspace root. `extra.rs` is a file no build compiles.
+ */
+function depInfo(
+  target: string,
+  root: string,
+  dir: string,
+  name: string,
+  rs: [string, string][],
+): string {
+  const crate = name.replace(/-/g, "_");
+  const tree = path.dirname(root);
+  const sources = rs
+    .map(([rel]) => path.relative(root, path.join(tree, rel)))
+    .filter((r) => !r.endsWith("extra.rs"));
+  const manifest = path.join(tree, dir, "Cargo.toml");
+  return ["0a1b", "2c3d"]
+    .map((hash, i) => {
+      const out = path.join(target, "debug", "build", name, hash, "out");
+      mkdirSync(out, { recursive: true });
+      const file = i === 0 ? `lib${crate}-${hash}.rlib` : `${crate}-${hash}`;
+      writeFileSync(
+        path.join(out, `${crate}-${hash}.d`),
+        `${path.join(out, file)}: ${sources.join(" ")}\n\n${sources.map((s) => `${s}:`).join("\n")}\n`,
+      );
+      const filenames = [path.join(out, file)];
+      return JSON.stringify({ reason: "compiler-artifact", manifest_path: manifest, filenames });
+    })
+    .concat(JSON.stringify({ reason: "build-finished", success: true }))
+    .join("\n");
 }
 
 export const show = (rows: PartRow[]) =>
