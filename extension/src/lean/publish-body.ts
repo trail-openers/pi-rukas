@@ -16,6 +16,7 @@
  * run" apart from "not applicable".
  */
 import type { BindingRefusalPrefix } from "../adversarial-ledger-binding.ts";
+import { testGateHead } from "../lean-certified-head.ts";
 import type { DirectVerifyRecord, TicketReviewRecord } from "../lean-direct-fields.ts";
 import { type DirectTakenBack, takenBackLines } from "../lean-direct-taken-back.ts";
 import { WITHHELD } from "../lean-public-words.ts";
@@ -29,6 +30,7 @@ import { oneLine } from "./text-fence.ts";
 const BODY_MARKER = "<!-- work-lean v1 -->";
 const DRAFT_LINE =
   "- draft: verification is not green, a criterion needs a human, or a command criterion was not runnable";
+const DRAFT_WORDING = /\bdrafts?\b|\bnot[\s-]+verified\b/i;
 
 /**
  * A path the body may print: a PRINT filter (no whitespace, no shell or markdown
@@ -199,7 +201,7 @@ function gateChecks(gate: DirectVerifyRecord | undefined): string[] {
   if (gate?.roster !== undefined) checks.add("project tests");
   if (gate?.commandCriteria !== undefined || gate?.commandNotRunnable !== undefined)
     checks.add("command criteria");
-  if (checks.size === 0) checks.add("test gate");
+  if (checks.size === 0) checks.add("gate checks");
   return [...checks];
 }
 
@@ -220,7 +222,7 @@ function verificationLines(o: {
 
 /**
  * Refresh the generated sections of an existing lean PR body when review marks it ready.
- * The rest of the body (including a host's spec block) stays byte-for-byte intact.
+ * A reused host description is preserved as the host block of a freshly rendered contract.
  */
 export function refreshPublishBody(o: {
   body: string;
@@ -228,26 +230,54 @@ export function refreshPublishBody(o: {
   head: string;
   gate: DirectVerifyRecord;
   gateName: string;
+  issue?: number;
+  version?: string;
+  models?: Record<string, string>;
+  baseSha?: string;
 }): string {
-  const testGateGreenAt =
-    o.gate.verdict === "green" && o.gate.verifiedHead === o.head ? o.head : undefined;
+  const testGateGreenAt = testGateHead(o.gate, o.head);
   const verified: PublishBodyInput["verified"] = {
     head: o.head,
     gate: o.gateName,
     checks: gateChecks(o.gate),
   };
   let lines = o.body.split("\n");
-  const tableEnd = lines.findIndex((line) => line === "## Verification");
-  lines = lines.map((line, index) => {
-    if (tableEnd >= 0 && index >= tableEnd) return line;
-    const criterion = o.spec.criteria.find(
-      (c) => c.verify === "test" && line.startsWith(`| ${oneLine(c.id, 40)} |`),
-    );
-    if (criterion === undefined) return line;
-    const result =
-      testGateGreenAt === undefined
-        ? "no test is known to hold it"
-        : `test gate green at \`${testGateGreenAt}\``;
+  const acceptanceAt = lines.indexOf("## Acceptance criteria");
+  const verificationAt = lines.indexOf("## Verification");
+  const runAt = lines.indexOf("## Run");
+  const complete =
+    lines[0] === BODY_MARKER &&
+    acceptanceAt >= 0 &&
+    verificationAt > acceptanceAt &&
+    runAt > verificationAt &&
+    lines[acceptanceAt + 1] === "| id | criterion | verify | result |";
+  if (!complete) {
+    if (o.issue === undefined) throw new Error("an issue is required to rebuild a reused PR body");
+    return publishBody({
+      issue: o.issue,
+      spec: o.spec,
+      draft: false,
+      version: o.version ?? "unknown",
+      models: o.models ?? {},
+      baseSha: o.baseSha ?? "",
+      head: o.head,
+      testGateGreenAt,
+      verified,
+      ...(o.body.trim() === "" ? {} : { specBlock: o.body }),
+    });
+  }
+
+  for (const criterion of o.spec.criteria) {
+    const prefix = `| ${oneLine(criterion.id, 40)} |`;
+    const matches: number[] = [];
+    for (let index = acceptanceAt + 2; index < verificationAt; index++)
+      if (lines[index]?.startsWith(prefix) === true) matches.push(index);
+    if (matches.length !== 1)
+      throw new Error(`the PR body does not hold one generated row for ${criterion.id}`);
+    if (criterion.verify !== "test") continue;
+    const index = matches[0];
+    const line = index === undefined ? undefined : lines[index];
+    if (index === undefined || line === undefined) throw new Error("the generated row disappeared");
     const pipes: number[] = [];
     for (let i = 0; i < line.length; i++) {
       if (line[i] === "\\") {
@@ -257,23 +287,37 @@ export function refreshPublishBody(o: {
       if (line[i] === "|") pipes.push(i);
     }
     const verifyEnd = pipes[3];
-    if (verifyEnd === undefined) return line;
-    return `${line.slice(0, verifyEnd + 1)} ${result} |`;
-  });
-  const headAt = lines.findIndex((line) => line.startsWith("- head:"));
-  // A host's spec block may contain the same prose; only the renderer's own lines are removed.
-  const runAt = lines.findIndex((line) => line === "## Run");
+    if (pipes.length !== 5 || verifyEnd === undefined || !line.endsWith("|"))
+      throw new Error(`the generated row for ${criterion.id} is malformed`);
+    const result =
+      testGateGreenAt === undefined
+        ? "no test is known to hold it"
+        : `test gate green at \`${testGateGreenAt}\``;
+    lines[index] = `${line.slice(0, verifyEnd + 1)} ${result} |`;
+  }
+
+  // The renderer puts its head immediately after the heading. Later sections may
+  // legitimately contain a line with the same prefix (an attempts row, for example).
+  const headAt = verificationAt + 1;
+  if (lines[headAt]?.startsWith("- head:") !== true)
+    throw new Error("the PR body has no generated head line after Verification");
+  const modelsAt = lines.findIndex((line, index) => index > runAt && line.startsWith("- models:"));
+  // Only renderer-owned lines are removed. A host's spec block stays byte-for-byte
+  // intact, and the final wording check refuses a ready write if that block says draft.
   lines = lines.filter((line, index) => {
     if (index === headAt) return false;
     if (index === headAt + 1 && line.startsWith("- checks:")) return false;
-    const generatedDraft = line === DRAFT_LINE && lines[index - 1]?.startsWith("- models:");
-    const generatedUnprepared = line === `- ${UNPREPARED_SENTENCE}` && (runAt < 0 || index < runAt);
-    return !generatedDraft && !generatedUnprepared;
+    if (index > verificationAt && index < runAt && line === `- ${UNPREPARED_SENTENCE}`)
+      return false;
+    if (modelsAt >= 0 && index === modelsAt + 1 && line === DRAFT_LINE) return false;
+    return true;
   });
-  const verificationAt = lines.findIndex((line) => line === "## Verification");
-  const at = verificationAt >= 0 ? verificationAt + 1 : lines.length;
+  const at = lines.indexOf("## Verification") + 1;
   lines.splice(at, 0, ...verificationLines({ verified }));
-  return lines.join("\n");
+  const result = lines.join("\n");
+  if (DRAFT_WORDING.test(result))
+    throw new Error("the ready body would retain draft or not-verified wording");
+  return result;
 }
 
 /**
@@ -320,5 +364,8 @@ export function publishBody(o: PublishBodyInput): string {
   // record, hence printed directly rather than as prose.
   if (o.draft && o.verified === undefined) lines.push(DRAFT_LINE);
   if (o.specBlock !== undefined) lines.push("", o.specBlock);
-  return `${lines.join("\n")}\n`;
+  const result = `${lines.join("\n")}\n`;
+  if (o.verified !== undefined && DRAFT_WORDING.test(result))
+    throw new Error("a ready body cannot contain draft or not-verified wording");
+  return result;
 }

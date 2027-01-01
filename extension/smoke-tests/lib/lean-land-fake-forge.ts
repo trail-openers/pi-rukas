@@ -21,6 +21,8 @@ export interface FakeForgeState {
   merged: boolean;
   /** The draft write answers an error, so the PR stays ready. */
   draftFails?: boolean;
+  /** The ready write changes state but loses its response, like a timeout after the forge applied it. */
+  readyFailsAfter?: boolean;
   /** Every view that asks for the draft state of a PR that is not a draft answers an error. */
   viewFails?: boolean;
   /** Fields the PR/MR row answers differently; `null` leaves the field out. */
@@ -103,7 +105,12 @@ if (cli === "gh") {
   if (a[0] === "api" && /\/branches\/[^/]+$/.test(a[1]) && s.branchRow !== undefined) out(s.branchRow);
   if (k === "pr checks") out(s.checks || [{ name: "ci", state: "SUCCESS", bucket: late.bucket || "pass" }]);
   if (k === "pr merge") { s.merged = true; s.mergedAt = val("--match-head-commit"); out(""); }
-  if (k === "pr ready") { if (s.draftFails) fail("draft refused"); s.draft = has("--undo"); out(""); }
+  if (k === "pr ready") {
+    if (s.draftFails) fail("draft refused");
+    s.draft = has("--undo");
+    if (s.readyFailsAfter) fail("ready response lost");
+    out("");
+  }
   if (k === "issue comment" || k === "pr comment") { s.comments.push(body()); out("https://github.com/o/r/issues/7#issuecomment-1\n"); }
 } else {
   const url = "https://gitlab.com/o/r/-/merge_requests/42";
@@ -122,6 +129,7 @@ if (cli === "gh") {
     }
     if (s.draftFails) fail("draft refused");
     s.draft = has("--draft");
+    if (s.readyFailsAfter && has("--ready")) fail("ready response lost");
     out("");
   }
   if (a[0] === "api" && has("PUT") && /merge_requests\/42$/.test(a.at(-1))) {

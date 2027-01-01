@@ -8,7 +8,7 @@
  * Both rows use real git and a real bare origin (`noPush`: origin has no run branch when the step starts).
  */
 import { rmSync } from "node:fs";
-import { directGreenAt } from "../src/lean-certified-head.ts";
+import { certification, directGreenAt } from "../src/lean-certified-head.ts";
 import type { HandlerCtx } from "../src/lean/engine.ts";
 import { handbackOutcome } from "../src/lean/handback.ts";
 import { type PiSpec, renderPiSpec } from "../src/lean/spec.ts";
@@ -40,6 +40,37 @@ const spec: PiSpec = {
   ],
 };
 const green = { verdict: "green" as const, reason: "every leg that ran passed" };
+
+// A green record without a passing test roster is telemetry, not test-gate evidence.
+{
+  const r = await runPublish({ issue: 2680, spec, noPush: true, directVerify: green });
+  assert(
+    r.body.includes("no test is known to hold it") && !r.body.includes("test gate green at"),
+    "a direct green without a roster never claims a green test gate",
+  );
+}
+
+// The direct head and the head the gate actually read must be the same commit.
+{
+  const head = "a".repeat(40);
+  const other = "b".repeat(40);
+  const result = certification(
+    [
+      {
+        key: "1:direct:0",
+        state: "direct",
+        startedAt: 1,
+        outcome: {
+          kind: "delivered",
+          directHead: head,
+          directVerify: { verdict: "green", verifiedHead: other, reason: "green at another head" },
+        },
+      },
+    ],
+    head,
+  );
+  assert(!("head" in result), "a gate green at another head does not certify the direct head");
+}
 
 // A direct green that left AC2 unrun: the head reaches origin, as a draft that says so.
 {

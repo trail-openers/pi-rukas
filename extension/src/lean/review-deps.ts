@@ -50,14 +50,24 @@ export function reviewDeps(headless: boolean): ReviewDeps {
         }
         await f.prReady(number);
       } catch (err) {
-        // The body edit happens first so a ready PR never keeps the old draft text. If either
-        // write fails, put the draft text back rather than leaving a draft that claims to be verified.
+        // The body is written BEFORE the ready transition. If the ready response was lost
+        // after the forge applied it, never put the old draft text back over a ready PR.
+        // A crash between the writes instead leaves a draft with the refreshed body, which
+        // is safe to reconcile on resume; the unsafe ready/draft combination cannot occur.
+        const message = (err as Error)?.message ?? String(err);
+        const after = await f.prView(number).catch(() => undefined);
+        if (after?.isDraft === false)
+          throw new Error(`${message}; the PR is ready and its refreshed body was kept`);
+        if (after === undefined || after.isDraft !== true)
+          throw new Error(
+            `${message}; the PR state was not readable, so the body was not rolled back`,
+          );
         if (restoreBody !== undefined) {
           try {
             await restoreBody();
           } catch (restoreErr) {
             throw new Error(
-              `${(err as Error)?.message ?? String(err)}; the draft body could not be restored: ${(restoreErr as Error)?.message ?? String(restoreErr)}`,
+              `${message}; the draft body could not be restored: ${(restoreErr as Error)?.message ?? String(restoreErr)}`,
             );
           }
         }

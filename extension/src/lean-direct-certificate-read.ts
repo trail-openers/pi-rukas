@@ -192,6 +192,10 @@ async function markReady(
         head,
         gate,
         gateName: direct?.directVerify === undefined ? "review gate" : "direct gate",
+        issue: ctx.issue,
+        version: ctx.run.version,
+        models: ctx.run.models,
+        baseSha: ctx.run.baseSha,
       });
     });
   } catch (err) {

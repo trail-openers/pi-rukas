@@ -18,6 +18,21 @@ assert(
   "a plain issue title names the change in the subject",
 );
 
+for (const title of [undefined, "", "fix:", "#7", "issue #7"]) {
+  let message: string | undefined;
+  try {
+    message = buildCommitMessage(7, 2, title);
+  } catch {
+    // Refusing to commit without a usable title is safer than an issue-only subject.
+  }
+  const subject = message?.split("\n", 1)[0] ?? "";
+  const issueOnly = /^(?:[a-z]+(?:\([^)]*\))?!?:\s*)?(?:issue\s+)?#\d+$/i.test(subject);
+  assert(
+    message === undefined || !issueOnly,
+    `a missing or stub title never produces an issue-only subject (${String(title)})`,
+  );
+}
+
 for (const [conventional, expected] of [
   [false, "name the change in the commit subject"],
   [true, "fix(work): name the change in the commit subject"],

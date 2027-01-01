@@ -33,6 +33,16 @@ await cleanRow(assert, "autoMerge false, on GitLab", { forge: "gitlab" }, "autoM
   );
 }
 
+// A ready response lost after the forge applied the transition must not restore the old draft body.
+{
+  const r = await direct({ patch: { readyFailsAfter: true } });
+  const body = r.forge.prBody ?? "";
+  assert(
+    r.forge.draft === false && body.includes("verified `") && !/\bdraft\b|not verified/i.test(body),
+    `a ready transition with a lost response keeps the refreshed body (${r.forge.draft}; ${body})`,
+  );
+}
+
 cleanupUnprepared();
 cleanupRoots();
 process.exit(failures());

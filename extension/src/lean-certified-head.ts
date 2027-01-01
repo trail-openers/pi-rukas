@@ -37,6 +37,8 @@ export type Certification = CommandRecord & {
   head: string;
   /** The gate's own words, when it left any. */
   reason?: string;
+  /** The head only when a passing test roster backs the green verdict. */
+  testGateGreenAt?: string;
 };
 
 /** The `command` maps of a record, omitting the ones it kept none of. */
@@ -71,7 +73,36 @@ function directCertification(
   // A record written before the gate refused it: a green no passing test stands behind is none.
   if (record === undefined || directVerdictOf(record) !== "green") return undefined;
   if (typeof head !== "string" || !isFullCommitSha(head)) return undefined;
-  return { head, ...reasonOf(record.reason), ...commandsOf(record) };
+  // A gate that names a different head is not evidence about the direct head. Older
+  // records without a head remain readable, but cannot supply a test-gate claim below.
+  if (record.verifiedHead !== undefined && record.verifiedHead !== head) return undefined;
+  const testGateGreenAt = testGateHead(record, head);
+  return {
+    head,
+    ...(testGateGreenAt === undefined ? {} : { testGateGreenAt }),
+    ...reasonOf(record.reason),
+    ...commandsOf(record),
+  };
+}
+
+/** The head a green test gate actually established, or no claim at all.
+ * A verdict alone is not enough: the gate must name this head, have a non-empty
+ * roster with a passing test, and not have been cut before every leg ran.
+ */
+export function testGateHead(
+  record: DirectVerifyRecord | undefined,
+  head: string,
+): string | undefined {
+  if (
+    record?.verdict !== "green" ||
+    record.verifiedHead !== head ||
+    record.wallCut === true ||
+    record.roster === undefined ||
+    record.roster.total < 1 ||
+    directVerdictOf(record) !== "green"
+  )
+    return undefined;
+  return head;
 }
 
 /**

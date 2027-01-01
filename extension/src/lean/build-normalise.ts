@@ -33,7 +33,9 @@ import path from "node:path";
 import { execWithSignal } from "../exec-cancel.ts";
 import { subjectFromIssueTitle } from "../lean-merge-subject.ts";
 import { provisionWorktree } from "../lean-project-provision.ts";
+import { isStubTitle, stripTitlePrefix } from "../plan-types.ts";
 import { commitMessageForPublish } from "../work-driver-commit-hygiene.ts";
+import { parseConventionalTitle } from "../work-driver-handoff-subject.ts";
 import { usesConventionalCommits } from "../work-title.ts";
 import { entryAt } from "./build-capture.ts";
 import { BuildInfraError } from "./build-errors.ts";
@@ -127,10 +129,13 @@ export function buildCommitMessage(
   conventional = false,
 ): string {
   const title = issueTitle?.replace(/\s+/g, " ").trim() ?? "";
-  const subject =
-    title === ""
-      ? `build: issue #${issue}`
-      : (subjectFromIssueTitle(title, issue, conventional) ?? `build: issue #${issue}`);
+  const parsed = stripTitlePrefix(parseConventionalTitle(title).description || title);
+  const issueOnly = /^(?:issue\s+)?#\d+$/i.test(parsed);
+  if (title === "" || isStubTitle(parsed) || issueOnly)
+    throw new BuildInfraError(`issue #${issue} has no usable title for the commit subject`);
+  const subject = subjectFromIssueTitle(title, issue, conventional);
+  if (subject === undefined)
+    throw new BuildInfraError(`issue #${issue} has no usable title for the commit subject`);
   return `${subject}\n\nattempt ${attempt} for #${issue}`;
 }
 

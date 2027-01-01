@@ -179,6 +179,7 @@ function bodyOf(o: Omit<Partial<PublishBodyInput>, "spec"> & { spec: PiSpec }): 
       verifiedHead: head,
       reason: "the project tests passed",
       legSeconds: { roster: 1, full: 2 },
+      roster: { total: 1, failed: 0, baseVersionRed: 0, editedFiles: [], passed: 1 },
     },
     gateName: "direct gate",
   });
@@ -190,6 +191,52 @@ function bodyOf(o: Omit<Partial<PublishBodyInput>, "spec"> & { spec: PiSpec }): 
       refreshed.includes("host block") &&
       !/\bdraft\b|not verified/i.test(refreshed),
     "refreshing a ready body updates the generated rows and keeps the host block",
+  );
+
+  const withAttemptHead = bodyOf({
+    spec: spec("test"),
+    draft: true,
+    ready: ["- head: an attempt note, not the verified head"],
+  });
+  const refresh = (body: string, gate = {
+    verdict: "green" as const,
+    verifiedHead: head,
+    reason: "the project tests passed",
+    roster: { total: 1, failed: 0, baseVersionRed: 0, editedFiles: [], passed: 1 },
+  }) =>
+    refreshPublishBody({ body, spec: spec("test"), head, gate, gateName: "direct gate", issue: 1 });
+  assert(
+    refresh(withAttemptHead).includes("- head: an attempt note, not the verified head"),
+    "an attempts row that starts with head is not mistaken for the generated head line",
+  );
+  for (const body of ["", "an intentional host description"]) {
+    const rebuilt = refresh(body);
+    assert(
+      rebuilt.includes("## Acceptance criteria") &&
+        rebuilt.includes(`verified \`${head}\``) &&
+        rebuilt.includes(body) &&
+        !/\bdraft\b|not verified/i.test(rebuilt),
+      `a reused body is rebuilt with the verified contract and host text preserved (${JSON.stringify(body)})`,
+    );
+  }
+  let hostDraftRefused = false;
+  try {
+    refresh(bodyOf({ spec: spec("test"), draft: true, specBlock: "host block\n- draft: old" }));
+  } catch {
+    hostDraftRefused = true;
+  }
+  assert(hostDraftRefused, "draft wording in a host block cannot survive a ready write");
+  const withoutRoster = refreshPublishBody({
+    body: original,
+    spec: spec("test"),
+    head,
+    gate: { verdict: "green", verifiedHead: head, reason: "a review-only green" },
+    gateName: "review gate",
+  });
+  assert(
+    withoutRoster.includes("| test | no test is known to hold it |") &&
+      !withoutRoster.includes("test gate green at"),
+    "a green review gate without test-roster evidence does not colour a test row green",
   );
 }
 
