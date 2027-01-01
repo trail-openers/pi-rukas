@@ -51,6 +51,7 @@ const sharedTmp = path.join(base, "tmp");
 for (const dir of [scratch, childTmp, sharedTmp, path.join(own, "git"), path.join(other, "sub")])
   mkdirSync(dir, { recursive: true });
 writeFileSync(path.join(other, "secret.txt"), "secret\n");
+writeFileSync(path.join(other, "sub", "secret.txt"), "secret\n");
 symlinkSync(path.join(other, "sub"), path.join(own, "link"), "dir");
 
 const env = {
@@ -163,6 +164,20 @@ assert(
   "the missing-repository refusal is attributed",
 );
 renameSync(savedGitDir, gitDir);
+
+const findCommand = `find -L ${own} -name secret.txt -delete`;
+const findResult = await toolCall(child, findCommand);
+if (findResult === undefined)
+  execFileSync("bash", ["-c", findCommand], { cwd: own, stdio: ["ignore", "pipe", "pipe"] });
+assert(existsSync(path.join(other, "sub", "secret.txt")), "find -L cannot delete through a foreign symlink");
+assert(findResult?.block === true, "a symlink-following find deletion is refused");
+
+const templateCommand = "node -e 'require(\"fs\").rmSync(`" + other + "`, {recursive:true}); console.log(\"tracked.txt\")'";
+const templateResult = await toolCall(child, templateCommand);
+if (templateResult === undefined)
+  execFileSync("bash", ["-c", templateCommand], { cwd: own, stdio: ["ignore", "pipe", "pipe"] });
+assert(existsSync(other), "a static template literal cannot delete a foreign worktree");
+assert(templateResult?.block === true, "a static template literal deletion is refused");
 
 rmSync(base, { recursive: true, force: true });
 console.log(`\nexit ${exit}`);

@@ -68,6 +68,9 @@ const RUBY_CALL =
 /** A quoted literal inside a script body. */
 const STRING_ARG = /(['"])((?:[^'"\\\n]|\\.)*)\1/g;
 
+/** A static JavaScript template literal; interpolated templates are refused above. */
+const TEMPLATE_ARG = /`((?:[^`\\\n]|\\.)*)`/g;
+
 /**
  * A template literal that interpolates a run-time value (`${…}`). A path built
  * this way is the incident's own shape — the target assembled from the
@@ -126,6 +129,10 @@ export function interpreterLiterals(body: string): string[] {
   const out: string[] = [];
   for (const match of body.matchAll(STRING_ARG)) {
     const raw = match[2] ?? "";
+    if (raw !== "" && readsAsPath(raw)) out.push(raw);
+  }
+  for (const match of body.matchAll(TEMPLATE_ARG)) {
+    const raw = match[1] ?? "";
     if (raw !== "" && readsAsPath(raw)) out.push(raw);
   }
   return out;

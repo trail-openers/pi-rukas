@@ -53,6 +53,19 @@ function refusalWord(reason: string): Word {
 }
 const UNNAMED_DIR = refusalWord(UNNAMED_DIR_REASON);
 
+/** Why a symlink-following find cannot be judged by its lexical start paths. */
+const FOLLOW_REASON =
+  "it follows symbolic links while deleting, so matches outside the named start paths cannot be judged";
+
+/** Whether the leading find options make it follow symbolic links. */
+function followsSymlinks(args: Word[]): boolean {
+  for (const arg of args) {
+    if (!/^-[HLP]$/.test(arg.text)) return false;
+    if (arg.text === "-H" || arg.text === "-L") return true;
+  }
+  return false;
+}
+
 /** Why an `-exec` whose first word is an option cannot be judged at all. */
 const UNREADABLE_EXEC = refusalWord(
   "its -exec runs a command the rule cannot read, so what it deletes cannot be judged. Name the command directly after -exec",
@@ -76,21 +89,27 @@ export function findRemovals(
 ): Word[] {
   const { starts, expr } = splitFind(args);
   const clauses = execClauses(expr);
+  const withFollowRefusal = (words: Word[]): Word[] =>
+    followsSymlinks(args) && words.length > 0
+      ? [{ text: ":", refusal: FOLLOW_REASON, dyn: false }, ...words]
+      : words;
   if (clauses.length > 0) {
     const gitWords = clauses.flatMap((clause) => gitExecRemovals(clause, dir, env));
     // Git clean runs in the find process's cwd, but the start paths are the
     // trees this reader can attribute to the action. Judge both, as for rm.
-    return [
+    return withFollowRefusal([
       ...gitWords,
       ...(gitWords.length > 0 ? starts : []),
       ...execRemovals(starts, clauses, pipedIntoRemover),
-    ];
+    ]);
   }
   if (!expr.some((a) => a.text === "-delete")) {
     // No removal action of its own: a `find` piped into a remover is the sweep.
-    return pipedIntoRemover ? (starts.length > 0 ? starts : [{ text: ".", dyn: false }]) : [];
+    return withFollowRefusal(
+      pipedIntoRemover ? (starts.length > 0 ? starts : [{ text: ".", dyn: false }]) : [],
+    );
   }
-  return starts.length > 0 ? starts : [{ text: ".", dyn: false }];
+  return withFollowRefusal(starts.length > 0 ? starts : [{ text: ".", dyn: false }]);
 }
 
 /**
