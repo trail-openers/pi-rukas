@@ -125,7 +125,10 @@ export function angleDelivered(
   return true;
 }
 
-/** Whether the record is the prose-only degraded shape, not a transport failure sharing its marker. */
+/**
+ * Whether the record is the prose-only degraded shape, not a transport failure sharing its marker.
+ * Absence of `delivered` does not itself mark an angle degraded.
+ */
 export function angleDegraded(f: Pick<AngleFindings, "ok" | "delivered" | "failure">): boolean {
   return (
     f.delivered === false &&
@@ -170,12 +173,10 @@ export interface AngleFindings {
    * nothing schema-valid from them — so the verdict can key on what was
    * DELIVERED while the failure literal still names the child's own tool.
    *
-   * It is the ONLY field the group carries. `ok: false` plus
-   * `failure === PLAN_DEGRADED_FAILURE` already state the same claim, and a
-   * companion extraction count and the child's cost were written for the #2704 /
-   * #2705 render sites that never read them — on the one shape that wrote them
-   * the count was provably always 0 — so the cache guard no longer polices bytes
-   * no consumer can observe.
+   * `delivered` is the delivery marker; the optional `usage` field below also
+   * carries the turns/toolCalls figures read by the degraded reviewer summary.
+   * The retired extraction count and child's cost are not part of that group,
+   * so the cache guard polices no bytes no consumer can observe.
    */
   delivered?: false;
   /**

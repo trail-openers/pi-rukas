@@ -17,6 +17,10 @@ import type { PlanGap, PlanType } from "./plan-types.ts";
 import type { RenderBudget } from "./plan-validate.ts";
 import { type ResolvedDecision, buildResolvedDecisions } from "./plan-writeback.ts";
 
+const ROUND2_LIMIT_SECTION = `## Verification limit
+
+Round 2 verifies only the carried CRITICALs. Degraded-angle rendering changes in Technical context and References, including appendBulletsToSection writeback, are disclosed, not verified.`;
+
 export interface CorrectiveRedraftCtx {
   type: PlanType;
   descriptor: string;
@@ -74,7 +78,9 @@ export function correctiveRedraft(blocking: PlanGap[], ctx: CorrectiveRedraftCtx
         heading: d.writebackHeading ?? "Open Questions",
       })),
     );
-    ctx.setTitleBody(redraft.title, redraft.body);
+    // Round 2 receives only the carried CRITICALs, so disclose its blind spot
+    // in the corrective body that both it reviews and the driver files.
+    ctx.setTitleBody(redraft.title, `${redraft.body}\n\n${ROUND2_LIMIT_SECTION}`);
   } catch (e) {
     throw correctiveRedraftError(computed, writtenOutcomes, e);
   }

@@ -18,7 +18,12 @@ import { epicSubIssues } from "./plan-angles.ts";
 import { applyOperatorConflicts } from "./plan-draft-conflicts.ts";
 import { applyOperatorDedupe } from "./plan-draft-dedupe.ts";
 import { droppedSectionWithHolder } from "./plan-dropped-holder.ts";
-import { type AngleFindings, angleDelivered, angleFailureDetail } from "./plan-findings.ts";
+import {
+  type AngleFindings,
+  angleDegraded,
+  angleDelivered,
+  angleFailureDetail,
+} from "./plan-findings.ts";
 import {
   type MechanicalInventory,
   mechanicalInventory,
@@ -253,7 +258,7 @@ export function draftSpec(
   // Technical context: per-kind COUNT + prose summary (D5), never item
   // text. A FAILED or DEGRADED angle renders its hole explicitly (vipune fixture run).
   const angleLines = findings.map((x) =>
-    x.ok && angleDelivered(x)
+    x.ok && angleDelivered(x) && !angleDegraded(x)
       ? clip(techContextLine(x))
       : `- **${x.name}**: (${angleFailureDetail(x)} — NOT investigated; treat this surface as unverified)`,
   );
@@ -315,11 +320,12 @@ export function draftSpec(
   // landing mid-path renders a fragment a /work implementer would grep for
   // and not find — a corrupted path is worse than a missing one, so
   // clipRef backs off to the boundary before the straddling token.
-  // Prose comes only from angles angleDelivered admits. Structured references
-  // retain their cross-angle union when one such angle exists; with no
-  // delivering angle, even a degraded angle's structured items cannot become a
-  // path dump.
-  const referenceFindings = findings.filter((x) => angleDelivered(x));
+  // Prose comes only from non-degraded angles. Transport/provider failures are
+  // not degraded merely because they share the delivery marker. Structured
+  // references retain their cross-angle union when one non-degraded angle
+  // exists; with none, even a degraded angle's structured items cannot become
+  // a path dump.
+  const referenceFindings = findings.filter((x) => !angleDegraded(x));
   const refItems = itemsByKind(referenceFindings.length > 0 ? findings : [], "reference")
     .map((i) => clipRef(i.text, budget?.itemClipChars ?? 400))
     .slice(0, cap);

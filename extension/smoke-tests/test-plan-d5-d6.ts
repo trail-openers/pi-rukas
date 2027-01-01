@@ -29,6 +29,7 @@ import { gapGatePrompt, parseGapsForTest } from "../src/plan-driver.ts";
 import { gapGateVerifyPrompt } from "../src/plan-gate-prompt.ts";
 import { anglePromptsFor } from "../src/plan-angles.ts";
 import { findingFromDispatch } from "../src/plan-angle-finding.ts";
+import { correctiveRedraft } from "../src/plan-driver-redraft.ts";
 import { REFERENCE_KIND_DEFS } from "../src/plan-reporter.ts";
 
 let exit = 0;
@@ -289,6 +290,43 @@ function assert(cond: boolean, msg: string) {
     "degraded-tech: the existing not-ok branch renders the unverified wording",
   );
   assert(!tech.includes("extension/src/degraded-prose.ts"), "degraded-tech: degraded prose never reaches techContextLine");
+
+  let corrective = "";
+  correctiveRedraft(
+    [
+      {
+        severity: "CRITICAL",
+        description: "the reference limitation is missing",
+        resolution: "add the reference limitation in the References section",
+        resolutionType: "concrete",
+      },
+    ],
+    {
+      type: "bug",
+      descriptor: "descriptor",
+      findings: [degraded],
+      inventoryContext: [],
+      openQuestions: [],
+      outOfScope: [],
+      depth: 0,
+      directives: { acceptanceCriteria: [], pitfalls: [], outOfScope: [], operatorOutcomes: [] },
+      chosenBudget: { maxItemsPerSection: 20, itemClipChars: 400 },
+      setCarried: () => {},
+      setTitleBody: (_title, body) => {
+        corrective = body;
+      },
+    },
+  );
+  assert(
+    corrective.includes("## Verification limit") &&
+      corrective.includes("Round 2 verifies only the carried CRITICALs") &&
+      corrective.includes("appendBulletsToSection writeback"),
+    "round-2: the filed corrective spec discloses the verification limit and writeback boundary",
+  );
+  assert(
+    corrective.includes("(gate resolution) add the reference limitation in the References section"),
+    "round-2: the corrective References writeback still lands",
+  );
 
   const verify = gapGateVerifyPrompt("body", []);
   assert(gapGateVerifyPrompt.length === 2, "round-2: the verification signature still takes only body and carried CRITICALs");

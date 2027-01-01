@@ -141,8 +141,9 @@ const isToolUse = (x: unknown): boolean =>
   isShape(x) && isStr(x.kind) && isStr(x.text) && isStr(x.angle);
 
 /**
- * #2703 — the delivery group is ONE claim ("this angle made reporter calls and
- * delivered nothing"), carried by the single field `delivered`. Absence is a
+ * #2703 — the delivery marker is ONE claim ("this angle made reporter calls and
+ * delivered nothing"), carried by `delivered`; optional usage figures are
+ * validated separately below. Absence is a
  * real answer ("delivered": the pre-#2703 shape, and every fixture that never
  * made reporter calls), so a finding carrying `delivered: false` on an angle that
  * reported itself ok asserts a hole the barrier cannot have written, and a
