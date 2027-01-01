@@ -38,7 +38,7 @@ delivered, and no other gate judges it. `review` is the proof review of that hea
 `PI_ENSEMBLE_LEAN_DIRECT_LAND=1` is set and its certificate is clean, the run goes `review → handback`
 and reports the certificate's causes. With the switch on and a clean certificate, `review` marks the PR
 ready, the run goes to `ci`, and `land` merges the certified head.
-A certificate withheld by proven findings, with or without a red gate beside them, buys a repair first: `review → direct → publish → review`. A second hold buys one more, and a third hands back.
+A certificate withheld by proven findings, a red gate, or both, and by nothing else, buys a repair first: `review → direct → publish → review`. A second hold buys one more, and a third hands back.
 
 | Step | Who | What it does |
 |---|---|---|

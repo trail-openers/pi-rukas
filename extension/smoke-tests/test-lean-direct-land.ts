@@ -198,7 +198,7 @@ const quality: [string, Case, string, string?][] = [
     },
     "roster-land-rule",
   ],
-  ["(1) direct gate red", { onCtx: gated({ verdict: "red", reason: "red" }) }, "gate-red"],
+  ["(1) direct gate red", { onCtx: gated({ verdict: "red", reason: "red" }) }, "gate-red", "direct"],
   [
     "(2) proven regression",
     { checks: A, findings: A_FINDING, fix: false },
