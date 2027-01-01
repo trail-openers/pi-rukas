@@ -56,7 +56,6 @@ export interface ProofBlocking {
 /** Why a persisted repair brief is not one this run may carry, or `undefined`. */
 export function proofBlockingProblem(value: unknown): string | undefined {
   if (!Array.isArray(value)) return "outcome proofBlocking must be an array";
-  if (value.length === 0) return "outcome proofBlocking must hold at least one row";
   if (value.length > PROOF_BLOCKING_MAX)
     return `outcome proofBlocking must hold at most ${String(PROOF_BLOCKING_MAX)} rows`;
   for (const [i, row] of value.entries()) {

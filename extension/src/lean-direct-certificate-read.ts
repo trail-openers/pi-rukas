@@ -105,10 +105,9 @@ function recordOf(raw: unknown): DirectVerifyRecord | "unreadable" | undefined {
   return directVerifyProblem(saved) === undefined ? buildDirectVerify(saved) : "unreadable";
 }
 
-/** A red gate beside proven findings is work for the same repair, whose new head is gated and reviewed again. */
+/** Proven findings and a red gate, alone or together, are a repair's work: its new head is gated and reviewed again. */
 export const isRepairable = (causes: readonly string[]): boolean =>
-  causes.includes("finding-remaining") &&
-  causes.every((c) => c === "finding-remaining" || c === "gate-red");
+  causes.length > 0 && causes.every((c) => c === "finding-remaining" || c === "gate-red");
 
 /**
  * The `review` step: the proof review of a run the reader covers (a delivered direct head, or an
@@ -130,17 +129,15 @@ export async function certifiedReview(ctx: HandlerCtx, deps: ReviewDeps): Promis
     return proof;
   }
   const causes = directCertificate.causes;
-  const blocking =
-    leanDirectLandEnabled() && isRepairable(causes) ? blockingOf(facts.judged ?? []) : [];
+  const blocking = blockingOf(facts.judged ?? []);
   // More than the record holds is not repaired: the next review could not ask about the rest again.
-  const rows =
-    blocking.length > PROOF_BLOCKING_MAX
-      ? []
-      : proofBlockingRows(blocking, facts.checks ?? new Map());
+  const repair =
+    leanDirectLandEnabled() && isRepairable(causes) && blocking.length <= PROOF_BLOCKING_MAX;
   const out: Outcome = {
     ...proof,
     directCertificate,
-    ...(rows.length === 0 ? {} : { proofBlocking: rows }),
+    // No rows is a red gate alone: the repair reads the gate's own words.
+    ...(repair ? { proofBlocking: proofBlockingRows(blocking, facts.checks ?? new Map()) } : {}),
   };
   // A clean certificate is what puts the PR up for merge, so it is marked ready here, before `ci` runs.
   if (!leanDirectLandEnabled() || certifiedHead(out) === undefined) return out;

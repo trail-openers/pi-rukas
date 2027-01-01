@@ -105,6 +105,11 @@ process.env[SWITCH] = "1";
   assert.equal(third.state, "handback");
   assert.equal(third.counters.reviewDone, true);
 
+  // A red gate alone is a repair without findings; a certificate that asked for none hands back.
+  const gateOnly = { ...certificate(["gate-red"]), proofBlocking: [] } as Outcome;
+  assert.equal(next(routingRun([directStep(), publishStep()]), gateOnly).state, "direct");
+  const visited = [directStep(), publishStep(), reviewStep(gateOnly)];
+  assert.deepEqual(directRepairVisit(visited, "7:direct:1")?.rows, []);
   assert.equal(
     next(routingRun([directStep(), publishStep()]), certificate(["gate-red"])).state,
     "handback",
@@ -130,7 +135,7 @@ process.env[SWITCH] = "1";
   // A run recorded before the repair round existed has no rows, and its log ends at the handback.
   const old = { ...outcome, proofBlocking: undefined } as Outcome;
   assert.equal(next(routingRun([directStep(), publishStep()]), old).state, "handback");
-  console.log("✓ one finding-only review buys one repair; the second hands back");
+  console.log("✓ a held review buys a repair, a second one more, and the third hands back");
 }
 
 {
@@ -147,7 +152,7 @@ process.env[SWITCH] = "1";
     assert.throws(() => loadRun(root, 7), /checkText/);
     outcome.proofBlocking = [];
     saveRun(root, malformed);
-    assert.throws(() => loadRun(root, 7), /at least one row/);
+    assert.deepEqual(loadRun(root, 7)?.steps[0]?.outcome?.proofBlocking, []);
     console.log("✓ proofBlocking survives save/load and malformed text is refused");
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -197,8 +202,19 @@ const spec: PiSpec = {
     gate: { verdict: "red", reason: "the gate's words", newlyFailing: ["tests/t.py::broke"] },
   });
   assert(red.includes("tests/t.py::broke") && red.includes("the gate's words"));
+  const gateOnly = directRepairPrompt({
+    issue: 7,
+    worktree: "/tmp/worktree",
+    head: A,
+    spec,
+    rows: [],
+    gate: { verdict: "red", reason: "the gate's words", newlyFailing: ["tests/t.py::broke"] },
+  });
+  assert(gateOnly.includes("tests/t.py::broke") && gateOnly.includes("Do not weaken any test"));
+  assert(!gateOnly.includes("finding"));
   assert(isRepairable(["gate-red", "finding-remaining"]) && isRepairable(["finding-remaining"]));
-  assert(!isRepairable(["gate-red"]) && !isRepairable([]));
+  assert(isRepairable(["gate-red"]) && !isRepairable([]));
+  assert(!isRepairable(["gate-red", "roster-land-rule"]));
   assert(!isRepairable(["finding-remaining", "review-incomplete"]));
   console.log("✓ the repair brief redacts claims, clips checks and fences evidence");
 }

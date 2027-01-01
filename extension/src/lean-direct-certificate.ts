@@ -148,7 +148,7 @@ export interface DirectReviewFields {
    *   witness read them. The handback lists them because it cannot read them back out of the reason:
    *   the `KEPT:` clause is clipped as a whole and a claim is free to hold `(`/`)` and `; `. */
   directSalvage?: string[];
-  /** Proven blocking findings and their checks, for the one proof-repair round. */
+  /** What a repair round is asked to fix: proven findings and their checks, or none for a red gate alone. */
   proofBlocking?: ProofBlocking[];
 }
 
