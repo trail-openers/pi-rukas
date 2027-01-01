@@ -60,8 +60,6 @@ export interface ProofVerdict {
   proven: boolean;
   /** Set once the base run is asked: green there (a regression), or red there too. */
   regression?: boolean;
-  /** An earlier review held the head over it, and its check still does not pass. */
-  unrepaired?: true;
   /** The clock stopped the runs before a verdict: the step's stop, not a fact about the check. */
   stopped?: string;
   /** Over the cap: never run, so never judged (#2758 records it as not run). */

@@ -248,7 +248,8 @@ const isBlockingSeverity = (f: ProofFinding): boolean => BLOCKING_SEVERITIES.inc
 
 /** The findings that block: HIGH or above, proven at the head. Green at the base is a regression; red there,
  *  or a check the base cannot even load, is something the issue asks for that the change does not do. The
- *  second buys a repair; once none is left (`last`), a new HIGH one is listed: its check does not pass at the base either. */
+ *  second buys a repair; once none is left (`last`), a new HIGH one is listed when its check is red at the base too. An unread base, and an earlier finding
+ *  still red at the head (never asked at the base), go on blocking. */
 export function blockingOf(
   judged: readonly { finding: ProofFinding; verdict: ProofVerdict }[],
   last = false,
@@ -257,10 +258,7 @@ export function blockingOf(
     .filter((j) => j.verdict.proven && isBlockingSeverity(j.finding))
     .filter(
       ({ finding, verdict }) =>
-        !last ||
-        finding.severity === "CRITICAL" ||
-        verdict.regression === true ||
-        verdict.unrepaired === true,
+        !last || finding.severity === "CRITICAL" || verdict.regression !== false,
     )
     .map((j) => j.finding);
 }

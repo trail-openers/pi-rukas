@@ -159,12 +159,15 @@ const again = (check: string, checkText: string) =>
     () => {},
     (ctx) => {
       ctx.steps.unshift(...steps);
+      ctx.run.counters.buildAttempts = 3;
     },
   );
   const said = r.outcome?.reason ?? r.threw ?? "";
   assert(
-    said.includes("findings=1 proven=1") && said.includes("fault of proof-checks/a.sh"),
-    `(R) a fault of the first review still holds at the third (${said})`,
+    said.includes("findings=1 proven=1") &&
+      said.includes("fault of proof-checks/a.sh") &&
+      r.outcome?.directCertificate?.review.blocking === 1,
+    `(R) a fault of the first review still holds at the third, the last one (${said})`,
   );
 }
 
@@ -273,20 +276,17 @@ assert(
   "(X8) a proven HIGH blocks when its base run proves nothing",
 );
 
-// With no repair left, a new HIGH blocks only as a regression; what an earlier review held still does.
-const UNREPAIRED: ProofVerdict = { proven: true, unrepaired: true, why: "not repaired" };
+// With no repair left, a new HIGH that is red at the base too is listed. What an earlier review held is
+// never asked at the base again, so its verdict is the unread one and it still blocks.
 const lastBlocks = (severity: ProofFinding["severity"], verdict: ProofVerdict): number =>
   blockingOf([judged(severity, verdict)], true).length;
-assert(
-  lastBlocks("HIGH", RED_AT_BASE) === 0 && lastBlocks("HIGH", BASE_UNREAD) === 0,
-  "(LAST) a new HIGH the base does not pass either is listed",
-);
+assert(lastBlocks("HIGH", RED_AT_BASE) === 0, "(LAST) a new HIGH red at the base too is listed");
 assert(
   lastBlocks("HIGH", RED_HEAD_GREEN_BASE) === 1 &&
-    lastBlocks("HIGH", UNREPAIRED) === 1 &&
+    lastBlocks("HIGH", BASE_UNREAD) === 1 &&
     lastBlocks("CRITICAL", RED_AT_BASE) === 1 &&
     lastBlocks("CRITICAL", BASE_UNREAD) === 1,
-  "(LAST) a regression, an unrepaired finding and every CRITICAL still block",
+  "(LAST) a regression, an unread base and every CRITICAL still block",
 );
 assert(
   lastBlocks("MEDIUM", RED_HEAD_GREEN_BASE) === 0 &&
