@@ -385,7 +385,7 @@ async function runLeanPlan(
     // not ask for it.
     // The run's record must not show in the `git status` of a repository that ignores nothing of lean's.
     if (unprepared.value !== undefined || commands.value !== undefined)
-      await ensureGitExclude(ctx.repoRoot, [".pi/lean-state/"]);
+      await ensureGitExclude(ctx.repoRoot, [".pi/lean-state/", ".pi/work-state/"]);
     const raw = await asLeanRun(() =>
       run(ctx.repoRoot, issue, {
         headless: true,
