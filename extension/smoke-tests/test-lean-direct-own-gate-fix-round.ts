@@ -221,13 +221,13 @@ const passes = (r: Row): number => r.legs["fast@head"] ?? 0;
   const tier = await gate(
     {
       "fast@head": { code: 1, failing: null, out: "E501 line too long" },
-      "fast@base": { code: 0, failing: [] },
+      "fast@base": { code: 0, failing: [], out: "E501 line too long" },
     } as never,
     { fixTurn: { writes: REWRITTEN }, tierRedAtBase: true },
   );
   assert(
-    tier.verify.verdict === "green",
-    `(4a) a tier the base failed too is excused, not judged (${String(tier.verify.verdict)})`,
+    tier.verify.verdict === "red" && String(tier.verify.reason).includes("base excuse refused"),
+    `(4a) an unread-only tier red is not excused without a classifier-read failure (${String(tier.verify.verdict)})`,
   );
   assert(
     tier.verify.newlyFailing === undefined,

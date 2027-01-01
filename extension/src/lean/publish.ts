@@ -358,6 +358,7 @@ export async function publishOutcome(ctx: HandlerCtx, deps: PublishDeps): Promis
       const reviewedHead = await lensReviewedHead(deps, repoRoot, branch);
       const directOutcome = newestDecided(ctx.steps, "direct")?.outcome;
       const directTicketReview = directOutcome?.ticketReview;
+      const directPreexisting = directOutcome?.directVerify?.preexistingFailures;
       // This probe isolates refusals; `prCreate` publishes the whole-body check's returned text.
       const checkReviewRow = async (text: string) => {
         try {
@@ -389,6 +390,7 @@ export async function publishOutcome(ctx: HandlerCtx, deps: PublishDeps): Promis
         // fields it never reads and drop the line without a sound.
         notConfigured: isUnprepared(ctx.steps),
         ...(ready === undefined ? {} : { ready: readyLines(ready) }),
+        ...(directPreexisting === undefined ? {} : { preexistingFailures: directPreexisting }),
         ...(ticketReview === undefined ? {} : { ticketReview }),
         ...(takenBack === undefined ? {} : { takenBack }),
         draft,

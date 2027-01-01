@@ -23,6 +23,7 @@ import { ticketReviewDisclosure } from "../lean-ticket-review.ts";
 import { UNPREPARED_SENTENCE } from "../lean-unprepared.ts";
 import type { SpecSource } from "./spec-for.ts";
 import type { PiSpec } from "./spec.ts";
+import type { PreexistingTierRecord } from "./state-outcome-maps.ts";
 import { oneLine } from "./text-fence.ts";
 
 /** The marker that says which renderer produced this body, for a later reader. */
@@ -53,6 +54,8 @@ export interface PublishBodyInput {
   specSource?: SpecSource;
   /** What the direct gate says of the head (`directGreenAt`); absent when it left no green. */
   directGreen?: string;
+  /** Direct-gate leg reds excused over the base, keyed by leg. */
+  preexistingFailures?: Record<string, PreexistingTierRecord>;
   /**
    * The criterion ids the gate EXECUTED as `command` criteria and that exited 0,
    * read off the verify record. A `command` row whose id is not here was not run
@@ -97,9 +100,26 @@ export interface PublishBodyInput {
  * A host's spec block stays: a host reads it, so a refusal of that one hands the run back.
  */
 export function withheldInput(o: PublishBodyInput): PublishBodyInput {
-  const { commandNotRunnable: _why, takenBack: _paths, ticketReview, ready, ...rest } = o;
+  const {
+    commandNotRunnable: _why,
+    takenBack: _paths,
+    ticketReview,
+    ready,
+    preexistingFailures,
+    ...rest
+  } = o;
   return {
     ...rest,
+    ...(preexistingFailures === undefined
+      ? {}
+      : {
+          preexistingFailures: Object.fromEntries(
+            Object.entries(preexistingFailures).map(([tier, record]) => [
+              tier,
+              { ...record, cmd: WITHHELD, names: [WITHHELD] },
+            ]),
+          ),
+        }),
     spec: { ...o.spec, criteria: o.spec.criteria.map((c) => ({ ...c, text: WITHHELD })) },
     ...(ready === undefined ? {} : { ready: [WITHHELD] }),
     ...(ticketReview === undefined
@@ -174,11 +194,27 @@ function modelsLine(models: Record<string, string>): string {
   return pairs.length === 0 ? "—" : pairs.join(", ");
 }
 
+/** The direct gate's excused failures, named under the same heading CI uses. */
+function preexistingLines(records: Record<string, PreexistingTierRecord>): string[] {
+  const lines = ["## Pre-existing"];
+  for (const [tier, record] of Object.entries(records)) {
+    lines.push(`- direct gate ${oneLine(tier, 60)} (${oneLine(record.cmd, 200)}):`);
+    for (const name of record.names) lines.push(`  - ${oneLine(name, Number.MAX_SAFE_INTEGER)}`);
+    if (record.total > record.names.length)
+      lines.push(`  - … ${String(record.total - record.names.length)} more failure(s)`);
+  }
+  return lines;
+}
+
 /**
  * The full PR body. No gate of this run judged the head as a verified one, so every test row reads
  * "not run" and the head line says so: the body never claims more than the log holds.
  */
 export function publishBody(o: PublishBodyInput): string {
+  const directGreen =
+    o.directGreen === undefined || o.preexistingFailures === undefined
+      ? o.directGreen
+      : `${o.directGreen}; pre-existing failures disclosed below`;
   const lines: string[] = [
     BODY_MARKER,
     `Closes #${o.issue}`,
@@ -199,10 +235,10 @@ export function publishBody(o: PublishBodyInput): string {
       "`spec: derived` — the criteria above were read out of the issue by this run (its issue carried no `pi-spec v1` block), not written by an author. Check them against the ticket.",
     );
   lines.push("", "## Verification");
-  lines.push(
-    `- head: not verified (draft)${o.directGreen === undefined ? "" : `: ${o.directGreen}`}`,
-  );
+  lines.push(`- head: not verified (draft)${directGreen === undefined ? "" : `: ${directGreen}`}`);
   lines.push(reviewLine(o.head, o.reviewedHead));
+  if (o.preexistingFailures !== undefined)
+    lines.push("", ...preexistingLines(o.preexistingFailures));
   if (o.notConfigured === true) lines.push(`- ${UNPREPARED_SENTENCE}`);
   // Under "Verification" in every mode: an `attempts` run's section below would otherwise take it.
   if (o.takenBack !== undefined)

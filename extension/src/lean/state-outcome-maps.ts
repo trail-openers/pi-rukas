@@ -116,7 +116,7 @@ export const PREEXISTING_NAME_MAX_CHARS = 200;
 export interface PreexistingTierRecord {
   /** The tier's command, verbatim, as the disclosure names it. */
   cmd: string;
-  /** The head run's failing names, in stream order, capped at {@link PREEXISTING_NAMES_CAP}. */
+  /** The head run's failing names, in stream order; CI caps them, complete direct records keep all. */
   names: string[];
   /** The head run's TRUE failing count, which the cap above does not touch. */
   total: number;
@@ -128,11 +128,13 @@ export interface PreexistingTierRecord {
 const PREEXISTING_TIER = "full";
 
 /** Is this a recorded name — bounded text with no control character? */
-function recordedNameProblem(name: unknown): string | undefined {
+function recordedNameProblem(
+  name: unknown,
+  maxChars: number = PREEXISTING_NAME_MAX_CHARS,
+): string | undefined {
   if (typeof name !== "string") return "must be a string";
   if (/\p{Cc}/u.test(name)) return "must not contain a control character";
-  if (name.length > PREEXISTING_NAME_MAX_CHARS)
-    return `must be at most ${PREEXISTING_NAME_MAX_CHARS} characters`;
+  if (name.length > maxChars) return `must be at most ${maxChars} characters`;
   return undefined;
 }
 
@@ -143,7 +145,11 @@ function recordedNameProblem(name: unknown): string | undefined {
  * that could not have been printed is refused, a repeated name is refused, and a tier with no names is refused
  * rather than rendered under a heading claiming failures exist.
  */
-export function preexistingFailuresProblem(value: unknown): string | undefined {
+export function preexistingFailuresProblem(
+  value: unknown,
+  /** `complete` keeps every direct-gate name and requires `total === names.length`; CI uses the caps. */
+  opts: { complete?: boolean } = {},
+): string | undefined {
   if (notAMap(value)) return "outcome preexistingFailures must be an object";
   if (Object.keys(value as object).join() !== PREEXISTING_TIER)
     return `outcome preexistingFailures must name only the ${PREEXISTING_TIER} tier`;
@@ -156,13 +162,17 @@ export function preexistingFailuresProblem(value: unknown): string | undefined {
     return `outcome preexistingFailures.${PREEXISTING_TIER}.baseSha must be a 40-hex commit sha`;
   if (!Array.isArray(e.names) || e.names.length === 0)
     return `outcome preexistingFailures.${PREEXISTING_TIER}.names must be a non-empty string[]`;
-  if (e.names.length > PREEXISTING_NAMES_CAP)
-    return `outcome preexistingFailures.${PREEXISTING_TIER}.names must hold at most ${PREEXISTING_NAMES_CAP} names`;
+  const namesCap = opts.complete === true ? Number.MAX_SAFE_INTEGER : PREEXISTING_NAMES_CAP;
+  const nameMax = opts.complete === true ? Number.MAX_SAFE_INTEGER : PREEXISTING_NAME_MAX_CHARS;
+  if (e.names.length > namesCap)
+    return `outcome preexistingFailures.${PREEXISTING_TIER}.names must hold at most ${namesCap} names`;
   if (!Number.isSafeInteger(e.total) || (e.total as number) < e.names.length)
     return `outcome preexistingFailures.${PREEXISTING_TIER}.total must be an integer at least the names it sits beside`;
+  if (opts.complete === true && e.total !== e.names.length)
+    return `outcome preexistingFailures.${PREEXISTING_TIER}.total must equal the complete names list`;
   const seen = new Set<unknown>();
   for (const name of e.names) {
-    const problem = recordedNameProblem(name);
+    const problem = recordedNameProblem(name, nameMax);
     if (problem !== undefined)
       return `outcome preexistingFailures.${PREEXISTING_TIER} names entry ${problem}`;
     if (seen.has(name))
@@ -178,8 +188,9 @@ export function preexistingFailuresProblem(value: unknown): string | undefined {
  */
 export function validatedPreexistingFailures(
   value: unknown,
+  opts: { complete?: boolean } = {},
 ): Record<string, PreexistingTierRecord> | undefined {
-  if (preexistingFailuresProblem(value) !== undefined) return undefined;
+  if (preexistingFailuresProblem(value, opts) !== undefined) return undefined;
   const e = (value as Record<string, Record<string, unknown>>)[PREEXISTING_TIER] as Record<
     string,
     unknown
@@ -192,6 +203,24 @@ export function validatedPreexistingFailures(
       baseSha: e.baseSha as string,
     },
   };
+}
+
+/** Does a direct gate reason carry every name in a complete disclosure map? */
+export function reasonNamesEveryFailure(reason: string, value: unknown): boolean {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const entries = Object.values(value);
+  return (
+    entries.length > 0 &&
+    entries.every((entry) => {
+      if (typeof entry !== "object" || entry === null) return false;
+      const names = (entry as { names?: unknown }).names;
+      return (
+        Array.isArray(names) &&
+        names.length > 0 &&
+        names.every((name) => typeof name === "string" && reason.includes(name))
+      );
+    })
+  );
 }
 
 /**
