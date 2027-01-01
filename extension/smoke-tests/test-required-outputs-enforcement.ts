@@ -216,8 +216,28 @@ const missing = complete.replace(/## Mutant table[\s\S]*$/, "");
     },
   );
   assert(
-    calls === 0 && cut.requiredOutputs?.status === "truncated",
-    "a cut-off report is not mislabeled as a missing-item refusal",
+    calls === 1 && cut.ok && cut.requiredOutputs?.status === "complete",
+    "a cut-off report with missing labels gets one same-session re-ask",
+  );
+
+  calls = 0;
+  const cutWithAllLabels = await enforceRequiredOutputs(
+    result({
+      text: complete,
+      stopReason: "length",
+      transcriptPath: "/tmp/required-output-session",
+    }),
+    { role: "developer", prompt: "p", requiredOutputs: declaration },
+    {
+      reask: async () => {
+        calls++;
+        return result({ text: complete });
+      },
+    },
+  );
+  assert(
+    calls === 0 && cutWithAllLabels.requiredOutputs?.status === "truncated",
+    "a cut-off report with every label is not retried",
   );
 }
 

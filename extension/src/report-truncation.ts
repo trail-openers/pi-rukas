@@ -8,10 +8,10 @@ export const TRUNCATION_TURN_THRESHOLD = 80;
 
 // The completion shapes a healthy subagent's final text contains
 // (output-standards.md § Subagent Output Contract): a "Task complete" status
-// line, a "Status:" line, or an explicit test-gate verdict. Matched on the
-// whole text because a structured report can carry the completion line
-// several lines above its trailing sections.
-const COMPLETION_MARKER_RE = /task complete|\bstatus:|all tests pass|offline gate/i;
+// line, a "Status:" line, or an explicit test-gate verdict. A marker must start
+// its own line: gate rows and other report content can mention these phrases
+// without being a completion summary.
+const COMPLETION_MARKER_RE = /^\s*(?:task complete\b|status\s*:|all tests pass\b|offline gate\b)/i;
 
 /**
  * True when the final text contains a completion marker. Matched on the
@@ -20,11 +20,10 @@ const COMPLETION_MARKER_RE = /task complete|\bstatus:|all tests pass|offline gat
  */
 export function looksLikeCompletion(text: string): boolean {
   if (!text || !text.trim()) return false;
-  // Scan every line. A healthy subagent's final text contains a
-  // completion-shaped line ("Task complete" / "Status:" / "All tests pass" /
-  // "Offline gate"). A truncated run's final text is a tool-narration line
-  // with no completion marker anywhere.
-  return COMPLETION_MARKER_RE.test(text);
+  // Scan every line because a structured report can carry its completion line
+  // above trailing sections. A truncated run's final text is a tool-narration
+  // line with no completion marker anywhere.
+  return text.split(/\r\n|\n|\r/).some((line) => COMPLETION_MARKER_RE.test(line));
 }
 
 /**

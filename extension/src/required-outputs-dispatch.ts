@@ -61,6 +61,11 @@ function mergeContinuation(original: DispatchResult, continued: DispatchResult):
     usage: continued.usage ?? original.usage,
     ms: original.ms + (continued.ms ?? 0),
     transcriptPath: continued.transcriptPath ?? original.transcriptPath,
+    // The continuation's own process outcome replaces the original cut-off;
+    // an absent stop reason is not the original length stop carried forward.
+    stopReason: continued.stopReason,
+    killCause: continued.killCause,
+    errorStop: continued.errorStop,
   };
 }
 
@@ -95,7 +100,9 @@ async function defaultReask(
     text: outcome.text,
     ...(outcome.usage === undefined ? {} : { usage: outcome.usage }),
     ms: outcome.ms ?? 0,
-    ...(outcome.stopReason === undefined ? {} : { stopReason: outcome.stopReason }),
+    stopReason: outcome.stopReason,
+    killCause: undefined,
+    errorStop: undefined,
     ...(outcome.transcriptPath === undefined ? {} : { transcriptPath: outcome.transcriptPath }),
   };
 }
@@ -108,7 +115,8 @@ function canReask(result: DispatchResult, report: RequiredOutputReport): boolean
     result.errorStop === undefined &&
     result.transcriptPath !== undefined &&
     result.transcriptPath !== "" &&
-    report.status === "missing"
+    (report.status === "missing" ||
+      (report.status === "truncated" && report.missing.length > 0))
   );
 }
 
@@ -163,8 +171,14 @@ export async function enforceRequiredOutputs(
   if (original.requiredOutputs !== undefined) {
     const previous = original.requiredOutputs;
     const current = checkRequiredOutputs(original, spec.requiredOutputs);
+    const retryCutOff =
+      current !== undefined &&
+      current.status === "truncated" &&
+      current.missing.length > 0 &&
+      previous.reasked !== true;
     const refresh =
-      current?.status === "truncated" ||
+      (current?.status === "truncated" &&
+        (current.missing.length === 0 || previous.reasked === true)) ||
       (current?.status === "missing" &&
         previous.status === "complete" &&
         previous.failed.length === 0);
@@ -179,16 +193,18 @@ export async function enforceRequiredOutputs(
         },
       };
     }
-    if (previous.status === "complete" && previous.failed.length === 0) {
-      if (!previous.checks.some((check) => check.verification === "not-verified")) return original;
-      // A complete presence report may still owe its harness-derived checks.
-    } else {
-      return {
-        ...original,
-        ok: false,
-        requiredOutputs:
-          previous.status === "complete" ? { ...previous, status: "missing" } : previous,
-      };
+    if (!retryCutOff) {
+      if (previous.status === "complete" && previous.failed.length === 0) {
+        if (!previous.checks.some((check) => check.verification === "not-verified")) return original;
+        // A complete presence report may still owe its harness-derived checks.
+      } else {
+        return {
+          ...original,
+          ok: false,
+          requiredOutputs:
+            previous.status === "complete" ? { ...previous, status: "missing" } : previous,
+        };
+      }
     }
   }
   let result = original;
