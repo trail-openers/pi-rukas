@@ -99,6 +99,7 @@ const refused: Array<[string, string]> = [
   ["cd " + fx.repo + " && tar -xf a.tgz", "a relative tar extraction after cd to the repo root"],
   // #1655 MEDIUM 4 — a command that does not lex is refused whole.
   [`echo "unterminated > ${REPO_BIN}/x`, "an unterminated quote is unparseable, so refused"],
+  ["cat > f <<'EOF'\nbody without a delimiter", "an unterminated heredoc is unparseable, so refused"],
   [
     `echo $'unterminated > ${REPO_BIN}/x`,
     "an unterminated ANSI-C string is unparseable, so refused",
@@ -343,6 +344,7 @@ for (const [command, why] of heredocRefused) {
 for (const [command, why] of [
   ["cat <<'EOF'\n$(echo x > ../../bin/keep)\nEOF", "a quoted single-quote heredoc body is data"],
   ['cat <<"EOF"\n$(echo x > ../../bin/keep)\nEOF', "a quoted double-quote heredoc body is data"],
+  ["cat > f <<'EOF'\na ` b\nEOF", "a quoted heredoc body with an odd backtick is data"],
   ["cat <<EOF\n$(echo x > out.txt)\nEOF", "an unquoted heredoc substitution whose target is inside the worktree"],
   ["cat <<EOF\n\\$(echo x > ../../bin/keep)\nEOF", "an escaped dollar in an unquoted heredoc is literal text"],
 ] as const) {

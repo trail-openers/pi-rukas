@@ -13,8 +13,8 @@
  * check as a command of its own, and the word that contains it stays `dyn`.
  *
  * `lex` returns undefined when the command does not lex (an unterminated quote,
- * substitution or ANSI-C string). The fence refuses that command; it does not
- * guess its shape.
+ * substitution, ANSI-C string or heredoc delimiter). The fence refuses that
+ * command; it does not guess its shape.
  */
 
 import {
@@ -75,6 +75,8 @@ export interface Lexed {
    * the quoting decides expansion, not whether the child wrote the path.
    */
   bodies: string[];
+  /** Whether each body in `bodies` has a quoted delimiter, in the same order. */
+  bodyQuoted?: boolean[];
 }
 
 /** The lexer's running state, threaded through the helpers that build words. */
@@ -82,6 +84,7 @@ interface State {
   toks: Tok[];
   subs: string[];
   bodies: string[];
+  bodyQuoted: boolean[];
   word?: string;
   dyn: boolean;
   glob: boolean;
@@ -203,7 +206,7 @@ function lexTilde(s: State, src: string, i: number): number {
 
 /** Lex a command. Undefined when it does not lex (see the module doc). */
 export function lex(src: string): Lexed | undefined {
-  const s: State = { toks: [], subs: [], bodies: [], dyn: false, glob: false };
+  const s: State = { toks: [], subs: [], bodies: [], bodyQuoted: [], dyn: false, glob: false };
   const heredocs: Heredoc[] = [];
   let i = 0;
   while (i < src.length) {
@@ -262,11 +265,15 @@ export function lex(src: string): Lexed | undefined {
       op(s, "\n");
       const unquoted: string[] = [];
       const all: string[] = [];
-      i = skipHeredocBodies(src, i + 1, heredocs, unquoted, all);
+      const quoted: boolean[] = [];
+      const after = skipHeredocBodies(src, i + 1, heredocs, unquoted, all, quoted);
+      if (after < 0) return undefined;
+      i = after;
       // Every body travels, quoted or not: a `cat <F>` inside a quoted body is a
       // read even though the shell expands nothing there. The substitutions of an
       // UNQUOTED body are additionally judged as commands, because the shell runs them.
       s.bodies.push(...all);
+      s.bodyQuoted.push(...quoted);
       for (const body of unquoted) {
         const subs = heredocSubstitutions(body);
         if (subs === undefined) return undefined;
@@ -336,6 +343,7 @@ export function lex(src: string): Lexed | undefined {
       i++;
     }
   }
+  if (heredocs.length > 0) return undefined;
   endWord(s);
-  return { toks: s.toks, subs: s.subs, bodies: s.bodies };
+  return { toks: s.toks, subs: s.subs, bodies: s.bodies, bodyQuoted: s.bodyQuoted };
 }

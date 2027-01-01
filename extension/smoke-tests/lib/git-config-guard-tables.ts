@@ -33,6 +33,11 @@
  */
 
 import { ENV_ALLOWED, ENV_REFUSED } from "./git-config-env-rows.ts";
+import {
+  HEREDOC_ALLOWED,
+  HEREDOC_FAIL_CLOSED,
+  HEREDOC_REFUSED,
+} from "./git-config-guard-heredoc-rows.ts";
 
 /** The directory roles a row's `@<role>` placeholder can name. */
 export type TargetRole =
@@ -308,6 +313,7 @@ export const FAIL_CLOSED: RefuseRow[] = [
     command: "git config user.name 'j",
     cwd: "main",
   },
+  ...HEREDOC_FAIL_CLOSED,
   {
     label: "the second leg of a chain",
     command: "git status && git config user.name j",
@@ -345,6 +351,8 @@ for (const cwd of ["main", "worktree", "outside"] as const) {
     }
   }
 }
+
+REFUSED.push(...HEREDOC_REFUSED);
 
 /**
  * The redirects, the out-of-scope writes, and the verified outside repository.
@@ -412,6 +420,8 @@ for (const [label, command, cwd] of [
 ] as Array<[string, string, TargetRole]>) {
   ALLOWED.push({ label, command, cwd });
 }
+
+ALLOWED.push(...HEREDOC_ALLOWED);
 
 // The `env` split-string rows that stay open, from the sibling module.
 ALLOWED.push(...ENV_ALLOWED);

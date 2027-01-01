@@ -412,10 +412,11 @@ export function wrapperArgCount(name: string, args: Word[], chdir: Word[]): numb
       // as the first word of the result, which is how an `xargs …` line stopped being read as the
       // remover it runs — so the walk STOPS at the command rather than reading on through its
       // operands (`xargs -I <shared> rm -rf <shared>` would otherwise treat its own `-rf` and
-      // target as more options). A value is consumed only when it reads as a token: a plain word is
-      // both a possible value and the command, and stopping there still judges its operand.
+      // target as more options). `-I` always consumes its value, including a plain word;
+      // bare `-i` consumes one only when it reads as a token, so a plain word after `-i`
+      // remains the command and is judged.
       const value = args[k + 1]?.text;
-      if (isReplaceValue(value)) {
+      if (a === "-I" || isReplaceValue(value)) {
         k += 2;
         continue;
       }

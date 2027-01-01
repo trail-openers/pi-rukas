@@ -1,16 +1,16 @@
 /**
  * write-fence-bash-heredoc — heredocs for the bash lexer (#1655).
  *
- * A heredoc body is data, not commands, so the lexer skips it. This module finds
- * the delimiter word after `<<` / `<<-`, and the end of each body that follows
- * the line its operator sits on. Both return positions in the command text, or
- * -1 when a quote in the delimiter is not closed.
+ * The lexer skips a heredoc body as command text. This module finds the
+ * delimiter word after `<<` / `<<-`, and the end of each body that follows the
+ * line its operator sits on. Both return positions in the command text, or -1
+ * when a quote in the delimiter is not closed or a body has no delimiter line.
  *
- * An unquoted delimiter does not make the body data to the shell: `$(…)` and
- * backticks in it run as commands. Those are returned for the caller to judge.
+ * An unquoted delimiter still runs `$(…)` and backticks in the body. Those are
+ * returned for the caller to judge; a shell reading stdin is handled separately.
  */
 
-import { skipBacktick, skipSubst } from "./write-fence-bash-words.ts";
+import { decodeAnsiC, skipBacktick, skipSubst } from "./write-fence-bash-words.ts";
 
 /** A heredoc whose body starts on the line after the operator. */
 export interface Heredoc {
@@ -35,20 +35,69 @@ export function heredocDelimiter(
   while (src[j] === " " || src[j] === "\t") j++;
   let delim = "";
   let quoted = false;
-  while (j < src.length && !/[\s;&|()<>]/.test(src[j] ?? "")) {
+  let sawWord = false;
+  while (j < src.length) {
     const c = src[j] ?? "";
-    if (c === '"' || c === "'") {
-      const close = src.indexOf(c, j + 1);
-      if (close < 0) return -1;
-      delim += src.slice(j + 1, close);
+    if (c === "\\") {
+      const next = src[j + 1];
+      if (next === undefined || next === "\n") return -1;
+      delim += next;
       quoted = true;
-      j = close + 1;
+      sawWord = true;
+      j += 2;
       continue;
     }
-    if (c === "\\") quoted = true;
-    else delim += c;
+    if (c === "$" && src[j + 1] === "'") {
+      let k = j + 2;
+      while (k < src.length && src[k] !== "'") k += src[k] === "\\" ? 2 : 1;
+      if (k >= src.length) return -1;
+      const decoded = decodeAnsiC(src.slice(j + 2, k));
+      if (decoded === undefined || /[\r\n]/.test(decoded)) return -1;
+      delim += decoded;
+      quoted = true;
+      sawWord = true;
+      j = k + 1;
+      continue;
+    }
+    if (c === "$" && src[j + 1] === '"') {
+      quoted = true;
+      sawWord = true;
+      j++;
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      const quote = c;
+      let k = j + 1;
+      let closed = false;
+      while (k < src.length) {
+        const q = src[k] ?? "";
+        if (q === quote) {
+          closed = true;
+          break;
+        }
+        if (q === "\n" || q === "\r") return -1;
+        if (quote === '"' && q === "\\") {
+          const next = src[k + 1];
+          if (next === undefined || next === "\n") return -1;
+          delim += '$`"\\\n'.includes(next) ? next : `\\${next}`;
+          k += 2;
+          continue;
+        }
+        delim += q;
+        k++;
+      }
+      if (!closed) return -1;
+      quoted = true;
+      sawWord = true;
+      j = k + 1;
+      continue;
+    }
+    if (/[\s;&|()<>]/.test(c)) break;
+    delim += c;
+    sawWord = true;
     j++;
   }
+  if (!sawWord) return -1;
   return { delim, strip, quoted, end: j };
 }
 
@@ -58,7 +107,9 @@ export function heredocDelimiter(
  * for the caller that judges reads: the child wrote those words and the program
  * it hands them to will open whatever they name. `unquoted` carries just the
  * bodies whose delimiter was unquoted, i.e. the ones the shell expands `$(…)`
- * and backticks in. Returns the position after the last body read.
+ * and backticks in. `quoted` receives the matching delimiter-quoting flags.
+ * Returns the position after the last body read, or -1 when a delimiter is
+ * missing (the shell cannot read the command either).
  */
 export function skipHeredocBodies(
   src: string,
@@ -66,18 +117,25 @@ export function skipHeredocBodies(
   heredocs: Heredoc[],
   unquoted: string[],
   all?: string[],
+  quoted?: boolean[],
 ): number {
   let i = from;
   for (const doc of heredocs.splice(0)) {
     let body = "";
+    let terminated = false;
     while (i < src.length) {
       const eol = src.indexOf("\n", i);
       const line = src.slice(i, eol < 0 ? src.length : eol);
       i = eol < 0 ? src.length : eol + 1;
-      if ((doc.strip ? line.replace(/^\t+/, "") : line) === doc.delim) break;
+      if ((doc.strip ? line.replace(/^\t+/, "") : line) === doc.delim) {
+        terminated = true;
+        break;
+      }
       body += `${line}\n`;
     }
+    if (!terminated) return -1;
     all?.push(body);
+    quoted?.push(doc.quoted);
     if (!doc.quoted) unquoted.push(body);
   }
   return i;

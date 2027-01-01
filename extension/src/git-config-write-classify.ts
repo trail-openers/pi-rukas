@@ -62,6 +62,7 @@
 
 import { commandEnvAssignments } from "./git-config-command-env.ts";
 import { envSplitStringCall } from "./git-config-env-split.ts";
+import { shellStdinBodies } from "./git-config-write-heredoc.ts";
 import { decodedBodies, execBodies } from "./headless-driver-bodies.ts";
 import type { Word } from "./write-fence-bash-lex.ts";
 import { lex } from "./write-fence-bash-lex.ts";
@@ -356,9 +357,9 @@ export interface GitCallFound {
  * (`-S`, `--split-string`, glued or abbreviated) yields one `unlexable` call whatever its
  * operand says: env re-splits it and execs the words it gets, so that operand is a command
  * line this scan does not read at all (`git-config-env-split.ts`). A command that does not
- * lex (an unterminated quote, substitution or ANSI-C string) yields one `unlexable`
- * call: the caller refuses rather than guessing its shape, because a command that will
- * not parse is not a command the guard can clear.
+ * lex (an unterminated quote, substitution, ANSI-C string or heredoc) yields one
+ * `unlexable` call: the caller refuses rather than guessing its shape, because a
+ * command that will not parse is not a command the guard can clear.
  */
 export function gitCalls(command: string): GitCallFound[] {
   const lexed = lex(command);
@@ -373,7 +374,14 @@ export function gitCalls(command: string): GitCallFound[] {
   // A substitution body is a command the shell runs; the lexer hands it over rather
   // than dropping the words that follow it.
   for (const body of lexed.subs) found.push(...gitCalls(body));
-  for (const body of lexed.bodies) found.push(...gitCalls(body));
+  const stdinBodies = shellStdinBodies(lexed.toks);
+  for (let k = 0; k < lexed.bodies.length; k++) {
+    const body = lexed.bodies[k];
+    if (body === undefined) continue;
+    // Quoted bodies are data unless this command is a shell reading its program
+    // from stdin. Unquoted bodies keep the existing substitution/command scan.
+    if (lexed.bodyQuoted?.[k] !== true || stdinBodies.has(k)) found.push(...gitCalls(body));
+  }
   return found;
 }
 

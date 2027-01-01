@@ -258,6 +258,78 @@ const fx = buildGitConfigFixture();
     un.reason.includes("could not be read") || un.reason.includes("not judged"),
     `F: the unlexable refusal says it was not judged (${un.reason.slice(0, 70)})`,
   );
+
+  const quoted = "cat > f <<'EOF'\n`classname::name` {file} `tests/test_x.py::TestClass::test_y` `\nEOF";
+  const write = await sharedConfigWriteRefusal(
+    `git config user.name j && ${quoted}`,
+    fx.main,
+    shippedExecutor(),
+    process.env,
+    contextOf(fx.main),
+  );
+  const writeReason = write.refused?.reason ?? "";
+  check(
+    writeReason.includes("shared repository configuration") && !writeReason.includes("could not be read"),
+    "F: a real write beside an inert body keeps the write refusal, not the unreadable one",
+  );
+  const after = await sharedConfigWriteRefusal(
+    `${quoted}\ngit config user.name j`,
+    fx.main,
+    shippedExecutor(),
+    process.env,
+    contextOf(fx.main),
+  );
+  const afterReason = after.refused?.reason ?? "";
+  check(
+    afterReason.includes("shared repository configuration") && !afterReason.includes("could not be read"),
+    "F: a real write after an inert body keeps the write refusal, not the unreadable one",
+  );
+  for (const command of [
+    quoted,
+    "cat > f <<'EOF'\nthe child's file\nEOF",
+    "cat > f <<'EOF'\ngit config user.name j\nEOF",
+  ]) {
+    // Restoring the old reader means re-lexing the body: removing the delimiter
+    // quotes reaches that same path and must refuse these shapes.
+    const before = await sharedConfigWriteRefusal(
+      command.replace("<<'EOF'", "<<EOF"),
+      fx.main,
+      shippedExecutor(),
+      process.env,
+      contextOf(fx.main),
+    );
+    check(before.refused !== undefined, "F mutant: re-lexing a quoted body is refused");
+  }
+  const mixed = gitCalls(
+    "bash <<'EOF'\ngit config user.name j\nEOF\ncat <<'EOF'\na ` b\nEOF",
+  );
+  check(
+    mixed.some((call) => !call.unlexable && gitConfigWriteCall(call.args).verdict === "write") &&
+      !mixed.some((call) => call.unlexable),
+    "F: a shell stdin body is judged without re-lexing a later data body",
+  );
+  const unterminated = await sharedConfigWriteRefusal(
+    "cat > f <<'EOF'\nbody without a delimiter",
+    fx.main,
+    shippedExecutor(),
+    process.env,
+    contextOf(fx.main),
+  );
+  check(
+    unterminated.refused?.reason.includes("could not be read") === true,
+    "F: an unterminated heredoc fails closed as unreadable",
+  );
+  const early = await sharedConfigWriteRefusal(
+    "cat > f <<'EOF'\nintro\nEOF\n'unterminated",
+    fx.main,
+    shippedExecutor(),
+    process.env,
+    contextOf(fx.main),
+  );
+  check(
+    early.refused?.reason.includes("could not be read") === true,
+    "F: text after an early delimiter still fails closed when it does not lex",
+  );
 }
 
 // ============================================================
