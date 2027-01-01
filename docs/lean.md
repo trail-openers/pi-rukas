@@ -902,6 +902,38 @@ a head a review did not complete on, and nothing is rewound: such a head stays o
 `boolean | null` whose `null` means the projection has no answer (`work-lean-gates.ts`), present only
 when `features.leanGates` is reported ([headless.md](headless.md)).
 
+### The ready verdict of a direct run
+
+`issues[].ready` of a direct run that published a head says whether that head is ready to merge:
+`yes`, `no` or `could not verify`, with one reason per part.
+It is a report. No step reads it: the PR's state, the exit code and `land` are the same without it. It is
+derived from `steps` at each read and never stored (`directReadyOf` in `lean-ready-verdict.ts`, which
+also takes a loaded state file). Every fact has to be about the head origin holds, as the handback read
+it; one that is missing, or about another head, is `could not verify`, and so is a run that never read
+origin. After a repair visit the new head has to be reviewed again, and CI counts only after the newest
+`direct` step. A `no` in any part wins, and `yes` needs all six. An `attempts` run states its own
+verdict instead ([Independent attempts](#independent-attempts)).
+
+| Part | `yes` | `no` | `could not verify` |
+|---|---|---|---|
+| `finisher` | the last developer child ended by itself | | it was cut, lost the work, or had no time; a repair that left no new commit |
+| `tests` | tests ran and none the base passes fails | a test or tier the base passes fails | the gate is not green or was cut; no test passed; a tier was red at the base too, or red once; an edited test file's old version fails; a test is skipped; the change touches a file that may decide which tests run. The reason quotes the gate, clipped |
+| `review` | it finished and no finding holds | a finding's check passes at the base and fails at the head, at any severity; a CRITICAL or HIGH finding is proven at the head and the base fails it too, also when the last review only lists it | it did not finish; a finding's check never answered, at any severity: refused, not run, stopped by the clock, or red without an assertion or only sometimes |
+| `requirements` | every criterion is a `command` that ran and passed | a `command` ran and failed | no criterion has a command; a `test` or `manual` criterion, named by its id; a command that did not run; the criteria the review read are not the ones the gate ran |
+| `ci` | the `ci` step was green | the `ci` step was red | not run (it runs only with `PI_ENSEMBLE_LEAN_DIRECT_LAND=1` on a certified head), or it found no checks or no full tier |
+| `paths` | no changed path needs a person | | a protected path or gate file changed, named; the run is stacked on a branch the caller named |
+
+A finding whose check passes at the head on each of its three runs is refuted and counts nowhere; one that
+passes and then fails never answered. A MEDIUM or LOW
+finding proven at the head that is not a regression is named in the `review` reason and never decides the
+part; one whose check never answered is `could not verify`, as at any severity.
+
+A file may decide which tests run unless it is outside the test tree, no `verify` command names it, and it is
+a document (prose at the root or under a documentation directory) or a source file with no test, config, setup,
+fixture or mock word in its path. The rule is coarse on purpose: a changed `package.json`, and a project with
+one skipped test, are `could not verify`. A `yes` does not see a test that vanishes because a plain source file
+it is generated from changed, a `command` that passes without the change too, or what the review missed.
+
 ### Republishing to the PR the run's own `publish` opened
 
 A `publish` that runs again finds origin holding the sha its own previous `publish` wrote, with the forge's single unsettled row for the branch being the PR that same run opened. The lease check has to tell that apart from a branch somebody else is working on.
