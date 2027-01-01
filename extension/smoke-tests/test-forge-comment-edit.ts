@@ -24,6 +24,11 @@ function detection(forge: ForgeType): ForgeDetection {
 }
 
 function bodyFile(command: string): string {
+  const input = /--input ([^ ]+)/.exec(command);
+  if (input?.[1] !== undefined) {
+    const payload = JSON.parse(readFileSync(input[1], "utf8")) as { body?: unknown };
+    if (typeof payload.body === "string") return payload.body;
+  }
   const match = /body=@([^"]+)/.exec(command);
   if (match?.[1] === undefined) throw new Error(`no body file in ${command}`);
   return readFileSync(match[1], "utf8");

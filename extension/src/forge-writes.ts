@@ -163,6 +163,8 @@ async function postBody<T>(
     map: (stdout: string) => T;
     /** The field of a GitLab write's own reply that carries the stored text. */
     replyField?: string;
+    /** Write a JSON payload for gh api --input instead of a raw body file. */
+    jsonBody?: boolean;
     readStored: () => Promise<string[] | undefined>;
   },
 ): Promise<{ mapped: Mapped<T>; reply: string }> {
@@ -190,21 +192,25 @@ async function postBody<T>(
   // `never` at the comparison below, which is a checker artefact of the closure
   // assignment and no statement about the code.
   const mapperOutcome = (): Mapped<T> => outcome;
-  await deps.withBodyFile<Mapped<T>>(writer, body, async (file) => {
-    const out = await deps.run<Mapped<T>>(opts.command(file), (stdout) => {
-      reply = stdout;
-      try {
-        return { ok: true as const, value: opts.map(stdout) };
-      } catch (err) {
-        // The parse failure is kept to re-raise ONLY after the comparison has had
-        // its say, so a refused write never hides behind it and a good post never
-        // blames the parser.
-        return { ok: false as const, error: (err as Error)?.message ?? String(err) };
-      }
-    });
-    outcome = out;
-    return out;
-  });
+  await deps.withBodyFile<Mapped<T>>(
+    writer,
+    opts.jsonBody === true ? JSON.stringify({ body }) : body,
+    async (file) => {
+      const out = await deps.run<Mapped<T>>(opts.command(file), (stdout) => {
+        reply = stdout;
+        try {
+          return { ok: true as const, value: opts.map(stdout) };
+        } catch (err) {
+          // The parse failure is kept to re-raise ONLY after the comparison has had
+          // its say, so a refused write never hides behind it and a good post never
+          // blames the parser.
+          return { ok: false as const, error: (err as Error)?.message ?? String(err) };
+        }
+      });
+      outcome = out;
+      return out;
+    },
+  );
   // The read-back is part of the post, not a courtesy the writer may skip: a body
   // the forge did not store is a failed write however well the command ran.
   await confirmPost(deps, writer, body, reply, opts);
@@ -346,6 +352,7 @@ export function forgeWrites(deps: ForgeWritesDeps) {
           cmds.issueCommentEditCmd(forge, deps.owner, deps.repo, number, commentId, file),
         map: (stdout) => stdout,
         replyField: "body",
+        jsonBody: forge === "github",
         readStored: async () => {
           const stored = await readStoredCommentById(forge, readRun, number, commentId);
           return stored === undefined ? undefined : [stored];

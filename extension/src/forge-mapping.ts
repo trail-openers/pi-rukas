@@ -75,6 +75,18 @@ export function mapGlIssueLabel(raw: unknown): NormalizedLabel {
 
 // ── Comments / notes ─────────────────────────────────────────────────────────
 
+/** The numeric REST id, including when GraphQL supplied only a global id. */
+function ghCommentId(o: Record<string, unknown>): number | undefined {
+  const direct = num(o.id) ?? num(o.database_id);
+  if (direct !== undefined) return direct;
+  const numeric = typeof o.id === "string" && /^\d+$/.test(o.id) ? o.id : undefined;
+  const fromUrl = str(o.html_url)?.match(/#issuecomment-(\d+)$/)?.[1];
+  const value = numeric ?? fromUrl;
+  if (value === undefined) return undefined;
+  const id = Number(value);
+  return Number.isSafeInteger(id) ? id : undefined;
+}
+
 /**
  * GitHub issue/PR comment rows (camelCase: `id`, `body`, `html_url`,
  * `created_at`). `gh issue comment N --body-file` prints the canonical
@@ -83,7 +95,7 @@ export function mapGlIssueLabel(raw: unknown): NormalizedLabel {
 export function mapGhComment(raw: unknown): NormalizedComment {
   const o = raw as Record<string, unknown>;
   return {
-    id: num(o.id),
+    id: ghCommentId(o),
     body: str(o.body) ?? "",
     url: str(o.html_url),
     createdAt: str(o.created_at),

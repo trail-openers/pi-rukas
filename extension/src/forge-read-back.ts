@@ -33,7 +33,7 @@
 
 import * as cmds from "./forge-commands.ts";
 import type { ForgeType } from "./forge-detect.ts";
-import { asArray, mapGlComment, mapGlIssue } from "./forge-mapping.ts";
+import { asArray, mapGhComment, mapGlComment, mapGlIssue } from "./forge-mapping.ts";
 
 /** The adapter's `run` seam, as `createForge` closes over it. */
 export type ReadBackRun = <T>(
@@ -143,9 +143,9 @@ export async function readStoredCommentById(
     }
     for (const raw of rows) {
       if (typeof raw !== "object" || raw === null) continue;
-      const comment = raw as Record<string, unknown>;
+      const comment = forge === "github" ? mapGhComment(raw) : mapGlComment(raw);
       if (comment.id !== commentId) continue;
-      return typeof comment.body === "string" ? comment.body : undefined;
+      return comment.body;
     }
     return undefined;
   });

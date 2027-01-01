@@ -16,6 +16,7 @@ import {
   issueText as joinIssueText,
   overflowComment,
   overflowMarker,
+  withoutMarkerLine,
 } from "../src/forge-overflow.ts";
 import type { IssueListOpts, NormalizedComment, NormalizedIssue } from "../src/forge-types.ts";
 import {
@@ -25,9 +26,16 @@ import {
   parsePiSpec,
   unterminatedFenceLine,
 } from "../src/lean/spec.ts";
-import { planFiledBodies } from "../src/plan-body-budget.ts";
+import { overflowSpecText, planFiledBodies } from "../src/plan-body-budget.ts";
+import { pointerLine } from "../src/plan-body-level.ts";
+import { compactionWrapper, criteriaOf, sectionOf } from "../src/plan-body-readers.ts";
+import { wrapAround } from "../src/plan-body-shed.ts";
 import { type PlanOriginal, originalReadBack } from "../src/plan-original.ts";
-import { PI_SPEC_OMISSION_PREFIX, placePiSpecSection } from "../src/plan-pi-spec.ts";
+import {
+  PI_SPEC_HEADING,
+  PI_SPEC_OMISSION_PREFIX,
+  placePiSpecSection,
+} from "../src/plan-pi-spec.ts";
 import { PROVENANCE_MARKER_PREFIX } from "../src/plan-provenance.ts";
 import { PLAN_TYPES, type PlanType } from "../src/plan-types.ts";
 import { resolveCycleForge } from "../src/work-driver-forge-ctx.ts";
@@ -226,14 +234,31 @@ async function overflowEditOf(
   return reconstructed === fullText ? { id: comment.id, body: comment.body } : undefined;
 }
 
-/** Split a rewritten full ticket back into its description and marked overflow. */
+/** Split a rewritten full ticket back into its description and marked overflow.
+ * Keep every criterion in the description's live block. A second ordinary
+ * compaction may shed them to the overflow, so only the contract sections are
+ * offered to the budget fitter; the complete rewritten text stays in the comment.
+ */
 function compactedRewrite(
   fullText: string,
 ): { description: string; comment: string; fullText: string } | undefined {
-  const filed = planFiledBodies(fullText, overflowMarker());
-  if (filed.body === undefined) return undefined;
-  const comment =
-    filed.overflow === undefined ? overflowComment("") : overflowComment(filed.overflow);
+  const wrap = compactionWrapper(fullText);
+  const description = wrapAround(
+    wrap,
+    [
+      sectionOf(wrap.inner, PI_SPEC_HEADING),
+      sectionOf(wrap.inner, "## Context & motivation"),
+      sectionOf(wrap.inner, "## Acceptance criteria"),
+      pointerLine(0, overflowMarker()),
+    ]
+      .filter((part) => part.trim() !== "")
+      .join("\n\n"),
+  );
+  const filed = planFiledBodies(description, overflowMarker());
+  // If the contract sections need compaction, the fitter would shed criteria.
+  // Refuse that rewrite rather than reporting a successful loss of contract.
+  if (filed.body === undefined || filed.overflow !== undefined) return undefined;
+  const comment = overflowComment(overflowSpecText(fullText));
   return { description: filed.body, comment, fullText: joinIssueText(filed.body, [comment]) };
 }
 
@@ -323,18 +348,11 @@ export async function runCatchUp(forge: CatchUpForge, write = false): Promise<Ca
     }
     if (!bodyHasOmission && !hasOmissionLine(fullText)) continue;
     candidates++;
-    const rewrite = rewritePiSpecCatchUp(fullText, current.title);
-    if (!rewrite.rewritten) {
-      lines.push(`skipped #${String(current.number)}: ${rewrite.reason ?? "not repairable"}`);
-      continue;
-    }
     const compacted = current.body.includes(overflowMarker()) || fullText !== current.body;
+    let overflow: OverflowEdit | undefined;
     if (compacted) {
-      let overflow: OverflowEdit | undefined;
-      let compact: ReturnType<typeof compactedRewrite>;
       try {
         overflow = await overflowEditOf(forge, current, fullText);
-        compact = overflow === undefined ? undefined : compactedRewrite(rewrite.body);
       } catch (error) {
         code = 1;
         lines.push(
@@ -342,6 +360,26 @@ export async function runCatchUp(forge: CatchUpForge, write = false): Promise<Ca
         );
         continue;
       }
+    }
+    const overflowText =
+      overflow === undefined ? undefined : withoutMarkerLine(overflow.body);
+    // The overflow carries the original full draft. Rebuild from it whenever it
+    // has criteria: the compact description only contains the first few. If the
+    // disclosure is only in the description, add it temporarily so the normal
+    // rewrite can remove it and install the block from the complete draft.
+    const source =
+      overflowText !== undefined && criteriaOf(overflowText).length > 0
+        ? hasOmissionLine(overflowText)
+          ? overflowText
+          : `${overflowText}\n\n${PI_SPEC_OMISSION_PREFIX} catch-up`
+        : fullText;
+    const rewrite = rewritePiSpecCatchUp(source, current.title);
+    if (!rewrite.rewritten) {
+      lines.push(`skipped #${String(current.number)}: ${rewrite.reason ?? "not repairable"}`);
+      continue;
+    }
+    if (compacted) {
+      const compact = overflow === undefined ? undefined : compactedRewrite(rewrite.body);
       if (overflow === undefined || compact === undefined) {
         code = 1;
         lines.push(

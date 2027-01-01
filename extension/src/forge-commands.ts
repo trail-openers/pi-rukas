@@ -91,7 +91,7 @@ export function issueCommentEditCmd(
 ): string {
   if (forge === "github") {
     const endpoint = `/repos/${owner}/${repo}/issues/comments/${commentId}`;
-    return `gh api -X PATCH ${shq(endpoint)} --field "body=@${shq(bodyFile)}"`;
+    return `gh api -X PATCH ${shq(endpoint)} --input ${shq(bodyFile)}`;
   }
   return `glab api -X PUT --field "body=@${shq(bodyFile)}" /projects/:id/issues/${number}/notes/${commentId}`;
 }
