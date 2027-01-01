@@ -10,9 +10,8 @@
  * is not pytest keep the whole-suite base leg rather than recording a partial ask; a failure set at
  * the names cap skips that leg before its checkout.
  *
- * The narrowing rows use the same harness as the run-counting suite they sit beside: the real
- * `direct` step and gate over a real repository. The edited-file rows instead prepare two commits
- * directly, because the direct fold now reverts the test edit those rows need to exercise.
+ * Same harness as the run-counting suite it sits beside: the real `direct` step and the real gate over a
+ * real repository, with only the project's own command stubbed, and that stub counting the runs.
  */
 import { readFileSync } from "node:fs";
 import { projectRosterProblem } from "../src/lean/state-outcome-maps.ts";
@@ -23,7 +22,7 @@ import {
   WHOLE_SUITE,
   gate,
 } from "./lib/lean-direct-gate-harness.ts";
-import { cleanupPytest, gate as rosterGate } from "./lib/lean-pytest-gate.ts";
+import { SOURCE_WRITE } from "./lib/lean-direct-rows.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import { cleanupRoots } from "./lib/lean-review-fixtures.ts";
 
@@ -32,36 +31,6 @@ const configurationDoc = readFileSync(
   new URL("../../docs/configuration.md", import.meta.url),
   "utf8",
 );
-
-// The direct fold now reverts test edits, so these two roster rows prepare their edited head
-// directly instead of asking the direct step to keep one. The roster's edited-file leg is independent
-// of that fold and still has to run when the suite base leg is skipped at the names cap.
-const editedRosterBase = {
-  ".pi/work.json": JSON.stringify({
-    version: 1,
-    verify: {
-      fast: "true",
-      full: "true",
-      test: "sh runner.sh {file}",
-      testDir: "tests",
-      testGlob: "*_test.py",
-      roster: "sh roster.sh {dir} {report}",
-    },
-  }),
-  "runner.sh": 'pytest "$@"\n',
-  "roster.sh": 'pytest -q --junitxml="$2" "$1"\n',
-  value: "1\n",
-  "tests/retry_test.py": "def test_retry():\n    assert True\n",
-  "tests/test_many_test.py": Array.from(
-    { length: 200 },
-    (_, i) =>
-      `def test_${String(i).padStart(3, "0")}():\n    assert open("value").read() == "1"\n`,
-  ).join("\n"),
-};
-const editedRosterHead = {
-  value: "2\n",
-  "tests/retry_test.py": "# edited expectation\ndef test_retry():\n    assert True\n",
-};
 
 // #2893: a head-red gate asks the base's runner for the head's FAILING ids, in one invocation, and
 // pays one fewer suite execution than the whole-suite base leg did. The ids are the head report's
@@ -353,51 +322,70 @@ const editedRosterHead = {
 
 // The cap skip does not remove the independent edited-file leg or its per-leg figure.
 {
-  const r = await rosterGate(editedRosterBase, editedRosterHead, { prepared: true });
-  assert(
-    r.v.verdict === "red" &&
-      r.v.reason.includes("base skipped: head failures reach the names cap") &&
-      r.ran.length === 2 &&
-      r.ran[0]?.includes("--junitxml") === true &&
-      r.ran[1]?.endsWith("tests/retry_test.py") === true &&
-      r.checkouts === 0 &&
-      !r.ran.some((line) => line.includes("-base")),
-    `(cap + edited file) the edited base version runs without a roster base checkout (${r.said}; ${r.ran.join(" | ")})`,
+  const red = { code: 1, out: "FAILED tests/x.py::a" };
+  const many = Array.from({ length: 200 }, (_, i) => `tests/t${String(i)}.py::test`);
+  const r = await gate(
+    {
+      "roster@head": { ...red, failing: many, passing: ["t::green"], edited: { code: 0 } },
+      "full@head": red,
+    },
+    {
+      turn: {
+        writes: {
+          ...SOURCE_WRITE,
+          "tests/retry_test.ts": "# edited expectation\n#!/bin/sh\nexit 0\n",
+        },
+      },
+    },
   );
-  const legs = r.v.legSeconds ?? {};
+  assert(
+    r.runs === "roster@head roster@head fast@head full@head full@head full@base" &&
+      r.baseAsk.asks === 0 &&
+      r.baseAsk.checkouts === 0 &&
+      r.verify.fullSatisfied === false,
+    `(cap + edited file) the edited base version runs without a roster base checkout (${r.runs})`,
+  );
+  const legs = (r.reloaded.legSeconds ?? {}) as Record<string, number>;
   assert(
     "rosterEdited" in legs && legs.rosterBase === undefined,
     `(cap + edited file) the edited leg keeps its own figure (${JSON.stringify(legs)})`,
   );
-  const compact = r.v.projectRoster;
+  const compact = r.reloaded.roster as Record<string, unknown>;
   assert(
-    compact !== undefined &&
-      Array.isArray(compact.editedFiles) &&
-      compact.editedFiles.includes("tests/retry_test.py"),
+    Array.isArray(compact.editedFiles) && compact.editedFiles.includes("tests/retry_test.ts"),
     `(cap + edited file) the edited leg keeps its record (${JSON.stringify(compact)})`,
-  );
-  assert(
-    r.v.fullSatisfied === false,
-    `(cap + edited file) the red head does not satisfy full (${String(r.v.fullSatisfied)})`,
   );
 }
 
 // An edited-file infrastructure failure does not erase the independent cap red.
 {
-  const r = await rosterGate(
-    editedRosterBase,
-    { ...editedRosterHead, "runner.sh": "kill -9 $$\n" },
-    { prepared: true },
+  const red = { code: 1, out: "FAILED tests/x.py::a" };
+  const many = Array.from({ length: 200 }, (_, i) => `tests/t${String(i)}.py::test`);
+  const r = await gate(
+    {
+      "roster@head": {
+        ...red,
+        failing: many,
+        passing: ["t::green"],
+        edited: { killed: true },
+      },
+      "full@head": red,
+    },
+    {
+      turn: {
+        writes: {
+          ...SOURCE_WRITE,
+          "tests/retry_test.ts": "# edited expectation\n#!/bin/sh\nexit 0\n",
+        },
+      },
+    },
   );
   assert(
-    r.v.verdict === "red" &&
-      r.v.reason.includes("base skipped: head failures reach the names cap") &&
-      "rosterEdited" in (r.v.legSeconds ?? {}) &&
-      r.ran.length === 1 &&
-      r.ran[0]?.includes("--junitxml") === true &&
-      r.checkouts === 0 &&
-      !r.ran.some((line) => line.includes("-base")),
-    `(cap + edited leg failure) the cap red survives (${r.said}; ${r.ran.join(" | ")})`,
+    r.verify.verdict === "red" &&
+      String(r.verify.reason).includes("base skipped: head failures reach the names cap") &&
+      r.baseAsk.asks === 0 &&
+      r.baseAsk.checkouts === 0,
+    `(cap + edited leg failure) the cap red survives (${String(r.verify.verdict)}: ${String(r.verify.reason).slice(0, 180)})`,
   );
 }
 
@@ -425,5 +413,4 @@ const editedRosterHead = {
 }
 
 cleanupRoots();
-cleanupPytest();
 process.exit(failures());

@@ -181,7 +181,7 @@ export const EXEMPTIONS: Exemption[] = [
   },
   {
     file: "lean-direct-fold.ts",
-    line: 198,
+    line: 190,
     column: 53,
     replacement: '"\\\\$&"',
     reason: "constant regex escape intentionally reinserts the matched character",

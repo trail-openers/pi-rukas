@@ -7,10 +7,8 @@
  * that guard frozen bytes are vacuous (an empty map matches vacuously), and the fold is given an
  * empty map rather than a second fold.
  *
- * What this module adds is the one rule the direct seat's prompt states: a test file is not kept.
- * A direct attempt that left a test file on the branch would move the run's base and let the run
- * judge tests its own builder wrote. So every changed path the project would call a test is named
- * to the fold's protected predicate: it is REVERTED by the reset and never captured.
+ * Test files are part of the change and are kept like every other unprotected path. Only the
+ * built-in and project-configured protected paths are reverted.
  *
  * The fold also refuses a remainder whose kept files reference paths it reverted (#2987): a head
  * whose script calls a source the reset deleted is not a draft, it is a broken tree with a commit
@@ -24,7 +22,7 @@ import path from "node:path";
 import { execWithSignal } from "./exec-cancel.ts";
 import { leanDirectFoldDepGuardEnabled } from "./lean-direct-fold-dep-guard-switch.ts";
 import { BuildInfraError } from "./lean/build-errors.ts";
-import { changedSet, must } from "./lean/build-git.ts";
+import { changedSet } from "./lean/build-git.ts";
 import { normaliseBuild } from "./lean/build-normalise.ts";
 import type { BuildExec, NormaliseReport } from "./lean/build-types.ts";
 import { globMatches, testLocationOf } from "./lean/config-test-location.ts";
@@ -33,8 +31,8 @@ import { foldProtectedPredicate } from "./lean/protected-globs.ts";
 /** A file whose own name reads as a test, whatever the project configured. */
 const TEST_BASENAME = /(^|[._-])(test|tests|spec|specs)([._-]|$)|\.(test|spec)\.[^/]+$/i;
 
-/** The child may write tests of its own, so the source-only rule also reads a path as a test when
- *  a directory on it is a test directory, or its name is a test-only support file. */
+/** The attempts mode also reads a path as test-side when a directory on it is a test directory,
+ *  or its name is a test-only support file. */
 const SELF_TEST_DIR = /(^|\/)(tests?|__tests__|specs?)\//i;
 const SELF_TEST_SUPPORT = /^conftest\.py$|\.snap$|\.cy\.[^/]+$/i;
 
@@ -60,13 +58,13 @@ function isDocument(rel: string): boolean {
 const PACKAGE_MARKERS = ["__init__.py", "index.ts", "index.js", "index.mjs", "index.tsx"];
 
 /**
- * The configured test directories that are SOURCE PACKAGE roots at `base`, for test-side
- * classification: a marker file
+ * The configured test directories that are SOURCE PACKAGE roots at `base`, for the attempts
+ * mode's test-side classification: a marker file
  * ({@link PACKAGE_MARKERS}) sits directly in them. Such a directory does not make every file under it
  * a test, because its tests sit beside the source (pi-ab-bench c39, toqito: `verify.testDir` was the
- * package root and the attempts rule misclassified 445 lines of source). Basename and test-support
- * rules still classify tests in it; the source root's own directory name does not. Any other test
- * directory, whatever its name (`e2e`, `integration`, `t`), keeps the strict rule.
+ * package root and the attempts rule misclassified 445 lines of source). The name rules still
+ * classify tests in it. Any other test directory, whatever its name (`e2e`, `integration`, `t`), keeps
+ * the strict rule.
  */
 export async function directSourceRoots(
   exec: BuildExec,
@@ -79,13 +77,14 @@ export async function directSourceRoots(
   const roots: string[] = [];
   for (const d of loc.testDirs)
     for (const marker of PACKAGE_MARKERS) {
-      const found = await must(
-        exec,
-        wt,
-        ["ls-tree", "-z", base, "--", `${d}/${marker}`],
-        `probe ${d}/${marker} at ${base}`,
-      );
-      if (found !== "") {
+      const ok = await exec("git", {
+        argv: ["cat-file", "-e", `${base}:${d}/${marker}`],
+        cwd: wt,
+        timeout: 60_000,
+      })
+        .then(() => true)
+        .catch(() => false);
+      if (ok) {
         roots.push(d);
         break;
       }
@@ -93,7 +92,7 @@ export async function directSourceRoots(
   return roots;
 }
 
-/** Why `rel` is a test file this attempt may not keep, or `undefined` when it is source. */
+/** Why `rel` is test-side in the attempts mode, or `undefined` when it is source. */
 export function directTestFileProblem(
   rel: string,
   verify: { testDir?: string; testDirs?: readonly string[]; testGlob?: string },
@@ -102,8 +101,6 @@ export function directTestFileProblem(
 ): string | undefined {
   const base = rel.split("/").pop() ?? "";
   const loc = testLocationOf(verify);
-  const sourceRoot = sourceRoots.find((d) => rel.startsWith(`${d}/`));
-  const selfTestPath = sourceRoot === undefined ? rel : rel.slice(sourceRoot.length + 1);
   if (loc !== undefined) {
     if (loc.testDirs.some((d) => rel.startsWith(`${d}/`) && !sourceRoots.includes(d)))
       return "inside the project's test directory";
@@ -121,11 +118,7 @@ export function directTestFileProblem(
   // Precedence: configured testDir/testGlob, then test-data directory, then document, then the rest.
   const document = !loc?.testDirs.some((d) => rel.startsWith(`${d}/`)) && isDocument(rel);
   if (!document && TEST_BASENAME.test(base)) return "its name reads as a test file";
-  // A source package root may itself be named `tests`; its own directory name does not make its
-  // source files tests. Nested test directories still do, and basename/test-support rules apply
-  // inside the root.
-  if (!document && SELF_TEST_DIR.test(selfTestPath))
-    return "a directory on its path is a test directory";
+  if (!document && SELF_TEST_DIR.test(rel)) return "a directory on its path is a test directory";
   if (SELF_TEST_SUPPORT.test(base)) return "its name is a test-support file";
   return undefined;
 }
@@ -194,7 +187,6 @@ export function directRevertedReferenceHits(
   const hits: Array<{ kept: string; reverted: string }> = [];
   for (const rev of reverted) {
     const stem = stemOf(rev);
-    const names = [rev, rev.split("/").pop() ?? ""].filter((n) => n !== "");
     const esc = stem.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const usable =
       stem.length >= 2 &&
@@ -211,6 +203,7 @@ export function directRevertedReferenceHits(
       );
       if (!sitsInTestPlace(rev, verify)) forms.push(new RegExp(`(?<![\\w$.])${esc}(?![\\w$])`));
     }
+    const names = [rev, rev.split("/").pop() ?? ""].filter((n) => n !== "");
     for (const [keptRel, text] of texts) {
       if (names.some((n) => text.includes(n)) || forms.some((re) => re.test(text)))
         hits.push({ kept: keptRel, reverted: rev });
@@ -219,67 +212,11 @@ export function directRevertedReferenceHits(
   return hits;
 }
 
-export interface DirectChangedSet {
-  changed: string[];
-  tests: string[];
-}
-
-/** Read the changed set and the exact test paths, keeping rename endpoints together. */
-export async function directChangedPaths(
-  exec: BuildExec,
-  wt: string,
-  headBefore: string,
-  verify: Parameters<typeof directTestFileProblem>[1],
-): Promise<DirectChangedSet> {
-  const roots = await directSourceRoots(exec, wt, headBefore, verify);
-  const changed = await changedSet(exec, wt, headBefore);
-  const tests = new Set(
-    changed.filter((rel) => directTestFileProblem(rel, verify, roots) !== undefined),
-  );
-  // A rename is one change, not two independent classifications. Git's --no-renames changed set
-  // contains both endpoints; ask for the pairs separately and protect both when either is test-side.
-  const renameCommands: string[][] = [
-    ["diff", "--find-renames", "--diff-filter=R", "--name-status", "-z", headBefore],
-    ["diff", "--cached", "--find-renames", "--diff-filter=R", "--name-status", "-z", headBefore],
-    ["diff", "--find-renames", "--diff-filter=R", "--name-status", "-z"],
-  ];
-  const renameOutputs: string[] = [];
-  for (const argv of renameCommands)
-    renameOutputs.push(await must(exec, wt, argv, "read rename pairs against the head"));
-  for (const renameOutput of renameOutputs) {
-    const renameFields = renameOutput.split("\0").filter((field) => field !== "");
-    if (renameFields.length % 3 !== 0)
-      throw new BuildInfraError("could not parse the rename pairs against the head");
-    for (let i = 0; i < renameFields.length; i += 3) {
-      const kind = renameFields[i];
-      const oldPath = renameFields[i + 1];
-      const newPath = renameFields[i + 2];
-      if (
-        kind === undefined ||
-        !kind.startsWith("R") ||
-        oldPath === undefined ||
-        newPath === undefined
-      )
-        throw new BuildInfraError("could not parse the rename pairs against the head");
-      if (
-        directTestFileProblem(oldPath, verify, roots) !== undefined ||
-        directTestFileProblem(newPath, verify, roots) !== undefined
-      ) {
-        tests.add(oldPath);
-        tests.add(newPath);
-      }
-    }
-  }
-  return { changed, tests: [...tests] };
-}
-
 /**
- * Fold the direct child's work into one commit on `headBefore`, keeping source only.
+ * Fold the direct child's work into one commit on `headBefore`, keeping every unprotected path.
  *
  * Returns the fold's report; `files: []` means the attempt produced nothing, which is the
- * fall-through answer rather than a fault. A changed path {@link directTestFileProblem} calls a
- * test is given to the fold's protected predicate, so the reset reverts it and the fold's own
- * `reverted` list names it: a test file never reaches `files`.
+ * fall-through answer rather than a fault. Test files are kept when the child wrote or edited them.
  *
  * After the commit, {@link directRevertedReferenceHits} asks whether the kept bytes name a reverted
  * path the reset DELETED (one the child created — a reverted path that existed at `headBefore`
@@ -304,9 +241,6 @@ export async function normaliseDirectBuild(opts: {
 }): Promise<NormaliseReport> {
   const { wt } = opts;
   const exec = execWithSignal(opts.exec, opts.signal);
-  // Read the changed set before the reset: the exact test paths are the direct rule's protected
-  // entries, while the project's own protected globs remain separate for the taken-back record.
-  const { tests } = await directChangedPaths(exec, wt, opts.headBefore, opts.verify);
   const report = await normaliseBuild({
     exec: opts.exec,
     wt,
@@ -319,7 +253,6 @@ export async function normaliseDirectBuild(opts: {
     attempt: opts.attempt,
     issue: opts.issue,
     protected: opts.protected,
-    protectedExact: tests,
     ...(opts.signal === undefined ? {} : { signal: opts.signal }),
   });
   // What the fold took back that the PROJECT protects (#3269): the built-in list and the
@@ -369,19 +302,16 @@ export async function normaliseDirectBuild(opts: {
   return report;
 }
 
-/** How many changed paths since `headBefore` are neither test-side nor protected; -1 unreadable. */
+/** How many unprotected changed paths since `headBefore` the direct fold keeps; -1 unreadable. */
 export async function changedSourceCount(
   exec: BuildExec,
   wt: string,
   headBefore: string,
-  verify: Parameters<typeof directTestFileProblem>[1],
   protectedPaths?: readonly string[],
 ): Promise<number> {
   try {
-    const { changed, tests } = await directChangedPaths(exec, wt, headBefore, verify);
     const isProtected = foldProtectedPredicate(protectedPaths);
-    const testPaths = new Set(tests);
-    return changed.filter((rel) => !isProtected(rel) && !testPaths.has(rel)).length;
+    return (await changedSet(exec, wt, headBefore)).filter((rel) => !isProtected(rel)).length;
   } catch {
     return -1;
   }
