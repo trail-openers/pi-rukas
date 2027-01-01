@@ -9,13 +9,14 @@
  */
 
 import type { PiSpec } from "../../src/lean/spec.ts";
+import { type ExitAccessor, exitAccessor } from "./exit-accessor.ts";
 
 let exit = 0;
 
 /** The counter both files share: each ends by exiting on it. */
-export function specExit(): number {
+export const specExit: ExitAccessor<number> = exitAccessor(function specExit(): number {
   return exit;
-}
+});
 
 /** One assertion, printed as it lands. */
 export function assert(cond: boolean, msg: string): void {

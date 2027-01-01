@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 /** Execute the failure-count exit idiom through the real verify loop. */
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { assert, exit } from "./lib/assert-rig.ts";
@@ -40,6 +41,43 @@ assert(
 assert(
   mutantOutput.includes("✗ planted failure-count mutant row"),
   "the mutant run prints its planted failing row",
+);
+
+const root = path.resolve(import.meta.dirname, "../..");
+const tsc = path.join(root, "extension/node_modules/typescript/bin/tsc");
+const typecheck = (file: string) =>
+  spawnSync(
+    process.execPath,
+    [
+      tsc,
+      "--noEmit",
+      "--strict",
+      "--skipLibCheck",
+      "--target",
+      "ES2022",
+      "--module",
+      "ESNext",
+      "--moduleResolution",
+      "bundler",
+      "--allowImportingTsExtensions",
+      "--types",
+      "node",
+      "--typeRoots",
+      path.join(root, "extension/node_modules/@types"),
+      file,
+    ],
+    { cwd: root, encoding: "utf8" },
+  );
+const fixedTypecheck = typecheck(fixed);
+assert(
+  fixedTypecheck.status === 0,
+  `the fixed exit idiom type-checks (got ${fixedTypecheck.status}: ${fixedTypecheck.stderr})`,
+);
+const mutantTypecheck = typecheck(mutant);
+const mutantDiagnostics = `${mutantTypecheck.stdout}\n${mutantTypecheck.stderr}`;
+assert(
+  mutantTypecheck.status !== 0 && mutantDiagnostics.includes("TS2365"),
+  `the old length-read mutant is a TypeScript error (got ${mutantTypecheck.status}: ${mutantDiagnostics})`,
 );
 
 process.exit(exit);

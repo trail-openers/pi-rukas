@@ -11,6 +11,7 @@
  */
 import type { Finding } from "../../src/lens-review-types.ts";
 import type { DoctrineDoc } from "../../src/work-driver-policy.ts";
+import { type ExitAccessor, exitAccessor } from "./exit-accessor.ts";
 
 let failed = 0;
 
@@ -24,9 +25,9 @@ export function assert(cond: boolean, msg: string): void {
 }
 
 /** Non-zero when any `assert` in this process failed. */
-export function failureCount(): number {
+export const failureCount: ExitAccessor<number> = exitAccessor(function failureCount(): number {
   return failed;
-}
+});
 
 /** A one-line finding at `severity`, for verdict assertions. */
 export const mkFinding = (severity: Finding["severity"], lens = "SIMPLICITY"): Finding => ({
