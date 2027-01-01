@@ -1,11 +1,14 @@
 import { existsSync } from "node:fs";
+import { isFullCommitSha } from "./commit-sha.ts";
 import { DIRECT_FELL_KILLED, combinedSignal, directKilled } from "./lean-direct-cancel.ts";
 import { directFold } from "./lean-direct-fell-fold.ts";
 import { type ProofBlocking, buildDirectVerify } from "./lean-direct-fields.ts";
-import { directGateReserveMs } from "./lean-direct-gate-wall.ts";
+import { directGateFixPrompt, directGateFixSkip } from "./lean-direct-gate-fix-prompt.ts";
+import { directGateReserveMs, gateWasCut } from "./lean-direct-gate-wall.ts";
 import {
   DIRECT_COMPLETE_FIX_CONTRACT,
   directIssueBlocks,
+  projectProtected,
   protectedPromptBlock,
 } from "./lean-direct-prompt.ts";
 import { directWriteFence } from "./lean-direct-step.ts";
@@ -22,6 +25,7 @@ import { newestDecided } from "./lean/state.ts";
 import { type DispatchUsageRow, dispatchUsageRow } from "./lean/step-budget.ts";
 import { NO_HOOKS } from "./lean/submodule-reads.ts";
 import { fenceText } from "./lean/text-fence.ts";
+import { traceWarn } from "./trace.ts";
 
 /** The review and earlier direct delivery that make this a proof-repair visit. */
 export interface DirectRepairVisit {
@@ -183,7 +187,7 @@ async function assertDeliveredHead(
     );
 }
 
-/** Run the one repair child, fold on the delivered head, and gate the resulting commit. */
+/** Run the repair child, fold on the delivered head and gate the commit; a red the repair caused gets one fix round. */
 export async function runDirectRepair(
   ctx: HandlerCtx,
   deps: DirectStepDeps,
@@ -220,37 +224,46 @@ export async function runDirectRepair(
     ...(cfg.protectedPaths === undefined ? {} : { protectedPaths: cfg.protectedPaths }),
   });
   if (killed()) return fellKilled();
-  const budget = deps.arm(cfg.buildRow);
+  const child = async (text: string): Promise<void> => {
+    const budget = deps.arm(cfg.buildRow);
+    if (killed()) return;
+    const signal = combinedSignal(ctx.signal, budget.opts.signal);
+    const result = await deps.dispatch(
+      { role: "developer", prompt: text, cwd: wt },
+      {
+        writeFence: directWriteFence(wt, ctx.repoRoot, ctx.issue),
+        ...budget.opts,
+        ...(signal === undefined ? {} : { signal }),
+        extraArgs: ["--no-skills"],
+      },
+    );
+    budget.fired(result);
+    dispatches = [...dispatches, dispatchUsageRow(result)];
+  };
+  const reverted: string[] = [];
+  const foldAt = async (at: string) => {
+    const outcome = await directFold({
+      exec: deps.exec,
+      wt,
+      repoRoot: ctx.repoRoot,
+      branch,
+      at,
+      attempt: deps.buildAttempts + 1,
+      issue: ctx.issue,
+      verify: cfg.verify,
+      ...(cfg.protectedPaths === undefined ? {} : { protectedPaths: cfg.protectedPaths }),
+      nonTestFilesChanged: -1,
+      ...(ctx.signal === undefined ? {} : { signal: ctx.signal }),
+    });
+    reverted.push(...(outcome.protectedReverted ?? []));
+    return outcome;
+  };
+  await child(prompt);
   if (killed()) return fellKilled();
-  const signal = combinedSignal(ctx.signal, budget.opts.signal);
-  const result = await deps.dispatch(
-    { role: "developer", prompt, cwd: wt },
-    {
-      writeFence: directWriteFence(wt, ctx.repoRoot, ctx.issue),
-      ...budget.opts,
-      ...(signal === undefined ? {} : { signal }),
-      extraArgs: ["--no-skills"],
-    },
-  );
-  budget.fired(result);
-  dispatches = [dispatchUsageRow(result)];
-  if (killed()) return fellKilled();
-  const folded = await directFold({
-    exec: deps.exec,
-    wt,
-    repoRoot: ctx.repoRoot,
-    branch,
-    at: visit.head,
-    attempt: deps.buildAttempts + 1,
-    issue: ctx.issue,
-    verify: cfg.verify,
-    ...(cfg.protectedPaths === undefined ? {} : { protectedPaths: cfg.protectedPaths }),
-    nonTestFilesChanged: -1,
-    ...(ctx.signal === undefined ? {} : { signal: ctx.signal }),
-  });
+  const folded = await foldAt(visit.head);
   if (killed()) return fellKilled();
   const earlier = visit.direct.outcome;
-  const takenBack = buildDirectTakenBack(folded.protectedReverted ?? []);
+  let takenBack = buildDirectTakenBack(reverted);
   const carried = {
     ...(earlier?.directVerify === undefined ? {} : { directVerify: earlier.directVerify }),
     ...(earlier?.ticketReview === undefined ? {} : { ticketReview: earlier.ticketReview }),
@@ -264,7 +277,7 @@ export async function runDirectRepair(
       ...(takenBack === undefined ? {} : { directTakenBack: takenBack }),
       ...carried,
     };
-  const head = await gitHead(deps, wt, ["rev-parse", "HEAD"]);
+  let head = await gitHead(deps, wt, ["rev-parse", "HEAD"]);
   if (!/^[0-9a-f]{40}$/.test(head) || head === visit.head)
     return {
       kind: "delivered",
@@ -274,30 +287,67 @@ export async function runDirectRepair(
       ...carried,
     };
   if (killed()) return fellKilled();
-  let verify: DirectVerify;
-  try {
-    verify = await directVerifyOutcome(
-      {
-        repoRoot: ctx.repoRoot,
-        issue: ctx.issue,
-        run: {
-          branch,
-          baseSha: ctx.run.baseSha,
-          deadlineMs: ctx.run.deadlineMs,
-          ...(ctx.run.derivedSpec === undefined ? {} : { derivedSpec: ctx.run.derivedSpec }),
+  const askGate = async (): Promise<DirectVerify> => {
+    try {
+      return await directVerifyOutcome(
+        {
+          repoRoot: ctx.repoRoot,
+          issue: ctx.issue,
+          run: {
+            branch,
+            baseSha: ctx.run.baseSha,
+            deadlineMs: ctx.run.deadlineMs,
+            ...(ctx.run.derivedSpec === undefined ? {} : { derivedSpec: ctx.run.derivedSpec }),
+          },
+          now: ctx.now,
+          reserveMs: directGateReserveMs(ctx.run.deadlineMs, ctx.now()),
         },
-        now: ctx.now,
-        reserveMs: directGateReserveMs(ctx.run.deadlineMs, ctx.now()),
-      },
-      deps.verifyDeps ?? directVerifyDeps(),
-    );
-  } catch (err) {
-    verify = {
-      verdict: "unknown",
-      reason: `direct verify (telemetry only): the gate could not run (${(err as Error).message})`,
-    };
-  }
+        deps.verifyDeps ?? directVerifyDeps(),
+      );
+    } catch (err) {
+      return {
+        verdict: "unknown",
+        reason: `direct verify (telemetry only): the gate could not run (${(err as Error).message})`,
+      };
+    }
+  };
+  let verify = await askGate();
   if (killed()) return fellKilled();
+  // A red the repair caused gets the one fix round a red of the first attempt gets, by the same rule:
+  // a slip of formatting or a missing field is no reason to spend a whole review and repair on.
+  const { deadlineMs } = ctx.run;
+  const room =
+    deadlineMs === undefined ||
+    deadlineMs - ctx.now() - directGateReserveMs(deadlineMs, ctx.now()) > 0;
+  const wasCut = verify.wallCut === true || gateWasCut(verify.reason);
+  if (room && directGateFixSkip(verify, wasCut) === undefined) {
+    // The repair stands whatever becomes of this child; what it left on the tree is folded all the same.
+    await child(
+      directGateFixPrompt({
+        issue: ctx.issue,
+        worktree: wt,
+        head,
+        ...(cfg.testRunner === undefined ? {} : { testRunner: cfg.testRunner }),
+        ids: verify.newlyFailing ?? [],
+        truncated: verify.newlyFailingTruncated === true,
+        ...(verify.tierRed === undefined ? {} : { tierRed: verify.tierRed }),
+        reason: verify.reason,
+        ...projectProtected(cfg.protectedPaths),
+      }),
+    ).catch((err: unknown) =>
+      traceWarn(`lean/direct: the repair's fix round died (${(err as Error).message})`),
+    );
+    if (killed()) return fellKilled();
+    const kept = (await foldAt(head)).report?.files.length ?? 0;
+    takenBack = buildDirectTakenBack(reverted);
+    const at = kept === 0 ? head : await gitHead(deps, wt, ["rev-parse", "HEAD"]);
+    if (killed()) return fellKilled();
+    if (isFullCommitSha(at) && at !== head) {
+      head = at;
+      verify = await askGate();
+      if (killed()) return fellKilled();
+    }
+  }
   return {
     kind: "delivered",
     reason: `direct proof repair delivered ${head.slice(0, 12)} — ${verify.verdict} on its own gate`,

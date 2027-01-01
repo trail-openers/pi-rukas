@@ -313,6 +313,49 @@ function repairRepo() {
   }
 }
 
+// A repair that breaks the project's fast tier gets one fix round before it is published.
+for (const fix of ["fixes it", "leaves it red", "dies"] as const) {
+  const { repoRoot, wt, delivered, ctx, deps } = repairRepo();
+  try {
+    const visit = directRepairVisit(ctx.steps, ctx.stepKey);
+    assert(visit !== undefined);
+    const loadConfig = deps.verifyDeps?.loadConfig;
+    assert(loadConfig !== undefined && deps.verifyDeps !== undefined);
+    deps.verifyDeps = {
+      ...deps.verifyDeps,
+      loadConfig: async (root) => {
+        const config = await loadConfig(root);
+        return { ...config, verify: { ...config.verify, fast: "! grep -q SLIP src.ts" } };
+      },
+    };
+    const prompts: string[] = [];
+    deps.dispatch = async (child) => {
+      prompts.push(child.prompt);
+      const second = prompts.length > 1;
+      if (second && fix === "dies") throw new Error("the child died");
+      const slip = second && fix === "fixes it" ? "" : " // SLIP";
+      put(child.cwd as string, "src.ts", `export const value = ${prompts.length + 2};${slip}\n`);
+      return result({ role: "developer", text: "done" });
+    };
+    const outcome = await runDirectRepair(ctx, deps, visit, { spec, body: "" });
+    const head = git(wt, "rev-parse", "HEAD");
+    assert.equal(prompts.length, 2, `one repair and one fix round when the round ${fix}`);
+    assert.match(prompts[1] ?? "", /The project tier that is red/);
+    assert.equal(outcome.kind, "delivered");
+    assert.equal(outcome.directHead, head);
+    assert.equal(outcome.directVerify?.verifiedHead, head);
+    assert.equal(outcome.directVerify?.verdict === "red", fix !== "fixes it");
+    assert.equal(
+      git(wt, "rev-list", "--count", `${delivered}..HEAD`),
+      fix === "dies" ? "1" : "2",
+      "the fix is a commit on top of the repair",
+    );
+    console.log(`✓ a red repair gets one fix round, which ${fix}`);
+  } finally {
+    rmSync(repoRoot, { recursive: true, force: true });
+  }
+}
+
 {
   const { repoRoot, delivered, ctx, deps } = repairRepo();
   try {
