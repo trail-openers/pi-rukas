@@ -71,8 +71,8 @@ ends it `handed-back` naming the repository's fault and posting nothing, and any
 handler that throws ends the run `handed-back` with `handler error at <state>: …`.
 
 The load-bearing rule: only `ci` + `green` enters `land`, and even then the engine re-reads its own
-log — the direct head's certificate must be clean for the head `land` merges, and no edited test may
-stand unaccepted on it. No gate of the run clears a draft by itself: the certificate does, through `review`.
+log — the direct head's certificate must be clean for the head `land` merges, and no weakened
+test whose base version fails there may stand on it. No gate of the run clears a draft by itself: the certificate does, through `review`.
 
 Every child lean dispatches — the `developer` seats (the direct builder and the proof reviewer) — runs
 with no forge login of its own, whether or not the host holds a token: the process
