@@ -258,6 +258,8 @@ export function createDispatchSegments(retainAssistantText = false): DispatchSeg
   let final: PiJsonEvent | null = null;
   let count = 0;
   const assistantParts: string[] = [];
+  /** Serialised assistant messages already retained, so a parsed retry replay is not filed twice. */
+  const assistantMessages = new Set<string>();
 
   /** The one place a retention budget is decided: keep what fits, stop at a cap,
    * never evict, and say so once. */
@@ -321,6 +323,16 @@ export function createDispatchSegments(retainAssistantText = false): DispatchSeg
       if (event.type !== "agent_end" && event.type !== "message_end") return;
       if (event.type === "message_end" && event.message?.role === "assistant") {
         if (retainAssistantText) {
+          let identity: string | undefined;
+          try {
+            identity = JSON.stringify(event.message);
+          } catch {
+            // A malformed direct caller event still contributes its text; a JSON stream cannot.
+          }
+          if (identity !== undefined) {
+            if (assistantMessages.has(identity)) return;
+            assistantMessages.add(identity);
+          }
           for (const block of event.message.content ?? []) {
             if (block.type === "text" && typeof block.text === "string")
               assistantParts.push(block.text);
