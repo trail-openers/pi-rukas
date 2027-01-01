@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 /** Bounds and no-answer arms of the pre-dispatch base check. */
 import assert from "node:assert";
-import { execp } from "../src/exec.ts";
+import { realExec } from "./lib/exec-fake.ts";
 import { preDispatchBaseVerify } from "../src/lean-direct-base-verify.ts";
 import { withEnv } from "./lib/env-scope.ts";
 import {
@@ -15,7 +15,7 @@ try {
 	const timeouts: number[] = [];
 	const exec = async (cmd: string, opts: Record<string, unknown> = {}) => {
 		if (cmd === "true") timeouts.push(opts.timeout as number);
-		return await execp(cmd, opts);
+		return await realExec(cmd, opts);
 	};
 	const record = await withEnv({ PI_ENSEMBLE_HANDOFF_TIMEOUT_MS: "1000" }, () =>
 		preDispatchBaseVerify({
@@ -51,7 +51,7 @@ try {
 					stderr: "",
 				});
 			}
-			return await exec(cmd, opts);
+			return await realExec(cmd, opts);
 		};
 		const measured = await withEnv({ PI_ENSEMBLE_HANDOFF_TIMEOUT_MS: "1000" }, () =>
 			preDispatchBaseVerify({
@@ -75,7 +75,7 @@ try {
 		let clock = 1_700_000_000_000;
 		const timedExec = async (cmd: string, opts: Record<string, unknown> = {}) => {
 			if (cmd === "true") clock += 2500;
-			return await exec(cmd, opts);
+			return await realExec(cmd, opts);
 		};
 		const measured = await preDispatchBaseVerify({
 			repoRoot: repo.dir,

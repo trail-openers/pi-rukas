@@ -61,6 +61,8 @@ const tmp = mkdtempSync(path.join(tmpdir(), "lean-walls-guards-"));
       PI_ENSEMBLE_LEAN_DIRECT_FIRST: "1",
       PI_ENSEMBLE_LEAN_PROJECT_ROSTER: "0",
       PI_ENSEMBLE_LEAN_DIRECT_GATE_WALL_MS: undefined,
+      // Isolate the post-dispatch gate wall from the new pre-dispatch base probe.
+      PI_ENSEMBLE_DEVELOP_BASELINE_PROBE: "0",
       PI_ENSEMBLE_HANDOFF_TIMEOUT_MS: String(allowance),
       // Room for the step, the review reserve, and a few seconds of gate.
       PI_ENSEMBLE_CYCLE_DEADLINE: String(ON_NOW + allowance + reserve + 6_000),
