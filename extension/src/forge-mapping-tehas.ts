@@ -249,6 +249,7 @@ export function mapTehasPr(data: unknown, ctx: string): NormalizedPullRequest {
     mergeable,
     mergeStateStatus: mergeState === undefined ? null : mergeState.toUpperCase(),
     isDraft: typeof o.draft === "boolean" ? o.draft : undefined,
+    ...(typeof o.from_fork === "boolean" ? { crossRepository: o.from_fork } : {}),
     labels: labelsOf(o.labels),
     createdAt: str(o.created_at),
     updatedAt: str(o.updated_at),

@@ -39,12 +39,13 @@
 import { isFullCommitSha } from "../commit-sha.ts";
 import { leanDirectLandEnabled } from "../lean-direct-land-switch.ts";
 import { landableHead } from "../lean-direct-land.ts";
-import { landGrant, landHold } from "../lean-land-grant.ts";
+import { landGrant, landHold, otherTarget, sourceProblem } from "../lean-land-grant.ts";
 import { heldForReview, landReviewRefusal } from "../lean-land-review.ts";
 import type { MergeEvidence } from "../work-driver-merge-evidence.ts";
 import { authorFromRead, evidenceAuthorRead } from "./../merge-guard-author.ts";
 import type { HandlerCtx } from "./engine.ts";
 import type { LandDeps } from "./land-deps.ts";
+import { prNumberFromLog } from "./review-log.ts";
 import { specifyBranch } from "./specify-tree.ts";
 import type { Outcome } from "./state.ts";
 
@@ -53,18 +54,18 @@ const UNKNOWN_WAIT_MS = 5_000;
 const UNKNOWN_READS = 24;
 
 /**
- * The branch's PR as the forge holds it now, or why it is not the verified head in a mergeable state. `waits`
+ * The run's PR as the forge holds it now, or why it is not the verified head in a mergeable state. `waits`
  * is the one such state a person can end: every check of the head passed and the forge still says BLOCKED.
  */
 async function verifiedPr(
   deps: Pick<LandDeps, "openPr" | "evidence" | "blocked" | "wait">,
   ctx: HandlerCtx,
-  branch: string,
   head: string,
-): Promise<{ number: number; ev: MergeEvidence } | { why: string } | { waits: string }> {
+): Promise<{ number: number; ev: MergeEvidence; waits?: string } | { why: string }> {
   const { repoRoot } = ctx;
-  const number = await deps.openPr(repoRoot, branch);
-  if (number === undefined) return { why: `no open PR on ${branch}` };
+  const number = await deps.openPr(repoRoot, prNumberFromLog(ctx.steps));
+  if (number === undefined)
+    return { why: "no open PR: the one this run published is closed or gone" };
   let ev = await deps.evidence(repoRoot, number);
   // UNKNOWN is no answer: the forge works mergeability out anew each time the target branch moves, which
   // another run's merge does seconds before this one. Asked again until it says something.
@@ -73,12 +74,18 @@ async function verifiedPr(
     ev = await deps.evidence(repoRoot, number);
   }
   if (ev === undefined) return { why: `the merge evidence for PR #${number} could not be read` };
+  // Before every ending that leaves the merge to a person: only a PR of this repository is one to merge.
+  const source = sourceProblem(ev);
+  if ((ev.ok === true || ev.mergeStateStatus === "BLOCKED") && source !== undefined)
+    return { why: `PR #${number} is not this run's to merge: ${source}` };
   if (ev.ok !== true && ev.mergeStateStatus === "BLOCKED") {
     const gap = await Promise.resolve(deps.blocked(ctx, number, head)).catch(
       (err: unknown) => (err as Error)?.message ?? String(err),
     );
     return gap === undefined
       ? {
+          number,
+          ev,
           waits: `every check of PR #${number} passed, and the forge still asks for something before a merge, such as an approval (mergeStateStatus is BLOCKED)`,
         }
       : { why: `the forge says PR #${number} is not mergeable — ${gap}` };
@@ -124,20 +131,25 @@ export async function landOutcome(ctx: HandlerCtx, deps: LandDeps): Promise<Outc
   const grant = await landGrant(ctx, deps);
   if (!grant.ok) {
     // Left to a person only while the PR is still one to merge: it may have changed since `ci` read it.
-    const pr = await verifiedPr(deps, ctx, branch, head).catch((err) => ({
+    const pr = await verifiedPr(deps, ctx, head).catch((err) => ({
       why: `the PR could not be read — ${(err as Error)?.message ?? String(err)}`,
     }));
     if ("why" in pr) return refuse(`${grant.why}; also, ${pr.why}`);
-    return leave("waits" in pr ? `${pr.waits}; ${grant.why}` : grant.why);
+    const target = await otherTarget(ctx, branch, head, pr.ev, deps);
+    return leave([pr.waits, grant.why, target].filter((why) => why !== undefined).join("; "));
   }
 
   const unreviewed = landReviewRefusal(ctx.steps, head);
-  if (unreviewed !== undefined) return heldForReview(deps, ctx.repoRoot, branch, unreviewed);
+  if (unreviewed !== undefined)
+    return heldForReview(deps, ctx.repoRoot, prNumberFromLog(ctx.steps), unreviewed);
   try {
-    const pr = await verifiedPr(deps, ctx, branch, head);
+    const pr = await verifiedPr(deps, ctx, head);
     if ("why" in pr) return refuse(pr.why);
     // A grant permits a merge the forge would do, not one it blocks.
-    if ("waits" in pr) return leave(pr.waits);
+    if (pr.waits !== undefined) {
+      const target = await otherTarget(ctx, branch, head, pr.ev, deps);
+      return leave(target === undefined ? pr.waits : `${pr.waits}; ${target}`);
+    }
     const { number, ev } = pr;
     // The merge-author gate, after every check that could refuse and
     // before the one call that cannot be undone. The author comes from the
@@ -156,7 +168,8 @@ export async function landOutcome(ctx: HandlerCtx, deps: LandDeps): Promise<Outc
     if (held !== undefined) return leave(held);
     // Asked again of the head the forge answered, with nothing left between the answer and the merge.
     const late = landReviewRefusal(ctx.steps, head);
-    if (late !== undefined) return await heldForReview(deps, ctx.repoRoot, branch, late);
+    if (late !== undefined)
+      return await heldForReview(deps, ctx.repoRoot, prNumberFromLog(ctx.steps), late);
     let pause: { paused: boolean; why: string };
     try {
       pause = await deps.paused(ctx.repoRoot);

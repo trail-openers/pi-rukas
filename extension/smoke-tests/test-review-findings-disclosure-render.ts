@@ -134,7 +134,7 @@ function stubForge(): Stub {
   const execFn = async (cmd0: string, o?: ExecOpts): Promise<ExecResult> => {
     const cmd = commandOf(cmd0, o);
     if (cmd.includes("pr list --state open --head feature/x"))
-      return { stdout: JSON.stringify([{ number: 12 }]), stderr: "" };
+      return { stdout: JSON.stringify([{ number: 12, state: "OPEN", headRefName: "feature/x", isCrossRepository: false }]), stderr: "" };
     if (cmd.includes("pr view 12 --json headRefName,baseRefName"))
       return { stdout: JSON.stringify({ headRefName: "feature/x", baseRefName: "main" }), stderr: "" };
     if (cmd.includes("remote.origin.url") || cmd.includes("remote.upstream.url"))

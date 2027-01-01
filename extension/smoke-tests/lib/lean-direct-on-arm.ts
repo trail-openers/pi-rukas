@@ -312,6 +312,7 @@ export async function runDirectCase(opts: {
                         url: ON_PR_URL,
                         headRefName: `lean/issue-${String(ON_ISSUE)}`,
                         baseRefName: "main",
+                        crossRepository: false,
                         isDraft: true,
                         labels: [],
                       },

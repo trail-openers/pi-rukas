@@ -923,6 +923,31 @@ The rule ships default-on with no switch of its own. Pinned by
 `test-lean-publish-republish-own-pr.ts`, which drives the exemption and every refusal
 beside it against a real origin.
 
+### Which PR is the run's own
+
+A forge lists open PRs by the NAME of their head branch, and that name belongs to no one repository. One rule
+(`lean/own-pr.ts`) says which row is the run's own, for `publish`, the look after a lost create,
+`--continue-pr` and the comment with a review's open findings: the one from this repository, and against the
+run's base when it was started with `--base`. A row from another repository is passed over: it is not reused
+and not changed, and by itself it stops no push. One from this repository against another base is not reused
+either, but it can stop a push to the branch. Where the forge does not say which repository a row on the
+branch is from, the run is handed back, and the comment is not posted. A run on a fork whose PR goes to the
+parent repository is handed back too.
+
+The list holds 100 rows at most, whatever repository they are from. When it is full and origin's branch holds another head, `publish` refuses
+before the push: the run's own PR may be one that the list left out. Close those nobody needs, then start the run again.
+
+After `publish`, `review` and `land` go by the number that step recorded and not by the name. Before they
+comment on that PR, mark it ready or put it back to draft, they ask which repository it is from, and a
+hand-back asks it before it labels the PR or gives its address. Before `land`
+leaves a merge to a person it asks the same; one from another repository, or one the forge does not name, is
+refused and reported as a draft. A target other than the run's base is named in the reason: the base given
+with `--base`, else the mainline. A granted merge is held for a person then.
+
+Pinned by `test-lean-own-pr-rule.ts`, the `test-lean-own-pull-request*.ts` smoke tests and
+`test-lens-residuals-own-pr.ts`. `test-pull-request-list-law.ts` holds every place in the source that lists
+pull requests, with its reason.
+
 ### A create whose answer is lost
 
 A call that opens the PR can fail and open it all the same: a server fault, a time limit, a dropped line.
@@ -978,7 +1003,9 @@ refusal rather than a publish step that never answers.
 
 **A handback comment** on the issue, in this order of usefulness: the newest
 budget breach **that no step other than a report (`handback`, `decline`) is newer than**, else the newest red `ci`, else the last error; then
-`Branch:` and `PR:` (or "no PR yet"). A comment that could not be posted is
+`Branch:` and `PR:` (or "no PR yet"). The PR gets its address there, and the label `needs-human-attention`, only
+once the forge has said that it is from this repository. For one from another repository the line says "the
+recorded PR is not this run's"; where the forge did not say, the address stands with that remark. A comment that could not be posted is
 recorded; it never changes the verdict.
 
 ## A repository with no verify settings
@@ -1178,9 +1205,9 @@ merges any change that touches** root `AGENTS.md` or `CLAUDE.md`, the file in th
 to at the base, a protected path (`.github/`, `.pi/`, `CODEOWNERS`, `agents.json`) or a path in
 `lean.protectedPaths`, in any case, whatever the permission. The PR stays ready.
 
-**A person also merges a PR whose target branch is not the run's mainline, or that comes from another
-repository.** Both facts come from the forge read that gives the CI verdict and the head; one the forge did
-not answer refuses. The mainline is `resolveMainline` (`mainline.ts`), the branch the changed paths are
+**A person also merges a PR whose target branch is not the run's mainline, or not the base it was started
+with. One that comes from another repository is refused.** Both facts come from the forge read that gives the
+CI verdict and the head; one the forge did not answer refuses. The mainline is `resolveMainline` (`mainline.ts`), the branch the changed paths are
 compared with and the one `publish` refuses to push to: `origin/HEAD`, whatever it is called. A fork whose
 PRs merge into itself lands as any other repository does; a PR from a fork into its parent does not.
 The `/work` driver does not ask either question.

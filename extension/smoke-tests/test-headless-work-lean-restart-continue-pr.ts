@@ -168,6 +168,7 @@ function pr(over: Record<string, unknown> = {}): never {
     url: PR_URL,
     headRefName: "lean/issue-7",
     baseRefName: "main",
+    crossRepository: false,
     author: "a",
     mergeable: null,
     mergeStateStatus: null,

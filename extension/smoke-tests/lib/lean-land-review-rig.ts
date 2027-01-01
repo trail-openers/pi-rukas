@@ -27,11 +27,17 @@ export interface LandRig {
   baseSha: string;
   wt: string;
   forge: { read: () => FakeForgeState; patch: (over: Partial<FakeForgeState>) => void };
+  /** Runs `fn` with the fake forge as this process's own. */
+  within: <T>(fn: () => Promise<T>) => Promise<T>;
   /**
    * The production `land` step over a hand-built log: the direct head delivered, and a clean certificate
    * for it from the review. That is the only shape `landReviewRefusal` lets merge.
    */
-  land: (o?: { deps?: Partial<LandDeps>; callerMerge?: "allowed" | "never" }) => Promise<Outcome>;
+  land: (o?: {
+    deps?: Partial<LandDeps>;
+    callerMerge?: "allowed" | "never";
+    callerBase?: string;
+  }) => Promise<Outcome>;
 }
 
 /**
@@ -95,11 +101,11 @@ export async function landRig(opts: {
         else process.env[k] = v;
     }
   };
-  const rig = { repoRoot, origin, baseSha, wt, forge } as LandRig;
-  rig.land = ({ deps = {}, callerMerge } = {}) => {
+  const rig = { repoRoot, origin, baseSha, wt, forge, within: withEnv } as LandRig;
+  rig.land = ({ deps = {}, callerMerge, callerBase } = {}) => {
     // The PR the publish step opened, ready for review: the state a run leaves it in.
     forge.patch({ opened: true, draft: false });
-    const pr = `https://github.com/o/r/pull/${String(ISSUE)}`;
+    const pr = "https://github.com/o/r/pull/42";
     const steps: Step[] = [
       decided("ready", { kind: "ok" }),
       decided("direct", { kind: "delivered", directHead: head }),
@@ -117,6 +123,7 @@ export async function landRig(opts: {
       }),
       steps,
       ...(callerMerge === undefined ? {} : { callerMerge }),
+      ...(callerBase === undefined ? {} : { callerBase }),
     };
     const ctx: HandlerCtx = {
       repoRoot,

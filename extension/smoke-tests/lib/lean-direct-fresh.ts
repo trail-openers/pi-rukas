@@ -316,6 +316,7 @@ export async function runFreshCase(opts: {
                       url: FRESH_PR_URL,
                       headRefName: branch,
                       baseRefName: "main",
+                      crossRepository: false,
                       isDraft: true,
                       labels: [],
                     },

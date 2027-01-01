@@ -79,7 +79,7 @@ function stubFor(branch: string, repoDir: string, privateAnswer = false): Stub {
     const cmd = commandOf(cmd0, o);
     calls.push(cmd);
     if (cmd.includes(`pr list --state open --head ${branch}`)) {
-      return { stdout: JSON.stringify([{ number: 12 }]) };
+      return { stdout: JSON.stringify([{ number: 12, state: "OPEN", headRefName: branch, isCrossRepository: false }]) };
     }
     if (cmd.includes("pr view 12 --json headRefName,baseRefName")) {
       return { stdout: JSON.stringify({ headRefName: branch, baseRefName: "main" }) };

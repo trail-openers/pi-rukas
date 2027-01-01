@@ -36,7 +36,7 @@ const { assert, failures } = makeAssert();
     both === expected,
     `(both) the reason leads and the cause is appended (${JSON.stringify(both)})`,
   );
-  const posted = handbackBody(7, { needed: both, branch: "lean/issue-7" });
+  const posted = handbackBody(7, { needed: both, branch: "lean/issue-7", pr: { kind: "none" } });
   assert(
     posted.includes(expected) && !posted.includes("the run ended without recording why"),
     `(both) the POSTED comment carries reason-then-cause (${posted.slice(0, 260).replace(/\n/g, " | ")})`,

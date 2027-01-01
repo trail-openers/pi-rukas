@@ -71,7 +71,7 @@ function stubForBranch(branchName: string): Stub {
     const cmd = commandOf(cmd0, o);
     calls.push(cmd);
     if (cmd.includes(`pr list --state open --head ${branchName}`)) {
-      return { stdout: JSON.stringify([{ number: 12 }]) };
+      return { stdout: JSON.stringify([{ number: 12, state: "OPEN", headRefName: branchName, isCrossRepository: false }]) };
     }
     if (cmd.includes("pr view 12 --json headRefName,baseRefName")) {
       return { stdout: JSON.stringify({ headRefName: branchName, baseRefName: "main" }) };
@@ -256,7 +256,7 @@ function repoDir(): string {
     const execFn = async (cmd0: string, o?: { argv?: string[] }): Promise<{ stdout: string }> => {
       const cmd = commandOf(cmd0, o);
       calls.push(cmd);
-      if (cmd.includes("pr list --state open")) return { stdout: JSON.stringify([{ number: 12 }]) };
+      if (cmd.includes("pr list --state open")) return { stdout: JSON.stringify([{ number: 12, state: "OPEN", headRefName: "feature/x-->", isCrossRepository: false }]) };
       if (cmd.includes("pr view 12 --json headRefName,baseRefName")) {
         return { stdout: JSON.stringify({ headRefName: "feature/x-->", baseRefName: "main" }) };
       }
@@ -330,7 +330,7 @@ for (const badPr of [7.5, NaN]) {
     const execFn = async (cmd0: string, o?: { argv?: string[] }): Promise<{ stdout: string }> => {
       const cmd = commandOf(cmd0, o);
       calls.push(cmd);
-      if (cmd.includes("pr list --state open")) return { stdout: JSON.stringify([{ number: 12 }]) };
+      if (cmd.includes("pr list --state open")) return { stdout: JSON.stringify([{ number: 12, state: "OPEN", headRefName: "feature/x", isCrossRepository: false }]) };
       if (cmd.includes("pr view 12 --json headRefName,baseRefName")) {
         // A baseRefName that is NOT git-ref-safe: `;` would terminate the
         // fetch command and start a second one (`git fetch origin main; …`).

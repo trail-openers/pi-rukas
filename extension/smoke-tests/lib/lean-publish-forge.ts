@@ -31,6 +31,7 @@ export function fakePr(
     mergeable: null,
     mergeStateStatus: null,
     isDraft,
+    crossRepository: false,
     labels: [],
     createdAt: undefined,
     updatedAt: undefined,

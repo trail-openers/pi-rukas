@@ -34,6 +34,7 @@ function pullRow(draft: boolean, prUrl: string, issue: number): Record<string, u
     url: prUrl,
     headRefName: `lean/issue-${String(issue)}`,
     baseRefName: "main",
+    crossRepository: false,
     author: undefined,
     mergeable: null,
     mergeStateStatus: null,

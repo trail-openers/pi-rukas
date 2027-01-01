@@ -50,7 +50,7 @@ interface Opts {
 interface Land {
   outcome?: Outcome;
   calls: MergeCall[];
-  ready: string[];
+  ready: number[];
   /** What was posted on the PR about findings that do not hold it. */
   listed: string[];
   routed?: string;
@@ -61,21 +61,25 @@ interface Land {
 
 /** Review the way the engine does (recording the ready call), then land what the forge reports. */
 async function drive(c: Case, opts: Opts = {}): Promise<Land> {
-  const ready: string[] = [];
+  const ready: number[] = [];
   const listed: string[] = [];
   let captured: RigCtx | undefined;
   const r = await run({
     ...c,
     over: {
       ...c.over,
-      readyPr: async (_repo: string, branch: string, note: string) => {
+      readyPr: async (_repo: string, pr: number, note: string) => {
         listed.push(note);
-        ready.push(branch);
+        ready.push(pr);
       },
     },
     onCtx: (ctx) => {
       captured = ctx;
       (c.onCtx ?? gated())(ctx);
+      // The PR that `publish` recorded before the review: the one marked ready and landed.
+      const published = ctx.steps.findLast((step) => step.state === "publish")?.outcome;
+      if (published === undefined) throw new Error("the rig's log holds no publish");
+      published.prUrl = "https://github.com/o/r/pull/42";
     },
   });
   if (captured === undefined) throw new Error("the rig handed no context");

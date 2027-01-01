@@ -9,6 +9,7 @@ import { TehasForgeError } from "../forge-mapping-tehas.ts";
  */
 import type { NormalizedPullRequest } from "../forge-types.ts";
 import { ghAnswered } from "../gh-failure.ts";
+import { ownPr } from "./own-pr.ts";
 import type { PublishDeps, PublishForge } from "./publish-deps.ts";
 import { PublishInfraError } from "./publish-deps.ts";
 
@@ -35,14 +36,14 @@ function endUnknown(err: unknown): boolean {
 async function lookFor(
   f: PublishForge,
   branch: string,
+  base: string | undefined,
   sleep: PublishDeps["sleep"],
   lost: unknown,
 ): Promise<NormalizedPullRequest | undefined> {
   for (let look = 1; ; look++) {
     await sleep(LOOK_AGAIN_MS);
     try {
-      const open = await f.prList({ state: "open", sourceBranch: branch });
-      return open.find((pr) => pr.headRefName === branch);
+      return ownPr(await f.prList({ state: "open", sourceBranch: branch }), branch, base);
     } catch (err) {
       if (look === LOOKS || ghAnswered(err))
         throw new PublishInfraError(
@@ -56,6 +57,7 @@ async function lookFor(
 export async function createOnce(
   f: PublishForge,
   branch: string,
+  base: string | undefined,
   sleep: PublishDeps["sleep"],
   create: () => Promise<NormalizedPullRequest>,
 ): Promise<{ created: NormalizedPullRequest } | { found: NormalizedPullRequest }> {
@@ -65,7 +67,7 @@ export async function createOnce(
     } catch (err) {
       const standsThere = !again && STANDS_THERE.test((err as Error)?.message ?? "");
       if (!endUnknown(err) && !standsThere) throw err;
-      const found = await lookFor(f, branch, sleep, err);
+      const found = await lookFor(f, branch, base, sleep, err);
       if (found !== undefined) return { found };
       if (!again) throw err;
     }

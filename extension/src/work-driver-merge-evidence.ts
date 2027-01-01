@@ -246,6 +246,7 @@ export async function gatherMergeEvidence(
       reason: `mergeStateStatus is ${state.mergeStateStatus}`,
       mergeStateStatus: state.mergeStateStatus,
       ...empty,
+      ...target,
       ...headFields(headOid, headOidError),
       ...authorFields(author, authorError),
     };

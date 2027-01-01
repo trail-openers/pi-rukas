@@ -16,7 +16,7 @@ import { isFullCommitSha } from "./review-head-sha.ts";
 
 export function prViewCmd(forge: ForgeType, number: number): string {
   if (forge === "github") {
-    return `gh pr view ${number} --json number,title,body,state,url,headRefName,baseRefName,author,mergeable,mergeStateStatus,isDraft,headRefOid,labels,createdAt,updatedAt`;
+    return `gh pr view ${number} --json number,title,body,state,url,headRefName,baseRefName,author,mergeable,mergeStateStatus,isDraft,headRefOid,isCrossRepository,labels,createdAt,updatedAt`;
   }
   return `glab mr view ${number} --output json`;
 }
@@ -28,7 +28,7 @@ export function prListCmd(
   if (forge === "github") {
     const stateFlag = opts.state ? ` --state ${shq(opts.state)}` : "";
     const head = opts.sourceBranch ? ` --head ${shq(opts.sourceBranch)}` : "";
-    return `gh pr list${stateFlag}${head} ${forgeListPageFlag(forge)} --json number,title,state,url,headRefName,baseRefName,labels`;
+    return `gh pr list${stateFlag}${head} ${forgeListPageFlag(forge)} --json number,title,state,url,headRefName,baseRefName,isCrossRepository,labels`;
   }
   // `glab mr list` has NO `--state`: its help offers `-c/--closed` and
   // `-M/--merged` instead, and `-M` implies closed. So "open" — the only state any

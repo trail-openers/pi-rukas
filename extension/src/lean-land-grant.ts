@@ -226,13 +226,39 @@ async function linkedDoctrine(repoRoot: string, base: string): Promise<string[]>
   return read.flatMap((doc) => (doc?.link ? [path.posix.normalize(doc.text).toLowerCase()] : []));
 }
 
-/** Why this PR is not a merge of this repository's branch into the mainline, or `undefined`. */
-function targetProblem(ev: MergeEvidence, mainline: string | undefined): string | undefined {
-  if (!ev.baseBranch) return "the forge named no target branch for it";
-  if (ev.baseBranch !== mainline)
-    return `it targets ${ev.baseBranch}, and this run's mainline is ${mainline ?? "not known"}`;
+/** Why this PR is not known to be a branch of this repository, or `undefined`. */
+export function sourceProblem(ev: MergeEvidence): string | undefined {
   if (ev.crossRepository === undefined) return "the forge did not say which repository it is from";
   return ev.crossRepository ? "it comes from another repository" : undefined;
+}
+
+/** Why this PR is not a merge into `want`, which is the run's mainline or its own base, or `undefined`. */
+function targetProblem(
+  ev: MergeEvidence,
+  want: string | undefined,
+  what: "mainline" | "base" = "mainline",
+): string | undefined {
+  if (!ev.baseBranch) return "the forge named no target branch for it";
+  return ev.baseBranch === want
+    ? undefined
+    : `it targets ${ev.baseBranch}, and this run's ${what} is ${want ?? "not known"}`;
+}
+
+/** What the person who merges is told of another target than the run's base, or `undefined`. */
+export async function otherTarget(
+  { repoRoot, run }: Ctx,
+  branch: string,
+  head: string,
+  ev: MergeEvidence,
+  deps: Pick<LandDeps, "changedPaths">,
+): Promise<string | undefined> {
+  let target: string | undefined;
+  if (run.callerBase !== undefined) target = targetProblem(ev, run.callerBase, "base");
+  else {
+    const read = await deps.changedPaths(repoRoot, branch, head).catch(() => undefined);
+    target = targetProblem(ev, read?.ok === true ? read.mainline : undefined);
+  }
+  return target === undefined ? undefined : await published(repoRoot, target);
 }
 
 /**
@@ -281,7 +307,10 @@ export async function landHold(
     return `${SUBJECT} ${why}`;
   };
   const read = await deps.changedPaths(repoRoot, branch, head);
-  const target = read.ok ? targetProblem(ev, read.mainline) : undefined;
+  // A run with a base of its own is held against that first: its PR can have been moved to the mainline.
+  const moved =
+    run.callerBase === undefined ? undefined : targetProblem(ev, run.callerBase, "base");
+  const target = moved ?? (read.ok ? targetProblem(ev, read.mainline) : undefined);
   if (target !== undefined)
     return hold(`a person merges this PR: ${await published(repoRoot, target)}`);
   let held: string[];

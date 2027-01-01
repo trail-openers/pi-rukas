@@ -109,6 +109,7 @@ function ghPr(): Record<string, unknown> {
     url: ghPrUrl(VERB_ISSUE),
     headRefName: `lean/issue-${String(VERB_ISSUE)}`,
     baseRefName: "main",
+    isCrossRepository: false,
     isDraft: true,
     mergeable: "UNKNOWN",
     mergeStateStatus: "UNKNOWN",

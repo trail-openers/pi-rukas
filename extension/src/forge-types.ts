@@ -91,6 +91,8 @@ export interface NormalizedPullRequest {
   isDraft?: boolean;
   /** The commit the PR stands on. Only a view carries it: a `gh pr list` row, or a forge that does not say, leaves it out. */
   headRefOid?: string;
+  /** Does its head stand in another repository than its base? Absent when the forge did not say. */
+  crossRepository?: boolean;
   labels: NormalizedLabel[];
   createdAt: string | undefined;
   updatedAt: string | undefined;
