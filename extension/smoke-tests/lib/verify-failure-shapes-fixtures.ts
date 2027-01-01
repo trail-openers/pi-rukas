@@ -1,3 +1,5 @@
+import type { FailureAccessor } from "./failure-accessor.ts";
+
 /**
  * #1762 — the shared fixtures for the failure-shape smoke suite.
  *
@@ -157,7 +159,7 @@ export const CARGO_TARGET_SUMMARIES: readonly string[] = [
   CARGO_TARGET_SUMMARY,
   CARGO_SIGABRT_SUMMARY,
   "error: 1 target failed:",
-  "error: could not compile `nessie` (bin \"nessie\") due to 1 previous error",
+  'error: could not compile `nessie` (bin "nessie") due to 1 previous error',
   "error: aborting due to 1 previous error",
 ];
 
@@ -236,11 +238,7 @@ export const RUST_TRAP_MESSAGE = "assertion failed: elapsed < 100ms";
 export const RUST_TRAP_PAIR = `${rustPanicHeader("b::slow_path", RUST_TRAP_AT)} ${RUST_TRAP_MESSAGE}`;
 
 function rustShouldPanicTrapStream(captureFirst: boolean): string {
-  const capture = [
-    "thread 'a::t' panicked at src/a.rs:7:5:",
-    "explicit panic",
-    "test a::t ... ok",
-  ];
+  const capture = ["thread 'a::t' panicked at src/a.rs:7:5:", "explicit panic", "test a::t ... ok"];
   const failing = [
     "test b::slow_path ... FAILED",
     rustPanicHeader("b::slow_path", RUST_TRAP_AT),
@@ -401,7 +399,7 @@ export const LIBTEST_GREEN_TALLY_STREAM = [
 /** The assertion helper both suites print through. */
 export function makeAssert(): {
   assert: (cond: boolean, msg: string) => void;
-  failed: () => boolean;
+  failed: FailureAccessor<boolean>;
 } {
   let failed = false;
   const assert = (cond: boolean, msg: string): void => {
@@ -411,5 +409,5 @@ export function makeAssert(): {
       failed = true;
     }
   };
-  return { assert, failed: () => failed };
+  return { assert, failed: (() => failed) as FailureAccessor<boolean> };
 }

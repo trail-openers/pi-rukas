@@ -1,3 +1,4 @@
+import type { FailureAccessor } from "./failure-accessor.ts";
 /**
  * Issue #2787 — the pass/fail exit convention shared by every forge-isolation canary
  * file, so the split files report the same way the single canary did.
@@ -22,7 +23,7 @@ import { canaryTag, cleanupScratch, scratchTag } from "./forge-isolation-harness
 
 export interface Canary {
   assert: (cond: boolean, msg: string) => void;
-  finish: () => never;
+  finish: FailureAccessor<never>;
 }
 
 /** A fresh canary: an `assert` that accumulates a failure, and the exit that reports it. */
@@ -38,7 +39,7 @@ export function createCanary(): Canary {
   };
   return {
     assert,
-    finish: () => {
+    finish: (() => {
       const tag = scratchTag();
       // Two live processes never share a pid, and every scratch name this file writes
       // ends in `${pid}-${fileTag}`; a tag missing either half would put two canary
@@ -53,6 +54,6 @@ export function createCanary(): Canary {
       // Why the mutants are removed explicitly: documented on `cleanupScratch`.
       cleanupScratch();
       return process.exit(failed ? 1 : 0);
-    },
+    }) as FailureAccessor<never>,
   };
 }

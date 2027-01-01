@@ -8,14 +8,15 @@
 
 import type { DroppedInvestigationItem } from "../src/plan-draft-conflicts.ts";
 import { droppedSection } from "../src/plan-dropped-section.ts";
+import type { FailureAccessor } from "./lib/failure-accessor.ts";
 
 let failed = false;
 
 /** Report the pair's verdict; each file calls this at its end. */
-export function finish(): number {
+export const finish = ((): number => {
   console.log(`\nexit ${failed ? 1 : 0}`);
   return failed ? 1 : 0;
-}
+}) as FailureAccessor<number>;
 
 export function assert(cond: boolean, msg: string) {
   if (cond) console.log(`\u2713 ${msg}`);

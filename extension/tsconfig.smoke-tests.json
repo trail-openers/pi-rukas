@@ -147,6 +147,7 @@
     "smoke-tests/test-lean-config.ts",
     "smoke-tests/test-lean-default-budgets.ts",
     "smoke-tests/lib/lean-engine-fixtures.ts",
+    "smoke-tests/lib/failure-accessor.ts",
     "smoke-tests/lib/lean-caller-verify-fixture.ts",
     "smoke-tests/lib/lean-seed-fixtures.ts",
     "smoke-tests/lib/counting-git.ts",
@@ -298,6 +299,9 @@
     "smoke-tests/lib/lens-incomplete-round-fixture.ts",
     
     "smoke-tests/test-assert-exit-code-shape.ts",
+    "smoke-tests/test-assert-exit-code-proof.ts",
+    "smoke-tests/fixtures/assert-exit-code/fixture-assert-dead-form.ts",
+    "smoke-tests/fixtures/assert-exit-code/fixture-assert-fixed-form.ts",
     "smoke-tests/test-lens-incomplete-full-switch.ts",
     "smoke-tests/test-lens-diff-large.ts",
     "smoke-tests/test-review-diff-range.ts",
