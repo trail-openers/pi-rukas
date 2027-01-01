@@ -4,6 +4,7 @@ import { idleCallerSuite } from "../lean-caller-verify.ts";
 import { resetGateTree } from "../lean-direct-tree.ts";
 import { runHookProvisioning } from "../lean-project-provision.ts";
 import { verifyHostEnv } from "../work-driver-verify-cmd.ts";
+import { recordWorktreeDeletion } from "../worktree-deletion-audit.ts";
 import { WORKTREE_SETUP_HOOK, linkShareableDeps } from "../worktree-provision.ts";
 import { testLocationOf } from "./config-test-location.ts";
 import { leanRosterBaseSetupEnabled } from "./roster-base-setup-switch.ts";
@@ -75,14 +76,22 @@ async function runProjectSuiteAtBase(opts: {
   const abs = probeWorktreePath(repoRoot, opts.issue, "roster");
   const run = retargetRosterCommand(opts.command, opts.headTree, abs, opts.files);
   const hostEnv = verifyHostEnv();
-  const remove = () =>
-    exec("git", {
+  const remove = () => {
+    recordWorktreeDeletion({
+      repoRoot,
+      role: "driver",
+      command: "lean/verify-roster.ts",
+      target: abs,
+      verdict: "allowed",
+    });
+    return exec("git", {
       argv: [...NO_HOOKS, "worktree", "remove", "--force", abs],
       cwd: repoRoot,
       timeout: 60_000,
       maxBuffer: 256 * 1024,
       env: hostEnv,
     }).catch(() => undefined);
+  };
   // A registration a killed run left behind makes the next `worktree add` at this path refuse.
   await remove();
   try {

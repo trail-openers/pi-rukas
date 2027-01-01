@@ -51,12 +51,35 @@
 
 import { isSplitStringFlag } from "./git-config-env-split.ts";
 import type { Word } from "./write-fence-bash-lex.ts";
-import { ASSIGNMENT, KEYWORDS } from "./write-fence-bash-split.ts";
+import { ASSIGNMENT, KEYWORDS, commandName } from "./write-fence-bash-split.ts";
 
 /** A `NAME=value` assignment read off the front of a simple command. */
 export interface CommandAssignment {
   name: string;
   word: Word;
+}
+
+export const GIT_ENV_NAMES = new Set([
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_CONFIG_COUNT",
+  "GIT_CONFIG_PARAMETERS",
+]);
+export const UNKNOWN_GIT_ENV: Word = { text: "", dyn: true, glob: false };
+
+/** Read git selectors from raw command words, including assignments hidden by wrappers. */
+export function commandEnvironment(words: Word[]): Record<string, Word> {
+  const env = commandEnvAssignments(words);
+  const gitAt = words.findIndex((word) => commandName(word.text) === "git");
+  const end = gitAt < 0 ? words.length : gitAt;
+  for (let i = 0; i < end; i++) {
+    const match = /^(GIT_DIR|GIT_WORK_TREE|GIT_CONFIG_COUNT|GIT_CONFIG_PARAMETERS)=/.exec(
+      words[i]?.text ?? "",
+    );
+    const name = match?.[1];
+    if (name !== undefined && env[name] === undefined) env[name] = UNKNOWN_GIT_ENV;
+  }
+  return env;
 }
 
 /** The `NAME=` part of an assignment word, or `undefined` when it is a plain word. */

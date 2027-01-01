@@ -19,6 +19,7 @@
  * that is the refusal rather than a guess on the directory it may not have run in.
  */
 
+import { commandEnvironment } from "./git-config-command-env.ts";
 import type { Word } from "./write-fence-bash-lex.ts";
 import {
   commandName,
@@ -28,6 +29,10 @@ import {
   withoutPlaceholder,
   xargsPlaceholders,
 } from "./write-fence-bash-split.ts";
+import { embeddedBody } from "./write-fence-bash-writers.ts";
+import { gitCleanTrees } from "./write-fence-deletion-git-clean.ts";
+import { gitWorktreeRemovals } from "./write-fence-deletion-git.ts";
+import { interpreterDeletions, isInterpreter } from "./write-fence-deletion-interpreter.ts";
 
 /** One simple command as the reader split it: its name, its words, and where it ran. */
 export interface Command {
@@ -64,10 +69,39 @@ const UNREADABLE_EXEC = refusalWord(
  * trees without hiding them, so it changes nothing; what is refused is a `find` that names
  * no tree at all.
  */
-export function findRemovals(args: Word[], pipedIntoRemover = false): Word[] {
+export function findRemovals(args: Word[], pipedIntoRemover = false, dir = "."): Word[] {
   const { starts, expr } = splitFind(args);
   const clauses = execClauses(expr);
-  if (clauses.length > 0) return execRemovals(starts, clauses, pipedIntoRemover);
+  const directoryTargets = (clause: Word[]): Word[] =>
+    clause.flatMap((word, i) => {
+      if (!clause.slice(0, i).some((previous) => commandName(previous.text) === "env")) return [];
+      if (word.text === "-C" || word.text === "--chdir") {
+        const value = clause[i + 1];
+        return value === undefined ? [] : [value];
+      }
+      if (word.text.startsWith("--chdir="))
+        return [{ ...word, text: word.text.slice("--chdir=".length) }];
+      if (/^-C./.test(word.text)) return [{ ...word, text: word.text.slice(2) }];
+      return [];
+    });
+  if (
+    clauses.some(
+      (clause) =>
+        (execIsRemover(clause) === true ||
+          execGitDeletion(clause) !== undefined ||
+          execInterpreterDeletion(clause, dir) !== undefined) &&
+        (expr.some((word) => word.text === "-execdir" || word.text === "-okdir") ||
+          directoryTargets(clause).length > 0),
+    )
+  ) {
+    const targets = clauses.flatMap((clause) => [
+      ...(execGitDeletion(clause) ?? []),
+      ...(execInterpreterDeletion(clause, dir) ?? []),
+      ...directoryTargets(clause),
+    ]);
+    return [...starts, ...targets, UNREADABLE_EXEC];
+  }
+  if (clauses.length > 0) return execRemovals(starts, clauses, pipedIntoRemover, dir);
   if (!expr.some((a) => a.text === "-delete")) {
     // No removal action of its own: a `find` piped into a remover is the sweep.
     return pipedIntoRemover ? (starts.length > 0 ? starts : [{ text: ".", dyn: false }]) : [];
@@ -204,27 +238,80 @@ function clauseOperands(words: Word[]): Word[] {
  * `find` that named no start path names no tree and is refused, not judged on the cwd it may not
  * have been in.
  */
-function execRemovals(starts: Word[], clauses: Word[][], pipedIntoRemover: boolean): Word[] {
+/** The git deletion targets in one -exec clause, or undefined when it runs no deletion. */
+function execGitDeletion(clause: Word[]): Word[] | undefined {
+  const stripped = stripPrefix(clause).words;
+  const command = stripped[0];
+  if (command === undefined || commandName(command.text) !== "git") return undefined;
+  const args = stripped.slice(1);
+  const env = commandEnvironment(clause);
+  const removals = gitWorktreeRemovals(args, env);
+  const cleans = gitCleanTrees(args, env);
+  if (removals.length === 0 && cleans === undefined) return undefined;
+  const words = [...(cleans ?? []), ...removals];
+  return words.length > 0 ? words : [UNREADABLE_EXEC];
+}
+
+function execShellBody(clause: Word[]): boolean {
+  const stripped = stripPrefix(clause).words;
+  const command = stripped[0];
+  return (
+    command !== undefined &&
+    embeddedBody(commandName(command.text), stripped.slice(1)) !== undefined
+  );
+}
+
+function execInterpreterDeletion(clause: Word[], dir: string): Word[] | undefined {
+  const stripped = stripPrefix(clause).words;
+  const command = stripped[0];
+  if (command === undefined || !isInterpreter(commandName(command.text))) return undefined;
+  const deletions = interpreterDeletions(commandName(command.text), stripped.slice(1), dir);
+  if ("reason" in deletions) return [UNREADABLE_EXEC];
+  return deletions.map((deletion) => ({ text: deletion.path, dyn: false, glob: false }));
+}
+
+function execRemovals(
+  starts: Word[],
+  clauses: Word[][],
+  pipedIntoRemover: boolean,
+  dir: string,
+): Word[] {
   // Any clause whose command cannot be read deletes whatever it deletes: the reader's
   // fail-closed vocabulary is a refusal, not a pass for the unreadable form.
   const removers: Word[][] = [];
+  const gitWords: Word[] = [];
   for (const clause of clauses) {
+    if (execShellBody(clause)) return [UNREADABLE_EXEC];
+    const interpreted = execInterpreterDeletion(clause, dir);
+    if (interpreted !== undefined) {
+      if (interpreted.length > 0) {
+        gitWords.push(...interpreted);
+        removers.push(clause);
+      }
+      continue;
+    }
     const silent = execIsRemover(clause);
     if (silent === undefined) return [UNREADABLE_EXEC];
-    if (silent) removers.push(clause);
+    const git = execGitDeletion(clause);
+    if (git !== undefined) {
+      gitWords.push(...git);
+      removers.push(clause);
+    } else if (silent) removers.push(clause);
   }
   // Only a `find` every clause of which is a remover is silent, so a line that prints in any
   // clause is judged by its start paths when a remover sits at the mouth of the pipe: those
   // matches are what reach it. A silent `find` hands the pipe nothing, so the remover
   // downstream has only its own targets and this `find`'s start paths are not victims of it.
   if (pipedIntoRemover && removers.length < clauses.length) {
-    return starts.length > 0 ? starts : [{ text: ".", dyn: false }];
+    if (starts.length > 0) return [...starts, ...gitWords];
+    return gitWords.length > 0 ? gitWords : [{ text: ".", dyn: false }];
   }
   if (removers.length === 0) return [];
   // A start path is the tree the victims live under, so a name test narrows within it
   // without hiding it — judged, like the `-print0 | xargs rm` shape above. With no start
-  // path the line names no tree and says nothing the reader can resolve: refused.
-  if (starts.length === 0) return [UNNAMED_DIR];
+  // path the line names no tree and says nothing the reader can resolve: refused. A git
+  // clause with its own literal target does not need a start path to be judged.
+  if (starts.length === 0 && gitWords.length === 0) return [UNNAMED_DIR];
   // Every remover clause's own literal operands are judged too: `find <in-tree> -exec rm -rf
   // <outside> \;` runs that remover once per match with the outside path spliced in verbatim, so
   // an in-tree start path cannot stand in for the tree it really deletes — and neither can a
@@ -237,7 +324,7 @@ function execRemovals(starts: Word[], clauses: Word[][], pipedIntoRemover: boole
     if (command === undefined) continue;
     literals.push(...withoutPlaceholder(clauseOperands(removalOperands(command.operands)), clause));
   }
-  return [...starts, ...literals];
+  return [...starts, ...literals, ...gitWords];
 }
 
 /** The start paths and the expression of a `find`'s arguments. */

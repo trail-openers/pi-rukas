@@ -39,6 +39,7 @@ import path from "node:path";
 import { isFullCommitSha } from "./commit-sha.ts";
 import { NO_HOOKS } from "./lean/specify-reset.ts";
 import { trace, traceWarn } from "./trace.ts";
+import { recordWorktreeDeletion } from "./worktree-deletion-audit.ts";
 import { linkShareableDeps } from "./worktree-provision.ts";
 
 /**
@@ -249,7 +250,8 @@ export function codeIndexNote(root: string, headSha: string): string {
 }
 
 /**
- * Remove one throwaway tree, then prune. Best-effort: never throws.
+ * Remove one throwaway tree, then prune. Git/filesystem removal is best-effort; an attribution
+ * failure aborts before deletion.
  *
  * `--force` is the only modifier this issues, and the path is one this module
  * created in this call — never a caller-supplied directory, which is what makes
@@ -281,6 +283,13 @@ export async function removeReviewerTree(
     return;
   }
   const admin = ["--git-dir", commonDir];
+  recordWorktreeDeletion({
+    repoRoot,
+    role: "driver",
+    command: "reviewer-tree.ts",
+    target: dir,
+    verdict: "allowed",
+  });
   // The removal's identity is what the branch below reads: a removal git
   // performed and reported (`{ stdout }`) is not the same answer as one that
   // threw, and only the second may leave a tree standing. The prune is issued

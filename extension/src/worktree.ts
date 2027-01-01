@@ -27,6 +27,7 @@ import { realpathSync } from "node:fs";
 import path from "node:path";
 import { trace } from "./trace.ts";
 import { runCreateGuards } from "./worktree-create-guard.ts";
+import { recordWorktreeDeletion } from "./worktree-deletion-audit.ts";
 import {
   DirtyWorktreeError,
   type DirtyWorktreeFinding,
@@ -243,6 +244,13 @@ export async function worktreeRemove(
   force = false,
 ): Promise<void> {
   const abs = worktreePath(repoRoot, name);
+  recordWorktreeDeletion({
+    repoRoot,
+    role: "driver",
+    command: "worktree.ts",
+    target: abs,
+    verdict: "allowed",
+  });
   await execFn(`git worktree remove ${force ? "--force " : ""}${JSON.stringify(abs)}`, {
     cwd: repoRoot,
     maxBuffer: 256 * 1024,

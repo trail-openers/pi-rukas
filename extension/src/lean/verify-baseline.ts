@@ -21,6 +21,7 @@ import { projectCommandEnv } from "../lean-project-env.ts";
 import { runHookProvisioning } from "../lean-project-provision.ts";
 import { trace, traceWarn } from "../trace.ts";
 import { verifyHostEnv } from "../work-driver-verify-cmd.ts";
+import { recordWorktreeDeletion } from "../worktree-deletion-audit.ts";
 import { WORKTREE_SETUP_TIMEOUT_MS } from "../worktree-provision-hook.ts";
 import {
   WORKTREE_SETUP_HOOK,
@@ -176,14 +177,22 @@ export async function probeTierAtBase(opts: {
   // The probe's OWN git calls are the driver's, so they keep `verifyHostEnv`'s knob; the
   // project command below runs scrubbed.
   const hostEnv = verifyHostEnv();
-  const remove = () =>
-    exec("git", {
+  const remove = () => {
+    recordWorktreeDeletion({
+      repoRoot,
+      role: "driver",
+      command: "lean/verify-baseline.ts",
+      target: abs,
+      verdict: "allowed",
+    });
+    return exec("git", {
       argv: [...NO_HOOKS, "worktree", "remove", "--force", abs],
       cwd: repoRoot,
       timeout: 60_000,
       maxBuffer: 256 * 1024,
       env: hostEnv,
     }).catch(() => undefined);
+  };
   // A registration a killed run left behind makes the next `worktree add` at this path refuse.
   await remove();
   try {

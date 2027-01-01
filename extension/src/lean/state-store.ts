@@ -10,6 +10,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { recordWorktreeDeletion } from "../worktree-deletion-audit.ts";
 import { type LeanRun, LeanStateError, assertRunFile } from "./state.ts";
 
 /** The directory every run's record lives in, under the repo root. */
@@ -69,6 +70,12 @@ export function saveRun(repoRoot: string, run: LeanRun): void {
     // Only ever our own file, at a path we generated, and `renameSync` either
     // fully replaced the target or did not run — so removing it cannot destroy
     // durable state.
+    recordWorktreeDeletion({
+      role: "driver",
+      command: "lean/state-store.ts",
+      target: tmp,
+      verdict: "allowed",
+    });
     try {
       rmSync(tmp, { force: true });
     } catch {
