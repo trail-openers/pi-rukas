@@ -10,6 +10,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { registerBroadcastKillGuard } from "./broadcast-kill-guard.ts";
 import { registerForgeReadGuard } from "./child-forge-read-guard.ts";
+import { registerClaudeAuthGuard } from "./claude-auth-guard.ts";
 import { registerDeveloperPushGuard } from "./developer-push-guard.ts";
 import { execp } from "./exec.ts";
 import { registerGitConfigWriteGuard } from "./git-config-write-guard.ts";
@@ -81,6 +82,9 @@ export function registerModeIndependentGuards(pi: ExtensionAPI): void {
   // Before this block it was refused only through the agents.json verdict, which
   // trust-mode children never consult, so a /work child could rewrite a memory row.
   registerMemoryWriteGuard(pi);
+  // A child must not change the operator's Claude Code authentication. This is
+  // registered here, ahead of every trust/sandbox bypass, for every child role.
+  registerClaudeAuthGuard(pi);
   // #2381 — a signal to every process of the uid (`kill … -1`, `pkill -u`, an
   // interpreter's `killpg(1, …)`) is refused here too. A child runs as the operator's
   // own uid with an unfenced bash, so nothing else stood between a reviewer's probe

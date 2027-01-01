@@ -179,5 +179,9 @@ assert(
     configuration.includes("weaker model"),
   "docs/configuration.md warns that the adversarial model knob moves both reviewers",
 );
+assert(
+  configuration.includes("| `PI_ENSEMBLE_ALLOW_CLAUDE_AUTH` |"),
+  "docs/configuration.md documents the Claude-auth opt-out",
+);
 
 process.exit(exit);

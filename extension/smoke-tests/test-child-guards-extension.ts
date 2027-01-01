@@ -156,6 +156,8 @@ const stubExec = async (cmd: string): Promise<{ stdout: string }> => {
     "registerDeveloperPushGuard",
     // #1666 — the destructive vipune write refusal, which trust children never got from agents.json.
     "registerMemoryWriteGuard",
+    // A child must not change the operator's Claude Code authentication.
+    "registerClaudeAuthGuard",
     // #2381 — the uid-wide signal refusal (`kill … -1`, `pkill -u`, `killpg(1, …)`):
     // a child runs as the operator's uid, so it belongs where every mode loads it.
     "registerBroadcastKillGuard",
