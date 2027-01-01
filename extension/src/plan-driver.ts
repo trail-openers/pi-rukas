@@ -34,7 +34,7 @@ import { cancelledResult } from "./plan-driver-cancel.ts";
 import {
   type PlanPipelineOptions,
   type PlanPipelineRunOptions,
-  runPlanPipelineTimed,
+  planPipelineRunner,
 } from "./plan-driver-entry.ts";
 import { assembleFinalBody, proseRefusedHalt } from "./plan-driver-final-body.ts";
 import { gapGateApplies, phase4GapGate } from "./plan-driver-gate.ts";
@@ -46,7 +46,7 @@ import {
   needsClarificationHalt,
 } from "./plan-driver-phases.ts";
 import { correctiveRedraft } from "./plan-driver-redraft.ts";
-import { buildFinalPlanResult } from "./plan-driver-result.ts";
+import { buildFinalPlanResult, homePathPlanResult } from "./plan-driver-result.ts";
 import { getPlanDispatchOverride, getPlanStatFnOverride } from "./plan-driver-seams.ts";
 import { validatePhase3Draft } from "./plan-driver-validate.ts";
 import {
@@ -67,6 +67,7 @@ import { phase5FilingFailure } from "./plan-phase5.ts";
 import { precheckDescriptor } from "./plan-precheck.ts";
 import { assemblePriorContext } from "./plan-prior-context-assembly.ts";
 import { withProvenance } from "./plan-provenance.ts";
+import { planPublicTextForRun, planPublicTextInputHasHomePath } from "./plan-public-text.ts";
 import { planTargetFacts } from "./plan-target.ts";
 import {
   type PlanDriverInput,
@@ -76,7 +77,6 @@ import {
   planTitle,
 } from "./plan-types.ts";
 import { FORGE_BODY_MAX, parsePinnedSubIssueCount } from "./plan-validate.ts";
-import { runWithSessionRepoRoot } from "./session-repo-root.ts";
 import { trace } from "./trace.ts";
 import type { DriverHost } from "./work-driver-host.ts";
 
@@ -90,16 +90,7 @@ export { gapGatePrompt } from "./plan-gate-prompt.ts";
 
 export type { PlanPipelineOptions } from "./plan-driver-entry.ts";
 
-export async function runPlanPipeline(
-  pi: DriverHost,
-  input: PlanDriverInput,
-  repoRoot: string,
-  opts: PlanPipelineOptions = {},
-): Promise<PlanResult> {
-  return runWithSessionRepoRoot(repoRoot, () =>
-    runPlanPipelineTimed(pi, input, repoRoot, opts, runPipelineOn),
-  );
-}
+export const runPlanPipeline = planPipelineRunner(runPipelineOn);
 
 /**
  * The run body. The cancellation halt lives in plan-driver-cancel.ts and is
@@ -124,6 +115,8 @@ async function runPipelineOn(
   const targetIdentity = planTargetFacts(input.targetRepository, opts.target).targetIdentity;
   // Per-phase wall-clock record (research next-step #1: measure, then cut).
   const { timed, finishTimings } = phaseTimer();
+  if (planPublicTextInputHasHomePath(repoRoot, opts, input))
+    return homePathPlanResult(type, !!dryRun, targetIdentity, finishTimings());
 
   // #1043 — the cache lineage at the run's base (the whole protocol lives in
   // plan-driver-cache.ts). A dry run never READS the investigation cache (it is the
@@ -137,6 +130,7 @@ async function runPipelineOn(
     inputs: cacheInputs,
     settled,
   } = await openRunCache(repoRoot, base, lineage, dryRun === true);
+  const publicText = await planPublicTextForRun(repoRoot, gitState, opts, input);
 
   const baseHalt = unresolvedBaseConfirm(input, base, gitState, finishTimings, targetIdentity);
   if (baseHalt) return baseHalt;
@@ -174,6 +168,7 @@ async function runPipelineOn(
     repoRoot,
     finishTimings,
     targetIdentity,
+    publicText,
   );
   if (confirmed.result) return confirmed.result;
   // A filing run reuses a confirmed dry run's inventory + barrier in the expiry.
@@ -389,8 +384,9 @@ async function runPipelineOn(
   const dl = await finalizeDroppedDisclosure({ repoRoot, descriptor, type, openPoints });
   if (dl.omitted) body = dl.repoint(body);
   // The filed/shown body, at its ONE home (plan-gap-disclosure.ts; §12 seam); a refused prose halts.
-  const finalBody = assembleFinalBody({
+  const finalAssembly = assembleFinalBody({
     body,
+    title,
     residual: residualForDisclosure,
     openPoints,
     baseFallback: base.baseFallback,
@@ -401,9 +397,14 @@ async function runPipelineOn(
     piSpec: { type, title },
     template: input.template,
     original: input.original,
+    ...publicText,
   });
-  if (typeof finalBody !== "string")
-    return proseRefusedHalt(finalBody.refused, type, title, priorContext, finishTimings());
+  if ("refused" in finalAssembly)
+    return proseRefusedHalt(finalAssembly.refused, type, title, priorContext, finishTimings());
+  if (finalAssembly.residual)
+    return homePathPlanResult(type, !!dryRun, targetIdentity, finishTimings());
+  title = finalAssembly.title;
+  const finalBody = finalAssembly.body;
 
   const resolvedGaps = gateRan ? gaps : [];
   const held = heldForReview(input, confirmed.missReason, title, finalBody, targetIdentity);
@@ -425,6 +426,7 @@ async function runPipelineOn(
     repoRoot,
     rawUnparsedHead,
     labels: input.labels,
+    publicText,
     timed,
   });
 

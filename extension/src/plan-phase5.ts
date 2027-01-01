@@ -14,6 +14,8 @@ import {
   planForgeFor,
 } from "./plan-filing.ts";
 import { labelGate } from "./plan-labels.ts";
+import { hasPlanPublicHomePath, homePathInPublicTextFailure } from "./plan-public-text.ts";
+import type { PlanPublicTextInput } from "./plan-public-text.ts";
 import { isStubTitle, stubTitleFailure } from "./plan-types.ts";
 import { validateFinalSpec } from "./plan-validate.ts";
 
@@ -36,6 +38,7 @@ export interface Phase5Args {
    * its first moment. Empty/absent → the pre-#1377 code path exactly.
    */
   labels?: string[];
+  publicText?: PlanPublicTextInput;
   timed: <T>(phase: string, fn: () => Promise<T>) => Promise<T>;
 }
 
@@ -87,8 +90,21 @@ export async function phase5FilingFailure(args: Phase5Args): Promise<Phase5Resul
   } else {
     // #1043: the final-spec checks run on every path that would file, a dry run
     // included, so a dry run's fileability already reflects them.
-    const check = validateFinalSpec(args.title, args.finalBody, args.context, args.originalSha256);
-    if (!check.ok) {
+    const hygiene = {
+      ...args.publicText,
+      labels: args.labels ?? args.publicText?.labels,
+    };
+    const homePath = hasPlanPublicHomePath(args.title, args.finalBody, hygiene);
+    const check = validateFinalSpec(
+      args.title,
+      args.finalBody,
+      args.context,
+      args.originalSha256,
+      hygiene,
+    );
+    if (homePath) {
+      filingFailure = homePathInPublicTextFailure();
+    } else if (!check.ok) {
       filingFailure = {
         reason: "draft-invalid",
         detail: `the final spec failed deterministic checks, so it was not filed: ${check.problems.join("; ")}`,

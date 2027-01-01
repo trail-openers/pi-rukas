@@ -95,6 +95,21 @@ export interface NormaliseResult {
   kinds: NormaliseKind[];
 }
 
+/** Roots and home lookup seams for the /plan public-body fold. */
+export interface PlanPublicTextOptions {
+  repoRoot?: string;
+  gitCommonDir?: string;
+  homeDir?: string;
+  realpath?: (dir: string) => string;
+}
+
+/** The folded body and whether any home spelling still needs a refusal. */
+export interface PlanPublicTextScrubResult {
+  text: string;
+  rewritten: boolean;
+  residual: boolean;
+}
+
 /** The sentence the handoff carries when its paths were rewritten. */
 export const PATH_NORMALISATION_NOTE =
   "Paths are shown relative to `~` (the home directory) and `<repo>` (the repository root) of the host that ran this cycle.";
@@ -231,6 +246,143 @@ export function normaliseDriverPublishPaths(
     roots,
     isUsableRoot(home) ? [home, ...realpathsOf(home, realpath)] : [],
   );
+}
+
+/**
+ * Fold the paths a /plan body is allowed to publish. Unlike the /work fold,
+ * this is not visibility- or hatch-gated: the plan body is assembled once and
+ * every later consumer receives these bytes. Marker comments are masked so
+ * provenance values remain byte-identical; the residual check deliberately
+ * runs on the restored text and therefore refuses a marker that names a home.
+ */
+export function scrubPlanPublicText(
+  text: string,
+  opts: PlanPublicTextOptions = {},
+): PlanPublicTextScrubResult {
+  const residualOf = (value: string): boolean => planPublicTextHasHomePath(value, opts);
+  if (text === "") return { text, rewritten: false, residual: false };
+  const spans = markers(text);
+  const masked = maskMarkers(text, spans);
+  if (masked === undefined) {
+    return { text, rewritten: false, residual: residualOf(text) };
+  }
+  const roots = planRoots(opts);
+  let out = masked;
+  for (const root of roots) out = replaceRoot(out, root.dir, root.placeholder);
+  for (const root of roots) {
+    if (root.dashed) out = replaceDashedRoot(out, root.dir, root.placeholder);
+  }
+  const restored = unmaskMarkers(out, spans);
+  if (restored === undefined) {
+    return { text, rewritten: false, residual: residualOf(text) };
+  }
+  return { text: restored, rewritten: restored !== text, residual: residualOf(restored) };
+}
+
+/** Plain-substring residual check for every literal, realpath and dashed home spelling. */
+export function planPublicTextHasHomePath(text: string, opts: PlanPublicTextOptions = {}): boolean {
+  if (text === "") return false;
+  const realpath = opts.realpath ?? realpathOf;
+  const home = opts.homeDir ?? homeFromEnv();
+  const dirs = isUsableRoot(home) ? [home, ...realpathsOf(home, realpath)] : [];
+  const needles = spellings(dirs).flatMap((dir) => [dir, ...dashedForms(dir)]);
+  return needles.some((needle) => needle !== "" && text.includes(needle));
+}
+
+interface PlanRoot {
+  dir: string;
+  placeholder: string;
+  dashed: boolean;
+}
+
+/** Literal and realpath roots, longest first so nested roots cannot win early. */
+function planRoots(opts: PlanPublicTextOptions): PlanRoot[] {
+  const realpath = opts.realpath ?? realpathOf;
+  const roots: PlanRoot[] = [];
+  const home = opts.homeDir ?? homeFromEnv();
+  const homeDirs = isUsableRoot(home) ? spellings([home, ...realpathsOf(home, realpath)]) : [];
+  const add = (dir: string | undefined, placeholder: string): void => {
+    if (!isUsableRoot(dir)) return;
+    for (const spelling of [dir, ...realpathsOf(dir, realpath)]) {
+      const normalized = spellings([spelling])[0];
+      if (normalized !== undefined) {
+        const dashed =
+          placeholder === "<home>" ||
+          homeDirs.some(
+            (homeDir) =>
+              normalized === homeDir || homeDir === "/" || normalized.startsWith(`${homeDir}/`),
+          );
+        roots.push({ dir: normalized, placeholder, dashed });
+      }
+    }
+  };
+  add(opts.repoRoot, "<repo>");
+  add(opts.gitCommonDir, "<git common dir>");
+  add(home, "<home>");
+  const seen = new Set<string>();
+  return roots
+    .filter((root) => {
+      const key = `${root.placeholder}\\0${root.dir}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .sort((a, b) => b.dir.length - a.dir.length);
+}
+
+/** The two slash spellings used by code-index project names. */
+function dashedForms(dir: string): string[] {
+  const dashed = dir.replace(/\//g, "-");
+  const withoutLeading = dashed.replace(/^-+/, "");
+  return [...new Set([dashed, withoutLeading])].filter(
+    (form) => form.length > 1 && /[A-Za-z0-9]/.test(form),
+  );
+}
+
+/** Replace a dashed root, including the `-.…` suffix of a plan-base index name. */
+function replaceDashedRoot(text: string, dir: string, placeholder: string): string {
+  let out = text;
+  for (const form of dashedForms(dir)) out = replaceDashedForm(out, form, placeholder);
+  return out;
+}
+
+function replaceDashedForm(text: string, form: string, placeholder: string): string {
+  if (!text.includes(form)) return text;
+  let out = "";
+  let from = 0;
+  let cursor = text.indexOf(form, from);
+  while (cursor >= 0) {
+    let end = cursor + form.length;
+    // A code-index name for a plan base continues with `-.git…` or
+    // `-.worktrees…`. Include that whole token; an ordinary `-old` sibling is
+    // not a match because its next character is not a dot.
+    if (text[end] === "-" && text[end + 1] === ".") {
+      end += 1;
+      while (end < text.length && /[A-Za-z0-9_.-]/.test(text[end] as string)) end += 1;
+    } else {
+      let tokenEnd = end;
+      while (tokenEnd < text.length && /[A-Za-z0-9_.-]/.test(text[tokenEnd] as string)) {
+        tokenEnd += 1;
+      }
+      const token = text.slice(cursor, tokenEnd);
+      if (token.includes("-.git-") || token.includes("-.worktrees-")) end = tokenEnd;
+    }
+    const before = cursor === 0 ? undefined : text[cursor - 1];
+    const after = text[end];
+    const standalone =
+      (before === undefined || !/[A-Za-z0-9_-]/.test(before)) &&
+      (after === undefined || !/[A-Za-z0-9_-]/.test(after));
+    if (standalone) {
+      out += text.slice(from, cursor) + placeholder;
+      from = end;
+      cursor = text.indexOf(form, from);
+      continue;
+    }
+    out += text.slice(from, end);
+    from = end;
+    cursor = text.indexOf(form, from);
+  }
+  return out + text.slice(from);
 }
 
 /** A root this rewrite can act on: a string, non-empty after trimming. */

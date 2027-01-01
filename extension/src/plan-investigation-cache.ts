@@ -193,6 +193,8 @@ export interface PlanGitState {
   /** The cache key: origin/<default> when the run read it (#1132), else local HEAD. */
   keySha: string;
   cacheDir: string;
+  /** The actual common dir, also used by the /plan public-path fold. */
+  commonDir?: string;
 }
 
 /** The part of a run's base the cache keys on: its origin SHA, or why there is none. */
@@ -239,6 +241,7 @@ export async function resolvePlanGitState(
     return {
       keySha: base.baseSha,
       cacheDir: await planCacheDir(repoRoot, commonDir),
+      commonDir,
     };
   } catch (err) {
     trace(

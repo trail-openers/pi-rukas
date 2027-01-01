@@ -38,6 +38,14 @@ import {
 } from "./plan-kept-spec.ts";
 import { labelGate } from "./plan-labels.ts";
 import {
+  HOME_PATH_REFUSAL_SPEC,
+  HOME_PATH_REFUSAL_TITLE,
+  type PlanPublicTextInput,
+  homePathInPublicTextFailure,
+  planPublicTextForRun,
+  scrubPlanText,
+} from "./plan-public-text.ts";
+import {
   type PlanDriverInput,
   type PlanPhaseTiming,
   type PlanResult,
@@ -76,6 +84,7 @@ export async function fileKeptSpec(
   repoRoot: string,
   finishTimings: () => PlanPhaseTiming[],
   currentTarget?: string,
+  publicText?: PlanPublicTextInput,
 ): Promise<PlanResult | undefined> {
   const title = planTitle(
     input.descriptor,
@@ -118,6 +127,20 @@ export async function fileKeptSpec(
       "this filing could not write its in-flight marker, so it refused to file a kept spec that a concurrent identical confirm could not see",
     );
   }
+  const foldOpts = await planPublicTextForRun(repoRoot, undefined, publicText ?? {}, input);
+  const folded = scrubPlanText(kept.title, kept.spec, foldOpts);
+  if (folded.residual) {
+    await discardKeptClaim(repoRoot, suffix, kept.title);
+    await restoreKeptSpec(file, kept);
+    return haltResult({
+      type: classifyPlanType(input.descriptor, input.type),
+      title: HOME_PATH_REFUSAL_TITLE,
+      spec: HOME_PATH_REFUSAL_SPEC,
+      priorContext: [],
+      failure: homePathInPublicTextFailure(),
+      timings: finishTimings(),
+    });
+  }
   const forge = (await (getPlanForge() ?? (() => planForgeFor(repoRoot)))()) ?? undefined;
   const labels = input.labels ?? [];
   if (forge) {
@@ -136,8 +159,8 @@ export async function fileKeptSpec(
     failure,
   } = await fileIssue(
     repoRoot,
-    kept.title,
-    kept.spec,
+    folded.title,
+    folded.body,
     () => Promise.resolve(forge),
     { labels, claimSuffix: suffix },
     input.descriptor,
@@ -164,8 +187,8 @@ export async function fileKeptSpec(
   else restoredTo = await restoreKeptSpecUnderFreshName(file, kept);
   return buildPlanResult({
     type: classifyPlanType(input.descriptor, input.type),
-    title: kept.title,
-    spec: kept.spec,
+    title: folded.title,
+    spec: folded.body,
     ...(currentTarget ? { targetRepository: currentTarget } : {}),
     gaps: [],
     priorContext: [],

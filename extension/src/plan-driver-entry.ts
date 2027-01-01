@@ -9,6 +9,7 @@ import { type PlanBase, withPlanBase } from "./plan-base-tree.ts";
 import { type PlanChildDuration, attachPlanChildDurations } from "./plan-child-timing.ts";
 import type { PlanTarget } from "./plan-target.ts";
 import type { PlanDriverInput, PlanResult } from "./plan-types.ts";
+import { runWithSessionRepoRoot } from "./session-repo-root.ts";
 import type { DriverHost } from "./work-driver-host.ts";
 
 /** Options of {@link runPlanPipeline}. */
@@ -28,6 +29,12 @@ export interface PlanPipelineOptions {
    * call's object position where the kill-path canary reads it.
    */
   target?: PlanTarget;
+  /** Test seam for the git common dir in the /plan public-text fold. */
+  gitCommonDir?: string;
+  /** Test seam for the /plan public-text fold; production uses HOME/os.homedir(). */
+  homeDir?: string;
+  /** Test seam for literal/realpath spellings in the /plan fold. */
+  realpath?: (dir: string) => string;
 }
 
 export type PlanPipelineRunOptions = PlanPipelineOptions & {
@@ -42,6 +49,17 @@ export type PlanPipelineRun = (
   base: PlanBase,
   opts: PlanPipelineRunOptions,
 ) => Promise<PlanResult>;
+
+/** Bind the session wrapper and timing envelope to one pipeline implementation. */
+export function planPipelineRunner(run: PlanPipelineRun) {
+  return (
+    pi: DriverHost,
+    input: PlanDriverInput,
+    repoRoot: string,
+    opts: PlanPipelineOptions = {},
+  ): Promise<PlanResult> =>
+    runWithSessionRepoRoot(repoRoot, () => runPlanPipelineTimed(pi, input, repoRoot, opts, run));
+}
 
 /** Run the pipeline body and attach every row earned before any return or rejection. */
 export async function runPlanPipelineTimed(
@@ -65,16 +83,20 @@ export async function runPlanPipelineTimed(
       // name the children that finished before the failure.
       throw attachPlanChildDurations(error, childDurations);
     }
+    // Keep policy-skip reports free of investigator and fallback paths.
+    const homePathRefusal = result.filingFailure?.reason === "home-path-in-public-text";
     // A verbatim confirm can already carry replayed rows; a live pipeline
     // fills the collector instead. Never replace an existing result's rows
     // with an empty collector.
     const withRows =
-      childDurations.length > 0
+      !homePathRefusal && childDurations.length > 0
         ? {
             ...result,
             childDurations: childDurations.map((row) => ({ ...row })),
           }
         : result;
-    return base.baseFallback ? { ...withRows, baseFallback: base.baseFallback } : withRows;
+    return base.baseFallback && !homePathRefusal
+      ? { ...withRows, baseFallback: base.baseFallback }
+      : withRows;
   });
 }

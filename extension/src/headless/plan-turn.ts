@@ -28,6 +28,11 @@ import { fileIssue, getPlanForge, planForgeFor } from "../plan-filing.ts";
 import { type PlanOriginal, planOriginal } from "../plan-original.ts";
 import { precheckDescriptor } from "../plan-precheck.ts";
 import { markerLineOf } from "../plan-provenance.ts";
+import {
+  homePathInPublicTextFailure,
+  planPublicTextForRun,
+  scrubPlanText,
+} from "../plan-public-text.ts";
 import { type PlanTemplate, parsePlanTemplate } from "../plan-template.ts";
 import { type PlanResult, classifyPlanType, titleDerivationProblem } from "../plan-types.ts";
 import { validateFinalSpec } from "../plan-validate.ts";
@@ -44,6 +49,7 @@ import {
   sessionProvenance,
   writeSession,
 } from "./plan-session.ts";
+import { textOf } from "./plan-turn-text.ts";
 import type { VerbContext, VerbOutcome } from "./verb.ts";
 
 /** The most an answer file may hold. */
@@ -74,6 +80,7 @@ const TURN_EXIT: Record<TurnStatus, number> = {
   // #2940: an issue exists and only the overflow comment is missing — a handoff,
   // not a refusal: the remedy is to post the kept spec, never to re-file.
   "filed-comment-failed": EXIT.handoff,
+  "policy-skip": EXIT.refused,
   failed: EXIT.refused,
 };
 
@@ -282,6 +289,7 @@ function outcomeOf(
     return { status: "question", questions: numbered(pre.questions.map((q) => ({ question: q }))) };
   }
   if (reason === "duplicate-risk") return { status: "duplicate-risk", questions: [] };
+  if (reason === "home-path-in-public-text") return { status: "policy-skip", questions: [] };
   // #2940: the filing that filed the issue and lost the comment is its own status.
   if (reason === "created-comment-failed") {
     return { status: "filed-comment-failed", questions: [] };
@@ -301,34 +309,13 @@ function numbered(qs: { question: string; resolution?: string }[]): PlanQuestion
   return qs.map((q, i) => ({ id: `q${i + 1}`, options: [], ...q }));
 }
 
-function textOf(status: TurnStatus, r: PlanResult, questions: PlanQuestion[]): string {
-  switch (status) {
-    case "question":
-      return `The plan needs answers before it can be drafted (${questions.length} question${questions.length === 1 ? "" : "s"}).`;
-    case "stub-title":
-      return `The descriptor produced only a type-word title. Re-run with a descriptor that names the change (${r.filingFailure?.detail ?? "stub-title"}).`;
-    case "shown":
-      return questions.length > 0
-        ? `Drafted plan: ${r.title}. It has ${questions.length} open point${questions.length === 1 ? "" : "s"}: answer them, ask for changes, or confirm to file it as it is.`
-        : `Drafted plan: ${r.title}. Ask for changes, or confirm to file it.`;
-    case "duplicate-risk":
-      return "The plan looks like a duplicate of open work. Answer to explain why it is not, or stop here.";
-    case "filed-comment-failed":
-      return `The plan was filed as ${r.issueUrl ?? "an issue"} but its full-text comment could not be posted${
-        r.keptSpec ? `; the complete spec is kept at ${r.keptSpec}` : ""
-      }. Do not file it again — post the kept spec as a comment on the issue.`;
-    case "failed":
-      return `The turn failed (${r.filingFailure?.reason ?? "no reviewed spec"}). Run it again with --retry.`;
-  }
-}
-
 /** File the plan the last turn showed, once. */
 async function confirm(dir: string, s: PlanSession, ctx: VerbContext): Promise<VerbOutcome> {
   const session = { id: s.id, turn: s.turn };
   if (s.filed) {
     return filedOutcome(s, { alreadyFiled: true });
   }
-  const shown = s.shown;
+  let shown = s.shown;
   if (!shown || s.pending?.status !== "shown") {
     return refused("nothing-to-confirm", "the last turn showed no plan to confirm", { session });
   }
@@ -340,7 +327,7 @@ async function confirm(dir: string, s: PlanSession, ctx: VerbContext): Promise<V
   if (original && "error" in original) {
     return refused("original-invalid", original.error, { session });
   }
-  const digest = reviewedDigestOf(shown.title, shown.spec, {
+  let digest = reviewedDigestOf(shown.title, shown.spec, {
     provenance: sessionProvenance(s.id),
     template: template?.sha256,
     original: original?.sha256,
@@ -350,7 +337,38 @@ async function confirm(dir: string, s: PlanSession, ctx: VerbContext): Promise<V
       session,
     });
   }
-  const check = validateFinalSpec(shown.title, shown.spec, sessionContext(s), original?.sha256);
+  const publicText = await planPublicTextForRun(
+    ctx.repoRoot,
+    undefined,
+    {},
+    {
+      descriptor: s.descriptor,
+      provenance: sessionProvenance(s.id),
+      original,
+    },
+  );
+  const folded = scrubPlanText(shown.title, shown.spec, publicText);
+  if (folded.residual) {
+    return failedOutcome(s, homePathInPublicTextFailure());
+  }
+  if (folded.title !== shown.title || folded.body !== shown.spec) {
+    shown = { ...shown, title: folded.title, spec: folded.body };
+    s.shown = shown;
+    digest = reviewedDigestOf(shown.title, shown.spec, {
+      provenance: sessionProvenance(s.id),
+      template: template?.sha256,
+      original: original?.sha256,
+    });
+    shown.digest = digest;
+    await writeSession(dir, s);
+  }
+  const check = validateFinalSpec(
+    shown.title,
+    shown.spec,
+    sessionContext(s),
+    original?.sha256,
+    publicText,
+  );
   if (!check.ok) {
     return failedOutcome(s, { reason: "draft-invalid", detail: check.problems.join("; ") });
   }
@@ -467,7 +485,12 @@ function failedOutcome(s: PlanSession, failure: { reason: string; detail?: strin
       subcommand: "plan",
       mode: "turn",
       exitCode,
-      status: clarification ? "stub-title" : "failed",
+      status:
+        failure.reason === "home-path-in-public-text"
+          ? "policy-skip"
+          : clarification
+            ? "stub-title"
+            : "failed",
       filed: false,
       session: { id: s.id, turn: s.turn },
       failure,

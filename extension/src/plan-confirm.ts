@@ -38,15 +38,12 @@
  */
 import { stat as fsStat } from "node:fs/promises";
 import { basename, join } from "node:path";
+import { claimVerbatimForFiling, homePathRefusal } from "./plan-confirm-claim.ts";
 import type { MechanicalInventory } from "./plan-draft.ts";
 import { buildPlanResult, haltResult } from "./plan-driver-halt.ts";
-import {
-  type ClaimedDryRun,
-  claimFileableDryRun,
-  concurrentFilingOf,
-  reviewedDigestOf,
-} from "./plan-filing-claim.ts";
+import { type ClaimedDryRun, concurrentFilingOf, reviewedDigestOf } from "./plan-filing-claim.ts";
 import { type FilingFailure, fileIssue, getPlanForge, planForgeFor } from "./plan-filing.ts";
+import { resolvePlanGitCommonDir } from "./plan-git-common.ts";
 import type { InvestigationResult } from "./plan-investigate.ts";
 import {
   type CacheInputs,
@@ -60,6 +57,7 @@ import {
 } from "./plan-investigation-cache.ts";
 import { fileKeptSpec } from "./plan-kept-filing.ts";
 import type { PlanProvenance } from "./plan-provenance.ts";
+import type { PlanPublicTextInput } from "./plan-public-text.ts";
 import {
   type PlanDriverInput,
   type PlanGap,
@@ -68,7 +66,6 @@ import {
   classifyPlanType,
   planTitle,
 } from "./plan-types.ts";
-import { validateFinalSpec } from "./plan-validate.ts";
 import { trace } from "./trace.ts";
 
 /** What a finished pipeline run hands the cache: its inputs' outputs and verdict. */
@@ -155,6 +152,7 @@ export async function confirmVerbatim(
   finishTimings: () => PlanPhaseTiming[],
   /** #1854: this call's canonical target identity (absent → the session repo). */
   targetIdentity?: string,
+  publicText?: PlanPublicTextInput,
 ): Promise<{ result?: PlanResult; missReason?: string }> {
   if (input.dryRun) return {};
   const digest = input.reviewedDigest;
@@ -188,7 +186,7 @@ export async function confirmVerbatim(
       }
       if (entry) return undefined;
     }
-    return fileKeptSpec(input, repoRoot, finishTimings, targetIdentity);
+    return fileKeptSpec(input, repoRoot, finishTimings, targetIdentity, publicText);
   };
   if (!git || !inputs) {
     if (digest === undefined) return {};
@@ -209,6 +207,7 @@ export async function confirmVerbatim(
     // with the target the entry recorded, and what the filed report names as the
     // destination.
     targetIdentity,
+    publicText,
   );
   if (result || digest === undefined) return { result };
   const kept = await keptWhenCacheAbsent();
@@ -333,40 +332,6 @@ export function heldForReview(
 }
 
 /**
- * Claim a matching entry AND check it, failing closed: any exception while the
- * entry is claimed or checked is a miss (traced), and a claim that did not pass
- * the final-spec checks is put back. Only the forge call (fileClaimed) may throw
- * out of the verbatim path.
- */
-async function claimVerbatim(
-  cacheDir: string,
-  inputs: CacheInputs,
-  digest: string,
-): Promise<ClaimedDryRun | undefined> {
-  let claimed: ClaimedDryRun | undefined;
-  try {
-    claimed = await claimFileableDryRun(cacheDir, inputs, { digest });
-    if (!claimed) return undefined;
-    const check = validateFinalSpec(
-      claimed.reviewed.title,
-      claimed.reviewed.spec,
-      inputs.context,
-      inputs.original,
-    );
-    if (check.ok) return claimed;
-    trace(
-      `plan-confirm: verbatim filing refused — running the full pipeline (${check.problems.join("; ")})`,
-    );
-  } catch (err) {
-    trace(
-      `plan-confirm: cached dry run unusable for verbatim filing — treated as a miss (${(err as Error).message})`,
-    );
-  }
-  await claimed?.release().catch(() => undefined);
-  return undefined;
-}
-
-/**
  * File the reviewed spec of a matching, fileable dry run. Verbatim filing needs
  * the `reviewedDigest` the dry run reported: without it, when the entry's title +
  * body does not hash to it, or when the final-spec checks now refuse, the entry
@@ -385,10 +350,20 @@ export async function fileReviewedDryRun(
    * the filed report's target section.
    */
   currentTarget?: string,
+  publicText?: PlanPublicTextInput,
 ): Promise<PlanResult | undefined> {
   if (reviewedDigest !== undefined) {
-    const claimed = await claimVerbatim(cacheDir, inputs, reviewedDigest);
-    if (claimed) return fileClaimed(claimed, inputs, repoRoot, finishTimings, currentTarget);
+    const claimed = await claimVerbatimForFiling(cacheDir, inputs, reviewedDigest, {
+      repoRoot,
+      ...publicText,
+      gitCommonDir: publicText?.gitCommonDir ?? (await resolvePlanGitCommonDir(repoRoot)),
+    });
+    if (claimed && "homePath" in claimed) return homePathRefusal(inputs, finishTimings);
+    if (claimed && "claimed" in claimed)
+      return fileClaimed(claimed.claimed, inputs, repoRoot, finishTimings, currentTarget, {
+        title: claimed.title,
+        body: claimed.body,
+      });
   }
   // A miss runs the pipeline. An identical confirm that is already filing (or
   // just filed) must NOT: the pipeline would re-investigate and could file a
@@ -422,8 +397,11 @@ async function fileClaimed(
    * same spec showed one, and the run that actually filed does not.
    */
   currentTarget?: string,
+  folded?: { title: string; body: string },
 ): Promise<PlanResult> {
-  const { title, spec, priorContext, failedAngles } = claimed.reviewed;
+  const { priorContext, failedAngles } = claimed.reviewed;
+  const title = folded?.title ?? claimed.reviewed.title;
+  const spec = folded?.body ?? claimed.reviewed.spec;
   // #1377: the reviewed entry's OWN labels and provenance — the bytes the
   // operator saw, which the digest just proved match. The call's own inputs are
   // never consulted here (that is what makes it verbatim), and the label check

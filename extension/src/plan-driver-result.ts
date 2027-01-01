@@ -1,4 +1,3 @@
-import { type PlanResultFields, buildPlanResult } from "./plan-driver-halt.ts";
 /**
  * plan-driver-result — the final PlanResult of one /plan run.
  *
@@ -17,10 +16,19 @@ import { type PlanResultFields, buildPlanResult } from "./plan-driver-halt.ts";
  *   - **the destination** — the canonical identity the launch notice and the
  *     rendered report name. Absent unless the caller supplied a target, which is
  *     what keeps an omitted input's output byte-identical to the pre-#1854 text.
+ *
+ * The home-path refusal is an early, path-free result rather than a third
+ * digest decision.
  */
+import { type PlanResultFields, buildPlanResult } from "./plan-driver-halt.ts";
 import { reviewedDigestOf } from "./plan-filing-claim.ts";
 import type { PlanProvenance } from "./plan-provenance.ts";
-import type { PlanResult } from "./plan-types.ts";
+import {
+  HOME_PATH_REFUSAL_SPEC,
+  HOME_PATH_REFUSAL_TITLE,
+  homePathInPublicTextFailure,
+} from "./plan-public-text.ts";
+import type { PlanPhaseTiming, PlanResult, PlanType } from "./plan-types.ts";
 
 /** The driver's final-return inputs, plus the two the builder does not decide. */
 export interface FinalPlanResultArgs extends PlanResultFields {
@@ -36,6 +44,26 @@ export interface FinalPlanResultArgs extends PlanResultFields {
   original?: string;
   /** True when this run is a dry run (explicit, or a held re-draft). */
   asDryRun: boolean;
+}
+
+/** A path-free result for the home-path policy skip, before cache/digest work. */
+export function homePathPlanResult(
+  type: PlanType,
+  dryRun: boolean,
+  targetIdentity: string | undefined,
+  timings: PlanPhaseTiming[],
+): PlanResult {
+  return buildFinalPlanResult({
+    type,
+    title: HOME_PATH_REFUSAL_TITLE,
+    spec: HOME_PATH_REFUSAL_SPEC,
+    gaps: [],
+    priorContext: [],
+    filingFailure: homePathInPublicTextFailure(),
+    asDryRun: dryRun,
+    timings,
+    targetIdentity,
+  });
 }
 
 export function buildFinalPlanResult(a: FinalPlanResultArgs): PlanResult {

@@ -34,6 +34,7 @@
 import { outsideFences, stripFencedBlocks } from "./lean/spec.ts";
 import { type OperatorDirectives, parseOperatorDirectives } from "./plan-directives.ts";
 import { keptOriginalInfo } from "./plan-original.ts";
+import { type PlanPublicTextInput, hasPlanPublicHomePath } from "./plan-public-text.ts";
 import {
   FORGE_BODY_MAX,
   OPERATOR_ITEM_CEILING,
@@ -323,8 +324,13 @@ export function validateFinalSpec(
   body: string,
   context: string | undefined,
   originalSha256?: string,
+  hygiene: PlanPublicTextInput = {},
 ): DraftValidation {
   const problems: string[] = [];
+  const homePathInPublicText = hasPlanPublicHomePath(title, body, hygiene);
+  if (homePathInPublicText) {
+    problems.push("a private home-path spelling remains in the plan's public text");
+  }
   if (title.trim().length === 0) problems.push("the title is empty");
   const neverClaim = parseOperatorDirectives(context).neverClaim ?? [];
   const hits = bodyContainsForbiddenPhrase(body, neverClaim, originalSha256);

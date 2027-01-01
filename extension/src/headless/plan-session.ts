@@ -43,6 +43,7 @@ export type TurnStatus =
   | "shown"
   | "duplicate-risk"
   | "failed"
+  | "policy-skip"
   /**
    * #2940: the issue was filed and its full-text comment was not. An issue
    * EXISTS, so this is not `failed` — a caller that retried a failure would file a

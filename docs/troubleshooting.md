@@ -1159,10 +1159,10 @@ before any rewrite and restored verbatim, so a marker is never rewritten even wh
 path; if a body ever carried the mask character, the rewrite is skipped for the whole text rather
 than applied inside a marker. `~` and `<repo>` are conventions, not secrets: the fold is applied
 to a PUBLIC or unresolvable target only, a positively private repository keeps its real paths (an
-operator reading that handoff wants the path it names), and `PI_ENSEMBLE_PUBLIC_HYGIENE=0` turns
-the rewrite off together with the check — a fold applied with no check would be a silent content
-change. Where the text is not published at all — the chat message, the local `/work-status`
-recovery block — nothing is folded.
+operator reading that handoff wants the path it names). On the `/work` publish seam,
+`PI_ENSEMBLE_PUBLIC_HYGIENE=0` turns the rewrite off together with the check — a fold applied with
+no check would be a silent content change. Where the text is not published at all — the chat
+message, the local `/work-status` recovery block — nothing is folded.
 
 **Fix (the normal case):** the refusal is correct — the publish really does name something private.
 Rewrite the text to describe the thing instead of naming it (`the staging host`, an RFC 5737 address
@@ -1409,6 +1409,20 @@ ln -s "$PWD/bin/pre-push-hygiene.sh" .git/hooks/pre-push
 It honours the same denylist path and the same `PI_ENSEMBLE_PUBLIC_HYGIENE=0` escape hatch, so a
 human and an agent are judged against one list. It reads the pushed range from stdin the way git
 hands it to a `pre-push` hook, and it prints locations, never terms.
+
+### `/plan` bodies scrub private home paths before filing
+
+The `/plan` body-assembly seam folds literal and realpath spellings of the target repository, its
+git common dir and the current home to `<repo>`, `<git common dir>` and `<home>` respectively,
+longest first. It also recognizes dashed code-index names derived from those home spellings. This
+scrub runs for public and private targets and regardless of `PI_ENSEMBLE_PUBLIC_HYGIENE=0`; that
+hatch only controls the `/work` publish rewrite and its check.
+
+Provenance marker values and issue labels are never rewritten. If either contains a home spelling,
+or any literal, realpath or dashed home spelling remains after the fold, filing stops with
+`home-path-in-public-text` before a digest, cache entry or issue is created. The refusal is a policy
+skip and its detail never quotes the path. Re-confirming a reviewed or headless-shown plan applies
+the same fold and residual check to the saved bytes before filing.
 
 ## Image acquisition
 

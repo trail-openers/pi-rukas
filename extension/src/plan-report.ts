@@ -174,6 +174,7 @@ export function renderPlanResult(r: PlanResult, dryRun: boolean): string {
       f.reason === "gate-unavailable" ||
       f.reason === "needs-clarification" ||
       f.reason === "draft-invalid" ||
+      f.reason === "home-path-in-public-text" ||
       f.reason === "duplicate-risk" ||
       f.reason === "review-unparseable" ||
       f.reason === "body-too-large" ||

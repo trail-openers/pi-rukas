@@ -114,6 +114,7 @@ export interface FilingFailure {
     | "gate-unavailable"
     | "needs-clarification"
     | "draft-invalid"
+    | "home-path-in-public-text"
     | "duplicate-risk"
     | "review-unparseable"
     | "body-too-large"
