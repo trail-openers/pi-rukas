@@ -31,7 +31,9 @@
 import { scanPushRange } from "../src/public-hygiene-push.ts";
 import { PUSH_SCAN_MAX_BUFFER } from "../src/public-hygiene-scan.ts";
 import {
+  FORMAT_TERMINATOR,
   OVERFLOW_CAUSE,
+  PATCH_FLAG,
   TERM,
   bulkCommit,
   chunkBytes,
@@ -45,6 +47,7 @@ import {
   listedCommits,
   maxBufferOverflow,
   passThrough,
+  patchBytesOf,
   pushCommand,
   repo,
   reset,
@@ -273,6 +276,176 @@ const VERB = ["pu", "sh"].join("");
   assert(
     listed.slice(1).every((sha) => !scan.texts.some((t) => t.location.includes(sha.slice(0, 9)))),
     "and no text is attributed to the dead chunk or to any chunk after it",
+  );
+  await reset();
+}
+
+// ── 8. A multi-commit range whose total overflows is named AS A RANGE.
+//
+// The first read is a REAL whole-range git read that overflows even though every
+// individual commit fits the same bound; the confirming reads measure each commit
+// on its own. The refusal must describe the aggregate read, not blame one commit.
+{
+  await reset();
+  await bulkCommit("range-a", 300, 48);
+  await bulkCommit("range-b", 300, 48);
+  const listed = await listedCommits(["main"]);
+  const tip = listed[0] ?? "main";
+  const sizes: number[] = [];
+  for (const sha of listed) sizes.push(await patchBytesOf([`${sha}^!`]));
+  const total = sizes.reduce((sum, size) => sum + size, 0);
+  const wholeRangeBytes = await patchBytesOf([tip]);
+  const maxBuffer = Math.max(...sizes) + 1;
+  assert(
+    listed.length === 2 &&
+      wholeRangeBytes === total &&
+      total > maxBuffer &&
+      sizes.every((size) => size < maxBuffer),
+    `PRECONDITION: the real whole-range read is ${String(wholeRangeBytes)} bytes; each commit fits ${String(maxBuffer)} bytes while their total does not`,
+  );
+  let patchReads = 0;
+  const exec = ((cmd: string, opts: { argv?: string[]; cwd?: string }) => {
+    if (isPatchRead(opts.argv ?? [])) {
+      patchReads++;
+      if (patchReads === 1) {
+        // Drive a REAL whole-range read through the same executor. The per-commit
+        // confirmation reads below must each fit even though their total does not.
+        return passThrough(cmd, {
+          ...opts,
+          argv: ["log", PATCH_FLAG, FORMAT_TERMINATOR, tip, "--not", "--remotes"],
+        }) as never;
+      }
+    }
+    return passThrough(cmd, opts) as never;
+  }) as never;
+  const scan = await scanWith(pushCommand(), exec, { maxBuffer });
+  const reason = scan.problems[0]?.reason ?? "";
+  assert(scan.problems.length > 0, "an overflowing range is refused, never scanned clean");
+  assert(
+    patchReads === listed.length + 1,
+    `the failed range read is confirmed by one single-commit read per commit (${String(patchReads)} reads)`,
+  );
+  assert(
+    reason.includes(`${String(listed.length)} commits`) &&
+      reason.includes(listed[0]?.slice(0, 9) ?? "") &&
+      reason.includes(listed[listed.length - 1]?.slice(0, 9) ?? ""),
+    `the refusal names the range's first and last commit and count (${reason.split("\n")[1]?.slice(0, 240)})`,
+  );
+  assert(
+    reason.includes(`${String(maxBuffer)}-byte`) && reason.includes(`${String(total)} bytes`),
+    `the refusal states both the read buffer and the measured range total (${reason.split("\n")[1]?.slice(0, 240)})`,
+  );
+  assert(
+    reason.includes("smaller consecutive ranges") &&
+      reason.includes("git push <remote> <ref>") &&
+      reason.includes("git push origin <ref>") &&
+      !reason.includes("git push origin <base>..<head>"),
+    "the remedy names smaller consecutive pushes and plain refspecs, never a revision range as a refspec",
+  );
+  assert(
+    !reason.includes("one commit is the smallest piece") &&
+      !reason.includes(`for commit ${listed[0]?.slice(0, 9) ?? ""}`),
+    "the aggregate refusal does not blame one commit or say it cannot be split",
+  );
+  assert(scan.problems[0]?.selfRefusal === true, "the range refusal remains self-contained");
+  assert(
+    !reason.includes("PI_ENSEMBLE_PUBLIC_HYGIENE"),
+    "the working smaller-range remedy is not replaced by the operator override",
+  );
+
+  const alwaysOverflow = ((cmd: string, opts: { argv?: string[]; cwd?: string }) => {
+    if (isPatchRead(opts.argv ?? [])) return Promise.reject(maxBufferOverflow()) as never;
+    return passThrough(cmd, opts) as never;
+  }) as never;
+  const closed = await scanWith(pushCommand(), alwaysOverflow, { maxBuffer });
+  assert(
+    closed.problems.length > 0,
+    "a failed confirming read remains a refusal rather than an unchecked pass",
+  );
+  await reset();
+}
+
+// ── 9. A single-commit range still names that commit when its own read overflows.
+{
+  await reset();
+  await bulkCommit("single", 1000, 96);
+  const [single] = await listedCommits(["main"]);
+  const scan = await scanWith(pushCommand(), passThrough, { maxBuffer: 512 * 1024 });
+  const reason = scan.problems[0]?.reason ?? "";
+  assert(scan.problems.length > 0, "an oversized single commit is refused");
+  assert(
+    reason.includes(`for commit ${single?.slice(0, 9) ?? ""}`),
+    `the single-commit refusal still names the commit (${reason.split("\n")[1]?.slice(0, 180)})`,
+  );
+  assert(!reason.includes("2 commits"), "the single-commit refusal is not mislabeled as a range");
+  assert(
+    reason.includes("measured") && reason.includes("524288"),
+    "the single-commit overflow states its buffer and measured lower bound",
+  );
+  await reset();
+}
+
+// ── 10. A kill during confirmation stays a kill, not a range-size refusal.
+{
+  await reset();
+  await commitOne("confirm-a.txt", "first public line\n", "chore: confirm a");
+  await commitOne("confirm-b.txt", "second public line\n", "chore: confirm b");
+  let patchReads = 0;
+  const killed = Object.assign(new Error("confirmation git was killed"), {
+    killed: true,
+    timedOutKill: true,
+    signal: "SIGKILL",
+    code: null,
+  });
+  const exec = ((cmd: string, opts: { argv?: string[]; cwd?: string }) => {
+    if (isPatchRead(opts.argv ?? [])) {
+      patchReads++;
+      if (patchReads === 1) return Promise.reject(maxBufferOverflow()) as never;
+      return Promise.reject(killed) as never;
+    }
+    return passThrough(cmd, opts) as never;
+  }) as never;
+  const scan = await scanWith(pushCommand(), exec);
+  const reason = scan.problems[0]?.reason ?? "";
+  assert(scan.problems.length > 0, "a failed confirmation remains a refusal");
+  assert(
+    !reason.includes(OVERFLOW_CAUSE) && !reason.includes("-byte"),
+    `the confirmation kill is not reclassified as an overflow (${reason.split("\n")[1]?.slice(0, 180)})`,
+  );
+  assert(
+    reason.includes("could not be read"),
+    "the confirmation failure still names the unreadable read",
+  );
+  await reset();
+}
+
+// ── 11. Confirmation totals are UTF-8 bytes, not JavaScript string length.
+{
+  await reset();
+  await commitOne("unicode-a.txt", "first\n", "chore: unicode a");
+  await commitOne("unicode-b.txt", "second\n", "chore: unicode b");
+  const patch = `${"a".repeat(400)}${"é".repeat(100)}`;
+  const bytes = Buffer.byteLength(patch, "utf8");
+  assert(
+    bytes === 600 && bytes < 1000 && bytes * 2 > 1000,
+    "the Unicode fixture crosses the byte bound",
+  );
+  let patchReads = 0;
+  const exec = ((cmd: string, opts: { argv?: string[]; cwd?: string }) => {
+    if (isPatchRead(opts.argv ?? [])) {
+      patchReads++;
+      if (patchReads === 1) return Promise.reject(maxBufferOverflow()) as never;
+      return Promise.resolve({ stdout: patch }) as never;
+    }
+    return passThrough(cmd, opts) as never;
+  }) as never;
+  const scan = await scanWith(pushCommand(), exec, { maxBuffer: 1000 });
+  const reason = scan.problems[0]?.reason ?? "";
+  assert(scan.problems.length > 0, "an unreadable Unicode range is refused");
+  assert(patchReads === 3, "the range overflow is confirmed by two single-commit reads");
+  assert(
+    reason.includes(`measured range total was ${String(bytes * 2)} bytes`),
+    `the refusal reports UTF-8 bytes rather than UTF-16 code units (${reason.split("\n")[1]?.slice(0, 240)})`,
   );
   await reset();
 }

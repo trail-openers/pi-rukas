@@ -40,9 +40,11 @@
  *
  * ## Three size facts, and none of them is inferred
  *
- * - **A chunk that breaches the per-read ceiling cannot be chunked further.** It is
- *   refused naming the overflow, the byte bound, the range it belongs to and that
- *   commit's short sha. A read that overflowed is never a read that found nothing.
+ * - **A chunk that breaches the per-read ceiling is confirmed before attribution.**
+ *   Every commit is read on its own with `<sha>^!` at the same bound. A commit that
+ *   still overflows is named by its short sha; when every single-commit read fits,
+ *   the refusal names the aggregate range, its endpoints and count, the byte bound
+ *   and the measured total. A read that overflowed is never a read that found nothing.
  * - **The range has a hard cap of {@link PUSH_SCAN_RANGE_MAX_BYTES} of patch text in
  *   total**, counted on the bytes git actually printed as chunks are read. The refusal
  *   names the cap in bytes and the range, and no line number.
@@ -56,8 +58,9 @@
  *
  * ## What a refusal may carry
  *
- * Which read broke, the BYTE BOUND that broke it, the range it belongs to, and the short
- * sha when one commit is the thing that is too large. No line number — a size failure
+ * Which read broke, the BYTE BOUND that broke it, the range it belongs to, and either
+ * the short sha of one oversized commit or the range's endpoints, count and measured
+ * total. No line number — a size failure
  * says nothing about a denylist entry — and no matched term. Git's own text, when a
  * rejection carried any, goes through the shared judge-then-redact-then-clip clause in
  * `public-hygiene-listing.ts` before it is printed or traced, so the two families of
@@ -66,18 +69,22 @@
 
 import type { DenylistRead } from "./public-denylist.ts";
 import { parseChunk } from "./public-hygiene-chunk.ts";
-import { codeOf } from "./public-hygiene-files.ts";
 import type { CommitOid, IdentityAnswer } from "./public-hygiene-identity.ts";
-import {
-  LISTING_OVERFLOW_CAUSE,
-  carriedGitText,
-  isListingOverflow,
-  listCommits,
-} from "./public-hygiene-listing.ts";
+import { listCommits } from "./public-hygiene-listing.ts";
 import type { PageAnswer } from "./public-hygiene-listing.ts";
-import { HYGIENE_ESCAPE_HATCH } from "./public-hygiene-refusals.ts";
+import {
+  RANGE_PROBLEM_LOCATION,
+  chunkFailureRefusal,
+  confirmRangeOverflow,
+  namedRange,
+  remedy,
+  selfRefusal,
+  subject,
+} from "./public-hygiene-range-overflow.ts";
 import { PUSH_SCAN_MAX_BUFFER } from "./public-hygiene-scan.ts";
 import type { PublishText, ScanProblem } from "./public-hygiene-types.ts";
+
+export { RANGE_READ_SUBJECT } from "./public-hygiene-range-overflow.ts";
 
 /**
  * The hard cap on the patch text one outgoing range may carry IN TOTAL (64 MiB),
@@ -111,11 +118,8 @@ export const RANGE_PATCH_SUBCOMMAND = "log";
  */
 export const RANGE_PATCH_FLAGS = ["--patch", "--format="] as const;
 
-/** The clause every refusal opens with, as data; no leading article, which `subject()` adds. */
-export const RANGE_READ_SUBJECT = "added lines of the outgoing range";
-
 /** The location a problem of this read carries — the same surface the scan has always named. */
-const LOCATION = "added lines";
+const LOCATION = RANGE_PROBLEM_LOCATION;
 
 /** What the caller handed this module. Git words and every bound arrive as data. */
 export interface RangeFacts {
@@ -206,11 +210,24 @@ export async function readRangePatch(
     try {
       out = await ask(facts, chunkArgv(facts, commit), maxBuffer);
     } catch (err) {
+      const problem =
+        commits.length > 1
+          ? await confirmRangeOverflow(
+              facts,
+              commits,
+              chunks - 1,
+              maxBuffer,
+              // A bare commit in `git log` includes its ancestors. `^!` makes each
+              // confirmation read one commit, so the total is not counted twice.
+              (sha) => ask(facts, chunkArgv(facts, `${sha}^!`), maxBuffer),
+              err,
+            )
+          : chunkFailureRefusal(err, facts, maxBuffer, commit);
       return {
         ok: false,
         chunks,
         totalBytes: total,
-        problem: chunkFailureRefusal(err, facts, maxBuffer, commit),
+        problem,
       };
     }
     total += out.length;
@@ -231,9 +248,11 @@ export async function readRangePatch(
 }
 
 /**
- * The chunk argv: ONE commit, then the exclusion in full.
+ * The chunk argv: a revision, then the exclusion in full.
  *
- * The commit comes FIRST and the exclusion LAST because these are revisions, not paths, and
+ * Overflow confirmation passes `<sha>^!` as the revision when it needs one commit;
+ * a bare revision in `git log` includes its ancestors. The revision comes FIRST and
+ * the exclusion LAST because these are revisions, not paths, and
  * git's `--` terminator ends a rev-list rather than extending it: with `--` before the
  * exclusion the `--not --remotes` pair lands on the pathside of the separator, so the range
  * subtracts nothing and the chunk reads as empty. An empty patch is the most dangerous shape
@@ -367,39 +386,6 @@ function ask(facts: RangeFacts, argv: string[], maxBuffer: number): Promise<stri
     .then((r) => r.stdout);
 }
 
-/**
- * The refusal of the chunk that broke its own read.
- *
- * An overflow is the arm this module exists for, and it is classified from the rejection's
- * own shape (`isListingOverflow`). Anything else — a read the wall clock killed, git's own
- * exit, a spawn failure — keeps the bare sentence and names no bound it never broke:
- * naming bytes for a killed read would describe a breach that did not happen, and the
- * guard's scan bound already refuses it with the time-limit sentence. A single commit
- * cannot be split further, so the overflow sentence names its short sha: that commit is
- * what the operator has to push apart from the range.
- */
-function chunkFailureRefusal(
-  err: unknown,
-  facts: RangeFacts,
-  maxBuffer: number,
-  commit: string,
-): ScanProblem {
-  if (!isListingOverflow(err)) {
-    // A read the wall clock killed, git's own exit, or a spawn failure: none of them
-    // broke a byte bound, so none may name one — the clause stays bare and the
-    // renderer supplies its usual subject and remedy.
-    return {
-      location: LOCATION,
-      reason: `the ${RANGE_READ_SUBJECT} could not be read (${codeOf(err)})`,
-    };
-  }
-  const bound = boundOf(err, maxBuffer);
-  return selfRefusal([
-    `${subject()} could not be read: ${LISTING_OVERFLOW_CAUSE}${bound}-byte buffer for commit ${shortOf(commit)} of the range ${namedRange(facts)} — one commit is the smallest piece this scan can read, so it cannot be split further.`,
-    `${carryClause(err, facts)}${remedy(facts)}`,
-  ]);
-}
-
 /** The refusal of a range whose counted patch text reached the stated cap. */
 function capRefusal(total: number, cap: number, facts: RangeFacts): ScanProblem {
   return selfRefusal([
@@ -414,86 +400,4 @@ function emptyListingRefusal(facts: RangeFacts): ScanProblem {
     `${subject()} could not be read: the \`git ${facts.listSubcommand}\` listing of the range ${namedRange(facts)} answered no commit, which is a listing this scan never read rather than a range that adds nothing.`,
     remedy(facts),
   ]);
-}
-
-/** The clause every refusal of this read opens with; the subject appears exactly once. */
-function subject(): string {
-  return `The ${RANGE_READ_SUBJECT}`;
-}
-
-/**
- * The range, as the refusal may name it: the commit words the refspec reader resolved.
- *
- * The sources are agent-authored text — a refspec is what the operator typed — so they
- * reach the sentence only through the shared judged clause, exactly as the listing
- * refusal judges the argv it names. A range whose name carries a private entry is printed
- * as the withheld phrase rather than repeated into the transcript.
- */
-function namedRange(facts: RangeFacts): string {
-  const named = facts.srcs.join(" ");
-  if (named === "") return "(this clone's HEAD)";
-  return carriedGitText(named, facts.denylist);
-}
-
-/** The "Git said: …" clause, or "" when the rejection carried no standard error. */
-function carryClause(err: unknown, facts: RangeFacts): string {
-  const stderr = stderrOf(err);
-  if (stderr === undefined) return "";
-  const fragment = carriedGitText(stderr, facts.denylist);
-  return fragment === "" ? "" : `Git said: ${fragment}. `;
-}
-
-/** The remedy this read gives: split the range, never rewrite history. */
-function remedy(facts: RangeFacts): string {
-  const verb = facts.pushVerb === undefined || facts.pushVerb === "" ? "" : ` ${facts.pushVerb}`;
-  const dryRun = ["--", "dry-run"].join("");
-  // Whole sentences, one entry each: a clause that could be dropped is a clause that
-  // will be, and the two arms of this remedy — split the range, never rewrite history —
-  // are both required advice.
-  return [
-    `Push it in smaller ranges so each range is scanned on its own, and check what each one publishes with \`git${verb} ${dryRun}\` and \`git log -1 <source>\`.`,
-    `Do not rewrite the history to make it fit: a squash or a rebase moves the commit shas a review is keyed to. If this publish is genuinely fine, an operator can set ${HYGIENE_ESCAPE_HATCH}=0.`,
-  ].join(" ");
-}
-
-/**
- * A problem that owns its WHOLE refusal: the renderer prints these words verbatim and
- * adds neither its `The push …` subject nor the body-file remedy, neither of which
- * belongs on a sentence about a size bound.
- */
-function selfRefusal(body: readonly string[]): ScanProblem {
-  return {
-    location: LOCATION,
-    reason: [
-      "Refused: this publish could not be checked, and an unchecked publish is not a clean one.",
-      ...body,
-    ].join("\n"),
-    selfRefusal: true,
-  };
-}
-
-/** A chunk's commit, in the form a refusal may name it. */
-function shortOf(commit: string): string {
-  return commit.slice(0, 9);
-}
-
-/**
- * The byte ceiling the rejection named, or the ceiling the read was given.
- *
- * `exec.ts`'s group-kill stamp carries `maxBuffer` as a STRING, while node's own overflow
- * rejection carries a number; a reader that accepted only the number would print
- * `undefined-byte` on one of the two shapes, so both are read.
- */
-function boundOf(err: unknown, asked: number): number {
-  const named = (err as { maxBuffer?: unknown } | null)?.maxBuffer;
-  const n = typeof named === "string" ? Number(named) : named;
-  return typeof n === "number" && n > 0 ? n : asked;
-}
-
-/** git's standard error, when the rejection carried one as text. */
-function stderrOf(err: unknown): string | undefined {
-  const stderr = (err as { stderr?: unknown } | null)?.stderr;
-  if (typeof stderr !== "string") return undefined;
-  const trimmed = stderr.trim();
-  return trimmed === "" ? undefined : trimmed;
 }
