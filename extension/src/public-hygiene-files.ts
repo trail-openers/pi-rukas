@@ -33,12 +33,44 @@
 
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
+import { probeWriteGuardEnabled } from "./public-hygiene-config.ts";
 import { admissibleRoots, within } from "./public-hygiene-cwd.ts";
 import { STDIN_TEXT_REASON } from "./public-hygiene-operands.ts";
 import type { ScanProblem } from "./public-hygiene-types.ts";
 
 /** A body file this large is not a body. */
 export const MAX_BODY_FILE_BYTES = 1024 * 1024;
+
+/** The fixed reason carried by a degenerate probe-body problem. */
+export const PROBE_WRITE_REASON =
+  "is one character repeated at least 8 times after trimming, so it looks like a capability probe";
+
+/**
+ * Whether text is a probe payload: after trimming, one character repeated at
+ * least eight times. There is deliberately no minimum-length floor; ordinary
+ * short bodies such as `Fixes #123` do not match. Unknown and unreadable values
+ * simply do not match, while the file reader keeps its own fail-closed problem.
+ */
+export function isDegenerateProbeBody(text: unknown): boolean {
+  if (typeof text !== "string") return false;
+  const chars = Array.from(text.trim());
+  return chars.length >= 8 && chars.every((char) => char === chars[0]);
+}
+
+/** Record a probe problem without changing the ordinary text scan when off. */
+export function recordProbeWriteProblem(
+  problems: ScanProblem[],
+  location: string,
+  text: unknown,
+): void {
+  if (!probeWriteGuardEnabled() || !isDegenerateProbeBody(text)) return;
+  problems.push({
+    location,
+    reason: PROBE_WRITE_REASON,
+    probeWrite: true,
+    textLength: typeof text === "string" ? text.length : 0,
+  });
+}
 
 /** What a refusal may say about a path it will not open — and the only thing it may say. */
 export const OUTSIDE_ROOTS =

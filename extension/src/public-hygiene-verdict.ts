@@ -14,8 +14,8 @@
  * term into a sentence without anyone noticing, and a trace line is NOT a safe
  * place for the term — `traceWarn` is ungated stderr that the headless console
  * writer and the run transcript capture with no redaction in front of it
- * (#1417). The four variants below are the whole vocabulary a refusal may use,
- * and adding a fifth is a visible act.
+ * (#1417). The variants below are the whole vocabulary a refusal may use;
+ * the probe-write variant is the deliberate fifth, and adding another is visible.
  *
  * ## What a verdict never carries
  *
@@ -33,7 +33,14 @@ export type Verdict =
   | { kind: "clean"; texts: number }
   | { kind: "denylist"; location: string; line: number; length: number }
   | { kind: "generic"; location: string; category: string; length: number }
-  | { kind: "unreadable"; location: string; length: number };
+  | { kind: "unreadable"; location: string; length: number }
+  | { kind: "probe-write"; location: string; length: number };
+
+/** A refusal and the trace label for it. */
+export interface Decision {
+  reason: string;
+  verdict: Verdict;
+}
 
 /**
  * Trace a verdict: categories, line numbers and lengths only, never the term.
@@ -57,6 +64,10 @@ export function traceVerdict(v: Verdict): void {
   } else if (v.kind === "unreadable") {
     traceWarn(
       `public-hygiene: BLOCKED publish unreadable location=${v.location} textLength=${v.length}`,
+    );
+  } else if (v.kind === "probe-write") {
+    traceWarn(
+      `public-hygiene: BLOCKED publish probe-write location=${v.location} textLength=${v.length}`,
     );
   } else {
     trace(`public-hygiene: publish clean (${v.texts} text surface(s) checked)`);

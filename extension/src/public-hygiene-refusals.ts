@@ -27,6 +27,7 @@ import { publicDenylistPath } from "./public-denylist.ts";
 import type { GenericCategory } from "./public-denylist.ts";
 import { pushRemedy } from "./public-hygiene-push-source.ts";
 import type { ScanProblem } from "./public-hygiene-types.ts";
+import type { Decision } from "./public-hygiene-verdict.ts";
 
 /** The escape hatch, quoted verbatim in every refusal so it is discoverable. */
 export const HYGIENE_ESCAPE_HATCH = "PI_ENSEMBLE_PUBLIC_HYGIENE";
@@ -129,6 +130,30 @@ export function genericRefusal(location: string, category: GenericCategory): str
   ].join("\n");
 }
 
+/** A degenerate body that looks like a capability probe, not a real publish. */
+export function probeWriteRefusal(location: string): string {
+  return [
+    "Refused: this publish looks like a capability probe, not a real body.",
+    `The ${location} is one character repeated at least 8 times after trimming.`,
+    "stage the real body and retry, or stop and report.",
+    "If this is a real body, an operator can set PI_ENSEMBLE_PROBE_WRITE_GUARD=0; PI_ENSEMBLE_PUBLIC_HYGIENE=0 disables the whole hygiene guard.",
+  ].join("\n");
+}
+
+/** The decision for a degenerate probe body, before repository visibility is consulted. */
+export function probeWriteDecision(scan: { problems: ScanProblem[] }): Decision | undefined {
+  const problem = scan.problems.find((problem) => problem.probeWrite === true);
+  if (problem === undefined) return undefined;
+  return {
+    reason: probeWriteRefusal(problem.location),
+    verdict: {
+      kind: "probe-write",
+      location: problem.location,
+      length: problem.textLength ?? 0,
+    },
+  };
+}
+
 /** A publish whose text this guard could not read. */
 
 /** The denylist file is configured but unreadable, so the private check cannot run. */
@@ -155,6 +180,7 @@ export function refusalFor(
   // A problem that owns its refusal says so, and its own words are printed:
   // wrapping it would restore the subject it deliberately carries once and append
   // the remedy for a body file to a sentence about a git read.
+  if (problem?.probeWrite === true) return probeWriteRefusal(problem.location);
   if (problem?.selfRefusal === true) return problem.reason;
   if (problem) return unreadableRefusal(problem.location, problem.reason, pushVerb);
   if (hit) return denylistRefusal(hit);

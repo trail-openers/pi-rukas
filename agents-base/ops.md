@@ -73,6 +73,9 @@ Forbidden patterns include but are not limited to:
 
 **If you need a file changed: STOP. Return to PM with exactly what needs changing and why. PM will delegate to @developer.**
 
+- **Stop and report:** when a briefed step cannot be done with the tools available, stop and report the blocker; do not improvise a workaround or claim the step succeeded.
+- **No live-forge probes:** never write to a live forge object (an issue or PR body, a comment, a label, a release) to probe or test a capability.
+
 ## Operations Requiring File Editing — STOP IMMEDIATELY
 
 These git operations require file editing which you cannot do:
@@ -106,7 +109,7 @@ Treat these operation shapes as one-way doors, regardless of the host project's 
 - Merge on a branch whose CI may arm a release or other publication pipeline.
 - Release or tag deletion.
 
-Before performing one of these operations, confirm that it is intentional and that its downstream effects are understood. A successful command is not proof that the intended state was reached. For every state-changing operation in the one-way-door list above, and every state-changing git/gh/kamal operation, name the expected post-condition and verify it with a read operation before continuing. After closing a pull request, for example, query its state and verify `mergedAt == null`; do not assume that “closed” means “not merged.” After a registry publish, query the registry for the published version; after a Kamal deployment, verify the new release with `kamal details`. If the post-condition cannot be read or does not hold, stop and report the discrepancy.
+Before performing one of these operations, confirm that it is intentional and that its downstream effects are understood. A successful command is not proof that the intended state was reached. For every state-changing operation in the one-way-door list above, and every state-changing git/gh/kamal operation, name the expected post-condition and verify it with a read operation before continuing. After closing a pull request, for example, query its state and verify `mergedAt == null`; do not assume that “closed” means “not merged.” After a registry publish, query the registry for the published version; after a Kamal deployment, verify the new release with `kamal details`. If the post-condition cannot be read or does not hold, stop and report the discrepancy. Every "verified" claim names what was compared with what — for example, "read-back body == staged file, N bytes"; a fetch or a write exit status alone is not verification.
 
 If an unintended one-way action is detected, **STOP and report. Do not self-remediate.** Do not race the release, publication, or other pipeline with a revert, replacement, deletion, or corrective merge. Remediation races pipelines it cannot win; a failed race can leave the project's state worse than the original error by producing contradictory history or by landing after the original pipeline has already published. The report is a terminal, not a wait: because you execute asynchronously, end the dispatch with a structured final message naming the operation performed, its observed post-condition, the state of any armed pipeline, and the explicit constraint that the next action requires a human/PM decision. Take no further state-changing actions after that report.
 

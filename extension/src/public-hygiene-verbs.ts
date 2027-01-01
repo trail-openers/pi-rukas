@@ -14,7 +14,12 @@
 import { REUSED_MESSAGE_REASON, namesCommitMessageFlag } from "./public-hygiene-commit-flags.ts";
 import { COMMIT_FLAG_READERS } from "./public-hygiene-commit-message.ts";
 import { commitMessageReuse } from "./public-hygiene-commit-reuse.ts";
-import { apiFileOperand, readPublishFile } from "./public-hygiene-files.ts";
+import { probeWriteGuardEnabled } from "./public-hygiene-config.ts";
+import {
+  apiFileOperand,
+  readPublishFile,
+  recordProbeWriteProblem,
+} from "./public-hygiene-files.ts";
 import { GH_PUBLISH_FLAGS, ghFlagKey } from "./public-hygiene-gh-flags.ts";
 import {
   STDIN_TEXT_REASON,
@@ -131,6 +136,31 @@ function inputValue(v: string): string {
   return v.startsWith("@") ? v.slice(1) : v;
 }
 
+/** Whether a gh api field operand addresses the body, rather than another field. */
+function isBodyField(value: string): boolean {
+  const eq = value.indexOf("=");
+  return eq > 0 && value.slice(0, eq) === "body";
+}
+
+/** The body in a JSON --input document, or the raw input when it is not JSON. */
+function inputBody(text: string): unknown {
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (typeof parsed === "string") return parsed;
+    if (typeof parsed === "object" && parsed !== null && "body" in parsed)
+      return (parsed as { body?: unknown }).body;
+  } catch {
+    // A non-JSON input is still judged as raw text; the predicate is total.
+  }
+  return text;
+}
+
+/** Record only issue/PR bodies; titles, releases and commit messages are not probes. */
+function recordGhBody(scan: PublishScan, noun: string, location: string, text: string): void {
+  if ((noun === "issue" || noun === "pr") && location === "body")
+    recordProbeWriteProblem(scan.problems, location, text);
+}
+
 /** One argument's worth of a command word list, with quotes already removed. */
 export function scanGhPublish(argv: string[], cwd: string, scan: PublishScan): void {
   const noun = ghPublishNoun(argv);
@@ -178,8 +208,10 @@ export function scanGhPublish(argv: string[], cwd: string, scan: PublishScan): v
       const label = readFileFlags[fileFlag] ?? "body";
       const read = readPublishFile(v.value, cwd, label);
       if (read.problem) scan.problems.push(read.problem);
-      else if (read.text !== undefined)
+      else if (read.text !== undefined) {
         scan.texts.push({ location: label, text: read.text, generic: true });
+        recordGhBody(scan, noun, label, read.text);
+      }
       i += v.used;
       continue;
     }
@@ -204,7 +236,10 @@ export function scanGhPublish(argv: string[], cwd: string, scan: PublishScan): v
         // literal `-` is a stand-in for bytes this scan never sees. Pushing it as
         // text would let a stdin publish PASS on a one-character body.
         if (v.value === "-") scan.problems.push({ location, reason: STDIN_TEXT_REASON });
-        else scan.texts.push({ location, text: v.value, generic: true });
+        else {
+          scan.texts.push({ location, text: v.value, generic: true });
+          recordGhBody(scan, noun, location, v.value);
+        }
         i += v.used;
       }
     }
@@ -290,8 +325,10 @@ export function scanGhApi(argv: string[], cwd: string, scan: PublishScan): void 
         if (file !== undefined && (fieldFile || file !== v.value)) {
           const read = readPublishFile(file, cwd, "comment");
           if (read.problem) problems.push(read.problem);
-          else if (read.text !== undefined)
+          else if (read.text !== undefined) {
             texts.push({ location: "comment", text: read.text, generic: true });
+            if (isBodyField(v.value)) recordProbeWriteProblem(problems, "body", read.text);
+          }
         } else if (half === "-") {
           // `-F body=-` / `-Fbody=-`: gh reads the field's value from standard
           // input, so the literal `-` would be scanned as a one-character comment
@@ -301,6 +338,7 @@ export function scanGhApi(argv: string[], cwd: string, scan: PublishScan): void 
           // The literal that publishes: the value half, which is what `gh` sends
           // for a `key=value` field (`body=x` publishes `x`, not `body=x`).
           texts.push({ location: "comment", text: half, generic: true });
+          if (isBodyField(v.value)) recordProbeWriteProblem(problems, "body", half);
         }
         k += v.used;
       }
@@ -329,8 +367,11 @@ export function scanGhApi(argv: string[], cwd: string, scan: PublishScan): void 
         scan.textSurfaceNamed = true;
         const read = readPublishFile(inputValue(v.value), cwd, "body");
         if (read.problem) problems.push(read.problem);
-        else if (read.text !== undefined)
+        else if (read.text !== undefined) {
           texts.push({ location: "body", text: read.text, generic: true });
+          if (probeWriteGuardEnabled())
+            recordProbeWriteProblem(problems, "body", inputBody(read.text));
+        }
         k += v.used;
       }
       continue;
@@ -340,9 +381,14 @@ export function scanGhApi(argv: string[], cwd: string, scan: PublishScan): void 
   // gh api defaults to POST when it carries fields or an input body; an
   // explicit verb wins.
   const writes = method === undefined ? fields > 0 || inputs > 0 : API_WRITE_METHODS.has(method);
-  if (!writes || !API_PUBLIC_PATH.test(endpoint)) return;
+  const recognized = writes && API_PUBLIC_PATH.test(endpoint);
+  // A probe is refused even when the legacy public-path regex does not recognise
+  // the endpoint. With the switch off no probe problem exists, so this arm is
+  // byte-identical to the old early return.
+  const probe = writes && problems.some((problem) => problem.probeWrite === true);
+  if (!writes || (!recognized && !probe)) return;
   scan.publishes = true;
-  scan.publishKind ??= "comment";
+  scan.publishKind ??= recognized ? "comment" : "body";
   scan.texts.push(...texts);
   scan.problems.push(...problems);
 }
