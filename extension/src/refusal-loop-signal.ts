@@ -7,6 +7,11 @@
  */
 
 import type { ChildProcess } from "node:child_process";
+import { writeSync } from "node:fs";
+import {
+  isStdoutTakenOver,
+  writeRawStdout,
+} from "../node_modules/@earendil-works/pi-coding-agent/dist/core/output-guard.js";
 import type { RefusalLoopLogEntry } from "./refusal-loop-log.ts";
 import { redactSecrets } from "./secret-patterns.ts";
 import { attachNewlineLineReader } from "./stdout-line-split.ts";
@@ -28,10 +33,15 @@ export function refusalLoopSignalLine(entry: RefusalLoopLogEntry): string {
   return `${JSON.stringify({ type: REFUSAL_LOOP_SIGNAL_TYPE, entry: safeEntry(entry) })}\n`;
 }
 
-/** Publish a guard-produced refusal on the child's stdout event stream. */
+/** Publish a guard-produced refusal on the child's raw stdout protocol channel. */
 export function emitRefusalLoopSignal(entry: RefusalLoopLogEntry): void {
   try {
-    process.stdout.write(refusalLoopSignalLine(entry));
+    const line = refusalLoopSignalLine(entry);
+    // Pi's bundled RPC runtime has a separate output-guard module instance.
+    // If it took over stdout but this helper cannot see that state, writing
+    // fd 1 directly keeps the protocol event off the redirected stderr.
+    if (process.env.PI_CODING_AGENT === "true" && !isStdoutTakenOver()) writeSync(1, line);
+    else writeRawStdout(line);
   } catch (err) {
     traceWarn(`refusal-loop: could not publish refusal signal: ${String(err)}`);
   }
