@@ -67,7 +67,7 @@ async function verdict(c: Case): Promise<{ said: string | undefined; cmds: strin
     exec: async (cmd: string) => {
       cmds.push(cmd);
       const got = answer(cmd);
-      if (got === null) throw new Error("gh: HTTP 403");
+      if (got === null) throw Object.assign(new Error("gh"), { code: 1, stderr: "gh: HTTP 403" });
       return { stdout: JSON.stringify(got) };
     },
     now: () => clock,
@@ -96,8 +96,8 @@ for (const [name, c, why] of [
   ["a ruleset check never reported", { rules: [requires("scan")] }, /not reported: scan\)$/],
   ["a required workflow", { rules: [{ type: "workflows" }] }, /the rule workflows may want/],
   ["a rule never seen before", { rules: [{ type: "new_gate" }] }, /the rule new_gate may want/],
-  ["classic protection unreadable", { branch: null }, /BLOCKED \(the checks release\/1 requires/],
-  ["rulesets unreadable", { rules: null }, /BLOCKED \(the checks release\/1 requires could not/],
+  ["classic protection unreadable", { branch: null }, /^threw: the checks release\/1 requires could not/],
+  ["rulesets unreadable", { rules: null }, /^threw: the checks release\/1 requires could not/],
   ["no contexts in the answer", { branch: { protected: true } }, /could not be read\)$/],
   ["rules that are no list", { rules: { message: "?" } }, /could not be read\)$/],
   ["a full page of rules", { rules: Array(100).fill(APPROVAL) }, /could not be read\)$/],

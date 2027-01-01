@@ -6,6 +6,7 @@
  * half is here so `readForge` owns both forges' argv and row grading while `ci.ts` keeps the decision.
  */
 import { isFullCommitSha } from "../commit-sha.ts";
+import { ghAnswered, ghLastLine } from "../gh-failure.ts";
 import { ghJsonUnsupportedReason, isGhNoChecks } from "../gh-json-unsupported.ts";
 import { projectCommandEnv } from "../lean-project-env.ts";
 import { verifyHostEnv } from "../work-driver-verify-cmd.ts";
@@ -13,7 +14,7 @@ import type { CiDeps } from "./ci-deps.ts";
 import { RULES_PAGE, ghReads, ghRequiredReads } from "./ci-deps.ts";
 import { glRead, glRowGrade } from "./ci-forge-gl.ts";
 import type { GlForge } from "./ci-forge-gl.ts";
-import { CI_POLL_MS } from "./ci-poll.ts";
+import { CI_POLL_MS, READ_AGAIN_FOR_MS, READ_AGAIN_MS } from "./ci-poll.ts";
 import type { WorkConfig } from "./config.ts";
 import { MINUTE_MS, deadlineStopsSteps } from "./deadline.ts";
 import type { HandlerCtx } from "./engine.ts";
@@ -165,6 +166,16 @@ function namesOf(
     .map((r) => oneLine(String(r.name ?? "(unnamed)"), HANDBACK_NAME_CHARS));
 }
 
+/** A `gh` read that failed. The poll asks again unless the failure is itself an answer. */
+class GhReadError extends VerifyInfraError {
+  constructor(
+    why: string,
+    readonly cause: unknown,
+  ) {
+    super(why);
+  }
+}
+
 /** Run one CLI read, or throw — an unreadable forge is never a verdict. */
 async function cli(
   deps: CiDeps,
@@ -198,7 +209,8 @@ async function cli(
       const unsupported = await ghJsonUnsupportedReason(ran.err, cmd, (c) =>
         read(c).then((r) => String((r as { stdout?: unknown }).stdout ?? "")),
       );
-      throw new VerifyInfraError(`${why}: ${unsupported ?? "the command did not run"}`);
+      if (unsupported !== undefined) throw new VerifyInfraError(`${why}: ${unsupported}`);
+      throw new GhReadError(why, ran.err);
     }
     return String(e.stdout);
   }
@@ -279,7 +291,8 @@ interface RulesetRule {
  *
  * GitHub says BLOCKED for an approval nobody gave and for a required check that never reported, and a check
  * that never reported has no row to grade. So the required names are read and looked for: a name without a
- * row, a rule no row can answer for, and a read that did not answer are each a reason.
+ * row, a rule no row can answer for, and an answer that does not say are each a reason. A read that failed
+ * throws, as every other read of the poll does.
  */
 async function requiredCheckGap(
   deps: CiDeps,
@@ -297,6 +310,7 @@ async function requiredCheckGap(
     branch = json(await cli(deps, repoRoot, reads.branch, why), why) as typeof branch;
     rules = json(await cli(deps, repoRoot, reads.rules, why), why);
   } catch (err) {
+    if (err instanceof GhReadError) throw err;
     return (err as Error).message;
   }
   const required: unknown = branch?.protection?.required_status_checks?.contexts;
@@ -355,6 +369,10 @@ export const NO_CHECKS_REASON =
  *   - a DIRTY readiness is a verdict, not a wait: red, quoting the composition's detail, because the value
  *     that blocked the merge (`not_approved`, `need_rebase`, …) is the actionable part of the refusal.
  *
+ * A `gh` read that fails starts the whole poll again after {@link READ_AGAIN_MS}, so a head and rows from two
+ * moments are never graded together. It does so for {@link READ_AGAIN_FOR_MS} at most and inside both bounds
+ * above; then, or at once when the failure is an answer, the run hands back.
+ *
  * `undefined` says no check stands against the head, NOT that the forge would merge it: a GitHub `BLOCKED`
  * that {@link requiredCheckGap} explains by no check is about something a person gives, such as an approval.
  * `land` reads the forge again and merges on `CLEAN` alone.
@@ -371,8 +389,32 @@ export async function checksRedReason(
 ): Promise<string | undefined> {
   const start = deps.now();
   const waitMs = deps.waitTimeoutMs ?? ciMinutes * 60_000;
+  let failures = 0;
+  let failingSince = start;
+  /** Wait to ask again after a failed read, or throw when this was the last time. */
+  const askAgain = async (err: unknown): Promise<void> => {
+    if (!(err instanceof GhReadError)) throw err;
+    if (failures++ === 0) failingSince = deps.now();
+    const next = deps.now() + READ_AGAIN_MS;
+    if (
+      ghAnswered(err.cause) ||
+      next - failingSince > READ_AGAIN_FOR_MS ||
+      next - start > waitMs ||
+      deadlineStopsSteps(ctx.run.deadlineMs, ctx.now() + READ_AGAIN_MS, "ci")
+    )
+      throw new VerifyInfraError(
+        `${err.message}: asked ${failures === 1 ? "once" : `${String(failures)} times`}, gh last wrote: ${ghLastLine(err.cause)}`,
+      );
+    await deps.sleep(READ_AGAIN_MS);
+  };
   for (;;) {
-    const read = await readForge(deps, repoRoot, prNumber, gitlab, forge);
+    let read: ForgeRead;
+    try {
+      read = await readForge(deps, repoRoot, prNumber, gitlab, forge);
+    } catch (err) {
+      await askAgain(err);
+      continue;
+    }
     if (!gitlab && read.state !== "OPEN") return `the PR is ${String(read.state)}, not OPEN`;
     if (read.prHead === undefined || !isFullCommitSha(read.prHead))
       throw new VerifyInfraError(
@@ -423,6 +465,7 @@ export async function checksRedReason(
         throw new VerifyInfraError(
           `CI checks still pending after ${Math.round(waitMs / 60_000)} min: ${why}`,
         );
+      failures = 0;
       await deps.sleep(CI_POLL_MS);
       continue;
     }
@@ -430,9 +473,15 @@ export async function checksRedReason(
     // the repo's branch protection.
     if (read.mergeStateStatus === "CLEAN") return undefined;
     const blocked = !gitlab && read.mergeStateStatus === "BLOCKED";
-    const detail = blocked
-      ? await requiredCheckGap(deps, repoRoot, read.base, read.rows)
-      : read.detail;
+    let detail = read.detail;
+    if (blocked) {
+      try {
+        detail = await requiredCheckGap(deps, repoRoot, read.base, read.rows);
+      } catch (err) {
+        await askAgain(err);
+        continue;
+      }
+    }
     if (blocked && detail === undefined) return undefined;
     const word = read.mergeStateStatus === "" ? "unreadable" : read.mergeStateStatus;
     return `mergeStateStatus is ${word}${detail ? ` (${detail})` : ""}`;

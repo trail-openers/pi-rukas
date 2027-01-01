@@ -4455,6 +4455,18 @@ The channel: the driver creates a private `0700` temp dir per verify call and pa
 
 The variable is a driver-internal process contract, not operator configuration — deliberately **not** a `PI_ENSEMBLE_*` name and not in `HEADLESS_INPUTS`. There is no supported way to set it by hand, and a relative value is refused with a warning rather than written into the checkout under test.
 
+### Symptom: `work` (lean, also `work-lean`) hands back with `handler error at ci: could not read the PR …: asked 9 times`
+
+**Symptom:** a `work-lean` run ends `handed-back` (exit 10) at `ci`, and the reason ends with `gh last wrote: …`.
+The PR is open and its checks may all be green.
+
+**Cause:** `gh` could not read GitHub for two minutes, or for what the run had left. `asked once` means that
+GitHub or `gh` refused, for instance the login, and the same call would be refused again. The reason quotes
+the last line that `gh` wrote.
+
+**Fix:** for a refusal, mend what the line names. Otherwise wait until GitHub answers. Then read the checks on
+the PR and merge it yourself. Starting the same issue again replays this ending.
+
 ### Symptom: `work` (lean, also `work-lean`) hands back with `land refused: the review …` and a draft PR
 
 **Symptom:** a `work-lean` run with `autoMerge: true` and green CI ends `handed-back` (exit 10), and the
