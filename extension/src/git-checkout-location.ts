@@ -6,10 +6,11 @@
  *
  * The directory and git questions are the same ones used by
  * `git-config-target.ts`: `targetDirectory` applies every `-C` and git-dir
- * override, and `askToplevel` asks git with the same ceiling. A named git-dir
- * is mapped to its worktree through `rev-parse --git-dir`, rather than treating
- * the admin directory's parent as a worktree (linked worktrees keep theirs
- * below the main `.git` directory).
+ * override. These questions omit the discovery ceiling because the process may
+ * be in a nested directory, where a ceiling at its parent would hide the
+ * checkout root. A named git-dir is mapped to its worktree through
+ * `rev-parse --git-dir`, rather than treating the admin directory's parent as a
+ * worktree (linked worktrees keep theirs below the main `.git` directory).
  */
 
 import path from "node:path";
@@ -20,7 +21,6 @@ import {
   askToplevel,
   namedAskEnv,
   real,
-  targetAskEnv,
   targetDirectory,
 } from "./git-config-target.ts";
 import type { GitCallFound } from "./git-config-write-classify.ts";
@@ -55,7 +55,7 @@ async function worktrees(ask: GitAsk, dir: string): Promise<WorktreeRecord[] | u
     const result = await ask("git", {
       argv: ["worktree", "list", "--porcelain"],
       cwd: dir,
-      env: targetAskEnv(dir),
+      env: namedAskEnv(),
       timeout: GIT_TARGET_TIMEOUT_MS,
       maxBuffer: 1024 * 1024,
     });
@@ -155,7 +155,7 @@ export async function resolveCheckoutLocation(
     return { answer: "outside", toplevel: path.dirname(admin), branches, worktrees: records };
   }
 
-  const asked = await askToplevel(ask, target, false);
+  const asked = await askToplevel(ask, target, false, namedAskEnv());
   if (asked.toplevel === undefined) {
     return unresolved(asked.why ?? "git named no repository");
   }

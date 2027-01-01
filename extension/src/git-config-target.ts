@@ -169,10 +169,10 @@ export function processCheckoutContext(
   cwd: string = process.cwd(),
 ): GuardContext & { ready(): Promise<void> } {
   let known: string | undefined;
-  // The protected checkout is DISCOVERED from the process's own directory, so it is
-  // asked with the ceiling question (`--show-toplevel`), the same one a bare cwd's
-  // target is asked with.
-  const settled = askToplevel(ask, cwd, false).then((r) => {
+  // The protected checkout is DISCOVERED from the process's own directory. Ask
+  // without a ceiling: the process may be in a nested directory, where a ceiling
+  // at its parent would hide the checkout root from git.
+  const settled = askToplevel(ask, cwd, false, {}).then((r) => {
     known = r.toplevel ?? "";
   });
   return {
@@ -364,6 +364,8 @@ export async function askToplevel(
    * ceiling, which is the one arm the issue requires to be allowed.
    */
   named: boolean,
+  /** Override the discovery environment; the root-checkout resolver uses no ceiling. */
+  environment?: NodeJS.ProcessEnv,
 ): Promise<{ toplevel?: string; why?: string }> {
   // The two questions, and what each one's answer has to be turned into.
   // A discovered toplevel is the working-tree root; a named `--git-dir` is the
@@ -373,7 +375,7 @@ export async function askToplevel(
     const { stdout } = await ask("git", {
       argv,
       cwd: dir,
-      env: named ? namedAskEnv() : targetAskEnv(dir),
+      env: environment ?? (named ? namedAskEnv() : targetAskEnv(dir)),
       timeout: GIT_TARGET_TIMEOUT_MS,
       maxBuffer: 1024 * 1024,
     });

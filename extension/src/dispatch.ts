@@ -10,7 +10,7 @@ import {
   parseMaxMinutes,
   parseMaxTurns,
 } from "./dispatch-budget-params.ts";
-import { type RetryNotice, withProviderBackoff } from "./dispatch-retry.ts";
+import { traceRetry, withProviderBackoff } from "./dispatch-retry.ts";
 import { assertDispatchRootCwd } from "./dispatch-root-guard.ts";
 import { type SteerSource, steerChild } from "./dispatch-steer.ts";
 import { excludeToolsFor } from "./role-tools.ts";
@@ -19,7 +19,6 @@ import { currentSessionRepoRoot } from "./session-repo-root.ts";
 import type { OnSlowCallback } from "./slow-notice.ts";
 import { transcriptPathFor } from "./spawn-support.ts";
 import { makeRunId, spawnSpecialist } from "./spawn.ts";
-import { trace } from "./trace.ts";
 import type { DispatchResult, DispatchSpec, WriteFenceOpt } from "./types.ts";
 import { liveCycleIssues, liveCycleOwning } from "./work-driver-registry.ts";
 
@@ -485,17 +484,4 @@ export function registerDispatchTools(pi: ExtensionAPI) {
       };
     },
   });
-}
-
-/**
- * Say out loud that we are waiting rather than failing.
- *
- * Silence here would reproduce the original confusion in a new shape: a child
- * that appears to hang for a minute reads as a stall unless the reason is
- * visible.
- */
-function traceRetry(label: string, n: RetryNotice): void {
-  trace(
-    `dispatch: ${label} hit ${n.cause}; waiting ${Math.round(n.waitMs / 1000)}s before attempt ${n.attempt + 1} (the provider asked for it)`,
-  );
 }

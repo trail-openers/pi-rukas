@@ -26,6 +26,7 @@
  * of a provider that is willing.
  */
 
+import { trace } from "./trace.ts";
 import type { DispatchResult } from "./types.ts";
 import {
   classifyFailureCause,
@@ -126,4 +127,17 @@ export function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> 
     }
     signal?.addEventListener("abort", done, { once: true });
   });
+}
+
+/**
+ * Say out loud that we are waiting rather than failing.
+ *
+ * Silence here would reproduce the original confusion in a new shape: a child
+ * that appears to hang for a minute reads as a stall unless the reason is
+ * visible.
+ */
+export function traceRetry(label: string, n: RetryNotice): void {
+  trace(
+    `dispatch: ${label} hit ${n.cause}; waiting ${Math.round(n.waitMs / 1000)}s before attempt ${n.attempt + 1} (the provider asked for it)`,
+  );
 }

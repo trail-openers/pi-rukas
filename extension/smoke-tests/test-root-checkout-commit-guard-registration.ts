@@ -3,6 +3,7 @@
 
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import path from "node:path";
 import { assert, exit } from "./lib/assert-rig.ts";
 import {
   buildGitConfigFixture,
@@ -92,8 +93,14 @@ for (const role of [
 }
 
 {
-  const child = readFileSync("extension/src/subagent-guard-guards.ts", "utf8");
-  const parent = readFileSync("extension/src/parent-guards.ts", "utf8");
+  const child = readFileSync(
+    path.join(import.meta.dirname, "..", "src", "subagent-guard-guards.ts"),
+    "utf8",
+  );
+  const parent = readFileSync(
+    path.join(import.meta.dirname, "..", "src", "parent-guards.ts"),
+    "utf8",
+  );
   assert(child.includes("registerRootCheckoutCommitGuard(pi)"), "shared child block registers the guard");
   assert(
     /registerRootCheckoutCommitGuard\(pi(?:,\s*opts)?\)/.test(parent),
