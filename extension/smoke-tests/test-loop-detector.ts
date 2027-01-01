@@ -238,7 +238,8 @@ const STEER_BASH_5 =
   );
 }
 
-/* (f) ops role: no observer */
+/* (f) ops role: legacy loop caps stay exempt; refusal-loop is a separate monitor. */
+// The refusal-loop monitor is armed separately by armCapSession; see test-refusal-loop.ts.
 {
   const steers: string[] = [];
   const s = createCapSession({
@@ -253,11 +254,11 @@ const STEER_BASH_5 =
     capKillGraceMs: 0,
     childExited: () => false,
   });
-  assert(s.loopObserver === undefined, "F1(f): ops gets NO loop observer");
+  assert(s.loopObserver === undefined, "F1(f): ops keeps NO legacy loop observer");
   for (let t = 0; t < 20; t++) s.loopObserver?.([bash("git log --oneline -5")], t);
   eq(steers, [], "F1(f): 223-grep shape on ops → no steer");
-  assert(!s.loopKilled(), "F1(f): ops never loop-killed");
-  assert(s.loopEvidence() === undefined, "F1(f): no loop evidence recorded");
+  assert(!s.loopKilled(), "F1(f): ops legacy loop kill stays disabled");
+  assert(s.loopEvidence() === undefined, "F1(f): no legacy loop evidence recorded");
   assert(s.killCause() === undefined, "F1(f): killCause stays undefined");
 }
 

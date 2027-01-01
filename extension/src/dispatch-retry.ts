@@ -54,7 +54,9 @@ export function retryDecision(result: DispatchResult): {
   waitMs: number;
   cause: string;
 } {
-  if (result.ok) return { retry: false, waitMs: 0, cause: "success" };
+  if (result.ok && result.killCause === undefined) {
+    return { retry: false, waitMs: 0, cause: "success" };
+  }
   const cls = classifyFailureCause({
     kind: result.errorStop ? "dispatch-failed-provider" : "dispatch-failed",
     killCause: result.killCause,

@@ -32,6 +32,7 @@ import {
   isCarried,
   isSeverityCap,
 } from "./lens-review-types.ts";
+import { clipRefusalCommand } from "./refusal-loop-detector.ts";
 
 /**
  * #878 — the suffix that names WHY a blocked lens was stopped, read from
@@ -47,6 +48,12 @@ function killCauseSuffix(r: LensRunResult): string {
   if (cause === "loop") {
     const evidence = r.loopEvidence ? ` — ${r.loopEvidence.tool} ×${r.loopEvidence.count}` : "";
     return ` (killed: loop${evidence}; not retried: self-inflicted cap, #543)`;
+  }
+  if (cause === "refusal-loop") {
+    const evidence = r.loopEvidence
+      ? ` — ${clipRefusalCommand(r.loopEvidence.command || r.loopEvidence.fingerprint || r.loopEvidence.tool)}`
+      : "";
+    return ` (killed: refusal-loop${evidence}; not retried: self-inflicted cap)`;
   }
   if (cause === "token-budget") {
     const evidence = r.tokenBudget ? ` — ${r.tokenBudget.used}/${r.tokenBudget.budget} tokens` : "";
@@ -197,9 +204,9 @@ export function renderSummary(s: LensReviewSummary, maxLensAttempts: number): st
   // stopped by a self-inflicted dispatch cap (loop / token-budget), by a
   // mix of causes, or by none of those (plain failure — byte-identical to
   // pre-#878, so the #327 test keeps passing unchanged).
-  const capKilledCauses = new Set<"loop" | "token-budget">(["loop", "token-budget"]);
+  const capKilledCauses = new Set<string>(["loop", "refusal-loop", "token-budget"]);
   const capKilledCount = blockedLenses.filter((r) =>
-    r.killCause ? capKilledCauses.has(r.killCause as "loop" | "token-budget") : false,
+    r.killCause ? capKilledCauses.has(r.killCause) : false,
   ).length;
   // #1564 — a lens ended at its run bound was never retried either.
   const boundCount = blockedLenses.filter((r) => r.killCause === "child-bound").length;

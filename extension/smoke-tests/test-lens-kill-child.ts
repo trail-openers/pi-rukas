@@ -241,6 +241,32 @@ const childLens = { name: "SECURITY", skill: "code-review-security", precedence:
   eq(r.killCause, "loop", "killCause threaded for the cap-kill suffix");
 }
 
+// (1d-refusal) A refusal-loop stop is not a successful lens, even with stale ok/prose.
+{
+  spawnResponder = () => ({
+    role: "code-review-specialist",
+    ok: true,
+    text: "Task complete",
+    toolUses: [],
+    ms: 1000,
+    exitCode: 0,
+    killCause: "refusal-loop" as const,
+    loopEvidence: { tool: "bash", count: 5, kind: "refusal" as const, command: "gh pr merge 5 --squash" },
+  });
+  const r = await runLensChild({
+    lens: childLens,
+    runId: "run-966",
+    skillsDir: childFixture.dir,
+    context: "",
+    roster: [],
+    opts: { diff: "d" },
+    bumpBatch: () => {},
+  });
+  assert(r.ok === false, "refusal-loop cannot be returned as a successful lens");
+  assert(r.blocked === true, "refusal-loop prose does not clear the lens");
+  eq(r.killCause, "refusal-loop", "refusal-loop cause survives the lens result");
+}
+
 // (1e) Failed child, empty text → blocked
 {
   spawnResponder = () => ({

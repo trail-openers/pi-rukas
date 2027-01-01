@@ -78,7 +78,6 @@ import { trace, traceWarn } from "./trace.ts";
 import type { DispatchResult, DispatchSpec } from "./types.ts";
 
 export { buildChildArgs, buildCwdHint, makeRunId };
-
 /**
  * Spawn one specialist child, bounded by the global spawn semaphore.
  *
@@ -284,6 +283,7 @@ async function spawnSpecialistInner(
   });
   const caps = armCapSession(child, flags, {
     role: spec.role,
+    childTmp: tmpDir,
     onSteer: opts.onSteer,
     runningState,
     boundArmed: boundArmedState.armed,

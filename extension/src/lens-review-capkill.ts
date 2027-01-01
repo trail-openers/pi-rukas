@@ -15,11 +15,13 @@ export function capKillSummary(
   lensResults: LensRunResult[],
 ): Pick<LensReviewSummary, "capKill" | "capKillEvidence"> {
   const capKillLens = lensResults.find(
-    (r) => r.killCause === "loop" || r.killCause === "token-budget",
+    (r) =>
+      r.killCause === "loop" || r.killCause === "refusal-loop" || r.killCause === "token-budget",
   );
   const capKill = capKillLens?.killCause;
   const capKillEvidence =
-    capKillLens?.killCause === "loop" && capKillLens.loopEvidence
+    (capKillLens?.killCause === "loop" || capKillLens?.killCause === "refusal-loop") &&
+    capKillLens.loopEvidence
       ? capKillLens.loopEvidence
       : capKillLens?.killCause === "token-budget" && capKillLens.tokenBudget
         ? capKillLens.tokenBudget

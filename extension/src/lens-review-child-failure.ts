@@ -89,6 +89,7 @@ function retryClause(attempts: number): string {
 function selfInflictedCap(killCause: DispatchResult["killCause"]): boolean {
   return (
     killCause === "loop" ||
+    killCause === "refusal-loop" ||
     killCause === "token-budget" ||
     // #1827 — `review-skill-reread` belongs HERE, not with the timeout / abort
     // kills: it fires only in a child that was actively working (it opened its
@@ -114,10 +115,16 @@ export function failedLensRow(input: LensFailureInput): LensRunResult {
   const { lens, result, attempts, findings, startMs, boundMs, lastError } = input;
   const summary = result?.text?.trim() || undefined;
   const capKill = selfInflictedCap(result?.killCause);
+  const refusalLoop = result?.killCause === "refusal-loop";
   // #966 — one source for the placeholder: NO_TEXT_PLACEHOLDER
   // (lens-review-incomplete.ts, where `collapseEvents` declares it).
+  // A refusal-loop child was stopped by the harness, so its prose is not
+  // evidence that it reviewed the diff; only actual findings can clear it.
   const textIsReviewOutput =
-    !!summary && summary !== NO_TEXT_PLACEHOLDER && (result?.thinkingOnly === true || capKill);
+    !!summary &&
+    summary !== NO_TEXT_PLACEHOLDER &&
+    !refusalLoop &&
+    (result?.thinkingOnly === true || capKill);
   // #1564 — a lens ended at its run bound never gave a verdict: its lane is not
   // reviewed (blocked → REVIEW_INCOMPLETE) even when it reported some findings
   // first, which are kept.
@@ -201,7 +208,8 @@ export function failedLensRow(input: LensFailureInput): LensRunResult {
     ...(showsEvidence && result ? { model: result.model } : {}),
     ...(showsEvidence && result?.transcriptPath ? { transcriptPath: result.transcriptPath } : {}),
     ...(result?.killCause ? { killCause: result.killCause } : {}),
-    ...(result?.killCause === "loop" && result.loopEvidence
+    ...((result?.killCause === "loop" || result?.killCause === "refusal-loop") &&
+    result.loopEvidence
       ? { loopEvidence: result.loopEvidence }
       : {}),
     ...(result?.killCause === "token-budget" && result.tokenBudget

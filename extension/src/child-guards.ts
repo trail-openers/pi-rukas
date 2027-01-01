@@ -46,6 +46,7 @@ import { enableChildCodemode } from "./child-codemode.ts";
 import { enableChildForgeRead, registerChildForgeReadTool } from "./child-forge-read-activation.ts";
 import { SRC_DIR } from "./extension-dir.ts";
 import { registerProviderEnvOverrides } from "./provider-env.ts";
+import { recordGuardRefusal } from "./refusal-loop-guard.ts";
 import { registerModeIndependentGuards } from "./subagent-guard-guards.ts";
 import { trace } from "./trace.ts";
 import { registerDeletionGuard } from "./write-fence-deletion.ts";
@@ -207,15 +208,19 @@ export function failClosedPi(pi: ExtensionAPI): ExtensionAPI {
         const original = handler as (e: unknown, c: unknown) => unknown;
         const wrappedHandler = async (e: unknown, c: unknown) => {
           try {
-            return await original(e, c);
+            const result = await original(e, c);
+            recordGuardRefusal(pi, e, result);
+            return result;
           } catch (err) {
             trace(
               `child-guards: tool_call guard threw — fail-closed refusal: ${(err as Error).message}`,
             );
-            return {
+            const refusal = {
               block: true,
               reason: `pi-rukas guard error — command refused (fail-closed): ${(err as Error).message}`,
             };
+            recordGuardRefusal(pi, e, refusal);
+            return refusal;
           }
         };
         (pi.on as (ev: string, h: unknown) => void).call(pi, event, wrappedHandler);

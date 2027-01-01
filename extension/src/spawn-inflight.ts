@@ -271,6 +271,7 @@ export function createStdoutLineHandler(opts: {
     // closes). Runs on the SAME hot path where lastActivityAt resets, so the
     // watchdog's poll below sees the current set at every tick.
     inFlightTools.observe(parsed);
+    caps.refusalLoopPoll?.();
     // #1567 — record progress (child-progress.ts); the poll's no-progress arm reads it.
     childProgress.observe(parsed);
     // #1827 — count this child's reads of its OWN skill file. Observation only

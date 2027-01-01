@@ -78,6 +78,8 @@ export type SteerSource =
   | "deck-ui"
   /** #772 — the success-keyed repetition counter's report-demanding steer. */
   | "driver-success-keyed"
+  /** A guard refused the same call repeatedly; the parent is ending the run. */
+  | "driver-refusal-loop"
   /** #799 — the slow-run watch's automatic steer (one per threshold
    * crossing; notice + steer, never a kill). */
   | "driver-slow-notice"

@@ -158,6 +158,7 @@ function seamLabelFor(
     case "self-killed:tool-inactivity":
     case "self-killed:abort":
     case "self-killed:loop":
+    case "self-killed:refusal-loop":
     case "self-killed:token-budget":
     case "self-killed:plan-timeout":
     case "self-killed:child-bound":
@@ -313,6 +314,9 @@ export function classifyFailureCause(tail: FailureTail): FailureClass {
   // by a retry. shouldRetry FALSE, maxRetries 0.
   if (tail.killCause === "loop") {
     return { cause: "self-killed:loop", shouldRetry: false, maxRetries: 0 };
+  }
+  if (tail.killCause === "refusal-loop") {
+    return { cause: "self-killed:refusal-loop", shouldRetry: false, maxRetries: 0 };
   }
   if (tail.killCause === "token-budget") {
     return { cause: "self-killed:token-budget", shouldRetry: false, maxRetries: 0 };

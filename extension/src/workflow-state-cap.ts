@@ -29,6 +29,8 @@ export type CapEvidence =
       count: number;
       /** Normalised args fingerprint. */
       fingerprint?: string;
+      /** Guard-refused command, when the cap is refusal-loop. */
+      command?: string;
       /** First/last turn of the streak. */
       turnRange?: [number, number];
     }
