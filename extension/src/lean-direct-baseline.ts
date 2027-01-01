@@ -55,23 +55,14 @@ export function directBaselineExcuse(opts: {
   /** The confirmed head run's exit status, compared with the base probe's. */
   headExitCode?: number;
   headStream: string;
+  /** Every observed head run's own stream. Each run must match the base independently: a
+   *  residue-only first red must not disappear when the confirming run prints a failure. */
+  headStreams?: readonly string[];
   baseStream: string | undefined;
   headRoot: string;
   repoRoot: string;
   issue: number;
 }): DirectBaselineExcuse {
-  const excuse = baselineExcuse({
-    tierName: opts.tierName,
-    cmd: opts.cmd,
-    baseSha: opts.baseSha,
-    probe: opts.probe,
-    headStream: opts.headStream,
-    baseStream: opts.baseStream,
-    headRoot: opts.headRoot,
-    probeRoot: baselineProbeWorktreePath(opts.repoRoot, opts.issue),
-    includeUnclassified: true,
-  });
-  if (excuse.kind === "refused") return { kind: "refused", why: excuse.why };
   // The same failures must end the same way; identical text with different statuses is not an excuse.
   const headExitCodes = opts.headExitCodes ?? [opts.headExitCode];
   if (
@@ -83,9 +74,32 @@ export function directBaselineExcuse(opts: {
       kind: "refused",
       why: `the base exited ${String(opts.probe.exitCode ?? "unknown")} and the head runs exited ${headExitCodes.map((code) => String(code ?? "unknown")).join(", ")}`,
     };
+  const headStreams = opts.headStreams ?? [opts.headStream];
+  if (headStreams.length === 0)
+    return { kind: "refused", why: "the head runs printed no stream to compare" };
+  const excuses = [];
+  for (const [index, headStream] of headStreams.entries()) {
+    const excuse = baselineExcuse({
+      tierName: opts.tierName,
+      cmd: opts.cmd,
+      baseSha: opts.baseSha,
+      probe: opts.probe,
+      headStream,
+      baseStream: opts.baseStream,
+      headRoot: opts.headRoot,
+      probeRoot: baselineProbeWorktreePath(opts.repoRoot, opts.issue),
+      includeUnclassified: true,
+    });
+    if (excuse.kind === "refused")
+      return {
+        kind: "refused",
+        why: headStreams.length === 1 ? excuse.why : `head run ${index + 1}: ${excuse.why}`,
+      };
+    excuses.push(excuse);
+  }
   // Deduplicate complete lines before any presentation decision: distinct failures must never fold
   // onto one name, and this record is complete rather than a capped CI-style excerpt.
-  const names = [...new Set(excuse.failed)];
+  const names = [...new Set(excuses.flatMap((excuse) => excuse.failed))];
   const record: PreexistingTierRecord = {
     cmd: opts.cmd,
     names,

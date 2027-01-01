@@ -403,9 +403,8 @@ export async function directVerifyOutcome(
         baseSha: ctx.run.baseSha,
         probe,
         headExitCodes: [one.exitCode, tierExitCode(rerun.ran)],
-        headStream: [one.stream, tierOutputStream(rerun.ran)]
-          .filter((s): s is string => s !== undefined && s !== "")
-          .join("\n"),
+        headStream: tierOutputStream(rerun.ran),
+        headStreams: [one.stream ?? "", tierOutputStream(rerun.ran)],
         baseStream: probe.stream,
         headRoot: wt,
         repoRoot,
