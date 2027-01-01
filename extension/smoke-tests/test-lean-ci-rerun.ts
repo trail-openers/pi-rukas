@@ -144,7 +144,7 @@ for (const away of ["list", "rerun"] as const) {
 }
 {
   const r = await poll({ attempts: ["skipping"] });
-  assert(r.said === RED && r.lists.length === 0, `a skipped check is not run again (${r.said})`);
+  assert(r.said === `skipped ${RED}` && r.lists.length === 0, `a skipped check is not run again (${r.said})`);
 }
 {
   const short = await poll({ attempts: ["fail", "pass"], minutes: 1 });

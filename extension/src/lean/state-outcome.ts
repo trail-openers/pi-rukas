@@ -154,6 +154,7 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   // run never made.
   red: "ci",
   ciNotRun: "ci",
+  ciFailed: "ci",
   // The full tier `ci` excused over the base commit: it licenses a GREEN over a tier that exited non-zero, so
   // only the step that ran that tier may carry the record.
   preexistingFailures: "ci",
@@ -252,6 +253,8 @@ export function outcomeProblem(oc: Record<string, unknown>, state?: LeanState): 
     return "outcome personMerges must be true or absent";
   if (oc.ciNotRun !== undefined && (oc.ciNotRun !== true || oc.kind !== "red"))
     return "outcome ciNotRun must be true only on a red ci outcome";
+  if (oc.ciFailed !== undefined && (oc.ciFailed !== true || oc.kind !== "red"))
+    return "outcome ciFailed must be true only on a red ci outcome";
   // `channel` is one of the two the contract publishes or nothing: a hand-edited `"hostt"`
   // would read as a forge post and drop the body the host was owed.
   if (oc.channel !== undefined && !HANDOFF_CHANNELS.some((channel) => channel === oc.channel))
@@ -333,6 +336,7 @@ export function buildOutcome(oc: Record<string, unknown>, state?: LeanState): Ou
     ...(typeof oc.draft === "boolean" ? { draft: oc.draft } : {}),
     ...(oc.personMerges === true ? { personMerges: true } : {}),
     ...(oc.ciNotRun === true ? { ciNotRun: true } : {}),
+    ...(oc.ciFailed === true ? { ciFailed: true } : {}),
     ...(typeof oc.posted === "boolean" ? { posted: oc.posted } : {}),
     // Rebuilt beside `posted`, because the two are ONE fact — who owns the channel, and did
     // anything reach them. Dropping `channel` would read as a forge post the forge refused.

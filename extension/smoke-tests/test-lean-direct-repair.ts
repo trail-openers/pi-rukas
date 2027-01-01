@@ -32,60 +32,20 @@ import {
 } from "../src/lean/state.ts";
 import { writeCloneMainlineRef } from "./lib/git-test-env.ts";
 import { put } from "./lib/lean-build-fixture.ts";
+import {
+  A,
+  B,
+  SWITCH,
+  certificate,
+  directStep,
+  publishStep,
+  repairRepo,
+  reviewStep,
+  routingRun,
+  row,
+  spec,
+} from "./lib/lean-repair-fixture.ts";
 import { git, result, stepGitEnv } from "./lib/lean-review-fixtures.ts";
-
-const SWITCH = "PI_ENSEMBLE_LEAN_DIRECT_LAND";
-const A = "a".repeat(40);
-const B = "b".repeat(40);
-const row: ProofBlocking = {
-  severity: "HIGH",
-  claim: "the helper is wrong",
-  check: "proof/check.sh",
-  command: "sh proof/check.sh",
-  checkText: "echo AssertionError: wrong",
-};
-const certificate = (causes: string[]): Outcome =>
-  ({
-    kind: "done",
-    directCertificate: { causes },
-    ...(causes.join() === "finding-remaining" ? { proofBlocking: [row] } : {}),
-  }) as unknown as Outcome;
-const directStep = (head = A, key = "7:direct:0"): Step => ({
-  key,
-  state: "direct",
-  startedAt: 1,
-  outcome: {
-    kind: "delivered",
-    directHead: head,
-    directVerify: { verdict: "green", verifiedHead: head, reason: "green" },
-    ticketReview: { rounds: 1, complete: true, left: [] },
-  },
-});
-const publishStep = (head = A, key = "7:publish:0"): Step => ({
-  key,
-  state: "publish",
-  startedAt: 2,
-  outcome: { kind: "ok", publishedHead: head },
-});
-const reviewStep = (outcome: Outcome, key = "7:review:0"): Step => ({
-  key,
-  state: "review",
-  startedAt: 3,
-  outcome,
-});
-const routingRun = (steps: Step[], attempts = 1): LeanRun => {
-  const run = createRun({
-    issue: 7,
-    version: "test",
-    models: {},
-    baseSha: A,
-    branch: "lean/issue-7",
-  });
-  run.state = "review";
-  run.counters.buildAttempts = attempts;
-  run.steps = steps;
-  return run;
-};
 
 process.env[SWITCH] = "1";
 {
@@ -163,12 +123,6 @@ process.env[SWITCH] = "1";
   }
 }
 
-const spec: PiSpec = {
-  problem: "make the helper work",
-  size: "S",
-  criteria: [{ id: "AC1", text: "the helper works", verify: "test" }],
-};
-
 {
   const rows = proofBlockingRows(
     [
@@ -221,68 +175,6 @@ const spec: PiSpec = {
   assert(!isRepairable(["gate-red", "roster-land-rule"]));
   assert(!isRepairable(["finding-remaining", "review-incomplete"]));
   console.log("✓ the repair brief redacts claims, clips checks and fences evidence");
-}
-
-function repairRepo() {
-  const repoRoot = mkdtempSync(path.join(tmpdir(), "lean-repair-git-"));
-  git(repoRoot, "init", "-q", "-b", "main");
-  put(repoRoot, "src.ts", "export const value = 1;\n");
-  git(repoRoot, "add", "-A");
-  git(repoRoot, "commit", "-q", "-m", "base");
-  const baseSha = git(repoRoot, "rev-parse", "HEAD");
-  const wt = path.join(repoRoot, ".worktrees", "lean-7");
-  git(repoRoot, "worktree", "add", "-q", "-B", "lean/issue-7", wt, baseSha);
-  put(wt, "src.ts", "export const value = 2;\n");
-  git(wt, "add", "-A");
-  git(wt, "commit", "-q", "-m", "delivered");
-  const delivered = git(wt, "rev-parse", "HEAD");
-  const direct = directStep(delivered);
-  const review = reviewStep(certificate(["finding-remaining"]));
-  const current: Step = { key: "7:direct:1", state: "direct", startedAt: 4 };
-  const run = createRun({
-    issue: 7,
-    version: "test",
-    models: {},
-    baseSha,
-    branch: "lean/issue-7",
-  });
-  run.state = "direct";
-  run.counters.buildAttempts = 2;
-  run.steps = [direct, review, current];
-  const ctx: HandlerCtx = {
-    repoRoot,
-    issue: 7,
-    run,
-    steps: run.steps,
-    stepKey: current.key,
-    now: () => 1,
-  };
-  const exec: DirectStepDeps["exec"] = (cmd, opts) =>
-    execp(cmd, { ...(opts ?? {}), env: { ...stepGitEnv(), ...(opts?.env ?? {}) } });
-  const config = {
-    ...defaultConfig(),
-    verify: { fast: "true", full: "true", test: "true" },
-  };
-  const deps: DirectStepDeps = {
-    exec,
-    ensureTree: async () => {
-      throw new Error("repair must not provision or reset the base");
-    },
-    configure: async () => ({
-      buildRow: {},
-      verify: config.verify,
-    }),
-    arm: () => ({ opts: {}, fired: () => undefined }),
-    buildAttempts: 2,
-    maxBuildAttempts: MAX_BUILD_ATTEMPTS,
-    verifyDeps: {
-      exec,
-      loadConfig: async () => config,
-      fetchIssueBody: async () => "",
-    },
-    dispatch: async () => result({ role: "developer", text: "done" }),
-  };
-  return { repoRoot, wt, delivered, ctx, deps, direct, review };
 }
 
 {

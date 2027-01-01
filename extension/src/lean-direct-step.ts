@@ -104,6 +104,8 @@ export interface DirectStepDeps {
   issueBody?: string;
   /** The direct gate's deps; production is `directVerifyDeps()`. */
   verifyDeps?: ReturnType<typeof directVerifyDeps>;
+  /** What CI says against a pushed head (`lean-direct-ci-failure.ts`), for a repair's brief. */
+  ciFailure?: (head: string) => Promise<string>;
   /** One whole-change review round; older deps omit it and keep the old behaviour. */
   review?: import("./lean-ticket-review.ts").TicketReviewDeliveredOptions["review"];
 }

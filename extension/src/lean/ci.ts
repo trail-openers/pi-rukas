@@ -19,7 +19,7 @@
  * only when the base commit printed every failure line the head printed
  * (`ci-excuse.ts`), and the green records the excuse.
  *
- * A red is a verdict and the machine routes it (one fix round, then handback). A
+ * A red is a verdict and the machine routes it (a repair while one is left, then handback). A
  * throw is infrastructure — an unreadable `gh`, a killed or un-startable tier, checks
  * that never finished inside the wait's bound, a worktree that is no longer the tree
  * the gate certified — which the engine turns into handed-back rather than a build
@@ -39,7 +39,13 @@ import type { CiDeps } from "./ci-deps.ts";
 import { CI_FULL_TIER, fullTierExcuse } from "./ci-excuse.ts";
 import type { GlForge } from "./ci-forge-gl.ts";
 import { ciTierBudgetMs } from "./ci-tier-budget.ts";
-import { NO_CHECKS_REASON, checksRedReason, ciConfig, tierFailure } from "./ci-tier.ts";
+import {
+  CHECKS_FAILED,
+  NO_CHECKS_REASON,
+  checksRedReason,
+  ciConfig,
+  tierFailure,
+} from "./ci-tier.ts";
 import { DEFAULT_BUDGETS, type WorkConfig } from "./config.ts";
 import type { HandlerCtx } from "./engine.ts";
 import { prNumberFromLog } from "./review-log.ts";
@@ -147,11 +153,13 @@ function ciRed(opts: {
   reason: string;
   tiers: readonly string[];
   ciNotRun?: true;
+  ciFailed?: true;
 }): Outcome & { red: RedRecord } {
   return {
     kind: "red",
     reason: opts.reason,
     ...(opts.ciNotRun === true ? { ciNotRun: true } : {}),
+    ...(opts.ciFailed === true ? { ciFailed: true } : {}),
     red: {
       tiers: clipNames(opts.tiers, RED_TIERS_MAX, RED_TIER_MAX_CHARS),
       criteria: [],
@@ -252,6 +260,8 @@ export async function ciOutcome(ctx: HandlerCtx, deps: CiDeps): Promise<Outcome>
       // for; which single row refused is the forge's sentence, not a criterion.
       tiers: [CI_FULL_TIER],
       ...(checks === NO_CHECKS_REASON ? { ciNotRun: true as const } : {}),
+      // Every other reason is about the PR, not about what CI found in the head.
+      ...(checks.startsWith(CHECKS_FAILED) ? { ciFailed: true as const } : {}),
     });
 
   // The disk is read AGAIN, immediately before the tier, because the tier runs
@@ -302,6 +312,7 @@ export async function ciOutcome(ctx: HandlerCtx, deps: CiDeps): Promise<Outcome>
         `${tier.reason}\nbase excuse refused: ${oneLine(excuse.why, EXCUSE_WHY_CHARS)}`,
       ),
       tiers: [CI_FULL_TIER],
+      ciFailed: true,
     });
   const record = excuse.record;
   return {
