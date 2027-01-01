@@ -17,8 +17,9 @@
  *    prompts that must state the rule and the routes that stay open.
  */
 
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { ALLOWED, REFUSED } from "./lib/git-config-guard-tables.ts";
 import {
@@ -27,6 +28,7 @@ import {
   removeGitConfigFixture,
 } from "./lib/git-config-guard-fixture.ts";
 import { HATCH, shippedExecutor } from "./lib/git-config-guard-mutant.ts";
+import { gitTestEnv } from "./lib/git-test-env.ts";
 import {
   askHandlers,
   askRow,
@@ -98,6 +100,24 @@ const parentOpts = {
       | undefined;
     check(empty === undefined, "R1: a blank command is not judged");
   }
+}
+
+// An unrelated enclosing repository must not become the protected checkout.
+{
+  const nested = path.join(fx.outside, "nested-nonrepo");
+  mkdirSync(nested, { recursive: true });
+  const { pi, handlers } = fakePi();
+  registerGitConfigWriteGuard(pi, {
+    execFn: shippedExecutor(),
+    cwd: nested,
+    env: gitTestEnv(),
+  });
+  const result = await askHandlers(
+    handlers,
+    `git -C ${fx.main} config user.name reviewer`,
+    nested,
+  );
+  check(result.blocked, "R1: an unrelated enclosing repo must not displace the protected checkout");
 }
 
 // ============================================================

@@ -111,7 +111,8 @@ export async function resolveCheckoutLocation(
   }
   const target = real(located.dir);
   if (target === undefined) return unresolved("the target directory could not be resolved");
-  const protectedRoot = real(context.protectedRoot());
+  const protectedRootValue = context.protectedRoot();
+  const protectedRoot = protectedRootValue === "" ? undefined : real(protectedRootValue);
   if (protectedRoot === undefined || protectedRoot === "") {
     return unresolved("the protected checkout could not be located");
   }

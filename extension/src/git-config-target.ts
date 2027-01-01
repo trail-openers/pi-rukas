@@ -172,11 +172,10 @@ export function processCheckoutContext(
   cwd: string = process.cwd(),
 ): GuardContext & { ready(): Promise<void> } {
   let known: string | undefined;
-  // Discover from the process's own directory without a discovery ceiling:
-  // the directory itself is often the checkout root, whose parent is outside
-  // the repository. A ceiling there would hide the protected checkout and make
-  // every later target unresolved.
-  const settled = askToplevel(ask, cwd, false, namedAskEnv()).then((r) => {
+  // Discover only from the process's own directory. Without a ceiling an
+  // unrelated enclosing repository can become the protected checkout and make
+  // a later write to the real checkout look outside it.
+  const settled = askToplevel(ask, cwd, false).then((r) => {
     known = r.toplevel ?? "";
   });
   return {
@@ -343,7 +342,8 @@ export async function resolveTarget(
   if (target === undefined) {
     return { answer: "unresolved", why: "the target directory could not be resolved" };
   }
-  const protectedRoot = real(context.protectedRoot());
+  const protectedRootValue = context.protectedRoot();
+  const protectedRoot = protectedRootValue === "" ? undefined : real(protectedRootValue);
   if (protectedRoot === undefined || protectedRoot === "") {
     // Nothing to compare against. A guard that cannot name the checkout it
     // protects cannot clear a write, and "this session is in no repository" is

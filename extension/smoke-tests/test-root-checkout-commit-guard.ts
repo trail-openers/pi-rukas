@@ -212,6 +212,18 @@ assert(
   "a linked protected root still protects its main checkout",
 );
 
+const unresolvedCheckout = await rootCheckoutCommitRefusal(
+  "git add -A",
+  fx.main,
+  ask,
+  gitTestEnv(),
+  { protectedRoot: () => "" },
+);
+assert(
+  unresolvedCheckout.refused !== undefined,
+  "an unresolved protected checkout fails closed instead of resolving the empty path to the process cwd",
+);
+
 const wrongCheckout = await rootCheckoutCommitRefusal(
   "git add -A",
   fx.main,
