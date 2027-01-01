@@ -72,6 +72,22 @@ function commitArgv(argv: readonly string[], index: number, driver: boolean): st
   ];
 }
 
+function identityProbeArgv(
+  argv: readonly string[],
+  index: number,
+  role: "AUTHOR" | "COMMITTER",
+  email: string,
+): string[] {
+  return [
+    ...argv.slice(0, index),
+    ...CONFIG_ONLY,
+    "-c",
+    `user.email=${email}`,
+    "var",
+    `GIT_${role}_IDENT`,
+  ];
+}
+
 function missingIdentity(err: unknown): boolean {
   const e = err as { message?: unknown; stderr?: unknown };
   const text = `${typeof e?.message === "string" ? e.message : String(err)}\n${
@@ -88,10 +104,11 @@ function missingIdentity(err: unknown): boolean {
  * Commit and commit-tree first run with `user.useConfigOnly=true`: Git still
  * uses a complete environment or configured identity, but refuses to invent
  * the missing half of a partial one. A missing-identity error is retried with
- * the driver identity; other commands and failures are surfaced unchanged.
- * Incomplete environment pairs are removed before either attempt, while
- * complete environment identities keep their precedence. EMAIL is removed on
- * fallback for the same reason.
+ * the original argv when EMAIL supplies a complete existing identity, and
+ * otherwise with the driver identity; other commands and failures are surfaced
+ * unchanged. Incomplete environment pairs are removed before every attempt,
+ * while complete environment identities keep their precedence. EMAIL is
+ * removed on fallback for the same reason.
  */
 export async function gitWithDriverIdentity(
   exec: ExecFn,
@@ -124,6 +141,25 @@ export async function gitWithDriverIdentity(
     );
   } catch (err) {
     if (!missingIdentity(err)) throw err;
-    return run(commitArgv(argv, commandIndex, true), fallbackEnv);
+    const fallback = () => run(commitArgv(argv, commandIndex, true), fallbackEnv);
+    const email = cleanEnv[EMAIL_KEY];
+    if (email === undefined || email.trim() === "") return fallback();
+
+    // useConfigOnly intentionally ignores EMAIL. Probe with it as an explicit
+    // email, then retry the original argv so config keeps its normal precedence.
+    for (const role of ["AUTHOR", "COMMITTER"] as const) {
+      try {
+        await run(identityProbeArgv(argv, commandIndex, role, email), cleanEnv);
+      } catch (probeErr) {
+        if (!missingIdentity(probeErr)) throw probeErr;
+        return fallback();
+      }
+    }
+    try {
+      return await run(argv, cleanEnv);
+    } catch (retryErr) {
+      if (!missingIdentity(retryErr)) throw retryErr;
+    }
+    return fallback();
   }
 }

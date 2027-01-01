@@ -9,6 +9,7 @@ import { normaliseDirectBuild } from "../src/lean-direct-fold.ts";
 import { normaliseBuild } from "../src/lean/build-normalise.ts";
 import { openVisit, saveInterrupted, saveWork } from "../src/lean/keep-work.ts";
 import type { ExecFn } from "../src/worktree.ts";
+import { withEnv } from "./lib/env-scope.ts";
 import { gitTestEnv, trackedTempDir } from "./lib/git-test-env.ts";
 
 const IDENTITY_VARS = [
@@ -151,6 +152,40 @@ const noIdentity = envWithoutIdentity();
 			false,
 			`the saved-work commit runs without an ambient identity (${(err as Error).message})`,
 		);
+	}
+}
+
+{
+	const config = trackedTempDir("lean-commit-identity-saved-email-config-");
+	const configFile = path.join(config, "gitconfig");
+	writeFileSync(configFile, "[user]\n\tname = Configured Author\n");
+	const configured = envWithoutIdentity({
+		GIT_CONFIG_GLOBAL: configFile,
+		EMAIL: "environment@invalid",
+	});
+	const { root, base } = repo("saved-email", configured);
+	const exec = executor(configured);
+	try {
+		await openVisit(exec, root, 44, base);
+		writeFileSync(path.join(root, "src", "a.txt"), "saved with email\n");
+		const overrides: Record<string, string | undefined> = {
+			GIT_CONFIG_GLOBAL: configFile,
+			GIT_CONFIG_NOSYSTEM: "1",
+			EMAIL: "environment@invalid",
+		};
+		for (const key of IDENTITY_VARS) if (key !== "EMAIL") overrides[key] = undefined;
+		await withEnv(overrides, () => saveWork(exec, root, 44, base));
+		const ident = git(
+			root,
+			["log", "-1", "--format=%an|%ae|%cn|%ce", "refs/pi-rukas/lean-keep/lean-44"],
+			configured,
+		);
+		check(
+			ident === "Configured Author|environment@invalid|Configured Author|environment@invalid",
+			`saved work keeps a configured name and EMAIL (${ident})`,
+		);
+	} catch (err) {
+		check(false, `the saved-work configured-email commit (${(err as Error).message})`);
 	}
 }
 
