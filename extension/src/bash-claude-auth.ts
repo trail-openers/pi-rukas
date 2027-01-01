@@ -187,6 +187,7 @@ function nestedVerdict(words: readonly Word[], depth: number): ClaudeAuthVerdict
   }
   if (head === "eval") {
     const args = words.slice(1);
+    if (args[0]?.text === "--") args.shift();
     // eval joins its arguments and executes the result; dynamic words cannot
     // be judged after their expansion has been discarded.
     if (args.some(isDynamic)) return unresolved();
