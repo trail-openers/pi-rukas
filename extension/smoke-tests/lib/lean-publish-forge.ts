@@ -11,6 +11,8 @@
  * members, and a `prDraft` that returned without changing anything.
  */
 import type { NormalizedIssue, NormalizedPullRequest } from "../../src/forge-types.ts";
+import { PublicHygieneError } from "../../src/public-hygiene-config.ts";
+import { publicTextRefusal } from "../../src/public-hygiene-text.ts";
 
 /** A PR in the shape the forge adapter returns, with just the fields publish reads. */
 export function fakePr(
@@ -119,6 +121,18 @@ export interface FakeForge {
     body: string,
     opts?: { baseBranch?: string; draft?: boolean },
   ) => Promise<NormalizedPullRequest>;
+  /** The adapter's non-writing public-text check, for entry-level disclosure cases. */
+  checkPublicText: (label: string, text: string) => Promise<{ text: string; rewritten: boolean }>;
+}
+
+/** The adapter's non-writing public-text check, shared by the publish test doubles. */
+export async function checkPublicText(
+  label: string,
+  text: string,
+): Promise<{ text: string; rewritten: boolean }> {
+  const refusal = publicTextRefusal(label, text);
+  if (refusal !== undefined) throw new PublicHygieneError(refusal);
+  return { text, rewritten: false };
 }
 
 /** The fake forge: it records, and it answers whatever the case loaded into it. */
@@ -155,6 +169,7 @@ export function fakeForge(
     prList: async () => [],
     prView: async (n) => fakePr(n, "https://forge.example/none", "none"),
     prDraft: async () => {},
+    checkPublicText,
     prCreate: async () => fakePr(0, "https://forge.example/none", "none"),
     ...over,
   };

@@ -36,9 +36,12 @@ type PublishExec = VerifyExec;
  * `issueView` reads the title a created PR carries. `prDraft` is here because a REUSED PR carries the draft
  * state a previous run left on it — `prCreate`'s `draft` option applies only to a PR this step opens.
  * `prView` exists because `gh pr list --json` carries no `isDraft`, so the list reply alone cannot tell a
- * reused PR's state.
+ * reused PR's state. `checkPublicText` lets the step judge a disclosure row before it quotes the row.
  */
-export type PublishForge = Pick<Forge, "issueView" | "prList" | "prView" | "prDraft" | "prCreate">;
+export type PublishForge = Pick<
+  Forge,
+  "issueView" | "prList" | "prView" | "prDraft" | "prCreate" | "checkPublicText"
+>;
 
 /** What the step reaches outside itself. */
 export interface PublishDeps {

@@ -271,6 +271,7 @@ export function createForge(det: ForgeDetection, opts: CreateForgeOpts = {}): Fo
     repo,
     cwd,
     ...writes,
+    checkPublicText,
 
     // ── Issues ────────────────────────────────────────────────────────────
 

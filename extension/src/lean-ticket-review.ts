@@ -1,9 +1,11 @@
 import { buildFixPrompt, fencedIssueBody } from "./adversarial-prompts.ts";
+import type { PublicTextCheck } from "./forge-comments.ts";
 import { inert } from "./lean-derive-inert.ts";
 import { TICKET_REVIEW_LEFT_MAX, type TicketReviewRecord } from "./lean-direct-fields.ts";
 import { protectedPromptBlock } from "./lean-direct-prompt.ts";
 import { ISSUE_AGE_NOTE, TESTS_NOTE } from "./lean-direct-proof-review-prompt.ts";
 import type { DirectVerify } from "./lean-direct-verify.ts";
+import { WITHHELD } from "./lean-public-words.ts";
 import { clip, reviewData, whyOf } from "./lean-ticket-reviewers.ts";
 import type { TicketReviewRequest, TicketReviewRoundResult } from "./lean-ticket-reviewers.ts";
 import type { BuildExec } from "./lean/build-types.ts";
@@ -264,6 +266,19 @@ export async function reviewDirect(o: TicketReviewDirectOptions): Promise<{
     },
   });
   return { ...reviewed, head, verify };
+}
+
+/** Check each review row in the form the PR disclosure renders it. A refused row is one fixed
+ * sentence; passing rows keep the checked text so path normalisation is not lost. */
+export async function ticketReviewForPublish(
+  record: TicketReviewRecord,
+  check: (text: string) => Promise<PublicTextCheck | undefined>,
+): Promise<TicketReviewRecord> {
+  const left: string[] = [];
+  for (const row of record.left) left.push((await check(inert(row)))?.text ?? WITHHELD);
+  const why =
+    record.why === undefined ? undefined : ((await check(inert(record.why)))?.text ?? WITHHELD);
+  return { ...record, left, ...(why === undefined ? {} : { why }) };
 }
 
 /** A short, inert disclosure shared by the step reason and the hand-back. */
