@@ -97,7 +97,11 @@ export class LogicalToolCallCounter {
     return identity;
   }
 
-  private observe(message: LogicalToolCallMessage | undefined, assembled: boolean): void {
+  private observe(
+    message: LogicalToolCallMessage | undefined,
+    assembled: boolean,
+    replayOverride?: { replay: boolean; withoutArguments: boolean },
+  ): void {
     if (
       !message ||
       message.role !== "assistant" ||
@@ -108,16 +112,20 @@ export class LogicalToolCallCounter {
     }
     const signature = messageSignature(message, true);
     const withoutArguments = messageSignature(message, false);
-    const replay =
-      signature === this.lastMessageSignature ||
-      withoutArguments === this.lastMessageWithoutArguments;
+    const replay = replayOverride?.replay ?? signature === this.lastMessageSignature;
+    const replayWithoutArguments =
+      replayOverride?.withoutArguments ?? withoutArguments === this.lastMessageWithoutArguments;
     for (const block of message.content ?? []) {
       if (block.type !== "toolCall") continue;
-      const identity = this.identity(block.id, block.name, block.arguments, replay, "message");
+      // Same tool name with different arguments is a new call, not a replay
+      // that merely omitted its arguments. Only an omitted-argument block can
+      // use the without-arguments signature as replay evidence.
+      const blockReplay = replay || (replayWithoutArguments && block.arguments === undefined);
+      const identity = this.identity(block.id, block.name, block.arguments, blockReplay, "message");
       if (identity) this.identities.add(identity);
       // An assembled segment repeats messages already seen as message_end.
       // Without that boundary, identical id-less calls in separate turns count.
-      else if (!assembled || !replay) this.anonymousMessageCalls += 1;
+      else if (!assembled || !blockReplay) this.anonymousMessageCalls += 1;
     }
     this.lastMessageSignature = signature;
     this.lastMessageWithoutArguments = withoutArguments;
@@ -128,7 +136,20 @@ export class LogicalToolCallCounter {
   }
 
   observeAgentEnd(messages: LogicalToolCallMessage[] | undefined): void {
-    for (const message of messages ?? []) this.observe(message, true);
+    const seen = new Set<string>();
+    for (const message of messages ?? []) {
+      const signature = message ? messageSignature(message, true) : "";
+      // Two id-less blocks with identical content in one assembled segment
+      // are still two calls. Only an identified call can be deduplicated by
+      // its id, name and arguments.
+      const repeatedInSegment = seen.has(signature);
+      seen.add(signature);
+      this.observe(
+        message,
+        true,
+        repeatedInSegment ? { replay: false, withoutArguments: false } : undefined,
+      );
+    }
   }
 
   observeExecution(toolCallId?: string, toolName?: string, args?: unknown): void {

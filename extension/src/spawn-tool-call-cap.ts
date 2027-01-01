@@ -73,7 +73,7 @@ export function createToolCallCapSupervisor(opts: {
   let turns = 0;
   let capTurn: number | undefined;
   let capReached = false;
-  let capDeliveryAttempted = false;
+  let capSteerDelivered = false;
   let reportTurn: number | undefined;
   let killed = false;
   let done = false;
@@ -159,14 +159,14 @@ export function createToolCallCapSupervisor(opts: {
       if (calls >= cap) capReached = true;
       if (unavailable()) return;
       const wasArmed = capTurn !== undefined;
-      if (
-        capTurn === undefined &&
-        capReached &&
-        opts.boundArmed?.() !== true &&
-        (!capDeliveryAttempted || responseEvent !== undefined)
-      ) {
-        capDeliveryAttempted = true;
-        if (deliver()) capTurn = currentTurn();
+      if (capTurn === undefined && capReached && opts.boundArmed?.() !== true) {
+        // The grace clock starts at the cap even when the report steer could
+        // not be delivered. A later assistant turn retries that steer.
+        capTurn = currentTurn();
+        capSteerDelivered = deliver();
+      }
+      if (wasArmed && !capSteerDelivered && responseEvent !== undefined) {
+        capSteerDelivered = deliver();
       }
       if (!wasArmed || capTurn === undefined || !responseEvent || !response) return;
       const furtherTurns = currentTurn() - capTurn;

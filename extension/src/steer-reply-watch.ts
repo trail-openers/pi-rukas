@@ -18,6 +18,8 @@ interface SteerReplyState {
   ended: boolean;
   turns: number;
   messageEndPending: boolean;
+  /** Promise answers in the current, not-yet-confirmed segment. */
+  pendingPromises: number;
   onEnd: () => void;
 }
 
@@ -66,6 +68,7 @@ export function watchSteerReplies(
     ended: false,
     turns: 0,
     messageEndPending: false,
+    pendingPromises: 0,
     onEnd,
   };
   states.set(stdin, state);
@@ -90,6 +93,9 @@ export function noteSteer(
   if (message !== undefined && !isReportDemandingSteer(message)) return;
   const state = states.get(stdin);
   if (!state || state.ended) return;
+  // A new steer confirms the preceding answer for reply-streak purposes,
+  // unless that answer is still waiting for its segment boundary.
+  if (state.promiseReplies < 2) state.pendingPromises = 0;
   // A second steer before an answer is not two promise-only answers.
   if (state.awaitingReply) state.promiseReplies = 0;
   state.awaitingReply = true;
@@ -99,6 +105,10 @@ export function noteSteer(
 function answer(state: SteerReplyState, event: PiJsonEvent): void {
   const response = assistantResponse(event);
   if (!response) return;
+  // Once a segment boundary has been seen, a message_end is provisional
+  // until agent_end says whether this segment will be replayed. The
+  // message_end-only compatibility path remains synchronous.
+  const deferEnd = !state.messageEndPending || state.pendingPromises > 0;
   state.turns += 1;
   state.messageEndPending = true;
   const message = event.message;
@@ -118,7 +128,8 @@ function answer(state: SteerReplyState, event: PiJsonEvent): void {
     return;
   }
   state.promiseReplies += 1;
-  if (state.promiseReplies < 2) return;
+  state.pendingPromises += 1;
+  if (state.promiseReplies < 2 || deferEnd) return;
   state.ended = true;
   try {
     state.onEnd();
@@ -141,14 +152,35 @@ export function observeSteerReply(
     return;
   }
   if (event.type !== "agent_end") return;
-  // A normal stream already observed these messages as message_end events.
-  // The boundary alone is not an answer and must not erase the streak.
-  if (state.messageEndPending) {
+  // A retrying segment is about to be replayed, not a completed answer.
+  // Roll back only promise answers from that segment; earlier confirmed
+  // answers remain part of the streak.
+  if (event.willRetry === true) {
+    if (state.pendingPromises > 0) {
+      state.promiseReplies = Math.max(0, state.promiseReplies - state.pendingPromises);
+      state.awaitingReply = true;
+      state.awaitingTurn = state.turns;
+    }
+    state.pendingPromises = 0;
     state.messageEndPending = false;
     return;
   }
-  // A retrying segment is about to be replayed, not a completed answer.
-  if (event.willRetry === true) return;
+  // A normal stream already observed these messages as message_end events.
+  // The boundary alone is not an answer and must not erase the streak.
+  if (state.messageEndPending) {
+    const shouldEnd = state.promiseReplies >= 2 && state.pendingPromises > 0;
+    state.messageEndPending = false;
+    state.pendingPromises = 0;
+    if (shouldEnd) {
+      state.ended = true;
+      try {
+        state.onEnd();
+      } catch {
+        // The child's stream is more important than a broken observer.
+      }
+    }
+    return;
+  }
   const messages = event.messages ?? [];
   const last = [...messages].reverse().find((message) => message?.role === "assistant");
   if (!last) return;

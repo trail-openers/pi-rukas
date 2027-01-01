@@ -64,6 +64,14 @@ function retryReply(text: string): PiJsonEvent {
   };
 }
 
+function finalReply(text: string): PiJsonEvent {
+  return {
+    type: "agent_end",
+    willRetry: false,
+    messages: [{ role: "assistant", content: [{ type: "text", text }] }],
+  };
+}
+
 function progressSteers(child: ChildProcess) {
   return [
     createBudgetProgressSteer({ role: "explore", commits: false, turns: 1, stdin: child.stdin }),
@@ -110,6 +118,30 @@ function partialResult(): DispatchResult {
     steers[1]?.onAssistantTurn(1);
     caps.observeEvent?.(retryReply("writing the report now"));
     assert.equal(child.kills, 0);
+  } finally {
+    for (const steer of steers) steer.stop();
+    caps.cleanup();
+  }
+}
+
+// A confirmed first promise survives a retry of the second answer; only the
+// confirmed replay ends the child.
+{
+  const child = fakeChild();
+  const caps = session(child);
+  const steers = progressSteers(child);
+  try {
+    caps.observeEvent?.(reply("partial findings"));
+    steers[0]?.onAssistantTurn(1);
+    caps.observeEvent?.(reply("writing the report now"));
+    caps.observeEvent?.(finalReply("writing the report now"));
+    steers[1]?.onAssistantTurn(1);
+    caps.observeEvent?.(reply("writing the report now"));
+    caps.observeEvent?.(retryReply("writing the report now"));
+    assert.equal(child.kills, 0);
+    caps.observeEvent?.(reply("writing the report now"));
+    caps.observeEvent?.(finalReply("writing the report now"));
+    assert.equal(child.kills, 1);
   } finally {
     for (const steer of steers) steer.stop();
     caps.cleanup();
