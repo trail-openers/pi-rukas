@@ -6,14 +6,15 @@
  * checkout's runner can be asked for exactly their files in ONE invocation rather than paying the whole
  * project suite a second time. Each row below reads what that ask actually carried: its argv, how many
  * times the runner was called in the base tree, the base counts the record holds, and which leg figures
- * name the base run. The rows are the fallbacks too — an explicit `verify.roster`, a runner that is not
- * pytest, a failure set at the names cap — each of which keeps the
- * whole-suite base leg rather than recording a partial ask.
+ * name the base run. The rows are the fallbacks too — an explicit `verify.roster` and a runner that
+ * is not pytest keep the whole-suite base leg rather than recording a partial ask; a failure set at
+ * the names cap skips that leg before its checkout.
  *
  * Same harness as the run-counting suite it sits beside: the real `direct` step and the real gate over a
  * real repository, with only the project's own command stubbed, and that stub counting the runs.
  */
-import { makeAssert } from "./lib/lean-engine-fixtures.ts";
+import { readFileSync } from "node:fs";
+import { projectRosterProblem } from "../src/lean/state-outcome-maps.ts";
 import {
   FAILING_FILE,
   FAILING_ID,
@@ -21,9 +22,15 @@ import {
   WHOLE_SUITE,
   gate,
 } from "./lib/lean-direct-gate-harness.ts";
+import { SOURCE_WRITE } from "./lib/lean-direct-rows.ts";
+import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import { cleanupRoots } from "./lib/lean-review-fixtures.ts";
 
 const { assert, failures } = makeAssert();
+const configurationDoc = readFileSync(
+  new URL("../../docs/configuration.md", import.meta.url),
+  "utf8",
+);
 
 // #2893: a head-red gate asks the base's runner for the head's FAILING ids, in one invocation, and
 // pays one fewer suite execution than the whole-suite base leg did. The ids are the head report's
@@ -142,22 +149,245 @@ const { assert, failures } = makeAssert();
   );
 }
 
-// #2893, fallback 4 (the head failures reach the names cap): the whole suite answers a failure set
-// the record cannot name in full, so no partial ask is ever taken down to the cap.
+// One below the cap still narrows: one base invocation and one checkout, covering every id.
+{
+  const red = { code: 1, out: "FAILED tests/x.py::a" };
+  const many = Array.from({ length: 199 }, (_, i) => `tests.t::test${String(i)}`);
+  const r = await gate({
+    "roster@head": { ...red, failing: many, passing: ["t::green"] },
+    "roster@base": { failing: [] },
+    "full@head": red,
+  });
+  assert(
+    r.baseAsk.asks === 1 && r.baseAsk.checkouts === 1,
+    `(199 ids) one narrowed base invocation and one checkout (${String(r.baseAsk.asks)}/${String(r.baseAsk.checkouts)})`,
+  );
+  assert(
+    r.baseAsk.argv.some((word) => word.endsWith("/tests/t.py")) &&
+      many.every((id) => r.baseAsk.baseNamed.includes(id)),
+    "(199 ids) the narrowed ask covers every distinct id",
+  );
+  assert(
+    !String(r.verify.reason).includes("base skipped: head failures reach the names cap"),
+    "(199 ids) the cap reason is not used below the boundary",
+  );
+}
+
+// Raw duplicates do not reach the cap: 205 entries with six duplicates are 199 distinct ids.
+{
+  const red = { code: 1, out: "FAILED tests/x.py::a" };
+  const distinct = Array.from({ length: 199 }, (_, i) => `tests.t::test${String(i)}`);
+  const raw = [...distinct, ...distinct.slice(0, 6)];
+  const r = await gate({
+    "roster@head": { ...red, failing: raw, passing: ["t::green"] },
+    "roster@base": { failing: [] },
+    "full@head": red,
+  });
+  assert(
+    raw.length === 205 &&
+      r.baseAsk.asks === 1 &&
+      r.baseAsk.checkouts === 1 &&
+      (r.reloaded.roster as Record<string, unknown>).failed === 199,
+    `(dedupe) 205 raw entries with six duplicates still narrow (${r.baseAsk.asks}/${r.baseAsk.checkouts})`,
+  );
+}
+
+// The cap skip wins over the three whole-suite/refusal fallbacks below the cap.
+{
+  const red = { code: 1, out: "FAILED tests/x.py::a" };
+  const valid = Array.from({ length: 200 }, (_, i) => `tests.t::test${String(i)}`);
+  const variants: [string, Record<string, string>, string[]][] = [
+    ["configured roster", { roster: "bash ./run-all.sh {dir} {report}" }, valid],
+    ["non-pytest runner", { test: "sh ./run-all.sh {file}" }, valid],
+    ["inexpressible id", {}, ["gen.made_up::a", ...valid.slice(0, 199)]],
+  ];
+  for (const [label, verify, failing] of variants) {
+    const r = await gate(
+      { "roster@head": { ...red, failing, passing: ["t::green"] }, "full@head": red },
+      { verify },
+    );
+    assert(
+      r.verify.verdict === "red" && r.baseAsk.asks === 0 && r.baseAsk.checkouts === 0,
+      `(${label} at cap) skip before the fallback (${String(r.verify.verdict)} ${r.baseAsk.asks}/${r.baseAsk.checkouts})`,
+    );
+  }
+}
+
+// At the names cap the base leg is skipped before its checkout.
 {
   const red = { code: 1, out: "FAILED tests/x.py::a" };
   const many = Array.from({ length: 200 }, (_, i) => `tests/t${String(i)}.py::test`);
   const capped = await gate({
-    "roster@head": { ...red, failing: many },
+    "roster@head": { ...red, failing: many, passing: ["t::green"] },
     "full@head": red,
   });
   assert(
-    capped.runs === "roster@head roster@base fast@head full@head full@head full@base",
-    `(names cap) 200 failing ids fall back to the whole suite (${capped.runs})`,
+    capped.runs === "roster@head fast@head full@head full@head full@base",
+    `(names cap) 200 failing ids skip the roster base leg (${capped.runs})`,
   );
   assert(
-    WHOLE_SUITE(capped.baseAsk.argv),
-    `(names cap) no capped ask is ever recorded (${JSON.stringify(capped.baseAsk.argv.slice(0, 4))})`,
+    capped.baseAsk.asks === 0,
+    `(names cap) zero base invocations (${String(capped.baseAsk.asks)})`,
+  );
+  assert(
+    capped.baseAsk.checkouts === 0,
+    `(names cap) zero base checkouts (${String(capped.baseAsk.checkouts)})`,
+  );
+  assert(
+    capped.verify.verdict === "red",
+    `(names cap) the gate judges red (${String(capped.verify.verdict)})`,
+  );
+  const reason = String(capped.verify.reason);
+  const base = /could not be collected at ([0-9a-f]{12})/.exec(reason)?.[1] ?? "";
+  const absent = `${many.slice(0, 10).join(", ")} (+190 more)`;
+  const leg = `project roster: project tests fail that the base run never ran: ${absent} — they are new, or could not be collected at ${base}, so this run did not break them, but its head fails them base skipped: head failures reach the names cap`;
+  assert(
+    base !== "" && reason.includes(leg),
+    `(names cap) the unexplained arm carries the cap skip (${reason.slice(-300)})`,
+  );
+  assert(capped.reloaded.baseSkipped === true, "(names cap) the skipped record says baseSkipped");
+  assert(
+    (capped.reloaded.roster as Record<string, unknown>).failed === 200 &&
+      (capped.reloaded.roster as Record<string, unknown>).passed === 3,
+    `(names cap) the compact record keeps the capped head sets (${JSON.stringify(capped.reloaded.roster)})`,
+  );
+  assert(capped.verify.fullSatisfied === false, "(names cap) fullSatisfied is false");
+  const record = {
+    baseSha: "a".repeat(40),
+    files: ["tests/t.py"],
+    passed: ["a", "b", "t::green"],
+    failed: many,
+    baseFailed: [],
+    total: 203,
+    baseTotal: 0,
+    baseSkipped: true,
+    headExit: 1,
+  };
+  assert(
+    projectRosterProblem(record) === undefined,
+    "(names cap) the cap-skipped record loads under the existing rule",
+  );
+}
+
+// A separate cap row pins the surrounding leg prefix and separator shape.
+{
+  const red = { code: 1, out: "FAILED tests/x.py::a" };
+  const many = Array.from({ length: 200 }, (_, i) => `tests/t${String(i)}.py::test`);
+  const r = await gate({
+    "roster@head": { ...red, failing: many, passing: ["t::green"] },
+    "full@head": red,
+  });
+  const reason = String(r.verify.reason);
+  assert(
+    reason.startsWith("direct verify (telemetry only): project roster: ") &&
+      reason.includes(" | verify.full: "),
+    "(names cap shape) the leg prefix and separator stay intact",
+  );
+}
+
+// An all-failing cap head keeps the existing no-pass refusal, without a base run.
+{
+  const red = { code: 1, out: "FAILED tests/x.py::a" };
+  const many = ["a", "b", ...Array.from({ length: 198 }, (_, i) => `tests/t${String(i)}.py::test`)];
+  const r = await gate({ "roster@head": { ...red, failing: many } });
+  assert(
+    r.verify.verdict === "unknown" &&
+      String(r.verify.reason).includes("not one test of the project roster passed at head") &&
+      r.baseAsk.asks === 0 &&
+      r.baseAsk.checkouts === 0,
+    `(all-fail cap) the no-pass refusal is unchanged without a base run (${String(r.verify.verdict)}: ${String(r.verify.reason).slice(0, 180)})`,
+  );
+}
+
+// The cap skip does not remove the independent edited-file leg or its per-leg figure.
+{
+  const red = { code: 1, out: "FAILED tests/x.py::a" };
+  const many = Array.from({ length: 200 }, (_, i) => `tests/t${String(i)}.py::test`);
+  const r = await gate(
+    {
+      "roster@head": { ...red, failing: many, passing: ["t::green"], edited: { code: 0 } },
+      "full@head": red,
+    },
+    {
+      turn: {
+        writes: {
+          ...SOURCE_WRITE,
+          "tests/retry_test.ts": "# edited expectation\n#!/bin/sh\nexit 0\n",
+        },
+      },
+    },
+  );
+  assert(
+    r.runs === "roster@head roster@head fast@head full@head full@head full@base" &&
+      r.baseAsk.asks === 0 &&
+      r.baseAsk.checkouts === 0 &&
+      r.verify.fullSatisfied === false,
+    `(cap + edited file) the edited base version runs without a roster base checkout (${r.runs})`,
+  );
+  const legs = (r.reloaded.legSeconds ?? {}) as Record<string, number>;
+  assert(
+    "rosterEdited" in legs && legs.rosterBase === undefined,
+    `(cap + edited file) the edited leg keeps its own figure (${JSON.stringify(legs)})`,
+  );
+  const compact = r.reloaded.roster as Record<string, unknown>;
+  assert(
+    Array.isArray(compact.editedFiles) && compact.editedFiles.includes("tests/retry_test.ts"),
+    `(cap + edited file) the edited leg keeps its record (${JSON.stringify(compact)})`,
+  );
+}
+
+// An edited-file infrastructure failure does not erase the independent cap red.
+{
+  const red = { code: 1, out: "FAILED tests/x.py::a" };
+  const many = Array.from({ length: 200 }, (_, i) => `tests/t${String(i)}.py::test`);
+  const r = await gate(
+    {
+      "roster@head": {
+        ...red,
+        failing: many,
+        passing: ["t::green"],
+        edited: { killed: true },
+      },
+      "full@head": red,
+    },
+    {
+      turn: {
+        writes: {
+          ...SOURCE_WRITE,
+          "tests/retry_test.ts": "# edited expectation\n#!/bin/sh\nexit 0\n",
+        },
+      },
+    },
+  );
+  assert(
+    r.verify.verdict === "red" &&
+      String(r.verify.reason).includes("base skipped: head failures reach the names cap") &&
+      r.baseAsk.asks === 0 &&
+      r.baseAsk.checkouts === 0,
+    `(cap + edited leg failure) the cap red survives (${String(r.verify.verdict)}: ${String(r.verify.reason).slice(0, 180)})`,
+  );
+}
+
+// The operator documentation and both record jsdocs name the two base-skip meanings.
+{
+  const clause = "not the base suite).";
+  const cap =
+    "When the deduped head failure list reaches the names cap, the base leg is skipped too.";
+  assert(
+    configurationDoc.includes(`${clause} ${cap}`),
+    "(docs) verify.roster states the cap skip beside the green skip",
+  );
+  const fields = readFileSync(new URL("../src/lean-direct-fields.ts", import.meta.url), "utf8");
+  const record = readFileSync(
+    new URL("../src/lean/state-outcome-maps.ts", import.meta.url),
+    "utf8",
+  );
+  const fieldText = fields.replace(/\s*\*\s*/g, " ").replace(/\s+/g, " ");
+  const recordText = record.replace(/\s*\*\s*/g, " ").replace(/\s+/g, " ");
+  assert(
+    fieldText.includes("its head run failed nothing, or its head failures reach the names cap") &&
+      recordText.includes("the head run failed nothing, or its head failures reach the names cap"),
+    "(docs) baseSkipped jsdoc states both skip meanings",
   );
 }
 

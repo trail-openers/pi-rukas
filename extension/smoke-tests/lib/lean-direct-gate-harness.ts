@@ -23,6 +23,7 @@ import { execp } from "../../src/exec.ts";
 import type { DirectStepDeps } from "../../src/lean-direct-step.ts";
 import { loadWorkConfig } from "../../src/lean/config.ts";
 import { loadRun } from "../../src/lean/state.ts";
+import { probeWorktreePath } from "../../src/lean/verify-baseline.ts";
 import { withEnv } from "./env-scope.ts";
 import type { ChildTurn } from "./lean-direct-child-turn.ts";
 import { gitExec } from "./lean-direct-git.ts";
@@ -41,6 +42,10 @@ export interface Answer {
   killed?: boolean;
   /** The report's failing tests; `a` and `b` are the suite. `null` writes no report. */
   failing?: string[] | null;
+  /** Additional passing tests to write beside the standing cases. */
+  passing?: string[];
+  /** The per-file base-version run, when a row also edits a pre-existing test. */
+  edited?: Answer;
   /** A base leg whose report names `a`/`b` rather than the ids it was handed. */
   ids?: boolean;
   out?: string;
@@ -59,6 +64,8 @@ export interface NarrowAsk {
   baseReport: string;
   /** How many times the project's runner was asked in the base checkout. */
   asks: number;
+  /** How many times the roster's own base checkout was created. */
+  checkouts: number;
   /** Every test the base run's own report named, as the gate's reader joins it (`classname::name`).
    *  Captured as the stub wrote it — the gate deletes the report when the run ends — so these ARE
    *  the counts the base run named, which is what the narrowed run's own base counts must equal. */
@@ -147,13 +154,21 @@ export async function gate(
 }> {
   const seen: Leg[] = [];
   let reruns = 0;
+  let baseCheckouts = 0;
   /** The argv of every call the stub answered, in the order it saw them. */
   const argvSeen: string[][] = [];
   /** The tests named in each base-leg report, as the stub wrote them. */
   const baseReports: string[][] = [];
   const exec = async (cmd: string, o: Record<string, unknown> = {}): Promise<unknown> => {
-    if (cmd === "git") return gitExec(cmd, o);
     const argv = o.argv as string[] | undefined;
+    if (cmd === "git") {
+      const at = argv?.findIndex((word, i) => word === "worktree" && argv[i + 1] === "add") ?? -1;
+      const rosterBase =
+        typeof o.cwd === "string" ? probeWorktreePath(o.cwd, ON_ISSUE, "roster") : undefined;
+      if (at >= 0 && rosterBase !== undefined && argv?.slice(at + 2).includes(rosterBase))
+        baseCheckouts++;
+      return gitExec(cmd, o);
+    }
     argvSeen.push(argv === undefined ? [cmd] : [...argv]);
     const cwd = String(o.cwd);
     const kind = argv !== undefined ? "roster" : cmd === "lint" ? "fast" : "full";
@@ -186,10 +201,17 @@ export async function gate(
     // On the rounds after the attempt's own gate, the round's own answer comes first: the same leg
     // asked at a head whose seat has repaired the source is a different run, and a row that says what
     // the re-gate saw must be believed.
-    const answered =
+    const primary =
       (rerun && !stale ? opts.rerun : undefined) ??
       (passes > 0 ? opts.after?.[leg] : undefined) ??
       (leg === "roster@base" && answers[leg] === undefined ? (answers["roster@head"] ?? {}) : a);
+    const answered =
+      leg === "roster@head" &&
+      argv !== undefined &&
+      !argv.some((word) => REPORT_WORD.test(word)) &&
+      primary.edited !== undefined
+        ? primary.edited
+        : primary;
     // The gate's own parse rule: a roster report names each test `classname::name`, so a row that
     // asks for a head failure hands the id in THAT shape — a row naming a bare `a` gets the same
     // test the gate sees as `t::a`.
@@ -211,16 +233,19 @@ export async function gate(
       // red in the REPORT and not only on the stream, and what keeps a narrowed base run's OWN counts
       // distinguishable from the whole suite's: the narrowed run names only those files' tests.
       const askedFiles =
-        leg === "roster@base" &&
-        answered.ids !== true &&
-        argv !== undefined &&
-        !WHOLE_SUITE(argv);
+        leg === "roster@base" && answered.ids !== true && argv !== undefined && !WHOLE_SUITE(argv);
       const headAsks = seen.filter((l) => l === "roster@head").length;
       const headRoster =
         (headAsks > 1 ? opts.after?.["roster@head"] : undefined) ?? answers["roster@head"];
       const cases = askedFiles
-        ? [...(headRoster?.failing ?? []), ...reported]
-        : ["a", ...(answered.partial === true ? [] : ["b"]), ...((rerun && headRoster?.failing) || []), ...reported];
+        ? [...(headRoster?.failing ?? []), ...reported, ...(answered.passing ?? [])]
+        : [
+            "a",
+            ...(answered.partial === true ? [] : ["b"]),
+            ...((rerun && headRoster?.failing) || []),
+            ...reported,
+            ...(answered.passing ?? []),
+          ];
       const names = [...new Set(cases)];
       const caseOf = (n: string): [string, string] => {
         const cut = n.lastIndexOf("::");
@@ -318,7 +343,7 @@ export async function gate(
   // name too, so it is taken out before the tree is looked for.
   const treeWord = ask.find((w) => !REPORT_WORD.test(w) && w.endsWith("-base")) ?? "";
   const reportPath =
-    ask.find((w) => REPORT_WORD.test(w))?.replace(/^--junit-?xml=/, "") ?? `tree-missing-report`;
+    ask.find((w) => REPORT_WORD.test(w))?.replace(/^--junit-?xml=/, "") ?? "tree-missing-report";
   // What the base leg's own report named, taken from the last base ask the stub answered (a row that
   // fell back to the suite has the whole suite here; a narrowed row has exactly the ids it was handed).
   const baseNamed = baseReports.at(-1) ?? [];
@@ -362,6 +387,7 @@ export async function gate(
       baseTree: treeWord,
       baseReport: reportPath,
       asks: baseAsks.length,
+      checkouts: baseCheckouts,
       baseNamed,
     },
   };
