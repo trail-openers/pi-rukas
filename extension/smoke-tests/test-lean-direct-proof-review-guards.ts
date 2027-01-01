@@ -23,7 +23,7 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { execp } from "../src/exec.ts";
-import { proveFinding } from "../src/lean-direct-proof-review-checks.ts";
+import { proofCheckEnv, proveFinding } from "../src/lean-direct-proof-review-checks.ts";
 import { withEnv } from "./lib/env-scope.ts";
 import { type ProofRow, direct, invariants, reviewer } from "./lib/lean-direct-proof-fixture.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
@@ -378,6 +378,20 @@ for (const [tag, remotes, proven] of [
     !/setup error/.test(r.outcome?.reason ?? ""),
     `(G5) the checks resolve the linked dependencies (${r.outcome?.reason})`,
   );
+}
+
+// (G6) a check's temp directory is not inside its home, as on a real host: a product that refuses a
+// temp directory there would fail every check over nothing.
+{
+  const { env, dispose } = proofCheckEnv();
+  const [home, tmp] = [env.HOME ?? "", env.TMPDIR ?? ""];
+  const between = path.relative(home, tmp);
+  assert(
+    existsSync(home) && existsSync(tmp) && between.startsWith(".."),
+    `(G6) TMPDIR lies outside HOME (${home}, ${tmp})`,
+  );
+  dispose();
+  assert(!existsSync(home) && !existsSync(tmp), "(G6) both are gone afterwards");
 }
 
 // (L1) a throw after the scratch tree exists (the check env's temp dir cannot be made) still

@@ -234,7 +234,7 @@ const CHECK_ENV_ALLOW = [
 /**
  * The env a check runs with: an ALLOW-LIST, not a scrub. The locale and toolchain locators pass;
  * every other variable — model keys, cloud keys, forge tokens, driver knobs — does not exist for it.
- * `HOME` and `TMPDIR` are a throwaway directory, so no credential file under the operator's home is
+ * `HOME` and `TMPDIR` are throwaway directories, so no credential file under the operator's home is
  * read, and git refuses every transport (`protocol.allow=never`) and every prompt, so a check cannot
  * push even to a path. A caller that knows no remote of the project is a path lets `file` through.
  */
@@ -245,14 +245,18 @@ export function proofCheckEnv(): { env: NodeJS.ProcessEnv; dispose: () => void }
     const v = process.env[name];
     if (v !== undefined) env[name] = v;
   }
+  // Beside each other, as on a real host: a product that refuses a temp directory inside the home
+  // would otherwise fail every check.
+  const home = path.join(root, "home");
   const tmp = path.join(root, "tmp");
+  mkdirSync(home);
   mkdirSync(tmp);
   // The toolchain caches stay where a warm suite finds them, and the forge CLIs get an empty config root.
   Object.assign(env, toolchainHomeEnv());
   mkdirSync(path.join(root, "forge"));
   for (const name of FORGE_CONFIG_DIR_VARS) env[name] = path.join(root, "forge");
   Object.assign(env, {
-    HOME: root,
+    HOME: home,
     TMPDIR: tmp,
     GIT_TERMINAL_PROMPT: "0",
     GIT_SSH_COMMAND: "false",
