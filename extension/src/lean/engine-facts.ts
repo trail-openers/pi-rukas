@@ -9,6 +9,7 @@ import { isAdoptedRun, isDirectOnlyRun } from "../lean-direct-review-switch.ts";
 import { refusedByReady } from "../lean-handback-cause.ts";
 import { ticketReviewDisclosure } from "../lean-ticket-review.ts";
 import { UNPREPARED_LAND, isUnprepared } from "../lean-unprepared.ts";
+import { isBaseConflictReason } from "./ci-base-conflict.ts";
 import { REPORT_FAILED_KIND, exitCodeFor } from "./machine.ts";
 import {
   type LeanRun,
@@ -58,6 +59,8 @@ export function reasonFor(
     // {@link inert} seam the fallback path uses), so this second sink of the refusal — the stamped
     // reason a resume reads back — cannot re-quote the child's bytes raw.
     if (state === "handed-back") {
+      const ciReason = newestDecided([...steps], "ci")?.outcome?.reason;
+      if (isBaseConflictReason(ciReason)) return ciReason;
       const refused = refusedByReady(steps);
       if (refused !== undefined) return `${outcome.reason}: ${refused}`;
       const ticket = newestDecided([...steps], "direct")?.outcome?.ticketReview;

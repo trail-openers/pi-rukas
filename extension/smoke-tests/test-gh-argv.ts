@@ -89,6 +89,7 @@ const GH_PR_VIEW_EVIDENCE_FIELDS = new Set([
 	"headRefOid",
 	"author",
 	"baseRefName",
+	"baseRefOid",
 	"isCrossRepository",
 ]);
 
@@ -121,7 +122,7 @@ function requestedFields(cmd: string, flag: string): string[] {
 	const fields = requestedFields(cmd, "--json");
 	assert(
 		cmd ===
-			"gh pr view 17 --json mergeStateStatus,mergeable,state,headRefOid,author,baseRefName,isCrossRepository",
+			"gh pr view 17 --json mergeStateStatus,mergeable,state,headRefOid,author,baseRefName,baseRefOid,isCrossRepository",
 		`exact argv: ${cmd}`,
 	);
 	assert(

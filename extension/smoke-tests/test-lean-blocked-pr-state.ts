@@ -61,6 +61,32 @@ for (const [name, env] of [
   );
 }
 
+// ── a base conflict keeps the finished work's restart path in the outcome.
+{
+  const base = "d".repeat(40);
+  const r = await direct({
+    patch: {
+      row: { mergeable: "CONFLICTING", baseRefOid: base },
+      checks: [],
+    },
+  });
+  const reason = r.got.run.result?.reason ?? "";
+  assert(
+    /ci:red handback:done$/.test(r.got.walk) &&
+      reason.includes("conflicts with its base") &&
+      reason.includes(base) &&
+      /restart.*new base.*without manual intervention/.test(reason),
+    `a base conflict: the terminal outcome names the base and restart (${reason})`,
+  );
+  const failure = r.got.issue.failure as { message?: string } | undefined;
+  assert(
+    (failure?.message ?? "").includes(base) &&
+      /restart.*new base.*without manual intervention/.test(failure?.message ?? "") &&
+      (r.forge.comments.at(-1) ?? "").includes(base),
+    `a base conflict: the host outcome and handback carry the restart path (${JSON.stringify(r.got.issue)})`,
+  );
+}
+
 // ── BLOCKED first seen by `land`, where the PR is no longer what `ci` judged.
 for (const [name, late, why] of [
   ["a check running again", { ...BLOCKED, bucket: "pending" }, /still pending.*ci/],

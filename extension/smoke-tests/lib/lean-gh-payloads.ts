@@ -40,7 +40,7 @@ export const REAL_PR_NUMBER = 1930;
 export const LEAN_FIXTURE_AUTHOR = "fixture-maintainer";
 
 /**
- * `gh pr view <n> --json mergeStateStatus,mergeable,state,headRefOid,author,baseRefName,isCrossRepository` —
+ * `gh pr view <n> --json mergeStateStatus,mergeable,state,headRefOid,author,baseRefName,baseRefOid,isCrossRepository` —
  * verbatim key set and value domains from gh 2.102.0, plus #2181's `author`: the
  * land step reads the login out of THIS reply, so an arm that never names one is
  * exercising the gate's unreadable-author path rather than its verdict. `over` can
@@ -57,6 +57,7 @@ export function realPrViewReply(
 		state: "OPEN",
 		author: { login: LEAN_FIXTURE_AUTHOR },
 		baseRefName: "main",
+		baseRefOid: "b".repeat(40),
 		isCrossRepository: false,
 		...over,
 	});

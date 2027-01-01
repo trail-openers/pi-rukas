@@ -88,8 +88,8 @@ export function ciDeps(): CiDeps {
 /**
  * The two `gh` reads the CI verdict is made of, in their pinned argv form.
  *
- * ONE read carries `mergeStateStatus`, `headRefOid` and `mergeable` — the fields
- * `gh pr view --json` actually exposes — so head and verdict come from the same moment:
+ * ONE read carries `mergeStateStatus`, `headRefOid`, `mergeable` and `baseRefOid` — the fields
+ * `gh pr view --json` actually exposes — so head, verdict and restart base come from the same moment:
  * a green about another head is no evidence about this one. That is
  * `mergeEvidenceViewCmd`, the read the merge-evidence gate runs too.
  *
