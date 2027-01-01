@@ -119,13 +119,18 @@ async function spawnSpecialistInner(
   const systemPrompt = await fs.readFile(role.promptFile, "utf8");
   const cwd = spec.cwd ?? process.cwd();
 
-  const { tmpDir, tmpPromptFile } = await writeRolePromptFile(spec.role, systemPrompt);
+  const { tmpDir, tmpPromptFile } = await writeRolePromptFile(
+    spec.role,
+    systemPrompt,
+    opts.tempRoot,
+  );
 
   // Per-child transcript path. Pi will write its native session JSON here.
   // #573 — accept a caller-supplied runId (derived by the driver BEFORE spawn
   // so crash-resume can locate the surviving session file).
   const runId = opts.runId ?? makeRunId();
-  const transcriptPath = transcriptPathFor(spec.role, runId, opts.seq, opts.tag);
+  const transcriptPath =
+    opts.transcriptPath ?? transcriptPathFor(spec.role, runId, opts.seq, opts.tag);
   await fs.mkdir(path.dirname(transcriptPath), { recursive: true });
 
   // Resolve which model this child should run on (spec > lens env > role > global env > Pi default).

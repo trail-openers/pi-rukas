@@ -19,7 +19,8 @@
  * (fail-closed: a stale path is a tool that hangs), which is asserted too.
  */
 
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import {
   FORGE_READ_SECRET_ENV,
@@ -32,6 +33,7 @@ import {
   childBaseEnv,
   planChildPermissions,
 } from "../src/spawn-permission.ts";
+import { buildChildEnv } from "../src/spawn-child-env.ts";
 import { withEnv } from "./lib/env-scope.ts";
 import { assert, check, forgeExitCode } from "./lib/forge-harness.ts";
 
@@ -327,6 +329,33 @@ async function main(): Promise<void> {
       });
     },
   );
+  await check("the per-spawn temp root owns fallback forge config", async () => {
+    const childTmp = mkdtempSync(path.join(os.tmpdir(), "ask-child-tmp-"));
+    const otherTmp = mkdtempSync(path.join(os.tmpdir(), "ask-other-tmp-"));
+    try {
+      await withEnv({ TMPDIR: otherTmp }, async () => {
+        const env = buildChildEnv(
+          "explore",
+          {
+            subagentGuardEnabled: false,
+            trustChild: false,
+            forge: { keepsLogin: false },
+            ready: Promise.resolve(),
+            stopForgeBroker: () => undefined,
+          },
+          undefined,
+          childTmp,
+        );
+        assert(
+          env.GH_CONFIG_DIR?.startsWith(childTmp + path.sep) === true,
+          `fallback forge config stays below the child temp root (${env.GH_CONFIG_DIR})`,
+        );
+      });
+    } finally {
+      rmSync(childTmp, { recursive: true, force: true });
+      rmSync(otherTmp, { recursive: true, force: true });
+    }
+  });
   await check(
     "stopForgeBroker removes the socket, the config dir and the tree that held them",
     async () => {

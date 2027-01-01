@@ -301,8 +301,9 @@ export function buildChildForgeEnv(
  *
  * `configDir` is the caller's when it has one (the spawn path passes the dir
  * that shares its parent with this child's broker socket, so one teardown
- * removes both); otherwise a fresh private temp dir of this child's own. When
- * even that cannot be made — the temp root is unwritable — the child is built
+ * removes both); otherwise a fresh private temp dir of this child's own. A
+ * supplied `tempRoot` bounds that fallback to the dispatch's session scratch.
+ * When even that cannot be made — the temp root is unwritable — the child is built
  * with NO config root at all: the tokens and both config roots are gone either
  * way, so an unwritable temp root degrades the child to no forge access rather
  * than to the operator's login.
@@ -316,13 +317,14 @@ export function forgeReadChildEnv(
   socketPath?: string,
   configDir?: string,
   secret?: string,
+  tempRoot?: string,
 ): Record<string, string> {
   let dir = "";
   if (!keepsForgeLogin(role)) {
     dir = configDir ?? "";
     if (!dir) {
       try {
-        dir = createChildForgeConfigDir();
+        dir = createChildForgeConfigDir(tempRoot);
       } catch (err) {
         trace(
           `child-forge-env: no forge config root could be made — the child gets no config root at all: ${err instanceof Error ? err.message : String(err)}`,

@@ -131,6 +131,7 @@ export const REFUSED: RefuseRow[] = [
   // The bin on PATH — the concrete reproduction vector (.devcontainer links it).
   ["bin + work", `${HEADLESS_BIN} work 42`, "work"],
   ["bin alone, no issue number", `${HEADLESS_BIN} plan`, "plan"],
+  ["bin + ask", `${HEADLESS_BIN} ask "How does this work?"`, "ask"],
   ["bin + research", `${HEADLESS_BIN} research 7`, "research"],
   ["bin + work-lean", `${HEADLESS_BIN} work-lean 42`, "work-lean"],
   ["bin + merge-audit", `${HEADLESS_BIN} merge-audit --branch main --limit 2`, "merge-audit"],
@@ -398,12 +399,13 @@ export const PASSED: Array<[label: string, command: string]> = [
   ["bash -c a read of the driver source", `bash -c cat ${CLI_PATH}`],
 ];
 
-/** Every verb's refusal names a real route; wiki and the merge verbs name none. */
+/** Every verb's refusal names a real route; wiki, ask and the merge verbs name none. */
 export const ROUTES: Record<string, string> = {
   // #2837: `work` runs the lean engine, so its refusal opens the lean tool; the
   // bridge verb is the one that still starts the classic driver.
   work: "start_lean_driver",
   plan: "start_plan_driver",
+  ask: "",
   research: "start_research_driver",
   "work-lean": "start_lean_driver",
   // #2932 — the bridge verb names no tool: the agent-callable start runs lean, so

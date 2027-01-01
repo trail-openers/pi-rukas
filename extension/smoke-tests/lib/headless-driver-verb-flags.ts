@@ -12,6 +12,7 @@
  * explicitly rather than guessed.
  */
 import { AGENTS_MD_FLAGS } from "../../src/headless/agents-md.ts";
+import { ASK_FLAGS } from "../../src/headless/ask.ts";
 import { LENS_REVIEW_FLAGS } from "../../src/headless/lens-review.ts";
 import { MERGE_AUDIT_FLAGS } from "../../src/headless/merge-audit.ts";
 import { MERGE_CHECK_FLAGS } from "../../src/headless/merge-check.ts";
@@ -24,6 +25,7 @@ import { WORK_LEAN_FLAGS, WORK_LEAN_VALUE_FLAGS } from "../../src/headless/work-
 export const VERB_FLAGS: Record<string, readonly string[]> = {
   work: WORK_LEAN_FLAGS,
   plan: PLAN_FLAGS,
+  ask: ASK_FLAGS,
   research: RESEARCH_FLAGS,
   "agents-md": AGENTS_MD_FLAGS,
   "lens-review": LENS_REVIEW_FLAGS,

@@ -118,8 +118,9 @@ export function headlessDriverGuardInstalled(): boolean {
  * text — so the child sees which word was refused, and it names the route that
  * stays OPEN for the verb it matched, because an agent told only "denied" retries
  * the same act through another route: a child that needs a cycle reports to PM,
- * and the PM starts it with its own tool. `wiki` has no project-manager tool, so
- * its refusal says so rather than naming a tool that does not exist. No path the
+ * and the PM starts it with its own tool. `wiki`, `ask` and the deterministic
+ * merge verbs have no project-manager tool, so their refusals say so rather than
+ * naming a tool that does not exist. No path the
  * child typed is echoed: a path is agent-authored text and can itself be the
  * thing a refusal must not repeat.
  */
@@ -129,7 +130,7 @@ function refusalFor(hit: HeadlessDriverCall): string {
   // secrets, and is the agent's own words (the sibling guards' rule).
   const routeLine =
     route === ""
-      ? "`wiki` has no project manager tool, so there is no route for you to take: report to the project manager what you needed and let it decide."
+      ? `\`${hit.verb}\` has no project manager tool, so there is no route for you to take: report to the project manager what you needed and let it decide.`
       : `What to do instead: report to the project manager what you needed. The project manager starts the driver itself with \`${route}\`.`;
   return `Refused: \`${hit.span}\` runs the headless ${hit.verb} driver from a child's own shell. A child cannot start a /work cycle, plan or research run: it has no cycle context, its writes are fenced to its own worktree, and the run it starts posts to the real forge — the incident this guard exists for was a developer's "probe" that completed a cycle in the MAIN worktree and posted a handoff comment on a public issue. ${routeLine}\n\nStill open to you: implement your task and commit it in your own worktree, run the project's verify command, and say in your report what you needed a driver to do.`;
 }

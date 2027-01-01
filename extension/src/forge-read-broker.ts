@@ -134,6 +134,8 @@ export interface ForgeReadBrokerOptions {
   secret?: string;
   /** Parent session directory used to resolve an optional repository slug. */
   sessionRepoRoot?: string;
+  /** Keep the socket and its configuration below this directory. */
+  tempRoot?: string;
   /** Parent-owned resolution seam for offline broker boundary tests. */
   resolveTarget?: typeof resolveForgeReadTarget;
 }
@@ -221,7 +223,7 @@ export function bindForgeReadSocket(
   }
   let dir: string;
   try {
-    dir = mkdtempSync(path.join(os.tmpdir(), "pi-rukas-forge-read-"));
+    dir = mkdtempSync(path.join(opts.tempRoot ?? os.tmpdir(), "pi-rukas-forge-read-"));
   } catch (err) {
     // An unwritable temp root is a bind failure like any other: reject, and the
     // plan carries no socket. Throwing out of here would fail the dispatch.

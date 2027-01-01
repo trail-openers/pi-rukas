@@ -125,8 +125,19 @@ export interface ChildPermissionPlan {
  * loses all five tokens and gains the parent's forge-read socket path so its
  * `forge_read` tool can reach the broker the parent serves.
  */
-export function childBaseEnv(role: string, forge: ChildForgePlan): Record<string, string> {
-  const env = forgeReadChildEnv(process.env, role, forge.socketPath, forge.configDir, forge.secret);
+export function childBaseEnv(
+  role: string,
+  forge: ChildForgePlan,
+  tempRoot?: string,
+): Record<string, string> {
+  const env = forgeReadChildEnv(
+    process.env,
+    role,
+    forge.socketPath,
+    forge.configDir,
+    forge.secret,
+    tempRoot,
+  );
   // #2638 — the two halves of the forge read rule the parent owns, both handed down
   // by name so neither has a second spelling: the protected set the guard judges,
   // and the refusal the CLI stub prints. Ops is returned untouched by the wrapper
@@ -195,6 +206,7 @@ function startForgeBroker(
    */
   arm?: (forge: ChildForgePlan) => Promise<void>,
   sessionRepoRoot?: string,
+  tempRoot?: string,
 ): {
   forge: ChildForgePlan;
   stop: () => void;
@@ -246,6 +258,7 @@ function startForgeBroker(
   const parentSessionRepoRoot = spawnRepoRoot({ sessionRepoRoot });
   const bind = bindForgeReadSocket(cwd, {
     ...(parentSessionRepoRoot === undefined ? {} : { sessionRepoRoot: parentSessionRepoRoot }),
+    ...(tempRoot === undefined ? {} : { tempRoot }),
   })
     .then(async (bound) => {
       // Late success: `stop()` already ran (an abort or a timeout took the
@@ -388,6 +401,7 @@ export function planChildPermissions(opts: {
   cwd: string;
   sessionRepoRoot?: string;
   workCycleTrust?: boolean;
+  tempRoot?: string;
 }): ChildPermissionPlan {
   // #2160 — the forge strip is mode-INDEPENDENT: an ops child keeps the login,
   // every other helper role loses it in trust, sandbox, strict and headless
@@ -400,6 +414,7 @@ export function planChildPermissions(opts: {
         opts.cwd,
         (f) => armForgeReadGuard(opts.role, f, process.env),
         opts.sessionRepoRoot,
+        opts.tempRoot,
       );
   const forge = broker.forge;
   const ready = broker.ready;
@@ -423,7 +438,10 @@ export function planChildPermissions(opts: {
     process.env.PI_ENSEMBLE_DISABLE_SUBAGENT_GUARD !== "1" && !trustChild;
   if (!subagentGuardEnabled)
     return { subagentGuardEnabled, trustChild, forge, ready, stopForgeBroker };
-  const permSocketPath = path.join(os.tmpdir(), `pi-rukas-perm-${opts.runId}-${opts.role}.sock`);
+  const permSocketPath = path.join(
+    opts.tempRoot ?? os.tmpdir(),
+    `pi-rukas-perm-${opts.runId}-${opts.role}.sock`,
+  );
   const deps = makeBrokerDeps();
   if (!deps) {
     trace(

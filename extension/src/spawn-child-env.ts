@@ -84,7 +84,7 @@ export function buildChildEnv(
   // #2160 — the base env comes from the one helper both spawn paths call: it
   // strips a non-ops child's forge tokens, points its config roots at a fresh
   // empty dir, and names the parent's forge-read socket.
-  const childEnv = childBaseEnv(role, plan.forge);
+  const childEnv = childBaseEnv(role, plan.forge, childTmp);
   // #2352 R11 — the role is stamped HERE, the one env construction the spawn
   // path calls. Every role-scoped child-side rule (`write-fence.ts`'s
   // read-only dependency rule, `write-fence-deletion.ts`'s roots and its `ops`

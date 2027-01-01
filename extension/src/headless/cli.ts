@@ -11,11 +11,11 @@
  *
  * `work` runs the lean engine through the supervised composition below (#2837).
  *
- *   pi-rukas-headless plan | research | agents-md | lens-review | wiki …
+ *   pi-rukas-headless plan | ask | research | agents-md | lens-review | wiki …
  *
  * `--continue-pr` (#1468) continues the issue's open pull request instead of
  * stopping on it, so it takes exactly one issue.
- *   pi-rukas-headless plan | research | agents-md | lens-review | work-lean | wiki …
+ *   pi-rukas-headless plan | ask | research | agents-md | lens-review | work-lean | wiki …
  *
  * `work-lean <issue>` (#1883) runs the lean engine's phase-1 pipeline once and
  * exits with the code its own step log stamped.
@@ -55,6 +55,7 @@ import { killLiveProcessGroups } from "../spawn-kill.ts";
 import { trace } from "../trace.ts";
 import { releaseHeldIntegrationLocks } from "../work-driver-lock.ts";
 import { runAgentsMdHeadless } from "./agents-md.ts";
+import { runAskVerb } from "./ask.ts";
 import { readBuildCommit, readBuildVersion } from "./build.ts";
 import { buildCapabilities } from "./capabilities.ts";
 import { EXIT } from "./exit-code.ts";
@@ -86,6 +87,7 @@ export const SUBCOMMANDS: Record<string, Subcommand> = {
   work: runWorkLeanVerb,
   "work-lean": runWorkLeanVerb,
   plan: runPlanVerb,
+  ask: runAskVerb,
   research: runResearchVerb,
   "agents-md": runAgentsMdHeadless,
   "lens-review": runLensReviewVerb,
