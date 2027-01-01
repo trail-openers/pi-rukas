@@ -27,6 +27,7 @@ import { deadlineStopsSteps, leanDeadline } from "./deadline.ts";
 import { apply, buildRun, installEndRun, newRunSeedProblem } from "./engine-apply.ts";
 import { engineFacts } from "./engine-facts.ts";
 import { killCause, settleHandler } from "./engine-kill.ts";
+import { applyReadyFacts, withOutcome } from "./engine-outcome.ts";
 import { type HandbackHandler, stopAtBoundary } from "./engine-report.ts";
 import { errorOutcome } from "./error-outcome.ts";
 import { refuseLegacyWorkState } from "./legacy-work-state.ts";
@@ -190,32 +191,6 @@ installEndRun(endRun);
 function ended(drive: Drive, run: LeanRun, state: LeanState, reason: string): RunLeanResult {
   const done = endRun(drive, run, state, reason);
   return { run: done, code: done.result?.code ?? exitCodeFor(state), state };
-}
-
-/** Attach an outcome to one step, leaving the others alone. */
-function withOutcome(run: LeanRun, key: string, outcome: Outcome, endedAt: number): LeanRun {
-  return {
-    ...run,
-    steps: run.steps.map((s) =>
-      s.key === key ? { key, state: s.state, startedAt: s.startedAt, endedAt, outcome } : s,
-    ),
-  };
-}
-
-/**
- * Copy `ready`'s two run-level fields off its verdict onto the run — field by
- * field, and only from `ready`, because each is owned by that step's verdict
- * (`OWNER_OF_FIELD`) and a step that cannot own a field on the record cannot put
- * it there either. The config is NOT one of them: every step reads it through the
- * loader at the run's base, so a snapshot on the record would be a second answer
- * to one question, and one a hand edit could change.
- */
-function applyReadyFacts(run: LeanRun, outcome: Outcome): LeanRun {
-  return {
-    ...run,
-    ...(outcome.baseSha === undefined || run.baseSha !== "" ? {} : { baseSha: outcome.baseSha }),
-    ...(outcome.derivedSpec === undefined ? {} : { derivedSpec: outcome.derivedSpec }),
-  };
 }
 
 /**
