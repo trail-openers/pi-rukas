@@ -239,6 +239,21 @@ const gate = (tierName: string, cmd: string, timeoutMs: number) => {
   );
 }
 
+// ── A leg that ended by itself may litter the tree too, green or red ───────────────────────────────
+for (const verdict of ["green", "red"] as const) {
+  const judged = foldCommit(`export const retry = () => "${verdict}";\n`);
+  const v = await gate(
+    "fast",
+    "mkdir -p litter; echo x > litter/a; ! grep -qs red src/retry.ts",
+    20_000,
+  );
+  assert(v.verdict === verdict, `(litter) the ${verdict} tier keeps its verdict (${v.verdict})`);
+  assert(
+    porcelain() === "" && gw(["rev-parse", "HEAD"]) === judged,
+    `(litter) the ${verdict} tier's leftovers are gone and the head stands (${JSON.stringify(porcelain())})`,
+  );
+}
+
 // ── AC2: a gate that refused at its entry leaves dirt no killed leg created, for publish to refuse ─
 {
   writeFileSync(path.join(wt, "scratch.tmp"), "dirt no killed leg wrote\n");
