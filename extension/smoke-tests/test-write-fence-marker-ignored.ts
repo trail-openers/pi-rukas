@@ -5,7 +5,15 @@
  * later stopped the publish of a green change (#3454).
  */
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { appendWriteFenceRefusal, unscratchedDir } from "../src/write-fence-log.ts";
@@ -24,6 +32,18 @@ try {
   assert(
     git("status", "--porcelain", "--untracked-files=all") === "",
     "git lists nothing, from a package directory of a project that ignores nothing",
+  );
+
+  const planted = path.join(repo, "planted");
+  const outside = path.join(repo, "outside.txt");
+  writeFileSync(outside, "kept");
+  mkdirSync(unscratchedDir(planted), { recursive: true });
+  symlinkSync(outside, path.join(unscratchedDir(planted), ".gitignore"));
+  appendWriteFenceRefusal(undefined, { tool: "write", path: "x", reason: "r", at: 1 }, planted);
+  assert(readFileSync(outside, "utf8") === "kept", "a planted link is not written through");
+  assert(
+    readdirSync(unscratchedDir(planted)).some((n) => n.startsWith("write-fence-")),
+    "and the refusal is marked all the same",
   );
 } finally {
   rmSync(repo, { recursive: true, force: true });

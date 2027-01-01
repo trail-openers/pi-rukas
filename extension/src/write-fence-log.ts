@@ -74,11 +74,17 @@ function markUnscratched(repo: string | undefined): void {
   const dir = unscratchedDir(repo);
   try {
     mkdirSync(dir, { recursive: true });
-    // The dir may sit in a run's worktree: it ignores itself, so no marker is committed or stops a publish.
-    writeFileSync(path.join(dir, ".gitignore"), "*\n");
   } catch (err) {
     trace(`write-fence: could not create ${dir}: ${(err as Error).message}`);
     return;
+  }
+  // The dir may sit in a run's worktree: it ignores itself, so no marker is committed or stops a publish.
+  // `wx` creates it once and follows no link; the marker below is written whatever becomes of this.
+  try {
+    writeFileSync(path.join(dir, ".gitignore"), "*\n", { flag: "wx" });
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "EEXIST")
+      trace(`write-fence: ${dir} does not ignore itself: ${(err as Error).message}`);
   }
   markUnaccounted(dir, process.pid);
 }
