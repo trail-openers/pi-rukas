@@ -9,7 +9,7 @@
 
 import { decodedBodies } from "./headless-driver-bodies.ts";
 import { type Tok, type Word, lex } from "./write-fence-bash-lex.ts";
-import { commandName, stripPrefix } from "./write-fence-bash-split.ts";
+import { commandName, operandsWith, stripPrefix } from "./write-fence-bash-split.ts";
 
 const STDIN_SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh", "fish", "csh", "tcsh"]);
 // These commands consume standard input as data, never as a program. Everything
@@ -99,9 +99,21 @@ function stdinSteps(toks: readonly Tok[], offset = 0): StdinStep[] {
       continue;
     }
     if (token.text === "<" || token.text === "<<<") {
+      const target = toks[k + 1];
+      // `< /dev/stdin` reopens the current stdin; it does not redirect it away.
+      // Keep any earlier heredoc ownership, or the absence of one, intact.
+      if (
+        token.text === "<" &&
+        target?.kind === "word" &&
+        !target.word.dyn &&
+        isStdinFileOperand(target.word.text)
+      ) {
+        k++;
+        continue;
+      }
       redirected = true;
       owner = undefined;
-      if (toks[k + 1]?.kind === "word") k++;
+      if (target?.kind === "word") k++;
       continue;
     }
     if (token.text === ">" || token.text === ">>" || token.text === ">|" || token.text === "dup") {
@@ -292,6 +304,59 @@ function compoundReadsStdin(toks: readonly Tok[], at: number, end: number): bool
   return stepsReadStdin(toks.slice(start, end), start, at);
 }
 
+/** The end of the pipeline beginning at `from`, excluding the next statement. */
+function pipelineEnd(toks: readonly Tok[], from: number): number {
+  let depth = 0;
+  for (let k = from; k < toks.length; k++) {
+    const token = toks[k];
+    if (token?.kind !== "op") continue;
+    if (token.text === "(") {
+      depth++;
+      continue;
+    }
+    if (token.text === ")") {
+      if (depth === 0) return k;
+      depth--;
+      continue;
+    }
+    if (depth === 0 && token.text === "&" && inputFdDuplication(toks, k - 1) !== undefined) {
+      continue;
+    }
+    if (
+      depth === 0 &&
+      STATEMENT_SEPARATORS.has(token.text) &&
+      token.text !== "|" &&
+      token.text !== "|&"
+    ) {
+      return k;
+    }
+  }
+  return toks.length;
+}
+
+/** Whether a simple command copies its standard input to its standard output. */
+function copiesStdinToStdout(words: Word[]): boolean {
+  const { words: argv } = stripPrefix(words);
+  if (argv[0] === undefined || commandName(argv[0].text) !== "cat") return false;
+  return operandsWith(argv.slice(1), []).every(
+    (word) => word.text === "-" || isStdinFileOperand(word.text),
+  );
+}
+
+/** Whether a heredoc is copied through a pipeline to a command reading stdin. */
+function pipelineStepsReadStdin(toks: readonly Tok[], offset: number, at: number): boolean {
+  const steps = stdinSteps(toks, offset);
+  const owner = steps.findIndex((step) => step.owner === at);
+  if (owner < 0 || !copiesStdinToStdout(steps[owner]?.words ?? [])) return false;
+  for (let k = owner + 1; k < steps.length; k++) {
+    const step = steps[k];
+    if (step === undefined || step.redirected) return false;
+    if (commandReadsStdin(step.words)) return true;
+    if (!copiesStdinToStdout(step.words)) return false;
+  }
+  return false;
+}
+
 /**
  * Whether the heredoc at token `at` is stdin to a command that executes it.
  * The backward walk finds the current simple command or enclosing subshell;
@@ -342,6 +407,10 @@ function readsStdinAt(toks: readonly Tok[], at: number): boolean {
       }
       end = k;
       break;
+    }
+    if (depth === 0 && (token.text === "|" || token.text === "|&")) {
+      const endOfPipeline = pipelineEnd(toks, k);
+      if (pipelineStepsReadStdin(toks.slice(start, endOfPipeline), start, at)) return true;
     }
     if (depth === 0 && STATEMENT_SEPARATORS.has(token.text)) {
       end = k;

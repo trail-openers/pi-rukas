@@ -150,14 +150,14 @@ const fx = buildGitConfigFixture();
     process.env[HATCH] = "1";
     const disarmedParent = fakePi();
     registerParentGuards(disarmedParent.pi);
-    check((await askHandlers(armedParent.handlers, probe, fx.main)).blocked, "R3: the armed parent refuses a shared-config write");
-    const off = await askHandlers(disarmedParent.handlers, probe, fx.main);
+    check((await askHandlers(armedParent.handlers, probe, process.cwd())).blocked, "R3: the armed parent refuses a shared-config write");
+    const off = await askHandlers(disarmedParent.handlers, probe, process.cwd());
     check(
       !off.blocked || !off.reason.includes("shared repository configuration"),
       `R3: the hatch removes THIS rule and no other (${off.blocked ? off.reason.slice(0, 50) : "not blocked"})`,
     );
-    const a2 = await askHandlers(armedParent.handlers, notMine, fx.main);
-    const b2 = await askHandlers(disarmedParent.handlers, notMine, fx.main);
+    const a2 = await askHandlers(armedParent.handlers, notMine, process.cwd());
+    const b2 = await askHandlers(disarmedParent.handlers, notMine, process.cwd());
     check(a2.blocked === b2.blocked, `R3: a command outside this guard is judged the same with and without the hatch (${a2.blocked} vs ${b2.blocked})`);
   } finally {
     if (saved === undefined) delete process.env[HATCH];
@@ -186,13 +186,13 @@ for (const [mode, value] of [
     check(blocked, `R4/${mode}: a child loaded through the companion refuses a shared-config write`);
     const parent = fakePi();
     registerParentGuards(parent.pi);
-    const p = await askHandlers(parent.handlers, "git remote set-url origin https://example.invalid/r", fx.main);
+    const p = await askHandlers(parent.handlers, "git remote set-url origin https://example.invalid/r", process.cwd());
     check(p.blocked, `R4/${mode}: the parent path refuses a remote write`);
     // The parent must not depend on the child half, or a cycle that loads only one entry
     // set enforces half the rule.
     const childless = fakePi();
     registerParentGuards(childless.pi);
-    const c = await askHandlers(childless.handlers, "git config user.name j", fx.main);
+    const c = await askHandlers(childless.handlers, "git config user.name j", process.cwd());
     check(c.blocked, `R4/${mode}: the parent path enforces on its own, with no child block`);
   });
 }

@@ -52,6 +52,26 @@ export const HEREDOC_REFUSED: RefuseRow[] = [
     cwd: "main",
   },
   {
+    label: "a heredoc piped through cat into a shell",
+    command: "cat <<'EOF' | bash\ngit config user.name j\nEOF",
+    cwd: "main",
+  },
+  {
+    label: "a pipeline shell preserves stdin through an fd duplication",
+    command: "cat <<'EOF' | bash <&0\ngit config user.name j\nEOF",
+    cwd: "main",
+  },
+  {
+    label: "cat reading standard input still forwards a piped heredoc",
+    command: "cat /dev/stdin <<'EOF' | bash\ngit config user.name j\nEOF",
+    cwd: "main",
+  },
+  {
+    label: "a nested shell explicitly reads standard input",
+    command: "bash -c 'bash < /dev/stdin' <<'EOF'\ngit config user.name j\nEOF",
+    cwd: "main",
+  },
+  {
     label: "a sudo shell stdin script is not hidden by wrapper options",
     command: "sudo -n -s <<'EOF'\ngit config user.name j\nEOF",
     cwd: "main",
@@ -332,6 +352,21 @@ export const HEREDOC_ALLOWED: AllowRow[] = [
   {
     label: "a here-string does not expose an odd backtick to the reader",
     command: "cat <<< 'bash' <<'EOF'\na ` b\nEOF",
+    cwd: "main",
+  },
+  {
+    label: "a pipeline shell with its own command string does not read the heredoc",
+    command: "cat <<'EOF' | bash -c 'true'\ngit config user.name j\nEOF",
+    cwd: "main",
+  },
+  {
+    label: "a pipeline source that does not copy stdin does not expose the body",
+    command: "echo <<'EOF' | bash\ngit config user.name j\nEOF",
+    cwd: "main",
+  },
+  {
+    label: "a nested shell script file leaves the outer heredoc unused",
+    command: "bash -c 'bash script.sh' <<'EOF'\ngit config user.name j\nEOF",
     cwd: "main",
   },
   {
