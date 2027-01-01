@@ -295,21 +295,21 @@ export async function gate(
         stdout: answered.out ?? "",
         stderr: "",
       });
+    // `tierRedAtBase` is the row's explicit probe override, including when the ordinary answer row
+    // says exit 0. Keep that override ahead of the ordinary result so the probe cannot silently turn
+    // green and change what the gate is testing.
+    if (tierRedAtBase)
+      throw Object.assign(new Error("red at the base too"), {
+        code: 1,
+        stdout: answered.out ?? "the tier was red at the base commit",
+        stderr: "",
+      });
     if (answered.resolves === true)
       return { code: answered.code, stdout: answered.out ?? "", stderr: "" };
     if ((answered.code ?? 0) !== 0)
       throw Object.assign(new Error("red"), {
         code: answered.code,
         stdout: answered.out ?? "",
-        stderr: "",
-      });
-    // The row says its tier was red at the base too, so the base probe comes back with a code AND the
-    // tier's own words: `classifyBaseRun` reads a red only from an observed run that named a code and
-    // printed something, and answers `unknown` (a refusal, not an excuse) for a silent one.
-    if (tierRedAtBase)
-      throw Object.assign(new Error("red at the base too"), {
-        code: 1,
-        stdout: answered.out ?? "the tier was red at the base commit",
         stderr: "",
       });
     return { stdout: a.out ?? "", stderr: "" };

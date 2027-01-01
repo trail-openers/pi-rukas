@@ -1,0 +1,62 @@
+/**
+ * lean-direct-baseline — compare a repeated direct-tier red with the same tier at the run's base.
+ *
+ * The direct gate is telemetry, not a merge gate: a red is excused when every line the head printed
+ * also appeared at the base. Unlike CI's merge excuse, base-only output does not keep the leg red.
+ * The returned record is the durable disclosure; the reason is the same disclosure in the gate's words.
+ */
+import type { PreexistingTierRecord } from "./lean/state-outcome-maps.ts";
+import { PREEXISTING_NAMES_CAP, PREEXISTING_NAME_MAX_CHARS } from "./lean/state-outcome-maps.ts";
+import { baselineExcuse } from "./lean/verify-baseline-excuse.ts";
+import { type BaseProbe, baselineProbeWorktreePath } from "./lean/verify-baseline.ts";
+
+export type DirectBaselineExcuse =
+  | { kind: "excused"; record: PreexistingTierRecord; reason: string }
+  | { kind: "refused"; why: string };
+
+/** The tier's own stdout/stderr, excluding the executor's error-message residue. */
+export function tierOutputStream(ran: unknown): string {
+  const e = ran as { stdout?: unknown; stderr?: unknown } | undefined;
+  return [e?.stdout, e?.stderr].filter((s): s is string => typeof s === "string").join("\n");
+}
+
+/** Compare both observed head runs with one base probe and build the disclosure. */
+export function directBaselineExcuse(opts: {
+  tierName: string;
+  cmd: string;
+  baseSha: string;
+  probe: BaseProbe;
+  headStream: string;
+  baseStream: string | undefined;
+  headRoot: string;
+  repoRoot: string;
+  issue: number;
+}): DirectBaselineExcuse {
+  const excuse = baselineExcuse({
+    tierName: opts.tierName,
+    cmd: opts.cmd,
+    baseSha: opts.baseSha,
+    probe: opts.probe,
+    headStream: opts.headStream,
+    baseStream: opts.baseStream,
+    headRoot: opts.headRoot,
+    probeRoot: baselineProbeWorktreePath(opts.repoRoot, opts.issue),
+    allowUnclassified: true,
+  });
+  if (excuse.kind === "refused") return { kind: "refused", why: excuse.why };
+  const folded = [
+    ...new Set(excuse.failed.map((line) => line.slice(0, PREEXISTING_NAME_MAX_CHARS))),
+  ];
+  const record: PreexistingTierRecord = {
+    cmd: opts.cmd,
+    names: folded.slice(0, PREEXISTING_NAMES_CAP),
+    total: folded.length,
+    baseSha: opts.baseSha,
+  };
+  const more = record.total - record.names.length;
+  return {
+    kind: "excused",
+    record,
+    reason: `pre-existing at base ${opts.baseSha.slice(0, 12)}: ${record.names.join("; ")}${more > 0 ? `; ${String(more)} more failure(s)` : ""}`,
+  };
+}

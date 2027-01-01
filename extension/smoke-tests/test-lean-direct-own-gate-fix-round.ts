@@ -221,7 +221,7 @@ const passes = (r: Row): number => r.legs["fast@head"] ?? 0;
   const tier = await gate(
     {
       "fast@head": { code: 1, failing: null, out: "E501 line too long" },
-      "fast@base": { code: 0, failing: [] },
+      "fast@base": { code: 0, failing: [], out: "E501 line too long" },
     } as never,
     { fixTurn: { writes: REWRITTEN }, tierRedAtBase: true },
   );

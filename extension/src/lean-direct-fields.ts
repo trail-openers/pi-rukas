@@ -16,11 +16,15 @@
  */
 import { isFullCommitSha } from "./commit-sha.ts";
 import {
+  type PreexistingTierRecord,
+  RECORD_MAX_ENTRIES,
   ROSTER_PATH_MAX_CHARS,
   commandCriteriaProblem,
   commandNotRunnableProblem,
+  preexistingFailuresProblem,
   validatedCommandCriteria,
   validatedCommandNotRunnable,
+  validatedPreexistingFailures,
 } from "./lean/state-outcome-maps.ts";
 /** What the direct gate's telemetry may claim. Anything else is refused on load. */
 const VERDICTS: readonly string[] = ["green", "red", "unknown"];
@@ -133,6 +137,8 @@ export function directVerifyProblem(value: unknown): string | undefined {
   }
   if (v.newlyFailingTruncated !== undefined && typeof v.newlyFailingTruncated !== "boolean")
     return "outcome directVerify.newlyFailingTruncated must be a boolean";
+  const preexistingProblem = directPreexistingProblem(v.preexistingFailures);
+  if (preexistingProblem !== undefined) return preexistingProblem;
   // The tier that decided the red is the fix round's first sentence and the only part of the record
   // printed outside a fence — inline in the brief's own prose — so its name is bounded and keeps no
   // control character, as a roster name does. Its words are fenced, so they need only the shape and
@@ -167,6 +173,39 @@ export function directVerifyProblem(value: unknown): string | undefined {
 
 function isSatisfiedBy(value: unknown): value is "identical" | "covering" {
   return value === "identical" || value === "covering";
+}
+
+/** Validate the direct gate's per-tier disclosures with the CI record's own name and count rules. */
+function directPreexistingProblem(value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    return "outcome directVerify.preexistingFailures must be an object";
+  const entries = Object.entries(value as Record<string, unknown>);
+  if (entries.length === 0)
+    return "outcome directVerify.preexistingFailures must name at least one tier";
+  if (entries.length > RECORD_MAX_ENTRIES)
+    return `outcome directVerify.preexistingFailures must hold at most ${RECORD_MAX_ENTRIES} tiers`;
+  for (const [tier, entry] of entries) {
+    if (tier.length === 0 || tier.length > DIRECT_TIER_NAME_CAP || /\p{Cc}/u.test(tier))
+      return `outcome directVerify.preexistingFailures tier ${JSON.stringify(tier)} is not a bounded name`;
+    const problem = preexistingFailuresProblem({ full: entry });
+    if (problem !== undefined)
+      return problem
+        .replace("outcome preexistingFailures", "outcome directVerify.preexistingFailures")
+        .replace("preexistingFailures.full", `preexistingFailures.${tier}`);
+  }
+  return undefined;
+}
+
+/** Rebuild only the disclosures the validator admitted, without carrying child-authored extras. */
+function buildDirectPreexisting(value: unknown): Record<string, PreexistingTierRecord> | undefined {
+  if (value === undefined || directPreexistingProblem(value) !== undefined) return undefined;
+  const out: Record<string, PreexistingTierRecord> = {};
+  for (const [tier, entry] of Object.entries(value as Record<string, unknown>)) {
+    const record = validatedPreexistingFailures({ full: entry })?.full;
+    if (record !== undefined) out[tier] = record;
+  }
+  return out;
 }
 
 /** A map of leg name to the seconds it took. */
@@ -311,6 +350,7 @@ export function buildDirectVerify(value: unknown): DirectVerifyRecord {
   const v = value as Record<string, unknown>;
   // The gate hands over its full roster; the record keeps the compact one.
   const roster = directRoster(v.roster ?? v.projectRoster);
+  const preexisting = buildDirectPreexisting(v.preexistingFailures);
   return {
     verdict: v.verdict as DirectVerifyRecord["verdict"],
     ...(typeof v.verifiedHead === "string" ? { verifiedHead: v.verifiedHead } : {}),
@@ -335,6 +375,7 @@ export function buildDirectVerify(value: unknown): DirectVerifyRecord {
           },
         }
       : {}),
+    ...(preexisting === undefined ? {} : { preexistingFailures: preexisting }),
     ...(typeof v.fullSatisfied === "boolean" ? { fullSatisfied: v.fullSatisfied } : {}),
     ...(isSatisfiedBy(v.fullSatisfiedBy) ? { fullSatisfiedBy: v.fullSatisfiedBy } : {}),
     ...(typeof v.baseSkipped === "boolean" ? { baseSkipped: v.baseSkipped } : {}),
@@ -393,6 +434,8 @@ export interface DirectVerifyRecord extends DirectVerifyMeasures {
   newlyFailing?: string[];
   /** {@link NEWLY_FAILING_MAX} cut the list, so the brief says so rather than implying it is complete. */
   newlyFailingTruncated?: boolean;
+  /** Tiers whose red was excused because every head failure also appeared at the base. */
+  preexistingFailures?: Record<string, PreexistingTierRecord>;
   /**
    * The FIRST project tier the gate judged red at this head and green at the base — the run's own tier
    * break, with the tail that says what it died of. A tier runs no per-test report, so the roster can

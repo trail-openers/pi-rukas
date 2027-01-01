@@ -201,6 +201,8 @@ export function baselineExcuse(opts: {
    * early prints a subset of the base's lines while hiding the checks it never ran.
    */
   bothWays?: boolean;
+  /** The direct gate may name one unclassified line; CI keeps the classifier-only default. */
+  allowUnclassified?: boolean;
 }): { kind: "excused"; failed: string[] } | { kind: "refused"; why: string } {
   if (opts.probe.status !== "red") {
     const said = "reason" in opts.probe ? `: ${opts.probe.reason}` : "";
@@ -249,11 +251,20 @@ export function baselineExcuse(opts: {
     if (baseOnly !== undefined)
       return { kind: "refused", why: `the base printed a line the head did not: ${baseOnly}` };
   }
-  // The excuse names only failures the classifier could read, and it refuses a name the step log could
-  // not hold (a control character) while the refusal is still cheap, rather than let it fail the run file.
-  const matched = failureLinesOf(headStream)
+  // The excuse normally names only failures the classifier could read. The direct gate may instead
+  // name one unclassified line: its non-zero tier and identical base line still provide evidence.
+  const classified = failureLinesOf(headStream)
     .map((line) => stripRoot(line, headRoot))
     .filter((line) => line.length > 0);
+  const unclassified = head
+    .map((line) => stripRoot(line, headRoot))
+    .filter((line) => line.length > 0 && !residue(line));
+  const matched =
+    classified.length > 0
+      ? classified
+      : opts.allowUnclassified === true && unclassified.length === 1
+        ? unclassified
+        : [];
   if (matched.length === 0)
     return { kind: "refused", why: "the head printed no failure line the classifier reads" };
   if (matched.some((line) => /\p{Cc}/u.test(line.slice(0, PREEXISTING_NAME_MAX_CHARS))))

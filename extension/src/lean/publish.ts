@@ -357,6 +357,7 @@ export async function publishOutcome(ctx: HandlerCtx, deps: PublishDeps): Promis
       const reviewedHead = await lensReviewedHead(deps, repoRoot, branch);
       const directOutcome = newestDecided(ctx.steps, "direct")?.outcome;
       const directTicketReview = directOutcome?.ticketReview;
+      const directPreexisting = directOutcome?.directVerify?.preexistingFailures;
       const takenBack = runTakenBack(ctx.steps);
       const input: PublishBodyInput = {
         issue,
@@ -376,6 +377,7 @@ export async function publishOutcome(ctx: HandlerCtx, deps: PublishDeps): Promis
         notConfigured: isUnprepared(ctx.steps),
         ...(ready === undefined ? {} : { ready: readyLines(ready) }),
         ...(directTicketReview === undefined ? {} : { ticketReview: directTicketReview }),
+        ...(directPreexisting === undefined ? {} : { preexistingFailures: directPreexisting }),
         ...(takenBack === undefined ? {} : { takenBack }),
         draft,
         version: ctx.run.version,
