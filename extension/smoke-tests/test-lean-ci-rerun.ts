@@ -33,6 +33,8 @@ interface Case {
   /** A failed check of another app, which no workflow run owns. */
   foreign?: boolean;
   refuse?: "list" | "rerun";
+  /** A restricted gh that does not serve `gh run` lines: it exits 64 and asks nothing. */
+  unserved?: boolean;
   /** This call is cut off once by the network, then answers. */
   away?: "list" | "rerun";
   /** After a rerun, GitHub goes on showing the first attempt for this long. */
@@ -76,6 +78,10 @@ async function poll(c: Case) {
       if (cmd.startsWith("gh run list ")) {
         lists.push(cmd);
         cut("list");
+        if (c.unserved) {
+          const stderr = "gh: 'run list' is not in this gh subset, and nothing was asked\n";
+          throw Object.assign(new Error(`Command failed: ${cmd}\n${stderr}`), { code: 64, stdout: "", stderr });
+        }
         if (c.refuse === "list") throw no("HTTP 403");
         const conclusion = c.attempts[shown() - 1] === "fail" ? "failure" : "success";
         const row = (databaseId: number, n: number, done: boolean, end: string) => ({
@@ -129,6 +135,13 @@ const RED = "checks not passing: ci";
 for (const refuse of ["list", "rerun"] as const) {
   const r = await poll({ attempts: ["fail", "pass"], refuse });
   assert(r.said === RED && r.waited === 0, `a refused ${refuse} leaves the red (${r.said})`);
+}
+{
+  const r = await poll({ attempts: ["fail", "pass"], unserved: true });
+  assert(
+    r.said === RED && r.waited === 0 && r.lists.length === 1 && r.reruns.length === 0,
+    `a gh that does not serve the line leaves the red (${r.said}; ${String(r.lists.length)} calls, ${String(r.waited)} ms)`,
+  );
 }
 for (const away of ["list", "rerun"] as const) {
   const r = await poll({ attempts: ["fail", "pass"], away });
