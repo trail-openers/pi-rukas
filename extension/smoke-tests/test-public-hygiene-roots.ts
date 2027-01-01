@@ -69,7 +69,13 @@ function git(cwd: string, args: string[]): Promise<void> {
 type Handler = (event: unknown, ctx: unknown) => unknown | Promise<unknown>;
 
 /** Register the hook on a fake pi and return a dispatcher, with seams pinned. */
-function hook(opts: { readDenylist?: (env?: NodeJS.ProcessEnv) => DenylistRead } = {}) {
+function hook(
+  opts: {
+    readDenylist?: (env?: NodeJS.ProcessEnv) => DenylistRead;
+    execFn?: ExecFn;
+    remoteUrl?: (remote: string) => Promise<string>;
+  } = {},
+) {
   const handlers: Handler[] = [];
   const pi = {
     on(event: string, fn: Handler) {
@@ -314,6 +320,33 @@ async function inspectWith(
     assert(
       scannedIn !== undefined,
       "a chain whose pushes name missing trees is refused, not passed",
+    );
+  });
+}
+
+// ── 3. A push directory is not the directory of a later publish segment.
+{
+  await withEnv(denylistEnv, async () => {
+    const work = path.join(dir, "mixed-cwd");
+    const extension = path.join(work, "extension");
+    mkdirSync(extension, { recursive: true });
+    writeFileSync(path.join(work, "package.json"), `host = ${TERM}\n`, "utf8");
+    writeFileSync(path.join(extension, "package.json"), "clean\n", "utf8");
+    const exec = ((cmd: string, opts?: { argv?: string[]; cwd?: string }) =>
+      Promise.resolve({
+        stdout: opts?.argv?.[0] === "rev-parse" ? (opts.cwd ?? work) : "",
+      })) as unknown as ExecFn;
+    const env = { ...process.env, ...denylistEnv } as NodeJS.ProcessEnv;
+    const call = hook({
+      readDenylist: () => readPublicDenylist(env),
+      execFn: exec,
+      remoteUrl: async () => "https://example.com/owner/repo.git",
+    });
+    const command = `git -C extension ${PUSH} https://example.com/owner/repo.git main && cd . && gh pr create --body-file package.json`;
+    const refused = await call(command, { cwd: work });
+    assert(
+      refused?.block === true && (refused.reason ?? "").includes("denylist line 2"),
+      "the registered guard reads a later gh body file from the shell's directory, not the push's -C directory",
     );
   });
 }

@@ -106,7 +106,7 @@ import { execp } from "./exec.ts";
 import { type DenylistRead, readPublicDenylist } from "./public-denylist.ts";
 import { boundedScan, boundedTarget } from "./public-hygiene-bounds.ts";
 import { hygieneGuardDisabled } from "./public-hygiene-config.ts";
-import { pushGitCwd } from "./public-hygiene-cwd.ts";
+import { pushGitCwd, toolCwd } from "./public-hygiene-cwd.ts";
 import { firstHit } from "./public-hygiene-hit.ts";
 import { looksLikePublish, unseenPublishReason } from "./public-hygiene-publish-shapes.ts";
 import { scanPushRange } from "./public-hygiene-push.ts";
@@ -252,6 +252,7 @@ export function registerPublicHygieneGuard(pi: ExtensionAPI, opts: PublicHygiene
       remoteUrl,
       visibility,
       pushVerb: PUSH_VERB,
+      toolCwd: toolCwd(ctx),
     });
     if (!decision) return;
     traceVerdict(decision.verdict);
@@ -272,22 +273,6 @@ export function registerPublicHygieneGuard(pi: ExtensionAPI, opts: PublicHygiene
 function visibilityLookupFor(exec: ExecFn | undefined): VisibilityFn | undefined {
   if (exec === undefined) return undefined;
   return (target) => ghVisibility(target, exec, process.cwd());
-}
-
-/**
- * The tool call's own working directory, falling back to this process's.
- *
- * A `--body-file` is relative to the directory the command runs in, which for
- * a /work developer is its detached worktree and not the repo root
- * (`lensWorktree()`). Pi's tool_call context does not carry a
- * cwd, so the best available answer is this process's directory — the child's
- * own cwd, which is the worktree for a child — and the admissible-root rule
- * below is what makes a wrong guess refuse rather than publish.
- */
-function toolCwd(_ctx: unknown): string {
-  const maybeCtx = _ctx as { cwd?: unknown } | undefined;
-  const fromCtx = typeof maybeCtx?.cwd === "string" ? maybeCtx.cwd : undefined;
-  return fromCtx && fromCtx !== "" ? fromCtx : process.cwd();
 }
 
 /** A refusal and the trace label for it. */
@@ -317,7 +302,8 @@ export type InspectOpts = {
   denylist?: DenylistRead;
   /**
    * The tool call's own directory, threaded to the push scan so a chain of pushes
-   * in two trees is located segment by segment (`PushScanDeps.toolCwd`); defaults
+   * in two trees is located segment by segment (`PushScanDeps.toolCwd`), and to
+   * the publish-file scan so each segment reads its own relative paths. Defaults
    * to the `cwd` argument, which is what a caller that resolved no `-C` means.
    */
   toolCwd?: string;
@@ -351,7 +337,7 @@ export async function inspectCommand(
       verdict: { kind: "unreadable", location: "denylist", length: 0 },
     };
   }
-  const scan = scanPublishSurfaces(command, cwd);
+  const scan = scanPublishSurfaces(command, cwd, opts.toolCwd);
   const push = commandPushes(command);
   // THE BACKSTOP. A command whose words name a publish is scanned; a command
   // that only LOOKS like one in its raw text — a wrapper or interpreter the

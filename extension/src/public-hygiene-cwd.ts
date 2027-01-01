@@ -92,6 +92,22 @@ export function gitDirRefusal(flag: string): string {
 }
 
 /**
+ * The tool call's own working directory, falling back to this process's.
+ *
+ * A `--body-file` is relative to the directory the command runs in, which for
+ * a /work developer is its detached worktree and not the repo root
+ * (`lensWorktree()`). Pi's tool_call context does not carry a
+ * cwd, so the best available answer is this process's directory — the child's
+ * own cwd, which is the worktree for a child — and the admissible-root rule
+ * below is what makes a wrong guess refuse rather than publish.
+ */
+export function toolCwd(_ctx: unknown): string {
+  const maybeCtx = _ctx as { cwd?: unknown } | undefined;
+  const fromCtx = typeof maybeCtx?.cwd === "string" ? maybeCtx.cwd : undefined;
+  return fromCtx && fromCtx !== "" ? fromCtx : process.cwd();
+}
+
+/**
  * The directory the push's git reads must run in.
  *
  * The answer is the LAST segment whose git takes the push verb. If no segment

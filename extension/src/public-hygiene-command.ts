@@ -47,17 +47,17 @@ export function publishArgv(argv: readonly string[]): string[] {
  * may take.
  */
 export function publishCommandLines(command: string): string[][] {
-  const lines: string[][] = [];
-  for (const words of simpleCommands(command)) {
+  return publishCommandLinesBySegment(command).flat();
+}
+
+/** The stripped command lines grouped by their outer simple command. */
+export function publishCommandLinesBySegment(command: string): string[][][] {
+  return simpleCommands(command).map((words) => {
     const { argv, split } = unwrap(words);
-    if (split === undefined) {
-      lines.push(argv.slice(commandPrefixLength(argv)));
-      continue;
-    }
+    if (split === undefined) return [argv.slice(commandPrefixLength(argv))];
     const [payload = "", ...tail] = split;
-    lines.push(...publishCommandLines([payload, ...tail.map(quoteWord)].join(" ")));
-  }
-  return lines;
+    return publishCommandLines([payload, ...tail.map(quoteWord)].join(" "));
+  });
 }
 
 /** Shell-quote one word, so the re-split sees it as the same single word. */
