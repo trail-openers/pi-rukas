@@ -211,7 +211,7 @@ export async function ciOutcome(ctx: HandlerCtx, deps: CiDeps): Promise<Outcome>
   const full = (cfg.verify.full ?? configured ?? "").trim();
   if (full === "")
     return ciRed({
-      reason: `no full verify tier is configured (.pi/work.json verify.full, or .pi/verify-cmd at ${verified.slice(0, 12)}): a run must not land on the fast tier plus the frozen tests alone${guardsNeedTier(ctx)}`,
+      reason: `no full verify tier is configured (.pi/work.json verify.full at the run's base): a run must not land on the fast tier plus the frozen tests alone${guardsNeedTier(ctx)}`,
       // The tier this step was owed and never got is the fact a host triages the run on.
       tiers: [CI_FULL_TIER],
       ciNotRun: true,
