@@ -13,11 +13,16 @@
  */
 import { inert } from "./lean-derive-inert.ts";
 import type { DirectTakenBack } from "./lean-direct-taken-back.ts";
+import type { NormaliseReport } from "./lean/build-types.ts";
 import { isBuiltInProtectedPath } from "./lean/protected-globs.ts";
+import { ROSTER_PATH_MAX_CHARS } from "./lean/state-outcome-maps.ts";
 import type { Step } from "./lean/state.ts";
 
 /** How long the fold's throw message may read on the record — the direct gate's own reason cap. */
 export const DIRECT_FELL_THROW_CAP = 1200;
+
+/** How many reverted test paths the record may name in a handback. */
+export const DIRECT_FELL_PATHS_MAX = 25;
 
 /** Which fold arm dropped the work. `kept-nothing` is a fold that accounted for the tree and kept no
  *  file; `threw` is a fold that refused to account for it (`BuildInfraError`), whose tree the step
@@ -27,8 +32,13 @@ export type DirectFellArm = "kept-nothing" | "threw";
 /** The cause one fold fall-through records. */
 export interface DirectFellCause {
   arm: DirectFellArm;
-  /** How many unprotected changed paths the fold kept; 0 is an empty fold. The record field keeps
-   *  its existing name; it no longer excludes test files. */
+  /** The paths the fold reverted that read as tests, capped at {@link DIRECT_FELL_PATHS_MAX}. */
+  revertedTestPaths?: string[];
+  /** Whether {@link DIRECT_FELL_PATHS_MAX} cut the list. */
+  revertedTestPathsTruncated?: boolean;
+  /** The fold's total when the list was cut. */
+  revertedTestPathCount?: number;
+  /** How many changed paths were neither test-side nor protected when the fold ran. */
   nonTestFilesChanged: number;
   /** The fold's own refusal, arm `threw` only. */
   throwMessage?: string;
@@ -43,6 +53,28 @@ export function directFellCauseProblem(value: unknown): string | undefined {
     return 'outcome directFellCause.arm must be "kept-nothing" or "threw"';
   if (!Number.isSafeInteger(v.nonTestFilesChanged) || (v.nonTestFilesChanged as number) < 0)
     return "outcome directFellCause.nonTestFilesChanged must be a non-negative integer";
+  if (v.revertedTestPaths !== undefined) {
+    if (!Array.isArray(v.revertedTestPaths))
+      return "outcome directFellCause.revertedTestPaths must be a string[]";
+    if (v.revertedTestPaths.length > DIRECT_FELL_PATHS_MAX)
+      return `outcome directFellCause.revertedTestPaths must hold at most ${String(DIRECT_FELL_PATHS_MAX)} entries`;
+    for (const p of v.revertedTestPaths as unknown[]) {
+      if (typeof p !== "string" || p === "")
+        return "outcome directFellCause.revertedTestPaths entries must be non-empty strings";
+      if (/\p{Cc}/u.test(p))
+        return "outcome directFellCause.revertedTestPaths entry must not contain a control character";
+      if (p.length > ROSTER_PATH_MAX_CHARS)
+        return `outcome directFellCause.revertedTestPaths entry must be at most ${String(ROSTER_PATH_MAX_CHARS)} characters`;
+    }
+  }
+  if (
+    v.revertedTestPathsTruncated !== undefined &&
+    typeof v.revertedTestPathsTruncated !== "boolean"
+  )
+    return "outcome directFellCause.revertedTestPathsTruncated must be a boolean";
+  if (v.revertedTestPathCount !== undefined)
+    if (!Number.isSafeInteger(v.revertedTestPathCount) || (v.revertedTestPathCount as number) < 0)
+      return "outcome directFellCause.revertedTestPathCount must be a non-negative integer";
   if (v.arm === "threw") {
     if (typeof v.throwMessage !== "string" || v.throwMessage.trim() === "")
       return "outcome directFellCause.throwMessage must be a non-empty string on the threw arm";
@@ -70,20 +102,46 @@ export function directFellCauseOf(
   return c;
 }
 
+/** One path the builder may keep without producing a record the loader refuses. */
+function isRecordablePath(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value !== "" &&
+    !/\p{Cc}/u.test(value) &&
+    value.length <= ROSTER_PATH_MAX_CHARS
+  );
+}
+
 /**
  * The fold's cause, built at the fall-through itself. The throw's message is flattened to one line,
  * trimmed, capped and given a fallback when empty, so every `threw` record passes the load rule.
  */
 export function buildDirectFellCause(opts: {
   arm: DirectFellArm;
+  report?: NormaliseReport;
   nonTestFilesChanged: number;
   throwMessage?: string;
 }): DirectFellCause {
+  // Protected paths have their own `directTakenBack` record and owner. Only the direct
+  // rule's test reverts belong in this list; otherwise a protected workflow is reported as a test.
+  const taken = new Set(opts.report?.protectedReverted ?? []);
+  const paths =
+    opts.report === undefined
+      ? []
+      : opts.report.reverted.filter((p) => !taken.has(p) && isRecordablePath(p));
   const throwMessage =
     (opts.throwMessage ?? "").replace(/[\p{Cc}\u2028\u2029]+/gu, " ").trim() ||
     "the fold threw without an error message";
   return {
     arm: opts.arm,
+    ...(paths.length === 0
+      ? {}
+      : {
+          revertedTestPaths: paths.slice(0, DIRECT_FELL_PATHS_MAX),
+          ...(paths.length > DIRECT_FELL_PATHS_MAX
+            ? { revertedTestPathsTruncated: true, revertedTestPathCount: paths.length }
+            : {}),
+        }),
     nonTestFilesChanged: opts.nonTestFilesChanged,
     ...(opts.arm === "threw"
       ? { throwMessage: throwMessage.slice(0, DIRECT_FELL_THROW_CAP).trim() }
@@ -99,9 +157,17 @@ export function directFellCauseField(oc: Record<string, unknown>): {
   if (oc.directFellCause === undefined || directFellCauseProblem(oc.directFellCause) !== undefined)
     return {};
   const v = oc.directFellCause as Record<string, unknown>;
+  const paths = (v.revertedTestPaths as string[] | undefined) ?? [];
   return {
     directFellCause: {
       arm: v.arm as DirectFellArm,
+      ...(paths.length === 0 ? {} : { revertedTestPaths: [...paths] }),
+      ...(v.revertedTestPathsTruncated === true ? { revertedTestPathsTruncated: true } : {}),
+      ...(typeof v.revertedTestPathCount === "number" &&
+      Number.isSafeInteger(v.revertedTestPathCount) &&
+      v.revertedTestPathCount > 0
+        ? { revertedTestPathCount: v.revertedTestPathCount }
+        : {}),
       nonTestFilesChanged: v.nonTestFilesChanged as number,
       ...(v.throwMessage === undefined ? {} : { throwMessage: v.throwMessage as string }),
     },
@@ -118,8 +184,19 @@ export function directFellCauseSentence(
   cause: DirectFellCause,
   takenBack?: DirectTakenBack,
 ): string {
+  const shown = cause.revertedTestPaths ?? [];
+  const list = shown
+    .map((p) => (needsInert(p) ? inert(p) : p))
+    .join(", ")
+    .concat(
+      cause.revertedTestPathsTruncated === true
+        ? ` (+${String(Math.max(0, (cause.revertedTestPathCount ?? shown.length) - shown.length))} more)`
+        : "",
+    );
   if (cause.arm === "threw")
-    return `the fold could not account for the tree and threw: ${cause.throwMessage ?? ""}`;
+    return `the fold could not account for the tree and threw: ${cause.throwMessage ?? ""}${
+      shown.length === 0 ? "" : `; the fold reverted ${list}`
+    }`;
   const asked = protectedAsk(cause, takenBack);
   if (asked !== undefined) return asked;
   // A protected path is named too, so this never contradicts the "Taken back" line printed under it.
@@ -127,12 +204,16 @@ export function directFellCauseSentence(
     takenBack === undefined || takenBack.paths.length === 0
       ? ""
       : takenBack.paths.map((p) => (needsInert(p) ? inert(p) : p)).join(", ");
+  if (cause.nonTestFilesChanged === 0 && shown.length > 0)
+    return `only test files were edited and the fold reverted them (${list})`;
   if (cause.nonTestFilesChanged === 0)
     // An empty fold says so; the handback appends this to the step's own reason rather than replacing it.
     return guarded === ""
       ? "the fold kept no files and reverted none"
       : `the fold kept no files and reverted only protected files (${guarded})`;
-  return `the fold kept no change across ${String(cause.nonTestFilesChanged)} changed file(s)`;
+  if (shown.length === 0)
+    return `the fold kept no change across ${String(cause.nonTestFilesChanged)} changed file(s)`;
+  return `the fold kept no source change across ${String(cause.nonTestFilesChanged)} non-test file(s), and the fold reverted ${list}`;
 }
 
 /**
@@ -145,6 +226,7 @@ function protectedAsk(cause: DirectFellCause, tb: DirectTakenBack | undefined): 
   if (cause.arm !== "kept-nothing" || tb === undefined || tb.paths.length === 0) return undefined;
   const total = tb.total ?? tb.paths.length;
   if (cause.nonTestFilesChanged !== 0) return undefined;
+  if ((cause.revertedTestPaths ?? []).some((p) => !tb.paths.includes(p))) return undefined;
   const show = (ps: string[]) => ps.map((p) => (needsInert(p) ? inert(p) : p)).join(", ");
   const own = tb.paths.filter((p) => !isBuiltInProtectedPath(p));
   const builtIn = tb.paths.filter((p) => isBuiltInProtectedPath(p));

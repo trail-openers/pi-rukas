@@ -1,10 +1,10 @@
 #!/usr/bin/env bun
 /**
- * test-lean-direct-fold-prose — the direct fold keeps prose and test files.
+ * test-lean-direct-fold-prose — the direct fold keeps prose and reverts test files.
  *
  * Drives the real direct step through real git and the real fold, with only the model seat replaced
- * by a writer of one file. A run whose only change is a test is delivered, and edited and new tests
- * are present in the commit.
+ * by a writer of one file. A run whose only change is a test falls through, and no test edit is
+ * present in a commit.
  */
 import { directTestFileProblem } from "../src/lean-direct-fold.ts";
 import { directDeps, directOutcome } from "../src/lean-direct-handler.ts";
@@ -22,7 +22,7 @@ import { fakeGhDir, originRepo, withStubForge } from "./lib/lean-seed-fixtures.t
 
 const { assert, failures } = makeAssert();
 
-// ── Part 1: test-side classification, still used by attempts and the reference scan.
+// ── Part 1: test-side classification, used by attempts, the reference scan and the direct fold.
 /** Documents that are not test-side. */
 const KEPT = [
   "docs/audit-spec.md",
@@ -266,14 +266,33 @@ async function runWriting(
   ];
   for (const [rel, baseFiles] of testCases) {
     const got = await runWriting(rel, LOCATION, baseFiles);
-    assert(got.kind === "delivered", `(2) an edited or new test ${rel} is delivered (${got.kind})`);
-    assert(got.files === rel, `(2) the test edit is kept in the commit (${got.files})`);
+    assert(got.kind === "fell-through", `(2) an edited or new test ${rel} is reverted (${got.kind})`);
+    assert(got.files === "", `(2) the test edit is not kept in a commit (${got.files})`);
   }
   for (const rel of ["tests/x.md", "__tests__/note.md", "packages/a/docs/fixtures/audit-spec.md"]) {
     const got = await runWriting(rel);
-    assert(got.kind === "delivered", `(2) a test-only change ${rel} delivers (${got.kind})`);
-    assert(got.files === rel, `(2) the test-only commit keeps ${rel} (${got.files})`);
+    assert(got.kind === "fell-through", `(2) a test-only change ${rel} falls through (${got.kind})`);
+    assert(got.files === "", `(2) the test-only edit ${rel} is not kept (${got.files})`);
   }
+  const renamed = await runWriting(
+    "tests/existing.test.sh",
+    LOCATION,
+    { "tests/existing.test.sh": "#!/bin/sh\nexit 1\n" },
+    (wt) => {
+      spawnGit(wt, "mv", "tests/existing.test.sh", "src/existing.sh");
+    },
+  );
+  assert(
+    renamed.kind === "fell-through" && renamed.files === "",
+    `(AC2) a test-to-source rename is protected at both endpoints (${renamed.kind}, ${renamed.files})`,
+  );
+  const glob = await runWriting("test.*", LOCATION, {}, (wt) => {
+    put(wt, "test.md", "# Keep this document.\n");
+  });
+  assert(
+    glob.kind === "delivered" && glob.files === "test.md",
+    `(AC2) a test path is literal, not a glob over a kept document (${glob.kind}, ${glob.files})`,
+  );
   // A seat that rewrites history cannot be folded. Its commits must not outlive the attempt: a ticket that
   // `specify` then refuses would make the next start refuse too (`lean-refused-tree.ts`).
   const moved = await runWriting("src/a.ts", LOCATION, {}, (wt) => {
@@ -289,8 +308,8 @@ async function runWriting(
   // Gauge: an edited and a new executable spec are both tests, whatever their extension.
   for (const rel of ["specs/login.md", "specs/logout.md"]) {
     const got = await runWriting(rel, {}, GAUGE);
-    assert(got.kind === "delivered", `(2) Gauge's ${rel} ships (${got.kind})`);
-    assert(got.files === rel, `(2) Gauge's test edit ${rel} is kept (${got.files})`);
+    assert(got.kind === "fell-through", `(2) Gauge's ${rel} is reverted (${got.kind})`);
+    assert(got.files === "", `(2) Gauge's test edit ${rel} is not kept (${got.files})`);
   }
   const gaugeDoc = await runWriting("docs/audit-spec.md", {}, GAUGE);
   assert(gaugeDoc.kind === "delivered", `(2) a Gauge project's document ships (${gaugeDoc.kind})`);

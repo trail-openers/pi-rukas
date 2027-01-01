@@ -142,6 +142,8 @@ export async function normaliseBuild(opts: {
    * reported as leaked: both arms below ask the same predicate.
    */
   protected?: readonly string[];
+  /** Exact repo-relative paths to revert, without glob interpretation. */
+  protectedExact?: readonly string[];
   /** Cancel the fold's git calls when the run is killed. */
   signal?: AbortSignal;
 }): Promise<NormaliseReport> {
@@ -150,7 +152,7 @@ export async function normaliseBuild(opts: {
   const checkSignal = (): void => opts.signal?.throwIfAborted();
   checkSignal();
 
-  const isProtected = foldProtectedPredicate(opts.protected);
+  const isProtected = foldProtectedPredicate(opts.protected, opts.protectedExact);
 
   // 1 + 2 + 3. All reads, before any write.
   if (!(await headDescendsFrom(exec, wt, headBefore)))

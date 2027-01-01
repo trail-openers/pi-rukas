@@ -5,7 +5,11 @@
  * issue asks for that change, or the check demands behaviour the issue never asked for, the finding is
  * the reviewer's misreading, and a HIGH or CRITICAL one that passes at the base withholds a correct head from landing.
  */
-import { TESTS_NOTE, proofReviewPrompt } from "../src/lean-direct-proof-review-prompt.ts";
+import {
+  TESTS_LEFT_OUT,
+  TESTS_NOTE,
+  proofReviewPrompt,
+} from "../src/lean-direct-proof-review-prompt.ts";
 
 let exit = 0;
 function assert(cond: boolean, msg: string): void {
@@ -37,8 +41,20 @@ const direct = proofReviewPrompt({
   testRunner: undefined,
   range: "a..b",
 });
-assert(direct.includes(TESTS_NOTE), "a direct head's reviewer gets the test-editing note");
-assert(!brief.includes(TESTS_NOTE), "an adopted head's reviewer is not given the direct note");
+assert(direct.includes(TESTS_LEFT_OUT), "a default direct head's reviewer is told tests are left out");
+assert(!brief.includes(TESTS_LEFT_OUT), "an adopted head's reviewer is not given the direct note");
+const attempts = proofReviewPrompt({
+  issue: 1,
+  issueBody: "",
+  run: {},
+  base: "a".repeat(40),
+  head: "b".repeat(40),
+  directVerify: { verdict: "green", reason: "ok" } as never,
+  testsShip: true,
+  testRunner: undefined,
+  range: "a..b",
+});
+assert(attempts.includes(TESTS_NOTE), "an attempts head's reviewer gets the test-editing note");
 
 assert(
   brief.includes(

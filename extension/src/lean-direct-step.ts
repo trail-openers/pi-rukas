@@ -1,14 +1,15 @@
-import path from "node:path";
 import { execWithSignal } from "./exec-cancel.ts";
 import { runAttempts } from "./lean-direct-attempts-step.ts";
 import { DIRECT_FELL_KILLED, combinedSignal, directKilled } from "./lean-direct-cancel.ts";
 import { directFold } from "./lean-direct-fell-fold.ts";
 import type { DirectFellCause, DirectFoldOutcome } from "./lean-direct-fell-fold.ts";
+import { directWriteFence } from "./lean-direct-fence.ts";
 import { changedSourceCount } from "./lean-direct-fold.ts";
 import { directGateFixPrompt, directGateFixSkip } from "./lean-direct-gate-fix-prompt.ts";
 import { directGateReserveMs, gateClock, gateWasCut } from "./lean-direct-gate-wall.ts";
 import { directFinisherPrompt, directPrompt, projectProtected } from "./lean-direct-prompt.ts";
 import { takenBackCollector } from "./lean-direct-taken-back.ts";
+import { DirectTestOnlyFoldError, directTestOnlyFold } from "./lean-direct-test-only.ts";
 import type { DirectCtx, DirectVerdict } from "./lean-direct-types.ts";
 import { directVerifyDeps, directVerifyOutcome } from "./lean-direct-verify.ts";
 import type { DirectVerify } from "./lean-direct-verify.ts";
@@ -19,10 +20,10 @@ import { type TicketReviewRecord, reviewDirect } from "./lean-ticket-review.ts";
  * Two developer children work in the run's own worktree, which provisioning has put at the base: the first
  * from the brief, then a finisher that takes over whatever the first left (`lean-direct-prompt.ts`). The
  * finisher runs when the clock has room, even after a first child that died or was cut. The
- * tree as it stands is folded once, after both, with test edits kept (`lean-direct-fold.ts`), then
- * judged by the telemetry gate, and one gate-fix round may follow a red the roster can name.
+ * tree as it stands is folded once, after both, under the source-only rule (`lean-direct-fold.ts`),
+ * then judged by the telemetry gate, and one gate-fix round may follow a red the roster can name.
  *
- * The verdict is `delivered` (the fold made a commit) or `fell-through` (neither child kept a change).
+ * The verdict is `delivered` (the fold made a commit) or `fell-through` (neither child kept a source change).
  * A child that died with work on its tree still counts, and a finisher that lost the first child's work gives
  * it back. When nothing was kept and a child could not run, the verdict carries that error: "changed nothing"
  * is only said of children that ran. A killed visit falls through without starting another child or folding.
@@ -37,9 +38,8 @@ import { NO_HOOKS } from "./lean/submodule-reads.ts";
 import { VerifyInfraError } from "./lean/verify-types.ts";
 import { tighterBound } from "./spawn-child-bound.ts";
 import { trace, traceWarn } from "./trace.ts";
-import type { WriteFence } from "./write-fence-contract.ts";
 
-export { DIRECT_FELL_KILLED };
+export { DIRECT_FELL_KILLED, directWriteFence };
 export type { DirectCtx, DirectVerdict } from "./lean-direct-types.ts";
 
 /** What the run's base-commit config says about this project, as the step needs it. */
@@ -106,17 +106,6 @@ export interface DirectStepDeps {
   verifyDeps?: ReturnType<typeof directVerifyDeps>;
   /** One whole-change review round; older deps omit it and keep the old behaviour. */
   review?: import("./lean-ticket-review.ts").TicketReviewDeliveredOptions["review"];
-}
-
-/** The direct seat's write fence: the same three paths the build seat gets, rooted at `wt`. */
-export function directWriteFence(wt: string, repoRoot: string, issue: number): WriteFence {
-  return {
-    root: wt,
-    repo: repoRoot,
-    // `<repoRoot>/tmp/lean-<issue>`: the worktree's parent is `.worktrees`, so one `..` from it is
-    // the repo root — the scratch dir the scratch hygiene convention names.
-    scratch: path.join(path.dirname(wt), "..", "tmp", `lean-${String(issue)}`),
-  };
 }
 
 /**
@@ -223,11 +212,26 @@ export async function runDirectAttempt(
   if (ctx.run.resumed !== true) await child(directPrompt(brief), FIRST_CHILD_TIME_SHARE);
   if (killed()) return fell(DIRECT_FELL_KILLED);
 
+  let early: DirectFoldOutcome | undefined;
+  try {
+    const fold = () => foldAt(headBefore, 0, true);
+    early = await directTestOnlyFold({ exec, wt, headBefore, verify: cfg.verify, fold });
+  } catch (err) {
+    if (err instanceof DirectTestOnlyFoldError) throw err.original;
+    trace(`lean/direct: the changed paths could not be read (${(err as Error).message})`);
+  }
+  if (killed()) return fell(DIRECT_FELL_KILLED);
+  if (early !== undefined && !early.report?.files.length) {
+    folded.cause = early.fellCause;
+    const empty = fell(early.report ? DIRECT_FELL_EMPTY : DIRECT_FELL_NO_HEAD);
+    return died === undefined ? empty : { ...empty, died };
+  }
+
   // The finisher takes over whatever the first child left, when the clock has room for it.
   // It runs whether the first child kept a change, died or was cut: the tree as it stands is what it finishes.
   let saved = false;
   let cut = false;
-  if (childRoom() > 0) {
+  if (!early?.report?.files.length && childRoom() > 0) {
     saved = await handOver();
     if (killed()) return fell(DIRECT_FELL_KILLED);
     cut = !(await child(directFinisherPrompt(brief)));
@@ -332,7 +336,11 @@ export async function runDirectAttempt(
 
   // The fold of the run's tree: the children's change, or none.
   const foldAttempt = async (): Promise<DirectFoldOutcome> =>
-    foldAt(headBefore, await changedSourceCount(exec, wt, headBefore, cfg.protectedPaths), true);
+    foldAt(
+      headBefore,
+      await changedSourceCount(exec, wt, headBefore, cfg.verify, cfg.protectedPaths),
+      true,
+    );
   const giveBack = async (): Promise<boolean> => {
     traceWarn("lean/direct: the finisher lost the first child's work — putting it back");
     return restoreWork(exec, wt, ctx.issue, headBefore, ctx.run.branch, true);
@@ -345,7 +353,7 @@ export async function runDirectAttempt(
     if (lost && (await giveBack())) saved = false;
   }
   if (killed()) return fell(DIRECT_FELL_KILLED);
-  let attempt = await foldAttempt();
+  let attempt = early?.report?.files.length ? early : await foldAttempt();
   if (killed()) return fell(DIRECT_FELL_KILLED);
   // The same for a finisher that emptied the tree or moved the branch off the base.
   if (saved && !attempt.report?.files.length && (await giveBack())) {

@@ -184,9 +184,10 @@ export async function directProofReview(
       env,
       clock: proofClock(stopped),
     });
-    const directVerify = [...ctx.steps]
+    const direct = [...ctx.steps]
       .reverse()
-      .find((s) => s.state === "direct" && s.outcome?.kind === "delivered")?.outcome?.directVerify;
+      .find((s) => s.state === "direct" && s.outcome?.kind === "delivered");
+    const directVerify = direct?.outcome?.directVerify;
     // Asked and armed as the child is sent: the snapshot and the scratch tree took their own time.
     const late = stopped();
     if (late !== undefined) return incomplete(late);
@@ -207,6 +208,7 @@ export async function directProofReview(
               base,
               head,
               directVerify,
+              testsShip: direct?.outcome?.attempts !== undefined,
               testRunner: config.verify.test,
               range,
               // One source for the number the brief states: the arms' turns ceiling, also the
