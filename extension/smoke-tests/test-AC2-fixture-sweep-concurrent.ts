@@ -14,7 +14,6 @@ import { reapStaleAc2 } from "./lib/ac2-fixture-owners.ts";
 import { assert, exit } from "./lib/assert-rig.ts";
 import { FIXTURES, HERE } from "./lib/verify-loop-timing-harness.ts";
 
-const DEFAULT_ROUTE = path.join(HERE, "test-AC2-fixture-sweep-default-route.ts");
 const GUARD = path.join(HERE, "test-AC2-fixture-sweep-out-of-band.ts");
 const GUARD_TIMEOUT_MS = 30_000;
 const BARRIER_TIMEOUT_MS = 10_000;
@@ -122,7 +121,9 @@ assert(
   `AC2 stale-owner reaper: a dead run's tokenized leftover is removed (still present: ${stale})`,
 );
 rmSync(staleDir, { recursive: true, force: true });
-const runs = [runTest(DEFAULT_ROUTE, barrier), runTest(GUARD, barrier)];
+// Start two independent guards. Default-route would spawn another guard that inherits
+// BARRIER, making one logical run a second barrier participant and recursively nesting runs.
+const runs = [runTest(GUARD, barrier), runTest(GUARD, barrier)];
 
 try {
   const found = await waitForWitnesses(barrier);
