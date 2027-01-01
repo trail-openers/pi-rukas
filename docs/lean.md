@@ -51,9 +51,9 @@ A certificate withheld by proven findings, a red gate, or both, and by nothing e
 
 ## Direct proof review skip arm
 
-`PI_ENSEMBLE_LEAN_DIRECT_REVIEW_SKIP=1` skips the direct proof review for a measurement arm. The
+`PI_ENSEMBLE_LEAN_DIRECT_REVIEW_SKIP=0` skips the direct proof review for a measurement arm. The
 reader is `directProofReviewSkip`, read once from the engine's own process environment when the
-review step starts; unset, `0`, empty and every other value run the review normally. A skip still
+review step starts; unset, `1`, empty and every other value run the review normally. A skip still
 checks the branch and entry, but dispatches no reviewer, opens no scratch tree and runs no proof
 checks. Its `done` outcome carries `directReviewSwitchedOff: { name, value }`, and the certificate
 carries `review.switchedOff: true` with `review.complete: false`; `review-switched-off` remains a

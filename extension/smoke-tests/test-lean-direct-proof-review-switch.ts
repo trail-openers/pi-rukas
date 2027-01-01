@@ -33,7 +33,7 @@ import { cleanupRoots, ctxFor, depsWith } from "./lib/lean-review-fixtures.ts";
 const { assert, failures } = makeAssert();
 const SWITCH = "PI_ENSEMBLE_LEAN_DIRECT_REVIEW_SKIP";
 const RETIRED = "PI_ENSEMBLE_LEAN_DIRECT_PROOF_REVIEW";
-const ARM = { name: SWITCH, value: "1" };
+const ARM = { name: SWITCH, value: "0" };
 
 async function row(value: string | undefined) {
   const comments: string[] = [];
@@ -62,13 +62,13 @@ async function row(value: string | undefined) {
   return { r, comments, progress };
 }
 
-// The reader's truth table is also the dispatch counter: only the new literal 1 skips.
+// The reader's truth table is also the dispatch counter: only the new literal 0 skips.
 for (const [value, children] of [
   [undefined, 1],
-  ["0", 1],
+  ["0", 0],
   ["", 1],
   ["arbitrary", 1],
-  ["1", 0],
+  ["1", 1],
 ] as [string | undefined, number][]) {
   const { r } = await row(value);
   assert(
@@ -119,21 +119,21 @@ for (const [value, children] of [
   );
   const docRow = docs.split("\n").find((l) => l.startsWith(`| \`${SWITCH}\``));
   assert(
-    docRow?.includes("Sources:") && docRow.includes("`1`") && docRow.includes("engine"),
+    docRow?.includes("Sources:") && docRow.includes("`0`") && docRow.includes("engine"),
     "the configuration row names the off value, Sources and the engine environment",
   );
   assert(lean.includes(SWITCH), "docs/lean.md names the switch");
-  await withEnv({ [SWITCH]: "1" }, () => {
+  await withEnv({ [SWITCH]: "0" }, () => {
     const check = proofCheckEnv();
     assert(check.env[SWITCH] === undefined, "proof checks cannot inherit the review arm");
     check.dispose();
-    const child = buildChildForgeEnv({ [SWITCH]: "1", PATH: "/usr/bin" }, "developer", "");
+    const child = buildChildForgeEnv({ [SWITCH]: "0", PATH: "/usr/bin" }, "developer", "");
     assert(child[SWITCH] === undefined, "the shared child-env strip removes the review arm");
   });
 }
 
 // A clean gate still carries only the switched-off cause; it is never a passed review.
-const { r, comments, progress } = await row("1");
+const { r, comments, progress } = await row("0");
 assert(
   r.children === 0 && r.sameHead && r.sameTree,
   "the skip leaves the branch and worktree alone",
@@ -167,11 +167,11 @@ assert(
 );
 assert(
   outcomeProblem(
-    { ...r.outcome, directReviewSwitchedOff: { value: "1", name: SWITCH } },
+    { ...r.outcome, directReviewSwitchedOff: { value: "0", name: SWITCH } },
     "review",
   ) === undefined &&
     outcomeProblem(
-      { ...r.outcome, directReviewSwitchedOff: { name: "other", value: "1" } },
+      { ...r.outcome, directReviewSwitchedOff: { name: "other", value: "0" } },
       "review",
     ) !== undefined &&
     outcomeProblem({ ...r.outcome, kind: "error", directReviewSwitchedOff: ARM }, "review") !==
@@ -334,7 +334,7 @@ await withEnv({ PI_ENSEMBLE_LEAN_DIRECT_LAND: "1" }, async () => {
       const published = ctx.steps.find((s) => s.state === "publish")?.outcome;
       if (published !== undefined) published.prUrl = "https://github.com/o/r/pull/42";
     },
-    { [SWITCH]: "1", PI_ENSEMBLE_LEAN_DIRECT_LAND: "0" },
+    { [SWITCH]: "0", PI_ENSEMBLE_LEAN_DIRECT_LAND: "0" },
   );
   assert(
     failed.threw !== undefined && failed.outcome === undefined,
@@ -359,6 +359,18 @@ await withEnv({ PI_ENSEMBLE_LEAN_DIRECT_LAND: "1" }, async () => {
       "a saved arm wins over the current environment on resume",
     );
   });
+  const pending = JSON.parse(JSON.stringify(run)) as LeanRun;
+  pending.state = "review";
+  pending.steps = pending.steps.slice(0, 3);
+  const pendingReview = pending.steps[2];
+  if (pendingReview === undefined) throw new Error("the pending review row is missing");
+  pendingReview.outcome = undefined;
+  pendingReview.progress = { directReviewSwitchedOff: ARM };
+  const loadedPending = assertRunFile(pending, "pending-review-arm");
+  assert(
+    JSON.stringify(loadedPending.steps[2]?.progress?.directReviewSwitchedOff) === JSON.stringify(ARM),
+    "the state loader keeps a pending review's recorded arm",
+  );
   assert(
     mergeOutcomeProgress({ directReviewSwitchedOff: ARM }, { kind: "error" })
       .directReviewSwitchedOff === undefined,

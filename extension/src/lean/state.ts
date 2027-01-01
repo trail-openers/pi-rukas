@@ -84,8 +84,8 @@ export interface Step {
 }
 
 /** Saved progress, rebuilt by the outcome rebuilder so a field is carried only as validated. */
-function progressOf(pg: Record<string, unknown>): Partial<Outcome> {
-  const { kind: _kind, ...fields } = buildOutcome({ ...pg, kind: "progress" });
+function progressOf(pg: Record<string, unknown>, state: LeanState): Partial<Outcome> {
+  const { kind: _kind, ...fields } = buildOutcome({ ...pg, kind: "progress" }, state);
   return fields;
 }
 
@@ -348,7 +348,7 @@ export function assertRunFile(obj: unknown, file: string): LeanRun {
       startedAt,
       ...(typeof st.endedAt === "number" ? { endedAt: st.endedAt } : {}),
       ...(oc === undefined ? {} : { outcome: buildOutcome(oc, st.state as LeanState) }),
-      ...(pg === undefined ? {} : { progress: progressOf(pg) }),
+      ...(pg === undefined ? {} : { progress: progressOf(pg, st.state as LeanState) }),
     });
   }
   // Built field by field rather than cast: a caller must be able to trust
