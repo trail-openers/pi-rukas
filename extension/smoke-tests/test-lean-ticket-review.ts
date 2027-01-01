@@ -378,7 +378,7 @@ function certificateCtx(
   return {
     repoRoot: "/repo",
     issue: 7,
-    run: { branch: "lean/issue-7", baseSha: BASE },
+    run: { branch: "lean/issue-7", baseSha: BASE, counters: { buildAttempts: 1 } },
     steps: [direct],
     stepKey: direct.key,
     now: () => 0,
