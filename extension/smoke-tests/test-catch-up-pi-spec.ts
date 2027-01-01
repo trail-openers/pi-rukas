@@ -256,6 +256,26 @@ assert(issues[1]?.body === overLong, "an unrepairable ticket remains byte-identi
 }
 
 {
+  const changed = repairable.replace(criterion, "changed criterion");
+  let views = 0;
+  let staleEdits = 0;
+  const staleForge = {
+    issueListAll: async () => [{ ...issue(7, repairable), body: "" }],
+    issueView: async () => {
+      views++;
+      return issue(7, views === 1 ? repairable : changed);
+    },
+    issueText: async () => (views === 1 ? repairable : changed),
+    issueEdit: async () => {
+      staleEdits++;
+      return issue(7, changed);
+    },
+  } as CatchUpForge;
+  await runCatchUp(staleForge, true);
+  assert(staleEdits === 0, "a body changed after the full read is not overwritten");
+}
+
+{
   let listCalls = 0;
   const noCompleteList = {
     issueList: async () => {

@@ -263,6 +263,40 @@ export async function runCatchUp(forge: CatchUpForge, write = false): Promise<Ca
   const fullTextOf = async (current: NormalizedIssue): Promise<string> =>
     forge.issueText === undefined ? current.body : forge.issueText(current.number);
 
+  // Both write paths replace existing text. Re-read immediately before either
+  // one so a ticket changed after the full read is not silently overwritten.
+  const reReadBeforeWrite = async (
+    original: NormalizedIssue,
+    originalText: string,
+  ): Promise<boolean> => {
+    let latest: NormalizedIssue;
+    let latestText: string;
+    try {
+      latest = await forge.issueView(original.number);
+      if (String(latest.state).toUpperCase() !== "OPEN") {
+        lines.push(`skipped #${String(original.number)}: ticket is no longer open`);
+        return false;
+      }
+      latestText = await fullTextOf(latest);
+    } catch (error) {
+      code = 1;
+      lines.push(
+        `skipped #${String(original.number)}: could not re-read before writing: ${(error as Error).message}`,
+      );
+      return false;
+    }
+    if (
+      latest.body !== original.body ||
+      latestText !== originalText ||
+      latest.title !== original.title
+    ) {
+      code = 1;
+      lines.push(`skipped #${String(original.number)}: stale ticket body; re-run catch-up`);
+      return false;
+    }
+    return true;
+  };
+
   for (const row of listed) {
     if (String(row.state).toUpperCase() !== "OPEN") continue;
     let current: NormalizedIssue;
@@ -322,6 +356,7 @@ export async function runCatchUp(forge: CatchUpForge, write = false): Promise<Ca
         lines.push(`would rewrite #${String(current.number)}`);
         continue;
       }
+      if (!(await reReadBeforeWrite(current, fullText))) continue;
       try {
         if (forge.issueCommentEdit === undefined)
           throw new Error("the forge adapter cannot edit an overflow comment");
@@ -348,9 +383,8 @@ export async function runCatchUp(forge: CatchUpForge, write = false): Promise<Ca
       lines.push(`would rewrite #${String(current.number)}`);
       continue;
     }
+    if (!(await reReadBeforeWrite(current, fullText))) continue;
     try {
-      // This is deliberately a whole-body edit, not an optimistic concurrency
-      // guarantee; the operator-facing documentation states that limitation.
       await forge.issueEdit(current.number, rewrite.body);
       rewritten++;
       lines.push(`rewrote #${String(current.number)}`);
