@@ -49,9 +49,16 @@
  *   the earlier one.
  */
 
-import { isSplitStringFlag } from "./git-config-env-split.ts";
+import { envSplitStringCall, isSplitStringFlag } from "./git-config-env-split.ts";
 import type { Word } from "./write-fence-bash-lex.ts";
-import { ASSIGNMENT, KEYWORDS } from "./write-fence-bash-split.ts";
+import {
+  ASSIGNMENT,
+  KEYWORDS,
+  commandName,
+  isWrapper,
+  stripPrefix,
+  wrapperArgCount,
+} from "./write-fence-bash-split.ts";
 
 /** A `NAME=value` assignment read off the front of a simple command. */
 export interface CommandAssignment {
@@ -152,4 +159,42 @@ export function commandEnvAssignments(words: readonly Word[]): Record<string, Wo
   const env: Record<string, Word> = {};
   for (const { name, word } of leadingAssignments(words)) env[name] = word;
   return env;
+}
+
+/** The assignments and command words after following the wrappers a simple command uses. */
+export function commandPrefixThroughWrappers(words: readonly Word[]): {
+  assignments: CommandAssignment[];
+  words: Word[];
+  unreadable: boolean;
+} {
+  let rest = [...words];
+  const assignments: CommandAssignment[] = [];
+  let unreadable = false;
+  for (;;) {
+    unreadable ||= envSplitStringCall(rest);
+    assignments.push(...leadingAssignments(rest));
+    const stripped = stripPrefix(rest).words;
+    const first = rest[0];
+    if (first === undefined || !isWrapper(commandName(first.text))) {
+      // An assignment before another wrapper can make the simple strip finish
+      // before it reaches a later env. Read that env suffix too, but only when
+      // it leads to the same command; an env argument is not a new command.
+      for (let i = 1; i < rest.length; i++) {
+        if (commandName(rest[i]?.text ?? "") !== "env") continue;
+        const suffix = rest.slice(i);
+        const candidate = stripPrefix(suffix).words;
+        if (
+          candidate.length !== stripped.length ||
+          candidate.some((word, j) => word.text !== stripped[j]?.text)
+        )
+          continue;
+        assignments.push(...leadingAssignments(suffix));
+        unreadable ||= envSplitStringCall(suffix);
+      }
+      return { assignments, words: stripped, unreadable };
+    }
+    const count = 1 + wrapperArgCount(commandName(first.text), rest.slice(1), []);
+    if (count >= rest.length) return { assignments, words: [], unreadable: true };
+    rest = rest.slice(count);
+  }
 }

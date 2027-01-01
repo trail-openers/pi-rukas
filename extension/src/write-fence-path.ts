@@ -131,6 +131,11 @@ export function resolveLikeOs(abs: string, depth = 0, probe?: { missing: boolean
   return cur;
 }
 
+/** Make a path absolute without collapsing `..` before the OS-style resolver sees it. */
+export function absolutePath(p: string, cwd: string = process.cwd()): string {
+  return path.isAbsolute(p) ? p : `${cwd}${path.sep}${p}`;
+}
+
 /**
  * resolveLikeOs, or undefined when the path cannot be resolved. Exported for
  * #1879: the read-only dependency rule judges the RESOLVED path, so a
@@ -139,7 +144,7 @@ export function resolveLikeOs(abs: string, depth = 0, probe?: { missing: boolean
  */
 export function safeResolve(p: string): string | undefined {
   try {
-    return resolveLikeOs(path.resolve(p));
+    return resolveLikeOs(absolutePath(p));
   } catch {
     return undefined;
   }

@@ -379,11 +379,23 @@ export function deletionRootsFrom(
     isUnscopedRole(env.PI_ENSEMBLE_ROLE) ? usableWorkingDirectory(cwd, env) : undefined,
   ].filter((r): r is { label: string; real: string } => r !== undefined);
   const envRepo = env.PI_ENSEMBLE_WRITE_REPO;
-  const inferredRepo = existsSync(path.join(cwd, ".git"))
-    ? repoRootForWorktreeTarget(cwd)
-    : undefined;
-  const repoRoot =
-    (envRepo !== undefined && path.isAbsolute(envRepo) ? envRepo : undefined) ?? inferredRepo;
+  let inferredRepo: string | undefined;
+  if (existsSync(path.join(cwd, ".git"))) {
+    try {
+      inferredRepo = statSync(path.join(cwd, ".git")).isDirectory()
+        ? path.resolve(cwd)
+        : repoRootForWorktreeTarget(cwd);
+    } catch {
+      inferredRepo = undefined;
+    }
+  }
+  const envRepoUsable =
+    envRepo !== undefined &&
+    path.isAbsolute(envRepo) &&
+    (existsSync(path.join(envRepo, ".git")) ||
+      existsSync(path.join(envRepo, ".worktrees")) ||
+      existsSync(path.join(envRepo, ".pi")));
+  const repoRoot = (envRepoUsable ? envRepo : undefined) ?? inferredRepo;
   return {
     cwd,
     labels: usable.map((r) => r.label),

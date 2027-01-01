@@ -19,6 +19,7 @@
  * that is the refusal rather than a guess on the directory it may not have run in.
  */
 
+import { commandPrefixThroughWrappers } from "./git-config-command-env.ts";
 import type { Word } from "./write-fence-bash-lex.ts";
 import {
   commandName,
@@ -29,6 +30,7 @@ import {
   xargsPlaceholders,
 } from "./write-fence-bash-split.ts";
 import { gitCleanTrees } from "./write-fence-deletion-git-clean.ts";
+import { GIT_ENV_NAMES } from "./write-fence-deletion-git-config.ts";
 import { gitWorktreeRemovals } from "./write-fence-deletion-git.ts";
 
 /** One simple command as the reader split it: its name, its words, and where it ran. */
@@ -76,7 +78,13 @@ export function findRemovals(
   const clauses = execClauses(expr);
   if (clauses.length > 0) {
     const gitWords = clauses.flatMap((clause) => gitExecRemovals(clause, dir, env));
-    return [...gitWords, ...execRemovals(starts, clauses, pipedIntoRemover)];
+    // Git clean runs in the find process's cwd, but the start paths are the
+    // trees this reader can attribute to the action. Judge both, as for rm.
+    return [
+      ...gitWords,
+      ...(gitWords.length > 0 ? starts : []),
+      ...execRemovals(starts, clauses, pipedIntoRemover),
+    ];
   }
   if (!expr.some((a) => a.text === "-delete")) {
     // No removal action of its own: a `find` piped into a remover is the sweep.
@@ -252,10 +260,18 @@ function execRemovals(starts: Word[], clauses: Word[][], pipedIntoRemover: boole
 
 /** Git deletions run by a find -exec clause, which the ordinary remover table does not own. */
 function gitExecRemovals(clause: Word[], dir: string, env: Record<string, Word>): Word[] {
-  const stripped = stripPrefix(clause).words;
-  if (commandName(stripped[0]?.text ?? "") !== "git") return [];
-  const args = stripped.slice(1);
-  const words = [...(gitCleanTrees(args, env, dir) ?? []), ...gitWorktreeRemovals(args, env, dir)];
+  const prefix = commandPrefixThroughWrappers(clause);
+  if (commandName(prefix.words[0]?.text ?? "") !== "git") return [];
+  if (prefix.unreadable)
+    return [refusalWord("find -exec git has unreadable environment options; run it directly")];
+  const execEnv = { ...env };
+  for (const { name, word } of prefix.assignments)
+    if (GIT_ENV_NAMES.has(name)) execEnv[name] = word;
+  const args = prefix.words.slice(1);
+  const words = [
+    ...(gitCleanTrees(args, execEnv, dir) ?? []),
+    ...gitWorktreeRemovals(args, execEnv, dir),
+  ];
   if (words.length === 0) return [];
   if (clause.some((word) => word.text === "{}"))
     return [refusalWord("find -exec git cannot judge a target supplied by a match placeholder")];

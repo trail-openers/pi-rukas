@@ -1,11 +1,10 @@
 /** Worktree ownership and fail-closed listing for the child deletion hook. */
 
 import { execFile, execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { statSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import {
-  isWorktreeDeletionTarget,
   recordWorktreeDeletion,
   repoRootForWorktreeTarget,
   worktreesRoot,
@@ -19,7 +18,7 @@ import {
   OUTSIDE_REASON,
   UNRESOLVED_REASON,
 } from "./write-fence-deletion-tokens.ts";
-import { isInside, safeResolve } from "./write-fence-path.ts";
+import { absolutePath, isInside, safeResolve } from "./write-fence-path.ts";
 
 export interface DeletionRoots {
   /** The child's working directory: the base for a target the command left relative. */
@@ -70,32 +69,61 @@ function real(p: string): string {
   return safeResolve(p) ?? path.resolve(p);
 }
 
-function isGitCheckout(repoRoot: string): boolean {
-  return existsSync(path.join(repoRoot, ".git"));
+function isGitCheckout(dir: string): boolean {
+  try {
+    statSync(path.join(dir, ".git"));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isGitDirectory(dir: string): boolean {
+  try {
+    return statSync(path.join(dir, ".git")).isDirectory();
+  } catch {
+    return false;
+  }
 }
 
 function repoRootOf(roots: DeletionRoots, context: DeletionContext): string | undefined {
   const candidate = context.repoRoot ?? roots.repoRoot;
-  if (candidate !== undefined && path.isAbsolute(candidate) && isGitCheckout(candidate))
-    return repoRootForWorktreeTarget(candidate) ?? path.resolve(candidate);
+  // An explicitly supplied root remains useful after .git itself is removed:
+  // losing that marker must not turn the next .worktrees deletion into a pass.
+  if (candidate !== undefined && path.isAbsolute(candidate)) return path.resolve(candidate);
+  // Do not infer a repository through a plain cwd's ancestors. A direct
+  // checkout is its own root; a linked worktree follows its .git file.
+  if (isGitDirectory(roots.cwd)) return path.resolve(roots.cwd);
   if (!isGitCheckout(roots.cwd)) return undefined;
   const inferred = repoRootForWorktreeTarget(roots.cwd);
   return inferred !== undefined && isGitCheckout(inferred) ? inferred : undefined;
 }
 
+function repoForTarget(target: string, baseRepo: string | undefined): string | undefined {
+  // An explicitly registered checkout owns targets inside it, even when a
+  // nested .git entry or a parent worktree container suggests another root.
+  if (baseRepo !== undefined && isInside(real(target), real(baseRepo))) return baseRepo;
+  // Without a registered root, only a target that is itself a git checkout can
+  // supply one. Plain fixture directories must not inherit an ancestor worktree.
+  if (baseRepo === undefined && !isGitCheckout(target)) return undefined;
+  return repoRootForWorktreeTarget(target) ?? baseRepo;
+}
+
 function relatedToWorktrees(target: string, repoRoot: string): boolean {
   const root = worktreesRoot(repoRoot);
+  const absolute = absolutePath(target);
   return (
-    isInside(real(target), real(root)) ||
-    isInside(real(root), real(target)) ||
-    isInside(path.resolve(target), path.resolve(root)) ||
-    isInside(path.resolve(root), path.resolve(target))
+    isInside(real(absolute), real(root)) ||
+    isInside(real(root), real(absolute)) ||
+    isInside(path.resolve(absolute), path.resolve(root)) ||
+    isInside(path.resolve(root), path.resolve(absolute))
   );
 }
 
 /** A directory literally named .worktrees is protected even without a repo listing. */
 function isWorktreesRootName(target: string): boolean {
-  return path.basename(path.resolve(target)) === ".worktrees";
+  const absolute = absolutePath(target);
+  return path.basename(absolute) === ".worktrees" || path.basename(real(absolute)) === ".worktrees";
 }
 
 /** Only a specific tree owns deletions; a whole checkout is not ownership of its siblings. */
@@ -117,7 +145,8 @@ function protectedHit(
 ): DeletionHit | undefined {
   // Deleting an ancestor would also delete the protected subtree. A directory
   // literally named .worktrees is always protected, including a nested checkout's.
-  if (path.basename(path.resolve(target)) === ".worktrees") {
+  const absolute = absolutePath(target);
+  if (path.basename(absolute) === ".worktrees" || path.basename(real(absolute)) === ".worktrees") {
     return { token: DELETION_LOG_TOKEN, reason: WORKTREES_PROTECTED_REASON };
   }
   if (!relatedToWorktrees(target, repoRoot)) return undefined;
@@ -214,19 +243,16 @@ async function judgeCommand(
     return pending;
   };
   const addAudit = (target: string, repoRoot?: string): void => {
-    if (repoRoot === undefined) return;
-    const absolute = path.resolve(target);
-    if (isWorktreeDeletionTarget(absolute, repoRoot))
-      audits.set(absolute, { target: absolute, repoRoot });
+    const absolute = absolutePath(target);
+    const key = safeResolve(absolute) ?? absolute;
+    // Keep even an unmapped target here. recordWorktreeDeletion then either
+    // writes the row or throws, so a .worktrees deletion cannot be skipped.
+    audits.set(key, { target: absolute, repoRoot });
   };
 
   for (const position of positions) {
-    const absolute = position.path ?? roots.cwd;
-    const inferred =
-      baseRepo !== undefined || isGitCheckout(absolute)
-        ? repoRootForWorktreeTarget(absolute)
-        : undefined;
-    const repoRoot = inferred ?? baseRepo;
+    const absolute = absolutePath(position.path ?? roots.cwd);
+    const repoRoot = repoForTarget(absolute, baseRepo);
     if (position.audit !== false) {
       if (position.path === undefined) addAudit(roots.cwd, repoRoot);
       else addAudit(absolute, repoRoot);
@@ -248,7 +274,6 @@ async function judgeCommand(
       owned = ownedBySpecificRoot(absolute, roots, repoRoot);
       if (baseRepo !== undefined && baseRepo !== repoRoot) {
         protectedDeletion ??= protectedHit(absolute, roots, baseRepo);
-        owned ||= ownedBySpecificRoot(absolute, roots, baseRepo);
       }
       hit = protectedDeletion ?? hit;
       const registered = await loadListing(repoRoot);
@@ -303,11 +328,8 @@ export function firstDeletionOutside(
 ): DeletionHit | undefined {
   const baseRepo = repoRootOf(roots, {});
   for (const position of deletePositions(command, roots.cwd)) {
-    const absolute = position.path ?? roots.cwd;
-    const repoRoot =
-      (baseRepo !== undefined || isGitCheckout(absolute)
-        ? repoRootForWorktreeTarget(absolute)
-        : undefined) ?? baseRepo;
+    const absolute = absolutePath(position.path ?? roots.cwd);
+    const repoRoot = repoForTarget(absolute, baseRepo);
     if (position.reason !== "") return { token: position.token, reason: position.reason };
     const judged = judge(absolute, roots, position.token);
     if (repoRoot !== undefined) {

@@ -3,7 +3,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { workStateDir } from "./workflow-state.ts";
-import { isInside, safeResolve } from "./write-fence-path.ts";
+import { absolutePath, isInside, safeResolve } from "./write-fence-path.ts";
 
 export type WorktreeDeletionVerdict = "allowed" | "refused";
 
@@ -28,6 +28,14 @@ function real(p: string): string {
   return safeResolve(p) ?? path.resolve(p);
 }
 
+function isDirectory(p: string): boolean {
+  try {
+    return statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 /** Resolve a git administrative directory to the main checkout, not a linked worktree. */
 function repoFromGitDir(gitDir: string): string | undefined {
   const absolute = path.resolve(gitDir);
@@ -37,6 +45,91 @@ function repoFromGitDir(gitDir: string): string | undefined {
   return at < 0 ? undefined : absolute.slice(0, at) || path.sep;
 }
 
+/** The main checkout for a conventional candidate, following a linked .git file. */
+function conventionalCandidate(candidate: string): string | undefined {
+  if (!isDirectory(candidate)) return undefined;
+  const gitEntry = path.join(candidate, ".git");
+  try {
+    const stat = statSync(gitEntry);
+    if (stat.isDirectory()) return path.resolve(candidate);
+    if (stat.isFile()) {
+      const match = /^gitdir:\s*(.+)$/m.exec(readFileSync(gitEntry, "utf8"));
+      const gitDir = match?.[1]?.trim();
+      if (gitDir !== undefined && gitDir !== "") {
+        const resolved = repoFromGitDir(
+          path.isAbsolute(gitDir) ? gitDir : path.join(candidate, gitDir),
+        );
+        // A separate-git-dir checkout has no standard worktrees admin marker;
+        // its own root is still the right state owner in that case.
+        return resolved ?? path.resolve(candidate);
+      }
+    }
+  } catch {
+    // Fall through to the state-directory marker.
+  }
+  return existsSync(path.join(candidate, ".pi")) ? path.resolve(candidate) : undefined;
+}
+
+/** The conventional `<repo>/.worktrees/...` roots named by a path, nearest first. */
+function conventionalRepoRoot(absolute: string): { root?: string; layout: boolean } {
+  const parts = absolute.split(path.sep);
+  let layout = false;
+  for (let i = parts.length - 1; i > 0; i--) {
+    if (parts[i] !== ".worktrees") continue;
+    layout = true;
+    const candidate = parts.slice(0, i).join(path.sep) || path.sep;
+    // A parent worktree container is not itself a repository. Require the
+    // checkout or its state directory before treating the name as a repo root.
+    const root = conventionalCandidate(candidate);
+    if (root !== undefined) return { root, layout };
+  }
+  return { layout };
+}
+
+function hasWorktreesLayout(absolute: string): boolean {
+  return conventionalRepoRoot(absolute).layout;
+}
+
+/** Follow only linked .git FILES; a nested .git DIRECTORY is not a main root. */
+function linkedRepoRoot(absolute: string): string | undefined {
+  let ancestor = absolute;
+  for (;;) {
+    try {
+      const stat = statSync(path.join(ancestor, ".git"));
+      if (stat.isFile()) {
+        const match = /^gitdir:\s*(.+)$/m.exec(readFileSync(path.join(ancestor, ".git"), "utf8"));
+        const gitDir = match?.[1]?.trim();
+        if (gitDir !== undefined && gitDir !== "") {
+          const root = repoFromGitDir(
+            path.isAbsolute(gitDir) ? gitDir : path.join(ancestor, gitDir),
+          );
+          if (root !== undefined) return root;
+        }
+      }
+    } catch {
+      // Keep walking when this ancestor has no readable git marker.
+    }
+    const parent = path.dirname(ancestor);
+    if (parent === ancestor) return undefined;
+    ancestor = parent;
+  }
+}
+
+/** Find an ordinary checkout root when no conventional .worktrees layout applies. */
+function directoryRepoRoot(absolute: string): string | undefined {
+  let ancestor = absolute;
+  for (;;) {
+    try {
+      if (statSync(path.join(ancestor, ".git")).isDirectory()) return ancestor;
+    } catch {
+      // Keep walking.
+    }
+    const parent = path.dirname(ancestor);
+    if (parent === ancestor) return undefined;
+    ancestor = parent;
+  }
+}
+
 /**
  * The repository whose state directory should receive an attribution line.
  * A linked worktree's `.git` file points into the main checkout's administrative
@@ -44,48 +137,38 @@ function repoFromGitDir(gitDir: string): string | undefined {
  */
 export function repoRootForWorktreeTarget(target: string, explicit?: string): string | undefined {
   if (explicit !== undefined && path.isAbsolute(explicit)) return path.resolve(explicit);
-  const absolute = path.resolve(target);
-  let ancestor = absolute;
-  for (;;) {
-    const gitEntry = path.join(ancestor, ".git");
-    try {
-      const stat = statSync(gitEntry);
-      if (stat.isDirectory()) return ancestor;
-      if (stat.isFile()) {
-        const match = /^gitdir:\s*(.+)$/m.exec(readFileSync(gitEntry, "utf8"));
-        const gitDir = match?.[1]?.trim();
-        if (gitDir !== undefined && gitDir !== "") {
-          const resolved = repoFromGitDir(
-            path.isAbsolute(gitDir) ? gitDir : path.join(ancestor, gitDir),
-          );
-          if (resolved !== undefined) return resolved;
-        }
-      }
-    } catch {
-      // A missing or unreadable .git entry is not a repository root; keep walking.
-    }
-    const parent = path.dirname(ancestor);
-    if (parent === ancestor) break;
-    ancestor = parent;
+  const absolute = absolutePath(target);
+  const resolved = safeResolve(absolute);
+  let layout = false;
+  let conventional: string | undefined;
+  for (const candidate of [resolved, absolute]) {
+    if (candidate === undefined) continue;
+    const result = conventionalRepoRoot(candidate);
+    layout ||= result.layout;
+    conventional ??= result.root;
   }
-  // A target whose repository was already removed can still be recognised by
-  // the conventional layout. Do not invent a root for an unrelated temp path.
-  const parts = absolute.split(path.sep);
-  for (let i = parts.length - 1; i > 0; i--) {
-    if (parts[i] !== ".worktrees") continue;
-    const candidate = parts.slice(0, i).join(path.sep) || path.sep;
-    if (existsSync(path.join(candidate, ".git"))) return candidate;
-  }
-  return undefined;
+  const linked = linkedRepoRoot(resolved ?? path.resolve(absolute));
+  // Choose the more specific repository: a nested linked checkout inside a
+  // parent .worktrees container wins, while a parent linked checkout must not
+  // capture a conventional subtree belonging to a nearer checkout.
+  if (linked !== undefined && (conventional === undefined || isInside(linked, conventional)))
+    return linked;
+  if (conventional !== undefined) return conventional;
+  if (linked !== undefined) return linked;
+  return layout ? undefined : directoryRepoRoot(resolved ?? path.resolve(absolute));
 }
 
 /** Whether a target is the `.worktrees` directory itself or one of its descendants. */
 export function isWorktreeDeletionTarget(target: string, repoRoot?: string): boolean {
   const root = repoRootForWorktreeTarget(target, repoRoot);
   if (root === undefined) return false;
+  const absolute = absolutePath(target);
+  const resolved = safeResolve(absolute);
+  const lexical = path.resolve(absolute);
   const worktrees = worktreesRoot(root);
-  const absolute = path.resolve(target);
-  return isInside(real(absolute), real(worktrees)) || isInside(absolute, worktrees);
+  return (
+    (resolved !== undefined && isInside(resolved, real(worktrees))) || isInside(lexical, worktrees)
+  );
 }
 
 /**
@@ -94,14 +177,28 @@ export function isWorktreeDeletionTarget(target: string, repoRoot?: string): boo
  * instead of performing an unattributed one.
  */
 export function recordWorktreeDeletion(entry: WorktreeDeletionEntry): void {
-  const repoRoot = repoRootForWorktreeTarget(entry.target, entry.repoRoot);
-  if (repoRoot === undefined) return;
-  if (!isWorktreeDeletionTarget(entry.target, repoRoot)) return;
+  const absolute = absolutePath(entry.target);
+  const resolved = safeResolve(absolute);
+  const layout =
+    hasWorktreesLayout(absolute) || (resolved !== undefined && hasWorktreesLayout(resolved));
+  const repoRoot = repoRootForWorktreeTarget(absolute, entry.repoRoot);
+  if (repoRoot === undefined) {
+    if (layout)
+      throw new Error(
+        "could not record worktree deletion attribution: the repository root could not be determined",
+      );
+    return;
+  }
+  if (!isWorktreeDeletionTarget(absolute, repoRoot)) return;
+  if (resolved === undefined && layout)
+    throw new Error(
+      "could not record worktree deletion attribution: the target could not be resolved",
+    );
   const record = {
     timestamp: new Date().toISOString(),
     role: entry.role,
     command: entry.command,
-    target: path.resolve(entry.target),
+    target: resolved ?? absolute,
     verdict: entry.verdict,
   };
   try {

@@ -28,7 +28,7 @@
  */
 
 import path from "node:path";
-import { commandEnvAssignments, leadingAssignments } from "./git-config-command-env.ts";
+import { commandPrefixThroughWrappers, leadingAssignments } from "./git-config-command-env.ts";
 import { envSplitStringCall } from "./git-config-env-split.ts";
 import { type Tok, type Word, lex } from "./write-fence-bash-lex.ts";
 import {
@@ -56,7 +56,7 @@ import {
   NOT_JUDGED_LOG_TOKEN,
   UNREADABLE_REASON,
 } from "./write-fence-deletion-tokens.ts";
-import { expandHome, safeResolve } from "./write-fence-path.ts";
+import { absolutePath, expandHome, safeResolve } from "./write-fence-path.ts";
 
 /** One delete position, ready to judge: `path` set means judge it, `reason` means refuse it. */
 export interface RawHit {
@@ -89,17 +89,8 @@ interface Command {
 
 /** Read Git environment assignments without losing ones hidden behind a wrapper. */
 function commandEnvironment(words: Word[]): Record<string, Word> {
-  const env = commandEnvAssignments(words);
-  const gitAt = words.findIndex((word) => commandName(word.text) === "git");
-  for (let i = 0; i < gitAt; i++) {
-    const match =
-      /^(GIT_DIR|GIT_WORK_TREE|GIT_CONFIG_COUNT|GIT_CONFIG_PARAMETERS|GIT_CONFIG_GLOBAL|GIT_CONFIG_SYSTEM|HOME|XDG_CONFIG_HOME)=/.exec(
-        words[i]?.text ?? "",
-      );
-    const name = match?.[1];
-    if (name !== undefined && env[name] === undefined)
-      env[name] = { text: "", dyn: true, glob: false };
-  }
+  const env: Record<string, Word> = {};
+  for (const { name, word } of commandPrefixThroughWrappers(words).assignments) env[name] = word;
   return env;
 }
 
@@ -151,8 +142,7 @@ function updateShellGitEnv(env: Record<string, Word>, words: Word[]): boolean {
 
 /** Resolve a deletion word the way the child's shell would, from `dir`. */
 function absolutise(text: string, dir: string): string {
-  const expanded = expandHome(text);
-  return path.isAbsolute(expanded) ? expanded : path.resolve(dir, expanded);
+  return absolutePath(expandHome(text), dir);
 }
 
 /**
