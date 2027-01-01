@@ -107,8 +107,7 @@ export const SEAMS: Seam[] = [
       // The driver's own seam: its classic callers died with the step table.
       readState: "#2950 \u2014 the classic driver's cycle reads were its only caller",
       writeStateSync: "#2950 \u2014 the classic driver's sync writes were its only caller",
-      // #2950 — the classic park record and interrupt handling were the callers.
-      workStateDir: "#2950 \u2014 the classic park record was its only caller",
+      // #2950 — the classic interrupt handling was its only caller.
       interruptReasonOf: "#2950 \u2014 the classic interrupt handling was its only caller",
       applyInterrupt: "#2950 \u2014 the classic interrupt handling was its only caller",
     },

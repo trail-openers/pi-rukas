@@ -31,7 +31,7 @@
  * the bash walk, the operand table and the interpreter reader, with the rule that
  * a word counts as a deleted path only when a command this rule owns named it.
  * This module is the judgement and the record: resolve each position, compare it
- * with the child's roots, refuse the first one that lies outside them.
+ * with the child's roots, and refuse the command when any position is outside them.
  *
  * `git clean` is the one overlap. The destructive-git guard owns it and has its own
  * opt-out; a forcing clean (`-f`/`--force`, never `-n`) aimed OUTSIDE the child's
@@ -47,17 +47,20 @@
  * the categories it does not reach are listed in docs/troubleshooting.md.
  */
 
-import { statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { trace, traceWarn } from "./trace.ts";
-import { deletePositions } from "./write-fence-deletion-positions.ts";
+import { repoRootForWorktreeTarget } from "./worktree-deletion-audit.ts";
 import {
-  NOT_JUDGED_LOG_TOKEN,
-  OUTSIDE_REASON,
-  UNRESOLVED_REASON,
-} from "./write-fence-deletion-tokens.ts";
+  type DeletionHit as GuardDeletionHit,
+  type DeletionRoots as GuardDeletionRoots,
+  judgeDeletionCommand,
+  firstDeletionOutside as judgeWorktreeDeletionOutside,
+} from "./worktree-deletion-guard.ts";
+import type { ExecFn } from "./worktree.ts";
+import { NOT_JUDGED_LOG_TOKEN } from "./write-fence-deletion-tokens.ts";
 import { appendWriteFenceRefusal } from "./write-fence-log.ts";
 import { homeDir, isInside, safeResolve } from "./write-fence-path.ts";
 
@@ -76,6 +79,8 @@ export interface DeletionRoots {
   labels: string[];
   /** The same roots as realpaths; an unusable one is absent, never guessed at. */
   allowed: string[];
+  /** The main checkout, when the dispatch env names it. */
+  repoRoot?: string;
 }
 
 /** A refused delete position: the log's `path` token, and the reason clause. */
@@ -84,28 +89,12 @@ export interface DeletionHit {
   reason: string;
 }
 
-/** Resolve a target and judge it against the allowed roots; undefined when it lies inside one. */
-function judge(abs: string, roots: DeletionRoots, token: string): DeletionHit | undefined {
-  const real = safeResolve(abs);
-  if (real === undefined) return { token, reason: UNRESOLVED_REASON };
-  if (roots.allowed.some((allowed) => isInside(real, allowed))) return undefined;
-  return { token, reason: OUTSIDE_REASON };
-}
-
-/**
- * The first delete position this child may not take, or undefined when every one
- * lies inside its roots.
- */
+/** The first delete position this child may not take, or undefined when every one is allowed. */
 export function firstDeletionOutside(
   command: string,
   roots: DeletionRoots,
-): DeletionHit | undefined {
-  for (const hit of deletePositions(command, roots.cwd)) {
-    if (hit.reason !== "") return { token: hit.token, reason: hit.reason };
-    const judged = judge(hit.path ?? "", roots, hit.token);
-    if (judged !== undefined) return judged;
-  }
-  return undefined;
+): GuardDeletionHit | undefined {
+  return judgeWorktreeDeletionOutside(command, roots as GuardDeletionRoots);
 }
 
 /** The per-child temp root the spawn layer names for one child (#2200), as
@@ -389,7 +378,20 @@ export function deletionRootsFrom(
     // tree: a cwd that is the temp root, $HOME or / is no one's working directory.
     isUnscopedRole(env.PI_ENSEMBLE_ROLE) ? usableWorkingDirectory(cwd, env) : undefined,
   ].filter((r): r is { label: string; real: string } => r !== undefined);
-  return { cwd, labels: usable.map((r) => r.label), allowed: usable.map((r) => r.real) };
+  const envRepo = env.PI_ENSEMBLE_WRITE_REPO;
+  const inferredRepo = existsSync(path.join(cwd, ".git"))
+    ? repoRootForWorktreeTarget(cwd)
+    : undefined;
+  const repoRoot =
+    (envRepo !== undefined && path.isAbsolute(envRepo) ? envRepo : undefined) ?? inferredRepo;
+  return {
+    cwd,
+    labels: usable.map((r) => r.label),
+    allowed: usable.map((r) => r.real),
+    ...(repoRoot !== undefined && path.isAbsolute(repoRoot)
+      ? { repoRoot: path.resolve(repoRoot) }
+      : {}),
+  };
 }
 
 /** The refusal the child sees: the rule, the allowed roots, and never the target. */
@@ -410,7 +412,14 @@ export function deletionRefusalText(roots: DeletionRoots, why: string): string {
  */
 export function registerDeletionGuard(
   pi: ExtensionAPI,
-  deps: { roots?: DeletionRoots; env?: NodeJS.ProcessEnv; cwd?: string } = {},
+  deps: {
+    roots?: DeletionRoots;
+    env?: NodeJS.ProcessEnv;
+    cwd?: string;
+    repoRoot?: string;
+    execFn?: ExecFn;
+    listingTimeoutMs?: number;
+  } = {},
 ): void {
   const env = deps.env ?? process.env;
   const roots = deps.roots ?? deletionRootsFrom(env, deps.cwd ?? process.cwd());
@@ -422,7 +431,13 @@ export function registerDeletionGuard(
     if (typeof command !== "string") return;
     let hit: DeletionHit | undefined;
     try {
-      hit = firstDeletionOutside(command, roots);
+      hit = await judgeDeletionCommand(command, roots as GuardDeletionRoots, {
+        role,
+        env,
+        repoRoot: deps.repoRoot ?? roots.repoRoot,
+        execFn: deps.execFn,
+        listingTimeoutMs: deps.listingTimeoutMs,
+      });
     } catch (err) {
       // An internal fault is a refusal too: the call was not judged, so it does not run.
       const reason = `deletion guard could not judge this call: ${(err as Error).message}`;

@@ -20,6 +20,7 @@ import type { ReviewDeps } from "./lean/review-args.ts";
 import { gitQuiet } from "./lean/specify-reset.ts";
 import { specifyWorktreePath } from "./lean/specify-tree.ts";
 import { traceWarn } from "./trace.ts";
+import { recordWorktreeDeletion } from "./worktree-deletion-audit.ts";
 import { linkShareableDeps } from "./worktree-provision.ts";
 import { worktreePath } from "./worktree.ts";
 
@@ -115,7 +116,7 @@ export async function openScratch(
   ref: string,
   setupRoot: string = from,
 ): Promise<boolean> {
-  closeScratch(dir);
+  closeScratch(dir, from);
   const main = mainOf(dir);
   const steps: [string, string[]][] = [
     [from, ["clone", "-q", "--shared", "--no-checkout", from, main]],
@@ -135,9 +136,27 @@ export async function openScratch(
   return true;
 }
 
+/** Record a driver deletion only when its target is in a repository's .worktrees subtree. */
+function auditDeletion(target: string, repoRoot?: string): void {
+  recordWorktreeDeletion({
+    repoRoot,
+    role: "driver",
+    command: "lean-direct-proof-review-tree.ts",
+    target,
+    verdict: "allowed",
+  });
+}
+
 /** Remove a scratch tree and its private clone; neither is registered anywhere else. */
-export function closeScratch(dir: string): void {
+export function closeScratch(dir: string, repoRoot?: string): void {
+  // The scratch layout is <repo>/.worktrees/<name>; use that outer root for
+  // both the tree and its private clone, whose own .git must not capture the log.
+  const parent = path.dirname(dir);
+  const auditRoot =
+    repoRoot ?? (path.basename(parent) === ".worktrees" ? path.dirname(parent) : undefined);
+  auditDeletion(dir, auditRoot);
   rmSync(dir, { recursive: true, force: true });
+  auditDeletion(mainOf(dir), auditRoot);
   rmSync(mainOf(dir), { recursive: true, force: true });
 }
 
@@ -172,6 +191,7 @@ export async function layChecks(
     const dir = realpathSync(path.dirname(abs));
     if (dir !== top && !dir.startsWith(`${top}${path.sep}`)) continue;
     // Never through a link the commit holds at that path: the write would land where the link points.
+    auditDeletion(abs, repoRoot);
     rmSync(abs, { recursive: true, force: true });
     writeFileSync(abs, bytes);
   }
@@ -227,9 +247,13 @@ export async function sweepScratch(
     if (!Number.isFinite(at) || at >= stamp) continue;
     const dir = path.join(parent, name);
     const tree = dir.replace(/\.main$/, "");
-    if (!name.endsWith(".main"))
+    if (!name.endsWith(".main")) {
+      auditDeletion(tree, repoRoot);
       await gitQuiet(deps.exec, repoRoot, ["worktree", "remove", "--force", tree]);
+    }
+    auditDeletion(tree, repoRoot);
     rmSync(tree, { recursive: true, force: true });
+    auditDeletion(`${tree}.main`, repoRoot);
     rmSync(`${tree}.main`, { recursive: true, force: true });
     swept = true;
   }

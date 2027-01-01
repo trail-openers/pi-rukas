@@ -4,7 +4,7 @@
  *
  * The hook (write-fence-deletion.ts) decides WHETHER a path may be removed; this
  * module decides WHERE the command claims to remove from. It reads one line
- * through three readers and applies the same rule to all of them: a word counts
+ * through the readers below and applies the same rule to all of them: a word counts
  * as a deleted path only when a command this rule owns named it, and anything a
  * delete position holds that cannot be resolved is a refusal rather than a pass.
  *
@@ -17,7 +17,9 @@
  *     which is why those two carry their own read here;
  *   - the interpreter reader covers `bun -e`, `node -e`/`--eval`/`--print`,
  *     `python -c`, `python3 -c`, `perl -e` and `ruby -e` (#2200 D7), whose path
- *     lives inside the script body and is invisible to the operand table.
+ *     lives inside the script body and is invisible to the operand table;
+ *   - the Git readers cover forcing `git clean` and `git worktree remove`, including
+ *     directory/work-tree selectors and persistent shell assignments.
  *
  * The interpreter reader lives on the deletion side and not in the writers table
  * deliberately: putting `bun`/`node`/`python` into the general write list would
@@ -26,6 +28,8 @@
  */
 
 import path from "node:path";
+import { commandEnvAssignments, leadingAssignments } from "./git-config-command-env.ts";
+import { envSplitStringCall } from "./git-config-env-split.ts";
 import { type Tok, type Word, lex } from "./write-fence-bash-lex.ts";
 import {
   commandName,
@@ -40,13 +44,15 @@ import {
 import { writtenOperands } from "./write-fence-bash-writers.ts";
 import { type BashTarget, bashWriteTargets } from "./write-fence-bash.ts";
 import { findRemovals, removesMatches } from "./write-fence-deletion-find.ts";
+import { gitCleanTrees } from "./write-fence-deletion-git-clean.ts";
+import { GIT_ENV_NAMES } from "./write-fence-deletion-git-config.ts";
+import { gitWorktreeRemovals } from "./write-fence-deletion-git.ts";
 import { interpreterDeletions, isInterpreter } from "./write-fence-deletion-interpreter.ts";
 import {
   DELETION_LOG_TOKEN,
   DYNAMIC_TARGET_REASON,
   GIT_CLEAN_LOG_TOKEN,
   GLOB_TARGET_REASON,
-  MAGIC_PATHSPEC_REASON,
   NOT_JUDGED_LOG_TOKEN,
   UNREADABLE_REASON,
 } from "./write-fence-deletion-tokens.ts";
@@ -57,6 +63,8 @@ export interface RawHit {
   token: string;
   reason: string;
   path?: string;
+  /** False for a command-level parse refusal beside literal targets; those targets are audited separately. */
+  audit?: boolean;
 }
 
 /**
@@ -73,6 +81,72 @@ interface Command {
   /** The words of the simple command before the wrappers were stripped, which is what
    * names the `xargs` in front of a remover (`xargs -I{} rm -rf {}` → `rm -rf {}`). */
   xargs: Word[];
+  /** Git selectors carried by the shell environment rather than git's argv. */
+  env: Record<string, Word>;
+  /** An unreadable command shape that must be refused rather than judged by its visible words. */
+  refusal?: string;
+}
+
+/** Read Git environment assignments without losing ones hidden behind a wrapper. */
+function commandEnvironment(words: Word[]): Record<string, Word> {
+  const env = commandEnvAssignments(words);
+  const gitAt = words.findIndex((word) => commandName(word.text) === "git");
+  for (let i = 0; i < gitAt; i++) {
+    const match =
+      /^(GIT_DIR|GIT_WORK_TREE|GIT_CONFIG_COUNT|GIT_CONFIG_PARAMETERS|GIT_CONFIG_GLOBAL|GIT_CONFIG_SYSTEM|HOME|XDG_CONFIG_HOME)=/.exec(
+        words[i]?.text ?? "",
+      );
+    const name = match?.[1];
+    if (name !== undefined && env[name] === undefined)
+      env[name] = { text: "", dyn: true, glob: false };
+  }
+  return env;
+}
+
+const UNKNOWN_GIT_ENV = { text: "", dyn: true, glob: false };
+
+/** Carry persistent Git selectors forward, refusing only values that cannot be resolved. */
+function updateShellGitEnv(env: Record<string, Word>, words: Word[]): boolean {
+  const first = words[0];
+  if (first === undefined) return false;
+  const name = commandName(first.text);
+  const unreadable = (variable: string, word: Word): boolean =>
+    variable === "GIT_CONFIG_COUNT" ||
+    variable === "GIT_CONFIG_PARAMETERS" ||
+    word.dyn ||
+    word.glob ||
+    word.text === "";
+  let ambiguous = false;
+  if (name === "export") {
+    for (const word of words.slice(1)) {
+      const equals = word.text.indexOf("=");
+      const variable = equals < 0 ? word.text : word.text.slice(0, equals);
+      if (!GIT_ENV_NAMES.has(variable)) continue;
+      const value =
+        equals < 0
+          ? UNKNOWN_GIT_ENV
+          : { text: word.text.slice(equals + 1), dyn: word.dyn, glob: word.glob };
+      env[variable] = value;
+      ambiguous ||= unreadable(variable, value);
+    }
+    return ambiguous;
+  }
+  if (name === "unset") {
+    for (const word of words.slice(1))
+      if (GIT_ENV_NAMES.has(word.text)) {
+        env[word.text] = UNKNOWN_GIT_ENV;
+        ambiguous = true;
+      }
+    return ambiguous;
+  }
+  // A bare assignment persists in the shell; an assignment before a command is local.
+  if (stripPrefix(words).words.length !== 0) return false;
+  for (const assignment of leadingAssignments(words))
+    if (GIT_ENV_NAMES.has(assignment.name)) {
+      env[assignment.name] = assignment.word;
+      ambiguous ||= unreadable(assignment.name, assignment.word);
+    }
+  return ambiguous;
 }
 
 /** Resolve a deletion word the way the child's shell would, from `dir`. */
@@ -89,13 +163,20 @@ function absolutise(text: string, dir: string): string {
  * A command the walk named no target for keeps the child's cwd, which is what the
  * walk reports for a `git -C` or an interpreter call anyway.
  */
-function commands(command: string, cwd: string): { parsed: boolean; list: Command[] } {
+function commands(
+  command: string,
+  cwd: string,
+  inheritedGitEnv: Record<string, Word> = {},
+  inheritedGitAmbiguous = false,
+): { parsed: boolean; list: Command[] } {
   const lexed = lex(command);
   if (!lexed) return { parsed: false, list: [] };
   const dirs = walkDirs(command, cwd, chdirOperands(lexed.toks));
   const list: Command[] = [];
   let cur: Word[] = [];
   let index = 0;
+  const shellGitEnv: Record<string, Word> = { ...inheritedGitEnv };
+  let shellGitAmbiguous = inheritedGitAmbiguous;
   // Whether the pending separator is a pipe. Whether the segment that follows a pipe
   // is a remover with no operands is answered when that segment ends, and written back
   // onto both sides of the pipe: the producer's start paths name the victims, and the
@@ -118,6 +199,22 @@ function commands(command: string, cwd: string): { parsed: boolean; list: Comman
       return;
     }
     openFind = undefined;
+    if (envSplitStringCall(cur)) {
+      list.push({
+        name: "env",
+        args: [],
+        dir: dirs[index] ?? cwd,
+        pipedIntoRemover: false,
+        xargs: cur,
+        env: {},
+        refusal: "env split-string or dynamic options make the command unreadable; run it directly",
+      });
+      index++;
+      cur = [];
+      return;
+    }
+    shellGitAmbiguous ||= updateShellGitEnv(shellGitEnv, cur);
+    const env = { ...shellGitEnv, ...commandEnvironment(cur) };
     const words = judgedWords(cur);
     const first = words[0];
     if (first !== undefined) {
@@ -138,6 +235,10 @@ function commands(command: string, cwd: string): { parsed: boolean; list: Comman
         dir: dirs[index] ?? cwd,
         pipedIntoRemover: feeds,
         xargs: cur,
+        env,
+        ...(name === "git" && shellGitAmbiguous
+          ? { refusal: "persistent Git environment selectors make the deletion target unreadable" }
+          : {}),
       });
       if (name === "find") openFind = list[list.length - 1];
     }
@@ -154,7 +255,7 @@ function commands(command: string, cwd: string): { parsed: boolean; list: Comman
   }
   flush();
   for (const sub of lexed.subs) {
-    const inner = commands(sub, cwd);
+    const inner = commands(sub, cwd, shellGitEnv, shellGitAmbiguous);
     list.push(...inner.list);
   }
   return { parsed: true, list };
@@ -257,74 +358,6 @@ function chdirOperands(toks: Tok[]): Set<string> {
 }
 
 /**
- * The trees a forcing `git clean` would remove, or undefined when the command is not
- * one. A forcing clean (`-f`/`--force`, never `-n`) is judged by the tree it removes
- * in — the last `-C`/`--work-tree` it names, or the directory the command runs in —
- * which is what makes `git clean -fdx` under the shared temp root a deletion rather
- * than a git command (#2200 D1), AND by every PATH OPERAND after the verb: `git clean
- * -fdx <dir>` removes that pathspec's tree wherever it sits, and `git clean -fdx ..`
- * removes the parent of the directory it runs in. A clean with no operand is still
- * judged by its base (`base ?? "."`), which is the no-path case. A forcing clean carrying
- * a MAGIC PATHSPEC (`:/`, `:(top)…`) is refused, because git takes those pathspecs from the
- * repository top, so no directory this reader can name is the tree it removes.
- */
-function gitCleanTrees(args: Word[]): Word[] | undefined {
-  let base: Word | undefined;
-  let k = 0;
-  const take = (v: Word): void => {
-    base =
-      base === undefined || v.text.startsWith("/")
-        ? v
-        : { text: `${base.text}/${v.text}`, dyn: base.dyn || v.dyn };
-  };
-  while (k < args.length) {
-    const a = args[k] as Word;
-    if (a.text === "-C" || a.text === "--git-dir" || a.text === "--work-tree") {
-      const v = args[k + 1];
-      if (v !== undefined) take(v);
-      k += 2;
-      continue;
-    }
-    if (a.text.startsWith("-C") && a.text.length > 2) {
-      take({ text: a.text.slice(2), dyn: a.dyn });
-      k++;
-      continue;
-    }
-    if (a.text.startsWith("--git-dir=") || a.text.startsWith("--work-tree=")) {
-      take({ text: a.text.slice(a.text.indexOf("=") + 1), dyn: a.dyn });
-      k++;
-      continue;
-    }
-    if (a.text === "-c" || a.text === "--namespace") {
-      k += 2;
-      continue;
-    }
-    if (a.text.startsWith("-")) {
-      k++;
-      continue;
-    }
-    break;
-  }
-  if (args[k]?.text !== "clean") return undefined;
-  const rest = args.slice(k + 1);
-  const forcing =
-    rest.some((a) => a.text === "--force" || (/^-[^-]/.test(a.text) && a.text.includes("f"))) &&
-    !rest.some((a) => a.text === "-n" || a.text === "--dry-run");
-  if (!forcing) return undefined;
-  // A magic pathspec (`:/`, `:(top)…`, `:(literal)/abs`) is resolved by git from the top of the
-  // worktree, not from the directory the command runs in, so no reading of it here can name the
-  // tree it removes — the forcing case is refused on the operand rather than judged on a guess.
-  if (rest.some((a) => a.text.startsWith(":"))) {
-    return [{ text: ":", dyn: false, refusal: MAGIC_PATHSPEC_REASON }];
-  }
-  // git takes its tree selectors (`-C`/`--git-dir`/`--work-tree`) only before the verb: after
-  // `clean` they are top-level options git rejects, so only the operands are read here. Every
-  // non-option word after the verb is a pathspec git clean removes (`--` only ends the options,
-  // so it is skipped and what follows it read the same way).
-  return [...operands(rest), base ?? { text: ".", dyn: false }];
-}
-
-/**
  * A remover that names no path — `xargs … rm -rf`, whose targets arrive on
  * standard input as the matched names, or a bare `rm` — cannot be judged, so it is
  * refused. The splitter strips the `xargs` wrapper, so by the time this rule sees
@@ -348,7 +381,7 @@ function unnamedRemoval(cmd: Command): RawHit[] {
   // start paths, which `deletedWords` returns for it (see below), so the empty operand
   // list here is not the unknown case.
   if (cmd.pipedIntoRemover) return [];
-  return [{ token: DELETION_LOG_TOKEN, reason: REMOVED_UNKNOWN_REASON }];
+  return [{ token: DELETION_LOG_TOKEN, reason: REMOVED_UNKNOWN_REASON, path: cmd.dir }];
 }
 
 /**
@@ -370,11 +403,23 @@ function deletedWords(cmd: Command): Word[] {
     // then the `find`'s matches and the start paths it named are the evidence. Any other
     // remover that names nothing (`ls | xargs rm`, a bare `rm`) names no tree at all and
     // is left to `unnamedRemoval`, which refuses it rather than judging it on the cwd.
-    const fromFind = cmd.pipedIntoRemover ? findRemovals(cmd.args, true) : [];
+    const fromFind = cmd.pipedIntoRemover ? findRemovals(cmd.args, true, cmd.dir, cmd.env) : [];
     return [...named, ...fromFind];
   }
-  if (cmd.name === "find") return findRemovals(cmd.args, cmd.pipedIntoRemover);
-  if (cmd.name === "git") return gitCleanTrees(cmd.args) ?? [];
+  if (cmd.name === "find") return findRemovals(cmd.args, cmd.pipedIntoRemover, cmd.dir, cmd.env);
+  if (cmd.name === "git") {
+    const removals = gitWorktreeRemovals(cmd.args, cmd.env, cmd.dir);
+    if (removals.length > 0 && cmd.xargs.some((word) => commandName(word.text) === "xargs"))
+      return [
+        {
+          text: "",
+          dyn: false,
+          glob: false,
+          refusal: "xargs can supply git worktree remove targets; name each path literally",
+        },
+      ];
+    return [...(gitCleanTrees(cmd.args, cmd.env, cmd.dir) ?? []), ...removals];
+  }
   return [];
 }
 
@@ -385,12 +430,14 @@ function owned(name: string): boolean {
 
 /** A word the rule refuses outright, or a path it can judge, resolved from `dir`. */
 function hitFor(w: Word, dir: string, token: string): RawHit {
-  if (w.refusal !== undefined) return { token, reason: w.refusal };
-  if (w.dyn) return { token, reason: DYNAMIC_TARGET_REASON };
+  const absolute = absolutise(w.text, dir);
+  if (w.refusal !== undefined)
+    return { token, reason: w.refusal, ...(w.text.startsWith(":") ? {} : { path: absolute }) };
+  if (w.dyn) return { token, reason: DYNAMIC_TARGET_REASON, path: absolute };
   if (w.glob || /\{[^{}]*(,|\.\.)[^{}]*\}/.test(w.text)) {
-    return { token, reason: GLOB_TARGET_REASON };
+    return { token, reason: GLOB_TARGET_REASON, path: absolute };
   }
-  return { token, reason: "", path: absolutise(w.text, dir) };
+  return { token, reason: "", path: absolute };
 }
 
 /**
@@ -400,16 +447,29 @@ function hitFor(w: Word, dir: string, token: string): RawHit {
  * glob, a `$VAR` or a run-time body is refused without this module re-implementing
  * the pipe, the subshell or the `xargs` wrapper.
  */
-export function deletePositions(command: string, cwd: string): RawHit[] {
-  const parsed = commands(command, cwd);
+export function deletePositions(
+  command: string,
+  cwd: string,
+  initialGitEnv: Record<string, Word> = {},
+): RawHit[] {
+  const parsed = commands(command, cwd, initialGitEnv);
   if (!parsed.parsed) return [{ token: NOT_JUDGED_LOG_TOKEN, reason: UNREADABLE_REASON }];
   const hits: RawHit[] = [];
-  const ownedCommands = parsed.list.filter((c) => owned(c.name));
+  const ownedCommands = parsed.list.filter((c) => c.refusal !== undefined || owned(c.name));
   for (const cmd of ownedCommands) {
+    const words = deletedWords(cmd);
+    if (cmd.refusal !== undefined)
+      hits.push({
+        token: DELETION_LOG_TOKEN,
+        reason: cmd.refusal,
+        path: cmd.dir,
+        audit: words.length === 0,
+      });
     hits.push(...unnamedRemoval(cmd));
-    for (const w of deletedWords(cmd)) hits.push(hitFor(w, cmd.dir, tokenFor(cmd.name)));
+    for (const w of words) hits.push(hitFor(w, cmd.dir, tokenFor(cmd)));
     const interp = interpreterDeletions(cmd.name, cmd.args, cmd.dir);
-    if ("reason" in interp) hits.push({ token: DELETION_LOG_TOKEN, reason: interp.reason });
+    if ("reason" in interp)
+      hits.push({ token: DELETION_LOG_TOKEN, reason: interp.reason, path: cmd.dir });
     else for (const d of interp) hits.push({ token: DELETION_LOG_TOKEN, reason: "", path: d.path });
   }
   for (const t of bashWriteTargets(command, cwd)) {
@@ -421,6 +481,8 @@ export function deletePositions(command: string, cwd: string): RawHit[] {
 }
 
 /** The log token a command's own deletion carries. */
-function tokenFor(name: string): string {
-  return name === "git" ? GIT_CLEAN_LOG_TOKEN : DELETION_LOG_TOKEN;
+function tokenFor(cmd: Command): string {
+  if (cmd.name === "git" && gitWorktreeRemovals(cmd.args, cmd.env, cmd.dir).length > 0)
+    return DELETION_LOG_TOKEN;
+  return cmd.name === "git" ? GIT_CLEAN_LOG_TOKEN : DELETION_LOG_TOKEN;
 }

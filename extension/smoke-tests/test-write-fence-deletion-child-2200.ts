@@ -23,6 +23,7 @@ import {
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import childGuards from "../src/child-guards.ts";
+import { deletePositions } from "../src/write-fence-deletion-positions.ts";
 import { withEnv } from "./lib/env-scope.ts";
 import {
   buildDeletionFixture,
@@ -213,6 +214,19 @@ await withDeletionHost(HOST, async () => {
     assert(r?.block === true, "E: PI_ENSEMBLE_ALLOW_DESTRUCTIVE_GIT does not open the shared root");
   }
 });
+
+{
+  const clean = deletePositions("git --git-dir=/repo/.git clean -fdx", "/repo");
+  const remove = deletePositions(
+    "git --git-dir=/repo/.git worktree remove --force .worktrees/other",
+    "/repo",
+  );
+  assert(clean.some((hit) => hit.reason !== ""), "a gitdir-only clean is refused fail-closed");
+  assert(
+    remove.some((hit) => hit.reason !== "" && hit.path === "/repo/.worktrees/other"),
+    "a gitdir-only relative worktree removal is refused with its target preserved",
+  );
+}
 
 console.log(`\nexit ${exit}`);
 process.exit(exit);

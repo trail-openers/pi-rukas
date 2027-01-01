@@ -14,8 +14,8 @@
  * input — all judged by the start paths, which is what lets a developer clean a build dir
  * with the tool they reach for while the same judgement refuses the incident's sweep over a
  * shared root. A name pattern narrows within those trees without hiding them, so it changes
- * nothing. An `-exec` of something that is not a remover deletes nothing, so the line names
- * no victim and is not a deletion at all; a `find` with no start path names no tree, and
+ * nothing. An `-exec` of a non-deleting command deletes nothing, while Git deletion clauses
+ * are read by the Git readers below; a `find` with no start path names no tree, and
  * that is the refusal rather than a guess on the directory it may not have run in.
  */
 
@@ -28,6 +28,8 @@ import {
   withoutPlaceholder,
   xargsPlaceholders,
 } from "./write-fence-bash-split.ts";
+import { gitCleanTrees } from "./write-fence-deletion-git-clean.ts";
+import { gitWorktreeRemovals } from "./write-fence-deletion-git.ts";
 
 /** One simple command as the reader split it: its name, its words, and where it ran. */
 export interface Command {
@@ -64,10 +66,18 @@ const UNREADABLE_EXEC = refusalWord(
  * trees without hiding them, so it changes nothing; what is refused is a `find` that names
  * no tree at all.
  */
-export function findRemovals(args: Word[], pipedIntoRemover = false): Word[] {
+export function findRemovals(
+  args: Word[],
+  pipedIntoRemover = false,
+  dir = process.cwd(),
+  env: Record<string, Word> = {},
+): Word[] {
   const { starts, expr } = splitFind(args);
   const clauses = execClauses(expr);
-  if (clauses.length > 0) return execRemovals(starts, clauses, pipedIntoRemover);
+  if (clauses.length > 0) {
+    const gitWords = clauses.flatMap((clause) => gitExecRemovals(clause, dir, env));
+    return [...gitWords, ...execRemovals(starts, clauses, pipedIntoRemover)];
+  }
   if (!expr.some((a) => a.text === "-delete")) {
     // No removal action of its own: a `find` piped into a remover is the sweep.
     return pipedIntoRemover ? (starts.length > 0 ? starts : [{ text: ".", dyn: false }]) : [];
@@ -238,6 +248,18 @@ function execRemovals(starts: Word[], clauses: Word[][], pipedIntoRemover: boole
     literals.push(...withoutPlaceholder(clauseOperands(removalOperands(command.operands)), clause));
   }
   return [...starts, ...literals];
+}
+
+/** Git deletions run by a find -exec clause, which the ordinary remover table does not own. */
+function gitExecRemovals(clause: Word[], dir: string, env: Record<string, Word>): Word[] {
+  const stripped = stripPrefix(clause).words;
+  if (commandName(stripped[0]?.text ?? "") !== "git") return [];
+  const args = stripped.slice(1);
+  const words = [...(gitCleanTrees(args, env, dir) ?? []), ...gitWorktreeRemovals(args, env, dir)];
+  if (words.length === 0) return [];
+  if (clause.some((word) => word.text === "{}"))
+    return [refusalWord("find -exec git cannot judge a target supplied by a match placeholder")];
+  return words;
 }
 
 /** The start paths and the expression of a `find`'s arguments. */

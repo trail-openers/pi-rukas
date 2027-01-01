@@ -7,9 +7,10 @@
  * never the working tree, so a dirty or stale checkout cannot change the spec.
  *
  * `withPlanBase` removes the run's tree in its `finally`; `git worktree prune`
- * clears registrations whose directory has already gone. Every failure fails
+ * clears registrations whose directory has already gone. Git/setup failures fail
  * open to the local checkout, and the run records WHY in `baseFallback`
- * (disclosed on the result), so a /plan run is never lost to git plumbing.
+ * (disclosed on the result); attribution-write failures instead abort teardown
+ * and propagate so no deletion is left unattributed.
  */
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -19,6 +20,7 @@ import { promisify } from "node:util";
 import { execp } from "./exec.ts";
 import { trace } from "./trace.ts";
 import { runNetGit } from "./work-driver-net-git.ts";
+import { recordWorktreeDeletion } from "./worktree-deletion-audit.ts";
 
 const execFileP = promisify(execFile);
 
@@ -70,7 +72,7 @@ export interface PlanBase {
   baseSha?: string;
   /** Why the run reads the local checkout after a failed fetch or base tree (disclosed). */
   baseFallback?: string;
-  /** Remove this run's base tree. Never throws. */
+  /** Remove this run's base tree; attribution failures propagate. */
   release(): Promise<void>;
 }
 
@@ -95,8 +97,8 @@ export async function branchNameProblem(
 }
 
 /**
- * Remove base trees a crashed run left in `baseRoot` (#1132). Best-effort and
- * traced: never throws, and never touches `keep`, this run's own tree.
+ * Remove base trees a crashed run left in `baseRoot` (#1132). Git/setup failures are
+ * best-effort and traced; attribution failures propagate. Never touches `keep`, this run's own tree.
  */
 async function sweepStaleBases(repoRoot: string, baseRoot: string, keep: string): Promise<void> {
   const names = await fs.readdir(baseRoot).catch(() => []);
@@ -110,9 +112,19 @@ async function sweepStaleBases(repoRoot: string, baseRoot: string, keep: string)
   }
 }
 
-/** Remove one base worktree and its directory. Best-effort: never throws. */
+/** Remove one base worktree and its directory; attribution failures propagate. */
 async function removeBaseTree(repoRoot: string, dir: string): Promise<void> {
+  const audit = (): void =>
+    recordWorktreeDeletion({
+      repoRoot,
+      role: "driver",
+      command: "plan-base-tree.ts",
+      target: dir,
+      verdict: "allowed",
+    });
+  audit();
   await git(repoRoot, ["worktree", "remove", "--force", dir], 60_000).catch(() => undefined);
+  audit();
   await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined);
   await git(repoRoot, ["worktree", "prune"], 10_000).catch(() => undefined);
 }

@@ -39,6 +39,7 @@ import path from "node:path";
 import { isFullCommitSha } from "./commit-sha.ts";
 import { NO_HOOKS } from "./lean/specify-reset.ts";
 import { trace, traceWarn } from "./trace.ts";
+import { recordWorktreeDeletion } from "./worktree-deletion-audit.ts";
 import { linkShareableDeps } from "./worktree-provision.ts";
 
 /**
@@ -249,7 +250,8 @@ export function codeIndexNote(root: string, headSha: string): string {
 }
 
 /**
- * Remove one throwaway tree, then prune. Best-effort: never throws.
+ * Remove one throwaway tree, then prune. Git/filesystem failures are best-effort;
+ * an attribution-write failure aborts the deletion and propagates.
  *
  * `--force` is the only modifier this issues, and the path is one this module
  * created in this call — never a caller-supplied directory, which is what makes
@@ -274,6 +276,14 @@ export async function removeReviewerTree(
   dir: string,
   commonDir: string,
 ): Promise<void> {
+  const audit = (): void =>
+    recordWorktreeDeletion({
+      repoRoot,
+      role: "driver",
+      command: "reviewer-tree.ts",
+      target: dir,
+      verdict: "allowed",
+    });
   const rm = (argv: string[], timeout: number) =>
     execFn("git", { cwd: repoRoot, maxBuffer: 64 * 1024, timeout, argv }).catch(() => undefined);
   if (commonDir === "") {
@@ -288,6 +298,7 @@ export async function removeReviewerTree(
   // still holds would be dishonest about what is there, and the refused tree
   // must survive this function for the WARN to name it rather than be taken
   // away by the `fs.rm` that follows.
+  audit();
   const removed = await execFn("git", {
     cwd: repoRoot,
     maxBuffer: 64 * 1024,
@@ -301,6 +312,7 @@ export async function removeReviewerTree(
     traceWarn(`reviewer-tree: git could not remove the throwaway tree at ${dir}`);
     return;
   }
+  audit();
   await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined);
   await rm([...NO_HOOKS, ...admin, "worktree", "prune"], 10_000);
 }

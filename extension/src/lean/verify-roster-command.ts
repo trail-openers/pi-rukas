@@ -11,9 +11,19 @@ import { shq } from "../forge-commands.ts";
 import { namesPytest } from "../lean-caller-verify.ts";
 import { projectCommandEnv } from "../lean-project-env.ts";
 import { failureLines } from "../work-driver-verify-failures.ts";
+import { recordWorktreeDeletion } from "../worktree-deletion-audit.ts";
 import type { VerifyExec, VerifyRosterConfig } from "./verify-types.ts";
 
 const JUNIT_REPORT_FILE = ".lean-roster-report.xml";
+
+function auditReport(target: string): void {
+  recordWorktreeDeletion({
+    role: "driver",
+    command: "lean/verify-roster-command.ts",
+    target,
+    verdict: "allowed",
+  });
+}
 
 /** One roster run's output ceiling; past it the roster is unreadable, not empty. */
 const ROSTER_MAX_BUFFER = 16 * 1024 * 1024;
@@ -183,11 +193,17 @@ export async function withShellTier<T>(
   if (!template.includes("{dir}") && !template.includes("{report}")) return await run(template);
   const report = `${tree}/${ROSTER_REPORT_FILE}`;
   const hasReport = template.includes("{report}");
-  if (hasReport) rmSync(report, { force: true });
+  if (hasReport) {
+    auditReport(report);
+    rmSync(report, { force: true });
+  }
   try {
     return await run(fillShellTemplate(template, { "{dir}": tree, "{report}": report }));
   } finally {
-    if (hasReport) rmSync(report, { force: true });
+    if (hasReport) {
+      auditReport(report);
+      rmSync(report, { force: true });
+    }
   }
 }
 
@@ -273,10 +289,12 @@ export async function runProjectSuite(
   // Removed before the run, so an earlier run's report is never read as this one's, and after it,
   // so lean's own file is not dirt to the porcelain scans that follow.
   const report = path.resolve(opts.reportCwd, opts.report);
+  auditReport(report);
   rmSync(report, { force: true });
   try {
     return await runAndRead(exec, opts);
   } finally {
+    auditReport(report);
     rmSync(report, { force: true });
   }
 }
