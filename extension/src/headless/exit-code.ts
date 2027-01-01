@@ -11,7 +11,7 @@
  *  30  the driver threw, or interrupted by the runner's own --timeout
  *  40  refused to start (claimed by a live cycle, needs-human-attention without
  *      --restart, bad arguments, an unknown flag such as --merge)
- *  41  `plan` turns only (#1471): the session to resume no longer exists
+ *  41  `plan` turns and `ask` sessions: the session to resume no longer exists
  *
  * A grouped run exits with the highest per-issue code. The JSON result carries
  * every issue regardless.
@@ -33,7 +33,7 @@ export const EXIT = {
   refused: 40,
   /** `plan` turns only (#1471): a drafted plan waits for the operator's confirm. */
   shown: 12,
-  /** `plan` turns only (#1471): the session to resume no longer exists. */
+  /** `plan` turns and `ask` sessions: the session to resume no longer exists. */
   lost: 41,
 } as const;
 

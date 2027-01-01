@@ -15,6 +15,7 @@
 
 import { type Socket, createConnection } from "node:net";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { registerAskReadOnlyGuard } from "./ask-read-only.ts";
 import { discardsUncommittedWork, rejectsInteractiveGit } from "./bash-command-parser.ts";
 import { enableChildCodemode } from "./child-codemode.ts";
 import { enableChildForgeRead } from "./child-forge-read-activation.ts";
@@ -28,6 +29,7 @@ import { trace } from "./trace.ts";
 
 export function registerSubagentGuard(originalPi: ExtensionAPI): void {
   const pi = wrapGuardRefusals(originalPi);
+  registerAskReadOnlyGuard(pi);
   // #1030 — strict/headless children activate codemode HERE (the companion
   // no-ops entirely under PI_ENSEMBLE_SUBAGENT_MODE=1), so every child
   // appends `codemode` to the active tool set exactly once in every mode.

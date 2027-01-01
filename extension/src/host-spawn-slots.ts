@@ -393,8 +393,7 @@ function stopHeartbeatIfIdle(): void {
  * why it lives here and not in `withHostSpawnSlot`'s loop — and the reason is
  * live for whoever reports the budget.
  */
-function slotDir(): string | undefined {
-  const dir = hostSpawnDir();
+function slotDir(dir = hostSpawnDir()): string | undefined {
   try {
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     const st = fs.lstatSync(dir);
@@ -442,9 +441,10 @@ export async function withHostSpawnSlot<T>(
   fn: () => Promise<T>,
   signal?: AbortSignal,
   leaseMs: number = FOREIGN_SLOT_LEASE_MS,
+  requestedDir?: string,
 ): Promise<T> {
   const cap = hostSpawnCap();
-  const dir = cap === 0 ? undefined : slotDir();
+  const dir = cap === 0 ? undefined : slotDir(requestedDir);
   if (!dir) return fn();
   if (!exitHooked) {
     exitHooked = true;

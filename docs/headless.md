@@ -9,6 +9,8 @@ pi-rukas-headless work-lean <issue> (--restart | --continue-pr | --adopt <branch
 pi-rukas-headless plan <descriptor> (--dry-run | --file) [--type <t>] [--context <text>] [--reviewed-digest <d>] [--issue <n>] [--template <file>] [--original <file>] [--json]
 pi-rukas-headless plan <descriptor> --start [--type <t>] [--context <text>] [--issue <n>] [--template <file>] [--original <file>] [--json]
 pi-rukas-headless plan --resume <session> (--answer <file> | --retry | --confirm) [--json]
+pi-rukas-headless ask "<question>" [--context <text>] [--json]
+pi-rukas-headless ask --resume <session> --answer <file> [--json]
 pi-rukas-headless research <topic> [--tier quick|standard|deep|adoption] [--context <text>] [--json]
 pi-rukas-headless agents-md <create|update|check> [root] [file] [--deep] [--json]
 pi-rukas-headless lens-review [--base <ref> --head <ref>] [--since <ref>] [--full] [--context <text>] [--pr <n>] [--json]
@@ -21,7 +23,7 @@ pi-rukas-headless --capabilities
 
 - **`work`** — the lean verb: runs ONE issue through the lean engine, supervised, and answers with the schema-5 result document. Same entry, same flags and same document as `work-lean`, which is a second published key of the same verb. It publishes the lean flag list (`verbs.work.flags` = `WORK_LEAN_FLAGS`), which includes `--restart` and `--continue-pr`; any other flag is unknown to it and exits 40, and more than one positional issue is refused with `error.code: "bad-arguments"` naming the one-issue-per-run rule.
 - **The classic driver is deleted (#2950).** Its verb and slash command no longer exist: the lean engine is the only work driver. The flags that belonged to the classic parser (`--restart`, `--continue-pr`, `--merge`, `--allow-protected`) are refused by name by `/work` and the headless `work` / `work-lean` verbs, which say the flag no longer exists and point at the lean call. Exit codes 20 (`aborted`) and 21 (`interrupted`) left the published set with it.
-- **`plan`, `research`, `agents-md`, `lens-review`** — run the compiled /plan and /research pipelines, the agents-md verbs and the six-pass review once, on the same headless host. See [Subcommands](#subcommands).
+- **`plan`, `ask`, `research`, `agents-md`, `lens-review`** — run the compiled /plan pipeline, a read-only working-tree question, the compiled /research pipeline, the agents-md verbs and the six-pass review once, on the same headless host. See [Subcommands](#subcommands).
 - **`work-lean`** — runs one issue through the lean engine's phase-1 pipeline once and exits with the code that run's own step log stamped. `--spec-intake require|derive` overrides, for this run only, both `PI_ENSEMBLE_LEAN_SPEC_INTAKE` and the repo's committed `lean.specIntake`: `derive` lets an issue with no `pi-spec v1` block in by deriving one; `require` is the shipped default and behaves as every run before the knob did. An invalid value is a bad-arguments refusal (exit 40), never a fallback. See [lean.md → Spec intake](lean.md#spec-intake). `--merge allowed|never` is the caller's word on whether this run may merge and needs no project file; unset is "not stated", another value is exit 40. See [lean.md → Who may say that a run merges](lean.md#who-may-say-that-a-run-merges). `--base <branch>` stacks the run on the branch the caller names instead of the default one: it seeds from the fetched `origin/<branch>` only, review measures against that fetched tip, and the PR opens against that branch — so one run's work lands on the pull request it belongs to. A branch the remote does not hold refuses the start before any step of work, naming it; a name git will not take as a ref is exit 40. `--unprepared draft` runs a repository that has no verify settings as a draft that says it was not verified locally; the default `refuse` is the setup refusal below ([lean.md → A repository with no verify settings](lean.md#a-repository-with-no-verify-settings)). `--verify-full`, `--verify-test`, `--verify-roster`, `--test-dir` and `--test-glob` give the run the test commands the base commit does not state; they never replace a committed one ([lean.md → Test commands from the caller](lean.md#test-commands-from-the-caller)). A repository whose setup cannot run lean (no usable `.pi/work.json`, no `verify.test`, a roster with no report) ends at exit 10 with `issues[].failure.kind: "setup"` before any model call, posting nothing — the signal a host falls back on ([The `failure` object](#the-failure-object)). An issue with no `pi-spec v1` block ends `not-ready` at exit 11 with `issues[].failure.kind: "no-spec"`: lean takes a finished ticket, and the plan driver (`/plan`) writes one. What every unusable ticket ends in is one table: [Bad tickets for hosts](#bad-tickets-for-hosts). See [Subcommands](#subcommands).
 - **`merge-check`** — runs the deterministic merge, person, CI, full-check, run and review facts on scratch clones and reports `pass`, `no` or `hold`; it never merges, comments or pushes. See [merge-check](#merge-check).
 - **`merge-audit`** — audits the newest first-parent commits with the run, review and tip full-check facts; `--report` files fault and pause issues without merging anything. See [merge-audit](#merge-audit).
@@ -32,11 +34,12 @@ A headless caller calls `--capabilities` once per image build and once before ea
 
 ## Subcommands
 
-`work` and `work-lean` (#1883, #2837) are the lean verb — two published keys, one entry, one document — and `plan`, `research`, `agents-md`, `lens-review` (#1021) and `wiki` (#2456) run one pipeline each and exit. They share `work`'s output rules: stderr carries only NDJSON v1 lines (the pipeline's messages as `log` lines, without `issue`), and stdout carries exactly one JSON document, always — `--json` is accepted and changes nothing. Each subcommand's document carries `subcommand` (the lean `work`/`work-lean` answer does not: see [Result document](#the-result-document)), `exitCode`, `buildCommit` and `buildVersion`; bad arguments, including an unknown flag, exit 40 with `error.code: "bad-arguments"`. They use the exit-code values below with these meanings:
+`work` and `work-lean` (#1883, #2837) are the lean verb — two published keys, one entry, one document — and `plan`, `ask`, `research`, `agents-md`, `lens-review` (#1021) and `wiki` (#2456) run one pipeline each and exit. They share `work`'s output rules: stderr carries only NDJSON v1 lines (the pipeline's messages as `log` lines, without `issue`), and stdout carries exactly one JSON document, always — `--json` is accepted and changes nothing. Each subcommand's document carries `subcommand` (the lean `work`/`work-lean` answer does not: see [Result document](#the-result-document)), `exitCode`, `buildCommit` and `buildVersion`; bad arguments, including an unknown flag, exit 40 with `error.code: "bad-arguments"`. They use the exit-code values below with these meanings:
 
 | Subcommand | 0 | 10 | 11 | 20 | 30 | 40 |
 |---|---|---|---|---|---|---|
 | `plan` | dry run (`spec`), or filed (`url`) | `duplicate-risk`, or a `--file` run that filed nothing (the reviewed spec changed) | `needs-clarification`, with `questions`, or a `stub-title` refusal naming the descriptor | | | any other filing failure, with `failure.reason` / `failure.detail` — for `failure.reason: "draft-invalid"` the drafted body failed deterministic validation, and `failure.detail` names every Acceptance-criteria source the driver tried: an operator `ACCEPTANCE CRITERIA` directive block, an operator **outcome heading with bullets** (`Done when:` / a bare `Acceptance:` — `Acceptance criteria:` is the directive heading, #1855), and `acceptance-criterion` items from the feature `test-surface` angle (a heading with no bullet under it counts as no outcome) |
+| `ask` | answered (`text`, `paths`) | | | | | bad arguments or a failed answer (`failure`) |
 | `research` | artifact written (`artifactPath`), including `"abstained": true` | | | | halted without an artifact (`halt`) | unknown tier (`error.code: "unknown-tier"`) |
 | `agents-md` | clean | findings or drift; gated on a human (`"gated": true`) | | | | refused or corrupt (`error`) |
 | `lens-review` | `APPROVED`, or no review (`"noReview": true` — an empty delta, not an approval) | `ISSUES_FOUND` | | `CRITICAL_ISSUES_FOUND` | `REVIEW_INCOMPLETE` | the round budget refused the run (`ROUND_CAP_REACHED`) |
@@ -49,6 +52,7 @@ A headless caller calls `--capabilities` once per image build and once before ea
 Observed field experience for a plan run is **25 to 40 minutes per ticket** (not a guarantee). Headless `plan` has **no overall wall-clock cap** — only per-child bounds. Set the caller's own timeout well above the longest run (for example, **60 minutes**). Concurrent plan runs share the model endpoint and slow each other, so run few at a time or raise the caller timeout accordingly.
 
 The plan document also carries `childDurations`: one row per investigation child and per gap-gate round. Each row has `name` and `kind`, with optional `durationMs`, `model`, `round`, `retry`, and `replayed` fields. `retry: true` marks the strict-format retry; `replayed: true` marks rows read from an earlier cached investigation. Legacy cache entries can omit `durationMs` or `model`; those fields stay absent rather than becoming zero or a guessed model. The same additive fields appear in one-shot and planning-turn result documents.
+- **`ask`**: runs one explore child over the checkout with write, edit and multiedit structurally excluded. Its session and Pi transcript live under `PI_ENSEMBLE_PLAN_SESSION_DIR` (or plan's git-common-dir default), never in the checkout. `--resume <session> --answer <file>` carries earlier turns into the next turn; a missing session exits 41. The answer is Markdown in `text`, with repo-relative `paths` cited.
 - **`research`**: a deep run whose entailment pass could not run carries `"entailment": "unavailable"`.
 - **`agents-md`** documents carry `verb` (`create` / `update` / `check`), `status` (`clean`, `findings`, `gated`, `refused`), `findings[]` and, for `create` / `update`, `wouldWrite`. `root` defaults to the repository root.
 - **`lens-review`** is admitted through the same round budget as `dispatch_lens_review` and writes the review ledger like it. Without `--base` / `--head` it reviews the working tree. A round that reviewed a commit carries `reviewedHead`, the full SHA its ledger row records; an incomplete round, or one with no head to resolve, carries none.
@@ -162,10 +166,10 @@ The headless runner's contract with its caller is four independent surfaces, eac
 
 | Contract | Version constant | Module | Description |
 |---|---|---|---|
-| Exit codes | `EXIT` object (`exit-code.ts`) | `extension/src/headless/exit-code.ts` | The process exit code. 8 named values: `merged` (0), `handoff` (10), `unchecked` (20), `clarification` (11), `shown` (12), `crash` (30), `refused` (40), `lost` (41). `shown` and `lost` come only from `plan` turns; `unchecked` is used by `merge-audit`. |
+| Exit codes | `EXIT` object (`exit-code.ts`) | `extension/src/headless/exit-code.ts` | The process exit code. 8 named values: `merged` (0), `handoff` (10), `unchecked` (20), `clarification` (11), `shown` (12), `crash` (30), `refused` (40), `lost` (41). `shown` comes only from `plan` turns; `lost` comes from `plan` and `ask` sessions; `unchecked` is used by `merge-audit`. |
 | `--json` result schema | `RESULT_SCHEMA_VERSION` (5) | `extension/src/headless/result.ts` | The JSON document on stdout when `--json` is used. See below. Its `cap` values come from a published vocabulary (`extension/src/headless/caps.ts`). |
 | NDJSON progress | `NDJSON_VERSION` (1); stable subset `NDJSON_STABLE_VERSION` (1) | `extension/src/headless/ndjson.ts` | One JSON object per line on stderr. Every line carries `v` (1), `kind`, `at` (ISO-8601). Driver event lines additionally carry `issue` and `key` (idempotency key `<issue>:<index>:<at>`). Only a declared subset of kinds is stable; every other line is marked `unstable: true`. |
-| Capabilities | `CAPABILITIES_VERSION` (5) | `extension/src/headless/capabilities.ts` | The JSON object `--capabilities` prints. See below. |
+| Capabilities | `CAPABILITIES_VERSION` (6) | `extension/src/headless/capabilities.ts` | The JSON object `--capabilities` prints. See below. |
 
 ### Exit codes
 
@@ -178,7 +182,7 @@ The headless runner's contract with its caller is four independent surfaces, eac
 | 20 | `unchecked` | `merge-audit` could not establish a fact or complete its requested forge report |
 | 30 | `crash` | The driver threw, or interrupted by the runner's own `--timeout`, or a cycle left running after the driver returned, or the runner process died without writing its result. A child the supervisor had to **kill** (a signal) or could not start is a crash whatever it printed: a dead process's own document is never forwarded. For the lean verbs this is also the code a projection answers with when the run's `.pi/lean-state/` record is non-terminal or unreadable, and when one issue carries records of both engines. |
 | 40 | `refused` | Refused to start (claimed by a live cycle, `needs-human-attention` without `--restart`, a third identical park (`cap: repeat-park`, #1743), bad arguments, unknown flag); for `plan`, any filing failure other than `stub-title`, including `draft-invalid`, whose `failure.detail` names the Acceptance-criteria sources it tried — the `ACCEPTANCE CRITERIA` directive block, the `Done when:` / `Acceptance:` outcome heading with bullets (#1855), and the chartered `test-surface` angle |
-| 41 | `lost` | `plan` turns only: the session to resume does not exist |
+| 41 | `lost` | `plan` or `ask` session: the session to resume does not exist |
 
 The lean `work` / `work-lean` verb publishes the set **{0, 10, 11, 30, 40}**: its three terminal engine codes, the crash the verb reports when the run threw, and the refusal. The classic driver's signal meanings 20 and 21 left the published set when the driver was deleted (#2950): 20 is now `merge-audit`'s `unchecked` code, while 21 remains unpublished. An interrupting signal reaches a lean run's children the way any child's does and the run answers with its own code.
 
@@ -615,8 +619,8 @@ headless driver: `pi-rukas-headless <verb>`, a runner (`bun`, `node`, `nodejs`, 
 `ts-node`, `deno`, or the `npx`/`bunx`/`pnpm`/`yarn` runners with their `run`/`x`/`exec`/
 `dlx` subcommands and loader flags such as `--import`, `-r`, `--loader`, `--preload` and
 `--tsconfig`) on the `headless/cli.ts` entry, or `pi-rukas run <verb>`, for any of the
-seven published verbs (`work`, `work-lean`, `plan`, `research`, `agents-md`,
-`lens-review`, `wiki`). It is refused in every child mode — trust, sandbox, strict and
+published verbs (`work`, `work-lean`, `plan`, `ask`, `research`, `agents-md`,
+`lens-review`, `wiki`, `merge-audit`, `merge-check`). It is refused in every child mode — trust, sandbox, strict and
 headless alike — and for every role, `ops` included: the predicate judges command
 strings only and reads no environment.
 
@@ -896,7 +900,7 @@ Any other failure in this mode stops on `step-failed:branch` or `step-failed:com
 
 ```
 {
-  "schemaVersion": 5,          // the version of the capabilities object itself
+  "schemaVersion": 6,          // the version of the capabilities object itself
   "version": "0.12.79",        // the pi-rukas build version (extension/package.json)
   "commit": "abc1234…" | null, // the commit the build was made from; null when nothing records it
   "contracts": {
@@ -918,6 +922,7 @@ Any other failure in this mode stops on `step-failed:branch` or `step-failed:com
     "work": { "flags": ["--base", "--json", "--merge", "--spec-intake", "--restart", "--continue-pr", "--adopt", "--verify-full", "--verify-test", "--verify-roster", "--test-dir", "--test-glob", "--timeout", "--unprepared"] },
     "work-lean": { "flags": ["--base", "--json", "--merge", "--spec-intake", "--restart", "--continue-pr", "--adopt", "--verify-full", "--verify-test", "--verify-roster", "--test-dir", "--test-glob", "--timeout", "--unprepared"] },
     "plan": { "flags": ["--dry-run", "--file", "--type", "--context", "--reviewed-digest", "--issue", "--template", "--original", "--json", "--start", "--resume", "--answer", "--retry", "--confirm"] },
+    "ask": { "flags": ["--context", "--resume", "--answer", "--json"] },
     "research": { "flags": ["--tier", "--context", "--json"] },
     "agents-md": { "flags": ["--deep", "--json"] },
     "lens-review": { "flags": ["--base", "--head", "--since", "--full", "--context", "--pr", "--json"] },

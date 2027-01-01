@@ -39,6 +39,9 @@
  * the same role running unjudged (#2611).
  */
 
+import { copyFileSync, existsSync, mkdirSync } from "node:fs";
+import path from "node:path";
+import { ASK_READ_ONLY_ENV } from "./ask-read-only.ts";
 import { childCodemodeWorkersEnv } from "./child-codemode.ts";
 import { linkWarmJitiCache } from "./child-extension-load.ts";
 import { CHILD_ROLE_ENV, childRoleEnvEnabled, childRoleEnvValue } from "./child-role-env.ts";
@@ -79,6 +82,39 @@ import { CHILD_TMP_ENV } from "./write-fence-deletion.ts";
  * reviewer-isolation choke point left this child in the reviewed tree, and it
  * becomes the env name that rule reads (#2352 C2).
  */
+const ASK_AGENT_FILES = ["models.json", "auth.json", "settings.json", "mcp.json"] as const;
+
+/** Keep Pi's config readable without leaving its writable state in the operator's agent dir. */
+function confineAskAgentDir(childEnv: Record<string, string>, childTmp: string): void {
+  const target = path.join(childTmp, "agent");
+  mkdirSync(target, { recursive: true, mode: 0o700 });
+  const sources = [childEnv.PI_CODING_AGENT_DIR, childEnv.PI_AGENT_DIR].filter(
+    (source): source is string => source !== undefined && source !== "",
+  );
+  const protectedPaths = childEnv.PI_ENSEMBLE_FORGE_PROTECTED_PATHS;
+  const canProtectAuth = protectedPaths !== undefined && protectedPaths !== "";
+  for (const name of ASK_AGENT_FILES) {
+    const source = sources.map((dir) => path.join(dir, name)).find((file) => existsSync(file));
+    if (name === "auth.json" && !canProtectAuth) {
+      if (source !== undefined) {
+        throw new Error("Pi auth config cannot be copied without a forge-read protection set");
+      }
+      continue;
+    }
+    if (source !== undefined) copyFileSync(source, path.join(target, name));
+  }
+  if (canProtectAuth) {
+    const protectedRoots = new Set([...protectedPaths.split(":"), target]);
+    for (const source of sources) {
+      const auth = path.join(source, "auth.json");
+      if (existsSync(auth)) protectedRoots.add(auth);
+    }
+    childEnv.PI_ENSEMBLE_FORGE_PROTECTED_PATHS = [...protectedRoots].join(":");
+  }
+  childEnv.PI_CODING_AGENT_DIR = target;
+  childEnv.PI_AGENT_DIR = target;
+}
+
 export function buildChildEnv(
   role: string,
   plan: ChildPermissionPlan,
@@ -87,10 +123,11 @@ export function buildChildEnv(
   failOpen?: boolean,
   importTree?: string,
 ): Record<string, string> {
+  const askReadOnly = plan.askReadOnly === true;
   // #2160 — the base env comes from the one helper both spawn paths call: it
   // strips a non-ops child's forge tokens, points its config roots at a fresh
   // empty dir, and names the parent's forge-read socket.
-  const childEnv = childBaseEnv(role, plan.forge);
+  const childEnv = childBaseEnv(role, plan.forge, childTmp);
   // #2352 R11 — the role is stamped HERE, the one env construction the spawn
   // path calls. Every role-scoped child-side rule (`write-fence.ts`'s
   // read-only dependency rule, `write-fence-deletion.ts`'s roots and its `ops`
@@ -153,8 +190,20 @@ export function buildChildEnv(
     // load-bearing half (R10 — a tool that resolves home through getpwuid
     // ignores `HOME`), so the redirect alone would be an isolation nobody could
     // rely on and a tree nobody asked for.
-    if (reviewerScratchHomeEnabled() && reviewerWriteGuardEnabled()) {
+    if ((reviewerScratchHomeEnabled() && reviewerWriteGuardEnabled()) || askReadOnly) {
       Object.assign(childEnv, reviewerScratchHomeEnv(role, childTmp));
+    }
+    if (askReadOnly) {
+      if (!plan.subagentGuardEnabled) Reflect.deleteProperty(childEnv, "PI_ENSEMBLE_SUBAGENT_MODE");
+      childEnv[ASK_READ_ONLY_ENV] = "1";
+      childEnv.PI_ENSEMBLE_WRITE_FENCE = "1";
+      childEnv.PI_ENSEMBLE_REVIEWER_WRITE_GUARD = "1";
+      childEnv.PI_ENSEMBLE_REVIEWER_SCRATCH_HOME = "1";
+      confineAskAgentDir(childEnv, childTmp);
+      childEnv.PI_ENSEMBLE_RUNS_DIR = path.join(childTmp, "ensemble-runs");
+      childEnv.PI_ENSEMBLE_HOST_SPAWN_DIR = path.join(childTmp, "spawn-slots");
+      childEnv.VIPUNE_DATABASE_PATH = path.join(childTmp, "vipune-memories.db");
+      childEnv.GIT_OPTIONAL_LOCKS = "0";
     }
     linkWarmJitiCache(childTmp);
     Object.assign(childEnv, childTempEnv(childTmp));

@@ -1,5 +1,5 @@
 /**
- * headless/verb — what the plan, research, agents-md and lens-review
+ * headless/verb — what the plan, ask, research, agents-md and lens-review
  * subcommands share (headless S6, #1021).
  *
  * Each subcommand prints exactly one JSON document on stdout (`--json` is

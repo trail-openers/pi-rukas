@@ -71,8 +71,8 @@ assert(
 );
 assert(!("work-classic" in caps.verbs), 'no "work-classic" key in `verbs`');
 assert(
-  CAPABILITIES_VERSION === 5 && caps.schemaVersion === 5,
-  `CAPABILITIES_VERSION is 5 for the merge-audit verb key (got ${CAPABILITIES_VERSION})`,
+  CAPABILITIES_VERSION === 6 && caps.schemaVersion === 6,
+  `CAPABILITIES_VERSION is 6 for the ask verb key (got ${CAPABILITIES_VERSION})`,
 );
 const capsSource = readFileSync(
   path.resolve(import.meta.dirname, "..", "src", "headless", "capabilities.ts"),

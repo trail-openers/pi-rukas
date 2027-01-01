@@ -257,6 +257,9 @@ export function buildChildForgeEnv(
   // the forge names below use: an `env[k] = undefined` here survives the
   // reattach copy as the literal string "undefined".
   Reflect.deleteProperty(env, CHILD_ROLE_ENV);
+  // Ask's read-only marker is stamped only by the ask spawn branch, after this
+  // shared copy; an inherited marker must not restrict ordinary explore children.
+  Reflect.deleteProperty(env, "PI_ENSEMBLE_ASK_READ_ONLY");
   withoutCallerMerge(env);
   stripForgeCredentials(env, role, configDir);
   // The protected set travels with the strip, in the ONE place every child env is
@@ -316,13 +319,14 @@ export function forgeReadChildEnv(
   socketPath?: string,
   configDir?: string,
   secret?: string,
+  tempRoot?: string,
 ): Record<string, string> {
   let dir = "";
   if (!keepsForgeLogin(role)) {
     dir = configDir ?? "";
     if (!dir) {
       try {
-        dir = createChildForgeConfigDir();
+        dir = createChildForgeConfigDir(tempRoot);
       } catch (err) {
         trace(
           `child-forge-env: no forge config root could be made — the child gets no config root at all: ${err instanceof Error ? err.message : String(err)}`,

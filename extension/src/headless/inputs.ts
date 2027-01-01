@@ -122,6 +122,7 @@ export const HEADLESS_INPUTS_A: readonly HostInput[] = [
   // Read from the environment at request time and never written anywhere; the
   // value is an env reference to Pi, so no answer or log carries the key.
   family(str("API_KEY_<PROVIDER>", null), PROVIDER_MEMBERS),
+  flag("ASK_READ_ONLY", false, "internal"),
   flag("AUTO_STEER", true),
   flag("AUTOSAVE", false, "interactive"),
   // #1730 A — the PM's private-backlog reminder. `0` stops the per-turn probe

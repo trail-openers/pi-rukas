@@ -139,12 +139,29 @@ export const STDERR_TAIL_BYTES = 64 * 1024;
 export async function writeRolePromptFile(
   role: string,
   systemPrompt: string,
+  tempRoot?: string,
 ): Promise<{ tmpDir: string; tmpPromptFile: string }> {
-  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "pi-rukas-"));
+  const tmpDir = await fs.mkdtemp(path.join(tempRoot ?? os.tmpdir(), "pi-rukas-"));
   await fs.chmod(tmpDir, 0o700); // the #2051 walk reads a harness tree by owner AND mode
   const tmpPromptFile = path.join(tmpDir, `${role}.md`);
   await fs.writeFile(tmpPromptFile, systemPrompt);
   return { tmpDir, tmpPromptFile };
+}
+
+/** Allocate the prompt and Pi session files for one child. */
+export async function prepareChildFiles(
+  role: string,
+  systemPrompt: string,
+  runId: string,
+  opts: { tempRoot?: string; transcriptPath?: string; seq?: number; tag?: string },
+): Promise<{ tmpDir: string; tmpPromptFile: string; transcriptPath: string }> {
+  const { tmpDir, tmpPromptFile } = await writeRolePromptFile(role, systemPrompt, opts.tempRoot);
+  // Per-child transcript path. Pi will write its native session JSON here.
+  // #573 — accept a caller-supplied runId (derived by the driver BEFORE spawn
+  // so crash-resume can locate the surviving session file).
+  const transcriptPath = opts.transcriptPath ?? transcriptPathFor(role, runId, opts.seq, opts.tag);
+  await fs.mkdir(path.dirname(transcriptPath), { recursive: true });
+  return { tmpDir, tmpPromptFile, transcriptPath };
 }
 
 /**

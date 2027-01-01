@@ -15,6 +15,7 @@ import assert from "node:assert";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { buildChildForgeEnv } from "../src/child-forge-env.ts";
 import { UNISOLATED_CHILD_ENV } from "../src/reviewer-tree.ts";
 import { CHILD_TMP_ENV } from "../src/write-fence-deletion.ts";
 import { firstReviewerWriteOutside, reviewerRootsFrom } from "../src/write-fence-reviewer.ts";
@@ -50,6 +51,17 @@ assert.equal(
   UNISOLATED_CHILD_ENV,
   "PI_ENSEMBLE_REVIEWER_UNISOLATED",
   "the name is the one the guard reads",
+);
+const ordinaryExplore = buildChildEnv("explore", plan, undefined, childTmp, true);
+assert.equal(
+  ordinaryExplore.PI_ENSEMBLE_ASK_READ_ONLY,
+  undefined,
+  "an ordinary explore fail-open dispatch is not an ask child",
+);
+assert.equal(
+  buildChildForgeEnv({ PI_ENSEMBLE_ASK_READ_ONLY: "1" }, "explore", "").PI_ENSEMBLE_ASK_READ_ONLY,
+  undefined,
+  "the shared child-env copy drops an inherited ask marker",
 );
 
 console.log("── and the guard reads exactly that name ──");

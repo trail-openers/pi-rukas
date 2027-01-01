@@ -45,7 +45,7 @@ import { createInactivityPoll, stallLever } from "./spawn-inactivity-poll.ts";
 import { InFlightTools, attachStdoutLinePump, createStdoutLineHandler } from "./spawn-inflight.ts";
 import { groupSpawnOpts, leadsProcessGroup, registerChild } from "./spawn-kill.ts";
 import { withOperatorConfigGuard } from "./spawn-operator-config.ts";
-import { planChildPermissions } from "./spawn-permission.ts";
+import { planChildPermissionsForSpawn } from "./spawn-permission.ts";
 import { failedByKill, lastActivitySilence, recordKillBudgets } from "./spawn-review-bounds.ts";
 import { wireReviewSupervisors } from "./spawn-review-supervisors.ts";
 import { runWithReviewerTree } from "./spawn-reviewer-isolation.ts";
@@ -67,10 +67,9 @@ import {
   childHasExited,
   createStderrAppend,
   makeRunId,
+  prepareChildFiles,
   reconcileObservedCounts,
-  transcriptPathFor,
   willRetryAfter,
-  writeRolePromptFile,
 } from "./spawn-support.ts";
 import { armCapSession, declareKillFlags, traceKillCauses } from "./spawn-watchdog.ts";
 import { attachStdinErrorGuard } from "./stdin-guard.ts";
@@ -100,6 +99,8 @@ export async function spawnSpecialist(
       withHostSpawnSlot(
         () => withOperatorConfigGuard(s.role, () => spawnSpecialistInner(s, opts)),
         opts.signal,
+        undefined,
+        opts.tempRoot === undefined ? undefined : path.join(opts.tempRoot, "spawn-slots"),
       ),
     ),
   );
@@ -119,14 +120,13 @@ async function spawnSpecialistInner(
   const systemPrompt = await fs.readFile(role.promptFile, "utf8");
   const cwd = spec.cwd ?? process.cwd();
 
-  const { tmpDir, tmpPromptFile } = await writeRolePromptFile(spec.role, systemPrompt);
-
-  // Per-child transcript path. Pi will write its native session JSON here.
-  // #573 — accept a caller-supplied runId (derived by the driver BEFORE spawn
-  // so crash-resume can locate the surviving session file).
   const runId = opts.runId ?? makeRunId();
-  const transcriptPath = transcriptPathFor(spec.role, runId, opts.seq, opts.tag);
-  await fs.mkdir(path.dirname(transcriptPath), { recursive: true });
+  const { tmpDir, tmpPromptFile, transcriptPath } = await prepareChildFiles(
+    spec.role,
+    systemPrompt,
+    runId,
+    opts,
+  );
 
   // Resolve which model this child should run on (spec > lens env > role > global env > Pi default).
   const modelChoice = resolveModel(spec.role, spec.model, spec.lens);
@@ -134,7 +134,7 @@ async function spawnSpecialistInner(
   // Subagent-permission wiring (spawn-permission.ts, #1666): strict children get
   // a broker, trust children (interactive parent, or a headless /work cycle via
   // opts.workCycleTrust) get the trust marker and no socket.
-  const permissions = planChildPermissions({ ...opts, runId, role: spec.role, cwd });
+  const permissions = planChildPermissionsForSpawn(opts, runId, spec.role, cwd);
   const { subagentGuardEnabled, broker } = permissions;
   // #2160 — wait for the forge-read bind before the env is built. A bind
   // failure resolves the same way a success does (with no socket), so this
