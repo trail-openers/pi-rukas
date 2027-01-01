@@ -317,6 +317,7 @@ export function createDispatchSegments(retainAssistantText = false): DispatchSeg
 
   return {
     observe(event: PiJsonEvent): void {
+      if (!event || typeof event !== "object") return;
       if (event.type !== "agent_end" && event.type !== "message_end") return;
       if (event.type === "message_end" && event.message?.role === "assistant") {
         if (retainAssistantText) {
