@@ -158,7 +158,7 @@ export function recordWorktreeDeletion(entry: WorktreeDeletionEntry): void {
     explicitRoot !== undefined && !path.isAbsolute(entry.target)
       ? path.resolve(explicitRoot, entry.target)
       : path.resolve(entry.target);
-  const root = explicitRoot ?? repoRootForWorktreeTarget(target);
+  const root = explicitRoot ?? repoRootForWorktreeTarget(target) ?? worktreesRepoCandidate(target);
   if (root === undefined || !isWorktreeDeletionTarget(target, root)) {
     if (hasWorktreesPath(target))
       throw new Error(

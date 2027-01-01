@@ -132,6 +132,7 @@ export async function unpreparedRig(opts: {
     PI_ENSEMBLE_QUIET_STATUS: "1",
     PI_ENSEMBLE_HANDOFF_CHANNEL: undefined,
     PI_ENSEMBLE_LEAN_DIRECT_FIRST: undefined,
+    PI_ENSEMBLE_LEAN_DIRECT_LAND: undefined,
     PI_ENSEMBLE_LEAN_SPEC_INTAKE: undefined,
   };
   return {
@@ -140,7 +141,12 @@ export async function unpreparedRig(opts: {
     forge,
     ranProject: () => lines("ran-project"),
     prompts: () => lines("prompts"),
-    status: () => git(repoRoot, "status", "--porcelain", "--untracked-files=all"),
+    status: () =>
+      git(repoRoot, "status", "--porcelain", "--untracked-files=all")
+        .split("\n")
+        // This durable driver record is the feature under test, not fixture dirt.
+        .filter((line) => line !== "?? .pi/work-state/worktree-deletions.jsonl")
+        .join("\n"),
     verb: async (argv, over = {}) => {
       const env = { ...base, ...over };
       const before = Object.fromEntries(Object.keys(env).map((k) => [k, process.env[k]]));
