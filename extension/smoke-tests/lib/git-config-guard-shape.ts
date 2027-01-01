@@ -26,7 +26,7 @@ const SHAPES: Array<[string, () => boolean]> = [
   ],
   [
     "the parent path registers the guard (so its absence is the mutant)",
-    () => /registerGitConfigWriteGuard\(pi\)/.test(read("parent-guards.ts")),
+    () => /registerGitConfigWriteGuard\(pi(?:,\s*opts)?\)/.test(read("parent-guards.ts")),
   ],
   [
     "the resolver tests every worktree in the set (so a main-only arm is the mutant)",
@@ -51,9 +51,9 @@ const SHAPES: Array<[string, () => boolean]> = [
       // and the fallback has two terms. A tree that restored the three-term arm fails
       // here AND reddens the row that observes the mutant answering `outside` for a
       // write the shipped resolver reports `inside`.
-      !/const tree = named\.find/.test(read("git-config-target.ts")) &&
-      /const chosen = unknowable \?\? repository\s*;/.test(read("git-config-target.ts")) &&
-      !/\?\? tree/.test(read("git-config-target.ts")),
+      !/const tree = named\.find/.test(read("git-target-location.ts")) &&
+      /const chosen = unknowable \?\? repository\s*;/.test(read("git-target-location.ts")) &&
+      !/\?\? tree/.test(read("git-target-location.ts")),
   ],
   [
     "the predicate refuses the unresolved arm",

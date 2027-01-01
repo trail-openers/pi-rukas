@@ -10,6 +10,9 @@ import { AsyncLocalStorage } from "node:async_hooks";
 
 const storage = new AsyncLocalStorage<string>();
 
+/** Child environment key carrying the parent checkout into a scratch-cwd child. */
+export const SESSION_REPO_ROOT_ENV = "PI_ENSEMBLE_SESSION_REPO_ROOT";
+
 /** Run one dispatch tree with its parent session repository. */
 export function runWithSessionRepoRoot<T>(repoRoot: string, work: () => T): T {
   return storage.run(repoRoot, work);

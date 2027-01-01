@@ -31,8 +31,9 @@
  * and the #2200 deletion rule: the full pi-rukas extension never registers
  * either, so for a strict/headless child this companion is their only
  * registration site, and a second one would double-refuse. The counted set is
- * therefore the eight mode-independent guards plus those two, and the no-op
- * count is exactly those two — pinned so a guard that moved above or below the
+ * therefore the mode-independent guards (including the root-checkout commit
+ * guard) plus those two, and the no-op count is exactly those two — pinned so a
+ * guard that moved above or below the
  * no-op shows up here rather than as a silent shift.
  */
 
@@ -40,6 +41,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import childGuards, { failClosedPi } from "../src/child-guards.ts";
 import { registerMergeGuard } from "../src/merge-guard.ts";
 import { withEnv } from "./lib/env-scope.ts";
+import { rootCommitGuardBaseline } from "./lib/root-commit-hook-count.ts";
 import { assert } from "./merge-guard-helpers.ts";
 import { type Handler, dispatch, makeFakePi } from "./test-child-guards-helpers.ts";
 
@@ -94,9 +96,10 @@ await withEnv(PIN_CHILD, async () => {
   const fake = makeFakePi();
   childGuards(fake as unknown as ExtensionAPI);
   const n = fake.handlers.tool_call?.length ?? 0;
+  const baseline = await rootCommitGuardBaseline(fake.handlers.tool_call ?? []);
   check(
-    n === 13,
-    `registers exactly 13 tool_call hooks (the mode-independent guards incl. #1105 review-accept, #1113 developer-push, #1666 vipune-write, #2381 broadcast-kill, #1788 public-hygiene, #2140 reviewer-bash-timeout, the #2638 forge-config read guard, the #2797 headless-driver guard and the #2880 shared-git-config write guard, plus the #1655 write fence and the #2200 deletion rule; oo-rewrite excluded; got ${n})`,
+    n === baseline.length + 1,
+    `registers one more tool_call hook than before (the root-checkout commit guard), not a fixed total; got ${n}, baseline ${baseline.length}`,
   );
   // A child with no broker socket gets no tool at all — the tool's registration
   // and its activation share one predicate, so the always-refuses state is not
@@ -258,15 +261,16 @@ await withEnv(PIN_FORGE_CHILD, async () => {
   const fake = makeFakePi();
   childGuards(fake as unknown as ExtensionAPI);
   const n = fake.handlers.tool_call?.length ?? 0;
-  // Twelve, not section 1's thirteen: this env names `developer`, so the #2200
+  // One fewer than section 1: this env names `developer`, so the #2200
   // deletion rule's `ops` cwd carve-out is off and the #1655 fence self-gates off
   // (no `PI_ENSEMBLE_WRITE_ROOT`), leaving the mode-independent guards plus the
   // deletion rule. The control below is the load-bearing half: the same env with
   // a write root MUST add a hook, so this number cannot be reached by the fence
   // or the deletion rule quietly failing to register.
+  const baseline = await rootCommitGuardBaseline(fake.handlers.tool_call ?? []);
   check(
-    n === 12,
-    `a stripped child with a broker socket registers the guards plus the #2200 deletion rule (got ${n})`,
+    n === baseline.length + 1,
+    `a stripped child with a broker socket registers one more tool_call hook than before (the root-checkout commit guard), plus the #2200 deletion rule (got ${n}, baseline ${baseline.length})`,
   );
   await withEnv({ ...PIN_FORGE_CHILD, PI_ENSEMBLE_WRITE_ROOT: "/tmp" }, async () => {
     const fenced = makeFakePi();

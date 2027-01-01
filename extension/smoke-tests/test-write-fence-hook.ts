@@ -22,6 +22,7 @@ import childGuards from "../src/child-guards.ts";
 import { countWriteFenceRefusals } from "../src/write-fence-log.ts";
 import { registerWriteFence } from "../src/write-fence.ts";
 import { buildFenceFixture } from "./lib/write-fence-fixture.ts";
+import { rootCommitGuardBaseline } from "./lib/root-commit-hook-count.ts";
 
 let exit = 0;
 function assert(cond: boolean, msg: string) {
@@ -195,9 +196,10 @@ for (const [tool, input] of directAllowed) {
   Reflect.deleteProperty(process.env, "PI_ENSEMBLE_SUBAGENT_MODE");
   const trust = fakePi();
   childGuards(trust);
+  const trustBaseline = await rootCommitGuardBaseline(trust.handlers.tool_call ?? []);
   assert(
-    (trust.handlers.tool_call ?? []).length === 14,
-    `D: trust mode: the twelve mode-independent guards plus the fence and the #2200 deletion rule (got ${trust.handlers.tool_call?.length ?? 0}, want 14)`,
+    (trust.handlers.tool_call ?? []).length === trustBaseline.length + 1,
+    `D: trust mode: one more tool_call hook than before (the root-checkout commit guard), got ${trust.handlers.tool_call?.length ?? 0}, baseline ${trustBaseline.length}`,
   );
   const refusal = await toolCall(trust, {
     toolName: "write",
@@ -242,9 +244,10 @@ for (const [tool, input] of directAllowed) {
   );
   const bare = fakePi();
   childGuards(bare);
+  const bareBaseline = await rootCommitGuardBaseline(bare.handlers.tool_call ?? []);
   assert(
-    (bare.handlers.tool_call ?? []).length === 12,
-    "E: no root, writer role: the companion keeps its eleven guards, no fence, and the #2200 deletion rule (which has no switch)",
+    (bare.handlers.tool_call ?? []).length === bareBaseline.length + 1,
+    `E: no root, writer role: one more tool_call hook than before (the root-checkout commit guard), with no fence and the #2200 deletion rule (baseline ${bareBaseline.length})`,
   );
   process.env.PI_ENSEMBLE_WRITE_ROOT = savedRoot;
 

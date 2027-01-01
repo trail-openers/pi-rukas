@@ -2,7 +2,7 @@
  * spawn-child-env — the child's `env` object, assembled in one place (#2160).
  *
  * `spawnSpecialistInner` sits at the AGENTS.md §12 size cap, and the env it
- * hands `spawn()` is a concern of its own: five separate rules stack into it,
+ * hands `spawn()` is a concern of its own: eight separate rules stack into it,
  * each with its own reason, and reading them inline in the spawn body hides the
  * ORDER those rules are applied in. The order is the contract:
  *
@@ -19,11 +19,13 @@
  *      to win over the host's values (#605; the layout is pinned by
  *      test-subagent-git-guard.ts's lexical canary);
  *   6. `applyChildPermissionEnv` — the permission-mode marker and socket;
- *   7. `childTempEnv` — the child's own temp root, LAST, so no inherited
+ *   7. `sessionRepoRoot` — the parent checkout, so a scratch-cwd child still
+ *      protects the session's main worktree rather than its scratch repository;
+ *   8. `childTempEnv` — the child's own temp root, LAST, so no inherited
  *      `TMPDIR`/`TMP`/`TEMP` can win (#2241; the placement is pinned by
  *      test-child-tmpdir-2241.ts's canary, which reads this call site in
  *      `spawn.ts` — the caller passes the per-spawn dir and nothing after this
- *      line may touch the env). The same seven rules are what
+ *      line may touch the env). The same eight rules are what
  *      {@link buildResumedChildEnv} stacks for a child that resumes a session
  *      outside `spawnSpecialist`, so "the child's env" has one definition.
  *
@@ -52,6 +54,7 @@ import {
   reviewerWriteGuardEnabled,
 } from "./reviewer-scratch-home.ts";
 import { UNISOLATED_CHILD_ENV } from "./reviewer-tree.ts";
+import { SESSION_REPO_ROOT_ENV, currentSessionRepoRoot } from "./session-repo-root.ts";
 import {
   type ChildPermissionPlan,
   applyChildPermissionEnv,
@@ -86,6 +89,7 @@ export function buildChildEnv(
   childTmp?: string,
   failOpen?: boolean,
   importTree?: string,
+  sessionRepoRoot?: string,
 ): Record<string, string> {
   // #2160 — the base env comes from the one helper both spawn paths call: it
   // strips a non-ops child's forge tokens, points its config roots at a fresh
@@ -140,6 +144,7 @@ export function buildChildEnv(
   // are the spellings the child's own tools honour. An inherited value must
   // never win, so nothing below this line may touch the env — the placement the
   // `GIT_*` canary in test-subagent-git-guard.ts pins for its own assignments.
+  if (sessionRepoRoot !== undefined) childEnv[SESSION_REPO_ROOT_ENV] = sessionRepoRoot;
   if (childTmp !== undefined) {
     // Keep the fallback root independent of the redirected TMPDIR values.
     childEnv.PI_ENSEMBLE_REFUSAL_LOOP_TMP = refusalLoopTmpRoot();
@@ -177,6 +182,10 @@ export function buildSpawnChildEnv(
     childTmp,
     spec.failOpen,
     importTreeFor(opts, cwd),
+    opts.sessionRepoRoot ??
+      currentSessionRepoRoot() ??
+      process.env[SESSION_REPO_ROOT_ENV] ??
+      process.cwd(),
   );
 }
 
@@ -212,5 +221,13 @@ export function buildResumedChildEnv(
     ready: Promise.resolve(),
     stopForgeBroker: (): void => {},
   } satisfies ChildPermissionPlan;
-  return buildChildEnv(role, noPlan, undefined, childTmp, undefined, importTree);
+  return buildChildEnv(
+    role,
+    noPlan,
+    undefined,
+    childTmp,
+    undefined,
+    importTree,
+    currentSessionRepoRoot() ?? process.env[SESSION_REPO_ROOT_ENV] ?? process.cwd(),
+  );
 }

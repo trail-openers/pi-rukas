@@ -12,6 +12,7 @@ import os from "node:os";
 import path from "node:path";
 import { findProjectConfigPath, resolveToolPermission } from "../src/permission-guard.js";
 import { buildCwdHint } from "../src/spawn.js";
+import { rootCommitGuardBaseline } from "./lib/root-commit-hook-count.ts";
 
 let exitCode = 0;
 function assert(cond: boolean, msg: string) {
@@ -404,9 +405,10 @@ assert(fallthrough === "ask", "Issue #168: catch-all `*: ask` fires when no wild
     // and #1788 the public hygiene guard as the fifth on the parent path.
     // #2880 adds the sixth: the shared git-config write guard, registered on the
     // same parent path ahead of the short-circuit so a sandboxed parent is covered.
+    const baseline = await rootCommitGuardBaseline(toolCallHandlers.map((handler) => handler.fn));
     assert(
-      toolCallHandlers.length === 6,
-      `L8: PI_ENSEMBLE_SANDBOX_MODE=1 short-circuits the legacy permission handler — only the mode-independent guards remain (${toolCallHandlers.length} tool_call handler(s))`,
+      toolCallHandlers.length === baseline.length + 1,
+      `L8: PI_ENSEMBLE_SANDBOX_MODE=1 short-circuits the legacy permission handler — one more tool_call hook than before (the root-checkout commit guard) (${toolCallHandlers.length} tool_call handler(s), baseline ${baseline.length})`,
     );
 
     // session_start is also a guard concern (decisions cache load).

@@ -13,6 +13,7 @@
  * dispatch ends.
  */
 
+import { assertDispatchRootCwd } from "./dispatch-root-guard.ts";
 import { execp } from "./exec.ts";
 import { isReviewerRole } from "./review-bounds.ts";
 import { resolveHeadShaOutcome } from "./review-head-sha.ts";
@@ -40,7 +41,9 @@ import type { DispatchResult, DispatchSpec } from "./types.ts";
 export async function runWithReviewerTree(
   spec: DispatchSpec,
   dispatch: (spec: DispatchSpec) => Promise<DispatchResult>,
+  sessionRepoRoot?: string,
 ): Promise<DispatchResult> {
+  await assertDispatchRootCwd(spec, { sessionRepoRoot });
   if (spec.cwd === undefined || !isReviewerRole(spec.role)) return dispatch(spec);
   const reviewedCwd = spec.cwd;
   // The outcome form, not `resolveHeadSha`: "git could not be asked" (a lock,

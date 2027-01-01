@@ -17,6 +17,7 @@
 
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { rootCommitGuardBaseline } from "./lib/root-commit-hook-count.ts";
 
 let exit = 0;
 function assert(cond: boolean, msg: string) {
@@ -318,8 +319,8 @@ resetPmMode();
   } as unknown as Parameters<typeof registerPermissionGuard>[0];
   registerPermissionGuard(fakePi);
   assert(
-    handlers.length === 6,
-    "hook: issue-creation + review-accept + PM bash + merge guard + public hygiene + shared git config handlers registered (all ahead of the sandbox short-circuit)",
+    handlers.length === (await rootCommitGuardBaseline(handlers)).length + 1,
+    "hook: one more tool_call hook than before (the root-checkout commit guard), registered ahead of the sandbox short-circuit",
   );
   assert(
     (await callAll(handlers, "git commit -m x", true)) === undefined,

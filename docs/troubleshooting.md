@@ -4579,3 +4579,38 @@ the issue's first comment: it is the complete drafted text, and the body's point
 same label applies to a drafted example that quotes the block format. Source:
 `extension/src/lean/spec.ts` and `extension/src/plan-body-budget.ts`; pinned by
 `extension/smoke-tests/test-plan-overflow-spec-fence.ts`.
+
+### Symptom: `git add`, `git commit`, or a branch-forcing write is refused in the checkout
+
+**Symptom:** a child is told that its command writes the protected main checkout. The
+root-checkout commit guard refuses `git add`, commit-creating `git commit` forms, branch
+`update-ref`, and `git branch -f` / `git checkout -B` / `git switch -C` when git resolves the
+command to the main worktree and the branch is main, its current branch, or a branch checked
+out in a linked worktree. The refusal is scoped to that main checkout. It applies to every
+role and mode. Commits and adds in a linked worktree, and in a verified scratch repository
+outside the checkout, stay allowed; an unresolved repository or branch target is refused
+rather than guessed.
+
+**Fix:** run the work in a linked worktree, or use a scratch repository under the system
+temporary directory. `spawnSpecialist` and the dispatch tools default `cwd` to the session
+directory (`spec.cwd ?? process.cwd()`). A role whose designed cwd is a worktree is refused at
+dispatch when that cwd resolves to the protected main checkout; ops keeps the root because its
+doctrine needs `git fetch`, `git checkout`, `git pull --ff-only`, `git checkout -b`, and
+`git worktree add` there. Ops does not need `git add` or `git commit` in the root and commits
+only in a worktree it created.
+
+**Residuals:** this is a bash `tool_call` guard, not an exec-layer check, so the driver's own
+in-process branch/ref updates are untouched. Fetch, pull, ordinary checkout, new-branch
+creation, and worktree management are not refusal targets; ops needs them at the root. In
+particular, `git worktree add -B` can reset a branch and is deferred with the other worktree
+operations. It does not judge `git merge`, `git cherry-pick`,
+`git stash` (push/clear), `git reset` without `--hard`, `git mv`, or `git am`; those are deferred
+because this change is scoped to the staging and branch-forcing forms named in the issue, and
+their commit/data-loss semantics need a separate review rather than being silently claimed safe.
+A script or interpreter body that runs git itself is also invisible when the bash reader cannot
+see it. An interpreter-form reader (like the deletion guard's) or refusing a script path under
+the checkout would be a cheap complementary rule, but neither is implemented here and this
+guard does not close that channel. Source: `extension/src/git-root-commit-guard.ts`,
+`extension/src/git-checkout-location.ts`, and `extension/src/dispatch-root-guard.ts`; pinned by
+`extension/smoke-tests/test-root-checkout-commit-guard.ts` and
+`extension/smoke-tests/test-dispatch-root-guard.ts`.

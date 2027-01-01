@@ -11,6 +11,7 @@ import {
   parseMaxTurns,
 } from "./dispatch-budget-params.ts";
 import { type RetryNotice, withProviderBackoff } from "./dispatch-retry.ts";
+import { assertDispatchRootCwd } from "./dispatch-root-guard.ts";
 import { type SteerSource, steerChild } from "./dispatch-steer.ts";
 import { excludeToolsFor } from "./role-tools.ts";
 import { ROLE_NAMES } from "./roles.ts";
@@ -228,8 +229,9 @@ export function dispatchCore(
     parentKey: opts.parentKey,
     deckLabel: opts.deck?.deckLabel ?? opts.deck?.label ?? label,
     onSlow,
-    work: (signal, hooks) =>
-      spawnSpecialist(stripped, {
+    work: async (signal, hooks) => {
+      await assertDispatchRootCwd(stripped, { sessionRepoRoot });
+      return spawnSpecialist(stripped, {
         sessionRepoRoot,
         signal: opts.signal ? AbortSignal.any([signal, opts.signal]) : signal,
         onProgress: hooks.onProgress,
@@ -256,7 +258,8 @@ export function dispatchCore(
         processGroup: opts.processGroup,
         workCycleTrust: opts.workCycleTrust,
         writeFence: opts.writeFence,
-      }),
+      });
+    },
   });
   return handle.completion;
 }
@@ -325,6 +328,7 @@ export function registerDispatchTools(pi: ExtensionAPI) {
       // #1991 — refused BEFORE the job exists: a job whose child silently got
       // no bound is the failure mode this parameter exists to remove.
       const budget = budgetArms(params as { maxTurns?: unknown; maxMinutes?: unknown });
+      await assertDispatchRootCwd(spec, { sessionRepoRoot: ctx?.cwd });
       assertNotDriverWorktree(spec);
       assertWithinCycleIssues(spec, ctx?.mode);
       const treeNote = await prepareDevelopTree(spec.role, spec.cwd);
@@ -411,6 +415,7 @@ export function registerDispatchTools(pi: ExtensionAPI) {
       // Model choice is user-authority-only (see issue #92).
       const specs = rawSpecs.map(stripModelOverride);
       for (const spec of specs) {
+        await assertDispatchRootCwd(spec, { sessionRepoRoot: ctx?.cwd });
         assertNotDriverWorktree(spec);
         assertWithinCycleIssues(spec, ctx?.mode);
       }

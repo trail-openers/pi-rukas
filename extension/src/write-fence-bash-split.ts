@@ -30,6 +30,7 @@ export const KEYWORDS = new Set([
   "}",
   "!",
   "time",
+  "coproc",
 ]);
 
 /** Commands that run their operand as the command. Their own options are skipped to reach it. */
@@ -39,6 +40,8 @@ const WRAPPERS = new Set([
   "exec",
   "command",
   "builtin",
+  // The harness's command wrapper; its operand is the command being judged.
+  "oo",
   "nice",
   "ionice",
   "timeout",
@@ -400,7 +403,12 @@ export function wrapperArgCount(name: string, args: Word[], chdir: Word[]): numb
       continue;
     }
     if (name === "env" && a.startsWith("--chdir=")) {
-      chdir.push({ text: a.slice("--chdir=".length), dyn: args[k]?.dyn ?? false });
+      chdir.push({ text: a.slice(8), dyn: args[k]?.dyn ?? false, glob: args[k]?.glob });
+      k++;
+      continue;
+    }
+    if (name === "env" && a.startsWith("-C") && a.length > 2) {
+      chdir.push({ text: a.slice(2), dyn: args[k]?.dyn ?? false, glob: args[k]?.glob });
       k++;
       continue;
     }
@@ -440,6 +448,11 @@ export function stripPrefix(words: Word[]): Prefixed {
   for (;;) {
     const head = w[0]?.text;
     if (head === undefined) break;
+    if (head === "time") {
+      w = w.slice(1);
+      while (w[0]?.text === "-p" || w[0]?.text === "--") w = w.slice(1);
+      continue;
+    }
     if (ASSIGNMENT.test(head) || KEYWORDS.has(head)) {
       w = w.slice(1);
       continue;

@@ -49,7 +49,10 @@
 
 import path from "node:path";
 import type { GitCallFound } from "./git-config-write-classify.ts";
+import { targetDirectory } from "./git-target-location.ts";
 import { trace } from "./trace.ts";
+
+export { targetDirectory } from "./git-target-location.ts";
 import { isInside, safeResolve } from "./write-fence-path.ts";
 
 /**
@@ -169,10 +172,11 @@ export function processCheckoutContext(
   cwd: string = process.cwd(),
 ): GuardContext & { ready(): Promise<void> } {
   let known: string | undefined;
-  // The protected checkout is DISCOVERED from the process's own directory, so it is
-  // asked with the ceiling question (`--show-toplevel`), the same one a bare cwd's
-  // target is asked with.
-  const settled = askToplevel(ask, cwd, false).then((r) => {
+  // Discover from the process's own directory without a discovery ceiling:
+  // the directory itself is often the checkout root, whose parent is outside
+  // the repository. A ceiling there would hide the protected checkout and make
+  // every later target unresolved.
+  const settled = askToplevel(ask, cwd, false, namedAskEnv()).then((r) => {
     known = r.toplevel ?? "";
   });
   return {
@@ -182,139 +186,8 @@ export function processCheckoutContext(
 }
 
 /** Resolve a path the way the OS does, or `undefined` when it cannot be resolved (unreadable ancestor, symlink loop). */
-function real(p: string): string | undefined {
+export function real(p: string): string | undefined {
   return safeResolve(p);
-}
-
-/**
- * Apply one `-C <dir>` the way git applies it: relative to the directory the last
- * `-C` left us in, absolute restarting the walk.
- */
-function applyChdir(cwd: string, dir: string): string {
-  return path.isAbsolute(dir) ? path.normalize(dir) : path.resolve(cwd, dir);
-}
-
-/**
- * Where the invocation's repository lives: the call's cwd with each `-C` applied in
- * order, or the `--git-dir` / `GIT_DIR=` the command named. A work tree names no
- * repository and moves nothing.
- *
- * `undefined` — the caller's `unresolved` — when a value is a run-time expansion or
- * a glob, since a directory built from either is a directory the resolver cannot
- * name and must not guess.
- *
- * `named` says the directory came from `--git-dir` / `GIT_DIR=` rather than from
- * discovery, which decides which of git's two questions the resolver asks — see
- * {@link askToplevel}.
- */
-export function targetDirectory(
-  call: GitCallFound,
-  cwd: string,
-  ambient: NodeJS.ProcessEnv = process.env,
-): { dir?: string; named?: boolean; why?: string } {
-  let dir = cwd;
-  for (const w of call.chdir) {
-    if (w.dyn || w.glob) return { why: "a -C directory built from a run-time expansion" };
-    dir = applyChdir(dir, w.text);
-  }
-  const location = treeLocation(call, ambient, dir);
-  if (location.overrides) return location;
-  if (location.dir !== undefined) dir = location.dir;
-  return { dir };
-}
-
-/**
- * The repository the command points git at, if it points it anywhere.
- *
- * A `--git-dir` (either spelling) or a command-word `GIT_DIR=` names the repository
- * and answers for the target; a `--work-tree` / `GIT_WORK_TREE=` moves nothing, since
- * git discovers the repository it writes from the run directory while
- * `rev-parse --show-toplevel` prints such an override verbatim — even for a path
- * holding no repository — so asking the tree answers for a repository the write never
- * touches. An empty assignment is none (git ignores it); a dynamic or globbed value
- * is `unresolved` rather than a guess.
- */
-function treeLocation(
-  call: GitCallFound,
-  ambient: NodeJS.ProcessEnv,
-  /** The directory the command runs in — what a relative `--git-dir` is relative to. */
-  runDir: string,
-): { dir?: string; overrides: boolean; named?: boolean; why?: string } {
-  const named: Array<{ value: string; dyn: boolean; glob: boolean; repository: boolean }> = [];
-  for (const w of call.args) {
-    const opt = /^(--git-dir|(--?)-?work-tree)=(.*)$/.exec(w.text);
-    if (w.text === "--git-dir" || w.text === "--work-tree") {
-      const value = call.args[call.args.indexOf(w) + 1];
-      if (value !== undefined) {
-        named.push({
-          value: value.text,
-          dyn: value.dyn,
-          glob: value.glob === true,
-          repository: w.text === "--git-dir",
-        });
-      }
-      continue;
-    }
-    if (opt?.[3] !== undefined) {
-      named.push({
-        value: opt[3],
-        dyn: w.dyn,
-        glob: w.glob === true,
-        repository: w.text.startsWith("--git-dir="),
-      });
-    }
-  }
-  for (const name of ["GIT_DIR", "GIT_WORK_TREE"] as const) {
-    const w = call.env[name];
-    if (w === undefined) continue;
-    if (w.text === "") {
-      // Two readings reach here and they are NOT the same command. `GIT_DIR= git
-      // config …` is no assignment at all — git ignores an empty one — so the call
-      // is judged by its directory, as if the word had not been written. An EMPTY
-      // value marked DYNAMIC is the scan's unknowable marker: an `env` option made
-      // the value unreadable, so the target is a question the resolver must not
-      // answer by falling back to the directory (which would call a write aimed at
-      // the checkout a scratch write). Failing open here is what let
-      // `env -i GIT_DIR=<checkout>/.git git config user.name x` through.
-      if (!w.dyn) continue;
-      named.push({
-        value: "",
-        dyn: true,
-        glob: w.glob === true,
-        repository: name === "GIT_DIR",
-      });
-      continue;
-    }
-    named.push({
-      value: w.text,
-      dyn: w.dyn,
-      glob: w.glob === true,
-      repository: name === "GIT_DIR",
-    });
-  }
-  // An UNKNOWABLE entry (one the scan could not read) wins over everything, and a
-  // NAMED git directory over the run directory. A work tree is never `chosen`: git
-  // discovers the repository it writes from the run directory, so asking the tree
-  // would answer for a repository the write never touches — and `--show-toplevel`
-  // prints the tree verbatim, whether or not it exists.
-  const unknowable = named.find((n) => n.dyn || n.glob);
-  const repository = named.find((n) => n.repository && n.value !== "");
-  const chosen = unknowable ?? repository;
-  if (chosen === undefined) return { overrides: false };
-  if (chosen.dyn || chosen.glob) {
-    return {
-      overrides: true,
-      why: `a ${repository === undefined ? "--work-tree" : "--git-dir"} built from a run-time expansion`,
-    };
-  }
-  // A relative `--git-dir` is relative to the directory the command runs in, which is
-  // the cwd after its `-C` options; the caller folds that in.
-  const raw = chosen.value;
-  const dir = path.isAbsolute(raw) ? path.normalize(raw) : path.resolve(runDir, raw);
-  // Only a NAMED repository (`--git-dir` / `GIT_DIR=`) is asked about without the
-  // ceiling; the run directory's repository is discovered, which is what the ceiling
-  // in {@link targetAskEnv} exists to bound.
-  return { dir, overrides: true, named: repository !== undefined, why: undefined };
 }
 
 /**
@@ -352,7 +225,7 @@ function treeLocation(
  *   "no answer" for either question, and belong to the caller's `unresolved` arm —
  *   never to `outside`.
  */
-async function askToplevel(
+export async function askToplevel(
   ask: GitAsk,
   dir: string,
   /**
@@ -364,6 +237,7 @@ async function askToplevel(
    * ceiling, which is the one arm the issue requires to be allowed.
    */
   named: boolean,
+  environment?: NodeJS.ProcessEnv,
 ): Promise<{ toplevel?: string; why?: string }> {
   // The two questions, and what each one's answer has to be turned into.
   // A discovered toplevel is the working-tree root; a named `--git-dir` is the
@@ -373,7 +247,7 @@ async function askToplevel(
     const { stdout } = await ask("git", {
       argv,
       cwd: dir,
-      env: named ? namedAskEnv() : targetAskEnv(dir),
+      env: environment ?? (named ? namedAskEnv() : targetAskEnv(dir)),
       timeout: GIT_TARGET_TIMEOUT_MS,
       maxBuffer: 1024 * 1024,
     });
