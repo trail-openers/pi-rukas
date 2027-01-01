@@ -23,6 +23,7 @@ import {
   type RunCounters,
 } from "../../src/lean/state.ts";
 import { leanStateFile } from "../../src/lean/state.ts";
+import type { FailureAccessor } from "./failure-accessor.ts";
 
 /** The one clock every case uses, so a timestamp in the log is a number we chose. */
 export const CLOCK = 1_700_000_000_000;
@@ -45,7 +46,7 @@ export function ticking(): { now: () => number; elapsed: () => number } {
 
 export function makeAssert(): {
   assert: (cond: boolean, msg: string) => void;
-  failures: () => number;
+  failures: FailureAccessor<number>;
 } {
   let failed = 0;
   return {
@@ -56,7 +57,7 @@ export function makeAssert(): {
         failed = 1;
       }
     },
-    failures: () => failed,
+    failures: (() => failed) as FailureAccessor<number>,
   };
 }
 

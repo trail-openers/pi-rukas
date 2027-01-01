@@ -25,6 +25,7 @@ import os from "node:os";
 import path from "node:path";
 import type { Finding } from "../../src/lens-review-types.ts";
 import { LENS_ROSTER } from "../../src/lens-roster.ts";
+import type { FailureAccessor } from "./failure-accessor.ts";
 
 /** The command the fixtures prove a HIGH ran, shared so the claim and the
  * recorded call are one string rather than two that happen to agree. */
@@ -104,12 +105,12 @@ export function recordedResults(r: unknown): unknown[] {
  */
 export function createAssert(): {
   /** Failures so far — what the file's last line exits with. */
-  failures: () => number;
+  failures: FailureAccessor<number>;
   assert: (cond: boolean, msg: string) => void;
 } {
   let failed = 0;
   return {
-    failures: () => failed,
+    failures: (() => failed) as FailureAccessor<number>,
     assert: (cond, msg) => {
       if (cond) console.log(`✓ ${msg}`);
       else {

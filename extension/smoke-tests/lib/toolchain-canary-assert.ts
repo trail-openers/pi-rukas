@@ -1,3 +1,5 @@
+import type { FailureAccessor } from "./failure-accessor.ts";
+
 /**
  * test-toolchain-canary-assert — the shared pass/fail counter for both halves
  * of the #1879 canary test, so the two files report one verdict each and share
@@ -26,6 +28,4 @@ export function assertRed(cond: boolean, msg: string) {
   }
 }
 
-export function exitCode(): number {
-  return exit;
-}
+export const exitCode = (() => exit) as FailureAccessor<number>;

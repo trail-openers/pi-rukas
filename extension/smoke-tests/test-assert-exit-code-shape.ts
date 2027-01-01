@@ -21,6 +21,18 @@
 
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
+import type { makeAssert } from "./lib/lean-engine-fixtures.ts";
+
+// Keep the type-level misuse beside the runtime gate: before the accessor's
+// length is overridden, this expected error is unused and the smoke typecheck fails.
+function checkFailureAccessorType(failures: ReturnType<typeof makeAssert>["failures"]): void {
+  const count: number = failures();
+  // @ts-expect-error -- Function.length is arity, not a failure count; call the accessor.
+  const length: number = failures.length;
+  // @ts-expect-error -- comparing the accessor itself to a number is not a count check.
+  const compared: boolean = failures > 0;
+  console.log(count, length, compared);
+}
 
 let exit = 0;
 function assert(cond: boolean, msg: string): void {
@@ -31,8 +43,46 @@ function assert(cond: boolean, msg: string): void {
   }
 }
 
-/** The broken shape: `.length` on the accessor rather than a call to it. */
-const BROKEN = /process\.exit\(\s*failures\.length/;
+const COUNT_PROPERTIES = new Set([
+  "failures",
+  "failed",
+  "status",
+  "state",
+  "exitCode",
+  "failedCount",
+  "failureCount",
+  "specExit",
+  "testLocationExit",
+  "finish",
+]);
+const DESTRUCTURE =
+  /^[ \t]*const[ \t]*\{([^}]*)\}\s*=\s*(?:makeAssert|createAssert|counter|makeCheck|mkAssert|createCanary)\(\)/gm;
+const NAMED_IMPORT =
+  /^[ \t]*import[ \t]*\{([^}]*)\}\s*from\s*["'][^"']*(?:lean-size-cap-fixtures|lean-test-location-fixture|plan-pi-spec-fixture|plan-dropped-harness|review-bar-helpers|toolchain-canary-assert)(?:\.ts)?["']/gm;
+
+/** Local names bound to a helper's count-like property, including aliases. */
+function countBindings(src: string): string[] {
+  const names = new Set<string>();
+  for (const pattern of [DESTRUCTURE, NAMED_IMPORT]) {
+    for (const match of src.matchAll(pattern)) {
+      for (const binding of (match[1] ?? "").split(",")) {
+        const parsed = /^\s*(\w+)(?:\s*:\s*(\w+))?\s*$/.exec(binding);
+        const property = parsed?.[1];
+        if (property && COUNT_PROPERTIES.has(property)) names.add(parsed?.[2] ?? property);
+      }
+    }
+  }
+  return [...names];
+}
+
+/** True for an arity read or a comparison of the accessor itself, not its call. */
+function hasDeadForm(src: string, names: string[]): boolean {
+  return names.some((name) => {
+    const length = new RegExp(`(?<![\\w$.])${name}\\.length\\b`);
+    const compared = new RegExp(`(?<![\\w$.])${name}\\s*(?:===|!==|==|!=|>|>=|<|<=)`);
+    return length.test(src) || compared.test(src);
+  });
+}
 
 const dir = import.meta.dirname;
 const files = readdirSync(dir)
@@ -43,37 +93,71 @@ const offenders: string[] = [];
 let inspected = 0;
 for (const f of files) {
   const src = readFileSync(path.join(dir, f), "utf8");
-  if (!src.includes("makeAssert")) continue;
-  // A suite may keep its own `failures` ARRAY (the house shape in most files) and
-  // read `.length` off it correctly; only the `makeAssert` accessor — a function,
-  // whose `.length` is its arity — makes the broken exit expression wrong. So the
-  // rule is scoped to a file that took `failures` from `makeAssert`.
-  if (!/\bconst\s*\{[^}]*\bfailures\b[^}]*\}\s*=\s*makeAssert\(\)/.test(src)) continue;
+  const names = countBindings(src);
+  // A suite may keep its own ARRAY with one of these names. Only bindings
+  // destructured from a count-returning helper are in scope.
+  if (names.length === 0) continue;
   inspected += 1;
-  if (BROKEN.test(src)) offenders.push(f);
+  if (hasDeadForm(src, names)) offenders.push(f);
 }
 
 assert(
-  inspected > 5,
-  `the scan reaches the makeAssert suites rather than matching nothing (${String(inspected)} files inspected)`,
+  inspected > 100,
+  `the scan reaches the helper suites rather than matching nothing (${String(inspected)} files inspected)`,
 );
 assert(
   offenders.length === 0,
-  `no makeAssert suite exits on the accessor's ARITY instead of its count (${offenders.join(", ") || "none"})`,
+  `no helper suite reads an accessor's ARITY or compares the accessor itself (${offenders.join(", ") || "none"})`,
 );
 
-// ── canary: the rule rejects the shape it exists to catch ───────────────────
-// Without this arm the regex above is just a string that happens to match
-// nothing, and a future edit could delete the check while this file stays green.
-// Built by concatenation: written as one literal, this file's own canary would
-// match the rule it asserts and the scan above would report itself as an offender.
+// ── canary: the rule rejects the shapes it exists to catch ─────────────────
+// Built by concatenation so this file's own examples do not match the scan.
+const failures = countBindings("const { assert, failures } = makeAssert();");
+const siblings = countBindings(
+  "const { assert, failed, status, state, exitCode } = makeAssert();",
+);
+assert(failures.length === 1 && siblings.length === 4, "canary: count bindings are recognised");
+const named = countBindings(
+  'import { specExit } from "./lib/plan-pi-spec-fixture.ts";\n' +
+    'import { testLocationExit } from "./lib/lean-test-location-fixture.ts";\n' +
+    'import { failureCount } from "./lib/review-bar-helpers.ts";\n' +
+    'import { finish } from "./plan-dropped-harness.ts";\n' +
+    'import { exitCode } from "./lib/toolchain-canary-assert.ts";',
+);
+assert(named.length === 5, "canary: named-import bindings are recognised");
 assert(
-  BROKEN.test("process.exit(failures" + ".length > 0 ? 1 : 0);"),
-  "canary: the broken form is matched",
+  hasDeadForm("process.exit(failures" + ".length > 0 ? 1 : 0);", failures),
+  "canary: the broken exit form is matched",
 );
 assert(
-  !BROKEN.test("process.exit(failures());") &&
-    !BROKEN.test("process.exit(failures() ? 1 : 0);"),
+  hasDeadForm("if (failures" + " > 0) process.exit(1);", failures),
+  "canary: the broken condition form is matched",
+);
+assert(
+  hasDeadForm("if (failed" + ".length > 0) process.exit(1);", siblings) &&
+    hasDeadForm("if (status" + " > 0) process.exit(1);", siblings) &&
+    hasDeadForm("process.exit(state" + ".length);", siblings) &&
+    hasDeadForm("process.exit(exitCode" + " === 0 ? 1 : 0);", siblings),
+  "canary: sibling accessor forms are matched",
+);
+assert(
+  hasDeadForm("process.exit(specExit" + ".length);", named) &&
+    hasDeadForm("if (failureCount" + " > 0) process.exit(1);", named) &&
+    hasDeadForm("process.exit(finish" + ".length);", named) &&
+    hasDeadForm("process.exit(exitCode" + " === 0 ? 1 : 0);", named),
+  "canary: named-import accessor forms are matched",
+);
+assert(
+  !hasDeadForm("process.exit(failures());", failures) &&
+    !hasDeadForm("if (failures() > 0) process.exit(1);", failures) &&
+    !hasDeadForm("process.exit(failed() ? 1 : 0);", siblings) &&
+    !hasDeadForm("process.exit(state.exit);", siblings) &&
+    !hasDeadForm("process.exit(exitCode());", siblings) &&
+    !hasDeadForm("process.exit(specExit());", named) &&
+    !hasDeadForm("process.exit(testLocationExit());", named) &&
+    !hasDeadForm("process.exit(failureCount());", named) &&
+    !hasDeadForm("process.exit(finish());", named) &&
+    !hasDeadForm("process.exit(exitCode());", named),
   "canary: the correct forms are not matched",
 );
 

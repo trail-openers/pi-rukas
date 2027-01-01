@@ -16,6 +16,7 @@
 import { type WorkConfig, defaultConfig } from "../../src/lean/config.ts";
 import type { PiSpec } from "../../src/lean/spec.ts";
 import { RUNNER } from "./lean-build-fixture.ts";
+import type { FailureAccessor } from "./failure-accessor.ts";
 
 let exit = 0;
 
@@ -35,9 +36,7 @@ export function assert(cond: boolean, msg: string): boolean {
 }
 
 /** The process exit code the files sharing this helper report through. */
-export function testLocationExit(): number {
-  return exit;
-}
+export const testLocationExit = (() => exit) as FailureAccessor<number>;
 
 /**
  * The location every rule case reads: this repo's own folder and convention,

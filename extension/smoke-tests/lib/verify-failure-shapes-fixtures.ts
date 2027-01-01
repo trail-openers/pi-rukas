@@ -1,3 +1,5 @@
+import type { FailureAccessor } from "./failure-accessor.ts";
+
 /**
  * #1762 — the shared fixtures for the failure-shape smoke suite.
  *
@@ -401,7 +403,7 @@ export const LIBTEST_GREEN_TALLY_STREAM = [
 /** The assertion helper both suites print through. */
 export function makeAssert(): {
   assert: (cond: boolean, msg: string) => void;
-  failed: () => boolean;
+  failed: FailureAccessor<boolean>;
 } {
   let failed = false;
   const assert = (cond: boolean, msg: string): void => {
@@ -411,5 +413,5 @@ export function makeAssert(): {
       failed = true;
     }
   };
-  return { assert, failed: () => failed };
+  return { assert, failed: (() => failed) as FailureAccessor<boolean> };
 }

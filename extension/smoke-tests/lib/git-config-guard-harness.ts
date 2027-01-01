@@ -20,6 +20,7 @@ import { type GitConfigFixture, materialise } from "./git-config-guard-fixture.t
 import { registerGitConfigWriteGuard } from "../../src/git-config-write-guard.ts";
 import type { GuardContext } from "../../src/git-config-target.ts";
 import { shippedExecutor } from "./git-config-guard-mutant.ts";
+import type { FailureAccessor } from "./failure-accessor.ts";
 
 /** A handler as Pi hands it: `(event, ctx) => {block?, reason?} | undefined`. */
 export type ToolCallHandler = (event: unknown, ctx: unknown) => unknown;
@@ -144,7 +145,7 @@ export async function withEnv<T>(
 /** The failure counter a suite reports through: a non-zero count fails the file. */
 export function counter(): {
   check: (ok: boolean, label: string) => void;
-  failures: () => number;
+  failures: FailureAccessor<number>;
 } {
   let failures = 0;
   return {
@@ -153,6 +154,6 @@ export function counter(): {
       failures++;
       console.log(`✗ ${label}`);
     },
-    failures: () => failures,
+    failures: (() => failures) as FailureAccessor<number>,
   };
 }

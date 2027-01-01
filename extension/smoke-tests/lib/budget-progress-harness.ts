@@ -15,6 +15,7 @@ import type { BudgetProgressSteer } from "../../src/budget-progress.ts";
 import type { SteerDelivery, SteerSource } from "../../src/dispatch-steer.ts";
 import { type SpawnBudgetOpts, armChildBounds } from "../../src/spawn-budget-arms.ts";
 import type { ChildBound } from "../../src/spawn-child-bound.ts";
+import type { FailureAccessor } from "./failure-accessor.ts";
 
 export type { SteerSource };
 
@@ -125,7 +126,7 @@ export const withEnv = <T>(vars: Record<string, string | undefined>, fn: () => T
 export function makeCheck(): {
   assert: (cond: boolean, msg: string) => void;
   eq: (actual: unknown, expected: unknown, msg: string) => void;
-  exitCode: () => number;
+  exitCode: FailureAccessor<number>;
 } {
   let exit = 0;
   const assert = (cond: boolean, msg: string): void => {
@@ -146,6 +147,6 @@ export function makeCheck(): {
         assert(false, msg);
       }
     },
-    exitCode: () => exit,
+    exitCode: (() => exit) as FailureAccessor<number>,
   };
 }
