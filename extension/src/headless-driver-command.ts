@@ -115,6 +115,7 @@ export const MAX_BODY_DEPTH = 12;
 export const DRIVER_ROUTES: Record<string, string> = {
   work: "start_lean_driver",
   plan: "start_plan_driver",
+  ask: "",
   research: "start_research_driver",
   "work-lean": "start_lean_driver",
   "agents-md": "agents_md_run",

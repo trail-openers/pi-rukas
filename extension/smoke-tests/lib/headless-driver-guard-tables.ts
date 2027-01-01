@@ -132,6 +132,7 @@ export const REFUSED: RefuseRow[] = [
   ["bin + work", `${HEADLESS_BIN} work 42`, "work"],
   ["bin alone, no issue number", `${HEADLESS_BIN} plan`, "plan"],
   ["bin + research", `${HEADLESS_BIN} research 7`, "research"],
+  ["bin + ask", `${HEADLESS_BIN} ask "where is it?"`, "ask"],
   ["bin + work-lean", `${HEADLESS_BIN} work-lean 42`, "work-lean"],
   ["bin + merge-audit", `${HEADLESS_BIN} merge-audit --branch main --limit 2`, "merge-audit"],
   ["bin + merge-check", `${HEADLESS_BIN} merge-check --base main --head feature`, "merge-check"],
@@ -156,6 +157,7 @@ export const REFUSED: RefuseRow[] = [
   ["pi-rukas run work", `${PI_RUKAS_BIN} run work 42`, "work"],
   ["pi-rukas run plan", `${PI_RUKAS_BIN} run plan 42`, "plan"],
   ["pi-rukas run research", `${PI_RUKAS_BIN} run research 2`, "research"],
+  ["pi-rukas run ask", `${PI_RUKAS_BIN} run ask "where is it?"`, "ask"],
   ["pi-rukas run work-lean", `${PI_RUKAS_BIN} run work-lean 2`, "work-lean"],
   ["pi-rukas run agents-md", `${PI_RUKAS_BIN} run agents-md`, "agents-md"],
   ["pi-rukas run lens-review", `${PI_RUKAS_BIN} run lens-review 9`, "lens-review"],
@@ -404,6 +406,7 @@ export const ROUTES: Record<string, string> = {
   // bridge verb is the one that still starts the classic driver.
   work: "start_lean_driver",
   plan: "start_plan_driver",
+  ask: "",
   research: "start_research_driver",
   "work-lean": "start_lean_driver",
   // #2932 — the bridge verb names no tool: the agent-callable start runs lean, so

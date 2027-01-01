@@ -14,6 +14,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { AGENTS_MD_FLAGS } from "../src/headless/agents-md.ts";
+import { ASK_FLAGS } from "../src/headless/ask.ts";
 import {
   CAPABILITIES_VERSION,
   HEADLESS_FEATURES,
@@ -90,7 +91,7 @@ assert(
     !("interrupted" in caps.contracts.exitCodes.values),
   "aborted and interrupted are absent from the published exit-code set",
 );
-assert(caps.contracts.exitCodes.version === 3, "exit-code contract version is 3");
+assert(caps.contracts.exitCodes.version === 4, "exit-code contract version is 4");
 assert(caps.contracts.exitCodes.values.crash === 30, "crash → 30");
 assert(caps.contracts.exitCodes.values.refused === 40, "refused → 40");
 
@@ -127,6 +128,7 @@ assert(
 );
 for (const [verb, flags] of [
   ["plan", PLAN_FLAGS],
+  ["ask", ASK_FLAGS],
   ["research", RESEARCH_FLAGS],
   ["agents-md", AGENTS_MD_FLAGS],
   ["lens-review", LENS_REVIEW_FLAGS],
@@ -195,8 +197,8 @@ assert(
   "features.repeatParkGuard is true (#1743: parks are remembered and a third identical start is refused)",
 );
 assert(
-  CAPABILITIES_VERSION === 5,
-  "CAPABILITIES_VERSION is 5: merge-audit added a verb key and the unchecked exit code",
+  CAPABILITIES_VERSION === 6,
+  "CAPABILITIES_VERSION is 6: ask added a verb key",
 );
 // #1883 — the `work-lean` verb is additive too: its flags and feature appear
 // under the same keys, and its children carry the /work-cycle trust stamp.

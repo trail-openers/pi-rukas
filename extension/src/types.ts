@@ -90,6 +90,8 @@ export interface DispatchResult {
   role: string;
   ok: boolean;
   text: string;
+  /** True when `text` came from process stderr, not an assistant text block. */
+  textFromStderr?: boolean;
   toolUses: unknown[];
   /**
    * #1652 — the tool RESULTS the child's session recorded, keyed by

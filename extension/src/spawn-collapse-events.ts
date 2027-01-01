@@ -341,6 +341,7 @@ export function collapseEvents(
     role,
     ok: exitCode === 0 && !errorStop,
     text: resolvedText,
+    ...(text === "" && !thinkingOnly && stderr !== "" ? { textFromStderr: true } : {}),
     toolUses,
     ...(toolResults.length > 0 ? { toolResults } : {}),
     ms,
