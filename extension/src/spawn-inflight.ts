@@ -238,15 +238,20 @@ export function createStdoutLineHandler(opts: {
     // builds the observer, but nothing routes the event stream to it
     // (the "second detector that silently does not fire" class — exactly
     // what the ticket's gap gate condemned).
-    if (
-      ingestEvent(
-        runningState,
-        parsed as Parameters<typeof ingestEvent>[1],
-        start,
-        caps.loopObserver,
-        caps.toolResultObserver,
-      )
-    ) {
+    const advanced = ingestEvent(
+      runningState,
+      parsed as Parameters<typeof ingestEvent>[1],
+      start,
+      caps.loopObserver,
+      caps.toolResultObserver,
+    );
+    // Observe the event before progress callbacks can synchronously steer it.
+    caps.observeEvent?.(parsed);
+    // #839 — raw-event observer for the dispatch deck's live view. Fires
+    // for EVERY parsed child event; the observer (dispatch-deck-live.ts)
+    // keeps only assistant message_end blocks and toolResult messages.
+    onRawEvent?.(parsed);
+    if (advanced) {
       // #543 F6 — check the token budget on every assistant turn end. There is
       // deliberately NO onMessageEnd() call here: the budget's grace window is
       // absolute from the trigger, because new turns ARE the violation (each
@@ -263,11 +268,6 @@ export function createStdoutLineHandler(opts: {
       budgetProgress.onAssistantTurn(runningState.turns, Date.now(), runningState.totalTokens);
       onProgress?.({ ...runningState, usage: { ...runningState.usage } });
     }
-    caps.observeEvent?.(parsed);
-    // #839 — raw-event observer for the dispatch deck's live view. Fires
-    // for EVERY parsed child event; the observer (dispatch-deck-live.ts)
-    // keeps only assistant message_end blocks and toolResult messages.
-    onRawEvent?.(parsed);
     // #951 — advance the in-flight tool state (toolCall opens, toolResult
     // closes). Runs on the SAME hot path where lastActivityAt resets, so the
     // watchdog's poll below sees the current set at every tick.

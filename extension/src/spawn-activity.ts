@@ -110,7 +110,8 @@ export function createActivitySupervision(deps: {
   let capAtTurn = 0;
   let capKilled = false;
   let promiseEnded = false;
-  let pendingSteers = 0;
+  /** Steers delivered after a turn ends belong to the next assistant turn. */
+  let pendingSteerTurns: number[] = [];
   let promiseReplies = 0;
   let lastText: string | undefined;
   let lastSubstantiveText: string | undefined;
@@ -166,24 +167,28 @@ export function createActivitySupervision(deps: {
     }
     if (stopped) return;
     if (hasTool) {
-      // Tool work answers the older steers with work, not with a report promise.
-      pendingSteers = 0;
+      // Tool work answers only steers from earlier turns. A steer delivered
+      // after this turn's progress callback is still waiting for a reply.
+      pendingSteerTurns = pendingSteerTurns.filter((steerTurn) => steerTurn >= turn);
       promiseReplies = 0;
-    } else if (text) {
-      if (pendingSteers === 0) {
-        // An unsolicited promise is ignored; an unsolicited substantive reply
-        // is work and breaks the previous promise-only sequence.
-        if (!promiseOnly) promiseReplies = 0;
-      } else if (!promiseOnly) {
-        // A substantive answer ends the sequence; do not let older queued
-        // steers combine with later promises into a false two-reply kill.
-        pendingSteers = 0;
-        promiseReplies = 0;
-      }
+      return;
     }
-    if (pendingSteers === 0 || stopped) return;
-    if (hasTool || !text) return;
-    pendingSteers -= 1;
+    if (!text) return;
+    const eligibleSteer = pendingSteerTurns.findIndex((steerTurn) => steerTurn < turn);
+    if (eligibleSteer < 0) {
+      // An unsolicited promise is ignored; an unsolicited substantive reply
+      // is work and breaks the previous promise-only sequence.
+      if (!promiseOnly) promiseReplies = 0;
+      return;
+    }
+    if (!promiseOnly) {
+      // A substantive answer ends the sequence; do not let older queued
+      // steers combine with later promises into a false two-reply kill.
+      pendingSteerTurns = pendingSteerTurns.filter((steerTurn) => steerTurn >= turn);
+      promiseReplies = 0;
+      return;
+    }
+    pendingSteerTurns.splice(eligibleSteer, 1);
     promiseReplies += 1;
     if (promiseReplies >= 2) end("promise");
   };
@@ -222,7 +227,7 @@ export function createActivitySupervision(deps: {
 
   const observeSteer = (message: string, source: SteerSource): void => {
     if (!enabled || stopped || unavailable() || source === "driver-tool-call-cap") return;
-    pendingSteers += 1;
+    pendingSteerTurns.push(deps.state().turns);
     void message;
   };
   const unregister = registerSteerObserver(deps.stdin, observeSteer);
