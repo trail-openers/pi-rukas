@@ -20,7 +20,8 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { resolveRoundHeadSha } from "../src/lens-review-head-sha.ts";
 import type { ReviewDiffOutcome } from "../src/lens-review-diff.ts";
@@ -34,7 +35,6 @@ const SHA_B = "b".repeat(40);
 
 const EXT = path.join(import.meta.dirname, "..");
 const BAD_BASE = "tmp-head-sha-bad-call.ts";
-const BAD_CALL = path.join(EXT, "src", BAD_BASE);
 const TSC = path.join(EXT, "node_modules", "typescript", "bin", "tsc");
 const TSCONFIG = path.join(EXT, "tsconfig.json");
 
@@ -58,11 +58,21 @@ const noReview: ReviewDiffOutcome = { kind: "noReview", since: SHA_B, head: SHA_
 
 {
   // The runtime half of the same property: a call whose `kind` is not one of the
-  // outcome's variants must be a compile error. Written into src/ so the real
-  // tsconfig typechecks it, compiled, then removed. While the parameter was
-  // `kind: string` this compiled clean — which is exactly what this pins out.
+  // outcome's variants must be a compile error. The bad call and a config that
+  // extends the real tsconfig live in a temp dir, so no test can observe a file
+  // appearing and disappearing under src/. While the parameter was `kind: string`
+  // this compiled clean — which is exactly what this pins out.
+  const scratch = mkdtempSync(path.join(tmpdir(), "head-sha-bad-call-"));
+  const badCall = path.join(scratch, BAD_BASE);
+  const badConfig = path.join(scratch, "tsconfig.json");
+  // Resolve Node types from the extension without overriding the project's options.
+  symlinkSync(
+    path.join(EXT, "node_modules"),
+    path.join(scratch, "node_modules"),
+    process.platform === "win32" ? "junction" : "dir",
+  );
   const source = [
-    'import { resolveRoundHeadSha } from "./lens-review-head-sha.ts";',
+    `import { resolveRoundHeadSha } from ${JSON.stringify(path.join(EXT, "src", "lens-review-head-sha.ts"))};`,
     'const exec = (async () => ({ stdout: "", stderr: "" })) as never;',
     'export const bad = resolveRoundHeadSha(',
     '  { kind: "pending-rebase" },',
@@ -72,11 +82,19 @@ const noReview: ReviewDiffOutcome = { kind: "noReview", since: SHA_B, head: SHA_
     ");",
     "",
   ].join("\n");
-  writeFileSync(BAD_CALL, source);
+  writeFileSync(badCall, source);
+  writeFileSync(
+    badConfig,
+    JSON.stringify({
+      extends: TSCONFIG,
+      files: [badCall],
+      include: [],
+    }),
+  );
   let diagnostics = "";
   let compiled = true;
   try {
-    execFileSync(process.execPath, [TSC, "--noEmit", "-p", TSCONFIG], {
+    execFileSync(process.execPath, [TSC, "--noEmit", "-p", badConfig], {
       cwd: EXT,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
@@ -85,7 +103,7 @@ const noReview: ReviewDiffOutcome = { kind: "noReview", since: SHA_B, head: SHA_
     compiled = false;
     diagnostics = `${(err as { stdout?: string }).stdout ?? ""}${(err as { stderr?: string }).stderr ?? ""}`;
   } finally {
-    rmSync(BAD_CALL, { force: true });
+    rmSync(scratch, { recursive: true, force: true });
   }
   const line = diagnostics.split("\n").find((l) => l.includes(BAD_BASE)) ?? "";
   assert(
