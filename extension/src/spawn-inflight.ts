@@ -177,8 +177,9 @@ export function createStdoutLineHandler(opts: {
    * for a child with no bound armed, so the call site stays unconditional.
    */
   budgetProgress: BudgetProgressSteer;
-  /** Live progress, including token-only tool-result events needed by the budget hook. */
-  onProgress?: (snapshot: RunningState) => void;
+  /** Live progress, including token-only tool-result events needed by the budget hook.
+   *  The parsed event lets that hook distinguish a tool result from an assistant turn. */
+  onProgress?: (snapshot: RunningState, event?: PiJsonEvent) => void;
   onRawEvent?: (event: PiJsonEvent) => void;
   onAgentEnd: (parsed: PiJsonEvent) => void;
   /**
@@ -271,7 +272,7 @@ export function createStdoutLineHandler(opts: {
       // The closest-to-its-limit lever gets the line, and the same snapshot
       // reaches the caller's abort hook so a token-only event cannot be missed.
       budgetProgress.onAssistantTurn(runningState.turns, Date.now(), runningState.totalTokens);
-      onProgress?.({ ...runningState, usage: { ...runningState.usage } });
+      onProgress?.({ ...runningState, usage: { ...runningState.usage } }, parsed);
     }
     // #839 — raw-event observer for the dispatch deck's live view. Fires
     // for EVERY parsed child event; the observer (dispatch-deck-live.ts)

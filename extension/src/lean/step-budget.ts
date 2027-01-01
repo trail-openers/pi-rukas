@@ -12,9 +12,11 @@
 import { budgetPacePoint } from "../budget-progress.ts";
 import type { SteerDelivery } from "../dispatch-steer.ts";
 import { type StepBound, deadlineTrace } from "../lean-step-bound.ts";
+import type { PiJsonEvent } from "../pi-event-shapes.ts";
 import type { RunningState } from "../progress.ts";
 import type { BudgetLimit, StallArms, StallFired, StallOpts } from "../request-stall-policy.ts";
 import { inertWarning, requestStallUnarmed, stallLever } from "../request-stall-policy.ts";
+import { capKillGraceMs } from "../spawn-token-budget.ts";
 import { traceWarn } from "../trace.ts";
 import type { DispatchResult, DispatchUsage } from "../types.ts";
 import type { Budget, WorkConfig } from "./config.ts";
@@ -36,7 +38,7 @@ export interface BudgetFired {
 export interface BudgetOpts {
   childBoundMs?: number;
   signal?: AbortSignal;
-  onProgress?: (s: RunningState) => void;
+  onProgress?: (s: RunningState, event?: PiJsonEvent) => void;
   /** Optional delivery seam for the budget-progress advisory; stdin is the fallback. */
   onSteer?: SteerDelivery;
   budgetTurns?: number;
@@ -178,6 +180,11 @@ export function armBudget(
   const stallOpts = stallLever(stall);
   // Which ceiling ended the child, frozen at the FIRST breach either path reports.
   let hit: BudgetFired | undefined;
+  /** A token breach seen on a tool result waits for the next assistant turn, so the
+   *  reviewer can file its finding before the abort ends the child. */
+  let pending: BudgetFired | undefined;
+  let pendingTimer: ReturnType<typeof setTimeout> | undefined;
+  let aborted = false;
   let minutesTraced = false;
   const minutesBreach = (result: DispatchResult): BudgetFired => {
     const breach: BudgetFired = {
@@ -225,11 +232,16 @@ export function armBudget(
   // tokens, on a turn tick) or `fire` on the arm the spawn's poll asks when the stream is quiet.
   let hookFailureTraced = false;
   const fire = (b: BudgetFired): void => {
-    if (hit !== undefined) return;
-    hit = b;
+    if (aborted) return;
+    const fired = hit ?? b;
+    hit = fired;
+    aborted = true;
+    pending = undefined;
+    if (pendingTimer !== undefined) clearTimeout(pendingTimer);
+    pendingTimer = undefined;
     // The abort comes before the trace: a sink we cannot write to must not cost a live child its kill.
     controller.abort();
-    traceBreach(b, "stopping the child");
+    traceBreach(fired, "stopping the child");
   };
   // A ceiling check that throws must not cost the dispatch; one failure line per ARM.
   const traceHookFailureOnce = (err: unknown): void => {
@@ -240,18 +252,43 @@ export function armBudget(
   // `spawn.ts` calls this from its stdout handler on the same tick it parses a child line or usage event. The stall
   // is NOT decided here: only the poll asks it, since a hung request emits no line and a turn tick
   // has not yet seen the line it carries (the first message back can open a tool call).
-  const onProgress = (s: RunningState): void => {
+  const onProgress = (s: RunningState, event?: PiJsonEvent): void => {
     try {
-      if (hit !== undefined) return;
+      if (aborted) return;
+      const toolResult = event?.message?.role === "toolResult";
+      if (pending !== undefined) {
+        // A tool result is the end of the current step, not the reviewer's answer.
+        // Keep reading parallel results, but stop on the next assistant turn.
+        if (!toolResult) fire(pending);
+        return;
+      }
       if (turns > 0 && s.turns > turns) fire({ limit: "turns", value: turns, used: s.turns });
       else if (tokens > 0 && s.totalTokens > tokens) {
         const pace = budgetPacePoint(s.totalTokens, tokens);
-        fire({
+        const breach: BudgetFired = {
           limit: "tokens",
           value: tokens,
           used: s.totalTokens,
           ...(pace === undefined ? {} : { pace }),
-        });
+        };
+        if (toolResult) {
+          // Record the stop now, but do not kill before the assistant turn that may carry it.
+          hit = breach;
+          pending = breach;
+          const graceMs = capKillGraceMs();
+          if (graceMs <= 0) {
+            fire(breach);
+            return;
+          }
+          // If no assistant turn arrives, the existing token-cap grace still ends the dispatch.
+          pendingTimer = setTimeout(() => {
+            pendingTimer = undefined;
+            if (pending !== undefined) fire(pending);
+          }, graceMs);
+          pendingTimer.unref();
+          return;
+        }
+        fire(breach);
       }
     } catch (err) {
       traceHookFailureOnce(err);

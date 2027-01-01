@@ -76,6 +76,7 @@ function agentEnd(turns: readonly PiJsonEvent[]): PiJsonEvent {
 async function drivenReview(events: readonly PiJsonEvent[], tokens: number) {
   let steers = "";
   let aborted = false;
+  let abortedAtToolResult = false;
   let used = 0;
   let text = "";
   let salvageText = "";
@@ -122,6 +123,15 @@ async function drivenReview(events: readonly PiJsonEvent[], tokens: number) {
         aborted = o?.signal?.aborted === true;
         if (aborted) break;
       }
+      abortedAtToolResult = aborted;
+      // A tool-result breach waits for the reviewer's next assistant turn. Give the
+      // non-concluding stub that turn; it still emits no agent_end or verdict.
+      if (!aborted && events.at(-1)?.type !== "agent_end") {
+        const seen = handler(JSON.stringify(assistant("still reading", 0)));
+        if (seen.assistantMessageEnd !== null) lastAssistant = seen.assistantMessageEnd;
+        used = state.totalTokens;
+        aborted = o?.signal?.aborted === true;
+      }
       bounds.stop();
       const collapsed = collapseDispatch(
         segments,
@@ -145,7 +155,7 @@ async function drivenReview(events: readonly PiJsonEvent[], tokens: number) {
     },
     { loadConfig: async () => cfg },
   );
-  return { r, steers, aborted, used, text, salvageText };
+  return { r, steers, aborted, abortedAtToolResult, used, text, salvageText };
 }
 
 // A reviewer at the recorded scale gets a report instruction, not a commit instruction, and
@@ -183,7 +193,7 @@ async function drivenReview(events: readonly PiJsonEvent[], tokens: number) {
     { length: 400 },
     (_, i) => `HIGH: later prose ${String(i)} states another finding without a check`,
   ).join("\n");
-  const { r, steers, aborted, used, text } = await drivenReview(
+  const { r, steers, aborted, abortedAtToolResult, used, text } = await drivenReview(
     [assistant(FINDING, 500), assistant(prose, 0), toolResult(300), toolResult(300)],
     1_000,
   );
@@ -193,8 +203,8 @@ async function drivenReview(events: readonly PiJsonEvent[], tokens: number) {
   );
   const reason = (r.outcome?.reason ?? "") + (r.outcome?.message ?? "");
   assert(
-    aborted && used === 1_100 && r.outcome?.kind === "error",
-    `tool-result spend reaches the budget hook immediately (${String(aborted)}/${String(used)}/${r.outcome?.kind})`,
+    !abortedAtToolResult && aborted && used === 1_100 && r.outcome?.kind === "error",
+    `tool-result spend waits for the next assistant turn before aborting (${String(abortedAtToolResult)}/${String(aborted)}/${String(used)}/${r.outcome?.kind})`,
   );
   assert(
     /Report your findings now/.test(steers) && !/Commit your work now/.test(steers),
@@ -277,6 +287,19 @@ async function drivenReview(events: readonly PiJsonEvent[], tokens: number) {
     if (savedLand === undefined) Reflect.deleteProperty(process.env, "PI_ENSEMBLE_LEAN_DIRECT_LAND");
     else process.env.PI_ENSEMBLE_LEAN_DIRECT_LAND = savedLand;
   }
+}
+
+// The assistant turn after the crossing tool result can file the finding that the abort preserves.
+{
+  const { r, aborted, used } = await drivenReview(
+    [assistant("reading", 500), toolResult(600), assistant(FINDING, 0)],
+    1_000,
+  );
+  assert(
+    aborted && used === 1_100 && r.outcome?.findings === 1 &&
+      r.outcome.directSalvage?.some((row) => row.includes("add() subtracts")) === true,
+    `the preserved assistant turn reaches the review outcome (${String(aborted)}/${String(used)}/${r.outcome?.findings})`,
+  );
 }
 
 // A prose-only budget stop is still a finding the handback must carry, even though it has no
