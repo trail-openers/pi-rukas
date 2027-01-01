@@ -3,7 +3,11 @@
 import type { ChildProcess } from "node:child_process";
 import type { SteerSource } from "./dispatch-steer.ts";
 import { refusalLoopEnabled } from "./refusal-loop-detector.ts";
-import { createRefusalLoopMonitor, refusalLoopLogPaths } from "./refusal-loop-log.ts";
+import {
+  createRefusalLoopMonitor,
+  refusalLoopFallbackLogPath,
+  refusalLoopLogPaths,
+} from "./refusal-loop-log.ts";
 import type { CapSession } from "./spawn-caps.ts";
 
 /** Keep the existing caps' ops exemption; only this separate monitor covers ops. */
@@ -24,6 +28,7 @@ export function armRefusalLoop(
     childExited: deps.childExited,
     onSteer: deps.onSteer,
     writeSteer: deps.writeSteer,
+    cleanupLogPath: refusalLoopFallbackLogPath(deps.pid, deps.childTmp),
   });
   return {
     ...caps,

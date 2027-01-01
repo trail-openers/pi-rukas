@@ -2,7 +2,11 @@
 
 import type { ChildProcess } from "node:child_process";
 import type { RefusalLoopEvidence } from "./refusal-loop-detector.ts";
-import { createRefusalLoopMonitor, refusalLoopLogPaths } from "./refusal-loop-log.ts";
+import {
+  createRefusalLoopMonitor,
+  refusalLoopFallbackLogPath,
+  refusalLoopLogPaths,
+} from "./refusal-loop-log.ts";
 import { type OneShotChildRun, type OneShotSettle, runOneShotChild } from "./rpc-oneshot-child.ts";
 import { childHasExited } from "./spawn-support.ts";
 
@@ -30,6 +34,7 @@ export async function runOneShotChildWithRefusalLoop(
     writeSteer: (message) => {
       child.stdin?.write(`${JSON.stringify({ type: "steer", message })}\n`);
     },
+    cleanupLogPath: refusalLoopFallbackLogPath(child.pid, childTmp),
   });
   try {
     const run = await runOneShotChild(child, prompt, settle);

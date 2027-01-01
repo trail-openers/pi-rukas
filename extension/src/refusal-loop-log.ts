@@ -8,7 +8,18 @@
  */
 
 import type { ChildProcess } from "node:child_process";
-import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import type { Stats } from "node:fs";
+import {
+  closeSync,
+  constants as fsConstants,
+  fstatSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  writeSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { SteerSource } from "./dispatch-steer.ts";
@@ -26,7 +37,15 @@ import { traceWarn } from "./trace.ts";
 
 // Child temp env deliberately redirects TMPDIR to the per-spawn directory. The
 // fallback must use one parent/child-shared root, not that redirected value.
-const FALLBACK_TMP_ROOT = process.platform === "win32" ? os.tmpdir() : "/tmp";
+const NO_FOLLOW = fsConstants.O_NOFOLLOW ?? 0;
+
+function fallbackTmpRoot(): string {
+  // The child receives this explicit root before TMPDIR/TMP/TEMP are redirected.
+  return (
+    process.env.PI_ENSEMBLE_REFUSAL_LOOP_TMP ??
+    (process.platform === "win32" ? os.tmpdir() : "/tmp")
+  );
+}
 
 export interface RefusalLoopLogEntry {
   tool: string;
@@ -52,9 +71,17 @@ export function refusalLoopLogPath(
 }
 
 /** A parent-readable fallback when the child's private temp directory is unusable. */
-export function refusalLoopFallbackLogPath(pid: number | undefined): string | undefined {
+export function refusalLoopFallbackLogPath(
+  pid: number | undefined,
+  childTmp: string | undefined = process.env.PI_ENSEMBLE_CHILD_TMP,
+): string | undefined {
   if (pid === undefined || !Number.isInteger(pid) || pid <= 0) return undefined;
-  return path.join(FALLBACK_TMP_ROOT, `pi-rukas-refusal-loop-${String(pid)}.jsonl`);
+  if (!childTmp || !path.isAbsolute(childTmp)) return undefined;
+  // The per-spawn directory is random; do not use a predictable PID-only name
+  // in the shared temp root. Both sides derive the path from the same env value.
+  const token = path.basename(childTmp);
+  if (!/^[A-Za-z0-9_-]+$/.test(token)) return undefined;
+  return path.join(fallbackTmpRoot(), `pi-rukas-refusal-loop-${token}-${String(pid)}.jsonl`);
 }
 
 /** Both channels are read by the parent; the fallback is only used on failure. */
@@ -63,10 +90,38 @@ export function refusalLoopLogPaths(
   pid: number | undefined,
 ): string[] {
   const primary = refusalLoopLogPath(childTmp, pid);
-  const fallback = refusalLoopFallbackLogPath(pid);
+  const fallback = refusalLoopFallbackLogPath(pid, childTmp);
   return primary && fallback && primary !== fallback
     ? [primary, fallback]
     : [primary ?? fallback].filter((entry): entry is string => entry !== undefined);
+}
+
+function usableFile(stat: Stats): boolean {
+  if (!stat.isFile() || stat.nlink !== 1) return false;
+  if (typeof process.getuid === "function" && stat.uid !== process.getuid()) return false;
+  return process.platform === "win32" || (stat.mode & 0o022) === 0;
+}
+
+/** Open a regular, owner-only log without following a pre-placed symlink. */
+function openUsableLog(logPath: string, flags: number): number | undefined {
+  try {
+    const existing = lstatSync(logPath);
+    if (existing.isSymbolicLink() || !usableFile(existing)) return undefined;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") return undefined;
+  }
+  let fd: number | undefined;
+  try {
+    fd = openSync(logPath, flags | NO_FOLLOW, 0o600);
+    if (!usableFile(fstatSync(fd))) {
+      closeSync(fd);
+      return undefined;
+    }
+    return fd;
+  } catch {
+    if (fd !== undefined) closeSync(fd);
+    return undefined;
+  }
 }
 
 /** Append one refusal without ever turning a logging fault into another block. */
@@ -78,8 +133,17 @@ export function appendRefusalLoopEntry(logPath: string, entry: RefusalLoopLogEnt
       ...(entry.command === undefined ? {} : { command: redactSecrets(entry.command).text }),
     };
     mkdirSync(path.dirname(logPath), { recursive: true });
-    appendFileSync(logPath, `${JSON.stringify(safeEntry)}\n`);
-    return true;
+    const fd = openUsableLog(
+      logPath,
+      fsConstants.O_WRONLY | fsConstants.O_APPEND | fsConstants.O_CREAT,
+    );
+    if (fd === undefined) return false;
+    try {
+      writeSync(fd, `${JSON.stringify(safeEntry)}\n`);
+      return true;
+    } finally {
+      closeSync(fd);
+    }
   } catch (err) {
     traceWarn(`refusal-loop: could not record refusal: ${String(err)}`);
     return false;
@@ -89,13 +153,18 @@ export function appendRefusalLoopEntry(logPath: string, entry: RefusalLoopLogEnt
 /** Read complete JSON lines; a partially-written final line is ignored. */
 export function readRefusalLoopEntries(logPath: string): RefusalLoopLogEntry[] {
   let text: string;
+  let fd: number | undefined;
   try {
-    text = readFileSync(logPath, "utf8");
+    fd = openUsableLog(logPath, fsConstants.O_RDONLY);
+    if (fd === undefined) return [];
+    text = readFileSync(fd, "utf8");
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
       traceWarn(`refusal-loop: could not read refusal log: ${String(err)}`);
     }
     return [];
+  } finally {
+    if (fd !== undefined) closeSync(fd);
   }
   const entries: RefusalLoopLogEntry[] = [];
   for (const line of text.split("\n")) {
@@ -140,6 +209,8 @@ export function createRefusalLoopMonitor(deps: {
   childExited: () => boolean;
   onSteer?: (message: string, source: SteerSource) => void;
   writeSteer?: (message: string) => void;
+  /** Remove the shared fallback after the child has settled. */
+  cleanupLogPath?: string;
 }): RefusalLoopMonitor {
   let steered = false;
   let killed = false;
@@ -202,6 +273,13 @@ export function createRefusalLoopMonitor(deps: {
       cleanedUp = true;
       if (timer) clearInterval(timer);
       timer = undefined;
+      if (deps.cleanupLogPath !== undefined) {
+        try {
+          rmSync(deps.cleanupLogPath, { force: true });
+        } catch {
+          // Cleanup is best-effort and must not change the dispatch outcome.
+        }
+      }
     },
   };
 }

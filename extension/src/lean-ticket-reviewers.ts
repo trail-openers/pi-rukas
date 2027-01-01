@@ -235,6 +235,24 @@ async function lensReviewer(
       const releaseNote = await admission.release(ledgerWrite);
       released = true;
       rows.push(lensRow(summary, summary.verdict === "APPROVED"));
+      const refusalLoopLens = summary.lenses.find((lens) => lens.killCause === "refusal-loop");
+      if (summary.capKill === "refusal-loop" || refusalLoopLens !== undefined) {
+        const capEvidence =
+          summary.capKill === "refusal-loop" &&
+          summary.capKillEvidence !== undefined &&
+          "kind" in summary.capKillEvidence
+            ? summary.capKillEvidence
+            : undefined;
+        const evidence = refusalLoopLens?.loopEvidence ?? capEvidence;
+        return {
+          complete: false,
+          why: `refusal-loop — ${
+            refusalLoopBody({ killCause: "refusal-loop", loopEvidence: evidence }) ??
+            "the lens reviewer stopped on a refusal loop"
+          }`,
+          rows,
+        };
+      }
       const incomplete =
         summary.noReview === true ||
         summary.unrecorded === true ||

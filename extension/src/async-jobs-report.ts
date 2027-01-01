@@ -123,7 +123,8 @@ export function refusalLoopBody(
   const command = reportRefusalCommand(
     evidence?.command || evidence?.fingerprint || evidence?.tool || "unknown",
   );
-  return `Harness evidence: ${evidence?.count ?? 0} guard-refused ${evidence?.tool ?? "tool"} call(s); untrusted command data: ${command}`;
+  const tool = reportRefusalCommand(evidence?.tool || "tool");
+  return `Harness evidence: ${evidence?.count ?? 0} guard-refused ${tool} call(s); untrusted command data: ${command}`;
 }
 
 export function describeOutcome(result: DispatchResult): {
@@ -393,7 +394,7 @@ export function formatSingleReport(
   const footer =
     status === "finished" && isDeveloperLabel(label)
       ? `---\n${truncated ? GATE_LINE_TRUNCATED : GATE_LINE}\n\nYou started this async dispatch earlier. Continue the workflow.`
-      : result.ok
+      : result.ok && result.killCause === undefined
         ? "---\nYou started this async dispatch earlier. Continue the workflow."
         : `---\n(See /runs for full transcript at ${result.transcriptPath ?? "ensemble-runs/"}.)`;
   // The operator's git/gh config was changed and restored (`spawn-operator-

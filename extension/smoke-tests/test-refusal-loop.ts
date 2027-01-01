@@ -88,11 +88,18 @@ try {
       );
     }
     assert(stringNormalised.killTriggered(), "JSON-string argument key order is normalised");
-    const whitespace = createRefusalLoopDetector();
-    for (let i = 0; i < REFUSAL_LOOP_KILL_AT; i++) {
-      whitespace.observe("bash", { command: i % 2 ? `gh  pr   merge 5 --squash` : command });
+    for (const tool of ["write", "edit"] as const) {
+      const distinctContent = createRefusalLoopDetector();
+      for (let i = 0; i < REFUSAL_LOOP_KILL_AT; i++) {
+        distinctContent.observe(tool, { path: "/tmp/refusal-loop-content", content: `line${" ".repeat(i)}` });
+      }
+      assert(!distinctContent.killTriggered(), `${tool} content whitespace remains significant`);
     }
-    assert(whitespace.killTriggered(), "whitespace variants share a normalized fingerprint");
+    const quoted = createRefusalLoopDetector();
+    for (let i = 0; i < REFUSAL_LOOP_KILL_AT; i++) {
+      quoted.observe("bash", { command: `printf '%s' "value ${" ".repeat(i)}end"` });
+    }
+    assert(!quoted.killTriggered(), "whitespace inside quoted arguments remains significant");
   }
 
   // Allowed and ordinary error results never enter the child-side refusal feed.

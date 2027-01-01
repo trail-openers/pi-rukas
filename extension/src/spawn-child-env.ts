@@ -38,6 +38,7 @@
  * the same role running unjudged (#2611).
  */
 
+import os from "node:os";
 import { childCodemodeWorkersEnv } from "./child-codemode.ts";
 import { linkWarmJitiCache } from "./child-extension-load.ts";
 import { CHILD_ROLE_ENV, childRoleEnvEnabled, childRoleEnvValue } from "./child-role-env.ts";
@@ -134,6 +135,8 @@ export function buildChildEnv(
   // never win, so nothing below this line may touch the env — the placement the
   // `GIT_*` canary in test-subagent-git-guard.ts pins for its own assignments.
   if (childTmp !== undefined) {
+    // Keep the fallback root independent of the redirected TMPDIR values.
+    childEnv.PI_ENSEMBLE_REFUSAL_LOOP_TMP = process.env.PI_ENSEMBLE_REFUSAL_LOOP_TMP ?? os.tmpdir();
     childEnv[CHILD_TMP_ENV] = childTmp;
     // #2352 R12 — a read-only child's bash sees a scratch HOME and its own XDG
     // roots, so a probe that writes through `$HOME` or `$XDG_STATE_HOME` lands

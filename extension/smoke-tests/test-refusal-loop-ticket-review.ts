@@ -20,13 +20,22 @@ const refusal = {
   loopEvidence: { tool: "bash", count: 5, fingerprint: "fp", command, kind: "refusal" },
 };
 
+let adversarialResult = refusal;
+let lensResult = {
+  verdict: "APPROVED",
+  lenses: [],
+  findings: [],
+  noReview: false,
+  unrecorded: false,
+};
+let lensCalls = 0;
 const actualAdversarial = await import(`${root}/adversarial.ts`);
 const actualTree = await import(`${root}/lean-direct-proof-review-tree.ts`);
 const actualLens = await import(`${root}/lens-review.ts`);
 const actualRoundCap = await import(`${root}/lens-round-cap.ts`);
 mock.module(`${root}/adversarial.ts`, () => ({
   ...actualAdversarial,
-  runAdversarialLoop: async () => refusal,
+  runAdversarialLoop: async () => adversarialResult,
 }));
 mock.module(`${root}/lean-direct-proof-review-tree.ts`, () => ({
   ...actualTree,
@@ -35,13 +44,10 @@ mock.module(`${root}/lean-direct-proof-review-tree.ts`, () => ({
 }));
 mock.module(`${root}/lens-review.ts`, () => ({
   ...actualLens,
-  runLensReview: async () => ({
-    verdict: "APPROVED",
-    lenses: [],
-    findings: [],
-    noReview: false,
-    unrecorded: false,
-  }),
+  runLensReview: async () => {
+    lensCalls++;
+    return lensResult;
+  },
 }));
 mock.module(`${root}/lens-round-cap.ts`, () => ({
   ...actualRoundCap,
@@ -67,6 +73,56 @@ assert(
     result.why.includes(command) &&
     !result.why.includes("child narrative"),
   `the ticket review names the cap and command, not the child narrative (${result.why})`,
+);
+
+// A lens cap kill is terminal for this ticket-review attempt, not an incomplete
+// review that the outer loop dispatches a second time.
+adversarialResult = {
+  ...refusal,
+  ok: true,
+  killCause: undefined,
+  text: "VERDICT: APPROVED",
+  adversarialRounds: [{ verdictParsed: true }],
+};
+lensResult = {
+  verdict: "REVIEW_INCOMPLETE",
+  lenses: [
+    {
+      lens: "security",
+      ok: false,
+      ms: 1,
+      startMs: 0,
+      findings: [],
+      attempts: 1,
+      blocked: true,
+      killCause: "refusal-loop",
+      loopEvidence: refusal.loopEvidence,
+    },
+  ],
+  findings: [],
+  noReview: false,
+  unrecorded: false,
+  capKill: "refusal-loop",
+  capKillEvidence: refusal.loopEvidence,
+};
+lensCalls = 0;
+const lensRefusal = await runTicketReviewRound({
+  repoRoot: "/tmp",
+  ledgerCwd: "/tmp",
+  issue: 1,
+  exec: async () => ({ stdout: "", stderr: "" }),
+  headless: false,
+  base: "a".repeat(40),
+  head: "b".repeat(40),
+  branch: "feature/test",
+  round: 1,
+  criteria: "",
+  context: "",
+});
+assert(lensCalls === 1, `a refusal-loop lens is not retried (${String(lensCalls)} calls)`);
+assert(
+  lensRefusal.why?.includes("refusal-loop") === true && lensRefusal.why.includes(command),
+  `the lens refusal names the cap and command (${lensRefusal.why})`,
 );
 
 console.log(`\nrefusal-loop ticket review ${failures() === 0 ? "green" : "RED"}`);

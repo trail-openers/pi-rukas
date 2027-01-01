@@ -96,26 +96,21 @@ export function reportRefusalCommand(text: string): string {
   return `${prefix}${encoded.slice(0, REFUSAL_LOOP_COMMAND_MAX - prefix.length)}`;
 }
 
-function collapseWhitespace(text: string): string {
-  return text.trim().replace(/\s+/g, " ");
-}
-
-/** Canonicalise key order and whitespace before the shared path redaction. */
+/** Canonicalise object key order without changing any argument value. */
 function canonicalArgs(args: unknown): unknown {
   if (typeof args === "string") {
     try {
       const parsed = JSON.parse(args) as unknown;
       if (parsed !== null && typeof parsed === "object") return canonicalArgs(parsed);
     } catch {
-      // Ordinary command strings are not JSON; normalize them as text below.
+      // Ordinary command strings are not JSON; preserve them verbatim below.
     }
-    return collapseWhitespace(args);
+    return args;
   }
   if (args === null || typeof args !== "object") return args;
   const seen = new WeakSet<object>();
   try {
     const canonical = JSON.stringify(args, (_key, value) => {
-      if (typeof value === "string") return collapseWhitespace(value);
       if (value === null || typeof value !== "object") return value;
       if (seen.has(value)) return "[Circular]";
       seen.add(value);
