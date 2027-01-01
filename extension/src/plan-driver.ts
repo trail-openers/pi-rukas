@@ -47,11 +47,7 @@ import {
 } from "./plan-driver-phases.ts";
 import { correctiveRedraft } from "./plan-driver-redraft.ts";
 import { buildFinalPlanResult } from "./plan-driver-result.ts";
-import {
-  type PlanDispatchFn,
-  getPlanDispatchOverride,
-  getPlanStatFnOverride,
-} from "./plan-driver-seams.ts";
+import { getPlanDispatchOverride, getPlanStatFnOverride } from "./plan-driver-seams.ts";
 import { validatePhase3Draft } from "./plan-driver-validate.ts";
 import {
   compactedDisclosure,
@@ -80,6 +76,7 @@ import {
   planTitle,
 } from "./plan-types.ts";
 import { FORGE_BODY_MAX, parsePinnedSubIssueCount } from "./plan-validate.ts";
+import { runWithSessionRepoRoot } from "./session-repo-root.ts";
 import { trace } from "./trace.ts";
 import type { DriverHost } from "./work-driver-host.ts";
 
@@ -99,7 +96,9 @@ export async function runPlanPipeline(
   repoRoot: string,
   opts: PlanPipelineOptions = {},
 ): Promise<PlanResult> {
-  return runPlanPipelineTimed(pi, input, repoRoot, opts, runPipelineOn);
+  return runWithSessionRepoRoot(repoRoot, () =>
+    runPlanPipelineTimed(pi, input, repoRoot, opts, runPipelineOn),
+  );
 }
 
 /**

@@ -14,6 +14,7 @@ import { type RetryNotice, withProviderBackoff } from "./dispatch-retry.ts";
 import { type SteerSource, steerChild } from "./dispatch-steer.ts";
 import { excludeToolsFor } from "./role-tools.ts";
 import { ROLE_NAMES } from "./roles.ts";
+import { currentSessionRepoRoot } from "./session-repo-root.ts";
 import type { OnSlowCallback } from "./slow-notice.ts";
 import { transcriptPathFor } from "./spawn-support.ts";
 import { makeRunId, spawnSpecialist } from "./spawn.ts";
@@ -171,9 +172,14 @@ export function dispatchCore(
     processGroup?: boolean;
     /** #1666 — whether this child belongs to a headless /work cycle (see SpawnOptions). */
     workCycleTrust?: boolean;
+    /** Parent session repository used for forge_read slug resolution. */
+    sessionRepoRoot?: string;
   } = {},
 ): Promise<DispatchResult> {
   const stripped = stripModelOverride(spec);
+  // Capture the parent root before the async job starts; its later work callback
+  // may run outside the caller's AsyncLocalStorage context.
+  const sessionRepoRoot = opts.sessionRepoRoot ?? currentSessionRepoRoot();
   // #1541 — an already-aborted job never gets a child. The pipeline's
   // phase-boundary checks catch a kill between awaits, but a barrier's legs
   // dispatch CONCURRENTLY: a kill that lands while leg A is in flight has
@@ -224,6 +230,7 @@ export function dispatchCore(
     onSlow,
     work: (signal, hooks) =>
       spawnSpecialist(stripped, {
+        sessionRepoRoot,
         signal: opts.signal ? AbortSignal.any([signal, opts.signal]) : signal,
         onProgress: hooks.onProgress,
         onRawEvent: hooks.onRawEvent,
@@ -331,6 +338,7 @@ export function registerDispatchTools(pi: ExtensionAPI) {
           withProviderBackoff(
             (sig) =>
               spawnSpecialist(spec, {
+                sessionRepoRoot: ctx?.cwd,
                 signal: sig,
                 onProgress: hooks.onProgress,
                 onRawEvent: hooks.onRawEvent,
@@ -433,6 +441,7 @@ export function registerDispatchTools(pi: ExtensionAPI) {
               withProviderBackoff(
                 (sig) =>
                   spawnSpecialist(spec, {
+                    sessionRepoRoot: ctx?.cwd,
                     runId,
                     seq: i,
                     tag,

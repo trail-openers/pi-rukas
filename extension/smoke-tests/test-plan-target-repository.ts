@@ -233,6 +233,10 @@ installOfflineVipuneStub();
     `a bare owner/repo means ${DEFAULT_HOST}`,
   );
   assert(
+    sameIdentity(parseRepoIdentity("owner/repo.git"), bare),
+    "a .git suffix names the same repository identity",
+  );
+  assert(
     identityText(parseRepoIdentity("GitLab.Example.com/Group/Sub/Project") ?? {
       host: "",
       segments: [],

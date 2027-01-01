@@ -42,9 +42,10 @@
  * child would otherwise have a `forge_read` tool that always fails — the one
  * shape a gate must never take.
  *
- * The `cwd` is the parent's own repo root, never a value from the request: a
- * child that could name the directory would point the parent's credential at
- * another repository. The parent decides which repository `forge_read` reads.
+ * The `cwd` is the bind-time directory by default, never a child-supplied
+ * directory. A declared repository slug is resolved by the parent against the
+ * session's known clones; the child never supplies a path. The parent decides
+ * which repository `forge_read` reads.
  *
  * Two properties make the channel trustworthy, and both are about the NAME:
  *
@@ -90,6 +91,7 @@ import { FORGE_READ_OFF_REASON, forgeReadOffGuardEnabled } from "./forge-read-of
 // the socket and which read to run, that one owns what a line must carry to be
 // believed, in either direction.
 import { authenticateLine, createNonceLedger, writeResponse } from "./forge-read-proof.ts";
+import { resolveForgeReadTarget } from "./forge-read-target.ts";
 import {
   type ForgeReadRequest,
   type ForgeReadResponse,
@@ -130,6 +132,10 @@ export interface ForgeReadBrokerOptions {
   runRead?: RunForgeRead;
   execFn?: ForgeExecFn;
   secret?: string;
+  /** Parent session directory used to resolve an optional repository slug. */
+  sessionRepoRoot?: string;
+  /** Parent-owned resolution seam for offline broker boundary tests. */
+  resolveTarget?: typeof resolveForgeReadTarget;
 }
 
 /** Resolve the forge the parent reads from and run one read through it. */
@@ -446,8 +452,16 @@ async function handleLine(
     // `timeoutMs` is the ONLY thing taken from the broker's own options into the
     // executor's options bag, and it is named rather than spread: an options
     // object assembled from a request would carry whatever keys the child sent.
+    const readCwd =
+      req.repository === undefined
+        ? cwd
+        : await (opts.resolveTarget ?? resolveForgeReadTarget)(cwd, req.repository, {
+            ...(opts.sessionRepoRoot === undefined
+              ? {}
+              : { sessionRepoRoot: opts.sessionRepoRoot }),
+          });
     const output = await (opts.runRead ?? runForgeRead)(
-      cwd,
+      readCwd,
       req,
       { timeoutMs: opts.timeoutMs },
       opts.execFn,

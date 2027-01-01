@@ -243,6 +243,7 @@ export async function runAdversarialLoop(
     runId,
     signal,
     orchestratorJobId,
+    sessionRepoRoot: params.sessionRepoRoot,
     // An absent optional stays absent rather than becoming `undefined`, so the
     // phase options are exactly what the caller supplied.
     ...(params.onSlow ? { onSlow: params.onSlow } : {}),

@@ -134,12 +134,7 @@ async function spawnSpecialistInner(
   // Subagent-permission wiring (spawn-permission.ts, #1666): strict children get
   // a broker, trust children (interactive parent, or a headless /work cycle via
   // opts.workCycleTrust) get the trust marker and no socket.
-  const permissions = planChildPermissions({
-    runId,
-    role: spec.role,
-    cwd,
-    workCycleTrust: opts.workCycleTrust,
-  });
+  const permissions = planChildPermissions({ ...opts, runId, role: spec.role, cwd });
   const { subagentGuardEnabled, broker } = permissions;
   // #2160 — wait for the forge-read bind before the env is built. A bind
   // failure resolves the same way a success does (with no socket), so this

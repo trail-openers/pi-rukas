@@ -134,7 +134,7 @@ function describe(err: unknown): string {
 /**
  * The child's half of the request line — the parent authorises, not us.
  *
- * `verb` plus the six optional targets the tool's schema declares, and nothing
+ * `verb` plus the seven optional targets the tool's schema declares, and nothing
  * else. The cast on the model's arguments is not a check, so the payload is
  * assembled field by field below rather than by spreading `raw`: what goes on
  * the wire is exactly what this interface names.
@@ -152,6 +152,7 @@ interface ForgeReadArgs {
   state?: string;
   sourceBranch?: string;
   allStates?: boolean;
+  repository?: string;
 }
 
 /**
@@ -174,6 +175,10 @@ function forgeReadPayload(raw: unknown): ForgeReadArgs {
   if (typeof src.state === "string") args.state = src.state;
   if (typeof src.sourceBranch === "string") args.sourceBranch = src.sourceBranch;
   if (typeof src.allStates === "boolean") args.allStates = src.allStates;
+  if (src.repository !== undefined) {
+    // An invalid target must not disappear and become an unscoped cwd read.
+    args.repository = typeof src.repository === "string" ? src.repository : "";
+  }
   return args;
 }
 
@@ -191,6 +196,7 @@ function forgeReadWire(args: ForgeReadArgs): Record<string, unknown> {
   if (args.state !== undefined) wire.state = args.state;
   if (args.sourceBranch !== undefined) wire.sourceBranch = args.sourceBranch;
   if (args.allStates !== undefined) wire.allStates = args.allStates;
+  if (args.repository !== undefined) wire.repository = args.repository;
   return wire;
 }
 
@@ -369,7 +375,7 @@ function registerForgeReadTool(pi: ExtensionAPI): void {
     name: FORGE_READ_TOOL,
     label: "Forge Read",
     description:
-      'Read the repository\u2019s forge (GitHub or GitLab) through the parent session\u2019s credential. You have no forge login of your own \u2014 this is the only way to read an issue, PR/MR, check, CI run or log. Read-only: there is no write verb, so nothing here can file, comment, merge or close. Call with {"verb": "<verb>", ...} where verb is one of: issue_view, issue_comments, issue_list, issue_search, pr_view, pr_list, pr_reviews, pr_checks, pr_diff, ci_run, ci_run_log, label_list, repo_settings. issue_view / issue_comments / pr_view / pr_reviews / pr_checks / pr_diff take "number"; ci_run / ci_run_log take "id"; issue_search takes "query"; issue_list and pr_list take an optional "state" (and pr_list also "sourceBranch"). The answer is the forge\u2019s raw JSON (or the raw diff / log text for pr_diff and ci_run_log), returned exactly as the forge sent it. Any other verb, or any attempt at a write, is refused.',
+      'Read the repository\u2019s forge (GitHub or GitLab) through the parent session\u2019s credential. You have no forge login of your own \u2014 this is the only way to read an issue, PR/MR, check, CI run or log. Read-only: there is no write verb, so nothing here can file, comment, merge or close. Call with {"verb": "<verb>", ...} where verb is one of: issue_view, issue_comments, issue_list, issue_search, pr_view, pr_list, pr_reviews, pr_checks, pr_diff, ci_run, ci_run_log, label_list, repo_settings. issue_view / issue_comments / pr_view / pr_reviews / pr_checks / pr_diff take "number"; ci_run / ci_run_log take "id"; issue_search takes "query"; issue_list and pr_list take an optional "state" (and pr_list also "sourceBranch"). An optional "repository" slug (owner/repo or host/owner/repo) selects a known session clone instead of the child cwd. The answer is the forge\u2019s raw JSON (or the raw diff / log text for pr_diff and ci_run_log), returned exactly as the forge sent it. Any other verb, or any attempt at a write, is refused.',
     parameters: Type.Object({
       verb: Type.String({ description: "One of the read verbs listed in the description." }),
       number: Type.Optional(Type.Integer({ minimum: 1, description: "Issue / PR / MR number." })),
@@ -381,6 +387,11 @@ function registerForgeReadTool(pi: ExtensionAPI): void {
       sourceBranch: Type.Optional(Type.String({ description: "Head branch filter (pr_list)." })),
       allStates: Type.Optional(
         Type.Boolean({ description: "Include closed issues (issue_search)." }),
+      ),
+      repository: Type.Optional(
+        Type.String({
+          description: "Optional known repository slug: owner/repo or host/owner/repo.",
+        }),
       ),
     }),
     async execute(_id, raw) {

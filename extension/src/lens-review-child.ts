@@ -51,6 +51,8 @@ export async function runLensChild(opts: {
   opts: ReviewerBoundGraceOpt & {
     diff: string;
     cwd?: string;
+    /** Parent session repository used for forge_read slug resolution. */
+    sessionRepoRoot?: string;
     signal?: AbortSignal;
     /** #1024 — headless only: the child leads its own process group. */
     processGroup?: boolean;
@@ -285,6 +287,7 @@ export async function runLensChild(opts: {
           {
             runId,
             tag,
+            sessionRepoRoot: runOpts.sessionRepoRoot,
             // Pin to this lens's skill + load the report_finding tool. `--no-extensions`
             // (set in spawn.ts) disables auto-discovery; `--extension <path>` still
             // loads explicit paths, so the reporter is the only extension in the child.

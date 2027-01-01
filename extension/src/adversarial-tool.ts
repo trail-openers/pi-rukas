@@ -5,7 +5,7 @@
  * adversarial.ts; this file only wraps it as an async PM-facing tool.
  */
 
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "@sinclair/typebox";
 import { runAdversarialLoop } from "./adversarial.ts";
 import { startJob } from "./async-jobs.ts";
@@ -74,7 +74,7 @@ export function registerAdversarialTool(pi: ExtensionAPI) {
         }),
       ),
     }),
-    async execute(_id, raw) {
+    async execute(_id, raw, _signal, _onUpdate, ctx?: ExtensionContext) {
       const params = raw as {
         diff?: string;
         context: string;
@@ -149,6 +149,7 @@ export function registerAdversarialTool(pi: ExtensionAPI) {
           runAdversarialLoop(
             {
               ...callerParams,
+              sessionRepoRoot: ctx?.cwd,
               pi,
               fixFence: { callerCwd: process.cwd() },
               ...policy,

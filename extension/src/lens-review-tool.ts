@@ -1,4 +1,4 @@
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "@sinclair/typebox";
 import { startJob } from "./async-jobs.ts";
 import { execp } from "./exec.ts";
@@ -74,7 +74,7 @@ export function registerLensReviewTool(pi: ExtensionAPI) {
         }),
       ),
     }),
-    async execute(_id, raw) {
+    async execute(_id, raw, _signal, _onUpdate, ctx?: ExtensionContext) {
       const params = raw as {
         diff?: string;
         context?: string;
@@ -125,6 +125,7 @@ export function registerLensReviewTool(pi: ExtensionAPI) {
             judge: judgePolicy(reviewCwd, {
               processGroup: true,
               signal,
+              sessionRepoRoot: ctx?.cwd,
             } satisfies NonNullable<Parameters<typeof judgePolicy>[1]>),
             execFn: execp,
             repoRoot: reviewCwd,
@@ -155,6 +156,7 @@ export function registerLensReviewTool(pi: ExtensionAPI) {
             try {
               summary = await runLensReview({
                 ...params,
+                sessionRepoRoot: ctx?.cwd,
                 threshold,
                 overrideCap: admission.overrideCap,
                 ledgerKey: admission.key,

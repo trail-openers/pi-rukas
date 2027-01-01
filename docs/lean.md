@@ -65,7 +65,7 @@ that dispatches the child binds a forge-read broker for every role but `ops`
 token-less host — an offline trial, a `gh` shim on `PATH` — the child still gets
 `forge_read` and still reaches its dispatcher, which runs the read with **its own**
 `gh`/`glab` and answers with whatever that CLI prints (`runForgeRead` →
-`detectForge` → `executeForgeRead`, `forge-read-broker.ts`). A call that exits
+`detectForge` → `executeForgeRead`, `forge-read-broker.ts`). An optional `repository` slug is resolved against the session's known clones by `forge-read-target.ts` before that chain; without it, the bind cwd is unchanged. A call that exits
 non-zero comes back as a refusal naming the reason; one that exits 0 is served as
 the read whatever it printed — a shim's canned text or failure message included,
 and `ci_run_log` answers empty when no job failed (`forge-ci-log.ts`). What the

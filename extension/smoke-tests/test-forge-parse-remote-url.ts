@@ -220,7 +220,7 @@ for (const s of ["x", "a.b", "proj.git", "pro_ject", "P1"]) {
   );
   eq(
     isSegment(s),
-    parseRepoIdentity(`gitlab.example.com/group/${s}`)?.segments.at(-1) === s,
+    parseRepoIdentity(`gitlab.example.com/group/${s}`)?.segments.at(-1) === s.replace(/\.git$/i, ""),
     `…and both surfaces share one grammar for it: ${JSON.stringify(s)}`,
   );
 }
