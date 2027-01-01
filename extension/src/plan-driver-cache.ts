@@ -1,4 +1,6 @@
+import { planBaseProbeEnabled } from "./plan-base-probe-switch.ts";
 import type { PlanBase } from "./plan-base-tree.ts";
+import { unresolvedPlanBaseHalt } from "./plan-driver-halt.ts";
 /**
  * plan-driver-cache — the cache half of one /plan run (#1043, #1132, #1854).
  *
@@ -28,7 +30,15 @@ import {
   readSettledGaps,
   resolvePlanGitState,
 } from "./plan-investigation-cache.ts";
-import type { PlanDriverInput, PlanGap, PlanType } from "./plan-types.ts";
+import {
+  type PlanDriverInput,
+  type PlanGap,
+  type PlanPhaseTiming,
+  type PlanResult,
+  type PlanType,
+  classifyPlanType,
+  planTitle,
+} from "./plan-types.ts";
 
 /** What names one plan, everything except the base SHA. */
 export interface CacheLineageArgs {
@@ -77,6 +87,36 @@ export interface RunCacheState {
   inputs: CacheInputs | undefined;
   /** The previous dry run's findings, seeding this run's gap gate. */
   settled: PlanGap[];
+}
+
+/** A digest confirm with an unresolved real base returns before any phase. */
+export function unresolvedBaseConfirm(
+  input: PlanDriverInput,
+  base: PlanBase,
+  git: PlanGitState | undefined,
+  finishTimings: () => PlanPhaseTiming[],
+  targetIdentity?: string,
+): PlanResult | undefined {
+  if (
+    input.dryRun ||
+    input.reviewedDigest === undefined ||
+    !planBaseProbeEnabled() ||
+    process.env.PI_ENSEMBLE_PLAN_CACHE === "0" ||
+    git !== undefined ||
+    base.baseSha !== undefined ||
+    base.baseResolutionFailed !== true ||
+    !base.baseFallback
+  ) {
+    return undefined;
+  }
+  const type = classifyPlanType(input.descriptor, input.type);
+  return unresolvedPlanBaseHalt({
+    type,
+    title: planTitle(input.descriptor, type, input.title),
+    reason: base.baseFallback,
+    timings: finishTimings(),
+    targetRepository: targetIdentity,
+  });
 }
 
 /**

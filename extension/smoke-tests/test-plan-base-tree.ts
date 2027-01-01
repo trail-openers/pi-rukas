@@ -143,9 +143,11 @@ try {
   // git's check-ref-format rejects a name (exit 1) → a bad-name reason; a name it
   // accepts has no problem. (git itself refuses to read an invalid symref, so the
   // rejection is asserted on the check directly.)
+  const rejectedName = await branchNameProblem(clone, "bad..name");
   assert(
-    (await branchNameProblem(clone, "bad..name"))?.includes("is not a usable branch name") === true,
-    "a name check-ref-format rejects is reported as a bad name",
+    rejectedName?.includes("branch-name check failed") === true &&
+      rejectedName.includes("exit=1"),
+    "a failed name check is reported with its probe and exit code",
   );
   assert((await branchNameProblem(clone, "main")) === undefined, "a valid name has no problem");
   await git(clone, ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
@@ -260,8 +262,9 @@ try {
   const soloBase = await openPlanBase(solo);
   assert(soloBase.baseSha === undefined, "no origin/HEAD: no base SHA");
   assert(
-    soloBase.baseFallback === "origin/HEAD is not set; investigators read the local checkout",
-    "no origin/HEAD: the fallback is disclosed",
+    (soloBase.baseFallback ?? "").includes("could not resolve origin/<default>") &&
+      (soloBase.baseFallback ?? "").includes("symbolic-ref"),
+    "no origin/HEAD: the fallback discloses the failed resolution probes",
   );
   assert(soloBase.readRoot === solo, "no origin/HEAD: investigators read the checkout");
   assert(
@@ -273,9 +276,10 @@ try {
   const notARepo = path.join(root, "does-not-exist");
   const brokenRead = await openPlanBase(notARepo);
   assert(
-    (brokenRead.baseFallback ?? "").startsWith("could not read origin/HEAD: ") &&
+    (brokenRead.baseFallback ?? "").includes("could not resolve origin/<default>") &&
+      (brokenRead.baseFallback ?? "").includes("git argv") &&
       !(brokenRead.baseFallback ?? "").includes("is not set"),
-    "an unreadable repo is reported as a read failure, not as origin/HEAD unset",
+    "an unreadable repo names its git probes, not origin/HEAD unset",
   );
 
   // #1132: a crashed run's base tree (older than 24h) is swept on the next run;

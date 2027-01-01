@@ -194,6 +194,8 @@ export interface PlanResult {
    * Nothing was filed; the new spec is cached as a dry run and must be shown again.
    */
   reviewedSpecChanged?: { reason: string };
+  /** The confirm stopped before drafting because origin/<default> did not resolve. */
+  baseResolutionFailed?: { reason: string };
   /** True when the body was compacted to fit the forge's 65,536-char limit. */
   compacted?: boolean;
   /**

@@ -123,6 +123,27 @@ const SURVIVOR_AFTER_JOIN = /(\[REDACTED\])\s*\|\s*\S+/g;
 /** The shape of a node errno name: `E` then uppercase letters, `_` and digits. */
 const ERRNO_NAME = /^[A-Z][A-Z0-9_]{2,}$/;
 
+/** Keep captured markup inert across redaction and whitespace normalisation. */
+function neutraliseProbeMarkup(value: string): string {
+  return value
+    .replace(/<\/?[A-Za-z][^>]*>/g, (tag) => tag.replace(/</g, "‹").replace(/>/g, "›"))
+    .replace(/!?\[([^\]\n]*)\]\(([^)\n]*)\)/g, "‹$1›($2)");
+}
+
+/** Sanitise one captured probe stream before it enters operator-facing markdown. */
+export function sanitiseProbeText(value: string, max = 300): string {
+  const clean = neutraliseProbeMarkup(
+    neutraliseCauseText(redactTokenShapes(neutraliseProbeMarkup(value))),
+  ).trim();
+  const chars = Array.from(clean);
+  if (chars.length <= max) return boundThenRedact(clean, max);
+  const clipped = boundThenRedact(
+    chars.slice(0, Math.max(0, max - 1)).join(""),
+    Math.max(0, max - 1),
+  );
+  return `${clipped}…`;
+}
+
 /**
  * The cause of a failed probe, in the words of whatever failed — sanitised.
  *

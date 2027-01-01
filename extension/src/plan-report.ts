@@ -98,7 +98,11 @@ export function renderPlanResult(r: PlanResult, dryRun: boolean): string {
   const changed = r.reviewedSpecChanged
     ? `PLAN NOT FILED — THE REVIEWED SPEC CHANGED. The reviewed dry run could not be filed verbatim (${r.reviewedSpecChanged.reason}), so the full pipeline re-ran and drafted a DIFFERENT spec (below). Nothing was filed: the operator's confirmation does not cover this spec — show it to them and ask again.${r.reviewedDigest ? ` On their confirmation re-call start_plan_driver with dryRun omitted and reviewedDigest: "${r.reviewedDigest}" to file this exact spec verbatim.` : ""}`
     : "";
-  const head = !changed ? baseHead : halted ? `${changed}\n\n${baseHead}` : changed;
+  const baseResolution = r.baseResolutionFailed
+    ? `PLAN NOT FILED — the plan base did not resolve (${r.baseResolutionFailed.reason}). Nothing was re-drafted. Make origin/<default> resolvable (for example \`git remote set-head origin --auto\`) and re-call with the same reviewedDigest.`
+    : "";
+  const head =
+    baseResolution || (!changed ? baseHead : halted ? `${changed}\n\n${baseHead}` : changed);
   const gaps =
     r.gaps.length > 0
       ? r.gaps.map((g) => `- [${g.severity}] ${g.description} → ${g.resolution}`).join("\n")
@@ -257,6 +261,7 @@ function targetRepositoryNote(r: PlanResult): string {
  * inputs add to a report, and both now live beside the data they describe.
  */
 function baseFallbackNote(r: PlanResult): string {
+  if (r.baseResolutionFailed) return "";
   return r.baseFallback
     ? `\n\n=== BASE FALLBACK ===\nInvestigators read the local checkout, not origin/<default>: ${r.baseFallback}. The investigation cache was not used for this run.`
     : "";

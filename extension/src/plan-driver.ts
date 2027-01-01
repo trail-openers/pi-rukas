@@ -29,7 +29,7 @@ import type { PlanBase } from "./plan-base-tree.ts";
 import { type PlanChildDuration, replayedPlanChildDurations } from "./plan-child-timing.ts";
 import { confirmVerbatim, heldForReview, settlePlanCache } from "./plan-confirm.ts";
 import { codeIdentifiersIn, mechanicalInventory } from "./plan-draft.ts";
-import { cacheLineage, openRunCache } from "./plan-driver-cache.ts";
+import { cacheLineage, openRunCache, unresolvedBaseConfirm } from "./plan-driver-cache.ts";
 import { cancelledResult } from "./plan-driver-cancel.ts";
 import {
   type PlanPipelineOptions,
@@ -137,6 +137,10 @@ async function runPipelineOn(
     inputs: cacheInputs,
     settled,
   } = await openRunCache(repoRoot, base, lineage, dryRun === true);
+
+  const baseHalt = unresolvedBaseConfirm(input, base, gitState, finishTimings, targetIdentity);
+  if (baseHalt) return baseHalt;
+
   // Phase 0b — deterministic under-specification triage (plan-precheck.ts)
   // BEFORE any dispatch; fires only on the strongest signal.
   const pre = precheckDescriptor(type, descriptor, context, input.title);

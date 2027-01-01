@@ -232,7 +232,7 @@ assert(
   "raw argv-form network git execution, including global options and the local helper, is detected",
 );
 assert(
-  /timeoutMs:\s*120_?000/.test(readFileSync(path.join(SRC, "plan-base-tree.ts"), "utf8")),
+  /timeoutMs:\s*120_?000/.test(readFileSync(path.join(SRC, "plan-base-probe.ts"), "utf8")),
   "plan base fetch keeps its explicit 120000 ms timeout",
 );
 
@@ -241,7 +241,7 @@ assert(
 const EXPECTED: Record<string, number> = {
   // The plan base origin fetch keeps its explicit 120000 ms bound while using
   // the same non-interactive environment and process-group kill.
-  "plan-base-tree.ts": 1,
+  "plan-base-probe.ts": 1,
   // #1529 — the merge-time protected read fetches `<remote>/<branch>` and
   // `<remote>/<mainline>` before it trusts a diff, and the guard's own fetch now
   // lives in merge-guard-reads-git.ts (split from merge-guard.ts for the
