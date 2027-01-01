@@ -325,7 +325,10 @@ export function createDispatchSegments(retainAssistantText = false): DispatchSeg
         if (retainAssistantText) {
           let identity: string | undefined;
           try {
-            identity = JSON.stringify(event.message);
+            // Usage is telemetry, not message identity: Pi can replay the same turn with new usage.
+            const identityMessage = { ...event.message };
+            identityMessage.usage = undefined;
+            identity = JSON.stringify(identityMessage);
           } catch {
             // A malformed direct caller event still contributes its text; a JSON stream cannot.
           }
