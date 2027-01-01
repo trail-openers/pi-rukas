@@ -84,6 +84,7 @@ import {
   READINESS_NOTE_MAX_RULES,
   READINESS_RULE_MAX_CHARS,
   draftedPiLabelGrowth,
+  hasClippableFence,
   mergeReservationBullets,
   reservationForSpec,
 } from "./plan-pi-spec-reservation.ts";
@@ -436,9 +437,9 @@ export function piSpecReservation(
   if (type === "epic" || type === "spike") return 0;
   const visible = criteriaBullets(body);
   // Compaction can remove a closing fence and expose bullets hidden from this
-  // render's fence-aware reader. Include the fence-blind reading only when a
-  // fence is present; ordinary drafts keep the cheap actual-criteria path.
-  const fenced = /^(?: {0,3})(?:`{3,}|~{3,})/m.test(body);
+  // render's fence-aware reader. Operator prior-context text is never clipped,
+  // so its fences do not make the reservation fence-blind.
+  const fenced = hasClippableFence(body);
   const bodyBullets = fenced
     ? mergeReservationBullets(visible, criteriaBulletsForReservation(body))
     : visible;

@@ -121,8 +121,9 @@ function originalRefWidth(original: PiSpec["original"] | undefined): number {
 /**
  * Upper-bound the rendered section for a mapped spec without rendering it.
  * The widest twelve possible texts are reserved so a later budget render cannot
- * introduce a wider bullet into the block. The readiness note is paid for when
- * the possible original set is large enough to make the spec size L.
+ * introduce a wider bullet into the block. One further worst-case criterion
+ * covers a small corrective writeback; the readiness note is paid for when the
+ * possible original set is large enough to make the spec size L.
  */
 export function reservationForSpec(
   spec: PiSpec,
@@ -130,8 +131,15 @@ export function reservationForSpec(
   criterionTexts: readonly string[],
   problemWidth = spec.problem.length,
 ): number {
-  const note = sizeOf(criterionTexts.length) === "L" ? READINESS_NOTE_MAX_CHARS : 1;
-  const widths = criterionTexts
+  // A corrective gate re-draft can append criteria after the fitter computed
+  // this hold-back. Pay for one worst-case criterion so a small writeback keeps
+  // its block; the placer still fails closed for a larger writeback.
+  const reservationTexts =
+    criterionTexts.length === 0
+      ? criterionTexts
+      : [...criterionTexts, "\\".repeat(CRITERION_MAX_CHARS)];
+  const note = sizeOf(reservationTexts.length) === "L" ? READINESS_NOTE_MAX_CHARS : 1;
+  const widths = reservationTexts
     .map((text) => CRITERION_JSON_OVERHEAD + JSON_ESCAPE_FACTOR * text.length)
     .sort((a, b) => b - a)
     .slice(0, PI_SPEC_MAX_CRITERIA);
@@ -165,6 +173,32 @@ export function draftedPiLabelGrowth(body: string): number {
     }
   }
   return broadLabelGrowth(body) + narrow;
+}
+
+/**
+ * Whether a fence can be changed by a render-budget pass. Prior-context
+ * inventory is operator text and is never clipped, so a fence there cannot
+ * expose a different set of criteria during compaction. Fences in the other
+ * sections can be clipped, and the fence-blind reading stays conservative.
+ */
+export function hasClippableFence(body: string): boolean {
+  const fenceOpen = /^(?: {0,3})(?:`{3,}|~{3,})/;
+  const lines = body.split(/\r?\n/);
+  const priorStart = lines.findIndex((line) => line === "## Prior context inventory");
+  const technicalStart =
+    priorStart < 0
+      ? -1
+      : lines.findIndex((line, index) => index > priorStart && line === "## Technical context");
+  const nextSection =
+    priorStart < 0
+      ? -1
+      : lines.findIndex((line, index) => index > priorStart && line.startsWith("## "));
+  const priorEnd =
+    technicalStart >= 0 ? technicalStart : nextSection >= 0 ? nextSection : lines.length;
+  return lines.some(
+    (line, index) =>
+      fenceOpen.test(line) && (priorStart < 0 || index < priorStart || index >= priorEnd),
+  );
 }
 
 /** Merge two readings, optionally adding independent occurrences. */

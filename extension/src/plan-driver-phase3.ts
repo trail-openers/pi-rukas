@@ -19,6 +19,7 @@ import { draftSpec, itemsByKind } from "./plan-draft.ts";
 import { haltResult } from "./plan-driver-halt.ts";
 import { type PlanOriginal, originalReservation } from "./plan-original.ts";
 import { criteriaBulletsFromItem } from "./plan-pi-spec-descriptor.ts";
+import { hasClippableFence } from "./plan-pi-spec-reservation.ts";
 import { type PiSpecDraft, piSpecReservation } from "./plan-pi-spec.ts";
 import { type PlanProvenance, provenanceReservation } from "./plan-provenance.ts";
 import { type PlanTemplate, templateReservation } from "./plan-template.ts";
@@ -199,7 +200,7 @@ export function phase3Draft(args: Phase3Args): Phase3Outcome {
   const stage0 = RENDER_BUDGETS[0] as RenderBudget;
   const first = render(stage0);
   const survivors = reservationFindings(args);
-  const fenced = /^(?: {0,3})(?:`{3,}|~{3,})/m.test(first.body);
+  const fenced = hasClippableFence(first.body);
   // Each budget has its own clip and item cap. Take the wider hold-back before
   // entering the fitter's stage loop; no additional draftSpec call is needed.
   const reservation = Math.max(
