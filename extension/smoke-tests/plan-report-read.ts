@@ -89,6 +89,8 @@ export function parseReportDetails(
   if (/FILED FROM REVIEWED DRY RUN/.test(report)) details.filedFromDryRun = { ageMs: 0 };
   if (/THE REVIEWED SPEC CHANGED/.test(report))
     details.reviewedSpecChanged = { reason: "rendered" };
+  if (/PLAN NOT FILED — the plan base did not resolve/.test(head))
+    details.baseResolutionFailed = { reason: "rendered" };
   const halt = report.match(/NOT FILEABLE AS-IS \(([^)]+)\)/);
   if (halt) {
     const detail = report.match(/=== FILING STATUS ===\n([\s\S]*?)(?:\n\n|$)/)?.[1];

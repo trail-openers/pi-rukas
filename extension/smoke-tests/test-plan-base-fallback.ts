@@ -102,7 +102,8 @@ try {
   {
     const r = await run(clean, false);
     assert(
-      (r.baseFallback ?? "").includes("origin/HEAD is not set"),
+      (r.baseFallback ?? "").includes("could not resolve origin/<default>") &&
+        (r.baseFallback ?? "").includes("symbolic-ref"),
       "no origin/HEAD: the run records the base fallback",
     );
     assert(r.filed === true, "a fallback run still files");

@@ -73,6 +73,7 @@ export interface PlanResultFields {
   investigationReused?: { ageMs: number };
   filedFromDryRun?: { ageMs: number };
   reviewedSpecChanged?: { reason: string };
+  baseResolutionFailed?: { reason: string };
   /** #1854: the repository the run filed (or would have filed) into. */
   targetRepository?: string;
 }
@@ -123,6 +124,7 @@ export function buildPlanResult(f: PlanResultFields): PlanResult {
     investigationReused: f.investigationReused,
     filedFromDryRun: f.filedFromDryRun,
     reviewedSpecChanged: f.reviewedSpecChanged,
+    baseResolutionFailed: f.baseResolutionFailed,
     // #1854: forwarded by name, like every other field — a builder that omits it
     // reports a run with no destination rather than guessing one.
     targetRepository: f.targetRepository,
@@ -171,6 +173,26 @@ export function haltResult(args: {
     failedAngles: args.failedAngles,
     timings: args.timings,
     childDurations: args.childDurations,
+  });
+}
+
+/** Stop a digest confirm before drafting when its origin base is unavailable. */
+export function unresolvedPlanBaseHalt(args: {
+  type: PlanType;
+  title: string;
+  reason: string;
+  timings: PlanPhaseTiming[];
+  targetRepository?: string;
+}): PlanResult {
+  return buildPlanResult({
+    type: args.type,
+    title: args.title,
+    spec: "(spec not drafted — the plan base did not resolve)",
+    gaps: [],
+    priorContext: [],
+    timings: args.timings,
+    baseResolutionFailed: { reason: args.reason },
+    ...(args.targetRepository ? { targetRepository: args.targetRepository } : {}),
   });
 }
 

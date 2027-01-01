@@ -10,40 +10,38 @@
  * clears registrations whose directory has already gone. Every failure fails
  * open to the local checkout, and the run records WHY in `baseFallback`
  * (disclosed on the result), so a /plan run is never lost to git plumbing.
+ * With the base probe on, name resolution tries symbolic-ref, rev-parse, then
+ * the shared mainline resolver; failed probes retain bounded command evidence.
  */
-import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { promisify } from "node:util";
-import { execp } from "./exec.ts";
+import { planBaseProbeEnabled } from "./plan-base-probe-switch.ts";
+import {
+  checkBranchName,
+  failureDetail,
+  fetchBase,
+  firstLine,
+  gitOutput,
+  resolvePlanBaseBranch,
+  stderrOf,
+} from "./plan-base-probe.ts";
 import { trace } from "./trace.ts";
-import { runNetGit } from "./work-driver-net-git.ts";
 
-const execFileP = promisify(execFile);
+export {
+  branchNameNotUsable,
+  candidateName,
+  checkBranchName,
+  describeGitProbe,
+  fetchBase,
+  failureDetail,
+  gitOutput,
+  resolvePlanBaseBranch,
+  runGitProbe,
+} from "./plan-base-probe.ts";
+export type { GitProbeResult, PlanBaseBranch } from "./plan-base-probe.ts";
 
-const git = async (cwd: string, args: string[], timeout = 60_000): Promise<string> => {
-  const { stdout } = await execFileP("git", ["-C", cwd, ...args], { timeout });
-  return stdout.trim();
-};
-
-/** git's stderr when the process left some, else the error's message. */
-function stderrOf(err: unknown): string {
-  if (typeof err === "object" && err !== null && "stderr" in err) {
-    if (typeof err.stderr === "string" && err.stderr.trim()) return err.stderr;
-  }
-  return err instanceof Error ? err.message : String(err);
-}
-
-/** The first non-empty line of git's stderr: the reason, not the "Command failed" header. */
-function firstLine(err: unknown): string {
-  return (
-    stderrOf(err)
-      .split("\n")
-      .map((l) => l.trim())
-      .find((l) => l.length > 0) ?? "unknown error"
-  );
-}
+const git = gitOutput;
 
 /**
  * git's ref-not-found exit for `symbolic-ref`: 128 with "is not a symbolic ref"
@@ -70,16 +68,25 @@ export interface PlanBase {
   baseSha?: string;
   /** Why the run reads the local checkout after a failed fetch or base tree (disclosed). */
   baseFallback?: string;
+  /** True only when no origin base could be resolved; later tree failures use the local checkout. */
+  baseResolutionFailed?: boolean;
   /** Remove this run's base tree. Never throws. */
   release(): Promise<void>;
 }
 
-/**
- * Why a default-branch name may not reach git, or undefined when it may. git
- * exiting non-zero is a rejection of the name; any other failure (a spawn error,
- * a timeout) is a failed check, reported as such rather than as a bad name.
- */
+/** Why a default-branch name may not reach git, or undefined when it may. */
 export async function branchNameProblem(
+  repoRoot: string,
+  name: string,
+): Promise<string | undefined> {
+  if (planBaseProbeEnabled()) {
+    return checkBranchName(repoRoot, name, false);
+  }
+  return legacyBranchNameProblem(repoRoot, name);
+}
+
+/** The pre-probe behaviour, retained for PI_ENSEMBLE_PLAN_BASE_PROBE=0. */
+async function legacyBranchNameProblem(
   repoRoot: string,
   name: string,
 ): Promise<string | undefined> {
@@ -136,59 +143,51 @@ export async function withPlanBase<T>(
  * so a name cannot be read as an option.
  */
 export async function openPlanBase(repoRoot: string): Promise<PlanBase> {
-  const local = (baseFallback?: string): PlanBase => ({
+  const local = (baseFallback?: string, baseResolutionFailed = false): PlanBase => ({
     readRoot: repoRoot,
     ...(baseFallback ? { baseFallback } : {}),
+    ...(baseResolutionFailed ? { baseResolutionFailed } : {}),
     release: async () => undefined,
   });
   // PI_ENSEMBLE_PLAN_CACHE=0 (verify-loop): no origin lookup, no fetch, no tree.
   if (process.env.PI_ENSEMBLE_PLAN_CACHE === "0") return local();
 
-  let branch: string;
-  try {
-    const ref = await git(
-      repoRoot,
-      ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
-      10_000,
-    );
-    branch = ref.replace(/^origin\//, "");
-  } catch (err) {
-    const reason = refNotFound(err)
-      ? "origin/HEAD is not set; investigators read the local checkout"
-      : `could not read origin/HEAD: ${firstLine(err)}`;
-    trace(`plan-base-tree: ${reason} — reading the checkout`);
-    return local(reason);
-  }
-  const problem = await branchNameProblem(repoRoot, branch);
-  if (problem) {
-    trace(`plan-base-tree: ${problem} — reading the checkout`);
-    return local(problem);
-  }
-
-  try {
-    // Keep this fetch's existing 120 s bound; runNetGit's default is 300 s.
-    await runNetGit(execp, "git", {
-      cwd: repoRoot,
-      argv: ["fetch", "--quiet", "origin", "--end-of-options", branch],
-      timeoutMs: 120_000,
-    });
-  } catch (err) {
-    const reason = `fetch origin ${branch} failed (${firstLine(err)})`;
-    trace(`plan-base-tree: ${reason} — reading the checkout`);
-    return local(reason);
-  }
-
   let sha: string;
-  try {
-    sha = await git(
-      repoRoot,
-      ["rev-parse", "--verify", `refs/remotes/origin/${branch}^{commit}`],
-      10_000,
-    );
-  } catch (err) {
-    const reason = `origin/${branch} does not resolve after the fetch (${firstLine(err)})`;
-    trace(`plan-base-tree: ${reason} — reading the checkout`);
-    return local(reason);
+  if (planBaseProbeEnabled()) {
+    const resolved = await resolvePlanBaseBranch(repoRoot);
+    if (!resolved.branch || !resolved.sha) {
+      const reason = resolved.fallback ?? "could not resolve origin/<default>";
+      trace(`plan-base-tree: ${reason} — reading the checkout`);
+      return local(reason, true);
+    }
+    sha = resolved.sha;
+  } else {
+    let branch: string;
+    try {
+      const ref = await git(
+        repoRoot,
+        ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
+        10_000,
+      );
+      branch = ref.replace(/^origin\//, "");
+    } catch (err) {
+      const reason = refNotFound(err)
+        ? "origin/HEAD is not set; investigators read the local checkout"
+        : `could not read origin/HEAD: ${firstLine(err)}`;
+      trace(`plan-base-tree: ${reason} — reading the checkout`);
+      return local(reason);
+    }
+    const problem = await branchNameProblem(repoRoot, branch);
+    if (problem) {
+      trace(`plan-base-tree: ${problem} — reading the checkout`);
+      return local(problem);
+    }
+    const fetched = await fetchBase(repoRoot, branch);
+    if (fetched.reason !== undefined) {
+      trace(`plan-base-tree: ${fetched.reason} — reading the checkout`);
+      return local(fetched.reason);
+    }
+    sha = fetched.sha ?? "";
   }
 
   let dir = "";
@@ -207,7 +206,7 @@ export async function openPlanBase(repoRoot: string): Promise<PlanBase> {
     await git(repoRoot, ["worktree", "add", "--detach", dir, sha], 120_000);
   } catch (err) {
     if (dir) await removeBaseTree(repoRoot, dir);
-    const reason = `base tree at ${sha.slice(0, 12)} could not be created (${firstLine(err)})`;
+    const reason = `base tree at ${sha.slice(0, 12)} could not be created (${failureDetail(err)})`;
     trace(`plan-base-tree: ${reason} — reading the checkout`);
     return local(reason);
   }
