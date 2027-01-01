@@ -1,4 +1,6 @@
 /** The public spawn chain: reviewer tree, process caps, host slots and operator guards. */
+import type { ChildProcess } from "node:child_process";
+import fs from "node:fs/promises";
 import { dispatchCauseDetail, withDispatchSpawnCause } from "./dispatch-empty-cause.ts";
 import { withHostSpawnSlot } from "./host-spawn-slots.ts";
 import type { SpawnOptions } from "./pi-event-shapes.ts";
@@ -13,19 +15,40 @@ export type SpawnInner = (
   onChildStarted: () => void,
 ) => Promise<DispatchResult>;
 
+/** Node can return a pid-less ChildProcess and report ENOENT asynchronously. */
+export async function refuseMissingPid(
+  child: ChildProcess,
+  tmpDir: string,
+  broker: { stop(): void } | undefined,
+  permissions: { stopForgeBroker(): void },
+): Promise<never> {
+  // Attach the listener before the first await so the asynchronous spawn error
+  // cannot become an uncaught exception. No process was started.
+  child.on("error", () => undefined);
+  await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => undefined);
+  try {
+    broker?.stop();
+  } catch {
+    // Cleanup is best-effort, as it is on the normal exit path.
+  }
+  try {
+    permissions.stopForgeBroker();
+  } catch {
+    // Cleanup is best-effort, as it is on the normal exit path.
+  }
+  throw new Error("spawn returned without a pid");
+}
+
 /** Run the single spawn chain and attach a cause only when no child was started. */
 export function spawnSpecialistEntry(
   spec: DispatchSpec,
   opts: SpawnOptions,
   inner: SpawnInner,
 ): Promise<DispatchResult> {
-  return withDispatchSpawnCause(
-    spec.role,
-    (onChildStarted) =>
-      runWithReviewerTree(spec, (s) =>
-        withSpawnSlot(() => withHostSpawnSlot(() => inner(s, opts, onChildStarted), opts.signal)),
-      ),
-    { rethrowWithoutInjection: opts.spawnFn === undefined },
+  return withDispatchSpawnCause(spec.role, (onChildStarted) =>
+    runWithReviewerTree(spec, (s) =>
+      withSpawnSlot(() => withHostSpawnSlot(() => inner(s, opts, onChildStarted), opts.signal)),
+    ),
   );
 }
 

@@ -216,7 +216,11 @@ export function startJob(pi: DispatchHost, input: StartJobInput): StartJobHandle
           // any error stop → failed, ok → finished). Deliberately coarser than
           // the lifecycle's five-way classification: the header only needs the
           // three operator-visible states.
-          const status = result.killCause ? "killed" : result.errorStop ? "failed" : "finished";
+          const status = result.killCause
+            ? "killed"
+            : !result.ok || result.errorStop
+              ? "failed"
+              : "finished";
           const emptyCause = classifyDispatchEmptyCause(result);
           const emptyCauseDetail = dispatchCauseDetail(result);
           live.markSettled(jobId, status);
@@ -379,15 +383,18 @@ export function startJob(pi: DispatchHost, input: StartJobInput): StartJobHandle
           // #916 — settle outcome for the live view (rejection = failed).
           live.markSettled(jobId, "failed");
           if (!input.skipDeck) dispatchDeck.clearEntry(jobId);
-          const failure = dispatchResultFromError(input.label, err, Date.now() - state.startedAt);
+          const failure =
+            input.reportKind === "driver"
+              ? undefined
+              : dispatchResultFromError(input.label, err, Date.now() - state.startedAt);
           lifecycle.emitFailed(
             jobId,
             input.label,
             input.role,
             Date.now() - state.startedAt,
             undefined,
-            classifyDispatchEmptyCause(failure),
-            dispatchCauseDetail(failure),
+            failure === undefined ? undefined : classifyDispatchEmptyCause(failure),
+            failure === undefined ? undefined : dispatchCauseDetail(failure),
           );
           sessionAutosave.recordOutcome(false);
         } catch (settleErr) {
@@ -403,7 +410,7 @@ export function startJob(pi: DispatchHost, input: StartJobInput): StartJobHandle
           deliverOrStandIn(
             pi,
             `async job ${jobId}`,
-            () => formatFailReport(jobId, input.label, err),
+            () => formatFailReport(jobId, input.label, err, input.reportKind !== "driver"),
             (e) => jobStandIn(jobId, input.label, e),
           );
         }

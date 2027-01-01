@@ -464,9 +464,14 @@ export function driverReportStandIn(
   );
 }
 
-export function formatFailReport(jobId: string, label: string, err: Error): string {
-  const empty = dispatchResultFromError(label, err);
-  const cause = empty.cause === undefined ? undefined : formatDispatchCause(empty.cause);
+export function formatFailReport(
+  jobId: string,
+  label: string,
+  err: Error,
+  classifyCause = true,
+): string {
+  const empty = classifyCause ? dispatchResultFromError(label, err) : undefined;
+  const cause = empty?.cause === undefined ? undefined : formatDispatchCause(empty.cause);
   const tail = (err.message ?? "").slice(-200) || cause || "no error detail was captured";
   const report = [
     `[ensemble:async] Subagent \`${label}\` (job ${jobId}) FAILED before producing output${cause ? ` (${cause})` : ""}`,

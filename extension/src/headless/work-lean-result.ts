@@ -207,7 +207,6 @@ function leanFailure(run: LeanRun): ResultFailure | undefined {
   const empty = newestEmptyDispatchCause(steps);
   if (empty !== undefined) {
     const causeText = formatEmptyDispatchCause(empty);
-    failure.cause = empty.cause;
     failure.dispatchCause = empty.cause;
     failure.dispatchCauseDetail = empty.detail;
     failure.errorTail = [failure.errorTail, causeText]

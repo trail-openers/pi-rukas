@@ -1,3 +1,4 @@
+import { DISPATCH_EMPTY_CAUSE } from "../src/dispatch-empty-cause.ts";
 import { adversarialChildBoundMs } from "../src/review-bounds.ts";
 import {
   type ProofRow,
@@ -124,6 +125,13 @@ async function reasked(first: string, answer: string) {
       /the reviewer's reply was unreadable/.test(reason) &&
       /re-ask.*spawn-failed/.test(reason),
     `(R3) a failed re-ask stays incomplete, naming both reasons (${reason})`,
+  );
+  const rows = r.outcome?.dispatches ?? [];
+  assert(
+    rows.length === 2 &&
+      rows[1]?.started === false &&
+      rows[1]?.cause === DISPATCH_EMPTY_CAUSE.SPAWN_REFUSED,
+    `(R3) an unspawned re-ask records its no-child cause (${JSON.stringify(rows)})`,
   );
 }
 

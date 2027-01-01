@@ -171,19 +171,23 @@ export async function askReviewerOnce(
       ...(opts.workCycleTrust === undefined ? {} : { workCycleTrust: opts.workCycleTrust }),
     });
   } catch (err) {
-    return {
-      ran: false,
-      ok: false,
-      why: `the child threw: ${(err as Error)?.message ?? String(err)}`,
-    };
+    const message = (err as Error)?.message ?? String(err);
+    opts.rows.push(
+      continuationRow(
+        { ok: false, reason: "spawn-failed", stderrTail: message },
+        opts.role,
+        undefined,
+      ),
+    );
+    return { ran: false, ok: false, why: `the child threw: ${message}` };
   }
-  if (!outcome.ok && UNSPAWNED.has(outcome.reason))
-    return { ran: false, ok: false, why: `the child failed (${outcome.reason})` };
-  // A child ran, so it is billed once; a failed one reports no `ms`, so the seam's elapsed stands in.
+  // A failed continuation still owns a row, including when it spawned nothing.
   const elapsed = Date.now() - started;
   opts.rows.push(
     continuationRow(outcome.ok ? outcome : { ...outcome, ms: elapsed }, opts.role, undefined),
   );
+  if (!outcome.ok && UNSPAWNED.has(outcome.reason))
+    return { ran: false, ok: false, why: `the child failed (${outcome.reason})` };
   if (outcome.ok) return { ran: true, ok: true, text: outcome.text };
   // The bound ended it: the step budget names a minutes breach exactly as for the reviewer's kill.
   const fired =

@@ -86,7 +86,7 @@ export interface ResultFailure {
   /** The failed dispatch's role, or the role a guard cap names. */
   role?: string;
   /** The failed dispatch's root cause, as the driver's retry router classified it. */
-  cause?: DispatchFailureCause | DispatchEmptyCause;
+  cause?: DispatchFailureCause;
   /** The lean dispatch's closed-set empty-output cause, when one was recorded. */
   dispatchCause?: DispatchEmptyCause;
   dispatchCauseDetail?: string;

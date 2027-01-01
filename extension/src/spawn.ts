@@ -40,7 +40,7 @@ import { buildSpawnChildEnv } from "./spawn-child-env.ts";
 import { installExitKillSeam, settleChildExit, startExitWait } from "./spawn-exit-await-session.ts";
 import { parentEndStdin } from "./spawn-stdin-close.ts";
 
-import { emitNoChildProgress, spawnSpecialistEntry } from "./spawn-entry.ts";
+import { emitNoChildProgress, refuseMissingPid, spawnSpecialistEntry } from "./spawn-entry.ts";
 import { discoverPackageExtensions, extensionForwardArgs } from "./spawn-extension-forward.ts";
 import { createInactivityPoll, stallLever } from "./spawn-inactivity-poll.ts";
 import { InFlightTools, attachStdoutLinePump, createStdoutLineHandler } from "./spawn-inflight.ts";
@@ -178,7 +178,7 @@ async function spawnSpecialistInner(
     // when the caller asks (spawn-kill.ts); normal exit still closes stdin.
     ...groupSpawnOpts(leadsGroup),
   });
-  if (child.pid === undefined) throw new Error("spawn returned without a pid");
+  if (child.pid === undefined) await refuseMissingPid(child, tmpDir, broker, permissions);
   onChildStarted();
   registerChild(child, leadsGroup);
   // #1863 — the kill SEAM goes in HERE, before any supervisor is armed below.

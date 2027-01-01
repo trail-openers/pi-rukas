@@ -144,7 +144,7 @@ export function makeNoChildResult(
   reason: DispatchNoChildReason,
   detail = "",
   ms = 0,
-): DispatchResult {
+): DispatchResult & { cause: DispatchEmptyCause; causeReason: DispatchNoChildReason } {
   const causeDetail = normalizeDispatchCauseDetail(detail);
   return {
     role,
@@ -223,15 +223,10 @@ export function dispatchResultFromError(role: string, error: unknown, ms = 0): D
   };
 }
 
-/**
- * Run one spawn chain, turning pre-pid throws into a no-child result. The
- * explicit rethrow arm preserves the legacy direct-spawn rejection contract;
- * injected process seams use the result cause instead.
- */
+/** Run one spawn chain, turning pre-pid throws into a caused no-child result. */
 export async function withDispatchSpawnCause(
   role: string,
   work: (onChildStarted: () => void) => Promise<DispatchResult>,
-  opts: { rethrowWithoutInjection?: boolean } = {},
 ): Promise<DispatchResult> {
   const startedAt = Date.now();
   let childStarted = false;
@@ -240,10 +235,7 @@ export async function withDispatchSpawnCause(
       childStarted = true;
     });
   } catch (error) {
-    if (!childStarted && opts.rethrowWithoutInjection !== true) {
-      return noChildResultFromError(role, error, Date.now() - startedAt);
-    }
-    if (!childStarted && opts.rethrowWithoutInjection === true) throw error;
+    if (!childStarted) return noChildResultFromError(role, error, Date.now() - startedAt);
     const object = errorObject(error);
     if (object !== undefined) startedSpawnErrors.add(object);
     throw error;
@@ -278,17 +270,18 @@ function inferStarted(result: DispatchResult): boolean {
   // A terminal record is already process evidence. For older callers which
   // predate `started`, a real process status (or a recorded kill/signal) is
   // also evidence once the dispatch is not in the field run's fast-empty
-  // window. A recorded non-abort kill is itself evidence that a child existed.
+  // window. A recorded non-abort kill is evidence only after that window.
   // A duration or `ok` alone never proves that a child exists.
   const terminal = normaliseTerminal(result.terminal);
   if (terminal?.kind === "status" || terminal?.kind === "signal") return true;
-  if (result.killCause !== undefined && result.killCause !== "abort") return true;
+  // Duration and a kill label are not pid evidence. Only an explicit spawn
+  // record (started/terminal above) can make a fast empty result a real child.
   if (result.ms < LEGACY_PROCESS_MS) return false;
+  if (result.killCause !== undefined && result.killCause !== "abort") return true;
   return (
     isRealExitCode(result.exitCode) ||
-    result.signalCode !== undefined ||
-    result.signal !== undefined ||
-    (result.killCause !== undefined && result.killCause !== "abort")
+    (typeof result.signalCode === "string" && result.signalCode !== "") ||
+    (typeof result.signal === "string" && result.signal !== "")
   );
 }
 
@@ -401,8 +394,10 @@ export function formatDispatchCause(cause: DispatchEmptyCause, detail?: string):
     return `no child started (${REASON_WORDS[reason]})${suffix}`;
   }
   switch (cause) {
-    case DISPATCH_EMPTY_CAUSE.CHILD_EXITED:
-      return "child exited with a non-zero status and printed nothing";
+    case DISPATCH_EMPTY_CAUSE.CHILD_EXITED: {
+      const status = detailText ? ` (${detailText.slice(0, 200)})` : "";
+      return `child exited with a non-zero status${status} and printed nothing`;
+    }
     case DISPATCH_EMPTY_CAUSE.CHILD_SIGNALLED:
       return `child was killed by an outside signal${detailText ? ` (${detailText.slice(0, 200)})` : ""} and printed nothing`;
     case DISPATCH_EMPTY_CAUSE.CHILD_KILLED:

@@ -15,7 +15,7 @@
  * rather than two independently-written renderers.
  */
 
-import { formatDispatchCause } from "./dispatch-empty-cause.ts";
+import { DISPATCH_EMPTY_CAUSE, formatDispatchCause } from "./dispatch-empty-cause.ts";
 import type { LifecycleDetails } from "./lifecycle-events.ts";
 import { formatTokens } from "./progress.ts";
 
@@ -56,11 +56,15 @@ export function formatLine(d: LifecycleDetails): string {
     }
     case "failed": {
       const elapsed = d.elapsedMs != null ? ` · ${fmtElapsed(d.elapsedMs)}` : "";
-      const exit = d.cause === undefined && d.exitCode != null ? ` · exit ${d.exitCode}` : "";
+      const exit = d.exitCode != null ? ` · exit ${d.exitCode}` : "";
+      const causeDetail =
+        d.cause === DISPATCH_EMPTY_CAUSE.CHILD_EXITED && d.exitCode != null
+          ? undefined
+          : d.causeDetail;
       const cause =
         d.cause === undefined
           ? ""
-          : ` · ${formatDispatchCause(d.cause, d.causeDetail)}${d.previousCause === undefined ? "" : `; first dispatch: ${formatDispatchCause(d.previousCause)}`}`;
+          : ` · ${formatDispatchCause(d.cause, causeDetail)}${d.previousCause === undefined ? "" : `; first dispatch: ${formatDispatchCause(d.previousCause)}`}`;
       return `▸ ensemble: ✗ ${d.label} failed${elapsed}${exit}${cause} — see report`;
     }
     case "errored": {

@@ -27,7 +27,9 @@ export function formatDriverReport(
   result?: DispatchResult,
 ): string {
   const cause = result === undefined ? undefined : dispatchCauseText(result);
-  const head = `[ensemble:async] ${label} \`${subject}\` (job ${jobId}) ${cause === undefined ? "complete" : `failed (${cause})`}`;
+  const failed = result !== undefined && !result.ok;
+  const outcome = failed ? `failed${cause === undefined ? "" : ` (${cause})`}` : "complete";
+  const head = `[ensemble:async] ${label} \`${subject}\` (job ${jobId}) ${outcome}`;
   const body =
     result === undefined
       ? text?.trim() || "(no output)"

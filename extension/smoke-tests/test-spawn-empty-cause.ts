@@ -1,15 +1,19 @@
 #!/usr/bin/env bun
+import type { spawn as NodeSpawn } from "node:child_process";
 import {
   describeOutcome,
   formatBatchReport,
   formatDriverReport,
   formatSingleReport,
 } from "../src/async-jobs-report.ts";
+import { startJob } from "../src/async-jobs.ts";
+import { formatRow } from "../src/dispatch-deck-rows.ts";
 /** Offline matrix for dispatches that produce no output. */
 import {
   DISPATCH_EMPTY_CAUSE,
   DISPATCH_NO_CHILD_REASONS,
   classifyDispatchEmptyCause,
+  dispatchCauseDetail,
   dispatchCauseText,
   dispatchResultFromError,
   finalizeDispatchResult,
@@ -18,17 +22,16 @@ import {
   terminalFromExit,
   withDispatchSpawnCause,
 } from "../src/dispatch-empty-cause.ts";
-import { formatRow } from "../src/dispatch-deck-rows.ts";
 import { withProviderBackoff } from "../src/dispatch-retry.ts";
 import { leanIssueResult } from "../src/headless/work-lean-result.ts";
 import { neededFromLog } from "../src/lean/handback.ts";
 import { dispatchesProblem } from "../src/lean/state-dispatches.ts";
+import type { LeanRun } from "../src/lean/state.ts";
 import { dispatchUsageRow } from "../src/lean/step-budget.ts";
 import { formatLine } from "../src/lifecycle-scrollback.ts";
 import { emptyRunningState } from "../src/progress.ts";
 import { collapseEvents } from "../src/spawn-collapse-events.ts";
 import { spawnSpecialist } from "../src/spawn.ts";
-import type { LeanRun } from "../src/lean/state.ts";
 import type { DispatchResult } from "../src/types.ts";
 import { withEnv } from "./lib/env-scope.ts";
 
@@ -128,9 +131,18 @@ assert(
   driverReport.includes("no child started") && !driverReport.includes("exit -2"),
   "the driver report names the no-child cause instead of an invented status",
 );
+const silentSuccess = finalizeDispatchResult(
+  result({ ok: true, started: true, terminal: terminalFromExit(0, null), text: "(no output)" }),
+);
+const successfulDriverReport = formatDriverReport("job", "ops", "fallback", "", silentSuccess);
+assert(
+  !successfulDriverReport.includes("failed"),
+  "a successful silent driver is not labelled failed",
+);
 const batchReport = formatBatchReport({
   batchId: "batch",
   batchLabel: "fallback",
+  startedAt: 0,
   members: [{ jobId: "job", label: "ops", result: invented }],
 });
 assert(
@@ -144,7 +156,9 @@ assert(
 for (const exitCode of [0, 1, 137]) {
   const fast = finalizeDispatchResult(result({ exitCode, ms: 1 }));
   assert(
-    fast.started === false && fast.exitCode === null && fast.cause?.startsWith("no-child-started:") === true,
+    fast.started === false &&
+      fast.exitCode === null &&
+      fast.cause?.startsWith("no-child-started:") === true,
     `a fast result with status ${exitCode} and no pid is not treated as a child exit`,
   );
 }
@@ -154,6 +168,21 @@ assert(
   "the historical aborted reply keeps its kill cause but publishes no invented status",
 );
 
+const fastKilled = finalizeDispatchResult(result({ killCause: "child-bound", ms: 1 }));
+assert(
+  fastKilled.started === false && fastKilled.cause?.startsWith("no-child-started:") === true,
+  "a fast empty kill record without a pid is still no child started",
+);
+for (const ms of [50, 100]) {
+  const nullSignal = result({ ms });
+  nullSignal.signalCode = null as unknown as NodeJS.Signals;
+  const classified = finalizeDispatchResult(nullSignal);
+  assert(
+    classified.started === false && classified.cause?.startsWith("no-child-started:") === true,
+    `a null signal is not process evidence at ${ms}ms`,
+  );
+}
+
 const reattached = finalizeDispatchResult(
   result({
     cause: DISPATCH_EMPTY_CAUSE.REATTACHED_WITHOUT_REPLAY,
@@ -162,7 +191,10 @@ const reattached = finalizeDispatchResult(
     exitCode: 0,
   }),
 );
-assert(reattached.cause === DISPATCH_EMPTY_CAUSE.REATTACHED_WITHOUT_REPLAY, "re-attach without replay has its own cause");
+assert(
+  reattached.cause === DISPATCH_EMPTY_CAUSE.REATTACHED_WITHOUT_REPLAY,
+  "re-attach without replay has its own cause",
+);
 assert(reattached.exitCode === null, "re-attach does not invent a zero exit");
 
 const row = dispatchUsageRow(exited);
@@ -172,8 +204,14 @@ assert(
   "a failed lean row cannot silently lose its cause",
 );
 assert(dispatchesProblem([row]) === undefined, "a validated cause row loads");
-assert(dispatchesProblem([{ ...row, cause: "not-a-cause" }]) !== undefined, "an unknown cause is refused");
-assert(dispatchesProblem([{ ...row, causeDetail: "bad\nline" }]) !== undefined, "a multiline cause detail is refused");
+assert(
+  dispatchesProblem([{ ...row, cause: "not-a-cause" }]) !== undefined,
+  "an unknown cause is refused",
+);
+assert(
+  dispatchesProblem([{ ...row, causeDetail: "bad\nline" }]) !== undefined,
+  "a multiline cause detail is refused",
+);
 
 const handback = neededFromLog([
   {
@@ -194,6 +232,22 @@ const lifecycle = formatLine({
   cause: exited.cause,
 });
 assert(lifecycle.includes("child exited"), "the dispatch lifecycle line names the cause");
+assert(
+  formatDispatchCause(
+    exited.cause ?? DISPATCH_EMPTY_CAUSE.CHILD_EXITED,
+    dispatchCauseDetail(exited),
+  ).includes("exit 1"),
+  "the child-exited cause retains the real exit status",
+);
+const lifecycleWithExit = formatLine({
+  kind: "failed",
+  jobId: "job",
+  label: "ops",
+  elapsedMs: 1,
+  exitCode: 1,
+  cause: exited.cause,
+});
+assert(lifecycleWithExit.includes("exit 1"), "the lifecycle retains a real exit status");
 
 const deck = formatRow(
   {
@@ -214,17 +268,26 @@ const leanRun: LeanRun = {
   branch: "lean/issue-7",
   state: "handed-back",
   counters: { buildAttempts: 1, reviewDone: false, draft: false },
-  steps: [{
-    key: "7:direct:0",
-    state: "direct",
-    startedAt: 1,
-    endedAt: 2,
-    outcome: { kind: "error", message: "child failed", dispatches: [row] },
-  }],
+  steps: [
+    {
+      key: "7:direct:0",
+      state: "direct",
+      startedAt: 1,
+      endedAt: 2,
+      outcome: { kind: "error", message: "child failed", dispatches: [row] },
+    },
+  ],
 };
 const projected = leanIssueResult(leanRun, 10);
-assert(projected.failure?.dispatchCause === exited.cause, "the lean headless failure carries the cause");
-assert(projected.failure?.message.includes("child exited") === true, "the lean headless message names the cause");
+assert(
+  projected.failure?.dispatchCause === exited.cause,
+  "the lean headless failure carries the cause",
+);
+assert(projected.failure?.cause === undefined, "the lean headless retry taxonomy is unchanged");
+assert(
+  projected.failure?.message.includes("child exited") === true,
+  "the lean headless message names the cause",
+);
 
 await withEnv(
   { PI_ENSEMBLE_FORBID_LIVE_SPAWN: "1", PI_ENSEMBLE_ALLOW_LIVE_SPAWN: undefined },
@@ -239,8 +302,23 @@ await withEnv(
         },
       },
     );
-    assert(forbidden.cause === DISPATCH_EMPTY_CAUSE.LIVE_SPAWN_FORBIDDEN, "the live-spawn guard has its own cause");
+    assert(
+      forbidden.cause === DISPATCH_EMPTY_CAUSE.LIVE_SPAWN_FORBIDDEN,
+      "the live-spawn guard has its own cause",
+    );
     assert(!spawned, "the live-spawn-forbidden arm never reaches the process");
+    let production: DispatchResult | undefined;
+    let productionError: unknown;
+    try {
+      production = await spawnSpecialist({ role: "ops", prompt: "offline" });
+    } catch (error) {
+      productionError = error;
+    }
+    assert(
+      productionError === undefined &&
+        production?.cause === DISPATCH_EMPTY_CAUSE.LIVE_SPAWN_FORBIDDEN,
+      "the production no-injection path returns the live-spawn cause",
+    );
   },
 );
 
@@ -258,6 +336,25 @@ await withEnv(
     assert(thrown.started === false, "a fake spawn throw is classified as no child started");
     assert(thrown.exitCode === null, "a fake spawn throw has no invented exit status");
     assert(thrown.cause === DISPATCH_EMPTY_CAUSE.SPAWN_REFUSED, "the fake spawn refusal is named");
+    let errorHandler: ((error: Error) => void) | undefined;
+    const fakeChild = {
+      pid: undefined,
+      on(event: string, handler: (error: Error) => void) {
+        if (event === "error") errorHandler = handler;
+        return this;
+      },
+    };
+    const missingPid = await spawnSpecialist(
+      { role: "ops", prompt: "offline" },
+      { spawnFn: (() => fakeChild) as unknown as typeof NodeSpawn },
+    );
+    errorHandler?.(new Error("ENOENT"));
+    assert(
+      errorHandler !== undefined &&
+        missingPid.started === false &&
+        missingPid.cause === DISPATCH_EMPTY_CAUSE.SPAWN_REFUSED,
+      "a missing pid is handled as a refused spawn with an error listener",
+    );
   },
 );
 
@@ -279,7 +376,10 @@ try {
 }
 const postStart = dispatchResultFromError("ops", postStartError, 1);
 assert(postStart.started === true, "a post-pid failure is not misclassified as a refusal");
-assert(postStart.cause === DISPATCH_EMPTY_CAUSE.RAN_WITHOUT_OUTPUT, "a post-pid empty failure keeps a real-child cause");
+assert(
+  postStart.cause === DISPATCH_EMPTY_CAUSE.RAN_WITHOUT_OUTPUT,
+  "a post-pid empty failure keeps a real-child cause",
+);
 
 const first = makeNoChildResult("ops", "live-spawn-forbidden", "first", 1);
 first.errorStop = { reason: "error", message: "429 status code, requested 1s retry delay" };
@@ -290,11 +390,40 @@ const retried = await withProviderBackoff(
   { maxAttempts: 2, sleep: async () => {} },
 );
 assert(retried.cause === DISPATCH_EMPTY_CAUSE.SPAWN_REFUSED, "the fallback keeps its own cause");
-assert(retried.previousCause === DISPATCH_EMPTY_CAUSE.LIVE_SPAWN_FORBIDDEN, "the fallback retains the first cause");
 assert(
-  dispatchCauseText(retried)?.includes("first dispatch: no child started (live spawn forbidden)") === true,
+  retried.previousCause === DISPATCH_EMPTY_CAUSE.LIVE_SPAWN_FORBIDDEN,
+  "the fallback retains the first cause",
+);
+assert(
+  dispatchCauseText(retried)?.includes(
+    "first dispatch: no child started (live spawn forbidden)",
+  ) === true,
   "the fallback report names both its own cause and the first cause",
 );
+
+{
+  const reports: string[] = [];
+  const pi = {
+    sendUserMessage(text: string) {
+      reports.push(text);
+    },
+  } as unknown as Parameters<typeof startJob>[0];
+  const { completion } = startJob(pi, {
+    label: "plan",
+    role: "ops",
+    reportKind: "driver",
+    work: async () => {
+      throw new Error("git state failed");
+    },
+  });
+  await completion.catch(() => undefined);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert(reports.length === 1, "a rejected driver produces one report");
+  assert(
+    !reports[0]?.includes("no child started"),
+    "a generic driver pipeline error is not labelled as a spawn refusal",
+  );
+}
 
 console.log(`\nexit ${failures}`);
 process.exit(failures === 0 ? 0 : 1);
