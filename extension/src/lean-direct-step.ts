@@ -334,14 +334,14 @@ export async function runDirectAttempt(
     foldAt(headBefore, await changedSourceCount(exec, wt, headBefore, cfg.protectedPaths), true);
   const giveBack = async (): Promise<boolean> => {
     traceWarn("lean/direct: the finisher lost the first child's work — putting it back");
-    return restoreWork(exec, wt, ctx.issue, headBefore, ctx.run.branch);
+    return restoreWork(exec, wt, ctx.issue, headBefore, ctx.run.branch, true);
   };
   // A finisher cut inside a `git stash` leaves the base, with whatever its test run wrote. One that ended
   // by itself is taken at its word: it may have moved the change to other files.
   if (saved && cut) {
     const lost = await lostWork(exec, wt, ctx.issue, headBefore);
     if (killed()) return fell(DIRECT_FELL_KILLED);
-    if (lost) await giveBack();
+    if (lost && (await giveBack())) saved = false;
   }
   if (killed()) return fell(DIRECT_FELL_KILLED);
   let attempt = await foldAttempt();
