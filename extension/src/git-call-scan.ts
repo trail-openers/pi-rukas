@@ -1,7 +1,16 @@
-/** Scan shell commands for git invocations and the working directory each one runs in. */
+/** Scan shell commands for git invocations and the shell state that locates them. */
 
+import { type ScanState, UNKNOWN_CWD, advanceScanState, state } from "./git-call-scan-state.ts";
 import { commandEnvAssignments } from "./git-config-command-env.ts";
 import { envSplitStringCall } from "./git-config-env-split.ts";
+import {
+  type ShellEnvState,
+  applyShellEnvironment,
+  emptyShellEnv,
+  invalidateShellEnv,
+  markShellEnvUnknown,
+  shellEnvForCall,
+} from "./git-shell-env.ts";
 import { type FunctionLibrary, extractShellFunctions } from "./git-shell-functions.ts";
 import { decodedBodies, execBodies } from "./headless-driver-bodies.ts";
 import type { Lexed, Tok, Word } from "./write-fence-bash-lex.ts";
@@ -45,12 +54,13 @@ export interface GitCallFound {
   /** Shell `cd` words followed by each git `-C <dir>`, in application order. */
   chdir: Word[];
   /**
-   * Environment variables the command word itself assigned (`GIT_DIR=… git …`,
-   * and the `env GIT_DIR=… git …` spelling), read off the RAW words before the
-   * shared prefix strip took them — see `git-config-command-env.ts`. A repeated
-   * assignment keeps its last value, as the shell's does. Without these the
-   * resolver reads nothing, falls back to the call's own directory, and reports a
-   * write aimed at the checkout from a scratch directory as a scratch write.
+   * Environment variables visible to this invocation: command-word assignments
+   * (`GIT_DIR=… git …`, and the `env GIT_DIR=… git …` spelling), read off the RAW
+   * words before the shared prefix strip took them, plus exported shell state
+   * carried by the scanner. A repeated assignment keeps its last value, as the
+   * shell's does. Without these the resolver reads nothing, falls back to the
+   * call's own directory, and reports a write aimed at the checkout from a scratch
+   * directory as a scratch write.
    */
   env: Record<string, Word>;
   /** True when any word involved is a run-time expansion the caller cannot resolve. */
@@ -65,24 +75,6 @@ export interface GitCallScanContext {
   /** The operator introducing the command that contains a nested shell body. */
   preceding?: string;
 }
-
-interface ScanState {
-  cwd: Word[];
-  base: Word[];
-  pipelineBase: Word[];
-  pipeline: boolean;
-  cdSinceSeparator: boolean;
-}
-
-const UNKNOWN_CWD: Word = { text: "", dyn: true };
-const copy = (words: Word[]): Word[] => [...words];
-const state = (cwd: Word[]): ScanState => ({
-  cwd: copy(cwd),
-  base: copy(cwd),
-  pipelineBase: copy(cwd),
-  pipeline: false,
-  cdSinceSeparator: false,
-});
 
 /** Apply a shell `cd` to the lexical directory list used by targetDirectory. */
 function changeDirectory(words: Word[], cwd: Word[]): { cwd: Word[]; changed: boolean } {
@@ -205,10 +197,11 @@ function collect(
   words: Word[],
   out: GitCallFound[],
   cwd: Word[],
+  env: ShellEnvState,
   context: GitCallScanContext,
   functions: FunctionLibrary,
   active: Set<string>,
-): { cwd: Word[]; changed: boolean } {
+): { cwd: Word[]; changed: boolean; env?: ShellEnvState; envChanged?: boolean } {
   // The fail-closed rule for `env`'s split-string flag: an `env` call (`env`, `/usr/bin/env`,
   // `command env`, `\env` — whatever `stripPrefix` below walks past) carrying the flag in ANY
   // spelling is an unreadable git call, and so is one whose OPTION words hold a dynamic word
@@ -240,16 +233,34 @@ function collect(
     }
     const body = functions.get(head);
     if (body !== undefined) {
-      const functionState: { cwd: Word[]; changed: boolean } = { cwd: bodyCwd, changed: false };
+      const functionState: {
+        cwd: Word[];
+        changed: boolean;
+        env?: ShellEnvState;
+        envChanged?: boolean;
+      } = { cwd: bodyCwd, changed: false };
       out.push(
-        ...scanLexed(body, bodyCwd, nested, functions, new Set([...active, head]), functionState),
+        ...scanLexed(
+          body,
+          bodyCwd,
+          nested,
+          functions,
+          new Set([...active, head]),
+          functionState,
+          env,
+        ),
       );
-      return { cwd: functionState.cwd, changed: functionState.changed };
+      return {
+        cwd: functionState.cwd,
+        changed: functionState.changed,
+        env: functionState.env,
+        envChanged: functionState.envChanged,
+      };
     }
     return { cwd, changed: false };
   }
   if (head !== undefined && base(head) === "git") {
-    const invocation = gitInvocation(argv.slice(1), assigned);
+    const invocation = gitInvocation(argv.slice(1), { ...shellEnvForCall(env), ...assigned });
     invocation.chdir = [...bodyCwd, ...invocation.chdir];
     invocation.preceding = context.preceding ?? "start";
     out.push(invocation);
@@ -257,8 +268,17 @@ function collect(
   }
   if (argv.length === 0) return { cwd, changed: false };
   const texts = argv.map((w) => w.text);
+  let evalState:
+    | { cwd: Word[]; changed: boolean; env?: ShellEnvState; envChanged?: boolean }
+    | undefined;
   for (const body of decodedBodies([texts])) {
-    out.push(...scanCommand(body.body, bodyCwd, nested, functions, active));
+    if (base(body.head) === "eval") {
+      const stateOut = { cwd: bodyCwd, changed: false };
+      out.push(...scanCommand(body.body, bodyCwd, nested, functions, active, env, stateOut));
+      evalState = stateOut;
+    } else {
+      out.push(...scanCommand(body.body, bodyCwd, nested, functions, active, env));
+    }
   }
   for (const body of execBodies([texts])) {
     out.push(
@@ -268,8 +288,17 @@ function collect(
         nested,
         functions,
         active,
+        env,
       ),
     );
+  }
+  if (evalState !== undefined) {
+    return {
+      cwd: evalState.cwd,
+      changed: evalState.changed,
+      env: evalState.env,
+      envChanged: evalState.envChanged,
+    };
   }
   return { cwd, changed: false };
 }
@@ -300,7 +329,8 @@ function scanLexed(
   context: GitCallScanContext = {},
   inheritedFunctions: FunctionLibrary = new Map(),
   active: Set<string> = new Set(),
-  stateOut?: { cwd: Word[]; changed: boolean },
+  stateOut?: { cwd: Word[]; changed: boolean; env?: ShellEnvState; envChanged?: boolean },
+  inheritedEnv: ShellEnvState = emptyShellEnv(),
 ): GitCallFound[] {
   const extracted = extractShellFunctions(sourceLexed, inheritedFunctions);
   if (extracted.unreadable) {
@@ -314,49 +344,50 @@ function scanLexed(
   const functions = extracted.functions;
   const found: GitCallFound[] = [];
   let changed = false;
-  let current = state(inherited);
+  let environmentChanged = false;
+  let current = state(inherited, inheritedEnv);
   let preceding = context.preceding ?? "start";
   const scopes: ScanState[] = [];
 
   const applySeparator = (separator: string): void => {
-    if (separator === "(") {
-      scopes.push(current);
-      current = state(current.cwd);
-    } else if (separator === ")") {
-      const parent = scopes.pop();
-      current = parent ?? state([UNKNOWN_CWD]);
-    } else if (separator === "|" || separator === "|&" || separator === "&") {
-      if (!current.pipeline) current.pipelineBase = copy(current.base);
-      current.pipeline = true;
-      current.cwd = copy(current.pipelineBase);
-      current.cdSinceSeparator = false;
-    } else if (separator === "||") {
-      if (current.cdSinceSeparator) {
-        current.cwd = [UNKNOWN_CWD];
-        current.base = [UNKNOWN_CWD];
-      } else {
-        current.cwd = copy(current.base);
-        current.base = copy(current.base);
-      }
-      current.pipelineBase = copy(current.base);
-      current.pipeline = false;
-      current.cdSinceSeparator = false;
-    } else {
-      if (current.pipeline) current.cwd = copy(current.pipelineBase);
-      current.base = copy(current.cwd);
-      current.pipelineBase = copy(current.cwd);
-      current.pipeline = false;
-      current.cdSinceSeparator = false;
-    }
+    current = advanceScanState(current, separator, scopes);
     preceding = separator;
   };
 
+  let conditionalDepth = 0;
   const processCommand = (words: Word[]): void => {
-    const result = collect(words, found, current.cwd, { preceding }, functions, active);
+    const control = words[0]?.text;
+    if (["if", "while", "until", "for", "select", "case"].includes(control ?? "")) {
+      conditionalDepth++;
+    } else if (["fi", "done", "esac"].includes(control ?? "")) {
+      conditionalDepth = Math.max(0, conditionalDepth - 1);
+    }
+    const envNames = applyShellEnvironment(current.env, words);
+    if (envNames.length > 0) {
+      current.envChanged = true;
+      environmentChanged = true;
+      if (conditionalDepth > 0) markShellEnvUnknown(current.env, envNames);
+    }
+    const result = collect(
+      words,
+      found,
+      current.cwd,
+      current.env,
+      { preceding },
+      functions,
+      active,
+    );
     current.cwd = result.cwd;
+    if (result.env !== undefined) current.env = result.env;
+    if (result.envChanged === true) {
+      current.envChanged = true;
+      environmentChanged = true;
+      if (conditionalDepth > 0) invalidateShellEnv(current.env);
+    }
     if (result.changed) {
       current.cdSinceSeparator = true;
       changed = true;
+      if (conditionalDepth > 0) current.cwd = [UNKNOWN_CWD];
     }
   };
 
@@ -385,7 +416,7 @@ function scanLexed(
 
   for (let index = 0; index < lexed.toks.length; index++) {
     for (const body of events.get(index) ?? []) {
-      found.push(...scanCommand(body, current.cwd, { preceding }, functions, active));
+      found.push(...scanCommand(body, current.cwd, { preceding }, functions, active, current.env));
     }
     const token = lexed.toks[index];
     if (token === undefined) continue;
@@ -406,6 +437,8 @@ function scanLexed(
   if (stateOut !== undefined) {
     stateOut.cwd = current.cwd;
     stateOut.changed = changed;
+    stateOut.env = current.env;
+    stateOut.envChanged = environmentChanged;
   }
   return found;
 }
@@ -416,12 +449,14 @@ function scanCommand(
   context: GitCallScanContext,
   functions: FunctionLibrary,
   active: Set<string>,
+  inheritedEnv: ShellEnvState = emptyShellEnv(),
+  stateOut?: { cwd: Word[]; changed: boolean; env?: ShellEnvState; envChanged?: boolean },
 ): GitCallFound[] {
   const lexed = lex(command);
   if (lexed === undefined) {
     return [{ args: [], chdir: [], env: {}, dyn: true, unlexable: true }];
   }
-  return scanLexed(lexed, inherited, context, functions, active);
+  return scanLexed(lexed, inherited, context, functions, active, stateOut, inheritedEnv);
 }
 
 export function gitCalls(

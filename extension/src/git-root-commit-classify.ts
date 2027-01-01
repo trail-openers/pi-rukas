@@ -384,7 +384,7 @@ export function rootCommitClassification(
       return rootCommitClassification({ ...call, args }, {}, false);
     }
   }
-  if (sub === "add") return { kind: "add" };
+  if (sub === "add" || sub === "stage") return { kind: "add" };
   if (sub === "commit") return commit(rest);
   if (sub === "update-ref") return updateRef(rest);
   if (sub === "branch") return branchForce(rest);

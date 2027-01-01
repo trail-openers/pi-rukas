@@ -50,6 +50,9 @@ async function row(command: string, cwd: string, expected: string, label: string
 }
 
 await row("git add -A", fx.main, "refused", "add at main");
+await row("git stage -A", fx.main, "refused", "stage is add at main");
+await row("git stage -A", fx.worktree, "allowed", "stage in linked worktree");
+await row("git stage -A", fx.outside, "allowed", "stage in scratch repository");
 await row("bash -c 'git add -A'", fx.main, "refused", "readable shell body");
 await row("bash setup.sh", fx.main, "allowed", "script file residual");
 await row("python3 setup.py", fx.main, "allowed", "interpreter script residual");
@@ -77,12 +80,21 @@ await row(`GIT_DIR=${fx.gitDir} git commit -m base`, fx.outside, "refused", "com
 await row(`GIT_DIR=${fx.outsideGitDir} GIT_WORK_TREE=${fx.main} GIT_INDEX_FILE=${path.join(fx.gitDir, "index")} git add -A`, fx.outside, "refused", "index override into the main index");
 await row(`cd ${fx.outside} && git -C ${fx.main} commit -m base`, fx.worktree, "refused", "cd chain");
 await row(`cd ${fx.main} && git add -A`, fx.outside, "refused", "cd into main");
+await row(`cd ${fx.main}; if false; then cd ${fx.outside}; fi; git add -A`, fx.outside, "refused", "skipped conditional cd stays fail-closed");
+await row(`export GIT_DIR=${fx.gitDir}; git add -A`, fx.outside, "refused", "exported GIT_DIR reaches the next add");
+await row(`export GIT_DIR=${fx.outsideGitDir}; git add -A`, fx.main, "allowed", "exported GIT_DIR can name scratch");
+await row(`export GIT_DIR=${fx.gitDir}; unset GIT_DIR; git add -A`, fx.outside, "allowed", "unset clears exported GIT_DIR");
+await row(`eval 'export GIT_DIR=${fx.gitDir}'; git add -A`, fx.outside, "refused", "eval export reaches the next add");
+await row(`eval 'cd ${fx.main}'; git add -A`, fx.outside, "refused", "eval cd reaches the next add");
+await row(`eval 'echo hi'; git add -A`, fx.outside, "allowed", "unrelated eval leaves the target unchanged");
+await row(`export GIT_DIR=${fx.outsideGitDir}; export $NAME=${fx.gitDir}; git add -A`, fx.outside, "refused", "dynamic export fails closed");
 await row(`f() { git add -A; }; cd ${fx.main}; f`, fx.outside, "refused", "function call uses its call-site cwd");
 await row(`f() { git add -A; }; cd ${fx.worktree}; f`, fx.main, "allowed", "function call in a linked worktree");
 await row(`f() { git add -A; }; cd ${fx.outside}; f`, fx.main, "allowed", "function call in a scratch repository");
 await row(`function f { git add -A; }; cd ${fx.main}; f`, fx.outside, "refused", "function keyword uses its call-site cwd");
 await row(`function f() { git add -A; }; cd ${fx.main}; f`, fx.outside, "refused", "function keyword with parentheses uses its call-site cwd");
 await row(`f() { cd ${fx.main}; }; f; git add -A`, fx.outside, "refused", "function cd persists at its call site");
+await row(`f() { export GIT_DIR=${fx.gitDir}; false; }; f || git add -A`, fx.outside, "refused", "function export remains visible on an or branch");
 await row(`cd ${fx.worktree} && git add -A`, fx.main, "allowed", "cd into linked worktree");
 await row(`cd ${fx.outside} && git add -A`, fx.main, "allowed", "cd out of main");
 await row(`(cd ${fx.main} && git add -A)`, fx.outside, "refused", "subshell cd into main");
