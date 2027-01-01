@@ -4,7 +4,7 @@
  * The engine has no other concurrency control: the step log makes a *resumed* run safe, and nothing makes a
  * *concurrent* one safe — two `runLean` calls on one issue both drive the whole table and both reach `land`.
  *
- * The lock is `<repoRoot>/.pi/lean-state/<issue>.lock`, taken ATOMICALLY WITH ITS OWNER INSIDE: bytes go to a
+ * The lock is `<repoRoot>/.pi/lean-state/<issue>.json.lock`, taken ATOMICALLY WITH ITS OWNER INSIDE: bytes go to a
  * unique temp file in the same directory and are then `link`ed into place, so the moment the lock exists it
  * names the process that created it.
  *

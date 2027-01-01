@@ -131,7 +131,7 @@ try {
       keys: PLAIN,
       plain: true,
       run: () =>
-        drive({ argv: ["7", "--restart", "--json"], supervised: true }).then((d) => d.docs[0]),
+        drive({ argv: ["7", "--bogus", "--json"], supervised: true }).then((d) => d.docs[0]),
     },
     {
       label: "a bad --timeout",

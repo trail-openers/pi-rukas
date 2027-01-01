@@ -40,6 +40,18 @@ export function registerWorkLeanCommand(pi: ExtensionAPI): void {
   pi.registerCommand("work-lean", {
     description: "<issue> [--timeout <minutes>] — run the lean /work engine (pi-spec v1 contract).",
     handler: async (args: string, ctx: ExtensionCommandContext) => {
+      const classic = classifyWorkArgs(args);
+      if (classic.classic !== undefined) {
+        ctx.ui.notify(classicFlagRefusal(classic.classic, args), "warning");
+        return;
+      }
+      if (classic.unknown !== undefined) {
+        ctx.ui.notify(
+          `${classic.unknown} is not a /work-lean argument (the lean /work-lean takes one issue number and --timeout <minutes>)`,
+          "warning",
+        );
+        return;
+      }
       await runLeanCommand(args, ctx, "/work-lean");
     },
   });

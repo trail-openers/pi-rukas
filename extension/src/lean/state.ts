@@ -39,6 +39,7 @@ export {
   leanStateDir,
   leanStateFile,
   loadRun,
+  removeRun,
   saveRun,
 } from "./state-store.ts";
 

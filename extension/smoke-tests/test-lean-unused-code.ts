@@ -238,7 +238,7 @@ function findingAt(file: string, line: number, column: number, rule: string) {
   try {
     // A throwaway extension root: the gate's own counting rule says what is in scope,
     // so the fixture only has to LOOK like the tree (src/lean/, a src/lean-* sibling,
-    // the two headless files) and hold the pinned config, copied rather than shared so
+    // the headless files) and hold the pinned config, copied rather than shared so
     // nothing here can write into the real checkout.
     const root = path.join(tmp, "ext");
     for (const dir of [path.join(root, "src", "lean"), path.join(root, "src", "headless")]) {
@@ -250,6 +250,7 @@ function findingAt(file: string, line: number, column: number, rule: string) {
       "src/lean-brother.ts": "export const brother = 2;\n",
       "src/headless/work-lean.ts": "export const verb = 3;\n",
       "src/headless/work-lean-result.ts": "export const projection = 4;\n",
+      "src/headless/work-lean-restart.ts": "export const restart = 5;\n",
     } as const;
     for (const [rel, body] of Object.entries(clean)) {
       writeFileSync(path.join(root, rel), body);
@@ -259,7 +260,7 @@ function findingAt(file: string, line: number, column: number, rule: string) {
     const files = gateFiles(root);
     assert(
       files.length === Object.keys(clean).length,
-      `canary: the fixture's four files are all in the gate's scope (${files.length}, want ${Object.keys(clean).length})`,
+      `canary: the fixture's files are all in the gate's scope (${files.length}, want ${Object.keys(clean).length})`,
     );
     const runOf = (list: string[]) =>
       runBiome(
@@ -383,6 +384,10 @@ function findingAt(file: string, line: number, column: number, rule: string) {
       path.join(root, "src", "headless", "work-lean-result.ts"),
       "export const e = 1;\n",
     );
+    writeFileSync(
+      path.join(root, "src", "headless", "work-lean-restart.ts"),
+      "export const restart = 1;\n",
+    );
     writeFileSync(path.join(root, "src", "not-lean.ts"), "export const f = 1;\n");
     writeFileSync(path.join(root, "src", "lean-types.d.ts"), "export const g: number;\n");
 
@@ -425,15 +430,15 @@ function findingAt(file: string, line: number, column: number, rule: string) {
     const auditInSet = withAudit.some((f) => f.rel.includes("work-lean-audit.ts"));
     assert(
       !auditInSet,
-      "a new src/headless/work-lean-*.ts is OUTSIDE the two headless files the gate names by hand",
+      "a new src/headless/work-lean-*.ts is OUTSIDE the headless files the gate names by hand",
     );
     // Which is visible, not silent: the scope line prints the headless set's file count
-    // every run, so a third file nobody measures shows as 2 while the directory holds 3.
+    // every run, so a fourth file nobody measures shows as 3 while the directory holds 4.
     const line = unusedCodeSummaryLine(withAudit, cleanRun(withAudit.length));
     const headlessFiles = withAudit.filter((f) => f.set === HEADLESS_SET).map((f) => f.rel);
     assert(
-      headlessFiles.length === 2 && line.includes(`2 files / 0 findings in ${HEADLESS_SET}`),
-      `canary: the scope line states the headless set's file count, so an unmeasured third file is visible (${headlessFiles.join(", ")})`,
+      headlessFiles.length === 3 && line.includes(`3 files / 0 findings in ${HEADLESS_SET}`),
+      `canary: the scope line states the headless set's file count, so an unmeasured fourth file is visible (${headlessFiles.join(", ")})`,
     );
     // The unreadable-tree arm: the same fail-closed rule the size gate has.
     const broken = path.join(tmp, "broken");

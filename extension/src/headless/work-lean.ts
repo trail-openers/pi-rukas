@@ -38,6 +38,7 @@
  *       collides again.
  */
 
+import type { Forge } from "../forge.ts";
 import { type CallerMerge, asLeanRun } from "../lean-caller-merge.ts";
 import { assertSameCaller, callerCommandsOf, callerDiffers } from "../lean-caller-verify-args.ts";
 import { CALLER_FLAGS, type CallerVerify } from "../lean-caller-verify.ts";
@@ -76,6 +77,7 @@ import {
   runContinuePrVerb,
 } from "./work-lean-continue-pr.ts";
 import { type LeanVerbPlan, type LeanVerbPolicy, planLeanVerb } from "./work-lean-plan.ts";
+import { prepareLeanRestart } from "./work-lean-restart.ts";
 import { leanResultDocument } from "./work-lean-result.ts";
 /**
  * What `work-lean` accepts besides its issue number, in one list as every other
@@ -225,6 +227,7 @@ export async function runWorkLeanVerb(
   run: RunLean = runWorkLean,
   adopt: ContinuePrFn = defaultContinuePr,
   policy?: LeanVerbPolicy,
+  forge?: Forge,
 ): Promise<VerbOutcome> {
   const plan = planLeanVerb(argv, policy);
   // The refusal's bytes go out through the context's print channel — the one
@@ -263,7 +266,7 @@ export async function runWorkLeanVerb(
       release();
     }
   }
-  return emitVerbDoc(ctx, await runLeanPlan(plan, ctx, run));
+  return emitVerbDoc(ctx, await runLeanPlan(plan, ctx, run, forge));
 }
 
 /**
@@ -288,6 +291,7 @@ async function runLeanPlan(
   plan: LeanVerbPlan,
   ctx: VerbContext,
   run: RunLean,
+  forge?: Forge,
 ): Promise<VerbOutcome> {
   const issue = plan.issue as number;
   const timeoutMs = plan.timeoutMs;
@@ -374,10 +378,15 @@ async function runLeanPlan(
     // the refusal would see a reordering as a changed contract).
     return { exitCode, doc: leanFailureDocument(issue, refused, message) };
   };
+  let label: { labelCleared?: boolean; labelClearedReason?: string } = {};
   // The engine refuses this start too, but its answer is a run that handed back, not the verb's refusal.
   const legacy = refuseLegacyWorkState(ctx.repoRoot, issue);
   if (legacy !== undefined) return fail(new Error(legacy.reason), true);
   try {
+    if (plan.restart === true) {
+      const prepared = await prepareLeanRestart(ctx.repoRoot, issue, forge);
+      label = prepared.label;
+    }
     // #1883 — this run's children carry the /work-cycle trust stamp, or the
     // headless permission path hard-denies their tool calls. Passed per run
     // rather than marked on the process: an interactive `/work-lean` in the
@@ -438,6 +447,7 @@ async function runLeanPlan(
     // verb must build the same bytes themselves.
     // The crash and refusal documents are untouched — #1924 hardened them.
     const { doc } = leanResultDocument(raw.result.run, raw.result.code, ctx.repoRoot);
+    if (label.labelCleared !== undefined) Object.assign((doc.issues as object[])[0] ?? {}, label);
     Object.assign((doc.issues as object[])[0] ?? {}, given);
     return {
       exitCode: raw.result.code,

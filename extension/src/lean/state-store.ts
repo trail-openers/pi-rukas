@@ -1,5 +1,5 @@
 /**
- * lean/state-store — the run's file: where it lives, and the two operations
+ * lean/state-store — the run's file: where it lives, and the operations
  * that touch it.
  *
  * `state.ts` says what a run IS (its fields, its states, its validator); this
@@ -25,6 +25,18 @@ export function leanStateFile(repoRoot: string, issue: number): string {
 /** Lock file path for a run. One per issue, alongside the state file. */
 export function leanLockFile(repoRoot: string, issue: number): string {
   return `${leanStateFile(repoRoot, issue)}.lock`;
+}
+
+/** Remove a run record, treating an already-missing record as a clean start. */
+export function removeRun(repoRoot: string, issue: number): void {
+  const file = leanStateFile(repoRoot, issue);
+  try {
+    rmSync(file);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return;
+    throw new LeanStateError(`cannot remove ${file}: ${(err as Error).message}`);
+  }
 }
 
 /** A run as found on disk, or `undefined` when no file exists yet. Throws on garbage. */

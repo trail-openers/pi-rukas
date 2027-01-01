@@ -69,16 +69,18 @@ export interface LeanVerbPlan {
  *
  * `allowEntryFlags` is the entry flags' (`--restart`, `--continue-pr`, `--adopt`) policy:
  * the verb — what a host actually calls — accepts them (#2982). The supervised
- * composition passes `false`: it supervises THE RUN, and none of the three is that
- * run — `--restart` re-enters a finished record, `--continue-pr` never drives
- * the engine, and `--adopt` seeds one from bytes the composition never built — so a composition that supervised them would report a run it never
- * started. A refusal answers with the same plain `badArguments` shape an unknown
- * flag has always had: an unparsable-by-this-caller argument stays
- * distinguishable from every parsed value.
+ * composition passes `false` and allows only `--restart`, because restart prepares
+ * the run it supervises. `--continue-pr` never drives the engine, and `--adopt`
+ * seeds one from bytes the composition never built; refusing those entry-only
+ * flags keeps the composition from reporting a run it never started. A refusal
+ * answers with the same plain `badArguments` shape an unknown flag has always had:
+ * an unparsable-by-this-caller argument stays distinguishable from every parsed value.
  */
 export interface LeanVerbPolicy {
   /** Default true: the caller is the verb (or a test driving it) and the entry flags are its own. */
   allowEntryFlags?: boolean;
+  /** Allow only `--restart` while the other entry flags stay refused. */
+  allowRestart?: boolean;
 }
 
 export function planLeanVerb(argv: readonly string[], policy?: LeanVerbPolicy): LeanVerbPlan {
@@ -94,9 +96,11 @@ export function planLeanVerb(argv: readonly string[], policy?: LeanVerbPolicy): 
   if (policy?.allowEntryFlags === false) {
     // #2929 — `--adopt` joins the entry flags: the composition supervises THE RUN, and an adoption
     // is the run's bytes decided before it — the same plain refusal shape as any unknown argument.
-    for (const flag of ["--restart", "--continue-pr", "--adopt"] as const)
+    for (const flag of ["--restart", "--continue-pr", "--adopt"] as const) {
+      if (flag === "--restart" && policy.allowRestart === true) continue;
       if (p.bool.has(flag) || (flag === "--adopt" && p.value.has(flag)))
         return { json: false, refusal: badArguments(`unknown argument "${flag}"`) };
+    }
   }
   if (p.positional.length === 0 || !p.positional.every((t) => /^\d+$/.test(t))) {
     return { json: false, refusal: badArguments(USAGE) };

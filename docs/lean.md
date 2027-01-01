@@ -21,7 +21,7 @@ its verb and slash command no longer exist and the lean engine is the only
 work driver — the agent-callable start (`start_work_driver`) runs lean, as every
 entry does. The classic parser's multi-issue form is unknown to the lean verb,
 which refuses a second issue; its entry flags (`--restart`, `--continue-pr`) are
-accepted by the lean verb too, as the restart of a terminal record and the
+accepted by the lean verb too, as a clean restart of a stale record and the
 adoption of the issue's open PR, and the lean verb publishes a third entry flag
 of its own, `--adopt <branch-or-commit>`, which seeds a run from an existing
 head (a stop-salvage ref or a branch) and enters the walk at the review side,
@@ -605,7 +605,7 @@ warning the child lever prints.
 
 A record the retired review wrote is refused on load, by name: a decided `verify` step, a `fixed`
 review, a `review` step carrying its `rounds`, `waves` or `review` tallies, or any step carrying
-`reviewBound` or `preFixHead`. Remove the named state file and rerun.
+`reviewBound` or `preFixHead`. Run `work-lean <issue> --restart` to discard the named state and start cleanly.
 
 ## Running it
 
@@ -643,7 +643,7 @@ still run, the job reads as killed, and the lock is released. A quit mid-step
 reaches no boundary: the run resumes from its state file, and the next run takes
 the lock over from the dead owner.
 
-**Headless.** the lean verb `pi-rukas-headless work-lean <issue> [--timeout <minutes>] [--json]` (`work` is its identical second key) takes exactly one positional issue number; `--json` is accepted and changes nothing, as with every other subcommand. Stderr carries only NDJSON v1 log lines; stdout carries exactly one JSON document. The run's own code is the exit code; the verb adds no policy of its own. The classic driver was deleted in #2950: there is no other work verb.
+**Headless.** the lean verb `pi-rukas-headless work-lean <issue> [--timeout <minutes>] [--json] [--restart]` (`work` is its identical second key) takes exactly one positional issue number; `--json` is accepted and changes nothing, as with every other subcommand. Stderr carries only NDJSON v1 log lines; stdout carries exactly one JSON document. The run's own code is the exit code; the verb adds no policy of its own. The classic driver was deleted in #2950: there is no other work verb. `work-lean <issue> --restart` takes the issue lock, checks for a live holder, removes a terminal, retired, or unreadable stale state record, and releases `<issue>.json.lock` last; a missing record is a clean start, while a valid unfinished record is refused. On the forge channel it also clears `needs-human-attention` when present; on the host channel it never touches the label.
 
 **The caller's clock.** `--timeout <minutes>`, or `PI_ENSEMBLE_CYCLE_DEADLINE` /
 `PI_ENSEMBLE_CYCLE_BUDGET_MS` exported by the host, arms the same whole-cycle
@@ -782,7 +782,7 @@ gate actually holds); a stamp the log did not earn is a `LeanStateError`.
 One record does not return: a `not-ready` one whose ticket text changed starts a fresh
 run ([headless.md → Bad tickets for hosts](headless.md#bad-tickets-for-hosts)).
 
-**Lock.** `<repoRoot>/.pi/lean-state/<issue>.lock`, taken atomically with its
+**Lock.** `<repoRoot>/.pi/lean-state/<issue>.json.lock`, taken atomically with its
 owner identity (`<host> <pidns> <pid> <starttime>`) written inside it. Only a
 holder this process can **prove dead** is reclaimed; a live, foreign,
 unjudgeable or unreadable owner all refuse rather than risk driving one issue

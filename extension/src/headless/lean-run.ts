@@ -42,6 +42,10 @@ import { planLeanVerb } from "./work-lean-plan.ts";
 import { type RunLean, runWorkLeanVerb } from "./work-lean.ts";
 import { workPathStdout } from "./work-path-stdout.ts";
 
+// Restart prepares the run this composition supervises; the other entry flags
+// do not. Keep that distinction in one policy used by both parent and child.
+const SUPERVISED_LEAN_POLICY = { allowEntryFlags: false, allowRestart: true } as const;
+
 /** The child re-spawn; same role `classicRun`'s `command` option plays. */
 type LeanChildCommand = (args: {
   verb: string;
@@ -131,12 +135,10 @@ export async function leanRun(opts: LeanRunOptions): Promise<number> {
   // on, so it is `LEAN_VERBS` in `cli.ts` and the guard is the same check.
   if (opts.verb !== "work" && opts.verb !== "work-lean")
     throw new Error(`headless: "${opts.verb}" is not a lean verb`);
-  // The composition supervises THE RUN; the entry flags are not that run (see
-  // `LeanVerbPolicy`), so it judges the argv with them disallowed and a run that
-  // asked for one is refused before any tier starts. The verb is re-entered with
-  // the SAME policy so the refusal it prints is the plan's own, and the run arm
-  // can only ever see argv the composition already accepted.
-  const plan = planLeanVerb(opts.argv, { allowEntryFlags: false });
+  // The composition supervises THE RUN. Restart prepares that run and is
+  // allowed through; the other entry flags are refused before any tier starts.
+  // The verb is re-entered with the SAME policy so its refusal is the plan's own.
+  const plan = planLeanVerb(opts.argv, SUPERVISED_LEAN_POLICY);
   if (plan.refusal !== undefined) {
     // The refusal arm: the verb builds and PRINTS its own document (#1924
     // hardened its bytes), through the composition's single writer, and no
@@ -144,7 +146,7 @@ export async function leanRun(opts: LeanRunOptions): Promise<number> {
     // injected. No tier starts: re-spawning a child for argv the parser already
     // rejected, or letting the guarantee project `not-started`/30 over it, would
     // turn an argument mistake into a crash.
-    await runWorkLeanVerb(opts.argv, opts.ctx, undefined, undefined, { allowEntryFlags: false });
+    await runWorkLeanVerb(opts.argv, opts.ctx, undefined, undefined, SUPERVISED_LEAN_POLICY);
     return plan.refusal.exitCode;
   }
 
@@ -180,9 +182,13 @@ export async function leanRun(opts: LeanRunOptions): Promise<number> {
     // stream and writes nothing over them.
     work: async () =>
       outcomeToRun(
-        await runWorkLeanVerb(opts.argv, opts.ctx, opts.run ?? runWorkLean, defaultContinuePr, {
-          allowEntryFlags: false,
-        }),
+        await runWorkLeanVerb(
+          opts.argv,
+          opts.ctx,
+          opts.run ?? runWorkLean,
+          defaultContinuePr,
+          SUPERVISED_LEAN_POLICY,
+        ),
       ),
   });
 }

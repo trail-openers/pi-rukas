@@ -223,6 +223,9 @@ export interface IssueResult {
   comments?: CommentsReport;
   /** Present once the cycle emitted a handoff (#1327). */
   handoff?: HandoffResult;
+  /** A lean restart removed this issue's attention label; false carries the removal reason beside it. */
+  labelCleared?: boolean;
+  labelClearedReason?: string;
   /** Clarification questions (exit 11): the cap's bullet evidence, numbered q1, q2… */
   questions?: string[];
   /**

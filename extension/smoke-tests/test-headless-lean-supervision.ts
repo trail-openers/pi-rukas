@@ -374,7 +374,7 @@ try {
 
   // ── 8. A flag the lean verb does not publish is refused the same way.
   {
-    const d = await drive({ argv: ["7", "--restart", "--json"] });
+    const d = await drive({ argv: ["7", "--bogus", "--json"] });
     assert(
       d.code === EXIT.refused && d.docs.length === 1,
       `an unknown flag on the lean verb: exit 40 with one document (got ${d.code} / ${d.docs.length})`,
@@ -385,6 +385,23 @@ try {
       "a bad-arguments refusal reaches neither tier nor the engine",
     );
     assert(String(d.docs[0]).includes("bad-arguments"), "the refusal says bad-arguments");
+  }
+
+  // ── 8b. Restart is a run preparation, not an entry-only flag: the supervised
+  // composition must carry it through to the verb in both parent and child arms.
+  {
+    const parent = await drive({ argv: ["7", "--restart", "--json"] });
+    assert(
+      parent.supervise !== undefined &&
+        parent.supervise.command.slice(3).includes("--restart") &&
+        !parent.ranEngine,
+      "the supervised parent carries --restart to its child without running the engine",
+    );
+    const child = await drive({ argv: ["7", "--restart", "--json"], supervised: true });
+    assert(
+      child.ranEngine && child.code === EXIT.merged && child.docs.length === 1,
+      `the supervised child accepts --restart and reaches the engine (ran=${String(child.ranEngine)}, code=${child.code})`,
+    );
   }
 
   // ── 9. A bad --timeout is a refusal, not a supervisor crash.

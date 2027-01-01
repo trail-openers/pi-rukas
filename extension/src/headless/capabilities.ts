@@ -79,6 +79,8 @@ export const HEADLESS_FEATURES = {
   handoffChannel: true,
   /** #1327 — `--restart` overrides the attention gate and clears `needs-human-attention`. */
   restartClearsAttention: true,
+  /** Lean's `--restart` clears the attention label on the forge channel, but never on the host channel. */
+  leanRestartClearsAttention: true,
   /** #1367 — the result's `failure` gives the reason behind its `cap` as stable fields. */
   failureReason: true,
   /** #1368 — the result's `usage.byRole` sums usage per role, failed dispatches included. */

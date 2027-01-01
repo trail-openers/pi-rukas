@@ -12,7 +12,7 @@
  * **The file set is the size gate's predicate, not a hand list.** `extension/src/lean/`
  * at any depth and every `extension/src/lean-*` sibling come from `countLeanTree` in
  * `lib/lean-size-gate.ts` — the same predicate the cap is counted with, so the two
- * gates cannot drift into measuring different trees. The two headless `work-lean`
+ * gates cannot drift into measuring different trees. The headless `work-lean`
  * files are outside that predicate's naming rules and are named here, by exact path.
  *
  * **Biome's own enumeration is not trusted.** `biome.json` sets `vcs.useIgnoreFile`,
@@ -46,7 +46,7 @@ export const UNUSED_RULES = [
 
 /** The headless verb files the size gate's predicate cannot name; listed by exact path. */
 export const HEADLESS_SET = "extension/src/headless/work-lean*.ts";
-const HEADLESS_FILES = ["work-lean.ts", "work-lean-result.ts"];
+const HEADLESS_FILES = ["work-lean.ts", "work-lean-result.ts", "work-lean-restart.ts"];
 
 /**
  * The pinned biome, as the package script resolves it: `bun run check` runs `biome`,

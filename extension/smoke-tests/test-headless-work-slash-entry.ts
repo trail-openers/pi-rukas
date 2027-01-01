@@ -214,15 +214,23 @@ assert(
       !seen.some((m) => m.includes("is not a /work argument")),
       `/work 7 ${flag} is refused as the classic flag itself, not as an unknown token (got ${JSON.stringify(seen)})`,
     );
-    // (b) THE HEADLESS VERB. The engine seam is injected through the verb's own
-    // parameter, so "this refusal ran no engine" is a call count and not a claim:
-    // a refusal that reached the engine would leave a call behind (and the spy
-    // rejects, so it could not be satisfied by a document either).
+    if (flag === "--restart") {
+      // Restart is a lean verb flag now; the slash command still refuses it.
+      const r = await verbRun(["7", flag], async () => ({
+        summary: "work-lean #7: landed (exit 0)",
+        result: fakeRun({ code: 0, state: "landed", steps: [] }),
+      }));
+      assert(r.ran && r.code === 0, "the headless verb accepts --restart and reaches the engine");
+      continue;
+    }
+    // (b) THE OTHER CLASSIC-ONLY HEADLESS FLAGS. The engine seam is injected
+    // through the verb's own parameter, so a refusal that reached the engine
+    // would leave a call behind.
     const spy = spyRunWorkLean();
     const r = await runVerbEntry(["7", flag, "x"], spy.run);
     assert(
       spy.calls.length === 0,
-      `the headless verb ran no engine for ${flag} (it is not a lean flag at all)`,
+      `the headless verb ran no engine for ${flag} (it is not a lean flag)`,
       spy.calls,
     );
     assert(

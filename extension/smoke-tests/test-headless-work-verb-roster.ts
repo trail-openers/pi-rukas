@@ -26,6 +26,10 @@ import { EXIT } from "../src/headless/exit-code.ts";
 import { RESULT_SCHEMA_VERSION } from "../src/headless/result.ts";
 import { WORK_LEAN_FLAGS } from "../src/headless/work-lean.ts";
 import { runWorkLeanVerb } from "../src/headless/work-lean.ts";
+import {
+  installSlashRunForTests,
+  registerWorkLeanCommand,
+} from "../src/lean/command-work-registration.ts";
 import { EXIT_CODES } from "../src/lean/machine.ts";
 import { runVerb } from "./headless-verb-harness.ts";
 import { REPO } from "./lib/work-lean-verb-fixture.ts";
@@ -264,6 +268,41 @@ assert(
     !/work-classic/.test(classicFlagsSource),
     "the refusal sentence names no dead verb — every refusal names only the lean call",
   );
+}
+
+// Both slash entries refuse the headless-only flag instead of silently ignoring it.
+{
+  const handlers = new Map<string, (args: string, ctx: never) => Promise<void>>();
+  const register = (
+    name: string,
+    command: { handler: (args: string, ctx: never) => Promise<void> },
+  ) => {
+    handlers.set(name, command.handler);
+  };
+  registerWorkLeanCommand({ registerCommand: register } as never);
+  let engineRan = false;
+  installSlashRunForTests(async () => {
+    engineRan = true;
+    throw new Error("the slash engine must not run for --restart");
+  });
+  const notices: string[] = [];
+  const context = {
+    cwd: process.cwd(),
+    ui: { notify: (message: string) => notices.push(message) },
+  } as never;
+  try {
+    for (const name of ["work", "work-lean"]) {
+      engineRan = false;
+      notices.length = 0;
+      await handlers.get(name)?.("7 --restart", context);
+      assert(
+        !engineRan && notices.some((message) => message.includes("--restart no longer exists")),
+        `${name} refuses --restart without starting the engine`,
+      );
+    }
+  } finally {
+    installSlashRunForTests(undefined);
+  }
 }
 
 process.exit(exit);
