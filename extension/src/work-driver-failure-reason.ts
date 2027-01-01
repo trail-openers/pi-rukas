@@ -16,6 +16,11 @@ import type { DispatchFailureCause, DispatchResult } from "./types.ts";
 import { type FailureTail, classifyFailureCause } from "./work-driver-failure-taxonomy.ts";
 import { clip, repeatsNote } from "./work-driver-failure-text.ts";
 
+function refusalLoopReason(errorTail: string | undefined): string {
+  const command = clip(errorTail);
+  return `killed by pi-rukas (refusal-loop — the same guard-refused call repeated${command === undefined ? "" : `; repeated command: ${command}`}; retrying would loop again)`;
+}
+
 /**
  * #309 — produce the operator-facing reason string for a dispatch failure.
  * Used by lifecycle emitStepRetry and any downstream reporting. Each cause
@@ -41,7 +46,7 @@ export function failureCauseReason(tail: {
     case "self-killed:loop":
       return "killed by pi-rukas (loop detected — the same tool call repeated; retrying would loop again)";
     case "self-killed:refusal-loop":
-      return "killed by pi-rukas (refusal-loop — the same guard-refused call repeated; retrying would loop again)";
+      return refusalLoopReason(tail.errorTail);
     case "self-killed:token-budget":
       return "killed by pi-rukas (token budget crossed — a cost cap, not a provider fault)";
     case "self-killed:plan-timeout":
@@ -101,7 +106,7 @@ export function failureCauseReasonForClass(
     case "self-killed:loop":
       return "killed by pi-rukas (loop detected — the same tool call repeated; retrying would loop again)";
     case "self-killed:refusal-loop":
-      return "killed by pi-rukas (refusal-loop — the same guard-refused call repeated; retrying would loop again)";
+      return refusalLoopReason(tail.errorTail);
     case "self-killed:token-budget":
       return "killed by pi-rukas (token budget crossed — a cost cap, not a provider fault)";
     case "self-killed:plan-timeout":
