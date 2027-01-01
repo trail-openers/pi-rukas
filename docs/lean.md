@@ -904,15 +904,15 @@ when `features.leanGates` is reported ([headless.md](headless.md)).
 
 ### The ready verdict of a direct run
 
-`issues[].ready` of a direct run that published a head says whether that head is ready to merge:
-`yes`, `no` or `could not verify`, with one reason per part.
+The handback comment of a direct run that published a head opens with whether that head is ready to
+merge (after the sentence of an unprepared run), and `issues[].ready` says the same: `yes`, `no` or `could not verify`, with one reason per part.
 It is a report. No step reads it: the PR's state, the exit code and `land` are the same without it. It is
 derived from `steps` at each read and never stored (`directReadyOf` in `lean-ready-verdict.ts`, which
 also takes a loaded state file). Every fact has to be about the head origin holds, as the handback read
 it; one that is missing, or about another head, is `could not verify`, and so is a run that never read
 origin. After a repair visit the new head has to be reviewed again, and CI counts only after the newest
 `direct` step. A `no` in any part wins, and `yes` needs all six. An `attempts` run states its own
-verdict instead ([Independent attempts](#independent-attempts)).
+verdict instead ([Independent attempts](#independent-attempts)), so a comment holds one ready block.
 
 | Part | `yes` | `no` | `could not verify` |
 |---|---|---|---|
