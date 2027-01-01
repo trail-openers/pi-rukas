@@ -85,6 +85,48 @@ await withEnv(onGitEnv(), async () => {
     try {
       const base = spawnGit(checkpointRepo.repoRoot, "rev-parse", "HEAD");
       const result = await visit(checkpointRepo.repoRoot, base, {
+        first: { writes: { "src/a.ts": "checkpoint\n" }, commits: true },
+        finisher: {
+          writes: { "src/a.ts": "finisher\n" },
+          git: [["stash", "push", "-m", "finisher edit"]],
+        },
+      });
+      assert.equal(result.kind, "delivered");
+      assert.equal(spawnGit(checkpointRepo.repoRoot, "show", `${result.head}:src/a.ts`), "finisher");
+      console.log("✓ a successful finisher stash is recovered into the driver fold");
+    } finally {
+      checkpointRepo.dispose();
+    }
+  }
+
+  {
+    const checkpointRepo = originRepo({ files: { "src/a.ts": "base\n" } });
+    try {
+      const base = spawnGit(checkpointRepo.repoRoot, "rev-parse", "HEAD");
+      const result = await visit(checkpointRepo.repoRoot, base, {
+        first: { writes: { "src/a.ts": "first child\n" } },
+        finisher: {
+          writes: { "src/a.ts": "finisher\n" },
+          git: [
+            ["stash", "push", "-m", "finisher edit"],
+            ["config", "--file", "src/after.txt", "a.b", "c"],
+          ],
+        },
+      });
+      assert.equal(result.kind, "delivered");
+      assert.equal(spawnGit(checkpointRepo.repoRoot, "show", `${result.head}:src/a.ts`), "finisher");
+      assert(spawnGit(checkpointRepo.repoRoot, "show", `${result.head}:src/after.txt`).includes("b = c"));
+      console.log("✓ uncommitted checkpoints and post-stash edits both survive recovery");
+    } finally {
+      checkpointRepo.dispose();
+    }
+  }
+
+  {
+    const checkpointRepo = originRepo({ files: { "src/a.ts": "base\n" } });
+    try {
+      const base = spawnGit(checkpointRepo.repoRoot, "rev-parse", "HEAD");
+      const result = await visit(checkpointRepo.repoRoot, base, {
         first: {
           writes: { "src/one.ts": "export const one = 1;\n" },
           commits: true,

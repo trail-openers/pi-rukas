@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import registerChildGuards from "../src/child-guards.ts";
+import { scanGitRestore } from "../src/bash-git-restore.ts";
 import { registerSubagentGuard } from "../src/permission-subagent-guard.ts";
 import { gitTestEnv } from "./lib/git-test-env.ts";
 import { gitIn } from "./lib/git-worktree-fixture.ts";
@@ -70,6 +71,8 @@ try {
   put("src/mutant.ts", "base mutant target\n");
   put("src/other.ts", "base unrelated\n");
   put("src/staged.ts", "base staged\n");
+  put("src/report.v1/a.ts", "report a\n");
+  put("src/report.v1/b.ts", "report b\n");
   git("add", "-A");
   git("commit", "-q", "-m", "base");
   put("src/mutant.ts", "checkpointed target\n");
@@ -110,6 +113,34 @@ try {
     wholeTreeAssertionFailed = true;
   }
   check(wholeTreeAssertionFailed, "the equality assertion fails on a whole-tree restore mutant");
+
+  // An absent dotted directory is still a directory in the source tree. A
+  // single blob below it remains a valid scoped restore.
+  rmSync(path.join(wt, "src/report.v1"), { recursive: true, force: true });
+  check(
+    scanGitRestore("git checkout HEAD -- src/report.v1", wt).unsafeCheckout !== undefined,
+    "an absent dotted directory cannot be restored as one file",
+  );
+  check(
+    scanGitRestore("git restore --source=HEAD -- src/report.v1", wt).unsafeRestore !== undefined,
+    "an absent dotted directory cannot be restored by git restore",
+  );
+  check(
+    scanGitRestore("git checkout HEAD -- src/report.v1/a.ts", wt).unsafeCheckout === undefined,
+    "an absent single blob in the source tree remains restoreable",
+  );
+  check(
+    scanGitRestore("cd /missing; git checkout HEAD -- src/report.v1/a.ts", wt).unsafeCheckout !==
+      undefined,
+    "a failed cd cannot change the restore path scope",
+  );
+  check(
+    scanGitRestore(
+      "cd extension && cd .. && (cd extension && git status) && git checkout HEAD -- src/report.v1",
+      wt,
+    ).unsafeCheckout !== undefined,
+    "a subshell cd cannot change the outer restore path scope",
+  );
 } finally {
   rmSync(root, { recursive: true, force: true });
 }
@@ -178,6 +209,13 @@ const refused = [
   "eval 'git checkout HEAD -- .'",
   "git reset",
   "git stash",
+  "git reset --soft --hard HEAD",
+  "git reset --hard --soft HEAD",
+  "GIT=git $GIT checkout HEAD -- .",
+  "git $CMD checkout HEAD -- .",
+  "FOO=bar git --config-env core.foo=FOO checkout HEAD -- .",
+  "cd /missing; git checkout HEAD -- AGENTS.md",
+  "cd extension && cd .. && (cd extension && git status) && git checkout HEAD -- AGENTS.md",
 ];
 const cleanEnv = {
   PI_ENSEMBLE_SUBAGENT_MODE: undefined,
@@ -199,11 +237,11 @@ await withEnv({ ...cleanEnv, PI_ENSEMBLE_TRUST_MODE: "1" }, async () => {
   for (const command of refused)
     check((await call(handlers, command))?.block === true, `trust hook refuses ${command}`);
   check(
-    (await call(handlers, "git checkout HEAD -- src/a.ts")) === undefined,
+    (await call(handlers, "git checkout HEAD -- AGENTS.md")) === undefined,
     "trust hook allows one named-file checkout",
   );
   check(
-    (await call(handlers, "git restore --source=HEAD -- src/a.ts")) === undefined,
+    (await call(handlers, "git restore --source=HEAD -- AGENTS.md")) === undefined,
     "trust hook allows one named-file restore",
   );
   check(
@@ -211,7 +249,7 @@ await withEnv({ ...cleanEnv, PI_ENSEMBLE_TRUST_MODE: "1" }, async () => {
     "trust hook refuses the same restore through a codemode-nested bash call",
   );
   check(
-    (await call(handlers, "git checkout HEAD -- src/a.ts", true)) === undefined,
+    (await call(handlers, "git checkout HEAD -- AGENTS.md", true)) === undefined,
     "trust hook allows one named-file restore through codemode",
   );
 });
@@ -222,11 +260,11 @@ await withEnv({ ...cleanEnv, PI_ENSEMBLE_SUBAGENT_MODE: "1" }, async () => {
   for (const command of refused)
     check((await call(handlers, command))?.block === true, `strict hook refuses ${command}`);
   check(
-    (await call(handlers, "oo git checkout HEAD -- src/a.ts")) === undefined,
+    (await call(handlers, "oo git checkout HEAD -- AGENTS.md")) === undefined,
     "strict hook allows one named-file checkout through the allowed git wrapper",
   );
   check(
-    (await call(handlers, "oo git restore --source=HEAD -- src/a.ts")) === undefined,
+    (await call(handlers, "oo git restore --source=HEAD -- AGENTS.md")) === undefined,
     "strict hook allows one named-file restore through the allowed git wrapper",
   );
   check(

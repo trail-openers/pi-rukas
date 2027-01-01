@@ -6,7 +6,7 @@
  * without accidentally allowing a directory, a path list, or a bare reset.
  */
 
-import { statSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import type { Segment } from "./bash-api-argv.ts";
 import { commandSegments } from "./bash-api-segments.ts";
@@ -17,6 +17,8 @@ interface GitCall {
   label: string;
   cwd: string;
   unresolved: boolean;
+  /** A cd may have failed or been scoped to a subshell; path scope is then unknown. */
+  cwdUnresolved: boolean;
 }
 
 export interface GitRestoreScan {
@@ -36,6 +38,17 @@ function dynamicPath(word: string): boolean {
   return ["$", "`", "*", "?", "[", "]", "{", "}"].some((ch) => word.includes(ch));
 }
 
+const GIT_OPERAND_OPTIONS = new Set([
+  "-C",
+  "--work-tree",
+  "--git-dir",
+  "--namespace",
+  "-c",
+  "--config-env",
+  "--super-prefix",
+  "--attr-source",
+]);
+
 function gitCall(segment: Segment, cwd: string): GitCall | undefined {
   if (segment.program !== "git") return undefined;
   let rest = [...segment.args];
@@ -45,19 +58,23 @@ function gitCall(segment: Segment, cwd: string): GitCall | undefined {
   // it also changes where a relative restore path is judged.
   while (rest.length > 0) {
     const word = rest[0] ?? "";
-    if (word === "-C" || word === "--work-tree") {
+    if (GIT_OPERAND_OPTIONS.has(word)) {
       const next = rest[1];
-      if (next !== undefined) {
-        directory = resolve(directory, next);
+      if (next === undefined) unresolved = true;
+      else {
+        if (word === "-C" || word === "--work-tree") directory = resolve(directory, next);
         unresolved ||= dynamicPath(next);
       }
       rest = rest.slice(2);
       continue;
     }
-    if (["--git-dir", "-c", "--namespace"].includes(word)) {
-      const next = rest[1];
-      if (next !== undefined) unresolved ||= dynamicPath(next);
-      rest = rest.slice(2);
+    if (
+      word.startsWith("--config-env=") ||
+      word.startsWith("--super-prefix=") ||
+      word.startsWith("--attr-source=")
+    ) {
+      unresolved ||= dynamicPath(word.slice(word.indexOf("=") + 1));
+      rest = rest.slice(1);
       continue;
     }
     if (word.startsWith("-C") && word.length > 2) {
@@ -80,21 +97,25 @@ function gitCall(segment: Segment, cwd: string): GitCall | undefined {
       continue;
     }
     if (word.startsWith("-")) {
+      // An unknown global option may consume the next word. Do not mistake that
+      // operand for the subcommand and vouch for a restore hidden behind it.
+      unresolved = true;
       rest = rest.slice(1);
       continue;
     }
     break;
   }
   const sub = rest[0];
-  return sub === undefined
-    ? undefined
-    : {
-        sub,
-        args: rest.slice(1),
-        label: ["git", ...segment.args].join(" "),
-        cwd: directory,
-        unresolved,
-      };
+  if (sub === undefined) return undefined;
+  if (dynamicPath(sub)) unresolved = true;
+  return {
+    sub: dynamicPath(sub) ? "indirect" : sub,
+    args: rest.slice(1),
+    label: ["git", ...segment.args].join(" "),
+    cwd: directory,
+    unresolved,
+    cwdUnresolved: false,
+  };
 }
 
 function callsFromCommand(command: string, cwd = process.cwd()): GitCall[] {
@@ -108,13 +129,30 @@ function callsFromCommand(command: string, cwd = process.cwd()): GitCall[] {
         separator >= 0
           ? segment.args[separator + 1]
           : segment.args.find((word) => word === "-" || !word.startsWith("-"));
-      directoryUnresolved = target === undefined ? false : dynamicPath(target);
+      // A cd is not known to have succeeded, and a subshell cd does not
+      // establish the directory of the next outer command. Fail closed for
+      // path-sensitive git operations instead of judging the wrong tree.
+      directoryUnresolved = true;
       directory =
         target === undefined
           ? (process.env.HOME ?? directory)
           : target === "-"
             ? (process.env.OLDPWD ?? directory)
             : resolve(directory, target);
+      continue;
+    }
+    if (
+      dynamicPath(segment.program) &&
+      segment.args.some((word) => ["checkout", "restore", "reset", "stash", "clean"].includes(word))
+    ) {
+      calls.push({
+        sub: "indirect",
+        args: segment.args,
+        label: `${segment.program} ${segment.args.join(" ")}`,
+        cwd: directory,
+        unresolved: true,
+        cwdUnresolved: directoryUnresolved,
+      });
       continue;
     }
     // These programs can execute another command line. Do not let a quoted or
@@ -129,20 +167,21 @@ function callsFromCommand(command: string, cwd = process.cwd()): GitCall[] {
         label: `${segment.program} ${segment.args.join(" ")}`,
         cwd: directory,
         unresolved: true,
+        cwdUnresolved: directoryUnresolved,
       });
       continue;
     }
     const call = gitCall(segment, directory);
     if (call !== undefined) {
-      if (directoryUnresolved) call.unresolved = true;
+      call.cwdUnresolved = directoryUnresolved;
       calls.push(call);
     }
   }
   return calls;
 }
 
-/** A path is safe for the single-file restore form only when it is literal and file-like. */
-function singleFile(path: string, cwd: string): boolean {
+/** A path is safe only when the named source contains exactly that blob. */
+function singleFile(path: string, cwd: string, source?: string): boolean {
   if (
     path === "" ||
     path === "." ||
@@ -155,14 +194,21 @@ function singleFile(path: string, cwd: string): boolean {
     dynamicPath(path)
   )
     return false;
-  const basename = path.split("/").pop() ?? "";
+  // The worktree can be missing a file (or a whole directory) after an
+  // uncommitted deletion. Ask the source tree, not the basename or stat: a
+  // pathspec can recursively match a directory even when it is absent here.
+  const revision = source === undefined ? `:${path}` : `${source}:${path}`;
   try {
-    return !statSync(resolve(cwd, path)).isDirectory();
-  } catch (err) {
-    // A path absent from the worktree can still be restored from the commit.
-    // An extensionless absent path is ambiguous (it may name a directory), so
-    // refuse it; a dotted filename is still a valid single-file restore.
-    return (err as { code?: string }).code === "ENOENT" && basename.includes(".");
+    return (
+      execFileSync("git", ["cat-file", "-t", revision], {
+        cwd,
+        stdio: ["ignore", "pipe", "ignore"],
+      })
+        .toString()
+        .trim() === "blob"
+    );
+  } catch {
+    return false;
   }
 }
 
@@ -204,7 +250,7 @@ function scopedRestore(args: readonly string[], cwd: string): boolean {
   if (source !== undefined && !safeSource(source)) valid = false;
   if (staged && (source !== undefined || worktree)) valid = false;
   if (!staged && (source === undefined || separator < 0)) valid = false;
-  return valid && paths.length === 1 && singleFile(paths[0] ?? "", cwd);
+  return valid && paths.length === 1 && singleFile(paths[0] ?? "", cwd, staged ? "HEAD" : source);
 }
 
 /** Only an explicitly messaged stash is recoverable without hiding a path list or untracked files. */
@@ -224,7 +270,7 @@ export function scanGitRestore(command: string, cwd = process.cwd()): GitRestore
   const calls = callsFromCommand(command, cwd);
   const restores = calls.filter((call) => call.sub === "restore");
   const invalidRestore = restores.find(
-    (call) => call.unresolved || !scopedRestore(call.args, call.cwd),
+    (call) => call.unresolved || call.cwdUnresolved || !scopedRestore(call.args, call.cwd),
   );
   let unsafeRestore =
     invalidRestore?.label ?? (restores.length > 1 ? (restores[1]?.label ?? undefined) : undefined);
@@ -240,7 +286,10 @@ export function scanGitRestore(command: string, cwd = process.cwd()): GitRestore
       ? command
       : undefined;
   for (const call of calls) {
-    if (call.sub === "indirect") {
+    if (
+      call.sub === "indirect" ||
+      (call.unresolved && !["checkout", "restore", "reset", "stash", "clean"].includes(call.sub))
+    ) {
       unsafeIndirect ??= call.label;
       continue;
     }
@@ -265,22 +314,29 @@ export function scanGitRestore(command: string, cwd = process.cwd()): GitRestore
       );
       if (
         call.unresolved ||
+        call.cwdUnresolved ||
         force ||
         branchCreation ||
         !safeOptions ||
         checkoutPathCount > 1 ||
         !hasSource ||
         paths.length !== 1 ||
-        !singleFile(paths[0] ?? "", call.cwd)
+        !singleFile(paths[0] ?? "", call.cwd, sources[0])
       )
         unsafeCheckout ??= call.label;
     } else if (call.sub === "reset") {
       // A soft reset leaves the index and working tree alone. Every other
       // reset form can move the index or the tree and is not a mutant restore.
-      if (call.unresolved || !call.args.includes("--soft") || call.args.includes("--mixed"))
+      const optionEnd = call.args.indexOf("--");
+      const options = optionEnd < 0 ? call.args : call.args.slice(0, optionEnd);
+      const modes = options.filter((word) =>
+        ["--soft", "--hard", "--merge", "--keep", "--mixed"].includes(word),
+      );
+      if (call.unresolved || call.cwdUnresolved || modes.length !== 1 || modes[0] !== "--soft")
         bareResetOrStash ??= call.label;
     } else if (call.sub === "stash") {
-      if (call.unresolved || !safeStash(call.args)) bareResetOrStash ??= call.label;
+      if (call.unresolved || call.cwdUnresolved || !safeStash(call.args))
+        bareResetOrStash ??= call.label;
     }
   }
   // A compound command is still one restore operation budget: one checkout
@@ -293,7 +349,9 @@ export function scanGitRestore(command: string, cwd = process.cwd()): GitRestore
   return {
     scopedRestoresOnly:
       restores.length === 1 &&
-      restores.every((call) => !call.unresolved && scopedRestore(call.args, call.cwd)),
+      restores.every(
+        (call) => !call.unresolved && !call.cwdUnresolved && scopedRestore(call.args, call.cwd),
+      ),
     ...(unsafeRestore === undefined ? {} : { unsafeRestore }),
     ...(unsafeCheckout === undefined ? {} : { unsafeCheckout }),
     ...(bareResetOrStash === undefined ? {} : { bareResetOrStash }),

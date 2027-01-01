@@ -30,7 +30,7 @@ import { type TicketReviewRecord, reviewDirect } from "./lean-ticket-review.ts";
  */
 import type { BuildDispatch } from "./lean/build-types.ts";
 import type { BuildExec } from "./lean/build-types.ts";
-import { lostWork, restoreWork, saveWork } from "./lean/keep-work.ts";
+import { hasStashedWork, lostWork, restoreWork, saveWork } from "./lean/keep-work.ts";
 import type { ensureSpecifyWorktreeWithProvision } from "./lean/specify-tree.ts";
 import { type BudgetArms, type DispatchUsageRow, dispatchUsageRow } from "./lean/step-budget.ts";
 import { NO_HOOKS } from "./lean/submodule-reads.ts";
@@ -326,16 +326,17 @@ export async function runDirectAttempt(
   // The fold of the run's tree: the children's change, or none.
   const foldAttempt = async (): Promise<DirectFoldOutcome> =>
     foldAt(headBefore, await changedSourceCount(exec, wt, headBefore, cfg.protectedPaths), true);
-  const giveBack = async (): Promise<boolean> => {
+  const giveBack = async (allCurrent = false): Promise<boolean> => {
     traceWarn("lean/direct: the finisher lost the first child's work — putting it back");
-    return restoreWork(exec, wt, ctx.issue, headBefore, ctx.run.branch, true);
+    return restoreWork(exec, wt, ctx.issue, headBefore, ctx.run.branch, true, allCurrent);
   };
   // A finisher cut inside a `git stash` leaves the base, with whatever its test run wrote. One that ended
   // by itself is taken at its word: it may have moved the change to other files.
-  if (saved && cut) {
-    const lost = await lostWork(exec, wt, ctx.issue, headBefore);
+  const stashed = saved && (await hasStashedWork(exec, wt, ctx.issue, headBefore));
+  if (saved && (cut || stashed)) {
+    const lost = stashed || (await lostWork(exec, wt, ctx.issue, headBefore));
     if (killed()) return fell(DIRECT_FELL_KILLED);
-    if (lost && (await giveBack())) saved = false;
+    if (lost && (await giveBack(stashed && !cut))) saved = false;
   }
   if (killed()) return fell(DIRECT_FELL_KILLED);
   let attempt = await foldAttempt();

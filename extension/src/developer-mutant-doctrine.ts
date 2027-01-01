@@ -5,7 +5,7 @@ export const COMMIT_BEFORE_MUTANT_RULE =
 
 /** Lean children checkpoint on the run's own branch; the driver folds those commits later. */
 export const LEAN_CHECKPOINT_RULE =
-  'Before every mutant check or risky restore, make a checkpoint with `git commit -m "wip: checkpoint"` on the run\'s own lean branch; never push checkpoint commits.';
+  'Before every mutant check or risky restore, stage all work with `git add -A` and make a checkpoint with `git commit -m "wip: checkpoint"` on the run\'s own lean branch; never push checkpoint commits.';
 
 /** A mutant restore names one file and never gives git a tree, directory, or path list. */
 export const MUTANT_RESTORE_RULE =

@@ -104,6 +104,11 @@ for (const surface of surfaces) {
   assert(contractFailed, `${surface.name} canary fails when its sentence is removed`);
 }
 assert(
+  LEAN_CHECKPOINT_RULE.includes("git add -A") &&
+    LEAN_CHECKPOINT_RULE.indexOf("git add -A") < LEAN_CHECKPOINT_RULE.indexOf("git commit"),
+  "the lean checkpoint stages unstaged work before committing",
+);
+assert(
   directPrompt(opts).includes(DIRECT_FINISHER_LEAD) === false,
   "the first-child brief is not the finisher brief",
 );

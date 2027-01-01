@@ -62,6 +62,7 @@ async function stashRefs(
   wt: string,
   base: string,
   savedRef: string,
+  includeDescendant = false,
 ): Promise<string[]> {
   const latest = await stashRef(exec, wt);
   if (!latest) return [];
@@ -80,7 +81,21 @@ async function stashRefs(
   const states: string[] = [];
   for (const ref of refs) {
     const parent = await requiredRead(exec, wt, ["rev-parse", "-q", "--verify", `${ref}^1`], ref);
-    if (parent === base) states.push(ref);
+    let included = parent === base;
+    if (!included && includeDescendant) {
+      included = await exec("git", {
+        argv: [...NO_HOOKS, "merge-base", "--is-ancestor", base, parent],
+        cwd: wt,
+        timeout: 60_000,
+        maxBuffer: 1024 * 1024,
+      })
+        .then(() => true)
+        .catch((err: unknown) => {
+          if ((err as { code?: unknown }).code === 1) return false;
+          throw new SpecifyResetError(`could not inspect the stash in ${wt}`);
+        });
+    }
+    if (included) states.push(ref);
   }
   return states;
 }
@@ -96,10 +111,11 @@ async function overlayCurrent(
   base: string,
   ref: string,
   run: (argv: string[]) => Promise<string>,
+  allCurrent = false,
 ): Promise<string | undefined> {
   const saved = await savedPaths(exec, wt, base, ref);
   const now = new Set(await changedSet(exec, wt, base));
-  const stashes = await stashRefs(exec, wt, base, ref);
+  const stashes = await stashRefs(exec, wt, base, ref, allCurrent);
   const indexTree = await run(["write-tree"]);
   await run(["add", "-A", "--"]);
   const currentTree = await run(["write-tree"]);
@@ -122,6 +138,79 @@ async function overlayCurrent(
     }
     return entries.get(p) ?? "";
   };
+
+  const applyDesired = async (desired: Map<string, string>): Promise<string | undefined> => {
+    const overlays: { path: string; tree: string }[] = [];
+    for (const [path, tree] of desired) {
+      if ((await entry(tree, path)) !== (await entry(ref, path))) overlays.push({ path, tree });
+    }
+    if (overlays.length === 0) return undefined;
+    await run(["read-tree", ref]);
+    for (const { path: p, tree } of overlays) {
+      const currentEntry = await entry(tree, p);
+      await run(
+        currentEntry === ""
+          ? ["--literal-pathspecs", "rm", "-q", "-f", "--ignore-unmatch", "--", p]
+          : ["--literal-pathspecs", "checkout", "-q", tree, "--", p],
+      );
+    }
+    return run(["write-tree"]);
+  };
+
+  if (allCurrent) {
+    // A successful finisher may have stashed edits while the first child's
+    // checkpoint is already on HEAD. Merge every current and stashed path,
+    // rather than looking only for saved paths missing from the base diff.
+    const head = await run(["rev-parse", "HEAD"]);
+    const headTree = await run(["rev-parse", "HEAD^{tree}"]);
+    const paths = new Set(saved);
+    const addDiff = async (from: string, to: string, target: Set<string>): Promise<void> => {
+      for (const p of fields(await run(["diff", "--no-renames", "--name-only", "-z", from, to])))
+        target.add(p);
+    };
+    await addDiff(base, headTree, paths);
+    await addDiff(headTree, currentTree, paths);
+    const stashData: Array<{ stash: string; hasUntracked: boolean; paths: Set<string> }> = [];
+    for (const stash of stashes) {
+      const untrackedRef = await read(exec, wt, ["rev-parse", "-q", "--verify", `${stash}^3`]);
+      const hasUntracked = untrackedRef !== undefined && untrackedRef !== "";
+      const touchedPaths = new Set<string>();
+      await addDiff(base, stash, touchedPaths);
+      await addDiff(base, `${stash}^2`, touchedPaths);
+      if (hasUntracked) {
+        for (const p of fields(await run(["ls-tree", "-r", "--name-only", "-z", `${stash}^3`])))
+          touchedPaths.add(p);
+      }
+      for (const p of touchedPaths) paths.add(p);
+      stashData.push({ stash, hasUntracked, paths: touchedPaths });
+    }
+    const desired = new Map<string, string>();
+    for (const p of paths) {
+      const savedEntry = await entry(ref, p);
+      const baseEntry = await entry(base, p);
+      const headEntry = await entry(headTree, p);
+      const currentEntry = await entry(currentTree, p);
+      let chosenTree = head !== base && headEntry !== baseEntry ? headTree : ref;
+      // Anything written after the last stash is newer than every stash entry.
+      if (currentEntry !== headEntry) chosenTree = currentTree;
+      if (currentEntry === headEntry) {
+        for (const { stash, hasUntracked, paths: touchedPaths } of stashData) {
+          if (!touchedPaths.has(p)) continue;
+          const indexEntry = await entry(`${stash}^2`, p);
+          const mainEntry = await entry(stash, p);
+          const untrackedEntry = hasUntracked ? await entry(`${stash}^3`, p) : "";
+          const touched =
+            mainEntry !== baseEntry ||
+            untrackedEntry !== "" ||
+            (mainEntry === baseEntry && indexEntry !== baseEntry);
+          if (touched)
+            chosenTree = mainEntry === "" && untrackedEntry !== "" ? `${stash}^3` : stash;
+        }
+      }
+      if ((await entry(chosenTree, p)) !== savedEntry) desired.set(p, chosenTree);
+    }
+    return applyDesired(desired);
+  }
 
   // A source tree for each saved path that the finisher changed, including a deletion (an empty entry).
   const desired = new Map<string, string>();
@@ -163,21 +252,7 @@ async function overlayCurrent(
     if (saved.includes(from)) desired.set(to, currentTree);
   }
 
-  const overlays: { path: string; tree: string }[] = [];
-  for (const [path, tree] of desired) {
-    if ((await entry(tree, path)) !== (await entry(ref, path))) overlays.push({ path, tree });
-  }
-  if (overlays.length === 0) return undefined;
-  await run(["read-tree", ref]);
-  for (const { path: p, tree } of overlays) {
-    const currentEntry = await entry(tree, p);
-    await run(
-      currentEntry === ""
-        ? ["--literal-pathspecs", "rm", "-q", "-f", "--ignore-unmatch", "--", p]
-        : ["--literal-pathspecs", "checkout", "-q", tree, "--", p],
-    );
-  }
-  return run(["write-tree"]);
+  return applyDesired(desired);
 }
 
 /** What the ref says about a visit on `base`: `open` with nothing saved, `saved`, or no visit on that base. */
@@ -230,6 +305,12 @@ export async function lostWork(exec: ExecFn, wt: string, issue: number, base: st
   return (await stashRefs(exec, wt, base, refOf(issue))).length > 0;
 }
 
+/** Whether this saved visit has a stash made after handover. */
+export async function hasStashedWork(exec: ExecFn, wt: string, issue: number, base: string) {
+  if ((await visitOf(exec, wt, issue, base)) !== "saved") return false;
+  return (await stashRefs(exec, wt, base, refOf(issue), true)).length > 0;
+}
+
 /** Before a re-entry resets `wt`, a tree proven the run's own: save what an unanswered visit left there. */
 export async function saveInterrupted(exec: ExecFn, wt: string, issue: number, base: string) {
   if ((await visitOf(exec, wt, issue, base)) === undefined) return;
@@ -259,12 +340,13 @@ export async function restoreWork(
   base: string,
   branch: string,
   preserveCurrent = false,
+  allCurrent = false,
 ): Promise<boolean> {
   if ((await visitOf(exec, wt, issue, base)) !== "saved") return false;
   const ref = refOf(issue);
   const run = (argv: string[]) => requiredRead(exec, wt, argv, ref);
   let tree = ref;
-  if (preserveCurrent) tree = (await overlayCurrent(exec, wt, base, ref, run)) ?? ref;
+  if (preserveCurrent) tree = (await overlayCurrent(exec, wt, base, ref, run, allCurrent)) ?? ref;
   for (const argv of [
     ["checkout", "-q", "-f", "-B", branch, base],
     ["clean", "-fdq"],

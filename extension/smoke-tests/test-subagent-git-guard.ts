@@ -92,6 +92,10 @@ for (const cmd of [
   "git stash",
   "git stash push",
   "git stash -u",
+  "git reset --soft --soft HEAD",
+  "GIT=git $GIT checkout HEAD -- .",
+  "git $CMD checkout HEAD -- .",
+  "FOO=bar git --config-env core.foo=FOO checkout HEAD -- .",
   // The shapes that actually appear in agent output.
   "cd /repo/.worktrees/issue-686-task-a && git checkout .",
   "git -C /repo/.worktrees/issue-686-task-a reset --hard",
@@ -102,6 +106,15 @@ for (const cmd of [
   assert(discardsUncommittedWork(cmd) !== undefined, `canary: refused — ${cmd}`);
 }
 
+// Git accepts several reset mode flags; only one soft mode is non-destructive.
+for (const first of ["--soft", "--hard", "--merge", "--keep", "--mixed"]) {
+  for (const second of ["--soft", "--hard", "--merge", "--keep", "--mixed"]) {
+    if (first === second) continue;
+    const cmd = `git reset ${first} ${second} HEAD`;
+    assert(discardsUncommittedWork(cmd) !== undefined, `canary: refused — ${cmd}`);
+  }
+}
+
 // -------------------------------------------------- and it does not overreach
 
 for (const cmd of [
@@ -110,13 +123,13 @@ for (const cmd of [
   "git checkout -b feature/issue-686",
   "git checkout -B feature/issue-686 abc123",
   // A committed restore of exactly one named file is scoped, not a tree restore.
-  "git checkout HEAD -- src/a.ts",
-  "git restore --source=HEAD -- src/a.ts",
-  "git restore --source HEAD -- 'src/a file.ts'",
-  "bash -c 'git checkout HEAD -- src/a.ts'",
+  "git checkout HEAD -- AGENTS.md",
+  "git restore --source=HEAD -- AGENTS.md",
+  "git restore --source HEAD -- 'docs/troubleshooting.md'",
+  "bash -c 'git checkout HEAD -- AGENTS.md'",
   // Index-only and soft-reset forms lose no working-tree bytes.
   "git reset --soft HEAD~1",
-  "git restore --staged src/a.ts",
+  "git restore --staged AGENTS.md",
   // Recoverable via `git stash list` — deliberately allowed.
   "git stash push -m wip",
   // Reading, and the ordinary work of a cycle.
