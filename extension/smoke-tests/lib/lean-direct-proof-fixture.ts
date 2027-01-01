@@ -206,7 +206,7 @@ export async function direct(
           if (spec.role === "explore") {
             const text = weighers.replies[weighed++];
             if (text === undefined) throw new Error("no weigher in this row");
-            return result({ role: spec.role, text });
+            return result({ role: spec.role, text, stopReason: "stop" });
           }
           children++;
           briefs.push(spec);

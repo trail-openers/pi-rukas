@@ -39,7 +39,14 @@ import {
 } from "./lib/lean-direct-proof-fixture.ts";
 import type { DispatchResult } from "../src/types.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
-import { USAGE, cleanupRoots, depsWith, git, makeRepo, result } from "./lib/lean-review-fixtures.ts";
+import {
+  USAGE,
+  cleanupRoots,
+  depsWith,
+  git,
+  makeRepo,
+  result,
+} from "./lib/lean-review-fixtures.ts";
 
 const { assert, failures } = makeAssert();
 const deps = { fetchIssueBody: async () => ISSUE };
@@ -284,11 +291,12 @@ assert(
 {
   const listed: ProofVerdict = { ...RED_HEAD_GREEN_BASE, listed: true };
   assert(
-    blocks("HIGH", listed) === 0 && blocks("CRITICAL", { ...RED_AT_BASE, listed: true }) === 0,
-    "(W) a listed finding never blocks",
+    blocks("HIGH", listed) === 0 && blocks("CRITICAL", listed) === 1,
+    "(W) a listed HIGH never blocks, a CRITICAL always does",
   );
   assert(
-    [...listedIn("Why.\nVERDICT 1: LIST\nVERDICT 2: HOLD\n\n**VERDICT 3:** list\n", 3)].join() === "1,3",
+    [...listedIn("Why.\nVERDICT 1: LIST\nVERDICT 2: HOLD\n\n**VERDICT 3:** list\n", 3)].join() ===
+      "1,3",
     "(W) the verdicts at the end of a reply are read",
   );
   assert(
@@ -325,7 +333,7 @@ assert(
         ...depsWith({}),
         dispatch: async () => {
           asked++;
-          return result({ text: LIST, ...over });
+          return result({ text: LIST, stopReason: "stop", ...over });
         },
       },
       [judged(severity, RED_HEAD_GREEN_BASE)],
@@ -342,8 +350,10 @@ assert(
     return blockingOf(out).length;
   };
   assert(
-    (await weigh("HIGH", {})) === 0 && (await weigh("HIGH", { stopReason: "length" })) === 1,
-    "(W) a reply cut at the length limit holds",
+    (await weigh("HIGH", {})) === 0 &&
+      (await weigh("HIGH", { stopReason: "length" })) === 1 &&
+      (await weigh("HIGH", { stopReason: undefined })) === 1,
+    "(W) a reply cut at the length limit, or with no known end, holds",
   );
   asked = 0;
   assert(
@@ -358,9 +368,14 @@ assert(
     checks: new Map([["proof-checks/a.sh", Buffer.from("exit 1 # the check")]]),
   });
   assert(
-    ["the ticket", "git diff b..h", "+a = 1", "a = 1 is wrong", "exit 1 # the check", "fails before"].every(
-      (part) => prompt.includes(part),
-    ),
+    [
+      "the ticket",
+      "git diff b..h",
+      "+a = 1",
+      "a = 1 is wrong",
+      "exit 1 # the check",
+      "fails before",
+    ].every((part) => prompt.includes(part)),
     "(W) a reader gets the ticket, the change, the claim, its check and what the base said",
   );
 }

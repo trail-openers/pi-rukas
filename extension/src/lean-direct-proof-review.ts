@@ -87,7 +87,7 @@ import {
   refsSnapshot,
   sweepScratch,
 } from "./lean-direct-proof-review-tree.ts";
-import { weighFindings } from "./lean-direct-proof-weigh.ts";
+import { holds, weighFindings } from "./lean-direct-proof-weigh.ts";
 import { isAdoptedRun, isDirectOnlyRun } from "./lean-direct-review-switch.ts";
 import { leanChildOpts } from "./lean/child-opts.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
@@ -472,7 +472,8 @@ export async function directProofReview(
     // A stop is incomplete and fixes nothing; what was proven before it rides the reason either way.
     if (run.stop !== undefined) return incomplete(run.stop);
     // The checks ran in this tree, so the readers get it anew; without it nothing is weighed and all hold.
-    if (stopped() === undefined && (await layChecks(deps, repoRoot, scratch, head, checks))) {
+    const weigh = run.judged.some(holds) && stopped() === undefined;
+    if (weigh && (await layChecks(deps, repoRoot, scratch, head, checks))) {
       const o = { issueBody, range, checks, repoRoot, cwd: scratch, arm, rows };
       state.judged = [...held, ...(await weighFindings(deps, run.judged, o))];
       facts.judged = state.judged;
