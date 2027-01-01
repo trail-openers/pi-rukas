@@ -54,10 +54,12 @@ export interface HostInput {
   unit?: "s" | "days" | "tokens" | "turns" | "epoch-ms";
   /** The issue-image manifest format version the input reads (#1306). */
   manifestVersion?: number;
+  /** Operator-facing semantics not represented by the scalar inventory fields. */
+  description?: string;
 }
 
 export type Opt = Partial<
-  Pick<HostInput, "values" | "members" | "separator" | "unit" | "manifestVersion">
+  Pick<HostInput, "values" | "members" | "separator" | "unit" | "manifestVersion" | "description">
 >;
 export function input(
   name: string,
@@ -76,8 +78,12 @@ export const int = (name: string, dflt: number | null, scope?: InputScope, opt?:
   input(name, "integer", dflt, scope, opt);
 export const str = (name: string, dflt: string | null, scope?: InputScope) =>
   input(name, "string", dflt, scope);
-export const dir = (name: string, dflt: string | null, scope: InputScope = "install") =>
-  input(name, "path", dflt, scope);
+export const dir = (
+  name: string,
+  dflt: string | null,
+  scope: InputScope = "install",
+  opt: Opt = {},
+) => input(name, "path", dflt, scope, opt);
 export const list = (name: string, separator: string, dflt: string | null, scope?: InputScope) =>
   input(name, "list", dflt, scope, { separator });
 export const family = (entry: HostInput, members: readonly string[]): HostInput => ({
