@@ -94,23 +94,33 @@ export function gitDirRefusal(flag: string): string {
 /**
  * The directory the push's git reads must run in.
  *
- * The answer is the LAST segment that moved the git, because that is the last
- * push this process could have run; a caller that needs one particular push out
- * of a two-push chain asks about that push's own segment. A segment whose git
- * takes the push verb and names itself with a refused global answers with the
- * refusal sentence, which is what the hook prints for that command (see the
- * module header for why the scan never treats it as a directory). A non-push
- * segment with the same globals keeps its ordinary directory.
+ * The answer is the directory of the LAST segment whose git takes the push
+ * verb. Later non-push commands cannot move it; with no push segment, the
+ * existing last-segment answer is preserved. A caller that needs one particular
+ * push out of a two-push chain asks about that push's own segment. A segment
+ * whose git takes the push verb and names itself with a refused global answers
+ * with the refusal sentence, which is what the hook prints for that command
+ * (see the module header for why the scan never treats it as a directory). A
+ * non-push segment with the same globals keeps its ordinary directory.
  */
 export function pushGitCwd(toolCwdValue: string, command: string): string {
   const dirs = segmentCwds(toolCwdValue, command);
-  return dirs[dirs.length - 1] ?? toolCwdValue;
+  const lines = publishCommandLines(command, true);
+  let lastPush: string | undefined;
+  for (let i = 0; i < lines.length; i++) {
+    const argv = lines[i] ?? [];
+    if (isGitProgramWord(argv[0]) && gitVerbAt(argv)?.verb === PUSH_VERB) {
+      lastPush = dirs[i];
+    }
+  }
+  return lastPush ?? dirs[dirs.length - 1] ?? toolCwdValue;
 }
 /**
  * One directory per simple command of `command`, in order: where that segment's
  * git runs. A chain whose segments disagree is exactly what a single answer
- * cannot represent, so the per-segment list is the primitive and `pushGitCwd`
- * is its last-mover reading of it.
+ * cannot represent, so the per-segment list is the primitive. `pushGitCwd`
+ * selects its last push entry, falling back to the last entry when no push is
+ * present.
  */
 export function segmentCwds(toolCwdValue: string, command: string): string[] {
   const dirs: string[] = [];
