@@ -4,6 +4,7 @@ import { TICKET_REVIEW_LEFT_MAX, type TicketReviewRecord } from "./lean-direct-f
 import { protectedPromptBlock } from "./lean-direct-prompt.ts";
 import { ISSUE_AGE_NOTE, TESTS_NOTE } from "./lean-direct-proof-review-prompt.ts";
 import type { DirectVerify } from "./lean-direct-verify.ts";
+import { WITHHELD } from "./lean-public-words.ts";
 import { clip, reviewData, whyOf } from "./lean-ticket-reviewers.ts";
 import type { TicketReviewRequest, TicketReviewRoundResult } from "./lean-ticket-reviewers.ts";
 import type { BuildExec } from "./lean/build-types.ts";
@@ -264,6 +265,18 @@ export async function reviewDirect(o: TicketReviewDirectOptions): Promise<{
     },
   });
   return { ...reviewed, head, verify };
+}
+
+/** Check each review row in the form the PR disclosure renders it. A refused row is one fixed
+ * sentence; passing rows keep their original text for the whole-body check and normal rendering. */
+export async function ticketReviewForPublish(
+  record: TicketReviewRecord,
+  check: (text: string) => Promise<boolean>,
+): Promise<TicketReviewRecord> {
+  const left: string[] = [];
+  for (const row of record.left) left.push((await check(inert(row))) ? row : WITHHELD);
+  const why = record.why === undefined || (await check(inert(record.why))) ? record.why : WITHHELD;
+  return { ...record, left, ...(why === undefined ? {} : { why }) };
 }
 
 /** A short, inert disclosure shared by the step reason and the hand-back. */

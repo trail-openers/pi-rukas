@@ -317,6 +317,8 @@ export interface Forge {
     body: string,
     opts?: { baseBranch?: string; draft?: boolean },
   ): Promise<NormalizedPullRequest>;
+  /** Judge one piece of driver-authored text without writing it. */
+  checkPublicText(label: string, text: string): Promise<{ text: string; rewritten: boolean }>;
   /** #1292 — mark a draft PR/MR ready for review (idempotent on a ready one). */
   prReady(number: number): Promise<void>;
   /**

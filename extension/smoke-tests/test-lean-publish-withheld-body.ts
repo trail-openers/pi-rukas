@@ -2,6 +2,7 @@
 /** lean/publish: a PR description the public-text check refuses is replaced, and the finished run goes on. */
 import { rmSync } from "node:fs";
 import type { NormalizedPullRequest } from "../src/forge-types.ts";
+import type { Step } from "../src/lean/state.ts";
 import { type PublishBodyInput, publishBody, withheldInput } from "../src/lean/publish-body.ts";
 import { PublicHygieneError } from "../src/public-hygiene-config.ts";
 import { ROOTS, runPublish } from "./lib/lean-publish-fixture.ts";
@@ -60,6 +61,93 @@ for (const refusals of [1, 2]) {
   assert(
     refusals === 1 ? r.outcome?.kind === "ok" : r.threw?.message.includes("Refused") === true,
     `${refusals === 1 ? "the run goes on" : "a second refusal hands back"} (${r.threw?.message})`,
+  );
+}
+
+// A refused self-review row is withheld on its own; the other rows stay in the PR.
+{
+  const privateRow = "HIGH quote 10.0.0.1";
+  const publicRow = "HIGH quote public finding";
+  const bodies: string[] = [];
+  const reviewStep = {
+    key: "933:direct:review",
+    state: "direct",
+    startedAt: 3,
+    outcome: {
+      kind: "delivered",
+      directHead: "c".repeat(40),
+      ticketReview: { rounds: 1, complete: true, left: [privateRow, publicRow] },
+    },
+  } as Step;
+  const r = await runPublish({
+    issue: 933,
+    extraSteps: [reviewStep],
+    forgeOver: {
+      checkPublicText: async (_label: string, text: string) => {
+        if (text.includes("10.0.0.1")) throw new PublicHygieneError("Refused: private IPv4");
+        return { text, rewritten: false };
+      },
+      prCreate: async (_title: string, branch: string, body: string) => {
+        bodies.push(body);
+        if (body.includes("10.0.0.1")) throw new PublicHygieneError("Refused: private IPv4");
+        return fakePr(82, "https://forge.example/pull/82", branch, true) as NormalizedPullRequest;
+      },
+    },
+  });
+  const body = bodies[0] ?? "";
+  assert(
+    r.outcome?.kind === "ok" && bodies.length === 1,
+    `an entry-level refusal does not cost the PR (${r.threw?.message ?? String(bodies.length)})`,
+  );
+  assert(
+    !body.includes("10.0.0.1") && body.includes("withheld by the public-text check"),
+    "the refused row is replaced by the one withheld sentence",
+  );
+  assert(body.includes(publicRow), "the row that passed remains in the body");
+  assert(
+    !/private-ipv4|Refused:|private denylist|line \d/i.test(body),
+    "the PR does not identify which public-text rule fired",
+  );
+}
+
+// The entry check sees the rendered disclosure, so invisible characters cannot hide a refused row.
+{
+  const privateRow = "HIGH quote 10.\u200b0.0.1";
+  const publicRow = "HIGH quote public finding";
+  const bodies: string[] = [];
+  const reviewStep = {
+    key: "934:direct:review",
+    state: "direct",
+    startedAt: 3,
+    outcome: {
+      kind: "delivered",
+      directHead: "c".repeat(40),
+      ticketReview: { rounds: 1, complete: true, left: [privateRow, publicRow] },
+    },
+  } as Step;
+  const r = await runPublish({
+    issue: 934,
+    extraSteps: [reviewStep],
+    forgeOver: {
+      checkPublicText: async (_label: string, text: string) => {
+        if (text.includes("10.0.0.1")) throw new PublicHygieneError("Refused: private IPv4");
+        return { text, rewritten: false };
+      },
+      prCreate: async (_title: string, branch: string, body: string) => {
+        bodies.push(body);
+        if (body.includes("10.0.0.1")) throw new PublicHygieneError("Refused: private IPv4");
+        return fakePr(83, "https://forge.example/pull/83", branch, true) as NormalizedPullRequest;
+      },
+    },
+  });
+  assert(
+    r.outcome?.kind === "ok" && bodies.length === 1,
+    `a rendered entry refusal is isolated (${r.threw?.message ?? String(bodies.length)})`,
+  );
+  const body = bodies[0] ?? "";
+  assert(
+    !body.includes("10.0.0.1") && body.includes(publicRow) && body.includes("withheld by the public-text check"),
+    "the rendered refused entry is withheld without losing the passing entry",
   );
 }
 

@@ -188,6 +188,7 @@ export function createTehasForge(det: ForgeDetection, opts: CreateForgeOpts = {}
       withBodyFile,
       commentAnswer,
     }),
+    checkPublicText,
 
     // ── Changes (pull/merge requests) ─────────────────────────────────────
 

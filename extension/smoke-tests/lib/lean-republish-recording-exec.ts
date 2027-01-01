@@ -19,6 +19,7 @@
 import type { NormalizedPullRequest } from "../../src/forge-types.ts";
 import type { PublishDeps, PublishForge } from "../../src/lean/publish-deps.ts";
 import type { VerifyExec } from "../../src/lean/verify-types.ts";
+import { checkPublicText } from "./lean-publish-forge.ts";
 
 /** One executor call, as the step handed it to the seam. */
 export interface RepublishCall {
@@ -32,7 +33,7 @@ export interface RepublishCall {
 
 /** One forge call, in order, with the argument that identifies it. */
 export interface RepublishForgeCall {
-  call: "prList" | "prView" | "prDraft" | "prCreate";
+  call: "prList" | "prView" | "prDraft" | "prCreate" | "checkPublicText";
   detail: string;
 }
 
@@ -113,6 +114,10 @@ export function republishRecorder(): RepublishRecorder {
         },
         prDraft: async (n) => {
           forgeCalls.push({ call: "prDraft", detail: String(n) });
+        },
+        checkPublicText: async (label, text) => {
+          forgeCalls.push({ call: "checkPublicText", detail: label });
+          return checkPublicText(label, text);
         },
         prCreate: async (title, head) => {
           forgeCalls.push({ call: "prCreate", detail: head });

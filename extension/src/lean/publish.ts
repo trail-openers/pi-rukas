@@ -37,6 +37,7 @@ import { specBlockProblem } from "../issue-spec-block.ts";
 import { type CommandRecord, certification, directGreenAt } from "../lean-certified-head.ts";
 import { readyFromLog, readyLines } from "../lean-direct-attempts-ready.ts";
 import { runTakenBack } from "../lean-direct-taken-back.ts";
+import { ticketReviewForPublish } from "../lean-ticket-review.ts";
 import { isUnprepared } from "../lean-unprepared.ts";
 import { PublicHygieneError } from "../public-hygiene-config.ts";
 import { ledgerPathFor } from "../review-ledger-path.ts";
@@ -357,6 +358,20 @@ export async function publishOutcome(ctx: HandlerCtx, deps: PublishDeps): Promis
       const reviewedHead = await lensReviewedHead(deps, repoRoot, branch);
       const directOutcome = newestDecided(ctx.steps, "direct")?.outcome;
       const directTicketReview = directOutcome?.ticketReview;
+      // This probe isolates refusals; `prCreate` publishes the whole-body check's returned text.
+      const checkReviewRow = async (text: string): Promise<boolean> => {
+        try {
+          await f.checkPublicText("pull request body", text);
+          return true;
+        } catch (err) {
+          if (err instanceof PublicHygieneError) return false;
+          throw err;
+        }
+      };
+      const ticketReview =
+        directTicketReview === undefined
+          ? undefined
+          : await ticketReviewForPublish(directTicketReview, checkReviewRow);
       const takenBack = runTakenBack(ctx.steps);
       const input: PublishBodyInput = {
         issue,
@@ -375,7 +390,7 @@ export async function publishOutcome(ctx: HandlerCtx, deps: PublishDeps): Promis
         // fields it never reads and drop the line without a sound.
         notConfigured: isUnprepared(ctx.steps),
         ...(ready === undefined ? {} : { ready: readyLines(ready) }),
-        ...(directTicketReview === undefined ? {} : { ticketReview: directTicketReview }),
+        ...(ticketReview === undefined ? {} : { ticketReview }),
         ...(takenBack === undefined ? {} : { takenBack }),
         draft,
         version: ctx.run.version,

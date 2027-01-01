@@ -13,6 +13,7 @@ import type { NormalizedPullRequest } from "../../src/forge-types.ts";
 import type { PublishForge } from "../../src/lean/publish-deps.ts";
 import { collapseEvents } from "../../src/spawn-collapse-events.ts";
 import type { DispatchResult } from "../../src/types.ts";
+import { checkPublicText } from "./lean-publish-forge.ts";
 
 /** One PR the publish step opened, with the body it was handed. */
 export interface CreatedPull {
@@ -85,6 +86,7 @@ export function recordingForge(
     prList: async () => (freshPr ? [] : [row()]),
     prView: async () => row(),
     prDraft: async () => {},
+    checkPublicText,
     prCreate: async (title: string, head: string, body: string) => {
       created.push({ title, head, body });
       return row();

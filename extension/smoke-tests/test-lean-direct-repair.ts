@@ -49,6 +49,7 @@ import {
   spec,
 } from "./lib/lean-repair-fixture.ts";
 import { git, result, stepGitEnv } from "./lib/lean-review-fixtures.ts";
+import { checkPublicText } from "./lib/lean-publish-forge.ts";
 
 process.env[SWITCH] = "1";
 {
@@ -352,6 +353,7 @@ for (const fix of ["fixes it", "leaves it red", "dies", "has no time"] as const)
       prList: async () => [row],
       prView: async () => row,
       prDraft: async () => {},
+      checkPublicText,
       prCreate: async () => {
         creates++;
         throw new Error("a second PR must not be created");

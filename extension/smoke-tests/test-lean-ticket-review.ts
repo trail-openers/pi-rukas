@@ -7,10 +7,12 @@ import {
 } from "../src/lean-direct-fields.ts";
 import { directReviewCause } from "../src/lean-direct-review-switch.ts";
 import type { DirectVerify } from "../src/lean-direct-verify.ts";
+import { WITHHELD } from "../src/lean-public-words.ts";
 import {
   reviewDelivered,
   reviewDirect,
   ticketReviewDisclosure,
+  ticketReviewForPublish,
 } from "../src/lean-ticket-review.ts";
 import type { TicketReviewRequest } from "../src/lean-ticket-review.ts";
 import { adversarialFindings } from "../src/lean-ticket-reviewers.ts";
@@ -78,6 +80,35 @@ function options(
   );
   assert(adversarialFindings(reply("None"), false).length === 0, "(verdict) None is no finding");
   assert(adversarialFindings(reply("None"), true).length === 1, "(verdict) a rejection stays one");
+}
+
+// Each disclosure row is judged separately before the PR body is assembled.
+{
+  const seen: string[] = [];
+  const record = await ticketReviewForPublish(
+    {
+      rounds: 1,
+      complete: true,
+      left: ["private row", "public row"],
+      why: "private why",
+    },
+    async (text) => {
+      seen.push(text);
+      return !text.startsWith("private");
+    },
+  );
+  assert(
+    seen.join("|") === "private row|public row|private why" &&
+      record.left[0] === WITHHELD &&
+      record.left[1] === "public row" &&
+      record.why === WITHHELD,
+    "(publish disclosure) each row is checked once and only refused rows become WITHHELD",
+  );
+  const disclosed = ticketReviewDisclosure(record);
+  assert(
+    disclosed.includes("public row") && disclosed.includes(WITHHELD) && !disclosed.includes("private"),
+    "(publish disclosure) passing rows remain and no refused row or rule is quoted",
+  );
 }
 
 // A clean first round buys no fixer and records one complete round.
