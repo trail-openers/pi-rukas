@@ -23,7 +23,7 @@
  *      run that never reaches the reporter times nothing.
  *
  * Durations are asserted as LOWER bounds on a known sleep (except the tie case, which
- * compares the record's own readings) and ordering as a strict
+ * injects recorded durations and compares the record's own readings) and ordering as a strict
  * inequality between sleeps far apart: the loop's clock is bash `SECONDS` — whole
  * seconds, the same portable choice the pool's bound and the watchdog make — so an
  * exact-equality assertion would pin a rounding rule the loop never promised, and a
@@ -254,28 +254,37 @@ for (const jobs of ["1", "3"]) {
     // left row two entirely free (`rows[1].secs <= rows[0].secs`, which any tie rule
     // satisfies). Neither half could tell a stable sort from a last-max one.
     //
-    // The two slowest are therefore ASKED for the same sleep, and the run is WIDE: at
-    // JOBS=5 every job starts inside one pool tick, so the pair's two SECONDS readings
-    // differ only by bun startup — well under a tick — and come out equal in every run
-    // measured (6/6 at 3 s, 8/8 at 5 s). That is what makes the case deterministic rather
-    // than merely likely: the fixtures are not close together, they are the same length.
-    // 3 s is the shorter end of that pair, chosen because this whole file already runs
-    // near its 68 s allow-list entry — a longer pair buys no additional guarantee and
-    // spends the file's budget.
+    // The tie fixtures themselves do not sleep. The harness supplies recorded seconds
+    // [1, 1, 3, 2, 3] through its per-spawn BASH_ENV arm, and record_job_timing applies
+    // them where it computes secs. The real pool clocks still decide whether a row
+    // exists, but their whole-second values cannot decide this test's expected order:
+    // a tick straddling two fixtures therefore cannot make the tie flaky. Removing the
+    // two 3 s sleeps also keeps this case out of the file's wall-clock budget.
     //
-    // Pre-fix this is RED, observed every run: the block puts the earlier-recorded of the
-    // two tied fixtures first, which the index-named `files[3]` (the 2 s one) contradicts,
-    // and row two is the other tied fixture, which the free `<=` never required. Post-fix
-    // both rows are DERIVED from the record by `slowestFirst`, the block's own rule, so
-    // the run is green whatever the clock reads.
-    const tiedDurs = [1000, 1000, 3000, 2000, 3000];
-    const tied = GENERATED.tie.map((n, i) => writeGenerated(n, tiedDurs[i] ?? 1000));
+    // The earlier-recorded tied fixture is ...-y and the later one is ...-a, the reverse
+    // of their byte order. Dropping sort's -s flag therefore puts -a first and reddens
+    // the assertions. The exact injected-record assertion is the seam canary: without
+    // the arm, an all-zero measurement cannot satisfy it vacuously.
+    const tiedSeconds = [1, 1, 3, 2, 3];
+    const tied = GENERATED.tie.map((n) => writeGenerated(n, 0));
+    const tieArm = {
+      durations: Object.fromEntries(tied.map((file, i) => [file, tiedSeconds[i] ?? 1])),
+    };
     try {
-      const tieRun = runLoop(tied, { PI_ENSEMBLE_VERIFY_TIMING_TOP_N: "2", PI_ENSEMBLE_VERIFY_TEST_JOBS: "5" });
+      const tieRun = runLoop(
+        tied,
+        { PI_ENSEMBLE_VERIFY_TIMING_TOP_N: "2", PI_ENSEMBLE_VERIFY_TEST_JOBS: "5" },
+        [],
+        tieArm,
+      );
       assert(tieRun.status === 0, `case 2 (tie): the tied set passes (got ${tieRun.status})`);
       const tieRecord = timeLines(tieRun.stderr);
       const tieRows = blockRows(tieRun.stderr);
       const expected = slowestFirst(tieRecord);
+      assert(
+        tieRecord.length === 5 && tieRecord.every((x, i) => x.secs === (tiedSeconds[i] ?? 1)),
+        `case 2 (tie): the injected durations reached the recorder in argument order (got ${JSON.stringify(tieRecord)})`,
+      );
       assert(
         tieRows.length === 2 &&
           expected
@@ -284,14 +293,10 @@ for (const jobs of ["1", "3"]) {
         `case 2 (tie): the window is the block's own rule applied to the run's record — descending seconds, ties in record order (got ${JSON.stringify({ rows: tieRows.map((x) => [path.basename(x.file), x.secs]), expected: expected.slice(0, 2).map((x) => [path.basename(x.file), x.secs]), record: tieRecord.map((x) => [path.basename(x.file), x.secs]) })})`,
       );
       // The tie itself, as the block's stability claim requires: among the two
-      // SLOWEST RECORDED the earlier-recorded leads and the other follows —
-      // derived from the record, never from two independent clock readings
-      // being equal. Whether the pair actually ties this run is a fact about
-      // the whole-second SECONDS clock the record itself carries: the shipped
-      // rule (`sort -s`) and the mirror agree about the order whatever the
-      // clock reads, and a run whose readings straddled a tick is not a broken
-      // tie rule — it is a measurement. Pinning the readings themselves pins
-      // the machine's tick, which no bound on a loaded host can promise.
+      // SLOWEST RECORDED the earlier-recorded leads and the other follows. The
+      // injected record makes that pair a real tie on every run, independently of
+      // the host's whole-second clock; the direct path checks keep the oracle from
+      // hiding a reversed tie order.
       const slowest = tieRecord.filter((x) => x.secs === expected[0]?.secs);
       assert(
         tieRows.length === 2 &&
@@ -299,7 +304,9 @@ for (const jobs of ["1", "3"]) {
           slowest[0] !== undefined &&
           slowest[1] !== undefined &&
           tieRows[0]?.file === slowest[0].file &&
-          tieRows[1]?.file === slowest[1].file,
+          tieRows[1]?.file === slowest[1].file &&
+          tieRows[0]?.file === tied[2] &&
+          tieRows[1]?.file === tied[4],
         `case 2 (tie): the earlier-recorded of the two tied slowest fixtures leads, and the other one follows it — not a faster file (got ${JSON.stringify({ rows: tieRows.map((x) => [path.basename(x.file), x.secs]), record: tieRecord.map((x) => [path.basename(x.file), x.secs]) })})`,
       );
       assert(
