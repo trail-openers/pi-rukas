@@ -104,10 +104,11 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { simpleCommands } from "./bash-destructive-write.ts";
 import { execp } from "./exec.ts";
 import { type DenylistRead, readPublicDenylist } from "./public-denylist.ts";
-import { boundedScan, boundedTarget } from "./public-hygiene-bounds.ts";
+import { boundedScan, boundedTargets } from "./public-hygiene-bounds.ts";
 import { hygieneGuardDisabled } from "./public-hygiene-config.ts";
 import { pushGitCwd, segmentCwds, toolCwd } from "./public-hygiene-cwd.ts";
 import { firstHit } from "./public-hygiene-hit.ts";
+import { privateTargetFor } from "./public-hygiene-private-target.ts";
 import { looksLikePublish, unseenPublishReason } from "./public-hygiene-publish-shapes.ts";
 import { multiPushDecision } from "./public-hygiene-push-dir.ts";
 import { scanPushRange } from "./public-hygiene-push.ts";
@@ -122,17 +123,12 @@ import {
   commandPushes,
   scanPublishSurfaces,
 } from "./public-hygiene-scan.ts";
-import { type Target, isRepoTarget } from "./public-hygiene-target.ts";
+import type { Target } from "./public-hygiene-target.ts";
 import { publicTextRefusal } from "./public-hygiene-text.ts";
 import type { PublishText, ScanProblem } from "./public-hygiene-types.ts";
 import type { Verdict } from "./public-hygiene-verdict.ts";
 import { traceVerdict } from "./public-hygiene-verdict.ts";
-import {
-  type VisibilityFn,
-  ghVisibility,
-  isPrivateTarget,
-  targetSlug,
-} from "./public-hygiene-visibility.ts";
+import { type VisibilityFn, ghVisibility, targetSlug } from "./public-hygiene-visibility.ts";
 import { trace } from "./trace.ts";
 import type { ExecFn } from "./worktree.ts";
 
@@ -368,8 +364,8 @@ export async function inspectCommand(
   // there is no repository to name, and no name means the checks run.
   const askTarget = exec !== undefined || opts.remoteUrl !== undefined;
 
-  let target: Target | undefined = opts.target;
-  if (target === undefined && askTarget) {
+  let targets: Target[] = opts.target === undefined ? [] : [opts.target];
+  if (targets.length === 0 && askTarget) {
     // The guard's `remoteUrl` seam takes only a remote name; the resolver also
     // wants to know WHICH directory it asked from, so the adapter drops it. The
     // non-optional local is what keeps the closure honest — an optional-chain on
@@ -390,26 +386,23 @@ export async function inspectCommand(
     // so the text IS judged. That is the fail-closed direction the module header
     // states as this guard's standing rule, and it is why timing out costs a
     // checked private repository rather than a leak.
-    target = await boundedTarget(
-      command,
-      cwd,
-      exec,
-      viaRemote,
-      opts.pushVerb,
-      undefined,
-      segmentDirs,
-    );
+    targets =
+      (await boundedTargets(
+        command,
+        cwd,
+        exec,
+        viaRemote,
+        opts.pushVerb,
+        undefined,
+        segmentDirs,
+      )) ?? [];
   }
-  if (target !== undefined && isRepoTarget(target)) {
-    const privateRepo = await isPrivateTarget(target, {
-      lookup: opts.visibility,
-    }).catch(() => false);
-    if (privateRepo && multiPush === undefined) {
-      trace(
-        `public-hygiene: ${targetSlug(target)} is a private repository — publish checks skipped`,
-      );
-      return undefined;
-    }
+  const privateTarget = await privateTargetFor(targets, opts.visibility);
+  if (privateTarget && multiPush === undefined) {
+    trace(
+      `public-hygiene: ${targetSlug(privateTarget)} is a private repository — publish checks skipped`,
+    );
+    return undefined;
   }
 
   const texts = [...scan.texts];

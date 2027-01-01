@@ -367,6 +367,8 @@ export async function resolveCommandTarget(
     remoteUrl?: (name: string, dir: string) => Promise<string>;
     /** Directories from the same per-segment walk used by the push scan. */
     segmentDirs?: string[];
+    /** Resolve only this simple command, for chain-wide target comparison. */
+    segmentIndex?: number;
   } = {},
 ): Promise<Target> {
   let last: UnknownTarget = { reason: "the command names no repository" };
@@ -431,6 +433,7 @@ export async function resolveCommandTarget(
   };
 
   for (const [index, words0] of publishCommandLines(command, true).entries()) {
+    if (opts.segmentIndex !== undefined && index !== opts.segmentIndex) continue;
     if (words0.length === 0) continue;
     // The shared word pass removed redirects; keep literal refs literal for the
     // remote reader when it walks this argv.

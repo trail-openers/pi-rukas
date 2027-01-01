@@ -39,6 +39,9 @@
  * keep out of a transcript.
  */
 
+import { publishCommandLines } from "./public-hygiene-command.ts";
+import { looksLikePublish } from "./public-hygiene-publish-shapes.ts";
+import { commandPushes } from "./public-hygiene-scan.ts";
 import { type Target, resolveCommandTarget } from "./public-hygiene-target.ts";
 import type { PushScanResult } from "./public-hygiene-types.ts";
 import { VISIBILITY_TIMEOUT_MS } from "./public-hygiene-visibility.ts";
@@ -97,6 +100,34 @@ export async function boundedScan(
 }
 
 /**
+ * Resolve every publish segment before a private-target exemption can apply.
+ * The caller checks the text unless every segment has a positively private target.
+ */
+async function resolveTargets(
+  command: string,
+  cwd: string,
+  exec: ExecFn | undefined,
+  remoteUrl: ((name: string, dir: string) => Promise<string>) | undefined,
+  pushVerb: string | undefined,
+  segmentDirs: string[] | undefined,
+): Promise<Target[] | undefined> {
+  const targets: Target[] = [];
+  for (const [index, words] of publishCommandLines(command, true).entries()) {
+    const segment = words.join(" ");
+    if (!looksLikePublish(segment) && !commandPushes(segment)) continue;
+    const target = await resolveCommandTarget(command, cwd, exec, {
+      pushVerb,
+      remoteUrl,
+      segmentDirs,
+      segmentIndex: index,
+    });
+    if (target === undefined) return undefined;
+    targets.push(target);
+  }
+  return targets;
+}
+
+/**
  * The repository this surface writes to, or `undefined` when it could not be
  * named within {@link TARGET_RESOLVE_TIMEOUT_MS}. `undefined` is the unknown
  * target, not an error: the caller has no positive private answer and therefore
@@ -133,6 +164,28 @@ export async function boundedTarget(
     // Traced, and it says the operative fact: the guard could not name the
     // repository, so it is checking the text rather than skipping it. The reason
     // is a category (timeout or failure), never the error, which may carry a path.
+    trace(
+      `public-hygiene: the target repository could not be resolved within ${bound} ms — treating the target as unknown and checking`,
+    );
+  }
+  return resolved;
+}
+
+/** Resolve every publish target under the same bound as {@link boundedTarget}. */
+export async function boundedTargets(
+  command: string,
+  cwd: string,
+  exec: ExecFn | undefined,
+  remoteUrl: ((name: string, dir: string) => Promise<string>) | undefined,
+  pushVerb: string | undefined,
+  ms?: number,
+  segmentDirs?: string[],
+): Promise<Target[] | undefined> {
+  const bound = targetBoundFor(ms);
+  const resolved = await underDeadline(bound, () =>
+    resolveTargets(command, cwd, exec, remoteUrl, pushVerb, segmentDirs).catch(() => undefined),
+  );
+  if (resolved === undefined) {
     trace(
       `public-hygiene: the target repository could not be resolved within ${bound} ms — treating the target as unknown and checking`,
     );
