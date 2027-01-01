@@ -26,6 +26,7 @@ export function reviewDeps(headless: boolean): ReviewDeps {
     prComment: async (repoRoot, number, text) => {
       const f = await forgeFor(repoRoot);
       if (f === undefined) throw new Error("no forge adapter for this clone");
+      mustBeFromHere(await f.prView(number));
       await f.prComment(number, text);
     },
     readyPr: async (repoRoot, number, listed) => {
