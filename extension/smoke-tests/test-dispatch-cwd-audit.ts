@@ -140,6 +140,11 @@ for (const { file, site, label, why } of ROOT_INTENTIONAL_SITES) {
     /\{ \.\.\.spec, cwd: args\.repoRoot \}/.test(gate),
     "canary: the gap gate's reviewer dispatch puts cwd: args.repoRoot on the spec — the plan run has no worktree, so the key is present by declaration, not by accident",
   );
+  const reask = read("plan-degraded-reask.ts");
+  assert(
+    /cwd:\s*args\.repoRoot/.test(reask),
+    "canary: the degraded-angle re-ask dispatch carries cwd: args.repoRoot on its spec",
+  );
   // The angle helper takes `dispatch` as a parameter (a seam, not a site) but
   // makes the cwd decision itself, so the canary reads the spec it builds.
   // research-driver.ts builds ONE ctx carrying `repoRoot` per angle and hands

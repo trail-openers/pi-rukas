@@ -27,6 +27,7 @@ export const AUDITED: Record<string, number> = {
   // homes. Both carry an explicit cwd on the spec — canaries in the test, in the shape every other
   // cwd-audited file has.
   "plan-driver-gate.ts": 1, // the gap gate's bounded reviewer dispatch — cwd: args.repoRoot (the plan run has no worktree)
+  "plan-degraded-reask.ts": 1, // the degraded-angle re-ask — cwd: args.repoRoot
   "research-angle.ts": 1, // one retrieval angle — cwd: ctx.repoRoot, threaded by research-driver.ts
   "issue-spec-check.ts": 1, // the approved-spec check child — cwd: input.worktree, the PR's tree
   // The oracle repair round's seat: the spec (cwd included) is built HERE, at the tree the round
