@@ -182,6 +182,8 @@ export const HEADLESS_FEATURES = {
    * a run nobody looked at. Absent means "do not read `gates`", never "gates is empty".
    */
   leanGates: true,
+  /** `issues[].ready` on a direct run too, with `head` and `parts`; `attempts` only on an `attempts` run. */
+  leanReady: true,
   /**
    * #2362 — on `work-lean`, an explicit `--timeout` outranks `PI_ENSEMBLE_CYCLE_BUDGET_MS`
    * (the caller's word about one run beats the host's exported default); `PI_ENSEMBLE_CYCLE_DEADLINE`

@@ -175,7 +175,7 @@ const leftovers = (repoRoot: string): string[] =>
     assert(
       result?.verdict === "yes" &&
         result.pick === 1 &&
-        result.attempts.length === 3 &&
+        result.attempts?.length === 3 &&
         result.attempts.every((r) => r.errors === 0) &&
         result.reasons.length === 1,
       `the headless result carries the verdict (${JSON.stringify(result?.verdict)})`,
@@ -488,8 +488,8 @@ for (const [rel, text, want] of [
     );
     assert(
       stepsOf(c).join(" ") === "ready direct publish review handback" &&
-        leanIssueResult(c.result.run, c.result.code).ready === undefined,
-      `and the run goes to review as before, with no verdict field (${stepsOf(c).join(" ")})`,
+        Object.keys(leanIssueResult(c.result.run, c.result.code).ready ?? {}).join() === "verdict,reasons,parts,head",
+      `and the run goes to review as before, with the direct verdict and no attempt rows (${stepsOf(c).join(" ")})`,
     );
   } finally {
     c.dispose();
