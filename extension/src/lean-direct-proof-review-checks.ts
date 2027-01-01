@@ -79,6 +79,12 @@ export const PROOF_RUNS = 3;
 export const PROOF_CHECK_TIMEOUT_MS = 3 * 60_000;
 /** The most findings the driver will run; the rest are disclosed unproven. */
 export const PROOF_MAX_FINDINGS = 6;
+/** The raw hand-back row bound. Whitespace is canonicalised before clipping so a record round-trip
+ *  cannot erase a claim behind a long run of whitespace. */
+export const PROOF_FINDING_ROW_MAX = 200;
+export function proofFindingRowRecord(row: string): string {
+  return row.replace(/\s+/g, " ").slice(0, PROOF_FINDING_ROW_MAX);
+}
 const OUTPUT_MAX = 4 * 1024 * 1024;
 
 /** The reply's last word, on a line of its own. */

@@ -15,12 +15,23 @@
  */
 import { neutraliseEvidence } from "./comment-evidence.ts";
 import { type ProofEvidence, writeProofRecords } from "./lean-direct-proof-record.ts";
-import { proofReplyEvidence, treeRelative } from "./lean-direct-proof-review-checks.ts";
-import type { ProofFinding } from "./lean-direct-proof-review-checks.ts";
+import {
+  type ProofFinding,
+  proofFindingRowRecord,
+  proofReplyEvidence,
+  treeRelative,
+} from "./lean-direct-proof-review-checks.ts";
 import { type ProofNormalised, normalisedNote } from "./lean-direct-proof-review-normalise.ts";
 import type { PathNote } from "./lean-direct-proof-review-repath.ts";
 import { readChecks, trackedAt } from "./lean-direct-proof-review-tree.ts";
-import { type Judged, disclosure, proofCounts, telemetry } from "./lean-direct-proof-telemetry.ts";
+import {
+  type Judged,
+  disclosure,
+  findingRows,
+  proofCounts,
+  telemetry,
+} from "./lean-direct-proof-telemetry.ts";
+import { holds } from "./lean-direct-proof-weigh.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
 import { DISPATCHES_MAX_ROWS } from "./lean/state-dispatches.ts";
 import type { Outcome } from "./lean/state.ts";
@@ -116,6 +127,13 @@ export function proofReviewArms(
     const note = normalisedNote(state.normalised);
     return `${state.reaskTag}${note.token}${persist()}${note.skipped}${claimedClause(state.claims)}${disclosure(state.judged)}`;
   };
+  const counts = (): Partial<Outcome> => {
+    const rows = findingRows(state.judged.filter(holds)).map(proofFindingRowRecord);
+    return {
+      ...proofCounts(state.judged, state.total),
+      ...(rows.length === 0 ? {} : { directFindings: rows }),
+    };
+  };
   return {
     state,
     incomplete: (why: string): Outcome => ({
@@ -125,13 +143,13 @@ export function proofReviewArms(
       // #2943 AC4 — the counts ride the INCOMPLETE arm too: the field evidence that ticket is built
       // on is two reviews that hit the budget with `findings=0 proven=0`, and a host that can only
       // read the numbers off a green outcome cannot see them.
-      ...proofCounts(state.judged, state.total),
+      ...counts(),
       ...cost(),
     }),
     tail,
     cost,
     numbers: () => telemetry(state.judged, state.total),
-    counts: () => proofCounts(state.judged, state.total),
+    counts,
   };
 
   function cost(): Partial<Outcome> {

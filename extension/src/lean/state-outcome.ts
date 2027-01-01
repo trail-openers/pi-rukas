@@ -11,7 +11,11 @@
  */
 import { isFullCommitSha } from "../commit-sha.ts";
 import { attemptsField } from "../lean-direct-attempts.ts";
-import { directCertificateField, directSalvageField } from "../lean-direct-certificate.ts";
+import {
+  directCertificateField,
+  directFindingsField,
+  directSalvageField,
+} from "../lean-direct-certificate.ts";
 import { directFellCauseField } from "../lean-direct-fell-cause.ts";
 import {
   buildDirectVerify,
@@ -151,6 +155,7 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   // can state what it filed; the handback prints these, so a copy elsewhere puts a child's prose on
   // the record as another step's claim.
   directSalvage: "review",
+  directFindings: "review",
   proofBlocking: "review",
   // #3425 — the review that decided no repair could finish in time is the only one that can say why.
   directNoRepair: "review",
@@ -358,6 +363,7 @@ export function buildOutcome(oc: Record<string, unknown>, state?: LeanState): Ou
     ...(oc.ticketReview === undefined ? {} : { ticketReview: buildTicketReview(oc.ticketReview) }),
     ...directCertificateField(oc, state),
     ...directSalvageField(oc, state),
+    ...directFindingsField(oc, state),
     ...proofBlockingField(oc),
     ...(typeof oc.directNoRepair === "string" && oc.directNoRepair !== ""
       ? { directNoRepair: oc.directNoRepair.slice(0, NO_REPAIR_MAX) }

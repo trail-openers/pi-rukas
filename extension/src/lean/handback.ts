@@ -10,7 +10,7 @@ import { execp } from "../exec.ts";
  * verdict.
  */
 import { readyFromLog, readyLines } from "../lean-direct-attempts-ready.ts";
-import { directReviewCause } from "../lean-direct-review-switch.ts";
+import { directFindingRows, directReviewCause } from "../lean-direct-review-switch.ts";
 import {
   directFellCause,
   directFellReason,
@@ -78,7 +78,11 @@ function terminalCause(steps: Step[]): string | undefined {
  * the join, so a wall of a reason cannot clip the appended cause away. Every other reading is a
  * single choice: the first that has something to say speaks, and the rest stay silent.
  */
-export function neededFromLog(steps: Step[], onOrigin?: string): string {
+export function neededFromLog(
+  steps: Step[],
+  onOrigin?: string,
+  opts: { includeFindingRows?: boolean } = {},
+): string {
   // The direct step's own reason and the fold cause beside it: reason first, cause appended — each
   // clipped to the budget on its OWN, so a wall of a reason cannot push the appended cause past the
   // clip and away from the comment entirely.
@@ -90,7 +94,7 @@ export function neededFromLog(steps: Step[], onOrigin?: string): string {
   const reason =
     // A run of the `attempts` mode ends on its verdict, whatever step ended it.
     (ready === undefined ? undefined : readyLines(ready).join("\n")) ??
-    directReviewCause(steps, onOrigin) ??
+    directReviewCause(steps, onOrigin, opts) ??
     landHeldCause(steps, newestDecidedWorkStep(steps)) ??
     endedBy(steps) ??
     // After `endedBy`: an unprepared run's `no-runner` line stays the wording `test-lean-unprepared-run.ts` pins.
@@ -115,12 +119,17 @@ export function handbackBody(
     branch: string;
     pr: RecordedPr;
     heads?: Heads;
+    /** Individually clipped rows to render beside, rather than inside, the bounded reason. */
+    findingRows?: readonly string[];
   },
 ): string {
+  // The rows are already bounded individually; this fence must not clip the list as a whole.
+  const findingText = opts.findingRows?.join("\n") ?? "";
   return [
     `work-lean: issue #${issue} is handed back — this is still needed:`,
     "",
     fenceText(opts.needed, REASON_CLIP),
+    ...(findingText === "" ? [] : ["", fenceText(findingText, findingText.length)]),
     "",
     ...(headLines(opts.heads) ?? []),
     ...branchLine(opts.branch),
@@ -210,11 +219,20 @@ export async function handbackOutcome(
       ? { render: true, shippedHead: heads.shippedHead, shippedVerified: false }
       : headFacts(originHead, noHeadReason ?? NOTHING_MOVED);
     const { render } = facts;
+    const findingRows = directFindingRows(ctx.steps);
+    const inlineNeeded = neededFromLog(ctx.steps, onOrigin);
+    // Keep the ordinary comment byte-for-byte when it fits. Only a wall of individually clipped
+    // rows moves to its own fence, so the ordinary reason clip cannot erase later findings.
+    const separateFindings = findingRows.length > 0 && inlineNeeded.length > REASON_CLIP;
+    const needed = separateFindings
+      ? neededFromLog(ctx.steps, onOrigin, { includeFindingRows: false })
+      : inlineNeeded;
     body = handbackBody(ctx.issue, {
-      needed: neededFromLog(ctx.steps, onOrigin),
+      needed,
       branch: ctx.run.branch,
       pr: await recorded,
       ...(render ? { heads: facts } : {}),
+      ...(separateFindings ? { findingRows } : {}),
     });
     // First, so no clip of the report cuts it.
     body = [...unpreparedLines(ctx.steps), body].join("\n");

@@ -1,3 +1,4 @@
+import { neutraliseEvidence } from "./comment-evidence.ts";
 import { directGreenOf } from "./lean-certified-head.ts";
 import { leanDirectCertifyEnabled } from "./lean-direct-certify-switch.ts";
 import type { DirectMoved } from "./lean-direct-fields.ts";
@@ -93,12 +94,27 @@ export function directUnverifiedReason(steps: readonly Step[], onOrigin?: string
 const BOUND_CUT =
   /^direct proof review at [0-9a-f]{12}, disclose-only: the reviewer was ended by its (\S+) bound /;
 
+/** The blocking rows a finding-remaining certificate withholds, rendered with the same per-row
+ *  neutralisation as the other finding disclosures. */
+export function directFindingRows(steps: readonly Step[]): string[] {
+  if (!(isDirectOnlyRun(steps) || isAdoptedRun(steps)) || prReadBackReady(steps) === true)
+    return [];
+  const review = [...steps].reverse().find((s) => s.state === "review" && s.outcome !== undefined);
+  const withheld = review?.outcome?.directCertificate?.causes ?? [];
+  if (!withheld.includes("finding-remaining")) return [];
+  return (review?.outcome?.directFindings ?? []).map(neutraliseEvidence);
+}
+
 /**
  * The cause a direct-only run's handback states after review decided: the verdict, and why the head
  * is a draft instead of landed. An errored review keeps the causes the log already gives, and so does a
  * PR the forge was read to hold ready: what the run still needs is then what `ci` or `land` said.
  */
-export function directReviewCause(steps: readonly Step[], onOrigin?: string): string | undefined {
+export function directReviewCause(
+  steps: readonly Step[],
+  onOrigin?: string,
+  opts: { includeFindingRows?: boolean } = {},
+): string | undefined {
   if (!(isDirectOnlyRun(steps) || isAdoptedRun(steps))) return undefined;
   const review = [...steps].reverse().find((s) => s.state === "review" && s.outcome !== undefined);
   const kind = review?.outcome?.kind;
@@ -114,8 +130,15 @@ export function directReviewCause(steps: readonly Step[], onOrigin?: string): st
   // #3425: a review that bought no repair because none could finish in time says so, where a person looks.
   const noRepair = review?.outcome?.directNoRepair;
   const noRepairSuffix = noRepair === undefined ? "" : `; ${noRepair}`;
-  if (leanDirectLandEnabled() && withheld.length > 0)
-    return `review's certificate withholds the direct head (${withheld.join(", ")})${noRepairSuffix}${ticketSuffix}; it stays a draft`;
+  if (withheld.length > 0 && (leanDirectLandEnabled() || withheld.includes("finding-remaining"))) {
+    const allRows = directFindingRows(steps);
+    const rows = opts.includeFindingRows === false ? [] : allRows;
+    const findingNote =
+      allRows.length === 0
+        ? ""
+        : `; ${String(allRows.length)} blocking finding${allRows.length === 1 ? "" : "s"}${rows.length === 0 ? "" : `: ${rows.join(" / ")}`}`;
+    return `review's certificate withholds the direct head (${withheld.join(", ")})${findingNote}${noRepairSuffix}${ticketSuffix}; it stays a draft`;
+  }
   // #2996: a review the bound ended mid-work is `done`, and it names on its own record the findings
   // the reviewer had reached — `directSalvage`, which nothing but the cut arm writes. The handback
   // says which bound, how many turns it ran, and lists them; the clipped `said=` clause is the
