@@ -22,7 +22,7 @@ import path from "node:path";
 import { execWithSignal } from "./exec-cancel.ts";
 import { leanDirectFoldDepGuardEnabled } from "./lean-direct-fold-dep-guard-switch.ts";
 import { BuildInfraError } from "./lean/build-errors.ts";
-import { changedSet } from "./lean/build-git.ts";
+import { changedSet, must } from "./lean/build-git.ts";
 import { normaliseBuild } from "./lean/build-normalise.ts";
 import type { BuildExec, NormaliseReport } from "./lean/build-types.ts";
 import { globMatches, testLocationOf } from "./lean/config-test-location.ts";
@@ -77,14 +77,13 @@ export async function directSourceRoots(
   const roots: string[] = [];
   for (const d of loc.testDirs)
     for (const marker of PACKAGE_MARKERS) {
-      const ok = await exec("git", {
-        argv: ["cat-file", "-e", `${base}:${d}/${marker}`],
-        cwd: wt,
-        timeout: 60_000,
-      })
-        .then(() => true)
-        .catch(() => false);
-      if (ok) {
+      const found = await must(
+        exec,
+        wt,
+        ["ls-tree", "-z", base, "--", `${d}/${marker}`],
+        `probe ${d}/${marker} at ${base}`,
+      );
+      if (found !== "") {
         roots.push(d);
         break;
       }
@@ -101,6 +100,8 @@ export function directTestFileProblem(
 ): string | undefined {
   const base = rel.split("/").pop() ?? "";
   const loc = testLocationOf(verify);
+  const sourceRoot = sourceRoots.find((d) => rel.startsWith(`${d}/`));
+  const selfTestPath = sourceRoot === undefined ? rel : rel.slice(sourceRoot.length + 1);
   if (loc !== undefined) {
     if (loc.testDirs.some((d) => rel.startsWith(`${d}/`) && !sourceRoots.includes(d)))
       return "inside the project's test directory";
@@ -118,7 +119,9 @@ export function directTestFileProblem(
   // Precedence: configured testDir/testGlob, then test-data directory, then document, then the rest.
   const document = !loc?.testDirs.some((d) => rel.startsWith(`${d}/`)) && isDocument(rel);
   if (!document && TEST_BASENAME.test(base)) return "its name reads as a test file";
-  if (!document && SELF_TEST_DIR.test(rel)) return "a directory on its path is a test directory";
+  // A source package root may itself be named `tests`: its own directory name makes nothing a test.
+  if (!document && SELF_TEST_DIR.test(selfTestPath))
+    return "a directory on its path is a test directory";
   if (SELF_TEST_SUPPORT.test(base)) return "its name is a test-support file";
   return undefined;
 }

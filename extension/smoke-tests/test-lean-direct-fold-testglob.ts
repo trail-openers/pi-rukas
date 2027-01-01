@@ -4,7 +4,7 @@
  * configured test directories. The attempts mode and the protected-path reference scan use the
  * same helper; the direct fold itself no longer reverts test files.
  */
-import { directTestFileProblem } from "../src/lean-direct-fold.ts";
+import { directSourceRoots, directTestFileProblem } from "../src/lean-direct-fold.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 
 const { assert, failures } = makeAssert();
@@ -49,9 +49,8 @@ const RUST_MULTI = { testDirs: ["tests", "crates/tehas-tests"], testGlob: "*.rs"
   // A test directory that is also a source package root skips the directory answer, never the pattern:
   // its tests sit beside the source and the pattern still finds them inside it.
   assert(
-    directTestFileProblem("src/acceptance.rs", { testDirs: ["src"], testGlob: "*.rs" }, [
-      "src",
-    ]) === "matches the project's test name pattern",
+    directTestFileProblem("src/acceptance.rs", { testDirs: ["src"], testGlob: "*.rs" }, ["src"]) ===
+      "matches the project's test name pattern",
     `(1) inside a package-root testDir the pattern still judges`,
   );
   assert(
@@ -59,6 +58,43 @@ const RUST_MULTI = { testDirs: ["tests", "crates/tehas-tests"], testGlob: "*.rs"
       undefined,
     `(1) a .rs outside even a package-root testDir is source`,
   );
+}
+
+// A probe that cannot answer is not an absent source-package marker.
+{
+  let refused = false;
+  try {
+    await directSourceRoots(
+      (async () => {
+        throw new Error("probe unavailable");
+      }) as never,
+      "/wt",
+      "a".repeat(40),
+      { testDir: "tests", testGlob: "*.test.sh" },
+    );
+  } catch {
+    refused = true;
+  }
+  assert(refused, "(AC2) a failed source-root probe is an error, never an absent marker");
+  const roots = await directSourceRoots(
+    (async (_cmd: string, o?: { argv?: string[] }) => {
+      if (o?.argv?.includes("cat-file")) throw new Error("marker absent");
+      return { stdout: "" };
+    }) as never,
+    "/wt",
+    "a".repeat(40),
+    { testDir: "tests", testGlob: "*.test.sh" },
+  );
+  assert(roots.length === 0, "(AC2) an absent marker still means no source-package root");
+}
+
+// A source package root named `tests` holds source; a test directory inside it still holds tests.
+{
+  const verify = { testDir: "tests" };
+  const side = (rel: string) => directTestFileProblem(rel, verify, ["tests"]) !== undefined;
+  assert(!side("tests/helper.py"), "source in a package root named tests is not test-side");
+  assert(side("tests/unit/tests/helper.py"), "a test directory inside that root is test-side");
+  assert(side("tests/test_helper.py"), "a file named as a test in that root is test-side");
 }
 
 console.log(failures() === 0 ? "✓ test-lean-direct-fold-testglob" : "FAILURES");
