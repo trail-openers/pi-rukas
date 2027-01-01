@@ -66,6 +66,7 @@ function repoFlag(argv: readonly string[]): string | undefined {
     if (w === "-R" || w === "--repo") return argv[i + 1];
     if (w.startsWith("--repo=")) return w.slice(7);
     if (w.startsWith("-R=")) return w.slice(3);
+    if (w.startsWith("-R") && w.length > 2) return w.slice(2);
   }
   return undefined;
 }
