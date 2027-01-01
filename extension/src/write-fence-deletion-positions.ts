@@ -153,6 +153,8 @@ function commands(
     openFind = undefined;
     const words = judgedWords(cur);
     const first = words[0];
+    const gitUpdate = gitEnvironmentForWords(expandEnvSplit(cur), persistentGit);
+    persistentGit = gitUpdate.persist;
     if (first !== undefined) {
       const name = commandName(first.text);
       // Only a producer this rule can name hands over victims: a `find` is judged by its
@@ -164,8 +166,6 @@ function commands(
       // remover prints nothing and therefore hands over nothing.
       const producer = piped ? list[list.length - 1] : undefined;
       const feeds = piped && producer?.name === "find" && removesMatches(cur, producer);
-      const gitUpdate = gitEnvironmentForWords(expandEnvSplit(cur), persistentGit);
-      persistentGit = gitUpdate.persist;
       let unknownPipe =
         piped &&
         producer !== undefined &&
@@ -421,7 +421,10 @@ export function deletePositions(
   _env: NodeJS.ProcessEnv = process.env,
 ): RawHit[] {
   const inheritedGit = gitEnvironment("", _env);
-  const parsed = commands(command, cwd, inheritedGit);
+  const commandGit = gitEnvironment(command, _env);
+  // An ambiguous or dynamic selector makes a substitution's environment
+  // unknowable; a later assignment must not launder an earlier clean.
+  const parsed = commands(command, cwd, commandGit.error === undefined ? inheritedGit : commandGit);
   if (!parsed.parsed) return [{ token: NOT_JUDGED_LOG_TOKEN, reason: UNREADABLE_REASON }];
   const hits: RawHit[] = [];
   const nodeEnvFor = (gitEnv: GitEnvironment): NodeJS.ProcessEnv => {

@@ -1,6 +1,7 @@
 /** Git deletion operands for the child deletion reader. */
 
 import path from "node:path";
+import { hasWorktreeGitMarker } from "./worktree-deletion-audit.ts";
 import { type Tok, type Word, lex } from "./write-fence-bash-lex.ts";
 import { commandName, isWrapper, operands } from "./write-fence-bash-split.ts";
 import { MAGIC_PATHSPEC_REASON } from "./write-fence-deletion-tokens.ts";
@@ -52,6 +53,7 @@ export function gitEnvironment(command: string, inherited: NodeJS.ProcessEnv = {
   let error: Word | undefined =
     inherited.GIT_WORK_TREE === "" ? refusal(GIT_WORK_TREE_REASON) : undefined;
   let dynamicSelector = false;
+  const workTreeValues = new Set<string | undefined>([inherited.GIT_WORK_TREE]);
   const visit = (toks: readonly Tok[], nested = false): void => {
     for (const tok of toks) {
       if (tok.kind !== "word") continue;
@@ -67,6 +69,7 @@ export function gitEnvironment(command: string, inherited: NodeJS.ProcessEnv = {
       const match = /^(GIT_WORK_TREE)=(.*)$/.exec(word.text);
       if (match !== null) {
         const value = match[2] ?? "";
+        workTreeValues.add(value);
         if (word.dyn || word.glob || value.includes("$") || value.includes("`"))
           error = refusal(GIT_WORK_TREE_REASON);
         else
@@ -90,6 +93,11 @@ export function gitEnvironment(command: string, inherited: NodeJS.ProcessEnv = {
     visit(parsed.toks);
     for (const sub of parsed.subs) visitSub(sub);
   }
+  // A substitution runs at its own point in the shell, not at the end of the
+  // line. If selectors can give it different trees, there is no single safe
+  // environment for the reader to judge it with.
+  if (error === undefined && (parsed?.subs.length ?? 0) > 0 && workTreeValues.size > 1)
+    error = refusal(GIT_WORK_TREE_REASON);
   if (dynamicSelector && error === undefined) error = refusal(GIT_WORK_TREE_REASON);
   return {
     ...(workTree === undefined ? {} : { workTree }),
@@ -108,6 +116,8 @@ export function gitEnvironmentForWords(
   inherited: GitEnvironment = {},
 ): GitEnvironmentUpdate {
   let env: GitEnvironment = { ...inherited };
+  // Assignment-only segments must not erase an earlier ambiguous selector;
+  // a command-prefix assignment still applies to its own command alone.
   let persist: GitEnvironment = { ...inherited };
   let assignmentOnly = true;
   const assign = (word: Word, value: string): void => {
@@ -133,12 +143,12 @@ export function gitEnvironmentForWords(
         else if (item.text === "GIT_WORK_TREE" && env.workTree === undefined)
           env = { error: refusal(GIT_WORK_TREE_REASON) };
       }
-      return { env, persist: env };
+      return { env, persist: inherited.error === undefined ? env : inherited };
     }
     if (text === "read") {
       if (words.slice(i + 1).some((item) => item.text === "GIT_WORK_TREE"))
         env = { error: refusal(GIT_WORK_TREE_REASON) };
-      return { env, persist: env };
+      return { env, persist: inherited.error === undefined ? env : inherited };
     }
     if (isWrapper(commandName(text))) {
       assignmentOnly = false;
@@ -148,7 +158,7 @@ export function gitEnvironmentForWords(
     assignmentOnly = false;
     break;
   }
-  if (assignmentOnly) persist = env;
+  if (assignmentOnly) persist = inherited.error === undefined ? env : inherited;
   return { env, persist };
 }
 
@@ -290,7 +300,26 @@ function worktreeRemovals(inv: Invocation): Word[] {
   const paths = operands(args);
   if (paths.length === 0) return [refusal(GIT_REMOVE_TARGET_REASON)];
   const base = inv.workTree ?? inv.dir;
-  return paths.map((word) => absolute(word, base));
+  return paths.map((word) => {
+    const expanded = expandHome(word.text);
+    const direct = absolute(word, base);
+    // git prefers a directly named registered worktree, then a registered
+    // worktree with that basename under .worktrees; an ordinary directory does
+    // not mask the latter.
+    const directPath = path.resolve(base, expanded);
+    const conventional = path.join(base, ".worktrees", expanded);
+    if (
+      !path.isAbsolute(expanded) &&
+      expanded !== "" &&
+      expanded !== "." &&
+      expanded !== ".." &&
+      !expanded.includes("/") &&
+      !hasWorktreeGitMarker(directPath) &&
+      hasWorktreeGitMarker(conventional)
+    )
+      return { ...word, text: conventional };
+    return direct;
+  });
 }
 
 /** Every deletion position named by one git simple command. */
@@ -299,9 +328,11 @@ export function gitDeletionWords(
   dir: string,
   environment?: GitEnvironment,
 ): Word[] {
-  if (environment?.error !== undefined) return [environment.error];
   const inv = invocation(args, dir, environment ?? { workTree: undefined });
   if (inv.error !== undefined) return [inv.error];
+  const removes =
+    inv.verb === "clean" || (inv.verb === "worktree" && inv.rest[0]?.text === "remove");
+  if (removes && environment?.error !== undefined) return [environment.error];
   if (inv.verb === "clean") return cleanTrees(inv);
   return worktreeRemovals(inv);
 }

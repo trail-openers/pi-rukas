@@ -109,8 +109,14 @@ export function findRemovals(
   if (pipedIntoRemover && expr.some((word) => word.text === "-printf" || word.text === "-ls"))
     return [refusalWord(OUTPUT_REASON)];
   const clauses = execClauses(expr);
-  if (clauses.length > 0) return execRemovals(starts, clauses, pipedIntoRemover, context);
-  if (!expr.some((a) => a.text === "-delete")) {
+  const deleteAction = expr.some((a) => a.text === "-delete");
+  if (clauses.length > 0) {
+    const removals = execRemovals(starts, clauses, pipedIntoRemover, context);
+    if (!deleteAction) return removals;
+    // -delete acts on the start paths even when another -exec clause is present.
+    return [...(starts.length > 0 ? starts : [{ text: ".", dyn: false }]), ...removals];
+  }
+  if (!deleteAction) {
     // No removal action of its own: a `find` piped into a remover is the sweep.
     return pipedIntoRemover ? (starts.length > 0 ? starts : [{ text: ".", dyn: false }]) : [];
   }
