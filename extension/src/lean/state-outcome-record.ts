@@ -47,6 +47,9 @@ export interface Outcome extends DirectReviewFields, RefusalFields, UnpreparedFi
   /** `direct` only, on either verdict: the protected paths the step's folds took back — what the PR
    *  body and a fall-through's handback print as "Taken back". `lean-direct-taken-back.ts` (#3269). */
   directTakenBack?: DirectTakenBack;
+  /** `direct` only, on a delivery: the visit continued one that never answered, so it ran no first
+   *  child and its dispatch rows lead with the finisher's. */
+  directResumed?: true;
   /** `direct` only, in the `attempts` mode: what the cross-check of the attempts returned and which
    *  attempt the step committed. Its presence is what marks the run as one of that mode. `lean-direct-attempts.ts`. */
   attempts?: AttemptsRecord;

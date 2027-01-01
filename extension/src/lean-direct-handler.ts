@@ -179,6 +179,8 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
     ...(verdict.ticketReview === undefined ? {} : { ticketReview: verdict.ticketReview }),
     ...takenBack,
     ...(verdict.attempts === undefined ? {} : { attempts: verdict.attempts }),
+    // A visit that continued an interrupted one ran no first child, so its first row is the finisher's.
+    ...(resumed ? { directResumed: true as const } : {}),
   };
 }
 

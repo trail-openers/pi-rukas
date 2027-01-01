@@ -33,6 +33,7 @@ import { proofBlockingRows } from "./lean-direct-proof-record.ts";
 import type { ProofFinding, ProofVerdict } from "./lean-direct-proof-review-checks.ts";
 import { directProofReview } from "./lean-direct-proof-review.ts";
 import { findingsComment } from "./lean-direct-proof-telemetry.ts";
+import { reviewOutOfTime } from "./lean-direct-repair-room.ts";
 import type { PrReadBack } from "./lean-pr-read-back.ts";
 import { isUnprepared } from "./lean-unprepared.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
@@ -133,10 +134,21 @@ export async function certifiedReview(ctx: HandlerCtx, deps: ReviewDeps): Promis
   const causes = directCertificate.causes;
   const blocking = blockingOf(facts.judged ?? [], noRepairLeft(ctx));
   // More than the record holds is not repaired: the next review could not ask about the rest again.
-  const repair =
+  const buys =
     leanDirectLandEnabled() && isRepairable(causes) && blocking.length <= PROOF_BLOCKING_MAX;
+  // #3425: a repair that cannot finish before the deadline is not started. What would have bought it
+  // still holds the head, so the run hands back, and the reason says why.
+  const noRepair = buys ? reviewOutOfTime(ctx) : undefined;
+  if (noRepair !== undefined) trace(`lean/direct: ${noRepair}`);
+  const repair = buys && noRepair === undefined;
   const out: Outcome = {
     ...proof,
+    ...(noRepair === undefined
+      ? {}
+      : {
+          reason: `${proof.reason ?? "direct proof review"}; ${noRepair}`,
+          directNoRepair: noRepair,
+        }),
     directCertificate,
     // No rows is a red gate alone: the repair reads the gate's own words.
     ...(repair ? { proofBlocking: proofBlockingRows(blocking, facts.checks ?? new Map()) } : {}),

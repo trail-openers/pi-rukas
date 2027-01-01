@@ -111,8 +111,11 @@ export function directReviewCause(steps: readonly Step[], onOrigin?: string): st
   const ticket = newestDecided([...steps], "direct")?.outcome?.ticketReview;
   const ticketNote = ticket === undefined ? "" : ticketReviewDisclosure(ticket);
   const ticketSuffix = ticketNote === "" ? "" : `; ${ticketNote}`;
+  // #3425: a review that bought no repair because none could finish in time says so, where a person looks.
+  const noRepair = review?.outcome?.directNoRepair;
+  const noRepairSuffix = noRepair === undefined ? "" : `; ${noRepair}`;
   if (leanDirectLandEnabled() && withheld.length > 0)
-    return `review's certificate withholds the direct head (${withheld.join(", ")})${ticketSuffix}; it stays a draft`;
+    return `review's certificate withholds the direct head (${withheld.join(", ")})${noRepairSuffix}${ticketSuffix}; it stays a draft`;
   // #2996: a review the bound ended mid-work is `done`, and it names on its own record the findings
   // the reviewer had reached — `directSalvage`, which nothing but the cut arm writes. The handback
   // says which bound, how many turns it ran, and lists them; the clipped `said=` clause is the
