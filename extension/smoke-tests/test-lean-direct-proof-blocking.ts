@@ -190,7 +190,12 @@ const again = (check: string, checkText: string) =>
     ["silent after an answer", [silent(7), done], 1, "error"],
     ["refused, then done", [refused("reading the change"), done], 2, "done"],
     ["refused twice", [refused(""), refused(""), done], 2, "error"],
-    ["refused after a finding", [refused("FINDING: LOW | a.sh | sh a.sh | x"), done], 1, "error"],
+    [
+      "refused after a finding",
+      [refused("Read it.\n- Finding 1: LOW | a.sh | x"), done],
+      1,
+      "error",
+    ],
   ] as const) {
     let n = 0;
     const r = await direct(async (spec) => seats[n++]?.(spec) as never, deps);

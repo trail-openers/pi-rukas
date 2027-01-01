@@ -104,7 +104,8 @@ export function endedWithoutReview(result: DispatchResult): boolean {
       result.usage?.output === 0 &&
       result.usage.toolCalls === 0
     );
-  return result.errorStop !== undefined && !result.text.includes("FINDING:");
+  if (result.errorStop === undefined || result.boundedPartial !== undefined) return false;
+  return !/^\W*(?:\d+[.)]\W*)?(?:critical\s+)?finding/im.test(result.text);
 }
 
 /**
