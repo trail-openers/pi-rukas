@@ -203,15 +203,8 @@ export async function directVerifyOutcome(
   // record says WHICH legs ran rather than how fast the host let them run.
   const ledger = legLedger(ctx.now);
   const { mark, rosterLeg } = ledger;
-  // Such a project may not ignore what its tests leave behind, and `publish` refuses a dirty tree.
-  ledger.cleanup = found !== undefined;
-  // A killed leg never ran its own cleanup, and its leftovers would read as a dirty worktree — a
-  // killed gate handed back as dirt. So the answer resets the tree for ANY killed tier leg, the
-  // wall cutting it or the tier outliving its own bound (#3033); `lean-direct-tree.ts` owns the
-  // reset and what it may remove.
   const wallLeg = (name: string, also?: string): Leg => {
     ledger.cut = true;
-    ledger.cleanup = true;
     const why = clock.why();
     return refused(name, also === undefined ? why : `${why}; ${also}`);
   };
@@ -229,8 +222,8 @@ export async function directVerifyOutcome(
       ...(fullSatisfiedBy === undefined ? {} : { fullSatisfiedBy }),
       ...(ledger.cut ? { wallCut: true as const } : {}),
     };
-    // A killed leg's leftovers are removed before the answer (`lean-direct-tree.ts`).
-    if (!ledger.cleanup) return result;
+    // The tree was clean when the gate started, so whatever is on it now the legs left: a killed one,
+    // and a green one too. `publish` refuses a dirty tree, so it is removed before the answer.
     await resetGateTree(deps.exec, wt, head);
     return result;
   };
@@ -325,22 +318,17 @@ export async function directVerifyOutcome(
       continue;
     }
     mark(name);
-    let infra: VerifyInfraError | undefined;
-    const one = await runTier(name, cmd, wt, deps.exec, bounded()).catch((err: unknown) => {
-      // The refusal rides on the error's `kind`, not its message: the answer's cleanup asks which
-      // infra refusal this was before deciding whether the tree needs the reset.
-      infra = err instanceof VerifyInfraError ? err : undefined;
-      return { kind: "infra" as const, reason: (err as Error)?.message ?? String(err) };
-    });
+    const one = await runTier(name, cmd, wt, deps.exec, bounded()).catch((err: unknown) => ({
+      kind: "infra" as const,
+      reason: (err as Error)?.message ?? String(err),
+    }));
     if (one.kind !== "pass" && left() <= 0) {
       legs.push(wallLeg(`verify.${name}`));
       continue;
     }
     if (one.kind === "pass") continue;
-    // A kill, an overflow or a command that never started is the harness, not the work; only the
-    // kill is known to have left bytes to remove (the ledger's `cleanup`).
+    // A kill, an overflow or a command that never started is the harness, not the work.
     if (one.kind === "infra") {
-      if (infra?.kind === "killed") ledger.cleanup = true;
       legs.push(refused(`verify.${name}`, one.reason));
       continue;
     }
