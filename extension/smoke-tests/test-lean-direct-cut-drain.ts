@@ -59,4 +59,37 @@ try {
   rmSync(dir, { recursive: true, force: true });
 }
 
+{
+  const dir = mkdtempSync(path.join(tmpdir(), "lean-direct-cut-unbounded-"));
+  const controller = new AbortController();
+  let registered = false;
+  try {
+    const running = runLean({
+      repoRoot: dir,
+      issue: 1,
+      seed: { version: "test", baseSha: "0".repeat(40), branch: "feature/issue-1" },
+      now: () => 1,
+      signal: controller.signal,
+      stepKillGraceMs: 20,
+      handlers: {
+        ready: async () => ({ kind: "ok" }),
+        direct: async (ctx) => {
+          registered = ctx.registerProgressClose !== undefined;
+          ctx.registerProgressClose?.(() => undefined, { drainHandler: true });
+          await new Promise<never>(() => undefined);
+          return { kind: "fell-through", reason: "cut" };
+        },
+      },
+    });
+    await Bun.sleep(5);
+    controller.abort();
+    const result = await Promise.race([running, Bun.sleep(250).then(() => undefined)]);
+    check(result?.state === "handed-back", "a non-cooperative handler cannot hold the cut open");
+    check(registered, "the non-cooperative handler registered its progress cleanup");
+  } finally {
+    controller.abort();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 process.exit(exit);

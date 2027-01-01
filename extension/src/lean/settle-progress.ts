@@ -12,7 +12,7 @@ export interface SettlementProgress {
   ): void;
   closePending(): void;
   close(): Promise<void>;
-  drainCut(call: Promise<Outcome>): Promise<void>;
+  drainCut(call: Promise<Outcome>, graceMs: number): Promise<void>;
 }
 
 /** Keep the engine's settlement routing small while progress writes stay with their step. */
@@ -45,14 +45,25 @@ export function createSettlementProgress(
     registerProgressClose,
     closePending: () => progress.closePending(),
     close: () => progress.close(),
-    drainCut: async (call) => {
+    drainCut: async (call, graceMs) => {
       if (state !== "direct" || !drainHandler) return;
-      // The direct dispatcher races its children against this close. Once cleanup has run, let the
-      // handler unwind before the terminal record and lock release can overtake it.
+      // Give a cooperative handler one more grace interval to unwind, but never let it hold the
+      // terminal record or lock release open indefinitely.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timeout = new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, Math.max(1, graceMs * 2));
+      });
+      const drained = (async () => {
+        try {
+          await progress.close();
+        } finally {
+          await call.catch(() => undefined);
+        }
+      })();
       try {
-        await progress.close();
+        await Promise.race([drained, timeout]);
       } finally {
-        await call.catch(() => undefined);
+        if (timer !== undefined) clearTimeout(timer);
       }
     },
   };

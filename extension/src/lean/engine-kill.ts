@@ -60,7 +60,7 @@ export async function settleHandler(
   signal: AbortSignal | undefined,
   graceMs: number = KILL_ESCALATION_GRACE_MS,
   /** Drain a cancellable handler after the cut, before its caller persists a terminal record. */
-  onCut?: (call: Promise<Outcome>) => Promise<void>,
+  onCut?: (call: Promise<Outcome>, graceMs: number) => Promise<void>,
 ): Promise<Outcome | "cut"> {
   const call = handler(ctx);
   if (state !== undefined && REPORT_STATES.includes(state)) return await call;
@@ -83,7 +83,7 @@ export async function settleHandler(
   signal.addEventListener("abort", onAbort, { once: true });
   try {
     const settled = await Promise.race([call, cut]);
-    if (settled === "cut") await onCut?.(call);
+    if (settled === "cut") await onCut?.(call, graceMs);
     return settled;
   } finally {
     signal.removeEventListener("abort", onAbort);

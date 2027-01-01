@@ -69,7 +69,6 @@ export function createDirectProgress(ctx: HandlerCtx): DirectProgressSession {
   const priorAttempt =
     ctx.run.steps.find((step) => step.key === ctx.stepKey)?.progress?.child?.attempt ?? 0;
   let nextAttempt = priorAttempt;
-  let publishedAttempt = priorAttempt;
   const suffix = Number(ctx.stepKey?.split(":").pop());
   const stepAttempt = Number.isSafeInteger(suffix) && suffix >= 0 ? suffix : undefined;
   const entries = new Map<number, Entry>();
@@ -85,13 +84,12 @@ export function createDirectProgress(ctx: HandlerCtx): DirectProgressSession {
   const publishState = (at: number): void => {
     if (closed) return;
     const live = liveEntries();
-    const candidate = [...entries.values()].sort((a, b) => b.child.attempt - a.child.attempt)[0];
-    // The newest dispatch owns the row; an older completion can never move its attempt backwards.
-    if (candidate === undefined || candidate.child.attempt < publishedAttempt) return;
-    publishedAttempt = candidate.child.attempt;
+    // A live older dispatch must remain visible when a newer one ends. Attempt allocation stays
+    // monotonic in `nextAttempt`; the public row follows the live child rather than the newest row.
+    const candidate =
+      live[0] ?? [...entries.values()].sort((a, b) => b.child.attempt - a.child.attempt)[0];
+    if (candidate === undefined) return;
     if (live.length > 0) {
-      // Another dispatch may still be live even when the newest row is pending or ended. Clear the
-      // childless timestamp, but never promote that newest row to live on somebody else's behalf.
       ctx.noteProgress?.({ child: candidate.child, noChildSince: undefined });
     } else if (candidate.child.alive === undefined) {
       // An inconclusive identity is unknown, not a dead child and not proof of a childless step.

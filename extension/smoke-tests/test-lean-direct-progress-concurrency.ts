@@ -44,9 +44,26 @@ const latest = writes.at(-1)?.child as { attempt?: number; alive?: boolean } | u
 check(latest?.attempt === 2 && latest?.alive === true, "the newest dispatch owns the live row");
 controls[1]?.resolve(result);
 await second;
-const afterSecond = writes.at(-1)?.child as { attempt?: number; alive?: boolean } | undefined;
-check(afterSecond?.attempt === 2, "an older child cannot move the attempt backwards");
-check(afterSecond?.alive === false, "the ended newest child never remains marked live");
+const afterSecond = writes.at(-1)?.child as
+  | { attempt?: number; alive?: boolean; lastActivityAt?: number }
+  | undefined;
+check(afterSecond?.attempt === 1, "the live older dispatch owns the row when the newest ends");
+check(afterSecond?.alive === true, "the ended newest child does not hide the live older child");
+const olderActivity = afterSecond?.lastActivityAt;
+controls[0]?.options.onProgress?.({ ...emptyRunningState("developer"), done: false });
+const afterOlderProgress = writes.at(-1)?.child as
+  | { attempt?: number; alive?: boolean; lastActivityAt?: number }
+  | undefined;
+check(
+  afterOlderProgress?.attempt === 1 && afterOlderProgress.alive === true,
+  "an older turn remains visible after the newest child ends",
+);
+check(
+  typeof olderActivity === "number" &&
+    typeof afterOlderProgress?.lastActivityAt === "number" &&
+    afterOlderProgress.lastActivityAt > olderActivity,
+  "the older child's new turn boundary is persisted",
+);
 controls[0]?.resolve(result);
 await first;
 const afterFirst = writes.at(-1) as { child?: { alive?: boolean }; noChildSince?: number };
