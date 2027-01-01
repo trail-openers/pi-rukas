@@ -22,6 +22,7 @@ export type Rec = {
   check: string;
   command: string;
   claim: string;
+  unverifiedCheck: string | null;
   reask: boolean;
   reviewReasked: boolean;
   pathRule: string | null;

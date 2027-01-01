@@ -49,6 +49,22 @@ A certificate withheld by proven findings, a red gate, or both, and by nothing e
 | `land` | driver | The one irreversible act. Refuses unless the run may merge ([below](#who-may-say-that-a-run-merges)), no path a person has to merge changed, the direct head's certificate is clean for that exact head (no withholding cause, `lean-direct-certificate.ts`) with direct landing on, the forge's merge evidence is clean, and the merge is pinned to the certified head; immediately before merging it checks `mergingPaused`, and an open `merge-paused` issue, an unreadable forge, or a failed pause read leaves the PR to a person with the reason; then merges squashed through the adapter, pinned to that head, and reads the result back. `merged` or `refused`; it never throws. While the forge answers `UNKNOWN`, as it does for some seconds after another merge moved the target branch, it is asked again for up to two minutes. |
 | `handback` | driver | Ships the head the run delivered, unverified, then posts one issue comment saying what the run still needs and ends the run. |
 
+## Proof-review evidence records
+
+The proof review writes one JSON object per stated finding to
+`.pi/lean-state/<issue>-proof-<stamp>.jsonl`; the review reason names that file as `checks=...`.
+On each finding row, `unverifiedCheck` is the check path when the review read that check's bytes
+from the reviewer's scratch tree without running them or checking them against the head tree. A
+bound-ended or budget-ended salvage produces this state. The field is `null` for rows outside that
+salvage marking, including every row of a review that ran its checks and a finding for which no
+scratch check was read.
+
+The intended consumers are evidence and benchmark readers of the JSONL records, including the
+smoke-test record reader. They must not treat `checkText` as proof that the head contains or passes
+the check. The review driver writes the record but does not read it back; certificate and handback
+consumers use the review outcome and its reason or salvage fields instead. The reason's
+`UNVERIFIED-CHECKS` clause and the row field describe the same salvage and must agree.
+
 Three refusals sit beside the main line: `decline` posts the rules an unreadable,
 missing or unready spec failed and ends the run `not-ready`, a `setup` refusal at `ready`
 ends it `handed-back` naming the repository's fault and posting nothing, and any
