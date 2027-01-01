@@ -175,6 +175,13 @@ function askWords(words: readonly string[]): boolean {
           arg.startsWith("--hostname-bin="),
       )
     );
+  if (head === "printf") {
+    // Assignment can change shell state such as PATH and select another executable.
+    for (const arg of args) {
+      if (arg === "--" || !arg.startsWith("-")) break;
+      if (arg.startsWith("-v")) return false;
+    }
+  }
   return SAFE_COMMANDS.has(head);
 }
 

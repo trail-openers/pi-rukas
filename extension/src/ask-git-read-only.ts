@@ -23,7 +23,7 @@ const GIT_READ_COMMANDS = new Set([
 ]);
 const GIT_GLOBAL_VALUE_OPTIONS = new Set(["-C", "--git-dir", "--work-tree"]);
 const GIT_GLOBAL_FLAGS = new Set(["--no-pager", "--no-replace-objects", "--literal-pathspecs"]);
-const GIT_FSMONITOR_COMMANDS = new Set(["status", "diff", "ls-files", "blame"]);
+const GIT_FSMONITOR_COMMANDS = new Set(["status", "diff", "ls-files", "blame", "check-ignore"]);
 const GIT_DIFF_COMMANDS = new Set(["diff", "log", "show", "blame"]);
 const BRANCH_VALUE_OPTIONS = new Set([
   "--contains",
