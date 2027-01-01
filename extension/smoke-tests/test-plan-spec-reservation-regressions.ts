@@ -211,8 +211,8 @@ function render(
 }
 
 {
-  // A small corrective write-back fits; an oversized one fails closed with an
-  // omission rather than exceeding the reservation.
+  // Corrective write-back is measured against its own criteria. Valid long
+  // resolutions keep their block; an over-bound resolution still fails closed.
   const directives = { ...emptyDirectives, acceptanceCriteria: ["a", "b", "c"] };
   const first = render([], [], directives);
   const reservation = piSpecReservation("feature", first.body, first.title);
@@ -268,15 +268,41 @@ function render(
     undefined,
     reservation,
   );
+  assert(largePlaced.omitted === undefined, "regression: valid long write-back keeps its block");
+  assert(largePlaced.spec?.criteria.length === 12, "regression: all valid corrective criteria are embedded");
+  const correctiveReservation = piSpecReservation("feature", large.body, large.title);
   assert(
-    largePlaced.omitted === "pi-spec block exceeds the reserved width",
-    "regression: oversized write-back fails closed",
+    correctiveReservation >= largePlaced.body.length - large.body.length,
+    "regression: the corrective reservation covers the real append",
   );
-  assert(reservation >= largePlaced.body.length - large.body.length, "regression: corrective omission is covered");
   const unreserved = placePiSpecSection(large.body, "feature", large.title);
+  assert(unreserved.omitted === undefined, "regression: write-back needs no explicit reservation");
+
+  const overLong = draftSpec(
+    "feature",
+    "d",
+    [],
+    [],
+    [],
+    [],
+    0,
+    directives,
+    [],
+    new Map([["Acceptance criteria", [`(gate resolution) ${"x".repeat(501)}`]]]),
+    RENDER_BUDGETS[0] as RenderBudget,
+    "d",
+  );
+  const overLongPlaced = placePiSpecSection(
+    overLong.body,
+    "feature",
+    overLong.title,
+    undefined,
+    undefined,
+    reservation,
+  );
   assert(
-    unreserved.omitted === "pi-spec block exceeds the reserved width",
-    "regression: write-back also fails closed without an explicit reservation",
+    overLongPlaced.omitted?.includes("over the 500-char bound") === true,
+    "regression: an over-bound corrective criterion still fails closed",
   );
 }
 

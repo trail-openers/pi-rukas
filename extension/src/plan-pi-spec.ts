@@ -77,7 +77,6 @@ import {
   READINESS_RULE_MAX_CHARS,
   hasCorrectiveWriteback,
   piSpecReservation,
-  withoutCorrectiveWriteback,
 } from "./plan-pi-spec-reservation.ts";
 import { clip, oneLine } from "./plan-pi-spec-text.ts";
 import type { PlanType } from "./plan-types.ts";
@@ -309,13 +308,12 @@ export function placePiSpecSection(
   }
   const candidate = placeSection(neutraliseDraftedPiSpecFences(body), section, provenanceLine);
   // Later gate write-back can add criteria after the fitter reserved this block.
-  // Fail closed rather than filing a body wider than that reservation.
+  // Re-derive from the corrective body rather than comparing it with the stale
+  // pre-write-back reservation; the original reservation remains a lower bound.
   const provenanceWidth = provenanceLine ? provenanceLine.length + 2 : 0;
-  const effectiveReserved =
-    reserved ??
-    (hasCorrectiveWriteback(body)
-      ? piSpecReservation(type, withoutCorrectiveWriteback(body), title, original)
-      : undefined);
+  const effectiveReserved = hasCorrectiveWriteback(body)
+    ? Math.max(reserved ?? 0, piSpecReservation(type, body, title, original))
+    : reserved;
   if (
     effectiveReserved !== undefined &&
     candidate.length - body.length - provenanceWidth > effectiveReserved
