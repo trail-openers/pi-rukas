@@ -371,6 +371,11 @@ export async function runDirectCase(opts: {
                 ...(c.verify.test === undefined ? {} : { testRunner: c.verify.test }),
                 protectedPaths: protectedPathsOf(c),
                 verify: {
+                  ...(c.verify.fast === undefined ? {} : { fast: c.verify.fast }),
+                  ...(c.verify.full === undefined ? {} : { full: c.verify.full }),
+                  ...(c.verify.tierMinutes === undefined
+                    ? {}
+                    : { tierMinutes: c.verify.tierMinutes }),
                   ...(c.verify.testDir === undefined ? {} : { testDir: c.verify.testDir }),
                   ...(c.verify.testDirs === undefined ? {} : { testDirs: c.verify.testDirs }),
                   ...(c.verify.testGlob === undefined ? {} : { testGlob: c.verify.testGlob }),

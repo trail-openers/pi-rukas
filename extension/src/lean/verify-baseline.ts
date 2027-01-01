@@ -169,6 +169,8 @@ export async function probeTierAtBase(opts: {
   timeoutMs: number;
   /** Time left to the run deadline, read immediately before the project setup hook. */
   remainingMs?: () => number;
+  /** Force dependency links only; the pre-dispatch check must not execute a project setup hook. */
+  useBaseSetupHook?: boolean;
   exec: VerifyExec;
 }): Promise<BaseProbe & { stream?: string; exitCode?: number }> {
   const { repoRoot, baseSha, cmd, timeoutMs, exec, remainingMs } = opts;
@@ -204,7 +206,8 @@ export async function probeTierAtBase(opts: {
     let dependencyProblem: string | undefined;
     let symlinkProblem: string | undefined;
     const hook = path.join(repoRoot, WORKTREE_SETUP_HOOK);
-    const viaHook = leanBaselineBaseSetupEnabled() && existsSync(hook);
+    const viaHook =
+      opts.useBaseSetupHook !== false && leanBaselineBaseSetupEnabled() && existsSync(hook);
     if (viaHook) {
       const hookTimeoutMs = Math.floor(
         Math.min(timeoutMs, remainingMs?.() ?? timeoutMs, WORKTREE_SETUP_TIMEOUT_MS),

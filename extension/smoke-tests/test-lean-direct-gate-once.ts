@@ -170,7 +170,7 @@ const { assert, failures } = makeAssert();
   const red = { code: 1, out: "FAILED tests/x.py::a" };
   const r = await gate({ "roster@head": { ...red, failing: [FAILING_ID] }, "full@head": red });
   assert(
-    r.runs === "roster@head roster@base roster@base fast@head full@head full@head full@base",
+    r.runs === "fast@base roster@head roster@base roster@base fast@head full@head full@head full@base",
     `(narrowed) the narrowed base runs, then the whole base answers the failure it excused (${r.runs})`,
   );
   assert(
@@ -234,7 +234,7 @@ const { assert, failures } = makeAssert();
     { verify: { roster: "bash ./run-all.sh {dir} {report}" } },
   );
   assert(
-    whole.runs === "roster@head roster@base fast@head full@head full@head full@base",
+    whole.runs === "fast@base roster@head roster@base fast@head full@head full@head full@base",
     `(explicit roster) the base leg still runs the whole suite (${whole.runs})`,
   );
   assert(
@@ -257,7 +257,7 @@ const { assert, failures } = makeAssert();
     { verify: { test: "sh ./run-all.sh {file}" } },
   );
   assert(
-    notPytest.runs === "roster@head roster@base fast@head full@head full@head full@base",
+    notPytest.runs === "fast@base roster@head roster@base fast@head full@head full@head full@base",
     `(not pytest) the base leg still runs the whole suite (${notPytest.runs})`,
   );
   assert(
@@ -273,7 +273,7 @@ const { assert, failures } = makeAssert();
     "full@head": { code: 1, out: "FAILED tests/x.py::a" },
   });
   assert(
-    lost.runs === "roster@head fast@head full@head full@head full@base" &&
+    lost.runs === "fast@base roster@head fast@head full@head full@head full@base" &&
       /no tracked file fits the failing test gen\.made_up::a/.test(String(lost.verify.reason)),
     `(no file for the name) refused, the base not asked (${lost.runs} ${String(lost.verify.reason).slice(0, 200)})`,
   );
@@ -288,7 +288,7 @@ const { assert, failures } = makeAssert();
     "full@head": red,
   });
   assert(
-    capped.runs === "roster@head fast@head full@head full@head full@base",
+    capped.runs === "fast@base roster@head fast@head full@head full@head full@base",
     `(names cap) 200 failing ids skip the roster base leg (${capped.runs})`,
   );
   assert(

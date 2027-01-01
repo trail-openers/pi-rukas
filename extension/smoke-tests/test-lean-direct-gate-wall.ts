@@ -14,8 +14,11 @@ import { runDirectCase } from "./lib/lean-direct-on-arm.ts";
 import { PROJECT_SUITE, SOURCE_WRITE, suiteFilesOf } from "./lib/lean-direct-rows.ts";
 
 const SUITE_TEST = "tests/retry_test.ts";
-/** A project suite that takes longer than the row's wall. */
-const SLOW_SUITE = { ...PROJECT_SUITE, fast: "sleep 20; ./run-all.sh" };
+/** A project suite that takes longer than the row's wall at HEAD, but is cheap at the base. */
+const SLOW_SUITE = {
+  ...PROJECT_SUITE,
+  fast: "if [ -f src/retry.ts ]; then sleep 20; fi; ./run-all.sh",
+};
 const BASE_ENV = { PI_ENSEMBLE_LEAN_DIRECT_FIRST: "1", PI_ENSEMBLE_LEAN_PROJECT_ROSTER: "0" };
 
 async function gate(
@@ -51,7 +54,10 @@ async function gate(
 // (1b) A leg the wall kills cannot clean up after itself. What it left in the tree is removed before
 // the gate answers, so `publish`, which refuses a dirty tree, still ships the delivered head.
 {
-  const dirty = { ...PROJECT_SUITE, fast: "echo x > scratch.tmp; sleep 20; rm -f scratch.tmp; ./run-all.sh" };
+  const dirty = {
+    ...PROJECT_SUITE,
+    fast: "echo x > scratch.tmp; if [ -f src/retry.ts ]; then sleep 20; fi; rm -f scratch.tmp; ./run-all.sh",
+  };
   const { oc, publish } = await gate({ PI_ENSEMBLE_LEAN_DIRECT_GATE_WALL_MS: "1000" }, dirty);
   assert.equal(oc?.directVerify?.verdict, "unknown", "the cut leg is a refusal");
   assert.notEqual(publish?.outcome?.kind, "error", `publish is not refused (got ${JSON.stringify(publish?.outcome).slice(0, 200)})`);
@@ -60,7 +66,10 @@ async function gate(
 
 // (1c) A red whose confirmation the wall cuts keeps its first run's words, instead of vanishing.
 {
-  const red = { ...PROJECT_SUITE, fast: "sleep 0.7; echo FAIL-MARKER; exit 1" };
+  const red = {
+    ...PROJECT_SUITE,
+    fast: "if [ -f src/retry.ts ]; then sleep 0.7; echo FAIL-MARKER; exit 1; fi; ./run-all.sh",
+  };
   const { oc } = await gate({ PI_ENSEMBLE_LEAN_DIRECT_GATE_WALL_MS: "1000" }, red);
   assert.match(String(oc?.directVerify?.reason), /verify\.fast/, "the tier is named");
   assert.match(String(oc?.directVerify?.reason), /wall/, "the wall is named");
@@ -69,7 +78,10 @@ async function gate(
 
 // (2) "0" is no wall: the slow suite runs to its end and grades green.
 {
-  const fast = { ...PROJECT_SUITE, fast: "sleep 4; ./run-all.sh" };
+  const fast = {
+    ...PROJECT_SUITE,
+    fast: "if [ -f src/retry.ts ]; then sleep 4; fi; ./run-all.sh",
+  };
   const { oc } = await gate({ PI_ENSEMBLE_LEAN_DIRECT_GATE_WALL_MS: "0" }, fast);
   assert.equal(oc?.directVerify?.verdict, "green", "without a wall the suite runs and grades");
   assert.equal(oc?.directVerify?.wallCut, undefined, "and nothing says it was cut");
@@ -78,7 +90,10 @@ async function gate(
 
 // (3) Absent: no wall (#2759; it was 10 minutes), so the suite runs and grades.
 {
-  const fast = { ...PROJECT_SUITE, fast: "sleep 4; ./run-all.sh" };
+  const fast = {
+    ...PROJECT_SUITE,
+    fast: "if [ -f src/retry.ts ]; then sleep 4; fi; ./run-all.sh",
+  };
   const { oc } = await gate({ PI_ENSEMBLE_LEAN_DIRECT_GATE_WALL_MS: undefined }, fast);
   assert.equal(oc?.directVerify?.verdict, "green", "absent is no wall: the suite runs and grades");
   console.log("  ✓ absent is no wall");
