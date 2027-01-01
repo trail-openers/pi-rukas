@@ -212,7 +212,11 @@ async function overflowEditOf(
   if (forge.issueComments === undefined || forge.issueCommentEdit === undefined) return undefined;
   const comments = await forge.issueComments(current.number);
   const marked = comments.filter(
-    (comment) => comment.author === current.author && hasOverflowMarker(comment.body),
+    (comment) =>
+      current.author !== undefined &&
+      comment.author !== undefined &&
+      comment.author === current.author &&
+      hasOverflowMarker(comment.body),
   );
   if (marked.length !== 1) return undefined;
   const comment = marked[0];
