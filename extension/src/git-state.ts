@@ -232,13 +232,13 @@ async function unpushedClause(run: GitRunner, cwd: string): Promise<string> {
   } else if (upstream === undefined) {
     return legacyClause(run, cwd);
   } else {
-    // With no own ref there is no remote ancestry to exclude. An all-remotes
-    // count would mislabel commits pushed to another branch as present here.
-    const missing = countOf(await run(["rev-list", "--count", "HEAD"], cwd));
-    clause = `${missing} commit(s) not on ${quoteName(ownRef, MAX_REF_BYTES)}`;
+    // Count commits reachable from no remote, rather than the branch's whole history.
+    const missing = countOf(await run(["rev-list", "--count", "HEAD", "--not", "--remotes"], cwd));
+    clause = missing > 0 ? `${missing} commit(s) not on any remote` : "";
   }
   if (upstream !== undefined && (upstream.remote !== remote || upstream.name !== ownRef)) {
-    clause += `; upstream is ${quoteName(upstream.name, MAX_REF_BYTES)}, not ${quoteName(ownRef, MAX_REF_BYTES)}`;
+    const note = `upstream is ${quoteName(upstream.name, MAX_REF_BYTES)}, not ${quoteName(ownRef, MAX_REF_BYTES)}`;
+    clause = clause ? `${clause}; ${note}` : note;
   }
   return clause;
 }
