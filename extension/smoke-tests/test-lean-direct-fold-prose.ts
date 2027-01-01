@@ -274,6 +274,25 @@ async function runWriting(
     assert(got.kind === "fell-through", `(2) a test-only change ${rel} falls through (${got.kind})`);
     assert(got.files === "", `(2) the test-only edit ${rel} is not kept (${got.files})`);
   }
+  const renamed = await runWriting(
+    "tests/existing.test.sh",
+    LOCATION,
+    { "tests/existing.test.sh": "#!/bin/sh\nexit 1\n" },
+    (wt) => {
+      spawnGit(wt, "mv", "tests/existing.test.sh", "src/existing.sh");
+    },
+  );
+  assert(
+    renamed.kind === "fell-through" && renamed.files === "",
+    `(AC2) a test-to-source rename is protected at both endpoints (${renamed.kind}, ${renamed.files})`,
+  );
+  const glob = await runWriting("test.*", LOCATION, {}, (wt) => {
+    put(wt, "test.md", "# Keep this document.\n");
+  });
+  assert(
+    glob.kind === "delivered" && glob.files === "test.md",
+    `(AC2) a test path is literal, not a glob over a kept document (${glob.kind}, ${glob.files})`,
+  );
   // A seat that rewrites history cannot be folded. Its commits must not outlive the attempt: a ticket that
   // `specify` then refuses would make the next start refuse too (`lean-refused-tree.ts`).
   const moved = await runWriting("src/a.ts", LOCATION, {}, (wt) => {

@@ -24,7 +24,7 @@ import path from "node:path";
 import { execWithSignal } from "./exec-cancel.ts";
 import { leanDirectFoldDepGuardEnabled } from "./lean-direct-fold-dep-guard-switch.ts";
 import { BuildInfraError } from "./lean/build-errors.ts";
-import { changedSet } from "./lean/build-git.ts";
+import { changedSet, must } from "./lean/build-git.ts";
 import { normaliseBuild } from "./lean/build-normalise.ts";
 import type { BuildExec, NormaliseReport } from "./lean/build-types.ts";
 import { globMatches, testLocationOf } from "./lean/config-test-location.ts";
@@ -79,14 +79,13 @@ export async function directSourceRoots(
   const roots: string[] = [];
   for (const d of loc.testDirs)
     for (const marker of PACKAGE_MARKERS) {
-      const ok = await exec("git", {
-        argv: ["cat-file", "-e", `${base}:${d}/${marker}`],
-        cwd: wt,
-        timeout: 60_000,
-      })
-        .then(() => true)
-        .catch(() => false);
-      if (ok) {
+      const found = await must(
+        exec,
+        wt,
+        ["ls-tree", "-z", base, "--", `${d}/${marker}`],
+        `probe ${d}/${marker} at ${base}`,
+      );
+      if (found !== "") {
         roots.push(d);
         break;
       }
@@ -123,6 +122,60 @@ export function directTestFileProblem(
   if (!document && SELF_TEST_DIR.test(rel)) return "a directory on its path is a test directory";
   if (SELF_TEST_SUPPORT.test(base)) return "its name is a test-support file";
   return undefined;
+}
+
+export interface DirectChangedSet {
+  changed: string[];
+  tests: string[];
+}
+
+/** Read the changed set and the exact test paths, keeping rename endpoints together. */
+export async function directChangedPaths(
+  exec: BuildExec,
+  wt: string,
+  headBefore: string,
+  verify: Parameters<typeof directTestFileProblem>[1],
+): Promise<DirectChangedSet> {
+  const roots = await directSourceRoots(exec, wt, headBefore, verify);
+  const changed = await changedSet(exec, wt, headBefore);
+  const tests = new Set(
+    changed.filter((rel) => directTestFileProblem(rel, verify, roots) !== undefined),
+  );
+  // A rename is one change, not two independent classifications. Git's --no-renames changed set
+  // contains both endpoints; ask for the pairs separately and protect both when either is test-side.
+  const renameCommands: string[][] = [
+    ["diff", "--find-renames", "--diff-filter=R", "--name-status", "-z", headBefore],
+    ["diff", "--cached", "--find-renames", "--diff-filter=R", "--name-status", "-z", headBefore],
+    ["diff", "--find-renames", "--diff-filter=R", "--name-status", "-z"],
+  ];
+  const renameOutputs: string[] = [];
+  for (const argv of renameCommands)
+    renameOutputs.push(await must(exec, wt, argv, "read rename pairs against the head"));
+  for (const renameOutput of renameOutputs) {
+    const renameFields = renameOutput.split("\0").filter((field) => field !== "");
+    if (renameFields.length % 3 !== 0)
+      throw new BuildInfraError("could not parse the rename pairs against the head");
+    for (let i = 0; i < renameFields.length; i += 3) {
+      const kind = renameFields[i];
+      const oldPath = renameFields[i + 1];
+      const newPath = renameFields[i + 2];
+      if (
+        kind === undefined ||
+        !kind.startsWith("R") ||
+        oldPath === undefined ||
+        newPath === undefined
+      )
+        throw new BuildInfraError("could not parse the rename pairs against the head");
+      if (
+        directTestFileProblem(oldPath, verify, roots) !== undefined ||
+        directTestFileProblem(newPath, verify, roots) !== undefined
+      ) {
+        tests.add(oldPath);
+        tests.add(newPath);
+      }
+    }
+  }
+  return { changed, tests: [...tests] };
 }
 
 /** Module words too generic to identify a reference: a bare-name match on these fires on nearly
@@ -247,10 +300,7 @@ export async function normaliseDirectBuild(opts: {
   const exec = execWithSignal(opts.exec, opts.signal);
   // Read the changed set before the reset: the exact test paths are the direct rule's protected
   // entries, while the project's own protected globs remain separate for the taken-back record.
-  const roots = await directSourceRoots(exec, wt, opts.headBefore, opts.verify);
-  const tests = (await changedSet(exec, wt, opts.headBefore)).filter(
-    (rel) => directTestFileProblem(rel, opts.verify, roots) !== undefined,
-  );
+  const { tests } = await directChangedPaths(exec, wt, opts.headBefore, opts.verify);
   const report = await normaliseBuild({
     exec: opts.exec,
     wt,
@@ -262,7 +312,8 @@ export async function normaliseDirectBuild(opts: {
     frozen: {},
     attempt: opts.attempt,
     issue: opts.issue,
-    protected: [...(opts.protected ?? []), ...tests],
+    protected: opts.protected,
+    protectedExact: tests,
     ...(opts.signal === undefined ? {} : { signal: opts.signal }),
   });
   // What the fold took back that the PROJECT protects (#3269): the built-in list and the
@@ -321,12 +372,10 @@ export async function changedSourceCount(
   protectedPaths?: readonly string[],
 ): Promise<number> {
   try {
-    const roots = await directSourceRoots(exec, wt, headBefore, verify);
-    const changed = await changedSet(exec, wt, headBefore);
+    const { changed, tests } = await directChangedPaths(exec, wt, headBefore, verify);
     const isProtected = foldProtectedPredicate(protectedPaths);
-    return changed.filter(
-      (rel) => !isProtected(rel) && directTestFileProblem(rel, verify, roots) === undefined,
-    ).length;
+    const testPaths = new Set(tests);
+    return changed.filter((rel) => !isProtected(rel) && !testPaths.has(rel)).length;
   } catch {
     return -1;
   }

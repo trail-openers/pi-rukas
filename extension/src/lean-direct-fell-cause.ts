@@ -102,17 +102,13 @@ export function directFellCauseOf(
   return c;
 }
 
-/** A path list the builder may keep without producing a record the loader refuses. */
-function isPathList(value: unknown): value is string[] {
+/** One path the builder may keep without producing a record the loader refuses. */
+function isRecordablePath(value: unknown): value is string {
   return (
-    Array.isArray(value) &&
-    value.every(
-      (p) =>
-        typeof p === "string" &&
-        p !== "" &&
-        !/\p{Cc}/u.test(p) &&
-        p.length <= ROSTER_PATH_MAX_CHARS,
-    )
+    typeof value === "string" &&
+    value !== "" &&
+    !/\p{Cc}/u.test(value) &&
+    value.length <= ROSTER_PATH_MAX_CHARS
   );
 }
 
@@ -130,9 +126,9 @@ export function buildDirectFellCause(opts: {
   // rule's test reverts belong in this list; otherwise a protected workflow is reported as a test.
   const taken = new Set(opts.report?.protectedReverted ?? []);
   const paths =
-    opts.report === undefined || !isPathList(opts.report.reverted)
+    opts.report === undefined
       ? []
-      : opts.report.reverted.filter((p) => !taken.has(p));
+      : opts.report.reverted.filter((p) => !taken.has(p) && isRecordablePath(p));
   const throwMessage =
     (opts.throwMessage ?? "").replace(/[\p{Cc}\u2028\u2029]+/gu, " ").trim() ||
     "the fold threw without an error message";

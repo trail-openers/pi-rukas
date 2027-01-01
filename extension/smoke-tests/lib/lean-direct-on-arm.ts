@@ -98,6 +98,8 @@ export async function runDirectCase(opts: {
   /** The base-commit config read rejects: the shape an unreadable `.pi/work.json` reaches the step
    *  as. The step must not read that as "no test location configured". */
   configureRejects?: boolean;
+  /** Wrap only the direct step's executor, for a transient changed-set read row. */
+  directExec?: DirectStepDeps["exec"];
   /** Throw from this step instead of answering it: the shape a harness fault reaches the engine as. */
   stepThrows?: Step["state"];
   /** Run the engine a second time over the record this run left (see `crash`/`truncate`). */
@@ -355,8 +357,10 @@ export async function runDirectCase(opts: {
         review: opts.ticketReview,
         // The fold commits through the step's executor; a child of this process needs the
         // harness's git identity in its env or `git commit` refuses for want of a committer.
-        exec: (cmd: string, o?: Parameters<DirectStepDeps["exec"]>[1]) =>
-          gitExec(cmd, { ...(o ?? {}) }),
+        exec:
+          opts.directExec ??
+          ((cmd: string, o?: Parameters<DirectStepDeps["exec"]>[1]) =>
+            gitExec(cmd, { ...(o ?? {}) })),
         dispatch: dispatch as DirectStepDeps["dispatch"],
         // The config is read ONCE, at the run's base commit, through the production reader —
         // the same file the gate's own `loadConfig` reads below, so the fold's rule, the child's

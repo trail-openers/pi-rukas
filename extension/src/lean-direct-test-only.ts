@@ -6,8 +6,7 @@
  * also leaves the step's dispatch and recovery flow unchanged.
  */
 import type { DirectFoldOutcome } from "./lean-direct-fell-fold.ts";
-import { directSourceRoots, directTestFileProblem } from "./lean-direct-fold.ts";
-import { changedSet } from "./lean/build-git.ts";
+import { directChangedPaths, type directTestFileProblem } from "./lean-direct-fold.ts";
 import type { BuildExec } from "./lean/build-types.ts";
 
 /** A fold error after test-only detection, kept distinct from a failed change-set read. */
@@ -25,13 +24,14 @@ export async function directTestOnlyFold(opts: {
   verify: Parameters<typeof directTestFileProblem>[1];
   fold: () => Promise<DirectFoldOutcome>;
 }): Promise<DirectFoldOutcome | undefined> {
-  const roots = await directSourceRoots(opts.exec, opts.wt, opts.headBefore, opts.verify);
-  const changed = await changedSet(opts.exec, opts.wt, opts.headBefore);
-  if (
-    changed.length === 0 ||
-    !changed.every((rel) => directTestFileProblem(rel, opts.verify, roots) !== undefined)
-  )
-    return undefined;
+  const { changed, tests } = await directChangedPaths(
+    opts.exec,
+    opts.wt,
+    opts.headBefore,
+    opts.verify,
+  );
+  const testPaths = new Set(tests);
+  if (changed.length === 0 || !changed.every((rel) => testPaths.has(rel))) return undefined;
   try {
     return await opts.fold();
   } catch (err) {

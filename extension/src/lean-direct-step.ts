@@ -221,7 +221,7 @@ export async function runDirectAttempt(
     trace(`lean/direct: the changed paths could not be read (${(err as Error).message})`);
   }
   if (killed()) return fell(DIRECT_FELL_KILLED);
-  if (early !== undefined) {
+  if (early !== undefined && !early.report?.files.length) {
     folded.cause = early.fellCause;
     const empty = fell(early.report ? DIRECT_FELL_EMPTY : DIRECT_FELL_NO_HEAD);
     return died === undefined ? empty : { ...empty, died };
@@ -231,7 +231,7 @@ export async function runDirectAttempt(
   // It runs whether the first child kept a change, died or was cut: the tree as it stands is what it finishes.
   let saved = false;
   let cut = false;
-  if (childRoom() > 0) {
+  if (!early?.report?.files.length && childRoom() > 0) {
     saved = await handOver();
     if (killed()) return fell(DIRECT_FELL_KILLED);
     cut = !(await child(directFinisherPrompt(brief)));
@@ -353,7 +353,7 @@ export async function runDirectAttempt(
     if (lost && (await giveBack())) saved = false;
   }
   if (killed()) return fell(DIRECT_FELL_KILLED);
-  let attempt = await foldAttempt();
+  let attempt = early?.report?.files.length ? early : await foldAttempt();
   if (killed()) return fell(DIRECT_FELL_KILLED);
   // The same for a finisher that emptied the tree or moved the branch off the base.
   if (saved && !attempt.report?.files.length && (await giveBack())) {

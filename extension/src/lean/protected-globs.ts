@@ -370,8 +370,13 @@ export function isBuiltInProtectedPath(rel: string): boolean {
  */
 export function foldProtectedPredicate(
   globs: readonly string[] | undefined,
+  exact: readonly string[] = [],
 ): (rel: string) => boolean {
-  if (globs === undefined || globs.length === 0) return isBuiltInProtectedPath;
+  const literals = new Set(exact);
+  const patterns = globs ?? [];
+  if (patterns.length === 0 && literals.size === 0) return isBuiltInProtectedPath;
   return (rel) =>
-    isBuiltInProtectedPath(rel) || globs.some((entry) => protectedGlobMatches(entry, rel));
+    isBuiltInProtectedPath(rel) ||
+    literals.has(rel) ||
+    patterns.some((entry) => protectedGlobMatches(entry, rel));
 }

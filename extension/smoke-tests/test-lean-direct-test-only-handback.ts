@@ -9,11 +9,13 @@ import {
   directFellCauseSentence,
 } from "../src/lean-direct-fell-cause.ts";
 import { directGateFixPrompt } from "../src/lean-direct-gate-fix-prompt.ts";
+import type { DirectStepDeps } from "../src/lean-direct-step.ts";
 import {
   DirectTestOnlyFoldError,
   directTestOnlyFold,
 } from "../src/lean-direct-test-only.ts";
 import { withEnv } from "./lib/env-scope.ts";
+import { gitExec } from "./lib/lean-direct-git.ts";
 import { runDirectCase } from "./lib/lean-direct-on-arm.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 
@@ -55,6 +57,69 @@ try {
 } finally {
   ran.repository.dispose();
 }
+
+{
+  let diffReads = 0;
+  const disagreement = await withEnv(
+    { PI_ENSEMBLE_LEAN_DIRECT_FIRST: "1", PI_ENSEMBLE_LEAN_PROJECT_ROSTER: "0" },
+    () =>
+      runDirectCase({
+        turns: [
+          {
+            writes: {
+              [path]: "changed\n",
+              "src/kept.ts": "export const kept = true;\n",
+            },
+          },
+        ],
+        directFirst: true,
+        maxChildren: 3,
+        baseFiles: {
+          [path]: "base\n",
+          "src/kept.ts": "export const kept = false;\n",
+        },
+        directExec: (async (
+          cmd: string,
+          o?: Parameters<DirectStepDeps["exec"]>[1],
+        ) => {
+          if (cmd === "git" && o?.argv?.includes("--no-renames")) {
+            diffReads++;
+            if (diffReads === 1) return { stdout: `${path}\0` };
+          }
+          return gitExec(cmd, { ...(o ?? {}) });
+        }) as never,
+      }),
+  );
+  try {
+    const direct = disagreement.result.run.steps.find((step) => step.state === "direct");
+    assert(
+      direct?.outcome?.kind === "delivered" &&
+        direct.outcome.directHead !== disagreement.result.run.baseSha &&
+        disagreement.result.run.steps.some((step) => step.state === "review"),
+      `(AC2) an early fold that kept source goes through the delivered-head gate (${JSON.stringify(direct?.outcome)})`,
+    );
+  } finally {
+    disagreement.repository.dispose();
+  }
+}
+
+const mixedPaths = buildDirectFellCause({
+  arm: "kept-nothing",
+  report: {
+    files: [],
+    restored: [],
+    reverted: ["tests/good.test.sh", "tests/bad\nname.test.sh"],
+    removed: [],
+    deleted: [],
+  },
+  nonTestFilesChanged: 0,
+});
+assert(
+  mixedPaths.revertedTestPaths?.includes("tests/good.test.sh") === true &&
+    directFellCauseProblem(mixedPaths) === undefined &&
+    directFellCauseSentence(mixedPaths).includes("tests/good.test.sh"),
+  "(AC1) one unrecordable path does not erase the valid reverted test path",
+);
 
 const reverted = Array.from({ length: 30 }, (_, i) => `tests/t${String(i)}.test.sh`);
 const cause = buildDirectFellCause({
@@ -114,7 +179,9 @@ assert(
   try {
     await directTestOnlyFold({
       exec: (async (_cmd: string, opts?: { argv?: string[] }) => ({
-        stdout: opts?.argv?.includes("diff") ? "tests/existing.test.sh\0" : "",
+        stdout: opts?.argv?.includes("--no-renames")
+          ? "tests/existing.test.sh\0"
+          : "",
       })) as never,
       wt: "/wt",
       headBefore: "a".repeat(40),
