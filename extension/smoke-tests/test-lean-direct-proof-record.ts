@@ -103,9 +103,9 @@ assert(
   const ok = byCheck(recs, "proof-checks/ok.sh");
   assert(
     ok?.verdict === "unproven" &&
-      ok.why === "run 1 of 3 passed" &&
-      ok.headRuns.length === 1 &&
-      ok.headRuns[0]?.exit === 0 &&
+      ok.why === "passed in 3 of 3 runs" &&
+      ok.headRuns.length === 3 &&
+      ok.headRuns.every((r) => r.exit === 0) &&
       ok.baseRun === null,
     `(P1) the unproven finding and why (${JSON.stringify(ok)})`,
   );

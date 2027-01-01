@@ -317,10 +317,9 @@ export async function provenReview(
       for (const finding of some) verdicts.push(...(await judgeOne(finding)));
       return verdicts;
     };
-    // An earlier proof was red three times, so it has to pass as often; one call stops at the first pass.
-    const judged: Awaited<ReturnType<typeof judge>> = [];
-    for (let round = 0; round < PROOF_RUNS; round++) judged.push(...(await judge(earlier)));
-    judged.push(...(await judge(findings.slice(earlier.length))));
+    // An earlier proof was red three times, so it has to pass as often: one call runs a passing check
+    // on every run a proof takes.
+    const judged = [...(await judge(earlier)), ...(await judge(findings.slice(earlier.length)))];
     findings.forEach((f, i) => {
       for (const [kind, runs] of [
         ["head", evidence.headRuns(f)],

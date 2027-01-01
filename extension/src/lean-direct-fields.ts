@@ -15,6 +15,7 @@
  * recorded `command` criterion looks like.
  */
 import { isFullCommitSha } from "./commit-sha.ts";
+import { type GateReady, gateReadyField } from "./lean-ready-facts.ts";
 import {
   ROSTER_PATH_MAX_CHARS,
   commandCriteriaProblem,
@@ -347,6 +348,7 @@ export function buildDirectVerify(value: unknown): DirectVerifyRecord {
     ...(roster === undefined ? {} : { roster }),
     // A flag nobody can read is a cut: it can only withhold the certificate.
     ...(v.wallCut === undefined || v.wallCut === false ? {} : { wallCut: true }),
+    ...gateReadyField(v.ready),
   };
 }
 
@@ -365,6 +367,8 @@ export interface DirectVerifyMeasures {
   baseSkipped?: boolean;
   /** The gate's clock cut or refused a leg. */
   wallCut?: true;
+  /** What only the ready verdict reads (`lean-ready-facts.ts`). */
+  ready?: GateReady | undefined;
 }
 
 /** The direct gate's telemetry, as the record holds it. */

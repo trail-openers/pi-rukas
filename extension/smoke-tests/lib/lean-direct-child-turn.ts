@@ -22,6 +22,8 @@ export interface ChildTurn {
   git?: string[][];
   /** The child died: `ok:false`, with these fields. */
   dies?: { killCause?: string; errorStop?: string };
+  /** The child's dispatch threw after its writes: it died without any answer at all. */
+  throws?: boolean;
 }
 
 /** The reply one turn hands the step, after its bytes already sit in the tree. `fired` is the

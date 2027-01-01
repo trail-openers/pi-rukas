@@ -7,9 +7,7 @@
  * anything else — still red, not runnable any more, too long to have been kept whole — still holds.
  */
 import { PROOF_CHECK_TEXT_MAX, type ProofBlocking } from "./lean-direct-fields.ts";
-import type { ProofRunRecord } from "./lean-direct-proof-record.ts";
 import {
-  PROOF_RUNS,
   type ProofClock,
   type ProofFinding,
   proveFinding,
@@ -38,21 +36,17 @@ export async function stillHeld(
     const { checkText } = row;
     const finding: ProofFinding = { ...row };
     const checks = new Map([[row.check, Buffer.from(checkText)]]);
-    let passed = 0;
+    let passed = false;
     let why = "its check was not kept whole";
-    const whole = checkText !== "" && checkText.length < PROOF_CHECK_TEXT_MAX;
-    while (whole && passed < PROOF_RUNS) {
-      const runs: ProofRunRecord[] = [];
-      if (!(await layChecks(deps, o.repoRoot, o.scratch, o.head, checks))) {
-        why = "its check could not be laid";
-        break;
-      }
-      why = (await proveFinding(o.scratch, finding, { env: o.env, clock: o.clock, runs })).why;
-      if (runs[0]?.exit !== 0) break;
-      passed++;
+    if (checkText !== "" && checkText.length < PROOF_CHECK_TEXT_MAX) {
+      // One call runs the check on every run a proof takes and passes it only when each run passed.
+      if (await layChecks(deps, o.repoRoot, o.scratch, o.head, checks)) {
+        const verdict = await proveFinding(o.scratch, finding, { env: o.env, clock: o.clock });
+        ({ why } = verdict);
+        passed = verdict.greenAtHead === true;
+      } else why = "its check could not be laid";
     }
-    if (passed < PROOF_RUNS)
-      held.push({ finding, verdict: { proven: true, why: `not repaired: ${why}` } });
+    if (!passed) held.push({ finding, verdict: { proven: true, why: `not repaired: ${why}` } });
   }
   if (rows.length > 0 && !(await layChecks(deps, o.repoRoot, o.scratch, o.head, new Map())))
     throw new ReviewInfraError(`could not reset the scratch tree to ${o.head}`);

@@ -59,6 +59,8 @@ export type ProofReply =
 export interface ProofVerdict {
   /** Red on an assertion at the head on every run. */
   proven: boolean;
+  /** Every run a proof takes exited 0 at the head, which refutes the finding. */
+  greenAtHead?: true;
   /** Set once the base run is asked: green there (a regression), or red there too. */
   regression?: boolean;
   /** The clock stopped the runs before a verdict: the step's stop, not a fact about the check. */
@@ -398,7 +400,8 @@ function notAnAssertion(run: CheckRun, command: string): string | undefined {
 
 /**
  * Run one finding's check `PROOF_RUNS` times in `root` (the head) and judge it. Stops at the first run
- * that cannot prove anything: the verdict is unproven whatever the later runs would say. `proven`
+ * that cannot prove anything: the verdict is unproven whatever the later runs would say. A check green
+ * on its first run runs on, and refutes its finding (`greenAtHead`) only if every run is green. `proven`
  * here is "red on an assertion at the head every time"; whether that is a REGRESSION is `atBase`'s.
  */
 export async function proveFinding(
@@ -417,6 +420,7 @@ export async function proveFinding(
   if (!finding.command.includes(finding.check))
     return { proven: false, why: "the command does not run the named check" };
   const own = opts.env === undefined ? proofCheckEnv() : undefined;
+  let greens = 0;
   try {
     for (let i = 1; i <= PROOF_RUNS; i++) {
       const stopped = opts.clock?.stop();
@@ -429,12 +433,24 @@ export async function proveFinding(
         opts.runs,
       );
       const why = notAnAssertion(run, finding.command);
-      if (why !== undefined)
-        return { proven: false, why: `run ${String(i)} of ${String(PROOF_RUNS)} ${why}` };
+      const green = run.code === 0 && !run.timedOut;
+      // A first green run is confirmed on every run a proof takes: one later red leaves it unjudged.
+      if (green && greens === i - 1) greens++;
+      else if (why !== undefined || greens > 0)
+        return {
+          proven: false,
+          why: `run ${String(i)} of ${String(PROOF_RUNS)} ${why ?? "failed after a green run"}`,
+        };
     }
   } finally {
     own?.dispose();
   }
+  if (greens === PROOF_RUNS)
+    return {
+      proven: false,
+      greenAtHead: true,
+      why: `passed in ${String(PROOF_RUNS)} of ${String(PROOF_RUNS)} runs`,
+    };
   return {
     proven: true,
     why: `red on an assertion in ${String(PROOF_RUNS)} of ${String(PROOF_RUNS)} runs`,

@@ -350,6 +350,8 @@ for (const fix of ["fixes it", "leaves it red", "dies"] as const) {
       fix === "dies" ? "1" : "2",
       "the fix is a commit on top of the repair",
     );
+    // A fix round that died may have left a half fix on the tree, so no child's own end speaks for it.
+    assert.equal(outcome.childEnded, fix !== "dies", `the children ended by themselves: ${fix}`);
     console.log(`✓ a red repair gets one fix round, which ${fix}`);
   } finally {
     rmSync(repoRoot, { recursive: true, force: true });

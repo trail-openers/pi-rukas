@@ -278,6 +278,7 @@ export async function runDirectCase(opts: {
     if (turn.committed !== undefined) commitAsChild(at, turn.committed);
     if (turn.writes !== undefined) writeAsChild(at, turn.writes);
     for (const argv of turn.git ?? []) spawnGit(at, ...argv);
+    if (turn.throws === true) throw new Error("the child died without an answer");
     return childReply(turn, stoppedChild ? opts.childStop : undefined);
   };
 
