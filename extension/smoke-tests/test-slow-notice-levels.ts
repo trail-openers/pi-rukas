@@ -19,7 +19,6 @@
  * test-slow-notice-driver.ts.
  */
 
-import type { RunningState } from "../src/progress.ts";
 import {
   clearSlowWatchesForTesting,
   feedSlowProgress,
@@ -27,6 +26,20 @@ import {
   levelThresholds,
   watchSlowDispatch,
 } from "../src/slow-notice.ts";
+import {
+  fakePi,
+  fakeScheduler,
+  K20M,
+  K40M,
+  K80M,
+  MIN,
+  M20,
+  M40,
+  M80,
+  recordSteers,
+  stateAt,
+  withEnv,
+} from "./lib/slow-notice-test-helpers.ts";
 
 let exit = 0;
 
@@ -46,82 +59,6 @@ function assert(cond: boolean, msg: string) {
 function setup() {
   clearSlowWatchesForTesting();
 }
-
-/** A fake pi whose sendUserMessage records the notices. */
-function fakePi(notices: string[]) {
-  return { sendUserMessage: (text: string, _opts?: { deliverAs?: string }) => notices.push(text) };
-}
-
-/** A fake steer core: records deliveries. */
-function recordSteers(stored: Array<{ id: string; text: string; source: string }>) {
-  return (id: string, text: string, source: string) => {
-    stored.push({ id, text, source });
-    return { id, delivered: true, label: id };
-  };
-}
-
-/** A fake scheduler that records its arms and lets the test fire them in
- * order (the elapsed timer is driven deterministically). */
-function fakeScheduler() {
-  const arms: Array<{ ms: number; fire: () => void }> = [];
-  return {
-    arms,
-    schedule: (fn: () => void, ms: number) => {
-      const state = { live: true };
-      const arm = {
-        ms,
-        fire: () => {
-          if (!state.live) return;
-          state.live = false;
-          fn();
-        },
-      };
-      arms.push(arm);
-      return () => {
-        state.live = false;
-      };
-    },
-  };
-}
-
-/** A RunningState with all three dimensions set. */
-function stateAt(turns: number, elapsedMs = 0, tokens = 0): RunningState {
-  return {
-    role: "developer",
-    turns,
-    toolUses: turns,
-    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, turns },
-    totalTokens: tokens,
-    elapsedMs,
-    lastToolName: "bash",
-    done: false,
-  };
-}
-
-const withEnv = async (env: Record<string, string | undefined>, fn: () => Promise<void>) => {
-  const prev: Record<string, string | undefined> = {};
-  for (const [k, v] of Object.entries(env)) {
-    prev[k] = process.env[k];
-    if (v === undefined) delete process.env[k];
-    else process.env[k] = v;
-  }
-  try {
-    await fn();
-  } finally {
-    for (const [k, v] of Object.entries(prev)) {
-      if (v === undefined) delete process.env[k];
-      else process.env[k] = v;
-    }
-  }
-};
-
-const MIN = 60_000;
-const M20 = 20 * MIN;
-const M40 = 40 * MIN;
-const M80 = 80 * MIN;
-const K20M = 20_000_000;
-const K40M = 40_000_000;
-const K80M = 80_000_000;
 
 // ------------------------------------------------------- 1. one level per watch
 // 151 turns → level 1 (naming turns); 21 min + 21M tokens stay below level 2
