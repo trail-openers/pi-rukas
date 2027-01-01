@@ -2,8 +2,9 @@
 
 import { commandEnvAssignments } from "./git-config-command-env.ts";
 import { envSplitStringCall } from "./git-config-env-split.ts";
+import { type FunctionLibrary, extractShellFunctions } from "./git-shell-functions.ts";
 import { decodedBodies, execBodies } from "./headless-driver-bodies.ts";
-import type { Tok, Word } from "./write-fence-bash-lex.ts";
+import type { Lexed, Tok, Word } from "./write-fence-bash-lex.ts";
 import { lex } from "./write-fence-bash-lex.ts";
 import { simpleCommands, stripPrefix } from "./write-fence-bash-split.ts";
 
@@ -205,6 +206,8 @@ function collect(
   out: GitCallFound[],
   cwd: Word[],
   context: GitCallScanContext,
+  functions: FunctionLibrary,
+  active: Set<string>,
 ): { cwd: Word[]; changed: boolean } {
   // The fail-closed rule for `env`'s split-string flag: an `env` call (`env`, `/usr/bin/env`,
   // `command env`, `\env` — whatever `stripPrefix` below walks past) carrying the flag in ANY
@@ -229,6 +232,22 @@ function collect(
   const argv = prefixed.words;
   const bodyCwd = [...cwd, ...prefixed.chdir];
   const head = argv[0]?.text;
+  const nested = { preceding: context.preceding ?? "start" };
+  if (head !== undefined && functions.has(head)) {
+    if (active.has(head)) {
+      out.push({ args: [], chdir: [], env: {}, dyn: true, unlexable: true });
+      return { cwd, changed: false };
+    }
+    const body = functions.get(head);
+    if (body !== undefined) {
+      const functionState: { cwd: Word[]; changed: boolean } = { cwd: bodyCwd, changed: false };
+      out.push(
+        ...scanLexed(body, bodyCwd, nested, functions, new Set([...active, head]), functionState),
+      );
+      return { cwd: functionState.cwd, changed: functionState.changed };
+    }
+    return { cwd, changed: false };
+  }
   if (head !== undefined && base(head) === "git") {
     const invocation = gitInvocation(argv.slice(1), assigned);
     invocation.chdir = [...bodyCwd, ...invocation.chdir];
@@ -238,11 +257,18 @@ function collect(
   }
   if (argv.length === 0) return { cwd, changed: false };
   const texts = argv.map((w) => w.text);
-  const nested = { preceding: context.preceding ?? "start" };
-  for (const body of decodedBodies([texts])) out.push(...gitCalls(body.body, bodyCwd, nested));
+  for (const body of decodedBodies([texts])) {
+    out.push(...scanCommand(body.body, bodyCwd, nested, functions, active));
+  }
   for (const body of execBodies([texts])) {
     out.push(
-      ...gitCalls(body.map((t) => `'${t.replace(/'/g, "'\\''")}'`).join(" "), bodyCwd, nested),
+      ...scanCommand(
+        body.map((t) => `'${t.replace(/'/g, "'\\''")}'`).join(" "),
+        bodyCwd,
+        nested,
+        functions,
+        active,
+      ),
     );
   }
   return { cwd, changed: false };
@@ -268,16 +294,26 @@ function collect(
  * an unresolved `cd` (including one on the left of `||`) dynamic so the caller fails
  * closed instead of judging the command from the wrong repository.
  */
-export function gitCalls(
-  command: string,
+function scanLexed(
+  sourceLexed: Lexed,
   inherited: Word[] = [],
   context: GitCallScanContext = {},
+  inheritedFunctions: FunctionLibrary = new Map(),
+  active: Set<string> = new Set(),
+  stateOut?: { cwd: Word[]; changed: boolean },
 ): GitCallFound[] {
-  const lexed = lex(command);
-  if (lexed === undefined) {
+  const extracted = extractShellFunctions(sourceLexed, inheritedFunctions);
+  if (extracted.unreadable) {
+    if (stateOut !== undefined) {
+      stateOut.cwd = [UNKNOWN_CWD];
+      stateOut.changed = true;
+    }
     return [{ args: [], chdir: [], env: {}, dyn: true, unlexable: true }];
   }
+  const lexed = extracted.lexed;
+  const functions = extracted.functions;
   const found: GitCallFound[] = [];
+  let changed = false;
   let current = state(inherited);
   let preceding = context.preceding ?? "start";
   const scopes: ScanState[] = [];
@@ -316,9 +352,12 @@ export function gitCalls(
   };
 
   const processCommand = (words: Word[]): void => {
-    const result = collect(words, found, current.cwd, { preceding });
+    const result = collect(words, found, current.cwd, { preceding }, functions, active);
     current.cwd = result.cwd;
-    if (result.changed) current.cdSinceSeparator = true;
+    if (result.changed) {
+      current.cdSinceSeparator = true;
+      changed = true;
+    }
   };
 
   // A substitution is expanded while its containing simple command is read, not
@@ -346,7 +385,7 @@ export function gitCalls(
 
   for (let index = 0; index < lexed.toks.length; index++) {
     for (const body of events.get(index) ?? []) {
-      found.push(...gitCalls(body, current.cwd, { preceding }));
+      found.push(...scanCommand(body, current.cwd, { preceding }, functions, active));
     }
     const token = lexed.toks[index];
     if (token === undefined) continue;
@@ -364,5 +403,31 @@ export function gitCalls(
     applySeparator(token.text);
   }
   flush();
+  if (stateOut !== undefined) {
+    stateOut.cwd = current.cwd;
+    stateOut.changed = changed;
+  }
   return found;
+}
+
+function scanCommand(
+  command: string,
+  inherited: Word[],
+  context: GitCallScanContext,
+  functions: FunctionLibrary,
+  active: Set<string>,
+): GitCallFound[] {
+  const lexed = lex(command);
+  if (lexed === undefined) {
+    return [{ args: [], chdir: [], env: {}, dyn: true, unlexable: true }];
+  }
+  return scanLexed(lexed, inherited, context, functions, active);
+}
+
+export function gitCalls(
+  command: string,
+  inherited: Word[] = [],
+  context: GitCallScanContext = {},
+): GitCallFound[] {
+  return scanCommand(command, inherited, context, new Map(), new Set());
 }

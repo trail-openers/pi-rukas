@@ -13,14 +13,22 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {
   type CheckoutLocationResolution,
+  indexOverrideTargetsMain,
   resolveCheckoutLocation,
 } from "./git-checkout-location.ts";
-import { type GitAsk, type GuardContext, processCheckoutContext } from "./git-config-target.ts";
-import { type GitCallFound, gitCalls } from "./git-config-write-classify.ts";
+import {
+  GIT_TARGET_TIMEOUT_MS,
+  type GitAsk,
+  type GuardContext,
+  processCheckoutContext,
+} from "./git-config-target.ts";
+import { type GitCallFound, gitCalls, gitGlobalOptionSpan } from "./git-config-write-classify.ts";
 import { gitAsk } from "./git-config-write-guard.ts";
+import { scrubGitLocation } from "./git-env.ts";
 import {
   type RootCommitCall,
   type RootCommitClassification,
+  rootCommitAliasName,
   rootCommitClassification,
 } from "./git-root-commit-classify.ts";
 import { bashCommandOf } from "./memory-write-guard.ts";
@@ -78,6 +86,34 @@ function isDynamic(word: RootCommitCall["branch"]): boolean {
   return word === undefined || word.dyn === true || word.glob === true || word.text === "";
 }
 
+async function repositoryAlias(
+  cwd: string,
+  ask: GitAsk,
+  env: NodeJS.ProcessEnv,
+  call: GitCallFound,
+  location: CheckoutLocationResolution,
+  name: string,
+): Promise<string | undefined> {
+  const aliasEnv = { ...env };
+  for (const [key, word] of Object.entries(call.env)) aliasEnv[key] = word.text;
+  scrubGitLocation(aliasEnv);
+  const result = await ask("git", {
+    argv: ["config", "--list"],
+    cwd: location.toplevel ?? cwd,
+    env: aliasEnv,
+    timeout: GIT_TARGET_TIMEOUT_MS,
+    maxBuffer: 1024 * 1024,
+  });
+  const key = `alias.${name}`.toLowerCase();
+  let target: string | undefined;
+  for (const line of result.stdout.split("\n")) {
+    const equals = line.indexOf("=");
+    if (equals < 0 || line.slice(0, equals).toLowerCase() !== key) continue;
+    target = line.slice(equals + 1);
+  }
+  return target;
+}
+
 /** The pure predicate: a refusal reason for one bash command, or no refusal. */
 export async function rootCheckoutCommitRefusal(
   command: string,
@@ -95,10 +131,34 @@ export async function rootCheckoutCommitRefusal(
   const classified: Array<{
     call: GitCallFound;
     verdict: RootCommitClassification;
+    location?: CheckoutLocationResolution;
   }> = [];
   for (const call of calls) {
-    const verdict = rootCommitClassification(call, env);
-    classified.push({ call, verdict });
+    let verdict = rootCommitClassification(call, env);
+    let location: CheckoutLocationResolution | undefined;
+    const aliasName = verdict.kind === "ignore" ? rootCommitAliasName(call, env) : undefined;
+    if (aliasName !== undefined) {
+      try {
+        location = await resolveCheckoutLocation(call, cwd, ask, env, context);
+        if (location.answer !== "unresolved") {
+          const target = await repositoryAlias(cwd, ask, env, call, location, aliasName);
+          if (target !== undefined) {
+            if (!/^[A-Za-z][A-Za-z0-9-]*$/.test(target)) {
+              verdict = { kind: "unreadable" };
+            } else {
+              const span = gitGlobalOptionSpan(call.args.map((word) => word.text));
+              const args = call.args.map((word, index) =>
+                index === span.span ? { ...word, text: target } : word,
+              );
+              verdict = rootCommitClassification({ ...call, args }, {}, false);
+            }
+          }
+        }
+      } catch {
+        verdict = { kind: "unreadable" };
+      }
+    }
+    classified.push({ call, verdict, location });
     if (verdict.kind === "unreadable") {
       return {
         refused: { reason: unreadableReason(), token: NOT_JUDGED_LOG_TOKEN },
@@ -158,7 +218,7 @@ export async function rootCheckoutCommitRefusal(
   };
 
   let sawOr = false;
-  for (const { call, verdict } of classified) {
+  for (const { call, verdict, location: knownLocation } of classified) {
     if (call.preceding === "||") sawOr = true;
     if (verdict.kind === "ignore" || verdict.kind === "unreadable") continue;
     const kind = verdict.kind as RootCommitCall["kind"];
@@ -167,20 +227,22 @@ export async function rootCheckoutCommitRefusal(
     // any || appears, retain the possible-state view for the rest of the line.
     const useCurrent = call.preceding === "&&" && !sawOr;
     if (kind === "branch-detach" || kind === "branch-unknown") {
-      const location = await resolveCheckoutLocation(call, cwd, ask, env, context);
+      const location =
+        knownLocation ?? (await resolveCheckoutLocation(call, cwd, ask, env, context));
       rememberWorktrees(location);
       if (kind === "branch-detach") markDetached(location);
       else markUnknown(location);
       continue;
     }
     if (kind === "branch-create") {
-      const location = await resolveCheckoutLocation(call, cwd, ask, env, context);
+      const location =
+        knownLocation ?? (await resolveCheckoutLocation(call, cwd, ask, env, context));
       rememberWorktrees(location);
       if (branch === undefined || isDynamic(branch)) markUnknown(location);
       else markCurrent(location, branch);
       continue;
     }
-    const location = await resolveCheckoutLocation(call, cwd, ask, env, context);
+    const location = knownLocation ?? (await resolveCheckoutLocation(call, cwd, ask, env, context));
     rememberWorktrees(location);
     if (location.answer === "unresolved") {
       return {
@@ -192,6 +254,17 @@ export async function rootCheckoutCommitRefusal(
     }
     // The refusal is scoped to the resolved MAIN checkout. Linked worktrees
     // and verified outside repositories retain their existing behaviour.
+    if (
+      (kind === "add" || kind === "commit") &&
+      indexOverrideTargetsMain(call, cwd, env, location)
+    ) {
+      return {
+        refused: {
+          reason: refusalFor(kind, "the index override targets the protected main checkout"),
+          token: `git ${kind}`,
+        },
+      };
+    }
     if (location.answer !== "main") {
       if (location.answer === "linked" && kind === "branch-force" && verdict.switches === true) {
         if (branch === undefined || isDynamic(branch)) markUnknown(location);

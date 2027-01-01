@@ -278,7 +278,7 @@ function commit(rest: Word[]): RootCommitClassification {
     }
     if (!options) return { kind: "commit" };
     // These are read-only only when they are options, not values of -m/-F/... .
-    if (["--help", "-h", "--dry-run", "--status"].includes(text)) return { kind: "ignore" };
+    if (["--help", "-h", "--dry-run"].includes(text)) return { kind: "ignore" };
     const long = COMMIT_VALUE_OPTIONS.find(
       (name) => name.startsWith("--") && (text === name || text.startsWith(`${name}=`)),
     );
@@ -331,6 +331,31 @@ function environmentAlias(
   return { found, target };
 }
 
+const GIT_BUILTIN_SUBCOMMANDS = new Set(
+  "add am apply archive bisect branch bundle cat-file check-attr check-ignore check-ref-format checkout checkout-index cherry cherry-pick clean clone column commit commit-tree config count-objects credential describe diff diff-files diff-index diff-tree difftool fetch fmt-merge-msg for-each-ref format-patch fsck gc grep hash-object help hook index-pack init init-db instaweb log ls-files ls-remote ls-tree mailinfo mailsplit merge merge-base merge-file merge-index merge-ours merge-recursive merge-subtree merge-tree mergetool mktag mktree mv name-rev notes pack-objects pack-redundant pack-refs patch-id prune prune-packed pull push read-tree rebase receive-pack reflog remote repack replace request-pull rerere reset restore rev-list rev-parse rm send-email send-pack shortlog show show-branch show-index show-ref stage stash status stripspace submodule switch tag unpack-objects update-index update-ref update-server-info upload-archive upload-pack var verify-commit verify-pack verify-tag whatchanged worktree write-tree".split(
+    " ",
+  ),
+);
+
+/** The unknown verb a repository alias could replace, if one is present. */
+export function rootCommitAliasName(
+  call: GitCallFound,
+  ambientEnv: NodeJS.ProcessEnv = {},
+): string | undefined {
+  if (call.unlexable) return undefined;
+  const span = gitGlobalOptionSpan(call.args.map((word) => word.text));
+  if (!span.ok || span.span >= call.args.length) return undefined;
+  const sub = call.args[span.span]?.text ?? "";
+  if (
+    sub.startsWith("-") ||
+    GIT_BUILTIN_SUBCOMMANDS.has(sub) ||
+    environmentAlias(call, ambientEnv, sub).found
+  ) {
+    return undefined;
+  }
+  return sub;
+}
+
 /** Classify one invocation; unrelated git read and branch-creation forms are ignored. */
 export function rootCommitClassification(
   call: GitCallFound,
@@ -346,10 +371,7 @@ export function rootCommitClassification(
   const rest = call.args.slice(span.span + 1);
   // An unknown verb may be an alias supplied through the environment. Git
   // resolves that alias after argv parsing, so do not mistake it for a read.
-  if (
-    resolveEnvironmentAliases &&
-    !["add", "commit", "update-ref", "branch", "checkout", "switch", "commit-tree"].includes(sub)
-  ) {
+  if (resolveEnvironmentAliases && !GIT_BUILTIN_SUBCOMMANDS.has(sub)) {
     const alias = environmentAlias(call, ambientEnv, sub);
     if (alias.found) {
       const target = alias.target;

@@ -28,6 +28,9 @@ execFileSync("git", ["branch", "plainTopic"], { cwd: fx.main, env: gitTestEnv() 
 writeFileSync(path.join(fx.main, "tracked.txt"), "base\n");
 execFileSync("git", ["add", "tracked.txt"], { cwd: fx.main, env: gitTestEnv() });
 execFileSync("git", ["commit", "-m", "track a file"], { cwd: fx.main, env: gitTestEnv() });
+execFileSync("git", ["config", "alias.co", "commit"], { cwd: fx.main, env: gitTestEnv() });
+execFileSync("git", ["config", "alias.merge", "commit"], { cwd: fx.main, env: gitTestEnv() });
+execFileSync("git", ["config", "alias.status", "commit"], { cwd: fx.main, env: gitTestEnv() });
 
 async function verdict(command: string, cwd: string): Promise<string> {
   const decision = await rootCheckoutCommitRefusal(
@@ -57,8 +60,10 @@ await row("git commit --dry-run -m base", fx.main, "allowed", "dry-run commit");
 await row("git commit -m --dry-run", fx.main, "refused", "commit message that looks like dry-run");
 await row("git commit -m -h", fx.main, "refused", "commit message that looks like help");
 await row("git commit -m --status", fx.main, "refused", "commit message that looks like status");
+await row("git commit --status -m base", fx.main, "refused", "status does not make a commit read-only");
 await row(`git -C ${fx.main} add -A`, fx.outside, "refused", "add through -C");
 await row(`env -C ${fx.main} git add -A`, fx.outside, "refused", "add through env -C into main");
+await row(`env -C${fx.main} git add -A`, fx.outside, "refused", "add through glued env -C into main");
 await row(`env --chdir=${fx.main} git add -A`, fx.outside, "refused", "add through env --chdir into main");
 await row(`env -C ${fx.main} bash -c 'git add -A'`, fx.outside, "refused", "add through env -C and bash body into main");
 await row(`env -C ${fx.worktree} bash -c 'git add -A'`, fx.main, "allowed", "add through env -C and bash body into linked worktree");
@@ -69,8 +74,15 @@ await row(`git --no-pager -C ${fx.main} add -A`, fx.outside, "refused", "add thr
 await row(`git --git-dir=${fx.gitDir} add -A`, fx.outside, "refused", "add through --git-dir");
 await row(`git --git-dir=${linkedGitDir} add -A`, fx.main, "allowed", "named linked git-dir");
 await row(`GIT_DIR=${fx.gitDir} git commit -m base`, fx.outside, "refused", "commit through GIT_DIR");
+await row(`GIT_DIR=${fx.outsideGitDir} GIT_WORK_TREE=${fx.main} GIT_INDEX_FILE=${path.join(fx.gitDir, "index")} git add -A`, fx.outside, "refused", "index override into the main index");
 await row(`cd ${fx.outside} && git -C ${fx.main} commit -m base`, fx.worktree, "refused", "cd chain");
 await row(`cd ${fx.main} && git add -A`, fx.outside, "refused", "cd into main");
+await row(`f() { git add -A; }; cd ${fx.main}; f`, fx.outside, "refused", "function call uses its call-site cwd");
+await row(`f() { git add -A; }; cd ${fx.worktree}; f`, fx.main, "allowed", "function call in a linked worktree");
+await row(`f() { git add -A; }; cd ${fx.outside}; f`, fx.main, "allowed", "function call in a scratch repository");
+await row(`function f { git add -A; }; cd ${fx.main}; f`, fx.outside, "refused", "function keyword uses its call-site cwd");
+await row(`function f() { git add -A; }; cd ${fx.main}; f`, fx.outside, "refused", "function keyword with parentheses uses its call-site cwd");
+await row(`f() { cd ${fx.main}; }; f; git add -A`, fx.outside, "refused", "function cd persists at its call site");
 await row(`cd ${fx.worktree} && git add -A`, fx.main, "allowed", "cd into linked worktree");
 await row(`cd ${fx.outside} && git add -A`, fx.main, "allowed", "cd out of main");
 await row(`(cd ${fx.main} && git add -A)`, fx.outside, "refused", "subshell cd into main");
@@ -90,6 +102,9 @@ await row(`git checkout main && echo "$(git checkout -b topic)" && git update-re
 await row(`GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.co GIT_CONFIG_VALUE_0=commit git co -m base`, fx.main, "refused", "environment-defined commit alias");
 await row(`GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.co GIT_CONFIG_VALUE_0=commit git co -m base`, fx.worktree, "allowed", "environment-defined commit alias in a linked worktree");
 await row(`GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.co GIT_CONFIG_VALUE_0=commit git co -m base`, fx.outside, "allowed", "environment-defined commit alias in scratch");
+await row("git co -m base", fx.main, "refused", "repository-defined commit alias");
+await row("git co -m base", fx.worktree, "allowed", "repository-defined commit alias in a linked worktree");
+await row("git co -m base", fx.outside, "allowed", "repository-defined commit alias in scratch");
 
 await row("git branch -f main", fx.main, "refused", "force main");
 await row("git branch -f $BRANCH", fx.main, "refused", "dynamic branch target");
@@ -153,7 +168,8 @@ await row("git update-ref -m message refs/heads/main HEAD", fx.main, "refused", 
 await row("git update-ref --stdin", fx.main, "refused", "stdin update-ref");
 await row("git update-ref --stdin", fx.worktree, "allowed", "linked stdin update-ref is not judged");
 await row("git commit-tree HEAD^{tree} -m base", fx.main, "allowed", "commit-tree alone");
-await row("git merge topic", fx.main, "allowed", "merge residual");
+await row("git merge topic", fx.main, "allowed", "merge residual is not a repository alias");
+await row("git status --short", fx.main, "allowed", "status residual is not a repository alias");
 await row("git cherry-pick HEAD", fx.main, "allowed", "cherry-pick residual");
 
 const linkedProtected = await rootCheckoutCommitRefusal(

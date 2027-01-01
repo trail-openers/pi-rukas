@@ -211,16 +211,16 @@ export function targetDirectory(
   call: GitCallFound,
   cwd: string,
   ambient: NodeJS.ProcessEnv = process.env,
-): { dir?: string; named?: boolean; why?: string } {
+): { dir?: string; named?: boolean; why?: string; runDir?: string } {
   let dir = cwd;
   for (const w of call.chdir) {
     if (w.dyn || w.glob) return { why: "a -C directory built from a run-time expansion" };
     dir = applyChdir(dir, w.text);
   }
   const location = treeLocation(call, ambient, dir);
-  if (location.overrides) return location;
+  if (location.overrides) return { ...location, runDir: dir };
   if (location.dir !== undefined) dir = location.dir;
-  return { dir };
+  return { dir, runDir: dir };
 }
 
 /**

@@ -406,6 +406,11 @@ export function wrapperArgCount(name: string, args: Word[], chdir: Word[]): numb
       k++;
       continue;
     }
+    if (name === "env" && a.startsWith("-C") && a.length > 2) {
+      chdir.push({ text: a.slice(2), dyn: args[k]?.dyn ?? false });
+      k++;
+      continue;
+    }
     if (name === "xargs" && XARGS_REPLACE_OPTIONS.includes(a as "-I" | "-i")) {
       // `xargs` is the one wrapper whose `-I`/`-i` value is OPTIONAL (`-i`) and can be any string,
       // so the word after it is the command when it is an option (`-i rm -rf {}`, xargs

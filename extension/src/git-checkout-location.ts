@@ -24,6 +24,7 @@ import {
   targetDirectory,
 } from "./git-config-target.ts";
 import type { GitCallFound } from "./git-config-write-classify.ts";
+import { isInside } from "./write-fence-path.ts";
 
 /** The four location answers, including the main/linked distinction. */
 export type CheckoutLocationAnswer = "main" | "linked" | "outside" | "unresolved";
@@ -176,6 +177,31 @@ export async function resolveCheckoutLocation(
     };
   }
   return { answer: "outside", toplevel: top, branches, worktrees: records };
+}
+
+/** Whether an index override writes inside the protected MAIN worktree. */
+export function indexOverrideTargetsMain(
+  call: GitCallFound,
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+  location: CheckoutLocationResolution,
+): boolean {
+  const index =
+    call.env.GIT_INDEX_FILE ??
+    (env.GIT_INDEX_FILE === undefined ? undefined : { text: env.GIT_INDEX_FILE, dyn: false });
+  if (index === undefined || (index.text === "" && !index.dyn)) return false;
+  if (index.dyn || index.glob) return true;
+  const located = targetDirectory(call, cwd, env);
+  const main = location.worktrees?.[0];
+  if (located.runDir === undefined || main === undefined) return true;
+  const mainPath = real(main.path);
+  const indexPath = real(
+    path.isAbsolute(index.text)
+      ? path.normalize(index.text)
+      : path.resolve(located.runDir, index.text),
+  );
+  if (mainPath === undefined || indexPath === undefined) return true;
+  return isInside(indexPath, mainPath);
 }
 
 /** Resolve a directory itself, for dispatch-time cwd checks. */
