@@ -51,9 +51,9 @@
  * exists to prevent. `test-public-hygiene-guard.ts` pins the double-registration
  * case; `test-child-guards-extension.ts` pins the exact set.
  *
- * ## Public repositories only (#1788 round 1, PM design decision)
+ * ## Public repositories only, except probe writes (#1788 round 1)
  *
- * The guard protects PUBLIC repositories. Before it asked, every repository was
+ * The guard protects PUBLIC repositories, except degenerate probe-write bodies. Before it asked, every repository was
  * checked — so a private backlog or a downstream factory's private project had
  * its commit messages, PR bodies and pushes refused on the operator's private
  * list, which is not privacy and is exactly the friction that gets a guard
@@ -113,6 +113,7 @@ import { scanPushRange } from "./public-hygiene-push.ts";
 import {
   type DenylistHitLocation,
   denylistUnreadableRefusal,
+  probeWriteDecision,
   refusalFor,
 } from "./public-hygiene-refusals.ts";
 import {
@@ -124,8 +125,7 @@ import {
 import { type Target, isRepoTarget } from "./public-hygiene-target.ts";
 import { publicTextRefusal } from "./public-hygiene-text.ts";
 import type { PublishText, ScanProblem } from "./public-hygiene-types.ts";
-import type { Verdict } from "./public-hygiene-verdict.ts";
-import { traceVerdict } from "./public-hygiene-verdict.ts";
+import { type Decision, traceVerdict } from "./public-hygiene-verdict.ts";
 import {
   type VisibilityFn,
   ghVisibility,
@@ -290,12 +290,6 @@ function toolCwd(_ctx: unknown): string {
   return fromCtx && fromCtx !== "" ? fromCtx : process.cwd();
 }
 
-/** A refusal and the trace label for it. */
-interface Decision {
-  reason: string;
-  verdict: Verdict;
-}
-
 /**
  * The seams of {@link inspectCommand}: the pinned transports a caller may hand
  * the scan, plus the two reads the push refusal needs and a caller would
@@ -367,6 +361,9 @@ export async function inspectCommand(
     };
   }
   if (!scan.publishes && !push) return undefined;
+  // Probe writes are refused before repository visibility can exempt them.
+  const probe = probeWriteDecision(scan);
+  if (probe) return probe;
 
   // Public repositories only. The guard exists to keep private text out of
   // PUBLIC repositories, so the first question is which repository this surface

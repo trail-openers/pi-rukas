@@ -1,6 +1,6 @@
 /**
- * public-hygiene-config — the two things every #1788 module needs and nothing
- * else: the operator's off switch, and the error class a refused publish throws.
+ * public-hygiene-config — the things every #1788 module needs and nothing
+ * else: the operator's off switches, and the error class a refused publish throws.
  *
  * It exists to break an import cycle. Before it, `public-hygiene-text.ts`
  * imported `hygieneGuardDisabled` from `public-hygiene-guard.ts` while the guard
@@ -9,7 +9,7 @@
  * its own in the position the other happened to occupy. This file has no
  * imports at all, so anything may reach it without closing a ring.
  *
- * It is also the ONE place the escape hatch is read. `PI_ENSEMBLE_PUBLIC_HYGIENE`
+ * It is also the one place each escape hatch is read. `PI_ENSEMBLE_PUBLIC_HYGIENE`
  * had two readers — the guard's registration and `forge.ts`'s `checkPublicText`,
  * which spelled the comparison inline — so a change to the off switch (a second
  * value, a trim, a case rule) had to be made twice, and the second site would
@@ -22,6 +22,11 @@
 /** The operator's off switch — exactly `0`, read nowhere else. */
 export function hygieneGuardDisabled(env: NodeJS.ProcessEnv = process.env): boolean {
   return env.PI_ENSEMBLE_PUBLIC_HYGIENE === "0";
+}
+
+/** Whether the degenerate probe-body refusal is enabled; only literal `0` disables it. */
+export function probeWriteGuardEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.PI_ENSEMBLE_PROBE_WRITE_GUARD !== "0";
 }
 
 /**

@@ -1262,6 +1262,12 @@ commit`, `git commit --amend --no-edit` — is left alone, because the guard was
 decision 3 puts the forge boundary at github.com). `merge-guard.ts` is the guard that refuses a
 `glab mr merge`; nothing else in this area knows glab.
 
+**Probe-write residuals:** `PI_ENSEMBLE_PROBE_WRITE_GUARD` is deliberately gh-only. A `glab`
+publish is outside this guard, and the driver's in-process exec path publishes composed bodies
+without passing through the `tool_call` hook; neither path gets this probe-write refusal. The
+existing hygiene checks at their own seams remain as documented above, and ops must still stop and
+report rather than probe either path.
+
 **Escape hatch:** `PI_ENSEMBLE_PUBLIC_HYGIENE=0` disables the guard (only `0`; `false` and `off` are
 not off switches) — and with it the host-path rewrite described above, so a disabled guard changes
 nobody's text rather than applying a fold no check judged. Set it for one command

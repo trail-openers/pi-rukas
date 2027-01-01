@@ -26,6 +26,7 @@ import {
   quoteWord,
   withoutRedirects,
 } from "./bash-redirects.ts";
+import { probeWriteGuardEnabled } from "./public-hygiene-config.ts";
 import { commandPrefixLength } from "./public-hygiene-prefix.ts";
 
 /**
@@ -56,7 +57,11 @@ export function publishArgv(argv: readonly string[]): string[] {
  */
 export function publishCommandLines(command: string, preserveRedirectQuotes = false): string[][] {
   const lines: string[][] = [];
-  for (const rawWords of simpleCommands(command, preserveRedirectQuotes)) {
+  for (const rawWords of simpleCommands(
+    command,
+    preserveRedirectQuotes,
+    probeWriteGuardEnabled(),
+  )) {
     const words = preserveRedirectQuotes ? withoutRedirects(rawWords) : rawWords;
     const { argv, split } = unwrap(words);
     if (split === undefined) {

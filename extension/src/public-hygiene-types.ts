@@ -34,6 +34,10 @@ export interface ScanProblem {
   reason: string;
   /** The reason IS the refusal: print it verbatim, adding no subject and no remedy. */
   selfRefusal?: boolean;
+  /** A degenerate probe body, which has its own refusal and verdict. */
+  probeWrite?: boolean;
+  /** The probed text length, for the trace without carrying the text. */
+  textLength?: number;
 }
 
 /** Everything one command contributes. */
