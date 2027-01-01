@@ -26,7 +26,7 @@ import type { makeAssert } from "./lib/lean-engine-fixtures.ts";
 
 type FailureAccessor = ReturnType<typeof makeAssert>["failures"];
 const failureAccessorIsCallable: FailureAccessor extends () => number ? true : false = true;
-const failureAccessorLengthIsString: FailureAccessor["length"] extends string ? true : false = true;
+const failureAccessorLengthIsVoid: FailureAccessor["length"] extends void ? true : false = true;
 
 let exit = 0;
 function assert(cond: boolean, msg: string): void {
@@ -95,8 +95,8 @@ assert(
   `the scan reaches direct accessor imports (${String(directInspected)} imports inspected)`,
 );
 assert(
-  failureAccessorIsCallable && failureAccessorLengthIsString,
-  "the failure count stays callable and its length is not numeric function arity",
+  failureAccessorIsCallable && failureAccessorLengthIsVoid,
+  "the failure count stays callable and its length is not an exit code",
 );
 assert(
   offenders.length === 0,

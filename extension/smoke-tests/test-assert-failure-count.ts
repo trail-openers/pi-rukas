@@ -76,8 +76,10 @@ assert(
 const mutantTypecheck = typecheck(mutant);
 const mutantDiagnostics = `${mutantTypecheck.stdout}\n${mutantTypecheck.stderr}`;
 assert(
-  mutantTypecheck.status !== 0 && mutantDiagnostics.includes("TS2365"),
-  `the old length-read mutant is a TypeScript error (got ${mutantTypecheck.status}: ${mutantDiagnostics})`,
+  mutantTypecheck.status !== 0 &&
+    mutantDiagnostics.includes("TS2365") &&
+    mutantDiagnostics.includes("TS2345"),
+  `the old length-read and direct-exit mutants are TypeScript errors (got ${mutantTypecheck.status}: ${mutantDiagnostics})`,
 );
 
 process.exit(exit);
