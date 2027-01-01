@@ -5,6 +5,7 @@ import { openAgentListWithReturn } from "./agent-list-nav.ts";
 import { registerAgentsMdTools } from "./agents-md-tool.ts";
 import { setParentExtensionApi } from "./async-jobs-registry.ts";
 import { registerAsyncJobsLifecycle } from "./async-jobs.ts";
+import { registerBuildInfo } from "./build-info.ts";
 import { registerCommands, stripPmTools } from "./commands.ts";
 import * as decisionShadow from "./decision-shadow.ts";
 import * as dispatchDeck from "./dispatch-deck.ts";
@@ -87,6 +88,7 @@ export default async function (pi: ExtensionAPI) {
   registerAdversarialTool(pi);
   registerLensReviewTool(pi);
   registerCommands(pi);
+  registerBuildInfo(pi);
   // #408 — PM can start the compiled driver instead of hand-rolling it. Must
   // follow registerCommands: the doctrine tool reads the same prompt bodies.
   registerWorkTools(pi);

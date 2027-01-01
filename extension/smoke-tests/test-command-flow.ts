@@ -19,6 +19,7 @@ import fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { formatBuildLine, getBuildInfo } from "../src/build-info.ts";
 import extensionEntry from "../src/index.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -140,7 +141,17 @@ assert(
   "/do registered (PR7 — free-form work counterpart to /work)",
 );
 assert(rec.registeredCommands.includes("ensemble-debug"), "/ensemble-debug registered");
+assert(rec.registeredCommands.includes("pi-rukas-version"), "/pi-rukas-version registered");
 assert(rec.registeredCommands.includes("runs"), "/runs registered");
+
+{
+  const { ctx: ctxDebug, notifies: debugNotifies } = makeCtx();
+  await handlers["ensemble-debug"]?.("", ctxDebug);
+  assert(
+    debugNotifies[0]?.msg.split("\n")[0] === formatBuildLine(getBuildInfo()),
+    "/ensemble-debug leads with the shared build version line",
+  );
+}
 
 // PR7 — pi-prompts/do.md exists and uses the expected placeholders +
 // toolkit mentions. /do is PM-driven; its body is loaded from disk on
