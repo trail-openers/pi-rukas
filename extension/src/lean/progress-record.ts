@@ -2,7 +2,7 @@
  *
  * The step log is the host's read-only surface, including when the dispatch deck is quiet. A child
  * record is written at dispatch and turn boundaries; a read refreshes only liveness that a recorded
- * process identity can prove. Unknown is not presented as either live or dead.
+ * process identity can prove and persists that refresh. Unknown is not presented as either live or dead.
  */
 import {
   type OwnerIdentity,
@@ -440,7 +440,7 @@ function endLiveChildren<T extends ChildFields>(fields: T | undefined): T | unde
   return ended;
 }
 
-/** Refresh owner and child liveness without rewriting the record on a read. */
+/** Refresh owner and child liveness; the store persists a changed record after a read. */
 export function refreshRunRecord(run: LeanRun): LeanRun {
   let owner = run.result === undefined ? run.owner : undefined;
   if (owner !== undefined) {

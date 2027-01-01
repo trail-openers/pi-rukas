@@ -28,7 +28,9 @@ export function leanLockFile(repoRoot: string, issue: number): string {
   return `${leanStateFile(repoRoot, issue)}.lock`;
 }
 
-/** A run as found on disk, or `undefined` when no file exists yet. Throws on garbage. */
+/** A run as found on disk, or `undefined` when no file exists yet. Throws on garbage.
+ * Liveness is refreshed on the read and written back when it changes, so the raw JSON cannot
+ * continue to claim a process is alive after the read has proved otherwise. */
 export function loadRun(repoRoot: string, issue: number): LeanRun | undefined {
   const file = leanStateFile(repoRoot, issue);
   let raw: string;
@@ -45,7 +47,10 @@ export function loadRun(repoRoot: string, issue: number): LeanRun | undefined {
   } catch (err) {
     throw new LeanStateError(`${file} is not valid JSON: ${(err as Error).message}`);
   }
-  return refreshRunRecord(assertRunFile(obj, file));
+  const run = assertRunFile(obj, file);
+  const refreshed = refreshRunRecord(run);
+  if (refreshed !== run) saveRun(repoRoot, refreshed);
+  return refreshed;
 }
 
 /**

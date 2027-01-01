@@ -281,9 +281,7 @@ export function createDirectProgress(ctx: HandlerCtx): DirectProgressSession {
     (dispatch: BuildDispatch): BuildDispatch =>
     async (spec, opts) => {
       const child = start(spec, opts.signal);
-      let removeAbortListener = (): void => undefined;
       const call = (async () => {
-        if (child.signal.aborted) throw new Error("direct child dispatch aborted");
         const onProgress = (state: RunningState): void => {
           try {
             opts.onProgress?.(state);
@@ -298,19 +296,17 @@ export function createDirectProgress(ctx: HandlerCtx): DirectProgressSession {
             child.spawn(childProcess);
           }
         };
-        const aborted = new Promise<never>((_resolve, reject) => {
-          const onAbort = (): void => reject(new Error("direct child dispatch aborted"));
-          removeAbortListener = () => child.signal.removeEventListener("abort", onAbort);
-          if (child.signal.aborted) onAbort();
-          else child.signal.addEventListener("abort", onAbort, { once: true });
+        // A budget abort must not discard a result the dispatcher already produced. Only closing
+        // the step races the dispatch; the child signal remains the spawn's own bound.
+        const stopped = child.closed.then(() => {
+          throw new Error("direct child dispatch aborted");
         });
         try {
           return await Promise.race([
             dispatch(spec, { ...opts, signal: child.signal, onProgress, onStdin }),
-            aborted,
+            stopped,
           ]);
         } finally {
-          removeAbortListener();
           child.finish();
         }
       })();
