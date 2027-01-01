@@ -40,6 +40,16 @@ export interface SpawnOptions extends WriteFenceOpt {
    */
   childBoundMs?: number;
   /**
+   * Caller-supplied per-child tool-call ceiling. At the ceiling the child is
+   * steered to report; after `toolCallCapGraceTurns` further assistant turns
+   * it is ended and its partial output is returned. Absent means no ceiling.
+   */
+  toolCallCap?: number;
+  /** Alias accepted by internal callers that use the dispatch parameter's name. */
+  maxToolCalls?: number;
+  /** Further assistant turns allowed after the tool-call report steer. */
+  toolCallCapGraceTurns?: number;
+  /**
    * #1991 — the child's own turn bound, in assistant turns. It does NOT stop
    * the child (the caller's `signal`/`AbortController` does that, as `lean`'s
    * `armBudget` already does); it is the denominator the budget-progress steer

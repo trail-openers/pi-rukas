@@ -23,6 +23,8 @@ import type { DispatchResult } from "./types.ts";
  * - `review-skill-reread` — the re-read cap ended it for reloading its own
  *   SKILL.md; the retry would reload the same file, the exact shape the cap
  *   exists to stop.
+ * - `tool-call-cap` — the caller's ceiling ended it; retrying spends the same
+ *   ceiling again.
  * - `no-progress` — nothing moved; another attempt watches nothing move again.
  * - `stall` — the model request hung and the step's stall lever ended it. This
  *   is the least transient death on the list: re-spawning pays for the same
@@ -40,6 +42,7 @@ const NEVER_RETRIED: readonly string[] = [
   "token-budget",
   "child-bound",
   "review-skill-reread",
+  "tool-call-cap",
   "no-progress",
   "stall",
 ];

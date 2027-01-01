@@ -27,6 +27,7 @@ export const HEADLESS_INPUTS_D: readonly HostInput[] = [
   ms("SETTLED_REAP_MS", 60_000),
   dir("SKILLS_DIR", "<package>/skill"),
   flag("SLOW_NOTICE", true),
+  int("SLOW_NOTICE_IDLE_TURNS", 30, "cycle", { unit: "turns" }),
   ms("SLOW_NOTICE_MS", 1_200_000),
   int("SLOW_NOTICE_TOKENS", 20_000_000, "cycle", { unit: "tokens" }),
   int("SLOW_NOTICE_TURNS", 150, "cycle", { unit: "turns" }),
@@ -46,6 +47,7 @@ export const HEADLESS_INPUTS_D: readonly HostInput[] = [
   flag("TIMEOUT_FLAG_PRECEDENCE", true), // #2362: --timeout beats an exported budget
   // Unset: no budget for any role (#1642); an explicit value arms a ceiling.
   family(int("TOKEN_BUDGET_<ROLE>", null, "cycle", { unit: "tokens" }), ROLE_MEMBERS),
+  str("TOOL_CALL_CAP", null, "internal"),
   ms("TOOL_INACTIVITY_TIMEOUT_MS", 3_600_000),
   // #1879 — the compiler-integrity canary. 0 skips it and every guarded tier
   // then says "compiler integrity not checked" rather than going silent.

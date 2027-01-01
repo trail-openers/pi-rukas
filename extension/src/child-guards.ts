@@ -44,6 +44,7 @@ import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { enableChildCodemode } from "./child-codemode.ts";
 import { enableChildForgeRead, registerChildForgeReadTool } from "./child-forge-read-activation.ts";
+import { registerChildToolCallCap } from "./child-tool-call-cap.ts";
 import { SRC_DIR } from "./extension-dir.ts";
 import { registerProviderEnvOverrides } from "./provider-env.ts";
 import { registerModeIndependentGuards } from "./subagent-guard-guards.ts";
@@ -128,6 +129,10 @@ export default function registerChildGuards(pi: ExtensionAPI): void {
   // The run's own provider endpoint and key reach every child, strict or trust:
   // the full extension registers them only in the parent.
   registerProviderEnvOverrides(pi);
+  // This hook is conditional on the per-dispatch env stamp, so an ordinary
+  // child keeps exactly the existing guard set. It is above the subagent-mode
+  // no-op because the companion is the only place that always sees every child.
+  registerChildToolCallCap(failClosedPi(pi));
   if (process.env.PI_ENSEMBLE_SUBAGENT_MODE === "1") {
     trace(
       "child-guards: PI_ENSEMBLE_SUBAGENT_MODE=1 — full pi-rukas extension registers the guards; no-op",

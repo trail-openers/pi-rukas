@@ -39,6 +39,7 @@ import type { ChildProcess } from "node:child_process";
 import type { SteerSource } from "./dispatch-steer.ts";
 import type { RunningState } from "./progress.ts";
 import type { RoleName } from "./roles.ts";
+import { createActivitySupervision } from "./spawn-activity.ts";
 import { type CapSession, createCapSession } from "./spawn-caps.ts";
 import { capKillGraceMs } from "./spawn-support.ts";
 
@@ -163,6 +164,12 @@ export function armCapSession(
      * AFTER `armCapSession`, whose ordering before the stdout pump is
      * load-bearing, so the caps read it by closure like every other flag here. */
     budgetProgressActive?: () => boolean;
+    /** Caller-supplied per-child tool-call ceiling and its turn grace. */
+    toolCallCap?: number;
+    toolCallCapGraceTurns?: number;
+    /** The spawn's one-way killing-bound flag and final-report signal. */
+    armBound?: () => void;
+    reported?: () => boolean;
   },
 ): CapSession {
   child.on("exit", () => {
@@ -171,7 +178,24 @@ export function armCapSession(
   child.on("close", () => {
     flags.setChildExited(true);
   });
-  return createCapSession({
+  const activity = createActivitySupervision({
+    child,
+    stdin: child.stdin ?? ({ write: () => true } as unknown as import("node:stream").Writable),
+    state: () => ({
+      turns: session.runningState.turns,
+      toolCalls: Math.max(session.runningState.toolUses, session.runningState.usage.toolCalls ?? 0),
+    }),
+    ...(session.toolCallCap === undefined ? {} : { cap: session.toolCallCap }),
+    ...(session.toolCallCapGraceTurns === undefined
+      ? {}
+      : { graceTurns: session.toolCallCapGraceTurns }),
+    ...(session.onSteer ? { onSteer: session.onSteer } : {}),
+    armBound: session.armBound ?? (() => undefined),
+    ...(session.boundArmed ? { boundArmed: session.boundArmed } : {}),
+    exited: () => flags.childExited() || child.exitCode != null || child.signalCode != null,
+    reported: session.reported ?? (() => false),
+  });
+  const caps = createCapSession({
     role: session.role,
     child,
     onSteer: session.onSteer,
@@ -188,6 +212,14 @@ export function armCapSession(
     boundArmed: session.boundArmed,
     budgetProgressActive: () => session.budgetProgressActive?.() === true,
   });
+  caps.activity = activity;
+  caps.observeEvent = activity.observeEvent;
+  const cleanup = caps.cleanup;
+  caps.cleanup = () => {
+    activity.stop();
+    cleanup();
+  };
+  return caps;
 }
 
 /**

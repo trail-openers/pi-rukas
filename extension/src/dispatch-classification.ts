@@ -92,6 +92,8 @@ export type DispatchFailureCause =
   | "self-killed:stall"
   /** #1827 — a reviewer re-read its own skill file past PI_ENSEMBLE_REVIEW_SKILL_READS. A self-inflicted cap: re-spawning reads the same file again, so no retry. */
   | "self-killed:review-skill-reread"
+  /** The caller-supplied tool-call ceiling ended the child; retrying spends it again. */
+  | "self-killed:tool-call-cap"
   | "crashed"
   | "crashed-unknown";
 

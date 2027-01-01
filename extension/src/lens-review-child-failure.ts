@@ -94,7 +94,10 @@ function selfInflictedCap(killCause: DispatchResult["killCause"]): boolean {
     // kills: it fires only in a child that was actively working (it opened its
     // own SKILL.md too many times), so its prose is the same partial review a
     // loop kill preserves.
-    killCause === "review-skill-reread"
+    killCause === "review-skill-reread" ||
+    // The caller's tool-call ceiling also cuts a review mid-turn; its prose is
+    // the partial review this branch preserves.
+    killCause === "tool-call-cap"
   );
 }
 

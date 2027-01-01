@@ -52,6 +52,9 @@ function killCauseSuffix(r: LensRunResult): string {
     const evidence = r.tokenBudget ? ` — ${r.tokenBudget.used}/${r.tokenBudget.budget} tokens` : "";
     return ` (killed: token-budget${evidence}; not retried: self-inflicted cap, #543)`;
   }
+  if (cause === "tool-call-cap") {
+    return " (killed: tool-call cap; not retried: caller-supplied cap)";
+  }
   if (cause === "abort") return " (aborted)";
   return ` (killed: ${cause})`;
 }
@@ -197,9 +200,15 @@ export function renderSummary(s: LensReviewSummary, maxLensAttempts: number): st
   // stopped by a self-inflicted dispatch cap (loop / token-budget), by a
   // mix of causes, or by none of those (plain failure — byte-identical to
   // pre-#878, so the #327 test keeps passing unchanged).
-  const capKilledCauses = new Set<"loop" | "token-budget">(["loop", "token-budget"]);
+  const capKilledCauses = new Set<"loop" | "token-budget" | "tool-call-cap">([
+    "loop",
+    "token-budget",
+    "tool-call-cap",
+  ]);
   const capKilledCount = blockedLenses.filter((r) =>
-    r.killCause ? capKilledCauses.has(r.killCause as "loop" | "token-budget") : false,
+    r.killCause
+      ? capKilledCauses.has(r.killCause as "loop" | "token-budget" | "tool-call-cap")
+      : false,
   ).length;
   // #1564 — a lens ended at its run bound was never retried either.
   const boundCount = blockedLenses.filter((r) => r.killCause === "child-bound").length;

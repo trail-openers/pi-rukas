@@ -432,6 +432,26 @@ await withEnv({}, async () => {
   );
 });
 
+// ------------------------------------------------- 6b. zero disables one dimension
+await withEnv(
+  {
+    PI_ENSEMBLE_SLOW_NOTICE_MS: "0",
+    PI_ENSEMBLE_SLOW_NOTICE_TURNS: "0",
+    PI_ENSEMBLE_SLOW_NOTICE_TOKENS: "0",
+    PI_ENSEMBLE_SLOW_NOTICE_IDLE_TURNS: "0",
+  },
+  async () => {
+    const thresholds = levelThresholds(0);
+    assert(
+      thresholds.ms === Number.POSITIVE_INFINITY &&
+        thresholds.turns === Number.POSITIVE_INFINITY &&
+        thresholds.tokens === Number.POSITIVE_INFINITY &&
+        thresholds.idleTurns === Number.POSITIVE_INFINITY,
+      "zero overrides disable each slow-run dimension",
+    );
+  },
+);
+
 // ------------------------------------------------- 7. levelReached boundaries
 // A pure unit test of the level helper at the exact boundaries (base 150):
 // 149 → 0, 150 → 1, 299 → 1, 300 → 2, 599 → 2, 600 → 3.

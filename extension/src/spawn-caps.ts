@@ -26,8 +26,9 @@
 import type { ChildProcess } from "node:child_process";
 import type { SteerSource } from "./dispatch-steer.ts";
 import { type LoopDetector, createLoopDetector, loopDetectorEnabled } from "./loop-detector.ts";
-import type { PiContentBlock } from "./pi-event-shapes.ts";
+import type { PiContentBlock, PiJsonEvent } from "./pi-event-shapes.ts";
 import type { LoopObserver } from "./progress.ts";
+import type { ActivitySupervision } from "./spawn-activity.ts";
 // `resolveKillCause` moved to spawn-kill-cause.ts (§12 size split) and is
 // re-exported here so the caps module keeps the surface its callers and tests
 // import — the split is a file boundary, not an API change.
@@ -105,9 +106,14 @@ export function capKillAttribution(
       }
     }
   }
+  caps.activity?.apply(result, appendStderr);
 }
 
 export interface CapSession {
+  /** Every parsed child event, for the caller-supplied activity bounds. */
+  observeEvent?: (event: PiJsonEvent) => void;
+  /** Activity bounds whose outcome is folded into the final dispatch result. */
+  activity?: ActivitySupervision;
   /** The F1 observer passed to `ingestEvent` (undefined when the loop
    * detector is disabled / ops-role / master switch off). */
   loopObserver?: LoopObserver;

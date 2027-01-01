@@ -161,6 +161,9 @@ export function describeOutcome(result: DispatchResult): {
   if (result.killCause === "token-budget") {
     return { status: "FAILED (self-killed: token budget crossed)", bodyPrefix: null };
   }
+  if (result.killCause === "tool-call-cap") {
+    return { status: "FAILED (self-killed: tool-call cap)", bodyPrefix: null };
+  }
   if (result.killCause === "no-progress") {
     return {
       status: "FAILED (self-killed: no progress past PI_ENSEMBLE_PROGRESS_SILENCE_MS)",

@@ -2,7 +2,7 @@
 /**
  * #543 (M2) — four-site parity for the dispatch-cap kill causes.
  *
- * Two new killCause values (loop / token-budget) are interpreted in THREE
+ * Three killCause values (loop / token-budget / tool-call-cap) are interpreted in THREE
  * places, each with its own switch:
  *
  *   1. work-driver-failure-taxonomy.ts  — classifyFailureCause
@@ -50,6 +50,7 @@ function mkResult(killCause: string): DispatchResult {
 for (const [killCause, needle] of [
   ["loop", "loop detected"],
   ["token-budget", "token budget"],
+  ["tool-call-cap", "tool-call cap"],
 ] as const) {
   // (1) taxonomy
   const t = classifyFailureCause({ kind: "dispatch-failed", killCause });

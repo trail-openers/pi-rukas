@@ -1,0 +1,268 @@
+/**
+ * Per-child activity bounds: a caller's tool-call ceiling and the two
+ * promise-only replies that follow a steer. The spawn feeds every parsed event
+ * here; the module owns the decision, while the other supervisors keep their
+ * existing kill and attribution paths.
+ */
+
+import type { ChildProcess } from "node:child_process";
+import type { Writable } from "node:stream";
+import type { SteerSource } from "./dispatch-steer.ts";
+import type { PiContentBlock, PiJsonEvent } from "./pi-event-shapes.ts";
+import { killProcessTree } from "./spawn-kill.ts";
+import { traceWarn } from "./trace.ts";
+import type { DispatchResult } from "./types.ts";
+
+export interface ActivityRunningState {
+  turns: number;
+  toolCalls: number;
+}
+
+export interface ActivitySupervision {
+  observeEvent(event: PiJsonEvent): void;
+  observeSteer(message: string, source: SteerSource): void;
+  apply(result: DispatchResult, appendStderr: (text: string) => void): void;
+  stop(): void;
+  killedByToolCap(): boolean;
+}
+
+type SteerObserver = (message: string, source: SteerSource) => void;
+const steerObservers = new WeakMap<Writable, Set<SteerObserver>>();
+
+/** Observe steers delivered through the dispatch registry without coupling the
+ * registry to a particular spawn. */
+export function registerSteerObserver(stdin: Writable, observer: SteerObserver): () => void {
+  let observers = steerObservers.get(stdin);
+  if (!observers) {
+    observers = new Set();
+    steerObservers.set(stdin, observers);
+  }
+  observers.add(observer);
+  return () => {
+    observers.delete(observer);
+    if (observers.size === 0) steerObservers.delete(stdin);
+  };
+}
+
+/** Called by `steerChild` after a successful RPC write. */
+export function notifySteer(stdin: Writable, message: string, source: SteerSource): void {
+  for (const observer of steerObservers.get(stdin) ?? []) {
+    try {
+      observer(message, source);
+    } catch {
+      // Observation must never make a delivered steer fail.
+    }
+  }
+}
+
+/** A short, report-only acknowledgement, not a substantive answer. */
+export function isPromiseOnlyReport(text: string): boolean {
+  const normalized = text.replace(/\s+/g, " ").trim();
+  if (!normalized || normalized.length > 180) return false;
+  if (
+    /\b(?:continue|keep working|start|run|read|check|test|investigate|analy[sz]e|edit)\b/i.test(
+      normalized,
+    )
+  ) {
+    return false;
+  }
+  return /^(?:i(?:\s+am|['’]m|['’]ll|\s+will)?\s+)?(?:(?:going to|about to|just|be)\s+)?(?:write|writing|send|sending|provide|providing|report|reporting|summariz(?:e|ing)|compile|compiling|finish|finishing|wrap(?:ing)?(?:\s+up)?|get|getting|prepare|preparing)\b[\w\s'’.,!?;:…-]*$/i.test(
+    normalized,
+  );
+}
+
+function contentText(blocks: readonly PiContentBlock[]): string {
+  return blocks
+    .filter(
+      (block): block is PiContentBlock & { type: "text"; text: string } =>
+        block.type === "text" && typeof block.text === "string",
+    )
+    .map((block) => block.text)
+    .join("\n\n")
+    .trim();
+}
+
+export function createActivitySupervision(deps: {
+  child: ChildProcess;
+  stdin: Writable;
+  state: () => ActivityRunningState;
+  /** Absent or non-positive disables only the tool-call ceiling. */
+  cap?: number;
+  /** Further assistant turns allowed after the cap steer (default 5). */
+  graceTurns?: number;
+  onSteer?: (message: string, source: SteerSource) => void;
+  armBound: () => void;
+  boundArmed?: () => boolean;
+  exited: () => boolean;
+  reported?: () => boolean;
+  /** Test seam; production uses the process-group kill. */
+  kill?: (child: ChildProcess) => void;
+}): ActivitySupervision {
+  const enabled = process.env.PI_ENSEMBLE_DISPATCH_CAPS !== "0";
+  const cap = enabled && deps.cap !== undefined && deps.cap > 0 ? deps.cap : undefined;
+  const graceTurns = deps.graceTurns !== undefined && deps.graceTurns > 0 ? deps.graceTurns : 5;
+  const kill = deps.kill ?? killProcessTree;
+  let stopped = false;
+  let capArmed = false;
+  let capAtTurn = 0;
+  let capKilled = false;
+  let promiseEnded = false;
+  let pendingSteers = 0;
+  let promiseReplies = 0;
+  let lastText: string | undefined;
+  let lastSubstantiveText: string | undefined;
+
+  const unavailable = (): boolean =>
+    !enabled ||
+    stopped ||
+    deps.exited() ||
+    deps.reported?.() === true ||
+    deps.boundArmed?.() === true;
+
+  const writeSteer = (message: string): void => {
+    try {
+      if (deps.onSteer) deps.onSteer(message, "driver-tool-call-cap");
+      else deps.stdin.write(`${JSON.stringify({ type: "steer", message })}\n`);
+    } catch (err) {
+      traceWarn(`activity steer failed: ${String(err)}`);
+    }
+  };
+
+  const end = (kind: "cap" | "promise"): void => {
+    if (unavailable()) return;
+    if (kind === "cap") capKilled = true;
+    else promiseEnded = true;
+    deps.armBound();
+    try {
+      kill(deps.child);
+    } catch (err) {
+      traceWarn(`activity ${kind} kill failed: ${String(err)}`);
+    }
+  };
+
+  const maybeArmCap = (turn: number): void => {
+    if (cap === undefined || capArmed || unavailable()) return;
+    if (deps.state().toolCalls < cap) return;
+    capArmed = true;
+    capAtTurn = turn;
+    writeSteer(
+      `You have reached your tool-call cap of ${cap}. Stop starting new tool calls and send your partial report now. You will be stopped after ${graceTurns} further assistant turn(s) if you do not finish.`,
+    );
+  };
+
+  const observeAssistant = (blocks: readonly PiContentBlock[], turn: number): void => {
+    const text = contentText(blocks);
+    if (text) lastText = text;
+    const hasTool = blocks.some((block) => block.type === "toolCall");
+    const promiseOnly = !hasTool && isPromiseOnlyReport(text);
+    if (text && !promiseOnly) lastSubstantiveText = text;
+    maybeArmCap(turn);
+    if (capArmed && !capKilled && turn > capAtTurn && turn - capAtTurn >= graceTurns) {
+      end("cap");
+      return;
+    }
+    if (stopped) return;
+    if (hasTool) {
+      // Tool work is not a report-only answer. Keep the steer pending, but it
+      // breaks any earlier promise-only sequence.
+      promiseReplies = 0;
+    } else if (text) {
+      if (pendingSteers === 0) {
+        // An unsolicited promise is ignored; an unsolicited substantive reply
+        // is work and breaks the previous promise-only sequence.
+        if (!promiseOnly) promiseReplies = 0;
+      } else if (!promiseOnly) {
+        // A substantive answer ends the sequence; do not let older queued
+        // steers combine with later promises into a false two-reply kill.
+        pendingSteers = 0;
+        promiseReplies = 0;
+      }
+    }
+    if (pendingSteers === 0 || stopped) return;
+    if (hasTool || !text) return;
+    pendingSteers -= 1;
+    promiseReplies += 1;
+    if (promiseReplies >= 2) end("promise");
+  };
+
+  const observeEvent = (event: PiJsonEvent): void => {
+    if (!enabled || stopped) return;
+    try {
+      const message = event.message;
+      if (message?.role === "assistant" && Array.isArray(message.content)) {
+        const blocks = message.content as PiContentBlock[];
+        const text = contentText(blocks);
+        if (text) lastText = text;
+        if (event.type === "message_end") observeAssistant(blocks, deps.state().turns);
+      } else if (event.type === "tool_execution_start") {
+        maybeArmCap(deps.state().turns);
+      } else if (event.type === "agent_end" && Array.isArray(event.messages)) {
+        // The final agent_end can be the only place a killed child's last
+        // assistant text survives. Remember it without treating it as a steer
+        // reply (a final report is allowed to finish naturally).
+        for (const candidate of event.messages) {
+          if (candidate?.role === "assistant" && Array.isArray(candidate.content)) {
+            const text = contentText(candidate.content as PiContentBlock[]);
+            if (text) lastText = text;
+          }
+        }
+      }
+    } catch (err) {
+      traceWarn(`activity observer failed: ${String(err)}`);
+    }
+  };
+
+  const unregister = registerSteerObserver(deps.stdin, (message, source) => {
+    if (!enabled || stopped || unavailable()) return;
+    pendingSteers += 1;
+    // Keep the source in the callback signature: it is part of the registry
+    // contract and makes lifecycle/source mismatches visible to tests.
+    void source;
+  });
+
+  return {
+    observeEvent,
+    observeSteer: (message, source) => {
+      if (!enabled || stopped || unavailable()) return;
+      pendingSteers += 1;
+      void message;
+      void source;
+    },
+    apply: (result, appendStderr) => {
+      if (!enabled) return;
+      if (
+        capKilled &&
+        (!result.killCause || result.killCause === "timeout" || result.killCause === "abort")
+      ) {
+        result.killCause = "tool-call-cap";
+      }
+      if (promiseEnded && !result.killCause) {
+        result.endedAsDone = "reported";
+        result.ok = !result.errorStop;
+      }
+      const partialText = lastSubstantiveText ?? lastText;
+      if (
+        (capKilled || promiseEnded) &&
+        partialText &&
+        (!result.text || result.text === "(no output)" || !result.text.includes(partialText))
+      ) {
+        result.text = partialText;
+      }
+      if (capKilled) {
+        appendStderr(
+          `\n[pi-rukas] ended the child at its tool-call cap (${cap}); partial output retained`,
+        );
+      }
+      if (promiseEnded) {
+        appendStderr(
+          "\n[pi-rukas] ended the child after two promise-only replies to steers; partial output retained",
+        );
+      }
+    },
+    stop: () => {
+      stopped = true;
+      unregister();
+    },
+    killedByToolCap: () => capKilled,
+  };
+}

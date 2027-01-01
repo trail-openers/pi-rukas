@@ -86,7 +86,8 @@ export type DispatchFailKillCause =
   /** #2644 — the caller's hung-request lever ended the child (a failure kill). */
   | "stall"
   /** #1827 — a reviewer re-read its own skill file past the cap (a failure kill). */
-  | "review-skill-reread";
+  | "review-skill-reread"
+  | "tool-call-cap";
 // #1827 round 1 — `review-post-verdict` is deliberately absent. This union is
 // the kill-cause vocabulary the handoff renderers and the failure taxonomy read,
 // and a post-verdict stop is a clean end: it now rides on

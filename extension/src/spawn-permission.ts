@@ -112,6 +112,8 @@ export interface ChildPermissionPlan {
   broker?: BrokerHandle;
   /** #2160 — the forge strip and the parent-served read broker. */
   forge: ChildForgePlan;
+  /** Caller-supplied per-child tool-call ceiling, carried to the child env. */
+  toolCallCap?: number;
   /** Resolves once the forge broker has bound or failed to bind; never rejects. */
   ready: Promise<void>;
   /** Stops the forge-read broker and removes its temp dirs. Idempotent, never throws. */

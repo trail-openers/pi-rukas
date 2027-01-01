@@ -80,6 +80,7 @@ export function buildChildEnv(
   writeFence?: WriteFence,
   childTmp?: string,
   failOpen?: boolean,
+  toolCallCap?: number,
 ): Record<string, string> {
   // #2160 — the base env comes from the one helper both spawn paths call: it
   // strips a non-ops child's forge tokens, points its config roots at a fresh
@@ -125,6 +126,12 @@ export function buildChildEnv(
   childEnv.GIT_TERMINAL_PROMPT = "0";
   childEnv.GIT_PAGER = "cat";
   applyChildPermissionEnv(childEnv, plan);
+  // The cap is a per-dispatch stamp, never an inherited operator setting.
+  Reflect.deleteProperty(childEnv, "PI_ENSEMBLE_TOOL_CALL_CAP");
+  const effectiveToolCallCap = toolCallCap ?? plan.toolCallCap;
+  if (effectiveToolCallCap !== undefined) {
+    childEnv.PI_ENSEMBLE_TOOL_CALL_CAP = String(effectiveToolCallCap);
+  }
   // #2241 — the child's own temp root, LAST of the childEnv writes. The
   // per-spawn dir is named TWICE because the two names answer different
   // questions: `PI_ENSEMBLE_CHILD_TMP` is the root the deletion rule (#2200)
@@ -151,6 +158,25 @@ export function buildChildEnv(
     Object.assign(childEnv, childTempEnv(childTmp));
   }
   return childEnv;
+}
+
+/** Spawn's env builder, including the per-dispatch activity ceiling. Keeping
+ * the option plumbing here leaves spawn.ts at its module-size boundary. */
+export function buildSpawnChildEnv(
+  role: string,
+  plan: ChildPermissionPlan,
+  opts: { writeFence?: WriteFence; toolCallCap?: number; maxToolCalls?: number },
+  childTmp?: string,
+  failOpen?: boolean,
+): Record<string, string> {
+  return buildChildEnv(
+    role,
+    plan,
+    opts.writeFence,
+    childTmp,
+    failOpen,
+    opts.toolCallCap ?? opts.maxToolCalls,
+  );
 }
 
 /**

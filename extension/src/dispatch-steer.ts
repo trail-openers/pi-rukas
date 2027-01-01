@@ -30,6 +30,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "@sinclair/typebox";
 import { getChildHandle, getOrchestratorActiveChild, isOrchestratorJob } from "./async-jobs.ts";
 import * as lifecycle from "./lifecycle-events.ts";
+import { notifySteer } from "./spawn-activity.ts";
 
 interface SteerDetails {
   jobId: string;
@@ -92,7 +93,9 @@ export type SteerSource =
    * message for the first window while its tools kept running, and is told to
    * report from what it has already read. Its own tag for the same reason as the
    * re-read cap's — the operator reads which bound is nudging. */
-  | "driver-review-repeat";
+  | "driver-review-repeat"
+  /** The caller-supplied per-child tool-call ceiling's report demand. */
+  | "driver-tool-call-cap";
 
 /**
  * A caller's steer seam. `undefined` (a seam that returns nothing) means "I
@@ -152,6 +155,7 @@ export function steerChild(jobId: string, text: string, source: SteerSource): St
     } catch (err) {
       return { jobId, delivered: false, reason: (err as Error).message };
     }
+    notifySteer(active.stdin, text, source);
     lifecycle.emitSteered(jobId, `${jobId} → ${active.label}`, active.role, text, source);
     return { jobId, delivered: true, label: active.label };
   }
@@ -171,6 +175,7 @@ export function steerChild(jobId: string, text: string, source: SteerSource): St
   } catch (err) {
     return { jobId, delivered: false, reason: (err as Error).message };
   }
+  notifySteer(handle.stdin, text, source);
   lifecycle.emitSteered(jobId, handle.label, handle.role, text, source);
   return { jobId, delivered: true, label: handle.label };
 }
@@ -182,7 +187,9 @@ export function registerDispatchSteerTool(pi: ExtensionAPI) {
     description:
       "Inject a course-correction message into a currently running subagent. Use ONLY at exceptional decision points where observation (typically via dispatch_peek) suggests the agent is stuck or lost — rabbit hole, scope drift, time-box about to violate, or new user input contradicting the brief. NOT for running commentary or micromanagement; if you'd want to steer more than once on the same agent, prefer dispatch_kill + re-dispatch with a sharper brief. Every steer is logged to scrollback for user visibility. Reserve for genuine course corrections; this is the analogue of dispatch_peek's exceptional-circumstance discipline.",
     parameters: Type.Object({
-      jobId: Type.String({ description: "Job id as shown by dispatch_status." }),
+      jobId: Type.String({
+        description: "Job id as shown by dispatch_status.",
+      }),
       message: Type.String({
         description:
           "The corrective message to inject. The subagent will treat it as highest-priority guidance, finish its current tool call, then re-evaluate its plan in light of this text.",

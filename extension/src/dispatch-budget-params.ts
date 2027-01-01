@@ -1,15 +1,15 @@
 /**
  * dispatch-budget-params — the PM-callable bounds of #1991, and what they arm.
  *
- * `dispatch_specialist` and `dispatch_parallel` both take `maxTurns` and
- * `maxMinutes`. Until now a PM could only write a time-box into the brief and
- * hope: a child never saw its own budget, so a 60-minute brief ran 80 minutes
- * and a 400-turn build child was killed at 401 with nothing committed. Passing
- * the bound here means the child is told where it stands at half and again at
- * close-out (budget-progress.ts), which is the half of the fix that costs the
- * child nothing.
+ * `dispatch_specialist` and `dispatch_parallel` both take `maxTurns`,
+ * `maxMinutes` and `maxToolCalls`. Until now a PM could only write a time-box
+ * into the brief and hope: a child never saw its own budget, so a 60-minute
+ * brief ran 80 minutes and a 400-turn build child was killed at 401 with
+ * nothing committed. Passing the bounds here means the child is told where it
+ * stands at half and again at close-out (budget-progress.ts), and a tool-call
+ * ceiling gets a report steer before the harness ends the child.
  *
- * What the two levers actually do differs, and the difference is honest
+ * What the levers actually do differs, and the difference is honest
  * doctrine rather than a subtlety: `maxMinutes` arms `childBoundMs`, the real
  * per-child wall clock (`spawn-child-bound.ts` steers it to wrap up, then ends
  * it). `maxTurns` is the denominator the progress steer reports against — the
@@ -74,8 +74,36 @@ export function parseMaxMinutes(value: unknown): number | undefined {
   return minutes === undefined ? undefined : minutes * 60_000;
 }
 
+/** `maxToolCalls` for one spec's parameter object. */
+export function parseMaxToolCalls(value: unknown): number | undefined {
+  return validate("maxToolCalls", value, undefined, "tool calls");
+}
+
 /** TypeBox descriptions, kept here so both tools state the same consequence,
  *  and a reader finds one definition rather than two. The static bounds live in
  *  the schemas as minimum/maximum; only the live minutes ceiling stays prose. */
 export const MAX_TURNS_DESCRIPTION = `Optional turn bound. It paces only: the child is steered at 50% and 80% of it ("turn 20 of 40"), the 80% line telling it to commit (developer) or report its findings (every other role). It does NOT end the child — nothing kills at the turn bound. Use maxMinutes for a bound that stops the child.`;
 export const MAX_MINUTES_DESCRIPTION = `Optional wall-clock bound in minutes. It paces and it stops: the child is steered at 50% and 80% of it with the minutes it has left, then steered to wrap up at the bound and ENDED once the wrap-up grace runs out — unless it committed or reported, in which case it is ended as done. A bound past what an operator's spawn wall-clock backstop grants is refused.`;
+export const MAX_TOOL_CALLS_DESCRIPTION =
+  "Optional per-child tool-call cap. At the cap the child is told to report; after a bounded number of further assistant turns it is ended and its partial report is returned.";
+
+export type BudgetRaw = { maxTurns?: unknown; maxMinutes?: unknown; maxToolCalls?: unknown };
+
+/** Validate all caller-supplied bounds once, before any child is started. */
+export function budgetArms(raw: BudgetRaw): {
+  budgetTurns?: number;
+  childBoundMs?: number;
+  toolCallCap?: number;
+  budgetProgress?: true;
+} {
+  const turns = parseMaxTurns(raw.maxTurns);
+  const boundMs = parseMaxMinutes(raw.maxMinutes);
+  const toolCallCap = parseMaxToolCalls(raw.maxToolCalls);
+  if (turns === undefined && boundMs === undefined && toolCallCap === undefined) return {};
+  return {
+    ...(turns === undefined ? {} : { budgetTurns: turns }),
+    ...(boundMs === undefined ? {} : { childBoundMs: boundMs }),
+    ...(toolCallCap === undefined ? {} : { toolCallCap }),
+    budgetProgress: true as const,
+  };
+}

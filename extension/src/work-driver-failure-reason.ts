@@ -57,6 +57,8 @@ export function failureCauseReason(tail: {
     // would send the operator after the wrong knob.
     case "self-killed:review-skill-reread":
       return "ended by pi-rukas for re-reading its own skill file past PI_ENSEMBLE_REVIEW_SKILL_READS (the read/cat/grep alternation no loop detector sees) — retrying would read it again";
+    case "self-killed:tool-call-cap":
+      return "ended by pi-rukas at the caller's tool-call cap — retrying would spend the cap again";
     case "rate-limited:429":
       return "provider rate-limited (429), no retry delay stated — halting rather than guessing how long to wait";
     case "rate-limited:burst":
@@ -113,6 +115,8 @@ export function failureCauseReasonForClass(
     // #1827 — same wording as the sibling reason site: the two must not drift.
     case "self-killed:review-skill-reread":
       return "ended by pi-rukas for re-reading its own skill file past PI_ENSEMBLE_REVIEW_SKILL_READS (the read/cat/grep alternation no loop detector sees) — retrying would read it again";
+    case "self-killed:tool-call-cap":
+      return "ended by pi-rukas at the caller's tool-call cap — retrying would spend the cap again";
     case "rate-limited:429":
       return "provider rate-limited (429), no retry delay stated — halting rather than guessing how long to wait";
     case "rate-limited:burst":

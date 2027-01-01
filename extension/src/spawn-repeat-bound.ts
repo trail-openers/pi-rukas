@@ -159,13 +159,15 @@ const STALLED_LANE_ENDS: readonly DispatchResult["killCause"][] = [
 /** The names `boundedPartial.bound` may carry (types.ts): what ended the child.
  *  Derived here, once, from the two sets that already own the vocabulary —
  *  `REPEAT_BOUND_NAME` from `review-repeat-detector.ts` and the stalled-lane ends
- *  below — plus `token-budget`, whose record is the AC4 disclosure even though it is
- *  NOT a stalled lane. An open `string` arm let a typo name a bound that no bound
- *  ever stamps, and the report printed it to the operator as a harness decision. */
+ *  below — plus `token-budget` and `tool-call-cap`, whose records disclose the
+ *  cap that cut the child even though they are not stalled lanes. An open
+ *  `string` arm let a typo name a bound that no bound ever stamps, and the report
+ *  printed it to the operator as a harness decision. */
 export type BoundedBound =
   | typeof REPEAT_BOUND_NAME
   | (typeof STALLED_LANE_ENDS)[number]
-  | "token-budget";
+  | "token-budget"
+  | "tool-call-cap";
 
 export function boundedLaneEnd(cause: DispatchResult["killCause"] | undefined): boolean {
   return cause !== undefined && STALLED_LANE_ENDS.includes(cause);
@@ -184,6 +186,8 @@ function runBoundOf(result: DispatchResult): BoundedBound | undefined {
       return "child-bound";
     case "token-budget":
       return "token-budget";
+    case "tool-call-cap":
+      return "tool-call-cap";
     case "inactivity":
       return "inactivity";
     case "tool-inactivity":

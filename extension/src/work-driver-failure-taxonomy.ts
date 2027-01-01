@@ -166,6 +166,7 @@ function seamLabelFor(
     case "self-killed:stall":
     // #1827 — a structured kill the rule reads exactly, so no model is asked.
     case "self-killed:review-skill-reread":
+    case "self-killed:tool-call-cap":
     case "success":
     // #79 — matched only on the provider's own 404 message: exact.
     case "provider-model-unavailable":
@@ -332,6 +333,9 @@ export function classifyFailureCause(tail: FailureTail): FailureClass {
   // so it parks like the other self-kills (`child-timeout:<step>`).
   if (tail.killCause === "child-bound") {
     return { cause: "self-killed:child-bound", shouldRetry: false, maxRetries: 0 };
+  }
+  if (tail.killCause === "tool-call-cap") {
+    return { cause: "self-killed:tool-call-cap", shouldRetry: false, maxRetries: 0 };
   }
   // #1827 — the reviewer skill re-read cap: re-spawning would load the same
   // SKILL.md and re-read it, so the retry reproduces the kill. Parks like the

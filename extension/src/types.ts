@@ -251,7 +251,9 @@ export interface DispatchResult {
     /** #1827 — a reviewer re-read its own skill file past
      * PI_ENSEMBLE_REVIEW_SKILL_READS (steer at N+1, this kill at N+2). A
      * failure kill: a lens ended by it keeps its evidence and is not retried. */
-    | "review-skill-reread";
+    | "review-skill-reread"
+    /** The caller-supplied per-child tool-call ceiling ended the child. */
+    | "tool-call-cap";
   /**
    * #1827 — the adversarial reviewer's live reply carried a parseable VERDICT
    * and the child was ended as DONE at that point. **Deliberately NOT a

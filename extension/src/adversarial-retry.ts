@@ -109,16 +109,19 @@ export const runPhaseWithInfraRetry = async (
 
 /**
  * The kill cause the synthesized loop result carries: a cap kill (loop /
- * token-budget) or a watchdog kill. Both travel on the same field because both
- * are read there downstream — `capKillOutcomeFields` narrows to the two cap
- * kills for PARKING, `retryLadderKillCause` narrows to the watchdog five for
+ * token-budget/tool-call-cap) or a watchdog kill. Both travel on the same field because both
+ * are read there downstream — `capKillOutcomeFields` narrows to the cap
+ * kills for PARKING, `retryLadderKillCause` narrows to the watchdog causes for
  * the LADDER — so this projection has to keep both sets and neither consumer
  * has to guess. `undefined` when the child died of anything else.
  */
 function capKillOrWatchdogKillCause(r: DispatchResult): DispatchResult["killCause"] | undefined {
   const cause = r.killCause;
   if (cause === undefined) return undefined;
-  return cause === "loop" || cause === "token-budget" || retryLadderKillCause(r)
+  return cause === "loop" ||
+    cause === "token-budget" ||
+    cause === "tool-call-cap" ||
+    retryLadderKillCause(r)
     ? cause
     : undefined;
 }
@@ -153,7 +156,7 @@ export const infraFailureResult = (
     roundsExecuted: round,
     // #543 / #1243 — thread the kill cause through the synthesized loop result.
     // Two DIFFERENT projections, both read off the same field by the fan-out:
-    //  - `loop` / `token-budget` are cap kills: the aggregate parks with the
+    //  - `loop` / `token-budget` / `tool-call-cap` are cap kills: the aggregate parks with the
     //    fixed-literal cap INSTEAD of the generic infra cap (#543).
     //  - the watchdog causes (timeout / inactivity / tool-inactivity / abort /
     //    plan-timeout) are NOT cap kills and must not become caps — but if this

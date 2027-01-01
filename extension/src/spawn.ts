@@ -135,6 +135,7 @@ async function spawnSpecialistInner(
   // a broker, trust children (interactive parent, or a headless /work cycle via
   // opts.workCycleTrust) get the trust marker and no socket.
   const permissions = planChildPermissions({ ...opts, runId, role: spec.role, cwd });
+  permissions.toolCallCap = opts.toolCallCap ?? opts.maxToolCalls;
   const { subagentGuardEnabled, broker } = permissions;
   // #2160 — wait for the forge-read bind before the env is built. A bind
   // failure resolves the same way a success does (with no socket), so this
@@ -285,6 +286,10 @@ async function spawnSpecialistInner(
     // #1991 — a child whose bound this spawn armed is paced by the progress
     // steer, so the #546 nudge stands down; a child with no bound keeps it.
     budgetProgressActive: () => budgetProgress.armed(),
+    toolCallCap: opts.toolCallCap ?? opts.maxToolCalls,
+    toolCallCapGraceTurns: opts.toolCallCapGraceTurns,
+    armBound,
+    reported: prompt.reported,
   });
   // #1827 — the count, the last-activity clock and the shape of the silence all
   // live in the pump (`attachStdoutLinePump`), which is the only place a line is
