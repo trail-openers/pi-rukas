@@ -164,6 +164,9 @@ for (const [target, cwd] of [
   }
 }
 
+const QUOTED_HEREDOC_BODY =
+  "plain `word`\nthe child's file\nodd ` tick\n{file} classname::name tests/test_x.py::A::B";
+
 /**
  * The fail-closed arms: every shape where the guard cannot verify that the
  * repository the command would write lies outside the checkout set. `outside` is
@@ -309,6 +312,46 @@ export const FAIL_CLOSED: RefuseRow[] = [
     cwd: "main",
   },
   {
+    label: "an unterminated quoted heredoc does not lex",
+    command: "cat > f <<'EOF'\nplain body",
+    cwd: "main",
+  },
+  {
+    label: "a heredoc operator with no body line does not lex",
+    command: "cat > f <<'EOF'",
+    cwd: "main",
+  },
+  {
+    label: "an early heredoc delimiter leaves an unreadable command tail",
+    command: "cat > f <<'EOF'\nintro\nEOF\n'",
+    cwd: "main",
+  },
+  {
+    label: "a config write before a quoted heredoc remains a write refusal",
+    command: `git config user.name j && cat > f <<'EOF'\n${QUOTED_HEREDOC_BODY}\nEOF`,
+    cwd: "main",
+  },
+  {
+    label: "a config write after a quoted heredoc remains a write refusal",
+    command: `cat > f <<'EOF'\n${QUOTED_HEREDOC_BODY}\nEOF\ngit config user.name j`,
+    cwd: "main",
+  },
+  {
+    label: "an unquoted heredoc substitution runs a config write",
+    command: "cat > f <<EOF\n$(git config user.name j)\nEOF",
+    cwd: "main",
+  },
+  {
+    label: "an unquoted heredoc body is still scanned for a config write",
+    command: "cat > f <<EOF\ngit config user.name j\nEOF",
+    cwd: "main",
+  },
+  {
+    label: "an unquoted heredoc with an unclosed backtick does not lex",
+    command: "cat > f <<EOF\nodd ` tick\nEOF",
+    cwd: "main",
+  },
+  {
     label: "the second leg of a chain",
     command: "git status && git config user.name j",
     cwd: "main",
@@ -326,6 +369,24 @@ export const FAIL_CLOSED: RefuseRow[] = [
 ];
 
 export const ALLOWED: AllowRow[] = [];
+
+ALLOWED.push(
+  {
+    label: "a quoted heredoc body is inert whatever its backticks, braces and colons",
+    command: `cat > f <<'EOF'\n${QUOTED_HEREDOC_BODY}\nEOF`,
+    cwd: "main",
+  },
+  {
+    label: "a config-write-shaped line in a quoted heredoc is data",
+    command: "cat > f <<'EOF'\ngit config user.name j\nEOF",
+    cwd: "main",
+  },
+  {
+    label: "a substitution in a quoted heredoc is data",
+    command: "cat > f <<'EOF'\n$(git config user.name j)\nEOF",
+    cwd: "main",
+  },
+);
 
 for (const cwd of ["main", "worktree", "outside"] as const) {
   for (const [aimLabel, options, byCwd] of AIMS) {

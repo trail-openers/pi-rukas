@@ -356,13 +356,13 @@ export interface GitCallFound {
  * (`-S`, `--split-string`, glued or abbreviated) yields one `unlexable` call whatever its
  * operand says: env re-splits it and execs the words it gets, so that operand is a command
  * line this scan does not read at all (`git-config-env-split.ts`). A command that does not
- * lex (an unterminated quote, substitution or ANSI-C string) yields one `unlexable`
- * call: the caller refuses rather than guessing its shape, because a command that will
- * not parse is not a command the guard can clear.
+ * lex (an unterminated quote, substitution or ANSI-C string), or has an unterminated
+ * heredoc, yields one `unlexable` call: the caller refuses rather than guessing its
+ * shape, because a command that will not parse is not a command the guard can clear.
  */
 export function gitCalls(command: string): GitCallFound[] {
   const lexed = lex(command);
-  if (lexed === undefined) {
+  if (lexed === undefined || lexed.unterminated) {
     return [{ args: [], chdir: [], env: {}, dyn: true, unlexable: true }];
   }
   const found: GitCallFound[] = [];
@@ -373,7 +373,8 @@ export function gitCalls(command: string): GitCallFound[] {
   // A substitution body is a command the shell runs; the lexer hands it over rather
   // than dropping the words that follow it.
   for (const body of lexed.subs) found.push(...gitCalls(body));
-  for (const body of lexed.bodies) found.push(...gitCalls(body));
+  // A quoted delimiter makes the body data; only an unquoted body is scanned as commands.
+  for (const body of lexed.commandBodies) found.push(...gitCalls(body));
   return found;
 }
 

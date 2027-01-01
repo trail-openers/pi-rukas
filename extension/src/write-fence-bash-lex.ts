@@ -13,8 +13,8 @@
  * check as a command of its own, and the word that contains it stays `dyn`.
  *
  * `lex` returns undefined when the command does not lex (an unterminated quote,
- * substitution or ANSI-C string). The fence refuses that command; it does not
- * guess its shape.
+ * substitution or ANSI-C string). An unterminated heredoc is marked on the result
+ * so callers that require a complete command can refuse it without hiding its body.
  */
 
 import {
@@ -75,6 +75,10 @@ export interface Lexed {
    * the quoting decides expansion, not whether the child wrote the path.
    */
   bodies: string[];
+  /** Heredoc bodies whose delimiter was unquoted, so their commands run. */
+  commandBodies: string[];
+  /** Whether any heredoc reached the end of the command without its delimiter. */
+  unterminated: boolean;
 }
 
 /** The lexer's running state, threaded through the helpers that build words. */
@@ -82,6 +86,8 @@ interface State {
   toks: Tok[];
   subs: string[];
   bodies: string[];
+  commandBodies: string[];
+  unterminated: boolean;
   word?: string;
   dyn: boolean;
   glob: boolean;
@@ -203,7 +209,15 @@ function lexTilde(s: State, src: string, i: number): number {
 
 /** Lex a command. Undefined when it does not lex (see the module doc). */
 export function lex(src: string): Lexed | undefined {
-  const s: State = { toks: [], subs: [], bodies: [], dyn: false, glob: false };
+  const s: State = {
+    toks: [],
+    subs: [],
+    bodies: [],
+    commandBodies: [],
+    unterminated: false,
+    dyn: false,
+    glob: false,
+  };
   const heredocs: Heredoc[] = [];
   let i = 0;
   while (i < src.length) {
@@ -262,11 +276,14 @@ export function lex(src: string): Lexed | undefined {
       op(s, "\n");
       const unquoted: string[] = [];
       const all: string[] = [];
-      i = skipHeredocBodies(src, i + 1, heredocs, unquoted, all);
+      const unterminatedBodies: string[] = [];
+      i = skipHeredocBodies(src, i + 1, heredocs, unquoted, all, unterminatedBodies);
+      if (unterminatedBodies.length > 0) s.unterminated = true;
       // Every body travels, quoted or not: a `cat <F>` inside a quoted body is a
       // read even though the shell expands nothing there. The substitutions of an
       // UNQUOTED body are additionally judged as commands, because the shell runs them.
       s.bodies.push(...all);
+      s.commandBodies.push(...unquoted);
       for (const body of unquoted) {
         const subs = heredocSubstitutions(body);
         if (subs === undefined) return undefined;
@@ -336,6 +353,13 @@ export function lex(src: string): Lexed | undefined {
       i++;
     }
   }
+  if (heredocs.length > 0) s.unterminated = true;
   endWord(s);
-  return { toks: s.toks, subs: s.subs, bodies: s.bodies };
+  return {
+    toks: s.toks,
+    subs: s.subs,
+    bodies: s.bodies,
+    commandBodies: s.commandBodies,
+    unterminated: s.unterminated,
+  };
 }

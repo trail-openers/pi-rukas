@@ -58,7 +58,9 @@ export function heredocDelimiter(
  * for the caller that judges reads: the child wrote those words and the program
  * it hands them to will open whatever they name. `unquoted` carries just the
  * bodies whose delimiter was unquoted, i.e. the ones the shell expands `$(…)`
- * and backticks in. Returns the position after the last body read.
+ * and backticks in. Returns the position after the last body read. When
+ * `unterminatedBodies` is supplied, it collects bodies that reached the end of
+ * the command without their delimiter line.
  */
 export function skipHeredocBodies(
   src: string,
@@ -66,17 +68,23 @@ export function skipHeredocBodies(
   heredocs: Heredoc[],
   unquoted: string[],
   all?: string[],
+  unterminatedBodies?: string[],
 ): number {
   let i = from;
   for (const doc of heredocs.splice(0)) {
     let body = "";
+    let closed = false;
     while (i < src.length) {
       const eol = src.indexOf("\n", i);
       const line = src.slice(i, eol < 0 ? src.length : eol);
       i = eol < 0 ? src.length : eol + 1;
-      if ((doc.strip ? line.replace(/^\t+/, "") : line) === doc.delim) break;
+      if ((doc.strip ? line.replace(/^\t+/, "") : line) === doc.delim) {
+        closed = true;
+        break;
+      }
       body += `${line}\n`;
     }
+    if (!closed) unterminatedBodies?.push(body);
     all?.push(body);
     if (!doc.quoted) unquoted.push(body);
   }

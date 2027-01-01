@@ -32,10 +32,11 @@ import {
   targetChosenOverRunDir,
 } from "./lib/git-config-guard-mutant.ts";
 import { assertMutantsArePreFixShape } from "./lib/git-config-guard-shape.ts";
-import { askHandlers, counter, fakePi } from "./lib/git-config-guard-harness.ts";
+import { askHandlers, counter, fakePi, installShipped } from "./lib/git-config-guard-harness.ts";
 import { registerGitConfigWriteGuard, sharedConfigWriteRefusal } from "../src/git-config-write-guard.ts";
 import { resolveTarget } from "../src/git-config-target.ts";
 import { type GitCallFound, gitCalls, gitConfigWriteCall } from "../src/git-config-write-classify.ts";
+import { lex } from "../src/write-fence-bash-lex.ts";
 import { COMMAND_ENV_ROWS } from "./lib/git-config-command-env-cases.ts";
 import registerChildGuards from "../src/child-guards.ts";
 
@@ -257,6 +258,38 @@ const fx = buildGitConfigFixture();
   check(
     un.reason.includes("could not be read") || un.reason.includes("not judged"),
     `F: the unlexable refusal says it was not judged (${un.reason.slice(0, 70)})`,
+  );
+
+  for (const command of [
+    "cat > f <<'EOF'\nplain body",
+    "cat > f <<'EOF'\nintro\nEOF\n'",
+  ]) {
+    const result = await askHandlers(handlers, command, fx.main);
+    check(
+      result.blocked && result.reason.includes("could not be read"),
+      `F/heredoc: malformed command fails closed through the hook (${JSON.stringify(command)})`,
+    );
+  }
+
+  const quoted = "cat > f <<'EOF'\nodd ` tick\nEOF";
+  const body = lex(quoted)?.bodies[0];
+  check(
+    body !== undefined && gitCalls(body).some((call) => call.unlexable),
+    "F/heredoc mutant: restoring the old body re-lex reproduces the unreadable call",
+  );
+  const shipped = await askHandlers(handlers, quoted, fx.main);
+  check(!shipped.blocked, "F/heredoc: the quoted body is inert through the shipped hook");
+
+  const after = await askHandlers(
+    installShipped(fx).handlers,
+    "cat > f <<'EOF'\nintro\nEOF\ngit config user.name j",
+    fx.main,
+  );
+  check(
+    after.blocked &&
+      after.reason.includes("shared repository configuration") &&
+      !after.reason.includes("could not be read"),
+    "F/heredoc: a write after an early delimiter keeps the write refusal",
   );
 }
 

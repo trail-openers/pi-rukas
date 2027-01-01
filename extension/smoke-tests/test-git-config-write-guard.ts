@@ -310,6 +310,76 @@ for (const row of ALLOWED) {
   assert(outside === "allowed", `A9: a command-word GIT_DIR naming an outside repository is allowed (got ${outside})`);
 }
 
+// ============================================================
+// A10. Quoted heredoc bodies are data to the git-call classifier.
+// ============================================================
+{
+  const command =
+    "cat > f <<'EOF'\nplain `word`\nthe child's file\nodd ` tick\n{file} classname::name tests/test_x.py::A::B\nEOF";
+  const { gitCalls } = await import("../src/git-config-write-classify.ts");
+  const { lex } = await import("../src/write-fence-bash-lex.ts");
+  const incomplete = lex("cat > f <<'EOF'\nplain body");
+  assert(
+    incomplete?.unterminated === true && incomplete.bodies.length === 1,
+    "A10: an unterminated body stays available to read judges while being marked",
+  );
+  assert(
+    gitCalls(command).every((call) => !call.unlexable),
+    "A10: an inert quoted body does not become an unlexable git call",
+  );
+  // Bisect the trigger: one unescaped backtick is enough; a paired one is not special.
+  assert(
+    gitCalls("cat > f <<'EOF'\nodd ` tick\nEOF").every((call) => !call.unlexable),
+    "A10: one unescaped backtick in a quoted body is inert",
+  );
+  assert(
+    gitCalls("cat > f <<'EOF'\n`paired`\nEOF").every((call) => !call.unlexable),
+    "A10: a paired backtick in a quoted body is inert too",
+  );
+  const allowed = await sharedConfigWriteRefusal(
+    command,
+    fx.main,
+    shippedExecutor(),
+    process.env,
+    contextOf(fx.main),
+  );
+  assert(allowed.refused === undefined, `A10: the inert body is allowed (got ${JSON.stringify(allowed)})`);
+  for (const withWrite of [
+    `git config user.name j && ${command}`,
+    `${command}\ngit config user.name j`,
+  ]) {
+    const write = await sharedConfigWriteRefusal(
+      withWrite,
+      fx.main,
+      shippedExecutor(),
+      process.env,
+      contextOf(fx.main),
+    );
+    assert(
+      write.refused?.reason.includes("shared repository configuration") &&
+        !write.refused.reason.includes("could not be read"),
+      "A10: a real write beside the body keeps the write refusal, not the unreadable refusal",
+    );
+  }
+  for (const malformed of [
+    "cat > f <<'EOF'",
+    "cat > f <<'EOF'\nplain body",
+    "cat > f <<'EOF'\nintro\nEOF\n'",
+  ]) {
+    const unreadable = await sharedConfigWriteRefusal(
+      malformed,
+      fx.main,
+      shippedExecutor(),
+      process.env,
+      contextOf(fx.main),
+    );
+    assert(
+      unreadable.refused?.reason.includes("could not be read") === true,
+      `A10: malformed heredoc fails closed as unreadable (${JSON.stringify(malformed)})`,
+    );
+  }
+}
+
 removeGitConfigFixture(fx);
 console.log(`\nexit ${exit}`);
 process.exit(exit);
