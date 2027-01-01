@@ -209,7 +209,8 @@ timing_finish() {
 # record_timing <file> <secs> <outcome> — append one test's row. Called from the
 # loop's PARENT shell, never from a job subshell: a subshell could append out of
 # order, and its write could not be told apart from a sibling's. `secs` is only
-# ever a real elapsed value the caller subtracted from the pool's own clocks;
+# ever a real elapsed value the caller subtracted from the pool's own clocks,
+# except for the smoke harness's validated test-only duration override;
 # anything unparseable is REFUSED rather than recorded as 0, so a lost start or
 # stop reads as a missing row and not as a fast test.
 record_timing() {
@@ -234,13 +235,22 @@ record_timing() {
 # marker the `FAILED:` line is read from — passed in as `timed_out` so this step
 # reads the marker once and both outputs see the same answer.
 record_job_timing() {
-  local i="$1" rc="$2" timed_out="$3" started stopped secs outcome
+  local i="$1" rc="$2" timed_out="$3" started stopped secs outcome override
   [ -n "$TIMING_FILE" ] || return 0
   started="${JOB_STARTED_AT[$i]:-}"
   stopped="${JOB_STOP[$i]:-}"
   [[ "$started" =~ ^[0-9]+$ ]] && [[ "$stopped" =~ ^[0-9]+$ ]] || return 0
   secs=$((stopped - started))
   [ "$secs" -ge 0 ] || return 0
+  # The smoke harness may define this test-only hook through its per-spawn
+  # BASH_ENV file. It changes only the recorded value, after the real clocks
+  # have been validated; an absent hook leaves the shipped measurement intact.
+  if [ "$(type -t verify_timing_test_duration_override)" = function ]; then
+    override="$(verify_timing_test_duration_override "${JOB_TESTS[$i]}")"
+    if [[ "$override" =~ ^[0-9]+$ ]]; then
+      secs="$override"
+    fi
+  fi
   if [ "$timed_out" -eq 1 ]; then
     # The timeout is the MARKER, not the exit code: 214 is an ordinary code a test
     # may return itself, and only this file says the watchdog fired — the same rule

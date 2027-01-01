@@ -6,10 +6,12 @@
  * assertions and what they pin live with the cases in test-verify-loop-timing.ts.
  */
 import { spawnSync } from "node:child_process";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { trackGenerated } from "./fixture-sweep.ts";
+import { durationHook, harnessFatal, mkdtempDirSync, removeAllowlist, writeAllowlist } from "./verify-loop-timing-utils.ts";
+export { harnessFatal, mkdtempDirSync, removeAllowlist, writeAllowlist };
 
 // The harness sits in lib/ beside the loop's own halves, so HERE is one level up from
 // this file: `smoke-tests/`, where the loop lives and where the fixtures directory is.
@@ -37,12 +39,12 @@ export const GENERATED = {
   slow2: "generated-timing-slow-2.ts",
   slow1: "generated-timing-slow-1.ts",
   many: [0, 1, 2, 3, 4].map((i) => `generated-timing-many-${i}.ts`),
-  /** The tied-slowest set: two fixtures asked for the same sleep, the first of them
-   * earlier in the argument list, so the block's tie rule is what decides their order
-   * (test-verify-loop-timing.ts case 2). Distinct names from `many` so a leftover
-   * cannot change what another case measures.
+  /** The tied-slowest set: the case injects equal recorded seconds into indices 2 and
+   * 4, with the first of them earlier in the argument list, so the block's tie rule is
+   * what decides their order (test-verify-loop-timing.ts case 2). Distinct names from
+   * `many` so a leftover cannot change what another case measures.
    *
-   * The two 3 s fixtures (indices 2 and 4) are named so their byte order is the REVERSE
+   * The recorded 3 s pair (indices 2 and 4) is named so its byte order is the REVERSE
    * of their record order: the earlier-recorded one (index 2, `...-y`) sorts
    * lexicographically AFTER the later one (index 4, `...-a`). A `sort` that lost its
    * `-s` falls back to a whole-line byte comparison on ties — it puts `...-a` first and
@@ -78,14 +80,6 @@ export const GENERATED = {
  * list can name and the shrink-only gate can check for existence. */
 export const CEILING_OVER = path.join(FIXTURES, "fixture-ceiling-over.ts");
 export const CEILING_LISTED = path.join(FIXTURES, "fixture-ceiling-listed.ts");
-
-/** The harness' own failures (a fixture it could not write) are fatal to a case
- * rather than counted: a case that cannot build its input has not tested anything,
- * and reporting it as a green run is the worse answer. */
-export function harnessFatal(msg: string): never {
-  console.error(`✗ HARNESS: ${msg}`);
-  process.exit(1);
-}
 
 export function writeGenerated(name: string, ms: number, pass = true): string {
   const p = path.join(FIXTURES, name);
@@ -165,6 +159,8 @@ export function env(
     // below is scrubbed from every spawn's inherited environment so an operator or a
     // CI step that happens to export it cannot arm a case's run.
     VERIFY_TIMING_TEST_CEILING_S: "",
+    // The arm owns BASH_ENV; an unarmed spawn must not inherit a host hook.
+    BASH_ENV: undefined,
   };
   return { ...process.env, ...base, ...extra };
 }
@@ -228,13 +224,13 @@ const ARM_HOOK =
  * instead leaked a directory for every armed case this suite runs — a dozen-odd a
  * file, none of them ever reaped — which is more litter than the hook is worth. */
 let armHookCached: string | undefined;
-function armHookPath(): string {
+function armHookPath(arm: TimingArm): string {
   if (armHookCached === undefined) {
     armHookCached = path.join(mkdtempDirSync(path.join(tmpdir(), "pi-2449-arm-")), "seed.sh");
   }
   const p = armHookCached;
   try {
-    writeFileSync(p, ARM_HOOK, { mode: 0o600 });
+    writeFileSync(p, ARM_HOOK + durationHook(arm.durations), { mode: 0o600 });
   } catch (e) {
     harnessFatal(`could not write the timing arm hook at ${p}: ${String(e)}`);
   }
@@ -250,10 +246,13 @@ function armHookPath(): string {
  */
 export const ARM_HOOK_BODY = ARM_HOOK;
 
-/** Per-spawn arm for `runLoop`: the ceiling a case forces on a spawn whose operator-
- * facing knob stayed off. Harness-only by construction — the shipped loop parses no
- * such name, and the harness pins it empty so an inherited value cannot arm a run. */
-export type TimingArm = { ceiling: string };
+/** Per-spawn test arm for `runLoop`. `ceiling` forces the existing ceiling knob;
+ * `durations` supplies recorded seconds for exact fixture paths through the same
+ * BASH_ENV carrier. Both are harness-only: no new variable is read by the loop. */
+export type TimingArm = {
+  ceiling?: string;
+  durations?: Record<string, number>;
+};
 
 export function runLoop(
   files: string[],
@@ -269,11 +268,13 @@ export function runLoop(
 ): { status: number; stdout: string; stderr: string } {
   const armed: Record<string, string | undefined> = {};
   if (arm !== undefined) {
-    if (!/^[0-9]{1,4}$/.test(arm.ceiling)) {
-      harnessFatal(`timing arm ceiling must be 1-4 digits, got ${JSON.stringify(arm.ceiling)}`);
+    if (arm.ceiling !== undefined) {
+      if (!/^[0-9]{1,4}$/.test(arm.ceiling)) {
+        harnessFatal(`timing arm ceiling must be 1-4 digits, got ${JSON.stringify(arm.ceiling)}`);
+      }
+      armed.VERIFY_TIMING_TEST_CEILING_S = arm.ceiling;
     }
-    armed.VERIFY_TIMING_TEST_CEILING_S = arm.ceiling;
-    armed.BASH_ENV = armHookPath();
+    armed.BASH_ENV = armHookPath(arm);
   }
   const r = spawnSync("bash", [LOOP, ...prefix, ...files], {
     // `extension/`, the directory every other verify-loop test invokes the loop from
@@ -430,64 +431,6 @@ export function timingOutput(stdout: string): string[] {
   return stdout.split("\n").filter(
     (l) => TIME_RE.test(l) || HEADER_RE.test(l) || TOTAL_RE.test(l) || CEILING_RE.test(l),
   );
-}
-
-/** Allocate a unique scratch directory in one non-racing step. The suite runs
- * tests in parallel, so `mkdtempSync`'s random suffix alone is not enough to make
- * a retried allocation safe across sibling processes. */
-export function mkdtempDirSync(prefix: string): string {
-  let n = 0;
-  while (n++ < 64) {
-    const p = `${prefix}${Math.random().toString(36).slice(2, 10)}`;
-    try {
-      mkdirSync(p, { recursive: false, mode: 0o700 });
-      return p;
-    } catch {
-      /* taken by a sibling run; try another name */
-    }
-  }
-  harnessFatal(`could not allocate a scratch dir from ${prefix}`);
-  return `${prefix}unreachable`;
-}
-
-/**
- * Write a temporary allow-list naming the given `file` keys (paths relative to
- * `extension/`, the key the loop matches on — R4) and return the value to hand the
- * loop as `TIMING_ALLOWLIST`.
- *
- * The list is a temp file rather than an edit to the committed one: the suite runs
- * tests in parallel, so a mutation with a `finally` is a race another test could
- * read, and a killed process would leave the shipped exemptions changed. The loop
- * reads its path from the environment for exactly this reason.
- */
-export function writeAllowlist(
-  entries: { file: string; seconds: number }[],
-  baselineCount?: number,
-): string {
-  const dir = mkdtempDirSync(path.join(tmpdir(), "pi-ens-allowlist-"));
-  const p = path.join(dir, "timing-allowlist.json");
-  try {
-    writeFileSync(
-      p,
-      JSON.stringify(
-        baselineCount === undefined ? { entries } : { baseline_count: baselineCount, entries },
-        null,
-        2,
-      ),
-    );
-  } catch (e) {
-    harnessFatal(`could not write a temporary allow-list at ${p}: ${String(e)}`);
-  }
-  return p;
-}
-
-/** Remove a temporary allow-list dir from `writeAllowlist`. */
-export function removeAllowlist(p: string): void {
-  try {
-    rmSync(path.dirname(p), { recursive: true, force: true });
-  } catch {
-    /* a leftover temp dir is reaped with TMPDIR */
-  }
 }
 
 // The committed fixtures the cases run, resolved here so the case file names only
