@@ -39,11 +39,13 @@ import {
 } from "./write-fence-bash-split.ts";
 import { embeddedBody, isEmbeddedCommand, writtenOperands } from "./write-fence-bash-writers.ts";
 import { type BashTarget, bashWriteTargets } from "./write-fence-bash.ts";
+import { commandDirectory, expandEnvSplit } from "./write-fence-deletion-directory.ts";
 import { findRemovals, removesMatches } from "./write-fence-deletion-find.ts";
 import {
   type GitEnvironment,
   gitDeletionWords,
   gitEnvironment,
+  gitEnvironmentForWords,
 } from "./write-fence-deletion-git.ts";
 import {
   hasXargsArgFile,
@@ -51,10 +53,11 @@ import {
   hasXargsReplacement,
   hasXargsSubstitution,
   isGitDeletionCommand,
+  literalProducerInput,
   isOwnedDeletionCommand as owned,
-  unknownDeletionInput,
+  xargsConsumesInput,
 } from "./write-fence-deletion-input.ts";
-import { interpreterDeletions } from "./write-fence-deletion-interpreter.ts";
+import { interpreterDeletions, isInterpreter } from "./write-fence-deletion-interpreter.ts";
 import {
   DELETION_LOG_TOKEN,
   DYNAMIC_TARGET_REASON,
@@ -90,6 +93,10 @@ interface Command {
   /** The words of the simple command before the wrappers were stripped, which is what
    * names the `xargs` in front of a remover (`xargs -I{} rm -rf {}` → `rm -rf {}`). */
   xargs: Word[];
+  /** The selector environment at this simple command, not at the end of the line. */
+  gitEnv: GitEnvironment;
+  /** Literal input names xargs can append or substitute. */
+  inputWords?: Word[];
 }
 
 /** Resolve a deletion word the way the child's shell would, from `dir`. */
@@ -108,10 +115,17 @@ function absolutise(text: string, dir: string): string {
  * A command the walk named no target for keeps the child's cwd, which is what the
  * walk reports for a `git -C` or an interpreter call anyway.
  */
-function commands(command: string, cwd: string): { parsed: boolean; list: Command[] } {
+function commands(
+  command: string,
+  cwd: string,
+  inheritedGit: GitEnvironment = {},
+  depth = 0,
+): { parsed: boolean; list: Command[] } {
+  if (depth > 8) return { parsed: false, list: [] };
   const lexed = lex(command);
   if (!lexed) return { parsed: false, list: [] };
   const dirs = walkDirs(command, cwd, chdirOperands(lexed.toks));
+  let persistentGit = inheritedGit;
   const list: Command[] = [];
   let cur: Word[] = [];
   let index = 0;
@@ -148,15 +162,34 @@ function commands(command: string, cwd: string): { parsed: boolean; list: Comman
       // — the `xargs` wrapper still on it is what makes a `{}` operand a substituted match
       // rather than a path the child typed — along with the producer, whose `-exec` of a
       // remover prints nothing and therefore hands over nothing.
-      const producer = list[list.length - 1];
+      const producer = piped ? list[list.length - 1] : undefined;
       const feeds = piped && producer?.name === "find" && removesMatches(cur, producer);
-      const unknownPipe =
+      const gitUpdate = gitEnvironmentForWords(expandEnvSplit(cur), persistentGit);
+      persistentGit = gitUpdate.persist;
+      let unknownPipe =
         piped &&
         producer !== undefined &&
         producer.name !== "find" &&
         hasXargsCommand(cur) &&
         (isGitDeletionCommand(cur) || removesMatches(cur, producer)) &&
         (!hasXargsReplacement(cur) || hasXargsSubstitution(cur));
+      let inputWords: Word[] | undefined;
+      if (hasXargsCommand(cur) && xargsConsumesInput(cur)) {
+        const knownInput =
+          producer?.name === "find"
+            ? findRemovals(producer.args, true, {
+                dir: producer.dir,
+                gitEnv: producer.gitEnv,
+              })
+            : literalProducerInput(producer);
+        const embedded = isEmbeddedCommand(name) || isInterpreter(name);
+        if (embedded || knownInput === undefined) {
+          unknownPipe = true;
+        } else {
+          inputWords = knownInput;
+          unknownPipe = false;
+        }
+      }
       if (feeds) producer.pipedIntoRemover = true;
       const directory = commandDirectory(cur, dirs[index] ?? cwd);
       list.push({
@@ -167,6 +200,8 @@ function commands(command: string, cwd: string): { parsed: boolean; list: Comman
         pipedIntoRemover: feeds,
         unknownInput: unknownPipe || hasXargsArgFile(cur),
         xargs: cur,
+        gitEnv: gitUpdate.env,
+        ...(inputWords === undefined ? {} : { inputWords }),
       });
       if (name === "find") openFind = list[list.length - 1];
     }
@@ -183,8 +218,13 @@ function commands(command: string, cwd: string): { parsed: boolean; list: Comman
   }
   flush();
   for (const sub of lexed.subs) {
-    const inner = commands(sub, cwd);
-    list.push(...inner.list);
+    // A substitution runs in a directory the surrounding list may have reached,
+    // not necessarily the child's original cwd. Judge every reachable directory.
+    for (const dir of new Set(dirs)) {
+      const inner = commands(sub, dir, persistentGit, depth + 1);
+      if (!inner.parsed) return { parsed: false, list: [] };
+      list.push(...inner.list);
+    }
   }
   return { parsed: true, list };
 }
@@ -224,41 +264,14 @@ function continuesFindExpression(words: Word[]): boolean {
  * program the shell ends up running. That over-refusal is the price of a rule with no option
  * arithmetic in it.
  */
-function expandEnvSplit(words: Word[]): Word[] {
-  // `env -S` is one shell word until the env process splits it. Expand that
-  // value with the same lexer so a quoted git/remover command is not invisible.
-  if (commandName(words[0]?.text ?? "") !== "env") return words;
-  const expanded: Word[] = [];
-  let split = false;
-  for (let k = 0; k < words.length; k++) {
-    const word = words[k] as Word;
-    const attached = word.text.startsWith("--split-string=")
-      ? word.text.slice("--split-string=".length)
-      : undefined;
-    if (split || attached !== undefined) {
-      const parsed = lex(attached ?? word.text);
-      if (!parsed || parsed.toks.some((tok) => tok.kind !== "word")) {
-        return [{ text: "rm", dyn: false, refusal: UNREADABLE_REASON }];
-      }
-      expanded.push(
-        ...parsed.toks.flatMap((tok) =>
-          tok.kind === "word" ? [{ ...tok.word, dyn: tok.word.dyn || word.dyn }] : [],
-        ),
-      );
-      split = false;
-      continue;
-    }
-    expanded.push(word);
-    if (word.text === "-S" || word.text === "--split-string") split = true;
-  }
-  return expanded;
-}
-
 function judgedWords(words: Word[]): Word[] {
   const expanded = expandEnvSplit(words);
   const first = expanded[0];
   if (first === undefined || !isWrapper(commandName(first.text)))
     return stripPrefix(expanded).words;
+  const stripped = stripPrefix(expanded).words;
+  const strippedCommand = stripped[0];
+  if (strippedCommand !== undefined && owned(commandName(strippedCommand.text))) return stripped;
   for (let k = 1; k < expanded.length; k++) {
     const word = expanded[k];
     if (word !== undefined && owned(commandName(word.text))) return expanded.slice(k);
@@ -271,28 +284,6 @@ function judgedWords(words: Word[]): Word[] {
 
 const EMBEDDED_BODY_REASON =
   "it runs a command string built at run time, so its deletions cannot be judged";
-const CHROOT_REASON = "it runs through chroot, whose filesystem root cannot be judged";
-
-/** Apply directory selectors on a simple command before reading its operands. */
-function commandDirectory(raw: Word[], base: string): { dir: string; error?: string } {
-  const expanded = expandEnvSplit(raw);
-  const stripped = stripPrefix(expanded);
-  const first = stripped.words[0];
-  const firstIndex = first === undefined ? expanded.length : expanded.indexOf(first);
-  if (expanded.slice(0, firstIndex).some((word) => commandName(word.text) === "chroot"))
-    return { dir: base, error: CHROOT_REASON };
-  let dir = base;
-  for (const chdir of stripped.chdir) {
-    if (chdir.dyn || chdir.glob) return { dir, error: DYNAMIC_TARGET_REASON };
-    const expanded = expandHome(chdir.text);
-    const absolute = path.isAbsolute(expanded) ? expanded : `${dir}${path.sep}${expanded}`;
-    const resolved = safeResolve(absolute);
-    if (resolved === undefined) return { dir, error: UNREADABLE_REASON };
-    dir = resolved;
-  }
-  return { dir };
-}
-
 /**
  * The directory each simple command of the line runs in, indexed by SEGMENT as the
  * walk's own splitter cuts them (so it has a slot per separator, empty or not).
@@ -358,11 +349,13 @@ const REMOVED_UNKNOWN_REASON =
   "it removes paths the command does not name (they arrive on standard input, or from a match), so the target cannot be judged. Name each path literally";
 
 function unnamedRemoval(cmd: Command): RawHit[] {
-  if (cmd.unknownInput === true && unknownDeletionInput(cmd))
+  // Unknown xargs input taints every owned command it can feed, including a
+  // shell body or interpreter; judging only literal argv would lose the input.
+  if (cmd.unknownInput === true)
     return [{ token: DELETION_LOG_TOKEN, reason: REMOVED_UNKNOWN_REASON }];
   if (!isRemover(cmd.name)) return [];
   const named = withoutPlaceholder(removalOperands(cmd.args), cmd.xargs);
-  if (named.length > 0) return [];
+  if (named.length > 0 || (cmd.inputWords?.length ?? 0) > 0) return [];
   // The remover at the mouth of a `find` pipe has its targets judged from that `find`'s
   // start paths, which `deletedWords` returns for it (see below), so the empty operand
   // list here is not the unknown case.
@@ -379,11 +372,8 @@ function unnamedRemoval(cmd: Command): RawHit[] {
  * is judged on both — the pipe still carries every match, so the literal cannot hide the
  * tree the `find` walks.
  */
-function deletedWords(
-  cmd: Command,
-  env: GitEnvironment,
-  embedded: (body: Word, dir: string) => Word[],
-): Word[] {
+function deletedWords(cmd: Command, embedded: (body: Word, dir: string) => Word[]): Word[] {
+  const env = cmd.gitEnv;
   if (isRemover(cmd.name)) {
     const tabled = withoutPlaceholder(writtenOperands(cmd.name, cmd.args), cmd.xargs);
     // The table has no entry for `unlink` or `shred`; their operands are their targets.
@@ -396,11 +386,15 @@ function deletedWords(
     const fromFind = cmd.pipedIntoRemover
       ? findRemovals(cmd.args, true, { dir: cmd.dir, gitEnv: env, embedded })
       : [];
-    return [...named, ...fromFind];
+    return [...named, ...fromFind, ...(cmd.inputWords ?? [])];
   }
   if (cmd.name === "find")
-    return findRemovals(cmd.args, cmd.pipedIntoRemover, { dir: cmd.dir, gitEnv: env, embedded });
-  if (cmd.name === "git") return gitDeletionWords(cmd.args, cmd.dir, env);
+    return [
+      ...findRemovals(cmd.args, cmd.pipedIntoRemover, { dir: cmd.dir, gitEnv: env, embedded }),
+      ...(cmd.inputWords ?? []),
+    ];
+  if (cmd.name === "git")
+    return [...gitDeletionWords(cmd.args, cmd.dir, env), ...(cmd.inputWords ?? [])];
   return [];
 }
 
@@ -426,15 +420,19 @@ export function deletePositions(
   cwd: string,
   _env: NodeJS.ProcessEnv = process.env,
 ): RawHit[] {
-  const parsed = commands(command, cwd);
+  const inheritedGit = gitEnvironment("", _env);
+  const parsed = commands(command, cwd, inheritedGit);
   if (!parsed.parsed) return [{ token: NOT_JUDGED_LOG_TOKEN, reason: UNREADABLE_REASON }];
   const hits: RawHit[] = [];
-  const gitEnv = gitEnvironment(command, _env);
-  const embeddedEnv = { ..._env };
-  if (gitEnv.error !== undefined) embeddedEnv.GIT_WORK_TREE = "";
-  else if (gitEnv.workTree !== undefined) embeddedEnv.GIT_WORK_TREE = gitEnv.workTree.text;
-  const embeddedWords = (body: Word, dir: string): Word[] =>
-    deletePositions(body.text, dir, embeddedEnv).map((hit) => {
+  const nodeEnvFor = (gitEnv: GitEnvironment): NodeJS.ProcessEnv => {
+    const env = { ..._env };
+    if (gitEnv.error !== undefined) env.GIT_WORK_TREE = "";
+    else if (gitEnv.workTree !== undefined) env.GIT_WORK_TREE = gitEnv.workTree.text;
+    else env.GIT_WORK_TREE = undefined;
+    return env;
+  };
+  const embeddedWords = (body: Word, dir: string, gitEnv: GitEnvironment): Word[] =>
+    deletePositions(body.text, dir, nodeEnvFor(gitEnv)).map((hit) => {
       if (hit.reason !== "") return { text: hit.reason, dyn: false, refusal: hit.reason };
       if (hit.path !== undefined) return { text: hit.path, dyn: false };
       return { text: "", dyn: false, refusal: UNREADABLE_REASON };
@@ -446,7 +444,7 @@ export function deletePositions(
       continue;
     }
     hits.push(...unnamedRemoval(cmd));
-    for (const w of deletedWords(cmd, gitEnv, embeddedWords))
+    for (const w of deletedWords(cmd, (body, dir) => embeddedWords(body, dir, cmd.gitEnv)))
       hits.push(hitFor(w, cmd.dir, tokenFor(cmd.name)));
     const interp = interpreterDeletions(cmd.name, cmd.args, cmd.dir);
     if ("reason" in interp) hits.push({ token: DELETION_LOG_TOKEN, reason: interp.reason });
@@ -461,10 +459,21 @@ export function deletePositions(
     } else if (body.dyn) {
       hits.push({ token: DELETION_LOG_TOKEN, reason: EMBEDDED_BODY_REASON });
     } else {
-      hits.push(...deletePositions(body.text, cmd.dir, embeddedEnv));
+      hits.push(...deletePositions(body.text, cmd.dir, nodeEnvFor(cmd.gitEnv)));
     }
   }
-  for (const t of bashWriteTargets(command, cwd)) {
+  const targets = bashWriteTargets(command, cwd);
+  if (
+    ownedCommands.length > 0 &&
+    targets.some((target) => target.throughLinks.length > 0 || target.linkedCommand)
+  ) {
+    hits.push({
+      token: DELETION_LOG_TOKEN,
+      reason:
+        "it creates a symbolic link in the same command, so a later deletion target cannot be judged before that link exists",
+    });
+  }
+  for (const t of targets) {
     if (t.opaque === undefined) continue;
     if (!ownedCommands.some((c) => c.dir === t.cwd)) continue;
     hits.push({ token: DELETION_LOG_TOKEN, reason: t.opaque });

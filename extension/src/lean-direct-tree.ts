@@ -23,12 +23,16 @@ export async function resetGateTree(exec: VerifyExec, wt: string, head: string):
     cwd: wt,
     timeout: 60_000,
   }).catch(() => undefined);
-  recordWorktreeDeletion({
-    role: "driver",
-    command: "lean-direct-tree.ts",
-    target: wt,
-    verdict: "allowed",
-  });
+  try {
+    recordWorktreeDeletion({
+      role: "driver",
+      command: "lean-direct-tree.ts",
+      target: wt,
+      verdict: "allowed",
+    });
+  } catch {
+    // Cleanup remains best-effort: an attribution failure must not lose the gate answer.
+  }
   await exec("git", { argv: [...NO_HOOKS, "clean", "-fdq"], cwd: wt, timeout: 60_000 }).catch(
     () => undefined,
   );

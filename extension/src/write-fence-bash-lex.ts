@@ -54,6 +54,8 @@ export interface Word {
    * write whose path the command does not name (`git config` writes the shared config).
    */
   refusal?: string;
+  /** A word produced by expanding an env -S body, not an option value. */
+  envSplit?: boolean;
 }
 
 /** Unquoted characters the shell expands as a pathname pattern. */

@@ -10,6 +10,9 @@
  */
 
 import type { Tok, Word } from "./write-fence-bash-lex.ts";
+import { directorySelector } from "./write-fence-directory-selector.ts";
+import { skipTimeoutDuration } from "./write-fence-timeout.ts";
+export { DURATION } from "./write-fence-timeout.ts";
 
 /** A simple command: its words (assignments and wrappers not yet stripped) and its redirect targets. */
 export interface Simple {
@@ -93,6 +96,7 @@ export const VALUE_OPTIONS: Record<string, readonly string[]> = {
   // `strace -U <columns>` takes a value, though its single-letter shape reads as a boolean cluster.
   xargs: [
     "-I",
+    "--replace",
     "-n",
     "-P",
     "-L",
@@ -144,8 +148,6 @@ export const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
  * remover the reader never saw.
  */
 export const POSITIONAL_ROOT_WRAPPERS = ["chroot"] as const;
-export const DURATION = /^\d+(\.\d+)?[smhd]?$/;
-
 /** A simple command with its keywords, assignments and wrappers removed, and any `env -C` directories. */
 export interface Prefixed {
   words: Word[];
@@ -183,7 +185,7 @@ export function isWrapper(name: string): boolean {
  * {}`, where xargs substitutes its own `{}`) and the placeholder when it is not (`-i % rm
  * %`). With neither, xargs substitutes the two-character brace pair.
  */
-export const XARGS_REPLACE_OPTIONS = ["-I", "-i"] as const;
+export const XARGS_REPLACE_OPTIONS = ["-I", "-i", "--replace"] as const;
 
 /** The placeholder `xargs` substitutes when the command gave it no `-I`/`-i` value. */
 export const XARGS_DEFAULT_PLACEHOLDER = "{}";
@@ -226,7 +228,7 @@ export function isXargsPlaceholder(text: string, placeholder: string): boolean {
  * and the victim to the right of the command, and `printf q | xargs -I q rm -rf q` really does
  * delete the child's own `./q` (GNU `xargs` 4.10).
  */
-export function xargsPlaceholders(args: Word[]): string[] {
+export function xargsPlaceholders(args: Word[], includePaths = false): string[] {
   const out: string[] = [];
   let substitutes = false;
   for (let k = 0; k < args.length; k++) {
@@ -236,7 +238,7 @@ export function xargsPlaceholders(args: Word[]): string[] {
       substitutes = true;
       const value = args[k + 1]?.text;
       if (value === undefined || OPTION_SHAPED.test(value)) out.push(XARGS_DEFAULT_PLACEHOLDER);
-      else if (!PATH_SHAPED.test(value)) out.push(value);
+      else if (includePaths || !PATH_SHAPED.test(value)) out.push(value);
       k++;
       continue;
     }
@@ -259,6 +261,7 @@ export function isReplaceOption(a: Word): boolean {
 
 /** `-I{}`/`-i%`: the placeholder attached to its option, or undefined for any other word. */
 export function attachedPlaceholder(a: Word): string | undefined {
+  if (a.text.startsWith("--replace=")) return a.text.slice("--replace=".length) || "{}";
   if (a.text.length <= 2) return undefined;
   const option = a.text.slice(0, 2) as (typeof XARGS_REPLACE_OPTIONS)[number];
   return XARGS_REPLACE_OPTIONS.includes(option) ? a.text.slice(2) : undefined;
@@ -381,6 +384,8 @@ export function wrapperArgCount(name: string, args: Word[], chdir: Word[]): numb
       k++;
       break;
     }
+    if (name === "env" && (a === "-S" || a === "--split-string") && args[k + 1]?.envSplit === true)
+      return k + 1;
     if (a === "-") break;
     if (!a.startsWith("-")) {
       // A wrapper that takes the new root as a POSITIONAL argument has exactly one here,
@@ -393,21 +398,16 @@ export function wrapperArgCount(name: string, args: Word[], chdir: Word[]): numb
       }
       break;
     }
+    const selector = directorySelector(name, args, k);
+    if (selector !== undefined) {
+      if (selector.word !== undefined) chdir.push(selector.word);
+      k += selector.consumed;
+      continue;
+    }
     if (
-      (name === "env" && (a === "-C" || a === "--chdir")) ||
-      (name === "sudo" && (a === "-D" || a === "--chdir"))
+      name === "xargs" &&
+      XARGS_REPLACE_OPTIONS.includes(a as (typeof XARGS_REPLACE_OPTIONS)[number])
     ) {
-      const dir = args[k + 1];
-      if (dir) chdir.push(dir);
-      k += 2;
-      continue;
-    }
-    if ((name === "env" || name === "sudo") && a.startsWith("--chdir=")) {
-      chdir.push({ text: a.slice("--chdir=".length), dyn: args[k]?.dyn ?? false });
-      k++;
-      continue;
-    }
-    if (name === "xargs" && XARGS_REPLACE_OPTIONS.includes(a as "-I" | "-i")) {
       // `xargs` is the one wrapper whose `-I`/`-i` value is OPTIONAL (`-i`) and can be any string,
       // so the word after it is the command when it is an option (`-i rm -rf {}`, xargs
       // substituting its own `{}`) and the replacement string when it is not (`-I % rm %`,
@@ -423,6 +423,19 @@ export function wrapperArgCount(name: string, args: Word[], chdir: Word[]): numb
         continue;
       }
       const command = args[k + 2];
+      // `-I` always has a replacement value; a plain-word `-i` value is also
+      // unambiguous when the following word is the program. Consume both so
+      // xargsConsumesInput sees the command rather than the replacement value.
+      if (
+        a === "-I" ||
+        a === "--replace" ||
+        (a === "-i" &&
+          command !== undefined &&
+          !command.text.startsWith("-") &&
+          !isXargsPlaceholder(command.text, XARGS_DEFAULT_PLACEHOLDER) &&
+          command.text !== "%")
+      )
+        return k + 2;
       if (command === undefined || isRemover(commandName(command.text))) return k + 2;
       k++;
       continue;
@@ -430,10 +443,7 @@ export function wrapperArgCount(name: string, args: Word[], chdir: Word[]): numb
     if (!a.startsWith("-") || a === "-") break;
     k += valued.includes(a) ? 2 : 1;
   }
-  if (name === "timeout" || name === "gtimeout") {
-    if (DURATION.test(args[k]?.text ?? "")) k++;
-  }
-  return k;
+  return skipTimeoutDuration(name, args, k);
 }
 
 /** Strip keywords, assignments and wrapper commands from the front of a simple command. */

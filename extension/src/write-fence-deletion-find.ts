@@ -69,6 +69,8 @@ const FOLLOW_DELETE_REASON =
   "it follows symbolic links while deleting, so a match can name a tree outside the start path";
 const FILES_FROM_REASON =
   "it reads additional start paths from a file, so its deletion targets cannot be judged";
+const OUTPUT_REASON =
+  "it can print paths other than its start-path matches, so a downstream remover's targets cannot be judged";
 
 /** Why an `-exec` whose first word is an option cannot be judged at all. */
 const UNREADABLE_EXEC = refusalWord(
@@ -104,6 +106,8 @@ export function findRemovals(
     (pipedIntoRemover || expr.some((word) => word.text === "-delete" || FIND_EXEC.has(word.text)))
   )
     return [refusalWord(FOLLOW_DELETE_REASON)];
+  if (pipedIntoRemover && expr.some((word) => word.text === "-printf" || word.text === "-ls"))
+    return [refusalWord(OUTPUT_REASON)];
   const clauses = execClauses(expr);
   if (clauses.length > 0) return execRemovals(starts, clauses, pipedIntoRemover, context);
   if (!expr.some((a) => a.text === "-delete")) {
@@ -339,6 +343,10 @@ function execRemovals(
     const silent = execIsRemover(clause.words);
     if (silent === undefined) return [UNREADABLE_EXEC];
     const parts = execParts(clause.words);
+    const printsOnlyMatches =
+      parts?.name === "ls" && parts.args.length === 1 && parts.args[0]?.text === "{}";
+    if (pipedIntoRemover && !silent && parts !== undefined && !printsOnlyMatches)
+      return [refusalWord(OUTPUT_REASON)];
     if (parts?.chroot === true) return [UNREADABLE_EXEC];
     if (parts !== undefined && isEmbeddedCommand(parts.name)) {
       const body = embeddedBody(parts.name, parts.args);

@@ -7,6 +7,7 @@ import {
   removalOperands,
   stripPrefix,
   withoutPlaceholder,
+  xargsPlaceholders,
 } from "./write-fence-bash-split.ts";
 import { isEmbeddedCommand } from "./write-fence-bash-writers.ts";
 import { findRemovals } from "./write-fence-deletion-find.ts";
@@ -51,13 +52,87 @@ export function isGitDeletionCommand(words: Word[]): boolean {
 
 export function hasXargsReplacement(words: Word[]): boolean {
   const at = xargsAt(words);
-  return at >= 0 && words.slice(at + 1).some((word) => /^-I/i.test(word.text));
+  return at >= 0 && words.slice(at + 1).some((word) => /^(?:-I|--replace)/i.test(word.text));
 }
 
 export function hasXargsSubstitution(words: Word[]): boolean {
   const stripped = stripPrefix(words).words;
   const ops = removalOperands(stripped.slice(1));
-  return withoutPlaceholder(ops, words).length < ops.length;
+  const placeholders = new Set(xargsPlaceholders(words, true));
+  return (
+    withoutPlaceholder(ops, words).length < ops.length ||
+    ops.some((word) => placeholders.has(word.text))
+  );
+}
+
+/** Whether xargs will substitute or append an input name to this command. */
+export function xargsConsumesInput(words: Word[]): boolean {
+  if (!hasXargsCommand(words)) return false;
+  const stripped = stripPrefix(words).words;
+  const command = stripped[0];
+  if (command === undefined) return false;
+  const name = commandName(command.text);
+  if (
+    !isRemover(name) &&
+    name !== "git" &&
+    name !== "find" &&
+    !isEmbeddedCommand(name) &&
+    !isInterpreter(name)
+  )
+    return false;
+  // A git clean with no pathspec deletes its selected work tree even when the
+  // replacement string does not occur in argv; keep its input tainted as well.
+  if (name === "git") return true;
+  const placeholders = xargsPlaceholders(words, true);
+  if (placeholders.length === 0) return true;
+  const args = stripped.slice(1);
+  return args.some(
+    (word) =>
+      placeholders.includes(word.text) ||
+      ((isEmbeddedCommand(name) || isInterpreter(name)) &&
+        placeholders.some((placeholder) => word.text.includes(placeholder))),
+  );
+}
+
+/** Literal lines a producer can hand to xargs, or undefined when its output is unknown. */
+export function literalProducerInput(
+  producer: { name: string; args: Word[] } | undefined,
+): Word[] | undefined {
+  if (producer === undefined || producer.args.some((word) => word.dyn || word.glob))
+    return undefined;
+  let values: string[] = [];
+  let escapedNewlines = false;
+  if (producer.name === "echo") {
+    const text = producer.args.map((word) => word.text).join(" ");
+    if (/\s/.test(text) || text.includes("\\")) return undefined;
+    values = text === "" ? [] : [text];
+  } else if (producer.name === "printf") {
+    const args = producer.args[0]?.text === "--" ? producer.args.slice(1) : producer.args;
+    if (args[0]?.text.startsWith("-")) return undefined;
+    const format = args[0]?.text;
+    if (format === undefined) return undefined;
+    const rest = args.slice(1).map((word) => word.text);
+    if (format.includes("%")) {
+      // Only the common %s form has a literal, unambiguous path output.
+      if (!/^%s(?:\\n)?$/.test(format)) return undefined;
+      values = rest;
+    } else {
+      if (format.replaceAll("\\n", "").includes("\\")) return undefined;
+      escapedNewlines = true;
+      values = [format];
+    }
+  } else {
+    return undefined;
+  }
+  const out: Word[] = [];
+  for (const value of values) {
+    for (const line of escapedNewlines ? value.split(/\\n|\n/) : value.split("\n")) {
+      if (line === "") continue;
+      if (/\s/.test(line)) return undefined;
+      out.push({ text: line, dyn: false, glob: false });
+    }
+  }
+  return out;
 }
 
 export function hasXargsArgFile(words: Word[]): boolean {

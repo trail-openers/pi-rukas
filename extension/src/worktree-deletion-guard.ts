@@ -1,7 +1,7 @@
 /** Worktree ownership and fail-closed listing for the child deletion hook. */
 
 import { execFile, execFileSync } from "node:child_process";
-import { readdirSync, statSync } from "node:fs";
+import { lstatSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import {
@@ -72,6 +72,38 @@ interface AuditTarget {
   repoRoot: string;
   target: string;
   verdict: "allowed" | "refused";
+}
+
+interface ListingCaches {
+  execFn?: ExecFn;
+  async: Map<string, Promise<ListedWorktree[] | undefined>>;
+  sync: Map<string, ListedWorktree[] | undefined>;
+}
+
+const listingCaches = new WeakMap<DeletionRoots, ListingCaches>();
+
+function cachesFor(roots: DeletionRoots, execFn: ExecFn | undefined): ListingCaches {
+  let caches = listingCaches.get(roots);
+  if (caches === undefined) {
+    caches = { execFn, async: new Map(), sync: new Map() };
+    listingCaches.set(roots, caches);
+  } else if (caches.execFn !== execFn) {
+    caches.execFn = execFn;
+    caches.async.clear();
+    caches.sync.clear();
+  }
+  return caches;
+}
+
+function invalidateListings(
+  command: string,
+  roots: DeletionRoots,
+  execFn: ExecFn | undefined,
+): void {
+  if (!/\bworktree\s+(?:add|remove|repair|prune|move|lock|unlock)\b/.test(command)) return;
+  const caches = cachesFor(roots, execFn);
+  caches.async.clear();
+  caches.sync.clear();
 }
 
 function real(p: string): string {
@@ -217,33 +249,59 @@ function needsListing(target: string, repoRoot: string): boolean {
 
 /** Whether a broad target may contain a checkout whose listing we cannot answer. */
 function containsWorktreeCandidate(target: string): boolean {
-  try {
-    if (!statSync(target).isDirectory()) return false;
-  } catch {
-    return false;
-  }
-  let names: string[];
-  try {
-    names = readdirSync(target);
-  } catch {
-    return true;
-  }
-  for (const name of names.slice(0, 200)) {
-    const child = path.join(target, name);
-    if (hasWorktreeGitMarker(child)) return true;
+  const pending = [target];
+  const visited = new Set<string>();
+  let examined = 0;
+  while (pending.length > 0) {
+    const dir = pending.pop() as string;
+    if (visited.has(dir)) continue;
+    visited.add(dir);
+    if (hasWorktreeGitMarker(dir)) return true;
+    let names: string[];
     try {
-      const entries = readdirSync(child);
-      if (entries.includes(".git") || entries.includes(".worktrees")) return true;
+      names = readdirSync(dir);
     } catch {
-      // An unreadable child is not evidence of a worktree by itself.
+      return true;
+    }
+    for (const name of names) {
+      examined++;
+      // An incomplete scan is not evidence that the target is safe.
+      if (examined > 2000) return true;
+      const child = path.join(dir, name);
+      if (hasWorktreeGitMarker(child)) return true;
+      let st: ReturnType<typeof lstatSync>;
+      try {
+        st = lstatSync(child);
+      } catch {
+        return true;
+      }
+      // rm does not follow a symlink while removing its parent. A link can still
+      // redirect the target itself, which safeResolve has already judged.
+      if (st.isSymbolicLink()) continue;
+      if (st.isDirectory()) pending.push(child);
     }
   }
   return false;
 }
 
+/** A non-checkout allowed root can contain other lanes' checkouts. */
+function broadAllowedRoot(target: string, roots: DeletionRoots): string | undefined {
+  const resolved = real(target);
+  for (let i = 0; i < roots.allowed.length; i++) {
+    const allowed = roots.allowed[i];
+    if (allowed === undefined) continue;
+    const label = roots.labels[i] ?? allowed;
+    const root = real(allowed);
+    if (hasWorktreeGitMarker(label) || hasWorktreeGitMarker(allowed)) continue;
+    if (isInside(resolved, root) || isInside(root, resolved)) return root;
+  }
+  return undefined;
+}
+
 function unresolvedWorktreeHit(target: string, roots: DeletionRoots): DeletionHit | undefined {
-  if (!roots.allowed.some((allowed) => related(real(target), real(allowed)))) return undefined;
-  return containsWorktreeCandidate(target)
+  const broad = broadAllowedRoot(target, roots);
+  if (broad === undefined) return undefined;
+  return containsWorktreeCandidate(broad)
     ? { token: DELETION_LOG_TOKEN, reason: WORKTREE_LIST_UNAVAILABLE_REASON }
     : undefined;
 }
@@ -315,9 +373,10 @@ async function judgeCommand(
   context: DeletionContext,
   record: boolean,
 ): Promise<DeletionHit | undefined> {
+  invalidateListings(command, roots, context.execFn);
   const positions = deletePositions(command, roots.cwd, context.env ?? process.env);
   const audits = new Map<string, AuditTarget>();
-  const listings = new Map<string, Promise<ListedWorktree[] | undefined>>();
+  const listings = cachesFor(roots, context.execFn).async;
   let first: DeletionHit | undefined;
   for (const position of positions) {
     const absolute = position.path ?? roots.cwd;
@@ -326,8 +385,7 @@ async function judgeCommand(
       position.reason !== ""
         ? { token: position.token, reason: position.reason }
         : judgeRoots(absolute, roots, position.token);
-    if (repoRoots.roots.length === 0 && hit === undefined)
-      hit = unresolvedWorktreeHit(absolute, roots) ?? hit;
+    if (hit === undefined) hit = unresolvedWorktreeHit(absolute, roots) ?? hit;
     for (const repoRoot of repoRoots.roots) {
       const protectedHit = protectedWorktreesHit(absolute, roots, repoRoot);
       if (protectedHit !== undefined) hit ??= protectedHit;
@@ -357,12 +415,14 @@ async function judgeCommand(
           verdict,
         });
     } catch {
+      invalidateListings(command, roots, context.execFn);
       return {
         token: DELETION_LOG_TOKEN,
         reason: "could not record worktree deletion attribution",
       };
     }
   }
+  invalidateListings(command, roots, context.execFn);
   return first;
 }
 
@@ -371,8 +431,9 @@ function judgeCommandSync(
   roots: DeletionRoots,
   context: DeletionContext,
 ): DeletionHit | undefined {
+  invalidateListings(command, roots, context.execFn);
   const positions = deletePositions(command, roots.cwd, context.env ?? process.env);
-  const listings = new Map<string, ListedWorktree[] | undefined>();
+  const listings = cachesFor(roots, context.execFn).sync;
   for (const position of positions) {
     const absolute = position.path ?? roots.cwd;
     const repoRoots = repoRootsFor(absolute, roots, context);
@@ -380,8 +441,7 @@ function judgeCommandSync(
       position.reason !== ""
         ? { token: position.token, reason: position.reason }
         : judgeRoots(absolute, roots, position.token);
-    if (repoRoots.roots.length === 0 && hit === undefined)
-      hit = unresolvedWorktreeHit(absolute, roots) ?? hit;
+    if (hit === undefined) hit = unresolvedWorktreeHit(absolute, roots) ?? hit;
     for (const repoRoot of repoRoots.roots) {
       const protectedHit = protectedWorktreesHit(absolute, roots, repoRoot);
       if (protectedHit !== undefined) hit ??= protectedHit;
@@ -395,8 +455,12 @@ function judgeCommandSync(
         }
       }
     }
-    if (hit !== undefined) return hit;
+    if (hit !== undefined) {
+      invalidateListings(command, roots, context.execFn);
+      return hit;
+    }
   }
+  invalidateListings(command, roots, context.execFn);
   return undefined;
 }
 

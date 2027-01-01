@@ -2,7 +2,7 @@
 
 import path from "node:path";
 import { type Tok, type Word, lex } from "./write-fence-bash-lex.ts";
-import { operands } from "./write-fence-bash-split.ts";
+import { commandName, isWrapper, operands } from "./write-fence-bash-split.ts";
 import { MAGIC_PATHSPEC_REASON } from "./write-fence-deletion-tokens.ts";
 import { expandHome, safeResolve } from "./write-fence-path.ts";
 
@@ -95,6 +95,61 @@ export function gitEnvironment(command: string, inherited: NodeJS.ProcessEnv = {
     ...(workTree === undefined ? {} : { workTree }),
     ...(error === undefined ? {} : { error }),
   };
+}
+
+export interface GitEnvironmentUpdate {
+  env: GitEnvironment;
+  persist: GitEnvironment;
+}
+
+/** The selector environment of one simple command, plus assignments that persist to later commands. */
+export function gitEnvironmentForWords(
+  words: readonly Word[],
+  inherited: GitEnvironment = {},
+): GitEnvironmentUpdate {
+  let env: GitEnvironment = { ...inherited };
+  let persist: GitEnvironment = { ...inherited };
+  let assignmentOnly = true;
+  const assign = (word: Word, value: string): void => {
+    if (word.dyn || word.glob || value.includes("$") || value.includes("`") || value === "") {
+      env = { error: refusal(GIT_WORK_TREE_REASON) };
+      return;
+    }
+    env = { workTree: { text: value, dyn: word.dyn, glob: word.glob } };
+  };
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i] as Word;
+    const text = word.text;
+    const match = /^(GIT_WORK_TREE)=(.*)$/.exec(text);
+    if (match !== null) {
+      assign(word, match[2] ?? "");
+      continue;
+    }
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(text)) continue;
+    if (text === "export" || text === "readonly" || text === "declare") {
+      for (const item of words.slice(i + 1)) {
+        const itemMatch = /^(GIT_WORK_TREE)=(.*)$/.exec(item.text);
+        if (itemMatch !== null) assign(item, itemMatch[2] ?? "");
+        else if (item.text === "GIT_WORK_TREE" && env.workTree === undefined)
+          env = { error: refusal(GIT_WORK_TREE_REASON) };
+      }
+      return { env, persist: env };
+    }
+    if (text === "read") {
+      if (words.slice(i + 1).some((item) => item.text === "GIT_WORK_TREE"))
+        env = { error: refusal(GIT_WORK_TREE_REASON) };
+      return { env, persist: env };
+    }
+    if (isWrapper(commandName(text))) {
+      assignmentOnly = false;
+      continue;
+    }
+    if (text.startsWith("-")) continue;
+    assignmentOnly = false;
+    break;
+  }
+  if (assignmentOnly) persist = env;
+  return { env, persist };
 }
 
 /** Split git's global options from its verb, retaining the directory git runs in. */
