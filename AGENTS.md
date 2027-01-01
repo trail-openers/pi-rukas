@@ -158,7 +158,7 @@ These principles apply to **every** gate in this repository:
 
 ## 8. Transcript discipline
 
-Per-child subagent transcripts auto-save to `~/.pi/agent/ensemble-runs/<date>/<runId>-<role>.json` by default (or `<PI_AGENT_DIR>/ensemble-runs/` when `PI_AGENT_DIR` is set); `PI_ENSEMBLE_RUNS_DIR` relocates both writes and reads. They are for **post-hoc inspection by the human user** via `/runs`. The PM (and any agent in a workflow) must NEVER read these files with the `read` tool — that re-imports tens of thousands of tokens of raw events, defeating the bounded-summary invariant the dispatch tools enforce.
+Transcripts auto-save to `~/.pi/agent/ensemble-runs/<date>/<runId>-<role>.json` (or `<PI_AGENT_DIR>/ensemble-runs/` when set); `PI_ENSEMBLE_RUNS_DIR` relocates writes and reads. For **post-hoc inspection via `/runs`**, the PM and workflow agents must NEVER read them with `read`: raw events defeat the bounded-summary invariant.
 
 Surface transcript paths in your reply verbatim; let the user browse via `/runs`.
 
@@ -330,7 +330,7 @@ Pi auto-loads this file into every agent's context. Doctrine code must NOT instr
 
 ### 🚨 Transcript context bloat
 
-Reading `~/.pi/agent/ensemble-runs/*.json` directly (or the relocated `PI_ENSEMBLE_RUNS_DIR` tree) is forbidden for the orchestrating agent. Each transcript is 50k–300k tokens of raw events; the dispatch tool's report is the bounded summary by design.
+Reading the default or relocated transcript tree directly is forbidden for the orchestrating agent. Each transcript is 50k–300k tokens of raw events; the dispatch tool's report is the bounded summary by design.
 
 ### 🚨 Pi version shape drift
 
