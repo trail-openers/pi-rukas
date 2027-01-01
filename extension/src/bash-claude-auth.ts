@@ -123,7 +123,12 @@ function authVerdict(args: readonly Word[]): ClaudeAuthVerdict | undefined {
   const authAt = args.findIndex((word) => literal(word) && word.text === "auth");
   const hasDynamic = args.some((word) => isDynamic(word) || isBraceDynamic(word));
   if (authAt >= 0) {
-    const verb = args[authAt + 1];
+    const separator = args[authAt + 1];
+    const verbIndex =
+      authAt +
+      1 +
+      (separator !== undefined && literal(separator) && separator.text === "--" ? 1 : 0);
+    const verb = args[verbIndex];
     if (verb === undefined) return undefined;
     if (!literal(verb)) return unresolved();
     if (verb.text === "login" || verb.text === "logout") return { kind: "verb", verb: verb.text };
@@ -210,6 +215,7 @@ function nestedVerdict(words: readonly Word[], depth: number): ClaudeAuthVerdict
     }
     return undefined;
   }
+  if (head === "coproc") return coprocVerdict(words, depth);
   if (head === "parallel") return parallelVerdict(words, depth, wrapperDeps);
   if (head === "su" || head === "runuser") return userShellVerdict(words, depth, wrapperDeps);
   if (head === "eval") {
@@ -222,11 +228,26 @@ function nestedVerdict(words: readonly Word[], depth: number): ClaudeAuthVerdict
   if (head === "find") {
     for (let i = 0; i < words.length; i++) {
       if (!FIND_EXEC.has(words[i]?.text ?? "")) continue;
-      const verdict = argvVerdict(execBody(words, i + 1), depth + 1);
+      const body = execBody(words, i + 1);
+      const verdict = argvVerdict(body, depth + 1);
       if (verdict !== undefined) return verdict;
+      // The recursive call judges nested -exec actions at their own command
+      // position. Do not scan those same words again as outer actions.
+      i += body.length;
     }
   }
   return undefined;
+}
+
+/** Judge a coprocess command, trying both the direct and optional-NAME forms. */
+function coprocVerdict(words: readonly Word[], depth: number): ClaudeAuthVerdict | undefined {
+  const rest = words.slice(1);
+  if (rest.length === 0) return undefined;
+  const direct = argvVerdict(rest, depth + 1, false);
+  if (direct !== undefined) return direct;
+  // A coproc NAME command is also valid bash. A single word containing spaces
+  // is a command name, not a shell program, so it is deliberately not reparsed.
+  return argvVerdict(rest.slice(1), depth + 1, false);
 }
 
 interface EnvSplit {
@@ -247,7 +268,11 @@ function envSplit(words: readonly Word[]): EnvSplit | undefined {
 }
 
 /** Judge one simple command, including nested bodies and wrapper payloads. */
-function argvVerdict(words: readonly Word[], depth: number): ClaudeAuthVerdict | undefined {
+function argvVerdict(
+  words: readonly Word[],
+  depth: number,
+  reparseSingleWord = true,
+): ClaudeAuthVerdict | undefined {
   if (words.length === 0) return undefined;
   if (depth > MAX_DEPTH) {
     return words.some((word) => isDynamic(word) || word.text.includes("claude"))
@@ -281,6 +306,7 @@ function argvVerdict(words: readonly Word[], depth: number): ClaudeAuthVerdict |
   const single = stripped[0];
   if (stripped.length === 1 && single !== undefined && /\s/.test(single.text)) {
     if (isDynamic(single)) return unresolved();
+    if (words.length === 1 && !reparseSingleWord) return undefined;
     return claudeAuthVerdictOf(single.text, depth + 1);
   }
   const nested = nestedVerdict(stripped, depth);

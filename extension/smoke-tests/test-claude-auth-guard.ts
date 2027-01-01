@@ -83,6 +83,11 @@ const refused: Array<[string, string]> = [
   ["env split payload", "env -S 'claude auth logout'"],
   ["env long split payload", "env --split-string='claude auth logout'"],
   ["env split attached", `env -S"claude auth login"`],
+  ["env unset before split", `env --unset HOME -S 'claude "auth" "logout"'`],
+  ["coproc", "coproc claude auth logout"],
+  ["coproc named", "coproc NAME claude auth login"],
+  ["coproc nested", `bash -c 'coproc claude auth logout'`],
+  ["auth option terminator", "claude auth -- logout --help"],
   ["timeout option", "timeout -s KILL 5 claude auth login"],
   ["xargs wrapper", "xargs claude auth logout"],
   ["nice wrapper", "nice -n 5 claude auth login"],
@@ -255,10 +260,12 @@ assert(bashCommandOf(undefined) === "", "a missing input reads as empty");
     assert(isClaudeAuthCommand(nest("claude auth logout", count)), `deep refusal at ${count}`);
     assert(Date.now() - started < 5_000, `deep refusal terminates at ${count}`);
   }
-  const benign = nest("echo ok", 12);
-  const started = Date.now();
-  assert(!isClaudeAuthCommand(benign), "deep benign nesting stays allowed");
-  assert(Date.now() - started < 5_000, "deep benign nesting terminates");
+  for (const count of [12, 100]) {
+    const benign = nest("echo ok", count);
+    const started = Date.now();
+    assert(!isClaudeAuthCommand(benign), `deep benign nesting stays allowed at ${count}`);
+    assert(Date.now() - started < 5_000, `deep benign nesting terminates at ${count}`);
+  }
 }
 
 // ── 4. The registered hook: refusal, allowed calls and fail-closed input faults.

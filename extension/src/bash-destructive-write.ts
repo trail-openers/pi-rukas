@@ -77,7 +77,7 @@ const SHELL_KEYWORDS = new Set([
  * `sudo -u USER`, `nice -n N`, `stdbuf -o MODE`, `time -f FORMAT`).
  */
 const OPTION_ARGS = new Map<string, ReadonlySet<string>>([
-  ["env", new Set(["-u", "-C"])],
+  ["env", new Set(["-u", "--unset", "-C", "--chdir", "-a", "--argv0"])],
   ["exec", new Set(["-a"])],
   ["sudo", new Set(["-u", "-g", "-C", "-D", "-p", "-r", "-t", "-U"])],
   ["doas", new Set(["-u", "-C"])],
