@@ -18,6 +18,7 @@
 import type { BindingRefusalPrefix } from "../adversarial-ledger-binding.ts";
 import type { TicketReviewRecord } from "../lean-direct-fields.ts";
 import { type DirectTakenBack, takenBackLines } from "../lean-direct-taken-back.ts";
+import { WITHHELD } from "../lean-public-words.ts";
 import { ticketReviewDisclosure } from "../lean-ticket-review.ts";
 import { UNPREPARED_SENTENCE } from "../lean-unprepared.ts";
 import type { SpecSource } from "./spec-for.ts";
@@ -90,7 +91,23 @@ export interface PublishBodyInput {
   takenBack?: DirectTakenBack;
 }
 
-/** The result cell for a `test` criterion, given the gate's verdict. */
+/**
+ * The input without the words of a ticket or a model: the structure and the driver's own facts stay. All of
+ * them go together, because what is left standing would say which one the public-text check refused.
+ * A host's spec block stays: a host reads it, so a refusal of that one hands the run back.
+ */
+export function withheldInput(o: PublishBodyInput): PublishBodyInput {
+  const { commandNotRunnable: _why, takenBack: _paths, ticketReview, ready, ...rest } = o;
+  return {
+    ...rest,
+    spec: { ...o.spec, criteria: o.spec.criteria.map((c) => ({ ...c, text: WITHHELD })) },
+    ...(ready === undefined ? {} : { ready: [WITHHELD] }),
+    ...(ticketReview === undefined
+      ? {}
+      : { ticketReview: { ...ticketReview, left: [WITHHELD], why: undefined } }),
+  };
+}
+
 /**
  * The result cell for one criterion.
  *
