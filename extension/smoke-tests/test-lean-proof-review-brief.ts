@@ -5,7 +5,11 @@
  * issue asks for that change, or the check demands behaviour the issue never asked for, the finding is
  * the reviewer's misreading, and a HIGH or CRITICAL one that passes at the base withholds a correct head from landing.
  */
-import { TESTS_NOTE, proofReviewPrompt } from "../src/lean-direct-proof-review-prompt.ts";
+import {
+  ISSUE_AGE_NOTE,
+  TESTS_NOTE,
+  proofReviewPrompt,
+} from "../src/lean-direct-proof-review-prompt.ts";
 
 let exit = 0;
 function assert(cond: boolean, msg: string): void {
@@ -38,6 +42,10 @@ const direct = proofReviewPrompt({
   range: "a..b",
 });
 assert(direct.includes(TESTS_NOTE), "a direct head's reviewer gets the test-editing note");
+assert(
+  direct.includes(ISSUE_AGE_NOTE) && brief.includes(ISSUE_AGE_NOTE),
+  "every reviewer is told that the issue can be older than the base",
+);
 assert(!brief.includes(TESTS_NOTE), "an adopted head's reviewer is not given the direct note");
 
 assert(
