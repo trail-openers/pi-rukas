@@ -100,6 +100,7 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
           baseSha: ctx.run.baseSha,
           deadlineMs: ctx.run.deadlineMs,
           now: ctx.now,
+          signal: ctx.signal,
           notConfigured: isUnprepared(ctx.steps),
           exec: (deps.verifyDeps?.exec ?? deps.exec) as VerifyExec,
           loadConfig: async () => {

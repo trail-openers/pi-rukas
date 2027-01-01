@@ -36,6 +36,8 @@ export interface DirectBaseVerifyContext {
   loadConfig?: (repoRoot: string, baseSha: string) => Promise<{ verify: VerifyTiers }>;
   /** An injected bound for a test; production uses the configured fast-tier bound. */
   timeoutMs?: number;
+  /** The run's kill signal, so an interrupted probe is unreadable rather than green. */
+  signal?: AbortSignal;
 }
 
 type Probe = Awaited<ReturnType<typeof probeTierAtBase>>;
@@ -132,6 +134,7 @@ export async function preDispatchBaseVerify(
   opts: DirectBaseVerifyContext,
 ): Promise<DirectBaseVerifyRecord> {
   const started = opts.now();
+  const aborted = (): boolean => opts.signal?.aborted === true;
   if (process.env.PI_ENSEMBLE_VERIFY === "0")
     return skipped("the verify gate is disabled (PI_ENSEMBLE_VERIFY=0)");
   const baselineProbeSwitch = process.env.PI_ENSEMBLE_DEVELOP_BASELINE_PROBE;
@@ -140,6 +143,7 @@ export async function preDispatchBaseVerify(
       `the develop baseline probe is disabled (PI_ENSEMBLE_DEVELOP_BASELINE_PROBE=${baselineProbeSwitch})`,
     );
   if (opts.notConfigured === true) return skipped("the run is unprepared");
+  if (aborted()) return unreadable("the base probe was aborted", 0, started, opts.now);
 
   let config: { verify: VerifyTiers };
   try {
@@ -190,6 +194,7 @@ export async function preDispatchBaseVerify(
 
   let runs = 0;
   const probe = async (): Promise<Probe> => {
+    if (aborted()) return { status: "unknown", reason: "the base probe was aborted" };
     if (remaining() <= 0)
       return {
         status: "unknown",
@@ -197,7 +202,7 @@ export async function preDispatchBaseVerify(
       };
     runs += 1;
     try {
-      return await probeTierAtBase({
+      const result = await probeTierAtBase({
         repoRoot: opts.repoRoot,
         baseSha: opts.baseSha,
         issue: opts.issue,
@@ -205,7 +210,10 @@ export async function preDispatchBaseVerify(
         timeoutMs: bound(),
         remainingMs: remaining,
         exec: opts.exec,
+        signal: opts.signal,
       });
+      if (aborted()) return { status: "unknown", reason: "the base probe was aborted" };
+      return result;
     } catch (err) {
       return {
         status: "unknown",

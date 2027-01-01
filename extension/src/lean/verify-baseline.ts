@@ -16,6 +16,7 @@
  */
 import { existsSync } from "node:fs";
 import path from "node:path";
+import { execWithSignal } from "../exec-cancel.ts";
 import { callerTierAtBase } from "../lean-caller-verify.ts";
 import { projectCommandEnv } from "../lean-project-env.ts";
 import { runHookProvisioning } from "../lean-project-provision.ts";
@@ -169,9 +170,11 @@ export async function probeTierAtBase(opts: {
   timeoutMs: number;
   /** Time left to the run deadline, read immediately before the project setup hook. */
   remainingMs?: () => number;
+  /** Cancel only the project command; git cleanup must remain able to remove the probe tree. */
+  signal?: AbortSignal;
   exec: VerifyExec;
 }): Promise<BaseProbe & { stream?: string; exitCode?: number }> {
-  const { repoRoot, baseSha, cmd, timeoutMs, exec, remainingMs } = opts;
+  const { repoRoot, baseSha, cmd, timeoutMs, exec, remainingMs, signal } = opts;
   const abs = baselineProbeWorktreePath(repoRoot, opts.issue);
   // The probe's OWN git calls are the driver's, so they keep `verifyHostEnv`'s knob; the
   // project command below runs scrubbed.
@@ -290,8 +293,9 @@ export async function probeTierAtBase(opts: {
     const tierTimeoutMs = viaHook
       ? Math.max(0, Math.min(timeoutMs, Math.floor(remainingMs?.() ?? timeoutMs)))
       : timeoutMs;
+    const commandExec = signal === undefined ? exec : (execWithSignal(exec, signal) as VerifyExec);
     const ran = await withShellTier(cmd, abs, (command) =>
-      tierCode(exec, command, abs, tierTimeoutMs),
+      tierCode(commandExec, command, abs, tierTimeoutMs),
     );
     const verdict: BaseProbe =
       dependencyProblem === undefined
