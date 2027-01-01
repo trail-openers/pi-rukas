@@ -78,6 +78,7 @@ import { pathRefusals, repathRefused } from "./lean-direct-proof-review-repath.t
 import {
   closeScratch,
   dependentRefKeys,
+  fileTransportIsSafe,
   openScratch,
   readChecks,
   refsMoved,
@@ -173,6 +174,7 @@ export async function directProofReview(
       throw new ReviewInfraError(`could not make the proof review's scratch tree at ${head}`, rows);
     checkEnv = proofCheckEnv();
     const env = checkEnv.env;
+    if (await fileTransportIsSafe(deps, repoRoot)) env.GIT_ALLOW_PROTOCOL = "file";
     // After a repair: a fault an earlier review proved is settled by its own check, not by this
     // reviewer not finding it again.
     const held = await stillHeld(deps, ctx.steps, {

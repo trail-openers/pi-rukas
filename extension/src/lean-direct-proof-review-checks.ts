@@ -235,7 +235,7 @@ const CHECK_ENV_ALLOW = [
  * every other variable — model keys, cloud keys, forge tokens, driver knobs — does not exist for it.
  * `HOME` and `TMPDIR` are a throwaway directory, so no credential file under the operator's home is
  * read, and git refuses every transport (`protocol.allow=never`) and every prompt, so a check cannot
- * push even to a path.
+ * push even to a path. A caller that knows no remote of the project is a path lets `file` through.
  */
 export function proofCheckEnv(): { env: NodeJS.ProcessEnv; dispose: () => void } {
   const root = mkdtempSync(path.join(tmpdir(), "lean-proof-env-"));
