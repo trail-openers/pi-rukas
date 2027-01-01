@@ -52,7 +52,10 @@ export async function stillHeld(
       passed++;
     }
     if (passed < PROOF_RUNS)
-      held.push({ finding, verdict: { proven: true, why: `not repaired: ${why}` } });
+      held.push({
+        finding,
+        verdict: { proven: true, unrepaired: true, why: `not repaired: ${why}` },
+      });
   }
   if (rows.length > 0 && !(await layChecks(deps, o.repoRoot, o.scratch, o.head, new Map())))
     throw new ReviewInfraError(`could not reset the scratch tree to ${o.head}`);

@@ -273,6 +273,27 @@ assert(
   "(X8) a proven HIGH blocks when its base run proves nothing",
 );
 
+// With no repair left, a new HIGH blocks only as a regression; what an earlier review held still does.
+const UNREPAIRED: ProofVerdict = { proven: true, unrepaired: true, why: "not repaired" };
+const lastBlocks = (severity: ProofFinding["severity"], verdict: ProofVerdict): number =>
+  blockingOf([judged(severity, verdict)], true).length;
+assert(
+  lastBlocks("HIGH", RED_AT_BASE) === 0 && lastBlocks("HIGH", BASE_UNREAD) === 0,
+  "(LAST) a new HIGH the base does not pass either is listed",
+);
+assert(
+  lastBlocks("HIGH", RED_HEAD_GREEN_BASE) === 1 &&
+    lastBlocks("HIGH", UNREPAIRED) === 1 &&
+    lastBlocks("CRITICAL", RED_AT_BASE) === 1 &&
+    lastBlocks("CRITICAL", BASE_UNREAD) === 1,
+  "(LAST) a regression, an unrepaired finding and every CRITICAL still block",
+);
+assert(
+  lastBlocks("MEDIUM", RED_HEAD_GREEN_BASE) === 0 &&
+    lastBlocks("CRITICAL", { proven: false, why: "" }) === 0,
+  "(LAST) nothing blocks there that did not block before",
+);
+
 cleanupRoots();
 if (failures() > 0) process.exit(1);
 console.log("✓ test-lean-direct-proof-blocking");
