@@ -9,12 +9,14 @@
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { AdversarialLoopParams } from "./adversarial-loop-params.ts";
 import { type ReviewerBoundGraceOpt, reviewerBoundGrace } from "./adversarial-reviewer-grace.ts";
 import { adversarialSkillPath } from "./adversarial-skill-path.ts";
 import { childHandles, registerChildHandle } from "./async-jobs-registry.ts";
 import { setOrchestratorActiveChild } from "./async-jobs.ts";
 import * as dispatchDeck from "./dispatch-deck.ts";
 import { type SteerSource, steerChild } from "./dispatch-steer.ts";
+import type { DirectChildProgress, DirectProgressObserver } from "./lean/direct-progress.ts";
 import type { PiJsonEvent } from "./pi-event-shapes.ts";
 import type { RunningState } from "./progress.ts";
 import { adversarialChildBoundMs, isReviewerRole } from "./review-bounds.ts";
@@ -61,7 +63,39 @@ export type RunPhaseOpts = ReviewerBoundGraceOpt & {
   stallWindowMinutes?: number;
   budgetSignal?: AbortSignal;
   onProgress?: (state: RunningState) => void;
+  progress?: DirectProgressObserver;
 };
+
+/** Build the phase's options beside the phase that consumes them. */
+export function runPhaseOptions(
+  params: AdversarialLoopParams,
+  runId: string,
+  signal: AbortSignal,
+  orchestratorJobId: string,
+): RunPhaseOpts {
+  return {
+    runId,
+    signal,
+    orchestratorJobId,
+    sessionRepoRoot: params.sessionRepoRoot,
+    // An absent optional stays absent rather than becoming `undefined`, so the
+    // phase options are exactly what the caller supplied.
+    ...(params.onSlow ? { onSlow: params.onSlow } : {}),
+    ...(params.pi ? { pi: params.pi } : {}),
+    processGroup: params.processGroup,
+    workCycleTrust: params.workCycleTrust,
+    // #1978 — the caller's budget arms, forwarded verbatim (`budgetSignal` is named apart: the loop's
+    // own `signal` above is a different abort). #2644 — the window beside the bound is that lever.
+    childBoundMs: params.childBoundMs,
+    ...(params.stallWindowMinutes === undefined
+      ? {}
+      : { stallWindowMinutes: params.stallWindowMinutes }),
+    ...(params.signal === undefined ? {} : { budgetSignal: params.signal }),
+    ...reviewerBoundGrace(params.childBoundGraceMs),
+    onProgress: params.onProgress,
+    ...(params.progress === undefined ? {} : { progress: params.progress }),
+  };
+}
 
 /**
  * Run one phase, threading dispatch-deck lifecycle and onProgress so the deck
@@ -143,6 +177,7 @@ export function makeRunPhase(opts: RunPhaseOpts): RunPhase {
     const onLoopAbort = () => kill.abort();
     if (signal.aborted) kill.abort();
     else signal.addEventListener("abort", onLoopAbort, { once: true });
+    let childProgress: DirectChildProgress | undefined;
     try {
       // #1827 — the reviewer child is bounded; the fix pass is not. Before this,
       // neither `childBoundMs` nor `onSteer` reached either inner child, so the
@@ -167,10 +202,11 @@ export function makeRunPhase(opts: RunPhaseOpts): RunPhase {
           killCause: "child-bound",
         };
       }
-      return await spawnSpecialist(
+      childProgress = opts.progress?.start({ role, tag, runId }, kill.signal);
+      const call = spawnSpecialist(
         { role, prompt, cwd },
         {
-          signal: kill.signal,
+          signal: childProgress?.signal ?? kill.signal,
           sessionRepoRoot: opts.sessionRepoRoot,
           processGroup,
           workCycleTrust,
@@ -225,15 +261,20 @@ export function makeRunPhase(opts: RunPhaseOpts): RunPhase {
               }
             : {}),
           onProgress: (state) => {
-            dispatchDeck.updateEntry(deckKey, state);
-            feedSlowProgress(deckKey, state);
-            // #1978 — COMPOSED, not substituted: the deck row and the slow-run
-            // watch read this same feed, so replacing it with the budget's hook
-            // would silently lose both while arming the turns/tokens lever.
-            onBudgetProgress?.(state);
+            try {
+              dispatchDeck.updateEntry(deckKey, state);
+              feedSlowProgress(deckKey, state);
+              // #1978 — COMPOSED, not substituted: the deck row and the slow-run
+              // watch read this same feed, so replacing it with the budget's hook
+              // would silently lose both while arming the turns/tokens lever.
+              onBudgetProgress?.(state);
+            } finally {
+              childProgress?.progress(state);
+            }
           },
           onRawEvent: stopSlow.onRawEvent ?? slowRaw,
           onStdin: (stdin, child) => {
+            childProgress?.spawn(child);
             // Publish this inner spawn as the orchestrator's active child so
             // PM's peek/steer calls against the orchestrator jobId resolve
             // to this stdin. Updated on each round; cleared in the finally.
@@ -249,7 +290,12 @@ export function makeRunPhase(opts: RunPhaseOpts): RunPhase {
           },
         },
       );
+      const stopped = childProgress?.closed?.then(() => {
+        throw new Error("direct child dispatch aborted");
+      });
+      return await (stopped === undefined ? call : Promise.race([call, stopped]));
     } finally {
+      childProgress?.finish();
       signal.removeEventListener("abort", onLoopAbort);
       budgetSignal?.removeEventListener("abort", onBudgetAbort);
       stopSlow.stop();

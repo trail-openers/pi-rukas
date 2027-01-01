@@ -31,6 +31,7 @@ import { type DerivedSpec, assertDerivedSpec } from "./state-derived-spec.ts";
 // what a step may report into it, `state-store.ts` says where it lives.
 import type { Outcome } from "./state-outcome-record.ts";
 export type { Outcome } from "./state-outcome-record.ts";
+import { type RunOwner, runOwnerField, runOwnerProblem } from "./progress-record.ts";
 import { buildOutcome, outcomeProblem, progressProblem } from "./state-outcome.ts";
 // The store is re-exported so every caller of the record keeps one import site;
 // the layout of `.pi/lean-state/` is stated once, in `state-store.ts`.
@@ -148,6 +149,8 @@ export interface LeanRun {
   steps: Step[];
   /** Set once the run is over: the exit code and the reason it ended there. */
   result?: { code: number; reason: string };
+  /** The process holding the run lock; liveness is refreshed when the record is read. */
+  owner?: RunOwner;
   /** The caller's whole-cycle deadline, in epoch ms. `readCycleDeadline`/`resolveCycleDeadline`
    *  accept only an epoch at least `EPOCH_MS_FLOOR`, so a smaller persisted value is read
    *  as NO arm: the run keeps working and the caller's own kill ends it — a loud, bounded
@@ -271,6 +274,8 @@ export function assertRunFile(obj: unknown, file: string): LeanRun {
   if (RETIRED_REVIEW_STATES.includes(r.state as LeanState)) bad(retiredReviewMessage(r.issue));
   if (!isTerminal(r.state as LeanState) && !NON_TERMINAL.includes(r.state as LeanState))
     bad(`unknown state ${JSON.stringify(r.state)}`);
+  const ownerProblem = runOwnerProblem(r.owner);
+  if (ownerProblem !== undefined) bad(ownerProblem);
   if (typeof r.counters !== "object" || r.counters === null || Array.isArray(r.counters))
     bad("counters must be an object");
   const c = r.counters as Record<string, unknown>;
@@ -369,6 +374,7 @@ export function assertRunFile(obj: unknown, file: string): LeanRun {
     },
     steps,
     ...(r.result !== undefined ? { result: assertResult(r.result, bad) } : {}),
+    ...runOwnerField(r.owner),
     ...(r.deadlineMs === undefined ? {} : { deadlineMs: assertDeadline(r.deadlineMs) }),
     ...(r.derivedSpec === undefined ? {} : { derivedSpec: assertDerivedSpec(r.derivedSpec) }),
     ...callerMergeField(r.callerMerge, bad),

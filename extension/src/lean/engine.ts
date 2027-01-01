@@ -32,9 +32,10 @@ import { errorOutcome } from "./error-outcome.ts";
 import { refuseLegacyWorkState } from "./legacy-work-state.ts";
 import { acquireLock } from "./lock.ts";
 import { exitCodeFor, hasTransition } from "./machine.ts";
+import { withCurrentOwner, writeAheadStep } from "./progress-record.ts";
 import { verifiedPosition } from "./resume.ts";
 import type { SeedFields } from "./run-opts.ts";
-import { progressProblem } from "./state-outcome.ts";
+import { createSettlementProgress } from "./settle-progress.ts";
 import {
   type LeanRun,
   type LeanState,
@@ -73,6 +74,11 @@ export interface HandlerCtx {
    * field `OWNER_OF_FIELD` does not give this state. Absent outside the engine.
    */
   noteProgress?: (fields: Partial<Outcome>) => void;
+  /** Internal: invalidate a step's child session when this settlement ends. */
+  registerProgressClose?: (
+    close: () => void | Promise<void>,
+    options?: { drainHandler?: boolean },
+  ) => void;
 }
 
 export type LeanHandler = (ctx: HandlerCtx) => Promise<Outcome>;
@@ -235,19 +241,10 @@ async function settle(
 ): Promise<LeanRun> {
   const handler = opts.handlers[state] as LeanHandler;
   let outcome: Outcome;
-  let current = run;
-  const noteProgress = (fields: Partial<Outcome>): void => {
-    const problem = progressProblem(fields, state);
-    if (problem !== undefined) throw new LeanStateError(`${key}: ${problem}`);
-    current = {
-      ...current,
-      steps: current.steps.map((s) =>
-        s.key === key ? { ...s, progress: { ...s.progress, ...fields } } : s,
-      ),
-    };
-    drive.save(current);
-  };
+  const settlement = createSettlementProgress(run, key, state, now, (saved) => drive.save(saved));
   try {
+    // A pending entry belongs to the process that died before it settled.
+    settlement.closePending();
     const settled = await settleHandler(
       state,
       handler,
@@ -260,15 +257,20 @@ async function settle(
         stepKey: key,
         now,
         signal: opts.signal,
-        noteProgress,
+        noteProgress: settlement.noteProgress,
+        registerProgressClose: settlement.registerProgressClose,
       },
       opts.signal,
       opts.stepKillGraceMs,
+      state === "direct" ? settlement.drainCut : undefined,
     );
+    // Invalidate late callbacks and end any child still owned by a cut handler before stamping.
+    await settlement.close();
     if (settled === "cut") {
       // The step never answered. Save the log as it stands — the open entry is what makes a
       // resume re-run this one step and nothing else — and stop the run the way the boundary
       // would have, so a kill cannot leave a run registered as running behind a wedged child.
+      const current = settlement.current;
       drive.save(current);
       return await stopAtBoundary({
         end: (r, reason) => endRun(drive, r, "handed-back", reason),
@@ -282,9 +284,11 @@ async function settle(
     }
     outcome = settled;
   } catch (err) {
+    await settlement.close();
     outcome = errorOutcome(state, err);
   }
   // What the step saved before it decided rides its outcome on every arm, a throw included.
+  const current = settlement.current;
   const progress = current.steps.find((s) => s.key === key)?.progress;
   const logged = withOutcome(current, key, { ...progress, ...outcome }, now());
   // `ready`'s verdict also has to land on the RUN, not only its step record:
@@ -385,6 +389,10 @@ async function runLeanInner(opts: RunLeanOpts): Promise<RunLeanResult> {
         // Otherwise a record could assert its own merge by writing the step that says so.
         return ended(drive, run, "handed-back", landRefusal(run));
     }
+    if (run.result === undefined) {
+      run = withCurrentOwner(run);
+      drive.save(run);
+    }
     return await driveLoop(drive, opts, run, now, maxSteps);
   } finally {
     release();
@@ -480,7 +488,7 @@ async function startStep(
   const key = stepKey(opts.issue, state, nextAttempt(run, state));
   // Write-ahead BEFORE the handler runs: a process that dies here leaves a step with no outcome,
   // which is the "re-run this one" signal.
-  const started = { ...run, steps: [...run.steps, { key, state, startedAt: now() }] };
+  const started = writeAheadStep(run, key, state, now());
   drive.save(started);
   // A line at each boundary: a step can sit inside one model call for twenty minutes. Stderr,
   // because stdout is the JSON stream in `-p` mode.

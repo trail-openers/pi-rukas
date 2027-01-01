@@ -5,6 +5,7 @@ import { TICKET_REVIEW_ROW_MAX } from "./lean-direct-fields.ts";
 import { closeScratch, openScratch } from "./lean-direct-proof-review-tree.ts";
 import type { BuildExec } from "./lean/build-types.ts";
 import { leanChildOpts } from "./lean/child-opts.ts";
+import type { DirectProgressObserver } from "./lean/direct-progress.ts";
 import type { DispatchUsageRow } from "./lean/step-budget.ts";
 import { dispatchUsageRow } from "./lean/step-budget.ts";
 import { fenceText } from "./lean/text-fence.ts";
@@ -28,6 +29,8 @@ export interface TicketReviewRequest {
   childBoundMs?: number;
   /** The run's kill signal; no reviewer or retry may start after it aborts. */
   signal?: AbortSignal;
+  /** Durable child progress for this direct step's reviewer spawns. */
+  progress?: DirectProgressObserver;
 }
 
 export interface TicketReviewRoundResult {
@@ -148,6 +151,7 @@ async function adversarialReviewer(
           context: o.context,
           processGroup: true,
           workCycleTrust: leanChildOpts(o.headless).workCycleTrust,
+          ...(o.progress === undefined ? {} : { progress: o.progress }),
           ...(childBoundMs === undefined ? {} : { childBoundMs }),
         },
         o.signal ?? new AbortController().signal,
@@ -209,6 +213,7 @@ async function lensReviewer(
         context: o.context,
         processGroup: true,
         workCycleTrust: leanChildOpts(o.headless).workCycleTrust,
+        ...(o.progress === undefined ? {} : { progress: o.progress }),
         ...(childBoundMs === undefined ? {} : { childBoundMs }),
         ...(o.signal === undefined ? {} : { signal: o.signal }),
         identityHead: o.head,

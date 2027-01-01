@@ -670,6 +670,12 @@ That number separates two failures a bare cause could not:
 
 The 30-minute model-silence budget (and the 60-minute tool-inactivity bound) are deliberately sized for the silence shape each owns: model turns at the model-silence budget, long tool executions at the tool-inactivity bound. Raising a wall-clock number to cover a cause you have not identified is exactly the mistake the six per-role timers were deleted for — each was raised twice, and each time the finding was that the number was too small for a *healthy* child.
 
+### A lean direct step looks stalled while its developers work
+
+**Symptom.** The lean job row has no new turns while a direct step is still running, and the state file has only its step-start row.
+
+**Cause and fix.** The dispatch deck is not the durable run record. Read `/work-status <issue>` (or `.pi/lean-state/<issue>.json`) instead: an open direct step's `progress.child` names the current role, start and last-progress times, dispatch attempt and liveness; `progress.noChildSince` gives the duration with no live child. The top-level `owner` names the process holding the run and its read-time liveness. These fields are read from the record even when quiet status suppresses the deck.
+
 ### Reading a handoff
 
 Every handoff carries three things it previously withheld.

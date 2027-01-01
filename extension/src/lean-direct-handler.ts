@@ -38,6 +38,7 @@ import type { BuildExec } from "./lean/build-types.ts";
 import { leanChildOpts } from "./lean/child-opts.ts";
 import { loadWorkConfig, protectedPathsOf } from "./lean/config.ts";
 import type { Budget } from "./lean/config.ts";
+import { createDirectProgress } from "./lean/direct-progress.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
 import { fetchIssueBody } from "./lean/io.ts";
 import { closeVisit, openVisit, restoreWork, saveInterrupted } from "./lean/keep-work.ts";
@@ -66,6 +67,24 @@ const MINUTE_MS = 60_000;
  * from. A tree that is simply MISSING is created, not a fault.
  */
 export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Promise<Outcome> {
+  const progress = createDirectProgress(ctx);
+  const review = deps.review;
+  const reviewWithProgress =
+    review === undefined
+      ? undefined
+      : (request: Parameters<NonNullable<typeof review>>[0]) => review({ ...request, progress });
+  try {
+    return await directOutcomeInner(ctx, {
+      ...deps,
+      dispatch: progress.wrap(deps.dispatch),
+      ...(reviewWithProgress === undefined ? {} : { review: reviewWithProgress }),
+    });
+  } finally {
+    await progress.close();
+  }
+}
+
+async function directOutcomeInner(ctx: HandlerCtx, deps: DirectStepDeps): Promise<Outcome> {
   const { repoRoot, issue } = ctx;
   const killed = (): boolean => directKilled(ctx.signal);
   const killedOutcome = (): Outcome => ({ kind: "fell-through", reason: DIRECT_FELL_KILLED });
@@ -259,6 +278,7 @@ export function directDeps(headless: boolean, repoRoot: string, ctx: HandlerCtx)
         childBoundGraceMs: o.childBoundGraceMs,
         signal: o.signal,
         onProgress: o.onProgress,
+        onStdin: o.onStdin,
         budgetTurns: o.budgetTurns,
         ...(o.stall === undefined ? {} : { stall: o.stall }),
         // The budget's kill goes through `killProcessTree`, which only reaches the child's tool

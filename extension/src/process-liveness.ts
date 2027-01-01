@@ -49,6 +49,24 @@ export function processAlive(pid: number): boolean {
   }
 }
 
+/** A zombie is not a live child for the run record, even though `kill(pid, 0)` reaches it. */
+export function processAliveAndNotZombie(pid: number): boolean {
+  if (!processAlive(pid)) return false;
+  if (process.platform !== "linux") return true;
+  try {
+    const raw = fs.readFileSync(`/proc/${String(pid)}/stat`, "utf8");
+    const close = raw.lastIndexOf(")");
+    if (close < 0) return false;
+    const state = raw
+      .slice(close + 1)
+      .trim()
+      .split(/\s+/)[0];
+    return state !== "Z";
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Field 22 of `/proc/<pid>/stat` — starttime, clock ticks since the boot that
  * started the process — as text. Read AFTER the last `)`, because field 2 is a

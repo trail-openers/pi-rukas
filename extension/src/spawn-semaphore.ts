@@ -78,7 +78,8 @@ export function lensWaitTraceMessage(queued: number): string {
  * otherwise a run of failures would ratchet the effective cap to zero and
  * wedge every subsequent dispatch.
  */
-export async function withSpawnSlot<T>(fn: () => Promise<T>): Promise<T> {
+export async function withSpawnSlot<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (signal?.aborted) throw new Error("spawn slot wait aborted");
   const cap = spawnCap();
   if (cap === 0) return fn();
   if (active >= cap) {
@@ -90,8 +91,23 @@ export async function withSpawnSlot<T>(fn: () => Promise<T>): Promise<T> {
       // lens-per-contamination slowness. Trace it.
       trace(lensWaitTraceMessage(waiting.length));
     }
-    await new Promise<void>((resolve) => waiting.push(resolve));
+    await new Promise<void>((resolve, reject) => {
+      const waiter = (): void => {
+        signal?.removeEventListener("abort", onAbort);
+        resolve();
+      };
+      const onAbort = (): void => {
+        const index = waiting.indexOf(waiter);
+        if (index >= 0) waiting.splice(index, 1);
+        signal?.removeEventListener("abort", onAbort);
+        reject(new Error("spawn slot wait aborted"));
+      };
+      waiting.push(waiter);
+      signal?.addEventListener("abort", onAbort, { once: true });
+      if (signal?.aborted) onAbort();
+    });
   }
+  if (signal?.aborted) throw new Error("spawn slot wait aborted");
   active += 1;
   try {
     return await fn();
