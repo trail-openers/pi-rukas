@@ -35,7 +35,7 @@ import {
   reviewer,
 } from "./lib/lean-direct-proof-fixture.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
-import { cleanupRoots, depsWith, git, makeRepo } from "./lib/lean-review-fixtures.ts";
+import { USAGE, cleanupRoots, depsWith, git, makeRepo } from "./lib/lean-review-fixtures.ts";
 
 const { assert, failures } = makeAssert();
 const deps = { fetchIssueBody: async () => ISSUE };
@@ -166,6 +166,30 @@ const again = (check: string, checkText: string) =>
     said.includes("findings=1 proven=1") && said.includes("fault of proof-checks/a.sh"),
     `(R) a fault of the first review still holds at the third (${said})`,
   );
+}
+
+// (S) a reviewer whose model gave no token before the silence bound ended it is sent once more; one that
+// had answered is not, and a second silence is an incomplete review.
+{
+  const silent = (output: number) =>
+    reviewer({}, "[pi-rukas] killed after 1800000ms inactivity", {
+      ok: false,
+      killCause: "inactivity",
+      usage: { ...USAGE, output, toolCalls: 0 },
+    });
+  const done = reviewer({}, "REVIEW: DONE");
+  for (const [name, seats, sent, kind] of [
+    ["silent, then done", [silent(0), done], 2, "done"],
+    ["silent twice", [silent(0), silent(0), done], 2, "error"],
+    ["silent after an answer", [silent(7), done], 1, "error"],
+  ] as const) {
+    let n = 0;
+    const r = await direct(async (spec) => seats[n++]?.(spec) as never, deps);
+    assert(
+      n === sent && r.outcome?.kind === kind && r.outcome.dispatches?.length === sent,
+      `(S) ${name}: ${String(sent)} sent, ${kind} (${String(n)}, ${r.outcome?.reason ?? r.threw ?? ""})`,
+    );
+  }
 }
 
 // (R) a link the repaired head holds at the check's path is replaced, never written through.
