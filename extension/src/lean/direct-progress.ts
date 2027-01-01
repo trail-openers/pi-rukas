@@ -5,6 +5,7 @@ import { selfIdentity, startTimeOfPid } from "../process-liveness.ts";
 import type { RunningState } from "../progress.ts";
 import { isGroupChild, killProcessTree, reapProcessGroup } from "../spawn-kill.ts";
 import { spawnSpecialist } from "../spawn.ts";
+import { traceWarn } from "../trace.ts";
 import type { DispatchResult, DispatchSpec } from "../types.ts";
 import type { BuildDispatch } from "./build-types.ts";
 import type { HandlerCtx } from "./engine.ts";
@@ -203,7 +204,12 @@ export function createDirectProgress(ctx: HandlerCtx): DirectProgressSession {
       entry.done = true;
       entry.cleanup();
       entry.child = { ...entry.child, alive: false };
-      publishState(finishedAt ?? ctx.now());
+      try {
+        publishState(finishedAt ?? ctx.now());
+      } catch (err) {
+        // The dispatch already has its outcome; a cleanup write must not replace it.
+        traceWarn(`direct child progress cleanup: ${String(err)}`);
+      }
     };
 
     return {

@@ -160,6 +160,41 @@ await withCap("1", async () => {
   assert(spawnSlotStats().queued === 0, "the aborted waiter leaves the FIFO queue");
 });
 
+await withCap("1", async () => {
+  const controller = new AbortController();
+  const nextController = new AbortController();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const first = withSpawnSlot(() => gate);
+  await Promise.resolve();
+  const aborted = withSpawnSlot(async () => undefined, controller.signal);
+  let nextRan = false;
+  const next = withSpawnSlot(async () => {
+    nextRan = true;
+  }, nextController.signal);
+  release();
+  // Abort after the first task releases the slot, but before the woken waiter resumes.
+  queueMicrotask(() => controller.abort());
+  const reason = await aborted.then(
+    () => "resolved",
+    (err: unknown) => (err as Error).message,
+  );
+  await first;
+  const outcome = await Promise.race([
+    next.then(
+      () => "ran",
+      () => "rejected",
+    ),
+    new Promise<string>((resolve) => setTimeout(() => resolve("timeout"), 50)),
+  ]);
+  nextController.abort();
+  await next.catch(() => undefined);
+  assert(reason === "spawn slot wait aborted", "the woken waiter observes its abort");
+  assert(outcome === "ran" && nextRan, "an aborted wake-up hands the slot to the next waiter");
+});
+
 // --------------------------------------------------------------- disabled
 
 await withCap("0", async () => {

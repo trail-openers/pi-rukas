@@ -49,21 +49,25 @@ export function processAlive(pid: number): boolean {
   }
 }
 
-/** A zombie is not a live child for the run record, even though `kill(pid, 0)` reaches it. */
-export function processAliveAndNotZombie(pid: number): boolean {
+/**
+ * A zombie is not a live child for the run record, even though `kill(pid, 0)` reaches it.
+ * `undefined` means procfs could not answer; it is not evidence of death.
+ */
+export function processAliveAndNotZombie(pid: number): boolean | undefined {
   if (!processAlive(pid)) return false;
   if (process.platform !== "linux") return true;
   try {
     const raw = fs.readFileSync(`/proc/${String(pid)}/stat`, "utf8");
     const close = raw.lastIndexOf(")");
-    if (close < 0) return false;
+    if (close < 0) return undefined;
     const state = raw
       .slice(close + 1)
       .trim()
       .split(/\s+/)[0];
+    if (state === undefined || state === "") return undefined;
     return state !== "Z";
   } catch {
-    return false;
+    return undefined;
   }
 }
 
@@ -242,5 +246,8 @@ export function judgeOwner(
   // the recorded start time against `/proc/<pid>/stat` is exactly what D2
   // asks for, and skipping it here would make every pid-reuse case alive.
   if (holder.startTime === NO_ID_FIELD || self.startTime === NO_ID_FIELD) return "alive";
-  return startTimeOf(holder.pid) === holder.startTime ? "alive" : "dead";
+  const observed = startTimeOf(holder.pid);
+  // An unreadable start time cannot prove pid reuse; leave the holder unknown.
+  if (observed === NO_ID_FIELD) return "foreign";
+  return observed === holder.startTime ? "alive" : "dead";
 }

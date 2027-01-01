@@ -107,17 +107,24 @@ export async function withSpawnSlot<T>(fn: () => Promise<T>, signal?: AbortSigna
       if (signal?.aborted) onAbort();
     });
   }
-  if (signal?.aborted) throw new Error("spawn slot wait aborted");
-  active += 1;
-  try {
-    return await fn();
-  } finally {
+  const release = (): void => {
     active -= 1;
     // FIFO: shift, never pop. Order matters because the queue holds whole
     // pipeline steps — LIFO would let a late arrival overtake a developer
     // that the rest of its cycle is blocked on.
     const nextUp = waiting.shift();
     if (nextUp) nextUp();
+  };
+  active += 1;
+  if (signal?.aborted) {
+    // The waiter was already handed this slot; pass it on before rejecting.
+    release();
+    throw new Error("spawn slot wait aborted");
+  }
+  try {
+    return await fn();
+  } finally {
+    release();
   }
 }
 

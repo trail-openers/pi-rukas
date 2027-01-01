@@ -221,15 +221,18 @@ async function settle(
   const stepProgress = createSettlementProgress(run, key, state, now, (saved) => drive.save(saved));
   try {
     stepProgress.closePending();
+    // closePending replaces the immutable current record. The handler must see that record,
+    // not the pre-settlement snapshot, or a resumed dead child can be published as live again.
+    const handlerRun = stepProgress.current;
     const settled = await settleHandler(
       state,
       handler,
       {
         repoRoot: opts.repoRoot,
         issue: opts.issue,
-        // The handler sees the caller's copy: what a handler reads is "the log before this visit".
-        run,
-        steps: run.steps,
+        // The handler sees the log as it stands when this visit starts, including liveness cleanup.
+        run: handlerRun,
+        steps: handlerRun.steps,
         stepKey: key,
         now,
         signal: opts.signal,

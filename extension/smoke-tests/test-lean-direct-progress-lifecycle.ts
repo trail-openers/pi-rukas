@@ -4,8 +4,10 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { createDirectProgress } from "../src/lean/direct-progress.ts";
 import { runLean } from "../src/lean/engine.ts";
-import { leanStateFile } from "../src/lean/state.ts";
+import { emptyRunningState } from "../src/progress.ts";
+import { createRun, leanStateFile, saveRun } from "../src/lean/state.ts";
 
 let exit = 0;
 function check(condition: boolean, message: string): void {
@@ -148,6 +150,63 @@ const seed = {
       },
     });
     check(result.state === "handed-back", "a cleanup failure becomes a step error, not a thrown run");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+{
+  const dir = mkdtempSync(path.join(tmpdir(), "lean-progress-resume-"));
+  try {
+    const run = createRun({
+      issue: 1,
+      version: "test",
+      models: {},
+      baseSha: "0".repeat(40),
+      branch: "feature/issue-1",
+    });
+    run.state = "direct";
+    run.counters = { buildAttempts: 1, reviewDone: false, draft: false };
+    run.steps = [
+      { key: "1:ready:0", state: "ready", startedAt: 1, outcome: { kind: "ok" } },
+      {
+        key: "1:direct:0",
+        state: "direct",
+        startedAt: 2,
+        progress: {
+          child: {
+            role: "developer",
+            startedAt: 2,
+            lastActivityAt: 3,
+            attempt: 1,
+            alive: true,
+          },
+        },
+      },
+    ];
+    saveRun(dir, run);
+    let observed: Record<string, unknown> | undefined;
+    const result = await runLean({
+      repoRoot: dir,
+      issue: 1,
+      now: () => 4,
+      handlers: {
+        direct: async (ctx) => {
+          const progress = createDirectProgress(ctx);
+          const child = progress.start({ role: "developer" });
+          child.progress(emptyRunningState("developer"));
+          const record = JSON.parse(readFileSync(leanStateFile(dir, 1), "utf8")) as {
+            steps?: Array<{ key?: string; progress?: Record<string, unknown> }>;
+          };
+          observed = record.steps?.find((step) => step.key === "1:direct:0")?.progress;
+          return { kind: "fell-through", reason: "resume test" };
+        },
+      },
+    });
+    const child = observed?.child as { attempt?: number; alive?: boolean } | undefined;
+    check(result.state === "handed-back", "the resumed direct step settles");
+    check(child?.attempt === 2 && child.alive === true, "the resumed dispatch is live");
+    check(observed?.liveChild === undefined, "settlement does not resurrect the prior dead child");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

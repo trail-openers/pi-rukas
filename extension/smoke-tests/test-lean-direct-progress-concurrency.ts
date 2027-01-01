@@ -126,4 +126,53 @@ check(
   await resumed.close();
 }
 
+{
+  const root = new Error("root dispatch failure");
+  let writes = 0;
+  const cleanupCtx = {
+    run: { steps: [] },
+    stepKey: "1:direct:0",
+    now: () => ++clock,
+    noteProgress: () => {
+      writes += 1;
+      if (writes === 3) throw new Error("cleanup failed");
+    },
+  } as unknown as HandlerCtx;
+  const session = createDirectProgress(cleanupCtx);
+  const wrapped = session.wrap(async (_spec, options) => {
+    options.onProgress?.({ ...emptyRunningState("developer"), done: false });
+    throw root;
+  });
+  const caught = await wrapped({ role: "developer" }, {}).then(
+    () => undefined,
+    (err: unknown) => err,
+  );
+  check(caught === root, "cleanup cannot replace the dispatch failure");
+  await session.close().catch(() => undefined);
+}
+
+{
+  let writes = 0;
+  const cleanupCtx = {
+    run: { steps: [] },
+    stepKey: "1:direct:0",
+    now: () => ++clock,
+    noteProgress: () => {
+      writes += 1;
+      if (writes === 3) throw new Error("cleanup failed");
+    },
+  } as unknown as HandlerCtx;
+  const session = createDirectProgress(cleanupCtx);
+  const wrapped = session.wrap(async (_spec, options) => {
+    options.onProgress?.({ ...emptyRunningState("developer"), done: false });
+    return result;
+  });
+  const returned = await wrapped({ role: "developer" }, {}).then(
+    (value) => value,
+    (err: unknown) => err,
+  );
+  check(returned === result, "cleanup cannot replace a successful dispatch result");
+  await session.close().catch(() => undefined);
+}
+
 process.exit(exit);

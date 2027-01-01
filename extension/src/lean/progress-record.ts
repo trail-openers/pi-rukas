@@ -193,13 +193,16 @@ function refreshChildFields(fields: ChildFields): ChildFields {
   const verdict = judgeOwner(identity, self);
   if (verdict === "foreign")
     return withoutChildlessTime({ ...fields, child: { ...child, alive: undefined } });
-  if (verdict === "dead" || !processAliveAndNotZombie(child.pid)) {
+  const alive = verdict === "dead" ? false : processAliveAndNotZombie(child.pid);
+  if (alive === false) {
     return {
       ...fields,
       child: { ...child, alive: false },
       noChildSince: fields.noChildSince ?? child.lastActivityAt,
     };
   }
+  if (alive === undefined)
+    return withoutChildlessTime({ ...fields, child: { ...child, alive: undefined } });
   return withoutChildlessTime({ ...fields, child: { ...child, alive: true } });
 }
 
@@ -445,7 +448,9 @@ export function refreshRunRecord(run: LeanRun): LeanRun {
     const alive =
       verdict === "foreign"
         ? undefined
-        : verdict === "alive" && processAliveAndNotZombie(owner.pid);
+        : verdict === "dead"
+          ? false
+          : processAliveAndNotZombie(owner.pid);
     owner = {
       host: owner.host,
       pidns: owner.pidns,

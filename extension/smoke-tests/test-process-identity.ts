@@ -68,6 +68,10 @@ const startsWith = (value: string) => (_pid: number) => value;
       "same host + same pidns + a live pid whose START TIME DIFFERS is dead (a recycled pid)",
     );
     assert(
+      judgeOwner(id({ pid: livePid }), SELF, startsWith(NO_ID_FIELD)) === "foreign",
+      "an unreadable start time is unknown, never proof that a live pid was recycled",
+    );
+    assert(
       judgeOwner(id({ pid: livePid, startTime: NO_ID_FIELD }), SELF, () => {
         throw new Error("an unreadable start time must not be read from /proc");
       }) === "alive",
