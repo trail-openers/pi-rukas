@@ -87,19 +87,26 @@ function canonicalArgs(args: unknown): unknown {
     return args;
   }
   if (args === null || typeof args !== "object") return args;
-  const seen = new WeakSet<object>();
-  try {
-    const canonical = JSON.stringify(args, (_key, value) => {
-      if (value === null || typeof value !== "object") return value;
-      if (seen.has(value)) return "[Circular]";
-      seen.add(value);
-      if (Array.isArray(value)) return value;
+  const ancestors = new WeakSet<object>();
+  const canonicalize = (value: unknown): unknown => {
+    if (value === null || typeof value !== "object") return value;
+    if (ancestors.has(value)) return "[Circular]";
+    ancestors.add(value);
+    try {
+      if (Array.isArray(value)) return value.map(canonicalize);
       return Object.fromEntries(
         Object.keys(value)
           .sort()
-          .map((key) => [key, (value as Record<string, unknown>)[key]]),
+          .map((key) => [key, canonicalize((value as Record<string, unknown>)[key])]),
       );
-    });
+    } finally {
+      // Only the current recursion stack is circular; a later sibling may
+      // legitimately reference the same object again.
+      ancestors.delete(value);
+    }
+  };
+  try {
+    const canonical = JSON.stringify(canonicalize(args));
     return typeof canonical === "string" ? canonical : args;
   } catch {
     return args;

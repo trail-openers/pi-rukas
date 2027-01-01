@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 /** Regression coverage for the refusal-loop review round. */
 
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -42,6 +42,11 @@ function eq(actual: unknown, expected: unknown, message: string): void {
 }
 
 const tmp = mkdtempSync(path.join(os.tmpdir(), "refusal-loop-review-"));
+const scenarioTmp = (name: string): string => {
+  const dir = path.join(tmp, name);
+  mkdirSync(dir, { recursive: true });
+  return dir;
+};
 const command = "gh pr merge 5 --squash";
 const evidence = {
   tool: "bash",
@@ -181,14 +186,15 @@ try {
   // must not fragment when different extensions refuse different calls.
   await withEnv(
     {
-      PI_ENSEMBLE_CHILD_TMP: tmp,
+      PI_ENSEMBLE_CHILD_TMP: scenarioTmp("apis"),
+      PI_ENSEMBLE_REFUSAL_LOOP_TMP: scenarioTmp("apis"),
       PI_ENSEMBLE_ROLE: "ops",
       PI_ENSEMBLE_REFUSAL_LOOP: undefined,
       PI_ENSEMBLE_DISPATCH_CAPS: undefined,
       PI_ENSEMBLE_LOOP_DETECTOR: undefined,
     },
     async () => {
-      const log = refusalLoopLogPath(tmp, process.pid)!;
+      const log = refusalLoopLogPath(process.env.PI_ENSEMBLE_CHILD_TMP!, process.pid)!;
       rmSync(log, { force: true });
       let call = 0;
       const first = makeFakePi();
@@ -309,13 +315,14 @@ try {
   // must survive asynchronous handlers; each physical call gets a fresh object.
   await withEnv(
     {
-      PI_ENSEMBLE_CHILD_TMP: tmp,
+      PI_ENSEMBLE_CHILD_TMP: scenarioTmp("id-less"),
+      PI_ENSEMBLE_REFUSAL_LOOP_TMP: scenarioTmp("id-less"),
       PI_ENSEMBLE_ROLE: "ops",
       PI_ENSEMBLE_REFUSAL_LOOP: undefined,
       PI_ENSEMBLE_DISPATCH_CAPS: undefined,
     },
     async () => {
-      const log = refusalLoopLogPath(tmp, process.pid)!;
+      const log = refusalLoopLogPath(process.env.PI_ENSEMBLE_CHILD_TMP!, process.pid)!;
       rmSync(log, { force: true });
       const fake = makeFakePi();
       const guarded = wrapGuardRefusals(fake as unknown as ExtensionAPI);
@@ -338,13 +345,14 @@ try {
   // event lease deduplicates hooks, not the lifetime of the ID.
   await withEnv(
     {
-      PI_ENSEMBLE_CHILD_TMP: tmp,
+      PI_ENSEMBLE_CHILD_TMP: scenarioTmp("reused"),
+      PI_ENSEMBLE_REFUSAL_LOOP_TMP: scenarioTmp("reused"),
       PI_ENSEMBLE_ROLE: "ops",
       PI_ENSEMBLE_REFUSAL_LOOP: undefined,
       PI_ENSEMBLE_DISPATCH_CAPS: undefined,
     },
     async () => {
-      const log = refusalLoopLogPath(tmp, process.pid)!;
+      const log = refusalLoopLogPath(process.env.PI_ENSEMBLE_CHILD_TMP!, process.pid)!;
       rmSync(log, { force: true });
       const fake = makeFakePi();
       const guarded = wrapGuardRefusals(fake as unknown as ExtensionAPI);

@@ -15,6 +15,7 @@ try {
   await withEnv(
     {
       PI_ENSEMBLE_CHILD_TMP: tmp,
+      PI_ENSEMBLE_REFUSAL_LOOP_TMP: tmp,
       PI_ENSEMBLE_ROLE: "developer",
       PI_ENSEMBLE_DISPATCH_CAPS: "1",
       PI_ENSEMBLE_LOOP_DETECTOR: "1",

@@ -1,6 +1,5 @@
 /** refusal-loop-guard — observe guard-layer tool_call refusals inside a child. */
 
-import { existsSync } from "node:fs";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { createRefusalLoopDetector, refusalLoopEnabled } from "./refusal-loop-detector.ts";
 import {
@@ -20,7 +19,6 @@ interface RefusalState {
   detector: ReturnType<typeof createRefusalLoopDetector>;
   logPaths: string[];
   sessionKey: string;
-  wrotePath?: string;
 }
 
 interface EventLease {
@@ -39,7 +37,6 @@ const states = new Map<string, RefusalState>();
 const refusedEvents = new WeakMap<object, EventLease>();
 const originalEvents = new WeakMap<object, OriginalEvent>();
 const wrappers = new WeakMap<object, ExtensionAPI>();
-let generation = 0;
 
 function stateFor(): RefusalState {
   const fallbackRoot = refusalLoopTmpRoot();
@@ -50,15 +47,11 @@ function stateFor(): RefusalState {
   );
   const baseKey = logPaths.length > 0 ? logPaths.join("\n") : `pid:${String(process.pid)}`;
   const existing = states.get(baseKey);
-  if (existing && !(existing.wrotePath && !existsSync(existing.wrotePath))) return existing;
-  if (existing) {
-    states.delete(baseKey);
-    generation += 1;
-  }
+  if (existing) return existing;
   const state: RefusalState = {
     detector: createRefusalLoopDetector(),
     logPaths,
-    sessionKey: `${baseKey}#${generation}`,
+    sessionKey: baseKey,
   };
   states.set(baseKey, state);
   return state;
@@ -126,11 +119,10 @@ export function recordGuardRefusal(_pi: ExtensionAPI, event: unknown, result: un
     };
     const [primary, fallback] = state.logPaths;
     if (!primary) return;
-    if (appendRefusalLoopEntry(primary, entry)) {
-      state.wrotePath = primary;
-    } else if (fallback && appendRefusalLoopEntry(fallback, entry)) {
-      state.wrotePath = fallback;
-    }
+    // Both paths are best-effort copies. In particular, deleting the primary
+    // log must not erase evidence the parent has not polled yet.
+    appendRefusalLoopEntry(primary, entry);
+    if (fallback && fallback !== primary) appendRefusalLoopEntry(fallback, entry);
   } catch (err) {
     // The counter is observational: a malformed call or log fault must never
     // turn an allowed call into a refusal or break the guard's verdict.

@@ -40,8 +40,8 @@ export async function runOneShotChildWithRefusalLoop(
   });
   try {
     const run = await runOneShotChild(child, prompt, settle);
-    // The child may have written its final refusal and exited before the
-    // monitor's first interval. Drain once more so that evidence is not lost.
+    // Give a still-live child one final poll. An exited child keeps its own
+    // result rather than being retroactively marked cap-killed.
     monitor.pollFinal();
     const evidence = monitor.evidence();
     return {

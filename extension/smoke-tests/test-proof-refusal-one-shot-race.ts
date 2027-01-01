@@ -24,8 +24,8 @@ try {
         prompt: "answer",
       });
       assert(
-        result.ok === false && result.reason === "refusal-loop",
-        `five refusals were lost when the one-shot child exited: ${JSON.stringify(result)}`,
+        result.ok === true && result.text.includes("VERDICT: APPROVED"),
+        `a valid answer was replaced by a cap kill after the child exited: ${JSON.stringify(result)}`,
       );
     },
   );

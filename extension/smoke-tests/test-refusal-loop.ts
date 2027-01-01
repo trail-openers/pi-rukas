@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 /** Refused-call repetition: child-side counting, parent-side stop, and report. */
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -48,7 +48,11 @@ function eq(actual: unknown, expected: unknown, message: string): void {
 
 const tmp = mkdtempSync(path.join(os.tmpdir(), "refusal-loop-test-"));
 const command = "gh pr merge 5 --squash";
-const log = refusalLoopLogPath(tmp, process.pid)!;
+const scenarioTmp = (name: string): string => {
+  const dir = path.join(tmp, name);
+  mkdirSync(dir, { recursive: true });
+  return dir;
+};
 
 try {
   // Counts are per fingerprint for the child's whole life, not a streak.
@@ -110,13 +114,15 @@ try {
   // Allowed and ordinary error results never enter the child-side refusal feed.
   await withEnv(
     {
-      PI_ENSEMBLE_CHILD_TMP: tmp,
+      PI_ENSEMBLE_CHILD_TMP: scenarioTmp("allowed"),
+      PI_ENSEMBLE_REFUSAL_LOOP_TMP: scenarioTmp("allowed"),
       PI_ENSEMBLE_ROLE: "ops",
       PI_ENSEMBLE_REFUSAL_LOOP: undefined,
       PI_ENSEMBLE_DISPATCH_CAPS: undefined,
       PI_ENSEMBLE_LOOP_DETECTOR: undefined,
     },
     async () => {
+      const log = refusalLoopLogPath(process.env.PI_ENSEMBLE_CHILD_TMP!, process.pid)!;
       rmSync(log, { force: true });
       const fake = makeFakePi();
       const guarded = wrapGuardRefusals(fake as unknown as ExtensionAPI);
@@ -142,7 +148,8 @@ try {
   // The real trust-mode companion shares one counter across its guard hooks.
   await withEnv(
     {
-      PI_ENSEMBLE_CHILD_TMP: tmp,
+      PI_ENSEMBLE_CHILD_TMP: scenarioTmp("guards"),
+      PI_ENSEMBLE_REFUSAL_LOOP_TMP: scenarioTmp("guards"),
       PI_ENSEMBLE_ROLE: "ops",
       PI_ENSEMBLE_SUBAGENT_MODE: undefined,
       PI_ENSEMBLE_WRITE_ROOT: undefined,
@@ -157,6 +164,7 @@ try {
       PI_ENSEMBLE_LOOP_DETECTOR: undefined,
     },
     async () => {
+      let log = refusalLoopLogPath(process.env.PI_ENSEMBLE_CHILD_TMP!, process.pid)!;
       rmSync(log, { force: true });
       const fake = makeFakePi();
       childGuards(fake as unknown as ExtensionAPI);
@@ -164,6 +172,9 @@ try {
       eq(readRefusalLoopEntries(log).length, REFUSAL_LOOP_KILL_AT, "guard hooks do not multiply a refusal");
       eq(readRefusalLoopEntries(log).at(-1)?.count, REFUSAL_LOOP_KILL_AT, "the shared count reaches N once");
 
+      process.env.PI_ENSEMBLE_CHILD_TMP = scenarioTmp("fail-closed");
+      process.env.PI_ENSEMBLE_REFUSAL_LOOP_TMP = process.env.PI_ENSEMBLE_CHILD_TMP;
+      log = refusalLoopLogPath(process.env.PI_ENSEMBLE_CHILD_TMP, process.pid)!;
       rmSync(log, { force: true });
       const throwing = makeFakePi();
       failClosedPi(throwing as unknown as ExtensionAPI).on("tool_call", async () => {
@@ -177,7 +188,8 @@ try {
   // Strict permission denials use the same child-side counter.
   await withEnv(
     {
-      PI_ENSEMBLE_CHILD_TMP: tmp,
+      PI_ENSEMBLE_CHILD_TMP: scenarioTmp("strict"),
+      PI_ENSEMBLE_REFUSAL_LOOP_TMP: scenarioTmp("strict"),
       PI_ENSEMBLE_ROLE: "project-manager",
       PI_ENSEMBLE_SUBAGENT_MODE: "1",
       PI_ENSEMBLE_TRUST_MODE: undefined,
@@ -187,6 +199,7 @@ try {
       PI_ENSEMBLE_LOOP_DETECTOR: undefined,
     },
     async () => {
+      const log = refusalLoopLogPath(process.env.PI_ENSEMBLE_CHILD_TMP!, process.pid)!;
       rmSync(log, { force: true });
       const fake = makeFakePi();
       registerSubagentGuard(fake as unknown as ExtensionAPI);
@@ -215,11 +228,14 @@ try {
   // The parent stops an ops child at N, steers once at 3, and reports evidence.
   await withEnv(
     {
+      PI_ENSEMBLE_CHILD_TMP: scenarioTmp("parent"),
+      PI_ENSEMBLE_REFUSAL_LOOP_TMP: scenarioTmp("parent"),
       PI_ENSEMBLE_REFUSAL_LOOP: undefined,
       PI_ENSEMBLE_DISPATCH_CAPS: undefined,
       PI_ENSEMBLE_LOOP_DETECTOR: undefined,
     },
     async () => {
+      const log = refusalLoopLogPath(process.env.PI_ENSEMBLE_CHILD_TMP!, process.pid)!;
       rmSync(log, { force: true });
       const signals: string[] = [];
       const child = {
@@ -231,7 +247,7 @@ try {
       const steers: Array<{ message: string; source: string }> = [];
       const caps = armCapSession(child, declareKillFlags(), {
         role: "ops",
-        childTmp: tmp,
+        childTmp: process.env.PI_ENSEMBLE_CHILD_TMP,
         onSteer: (message, source) => steers.push({ message, source }),
         runningState: emptyRunningState("ops"),
       });
@@ -311,8 +327,14 @@ try {
 
   // The monitor also fires without another stdout event; poll rather than sleep.
   await withEnv(
-    { PI_ENSEMBLE_REFUSAL_LOOP: undefined, PI_ENSEMBLE_DISPATCH_CAPS: undefined },
+    {
+      PI_ENSEMBLE_CHILD_TMP: scenarioTmp("timer"),
+      PI_ENSEMBLE_REFUSAL_LOOP_TMP: scenarioTmp("timer"),
+      PI_ENSEMBLE_REFUSAL_LOOP: undefined,
+      PI_ENSEMBLE_DISPATCH_CAPS: undefined,
+    },
     async () => {
+      const log = refusalLoopLogPath(process.env.PI_ENSEMBLE_CHILD_TMP!, process.pid)!;
       rmSync(log, { force: true });
       const signals: string[] = [];
       const child = {
@@ -323,7 +345,7 @@ try {
       } as never;
       const caps = armCapSession(child, declareKillFlags(), {
         role: "ops",
-        childTmp: tmp,
+        childTmp: process.env.PI_ENSEMBLE_CHILD_TMP,
         runningState: emptyRunningState("ops"),
       });
       for (let i = 1; i <= REFUSAL_LOOP_KILL_AT; i++) {
@@ -341,8 +363,14 @@ try {
 
   // A process that has already exited is not signalled or marked killed.
   await withEnv(
-    { PI_ENSEMBLE_REFUSAL_LOOP: undefined, PI_ENSEMBLE_DISPATCH_CAPS: undefined },
+    {
+      PI_ENSEMBLE_CHILD_TMP: scenarioTmp("exited"),
+      PI_ENSEMBLE_REFUSAL_LOOP_TMP: scenarioTmp("exited"),
+      PI_ENSEMBLE_REFUSAL_LOOP: undefined,
+      PI_ENSEMBLE_DISPATCH_CAPS: undefined,
+    },
     async () => {
+      const log = refusalLoopLogPath(process.env.PI_ENSEMBLE_CHILD_TMP!, process.pid)!;
       rmSync(log, { force: true });
       const signals: string[] = [];
       const child = {
@@ -354,13 +382,14 @@ try {
       } as never;
       const caps = armCapSession(child, declareKillFlags(), {
         role: "ops",
-        childTmp: tmp,
+        childTmp: process.env.PI_ENSEMBLE_CHILD_TMP,
         runningState: emptyRunningState("ops"),
       });
       appendRefusalLoopEntry(log, { tool: "bash", fingerprint: "fp", count: REFUSAL_LOOP_KILL_AT, command });
       caps.refusalLoopPollFinal?.();
-      assert(caps.refusalLoopKilled?.(), "a final drain records the refusal-loop cause");
-      eq(caps.killCause(), "refusal-loop", "an exited child still gets the named cap cause");
+      assert(!caps.refusalLoopKilled?.(), "a final drain does not mark an exited child as killed");
+      eq(caps.killCause(), undefined, "an exited child keeps its normal outcome");
+      eq(caps.refusalLoopEvidence?.(), undefined, "a final drain does not invent cap evidence");
       eq(signals, [], "an exited child receives no refusal-loop signal");
       caps.cleanup();
     },
