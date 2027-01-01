@@ -269,7 +269,7 @@ export function createCapSession(opts: CapSessionOpts): CapSession {
   const tokenBudgetTracker = tracker;
   const activity = createActivitySupervision({
     child: opts.child,
-    stdin: opts.child.stdin,
+    stdin: opts.child?.stdin,
     role: opts.role,
     state: () => opts.activityState?.() ?? { turns: 0, toolCalls: 0 },
     ...(opts.toolCallCap !== undefined || opts.maxToolCalls !== undefined
