@@ -379,6 +379,39 @@ for (const row of ALLOWED) {
       `A10: malformed heredoc fails closed as unreadable (${JSON.stringify(malformed)})`,
     );
   }
+  for (const [label, command, expected] of [
+    [
+      "an escaped space belongs to the delimiter, so the following write runs",
+      "cat > f <<E\\ OF\nE OF\ngit config user.name j\nE",
+      "refused",
+    ],
+    [
+      "an ANSI-C quoted delimiter is quoted too",
+      "cat > f <<$'EOF'\nodd ` tick\nEOF",
+      "allowed",
+    ],
+    [
+      "an escaped-space delimiter closes on the full word",
+      "cat > f <<E\\ OF\nbody\nE OF",
+      "allowed",
+    ],
+  ] as const) {
+    const result = await sharedConfigWriteRefusal(
+      command,
+      fx.main,
+      shippedExecutor(),
+      process.env,
+      contextOf(fx.main),
+    );
+    const got = result.faulted === true ? "faulted" : result.refused === undefined ? "allowed" : "refused";
+    assert(got === expected, `A10: ${label} (got ${got})`);
+    if (expected === "refused") {
+      assert(
+        result.refused?.reason.includes("shared repository configuration") === true,
+        `A10: ${label} keeps the write refusal`,
+      );
+    }
+  }
 }
 
 removeGitConfigFixture(fx);
