@@ -348,6 +348,7 @@ export async function directVerifyOutcome(
       issue,
       cmd,
       timeoutMs: bounded(),
+      headSha: head,
       remainingMs: left,
       exec: deps.exec,
     }).catch((err: unknown) => {

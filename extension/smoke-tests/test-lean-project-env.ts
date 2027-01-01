@@ -43,6 +43,7 @@ const base: NodeJS.ProcessEnv = {
   HTTPS_PROXY: "http://proxy.invalid:3128",
   CARGO_HOME: "/opt/cargo",
   PI_ENSEMBLE_HANDOFF_CHANNEL: "host",
+  PI_RUKAS_BASELINE_HEAD_SHA: "stale-head",
   GITHUB_ENTERPRISE_TOKEN: "FAKESECRET",
   GH_CONFIG_DIR: path.join(home, ".config", "gh"),
   GLAB_CONFIG_DIR: path.join(home, ".config", "glab-cli"),
@@ -123,6 +124,10 @@ assert(
 }
 
 assert(env.PI_ENSEMBLE_HANDOFF_CHANNEL === undefined, "a driver knob is gone, as before");
+assert(
+  env.PI_RUKAS_BASELINE_HEAD_SHA === undefined,
+  "the baseline head context is not inherited by a project command",
+);
 assert(
   !Object.values(env).some((v) => v?.includes("FAKESECRET")),
   "no value carries the fake secret",

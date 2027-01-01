@@ -39,6 +39,9 @@ import { importEnv } from "./lean-import-env.ts";
 import { projectHome } from "./lean-project-home.ts";
 import { verifyChildEnv } from "./work-driver-verify-cmd.ts";
 
+/** Internal base-probe context; project commands must not inherit a stale value. */
+export const BASELINE_HEAD_SHA_ENV = "PI_RUKAS_BASELINE_HEAD_SHA";
+
 /** Variables that carry or reach a forge or git login, removed from every project command. */
 export const PROJECT_CREDENTIAL_VARS: readonly string[] = [
   ...FORGE_TOKEN_VARS,
@@ -182,6 +185,7 @@ export function projectCommandEnv(
   tree?: string,
 ): NodeJS.ProcessEnv {
   const env = verifyChildEnv(base);
+  Reflect.deleteProperty(env, BASELINE_HEAD_SHA_ENV);
   for (const name of Object.keys(env))
     if (PROJECT_CREDENTIAL_VARS.includes(name) || GIT_CONFIG_PAIR.test(name))
       Reflect.deleteProperty(env, name);

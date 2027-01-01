@@ -303,6 +303,7 @@ export async function ciOutcome(ctx: HandlerCtx, deps: CiDeps): Promise<Outcome>
     stream: tier.stream,
     ran: tier.ran,
     timeoutMs: ciTierBudgetMs(ctx, deps.tierTimeoutMs, ciMinutes(cfg)),
+    headSha: verified,
   });
   // A refusal says why on the red, so a hand-back on a red the base also had reads differently from a
   // probe that never ran; the appended line is re-clipped with the rest.

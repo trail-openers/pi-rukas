@@ -17,7 +17,7 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { callerTierAtBase } from "../lean-caller-verify.ts";
-import { projectCommandEnv } from "../lean-project-env.ts";
+import { BASELINE_HEAD_SHA_ENV, projectCommandEnv } from "../lean-project-env.ts";
 import { runHookProvisioning } from "../lean-project-provision.ts";
 import { trace, traceWarn } from "../trace.ts";
 import { verifyHostEnv } from "../work-driver-verify-cmd.ts";
@@ -48,9 +48,16 @@ export type BaseProbe =
       infrastructure?: true;
     };
 
+export { BASELINE_HEAD_SHA_ENV } from "../lean-project-env.ts";
+/** Pytest's status for a run that collected no tests. */
+export const BASELINE_NO_TESTS_EXIT_CODE = 5;
+const NO_TESTS_SELECTED_REASON =
+  "the base run reported no tests selected, so its result is unknown";
+
 /**
- * The exit code a tier run ended with, or `undefined` when it exited 0 — the one place this step decides
- * pass-from-fail, on the child's status rather than on which side of a promise a value landed.
+ * The exit code a tier run ended with, or `undefined` when the executor did not stamp a numeric status —
+ * the one place this step decides pass-from-fail, on the child's status rather than on which side of a
+ * promise a value landed.
  */
 export function tierExitCode(ran: unknown): number | undefined {
   const code = (ran as { code?: unknown } | undefined)?.code;
@@ -73,13 +80,14 @@ async function tierCode(
   cmd: string,
   cwd: string,
   timeoutMs: number,
+  extraEnv: NodeJS.ProcessEnv = {},
 ): Promise<unknown> {
   return await exec(cmd, {
     cwd,
     timeout: timeoutMs,
     maxBuffer: 16 * 1024 * 1024,
     killGroup: true,
-    env: projectCommandEnv(process.env, cwd),
+    env: { ...projectCommandEnv(process.env, cwd), ...extraEnv },
   }).catch((err: unknown) => err);
 }
 
@@ -167,6 +175,8 @@ export async function probeTierAtBase(opts: {
   issue: number;
   cmd: string;
   timeoutMs: number;
+  /** The head commit a changed-test runner can diff against the base checkout. */
+  headSha?: string;
   /** Time left to the run deadline, read immediately before the project setup hook. */
   remainingMs?: () => number;
   exec: VerifyExec;
@@ -291,7 +301,9 @@ export async function probeTierAtBase(opts: {
       ? Math.max(0, Math.min(timeoutMs, Math.floor(remainingMs?.() ?? timeoutMs)))
       : timeoutMs;
     const ran = await withShellTier(cmd, abs, (command) =>
-      tierCode(exec, command, abs, tierTimeoutMs),
+      tierCode(exec, command, abs, tierTimeoutMs, {
+        ...(opts.headSha === undefined ? {} : { [BASELINE_HEAD_SHA_ENV]: opts.headSha }),
+      }),
     );
     const verdict: BaseProbe =
       dependencyProblem === undefined
@@ -300,7 +312,13 @@ export async function probeTierAtBase(opts: {
             status: "unknown",
             reason: `the base checkout's dependencies were not confirmed (${dependencyProblem}), so its tier result is not a base colour`,
           };
-    const caller = callerTierAtBase(cmd, verdict.status);
+    const caller = callerTierAtBase(
+      cmd,
+      verdict.status,
+      verdict.status === "unknown" && verdict.reason === NO_TESTS_SELECTED_REASON
+        ? verdict.reason
+        : undefined,
+    );
     if (caller !== undefined) return caller;
     const e = ran as { stdout?: string; stderr?: string } | undefined;
     const stream = [e?.stdout, e?.stderr].filter((s) => typeof s === "string").join("\n");
@@ -343,8 +361,6 @@ export function classifyBaseRun(ran: unknown): BaseProbe {
           : "the base run was killed, timed out, or could not be started",
     };
   }
-  // Observed and exited 0: the base passes this tier.
-  if (tierExitCode(ran) === undefined) return { status: "green" };
   const e = ran as {
     stdout?: string;
     stderr?: string;
@@ -352,6 +368,19 @@ export function classifyBaseRun(ran: unknown): BaseProbe {
     overflow?: string;
   };
   const out = [e.stdout, e.stderr].filter((s) => typeof s === "string").join("\n");
+  const noTestsOut = [out, e.message].filter((s) => typeof s === "string").join("\n");
+  // A changed-test runner can explicitly report an empty selection. Pytest also has a
+  // dedicated status for collecting no tests; an ordinary green run has no such output.
+  const noTests =
+    [
+      /\bno\s+(?:tests?|test cases?|test files?|checks?)\s+(?:were\s+)?(?:selected|chosen|found|collected|ran|run|to run|to test|to execute|changed|executed|discovered)\b/i,
+      /\b(?:selected|chosen|found|collected|ran)\s+(?:no|zero|0)\s+(?:tests?|test cases?|test files?|checks?)\b/i,
+      /\bcollected\s+(?:no|zero|0)\s+(?:tests?|test cases?|items?)\b/i,
+      /\bNO_TESTS_(?:SELECTED|FOUND|RAN)\b/i,
+    ].some((re) => re.test(noTestsOut)) || tierExitCode(ran) === BASELINE_NO_TESTS_EXIT_CODE;
+  if (noTests) return { status: "unknown", reason: NO_TESTS_SELECTED_REASON };
+  // Both executor shapes occur: a resolved success has no code, while a stub may carry code 0.
+  if (tierExitCode(ran) === undefined || tierExitCode(ran) === 0) return { status: "green" };
   if (looksLikeMissingDeps(out))
     return { status: "unknown", reason: "the base checkout failed for want of dependencies" };
   if (out.trim() === "")

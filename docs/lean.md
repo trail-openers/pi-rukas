@@ -50,6 +50,15 @@ A red `ci` in which a check or the full tier failed at the head buys a repair fr
 | `land` | driver | The one irreversible act. Refuses unless the run may merge ([below](#who-may-say-that-a-run-merges)), no path a person has to merge changed, the direct head's certificate is clean for that exact head (no withholding cause, `lean-direct-certificate.ts`) with direct landing on, the forge's merge evidence is clean, and the merge is pinned to the certified head; immediately before merging it checks `mergingPaused`, and an open `merge-paused` issue, an unreadable forge, or a failed pause read leaves the PR to a person with the reason; then merges squashed through the adapter, pinned to that head, and reads the result back. `merged` or `refused`; it never throws. While the forge answers `UNKNOWN`, as it does for some seconds after another merge moved the target branch, it is asked again for up to two minutes. |
 | `handback` | driver | Ships the head the run delivered, unverified, then posts one issue comment saying what the run still needs and ends the run. |
 
+### Base probes and changed-test runners
+
+When a red tier is checked at the run's base, the probe gives the tier the head commit as
+`PI_RUKAS_BASELINE_HEAD_SHA`. A changed-test runner can diff its base `HEAD` against that value and
+run the same tests there. A base run that explicitly selects no tests is `unknown`, not green: pytest's
+no-tests exit status (`5`) and output saying that no tests were selected, found, collected, or run are
+recognized, and the gate's reason says that no tests were selected. The same context is supplied to CI's
+full-tier base probe.
+
 ## Proof-review evidence records
 
 The proof review writes one JSON object per stated finding to

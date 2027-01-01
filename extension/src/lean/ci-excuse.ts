@@ -54,6 +54,8 @@ export async function fullTierExcuse(opts: {
   stream: string;
   ran: unknown;
   timeoutMs: number;
+  /** The head commit, so a changed-test full tier can select its tests at the base too. */
+  headSha?: string;
 }): Promise<{ kind: "excused"; record: PreexistingTierRecord } | { kind: "refused"; why: string }> {
   const { deps, ctx, full, wt, stream, ran, timeoutMs } = opts;
   if (!ciTierObserved(ran))
@@ -68,6 +70,7 @@ export async function fullTierExcuse(opts: {
     issue: ctx.issue,
     cmd: full,
     timeoutMs,
+    headSha: opts.headSha,
     remainingMs: () => {
       const deadline = ctx.run.deadlineMs;
       return deadline === undefined

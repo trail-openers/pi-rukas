@@ -122,11 +122,13 @@ export function isCallerCommand(cmd: string | undefined): boolean {
 export const callerTierAtBase = (
   cmd: string,
   status: string,
+  unknownReason?: string,
 ): { status: "unusable"; reason: string } | undefined =>
   status !== "green" && isCallerCommand(cmd)
     ? {
         status: "unusable",
         reason:
+          unknownReason ??
           "the base did not pass either, and this is the caller's command: it may never have run a test, so it is not taken as already broken",
       }
     : undefined;
