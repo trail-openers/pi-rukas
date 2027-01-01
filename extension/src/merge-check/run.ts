@@ -12,6 +12,7 @@ import {
   readChecks,
   trackedAt,
 } from "../lean-direct-proof-review-tree.ts";
+import { importEnv } from "../lean-import-env.ts";
 import { NO_HOOKS } from "../lean/submodule-reads.ts";
 import { fenceText } from "../lean/text-fence.ts";
 import { type ChildSeams, type ChildSession, dispatchChild } from "./child.ts";
@@ -302,7 +303,7 @@ async function runScript(cwd: string, script: string, env: NodeJS.ProcessEnv): P
     const r = await execp("bash", {
       argv: ["--", script],
       cwd,
-      env,
+      env: { ...env, ...importEnv(cwd, { ...process.env, ...env }) },
       timeout: RUN_TIMEOUT_MS,
       killGroup: true,
       maxBuffer: OUTPUT_MAX,

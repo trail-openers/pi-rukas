@@ -14,15 +14,16 @@
  *   2. the vipune, write-fence and codemode-worker additions the dispatch owns;
  *   3. `scrubGitLocation` — an inherited GIT_DIR & co. would point the child's
  *      git at another tree (git-env.ts, #1571);
- *   4. the GIT_* non-interactive pins — they MUST come after the inherited copy
+ *   4. `importEnv` — a lean child's Python imports from its own tree first;
+ *   5. the GIT_* non-interactive pins — they MUST come after the inherited copy
  *      to win over the host's values (#605; the layout is pinned by
  *      test-subagent-git-guard.ts's lexical canary);
- *   5. `applyChildPermissionEnv` — the permission-mode marker and socket;
+ *   6. `applyChildPermissionEnv` — the permission-mode marker and socket;
  *   7. `childTempEnv` — the child's own temp root, LAST, so no inherited
  *      `TMPDIR`/`TMP`/`TEMP` can win (#2241; the placement is pinned by
  *      test-child-tmpdir-2241.ts's canary, which reads this call site in
  *      `spawn.ts` — the caller passes the per-spawn dir and nothing after this
- *      line may touch the env). The same six rules are what
+ *      line may touch the env). The same seven rules are what
  *      {@link buildResumedChildEnv} stacks for a child that resumes a session
  *      outside `spawnSpecialist`, so "the child's env" has one definition.
  *
@@ -42,6 +43,8 @@ import { childCodemodeWorkersEnv } from "./child-codemode.ts";
 import { linkWarmJitiCache } from "./child-extension-load.ts";
 import { CHILD_ROLE_ENV, childRoleEnvEnabled, childRoleEnvValue } from "./child-role-env.ts";
 import { scrubGitLocation } from "./git-env.ts";
+import { importEnv, importTreeFor } from "./lean-import-env.ts";
+import type { SpawnOptions } from "./pi-event-shapes.ts";
 import {
   reviewerScratchHomeEnabled,
   reviewerScratchHomeEnv,
@@ -53,6 +56,7 @@ import {
   applyChildPermissionEnv,
   childBaseEnv,
 } from "./spawn-permission.ts";
+import type { DispatchSpec } from "./types.ts";
 import { vipuneChildEnv } from "./vipune.ts";
 import type { WriteFence } from "./write-fence-contract.ts";
 import { childTempEnv, writeFenceChildEnv } from "./write-fence-contract.ts";
@@ -80,6 +84,7 @@ export function buildChildEnv(
   writeFence?: WriteFence,
   childTmp?: string,
   failOpen?: boolean,
+  importTree?: string,
 ): Record<string, string> {
   // #2160 — the base env comes from the one helper both spawn paths call: it
   // strips a non-ops child's forge tokens, points its config roots at a fresh
@@ -113,6 +118,7 @@ export function buildChildEnv(
   // #1571 — the child works in `cwd`; an inherited GIT_DIR & co. would point
   // its git at another tree (git-env.ts).
   scrubGitLocation(childEnv);
+  if (importTree !== undefined) Object.assign(childEnv, importEnv(importTree, childEnv));
   // Interactive-git hang prevention (#605). These win over the inherited
   // host env: a child that reaches an editor, sequence editor, terminal
   // prompt, or full-screen pager (git rebase -i, bare git commit, any
@@ -153,6 +159,24 @@ export function buildChildEnv(
   return childEnv;
 }
 
+/** Build the environment at the spawn boundary, including its tree-local Python imports. */
+export function buildSpawnChildEnv(
+  spec: Pick<DispatchSpec, "role" | "failOpen">,
+  plan: ChildPermissionPlan,
+  opts: SpawnOptions,
+  childTmp: string,
+  cwd: string,
+): Record<string, string> {
+  return buildChildEnv(
+    spec.role,
+    plan,
+    opts.writeFence,
+    childTmp,
+    spec.failOpen,
+    importTreeFor(opts, cwd),
+  );
+}
+
 /**
  * The env of a child that RESUMES an existing session outside `spawnSpecialist`
  * (#2611): the same rules the dispatch path stacks, over a permission plan that
@@ -173,7 +197,11 @@ export function buildChildEnv(
  * allocate, so the caller creates it and its `finally` removes it. Nothing writes
  * the env after this returns: the caller hands the result straight to `spawn()`.
  */
-export function buildResumedChildEnv(role: string, childTmp: string): Record<string, string> {
+export function buildResumedChildEnv(
+  role: string,
+  childTmp: string,
+  importTree?: string,
+): Record<string, string> {
   const noPlan = {
     subagentGuardEnabled: false,
     trustChild: false,
@@ -181,5 +209,5 @@ export function buildResumedChildEnv(role: string, childTmp: string): Record<str
     ready: Promise.resolve(),
     stopForgeBroker: (): void => {},
   } satisfies ChildPermissionPlan;
-  return buildChildEnv(role, noPlan, undefined, childTmp);
+  return buildChildEnv(role, noPlan, undefined, childTmp, undefined, importTree);
 }

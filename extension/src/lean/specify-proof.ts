@@ -17,6 +17,7 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
 
+import { importEnv } from "../lean-import-env.ts";
 import { projectCommandEnv } from "../lean-project-env.ts";
 import type { VerifyExecFn } from "../work-driver-git.ts";
 import { TEST_RUNNER_PLACEHOLDER } from "./config.ts";
@@ -168,13 +169,14 @@ export async function runTestFile(
     };
   }
   const base = path.basename(opts.file);
+  const env = opts.limits?.env ?? projectCommandEnv();
   const ran = await exec(bin, {
     argv: args,
     cwd: opts.wt,
     timeout,
     maxBuffer: opts.limits?.maxBuffer ?? TEST_MAX_BUFFER,
     killGroup: true,
-    env: opts.limits?.env ?? projectCommandEnv(),
+    env: { ...env, ...importEnv(opts.wt, env) },
   }).catch((err: unknown) => ({ __err: err }) as never);
   const err = (ran as { __err?: unknown })?.__err;
   if (err === undefined) return { kind: "green", cmd, code: 0, detail: "exited 0 on base" };
