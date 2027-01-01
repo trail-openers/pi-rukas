@@ -170,6 +170,8 @@ function withEnv<T>(vars: Record<string, string | undefined>, fn: () => T): T {
     toolUses: [],
     ms: 10,
     exitCode: 0,
+    started: true,
+    terminal: { kind: "status", code: 0 },
   };
   const stdErrLines: string[] = [];
   capKillAttribution(s, { role: "developer" }, 0, (l) => stdErrLines.push(l), result);
@@ -213,6 +215,8 @@ function withEnv<T>(vars: Record<string, string | undefined>, fn: () => T): T {
     toolUses: [],
     ms: 10,
     exitCode: 0,
+    started: true,
+    terminal: { kind: "status", code: 0 },
   };
   capKillAttribution(s2, { role: "developer" }, 0, () => {}, r2);
   assert(

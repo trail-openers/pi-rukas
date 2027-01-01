@@ -3,8 +3,8 @@
  * guards, each pinned so deleting it fails a row.
  *
  *  - the bound is the reviewer's own, clamped by the re-armed review budget (a constant fails it);
- *  - a re-ask child that ran is billed exactly once (timeout and no-answer too), one that never
- *    spawned is not; a timeout under an armed budget reads as the budget's minutes breach;
+ *  - every re-ask child is billed exactly once, including a timeout, no-answer and one that never
+ *    spawned; a timeout under an armed budget reads as the budget's minutes breach;
  *  - the step's clock is read before the re-ask, and the refs after it, naming that a re-ask ran;
  *  - the seam is handed the scratch tree's fix fence and the run's permission stamp.
  */
@@ -55,14 +55,14 @@ const budgeted = () => {
   assert(r.outcome?.kind === "done", `(G1) the budgeted re-ask completes (${r.outcome?.reason})`);
 }
 
-// (G2) billing: a child that ran is one row whatever it answered; one that never spawned is none.
+// (G2) billing: every re-ask is one row whatever it answered, including a spawn failure.
 for (const [tag, answer, rows, why] of [
   ["G2a timeout", { ok: false, reason: "timeout" }, 2, /the child failed \(timeout\)/],
   ["G2b no-answer", { ok: false, reason: "no-answer" }, 2, /the child failed \(no-answer\)/],
   [
     "G2c spawn-failed",
     { ok: false, reason: "spawn-failed" },
-    1,
+    2,
     /the child failed \(spawn-failed\)/,
   ],
 ] as const) {
