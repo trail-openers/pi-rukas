@@ -27,16 +27,51 @@ const alive = (pid) => {
   }
 };
 
+const ownerIsAlive = (owner) => {
+  const pid = Number(owner.split(":", 1)[0]);
+  return Number.isInteger(pid) && pid > 0 && alive(pid);
+};
+
 /**
- * Serialize canonical-lock operations with append-only guard slots. A slot is published by a hard link,
- * so its owner is complete when it becomes visible. Dead slots are skipped rather than removed: removing
- * one by name could remove a replacement just as removing the canonical lock could.
+ * Move a path aside and remove it only if it is still the expected owner. If a replacement won the
+ * path, put it back with a hard link rather than overwriting a client that acquired the path meanwhile.
  */
+const moveOwned = (path, expected) => {
+  const moved = `${path}.moved-${process.pid}-${randomUUID()}`;
+  try {
+    fs.renameSync(path, moved);
+  } catch (e) {
+    if (e.code === "ENOENT" || e.code === "ENOTDIR") return false;
+    throw e;
+  }
+  let ino;
+  let token;
+  try {
+    ino = fs.statSync(moved).ino;
+    token = fs.readFileSync(moved, "utf8");
+  } catch {}
+  if (ino === expected.ino && token === expected.token) {
+    discard(moved);
+    return true;
+  }
+  try {
+    fs.linkSync(moved, path);
+    discard(moved);
+  } catch (e) {
+    // Another owner won the path. Keep the moved replacement instead of deleting it.
+    if (e.code !== "EEXIST" && e.code !== "ENOENT" && e.code !== "ENOTDIR") throw e;
+  }
+  return false;
+};
+
+/** Serialize canonical-lock operations with a reusable guard slot. */
 const acquireGuard = (lock) => {
-  for (let index = 0; ; index++) {
-    const slot = `${lock}.guard-${index}`;
+  const slot = `${lock}.guard-0`;
+  for (;;) {
     let owner;
+    let ownerIno;
     try {
+      ownerIno = fs.statSync(slot).ino;
       owner = fs.readFileSync(slot, "utf8");
     } catch (e) {
       if (e.code !== "ENOENT" && e.code !== "ENOTDIR") throw e;
@@ -51,32 +86,18 @@ const acquireGuard = (lock) => {
       } catch (e) {
         discard(mine);
         if (e.code !== "EEXIST") throw e;
-        index = -1;
         continue;
       }
     }
-    if (owner === "released") continue;
-    const pid = Number(owner.split(":", 1)[0]);
-    if (Number.isInteger(pid) && pid > 0 && !alive(pid)) continue;
-    index = -1;
-    pause();
+    if (owner !== "released" && ownerIsAlive(owner)) {
+      pause();
+      continue;
+    }
+    if (!moveOwned(slot, { ino: ownerIno, token: owner })) pause();
   }
 };
 
-const releaseGuard = (guard) => {
-  const released = `${guard.slot}.released-${process.pid}-${randomUUID()}`;
-  try {
-    if (fs.statSync(guard.slot).ino !== guard.ino) return;
-    if (fs.readFileSync(guard.slot, "utf8") !== guard.token) return;
-    // Replace the slot with a tombstone; never make its path available for a new owner.
-    fs.writeFileSync(released, "released");
-    fs.renameSync(released, guard.slot);
-  } catch (e) {
-    if (e.code !== "ENOENT" && e.code !== "ENOTDIR") throw e;
-  } finally {
-    discard(released);
-  }
-};
+const releaseGuard = (guard) => moveOwned(guard.slot, guard);
 
 /** Try to take the canonical lock while the caller holds its operation guard. */
 const tryTake = (lock, mine) => {
@@ -93,15 +114,9 @@ const tryTake = (lock, mine) => {
       ownerIno = fs.statSync(lock).ino;
       owner = fs.readFileSync(lock, "utf8");
     } catch {}
-    if (owner === "" || ownerIno === undefined || alive(Number(owner.split(":", 1)[0]))) return;
-    try {
-      if (fs.statSync(lock).ino !== ownerIno || fs.readFileSync(lock, "utf8") !== owner) continue;
-    } catch (e) {
-      if (e.code === "ENOENT" || e.code === "ENOTDIR") return;
-      throw e;
-    }
+    if (owner === "" || ownerIno === undefined || ownerIsAlive(owner)) return;
     // The operation guard excludes every other client's acquisition and release.
-    fs.rmSync(lock, { force: true });
+    moveOwned(lock, { ino: ownerIno, token: owner });
   }
 };
 
@@ -131,15 +146,7 @@ const take = (file) => {
 const release = (held) => {
   const guard = acquireGuard(held.lock);
   try {
-    try {
-      if (
-        fs.statSync(held.lock).ino === held.ino &&
-        fs.readFileSync(held.lock, "utf8") === held.token
-      )
-        fs.rmSync(held.lock, { force: true });
-    } catch (e) {
-      if (e.code !== "ENOENT" && e.code !== "ENOTDIR") throw e;
-    }
+    moveOwned(held.lock, held);
   } finally {
     releaseGuard(guard);
   }
