@@ -89,6 +89,7 @@ function retryClause(attempts: number): string {
 function selfInflictedCap(killCause: DispatchResult["killCause"]): boolean {
   return (
     killCause === "loop" ||
+    killCause === "refusal-loop" ||
     killCause === "token-budget" ||
     // #1827 — `review-skill-reread` belongs HERE, not with the timeout / abort
     // kills: it fires only in a child that was actively working (it opened its
@@ -114,10 +115,14 @@ export function failedLensRow(input: LensFailureInput): LensRunResult {
   const { lens, result, attempts, findings, startMs, boundMs, lastError } = input;
   const summary = result?.text?.trim() || undefined;
   const capKill = selfInflictedCap(result?.killCause);
+  const refusalLoop = result?.killCause === "refusal-loop";
   // #966 — one source for the placeholder: NO_TEXT_PLACEHOLDER
   // (lens-review-incomplete.ts, where `collapseEvents` declares it).
   const textIsReviewOutput =
-    !!summary && summary !== NO_TEXT_PLACEHOLDER && (result?.thinkingOnly === true || capKill);
+    !!summary &&
+    summary !== NO_TEXT_PLACEHOLDER &&
+    !refusalLoop &&
+    (result?.thinkingOnly === true || capKill);
   // #1564 — a lens ended at its run bound never gave a verdict: its lane is not
   // reviewed (blocked → REVIEW_INCOMPLETE) even when it reported some findings
   // first, which are kept.
@@ -161,17 +166,20 @@ export function failedLensRow(input: LensFailureInput): LensRunResult {
   // clause, `isReviewIncomplete` called the round covered, and the summary printed
   // a provider refusal beside "(killed: token-budget)" for a prompt that was never
   // answered.
-  const hasEvidence = !refused && (findings.length > 0 || (!!summary && textIsReviewOutput));
+  const hasEvidence =
+    !refused && !refusalLoop && (findings.length > 0 || (!!summary && textIsReviewOutput));
   // Disclosure is a separate question from whether the lane was reviewed. A refused
   // child's findings are real `report_finding` calls it made before the refusal, so
   // they are handed to the round rather than thrown away with the lane's claim to
   // have reviewed it; `model`/`transcriptPath` travel with them for the same reason
   // (#2040: a HIGH's reproduction is checked against the child that filed it).
-  const kept = refused || hasEvidence || endedAtBound ? findings : [];
+  const kept = refused || refusalLoop || hasEvidence || endedAtBound ? findings : [];
   // What the row shows as evidence of this child having worked: a reviewed lane
-  // always, a refused one only once it has findings to disclose.
+  // always, a refused/capped one only once it has findings to disclose.
   const showsEvidence =
-    hasEvidence || (refused && kept.length > 0) || (endedAtBound && kept.length > 0);
+    hasEvidence ||
+    ((refused || refusalLoop) && kept.length > 0) ||
+    (endedAtBound && kept.length > 0);
   return {
     lens,
     ok: false,
@@ -201,7 +209,8 @@ export function failedLensRow(input: LensFailureInput): LensRunResult {
     ...(showsEvidence && result ? { model: result.model } : {}),
     ...(showsEvidence && result?.transcriptPath ? { transcriptPath: result.transcriptPath } : {}),
     ...(result?.killCause ? { killCause: result.killCause } : {}),
-    ...(result?.killCause === "loop" && result.loopEvidence
+    ...((result?.killCause === "loop" || result?.killCause === "refusal-loop") &&
+    result.loopEvidence
       ? { loopEvidence: result.loopEvidence }
       : {}),
     ...(result?.killCause === "token-budget" && result.tokenBudget

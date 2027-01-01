@@ -49,6 +49,7 @@ function mkResult(killCause: string): DispatchResult {
 // the shared taxonomy contract that gate consumes.
 for (const [killCause, needle] of [
   ["loop", "loop detected"],
+  ["refusal-loop", "refusal-loop"],
   ["token-budget", "token budget"],
 ] as const) {
   // (1) taxonomy

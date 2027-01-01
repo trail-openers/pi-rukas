@@ -26,12 +26,21 @@
  * of a provider that is willing.
  */
 
+import { reportRefusalCommand } from "./refusal-loop-detector.ts";
 import type { DispatchResult } from "./types.ts";
 import {
   classifyFailureCause,
   jitteredMs,
   transientRetryEnabled,
 } from "./work-driver-failure-taxonomy.ts";
+
+function errorTailFor(result: DispatchResult): string {
+  if (result.killCause !== "refusal-loop") return result.text;
+  const evidence = result.loopEvidence;
+  return reportRefusalCommand(
+    evidence?.command || evidence?.fingerprint || evidence?.tool || "unknown",
+  );
+}
 
 /** Ceiling on a provider-stated wait we are willing to sit through. */
 const MAX_WAIT_MS = 120_000;
@@ -54,12 +63,15 @@ export function retryDecision(result: DispatchResult): {
   waitMs: number;
   cause: string;
 } {
-  if (result.ok) return { retry: false, waitMs: 0, cause: "success" };
+  if (result.ok && result.killCause !== "refusal-loop") {
+    return { retry: false, waitMs: 0, cause: "success" };
+  }
   const cls = classifyFailureCause({
     kind: result.errorStop ? "dispatch-failed-provider" : "dispatch-failed",
     killCause: result.killCause,
     providerMessage: result.errorStop?.message,
-    errorTail: result.text,
+    errorTail: errorTailFor(result),
+    loopEvidence: result.loopEvidence,
   });
   // A provider that stated no delay gives us nothing to wait for; the taxonomy
   // already declines those rather than guessing a duration.

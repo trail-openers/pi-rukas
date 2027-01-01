@@ -22,10 +22,12 @@ import { registerOoRewriteGuard } from "./oo-rewrite-guard.ts";
 import type { PermissionRequest } from "./permission-broker.ts";
 import { loadAgentsJson, loadGlobalConfig, loadProjectConfig } from "./permission-config.ts";
 import { resolveToolPermission } from "./permission-guard.ts";
+import { wrapGuardRefusals } from "./refusal-loop-guard.ts";
 import { registerModeIndependentGuards } from "./subagent-guard-guards.ts";
 import { trace } from "./trace.ts";
 
-export function registerSubagentGuard(pi: ExtensionAPI): void {
+export function registerSubagentGuard(originalPi: ExtensionAPI): void {
+  const pi = wrapGuardRefusals(originalPi);
   // #1030 — strict/headless children activate codemode HERE (the companion
   // no-ops entirely under PI_ENSEMBLE_SUBAGENT_MODE=1), so every child
   // appends `codemode` to the active tool set exactly once in every mode.

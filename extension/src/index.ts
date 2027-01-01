@@ -27,6 +27,7 @@ import { setPmActive } from "./pm-active.ts";
 import { registerPmModePersistence } from "./pm-mode-persist.ts";
 import { registerProviderEnvOverrides } from "./provider-env.ts";
 import { registerQuestionTool } from "./question-tool.ts";
+import { wrapGuardRefusals } from "./refusal-loop-guard.ts";
 import { registerResearchTool } from "./research-tool.ts";
 import { warnIfRetryConfigTooLow } from "./retry-config-check.ts";
 import { pruneOldRuns, registerRunsCommand } from "./runs.ts";
@@ -58,10 +59,11 @@ export default async function (pi: ExtensionAPI) {
   // permission-guard.ts detects the same env var and installs its
   // subagent-mode handler (escalates `ask` to parent over a Unix socket).
   if (process.env.PI_ENSEMBLE_SUBAGENT_MODE === "1") {
-    registerPermissionGuard(pi);
+    const guardedPi = wrapGuardRefusals(pi);
+    registerPermissionGuard(guardedPi);
     // sandbox-fs-guard self-gates on PI_ENSEMBLE_SANDBOX_MODE; safe to call always.
     // It's the only filesystem fence in sandbox mode (permission-guard short-circuits).
-    registerSandboxFsGuard(pi);
+    registerSandboxFsGuard(guardedPi);
     trace("extension: subagent mode — permission-guard + sandbox-fs-guard only");
     return;
   }

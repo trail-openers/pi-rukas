@@ -51,13 +51,11 @@ import {
 import { childGuardsArgs, preflightChildGuards } from "./child-guards.ts";
 import { resolveModel } from "./models.ts";
 import { getPiInvocation } from "./pi-binary-resolve.ts";
+import type { RefusalLoopEvidence } from "./refusal-loop-detector.ts";
+import { runOneShotChildWithRefusalLoop } from "./refusal-loop-one-shot.ts";
 import { excludeToolsFor } from "./role-tools.ts";
 import { ROLES, type RoleName } from "./roles.ts";
-import {
-  type OneShotChildExit,
-  oneShotFailureDetail,
-  runOneShotChild,
-} from "./rpc-oneshot-child.ts";
+import { type OneShotChildExit, oneShotFailureDetail } from "./rpc-oneshot-child.ts";
 import { buildResumedChildEnv } from "./spawn-child-env.ts";
 import {
   groupSpawnOpts,
@@ -80,7 +78,12 @@ const EXPLORE_REASK_BOUND_MS = 180_000;
 
 /** How a re-ask failed, for the trace line. Every one of these means the same thing to the step:
  * today's behaviour follows unchanged. The reason is what tells a wedged provider from no session. */
-export type ExploreReaskFailure = "no-session" | "spawn-failed" | "timeout" | "no-answer";
+export type ExploreReaskFailure =
+  | "no-session"
+  | "spawn-failed"
+  | "timeout"
+  | "refusal-loop"
+  | "no-answer";
 
 /** The re-ask's reply, or why there is none. Only this shape can carry an answer: a stream cut
  * short by the bound has nowhere to come from, so a partial reply is not a spec. */
@@ -97,6 +100,8 @@ export type ExploreReaskOutcome =
       /** The child's own reported exit code or signal — absent for a child that never started and
        *  for one the bound killed, which `reason` already names. */
       exit?: OneShotChildExit;
+      /** Parent-owned evidence when the re-ask child hit the refusal cap. */
+      loopEvidence?: RefusalLoopEvidence;
     };
 
 /** The seam: asks the re-ask child. Tests inject this; production is {@link spawnExploreReaskChild}. */
@@ -277,7 +282,7 @@ async function runExploreReaskChild(
   // ONE prompt, stdin held open, and the close done by the first `agent_end` — the
   // contract pi's rpc mode requires of a parent (it shuts down on stdin's EOF
   // without waiting for the prompt it started). The bound below stays the backstop.
-  const run = await runOneShotChild(child, args.prompt, () => {
+  const settle = () => {
     let done = false;
     let timer: ReturnType<typeof setTimeout>;
     return new Promise<{ timedOut: boolean; spawnError?: string }>((resolve) => {
@@ -305,8 +310,17 @@ async function runExploreReaskChild(
         finish({ timedOut: false, spawnError: err.code ?? String(err) }),
       );
     });
-  });
+  };
+  const run = await runOneShotChildWithRefusalLoop(child, args.prompt, settle, childTmp);
   const text = reaskReplyText(run.rawStdout);
+  if (run.refusalLoopEvidence !== undefined) {
+    return {
+      ok: false,
+      reason: "refusal-loop",
+      loopEvidence: run.refusalLoopEvidence,
+      ...detailFields(run),
+    };
+  }
   if (run.spawnError !== undefined) {
     traceWarnReask(`the child could not be spawned (${run.spawnError})`);
     return { ok: false, reason: "spawn-failed", ...detailFields(run) };

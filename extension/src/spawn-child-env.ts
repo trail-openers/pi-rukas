@@ -45,6 +45,7 @@ import { CHILD_ROLE_ENV, childRoleEnvEnabled, childRoleEnvValue } from "./child-
 import { scrubGitLocation } from "./git-env.ts";
 import { importEnv, importTreeFor } from "./lean-import-env.ts";
 import type { SpawnOptions } from "./pi-event-shapes.ts";
+import { refusalLoopTmpRoot } from "./refusal-loop-log.ts";
 import {
   reviewerScratchHomeEnabled,
   reviewerScratchHomeEnv,
@@ -140,6 +141,8 @@ export function buildChildEnv(
   // never win, so nothing below this line may touch the env — the placement the
   // `GIT_*` canary in test-subagent-git-guard.ts pins for its own assignments.
   if (childTmp !== undefined) {
+    // Keep the fallback root independent of the redirected TMPDIR values.
+    childEnv.PI_ENSEMBLE_REFUSAL_LOOP_TMP = refusalLoopTmpRoot();
     childEnv[CHILD_TMP_ENV] = childTmp;
     // #2352 R12 — a read-only child's bash sees a scratch HOME and its own XDG
     // roots, so a probe that writes through `$HOME` or `$XDG_STATE_HOME` lands

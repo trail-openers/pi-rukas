@@ -36,7 +36,7 @@ export function createReaskSpawnStage(label: string): {
   dir: string;
   SESSION: string;
   REVIEW_TREE: string;
-  installStubPi: (opts: { hang: boolean; answer: string }) => string;
+  installStubPi: (opts: { hang: boolean; answer: string; refusalLoop?: boolean }) => string;
   readRecorded: () => { argv: string[]; cwd: string; env: Record<string, string> };
   clearRecorded: () => void;
   /** One round's reviewer result, unreadable verdict and all — the input the loop
@@ -64,7 +64,7 @@ export function createReaskSpawnStage(label: string): {
   /** A stub `pi` that records its invocation and answers like a resumed reviewer:
    * first the replayed fenced report, then the one-line answer, then a hang (so
    * the ONLY way to end the child is its own bound), or a clean exit. */
-  const installStubPi = (opts: { hang: boolean; answer: string }): string => {
+  const installStubPi = (opts: { hang: boolean; answer: string; refusalLoop?: boolean }): string => {
     const stub = path.join(dir, "pi-stub.sh");
     const script = [
       "#!/bin/sh",
@@ -79,6 +79,12 @@ export function createReaskSpawnStage(label: string): {
       "}",
       `printf '%s\\n' ${JSON.stringify(agentEnd(`Review report:\n${FENCE}\nVERDICT: APPROVED\n${FENCE}`))}`,
       `printf '%s\\n' ${JSON.stringify(agentEnd(opts.answer))}`,
+      ...(opts.refusalLoop
+        ? [
+            `if [ -n "$PI_ENSEMBLE_CHILD_TMP" ]; then log="$PI_ENSEMBLE_CHILD_TMP/refusal-loop-$$.jsonl"; else log="/tmp/pi-rukas-refusal-loop-$$.jsonl"; fi;`,
+            `i=1; while [ "$i" -le 5 ]; do printf '%s\\n' "{\\"tool\\":\\"bash\\",\\"fingerprint\\":\\"fp\\",\\"count\\":$i,\\"command\\":\\"gh pr merge 5 --squash\\"}" >> "$log"; i=$((i + 1)); done`,
+          ]
+        : []),
       // `sleep 2` rather than an infinite loop: the bound is short, and a plain
       // `sleep` lets the shell die on its own if the parent ever failed to kill it,
       // so a broken bound shows up as a failure rather than a hung suite.

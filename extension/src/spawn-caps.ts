@@ -7,7 +7,7 @@
  * 5s SIGKILL, with the structured cause set BEFORE the kill, so
  * DispatchResult.killCause, lastActivity and the stderr attribution line
  * follow #296's structured-kill contract. killCause priority
- * (resolveKillCause): loop > inactivity = tool-inactivity > token-budget >
+ * (resolveKillCause): loop > refusal-loop > inactivity = tool-inactivity > token-budget >
  * stuck-tool > no-progress > child-bound (#1567) > timeout > abort — the most specific wins (the #296 invariant; #296's three
  * values are untouched). Inactivity and tool-inactivity rank equal: both are
  * wall-clock silence kills of the same poll (the #951 exemption swaps which
@@ -28,6 +28,7 @@ import type { SteerSource } from "./dispatch-steer.ts";
 import { type LoopDetector, createLoopDetector, loopDetectorEnabled } from "./loop-detector.ts";
 import type { PiContentBlock } from "./pi-event-shapes.ts";
 import type { LoopObserver } from "./progress.ts";
+import type { RefusalLoopLogEntry } from "./refusal-loop-log.ts";
 // `resolveKillCause` moved to spawn-kill-cause.ts (§12 size split) and is
 // re-exported here so the caps module keeps the surface its callers and tests
 // import — the split is a file boundary, not an API change.
@@ -93,6 +94,7 @@ export function capKillAttribution(
       const ev = caps.loopEvidence();
       if (ev) result.loopEvidence = ev;
     }
+    if (killCause === "refusal-loop") result.loopEvidence = caps.refusalLoopEvidence?.();
     if (killCause === "token-budget") {
       // The tracker's budget + the used count are the PAIR the kill fired
       // on: the budget the tracker was armed with, the token total its
@@ -129,10 +131,10 @@ export interface CapSession {
   /**
    * Structured trigger evidence (snapshot taken at kill time; the live
    * detector keeps counting past the kill). Absent until the kill fires.
-   * #772 — `kind` names which counter fired ("streak" vs "success") so
-   * the dispatch report can label a success-keyed kill distinctly.
+   * #772 — `kind` names which counter fired ("streak", "success", or the
+   * guard-refusal "refusal") so the dispatch report can label the kill distinctly.
    */
-  loopEvidence(): { tool: string; count: number; kind?: "streak" | "success" } | undefined;
+  loopEvidence(): DispatchResult["loopEvidence"];
   /** #543 (spawn#6) test seam — the fingerprint the armed kill is tracking. */
   loopArmedFingerprint(): string | undefined;
   /** #546 AC4 — the soft turn-count nudge (undefined when off, when there is
@@ -147,8 +149,13 @@ export interface CapSession {
    * child. Read per call, like the nudge's threshold, so the two never fire
    * for the same child. */
   budgetProgressActive?: () => boolean;
-  /** The single structured kill cause, by priority (loop first). */
+  /** The single structured kill cause, by priority (loop, then refusal-loop). */
   killCause(): DispatchResult["killCause"];
+  refusalLoopPoll?: () => void;
+  refusalLoopPollFinal?: () => void;
+  refusalLoopObserve?: (entry: RefusalLoopLogEntry) => void;
+  refusalLoopKilled?: () => boolean;
+  refusalLoopEvidence?: () => DispatchResult["loopEvidence"];
   /** Tear down the grace-window timers (call in the finally block). */
   cleanup(): void;
 }

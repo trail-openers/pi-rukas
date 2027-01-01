@@ -24,6 +24,7 @@ import {
   fmtUsage,
   isFinishedDeveloper,
   isTruncatedNarration,
+  refusalLoopBody,
   truncationBadge,
 } from "./async-jobs-report.ts";
 import type { DispatchResult } from "./types.ts";
@@ -48,9 +49,14 @@ export function formatBatchReport(input: BatchReportInput): string {
     const u = m.result.usage;
     return acc + (u ? u.input + u.output + u.cacheRead + u.cacheWrite : 0);
   }, 0);
-  const okCount = input.members.filter((m) => !("failed" in m.result) && m.result.ok).length;
+  const okCount = input.members.filter(
+    (m) => !("failed" in m.result) && m.result.ok && m.result.killCause !== "refusal-loop",
+  ).length;
   const tokenTag = totalTokens > 0 ? ` · ${fmtTokens(totalTokens)} tokens` : "";
-  const head = `[ensemble:async] Batch \`${input.batchLabel}\` (batch ${input.batchId}) finished — ${okCount}/${input.members.length} ok, ${fmtElapsed(ms)}${tokenTag}`;
+  const hasRefusalLoop = input.members.some(
+    (m) => !("failed" in m.result) && m.result.killCause === "refusal-loop",
+  );
+  const head = `[ensemble:async] Batch \`${input.batchLabel}\` (batch ${input.batchId}) ${hasRefusalLoop ? "stopped with refusal-loop" : "finished"} — ${okCount}/${input.members.length} ok, ${fmtElapsed(ms)}${tokenTag}`;
   const sections = input.members.map((m) => {
     if ("failed" in m.result) {
       return `=== ${m.label} (job ${m.jobId}) — FAILED ===\nerror: ${m.result.error.slice(-200)}`;
@@ -64,7 +70,7 @@ export function formatBatchReport(input: BatchReportInput): string {
     const text = m.result.text?.trim();
     const body = bodyPrefix
       ? [bodyPrefix, ...(text ? ["", text] : [])].join("\n")
-      : text || "(no output)";
+      : (refusalLoopBody(m.result) ?? (text || "(no output)"));
     // #546 — the same truncation tag the single-job report earns, so a
     // narration-tail child cannot hide inside a batch.
     const truncated =
@@ -94,8 +100,10 @@ export function formatBatchReport(input: BatchReportInput): string {
   const anyDeveloperFinished = input.members.some(
     (m) => !("failed" in m.result) && isFinishedDeveloper(m.label, m.result),
   );
-  const footer = anyDeveloperFinished
-    ? `---\n${GATE_LINE}\n\nYou started this async batch earlier. Continue the workflow.`
-    : "---\nYou started this async batch earlier. Continue the workflow.";
+  const footer = hasRefusalLoop
+    ? "---\n(See /runs for full transcripts.)"
+    : anyDeveloperFinished
+      ? `---\n${GATE_LINE}\n\nYou started this async batch earlier. Continue the workflow.`
+      : "---\nYou started this async batch earlier. Continue the workflow.";
   return `${head}\n\n${sections.join("\n\n")}\n\n${footer}`;
 }

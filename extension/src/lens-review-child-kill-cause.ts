@@ -37,6 +37,7 @@ import type { DispatchResult } from "./types.ts";
  */
 const NEVER_RETRIED: readonly string[] = [
   "loop",
+  "refusal-loop",
   "token-budget",
   "child-bound",
   "review-skill-reread",

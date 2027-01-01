@@ -26,6 +26,7 @@ import type { BudgetProgressSteer } from "./budget-progress.ts";
 import type { ChildProgress } from "./child-progress.ts";
 import type { PiJsonEvent } from "./pi-event-shapes.ts";
 import { type RunningState, ingestEvent, recordedDurationMs } from "./progress.ts";
+import { REFUSAL_LOOP_SIGNAL_TYPE, refusalLoopEntryFromEvent } from "./refusal-loop-signal.ts";
 import type { SkillReadGuard } from "./review-bounds.ts";
 import type { CapSession } from "./spawn-caps.ts";
 import type { DispatchSegments } from "./spawn-segments.ts";
@@ -227,6 +228,16 @@ export function createStdoutLineHandler(opts: {
     } catch {
       appendStderr(`${trimmed}\n`);
       return { kind, agentEnd: null, assistantMessageEnd: null, parsed: null };
+    }
+    if (parsed.type === REFUSAL_LOOP_SIGNAL_TYPE) {
+      const entry = refusalLoopEntryFromEvent(parsed);
+      if (entry !== undefined) {
+        try {
+          caps.refusalLoopObserve?.(entry);
+        } catch (err) {
+          traceWarn(`refusal-loop: signal observer failed: ${String(err)}`);
+        }
+      }
     }
     // Stream into the running state. ingestEvent returns true only when an
     // assistant turn completed (the right cadence to surface to the user).
