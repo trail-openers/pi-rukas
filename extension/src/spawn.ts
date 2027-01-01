@@ -39,6 +39,7 @@ import { applyChildBound } from "./spawn-child-bound.ts";
 import { buildChildEnv } from "./spawn-child-env.ts";
 import { installExitKillSeam, settleChildExit, startExitWait } from "./spawn-exit-await-session.ts";
 import { parentEndStdin } from "./spawn-stdin-close.ts";
+import { scrubTranscript } from "./transcript-scrub.ts";
 
 import { discoverPackageExtensions, extensionForwardArgs } from "./spawn-extension-forward.ts";
 import { createInactivityPoll, stallLever } from "./spawn-inactivity-poll.ts";
@@ -410,6 +411,7 @@ async function spawnSpecialistInner(
     // deleted its scratch dir while the tree it started ran on (settleChildExit).
     [exitCode] = await settleChildExit(child, exitWait);
   } finally {
+    await scrubTranscript(transcriptPath);
     stopWallClockBackstop();
     childBound.stop();
     budgetProgress.stop();

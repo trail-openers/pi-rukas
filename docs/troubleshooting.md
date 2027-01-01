@@ -451,7 +451,7 @@ The real cause was almost always a provider 429 (see [Tuning](#tuning) above). M
 
 **Fix:** the parser accepts both spellings. Turn counts were always correct; only the tool call/result lists were empty.
 
-Check the raw transcript under `~/.pi/agent/ensemble-runs/<date>/` before concluding a child did no work.
+Check the raw transcript under `~/.pi/agent/ensemble-runs/<date>/` before concluding a child did no work. `PI_ENSEMBLE_RUNS_DIR` relocates both transcript writes and reads; unset keeps `~/.pi/agent/ensemble-runs` (or `<PI_AGENT_DIR>/ensemble-runs` when `PI_AGENT_DIR` is set).
 
 ## Review gates
 

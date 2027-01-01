@@ -326,4 +326,14 @@ export const SEAMS: Seam[] = [
     },
     canary: { symbol: "matchPreVetoShapes", importer: "work-driver-verify-failures.ts" },
   },
+  {
+    file: "runs-root.ts",
+    pending: {},
+    canary: { symbol: "runsRoot", importer: "spawn-support.ts" },
+  },
+  {
+    file: "transcript-scrub.ts",
+    pending: {},
+    canary: { symbol: "scrubTranscript", importer: "spawn.ts" },
+  },
 ];

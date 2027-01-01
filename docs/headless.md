@@ -28,7 +28,7 @@ pi-rukas-headless --capabilities
 - **`wiki`** — brings a product wiki in `--out` up to date with the code in the working directory and the sources in `--raw`. See [Subcommands](#subcommands).
 - **`--capabilities`** — prints one versioned JSON object describing what *this* build supports and exits 0. It starts no cycle, reads no project repository, and makes no network call.
 
-A headless caller calls `--capabilities` once per image build and once before each cycle. An unknown name in the object means "not supported"; the caller fails closed on it.
+A headless caller calls `--capabilities` once per image build and once before each cycle. An unknown name in the object means "not supported"; the caller fails closed on it. The `RUNS_DIR` input defaults to `~/.pi/agent/ensemble-runs` (or `<PI_AGENT_DIR>/ensemble-runs` when `PI_AGENT_DIR` is set); `PI_ENSEMBLE_RUNS_DIR` relocates both transcript writes and reads, and in sandbox mode must stay inside the mounted agent directory.
 
 ## Subcommands
 

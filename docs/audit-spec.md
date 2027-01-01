@@ -711,7 +711,7 @@ Each phase logs to a separate transcript:
     <runId>-pm-md-audit-writeback.json      # Phase 4
 ```
 
-Users browse these via `/runs`. The orchestrator only reads the dispatch-tool reports, never the raw transcripts.
+The default root is `~/.pi/agent/ensemble-runs/` (or `<PI_AGENT_DIR>/ensemble-runs/` when `PI_AGENT_DIR` is set); `PI_ENSEMBLE_RUNS_DIR` relocates both writes and reads. Users browse these via `/runs`. The orchestrator only reads the dispatch-tool reports, never the raw transcripts.
 
 ---
 

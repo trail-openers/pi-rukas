@@ -51,6 +51,8 @@ const ROOT = path.resolve(import.meta.dirname, "..", "..");
 const headless = readFileSync(path.join(ROOT, "docs", "headless.md"), "utf8");
 const troubleshooting = readFileSync(path.join(ROOT, "docs", "troubleshooting.md"), "utf8");
 const configuration = readFileSync(path.join(ROOT, "docs", "configuration.md"), "utf8");
+const sandbox = readFileSync(path.join(ROOT, "docs", "sandbox.md"), "utf8");
+const runsInventory = readFileSync(path.join(ROOT, "extension", "src", "headless", "inputs-b.ts"), "utf8");
 
 /** The classic verb is deleted (#2950): no work verb besides the lean entry may
  * exist, and no sentence of the runner contract may name it. Both directions are
@@ -178,6 +180,39 @@ assert(
     configuration.includes("moves BOTH the plan gap gate and the work adversarial reviewer") &&
     configuration.includes("weaker model"),
   "docs/configuration.md warns that the adversarial model knob moves both reviewers",
+);
+
+// ── 7. The transcript runs root has one operator-facing contract.
+const runsInput = HEADLESS_INPUTS.find((entry) => entry.name === "PI_ENSEMBLE_RUNS_DIR");
+assert(runsInput?.type === "path", "the headless inventory lists RUNS_DIR as a path");
+assert(
+  runsInput?.default === "~/.pi/agent/ensemble-runs",
+  "the headless inventory keeps the conventional unset RUNS_DIR default",
+);
+for (const [name, text] of [
+  ["headless docs", headless],
+  ["configuration docs", configuration],
+  ["sandbox docs", sandbox],
+] as const) {
+  assert(
+    text.includes("PI_ENSEMBLE_RUNS_DIR") && text.includes("writes and reads"),
+    `${name} says RUNS_DIR relocates both transcript writes and reads`,
+  );
+  assert(
+    text.includes("<PI_AGENT_DIR>/ensemble-runs") &&
+      text.includes("~/.pi/agent/ensemble-runs"),
+    `${name} states the conventional and PI_AGENT_DIR unset defaults`,
+  );
+}
+assert(
+  sandbox.includes("mounted agent directory"),
+  "sandbox docs require a relocated RUNS_DIR inside the mounted agent directory",
+);
+assert(
+  runsInventory.includes("Both transcript writes and reads") &&
+    runsInventory.includes("<PI_AGENT_DIR>/ensemble-runs") &&
+    runsInventory.includes("mounted agent directory"),
+  "the headless RUNS_DIR inventory states relocation, its fallback, and the sandbox constraint",
 );
 
 process.exit(exit);

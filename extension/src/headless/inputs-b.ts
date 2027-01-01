@@ -325,6 +325,9 @@ export const HEADLESS_INPUTS_B: readonly HostInput[] = [
   flag("REVIEWER_ISOLATION", true),
   ...HEADLESS_INPUTS_C,
   str("ROLE", null, "internal"),
+  // Both transcript writes and reads use this root. Unset: ~/.pi/agent/ensemble-runs,
+  // or <PI_AGENT_DIR>/ensemble-runs. In sandbox mode a relocated path must stay inside
+  // the mounted agent directory.
   dir("RUNS_DIR", "~/.pi/agent/ensemble-runs"),
   ...HEADLESS_INPUTS_D,
   // #1250 — 0 disables ONLY the N=1 docs/test unfence, so a single-workstream
