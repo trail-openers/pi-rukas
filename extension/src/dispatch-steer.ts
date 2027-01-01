@@ -59,6 +59,8 @@ interface SteerDetails {
  *                              success-keyed steer means the child is
  *                              re-running a GREEN command, not repeating
  *                              arguments.
+ *   - "driver-refusal-loop" — repeated guard-refused calls; the next identical
+ *                              refusal ends the run.
  *
  * The PM tool path passes "pm-tool"; the driver's caps pass the other two.
  * The tag is informational — it tells the operator WHY the child was nudged.
@@ -78,6 +80,8 @@ export type SteerSource =
   | "deck-ui"
   /** #772 — the success-keyed repetition counter's report-demanding steer. */
   | "driver-success-keyed"
+  /** #2213 — repeated guard-refused calls; the next identical refusal ends the run. */
+  | "driver-refusal-loop"
   /** #799 — the slow-run watch's automatic steer (one per threshold
    * crossing; notice + steer, never a kill). */
   | "driver-slow-notice"

@@ -29,6 +29,7 @@
  */
 
 import { buildAdversarialPrompt } from "../src/adversarial-prompts.ts";
+import { formatSingleReport } from "../src/async-jobs-report.ts";
 import type { ReaskOutcome, VerdictReaskFn } from "../src/adversarial-verdict-reask-child.ts";
 import {
   VERDICT_REASK_LABEL,
@@ -471,6 +472,29 @@ for (const shape of SHAPES) {
     `(9) and it is filed under the reviewer role and the loop's own job (${String(d?.jobId)})`,
   );
 }
-
+{
+  const command = "gh pr merge 5 --squash";
+  reaskAnswer = {
+    ok: false,
+    reason: "refusal-loop",
+    loopEvidence: {
+      tool: "bash",
+      count: 5,
+      fingerprint: "fp",
+      command,
+      kind: "refusal",
+    },
+  };
+  const r = await drive(SHAPES[0]?.lines.join("\n") ?? "");
+  assert(
+    r.killCause === "refusal-loop" && r.loopEvidence?.command === command,
+    `(10) the loop preserves the re-ask refusal cause and command (${JSON.stringify(r)})`,
+  );
+  const report = formatSingleReport("refusal-reask", "adversarial-loop", r);
+  assert(
+    report.includes("refusal-loop") && report.includes(command),
+    "(10) the dispatch report names the re-ask refusal and repeated command",
+  );
+}
 console.log(`\nre-ask ${failures() === 0 ? "green" : "RED"} (${String(failures())} failing)`);
 process.exit(failures());

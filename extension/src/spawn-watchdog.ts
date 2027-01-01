@@ -40,7 +40,8 @@ import type { SteerSource } from "./dispatch-steer.ts";
 import type { RunningState } from "./progress.ts";
 import type { RoleName } from "./roles.ts";
 import { type CapSession, createCapSession } from "./spawn-caps.ts";
-import { capKillGraceMs } from "./spawn-support.ts";
+import { armRefusalLoop } from "./spawn-refusal-loop.ts";
+import { capKillGraceMs, childHasExited } from "./spawn-support.ts";
 
 /**
  * The mutable kill flags of one spawn, exposed as accessor closures over the
@@ -152,6 +153,8 @@ export function armCapSession(
   flags: KillFlags,
   session: {
     role: RoleName;
+    /** Per-spawn temporary directory shared with the child refusal log. */
+    childTmp?: string;
     /** Steering seam (F2); undefined for callers without a job. */
     onSteer?: (message: string, source: SteerSource) => void;
     runningState: RunningState;
@@ -171,7 +174,7 @@ export function armCapSession(
   child.on("close", () => {
     flags.setChildExited(true);
   });
-  return createCapSession({
+  const caps = createCapSession({
     role: session.role,
     child,
     onSteer: session.onSteer,
@@ -187,6 +190,16 @@ export function armCapSession(
     turns: () => session.runningState.turns,
     boundArmed: session.boundArmed,
     budgetProgressActive: () => session.budgetProgressActive?.() === true,
+  });
+  return armRefusalLoop(caps, {
+    child,
+    childTmp: session.childTmp,
+    pid: child.pid,
+    childExited: () => childHasExited(flags, child),
+    onSteer: session.onSteer,
+    writeSteer: (message) => {
+      child.stdin?.write(`${JSON.stringify({ type: "steer", message })}\n`);
+    },
   });
 }
 

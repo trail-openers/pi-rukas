@@ -292,6 +292,8 @@ export const HEADLESS_INPUTS_B: readonly HostInput[] = [
   flag("QUIET_LIFECYCLE", false, "interactive"),
   flag("QUIET_STATUS", false, "interactive"),
   input("RATE_LIMIT_BURST_MAX_S", "number", 300, "cycle", { unit: "s" }),
+  // Stop a child that repeats one guard-refused tool call; 0 restores the old behaviour.
+  flag("REFUSAL_LOOP", true),
   // #1743 — the repeat-park guard: a third start of an issue that two earlier
   // cycles already parked for the same reason against the same issue text is
   // refused before any step runs. `0` turns the refusal off; the park records

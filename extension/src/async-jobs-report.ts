@@ -5,6 +5,7 @@
  * `pi.sendUserMessage(report, { deliverAs: "steer" })`.
  */
 import { formatPlanChildDurationFailure } from "./plan-child-timing.ts";
+import { reportRefusalCommand } from "./refusal-loop-detector.ts";
 import { endedAtVerdictStop } from "./spawn-review-bounds.ts";
 import { type DispatchResult, isRateLimit429Msg } from "./types.ts";
 import { classifyFailureCause } from "./work-driver-failure-taxonomy.ts";
@@ -113,6 +114,18 @@ export function fmtObservedWork(result: DispatchResult): string {
   return ` · ${result.observedToolCalls} tool calls before it died`;
 }
 
+/** The parent-owned evidence for a refusal-loop stop, never the child's narrative. */
+export function refusalLoopBody(
+  result: Pick<DispatchResult, "killCause" | "loopEvidence">,
+): string | undefined {
+  if (result.killCause !== "refusal-loop") return undefined;
+  const evidence = result.loopEvidence;
+  const command = reportRefusalCommand(
+    evidence?.command || evidence?.fingerprint || evidence?.tool || "unknown",
+  );
+  return `Harness evidence: ${evidence?.count ?? 0} guard-refused ${evidence?.tool ?? "tool"} call(s); untrusted command data: ${command}`;
+}
+
 export function describeOutcome(result: DispatchResult): {
   status: string;
   bodyPrefix: string | null;
@@ -155,6 +168,16 @@ export function describeOutcome(result: DispatchResult): {
     }
     return {
       status: "FAILED (self-killed: loop detected)",
+      bodyPrefix: null,
+    };
+  }
+  if (result.killCause === "refusal-loop") {
+    const evidence = result.loopEvidence;
+    const command = reportRefusalCommand(
+      evidence?.command || evidence?.fingerprint || evidence?.tool || "unknown",
+    );
+    return {
+      status: `FAILED (self-killed: refusal-loop — ${evidence?.count ?? 0} refused ${command})`,
       bodyPrefix: null,
     };
   }
@@ -356,7 +379,7 @@ export function formatSingleReport(
     isTruncatedNarration(result.text, turns);
 
   const head = `[ensemble:async] Subagent \`${label}\` (job ${jobId}) ${status} — ${turns} turns, ${elapsed}${fmtObservedWork(result)}${fmtUsage(result)}${truncated ? truncationBadge(result) : ""}`;
-  let body = result.text?.trim() || "(no output)";
+  let body = refusalLoopBody(result) ?? (result.text?.trim() || "(no output)");
   if (bodyPrefix) {
     body = [
       bodyPrefix,

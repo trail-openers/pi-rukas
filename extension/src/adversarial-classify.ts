@@ -74,6 +74,15 @@ export function classifyDispatchOutcome(r: DispatchResult): {
         "killed by pi-rukas (loop detected) — the same tool call repeated; retrying would loop again",
     };
   }
+  if (r.killCause === "refusal-loop") {
+    return {
+      cause: "self-killed:refusal-loop",
+      shouldRetry: false,
+      maxRetries: 0,
+      headline:
+        "killed by pi-rukas (refusal-loop) — the same guard-refused call repeated; retrying would loop again",
+    };
+  }
   if (r.killCause === "token-budget") {
     return {
       cause: "self-killed:token-budget",

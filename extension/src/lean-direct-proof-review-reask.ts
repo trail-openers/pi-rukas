@@ -32,6 +32,7 @@
  * one of the two.
  */
 import path from "node:path";
+import { refusalLoopBody } from "./async-jobs-report.ts";
 import type { ContinuationOutcome } from "./developer-session-continuation.ts";
 import { continuationBoundMs, continuationRow } from "./fixer-truncation.ts";
 import {
@@ -199,7 +200,17 @@ export async function askReviewerOnce(
           killBudgetMs: boundMs,
         })
       : undefined;
-  const why = fired === undefined ? outcome.reason : budgetSentence("review", fired);
+  const why =
+    outcome.reason === "refusal-loop"
+      ? `refusal-loop — ${
+          refusalLoopBody({
+            killCause: "refusal-loop",
+            loopEvidence: outcome.loopEvidence,
+          }) ?? "refusal-loop"
+        }`
+      : fired === undefined
+        ? outcome.reason
+        : budgetSentence("review", fired);
   return { ran: true, ok: false, why: `the child failed (${why})` };
 }
 

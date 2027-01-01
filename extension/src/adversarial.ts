@@ -30,9 +30,9 @@ import { type RoundReview, roundAfterReread } from "./adversarial-round-state.ts
 import { type RoundRecord, createUsageTally } from "./adversarial-usage.ts";
 import {
   reaskInfraCtx,
-  reaskRecordField,
   reaskResultText,
   reaskRoundOnce,
+  recordAdversarialRound,
 } from "./adversarial-verdict-reask.ts";
 import {
   type LoopResultState,
@@ -366,9 +366,9 @@ export async function runAdversarialLoop(
       verdict.verdictParsed === false
         ? await reaskRoundOnce(adv, round, tally, params, orchestratorJobId, signal)
         : undefined;
-    const recovered = asked?.recovered;
-    const finalVerdict = recovered?.verdict ?? verdict;
-    rounds.push({ round, verdict: finalVerdict, ms: adv.ms, ...reaskRecordField(asked) });
+    const roundResult = recordAdversarialRound(adv, asked, round, rounds, verdict, infraCtxNow());
+    if (roundResult.cap) return ledgerWrite(withProjectedKillCause(roundResult.cap));
+    const { recovered, finalVerdict } = roundResult;
     if (params.reportOnly) {
       if (finalVerdict.verdictParsed !== true) {
         return ledgerWrite(

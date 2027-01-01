@@ -127,6 +127,28 @@ async function reasked(first: string, answer: string) {
   );
 }
 
+// (R3b) a refusal-loop re-ask names the harness evidence, not a child narrative.
+{
+  const command = "gh pr merge 5 --squash";
+  const s = seam({
+    ok: false,
+    reason: "refusal-loop",
+    loopEvidence: { tool: "bash", count: 5, fingerprint: "fp", command, kind: "refusal" },
+  });
+  const r = await direct(reviewer({ [CHECK]: REGRESSION_CHECK }, HEADED, withSession), {
+    continueSession: s.fn,
+  });
+  invariants("R3b refusal-loop re-ask", r);
+  const reason = r.outcome?.reason ?? "";
+  assert(
+    r.outcome?.kind === "error" &&
+      reason.includes("refusal-loop") &&
+      reason.includes(command) &&
+      reason.includes("5"),
+    `(R3b) the re-ask failure names the cap and repeated command (${reason})`,
+  );
+}
+
 // (R4) no session to resume → incomplete, naming both reasons; nothing is asked.
 {
   const s = seam({ ok: true, text: `${FINDING}\nREVIEW: DONE` });

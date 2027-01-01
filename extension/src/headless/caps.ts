@@ -113,6 +113,7 @@ export const FIXED_CAPS = [
   // released every worker (`sweepStranded`). Same family as the four above,
   // sorted where the sort puts it.
   "queue-stranded",
+  "refusal-loop",
   "repeat-finding-seam",
   // #1743 — a start refused because two earlier cycles already parked this
   // issue for the same reason against the same issue text.

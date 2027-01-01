@@ -37,7 +37,7 @@
  * `lib/adversarial-reask-spawn-fixtures.ts`.
  */
 
-import { existsSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { spawnVerdictReaskChild } from "../src/adversarial-verdict-reask-child.ts";
 import { reaskRoundVerdict } from "../src/adversarial-verdict-reask.ts";
@@ -234,6 +234,40 @@ try {
     killed.ok === false && killed.reason === "timeout",
     `(14) a child killed by its own bound answers nothing even though its stream carried a verdict (${JSON.stringify(killed)})`,
   );
+
+  // ── (14b) a refused call loop is stopped and its evidence survives the re-ask
+  {
+    const refusalTmp = path.join(dir, "refusal-tmp");
+    mkdirSync(refusalTmp, { recursive: true });
+    installStubPi({ hang: true, answer: "VERDICT: APPROVED", refusalLoop: true });
+    let refused: Awaited<ReturnType<typeof spawnVerdictReaskChild>> | undefined;
+    await withEnv(
+      {
+        PI_ENSEMBLE_CHILD_TMP: refusalTmp,
+        PI_ENSEMBLE_DISPATCH_CAPS: undefined,
+        PI_ENSEMBLE_LOOP_DETECTOR: undefined,
+        PI_ENSEMBLE_REFUSAL_LOOP: undefined,
+      },
+      async () => {
+        refused = await spawnVerdictReaskChild({
+          transcriptPath: SESSION,
+          role: "adversarial-developer",
+          cwd: REVIEW_TREE,
+          boundMs: 2000,
+          prompt: "reply with the verdict line",
+        });
+      },
+    );
+    assert(
+      refused?.ok === false && refused.reason === "refusal-loop",
+      `(14b) the re-ask child is stopped with the named cause (${JSON.stringify(refused)})`,
+    );
+    const evidence = refused?.ok === false ? refused.loopEvidence : undefined;
+    assert(
+      evidence?.count === 5 && evidence.command === "gh pr merge 5 --squash",
+      `(14b) the parent keeps the count and repeated command (${JSON.stringify(evidence)})`,
+    );
+  }
 
   // ── (15) no session file, no child ──────────────────────────────────────────
   clearRecorded();

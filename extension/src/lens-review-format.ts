@@ -70,7 +70,7 @@ export interface LensReviewSummary {
   /** #543 — the structured trigger evidence for the cap kill, carried
    * from the killed lens's DispatchResult so the driver can persist it
    * on `pipelineState.capEvidence` (F4(j)). */
-  capKillEvidence?: { tool: string; count: number } | { budget: number; used: number };
+  capKillEvidence?: NonNullable<DispatchResult["loopEvidence"]> | { budget: number; used: number };
   /** Deduplicated, precedence-ordered list. */
   findings: Finding[];
   /**

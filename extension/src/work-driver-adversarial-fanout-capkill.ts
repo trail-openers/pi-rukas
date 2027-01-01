@@ -31,7 +31,7 @@ type RetryLadderKillCause = Exclude<
   // #1863 — `child-bound` and `no-progress` are not excluded: each survives the projection
   // below, because the projection is the ONLY channel by which a cause survives
   // `infraFailureResult` (see `retryLadderKillCause`).
-  "loop" | "token-budget" | "stuck-tool"
+  "loop" | "refusal-loop" | "token-budget" | "stuck-tool"
 >;
 
 const RETRY_LADDER_KILL_CAUSES: readonly RetryLadderKillCause[] = [

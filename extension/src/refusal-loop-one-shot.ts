@@ -1,0 +1,44 @@
+/** refusal-loop-one-shot — refusal supervision for resumed RPC children. */
+
+import type { ChildProcess } from "node:child_process";
+import type { RefusalLoopEvidence } from "./refusal-loop-detector.ts";
+import { createRefusalLoopMonitor, refusalLoopLogPaths } from "./refusal-loop-log.ts";
+import { type OneShotChildRun, type OneShotSettle, runOneShotChild } from "./rpc-oneshot-child.ts";
+import { childHasExited } from "./spawn-support.ts";
+
+export interface OneShotRefusalRun extends OneShotChildRun {
+  refusalLoopEvidence?: RefusalLoopEvidence;
+}
+
+/** Run one RPC prompt with the same child-side refusal channel as a cap session. */
+export async function runOneShotChildWithRefusalLoop(
+  child: ChildProcess,
+  prompt: string,
+  settle: OneShotSettle,
+  childTmp?: string,
+): Promise<OneShotRefusalRun> {
+  let exited = child.exitCode != null || child.signalCode != null;
+  const markExited = (): void => {
+    exited = true;
+  };
+  child.on("exit", markExited);
+  child.on("error", markExited);
+  const monitor = createRefusalLoopMonitor({
+    child,
+    logPaths: refusalLoopLogPaths(childTmp, child.pid),
+    childExited: () => exited || childHasExited(undefined, child),
+    writeSteer: (message) => {
+      child.stdin?.write(`${JSON.stringify({ type: "steer", message })}\n`);
+    },
+  });
+  try {
+    const run = await runOneShotChild(child, prompt, settle);
+    const evidence = monitor.killed() ? monitor.evidence() : undefined;
+    return {
+      ...run,
+      ...(evidence === undefined ? {} : { refusalLoopEvidence: evidence }),
+    };
+  } finally {
+    monitor.cleanup();
+  }
+}

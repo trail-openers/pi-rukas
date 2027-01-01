@@ -333,7 +333,7 @@ export async function runLensChild(opts: {
             onSteer: (message) => deliverLensSteer(deckKey, () => lensStdin, message),
           },
         );
-        if (result.ok) {
+        if (result.ok && result.killCause === undefined) {
           lastError = undefined;
           break; // success
         }
@@ -435,7 +435,7 @@ export async function runLensChild(opts: {
   // `!result.ok` branch cannot have been stopped at its verdict. Reading it
   // here would make a stopped reviewer's narration count as a preserved
   // partial review, which is the #966 shape this guard exists to refuse.
-  if (!result || !result.ok) {
+  if (!result || !result.ok || result.killCause !== undefined) {
     // #534 — a failed lens still flushes usage from whatever turns completed
     // before it died; count it like any other dispatch-failed. The row itself —
     // what it kept, whether the lane counts as unreviewed, and the reason the

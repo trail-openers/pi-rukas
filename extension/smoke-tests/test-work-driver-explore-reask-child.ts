@@ -96,7 +96,7 @@ mkdirSync(snapshots, { recursive: true });
  * bound shows up as a failing case rather than a hung suite — and the child's
  * own SIGTERM/SIGKILL (the ask's `finish`) is what ends it.
  */
-function installStubPi(opts: { lines: string[]; lingerMs: number }): string {
+function installStubPi(opts: { lines: string[]; lingerMs: number; refusalLoop?: boolean }): string {
   const stub = path.join(dir, "pi-stub.sh");
   const argvFile = path.join(dir, "argv.txt");
   const cwdFile = path.join(dir, "cwd.txt");
@@ -122,6 +122,12 @@ function installStubPi(opts: { lines: string[]; lingerMs: number }): string {
     ...opts.lines.map(
       (line) => `printf '%s\\n' ${JSON.stringify(line)} | tee -a ${JSON.stringify(stdoutFile)}`,
     ),
+    ...(opts.refusalLoop
+      ? [
+          `log="$PI_ENSEMBLE_CHILD_TMP/refusal-loop-$$.jsonl";`,
+          `i=1; while [ "$i" -le 5 ]; do printf '%s\\n' "{\\"tool\\":\\"bash\\",\\"fingerprint\\":\\"fp\\",\\"count\\":$i,\\"command\\":\\"gh pr merge 5 --squash\\"}" >> "$log"; i=$((i + 1)); done`,
+        ]
+      : []),
     ...(opts.lingerMs > 0 ? [`sleep ${Math.ceil(opts.lingerMs / 1000)}`] : []),
     "",
   ].join("\n");
@@ -410,6 +416,32 @@ try {
       `(5) a session that cannot be named spawns nothing and fails as no-session (${JSON.stringify(missing)})`,
     );
     assert(!existsSync(path.join(dir, "argv.txt")), "(5) and nothing was launched for it");
+  }
+
+  // ── (6) the re-ask's own RPC child is covered by the refusal cap ──────────
+  {
+    installStubPi({ lines: [], lingerMs: 30_000, refusalLoop: true });
+    let refused: Awaited<ReturnType<typeof spawnExploreReaskChild>> | undefined;
+    await withEnv(
+      {
+        PI_ENSEMBLE_ALLOW_LIVE_SPAWN: "1",
+        PI_ENSEMBLE_DISPATCH_CAPS: undefined,
+        PI_ENSEMBLE_LOOP_DETECTOR: undefined,
+        PI_ENSEMBLE_REFUSAL_LOOP: undefined,
+      },
+      async () => {
+        refused = await spawnExploreReaskChild({ ...ASK, boundMs: 2000 });
+      },
+    );
+    assert(
+      refused?.ok === false && refused.reason === "refusal-loop",
+      `(6) the explore re-ask stops with refusal-loop (${JSON.stringify(refused)})`,
+    );
+    const evidence = refused?.ok === false ? refused.loopEvidence : undefined;
+    assert(
+      evidence?.count === 5 && evidence.command === "gh pr merge 5 --squash",
+      `(6) the explore outcome retains the repeated command (${JSON.stringify(evidence)})`,
+    );
   }
 } finally {
   Reflect.deleteProperty(process.env, "PI_ENSEMBLE_PI_BIN");

@@ -29,10 +29,11 @@ import { stampChildRole } from "./child-role-env.ts";
 import { scrubGitLocation } from "./git-env.ts";
 import { resolveModel } from "./models.ts";
 import { getPiInvocation } from "./pi-binary-resolve.ts";
+import { runOneShotChildWithRefusalLoop } from "./refusal-loop-one-shot.ts";
 import { isReviewerRole } from "./review-bounds.ts";
 import { excludeToolsFor } from "./role-tools.ts";
 import { ROLES } from "./roles.ts";
-import { type OneShotChildExit, runOneShotChild } from "./rpc-oneshot-child.ts";
+import type { OneShotChildExit } from "./rpc-oneshot-child.ts";
 import {
   groupSpawnOpts,
   killProcessTree,
@@ -49,7 +50,7 @@ import type { AdversarialVerdict, DispatchResult } from "./types.ts";
 /** How a re-ask failed, for the trace line. The loop treats every one of these
  * the same way — today's infrastructure failure — but the reason is what an
  * operator needs in order to tell a wedged provider from a missing session. */
-export type ReaskFailure = "no-session" | "spawn-failed" | "timeout" | "no-answer";
+export type ReaskFailure = "no-session" | "spawn-failed" | "timeout" | "refusal-loop" | "no-answer";
 
 /** #2745 — why a round's re-ask yielded no verdict, as the round record names it:
  * a {@link ReaskFailure}, or `unreadable` when the child answered and the strict
@@ -76,6 +77,8 @@ export type ReaskOutcome =
       /** The child's own reported exit code or signal — absent for a child that never
        * started and for one the bound killed, which the `reason` already names. */
       exit?: OneShotChildExit;
+      /** Parent-owned evidence when the re-ask child hit the refusal cap. */
+      loopEvidence?: DispatchResult["loopEvidence"];
     };
 
 /** The answer a re-ask yielded that the strict reader still refused — the fenced
@@ -292,37 +295,53 @@ async function runReaskChild(
   // ONE prompt, stdin held open, and the close done by the first `agent_end`. The
   // bound below stays the backstop: this kills nothing, so a child that never
   // answers is ended by the timer exactly as it was before.
-  const run = await runOneShotChild(child, args.prompt, () => {
-    let done = false;
-    let timer: ReturnType<typeof setTimeout>;
-    return new Promise<{ timedOut: boolean; spawnError?: string }>((resolve) => {
-      const finish = (r: { timedOut: boolean; spawnError?: string }): void => {
-        if (done) return;
-        done = true;
-        clearTimeout(timer);
-        // #3074 — the whole group, escalated: a re-ask child that trapped
-        // SIGTERM used to leave its probe running behind the settle.
-        killProcessTree(child);
-        resolve(r);
-      };
-      // The bound is the backstop this module does not replace: a child that never
-      // answers is ended here, exactly as it was before this module existed.
-      timer = setTimeout(() => {
-        // A child killed by the bound may still have printed its reply, and that
-        // reply is the answer: SIGTERM ends it and the verdict below reads whatever
-        // arrived. Only a child that printed nothing at all fails as a timeout.
-        signalChildTree(child, "SIGTERM");
-        finish({ timedOut: true });
-      }, args.boundMs);
-      child.on("exit", () => finish({ timedOut: false }));
-      // A child that never started emits `error` and NEVER `exit`, so a promise
-      // listening only for `exit` would hold the round for the life of the parent.
-      child.on("error", (err: NodeJS.ErrnoException) =>
-        finish({ timedOut: false, spawnError: err.code ?? String(err) }),
-      );
-    });
-  });
+  const run = await runOneShotChildWithRefusalLoop(
+    child,
+    args.prompt,
+    () => {
+      let done = false;
+      let timer: ReturnType<typeof setTimeout>;
+      return new Promise<{ timedOut: boolean; spawnError?: string }>((resolve) => {
+        const finish = (r: {
+          timedOut: boolean;
+          spawnError?: string;
+        }): void => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          // #3074 — the whole group, escalated: a re-ask child that trapped
+          // SIGTERM used to leave its probe running behind the settle.
+          killProcessTree(child);
+          resolve(r);
+        };
+        // The bound is the backstop this module does not replace: a child that never
+        // answers is ended here, exactly as it was before this module existed.
+        timer = setTimeout(() => {
+          // A child killed by the bound may still have printed its reply, and that
+          // reply is the answer: SIGTERM ends it and the verdict below reads whatever
+          // arrived. Only a child that printed nothing at all fails as a timeout.
+          signalChildTree(child, "SIGTERM");
+          finish({ timedOut: true });
+        }, args.boundMs);
+        child.on("exit", () => finish({ timedOut: false }));
+        // A child that never started emits `error` and NEVER `exit`, so a promise
+        // listening only for `exit` would hold the round for the life of the parent.
+        child.on("error", (err: NodeJS.ErrnoException) =>
+          finish({ timedOut: false, spawnError: err.code ?? String(err) }),
+        );
+      });
+    },
+    childEnv.PI_ENSEMBLE_CHILD_TMP,
+  );
   const text = reaskReplyText(run.rawStdout);
+  if (run.refusalLoopEvidence !== undefined) {
+    return {
+      ok: false,
+      reason: "refusal-loop",
+      loopEvidence: run.refusalLoopEvidence,
+      ...detailFields(run),
+    };
+  }
   if (run.spawnError !== undefined) {
     // A child that never started said nothing about the verdict; the reason goes
     // to the trace, where the operator reads why the round fell back.

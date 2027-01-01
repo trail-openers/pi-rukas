@@ -118,7 +118,10 @@ export const runPhaseWithInfraRetry = async (
 function capKillOrWatchdogKillCause(r: DispatchResult): DispatchResult["killCause"] | undefined {
   const cause = r.killCause;
   if (cause === undefined) return undefined;
-  return cause === "loop" || cause === "token-budget" || retryLadderKillCause(r)
+  return cause === "loop" ||
+    cause === "refusal-loop" ||
+    cause === "token-budget" ||
+    retryLadderKillCause(r)
     ? cause
     : undefined;
 }
@@ -164,5 +167,6 @@ export const infraFailureResult = (
     //    the opposite direction: a self-kill buys the 60 s provider floor.
     //    `retryLadderKillCause` is the single list of which causes qualify.
     ...(capKillOrWatchdogKillCause(r) ? { killCause: capKillOrWatchdogKillCause(r) } : {}),
+    ...(r.loopEvidence ? { loopEvidence: r.loopEvidence } : {}),
   };
 };

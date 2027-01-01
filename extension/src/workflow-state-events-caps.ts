@@ -195,6 +195,7 @@ export type WorkCapLiteral =
   // suffix would smuggle a cap the #533 canary doesn't know. Which role's
   // child was killed is carried in the new `role` field + capEvidence.
   | "loop-detected"
+  | "refusal-loop"
   | "token-budget"
   // #754 — the plan step's own bound expired on the primary plan
   // dispatch; distinct from `step-failed:plan` and `spawn-backstop`.

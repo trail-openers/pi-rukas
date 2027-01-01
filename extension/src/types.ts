@@ -213,8 +213,9 @@ export interface DispatchResult {
    */
   /**
    * #543 — "loop" = the F1 loop detector killed a repeating (tool, args) call;
-   * "token-budget" = the F6 cumulative token budget was crossed. Both are
-   * self-inflicted caps, never a provider fault — a looped/budgeted child is
+   * "refusal-loop" = a guard refused the same call repeatedly; "token-budget" =
+   * the F6 cumulative token budget was crossed. All are self-inflicted caps,
+   * never a provider fault — a looped/budgeted child is
    * retried exactly zero times (unlike "inactivity", which is a genuine hang).
    */
   // #754 — "plan-timeout" = the plan step's own wall-clock bound
@@ -238,6 +239,7 @@ export interface DispatchResult {
     | "inactivity"
     | "abort"
     | "loop"
+    | "refusal-loop"
     | "token-budget"
     | "plan-timeout"
     | "tool-inactivity"
@@ -378,7 +380,7 @@ export interface DispatchResult {
    * #543 — set when killCause is "loop". The structured trigger evidence the
    * F1 detector had at kill time: the tool name and the streak count.
    * `buildCompletionEvent` uses this so the state-file errorTail names WHAT
-   * looped, not just the cause. Absent for every other killCause.
+   * looped, not just the cause. Present for loop and refusal-loop kills.
    *
    * #772 — `kind` names WHICH counter fired: "streak" is the #543
    * strict-adjacent streak counter, "success" is the #772 success-keyed
@@ -388,7 +390,13 @@ export interface DispatchResult {
    * "repeated the same tool call" — the ticket's AC: "the kill cause is
    * typed and distinguishable in the dispatch report".
    */
-  loopEvidence?: { tool: string; count: number; kind?: "streak" | "success" };
+  loopEvidence?: {
+    tool: string;
+    count: number;
+    kind?: "streak" | "success" | "refusal";
+    fingerprint?: string;
+    command?: string;
+  };
   /**
    * #543 — set when killCause is "token-budget". The F6 budget + the
    * cumulative tokens observed at the kill. Absent for every other killCause.
