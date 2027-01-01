@@ -35,6 +35,12 @@
  * deliberately narrower than the parser: a scheme, or an `@host:` prefix.
  */
 
+import {
+  expandRawRedirects,
+  protectRawQuotedRedirects,
+  pushWordsAreNormalized,
+  withoutRedirects,
+} from "./bash-redirects.ts";
 import { type ParsedRemote, parseRemoteUrl } from "./forge-detect.ts";
 import { GITHUB_HOST, type RepoTarget } from "./public-hygiene-visibility.ts";
 
@@ -192,10 +198,13 @@ export function looksLikeRemoteUrl(word: string): boolean {
  * while the visibility question was answered from the wrong remote (#1820).
  */
 export function pushRemoteName(
-  words: readonly string[],
+  rawWords: readonly string[],
   pushVerb: string,
   remoteNames: ReadonlySet<string>,
 ): string {
+  const words = pushWordsAreNormalized(rawWords)
+    ? [...rawWords]
+    : withoutRedirects(expandRawRedirects(protectRawQuotedRedirects(rawWords)), true);
   if (pushVerb === "") return "origin";
   const at = words.indexOf(pushVerb);
   if (at < 0) return "origin";

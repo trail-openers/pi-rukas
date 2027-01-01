@@ -19,6 +19,7 @@
  */
 
 import path from "node:path";
+import { redirectWordParts } from "./bash-redirects.ts";
 
 /**
  * How deep `bash -c` / `eval` / `find -exec` bodies are followed before the
@@ -97,12 +98,16 @@ const ENV_SPLIT = /^(?:-S|--split-string=?)(.*)$/;
  * `&>out`, `&>>out`) rather than separating commands. An escaped `\>` is a literal
  * character, so the `&` after it still separates.
  */
+function isEscaped(src: string, i: number): boolean {
+  let backslashes = 0;
+  for (let j = i - 1; j >= 0 && src[j] === "\\"; j--) backslashes++;
+  return backslashes % 2 === 1;
+}
+
 function isRedirectAmp(src: string, i: number): boolean {
   if (src[i + 1] === ">") return true;
   if (src[i - 1] !== ">" && src[i - 1] !== "<") return false;
-  let backslashes = 0;
-  for (let j = i - 2; j >= 0 && src[j] === "\\"; j--) backslashes++;
-  return backslashes % 2 === 0;
+  return !isEscaped(src, i - 1);
 }
 
 /** Shell-quote one word, so it re-tokenises as the same word. */
@@ -115,19 +120,37 @@ const SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh"]);
  * `$(…)` and backticks are command substitutions: each opens a new command,
  * quoting restarts inside it (a `"` before it does not carry in), and the
  * closing `)` or backtick restores the quoting the substitution interrupted,
- * inside double quotes too, because a substitution there still runs.
+ * inside double quotes too, because a substitution there still runs. The
+ * optional redirect-preserving pass retains quote provenance for push readers.
  */
-export function simpleCommands(src: string): string[][] {
+export function simpleCommands(src: string, preserveRedirectQuotes = false): string[][] {
   const cmds: string[][] = [];
   let words: string[] = [];
   let word = "";
   let inWord = false;
   let quote: '"' | "'" | null = null;
+  let quoted: boolean[] = [];
+  let quoteCounts: number[] = [];
+  let quoteCount = 0;
   // Open substitutions: the quoting to restore and the character that closes it.
   const subst: Array<{ restore: '"' | null; closer: ")" | "`" }> = [];
+  const append = (ch: string, isQuoted: boolean): void => {
+    word += ch;
+    if (preserveRedirectQuotes) {
+      quoted.push(isQuoted);
+      quoteCounts.push(quoteCount);
+    }
+  };
   const endWord = (): void => {
-    if (inWord) words.push(word);
+    if (inWord) {
+      if (preserveRedirectQuotes) {
+        words.push(...redirectWordParts(word, quoted, quoteCounts, quoteCount));
+      } else words.push(word);
+    }
     word = "";
+    quoted = [];
+    quoteCounts = [];
+    quoteCount = 0;
     inWord = false;
   };
   const endCmd = (): void => {
@@ -139,7 +162,7 @@ export function simpleCommands(src: string): string[][] {
     const ch = src[i] ?? "";
     if (quote === "'") {
       if (ch === "'") quote = null;
-      else word += ch;
+      else append(ch, true);
       continue;
     }
     const top = subst[subst.length - 1];
@@ -161,13 +184,14 @@ export function simpleCommands(src: string): string[][] {
     if (quote === '"') {
       if (ch === '"') quote = null;
       else if (ch === "\\" && src[i + 1] === "\n") i++;
-      else if (ch === "\\" && i + 1 < src.length) word += src[++i] ?? "";
-      else word += ch;
+      else if (ch === "\\" && i + 1 < src.length) append(src[++i] ?? "", true);
+      else append(ch, true);
       continue;
     }
     if (ch === "'" || ch === '"') {
       quote = ch;
       inWord = true;
+      if (preserveRedirectQuotes) quoteCount++;
       continue;
     }
     // A backslash-newline is a line continuation: the shell removes both characters.
@@ -176,7 +200,7 @@ export function simpleCommands(src: string): string[][] {
       continue;
     }
     if (ch === "\\" && i + 1 < src.length) {
-      word += src[++i] ?? "";
+      append(src[++i] ?? "", true);
       inWord = true;
       continue;
     }
@@ -186,7 +210,16 @@ export function simpleCommands(src: string): string[][] {
       continue;
     }
     const separatorAmp = ch === "&" && !isRedirectAmp(src, i);
-    if (ch === "\n" || ch === ";" || ch === "|" || separatorAmp || ch === "(" || ch === ")") {
+    const redirectPipe =
+      preserveRedirectQuotes && ch === "|" && src[i - 1] === ">" && !isEscaped(src, i - 1);
+    if (
+      ch === "\n" ||
+      ch === ";" ||
+      (ch === "|" && !redirectPipe) ||
+      separatorAmp ||
+      ch === "(" ||
+      ch === ")"
+    ) {
       endCmd();
       continue;
     }
@@ -194,7 +227,7 @@ export function simpleCommands(src: string): string[][] {
       endWord();
       continue;
     }
-    word += ch;
+    append(ch, false);
     inWord = true;
   }
   endCmd();

@@ -69,8 +69,8 @@ import { execFileSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { simpleCommands } from "./bash-destructive-write.ts";
-import { publishArgv } from "./public-hygiene-command.ts";
+import { isEnvPayloadLine } from "./bash-redirects.ts";
+import { publishCommandLines } from "./public-hygiene-command.ts";
 import { gitVerbAt, isGitProgramWord, walkGitGlobals } from "./public-hygiene-target.ts";
 import { PUSH_VERB } from "./public-hygiene-verbs.ts";
 
@@ -117,7 +117,7 @@ export function segmentCwds(toolCwdValue: string, command: string): string[] {
   // The directory a `cd` established, carried forward as a shell carries it;
   // undefined until the first `cd` of the chain.
   let fromCd: string | undefined;
-  for (const argv0 of simpleCommands(command)) {
+  for (const argv of publishCommandLines(command, true)) {
     // Each segment begins where the shell begins it: at the tool cwd, unless a
     // `cd` moved it. A `git -C` from an earlier segment does not come along.
     let dir = fromCd ?? toolCwdValue;
@@ -125,7 +125,6 @@ export function segmentCwds(toolCwdValue: string, command: string): string[] {
     // command: `env FOO=1 git -C <wt> push` and `FOO=bar git -C <wt> push` move
     // the git exactly as the bare form does, and a reader that only saw the bare
     // one resolved the scan in the session clone while git ran in the worktree.
-    const argv = publishArgv(argv0);
     if (isGitProgramWord(argv[0])) {
       // `git -C <dir>` wherever it sits — git's global, and it consumes its
       // operand — plus the `--git-dir`/`--work-tree` pair this guard refuses
@@ -141,7 +140,11 @@ export function segmentCwds(toolCwdValue: string, command: string): string[] {
       if (walk.refused && isPush) {
         dir = gitDirRefusal(walk.refusedFlag ?? "--git-dir");
       }
-    } else if (argv.length >= 2 && path.basename(argv[0] ?? "") === "cd") {
+    } else if (
+      !isEnvPayloadLine(argv) &&
+      argv.length >= 2 &&
+      path.basename(argv[0] ?? "") === "cd"
+    ) {
       // `cd <dir> && …` — a shell prefix that moves the rest of the chain.
       const target = argv[1] ?? "";
       if (target !== "" && !target.startsWith("-")) {

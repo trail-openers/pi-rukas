@@ -19,6 +19,13 @@
  */
 
 import { simpleCommands, unwrap } from "./bash-destructive-write.ts";
+import {
+  markEnvPayloadLine,
+  markPushWordsNormalized,
+  quoteEnvOperands,
+  quoteWord,
+  withoutRedirects,
+} from "./bash-redirects.ts";
 import { commandPrefixLength } from "./public-hygiene-prefix.ts";
 
 /**
@@ -44,21 +51,33 @@ export function publishArgv(argv: readonly string[]): string[] {
  * gives it). `true`/`false` after an `env -S` payload is a real flag of `env`,
  * never a `gh` flag, and it is refused as an unreadable operand rather than
  * misread as a publish — the conservative side, which is the only side a guard
- * may take.
+ * may take. The optional push-reader pass preserves quote provenance until
+ * real shell redirects have been removed.
  */
-export function publishCommandLines(command: string): string[][] {
+export function publishCommandLines(command: string, preserveRedirectQuotes = false): string[][] {
   const lines: string[][] = [];
-  for (const words of simpleCommands(command)) {
+  for (const rawWords of simpleCommands(command, preserveRedirectQuotes)) {
+    const words = preserveRedirectQuotes ? withoutRedirects(rawWords) : rawWords;
     const { argv, split } = unwrap(words);
     if (split === undefined) {
-      lines.push(argv.slice(commandPrefixLength(argv)));
+      const rest = argv.slice(commandPrefixLength(argv));
+      lines.push(preserveRedirectQuotes ? withoutRedirects(rest, true) : rest);
       continue;
     }
     const [payload = "", ...tail] = split;
-    lines.push(...publishCommandLines([payload, ...tail.map(quoteWord)].join(" ")));
+    if (preserveRedirectQuotes) {
+      const nested = publishCommandLines(quoteEnvOperands(payload, tail).join(" "), true);
+      // env -S executes its payload as argv; a `cd` there cannot move this shell.
+      for (const line of nested) markEnvPayloadLine(line);
+      lines.push(...nested);
+    } else {
+      lines.push(...publishCommandLines([payload, ...tail.map(quoteWord)].join(" ")));
+    }
+  }
+  if (preserveRedirectQuotes) {
+    // Push readers consume these lines directly; do not strip a quoted literal
+    // redirect-shaped ref a second time after decoding its marker.
+    for (const line of lines) markPushWordsNormalized(line);
   }
   return lines;
 }
-
-/** Shell-quote one word, so the re-split sees it as the same single word. */
-const quoteWord = (w: string): string => `'${w.replace(/'/g, "'\\''")}'`;
