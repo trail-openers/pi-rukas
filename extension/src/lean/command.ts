@@ -182,10 +182,7 @@ export function summarize(result: RunLeanResult, issue: number): string {
   const withheld = newestDecided(result.run.steps, "handback")?.outcome?.withheld;
   const reason =
     withheld === undefined
-      ? withUnprovenDisclosure(
-          result.run.result?.reason ?? "no result recorded",
-          result.run.steps,
-        )
+      ? withUnprovenDisclosure(result.run.result?.reason ?? "no result recorded", result.run.steps)
       : withheld;
   // #2929 — an adoption is named in the line a host reads: the run took over existing bytes
   // instead of building them, and the host's one sentence has to say so (the record's `adopt` is

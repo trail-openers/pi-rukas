@@ -45,8 +45,8 @@
  */
 
 import { redactClip } from "../decision-log.ts";
-import { unprovenDisclosureFromLog } from "../lean-direct-unproven-log.ts";
 import { NEEDS_DECISION, decisionQuestions } from "../lean-derive-reply.ts";
+import { unprovenDisclosureFromLog } from "../lean-direct-unproven-log.ts";
 import { eachText, publicWords } from "../lean-public-words.ts";
 import { specifyBranch } from "../lean/specify-tree.ts";
 import { type LeanRun, type Outcome, type Step, newestDecided } from "../lean/state.ts";

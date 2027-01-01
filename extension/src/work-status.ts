@@ -57,8 +57,7 @@ export function renderLeanStatus(run: LeanRun, repoRoot: string): string {
       ? reason.slice(0, -(storedDisclosure.length + 1))
       : reason;
   if (shownReason) lines.push(`  reason: ${shownReason.slice(0, 300)}`);
-  if (disclosure !== "")
-    lines.push(...disclosure.split("\n").map((line) => `  ${line}`));
+  if (disclosure !== "") lines.push(...disclosure.split("\n").map((line) => `  ${line}`));
   if (run.result?.code !== undefined) lines.push(`  exit code: ${run.result.code}`);
   lines.push(`  base: ${run.baseSha.slice(0, 12)}${run.baseRef ? ` (${run.baseRef})` : ""}`);
 
