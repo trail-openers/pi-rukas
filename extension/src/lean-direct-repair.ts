@@ -11,7 +11,7 @@ import {
   projectProtected,
   protectedPromptBlock,
 } from "./lean-direct-prompt.ts";
-import { fixRoundOutOfTime, repairChildMs } from "./lean-direct-repair-room.ts";
+import { FIX_ROUND_CUT, fixRoundOutOfTime, repairChildMs } from "./lean-direct-repair-room.ts";
 import { directWriteFence } from "./lean-direct-step.ts";
 import type { DirectStepDeps } from "./lean-direct-step.ts";
 import { buildDirectTakenBack } from "./lean-direct-taken-back.ts";
@@ -340,17 +340,17 @@ export async function runDirectRepair(
   if (killed()) return fellKilled();
   // A red the repair caused gets the one fix round a red of the first attempt gets, by the same rule:
   // a slip of formatting or a missing field is no reason to spend a whole review and repair on.
-  const { deadlineMs } = ctx.run;
-  const room =
-    deadlineMs === undefined ||
-    deadlineMs - ctx.now() - directGateReserveMs(deadlineMs, ctx.now()) > 0;
   const wasCut = verify.wallCut === true || gateWasCut(verify.reason);
   // Its gate starts after one more child like the repair's and must hold what the gate that just ran took;
-  // a fix round whose gate is cut delivers a head nobody could judge, so the red stands as it is.
-  const fixable = room && directGateFixSkip(verify, wasCut) === undefined;
+  // a fix round whose gate is cut delivers a head nobody could judge, so the red stands as it is. Every red
+  // the round would take is asked, so a red that used up the time says so in the repair's reason (#3502);
+  // a red the round would take but for its cut says so too.
+  const fixable = directGateFixSkip(verify, wasCut) === undefined;
   const late = fixable
     ? fixRoundOutOfTime(ctx, verify.legSeconds, repairChildMs(dispatches))
-    : undefined;
+    : wasCut && directGateFixSkip(verify, false) === undefined
+      ? FIX_ROUND_CUT
+      : undefined;
   if (late !== undefined) traceWarn(`lean/direct: ${late}`);
   if (fixable && late === undefined) {
     // The repair stands whatever becomes of this child; what it left on the tree is folded all the same.

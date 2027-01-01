@@ -136,9 +136,10 @@ export function repairOutOfTime(
 }
 
 /**
- * Why the repair this review would buy cannot finish before the deadline, or `undefined`. Asked only of a
- * run the review route repairs (`lean/machine.ts`): a direct run that is not of the `attempts` mode, is
- * prepared, and has a repair left by count.
+ * Why the repair this review, or a red `ci` whose check failed at the head (#3502), would buy cannot finish
+ * before the deadline, or `undefined`. Asked only of a run those routes repair (`lean/machine.ts`): a
+ * direct run that is not of the `attempts` mode, is prepared, and has a repair left by count. The gate
+ * read is the newest `direct` step's, the one that judged the head both steps judge.
  */
 export function reviewOutOfTime(ctx: HandlerCtx): string | undefined {
   const { steps } = ctx;
@@ -150,9 +151,16 @@ export function reviewOutOfTime(ctx: HandlerCtx): string | undefined {
   return repairOutOfTime(ctx, gate, repairChildMs(dispatches, firstReview));
 }
 
+/** Why a repair's red gate that was cut gets no fix round: the round's gate would be cut as well. */
+export const FIX_ROUND_CUT =
+  "no fix round: the repair's gate was cut before it finished, so a fix round's gate would be cut too";
+
 /**
  * Why a repair's fix round (#3463) cannot finish before the deadline, or `undefined`. Its gate starts
- * after one more child of `child` ms and must hold the wall time of the gate that just ran.
+ * after one more child of `child` ms and must hold the wall time of the gate that just ran. A gate that
+ * recorded no leg, or legs of no time at all, gives no wall to hold, so the round is refused only when
+ * the deadline leaves nothing above the reserve kept for publish and the review, and that refusal says
+ * so too (#3502).
  */
 export function fixRoundOutOfTime(
   ctx: HandlerCtx,
@@ -160,5 +168,10 @@ export function fixRoundOutOfTime(
   child: number,
 ): string | undefined {
   const wall = gateWallMs(legSeconds);
-  return wall === undefined ? undefined : gateShort(ctx, wall, child, "fix round");
+  if (wall !== undefined && wall > 0) return gateShort(ctx, wall, child, "fix round");
+  const deadlineMs = ctx.run.deadlineMs;
+  if (deadlineMs === undefined) return undefined;
+  const above = deadlineMs - ctx.now() - directGateReserveMs(deadlineMs, ctx.now());
+  if (above > 0) return undefined;
+  return `no fix round: the cycle deadline leaves ${minutes(deadlineMs - ctx.now(), Math.floor)} min, none of it above the time kept for publish and the review`;
 }
