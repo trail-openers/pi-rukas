@@ -193,7 +193,8 @@ function branchOption(rest: Word[], short: "-B" | "-C" | "-b" | "-c", long: stri
     const text = word.text;
     if (text === "--") break;
     let branch: Word | undefined;
-    const longMatch = longMatches(text, long);
+    const longMatch =
+      text === "--force" && long === "--force-create" ? false : longMatches(text, long);
     if (longMatch && text.includes("=")) {
       branch = { ...word, text: text.slice(text.indexOf("=") + 1) };
     } else if (text === short || longMatch) {

@@ -147,6 +147,18 @@ export async function resolveCheckoutLocation(
   if (matched !== undefined) {
     return withRecords(matched === records[0] ? "main" : "linked", top, records);
   }
+  // A .git file can make git report a different toplevel while using one of
+  // the checkout's administrative directories. Compare those directories too;
+  // a path-only match would call such a write outside.
+  const admin = await askGitDir(ask, target);
+  if (admin === undefined) return unresolved("git named no administrative directory");
+  for (const [index, record] of records.entries()) {
+    const gitdir = await askGitDir(ask, record.path);
+    if (gitdir === undefined) return unresolved("a worktree's git directory could not be read");
+    if (gitdir === admin) {
+      return withRecords(index === 0 ? "main" : "linked", record.path, records);
+    }
+  }
   return withRecords("outside", top, records);
 }
 

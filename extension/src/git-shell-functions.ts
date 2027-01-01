@@ -19,9 +19,27 @@ interface Definition {
   bodyEnd: number;
 }
 
+const COMMAND_KEYWORDS = new Set([
+  "if",
+  "then",
+  "else",
+  "elif",
+  "do",
+  "while",
+  "until",
+  "for",
+  "select",
+  "case",
+  "{",
+  "!",
+  "time",
+  "coproc",
+]);
+
 function commandBoundary(tokens: Tok[], index: number): boolean {
   if (index === 0) return true;
   const previous = tokens[index - 1];
+  if (previous?.kind === "word" && COMMAND_KEYWORDS.has(previous.word.text)) return true;
   return (
     previous?.kind === "op" && [";", "&&", "||", "|", "&", "(", ")", "\n"].includes(previous.text)
   );
@@ -38,6 +56,8 @@ function definitionAt(tokens: Tok[], start: number): Definition | "unreadable" |
   }
   const open = tokens[nameIndex + 1];
   const close = tokens[nameIndex + 2];
+  const openText = open?.kind === "op" ? open.text : undefined;
+  if (!functionForm && openText !== "(") return undefined;
   let braceIndex: number;
   if (functionForm && open?.kind === "word" && open.word.text === "{") {
     braceIndex = nameIndex + 1;
@@ -49,7 +69,7 @@ function definitionAt(tokens: Tok[], start: number): Definition | "unreadable" |
   ) {
     braceIndex = nameIndex + 3;
   } else {
-    return functionForm ? "unreadable" : undefined;
+    return "unreadable";
   }
   const brace = tokens[braceIndex];
   if (brace?.kind !== "word" || brace.word.text !== "{") return "unreadable";

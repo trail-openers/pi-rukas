@@ -79,14 +79,19 @@ function dynamic(word: RootCommitCall["branch"]): boolean {
 
 async function repositoryAlias(
   ask: GitAsk,
+  call: RootGitCall,
+  cwd: string,
+  env: NodeJS.ProcessEnv,
   location: CheckoutLocationResolution,
   name: string,
 ): Promise<string | undefined> {
+  const located = targetDirectory(call, cwd, env);
+  const named = located.named === true && located.dir !== undefined;
   try {
     const result = await ask("git", {
       argv: ["config", "--get", `alias.${name}`],
-      cwd: location.toplevel ?? process.cwd(),
-      env: namedAskEnv(),
+      cwd: located.runDir ?? location.toplevel ?? cwd,
+      env: named ? { ...namedAskEnv(), GIT_DIR: located.dir } : namedAskEnv(),
       timeout: GIT_TARGET_TIMEOUT_MS,
       maxBuffer: 1024 * 1024,
     });
@@ -121,8 +126,11 @@ async function classify(
     if (location.answer === "unresolved") {
       verdict = { kind: "unreadable" };
     } else {
-      const target = await repositoryAlias(ask, location, aliasName);
-      if (target === undefined && location.answer === "main") {
+      const target = await repositoryAlias(ask, call, cwd, env, location, aliasName);
+      if (
+        target === undefined &&
+        (location.answer === "main" || indexOverrideTargetsMain(call, cwd, env, location))
+      ) {
         verdict = { kind: "unreadable" };
       }
       if (target !== undefined) {
@@ -209,6 +217,10 @@ export async function rootCheckoutCommitRefusal(
     current.delete(key);
     unknown.delete(key);
   };
+  const markSpeculative = (location: CheckoutLocationResolution, branch?: Word): void => {
+    markUnknown(location);
+    if (branch !== undefined && !dynamic(branch)) possibleCurrent.add(branch.text);
+  };
 
   let sawOr = false;
   for (const item of classified) {
@@ -226,6 +238,10 @@ export async function rootCheckoutCommitRefusal(
 
     if (kind === "worktree-add") {
       remember(location);
+      if (call.speculative === true) {
+        markSpeculative(location, branch);
+        continue;
+      }
       if (!tracked(location)) {
         if (location.answer !== "outside") markUnknown(location);
         continue;
@@ -266,6 +282,10 @@ export async function rootCheckoutCommitRefusal(
       kind === "branch-unknown"
     ) {
       remember(location);
+      if (call.speculative === true) {
+        markSpeculative(location, branch);
+        continue;
+      }
       if (kind === "branch-detach") {
         if (tracked(location)) markDetached(location);
         else markUnknown(location);
@@ -299,7 +319,8 @@ export async function rootCheckoutCommitRefusal(
     }
     if (location.answer !== "main") {
       if (location.answer === "linked" && kind === "branch-force" && verdict.switches === true) {
-        if (dynamic(branch)) markUnknown(location);
+        if (call.speculative === true) markSpeculative(location, branch);
+        else if (dynamic(branch)) markUnknown(location);
         else if (branch !== undefined) markCurrent(location, branch);
       }
       continue;
@@ -346,7 +367,8 @@ export async function rootCheckoutCommitRefusal(
       }
     }
     if (kind === "branch-force" && verdict.switches === true) {
-      if (dynamic(branch)) markUnknown(location);
+      if (call.speculative === true) markSpeculative(location, branch);
+      else if (dynamic(branch)) markUnknown(location);
       else if (branch !== undefined) markCurrent(location, branch);
     }
   }

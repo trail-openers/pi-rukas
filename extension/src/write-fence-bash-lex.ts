@@ -30,7 +30,7 @@ import {
   skipDoubleQuoted,
   skipSubst,
 } from "./write-fence-bash-words.ts";
-import { expandHome } from "./write-fence-path.ts";
+import { homeDir } from "./write-fence-path.ts";
 
 /**
  * One word of a command: its text, and whether the text depends on a run-time value.
@@ -49,6 +49,8 @@ export interface Word {
    * harness redirected it to, and the operator's config lives at another home.
    */
   raw?: string;
+  /** A word template with HOME expansions left for the shell-state scanner. */
+  homeTemplate?: string;
   /**
    * Set on a synthetic word the fence refuses outright, with the reason. Used for a
    * write whose path the command does not name (`git config` writes the shared config).
@@ -61,6 +63,19 @@ const GLOB_CHARS = new Set(["*", "?", "["]);
 
 /** What a `$` or backtick at a position became: literal, applied up to `end`, or never closed. */
 type Expanded = { status: "none" } | { status: "ok"; end: number } | { status: "unclosed" };
+
+const HOME_TOKEN = "\uE000";
+
+function isHomeExpansion(src: string, k: number): boolean {
+  return /^\$(?:HOME(?![A-Za-z0-9_])|\{HOME\})/.test(src.slice(k));
+}
+
+/** Re-expand a word after the shell has processed earlier HOME assignments. */
+export function expandHomeWord(word: Word, home: string | undefined): Word {
+  if (word.homeTemplate === undefined) return word;
+  if (home === undefined || home === "") return { ...word, dyn: true };
+  return { ...word, text: word.homeTemplate.split(HOME_TOKEN).join(home) };
+}
 
 export type Tok = { kind: "word"; word: Word } | { kind: "op"; text: string };
 
@@ -106,9 +121,17 @@ function mark(s: State): void {
 
 function endWord(s: State): void {
   if (s.word !== undefined) {
+    const template = s.word;
+    const hasHome = template.includes(HOME_TOKEN);
     s.toks.push({
       kind: "word",
-      word: { text: s.word, dyn: s.dyn, glob: s.glob, raw: s.raw },
+      word: {
+        text: hasHome ? template.split(HOME_TOKEN).join(homeDir()) : template,
+        dyn: s.dyn,
+        glob: s.glob,
+        raw: s.raw,
+        homeTemplate: hasHome ? template : undefined,
+      },
     });
   }
   s.word = undefined;
@@ -151,7 +174,7 @@ function expansionAt(s: State, src: string, k: number): Expanded {
   const exp = dollarExpansion(src, k);
   if (exp === undefined) return { status: "none" };
   if (exp.end < 0) return { status: "unclosed" };
-  add(s, exp.text);
+  add(s, isHomeExpansion(src, k) ? HOME_TOKEN : exp.text);
   if (exp.dyn) s.dyn = true;
   return { status: "ok", end: exp.end };
 }
@@ -195,7 +218,7 @@ function lexTilde(s: State, src: string, i: number): number {
     // The whole word as typed, not just the `~`: a judge that re-expands it under
     // another home needs the part after the marker too.
     if (s.word === undefined) s.raw = src.slice(i);
-    add(s, expandHome("~"));
+    add(s, HOME_TOKEN);
     return i + 1;
   }
   if (name === "+") {

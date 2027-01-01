@@ -9,6 +9,7 @@
  * the per-command meanings share.
  */
 
+import { envChdirOption } from "./write-fence-bash-env.ts";
 import type { Tok, Word } from "./write-fence-bash-lex.ts";
 
 /** A simple command: its words (assignments and wrappers not yet stripped) and its redirect targets. */
@@ -396,21 +397,12 @@ export function wrapperArgCount(name: string, args: Word[], chdir: Word[]): numb
       }
       break;
     }
-    if (name === "env" && (a === "-C" || a === "--chdir")) {
-      const dir = args[k + 1];
-      if (dir) chdir.push(dir);
-      k += 2;
-      continue;
-    }
-    if (name === "env" && a.startsWith("--chdir=")) {
-      chdir.push({ text: a.slice(8), dyn: args[k]?.dyn ?? false, glob: args[k]?.glob });
-      k++;
-      continue;
-    }
-    if (name === "env" && a.startsWith("-C") && a.length > 2) {
-      chdir.push({ text: a.slice(2), dyn: args[k]?.dyn ?? false, glob: args[k]?.glob });
-      k++;
-      continue;
+    if (name === "env") {
+      const consumed = envChdirOption(args, k, chdir);
+      if (consumed > 0) {
+        k += consumed;
+        continue;
+      }
     }
     if (name === "xargs" && XARGS_REPLACE_OPTIONS.includes(a as "-I" | "-i")) {
       // `xargs` is the one wrapper whose `-I`/`-i` value is OPTIONAL (`-i`) and can be any string,

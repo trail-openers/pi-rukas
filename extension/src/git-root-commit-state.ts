@@ -34,6 +34,7 @@ export function initial(ambient: NodeJS.ProcessEnv = {}): ScanContext {
     const value = ambient[name];
     if (value !== undefined) env[name] = { text: value, dyn: false, glob: false };
   }
+  if (ambient.HOME !== undefined) env.HOME = { text: ambient.HOME, dyn: false, glob: false };
   return {
     chdir: [],
     env,
@@ -92,10 +93,10 @@ export function commandShape(words: Word[]): {
   return { status, sideEffect, head };
 }
 
-const LOCATION_VARS = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"] as const;
+const STATE_VARS = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "HOME"] as const;
 
 function markLocationsUnknown(context: ScanContext): void {
-  for (const name of LOCATION_VARS) context.env[name] = UNKNOWN;
+  for (const name of STATE_VARS) context.env[name] = UNKNOWN;
 }
 
 /** Apply the shell environment visible to a subsequent git invocation. */
@@ -128,7 +129,7 @@ export function applyEnvironment(words: Word[], context: ScanContext): void {
         (word) =>
           word.dyn ||
           word.glob === true ||
-          LOCATION_VARS.some((name) => word.text === name || word.text.startsWith(`${name}=`)),
+          STATE_VARS.some((name) => word.text === name || word.text.startsWith(`${name}=`)),
       )
     )
       markLocationsUnknown(context);

@@ -14,8 +14,9 @@ import {
 } from "./git-root-commit-state.ts";
 import { type FunctionLibrary, extractShellFunctions } from "./git-shell-functions.ts";
 import { bodyCarryingHead, decodedBodies, execBodies } from "./headless-driver-bodies.ts";
+import { isEnvChdirLongOption } from "./write-fence-bash-env.ts";
 import type { Lexed, Tok, Word } from "./write-fence-bash-lex.ts";
-import { lex } from "./write-fence-bash-lex.ts";
+import { expandHomeWord, lex } from "./write-fence-bash-lex.ts";
 import {
   ASSIGNMENT,
   KEYWORDS,
@@ -27,6 +28,8 @@ import {
 
 export interface RootGitCall extends GitCallFound {
   preceding?: string;
+  /** The branch change may not have run, or may run in another shell. */
+  speculative?: boolean;
 }
 
 interface ScanResult {
@@ -167,11 +170,11 @@ function environmentForCall(words: Word[], context: ScanContext): Record<string,
       delete env[text.slice(2)];
       continue;
     }
-    if (text === "-C" || text === "--chdir") {
-      i++;
+    if (text === "-C" || isEnvChdirLongOption(text)) {
+      if (!text.includes("=")) i++;
       continue;
     }
-    if (text.startsWith("--chdir=") || (text.startsWith("-C") && text.length > 2)) continue;
+    if (text.startsWith("-C") && text.length > 2) continue;
     if (text === "--") continue;
     if (text.startsWith("-")) {
       for (const name of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"]) env[name] = UNKNOWN;
@@ -185,6 +188,15 @@ function environmentForCall(words: Word[], context: ScanContext): Record<string,
     break;
   }
   return env;
+}
+
+function expandHomeWords(words: Word[], context: ScanContext): Word[] {
+  const home = context.env.HOME;
+  return words.map((word) => {
+    if (word.homeTemplate === undefined) return word;
+    const expanded = expandHomeWord(word, home === undefined || home.dyn ? undefined : home.text);
+    return { ...expanded, homeTemplate: undefined };
+  });
 }
 
 function scanLexed(
@@ -209,8 +221,10 @@ function scanLexed(
   let pipelineBase: ScanContext | undefined;
   let inPipeline = false;
   let conditionalDepth = 0;
+  let subshellDepth = 0;
 
-  const process = (words: Word[]): void => {
+  const process = (rawWords: Word[]): void => {
+    const words = expandHomeWords(rawWords, context);
     if (ambiguousGitWrapper(words) || namedCoproc(words)) {
       calls.push(...unreadable());
       return;
@@ -290,6 +304,7 @@ function scanLexed(
       const call: RootGitCall = gitInvocation(argv.slice(1), assigned);
       call.chdir = [...bodyContext.chdir, ...call.chdir];
       call.preceding = preceding;
+      if (conditionalDepth > 0 || subshellDepth > 0) call.speculative = true;
       if (context.uncertain) call.chdir.push(UNKNOWN);
       calls.push(call);
       return;
@@ -335,11 +350,13 @@ function scanLexed(
       context.chainUncertain = false;
       context.lastStatus = "unknown";
       context.lastSideEffect = false;
+      subshellDepth++;
     } else if (separator === ")") {
       context = scopes.pop() ?? {
         ...clone(context),
         chdir: [...context.chdir, UNKNOWN],
       };
+      subshellDepth = Math.max(0, subshellDepth - 1);
     } else if (separator === "&") {
       context = clone(commandStart);
       context.chainUncertain = false;
@@ -370,9 +387,22 @@ function scanLexed(
 
   const pending: Tok[] = [];
   const flush = (): void => {
-    for (const step of simpleCommands(pending)) {
-      if (step.kind === "command") process(step.simple.words);
-      else applySeparator(step.text);
+    const steps = simpleCommands(pending);
+    for (let index = 0; index < steps.length; index++) {
+      const step = steps[index];
+      if (step?.kind === "command") {
+        const firstCall = calls.length;
+        process(step.simple.words);
+        const next = steps[index + 1];
+        if (
+          next?.kind === "sep" &&
+          (next.text === "&" || next.text === "|" || next.text === "|&")
+        ) {
+          for (const call of calls.slice(firstCall)) call.speculative = true;
+        }
+      } else if (step !== undefined) {
+        applySeparator(step.text);
+      }
     }
     pending.length = 0;
   };
