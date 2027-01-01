@@ -1,4 +1,9 @@
 import { adversarialFindingRows } from "../src/adversarial-verdict.ts";
+import {
+  COMMIT_BEFORE_MUTANT_RULE,
+  LEAN_CHECKPOINT_RULE,
+  MUTANT_RESTORE_RULE,
+} from "../src/developer-mutant-doctrine.ts";
 import { gatherCertificate } from "../src/lean-direct-certificate-read.ts";
 import {
   TICKET_REVIEW_LEFT_MAX,
@@ -189,6 +194,12 @@ function options(
   assert(
     fixPrompt.includes(longFinding) && requests[1]?.context.includes(longFinding),
     "(bounds) the whole finding reaches the fix prompt and round two",
+  );
+  assert(
+    fixPrompt.includes(COMMIT_BEFORE_MUTANT_RULE) &&
+      fixPrompt.includes(MUTANT_RESTORE_RULE) &&
+      fixPrompt.includes(LEAN_CHECKPOINT_RULE),
+    "(bounds) the lean fixer gets the checkpoint and scoped-restore contract",
   );
   assert(
     result.record.left.length === 1 &&

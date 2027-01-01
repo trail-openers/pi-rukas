@@ -267,9 +267,9 @@ export async function runDirectAttempt(
     return deadlineMs - ctx.now() - directGateReserveMs(deadlineMs, ctx.now());
   }
 
-  /** The finisher reads the first child's work as uncommitted: a first child that committed its own work
-   *  has its branch put back at the base, and every change — new files too — is staged, so `git diff HEAD`
-   *  and `git status` show all of it. The same bytes are saved on a private ref; false when they were not. */
+  /** The finisher takes over the first child's tree without undoing its checkpoint commits. The
+   *  private saved ref still protects the bytes if the finisher later resets or stashes the tree;
+   *  the final fold resets to the run base and makes one driver commit from the captured tree. */
   async function handOver(): Promise<boolean> {
     const git = (argv: string[]) =>
       exec("git", {
@@ -278,20 +278,13 @@ export async function runDirectAttempt(
         timeout: 30_000,
         maxBuffer: 1024 * 1024,
       });
-    const head = await readHead();
-    // Only a commit ON TOP of the base is undone. A history the child rewrote is left as it is: the fold
-    // refuses it and falls through, as it does for any rewritten branch.
+    // A history the child rewrote is left as it is: the fold refuses it and falls through, as it
+    // does for any rewritten branch.
     const onBase = await git(["merge-base", "--is-ancestor", headBefore, "HEAD"]).then(
       () => true,
       () => false,
     );
     if (!onBase) return false;
-    if (head !== "" && head !== headBefore)
-      await git(["reset", "-q", "--soft", headBefore]).catch((err: unknown) =>
-        trace(
-          `lean/direct: the first child's commit could not be undone (${(err as Error).message})`,
-        ),
-      );
     return saveWork(exec, wt, ctx.issue, headBefore).then(
       () => true,
       (err: unknown) => {

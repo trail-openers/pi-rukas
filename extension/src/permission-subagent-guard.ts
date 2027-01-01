@@ -248,7 +248,7 @@ export function registerDestructiveGitGuard(pi: ExtensionAPI): void {
     trace(`subagent-guard: BLOCKED destructive git — ${offending}`);
     return {
       block: true,
-      reason: `Refused: \`${offending}\` discards uncommitted work in the working tree, and a subagent cannot know whether that work is another workstream's, a lens-fix that has not been integrated yet, or its own. This has silently reverted reviewed fixes before.\n\nNon-destructive alternatives: inspect with \`git status\` / \`git diff\`; move work aside with \`git stash push\` (recoverable via \`git stash list\`); undo a COMMIT with \`git revert\`; unstage with \`git restore --staged\`. If you genuinely need the tree reset, say so in your report and let the driver decide.`,
+      reason: `Refused: \`${offending}\` discards uncommitted work in the working tree, and a subagent cannot know whether that work is another workstream's, a lens-fix that has not been integrated yet, or its own. This has silently reverted reviewed fixes before.\n\nFor a mutant check, commit the work first (\`git commit -m "wip: checkpoint"\`) and restore only the mutated file by re-reading \`git show <commit>:<path>\` and re-applying those bytes to that one file. Never use a whole-tree, directory, or multi-file restore. Other alternatives: inspect with \`git status\` / \`git diff\`; move work aside with \`git stash push -m <message>\` (recoverable via \`git stash list\`); undo a COMMIT with \`git revert\`; unstage one file with \`git restore --staged <one-file>\`. If you genuinely need the tree reset, say so in your report and let the driver decide.`,
     };
   });
 }

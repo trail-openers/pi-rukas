@@ -1,4 +1,9 @@
 import { existsSync } from "node:fs";
+import {
+  COMMIT_BEFORE_MUTANT_RULE,
+  LEAN_CHECKPOINT_RULE,
+  MUTANT_RESTORE_RULE,
+} from "./developer-mutant-doctrine.ts";
 import { DIRECT_FELL_KILLED, combinedSignal, directKilled } from "./lean-direct-cancel.ts";
 import { directFold } from "./lean-direct-fell-fold.ts";
 import { type ProofBlocking, buildDirectVerify } from "./lean-direct-fields.ts";
@@ -142,7 +147,13 @@ export function directRepairPrompt(o: {
     "",
     DIRECT_COMPLETE_FIX_CONTRACT,
     "",
-    "**Do not commit or push.** Leave your edits in the working tree; the driver folds and commits them itself.",
+    COMMIT_BEFORE_MUTANT_RULE,
+    "",
+    LEAN_CHECKPOINT_RULE,
+    "",
+    MUTANT_RESTORE_RULE,
+    "",
+    "**Do not push.** The driver folds checkpoint commits and commits the result itself.",
     ...(protectedBlock === "" ? [] : ["", protectedBlock]),
   ].join("\n");
 }

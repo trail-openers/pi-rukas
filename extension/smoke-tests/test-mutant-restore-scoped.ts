@@ -1,0 +1,239 @@
+#!/usr/bin/env bun
+/** A mutant restore must preserve every unrelated byte and every index entry. */
+
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import registerChildGuards from "../src/child-guards.ts";
+import { registerSubagentGuard } from "../src/permission-subagent-guard.ts";
+import { gitTestEnv } from "./lib/git-test-env.ts";
+import { gitIn } from "./lib/git-worktree-fixture.ts";
+import { withEnv } from "./lib/env-scope.ts";
+
+let exit = 0;
+function check(condition: boolean, message: string): void {
+  if (condition) console.log(`✓ ${message}`);
+  else {
+    console.error(`✗ ${message}`);
+    exit = 1;
+  }
+}
+
+const root = mkdtempSync(path.join(tmpdir(), "mutant-restore-"));
+const wt = path.join(root, "repo");
+mkdirSync(wt, { recursive: true });
+const git = (...args: string[]): string => gitIn(wt, args);
+const put = (rel: string, text: string): void => {
+  const target = path.join(wt, rel);
+  mkdirSync(path.dirname(target), { recursive: true });
+  writeFileSync(target, text);
+};
+// The fixture has an unrelated unstaged edit, a staged edit, and an untracked
+// file. The snapshot is the observable required by the issue, not narration.
+function snapshot(): string {
+  const status = git("status", "--porcelain", "-uall");
+  const paths = [
+    ...execFileSync("git", ["ls-files", "-z"], { cwd: wt, encoding: "utf8", env: gitTestEnv() }),
+    ...execFileSync("git", ["ls-files", "--others", "--exclude-standard", "-z"], {
+      cwd: wt,
+      encoding: "utf8",
+      env: gitTestEnv(),
+    }),
+  ]
+    .join("")
+    .split("\0")
+    .filter((rel) => rel !== "")
+    .sort();
+  const hashes = paths.map((rel) => {
+    const file = path.join(wt, rel);
+    const hash = existsSync(file)
+      ? createHash("sha256").update(readFileSync(file)).digest("hex")
+      : "missing";
+    return `${rel}:${hash}`;
+  });
+  return JSON.stringify({ status, index: git("write-tree"), hashes });
+}
+
+try {
+  git("init", "-q", "-b", "main");
+  put("src/mutant.ts", "base mutant target\n");
+  put("src/other.ts", "base unrelated\n");
+  put("src/staged.ts", "base staged\n");
+  git("add", "-A");
+  git("commit", "-q", "-m", "base");
+  put("src/mutant.ts", "checkpointed target\n");
+  git("add", "src/mutant.ts");
+  git("commit", "-q", "-m", "wip: checkpoint");
+  put("src/other.ts", "unrelated uncommitted edit\n");
+  put("src/staged.ts", "staged edit\n");
+  git("add", "src/staged.ts");
+  put("notes/keep.txt", "untracked work to keep\n");
+  const before = snapshot();
+
+  // Apply a mutant and an untracked file, then use the doctrine's form: read
+  // HEAD's bytes for this one path and write only that path back.
+  put("src/mutant.ts", "deliberate mutant\n");
+  put("notes/mutant.tmp", "created by the mutant\n");
+  const committed = execFileSync("git", ["show", "HEAD:src/mutant.ts"], {
+    cwd: wt,
+    env: gitTestEnv(),
+  });
+  writeFileSync(path.join(wt, "src/mutant.ts"), committed);
+  rmSync(path.join(wt, "notes/mutant.tmp"), { force: true });
+  assert.equal(snapshot(), before, "single-file restore changed unrelated bytes or index state");
+  check(
+    true,
+    "single-file restore preserves the checkpoint, status, staged entry, untracked files, and bytes",
+  );
+
+  // Negative control: the same equality assertion fails when the restore is
+  // allowed to touch the whole tree. This is the mutant the test must catch.
+  put("src/mutant.ts", "deliberate mutant\n");
+  put("notes/mutant.tmp", "created by the mutant\n");
+  git("checkout", "HEAD", "--", ".");
+  git("clean", "-fd");
+  let wholeTreeAssertionFailed = false;
+  try {
+    assert.equal(snapshot(), before, "whole-tree restore preserved the tree");
+  } catch {
+    wholeTreeAssertionFailed = true;
+  }
+  check(wholeTreeAssertionFailed, "the equality assertion fails on a whole-tree restore mutant");
+} finally {
+  rmSync(root, { recursive: true, force: true });
+}
+
+// Drive the registered tool_call hooks, not just the predicate. The trust
+// companion and the strict subagent guard share the destructive-git registration.
+type Handler = (event: unknown, ctx: unknown) => unknown | Promise<unknown>;
+function fakePi(): { fake: ExtensionAPI; handlers: Handler[] } {
+  const handlers: Handler[] = [];
+  const fake = {
+    on(name: string, fn: Handler) {
+      if (name === "tool_call") handlers.push(fn);
+    },
+    registerTool: () => {},
+    registerCommand: () => {},
+  } as unknown as ExtensionAPI;
+  return { fake, handlers };
+}
+async function call(
+  handlers: readonly Handler[],
+  command: string,
+  nested = false,
+): Promise<{ block?: boolean; reason?: string } | undefined> {
+  const event = {
+    toolName: "bash",
+    input: { command },
+    ...(nested ? { parentToolCallId: "codemode-1" } : {}),
+  };
+  for (const handler of handlers) {
+    const result = (await handler(event, {})) as { block?: boolean; reason?: string } | undefined;
+    if (result?.block === true) return result;
+  }
+  return undefined;
+}
+
+const refused = [
+  "git checkout HEAD -- .",
+  "git checkout HEAD -- src/",
+  "git checkout HEAD -- extension/src",
+  "git checkout HEAD -- src",
+  "git checkout HEAD -- src/a.ts src/b.ts",
+  "git restore --source=HEAD -- .",
+  "git restore --source=HEAD -- extension/src",
+  "git restore --source=HEAD -- src",
+  "git restore --source=HEAD -- src/a.ts src/b.ts",
+  "git restore --staged --source=HEAD -- src/a.ts",
+  "git restore --source=HEAD -- src/a.ts && git restore --source=HEAD -- src/b.ts",
+  "git checkout HEAD -- src/a.ts && git checkout HEAD -- src/b.ts",
+  "git checkout HEAD -- src/a.ts && git restore --source=HEAD -- src/b.ts",
+  "git checkout HEAD -- src/a.ts && git restore --staged src/b.ts",
+  "bash -c 'git checkout HEAD -- .'",
+  "cd extension && git checkout HEAD -- src",
+  "git checkout $REF -- src/a.ts",
+  "cd $DIR && git checkout HEAD -- src/a.ts",
+  "git -C $DIR checkout HEAD -- src/a.ts",
+  "git --work-tree=$DIR checkout HEAD -- src/a.ts",
+  "git checkout $(git rev-parse HEAD) -- src/a.ts",
+  "git checkout `git rev-parse HEAD` -- src/a.ts",
+  "bash -c 'git checkout $(git rev-parse HEAD) -- src/a.ts'",
+  "git checkout HEAD --pathspec-from-file=- -- src/a.ts",
+  "git restore --staged src/a.ts src/b.ts",
+  "git restore --staged --pathspec-from-file=-",
+  "git stash push -u",
+  "git stash push --",
+  "git stash save",
+  "eval 'git checkout HEAD -- .'",
+  "git reset",
+  "git stash",
+];
+const cleanEnv = {
+  PI_ENSEMBLE_SUBAGENT_MODE: undefined,
+  PI_ENSEMBLE_TRUST_MODE: undefined,
+  PI_ENSEMBLE_SANDBOX_MODE: undefined,
+  PI_ENSEMBLE_ROLE: "developer",
+  PI_ENSEMBLE_ALLOW_DESTRUCTIVE_GIT: undefined,
+  PI_ENSEMBLE_WRITE_ROOT: undefined,
+  PI_ENSEMBLE_WRITE_REPO: undefined,
+  PI_ENSEMBLE_WRITE_SCRATCH: undefined,
+  PI_ENSEMBLE_WRITE_FENCE: undefined,
+  PI_ENSEMBLE_CHILD_TMP: undefined,
+  PI_ENSEMBLE_PERM_SOCKET: undefined,
+};
+
+await withEnv({ ...cleanEnv, PI_ENSEMBLE_TRUST_MODE: "1" }, async () => {
+  const { fake, handlers } = fakePi();
+  registerChildGuards(fake);
+  for (const command of refused)
+    check((await call(handlers, command))?.block === true, `trust hook refuses ${command}`);
+  check(
+    (await call(handlers, "git checkout HEAD -- src/a.ts")) === undefined,
+    "trust hook allows one named-file checkout",
+  );
+  check(
+    (await call(handlers, "git restore --source=HEAD -- src/a.ts")) === undefined,
+    "trust hook allows one named-file restore",
+  );
+  check(
+    (await call(handlers, "git checkout HEAD -- .", true))?.block === true,
+    "trust hook refuses the same restore through a codemode-nested bash call",
+  );
+  check(
+    (await call(handlers, "git checkout HEAD -- src/a.ts", true)) === undefined,
+    "trust hook allows one named-file restore through codemode",
+  );
+});
+
+await withEnv({ ...cleanEnv, PI_ENSEMBLE_SUBAGENT_MODE: "1" }, async () => {
+  const { fake, handlers } = fakePi();
+  registerSubagentGuard(fake);
+  for (const command of refused)
+    check((await call(handlers, command))?.block === true, `strict hook refuses ${command}`);
+  check(
+    (await call(handlers, "oo git checkout HEAD -- src/a.ts")) === undefined,
+    "strict hook allows one named-file checkout through the allowed git wrapper",
+  );
+  check(
+    (await call(handlers, "oo git restore --source=HEAD -- src/a.ts")) === undefined,
+    "strict hook allows one named-file restore through the allowed git wrapper",
+  );
+  check(
+    (await call(handlers, "git checkout HEAD -- .", true))?.block === true,
+    "strict hook refuses the same restore through a codemode-nested bash call",
+  );
+});
+
+console.log(`\nexit ${exit}`);
+process.exit(exit);

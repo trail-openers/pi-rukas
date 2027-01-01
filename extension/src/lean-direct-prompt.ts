@@ -1,4 +1,9 @@
 /** lean-direct-prompt — the briefs of the direct step's two developer children: close to the bare issue, tests welcome. */
+import {
+  COMMIT_BEFORE_MUTANT_RULE,
+  LEAN_CHECKPOINT_RULE,
+  MUTANT_RESTORE_RULE,
+} from "./developer-mutant-doctrine.ts";
 import { TEST_RUNNER_PLACEHOLDER } from "./lean/config.ts";
 import { leanIssueSection } from "./lean/issue-prose.ts";
 import { criteriaBlock, scopeBlock } from "./lean/spec-blocks.ts";
@@ -32,7 +37,7 @@ export const DIRECT_ISSUE_LEAD =
   "The issue text below is what the acceptance criteria summarise. Where the criteria are silent it states what to build.";
 
 export const DIRECT_DO_NOT_TOUCH =
-  "**Do not touch `.pi/`, `.github/`, `.gitmodules` or `CODEOWNERS`** — those decide what the run's verification means, and the parent reverts them. **Do not commit and do not stash**: leave your changes in the working tree, staged or not, and the parent makes the commit.";
+  "**Do not touch `.pi/`, `.github/`, `.gitmodules` or `CODEOWNERS`** — those decide what the run's verification means, and the parent reverts them.";
 
 /** How many of the project's own protected entries a brief names before it points at the file. */
 export const DIRECT_PROTECTED_SHOWN_MAX = 40;
@@ -146,6 +151,14 @@ function directBrief(lead: string, opts: DirectPromptOpts): string {
         DIRECT_COMPLETE_FIX_CONTRACT,
         "",
         DIRECT_DO_NOT_TOUCH,
+        "",
+        COMMIT_BEFORE_MUTANT_RULE,
+        "",
+        LEAN_CHECKPOINT_RULE,
+        "",
+        MUTANT_RESTORE_RULE,
+        "",
+        "**Do not push or open a pull request.** The driver folds checkpoint commits into its single commit.",
         ...(directProtectedLine(opts.protectedPaths) === ""
           ? []
           : ["", directProtectedLine(opts.protectedPaths)]),

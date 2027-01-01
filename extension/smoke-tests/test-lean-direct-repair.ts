@@ -4,6 +4,10 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { execp } from "../src/exec.ts";
+import {
+  COMMIT_BEFORE_MUTANT_RULE,
+  LEAN_CHECKPOINT_RULE,
+} from "../src/developer-mutant-doctrine.ts";
 import { isRepairable } from "../src/lean-direct-certificate-read.ts";
 import type { ProofBlocking } from "../src/lean-direct-fields.ts";
 import { DIRECT_COMPLETE_FIX_CONTRACT } from "../src/lean-direct-prompt.ts";
@@ -191,7 +195,8 @@ const spec: PiSpec = {
     rows,
   });
   assert(prompt.includes(DIRECT_COMPLETE_FIX_CONTRACT));
-  assert(prompt.includes("Do not commit or push"));
+  assert(prompt.includes(COMMIT_BEFORE_MUTANT_RULE));
+  assert(prompt.includes(LEAN_CHECKPOINT_RULE));
   assert(prompt.includes("see it fail"));
   assert(prompt.includes("Do not weaken any test"));
   assert(prompt.includes("say so in your reply and leave it"));

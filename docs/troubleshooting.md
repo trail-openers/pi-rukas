@@ -642,7 +642,9 @@ Nothing stopped it at any layer: trust mode (the default on an interactive host)
 
 The distinction: the permission layers answer *"may this role run git?"* — yes. This answers *"may anything destroy work nobody has captured yet?"* — no. The container fence and the operator's trust both protect the **host**; neither protects the developer's own diff.
 
-**Still allowed**, because they lose nothing: `git checkout <branch>` (git refuses to clobber local edits), `git reset` without `--hard`, `git restore --staged`, `git stash push` (recoverable via `git stash list`), and `git clean -n`.
+The damaging restore in the observed runs was a ref-qualified tree or directory checkout (`git checkout <ref> -- .` or `<directory>`), which the old predicate did not match; bare reset and stash were also unblocked. Judge the git argv and its path list, not just the first verb.
+
+**Still allowed**, because they are scoped or recoverable: `git checkout <branch>` (git refuses to clobber local edits), `git reset --soft <commit>`, `git restore --staged <one-file>`, `git stash push -m <message>` (recoverable via `git stash list`), `git clean -n`, and a committed restore of exactly one named file (`git checkout <commit> -- <one-file>` or `git restore --source=<commit> -- <one-file>`). Bare `git reset`, non-soft resets, bare `git stash`, stash forms without an explicit message, and restores of a directory, `.`, multiple files, or a pathspec file are refused. For a mutant check, commit first and re-read one file's committed bytes with `git show`, then re-apply them to that file with the edit tool.
 
 Opt out with `PI_ENSEMBLE_ALLOW_DESTRUCTIVE_GIT=1`.
 

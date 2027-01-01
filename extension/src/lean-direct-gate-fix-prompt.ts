@@ -1,4 +1,9 @@
 import { isFullCommitSha } from "./commit-sha.ts";
+import {
+  COMMIT_BEFORE_MUTANT_RULE,
+  LEAN_CHECKPOINT_RULE,
+  MUTANT_RESTORE_RULE,
+} from "./developer-mutant-doctrine.ts";
 /**
  * The brief for the ONE fix round a direct head's own red gate buys (`lean-direct-step.ts`), and the rule
  * that says whether a red is worth one.
@@ -139,7 +144,15 @@ export function directGateFixPrompt(o: {
     "",
     "**Fix the source, and update a test when the issue changes what it asserts.** Test edits ship with the change. Never delete a test, remove an assertion or skip a test to get a green run: that blocks the change.",
     "",
-    "Change nothing else the issue does not ask for. **Do not commit and do not push** — leave your edits in the working tree; the driver folds and commits them itself, then re-runs its gate at the new head.",
+    "Change nothing else the issue does not ask for.",
+    "",
+    COMMIT_BEFORE_MUTANT_RULE,
+    "",
+    LEAN_CHECKPOINT_RULE,
+    "",
+    MUTANT_RESTORE_RULE,
+    "",
+    "**Do not push.** The driver folds checkpoint commits and commits the result itself, then re-runs its gate at the new head.",
     ...(protectedPromptBlock(o.protectedPaths) === ""
       ? []
       : ["", protectedPromptBlock(o.protectedPaths)]),

@@ -1,0 +1,107 @@
+#!/usr/bin/env bun
+/** Checkpoint commits survive handover, mutant restore, and the single driver fold. */
+
+import assert from "node:assert/strict";
+import { mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { execp } from "../src/exec.ts";
+import { normaliseDirectBuild } from "../src/lean-direct-fold.ts";
+import {
+  ensureSpecifyWorktreeWithProvision,
+  specifyBranch,
+} from "../src/lean/specify-tree.ts";
+import { withEnv } from "./lib/env-scope.ts";
+import { shipped, visit } from "./lib/lean-direct-children-harness.ts";
+import { onGitEnv, spawnGit } from "./lib/lean-direct-git.ts";
+import { originRepo } from "./lib/lean-seed-fixtures.ts";
+
+const issue = 2927;
+const repo = originRepo({ files: { "src/a.ts": "export const a = 1;\n" } });
+try {
+  await withEnv(onGitEnv(), async () => {
+    const base = spawnGit(repo.repoRoot, "rev-parse", "HEAD");
+    const branch = specifyBranch("", issue);
+    const { wt } = await ensureSpecifyWorktreeWithProvision(execp, {
+      repoRoot: repo.repoRoot,
+      issue,
+      fromRef: base,
+      branch,
+      allowAheadOfBase: true,
+    });
+    const put = (rel: string, text: string): void => {
+      const target = path.join(wt, rel);
+      mkdirSync(path.dirname(target), { recursive: true });
+      writeFileSync(target, text);
+    };
+    put("src/one.ts", "export const one = 1;\n");
+    spawnGit(wt, "add", "-A");
+    spawnGit(wt, "commit", "-q", "-m", "wip: checkpoint");
+    put("src/two.ts", "export const two = 2;\n");
+    spawnGit(wt, "add", "-A");
+    spawnGit(wt, "commit", "-q", "-m", "wip: checkpoint");
+    const finalTree = spawnGit(wt, "write-tree");
+
+    const report = await normaliseDirectBuild({
+      exec: execp,
+      wt,
+      repoRoot: repo.repoRoot,
+      branch,
+      headBefore: base,
+      attempt: 1,
+      issue,
+      verify: {},
+    });
+    const head = spawnGit(wt, "rev-parse", "HEAD");
+    assert.equal(spawnGit(wt, "rev-list", "--count", `${base}..${head}`), "1");
+    assert.equal(spawnGit(wt, "write-tree"), finalTree);
+    assert.deepEqual(new Set(report.files), new Set(["src/one.ts", "src/two.ts"]));
+    assert(!spawnGit(wt, "log", "--format=%s", `${base}..${head}`).includes("wip: checkpoint"));
+    console.log("✓ two checkpoints become one commit with the child's final tree");
+  });
+} finally {
+  repo.dispose();
+}
+
+await withEnv(onGitEnv(), async () => {
+  {
+    const checkpointRepo = originRepo({ files: { "src/a.ts": "base\n" } });
+    try {
+      const base = spawnGit(checkpointRepo.repoRoot, "rev-parse", "HEAD");
+      const result = await visit(checkpointRepo.repoRoot, base, {
+        first: { writes: { "src/a.ts": "checkpoint\n" }, commits: true },
+        finisher: { writes: { "src/a.ts": "mutant\n" }, restoreFromHead: "src/a.ts" },
+      });
+      assert.equal(result.finisherRestored?.bytes, "checkpoint\n");
+      assert.equal(result.kind, "delivered");
+      assert.equal(spawnGit(checkpointRepo.repoRoot, "show", `${result.head}:src/a.ts`), "checkpoint");
+      console.log("✓ a mutant restore cannot erase the checkpoint before the driver folds");
+    } finally {
+      checkpointRepo.dispose();
+    }
+  }
+
+  {
+    const checkpointRepo = originRepo({ files: { "src/a.ts": "base\n" } });
+    try {
+      const base = spawnGit(checkpointRepo.repoRoot, "rev-parse", "HEAD");
+      const result = await visit(checkpointRepo.repoRoot, base, {
+        first: {
+          writes: { "src/one.ts": "export const one = 1;\n" },
+          commits: true,
+          git: [["commit", "-q", "--allow-empty", "-m", "wip: checkpoint 2"]],
+        },
+        finisher: { writes: { "src/two.ts": "export const two = 2;\n" } },
+      });
+      assert.equal(result.kind, "delivered");
+      assert.equal(
+        spawnGit(checkpointRepo.repoRoot, "rev-list", "--count", `${base}..${result.head}`),
+        "1",
+      );
+      const files = shipped(checkpointRepo.repoRoot, result.head);
+      assert(files.includes("src/one.ts") && files.includes("src/two.ts"));
+      console.log("✓ two checkpoints and a finisher edit become one driver commit");
+    } finally {
+      checkpointRepo.dispose();
+    }
+  }
+});

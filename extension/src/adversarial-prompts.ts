@@ -32,6 +32,7 @@
 import { type DiffRange, boundDiffForPrompt } from "./adversarial-diff-cap.ts";
 import { adversarialVerdictReaskEnabled } from "./adversarial-verdict-reask.ts";
 import { COMMENT_JUDGEMENT_PROSE } from "./comment-evidence.ts";
+import { COMMIT_BEFORE_MUTANT_RULE, MUTANT_RESTORE_RULE } from "./developer-mutant-doctrine.ts";
 import { fenceText } from "./lean/text-fence.ts";
 
 /** Keeps a pathological issue body from crowding out the diff. Exported so
@@ -339,6 +340,10 @@ Findings:
 ${opts.findings}${priorSection}${issue}${criteria}
 
 Make the minimal changes needed to address every finding. Run local quality gates before returning.
+
+${COMMIT_BEFORE_MUTANT_RULE}
+
+${MUTANT_RESTORE_RULE}
 
 Current diff of the work so far:
 ${FENCE}diff

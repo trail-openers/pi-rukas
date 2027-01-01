@@ -2,11 +2,12 @@
  * Bash command parsing helpers used by the permission guard: quote-stripping,
  * command-prefix extraction (for "Allow always (cmd *)" scopes), and
  * subcommand-allowlist matching. Split out of permission-guard.ts (#171) to
- * stay under the module-size guideline (AGENTS.md §12) — this cluster is pure
- * string/token parsing with no Pi API and no filesystem I/O.
+ * stay under the module-size guideline (AGENTS.md §12) — this cluster does
+ * string/token parsing and scoped git path checks with no Pi API.
  */
 
 import { isDestructiveWrite } from "./bash-destructive-write.ts";
+import { scanGitRestore } from "./bash-git-restore.ts";
 import { hasMidWildcard, midWildcardPattern } from "./bash-pattern-wildcard.ts";
 import { trace } from "./trace.js";
 
@@ -371,10 +372,11 @@ export function matchBashSubcommand(
  * sits ahead of it and holds regardless.
  * Deliberately conservative: a false positive makes an agent pick another
  * route, while a false negative destroys work the harness has already paid a
- * developer and a reviewer to produce. NOT included: `git stash` (recoverable
- * via `git stash list`), `git reset` without `--hard` (index only), and plain
- * `git checkout <branch>` (git refuses to switch when that would clobber local
- * modifications).
+ * developer and a reviewer to produce. Bare `git stash` and non-soft `git reset`
+ * are included because they can shelve or unstage unrelated work. Plain
+ * `git checkout <branch>` and `git reset --soft <commit>` remain allowed: the
+ * former does not clobber local modifications, and the latter leaves the index
+ * and working tree alone.
  */
 export function discardsUncommittedWork(command: string): string | undefined {
   // Compound commands are the norm (`cd x && git checkout .`), and `git -C
@@ -382,19 +384,25 @@ export function discardsUncommittedWork(command: string): string | undefined {
   // parsing a single leading verb. Quoted segments are stripped first, so a
   // command that merely MENTIONS one of these inside a message is not blocked.
   const c = stripQuotedSegments(command);
+  const restoreScan = scanGitRestore(command);
   const hit = (verb: string): string | undefined => new RegExp(GIT + verb).exec(c)?.[0]?.trim();
   return (
     // `git checkout .` / `-- <path>` / `-f` restores tracked files from the
     // index or a commit, destroying edits. `-b`/`-B` create a branch instead.
     hit("checkout\\s+(?!-{1,2}[bB]\\b)(--\\s|-f\\b|--force\\b|\\.(?:\\s|$))") ??
     // `git restore <path>` exists only to discard. `--staged` ALONE merely
-    // unstages, which loses nothing.
-    hit("restore\\s+(?!--staged(?:\\s|$))") ??
+    // unstages, which loses nothing. A committed restore is allowed only when
+    // the argv scan proves that it names one file.
+    (restoreScan.scopedRestoresOnly ? undefined : hit("restore\\s+(?!--staged(?:\\s|$))")) ??
     // Only --hard/--merge/--keep touch the working tree.
     hit("reset\\s+(?:--hard|--merge|--keep)\\b") ??
     // `git clean -f` deletes untracked files outright — including whole new
     // files a developer just wrote.
-    hit("clean\\s+[^;&|]*(?:-[a-zA-Z]*f|--force)")
+    hit("clean\\s+[^;&|]*(?:-[a-zA-Z]*f|--force)") ??
+    restoreScan.unsafeRestore ??
+    restoreScan.unsafeCheckout ??
+    restoreScan.unsafeIndirect ??
+    restoreScan.bareResetOrStash
   );
 }
 

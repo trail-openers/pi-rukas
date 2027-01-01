@@ -1,4 +1,5 @@
 import { buildFixPrompt, fencedIssueBody } from "./adversarial-prompts.ts";
+import { LEAN_CHECKPOINT_RULE } from "./developer-mutant-doctrine.ts";
 import { inert } from "./lean-derive-inert.ts";
 import { TICKET_REVIEW_LEFT_MAX, type TicketReviewRecord } from "./lean-direct-fields.ts";
 import { protectedPromptBlock } from "./lean-direct-prompt.ts";
@@ -149,7 +150,7 @@ export async function reviewDelivered(
 
   let fixed: { head: string; verify: DirectVerify };
   try {
-    const prompt = buildFixPrompt({
+    const prompt = `${buildFixPrompt({
       findings: reviewData(firstFindings.join("\n\n")),
       context: firstContext,
       diff: await o.diff(),
@@ -157,7 +158,7 @@ export async function reviewDelivered(
       ...(o.issueBody === undefined ? {} : { issueBody: o.issueBody }),
       reviewCriteria: o.criteria === "" ? undefined : reviewData(o.criteria),
       diffRange: { base: o.base, head: firstHead },
-    });
+    })}\n\n${LEAN_CHECKPOINT_RULE}`;
     fixed = await o.fix(prompt);
   } catch (err) {
     return {
