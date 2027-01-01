@@ -80,6 +80,7 @@ import {
   closeScratch,
   dependentRefKeys,
   fileTransportIsSafe,
+  layChecks,
   openScratch,
   readChecks,
   refsMoved,
@@ -470,8 +471,9 @@ export async function directProofReview(
     if (afterChecks !== undefined) return incomplete(afterChecks);
     // A stop is incomplete and fixes nothing; what was proven before it rides the reason either way.
     if (run.stop !== undefined) return incomplete(run.stop);
-    if (stopped() === undefined) {
-      const o = { issueBody, range, checks, cwd: scratch, arm, rows };
+    // The checks ran in this tree, so the readers get it anew; without it nothing is weighed and all hold.
+    if (stopped() === undefined && (await layChecks(deps, repoRoot, scratch, head, checks))) {
+      const o = { issueBody, range, checks, repoRoot, cwd: scratch, arm, rows };
       state.judged = [...held, ...(await weighFindings(deps, run.judged, o))];
       facts.judged = state.judged;
       const afterWeighing = await moved();

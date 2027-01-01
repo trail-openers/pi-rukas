@@ -3,8 +3,9 @@
  *
  * The reviewer that looked for a fault and proved it rates it too high: in the recorded runs about one in
  * six of its HIGH and CRITICAL findings was one that independent judges would hold a change for. So three
- * readers who did not review the change are asked that one question. One HOLD is enough to hold, and so is
- * any answer that cannot be read: only a finding all three would LIST is listed in the PR and ships.
+ * readers who did not review the change are asked that one question about each HIGH one. One HOLD is enough
+ * to hold, and so is any answer that cannot be read: only a finding all three would LIST is listed in the PR
+ * and ships. A CRITICAL finding always holds.
  *
  * A finding an earlier review held the head over is not asked about again: it is settled by its own check.
  */
@@ -73,16 +74,23 @@ export function weighPrompt(o: {
   ].join("\n\n");
 }
 
-/** The numbers a reply lists and nowhere holds. */
-export function listedIn(text: string): Set<number> {
-  const said = [...text.matchAll(/\bVERDICT\W*(\d+)\W*(HOLD|LIST)\b/gi)].map(
-    (m) => [Number(m[1]), m[2]?.toUpperCase()] as const,
-  );
-  const held = new Set(said.filter(([, word]) => word === "HOLD").map(([n]) => n));
-  return new Set(said.map(([n]) => n).filter((n) => !held.has(n)));
+const VERDICT = /^\W*VERDICT\W*(\d+)\W*(HOLD|LIST)\W*$/i;
+
+/** The findings a reply lists: read only when it ends with one verdict line for each of `count` findings, so
+ *  a verdict it quotes from a claim, or one it never reached, counts for nothing. */
+export function listedIn(text: string, count: number): Set<number> {
+  const end = text
+    .split("\n")
+    .filter((line) => line.trim() !== "")
+    .slice(-count);
+  const said = end.map((line) => VERDICT.exec(line));
+  const numbers = new Set(said.map((m) => Number(m?.[1])));
+  for (let n = 1; n <= count; n++) if (!numbers.has(n)) return new Set();
+  return new Set(said.filter((m) => m?.[2]?.toUpperCase() === "LIST").map((m) => Number(m?.[1])));
 }
 
-/** `judged` with every serious finding that all readers would list marked so. Never throws. */
+/** `judged` with every HIGH finding that all readers would list marked so. A CRITICAL one is never asked
+ *  about: it holds. Never throws. */
 export async function weighFindings(
   deps: Pick<ReviewDeps, "dispatch" | "exec">,
   judged: readonly Judged[],
@@ -91,22 +99,29 @@ export async function weighFindings(
     /** The run's diff, as the reviewer's own brief names it. */
     range: string;
     checks: ReadonlyMap<string, Buffer>;
+    repoRoot: string;
+    /** A copy of the head for the readers to look around in. */
     cwd: string;
     arm: () => BudgetArms;
     rows: DispatchUsageRow[];
   },
 ): Promise<Judged[]> {
-  const findings = judged.filter(holds);
+  const findings = judged.filter((j) => holds(j) && j.finding.severity === "HIGH");
   if (findings.length === 0) return [...judged];
-  const shown = await gitQuiet(deps.exec, o.cwd, ["diff", "--no-ext-diff", o.range]);
+  const argv = ["diff", "--no-ext-diff", "--no-textconv", o.range];
+  const shown = await gitQuiet(deps.exec, o.repoRoot, argv);
   const prompt = weighPrompt({ ...o, diff: shown?.stdout ?? "", findings });
   const read = async (): Promise<Set<number>> => {
     const arms = o.arm();
     try {
       const result = await deps.dispatch({ role: "explore", cwd: o.cwd, prompt }, arms.opts);
       o.rows.push({ ...dispatchUsageRow(result), role: WEIGHER_ROLE });
-      const whole = result.ok && result.killCause === undefined && arms.fired(result) === undefined;
-      return whole ? listedIn(result.text ?? "") : new Set();
+      const whole =
+        result.ok &&
+        result.killCause === undefined &&
+        (result.stopReason ?? "stop") === "stop" &&
+        arms.fired(result) === undefined;
+      return whole ? listedIn(result.text ?? "", findings.length) : new Set();
     } catch {
       return new Set();
     }

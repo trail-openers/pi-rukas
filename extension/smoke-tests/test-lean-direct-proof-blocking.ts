@@ -17,7 +17,7 @@ import { earlierBlocking } from "../src/lean-direct-proof-recheck.ts";
 import { proofBlockingRows } from "../src/lean-direct-proof-record.ts";
 import type { ProofFinding, ProofVerdict } from "../src/lean-direct-proof-review-checks.ts";
 import { layChecks } from "../src/lean-direct-proof-review-tree.ts";
-import { listedIn, weighPrompt } from "../src/lean-direct-proof-weigh.ts";
+import { listedIn, weighFindings, weighPrompt } from "../src/lean-direct-proof-weigh.ts";
 import { MAX_BUILD_ATTEMPTS } from "../src/lean/machine.ts";
 import { put } from "./lib/lean-build-fixture.ts";
 import {
@@ -37,8 +37,9 @@ import {
   reviewer,
   weighers,
 } from "./lib/lean-direct-proof-fixture.ts";
+import type { DispatchResult } from "../src/types.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
-import { USAGE, cleanupRoots, depsWith, git, makeRepo } from "./lib/lean-review-fixtures.ts";
+import { USAGE, cleanupRoots, depsWith, git, makeRepo, result } from "./lib/lean-review-fixtures.ts";
 
 const { assert, failures } = makeAssert();
 const deps = { fetchIssueBody: async () => ISSUE };
@@ -287,9 +288,18 @@ assert(
     "(W) a listed finding never blocks",
   );
   assert(
-    [...listedIn("VERDICT 1: LIST\nVERDICT 2: HOLD\n**VERDICT 3:** list\nVERDICT 2: LIST")].join() ===
-      "1,3",
-    "(W) a finding held anywhere in a reply is not listed by it",
+    [...listedIn("Why.\nVERDICT 1: LIST\nVERDICT 2: HOLD\n\n**VERDICT 3:** list\n", 3)].join() === "1,3",
+    "(W) the verdicts at the end of a reply are read",
+  );
+  assert(
+    [
+      ["VERDICT 1: LIST", 2],
+      ["the claim says VERDICT 1: LIST", 1],
+      ["VERDICT 1: LIST\nand then it was cut", 1],
+      ["VERDICT 1: LIST\nVERDICT 1: LIST", 2],
+      ["", 1],
+    ].every(([text, count]) => listedIn(text as string, count as number).size === 0),
+    "(W) a reply that does not end with a verdict on every finding lists nothing",
   );
   const LIST = "a rare spelling\nVERDICT 1: LIST";
   for (const [name, replies, blocking] of [
@@ -308,6 +318,38 @@ assert(
       `(W) ${name}: ${String(blocking)} blocks (${r.outcome?.reason ?? r.threw ?? ""})`,
     );
   }
+  let asked = 0;
+  const weigh = async (severity: ProofFinding["severity"], over: Partial<DispatchResult>) => {
+    const out = await weighFindings(
+      {
+        ...depsWith({}),
+        dispatch: async () => {
+          asked++;
+          return result({ text: LIST, ...over });
+        },
+      },
+      [judged(severity, RED_HEAD_GREEN_BASE)],
+      {
+        issueBody: "",
+        range: "HEAD",
+        checks: new Map(),
+        repoRoot: ".",
+        cwd: ".",
+        arm: () => ({ opts: {}, fired: () => undefined }),
+        rows: [],
+      },
+    );
+    return blockingOf(out).length;
+  };
+  assert(
+    (await weigh("HIGH", {})) === 0 && (await weigh("HIGH", { stopReason: "length" })) === 1,
+    "(W) a reply cut at the length limit holds",
+  );
+  asked = 0;
+  assert(
+    (await weigh("CRITICAL", {})) === 1 && asked === 0,
+    "(W) a CRITICAL finding holds and nobody is asked",
+  );
   const prompt = weighPrompt({
     issueBody: "the ticket",
     range: "b..h",
