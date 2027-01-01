@@ -6,6 +6,7 @@ import {
   classifyNoChildReason,
   dispatchCause,
   dispatchCauseText,
+  dispatchExitText,
   isDispatchStartedFailure,
   isEmptyDispatchResult,
   isNoChildFailure,
@@ -123,6 +124,21 @@ for (const [i, durableResult] of rows.slice(0, 4).entries()) {
   );
 }
 
+for (const killCause of ["abort", "loop", "refusal-loop", "review-skill-reread"] as const) {
+  const killed = result({
+    started: true,
+    terminal: terminalFromExit(0, null),
+    exitCode: 0,
+    killCause,
+  });
+  const text = dispatchCauseText(killed);
+  assert(
+    text.includes(killCause) && !text.includes("at its bound"),
+    `harness kill ${killCause} keeps its distinct operator cause`,
+  );
+  assert(dispatchUsageRow(killed).killCause === killCause, `harness kill ${killCause} survives on the durable row`);
+}
+
 const withToolCall = result({
   text: "(no output)",
   toolUses: [{ type: "toolCall", name: "bash" }],
@@ -157,6 +173,17 @@ const providerFailure = result({
   errorStop: { reason: "error", message: "provider disconnected" },
 });
 assert(dispatchCause(providerFailure) === "provider-error", "a provider error keeps its cause beside a numeric exit");
+const providerBatch = formatBatchReport({
+  batchLabel: "provider-empty",
+  batchId: "batch",
+  startedAt: Date.now(),
+  members: [{ jobId: "provider", label: "developer", result: providerFailure }],
+});
+assert(
+  providerBatch.includes("Provider request error: provider disconnected") &&
+    providerBatch.includes("provider error and printed nothing"),
+  "a provider-prefix batch report retains the empty-dispatch cause",
+);
 
 const fastInvalid = result({ exitCode: -2, ms: 1 });
 assert(dispatchCause(fastInvalid) === "no-child-started", "a fast negative status cannot invent a process exit");
@@ -176,8 +203,25 @@ assert(
 );
 const normalizedStatus = withDispatchCauseFallback(result({ exitCode: 2 }));
 assert(
-  normalizedStatus.cause === "child-exited-with-status",
-  "a legacy numeric failure carries its derived cause on the result",
+  normalizedStatus.cause === "no-child-started" && normalizedStatus.started === false,
+  "a pid-less numeric failure is not proof that a child ran",
+);
+const fastZero = withDispatchCauseFallback(result({ exitCode: 0, ms: 1 }));
+assert(
+  fastZero.cause === "no-child-started" && fastZero.terminal?.kind === "none" && fastZero.exitCode === null,
+  "a fast zero status without a pid is normalized to no child started",
+);
+const fastZeroRow = dispatchUsageRow(result({ exitCode: 0, ms: 1 }));
+assert(
+  fastZeroRow.cause === "no-child-started" && fastZeroRow.started === false && fastZeroRow.terminal.kind === "none",
+  "the lean row does not infer a child or terminal status from a legacy zero",
+);
+const recordedStatus = withDispatchCauseFallback(
+  result({ started: true, terminal: terminalFromExit(2, null), exitCode: 2 }),
+);
+assert(
+  recordedStatus.cause === "child-exited-with-status" && realExitCode(recordedStatus) === 2,
+  "a recorded non-zero process status remains a real exit",
 );
 assert(realExitCode(noChild) === null, "a no-child result never has an exit code");
 const reattached = result({
@@ -231,9 +275,17 @@ assert(
 );
 const legacyBound = withDispatchCauseFallback(result({ exitCode: 137, killCause: "child-bound" }));
 assert(
-  legacyBound.cause === "killed-at-bound" && legacyBound.exitCode === null,
-  "a legacy bound status is not published as a process exit",
+  legacyBound.cause === "no-child-started" && legacyBound.exitCode === null && legacyBound.terminal?.kind === "none",
+  "a pid-less legacy bound status is not published as a child exit",
 );
+const invalidTerminal = withDispatchCauseFallback(
+  result({ started: true, terminal: { kind: "status", code: -2 }, exitCode: -2 }),
+);
+assert(
+  invalidTerminal.terminal?.kind === "none" && invalidTerminal.exitCode === null && realExitCode(invalidTerminal) === null,
+  "an invalid terminal status is never rendered as a real exit",
+);
+assert(!dispatchExitText(invalidTerminal).includes("-2"), "invalid terminal text never leaks a negative status");
 
 const row = dispatchUsageRow(noChild);
 assert(row.cause === "no-child-started", "the lean dispatch row carries the cause");

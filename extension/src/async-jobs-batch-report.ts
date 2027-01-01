@@ -74,10 +74,15 @@ export function formatBatchReport(input: BatchReportInput): string {
     const { status, bodyPrefix } = describeOutcome(m.result);
     const text = m.result.text?.trim();
     const emptyCause = isEmptyDispatchResult(m.result) ? dispatchEmptyBody(m.result) : undefined;
+    const refusalBody = refusalLoopBody(m.result);
     const body = bodyPrefix
-      ? [bodyPrefix, ...(text && !isEmptyDispatchResult(m.result) ? ["", text] : [])].join("\n")
-      : (refusalLoopBody(m.result) ??
-        (isEmptyDispatchResult(m.result) ? (emptyCause ?? "(no output)") : text));
+      ? [
+          bodyPrefix,
+          ...(emptyCause !== undefined ? ["", emptyCause] : text ? ["", text] : []),
+        ].join("\n")
+      : refusalBody
+        ? [refusalBody, ...(emptyCause === undefined ? [] : ["", emptyCause])].join("\n")
+        : (emptyCause ?? text);
     // #546 — the same truncation tag the single-job report earns, so a
     // narration-tail child cannot hide inside a batch.
     const truncated =

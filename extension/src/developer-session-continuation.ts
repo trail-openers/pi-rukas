@@ -46,6 +46,7 @@ import { forgeReadChildEnv } from "./child-forge-env.ts";
 import { childGuardsArgs, preflightChildGuards } from "./child-guards.ts";
 import { stampChildRole } from "./child-role-env.ts";
 import { continuationReplyText, lastAgentEndFinalTurn } from "./continuation-stream.ts";
+import { classifyNoChildReason } from "./dispatch-empty-cause.ts";
 import { scrubGitLocation } from "./git-env.ts";
 import { importEnv } from "./lean-import-env.ts";
 import { FIXER_ROLE } from "./lean/step-budget.ts";
@@ -61,7 +62,7 @@ import { groupSpawnOpts, killProcessTree, leadsProcessGroup, registerChild } fro
 import { withOperatorConfigGuard } from "./spawn-operator-config.ts";
 import { attachStdinErrorGuard } from "./stdin-guard.ts";
 import { trace, traceWarn } from "./trace.ts";
-import type { DispatchUsage } from "./types.ts";
+import type { DispatchNoChildReason, DispatchUsage } from "./types.ts";
 import { workCycleTrustEnabled } from "./work-cycle-trust.ts";
 import type { WriteFence } from "./write-fence-contract.ts";
 
@@ -102,6 +103,8 @@ export type ContinuationOutcome =
        *  first child's fields make: unknown, not zero. */
       usage?: DispatchUsage;
       ms?: number;
+      /** The actual process exit, when the child reported one. */
+      exit?: OneShotChildExit;
       stopReason?: string;
       /** The resumed child's own session file — a second continuation would resume THAT one, though
        *  the one-shot flag means no wave asks twice. */
@@ -110,6 +113,8 @@ export type ContinuationOutcome =
   | {
       ok: false;
       reason: ContinuationFailure;
+      /** The structured pre-spawn reason, when one is known. */
+      causeReason?: DispatchNoChildReason;
       /** The resumed child's own stderr, bounded and secret-redacted, present only
        *  when it printed on stderr. A `no-answer` that names no cause is a row nobody
        *  can diagnose — which is how a whole class of continuations died unnoticed —
@@ -250,7 +255,11 @@ export async function spawnDeveloperContinuationChild(
     preflightChildGuards();
   } catch (err) {
     traceWarn(`${CONTINUATION_SOURCE_TAG}: ${err instanceof Error ? err.message : String(err)}`);
-    return { ok: false, reason: "spawn-failed" };
+    return {
+      ok: false,
+      reason: "spawn-failed",
+      causeReason: classifyNoChildReason(err),
+    };
   }
   const choice = resolveModel(args.role);
   return withOperatorConfigGuard(args.role, async () => {
@@ -277,7 +286,11 @@ export async function spawnDeveloperContinuationChild(
     } catch (err) {
       const reason = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
       trace(`${CONTINUATION_SOURCE_TAG}: child could not be prepared (${reason})`);
-      return { ok: false, reason: "spawn-failed" };
+      return {
+        ok: false,
+        reason: "spawn-failed",
+        causeReason: classifyNoChildReason(err),
+      };
     } finally {
       if (promptDir !== undefined) {
         const fs = await import("node:fs/promises");
@@ -410,7 +423,12 @@ async function runContinuationChild(
   }
   if (run.spawnError !== undefined) {
     trace(`${CONTINUATION_SOURCE_TAG}: child spawn failed (${run.spawnError})`);
-    return { ok: false, reason: "spawn-failed", ...detailFields(run) };
+    return {
+      ok: false,
+      reason: "spawn-failed",
+      causeReason: classifyNoChildReason(run.spawnError),
+      ...detailFields(run),
+    };
   }
   if (run.timedOut) {
     trace(
@@ -435,6 +453,7 @@ async function runContinuationChild(
     ...(final.stopReason === undefined ? {} : { stopReason: final.stopReason }),
     ...(final.usage === undefined ? {} : { usage: final.usage }),
     ms: Date.now() - startedAt,
+    ...(run.exit === undefined ? {} : { exit: run.exit }),
   };
 }
 

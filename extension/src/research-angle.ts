@@ -12,6 +12,7 @@
 import {
   dispatchCauseText,
   dispatchEmptyBody,
+  dispatchResultForError,
   isEmptyDispatchResult,
   isNoChildFailure,
   noChildStartedResult,
@@ -72,7 +73,8 @@ export async function runResearchAngle(
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     const refusal = isNoChildFailure(err)
-      ? noChildStartedResult("explore", err, 0, ctx.signal?.aborted === true)
+      ? (dispatchResultForError(err) ??
+        noChildStartedResult("explore", err, 0, ctx.signal?.aborted === true))
       : undefined;
     const cause = refusal === undefined ? undefined : dispatchCauseText(refusal);
     trace(`research-driver: dispatch rejected for ${a.name}: ${msg}`);

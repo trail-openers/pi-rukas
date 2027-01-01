@@ -10,7 +10,11 @@ import {
   parseMaxMinutes,
   parseMaxTurns,
 } from "./dispatch-budget-params.ts";
-import { classifyNoChildReason, noChildStartedResult } from "./dispatch-empty-cause.ts";
+import {
+  classifyNoChildReason,
+  noChildStartedFailure,
+  noChildStartedResult,
+} from "./dispatch-empty-cause.ts";
 import { type RetryNotice, withProviderBackoff } from "./dispatch-retry.ts";
 import { type SteerSource, steerChild } from "./dispatch-steer.ts";
 import { excludeToolsFor } from "./role-tools.ts";
@@ -120,7 +124,7 @@ export function assertWithinCycleIssues(
   );
 }
 
-/** Start a job, turning only the job-table refusal into an empty dispatch result. */
+/** Start a job, annotating only the job-table refusal without changing rejection semantics. */
 function startJobWithRefusal(
   pi: DispatchHost,
   input: Parameters<typeof startJob>[1],
@@ -129,7 +133,7 @@ function startJobWithRefusal(
     return startJob(pi, input);
   } catch (err) {
     if (classifyNoChildReason(err) !== "job-table-full") throw err;
-    return { completion: Promise.resolve(noChildStartedResult(input.role, err, 0)) };
+    throw noChildStartedFailure(input.role, err, 0);
   }
 }
 
@@ -150,12 +154,12 @@ function startJobWithRefusal(
  * calls dispatchCore," not "build a parallel plumbing chain."
  *
  * Failure semantics: the promise resolves for ok/failed/errorStop dispatches
- * and for a pre-spawn refusal, whose `DispatchResult.cause` names why no child
- * started (failure is encoded in `result.ok` / `result.errorStop`). It REJECTS
- * when a started child or its supervisor throws without producing a result.
- * The work-driver routes both flavours through its state machine; callers
- * should catch the rejection and emit a `dispatch-failed-provider`
- * (or similar) event into the state file.
+ * (failure is encoded in `result.ok` / `result.errorStop`). It REJECTS when
+ * the work function throws before producing a result; a recognised pre-spawn
+ * refusal carries its structured cause on that same rejected error. The
+ * work-driver routes both flavours through its state machine; callers should
+ * catch the rejection and emit a `dispatch-failed-provider` (or similar)
+ * event into the state file.
  */
 export function dispatchCore(
   pi: DispatchHost,

@@ -5,9 +5,15 @@
  * a clean child with no reply all need different operator action. The spawn
  * records `started` and `terminal` once, at the process boundary; this module
  * turns those facts (and the existing kill/provider facts) into one cause and
- * one bounded sentence. No duration threshold is involved: only a recorded
- * pid can say that a child ran.
+ * one bounded sentence. Only a recorded pid can say that a child ran; the
+ * fast legacy threshold is compatibility for old synthetic rows, not a
+ * process discriminator.
  */
+import {
+  attachDispatchResult,
+  dispatchResultForError,
+  isDispatchStartedFailure,
+} from "./dispatch-error-cause.ts";
 import { NO_TEXT_PLACEHOLDER } from "./lens-review-incomplete.ts";
 import type {
   DispatchCause,
@@ -16,28 +22,26 @@ import type {
   DispatchTerminal,
 } from "./types.ts";
 
-const startedFailures = new WeakSet<object>();
-
-/** Mark an error raised after a pid was recorded, before it crosses a job boundary. */
-export function markDispatchStarted(error: unknown): unknown {
-  if (typeof error === "object" && error !== null) {
-    startedFailures.add(error);
-    return error;
-  }
-  const wrapped = new Error(String(error));
-  startedFailures.add(wrapped);
-  return wrapped;
-}
-
-/** Whether a rejection is known to have happened after a child was started. */
-export function isDispatchStartedFailure(error: unknown): boolean {
-  return typeof error === "object" && error !== null && startedFailures.has(error);
-}
+export {
+  dispatchResultForError,
+  isDispatchStartedFailure,
+  markDispatchStarted,
+} from "./dispatch-error-cause.ts";
 
 export const NO_OUTPUT_PLACEHOLDER = "(no output)";
 
 /** The outcome facts readers need; legacy callers may omit unrelated result fields. */
 export type DispatchOutcomeFacts = Pick<DispatchResult, "exitCode"> & Partial<DispatchResult>;
+
+const BOUND_KILL_CAUSES: ReadonlySet<string> = new Set([
+  "timeout",
+  "inactivity",
+  "child-bound",
+  "plan-timeout",
+  "tool-inactivity",
+  "no-progress",
+  "stall",
+]);
 
 export const DISPATCH_CAUSES = [
   "output",
@@ -103,14 +107,19 @@ export function terminalFromExit(
 export function realExitCode(
   result: Pick<DispatchResult, "started" | "terminal" | "exitCode" | "cause" | "killCause">,
 ): number | null {
+  // A numeric exit is not evidence of a pid. Only the spawn boundary's
+  // `started` fact can authorize publishing a process status.
   if (
-    result.started === false ||
+    result.started !== true ||
     result.cause === "no-child-started" ||
     result.cause === "reattached-without-replay"
   )
     return null;
   if (result.terminal?.kind === "signal" || result.terminal?.kind === "none") return null;
-  if (result.terminal?.kind === "status") return result.terminal.code;
+  if (result.terminal?.kind === "status") {
+    const code = result.terminal.code;
+    return Number.isInteger(code) && code >= 0 ? code : null;
+  }
   // A kill status without a recorded terminal is a synthetic legacy value,
   // not a process status. In particular the old aborted arm's 137 must not leak.
   if (result.killCause !== undefined && result.terminal === undefined) return null;
@@ -139,6 +148,25 @@ export function isEmptyDispatchResult(
   );
 }
 
+/** Fast legacy empties have no pid evidence; slower synthetic rows keep their established reading. */
+export const LEGACY_FAST_EMPTY_MS = 50;
+
+export function isFastPidLessEmpty(result: DispatchOutcomeFacts): boolean {
+  return (
+    isEmptyDispatchResult(result) &&
+    result.started !== true &&
+    typeof result.ms === "number" &&
+    Number.isFinite(result.ms) &&
+    result.ms >= 0 &&
+    result.ms < LEGACY_FAST_EMPTY_MS &&
+    (typeof result.exitCode === "number" ||
+      result.terminal !== undefined ||
+      result.killCause !== undefined ||
+      result.errorStop !== undefined ||
+      result.cause !== undefined)
+  );
+}
+
 /** Name the pre-spawn refusal without exposing an arbitrary thrown message as the enum. */
 export function classifyNoChildReason(error: unknown, aborted = false): DispatchNoChildReason {
   const message = error instanceof Error ? error.message : String(error);
@@ -164,8 +192,9 @@ export function classifyNoChildReason(error: unknown, aborted = false): Dispatch
 /** Whether an error is recognisably a pre-process refusal, rather than an arbitrary job failure. */
 export function isNoChildFailure(error: unknown): boolean {
   if (isDispatchStartedFailure(error)) return false;
+  if (dispatchResultForError(error)?.cause === "no-child-started") return true;
   const message = error instanceof Error ? error.message : String(error);
-  return /spawn\s+(?:failed|refused|enoent)|\bENOENT\b|child-guards|guard companion|pre-?flight|forbid_live_spawn|live spawn|host-wide spawn|slot wait|jobs already in flight|job table|unknown role|prompt file|stdio|reporter.*missing|aborted before start/i.test(
+  return /spawn\s+(?:failed|refused|enoent|exploded|error)|\bENOENT\b|child-guards|guard companion|pre-?flight|forbid_live_spawn|live spawn|host-wide spawn|slot wait|jobs already in flight|job table|unknown role|prompt file|stdio|reporter.*missing|aborted before start/i.test(
     message,
   );
 }
@@ -200,38 +229,66 @@ export function noChildStartedResult(
   };
 }
 
+/** Annotate a recognised pre-spawn refusal and rethrow the original error object. */
+export function noChildStartedFailure(
+  role: string,
+  error: unknown,
+  ms: number,
+  aborted = false,
+): unknown {
+  return attachDispatchResult(error, noChildStartedResult(role, error, ms, aborted));
+}
+
 /**
- * Derive the cause from observable state, never from `ok` or elapsed time.
- * Re-attach and provider causes are retained for rebuilders; inconsistent
- * negative statuses are not allowed to masquerade as a real process exit.
+ * Derive the cause from observable state, never from `ok`. Re-attach and
+ * provider causes are retained for rebuilders; inconsistent negative statuses
+ * are not allowed to masquerade as a real process exit. The narrow fast-legacy
+ * branch exists only for old synthetic rows without a recorded pid.
  */
 export function dispatchCause(result: DispatchOutcomeFacts): DispatchCause | undefined {
-  const invalidNegative = typeof result.exitCode === "number" && result.exitCode < 0;
   // Output is not an empty outcome, even on a synthetic aggregate result.
   if (!isEmptyDispatchResult(result)) return "output";
   if (result.cause === "reattached-without-replay") return result.cause;
-  if (result.started === false || (invalidNegative && result.started !== true))
-    return "no-child-started";
-  // The old already-aborted reply had no child but carried killCause=abort and
-  // a synthetic 137. Keep the kill fact for retry readers, not the status.
-  if (result.killCause === "abort" && result.started !== true) return "no-child-started";
+  if (result.cause === "no-child-started" || result.started === false) return "no-child-started";
+  if (isFastPidLessEmpty(result)) return "no-child-started";
+  if (result.started !== true) {
+    // Explicit terminal/kill facts without a pid cannot prove a child ran.
+    if (result.terminal !== undefined || result.killCause !== undefined) return "no-child-started";
+    // Preserve the established provider reading for older synthetic rows.
+    if (result.cause === "provider-error" || result.errorStop) return "provider-error";
+    // Only the fast legacy shape is reclassified above; slower numeric rows
+    // retain their existing classification without changing caller routing.
+    if (
+      typeof result.exitCode === "number" &&
+      Number.isInteger(result.exitCode) &&
+      result.exitCode >= 0
+    )
+      return result.exitCode === 0 ? "ran-without-output" : "child-exited-with-status";
+    if (result.cause !== undefined || typeof result.exitCode === "number")
+      return "no-child-started";
+    // A wholly unrecorded shape remains unknown here; the operator boundary
+    // below gives it the closed no-child cause without inventing a process.
+    return undefined;
+  }
   if (result.killCause !== undefined) return "killed-at-bound";
   // A durable row does not carry the provider message, so its explicit cause
   // is the remaining evidence. A live result normally gets here via errorStop.
   if (result.cause === "provider-error" || result.errorStop) return "provider-error";
-  if (result.terminal?.kind === "signal") return "child-killed-by-signal";
-  if (result.terminal?.kind === "status" && result.terminal.code !== 0)
-    return "child-exited-with-status";
-  if (result.started === true) return "ran-without-output";
-  if (invalidNegative) return "ran-without-output";
-  if (result.terminal?.kind === "status") return "ran-without-output";
-  if (result.terminal?.kind === "none") return "ran-without-output";
-  if (typeof result.exitCode === "number" && result.exitCode >= 0)
+  if (result.terminal?.kind === "signal" && isDispatchTerminal(result.terminal))
+    return "child-killed-by-signal";
+  if (result.terminal?.kind === "status" && isDispatchTerminal(result.terminal))
+    return result.terminal.code !== 0 ? "child-exited-with-status" : "ran-without-output";
+  // An explicit started fact is pid evidence; a numeric status beside it may
+  // still be used by legacy callers. Without that fact the branch above
+  // refuses to infer either a child or a terminal status.
+  if (
+    result.terminal === undefined &&
+    typeof result.exitCode === "number" &&
+    Number.isInteger(result.exitCode) &&
+    result.exitCode >= 0
+  )
     return result.exitCode === 0 ? "ran-without-output" : "child-exited-with-status";
-  // An entirely unrecorded legacy/synthetic shape is not evidence for any of
-  // the closed causes. The durable row loader refuses it instead of inventing
-  // a cause from null fields.
-  return undefined;
+  return "ran-without-output";
 }
 
 function unrecordedNoChild(result: DispatchOutcomeFacts): boolean {
@@ -266,15 +323,20 @@ function editableResult(result: DispatchResult): DispatchResult {
 export function withDispatchCauseFallback(result: DispatchResult): DispatchResult {
   const cause = dispatchCause(result);
   if (cause !== undefined) {
+    const terminalValid = result.terminal === undefined || isDispatchTerminal(result.terminal);
+    const exitConsistent =
+      realExitCode(result) === (typeof result.exitCode === "number" ? result.exitCode : null);
     if (
       result.cause === cause &&
+      terminalValid &&
+      exitConsistent &&
       (cause !== "no-child-started" ||
         (result.started === false && result.terminal?.kind === "none" && result.exitCode === null))
     )
       return result;
     const next = editableResult(result);
     next.cause = cause;
-    if (cause === "no-child-started" && result.started !== true) {
+    if (cause === "no-child-started") {
       next.ok = false;
       next.started = false;
       next.terminal = { kind: "none" };
@@ -287,7 +349,13 @@ export function withDispatchCauseFallback(result: DispatchResult): DispatchResul
       next.terminal = { kind: "none" };
       next.exitCode = null;
     }
+    if (result.terminal !== undefined && !isDispatchTerminal(result.terminal)) {
+      next.terminal = { kind: "none" };
+      next.exitCode = null;
+    }
     if (cause === "killed-at-bound" && result.terminal === undefined) next.exitCode = null;
+    if (next.terminal?.kind === "status") next.exitCode = next.terminal.code;
+    else if (next.terminal !== undefined) next.exitCode = null;
     if (typeof next.exitCode === "number" && next.exitCode < 0) next.exitCode = null;
     return next;
   }
@@ -308,7 +376,7 @@ function operatorCause(result: DispatchOutcomeFacts): DispatchCause | undefined 
 }
 
 function reasonText(reason: DispatchNoChildReason | undefined): string {
-  return (reason ?? "spawn-refused").replaceAll("-", " ");
+  return (isDispatchNoChildReason(reason) ? reason : "spawn-refused").replaceAll("-", " ");
 }
 
 /** The operator-facing sentence shared by reports, lifecycle rows and handbacks. */
@@ -326,8 +394,12 @@ export function dispatchCauseText(result: DispatchOutcomeFacts): string {
     }
     case "child-killed-by-signal":
       return `child killed by signal ${result.terminal?.kind === "signal" ? result.terminal.signal : "unknown"} and printed nothing`;
-    case "killed-at-bound":
-      return `child killed at its bound${result.killCause ? ` (${result.killCause})` : ""} and printed nothing`;
+    case "killed-at-bound": {
+      const killCause = result.killCause;
+      if (killCause !== undefined && !BOUND_KILL_CAUSES.has(killCause))
+        return `child killed by pi-rukas (${killCause}) and printed nothing`;
+      return `child killed at its bound${killCause ? ` (${killCause})` : ""} and printed nothing`;
+    }
     case "ran-without-output":
       return "child ran and printed nothing";
     case "reattached-without-replay":
@@ -375,7 +447,8 @@ export function withDispatchOutcome(
   terminal: DispatchTerminal,
 ): DispatchResult {
   const reattached = result.cause === "reattached-without-replay";
-  const nextTerminal = !started || reattached ? { kind: "none" as const } : terminal;
+  const nextTerminal =
+    !started || reattached || !isDispatchTerminal(terminal) ? { kind: "none" as const } : terminal;
   const exitCode =
     started && nextTerminal.kind === "status" && !reattached ? nextTerminal.code : null;
   const next: DispatchResult = {

@@ -1,7 +1,9 @@
 /** The public spawn entry and its pre-process refusal boundary. */
 import {
   dispatchCauseText,
+  isNoChildFailure,
   markDispatchStarted,
+  noChildStartedFailure,
   noChildStartedResult,
 } from "./dispatch-empty-cause.ts";
 import { withHostSpawnSlot } from "./host-spawn-slots.ts";
@@ -47,8 +49,8 @@ export async function runSpawnSpecialist(
     );
   } catch (err) {
     // Once a pid was recorded, a later failure is a real child failure and must
-    // not be rewritten as a refusal to start. Everything before that point is
-    // an empty dispatch with a named, structured cause.
+    // not be rewritten as a refusal to start. Only recognised pre-spawn
+    // refusals get a structured cause; unrelated setup errors keep rejecting.
     if (startState.child !== undefined) {
       try {
         killProcessTree(startState.child);
@@ -57,6 +59,7 @@ export async function runSpawnSpecialist(
       }
     }
     if (startState.started) throw markDispatchStarted(err);
+    if (!isNoChildFailure(err)) throw err;
     const result = noChildStartedResult(
       spec.role,
       err,
@@ -73,6 +76,8 @@ export async function runSpawnSpecialist(
     } catch {
       // Progress is an observer; a failed observer must not hide the refusal.
     }
-    return result;
+    // Keep the established rejection contract: callers route fallbacks from
+    // catches, while the attached result makes the refusal readable there.
+    throw noChildStartedFailure(spec.role, err, result.ms, opts.signal?.aborted === true);
   }
 }

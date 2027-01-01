@@ -407,9 +407,10 @@ export function formatSingleReport(
 
   const head = `[ensemble:async] Subagent \`${label}\` (job ${jobId}) ${status} — ${turns} turns, ${elapsed}${fmtObservedWork(result)}${fmtUsage(result)}${truncated ? truncationBadge(result) : ""}`;
   const emptyCause = isEmptyDispatchResult(result) ? dispatchEmptyBody(result) : undefined;
-  let body =
-    refusalLoopBody(result) ??
-    (isEmptyDispatchResult(result) ? (emptyCause ?? "(no output)") : result.text.trim());
+  const refusalBody = refusalLoopBody(result);
+  let body = refusalBody
+    ? [refusalBody, ...(emptyCause === undefined ? [] : ["", emptyCause])].join("\n")
+    : (emptyCause ?? result.text.trim());
   if (bodyPrefix) {
     body = [
       bodyPrefix,

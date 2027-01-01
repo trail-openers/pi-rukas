@@ -12,6 +12,7 @@ import { dispatchCause, terminalFromExit } from "./dispatch-empty-cause.ts";
 import { STOP_REASON_MAX, isCount, isLine, isMeasure } from "./lean/state-dispatches.ts";
 import type { BudgetArms, DispatchUsageRow } from "./lean/step-budget.ts";
 import type { OneShotChildExit } from "./rpc-oneshot-child.ts";
+import type { DispatchNoChildReason } from "./types.ts";
 
 /**
  * The continuation's cost row, from what the resumed child REPORTED.
@@ -39,6 +40,7 @@ export function continuationRow(
     usage?: DispatchUsageRow["usage"];
     stopReason?: string;
     exit?: OneShotChildExit;
+    causeReason?: DispatchNoChildReason;
   },
   role: string,
   runId: DispatchUsageRow["runId"],
@@ -60,9 +62,7 @@ export function continuationRow(
         : undefined;
   const terminal = unspawned
     ? { kind: "none" as const }
-    : outcome.ok
-      ? { kind: "status" as const, code: 0 }
-      : terminalFromExit(outcome.exit?.exitCode, outcome.exit?.signal);
+    : terminalFromExit(outcome.exit?.exitCode, outcome.exit?.signal);
   const cause = dispatchCause({
     role,
     ok: outcome.ok === true,
@@ -83,7 +83,9 @@ export function continuationRow(
     cause,
     started,
     terminal,
-    ...(cause === "no-child-started" ? { causeReason: "spawn-refused" as const } : {}),
+    ...(cause === "no-child-started"
+      ? { causeReason: outcome.causeReason ?? ("spawn-refused" as const) }
+      : {}),
     ...(killCause === undefined ? {} : { killCause }),
     runId,
     ...(isStopReason(outcome.stopReason) ? { stopReason: outcome.stopReason } : {}),

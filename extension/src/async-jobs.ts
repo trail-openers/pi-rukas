@@ -22,9 +22,10 @@ import * as live from "./dispatch-deck-live.ts";
 import * as dispatchDeck from "./dispatch-deck.ts";
 import {
   dispatchCauseText,
+  dispatchResultForError,
   isEmptyDispatchResult,
   isNoChildFailure,
-  noChildStartedResult,
+  noChildStartedFailure,
   realExitCode,
   withDispatchCauseFallback,
 } from "./dispatch-empty-cause.ts";
@@ -352,18 +353,22 @@ export function startJob(pi: DispatchHost, input: StartJobInput): StartJobHandle
       }),
     (err: Error) =>
       pendingJobs.releaseAfter(jobId, async () => {
-        const dispatch =
-          input.reportKind === "driver" ||
-          childHandles.has(jobId) ||
-          keyed.has(jobId) ||
-          !isNoChildFailure(err)
-            ? undefined
-            : noChildStartedResult(
-                input.role,
-                err,
-                Date.now() - state.startedAt,
-                abort.signal.aborted,
-              );
+        let failure: unknown = err;
+        let dispatch: DispatchResult | undefined;
+        if (
+          input.reportKind !== "driver" &&
+          !childHandles.has(jobId) &&
+          !keyed.has(jobId) &&
+          isNoChildFailure(err)
+        ) {
+          failure = noChildStartedFailure(
+            input.role,
+            err,
+            Date.now() - state.startedAt,
+            abort.signal.aborted,
+          );
+          dispatch = dispatchResultForError(failure);
+        }
         try {
           jobs.delete(jobId);
           childHandles.delete(jobId);
@@ -390,7 +395,7 @@ export function startJob(pi: DispatchHost, input: StartJobInput): StartJobHandle
               jobStandIn(jobId, input.label, e),
             );
           }
-          throw err;
+          throw failure;
         }
         if (ownerKind === "pm") {
           deliverOrStandIn(
@@ -407,11 +412,9 @@ export function startJob(pi: DispatchHost, input: StartJobInput): StartJobHandle
           );
         }
         trace(`async job ${jobId} (${input.label}, owner=${ownerKind}) failed: ${err.message}`);
-        // A pre-spawn refusal is a dispatch result, not a missing result. The
-        // caller can route its cause just like any other completed dispatch;
-        // unrelated runtime failures keep the original rejection contract.
-        if (dispatch !== undefined) return dispatch;
-        throw err;
+        // Preserve the caller's catch-based retry/fallback routing. The
+        // recognized refusal carries its cause on the same rejected error.
+        throw failure;
       }),
   );
 

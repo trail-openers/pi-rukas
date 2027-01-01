@@ -12,7 +12,9 @@
 import {
   dispatchCause,
   dispatchCauseText,
+  isDispatchTerminal,
   isEmptyDispatchResult,
+  isFastPidLessEmpty,
   terminalFromExit,
 } from "../dispatch-empty-cause.ts";
 import { type StepBound, deadlineTrace } from "../lean-step-bound.ts";
@@ -310,20 +312,33 @@ export function dispatchUsageRow(result: DispatchResult): DispatchUsageRow {
     result.errorStop === undefined
   )
     throw new Error("cannot record a dispatch row without an observed process or dispatch cause");
+  const legacyProcessEvidence =
+    !isFastPidLessEmpty(result) &&
+    result.terminal === undefined &&
+    typeof result.exitCode === "number" &&
+    Number.isInteger(result.exitCode) &&
+    result.exitCode >= 0 &&
+    result.killCause === undefined;
   const started =
     syntheticOutput || reattached
       ? (result.started ?? false)
-      : (result.started ?? !(typeof result.exitCode === "number" && result.exitCode < 0));
+      : result.started === true || legacyProcessEvidence;
+  const recordedTerminal =
+    result.terminal !== undefined && isDispatchTerminal(result.terminal)
+      ? result.terminal
+      : undefined;
   const terminal =
     syntheticOutput || reattached || !started
       ? { kind: "none" as const }
-      : (result.terminal ??
-        (started ? terminalFromExit(result.exitCode, null) : { kind: "none" as const }));
+      : (recordedTerminal ??
+        (result.terminal === undefined
+          ? terminalFromExit(result.exitCode, null)
+          : { kind: "none" as const }));
   const withFacts = {
     ...result,
     started,
     terminal,
-    exitCode: syntheticOutput || reattached || !started ? null : result.exitCode,
+    exitCode: terminal.kind === "status" ? terminal.code : null,
   };
   const cause = dispatchCause(withFacts);
   if (cause === undefined)

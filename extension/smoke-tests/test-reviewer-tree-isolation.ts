@@ -66,6 +66,7 @@ function assert(cond: boolean, msg: string) {
 const { runLensChild } = await import("../src/lens-review-child.ts");
 const { runAdversarialLoop } = await import("../src/adversarial.ts");
 const { spawnSpecialist } = await import("../src/spawn.ts");
+const { dispatchResultForError } = await import("../src/dispatch-empty-cause.ts");
 
 const LENS = { name: "SECURITY", skill: "code-review-security" };
 const SKILLS = path.resolve(import.meta.dirname, "..", "..", "skill");
@@ -353,14 +354,17 @@ const driveLensChild = (reviewedCwd: string, reply = "clean") => {
   const { dir, git } = makeRepo("spawn-throw");
   stub.body = undefined;
   stub.throwSpawn = true;
-  const refused = await spawnSpecialist(
-    { role: "code-review-specialist", prompt: "x", cwd: dir },
-    {},
-  );
+  let thrown: unknown;
+  try {
+    await spawnSpecialist({ role: "code-review-specialist", prompt: "x", cwd: dir }, {});
+  } catch (err) {
+    thrown = err;
+  }
   stub.throwSpawn = false;
+  const refused = dispatchResultForError(thrown);
   assert(
-    refused.cause === "no-child-started" && refused.exitCode === null,
-    "D: a spawn throw returns a structured no-child result",
+    thrown !== undefined && refused?.cause === "no-child-started" && refused.exitCode === null,
+    "D: a spawn throw still rejects and carries its structured no-child cause",
   );
   assert(strayTrees(git).length === 0, "D: the tree is gone after a dispatch whose spawn threw");
 

@@ -5,7 +5,11 @@ import { spawn } from "node:child_process";
 import { startBatch, startJob } from "../src/async-jobs.ts";
 import { formatSingleReport } from "../src/async-jobs-report.ts";
 import { dispatchCore } from "../src/dispatch.ts";
-import { dispatchCauseText, noChildStartedResult } from "../src/dispatch-empty-cause.ts";
+import {
+  dispatchCauseText,
+  dispatchResultForError,
+  noChildStartedResult,
+} from "../src/dispatch-empty-cause.ts";
 import { formatRow } from "../src/dispatch-deck-rows.ts";
 import { continuationRow } from "../src/fixer-truncation.ts";
 import { leanIssueResult } from "../src/headless/work-lean-result.ts";
@@ -42,38 +46,57 @@ function result(over: Partial<DispatchResult> = {}): DispatchResult {
 const noChild = noChildStartedResult("developer", new Error("spawn ENOENT"), 1);
 const row = dispatchUsageRow(noChild);
 
+async function rejectionResult(
+  promise: Promise<DispatchResult>,
+): Promise<{ rejected: boolean; result?: DispatchResult }> {
+  try {
+    await promise;
+    return { rejected: false };
+  } catch (err) {
+    return { rejected: true, result: dispatchResultForError(err) };
+  }
+}
+
 let thrownProgressCause: string | undefined;
-const thrownSpawn = await withEnv(
-  { PI_ENSEMBLE_FORBID_LIVE_SPAWN: "1", PI_ENSEMBLE_ALLOW_LIVE_SPAWN: "1" },
-  () =>
-    spawnSpecialist(
-      { role: "developer", prompt: "offline" },
-      {
-        spawnFn: () => {
-          throw new Error("spawn ENOENT");
+const thrownSpawn = await rejectionResult(
+  withEnv(
+    { PI_ENSEMBLE_FORBID_LIVE_SPAWN: "1", PI_ENSEMBLE_ALLOW_LIVE_SPAWN: "1" },
+    () =>
+      spawnSpecialist(
+        { role: "developer", prompt: "offline" },
+        {
+          spawnFn: () => {
+            throw new Error("spawn ENOENT");
+          },
+          onProgress: (state) => {
+            thrownProgressCause = state.cause;
+          },
         },
-        onProgress: (state) => {
-          thrownProgressCause = state.cause;
-        },
-      },
-    ),
+      ),
+  ),
 );
-assert(thrownSpawn.cause === "no-child-started", "a fake spawn that throws before a pid is classified as no child started");
-assert(thrownSpawn.exitCode === null, "the fake spawn throw does not acquire an exit status");
+assert(thrownSpawn.rejected, "a fake spawn throw keeps its rejection contract");
+assert(thrownSpawn.result?.cause === "no-child-started", "a fake spawn that throws before a pid is classified as no child started");
+assert(thrownSpawn.result?.exitCode === null, "the fake spawn throw does not acquire an exit status");
 assert(
   thrownProgressCause?.includes("no child started") === true,
   "a pre-spawn refusal reaches the live deck state",
 );
 
-const forbiddenSpawn = await withEnv(
-  { PI_ENSEMBLE_FORBID_LIVE_SPAWN: "1", PI_ENSEMBLE_ALLOW_LIVE_SPAWN: undefined },
-  () =>
-    spawnSpecialist(
-      { role: "developer", prompt: "offline" },
-      { spawnFn: () => { throw new Error("must not be called"); } },
-    ),
+const forbiddenSpawn = await rejectionResult(
+  withEnv(
+    { PI_ENSEMBLE_FORBID_LIVE_SPAWN: "1", PI_ENSEMBLE_ALLOW_LIVE_SPAWN: undefined },
+    () =>
+      spawnSpecialist(
+        { role: "developer", prompt: "offline" },
+        { spawnFn: () => { throw new Error("must not be called"); } },
+      ),
+  ),
 );
-assert(forbiddenSpawn.causeReason === "live-spawn-forbidden", "the live-spawn guard has its own named reason");
+assert(
+  forbiddenSpawn.rejected && forbiddenSpawn.result?.causeReason === "live-spawn-forbidden",
+  "the live-spawn guard has its own named reason on the rejection",
+);
 
 const preflightCauses = await withEnv(
   { PI_ENSEMBLE_FORBID_LIVE_SPAWN: "1", PI_ENSEMBLE_ALLOW_LIVE_SPAWN: "1" },
@@ -91,17 +114,17 @@ const preflightCauses = await withEnv(
         },
       );
     return [
-      await refuse("child-guards extension unavailable"),
-      await refuse("preflight failed"),
+      await rejectionResult(refuse("child-guards extension unavailable")),
+      await rejectionResult(refuse("preflight failed")),
     ];
   },
 );
 assert(
-  preflightCauses[0]?.causeReason === "guard-companion-missing",
+  preflightCauses[0]?.result?.causeReason === "guard-companion-missing",
   "the real spawn boundary names a missing guard companion",
 );
 assert(
-  preflightCauses[1]?.causeReason === "preflight-failure",
+  preflightCauses[1]?.result?.causeReason === "preflight-failure",
   "the real spawn boundary names a preflight failure",
 );
 
@@ -160,13 +183,29 @@ assert(
   "a continuation bound keeps its kill attribution",
 );
 const continuationRefused = continuationRow(
-  { ok: false, reason: "spawn-failed" },
+  { ok: false, reason: "spawn-failed", causeReason: "guard-companion-missing" },
   "developer",
   undefined,
 );
 assert(
-  continuationRefused.cause === "no-child-started" && continuationRefused.started === false,
-  "a continuation spawn refusal stays a no-child outcome",
+  continuationRefused.cause === "no-child-started" &&
+    continuationRefused.started === false &&
+    continuationRefused.causeReason === "guard-companion-missing",
+  "a continuation spawn refusal preserves its named no-child reason",
+);
+const continuationSuccess = continuationRow(
+  { ok: true, text: "reply", exit: { exitCode: 2 } },
+  "developer",
+  undefined,
+);
+assert(
+  continuationSuccess.terminal.kind === "status" && continuationSuccess.terminal.code === 2,
+  "a successful reply does not erase the child's real non-zero exit",
+);
+const continuationUnknownExit = continuationRow({ ok: true, text: "reply" }, "developer", undefined);
+assert(
+  continuationUnknownExit.terminal.kind === "none",
+  "a successful reply without an exit record does not invent status zero",
 );
 
 const handback = neededFromLog([
@@ -267,15 +306,10 @@ assert(
       },
     },
   );
-  let refusal: DispatchResult | undefined;
-  try {
-    refusal = await handle.completion;
-  } catch {
-    // The regression assertion below reports the missing result.
-  }
+  const refusal = await rejectionResult(handle.completion);
   assert(
-    refusal?.cause === "no-child-started" && refusal.exitCode === null,
-    "a driver-owned pre-spawn rejection resolves to its own cause-bearing result",
+    refusal.rejected && refusal.result?.cause === "no-child-started" && refusal.result.exitCode === null,
+    "a driver-owned pre-spawn rejection keeps rejecting with its own cause",
   );
 }
 
