@@ -37,6 +37,17 @@ if [ "${#files[@]}" -eq 0 ]; then
   exit 2
 fi
 
+# These are offline fixtures, not the driver. A caller's cycle, role and
+# write-root markers must not change what the tests judge; keep only the
+# verify-loop controls and the two explicit smoke-test switches.
+for _knob in ${!PI_ENSEMBLE_*}; do
+  case "$_knob" in
+    PI_ENSEMBLE_VERIFY_* | PI_ENSEMBLE_SMOKE_HOST_GIT | PI_ENSEMBLE_VIPUNE_REQUIRED) ;;
+    *) unset "$_knob" ;;
+  esac
+done
+unset _knob
+
 out="$(mktemp)"
 err="$(mktemp)"
 trap 'rm -f "$out" "$err"' EXIT
