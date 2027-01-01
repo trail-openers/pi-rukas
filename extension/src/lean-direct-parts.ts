@@ -31,6 +31,8 @@ import {
 } from "./lean-direct-parts-rust.ts";
 import { checkPathProblem } from "./lean-direct-proof-review-checks.ts";
 import { trackedAt } from "./lean-direct-proof-review-tree.ts";
+import type { TestRoundFields } from "./lean-direct-test-round-record.ts";
+import { type RoundToJudge, roundAfterField, roundToJudge } from "./lean-direct-test-round.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
 import { specFor } from "./lean/spec-for.ts";
@@ -81,19 +83,32 @@ export function partWordsProblem(part: string, issueText: string): string | unde
 export interface ReadParts {
   plants: PartPlant[];
   rows: PartRow[];
+  /** The judge's rows of `plants`, in their order, once it ran. */
+  judged?: PartRow[];
+  /** The test round this review judges again (`lean-direct-test-round.ts`), and the judge's rows of it. */
+  round?: RoundToJudge;
+  roundJudged?: PartRow[];
 }
 
-/** `readParts` of a review's PLANT lines: its first reply's, then the ones a re-ask added. */
-export const partsOfReply = (
+/**
+ * `readParts` of a review's PLANT lines: its first reply's, then the ones a re-ask added; with the test
+ * round this review judges again, if any. What was read is left on `facts`.
+ */
+export async function partsOfReply(
   deps: ReviewDeps,
-  ctx: Pick<HandlerCtx, "run">,
-  facts: { head?: string; issueBody?: string },
+  ctx: Pick<HandlerCtx, "run" | "steps" | "now">,
+  facts: { head?: string; issueBody?: string; parts?: ReadParts },
   scratch: string,
   first: { text?: string },
   again: { plants?: readonly string[] },
   verify: Parameters<typeof directSourceRoots>[3],
-): Promise<ReadParts> =>
-  readParts(deps, ctx, facts, scratch, plantsOf(first.text ?? "", again.plants), verify);
+): Promise<ReadParts> {
+  const lines = plantsOf(first.text ?? "", again.plants);
+  const read = await readParts(deps, ctx, facts, scratch, lines, verify);
+  const round = roundToJudge(ctx.steps, facts.head, ctx.now);
+  facts.parts = round === undefined ? read : { ...read, round };
+  return facts.parts;
+}
 
 /**
  * Read the PLANT lines and their files from `scratch`, before the tree is reset. Every line becomes
@@ -249,20 +264,23 @@ export async function judgeParts(
   read: ReadParts,
   at: Parameters<NonNullable<ReviewDeps["judgeParts"]>>[1],
 ): Promise<PartRow[]> {
-  if (read.plants.length === 0) return read.rows;
+  // The round's breaks go to the same judge in the same call, after the review's own.
+  const all = [...read.plants, ...(read.round?.plants ?? [])];
+  if (all.length === 0) return read.rows;
   const unjudged = (why: string): PartRow[] =>
-    read.plants.map((p) => ({ ...p.row, class: "not-judged", why }));
+    all.map((p) => ({ ...p.row, class: "not-judged", why }));
+  let rows: PartRow[];
+  if (deps.judgeParts === undefined) rows = unjudged("no judge ran the package's tests");
+  else
+    try {
+      rows = await deps.judgeParts(all, at);
+    } catch (err) {
+      rows = unjudged(`the judge failed: ${String((err as Error)?.message ?? err)}`);
+    }
+  read.judged = rows.slice(0, read.plants.length);
+  read.roundJudged = rows.slice(read.plants.length);
   // The judged rows first: the record's cap keeps them before any refused row.
-  if (deps.judgeParts === undefined)
-    return [...unjudged("no judge ran the package's tests"), ...read.rows];
-  try {
-    return [...(await deps.judgeParts(read.plants, at)), ...read.rows];
-  } catch (err) {
-    return [
-      ...unjudged(`the judge failed: ${String((err as Error)?.message ?? err)}`),
-      ...read.rows,
-    ];
-  }
+  return [...read.judged, ...read.rows];
 }
 
 /** A review's parts field: `judgeParts` as the run's outcome carries it. */
@@ -270,6 +288,7 @@ export async function judgedParts(
   deps: ReviewDeps,
   read: ReadParts,
   at: Parameters<typeof judgeParts>[2],
-): Promise<PartsFields> {
-  return partsField(await judgeParts(deps, read, at));
+): Promise<PartsFields & Pick<TestRoundFields, "directTestRoundParts">> {
+  const rows = await judgeParts(deps, read, at);
+  return { ...partsField(rows), ...roundAfterField(read.round, read.roundJudged ?? []) };
 }

@@ -17,6 +17,12 @@ import { fixRoundOutOfTime, repairChildMs } from "./lean-direct-repair-room.ts";
 import { directWriteFence } from "./lean-direct-step.ts";
 import type { DirectStepDeps } from "./lean-direct-step.ts";
 import { buildDirectTakenBack } from "./lean-direct-taken-back.ts";
+import {
+  TEST_ROUND_RULE,
+  endTestRound,
+  roundBriefRows,
+  roundSourceChange,
+} from "./lean-direct-test-round.ts";
 import { directVerifyDeps, directVerifyOutcome } from "./lean-direct-verify.ts";
 import type { DirectVerify } from "./lean-direct-verify.ts";
 import { childEndings } from "./lean-ready-facts.ts";
@@ -39,6 +45,8 @@ export interface DirectRepairVisit {
   ciRed?: string;
   /** The parts of the issue the asking review found no test for. */
   parts?: PartRow[];
+  /** The review bought the run's test round: the child may add tests only. */
+  testRound?: true;
   head: string;
 }
 
@@ -65,12 +73,22 @@ export function directRepairVisit(
       ? (asked.outcome.reason ?? "ci was red")
       : undefined;
   const rows = asked?.state === "review" ? asked.outcome?.proofBlocking : undefined;
-  if (rows === undefined && ciRed === undefined) return undefined;
+  const round = asked?.state === "review" ? asked.outcome?.directTestRound : undefined;
+  if (rows === undefined && ciRed === undefined && round === undefined) return undefined;
   const direct = newestDecided([...earlier], "direct");
   const head = direct?.outcome?.directHead;
   if (direct?.outcome?.kind !== "delivered" || typeof head !== "string") return undefined;
-  const parts = asked?.state === "review" ? unseenParts(asked.outcome?.directParts) : [];
-  const more = { ...(ciRed === undefined ? {} : { ciRed }), ...(parts[0] ? { parts } : {}) };
+  const parts =
+    round !== undefined
+      ? roundBriefRows(round)
+      : asked?.state === "review"
+        ? unseenParts(asked.outcome?.directParts)
+        : [];
+  const more = {
+    ...(ciRed === undefined ? {} : { ciRed }),
+    ...(parts[0] ? { parts } : {}),
+    ...(round === undefined ? {} : { testRound: true as const }),
+  };
   return { direct, rows: rows ?? [], head, ...more };
 }
 
@@ -84,6 +102,8 @@ export function directRepairPrompt(o: {
   rows: readonly ProofBlocking[];
   /** The parts of the issue no test checks: the child writes a test for each. */
   parts?: readonly PartRow[];
+  /** The run's test round: tests only, in place of a repair's rules. */
+  testRound?: boolean;
   /** The delivered head's own gate, when it was red: its words and the tests it broke. */
   gate?: Pick<DirectVerify, "verdict" | "reason" | "newlyFailing">;
   /** What the project's CI says against that head; "" when nothing. */
@@ -146,13 +166,15 @@ export function directRepairPrompt(o: {
           ...rows,
         ];
   const repair =
-    rows.length === 0
-      ? ["Do not weaken any test."]
-      : [
-          "For each finding: write the named check file, run its command and see it fail; then fix the source so that it passes.",
-          "Keep the check as a test if it fits the project's test style, otherwise delete it. Do not weaken any test.",
-          "If a check demands something the issue does not ask for, say so in your reply and leave it.",
-        ];
+    o.testRound === true
+      ? [TEST_ROUND_RULE, "Do not weaken any test."]
+      : rows.length === 0
+        ? ["Do not weaken any test."]
+        : [
+            "For each finding: write the named check file, run its command and see it fail; then fix the source so that it passes.",
+            "Keep the check as a test if it fits the project's test style, otherwise delete it. Do not weaken any test.",
+            "If a check demands something the issue does not ask for, say so in your reply and leave it.",
+          ];
   const runner =
     o.testRunner === undefined || o.testRunner.trim() === ""
       ? "Use the repository's own test commands around the change."
@@ -219,12 +241,34 @@ async function assertDeliveredHead(
     );
 }
 
-/** Run the repair child, fold on the delivered head and gate the commit; a red the repair caused gets one fix round. */
+/**
+ * Run the repair child, fold on the delivered head and gate the commit; a red the repair caused gets one
+ * fix round. A test round keeps tests only and a green gate, or is dropped back to the head it started at.
+ */
 export async function runDirectRepair(
   ctx: HandlerCtx,
   deps: DirectStepDeps,
   visit: DirectRepairVisit,
   contract: { spec: PiSpec; body: string },
+): Promise<Outcome> {
+  const startedAt = ctx.now();
+  const seen: { verify?: DirectVerifyConfig } = {};
+  const out = await repairVisit(ctx, deps, visit, contract, seen);
+  if (visit.testRound !== true || seen.verify === undefined) return out;
+  const wt = specifyWorktreePath(ctx.repoRoot, ctx.issue);
+  const earlier = visit.direct.outcome;
+  const o = { exec: deps.exec, wt, verify: seen.verify, from: visit.head, earlier };
+  return endTestRound({ ...o, startedAt, now: ctx.now }, out);
+}
+
+type DirectVerifyConfig = Parameters<typeof roundSourceChange>[4];
+
+async function repairVisit(
+  ctx: HandlerCtx,
+  deps: DirectStepDeps,
+  visit: DirectRepairVisit,
+  contract: { spec: PiSpec; body: string },
+  seen: { verify?: DirectVerifyConfig },
 ): Promise<Outcome> {
   const branch = specifyBranch(ctx.run.branch, ctx.issue);
   const wt = specifyWorktreePath(ctx.repoRoot, ctx.issue);
@@ -242,7 +286,11 @@ export async function runDirectRepair(
   if (killed()) return fellKilled();
   if (cfg.attempts === true)
     throw new Error("lean direct repair: attempts mode does not take a proof-repair visit");
-  const ci = [visit.ciRed, await deps.ciFailure?.(visit.head)].filter(Boolean).join("\n\n");
+  seen.verify = cfg.verify;
+  const round = visit.testRound === true;
+  const ci = round
+    ? ""
+    : [visit.ciRed, await deps.ciFailure?.(visit.head)].filter(Boolean).join("\n\n");
   if (killed()) return fellKilled();
   const prompt = directRepairPrompt({
     issue: ctx.issue,
@@ -252,6 +300,7 @@ export async function runDirectRepair(
     issueBody: contract.body,
     rows: visit.rows,
     ...(visit.parts === undefined ? {} : { parts: visit.parts }),
+    ...(round ? { testRound: true } : {}),
     ci,
     ...(visit.direct.outcome?.directVerify === undefined
       ? {}
@@ -329,6 +378,12 @@ export async function runDirectRepair(
       ...carried,
     };
   if (killed()) return fellKilled();
+  // A test round that changed more than tests is dropped as it stands: no gate is spent on it.
+  const source = round
+    ? await roundSourceChange(deps.exec, wt, visit.head, head, cfg.verify)
+    : undefined;
+  if (source !== undefined)
+    return { kind: "delivered", reason: source, directHead: head, ...carried };
   const askGate = async (): Promise<DirectVerify> => {
     try {
       return await directVerifyOutcome(

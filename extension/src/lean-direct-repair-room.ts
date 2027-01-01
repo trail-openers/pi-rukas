@@ -127,28 +127,33 @@ export function repairOutOfTime(
   ctx: HandlerCtx,
   gate: RepairRoomGate | undefined,
   child: number,
+  who = "repair",
 ): string | undefined {
   if (ctx.run.deadlineMs === undefined || gate === undefined) return undefined;
   if (wasCut(gate))
-    return "no repair: the last gate was cut before it finished, so a repair's gate would be cut too";
+    return `no ${who}: the last gate was cut before it finished, so a ${who}'s gate would be cut too`;
   const wall = gateWallMs(gate.legSeconds);
-  return wall === undefined ? undefined : gateShort(ctx, wall, child, "repair");
+  return wall === undefined ? undefined : gateShort(ctx, wall, child, who);
 }
 
 /**
- * Why the repair this review would buy cannot finish before the deadline, or `undefined`. Asked only of a
+ * Why the repair (or `who`) this review would buy cannot finish before the deadline, or `undefined`. Asked only of a
  * run the review route repairs (`lean/machine.ts`): a direct run that is not of the `attempts` mode, is
  * prepared, and has a repair left by count.
  */
-export function reviewOutOfTime(ctx: HandlerCtx): string | undefined {
+export function reviewOutOfTime(ctx: HandlerCtx, who = "repair"): string | undefined {
   const { steps } = ctx;
   if (!isDirectOnlyRun(steps) || attemptsOf(steps) !== undefined || isUnprepared(steps))
     return undefined;
   if (ctx.run.counters.buildAttempts >= MAX_BUILD_ATTEMPTS) return undefined;
   const { dispatches, firstReview } = repairChildRows(steps);
   const gate = newestDecided([...steps], "direct")?.outcome?.directVerify;
-  return repairOutOfTime(ctx, gate, repairChildMs(dispatches, firstReview));
+  return repairOutOfTime(ctx, gate, repairChildMs(dispatches, firstReview), who);
 }
+
+/** Why the test round a review would buy cannot finish before the deadline: the repair's own room. */
+export const testRoundOutOfTime = (ctx: HandlerCtx): string | undefined =>
+  reviewOutOfTime(ctx, "test round");
 
 /**
  * Why a repair's fix round (#3463) cannot finish before the deadline, or `undefined`. Its gate starts

@@ -72,10 +72,11 @@ export const spec: PiSpec = {
   criteria: [{ id: "AC1", text: "the helper works", verify: "test" }],
 };
 
-export function repairRepo() {
+export function repairRepo(baseFiles: Record<string, string> = {}) {
   const repoRoot = mkdtempSync(path.join(tmpdir(), "lean-repair-git-"));
   git(repoRoot, "init", "-q", "-b", "main");
   put(repoRoot, "src.ts", "export const value = 1;\n");
+  for (const [rel, text] of Object.entries(baseFiles)) put(repoRoot, rel, text);
   git(repoRoot, "add", "-A");
   git(repoRoot, "commit", "-q", "-m", "base");
   const baseSha = git(repoRoot, "rev-parse", "HEAD");

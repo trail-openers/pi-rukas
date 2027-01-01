@@ -73,8 +73,8 @@ export function outcomeKindsFor(state: LeanState): readonly string[] {
   return (OUTCOME_KINDS as Partial<Record<LeanState, readonly string[]>>)[state] ?? [];
 }
 
-/** May this run buy one more repair of its delivered head? */
-function mayRepair(run: LeanRun): boolean {
+/** May this run buy one more repair (or its test round) of its delivered head? */
+export function mayRepair(run: LeanRun): boolean {
   return (
     leanDirectLandEnabled() &&
     !isUnprepared(run.steps) &&
@@ -148,6 +148,11 @@ export function next(run: LeanRun, outcome: Outcome): Transition {
       // route its log holds. Each repair is a build round: `MAX_BUILD_ATTEMPTS` ends them.
       if (outcome.proofBlocking !== undefined && mayRepair(run))
         return viaBuild(run, "direct", undefined, { reviewDone: false });
+      // The test round is a build round like a repair; its PR was not marked ready, so it never goes to `ci`.
+      if (outcome.directTestRound !== undefined)
+        return mayRepair(run)
+          ? viaBuild(run, "direct", undefined, { reviewDone: false })
+          : to(run, "handback", { reviewDone: true });
       if (isUnprepared(run.steps)) return to(run, "handback", { reviewDone: true });
       if (!(leanDirectLandEnabled() && certifiedHead(outcome) !== undefined))
         return to(run, "handback", { reviewDone: true });

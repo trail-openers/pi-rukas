@@ -22,6 +22,7 @@ import {
 } from "../lean-direct-fields.ts";
 import { directPartsField } from "../lean-direct-parts-record.ts";
 import { directTakenBackField } from "../lean-direct-taken-back.ts";
+import { testRoundField } from "../lean-direct-test-round-record.ts";
 import { prReadBackField } from "../lean-pr-read-back.ts";
 import { readyFields } from "../lean-ready-facts.ts";
 import { refusalFields } from "../lean-refusal-fields.ts";
@@ -163,6 +164,11 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   // The parts the review broke: only the step that read its reviewer's breaks can state them.
   directParts: "review",
   directPartsRefused: "review",
+  // The test round: the review that bought it or said why not, the visit that ran it, the review after it.
+  directTestRound: "review",
+  directNoTestRound: "review",
+  directTestRoundRan: "direct",
+  directTestRoundParts: "review",
   // Which tier and which criterion a red gate failed on. The two steps that RUN the gate,
   // and no other: `handback` printing a tier nobody ran would send a host to a check this
   // run never made.
@@ -372,6 +378,7 @@ export function buildOutcome(oc: Record<string, unknown>, state?: LeanState): Ou
       ? { directNoRepair: oc.directNoRepair.slice(0, NO_REPAIR_MAX) }
       : {}),
     ...directPartsField(oc, state),
+    ...testRoundField(oc, state),
     ...(oc.directResumed === true ? { directResumed: true } : {}),
     ...directMovedField(oc),
     ...prReadBackField(oc.prReadBack),

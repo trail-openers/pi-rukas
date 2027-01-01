@@ -16,6 +16,7 @@ import {
 import { leanDirectLandEnabled } from "./lean-direct-land-switch.ts";
 import { certifiedHead } from "./lean-direct-land.ts";
 import { partsComment, postParts } from "./lean-direct-parts-comment.ts";
+import type { ReadParts } from "./lean-direct-parts.ts";
 /**
  * lean-direct-certificate-read — gathers the facts of the shadow certificate (`lean-direct-certificate.ts`,
  * #2676) around the `review` step of a run the proof review covers — a delivered direct head, or an
@@ -36,6 +37,7 @@ import { directProofReview } from "./lean-direct-proof-review.ts";
 import { type Judged, findingsComment } from "./lean-direct-proof-telemetry.ts";
 import { holds } from "./lean-direct-proof-weigh.ts";
 import { reviewOutOfTime } from "./lean-direct-repair-room.ts";
+import { roundComment, roundListRows, testRoundDecision } from "./lean-direct-test-round.ts";
 import type { PrReadBack } from "./lean-pr-read-back.ts";
 import { isGateFile, reviewReady } from "./lean-ready-facts.ts";
 import { isUnprepared } from "./lean-unprepared.ts";
@@ -59,6 +61,8 @@ export interface ProofFacts {
   origin?: string;
   refMoved?: true;
   judged?: readonly Judged[];
+  /** The parts the review read and the judge's word on them, for a test round to lay again. */
+  parts?: ReadParts;
   /** The check files laid by this review, used to brief a repair of its proven faults. */
   checks?: ReadonlyMap<string, Buffer>;
   /** The review read every finding to its end. */
@@ -153,13 +157,19 @@ export async function certifiedReview(ctx: HandlerCtx, deps: ReviewDeps): Promis
     // No rows is a red gate alone: the repair reads the gate's own words.
     ...(repair ? { proofBlocking: proofBlockingRows(blocking, facts.checks ?? new Map()) } : {}),
   };
-  // The parts no test checks get a comment of their own, unless a repair is bought: its child is briefed
-  // with them, and the next review posts its own.
-  if (!repair) await postParts(ctx, deps, partsOf(ctx, facts, proof), facts.head);
+  // Two or more unseen parts on a clean head buy the run's one test round, when its budget allows.
+  const clean = !repair && leanDirectLandEnabled() && certifiedHead(out) !== undefined;
+  const decided = clean ? testRoundDecision(ctx, proof.directParts, facts.parts) : {};
+  const no = decided.directNoTestRound;
+  const round = no === undefined ? decided : { ...decided, reason: `${out.reason ?? ""}; ${no}` };
+  const bought = round.directTestRound !== undefined;
+  // The parts no test checks get a comment of their own, unless a repair or a round is bought: its child
+  // is briefed with them, and the next review posts its own.
+  if (!repair && !bought) await postParts(ctx, deps, partsOf(ctx, facts, proof), facts.head);
   // A clean certificate is what puts the PR up for merge, so it is marked ready here, before `ci` runs.
-  if (!leanDirectLandEnabled() || certifiedHead(out) === undefined) return out;
+  if (!clean || bought) return { ...out, ...round };
   const prReadBack = await markReady(ctx, deps, facts);
-  return prReadBack === undefined ? out : { ...out, prReadBack };
+  return { ...out, ...round, ...(prReadBack === undefined ? {} : { prReadBack }) };
 }
 
 /**
@@ -188,11 +198,18 @@ async function markReady(
   }
 }
 
-/** The PR's text for the review's parts, with the spec's criteria counted; `""` when no part is unseen. */
+/**
+ * The PR's text for the review's parts, with the spec's criteria counted, and the test round this review
+ * judged again; `""` when no part is unseen and no round ran. A round's parts are listed by their
+ * verdict after the round.
+ */
 function partsOf(ctx: HandlerCtx, facts: ProofFacts, proof: Outcome): string {
   const read = facts.issueBody === undefined ? undefined : specFor(facts.issueBody, ctx.run);
   const ids = read?.ok ? read.spec.criteria.map((c) => c.id) : [];
-  return partsComment(proof.directParts, ids, proof.directPartsRefused);
+  const after = proof.directTestRoundParts;
+  const rows = roundListRows(proof.directParts, after);
+  const listed = partsComment(rows, ids, proof.directPartsRefused);
+  return [listed, roundComment(after)].filter((t) => t !== "").join("\n\n");
 }
 
 /** The certificate from the run's records and `facts`. The review always runs, so `switchedOff` is never set. */

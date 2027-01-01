@@ -13,8 +13,8 @@
  * Where the rows go is `certifiedReview`'s (`lean-direct-certificate-read.ts`): a comment of their
  * own through `ReviewDeps.commentPr`, apart from the findings comment so a forge that refuses one
  * keeps the other, when the review buys no repair and the land switch is on; nowhere on the PR when a
- * repair is bought, since the repair child's brief carries them ({@link partsBrief}) and the next
- * review posts its own. A comment that already holds this head's parts is not posted again, so a
+ * repair or the test round (`lean-direct-test-round.ts`) is bought, since that child's brief carries
+ * them ({@link partsBrief}) and the next review posts its own, with the round's part after the list. A comment that already holds this head's parts is not posted again, so a
  * review asked again at one head adds no second list; a later head after a repair posts its own.
  */
 import { inert } from "./lean-derive-inert.ts";
@@ -28,6 +28,9 @@ import { trace } from "./trace.ts";
 
 export const PARTS_LEAD =
   "**Parts of the issue that no test checks.** The review broke each part below on purpose, and every test of its package still passed. They do not hold the change back.";
+
+/** The lead of the test round's part of the comment (`lean-direct-test-round.ts`). */
+export const ROUND_LEAD = "**A test round ran.**";
 
 /** One part: its first unseen row when it has one, else its first row; and its class after the fold. */
 function fold(rows: readonly PartRow[]): { row: PartRow; class: PartRow["class"] }[] {
@@ -146,7 +149,8 @@ export async function postParts(
     trace(`lean/direct: the PR's comments were not read (${String(err)}); parts posted anyway`);
     return [];
   });
-  if (mark !== "" && said?.some((c) => c.includes(PARTS_LEAD) && c.includes(mark)))
+  const ours = (c: string) => c.includes(PARTS_LEAD) || c.includes(ROUND_LEAD);
+  if (mark !== "" && said?.some((c) => ours(c) && c.includes(mark)))
     return trace("lean/direct: parts not posted: the PR already holds this head's");
   const text = mark === "" ? body : `${body}\n\n${mark}`;
   for (const attempt of [1, 2])
