@@ -111,3 +111,17 @@ export async function settleChildExit(
   }
   return settled;
 }
+
+/**
+ * End a child when setup fails after process creation. The spawn's outer
+ * finally runs before its normal settle path on that error, so it must signal
+ * and reap the child before removing the scratch directory underneath it.
+ */
+export async function reapChildForCleanup(child: ChildProcess, wait: ChildExitWait): Promise<void> {
+  try {
+    killProcessTree(child);
+    await settleChildExit(child, wait);
+  } catch (err) {
+    traceWarn(`spawn: child cleanup failed for ${child.pid ?? "?"}: ${String(err)}`);
+  }
+}

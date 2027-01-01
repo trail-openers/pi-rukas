@@ -6,13 +6,13 @@
  * The variable is harness-set only; it is not an operator configuration knob.
  */
 
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { isConfinedRole } from "./reviewer-scratch-home.ts";
 import { trace, traceWarn } from "./trace.ts";
-import { isInside, safeResolve } from "./write-fence-path.ts";
+import { homeDir, isInside, safeResolve } from "./write-fence-path.ts";
 
 /** The child-only name of the sanctioned scratch directory. */
 export const CHILD_SCRATCH_ENV = "PI_ENSEMBLE_CHILD_SCRATCH";
@@ -43,19 +43,36 @@ export function childScratchEnv(role: string, childTmp: string): Record<string, 
 }
 
 /**
- * Refuse a per-spawn root that contains, or is contained by, the child's tree
- * or the operator's home. The temp root itself is a writable guard root, so
- * ancestry in either direction would cross the intended boundary.
+ * Refuse a per-spawn root that contains, or is contained by, any protected
+ * checkout, the child's tree, the current checkout, or the operator's home.
+ * The caller supplies the original reviewed cwd and any fenced/session roots;
+ * the live HOME matters because the child-side fence resolves `~` from it.
  */
-export function assertChildScratchLocation(childTmp: string, cwd: string): void {
+export function assertChildScratchLocation(
+  childTmp: string,
+  cwd: string,
+  protectedRoots: readonly (string | undefined)[] = [],
+): void {
   const tmp = safeResolve(childTmp);
-  const tree = safeResolve(cwd);
-  const home = safeResolve(os.homedir());
-  const overlaps = (other: string | undefined): boolean =>
-    tmp !== undefined && other !== undefined && (isInside(tmp, other) || isInside(other, tmp));
-  if (overlaps(tree) || overlaps(home))
+  const roots = [cwd, ...protectedRoots, process.cwd(), homeDir(), os.homedir()];
+  const inClone = (dir: string): boolean => {
+    for (let current = dir; ; current = path.dirname(current)) {
+      if (existsSync(path.join(current, ".git"))) return true;
+      const parent = path.dirname(current);
+      if (parent === current) return false;
+    }
+  };
+  const overlaps = (other: string | undefined): boolean => {
+    const resolved = other === undefined ? undefined : safeResolve(other);
+    return (
+      tmp !== undefined &&
+      resolved !== undefined &&
+      (isInside(tmp, resolved) || isInside(resolved, tmp))
+    );
+  };
+  if ((tmp !== undefined && inClone(tmp)) || roots.some(overlaps))
     throw new Error(
-      `child-scratch: per-spawn temp directory ${childTmp} overlaps the review tree or home`,
+      `child-scratch: per-spawn temp directory ${childTmp} overlaps a protected tree or home`,
     );
 }
 
@@ -111,7 +128,13 @@ export async function cleanupSpawn(
   childTmp: string,
   role: string,
   permissions?: SpawnPermissionCleanup,
+  reapChild?: () => Promise<void>,
 ): Promise<void> {
+  try {
+    await reapChild?.();
+  } catch (err) {
+    traceWarn(`spawn[${role}]: child cleanup failed: ${errorMessage(err)}`);
+  }
   try {
     permissions?.broker?.stop();
   } catch (err) {

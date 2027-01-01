@@ -57,6 +57,7 @@ import {
   type ChildPermissionPlan,
   applyChildPermissionEnv,
   childBaseEnv,
+  spawnRepoRoot,
 } from "./spawn-permission.ts";
 import type { DispatchSpec } from "./types.ts";
 import { vipuneChildEnv } from "./vipune.ts";
@@ -165,13 +166,19 @@ export function buildChildEnv(
 
 /** Build the environment at the spawn boundary, including its tree-local Python imports. */
 export function buildSpawnChildEnv(
-  spec: Pick<DispatchSpec, "role" | "failOpen">,
+  spec: Pick<DispatchSpec, "role" | "failOpen" | "reviewedCwd">,
   plan: ChildPermissionPlan,
   opts: SpawnOptions,
   childTmp: string,
   cwd: string,
 ): Record<string, string> {
-  if (isConfinedRole(spec.role)) assertChildScratchLocation(childTmp, cwd);
+  if (isConfinedRole(spec.role))
+    assertChildScratchLocation(childTmp, cwd, [
+      spec.reviewedCwd,
+      opts.writeFence?.root,
+      opts.writeFence?.repo,
+      spawnRepoRoot(opts),
+    ]);
   return buildChildEnv(
     spec.role,
     plan,

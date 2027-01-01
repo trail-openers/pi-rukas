@@ -61,6 +61,12 @@ export interface DispatchSpec {
    * `undefined` (absent) means the child was isolated or isolation never applied.
    */
   failOpen?: boolean;
+  /**
+   * The caller's original checkout when reviewer isolation relocated `cwd`.
+   * Internal spawn metadata: scratch allocation must not treat the throwaway
+   * tree as the only protected checkout.
+   */
+  reviewedCwd?: string;
 }
 
 export interface DispatchUsage {

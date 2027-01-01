@@ -71,7 +71,7 @@ export async function runWithReviewerTree(
   trace(`reviewer-tree: ${spec.role} runs in ${treeCwd} at ${headSha.slice(0, 12)}`);
   try {
     const note = tree.indexedRoot ? codeIndexNote(tree.indexedRoot, headSha) : "";
-    return await dispatch({ ...spec, cwd: treeCwd, prompt: note + spec.prompt });
+    return await dispatch({ ...spec, cwd: treeCwd, reviewedCwd, prompt: note + spec.prompt });
   } finally {
     await tree.release();
   }

@@ -95,6 +95,55 @@ try {
 		/overlaps/,
 		"the production spawn env boundary refuses an overlapping scratch root",
 	);
+	const originalReview = path.join(root, "original-review");
+	const relocatedReview = path.join(root, "relocated-review");
+	const otherClone = path.join(root, "other-clone");
+	const liveHome = path.join(root, "live-home");
+	for (const dir of [originalReview, relocatedReview, otherClone, liveHome])
+		mkdirSync(dir, { recursive: true });
+	assert.throws(
+		() =>
+			buildSpawnChildEnv(
+				{ role: "code-review-specialist", reviewedCwd: originalReview },
+				plan,
+				{} as never,
+				path.join(originalReview, "tmp"),
+				relocatedReview,
+			),
+		/overlaps/,
+		"relocation does not hide the original reviewed clone",
+	);
+	mkdirSync(path.join(otherClone, ".git"), { recursive: true });
+	assert.throws(
+		() => assertChildScratchLocation(path.join(otherClone, "tmp"), relocatedReview),
+		/overlaps/,
+		"an otherwise unnamed clone is protected by its git marker",
+	);
+	assert.throws(
+		() =>
+			buildSpawnChildEnv(
+				{ role: "code-review-specialist" },
+				plan,
+				{
+					writeFence: {
+						root: otherClone,
+						repo: otherClone,
+						scratch: path.join(otherClone, "scratch"),
+					},
+				} as never,
+				path.join(otherClone, "tmp"),
+				relocatedReview,
+			),
+		/overlaps/,
+		"another worktree or clone is a protected scratch boundary",
+	);
+	await withEnv({ HOME: liveHome }, async () => {
+		assert.throws(
+			() => assertChildScratchLocation(path.join(liveHome, "tmp"), review),
+			/overlaps/,
+			"the live HOME, not the startup home snapshot, is protected",
+		);
+	});
 	assert.deepEqual(
 		childScratchEnv("developer", childTmp),
 		{},

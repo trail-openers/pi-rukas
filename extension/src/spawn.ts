@@ -37,7 +37,12 @@ import { armChildBounds } from "./spawn-budget-arms.ts";
 import { capKillAttribution } from "./spawn-caps.ts";
 import { applyChildBound } from "./spawn-child-bound.ts";
 import { buildSpawnChildEnv } from "./spawn-child-env.ts";
-import { installExitKillSeam, settleChildExit, startExitWait } from "./spawn-exit-await-session.ts";
+import {
+  installExitKillSeam,
+  reapChildForCleanup,
+  settleChildExit,
+  startExitWait,
+} from "./spawn-exit-await-session.ts";
 import { parentEndStdin } from "./spawn-stdin-close.ts";
 
 import { discoverPackageExtensions, extensionForwardArgs } from "./spawn-extension-forward.ts";
@@ -123,7 +128,7 @@ async function spawnSpecialistInner(
   const { tmpDir, tmpPromptFile } = await writeRolePromptFile(spec.role, systemPrompt);
   let permissions: ReturnType<typeof planChildPermissions> | undefined;
   let spawnCleanupOwned = false;
-
+  let cleanupChild: (() => Promise<void>) | undefined;
   try {
     // Per-child transcript path. Pi will write its native session JSON here.
     // #573 — accept a caller-supplied runId (derived by the driver BEFORE spawn
@@ -193,6 +198,7 @@ async function spawnSpecialistInner(
     registerChild(child, leadsGroup);
     // #1863 — the kill SEAM goes in HERE, before any supervisor is armed below.
     const exitKillSeam = installExitKillSeam(child);
+    cleanupChild = () => reapChildForCleanup(child, startExitWait(child, exitKillSeam));
 
     // #932 — universal EPIPE backstop (stdin-guard.ts): EPIPE fires async as `error`,
     // so without this listener the kickoff write, end(), or any later steer becomes
@@ -418,6 +424,7 @@ async function spawnSpecialistInner(
       // awaited) whenever it leads one — the orphan incident was a review that
       // deleted its scratch dir while the tree it started ran on (settleChildExit).
       [exitCode] = await settleChildExit(child, exitWait);
+      cleanupChild = undefined;
     } finally {
       stopWallClockBackstop();
       childBound.stop();
@@ -488,6 +495,6 @@ async function spawnSpecialistInner(
     // The spawn owns its per-spawn tree for the whole setup and child lifetime,
     // including failures before a ChildProcess exists. A synchronous spawn
     // throw has already run the wrapper's teardown; do not clean it twice.
-    if (!spawnCleanupOwned) await cleanupSpawn(tmpDir, spec.role, permissions);
+    if (!spawnCleanupOwned) await cleanupSpawn(tmpDir, spec.role, permissions, cleanupChild);
   }
 }

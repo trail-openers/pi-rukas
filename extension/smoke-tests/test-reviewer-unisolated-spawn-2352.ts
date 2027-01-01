@@ -65,6 +65,10 @@ assert(
   isolated.failOpen === undefined,
   "an isolated reviewer is not told it was left in the reviewed tree",
 );
+assert(
+  isolated.reviewedCwd === main,
+  "the isolated spec retains the reviewed root for scratch-location validation",
+);
 
 // ── Fail-open 1: HEAD does not resolve (a cwd that is not a repo).
 const notARepo = realpathSync(mkdtempSync(path.join(os.tmpdir(), "rev-2352-norepo-")));

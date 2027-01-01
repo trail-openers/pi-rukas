@@ -33,6 +33,10 @@ writeFileSync(
 if [ "$1" = "--version" ]; then echo 0.0.0; exit 0; fi
 printf '%s\\n' "$PI_ENSEMBLE_CHILD_SCRATCH" > "$RECORD_DIR/$$.scratch"
 printf '%s\\n' "$PI_ENSEMBLE_CHILD_TMP" > "$RECORD_DIR/$$.tmp"
+if [ "$STUB_MODE" = "setup-error" ]; then
+  sleep 30
+  exit 0
+fi
 IFS= read -r line
 printf '%s' "$line" > "$RECORD_DIR/$$.prompt"
 if [ -n "$PI_ENSEMBLE_CHILD_SCRATCH" ]; then : > "$PI_ENSEMBLE_CHILD_SCRATCH/probe"; fi
@@ -147,11 +151,81 @@ async function runConcurrent(): Promise<void> {
 	}
 }
 
+async function runSetupError(): Promise<void> {
+	const record = path.join(records, "setup-error");
+	mkdirSync(record, { recursive: true });
+	let pid: number | undefined;
+	try {
+		await withEnv(
+			{
+				PI_ENSEMBLE_PI_BIN: stub,
+				PI_ENSEMBLE_REVIEWER_ISOLATION: "0",
+				PI_ENSEMBLE_HOST_SPAWN_DIR: slots,
+				PI_AGENT_DIR: agent,
+				HOME: home,
+				TMPDIR: tmp,
+				RECORD_DIR: record,
+				STUB_MODE: "setup-error",
+			},
+			async () => {
+				await assert.rejects(
+					spawnSpecialist(
+						{ role: "code-review-specialist", prompt: "review", cwd: review },
+						{
+							processGroup: true,
+							onStdin: () => {
+								const deadline = Date.now() + 2_000;
+								const wait = new Int32Array(new SharedArrayBuffer(4));
+								while (
+									readdirSync(record).filter(
+										(name) => name.endsWith(".scratch") || name.endsWith(".tmp"),
+									).length < 2
+								) {
+									if (Date.now() >= deadline) throw new Error("stub records missing");
+									Atomics.wait(wait, 0, 0, 10);
+								}
+								throw new Error("injected setup failure");
+							},
+						},
+					),
+					/injected setup failure/,
+				);
+				const names = readdirSync(record).filter((name) => name.endsWith(".scratch"));
+				assert.equal(names.length, 1, "setup error: one child was started");
+				const id = names[0].slice(0, -".scratch".length);
+				pid = Number(id);
+				const scratch = readFileSync(path.join(record, `${id}.scratch`), "utf8").trim();
+				const childTmp = readFileSync(path.join(record, `${id}.tmp`), "utf8").trim();
+				assert.ok(!existsSync(scratch), "setup error: scratch is removed");
+				assert.ok(!existsSync(childTmp), "setup error: per-spawn tree is removed");
+				assert.throws(
+					() => process.kill(pid as number, 0),
+					"setup error reaps the child before removing its scratch",
+				);
+			},
+		);
+	} finally {
+		if (pid !== undefined) {
+			try {
+				process.kill(-pid, "SIGKILL");
+			} catch {
+				// The fixed path has already reaped it; the old path needs this cleanup.
+			}
+			try {
+				process.kill(pid, "SIGKILL");
+			} catch {
+				// Already gone.
+			}
+		}
+	}
+}
+
 try {
 	await run("normal");
 	await run("crash");
 	await run("timeout", { timeoutMs: 200 });
 	await run("abort", { abort: true });
+	await runSetupError();
 	await runConcurrent();
 
 	// An isolated reviewer writes only to its sanctioned scratch. The reviewed
