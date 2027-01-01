@@ -157,6 +157,10 @@ export async function runGate(args: GateRunArgs): Promise<GateRunResult> {
       // Round 1: full GAP DETECTION review. Round 2 (fires only after a
       // CRITICAL corrective re-draft): SCOPED VERIFICATION of the carried
       // resolutions — not a second full review (plan-gate-prompt.ts).
+      // Round 2 deliberately receives only the carried CRITICALs, never the
+      // findings. Degraded-angle changes written back into Technical context or
+      // References — including appendBulletsToSection writeback — are disclosed,
+      // not verified by this round.
       (iteration) =>
         iteration <= 1 || lastCarried.length === 0
           ? gapGatePrompt(

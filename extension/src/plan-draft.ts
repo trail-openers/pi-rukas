@@ -18,12 +18,13 @@ import { epicSubIssues } from "./plan-angles.ts";
 import { applyOperatorConflicts } from "./plan-draft-conflicts.ts";
 import { applyOperatorDedupe } from "./plan-draft-dedupe.ts";
 import { droppedSectionWithHolder } from "./plan-dropped-holder.ts";
-import { type AngleFindings, angleFailureDetail } from "./plan-findings.ts";
+import { type AngleFindings, angleDelivered, angleFailureDetail } from "./plan-findings.ts";
 import {
   type MechanicalInventory,
   mechanicalInventory,
   setPlanVipuneSearch,
 } from "./plan-inventory.ts";
+import { proseReferenceLines } from "./plan-references.ts";
 import { PLAN_ITEM_KINDS } from "./plan-reporter.ts";
 import { EPIC_SUB_ISSUE_DEPTH_LIMIT, type PlanType, planTitle } from "./plan-types.ts";
 import {
@@ -68,6 +69,7 @@ export {
 // ---------------------------------------------------------------------------
 
 export { anglePromptsFor, type Angle } from "./plan-angles.ts";
+export { PROSE_REF_SUFFIX } from "./plan-references.ts";
 
 // ---------------------------------------------------------------------------
 // Phase 3 — draft synthesis (driver assembles the body)
@@ -193,23 +195,6 @@ export function techContextLine(x: {
   return `- **${x.name}**: ${counts ? `${counts}; ` : ""}${summary}`;
 }
 
-// #633 SIMPLICITY-lens note: the references fallback (REF_RE prose file-path
-// scan) SURVIVES where the sub-issue prose fallback does not: a file-path regex
-// is narrow and high-precision. Structured reference items take precedence; the
-// scan fires only when an angle made zero reference calls.
-const REF_RE = /\b[\w./-]+\.(?:ts|tsx|js|rs|go|py|md)\b/g;
-
-/**
- * #638 deliverable 3 (task-b): the REF_RE prose fallback renders as a TO-BE
- * CREATED suggestion, never as confirmed existing code. The old suffix
- * ("existing pattern or affected surface; verify before editing") labelled a
- * path the angle merely named in prose as real code — on a repo where the
- * code does not exist yet, an honest angle returns zero structured references,
- * so the fallback is the DEFAULT path there and the fabricated label shipped.
- */
-export const PROSE_REF_SUFFIX =
-  "suggested path from the angle's prose — NOT confirmed to exist; verify with mcp__codebase_memory__search_code before treating it as an existing file, or create it";
-
 export function draftSpec(
   type: PlanType,
   descriptor: string,
@@ -266,9 +251,9 @@ export function draftSpec(
   );
 
   // Technical context: per-kind COUNT + prose summary (D5), never item
-  // text. A FAILED angle renders its hole explicitly (vipune fixture run).
+  // text. A FAILED or DEGRADED angle renders its hole explicitly (vipune fixture run).
   const angleLines = findings.map((x) =>
-    x.ok
+    x.ok && angleDelivered(x)
       ? clip(techContextLine(x))
       : `- **${x.name}**: (${angleFailureDetail(x)} — NOT investigated; treat this surface as unverified)`,
   );
@@ -330,13 +315,15 @@ export function draftSpec(
   // landing mid-path renders a fragment a /work implementer would grep for
   // and not find — a corrupted path is worse than a missing one, so
   // clipRef backs off to the boundary before the straddling token.
-  // The proseRefs fallback (raw scan tokens + suffix) is untouched.
-  const refItems = itemsByKind(findings, "reference")
+  // Prose comes only from angles angleDelivered admits. Structured references
+  // retain their cross-angle union when one such angle exists; with no
+  // delivering angle, even a degraded angle's structured items cannot become a
+  // path dump.
+  const referenceFindings = findings.filter((x) => angleDelivered(x));
+  const refItems = itemsByKind(referenceFindings.length > 0 ? findings : [], "reference")
     .map((i) => clipRef(i.text, budget?.itemClipChars ?? 400))
     .slice(0, cap);
-  const proseRefs = [...new Set(findings.flatMap((x) => x.text.match(REF_RE) ?? []))].slice(0, 8);
-  const referenceLines =
-    refItems.length > 0 ? refItems : proseRefs.map((r) => `${r} — ${PROSE_REF_SUFFIX}`);
+  const referenceLines = refItems.length > 0 ? refItems : proseReferenceLines(referenceFindings);
   const references = sectionBullets(referenceLines, REFERENCES_FALLBACK);
 
   // D3 fix: edge cases come from the "edge-case" kind across ALL angles (the

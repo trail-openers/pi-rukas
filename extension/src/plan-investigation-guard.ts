@@ -152,14 +152,18 @@ const isToolUse = (x: unknown): boolean =>
  * extraction count and the child's cost, which no consumer ever read; requiring
  * them made a genuine degraded entry whose replay carried no usage a permanent
  * MISS — re-dispatched on every confirm, the availability half of the cache leak
- * #2701 exists to close. Any such byte left in an old entry is inert: the render
- * sites read `ok` and `failure`, never the extra keys.
+ * #2701 exists to close. Any such byte left in an old entry is inert. The
+ * optional `usage` figures are validated separately because the reviewer summary reads them.
  */
 const isDeliveryGroup = (x: Record<string, unknown>): boolean =>
   x.delivered === undefined || (x.delivered === false && x.ok === false);
 
 const isNonNegativeFinite = (x: unknown): boolean =>
   x === undefined || (typeof x === "number" && Number.isFinite(x) && x >= 0);
+
+const isAngleUsage = (x: unknown): boolean =>
+  x === undefined ||
+  (isShape(x) && isNonNegativeFinite(x.turns) && isNonNegativeFinite(x.toolCalls));
 
 const isFinding = (x: unknown): boolean =>
   isShape(x) &&
@@ -174,6 +178,7 @@ const isFinding = (x: unknown): boolean =>
   isNonNegativeFinite(x.extensionMs) &&
   isNonNegativeFinite(x.durationMs) &&
   (x.model === undefined || isStr(x.model)) &&
+  isAngleUsage(x.usage) &&
   isDeliveryGroup(x) &&
   (x.failure !== PLAN_CUT_SHORT_FAILURE || (x.ok === false && x.delivered === undefined));
 

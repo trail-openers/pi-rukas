@@ -37,6 +37,7 @@
 import { DESCRIPTOR_DATA_FRAMING } from "./plan-angles.ts";
 import type { AngleFindings } from "./plan-draft.ts";
 import { VIPUNE_PRECEDENCE_NOTE, priorContextHasVipune, renderPriorContext } from "./plan-draft.ts";
+import { angleDegraded, angleDelivered } from "./plan-findings.ts";
 import { forbiddenPhrasesBlock } from "./plan-prior-context.ts";
 import { RESOLUTION_TYPES, type ResolutionType } from "./plan-types.ts";
 
@@ -56,6 +57,27 @@ const RESOLUTION_TYPE_ALT = RESOLUTION_TYPES.join("|");
 /** The clause that asks every GAP line for its resolution type (the only resolution taxonomy). */
 const RESOLUTION_TYPE_CLAUSE = `Then end EVERY GAP line with its resolution type as the LAST segment — " — resolution-type: <type>" — where <type> is exactly one of: ${RESOLUTION_TYPES.map((t) => `${t} (${RESOLUTION_TYPE_GUIDE[t]})`).join(", ")}. `;
 
+/** The three per-angle states are part of the reviewer-facing contract. */
+const SUMMARY_WORDING = {
+  delivered: "ran (N structured items)",
+  degraded: "DEGRADED (0 items, turns=N toolCalls=N)",
+  failed: "skipped/failed",
+} as const;
+
+function deliveredSummary(n: number): string {
+  return SUMMARY_WORDING.delivered
+    .replace("N", () => String(n))
+    .replace("structured items", () => `structured item${n === 1 ? "" : "s"}`);
+}
+
+function degradedSummary(x: Pick<AngleFindings, "usage">): string {
+  const figure = (value: number | undefined) => (value === undefined ? "unknown" : String(value));
+  // Absence is unknown, not zero; a cache-replayed legacy finding may have no usage.
+  return SUMMARY_WORDING.degraded
+    .replace("turns=N", () => `turns=${figure(x.usage?.turns)}`)
+    .replace("toolCalls=N", () => `toolCalls=${figure(x.usage?.toolCalls)}`);
+}
+
 /**
  * The round-1 gap-gate reviewer prompt. Carries the prior context (capped
  * at the render site via renderPriorContext — #633: the gate child is one
@@ -73,7 +95,12 @@ export function gapGatePrompt(
   const summary = findings
     .map((x) => {
       const n = x.toolUses.filter((i) => typeof i === "object").length;
-      return `- ${x.name}: ${x.ok ? (n > 0 ? `ran (${n} structured item${n === 1 ? "" : "s"})` : "ran (no structured items)") : "skipped/failed"}`;
+      const status = angleDegraded(x)
+        ? degradedSummary(x)
+        : x.ok && angleDelivered(x)
+          ? deliveredSummary(n)
+          : SUMMARY_WORDING.failed;
+      return `- ${x.name}: ${status}`;
     })
     .join("\n");
   const head =

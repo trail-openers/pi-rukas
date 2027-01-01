@@ -476,6 +476,12 @@ setPlanDispatch(((pi: unknown, spec: { role: string; prompt: string }) => {
     /DO NOT re-raise/.test(pgp),
     "canary: the gap gate prompt carries the DO-NOT-RE-RAISE framing (plan-gate-prompt.ts)",
   );
+  assert(pgp.includes("ran (N structured items)"), "canary: delivered summary wording is pinned");
+  assert(
+    pgp.includes("DEGRADED (0 items, turns=N toolCalls=N)"),
+    "canary: degraded summary wording is pinned",
+  );
+  assert(pgp.includes("skipped/failed"), "canary: skipped/failed summary wording is pinned");
 }
 
 process.exit(exit);
