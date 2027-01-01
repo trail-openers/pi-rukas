@@ -15,9 +15,10 @@ import type { IssueImage } from "./work-driver-issue-images.ts";
 /**
  * The driver's one call into `finalDraftBody`, spelled out here so the driver
  * keeps its orchestration and this file owns the argument order (#1883: the
- * ticket TYPE and the filed TITLE are the last two inputs, and both are what the
- * `pi-spec v1` block is derived from — a call site that passes neither files the
- * pre-#1883 body, which is the safe direction).
+ * ticket TYPE and the filed TITLE are the last inputs, and they derive the
+ * `pi-spec v1` block; the phase-3 reservation travels with them for the final
+ * placement guard. A call site that passes neither files the pre-#1883 body,
+ * which is the safe direction).
  *
  * A caller's template whose prose leaves a fence open comes back as
  * `{ refused }` (plan-template.ts), never as a body: the driver halts on it.
@@ -30,7 +31,7 @@ export function assembleFinalBody(args: {
   images: IssueImage[];
   provenance: PlanDriverInput["provenance"];
   duplicate: { risk: DuplicateRisk | undefined; sourceIssue: number | undefined };
-  piSpec: { type: PlanType; title: string };
+  piSpec: { type: PlanType; title: string; reservation?: number };
   /** The caller's layout (`plan --template`); absent = the default. */
   template: PlanDriverInput["template"];
   /** The person's request kept verbatim (`plan --original`); absent = none. */

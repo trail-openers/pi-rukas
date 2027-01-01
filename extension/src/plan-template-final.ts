@@ -137,6 +137,15 @@ export function neutraliseDraftedPiLabels(prose: string): string {
   return prose.split("\n").map(renameLabelsOnLine).join("\n");
 }
 
+/** Width added by the default layout's drafted-label renamer. */
+export function draftedPiLabelGrowth(prose: string): number {
+  let growth = 0;
+  for (const line of prose.split("\n")) {
+    growth += Math.max(0, renameLabelsOnLine(line).length - line.length);
+  }
+  return growth;
+}
+
 /** One line of `neutraliseDraftedPiLabels`: each label found in the stripped line, renamed in place. */
 function renameLabelsOnLine(line: string): string {
   // `at[k]` is the index in `line` of the k-th character left once the hidden ones go.

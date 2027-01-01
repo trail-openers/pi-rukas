@@ -187,9 +187,10 @@ export type FittedDraft<T extends { body: string }> =
  * Pure: at most two cheap string re-renders, byte-deterministic.
  *
  * #1377: `reserve` is the size of content the caller appends to the body AFTER
- * this fitter has chosen it — the caller's provenance lines (plan-provenance.ts),
- * which are deliberately invisible to compaction so nothing can trim them. The
- * budget shrinks by that amount so the FINAL body still fits the forge cap.
+ * this fitter has chosen it — provenance lines, the post-fit pi-spec block and
+ * other caller-owned sections. They are deliberately invisible to compaction so
+ * nothing can trim them. The budget shrinks by that amount so the FINAL body
+ * still fits the forge cap.
  * The default 0 leaves the comparison at BODY_BUDGET exactly, which is what
  * every existing caller passes — its chosen body is byte-identical.
  */

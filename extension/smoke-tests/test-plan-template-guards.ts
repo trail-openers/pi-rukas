@@ -248,9 +248,14 @@ const parts = (title = "Plan body: a caller's layout") => ({
 // default body plus what the template adds to the reservation.
 {
   const big = checked(`${"x".repeat(5000)}\n\n${ORDERED}\n\n${"y".repeat(5000)}\n`);
+  const reservationDraft = {
+    type: "feature" as const,
+    body: DRAFTED,
+    title: "Plan body: a caller's layout",
+  };
   const extra =
-    codeAppendReservation(PROVENANCE, "feature", big) -
-    codeAppendReservation(PROVENANCE, "feature");
+    codeAppendReservation(PROVENANCE, "feature", reservationDraft, big) -
+    codeAppendReservation(PROVENANCE, "feature", reservationDraft);
   const laid = templateLayout(big)(parts());
   const plain = DEFAULT_PLAN_LAYOUT(parts());
   assert(extra >= 10_000, `size: the template's text is reserved (${extra})`);

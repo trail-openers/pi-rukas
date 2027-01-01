@@ -9,7 +9,7 @@
  *     body's `Descriptor:` line clipped to 200 UTF-16 units (the one statement
  *     the /plan caller wrote), falling back to the TITLE when that line is
  *     absent or empty, and never some other paragraph of body prose. At most
- *     {@link MAX_CRITERIA} criteria at {@link CRITERION_MAX_CHARS} units each, no
+ *     {@link PI_SPEC_MAX_CRITERIA} criteria at {@link PI_SPEC_CRITERION_MAX_CHARS} units each, no
  *     `scope` at all. Every criterion is
  *     `verify: "test"` with no command: the drafter never makes a criterion
  *     executable.
@@ -22,8 +22,8 @@
  *     (under the provenance italic line when the caller has one), above every
  *     drafted and disclosed section. Then it READS THE BLOCK BACK through the
  *     real parser and requires it to deep-equal the spec it embedded.
- *   - `piSpecReservation` is a CONSTANT per plan type, not a measurement: it can
- *     never under-count, and it needs no second render of the draft.
+ *   - `piSpecReservation` derives an upper bound from the drafted criteria and
+ *     problem without a second render; epic and spike still reserve zero.
  *   - the drafted prose NEVER contributes a block: every `pi-spec v1` fence that
  *     was already in the body has its info string renamed to `pi-spec-example v1`
  *     before ours is placed, so a quoted example in an angle item can never become
@@ -45,8 +45,8 @@
  * carry failure text and hedges the plan never promised, which is what a
  * free-form body-derived problem used to admit. The derived string goes through
  * the SAME `oneLine` + `neutraliseFenceRuns` + `clip` pipeline at the SAME 200-unit
- * bound as the title did, so neither `PI_SPEC_SECTION_MAX_CHARS` nor the budget
- * fitter's reservation depends on which of the two supplied it.
+ * bound as the title did, so the section ceiling is independent of which supplied
+ * it; the fitter's reservation uses the mapped problem's actual width.
  *
  * An epic and a spike get no block: an epic's criteria belong to its sub-issues,
  * and a spike's criteria slot is the Expected deliverable — a decision or a proof
@@ -63,31 +63,54 @@ import {
 } from "./lean/spec.ts";
 import { withLineAboveOpenPoints } from "./open-points-contract.ts";
 import {
-  CRITERION_MAX_CHARS,
-  MAX_CRITERIA,
-  PROBLEM_MAX_CHARS,
+  criterionText,
   neutraliseFenceRuns as mapNeutraliseFenceRuns,
   piSpecFromBullets,
 } from "./pi-spec-map.ts";
-import { criteriaBullets, descriptorProblem } from "./plan-pi-spec-descriptor.ts";
+import {
+  criteriaBullets,
+  criteriaBulletsForReservation,
+  descriptorProblem,
+} from "./plan-pi-spec-descriptor.ts";
+import {
+  PI_SPEC_CRITERION_MAX_CHARS,
+  PI_SPEC_HEADING,
+  PI_SPEC_OMISSION_LINE_MAX_CHARS,
+  PI_SPEC_OMISSION_PREFIX,
+  PI_SPEC_OMISSION_REASON_MAX_CHARS,
+  PI_SPEC_PROBLEM_MAX_CHARS,
+  PI_SPEC_READINESS_PREFIX,
+  PI_SPEC_SECTION_MAX_CHARS,
+  READINESS_NOTE_MAX_RULES,
+  READINESS_RULE_MAX_CHARS,
+  draftedPiLabelGrowth,
+  mergeReservationBullets,
+  reservationForSpec,
+} from "./plan-pi-spec-reservation.ts";
+
+export {
+  CRITERION_ID_MAX_CHARS,
+  CRITERION_JSON_OVERHEAD,
+  JSON_ESCAPE_FACTOR,
+  JSON_FIXED_CHARS,
+  ORIGINAL_REF_MAX_CHARS,
+  PI_SPEC_CRITERION_MAX_CHARS,
+  PI_SPEC_HEADING,
+  PI_SPEC_MAX_CRITERIA,
+  PI_SPEC_OMISSION_LINE_MAX_CHARS,
+  PI_SPEC_OMISSION_PREFIX,
+  PI_SPEC_OMISSION_REASON_MAX_CHARS,
+  PI_SPEC_PROBLEM_MAX_CHARS,
+  PI_SPEC_READINESS_PREFIX,
+  PI_SPEC_SECTION_MAX_CHARS,
+  READINESS_NOTE_MAX_CHARS,
+  READINESS_NOTE_MAX_RULES,
+  READINESS_RULE_MAX_CHARS,
+} from "./plan-pi-spec-reservation.ts";
 import { neutraliseFenceInfo } from "./plan-pi-spec-fences.ts";
 import { clip, oneLine } from "./plan-pi-spec-text.ts";
 import type { PlanType } from "./plan-types.ts";
 import { trace, traceWarn } from "./trace.ts";
-
-/** The section heading the block renders under. */
-export const PI_SPEC_HEADING = "## Spec (pi-spec v1)";
-
-/** Prefix of the operator-visible readiness line. */
-export const PI_SPEC_READINESS_PREFIX = "pi-spec readiness:";
-
-/**
- * Prefix of the disclosure line a body files with when its block was left out.
- * Plain text at the end of the body, above any Open points section, never a
- * heading: the block's absence is a fact the operator reads, not a section they
- * skim past.
- */
-export const PI_SPEC_OMISSION_PREFIX = "pi-spec block omitted:";
 
 /**
  * What the info string of a DRAFTED `pi-spec v1` fence is renamed to: `SPEC_INFO`
@@ -111,103 +134,6 @@ export const PI_SPEC_EXAMPLE_INFO = `${SPEC_INFO}-example`;
  */
 export const PI_SPEC_OVERFLOW_INFO = LEAN_PI_SPEC_OVERFLOW_INFO;
 
-/** The problem field comes from the `Descriptor:` line (title fallback), and never renders longer than this. */
-export const PI_SPEC_PROBLEM_MAX_CHARS = PROBLEM_MAX_CHARS;
-
-/** The most criteria the block embeds; the size band still counts the original. */
-export const PI_SPEC_MAX_CRITERIA = MAX_CRITERIA;
-
-/** One criterion's text never renders longer. */
-export const PI_SPEC_CRITERION_MAX_CHARS = CRITERION_MAX_CHARS;
-
-/** An omission reason is clipped to this, like every other field the disclosure carries. */
-export const PI_SPEC_OMISSION_REASON_MAX_CHARS = 200;
-
-/** The most failed rules the readiness note prints, and how long one may be. */
-const READINESS_NOTE_MAX_RULES = 3;
-const READINESS_RULE_MAX_CHARS = 120;
-
-/**
- * `renderPiSpec` is `JSON.stringify` at indent 2: one UTF-16 unit is one character,
- * except a quote or a backslash (two). The units that would take six (a control
- * character, a lone surrogate) are replaced by `oneLine` before any clip, and a valid
- * surrogate pair is written raw, so two is the worst a clipped unit can cost.
- */
-const JSON_ESCAPE_FACTOR = 2;
-
-/** `AC` and the digits of the largest embedded index: the widest id a block carries. */
-const CRITERION_ID_MAX_CHARS = 2 + String(PI_SPEC_MAX_CRITERIA).length;
-
-/**
- * One criterion's JSON at indent 2, with its id at its widest and its text empty:
- * the `{` line (6), `"id"` (13 + id + 3), `"text"` (15 + 3), `"verify": "test"` (23),
- * and the `},` close (7). Quotes and separators are counted; the text is not.
- */
-const CRITERION_JSON_OVERHEAD = 70 + CRITERION_ID_MAX_CHARS;
-
-/**
- * The block's JSON with the problem and every text empty: the opening brace (2),
- * the `"problem"` line (17), the `"criteria": [` line (16), the array close (5),
- * the `"size"` line (14) and the closing brace (1).
- */
-const JSON_FIXED_CHARS = 55;
-
-/**
- * The readiness note at its widest: `\n\n` and the prefix and a space, the three
- * rules of `READINESS_RULE_MAX_CHARS` joined by `; `, and the closing newline. The
- * note is the one part of the section a failed rule can widen, so it is bounded
- * here rather than assumed to be one line.
- */
-const READINESS_NOTE_MAX_CHARS =
-  2 +
-  PI_SPEC_READINESS_PREFIX.length +
-  1 +
-  READINESS_NOTE_MAX_RULES * READINESS_RULE_MAX_CHARS +
-  (READINESS_NOTE_MAX_RULES - 1) * 2 +
-  1;
-
-/**
- * The optional `"original": {"id", "sha256"}` at its widest (`plan --original`): the
- * comma and line break after `size`, then the field at indent 2, with a 64-char id and
- * the 64 hex digits. Both are minted (plan-original.ts) and need no escape.
- */
-const ORIGINAL_REF_MAX_CHARS =
-  2 +
-  JSON.stringify({ original: { id: "x".repeat(64), sha256: "0".repeat(64) } }, null, 2).length -
-  4;
-
-/**
- * The ceiling the rendered section stays under — and so the most the reservation
- * can ever cost the fitter. Counted in UTF-16 units, the units `.length` counts.
- *
- * Each term is one piece of the section as it is written: the heading and the
- * blank line under it, the fence open (`` ```pi-spec v1\n ``), the JSON structure,
- * the fence close, the newline before the note, the note, then the two clipped
- * fields at `JSON_ESCAPE_FACTOR`, and every criterion's structure and text.
- *
- * The sibling smoke tests render the worst case (every unit a quote or a backslash,
- * the two that JSON doubles) and assert it sits under this number, so widening a bound
- * fails a test instead of quietly widening the reservation. `placePiSpecSection`
- * still MEASURES the render and refuses it when it is over, so a mis-derived
- * ceiling cannot file an over-budget body.
- */
-export const PI_SPEC_SECTION_MAX_CHARS =
-  PI_SPEC_HEADING.length +
-  2 +
-  (3 + SPEC_INFO.length + 1) +
-  JSON_FIXED_CHARS +
-  4 +
-  1 +
-  READINESS_NOTE_MAX_CHARS +
-  ORIGINAL_REF_MAX_CHARS +
-  JSON_ESCAPE_FACTOR * PI_SPEC_PROBLEM_MAX_CHARS +
-  PI_SPEC_MAX_CRITERIA *
-    (CRITERION_JSON_OVERHEAD + JSON_ESCAPE_FACTOR * PI_SPEC_CRITERION_MAX_CHARS);
-
-/** The width of the omission line: its prefix, a reason clipped to the reason bound, and the join. */
-export const PI_SPEC_OMISSION_LINE_MAX_CHARS =
-  PI_SPEC_OMISSION_PREFIX.length + 1 + PI_SPEC_OMISSION_REASON_MAX_CHARS + 2;
-
 /** The fields the mapper reads - all of them sections the draft really renders. */
 export interface PiSpecDraft {
   type: PlanType;
@@ -215,6 +141,8 @@ export interface PiSpecDraft {
   body: string;
   /** The filed title (`Phase3Fitted.title`); the `problem` fallback when the draft states no descriptor. */
   title: string;
+  /** Extra AC bullet texts that a later budget render can retain. */
+  reservationCriteria?: readonly string[];
 }
 
 /**
@@ -359,6 +287,8 @@ export interface PiSpecPlacement {
  * prepends that line unconditionally: without knowing it, this function's
  * `trimStart` would eat the copy the wrapper prepends and the line would land
  * twice. Knowing it, the placer emits the line once and the wrapper leaves it.
+ * `reserved` is the phase-3 spec-only hold-back; when supplied, the real append
+ * is checked against it after any later writeback or disclosure changes.
  */
 export function placePiSpecSection(
   body: string,
@@ -366,6 +296,7 @@ export function placePiSpecSection(
   title: string,
   provenanceLine?: string,
   original?: PiSpec["original"],
+  reserved?: number,
 ): PiSpecPlacement {
   const drafted = piSpecFromDraft({ type, body, title });
   if (!drafted) return omit(body, type, title, reasonWithoutSpec(type, title));
@@ -402,6 +333,13 @@ export function placePiSpecSection(
     return omit(body, type, title, "pi-spec block over its size ceiling", true);
   }
   const candidate = placeSection(neutraliseDraftedPiSpecFences(body), section, provenanceLine);
+  // The gate and final disclosures can change the drafted body after the
+  // fitter. When the original reservation is supplied, compare the real append
+  // with it and fail closed instead of filing a block wider than that budget.
+  const provenanceWidth = provenanceLine ? provenanceLine.length + 2 : 0;
+  if (reserved !== undefined && candidate.length - body.length - provenanceWidth > reserved) {
+    return omit(body, type, title, "pi-spec block exceeds the reserved width", true, true);
+  }
   const back = parsePiSpec(candidate);
   if (!back.ok) return omit(body, type, title, back.reason, true, true);
   if (JSON.stringify(back.spec) !== JSON.stringify(spec)) {
@@ -481,19 +419,46 @@ function reasonWithoutSpec(type: PlanType, title: string): string {
  * The width the budget fitter holds back so the section placed at the top can
  * never push the filed body over the forge cap.
  *
- * It is a CONSTANT, not a measurement: the ceiling every field is bounded by is
- * known (`PI_SPEC_SECTION_MAX_CHARS`) and the second term bounds the disclosure
- * line an omitted filing carries (its prefix + a reason clipped to 200). The
- * earlier version RENDERED the block to measure it, which cost a third `draftSpec`
- * call per run and — because it rendered the stage-0 probe — corrupted the
- * dropped-render holder (#1383). A constant cannot under-count, cannot be measured
- * on the wrong render, and costs nothing.
- *
- * A plan with zero criteria over-reserves: it gets no block and pays for a block it
- * never filed. That is the honest direction — the alternative is a reservation that
- * under-counts, and an under-count is what lets a post-fit append blow the forge cap.
+ * The section term is derived from the drafted criteria and problem by
+ * `reservationForSpec`; the second term still pays for the disclosure line an
+ * omitted filing can carry and for drafted-label renaming. The earlier version
+ * RENDERED the block to measure it, which cost a third `draftSpec` call per run
+ * and corrupted the dropped-render holder (#1383). This arithmetic uses the
+ * same ceiling terms without another spec render.
  */
-export function piSpecReservation(type: PlanType): number {
+export function piSpecReservation(
+  type: PlanType,
+  body: string,
+  title: string,
+  original?: PiSpec["original"],
+  additionalCriteria?: readonly string[],
+): number {
   if (type === "epic" || type === "spike") return 0;
-  return PI_SPEC_SECTION_MAX_CHARS + 2 + PI_SPEC_OMISSION_LINE_MAX_CHARS;
+  const visible = criteriaBullets(body);
+  // Compaction can remove a closing fence and expose bullets hidden from this
+  // render's fence-aware reader. Include the fence-blind reading only when a
+  // fence is present; ordinary drafts keep the cheap actual-criteria path.
+  const fenced = /^(?: {0,3})(?:`{3,}|~{3,})/m.test(body);
+  const possible =
+    additionalCriteria === undefined && fenced
+      ? mergeReservationBullets(visible, criteriaBulletsForReservation(body))
+      : visible;
+  const bullets =
+    additionalCriteria === undefined
+      ? possible
+      : mergeReservationBullets(visible, additionalCriteria);
+  const omission = 2 + PI_SPEC_OMISSION_LINE_MAX_CHARS + draftedPiLabelGrowth(body);
+  if (title.trim() === "") return omission;
+  const spec = piSpecFromBullets(descriptorProblem(body) || title, bullets);
+  if (!spec) return omission;
+  const section = Math.min(
+    PI_SPEC_SECTION_MAX_CHARS,
+    reservationForSpec(
+      spec,
+      original,
+      bullets.map(criterionText),
+      fenced ? PI_SPEC_PROBLEM_MAX_CHARS : spec.problem.length,
+    ),
+  );
+  return section + omission;
 }

@@ -297,7 +297,7 @@ async function runPipelineOn(
     childDurations: opts.childDurations,
   });
   if (phase3.halt) return phase3.halt;
-  const { chosenBudget, compacted, openQuestions, outOfScope } = phase3;
+  const { chosenBudget, compacted, openQuestions, outOfScope, specReservation } = phase3;
   let { title, body } = phase3;
   if (compacted) {
     trace(`plan-driver: body compacted to fit the forge limit (${body.length} chars)`);
@@ -398,7 +398,7 @@ async function runPipelineOn(
     provenance: input.provenance,
     // #1856: the exclusion disclosure renders only for the issue this plan is for.
     duplicate: { risk: duplicateRisk, sourceIssue: input.sourceIssue },
-    piSpec: { type, title },
+    piSpec: { type, title, reservation: specReservation },
     template: input.template,
     original: input.original,
   });

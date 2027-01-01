@@ -13,16 +13,23 @@
 import type { PlanChildDuration } from "./plan-child-timing.ts";
 import type { OperatorDirectives } from "./plan-directives.ts";
 import type { AngleFindings } from "./plan-draft.ts";
-import { draftSpec } from "./plan-draft.ts";
+import { draftSpec, itemsByKind } from "./plan-draft.ts";
 import { haltResult } from "./plan-driver-halt.ts";
 import { type PlanOriginal, originalReservation } from "./plan-original.ts";
-import { PI_SPEC_MAX_CRITERIA, piSpecReservation } from "./plan-pi-spec.ts";
+import { criteriaBulletsFromItem } from "./plan-pi-spec-descriptor.ts";
+import { type PiSpecDraft, piSpecReservation } from "./plan-pi-spec.ts";
 import { type PlanProvenance, provenanceReservation } from "./plan-provenance.ts";
 import { type PlanTemplate, templateReservation } from "./plan-template.ts";
 import type { PlanPhaseTiming, PlanResult, PlanType } from "./plan-types.ts";
 import { planTitle } from "./plan-types.ts";
 import type { OperatorOmission, RenderBudget } from "./plan-validate.ts";
-import { FORGE_BODY_MAX, RENDER_BUDGETS, fitDraftToBudget } from "./plan-validate.ts";
+import {
+  FORGE_BODY_MAX,
+  RENDER_BUDGETS,
+  clipItem,
+  fitDraftToBudget,
+  operatorAcSource,
+} from "./plan-validate.ts";
 import { trace } from "./trace.ts";
 
 /** The Phase-3 inputs: what the drafted body is built from. */
@@ -53,6 +60,8 @@ export interface Phase3Fitted {
   body: string;
   operatorOmitted: OperatorOmission[];
   chosenBudget: RenderBudget;
+  /** The pi-spec-only part of `codeAppendReservation`, for the final placement guard. */
+  specReservation: number;
   compacted: boolean;
   /** Shared with the Phase-4 re-draft: it appends to the same arrays. */
   openQuestions: string[];
@@ -70,16 +79,16 @@ export type Phase3Outcome = { halt: PlanResult } | ({ halt?: undefined } & Phase
  * so compaction can never trim them — and to keep the FINAL body inside the
  * forge cap, their rendered size is reserved out of the budget up front
  * (`fitDraftToBudget` compares against BODY_BUDGET minus the reservation). The
- * reservation is 0 with no provenance, so the budget the fitter sees — and
- * therefore the body it picks — is byte-identical for every existing caller. The
- * compaction note and the `filedBodyOf` sections are budgeted exactly as today
+ * provenance reservation is 0 with no provenance; the spec reservation is derived
+ * separately from the draft. The compaction note and the `filedBodyOf` sections
+ * are budgeted exactly as today
  * (BODY_BUDGET's 4,096-char headroom covers them; `validateFinalSpec`'s existing
  * `body-too-large` halt is their bound).
  *
  * #1883: the `## Spec (pi-spec v1)` block is reserved exactly like the marker —
  * code places it AFTER the fitter (plan-pi-spec.ts, at `finalDraftBody`) and
- * compaction never sees it, so nothing can trim it; its rendered width comes out
- * of the budget up front so the FINAL body still fits the forge cap.
+ * compaction never sees it, so nothing can trim it; its criteria-derived upper
+ * bound comes out of the budget up front so the FINAL body still fits the forge cap.
  */
 /**
  * #1883 — what the budget fitter holds back for the TWO code appends that land
@@ -92,52 +101,91 @@ export type Phase3Outcome = { halt: PlanResult } | ({ halt?: undefined } & Phase
  * the budget test, which asserts a fitted body plus its reservation stays under
  * BODY_BUDGET (a reservation nothing checks is a reservation that drifts).
  *
- * The block's reservation is a CONSTANT derived from the bounds in `piSpecFromDraft`
- * (a title at `PI_SPEC_PROBLEM_MAX_CHARS`, at most `PI_SPEC_MAX_CRITERIA` criteria
- * at the criterion bound each) plus the width of the omission line, so it can never
- * under-count whatever the draft says. The earlier
- * version measured a rendered section, which meant a third `draftSpec` call per run
- * and a reservation computed on a render the fitter had thrown away (#1383).
+ * The block's reservation is derived once from the first drafted body's criteria
+ * and problem, plus the width of the omission line. It is an upper bound on the
+ * placer's append, not a second render: the earlier measured version made a third
+ * `draftSpec` call per run and computed on a render the fitter had thrown away
+ * (#1383).
  */
 export function codeAppendReservation(
   provenance: PlanProvenance | undefined,
   type: PlanType,
+  draft: PiSpecDraft,
   template?: PlanTemplate,
   original?: PlanOriginal,
 ): number {
   return (
     provenanceReservation(provenance) +
-    piSpecReservation(type) +
+    piSpecReservation(
+      type,
+      draft.body,
+      draft.title,
+      original ? { id: original.id, sha256: original.sha256 } : undefined,
+      draft.reservationCriteria,
+    ) +
     templateReservation(template) +
     originalReservation(original)
   );
 }
 
+/** AC bullet texts that either budget render can retain. */
+function possibleReservationCriteria(args: Phase3Args): string[] {
+  const operator = operatorAcSource(args.directives);
+  const items = itemsByKind(args.findings, "acceptance-criterion");
+  // With operator ACs, draftSpec moves angle ACs to Suggested additional
+  // criteria. Only an embedded AC heading can make one readable as AC after a
+  // fence changes; plain suggested items are not reservation input.
+  const relevant =
+    operator.length > 0
+      ? items.filter((item) => /^## Acceptance criteria/m.test(item.text))
+      : items;
+  const angle = relevant.flatMap((item) =>
+    RENDER_BUDGETS.map((budget) => clipItem(item.text, budget.itemClipChars)),
+  );
+  return [...operator, ...angle].flatMap(criteriaBulletsFromItem);
+}
+
 export function phase3Draft(args: Phase3Args): Phase3Outcome {
   const openQuestions: string[] = [];
   const outOfScope: string[] = [];
-  const fitted = fitDraftToBudget(
-    (b) =>
-      draftSpec(
-        args.type,
-        args.descriptor,
-        args.findings,
-        args.inventoryContext,
-        openQuestions,
-        outOfScope,
-        args.depth,
-        args.directives,
-        [],
-        undefined,
-        b,
-        args.title,
-      ),
-    // #1377 + #1883: both after-the-fitter appends (the provenance marker and
-    // the spec block) are reserved before drafting runs. The block's reservation
-    // is a constant per plan type — 0 for an epic or a spike — so it needs no
-    // render to measure, and an under-count is structurally impossible.
-    codeAppendReservation(args.provenance, args.type, args.template, args.original),
+  const render = (b: RenderBudget) =>
+    draftSpec(
+      args.type,
+      args.descriptor,
+      args.findings,
+      args.inventoryContext,
+      openQuestions,
+      outOfScope,
+      args.depth,
+      args.directives,
+      [],
+      undefined,
+      b,
+      args.title,
+    );
+  // Render stage 0 once, outside the fitter's stage loop. Caching it keeps the
+  // dropped-render holder on the same render the fitter would have produced and
+  // adds no draftSpec call; the reservation is derived from this body once.
+  const stage0 = RENDER_BUDGETS[0] as RenderBudget;
+  const first = render(stage0);
+  const reservation = codeAppendReservation(
+    args.provenance,
+    args.type,
+    {
+      type: args.type,
+      body: first.body,
+      title: first.title,
+      reservationCriteria: possibleReservationCriteria(args),
+    },
+    args.template,
+    args.original,
   );
+  const specReservation =
+    reservation -
+    provenanceReservation(args.provenance) -
+    templateReservation(args.template) -
+    originalReservation(args.original);
+  const fitted = fitDraftToBudget((b) => (b === stage0 ? first : render(b)), reservation);
   if ("tooLarge" in fitted) {
     trace(`plan-driver: body too large even after compaction (${fitted.size} chars) — halting`);
     return {
@@ -159,6 +207,7 @@ export function phase3Draft(args: Phase3Args): Phase3Outcome {
   return {
     ...fitted.result,
     chosenBudget: fitted.budget,
+    specReservation,
     compacted: fitted.compacted,
     openQuestions,
     outOfScope,

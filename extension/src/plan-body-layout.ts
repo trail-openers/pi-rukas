@@ -40,10 +40,11 @@ export interface PlanBodyParts {
   /** The image-links section, with its own leading blank lines; "" when none. */
   images: string;
   /**
-   * #1883: what the `pi-spec v1` block is derived from. Absent = no block, the
-   * pre-#1883 call shape, which files the body without one.
+   * #1883: what the `pi-spec v1` block is derived from, plus its fitter
+   * reservation. Absent = no block, the pre-#1883 call shape, which files the
+   * body without one.
    */
-  contract: { type: PlanType; title: string } | undefined;
+  contract: { type: PlanType; title: string; reservation?: number } | undefined;
   /** The caller's provenance, wrapped around the whole body; absent = none. */
   provenance: PlanProvenance | undefined;
   /** The person's request, kept verbatim (`plan --original`, plan-original.ts); absent = none. */
@@ -112,11 +113,11 @@ function defaultBody(parts: PlanBodyParts): string {
     // body byte-identical.
     return withProvenance(withOriginal(assembled, original), provenance);
   }
-  const { type, title } = contract;
+  const { type, title, reservation } = contract;
   const ref = original ? { id: original.id, sha256: original.sha256 } : undefined;
   const placed = provenance
-    ? placePiSpecSection(assembled, type, title, provenanceLineOf(provenance), ref)
-    : placePiSpecSection(assembled, type, title, undefined, ref);
+    ? placePiSpecSection(assembled, type, title, provenanceLineOf(provenance), ref, reservation)
+    : placePiSpecSection(assembled, type, title, undefined, ref, reservation);
   if (placed.omitted === undefined) {
     const body = placed.spec
       ? withOriginal(placed.body, original, renderPiSpecSection(placed.spec))
