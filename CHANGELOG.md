@@ -47,6 +47,10 @@ After v0.1.0, version bumps are driven automatically by
 * **work:** the git-state footer says "up to date" about origin/main for a feature branch that tracks it ([1b3d6a7](https://github.com/trail-openers/pi-rukas/commit/1b3d6a7a814765e2ae26fdcf2fbeb4c203172eaa))
 * **work:** Tighten the Python verify arm's TOML walker (`extension/src/agents ([38b181b](https://github.com/trail-openers/pi-rukas/commit/38b181b8a7e0818a0da58cd0dc9eb40422f08ac3))
 * **work:** verify-loop timing tie case still flakes on a straddled tick ([ac65045](https://github.com/trail-openers/pi-rukas/commit/ac650452b83002eda6b2dc798f7e2655982d40aa))
+* **lean:** python tests in the run's worktree import the main checkout ([418ba75](https://github.com/trail-openers/pi-rukas/commit/418ba75d16de))
+* **plan:** readable titles, never a bare type word or a mid-sentence cut; a stub title now answers exit 11 ([fca7bd4](https://github.com/trail-openers/pi-rukas/commit/fca7bd4545b2))
+* **plan:** one way to fetch the plan base ([8b50740](https://github.com/trail-openers/pi-rukas/commit/8b507408bf59))
+* **work:** /plan's reviewed-digest confirm never files when the plan base does not resolve ([cbfbd6e](https://github.com/trail-openers/pi-rukas/commit/cbfbd6ef667b))
 
 
 ### Performance Improvements
