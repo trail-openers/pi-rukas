@@ -33,9 +33,7 @@ import path from "node:path";
 import { execWithSignal } from "../exec-cancel.ts";
 import { subjectFromIssueTitle } from "../lean-merge-subject.ts";
 import { provisionWorktree } from "../lean-project-provision.ts";
-import { isStubTitle, stripTitlePrefix } from "../plan-types.ts";
 import { commitMessageForPublish } from "../work-driver-commit-hygiene.ts";
-import { parseConventionalTitle } from "../work-driver-handoff-subject.ts";
 import { usesConventionalCommits } from "../work-title.ts";
 import { entryAt } from "./build-capture.ts";
 import { BuildInfraError } from "./build-errors.ts";
@@ -129,13 +127,11 @@ export function buildCommitMessage(
   conventional = false,
 ): string {
   const title = issueTitle?.replace(/\s+/g, " ").trim() ?? "";
-  const parsed = stripTitlePrefix(parseConventionalTitle(title).description || title);
-  const issueOnly = /^(?:issue\s+)?#\d+$/i.test(parsed);
-  if (title === "" || isStubTitle(parsed) || issueOnly)
-    throw new BuildInfraError(`issue #${issue} has no usable title for the commit subject`);
+  const fallback = `build: attempt ${attempt} for #${issue}`;
+  if (title === "") return fallback;
   const subject = subjectFromIssueTitle(title, issue, conventional);
-  if (subject === undefined)
-    throw new BuildInfraError(`issue #${issue} has no usable title for the commit subject`);
+  const issueOnly = /^(?:[a-z]+(?:\([^)]*\))?!?:\s*)?(?:issue\s+)?#\d+$/i;
+  if (subject === undefined || issueOnly.test(subject)) return fallback;
   return `${subject}\n\nattempt ${attempt} for #${issue}`;
 }
 
@@ -292,8 +288,8 @@ export async function normaliseBuild(opts: {
       : await usesConventionalCommits(opts.repoRoot, undefined, exec, true);
   const message = buildCommitMessage(opts.issue, opts.attempt, opts.issueTitle, conventional);
   let commitMessage = message;
-  if (opts.issueTitle !== undefined) {
-    const split = message.indexOf("\n\n");
+  const split = message.indexOf("\n\n");
+  if (opts.issueTitle !== undefined && split >= 0) {
     const checked = await commitMessageForPublish(
       message.slice(0, split),
       message.slice(split + 2),
