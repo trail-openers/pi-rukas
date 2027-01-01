@@ -116,8 +116,8 @@ export function pushGitCwd(toolCwdValue: string, command: string): string {
   return lastPush ?? dirs[dirs.length - 1] ?? toolCwdValue;
 }
 /**
- * One directory per simple command of `command`, in order: where that segment's
- * git runs. A chain whose segments disagree is exactly what a single answer
+ * One directory per simple command of `command`, in order: where that segment
+ * runs. A chain whose segments disagree is exactly what a single answer
  * cannot represent, so the per-segment list is the primitive. `pushGitCwd`
  * selects its last push entry, falling back to the last entry when no push is
  * present.

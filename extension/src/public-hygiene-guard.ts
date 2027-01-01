@@ -244,14 +244,14 @@ export function registerPublicHygieneGuard(pi: ExtensionAPI, opts: PublicHygiene
     if (event.toolName !== "bash") return;
     const command = (event.input as { command?: string })?.command ?? "";
     if (command === "") return;
-    // The tool call's directory, moved to the repository the push runs in
-    // (`pushGitCwd` reads the `git -C <dir>` / `cd <dir> &&` shapes PER SEGMENT,
-    // so a chain of two pushes in two trees resolves each on its own terms).
+    // The push scan gets the push's directory; the original tool cwd travels
+    // separately so later publish surfaces resolve their own relative files.
     const cwd = pushGitCwd(toolCwd(ctx), command);
     const decision = await inspectCommand(command, cwd, exec, readDenylist, {
       remoteUrl,
       visibility,
       pushVerb: PUSH_VERB,
+      toolCwd: toolCwd(ctx),
     });
     if (!decision) return;
     traceVerdict(decision.verdict);
@@ -316,9 +316,9 @@ export type InspectOpts = {
    */
   denylist?: DenylistRead;
   /**
-   * The tool call's own directory, threaded to the push scan so a chain of pushes
-   * in two trees is located segment by segment (`PushScanDeps.toolCwd`); defaults
-   * to the `cwd` argument, which is what a caller that resolved no `-C` means.
+   * The tool call's own directory, used for publish files and threaded to the
+   * push scan so a chain of pushes in two trees is located segment by segment
+   * (`PushScanDeps.toolCwd`); defaults to the `cwd` argument.
    */
   toolCwd?: string;
 };
@@ -351,7 +351,7 @@ export async function inspectCommand(
       verdict: { kind: "unreadable", location: "denylist", length: 0 },
     };
   }
-  const scan = scanPublishSurfaces(command, cwd);
+  const scan = scanPublishSurfaces(command, opts.toolCwd ?? cwd);
   const push = commandPushes(command);
   // THE BACKSTOP. A command whose words name a publish is scanned; a command
   // that only LOOKS like one in its raw text — a wrapper or interpreter the

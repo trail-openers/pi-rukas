@@ -58,7 +58,7 @@
  *
  * ## Where a body file may live
  *
- * Realpath must sit inside the tool call's cwd tree, the OS temp dir, or the git
+ * Realpath must sit inside each publish segment's cwd tree, the OS temp dir, or the git
  * top-level of that directory (the repository, whose `tmp/issue-<N>/` scratch the
  * /work driver and its agents write PR and handoff bodies into), and be at most
  * 1 MiB. All three bounds exist because the path is agent-named input. The temp
@@ -67,8 +67,8 @@
  * the scratch convention (`tmp/issue-<N>/`) puts the driver's own body files there —
  * a rule that admitted only the temp dir refused a normal handoff comment. A path
  * outside every root is refused on its PATH alone and never opened. The roots are
- * owned by `public-hygiene-cwd.ts` (`admissibleRoots`), which is also what decides
- * which directory a chained command's push runs in.
+ * owned by `public-hygiene-cwd.ts` (`admissibleRoots`), which also decides each
+ * segment's directory, including a chained command's push.
  */
 
 import path from "node:path";
@@ -78,6 +78,7 @@ import { commandCarriesPushVerb } from "./git-push-words.ts";
 import { PUSH_VERB } from "./public-hygiene-verbs.ts";
 export { PUSH_VERB } from "./public-hygiene-verbs.ts";
 import { publishArgv, publishCommandLines } from "./public-hygiene-command.ts";
+import { segmentCwds } from "./public-hygiene-cwd.ts";
 import { codeOf } from "./public-hygiene-files.ts";
 import { isAssignment } from "./public-hygiene-operands.ts";
 import { COMMIT_TREE_VERB, scanCommitTree } from "./public-hygiene-plumbing.ts";
@@ -148,15 +149,18 @@ export function scanPublishSurfaces(command: string, cwd: string): PublishScan {
   // that way can be missing the very flag that names the publish.
   const substitutes = containsShellExpansion(command);
   const words = publishCommandLines(command);
-  for (const argv of words) {
+  const dirs = segmentCwds(cwd, command);
+  for (let i = 0; i < words.length; i++) {
+    const argv = words[i] ?? [];
+    const segmentCwd = dirs[i] ?? cwd;
     if (argv.length === 0) continue;
-    scanGhPublish(argv, cwd, scan);
-    scanGhApi(argv, cwd, scan);
-    scanGitCommit(argv, cwd, scan);
+    scanGhPublish(argv, segmentCwd, scan);
+    scanGhApi(argv, segmentCwd, scan);
+    scanGitCommit(argv, segmentCwd, scan);
     // The plumbing verb that writes a commit object is a publish whose message the
     // commit reader declines (`commit-tree` is not the word `commit`), so it is
     // registered here rather than by loosening the raw-text backstop.
-    scanCommitTree(argv, cwd, scan);
+    scanCommitTree(argv, segmentCwd, scan);
     // A publish-text flag whose value the shell builds (`--body "$(cat x)"`,
     // `--body $BODY`, a backtick, a process substitution) is a surface this
     // module cannot read, and the rule for one of those has never changed: it is
@@ -183,10 +187,10 @@ export function scanPublishSurfaces(command: string, cwd: string): PublishScan {
     const nested = shellBody(argv);
     if (nested !== undefined) {
       for (const inner of publishCommandLines(nested)) {
-        scanGhPublish(inner, cwd, scan);
-        scanGhApi(inner, cwd, scan);
-        scanGitCommit(inner, cwd, scan);
-        scanCommitTree(inner, cwd, scan);
+        scanGhPublish(inner, segmentCwd, scan);
+        scanGhApi(inner, segmentCwd, scan);
+        scanGitCommit(inner, segmentCwd, scan);
+        scanCommitTree(inner, segmentCwd, scan);
         if (publishesText(inner)) {
           for (const operand of unreadableOperands(inner, substitutes ? nested : undefined)) {
             scan.problems.push({ location: operand.location, reason: SHELL_BUILT_REASON });
