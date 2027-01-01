@@ -46,8 +46,8 @@ import {
   isPatchRead,
   listedCommits,
   maxBufferOverflow,
-  patchBytesOf,
   passThrough,
+  patchBytesOf,
   pushCommand,
   repo,
   reset,
@@ -414,6 +414,37 @@ const VERB = ["pu", "sh"].join("");
   assert(
     reason.includes("could not be read"),
     "the confirmation failure still names the unreadable read",
+  );
+  await reset();
+}
+
+// ── 11. Confirmation totals are UTF-8 bytes, not JavaScript string length.
+{
+  await reset();
+  await commitOne("unicode-a.txt", "first\n", "chore: unicode a");
+  await commitOne("unicode-b.txt", "second\n", "chore: unicode b");
+  const patch = `${"a".repeat(400)}${"é".repeat(100)}`;
+  const bytes = Buffer.byteLength(patch, "utf8");
+  assert(
+    bytes === 600 && bytes < 1000 && bytes * 2 > 1000,
+    "the Unicode fixture crosses the byte bound",
+  );
+  let patchReads = 0;
+  const exec = ((cmd: string, opts: { argv?: string[]; cwd?: string }) => {
+    if (isPatchRead(opts.argv ?? [])) {
+      patchReads++;
+      if (patchReads === 1) return Promise.reject(maxBufferOverflow()) as never;
+      return Promise.resolve({ stdout: patch }) as never;
+    }
+    return passThrough(cmd, opts) as never;
+  }) as never;
+  const scan = await scanWith(pushCommand(), exec, { maxBuffer: 1000 });
+  const reason = scan.problems[0]?.reason ?? "";
+  assert(scan.problems.length > 0, "an unreadable Unicode range is refused");
+  assert(patchReads === 3, "the range overflow is confirmed by two single-commit reads");
+  assert(
+    reason.includes(`measured range total was ${String(bytes * 2)} bytes`),
+    `the refusal reports UTF-8 bytes rather than UTF-16 code units (${reason.split("\n")[1]?.slice(0, 240)})`,
   );
   await reset();
 }

@@ -156,7 +156,7 @@ export async function confirmRangeOverflow(
   const sizes: number[] = [];
   for (const commit of commits) {
     try {
-      sizes.push((await read(commit)).length);
+      sizes.push(Buffer.byteLength(await read(commit), "utf8"));
     } catch (confirmationError) {
       return chunkFailureRefusal(confirmationError, facts, maxBuffer, commit);
     }
