@@ -88,7 +88,7 @@ export const EXEMPTIONS: Exemption[] = [
   },
   {
     file: "lean/verify-roster-command.ts",
-    line: 147,
+    line: 150,
     column: 46,
     replacement: '"\\\\$&"',
     reason: "escapeRegExp intentionally reinserts the matched character with $&",
@@ -96,7 +96,7 @@ export const EXEMPTIONS: Exemption[] = [
   },
   {
     file: "lean/verify-roster-command.ts",
-    line: 164,
+    line: 167,
     column: 58,
     replacement: '"\\\\$&"',
     reason: "the second escapeRegExp intentionally reinserts the matched character with $&",
