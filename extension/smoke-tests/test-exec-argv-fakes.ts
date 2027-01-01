@@ -103,6 +103,12 @@ assert(
   `the scan catches the arrow-function sh -c, promisify(exec) and callback-exec fakes, and nothing else; function declarations and cmd-only stubs are outside its scope (got lines: ${caught.join(",") || "none"})`,
 );
 assert(
+  argvDroppingFakes(
+    "const three = (cmd: string, env: NodeJS.ProcessEnv, cwd: string): void => { exec(cmd); };",
+  ).length === 0,
+  "a typed three-parameter helper is outside the two-parameter executor scan",
+);
+assert(
   shellOnlyEscapes("const execp = promisify(exec);\nconst ctx = { verifyExecFn: execp };")
     .length === 1,
   "a bare promisify(exec) handed on as verifyExecFn is caught",

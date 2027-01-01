@@ -166,6 +166,19 @@ export function argvDroppingFakes(source: string): string[] {
   for (const m of source.matchAll(fnRe)) {
     const [head = "", cmd = "", optsType = ""] = m;
     if (/^\s*:\s*string\s*$/.test(optsType)) continue;
+    let depth = 0;
+    let extraParameter = false;
+    for (const c of optsType) {
+      if ("<([{".includes(c)) depth++;
+      else if (">)]}".includes(c)) depth--;
+      else if (c === "," && depth === 0) {
+        extraParameter = true;
+        break;
+      }
+    }
+    // The option type may contain nested commas, but a top-level one means
+    // this arrow has more than the two parameters this scan covers.
+    if (extraParameter) continue;
     const body = arrowBody(source, (m.index ?? 0) + head.length);
     // `(?<!\.)`: a method call (`re.exec(line)`) is not node's `exec`.
     const toShell = new RegExp(
