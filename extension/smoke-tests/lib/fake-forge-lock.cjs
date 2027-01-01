@@ -2,9 +2,9 @@
  * lib/fake-forge-lock — one fake forge client at a time holds the state file.
  *
  * The handback posts its comment and sets its label at the same time. Two clients that each read, change
- * and write the whole state drop one another's change. The lock file names its owner's pid, so a client
- * that was killed while it held the lock does not block the next one. A state directory that is gone
- * ends the client: nothing here waits for ever. The case's own edits between runs take the lock too: a run
+ * and write the whole state drop one another's change. The lock file names its owner's pid and a unique
+ * token, so a client that was killed while it held the lock does not block the next one. A state directory
+ * that is gone ends the client: nothing here waits for ever. The case's own edits between runs take the lock too: a run
  * may leave a client running past its end, and one that read before an edit must not write over it.
  */
 const fs = require("node:fs");
@@ -93,9 +93,9 @@ const tryTake = (lock, mine) => {
       ownerIno = fs.statSync(lock).ino;
       owner = fs.readFileSync(lock, "utf8");
     } catch {}
-    if (owner === "" || ownerIno === undefined || alive(Number(owner))) return;
+    if (owner === "" || ownerIno === undefined || alive(Number(owner.split(":", 1)[0]))) return;
     try {
-      if (fs.statSync(lock).ino !== ownerIno) continue;
+      if (fs.statSync(lock).ino !== ownerIno || fs.readFileSync(lock, "utf8") !== owner) continue;
     } catch (e) {
       if (e.code === "ENOENT" || e.code === "ENOTDIR") return;
       throw e;
@@ -109,7 +109,8 @@ const tryTake = (lock, mine) => {
 const take = (file) => {
   const lock = `${file}.lock`;
   const mine = `${lock}.${process.pid}.${randomUUID()}`;
-  fs.writeFileSync(mine, String(process.pid));
+  const token = `${process.pid}:${randomUUID()}`;
+  fs.writeFileSync(mine, token);
   try {
     for (;;) {
       const guard = acquireGuard(lock);
@@ -119,7 +120,7 @@ const take = (file) => {
       } finally {
         releaseGuard(guard);
       }
-      if (held) return held;
+      if (held) return { ...held, token };
       pause();
     }
   } finally {
@@ -131,7 +132,11 @@ const release = (held) => {
   const guard = acquireGuard(held.lock);
   try {
     try {
-      if (fs.statSync(held.lock).ino === held.ino) fs.rmSync(held.lock, { force: true });
+      if (
+        fs.statSync(held.lock).ino === held.ino &&
+        fs.readFileSync(held.lock, "utf8") === held.token
+      )
+        fs.rmSync(held.lock, { force: true });
     } catch (e) {
       if (e.code !== "ENOENT" && e.code !== "ENOTDIR") throw e;
     }

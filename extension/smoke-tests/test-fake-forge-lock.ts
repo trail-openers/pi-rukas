@@ -142,18 +142,32 @@ try {
   });
   assert(edited && !fs.existsSync(`${staleFile}.lock`), "a confirmed ended owner's lock is still removed");
 
-  // Release checks the inode as well as the path, so it cannot remove a replacement's lock.
+  // Release checks the inode and owner token, so it cannot remove a replacement's lock.
   const releaseFile = state("release");
   const releaseLock = `${releaseFile}.lock`;
+  const originalStatSync = fs.statSync;
+  let heldIno: number | undefined;
   let replacementIno: number | undefined;
-  withForge(releaseFile, () => {
-    fs.rmSync(releaseLock);
-    fs.writeFileSync(releaseLock, String(process.pid));
-    replacementIno = fs.statSync(releaseLock).ino;
-  });
+  try {
+    withForge(releaseFile, () => {
+      heldIno = fs.statSync(releaseLock).ino;
+      fs.rmSync(releaseLock);
+      fs.writeFileSync(releaseLock, String(process.pid));
+      replacementIno = fs.statSync(releaseLock).ino;
+      // Force the inode collision that can otherwise make a replacement look like the old owner.
+      fs.statSync = ((target: fs.PathLike) => {
+        const result = originalStatSync(target);
+        if (target === releaseLock && heldIno !== undefined && typeof result.ino === "number")
+          result.ino = heldIno;
+        return result;
+      }) as typeof fs.statSync;
+    });
+  } finally {
+    fs.statSync = originalStatSync;
+  }
   assert(
     replacementIno !== undefined && fs.statSync(releaseLock).ino === replacementIno,
-    "release removes only the lock inode owned by the client",
+    "release removes only the lock owned by the client",
   );
 } finally {
   for (const child of children)
