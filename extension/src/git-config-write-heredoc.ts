@@ -28,6 +28,8 @@ const NON_COMMAND_WORDS = new Set([
 const STDIN_FD_OPERAND = /^\/(?:dev|proc\/self)\/fd\/0+$/;
 const SHELL_C_FLAG = /^-[a-zA-Z]*c[a-zA-Z]*$/;
 const SHELL_S_FLAG = /^-[a-zA-Z]*s[a-zA-Z]*$/;
+const PRIVILEGE_SHELL_WRAPPERS = new Set(["sudo", "doas"]);
+const PRIVILEGE_SHELL_FLAG = /^(?:-[a-zA-Z]*s[a-zA-Z]*|--shell)$/;
 const SHELL_VALUE_OPTIONS = new Set(["-o", "-O", "--init-file", "--rcfile", "--eval"]);
 const STATEMENT_SEPARATORS = new Set(["&&", "||", "|", "|&", ";", "&", "\n"]);
 const COMPOUND_END = new Set(["}", "fi", "done", "esac"]);
@@ -176,7 +178,14 @@ function commandReadsStdin(words: Word[], depth = 0): boolean {
   if (words.some((word) => word.dyn)) return true;
   const { words: argv } = stripPrefix(words);
   const head = argv[0];
-  if (head === undefined) return false;
+  if (head === undefined) {
+    // A privilege wrapper's -s/--shell option can leave no command word after
+    // stripPrefix, while still making the shell read its program from stdin.
+    return (
+      words.some((word) => PRIVILEGE_SHELL_WRAPPERS.has(commandName(word.text))) &&
+      words.some((word) => PRIVILEGE_SHELL_FLAG.test(word.text))
+    );
+  }
   const name = commandName(head.text);
   if (name === "eval") return nestedShellStdin(argv, depth);
   if (!STDIN_SHELLS.has(name)) {

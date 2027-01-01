@@ -52,6 +52,21 @@ export const HEREDOC_REFUSED: RefuseRow[] = [
     cwd: "main",
   },
   {
+    label: "a sudo shell stdin script is not hidden by wrapper options",
+    command: "sudo -n -s <<'EOF'\ngit config user.name j\nEOF",
+    cwd: "main",
+  },
+  {
+    label: "sudo's long shell option is not hidden by wrapper options",
+    command: "sudo -n --shell <<'EOF'\ngit config user.name j\nEOF",
+    cwd: "main",
+  },
+  {
+    label: "doas's shell stdin script is not hidden by wrapper options",
+    command: "doas -s <<'EOF'\ngit config user.name j\nEOF",
+    cwd: "main",
+  },
+  {
     label: "a quoted shell stdin script after an fd duplication",
     command: "bash <<'EOF' <&0\ngit config user.name j\nEOF",
     cwd: "main",
