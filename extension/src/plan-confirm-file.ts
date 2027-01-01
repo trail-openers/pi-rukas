@@ -131,6 +131,7 @@ export async function fileClaimed(
    * same spec showed one, and the run that actually filed does not.
    */
   currentTarget?: string,
+  keptTitle?: string,
 ): Promise<PlanResult> {
   const { title, spec, priorContext, failedAngles } = claimed.reviewed;
   // #1377: the reviewed entry's OWN labels and provenance — the bytes the
@@ -155,7 +156,7 @@ export async function fileClaimed(
     title,
     spec,
     () => Promise.resolve(forge),
-    { labels },
+    { labels, keptTitle },
     inputs.descriptor,
   ).catch(async (err: unknown) => {
     await claimed.release();

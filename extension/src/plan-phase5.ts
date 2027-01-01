@@ -27,6 +27,8 @@ export interface Phase5Args {
   capReason: string | undefined;
   dryRun?: boolean;
   title: string;
+  /** Raw title used only for kept-spec recovery; the filed title stays scrubbed. */
+  keptTitle?: string;
   descriptor?: string;
   finalBody: string;
   /** The operator context: its NEVER CLAIM block is re-checked on the final body (#1043). */
@@ -146,7 +148,7 @@ export async function phase5FilingFailure(args: Phase5Args): Promise<Phase5Resul
           args.title,
           args.finalBody,
           () => Promise.resolve(forge),
-          { labels },
+          { labels, keptTitle: args.keptTitle },
           args.descriptor,
         );
       });

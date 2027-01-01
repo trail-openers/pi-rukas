@@ -10,7 +10,7 @@ import { type PlanBase, withPlanBase } from "./plan-base-tree.ts";
 import { type PlanChildDuration, attachPlanChildDurations } from "./plan-child-timing.ts";
 import { scrubPlanOriginal } from "./plan-original.ts";
 import type { PlanTarget } from "./plan-target.ts";
-import { type PlanDriverInput, type PlanResult } from "./plan-types.ts";
+import type { PlanDriverInput, PlanResult } from "./plan-types.ts";
 import { type PlanPublicTextOptions, scrubPlanPublicText } from "./public-hygiene-normalise.ts";
 import type { DriverHost } from "./work-driver-host.ts";
 

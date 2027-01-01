@@ -85,7 +85,7 @@ export async function fileKeptSpec(
   hygiene?: PlanPublicTextOptions,
 ): Promise<PlanResult | undefined> {
   const publicText = hygiene ?? { repoRoot };
-  const derivedRawTitle = planTitle(
+  let derivedRawTitle = planTitle(
     input.descriptor,
     classifyPlanType(input.descriptor, input.type),
     input.title,
@@ -98,6 +98,7 @@ export async function fileKeptSpec(
   const suffix = planRunSuffix();
   const kept = await claimKeptSpec(file, derivedRawTitle);
   if (kept === undefined) return undefined;
+  derivedRawTitle = kept.recoveryTitle ?? derivedRawTitle;
   const title = scrubPlanPublicText(kept.title, publicText).text;
   const spec = scrubPlanPublicText(kept.spec, publicText).text;
   if (!piSpecReadBackStable(kept.spec, spec)) {
@@ -109,7 +110,7 @@ export async function fileKeptSpec(
   // neither an in-flight sibling nor a confirm arriving after the filing can start a
   // create of its own. A filing that could not write its marker refuses rather than
   // filing unguarded — an unguarded filing is the duplicate this is for.
-  const claim = await openKeptClaim(repoRoot, suffix, title);
+  const claim = await openKeptClaim(repoRoot, suffix, derivedRawTitle);
   if (claim === "in-flight") {
     // Nothing was filed and nothing will be by this call, so the bytes go back
     // UNCONSUMED under the name they had: they are claimed, not read-and-deleted, and
@@ -125,7 +126,7 @@ export async function fileKeptSpec(
     );
   }
   if (claim === "no-marker") {
-    await discardKeptClaim(repoRoot, suffix, title);
+    await discardKeptClaim(repoRoot, suffix, derivedRawTitle);
     await restoreKeptSpecUnderFreshName(file, kept);
     return keptRefusal(
       input,
@@ -143,7 +144,7 @@ export async function fileKeptSpec(
     publicText,
   );
   if (homeFailure) {
-    await discardKeptClaim(repoRoot, suffix, title);
+    await discardKeptClaim(repoRoot, suffix, derivedRawTitle);
     await restoreKeptSpec(file, kept);
     return keptRefusal(
       input,
@@ -161,7 +162,7 @@ export async function fileKeptSpec(
     if (gate) {
       // Nothing reached the forge, so the bytes go back: this is a policy refusal,
       // not a consumed filing, and the operator fixes the label and confirms again.
-      await discardKeptClaim(repoRoot, suffix, title);
+      await discardKeptClaim(repoRoot, suffix, derivedRawTitle);
       await restoreKeptSpec(file, kept);
       return keptRefusal(input, finishTimings, currentTarget, kept, gate.detail ?? "", gate.reason);
     }
@@ -176,19 +177,23 @@ export async function fileKeptSpec(
     title,
     spec,
     () => Promise.resolve(forge),
-    { labels, claimSuffix: suffix },
+    { labels, claimSuffix: suffix, keptTitle: derivedRawTitle },
     input.descriptor,
   );
-  // fileIssue wrote a second kept artifact with the public title. The raw-title
-  // identity is restored below, so remove that duplicate before answering.
+  // fileIssue wrote a second kept artifact with the public title and raw recovery
+  // metadata. The raw-title identity is restored below, so remove that duplicate.
   if (filedKeptSpec !== undefined) await discardKeptArtifact(filedKeptSpec);
-  const recoverable = { title: kept.title, spec };
+  const recoverable = {
+    title,
+    spec,
+    ...(derivedRawTitle !== title ? { recoveryTitle: derivedRawTitle } : {}),
+  };
   // The markers go by the OUTCOME, not by the url: `fileIssue` answers a url on the
   // `created-comment-failed` arm as well, and there the report tells the operator to
   // POST THE KEPT TEXT as the issue's first comment and NOT to re-file — so those
   // bytes must still exist. A claim left standing after a genuinely FAILED create
   // would make the very rerun this path exists to enable refuse itself as concurrent.
-  await discardKeptClaim(repoRoot, suffix, title);
+  await discardKeptClaim(repoRoot, suffix, derivedRawTitle);
   // Where the bytes live after this call, for the report: `claimKeptSpec` renamed the
   // claimed copy away, so a restoration lands at a fresh name and the result must
   // name THAT path — the report points the operator at the only complete copy of the
@@ -199,15 +204,15 @@ export async function fileKeptSpec(
     // second one: the filed marker goes. And the full text is missing from the ticket,
     // so the kept file goes back — it is what the report names as the only complete
     // copy of it.
-    await markKeptFiled(repoRoot, suffix, title);
+    await markKeptFiled(repoRoot, suffix, derivedRawTitle);
     restoredTo = await restoreKeptSpecUnderFreshName(file, recoverable);
-  } else if (url !== undefined) await markKeptFiled(repoRoot, suffix, title);
+  } else if (url !== undefined) await markKeptFiled(repoRoot, suffix, derivedRawTitle);
   else restoredTo = await restoreKeptSpecUnderFreshName(file, recoverable);
   const reportedFailure =
     failure && restoredTo && filedKeptSpec
       ? {
           ...failure,
-          detail: failure.detail?.replaceAll(filedKeptSpec, restoredTo),
+          detail: failure.detail?.replaceAll(filedKeptSpec, () => restoredTo),
           keptSpecFile: restoredTo,
         }
       : failure;
@@ -310,10 +315,19 @@ async function claimMarkerHoldsTitle(file: string, title: string): Promise<boole
 }
 
 /** Put a claimed kept file back so a later confirm can file it. Best-effort. */
-async function restoreKeptSpec(file: string, kept: { title: string; spec: string }): Promise<void> {
+async function restoreKeptSpec(
+  file: string,
+  kept: { title: string; spec: string; recoveryTitle?: string },
+): Promise<void> {
   await writeFile(
     file,
-    JSON.stringify({ v: 1, title: kept.title, spec: kept.spec, writtenAt: Date.now() }),
+    JSON.stringify({
+      v: 1,
+      title: kept.title,
+      spec: kept.spec,
+      writtenAt: Date.now(),
+      ...(kept.recoveryTitle !== undefined ? { recoveryTitle: kept.recoveryTitle } : {}),
+    }),
   ).catch((err: unknown) =>
     trace(`plan-kept-filing: kept spec could not be restored (${(err as Error).message})`),
   );
@@ -331,7 +345,7 @@ async function restoreKeptSpec(file: string, kept: { title: string; spec: string
  */
 async function restoreKeptSpecUnderFreshName(
   file: string,
-  kept: { title: string; spec: string },
+  kept: { title: string; spec: string; recoveryTitle?: string },
 ): Promise<string> {
   const dir = file.slice(0, file.lastIndexOf("/"));
   const name = file.slice(file.lastIndexOf("/") + 1);

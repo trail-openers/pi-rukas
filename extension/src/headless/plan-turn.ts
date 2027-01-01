@@ -29,7 +29,12 @@ import type { PlanOriginal } from "../plan-original.ts";
 import { precheckDescriptor } from "../plan-precheck.ts";
 import { markerLineOf } from "../plan-provenance.ts";
 import { type PlanTemplate, parsePlanTemplate } from "../plan-template.ts";
-import { type PlanResult, classifyPlanType, titleDerivationProblem } from "../plan-types.ts";
+import {
+  type PlanResult,
+  classifyPlanType,
+  planTitle,
+  titleDerivationProblem,
+} from "../plan-types.ts";
 import { HOME_PATH_PUBLIC_TEXT_DETAIL } from "../plan-validate.ts";
 import { EXIT } from "./exit-code.ts";
 import { prepareShownPlan, publicSessionOriginal } from "./plan-public-text.ts";
@@ -415,7 +420,7 @@ async function confirm(dir: string, s: PlanSession, ctx: VerbContext): Promise<V
     title,
     spec,
     () => Promise.resolve(forge),
-    {},
+    { keptTitle: planTitle(s.descriptor, classifyPlanType(s.descriptor, s.type)) },
     s.descriptor,
   );
   if (r.url) {

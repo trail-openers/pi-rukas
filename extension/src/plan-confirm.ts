@@ -211,6 +211,7 @@ export async function confirmVerbatim(
     hygiene,
     input.labels,
     input.provenance,
+    input.title,
   );
   if (result || digest === undefined) return { result };
   const kept = await keptWhenCacheAbsent();
@@ -371,6 +372,7 @@ export async function fileReviewedDryRun(
   hygiene?: PlanPublicTextOptions,
   currentLabels?: readonly string[],
   currentProvenance?: PlanProvenance,
+  currentTitle?: string,
 ): Promise<PlanResult | undefined> {
   const publicText = hygiene ?? { repoRoot };
   const currentFailure = homePathPublicTextFailure(
@@ -403,7 +405,15 @@ export async function fileReviewedDryRun(
       });
     }
     if (outcome?.claimed) {
-      return fileClaimed(outcome.claimed, inputs, repoRoot, finishTimings, currentTarget);
+      const keptTitle = planTitle(inputs.descriptor, inputs.type, currentTitle);
+      return fileClaimed(
+        outcome.claimed,
+        inputs,
+        repoRoot,
+        finishTimings,
+        currentTarget,
+        keptTitle,
+      );
     }
   }
   // A miss runs the pipeline. An identical confirm that is already filing (or

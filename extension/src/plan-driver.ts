@@ -39,7 +39,8 @@ import {
 import { assembleFinalBody, proseRefusedHalt } from "./plan-driver-final-body.ts";
 import { finalizePlanRun } from "./plan-driver-finalize.ts";
 import { gapGateApplies, phase4GapGate } from "./plan-driver-gate.ts";
-import { allAnglesFailedHalt, failedRows, haltResult, phaseTimer } from "./plan-driver-halt.ts";
+import { allAnglesFailedHalt, failedRows, phaseTimer } from "./plan-driver-halt.ts";
+import { pathScrubFailureHalt } from "./plan-driver-path-scrub.ts";
 import { phase3Draft } from "./plan-driver-phase3.ts";
 import {
   correctiveRedraftHalt,
@@ -61,7 +62,8 @@ import {
   PLAN_MARKER_CHILD_ARGS,
   runInvestigation,
 } from "./plan-investigate.ts";
-import { readInvestigationCache, resolvePlanGitState } from "./plan-investigation-cache.ts";
+import { readInvestigationCache } from "./plan-investigation-cache.ts";
+import { fileKeptSpec } from "./plan-kept-filing.ts";
 import { phase5FilingFailure } from "./plan-phase5.ts";
 import { precheckDescriptor } from "./plan-precheck.ts";
 import { assemblePriorContext } from "./plan-prior-context-assembly.ts";
@@ -74,11 +76,7 @@ import {
   classifyPlanType,
   planTitle,
 } from "./plan-types.ts";
-import {
-  FORGE_BODY_MAX,
-  PLAN_PATH_SCRUB_PROBE_DETAIL,
-  parsePinnedSubIssueCount,
-} from "./plan-validate.ts";
+import { FORGE_BODY_MAX, parsePinnedSubIssueCount } from "./plan-validate.ts";
 import { scrubPlanPublicText } from "./public-hygiene-normalise.ts";
 import { runWithSessionRepoRoot } from "./session-repo-root.ts";
 import { trace } from "./trace.ts";
@@ -124,6 +122,7 @@ async function runPipelineOn(
   const publicTitle =
     input.title === undefined ? undefined : scrubPlanPublicText(input.title, opts.hygiene).text;
   const type = classifyPlanType(descriptor, input.type);
+  const keptTitle = planTitle(descriptor, type, input.title);
   const depth = input.depth ?? 0;
   // #1854: the digest/lineage term for the destination, derived once by the
   // resolver's own companion (plan-target.ts).
@@ -138,22 +137,8 @@ async function runPipelineOn(
   // here is origin/<default>, not local HEAD; #1854: the target repository is part of
   // the lineage, so two repositories cannot read each other's cached barrier.
   const lineage = cacheLineage(input, descriptor, context, type, depth, targetIdentity);
-  if (opts.pathScrubFailed) {
-    const gitState = await resolvePlanGitState(repoRoot, base);
-    const baseHalt = unresolvedBaseConfirm(input, base, gitState, finishTimings, targetIdentity);
-    if (baseHalt) return baseHalt;
-    return haltResult({
-      type,
-      title: "(not filed)",
-      spec: "(spec not filed — repository path scrubbing unavailable)",
-      priorContext: [],
-      failure: {
-        reason: "home-path-in-public-text",
-        detail: PLAN_PATH_SCRUB_PROBE_DETAIL,
-      },
-      timings: finishTimings(),
-    });
-  }
+  if (opts.pathScrubFailed)
+    return pathScrubFailureHalt({ input, repoRoot, base, type, finishTimings, targetIdentity });
   const {
     git: gitState,
     inputs: cacheInputs,
@@ -161,7 +146,13 @@ async function runPipelineOn(
   } = await openRunCache(repoRoot, base, lineage, dryRun === true);
 
   const baseHalt = unresolvedBaseConfirm(input, base, gitState, finishTimings, targetIdentity);
-  if (baseHalt) return baseHalt;
+  if (baseHalt) {
+    if (!gitState && !cacheInputs && input.reviewedDigest !== undefined && !input.dryRun) {
+      const kept = await fileKeptSpec(input, repoRoot, finishTimings, targetIdentity, opts.hygiene);
+      if (kept) return kept;
+    }
+    return baseHalt;
+  }
 
   // Phase 0b — deterministic under-specification triage (plan-precheck.ts)
   // BEFORE any dispatch; fires only on the strongest signal.
@@ -448,6 +439,7 @@ async function runPipelineOn(
     capReason,
     dryRun: dryRun || !!held,
     title,
+    keptTitle,
     descriptor,
     finalBody,
     context,

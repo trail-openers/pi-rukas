@@ -1,4 +1,4 @@
-import { overflowComment, overflowMarker } from "./forge-overflow.ts";
+import { overflowMarker } from "./forge-overflow.ts";
 /**
  * plan-filing — Phase 5 of the compiled /plan pipeline.
  *
@@ -42,11 +42,10 @@ import { overflowComment, overflowMarker } from "./forge-overflow.ts";
  */
 import {
   type ForgeRefusal,
-  classifyForgeRejection,
   refusalDetailLines,
   retryableRefusal,
 } from "./forge-refusal-classify.ts";
-import type { FileIssueOpts, NormalizedIssue } from "./forge-types.ts";
+import type { FileIssueOpts } from "./forge-types.ts";
 import type { Forge } from "./forge.ts";
 import {
   type CompactBodies,
@@ -58,6 +57,7 @@ import {
   utf8Bytes,
 } from "./plan-body-budget.ts";
 import { provenanceMarkerAt, provenanceWrapper } from "./plan-body-readers.ts";
+import { type CreateAttempt, tryComment, tryCreate } from "./plan-filing-create.ts";
 import { discardKeptSpec, planRunSuffix, writeKeptClaim, writeKeptSpec } from "./plan-kept-spec.ts";
 import { isStubTitle, stubTitleFailure } from "./plan-types.ts";
 import { trace } from "./trace.ts";
@@ -135,6 +135,12 @@ export interface FilingFailure {
   keptSpecFile?: string;
 }
 
+/** Plan filing options; the raw title is internal recovery metadata, not forge input. */
+export interface PlanFileIssueOpts extends FileIssueOpts {
+  /** The unscrubbed title used to find this filing's kept spec on a later confirm. */
+  keptTitle?: string;
+}
+
 export interface FilingResult {
   url?: string;
   /**
@@ -148,37 +154,6 @@ export interface FilingResult {
   keptSpec?: string;
   /** How many acceptance criteria moved to the overflow comment (0 = unsplit filing). */
   criteriaMoved?: number;
-}
-
-/** One create attempt's outcome, kept rather than thrown so the caller chooses the reason. */
-type CreateAttempt = { ok: true; issue: NormalizedIssue } | { ok: false; refusal: ForgeRefusal };
-
-/** The create call, classified: the issue, or the refusal and any issue it left behind. */
-async function tryCreate(
-  forge: Forge,
-  title: string,
-  body: string,
-  opts: FileIssueOpts,
-): Promise<CreateAttempt> {
-  let issue: NormalizedIssue;
-  try {
-    issue = await forge.issueCreate(title, body, opts);
-  } catch (err) {
-    return { ok: false, refusal: classifyForgeRejection(err, utf8Bytes(body)) };
-  }
-  // An empty url is a create that answered nothing usable. It is reported here
-  // rather than thrown so the caller keeps the bytes it sent for the report.
-  return { ok: true, issue };
-}
-
-/** Post the full text as the issue's first comment. Failure is the caller's to classify. */
-async function tryComment(forge: Forge, number: number, full: string): Promise<string | undefined> {
-  try {
-    await forge.issueComment(number, overflowComment(full));
-    return undefined;
-  } catch (err) {
-    return err instanceof Error ? err.message : String(err);
-  }
 }
 
 /**
@@ -212,10 +187,11 @@ export async function fileIssue(
   title: string,
   body: string,
   resolveForge: () => Promise<Forge | undefined>,
-  opts: FileIssueOpts = {},
+  opts: PlanFileIssueOpts = {},
   descriptor?: string,
 ): Promise<FilingResult> {
   if (isStubTitle(title)) return stubTitleFailure(descriptor ?? title);
+  const { keptTitle = title, ...createOpts } = opts;
   const resolved = await resolveForge();
   if (!resolved) {
     trace("plan-driver: no forge resolved — issue filing skipped");
@@ -234,9 +210,15 @@ export async function fileIssue(
   // — so two filings in flight cannot land on one another's files. A caller that owns
   // a claim of its own (the kept-spec rerun) passes its suffix in, so the marker it
   // refuses or restores is the marker this filing actually wrote.
-  const suffix = opts.claimSuffix ?? planRunSuffix();
-  await writeKeptClaim(repoRoot, suffix, { title, at: new Date().toISOString() });
-  const kept = await writeKeptSpec(repoRoot, title, body, suffix);
+  const suffix = createOpts.claimSuffix ?? planRunSuffix();
+  await writeKeptClaim(repoRoot, suffix, { title: keptTitle, at: new Date().toISOString() });
+  const kept = await writeKeptSpec(
+    repoRoot,
+    title,
+    body,
+    suffix,
+    keptTitle === title ? undefined : keptTitle,
+  );
   // The budget is taken ONCE for the whole filing and carried to the retry: the knob
   // is the filing's, not each call's, and a retry that re-read it would measure its
   // candidate against a number the transport never applied to the bytes it replaces.
@@ -265,7 +247,7 @@ export async function fileIssue(
   const filedBody =
     note === "" || bodies.body.includes(note) ? bodies.body : appendAfterMarker(bodies.body, note);
 
-  const first = await tryCreate(resolved, title, filedBody, opts);
+  const first = await tryCreate(resolved, title, filedBody, createOpts);
   if (first.ok && !first.issue.url) {
     // A create that answered no URL is its own reason, never a generic create
     // error: the caller must not treat it as "the forge refused us" (nothing was
@@ -312,7 +294,7 @@ export async function fileIssue(
         kept,
       );
     }
-    const second = await tryCreate(resolved, title, fallbackBody(retry), opts);
+    const second = await tryCreate(resolved, title, fallbackBody(retry), createOpts);
     return settle(resolved, second, { ...bodies, ...retry }, kept, true);
   }
   if (!first.ok) return failureOf(first.refusal, kept, false);

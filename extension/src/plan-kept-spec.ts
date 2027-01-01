@@ -79,6 +79,8 @@ interface KeptFile {
   title: string;
   spec: string;
   writtenAt: number;
+  /** Raw recovery identity when the public title was scrubbed; never rendered as the title. */
+  recoveryTitle?: string;
 }
 
 /** The directory, created on demand. A directory we cannot make is no kept file. */
@@ -96,17 +98,26 @@ async function ensureDir(repoRoot: string): Promise<boolean> {
 /**
  * Write the drafted spec before the create and return its path, or `undefined`
  * when the bytes could not be kept (traced). The caller keeps filing either way: a
- * filing that could not keep is still a filing, and the report says so.
+ * filing that could not keep is still a filing, and the report says so. When the
+ * public title was scrubbed, `recoveryTitle` keeps the raw lookup identity separate
+ * from the title stored for display.
  */
 export async function writeKeptSpec(
   repoRoot: string,
   title: string,
   spec: string,
   suffix: string,
+  recoveryTitle?: string,
 ): Promise<string | undefined> {
   if (!(await ensureDir(repoRoot))) return undefined;
-  const file = join(keptSpecDir(repoRoot), `${slugOf(title)}-${suffix}.json`);
-  const payload: KeptFile = { v: 1, title, spec, writtenAt: Date.now() };
+  const file = join(keptSpecDir(repoRoot), `${slugOf(recoveryTitle ?? title)}-${suffix}.json`);
+  const payload: KeptFile = {
+    v: 1,
+    title,
+    spec,
+    writtenAt: Date.now(),
+    ...(recoveryTitle !== undefined && recoveryTitle !== title ? { recoveryTitle } : {}),
+  };
   try {
     await writeFile(file, JSON.stringify(payload));
     // The kept file must EXIST before the path is named: a report that points at a
@@ -238,9 +249,10 @@ export async function discardKeptArtifact(file: string): Promise<boolean> {
  * and never an identity: two long titles sharing their first 48 slug characters share a
  * prefix, and a scan that stopped at the prefix would hand a confirm of plan A the bytes
  * plan B kept — a wrong, public, irreversible filing. So candidates are walked NEWEST
- * FIRST and each is opened: the one whose STORED `title` is the title asked for is the
- * answer, and every other row is left EXACTLY as it was on disk (it belongs to the other
- * plan). When no candidate carries this title the answer is `undefined`.
+ * FIRST and each is opened: the one whose STORED `title` or `recoveryTitle` is the
+ * title asked for is the answer, and every other row is left EXACTLY as it was on disk
+ * (it belongs to the other plan). When no candidate carries this identity the answer
+ * is `undefined`.
  *
  * A claim marker is skipped BY NAME, not by opening it: markers live in this same
  * directory, end in `.json`, and carry the same slug a filing of that title wrote.
@@ -293,15 +305,15 @@ export async function findKeptSpec(repoRoot: string, title: string): Promise<str
 /**
  * Does this kept file hold the title asked for?
  *
- * The comparison is on the stored `title` field, never on the name (whose slug is
- * truncated). A row that cannot be read or parsed is not this title's kept spec, and the
- * file is never touched here — so a collision leaves the OTHER plan's bytes on disk for
- * that plan's own rerun.
+ * The comparison is on the stored `title` or `recoveryTitle` field, never on the name
+ * (whose slug is truncated). A row that cannot be read or parsed is not this title's
+ * kept spec, and the file is never touched here — so a collision leaves the OTHER
+ * plan's bytes on disk for that plan's own rerun.
  */
 async function keptFileHoldsTitle(file: string, title: string): Promise<boolean> {
   try {
     const parsed = JSON.parse(await getKeptSpecReader()(file)) as Partial<KeptFile>;
-    return parsed.v === 1 && parsed.title === title;
+    return parsed.v === 1 && (parsed.title === title || parsed.recoveryTitle === title);
   } catch {
     return false;
   }
@@ -313,9 +325,10 @@ async function keptFileHoldsTitle(file: string, title: string): Promise<boolean>
  * well-formed kept spec for THIS title — a file that is not one is no kept spec, and
  * the caller runs the pipeline as it did before.
  *
- * When a `title` is given it is re-checked on the CLAIMED bytes — the name is a
- * truncation, and this is the seam that actually consumes the file. A mismatch is put
- * back under the name it had (the claim rename must not consume a file that belongs to
+ * When a `title` is given it is re-checked on the CLAIMED bytes' `title` or
+ * `recoveryTitle` — the name is a truncation, and this is the seam that actually
+ * consumes the file. A mismatch is put back under the name it had (the claim rename
+ * must not consume a file that belongs to
  * the other plan) and answered `undefined`. So is a file whose bytes are not a kept
  * spec at all: nothing can ever file it, and the bytes are the last trace of the filing
  * that wrote them, so a refusal never removes them.
@@ -323,7 +336,7 @@ async function keptFileHoldsTitle(file: string, title: string): Promise<boolean>
 export async function claimKeptSpec(
   file: string,
   title?: string,
-): Promise<{ title: string; spec: string } | undefined> {
+): Promise<{ title: string; spec: string; recoveryTitle?: string } | undefined> {
   const claimed = `${file}.claimed.${planRunSuffix()}`;
   try {
     await rename(file, claimed);
@@ -338,19 +351,28 @@ export async function claimKeptSpec(
   let refuseButKeep = false;
   try {
     const parsed = JSON.parse(await getKeptSpecReader()(claimed)) as Partial<KeptFile>;
-    if (parsed.v !== 1 || typeof parsed.spec !== "string" || typeof parsed.title !== "string") {
+    if (
+      parsed.v !== 1 ||
+      typeof parsed.spec !== "string" ||
+      typeof parsed.title !== "string" ||
+      (parsed.recoveryTitle !== undefined && typeof parsed.recoveryTitle !== "string")
+    ) {
       trace(`plan-kept-spec: ${file} is not a kept spec — ignored`);
       refuseButKeep = true;
       return undefined;
     }
-    if (title !== undefined && parsed.title !== title) {
+    if (title !== undefined && parsed.title !== title && parsed.recoveryTitle !== title) {
       // The slug collided, not the title: this is the OTHER plan's kept spec, so it
       // goes back where it was for that plan's own rerun.
       trace(`plan-kept-spec: ${file} is kept for a different title — left for its own filing`);
       restore = true;
       return undefined;
     }
-    return { title: parsed.title, spec: parsed.spec };
+    return {
+      title: parsed.title,
+      spec: parsed.spec,
+      ...(parsed.recoveryTitle !== undefined ? { recoveryTitle: parsed.recoveryTitle } : {}),
+    };
   } catch (err) {
     trace(`plan-kept-spec: ${file} unreadable (${(err as Error).message})`);
     refuseButKeep = true;
