@@ -23,10 +23,7 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { VERDICT_REASK_SOURCE_TAG } from "./adversarial-verdict-reask-constants.ts";
-import { forgeReadChildEnv } from "./child-forge-env.ts";
 import { childGuardsArgs } from "./child-guards.ts";
-import { stampChildRole } from "./child-role-env.ts";
-import { scrubGitLocation } from "./git-env.ts";
 import { resolveModel } from "./models.ts";
 import { getPiInvocation } from "./pi-binary-resolve.ts";
 import { runOneShotChildWithRefusalLoop } from "./refusal-loop-one-shot.ts";
@@ -34,6 +31,7 @@ import { isReviewerRole } from "./review-bounds.ts";
 import { excludeToolsFor } from "./role-tools.ts";
 import { ROLES } from "./roles.ts";
 import type { OneShotChildExit } from "./rpc-oneshot-child.ts";
+import { buildResumedChildEnv } from "./spawn-child-env.ts";
 import {
   groupSpawnOpts,
   killProcessTree,
@@ -237,9 +235,15 @@ export async function spawnVerdictReaskChild(args: {
           ...(provider === undefined ? {} : { provider }),
         }),
       );
-      return await runReaskChild(invocation.command, invocation.args, args, (reapFn) => {
-        reap = reapFn;
-      });
+      return await runReaskChild(
+        invocation.command,
+        invocation.args,
+        args,
+        written.dir,
+        (reapFn) => {
+          reap = reapFn;
+        },
+      );
     } catch (err) {
       const reason = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
       trace(`${VERDICT_REASK_SOURCE_TAG}: prompt file could not be prepared (${reason})`);
@@ -262,17 +266,14 @@ async function runReaskChild(
   command: string,
   argv: string[],
   args: { role: string; cwd?: string; boundMs: number; prompt: string },
+  childTmp: string,
   /** Hands the caller's `finally` the group reaper for this exact child. */
   onReap: (reap: () => Promise<boolean>) => void,
 ): Promise<ReaskOutcome> {
-  const childEnv = forgeReadChildEnv(process.env, args.role);
-  // The role stamp, asked through the same helper the spawn path uses — gated
-  // and verbatim like the continuation child's, AFTER `forgeReadChildEnv`
-  // deleted the inherited name at the shared copy point, so the only value the
-  // child reads is the one this dispatch stamped. Without it the child is
-  // role-less and every role-scoped guard stands down.
-  stampChildRole(childEnv, args.role);
-  scrubGitLocation(childEnv);
+  // Use the same resumed-child builder as the dispatch path. The prompt
+  // directory is already a private per-child root and is removed by the
+  // caller's existing finally, so it also owns the refusal log and TMPDIR.
+  const childEnv = buildResumedChildEnv(args.role, childTmp);
   // #3074 — the re-ask child leads its own process group (`processGroup:
   // true`, as `lens-review-tool` already passes): the bare `child.kill()` below
   // reached the leader alone, so a child — or a probe it started — that trapped
@@ -331,7 +332,7 @@ async function runReaskChild(
         );
       });
     },
-    childEnv.PI_ENSEMBLE_CHILD_TMP,
+    childTmp,
   );
   const text = reaskReplyText(run.rawStdout);
   if (run.refusalLoopEvidence !== undefined) {

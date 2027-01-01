@@ -196,6 +196,8 @@ export function readRefusalLoopEntries(logPath: string): RefusalLoopLogEntry[] {
 
 export interface RefusalLoopMonitor {
   poll(): void;
+  /** Drain the final log after a one-shot child has exited, without signalling it. */
+  pollFinal(): void;
   killed(): boolean;
   evidence(): RefusalLoopEvidence | undefined;
   cleanup(): void;
@@ -226,12 +228,19 @@ export function createRefusalLoopMonitor(deps: {
     timer.unref();
   };
 
-  const poll = (): void => {
-    if (logPaths.length === 0 || !refusalLoopEnabled() || killed || deps.childExited()) return;
+  const poll = (final = false): void => {
+    if (
+      logPaths.length === 0 ||
+      !refusalLoopEnabled() ||
+      killed ||
+      evidence !== undefined ||
+      (!final && deps.childExited())
+    )
+      return;
     startTimer();
     for (const logPath of logPaths) {
       for (const entry of readRefusalLoopEntries(logPath)) {
-        if (entry.count >= REFUSAL_LOOP_STEER_AT && !steered) {
+        if (entry.count >= REFUSAL_LOOP_STEER_AT && !steered && !deps.childExited()) {
           steered = true;
           const text = refusalLoopSteerText(
             entry.tool,
@@ -245,8 +254,12 @@ export function createRefusalLoopMonitor(deps: {
             // The stop below does not depend on a steer reaching a dead pipe.
           }
         }
-        if (entry.count < REFUSAL_LOOP_KILL_AT || killed) continue;
-        killed = true;
+        if (entry.count < REFUSAL_LOOP_KILL_AT || killed || evidence !== undefined) continue;
+        const exited = deps.childExited();
+        // A final drain can observe a fast child that wrote its last refusals
+        // and exited before the timer ran. Preserve the cap evidence without
+        // marking or signalling a process that is already gone.
+        if (!exited) killed = true;
         evidence = {
           tool: entry.tool,
           count: entry.count,
@@ -254,10 +267,12 @@ export function createRefusalLoopMonitor(deps: {
           command: clipRefusalCommand(entry.command || entry.fingerprint),
           kind: "refusal",
         };
-        try {
-          killProcessTree(deps.child);
-        } catch (err) {
-          traceWarn(`refusal-loop killProcessTree failed: ${String(err)}`);
+        if (!exited) {
+          try {
+            killProcessTree(deps.child);
+          } catch (err) {
+            traceWarn(`refusal-loop killProcessTree failed: ${String(err)}`);
+          }
         }
         return;
       }
@@ -266,7 +281,8 @@ export function createRefusalLoopMonitor(deps: {
 
   if (logPaths.length > 0 && refusalLoopEnabled() && !deps.childExited()) startTimer();
   return {
-    poll,
+    poll: () => poll(),
+    pollFinal: () => poll(true),
     killed: () => killed && refusalLoopEnabled(),
     evidence: () => (evidence ? { ...evidence } : undefined),
     cleanup: () => {

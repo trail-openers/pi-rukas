@@ -42,11 +42,8 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { writeReaskPromptFile } from "./adversarial-verdict-reask-child.ts";
-import { forgeReadChildEnv } from "./child-forge-env.ts";
 import { childGuardsArgs, preflightChildGuards } from "./child-guards.ts";
-import { stampChildRole } from "./child-role-env.ts";
 import { continuationReplyText, lastAgentEndFinalTurn } from "./continuation-stream.ts";
-import { scrubGitLocation } from "./git-env.ts";
 import { FIXER_ROLE } from "./lean/step-budget.ts";
 import { resolveModel } from "./models.ts";
 import { getPiInvocation } from "./pi-binary-resolve.ts";
@@ -55,7 +52,14 @@ import { runOneShotChildWithRefusalLoop } from "./refusal-loop-one-shot.ts";
 import { excludeToolsFor } from "./role-tools.ts";
 import { ROLES, type RoleName } from "./roles.ts";
 import { type OneShotChildExit, oneShotFailureDetail } from "./rpc-oneshot-child.ts";
-import { groupSpawnOpts, killProcessTree, leadsProcessGroup, registerChild } from "./spawn-kill.ts";
+import { buildResumedChildEnv } from "./spawn-child-env.ts";
+import {
+  groupSpawnOpts,
+  killProcessTree,
+  leadsProcessGroup,
+  reapProcessGroup,
+  registerChild,
+} from "./spawn-kill.ts";
 import { withOperatorConfigGuard } from "./spawn-operator-config.ts";
 import { attachStdinErrorGuard } from "./stdin-guard.ts";
 import { trace, traceWarn } from "./trace.ts";
@@ -253,6 +257,7 @@ export async function spawnDeveloperContinuationChild(
   const choice = resolveModel(args.role);
   return withOperatorConfigGuard(args.role, async () => {
     let promptDir: string | undefined;
+    let reap: (() => Promise<boolean>) | undefined;
     try {
       const written = await writeRolePromptFileFor();
       promptDir = written.dir;
@@ -265,12 +270,22 @@ export async function spawnDeveloperContinuationChild(
           ...(choice.provider === undefined ? {} : { provider: choice.provider }),
         }),
       );
-      return await runContinuationChild(invocation.command, invocation.args, args, deps);
+      return await runContinuationChild(
+        invocation.command,
+        invocation.args,
+        args,
+        written.dir,
+        deps,
+        (reapFn) => {
+          reap = reapFn;
+        },
+      );
     } catch (err) {
       const reason = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
       trace(`${CONTINUATION_SOURCE_TAG}: child could not be prepared (${reason})`);
       return { ok: false, reason: "spawn-failed" };
     } finally {
+      if (reap !== undefined) await reap().catch(() => undefined);
       if (promptDir !== undefined) {
         const fs = await import("node:fs/promises");
         await fs.rm(promptDir, { recursive: true, force: true }).catch(() => undefined);
@@ -290,9 +305,14 @@ async function runContinuationChild(
     prompt: string;
     workCycleTrust?: boolean;
   },
+  childTmp: string,
   deps: { spawn?: typeof spawn },
+  onReap: (reap: () => Promise<boolean>) => void,
 ): Promise<ContinuationOutcome> {
-  const childEnv = forgeReadChildEnv(process.env, args.role);
+  // The prompt directory is the continuation's private per-child root. Use
+  // the same resumed-child env builder as a normal dispatch, then add only
+  // the continuation's fence, bound and permission stamp below.
+  const childEnv = buildResumedChildEnv(args.role, childTmp);
 
   // The fence the first child ran behind, re-applied: the env names the root, the repo and the
   // scratch the child-guards companion judges every write against.
@@ -307,10 +327,6 @@ async function runContinuationChild(
   // because the host-input inventory scans `src/` for every literal `PI_ENSEMBLE_*` it can read and
   // a name the parent WRITES to a child is not one of the inputs the host may set.
   childEnv[BOUND_MS_ENV] = String(args.boundMs);
-  // The role stamp, asked through the same helper the spawn path uses — verbatim, and gated on the
-  // same switch. An empty role would leave the key absent, which the child-side guards read as "no
-  // role judged anything" rather than as some default role.
-  stampChildRole(childEnv, args.role);
   // The run's permission stamp, applied the way `applyChildPermissionEnv` applies it to a
   // `spawnSpecialist` child. A headless lean run's fixer is trusted through the /work-cycle stamp
   // (`isParentInTrustMode()` is false with no UI and the strict opt-in set), and this child resumes
@@ -323,13 +339,6 @@ async function runContinuationChild(
     childEnv.PI_ENSEMBLE_TRUST_MODE = "1";
     Reflect.deleteProperty(childEnv, "PI_ENSEMBLE_PERM_SOCKET");
   }
-  scrubGitLocation(childEnv);
-  // Same non-interactive git pins the spawn path stacks — a continuation child that reached a
-  // credential prompt or an editor would wait for a TTY it does not have.
-  childEnv.GIT_EDITOR = "true";
-  childEnv.GIT_SEQUENCE_EDITOR = "true";
-  childEnv.GIT_TERMINAL_PROMPT = "0";
-  childEnv.GIT_PAGER = "cat";
   const startedAt = Date.now();
   // The same group decision the fixer's dispatch made (`processGroup: true` at the review seam),
   // through the one predicate and the one spawn-options helper `spawnSpecialist` uses.
@@ -351,6 +360,7 @@ async function runContinuationChild(
   if (leadsGroup && child.pid !== undefined && typeof child.once === "function") {
     registerChild(child, true);
   }
+  onReap(() => reapProcessGroup(child));
   attachStdinErrorGuard(child.stdin, CONTINUATION_SOURCE_TAG);
   // ONE prompt, stdin held open, and the close done by the first `agent_end`. The
   // bound below stays the backstop — this kills nothing, so a hung child that never
@@ -390,7 +400,7 @@ async function runContinuationChild(
         );
       });
     },
-    childEnv.PI_ENSEMBLE_CHILD_TMP,
+    childTmp,
   );
   if (run.refusalLoopEvidence !== undefined) {
     trace(

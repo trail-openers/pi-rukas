@@ -38,7 +38,10 @@ export async function runOneShotChildWithRefusalLoop(
   });
   try {
     const run = await runOneShotChild(child, prompt, settle);
-    const evidence = monitor.killed() ? monitor.evidence() : undefined;
+    // The child may have written its final refusal and exited before the
+    // monitor's first interval. Drain once more so that evidence is not lost.
+    monitor.pollFinal();
+    const evidence = monitor.evidence();
     return {
       ...run,
       ...(evidence === undefined ? {} : { refusalLoopEvidence: evidence }),

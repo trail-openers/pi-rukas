@@ -46,7 +46,11 @@ import { enableChildCodemode } from "./child-codemode.ts";
 import { enableChildForgeRead, registerChildForgeReadTool } from "./child-forge-read-activation.ts";
 import { SRC_DIR } from "./extension-dir.ts";
 import { registerProviderEnvOverrides } from "./provider-env.ts";
-import { recordGuardRefusal, wrapGuardRefusals } from "./refusal-loop-guard.ts";
+import {
+  captureGuardRefusalEvent,
+  recordGuardRefusal,
+  wrapGuardRefusals,
+} from "./refusal-loop-guard.ts";
 import { registerModeIndependentGuards } from "./subagent-guard-guards.ts";
 import { trace } from "./trace.ts";
 import { registerDeletionGuard } from "./write-fence-deletion.ts";
@@ -208,6 +212,7 @@ export function failClosedPi(pi: ExtensionAPI): ExtensionAPI {
       if (event === "tool_call" && typeof handler === "function") {
         const original = handler as (e: unknown, c: unknown) => unknown;
         const wrappedHandler = async (e: unknown, c: unknown) => {
+          captureGuardRefusalEvent(pi, e);
           try {
             const result = await original(e, c);
             recordGuardRefusal(pi, e, result);

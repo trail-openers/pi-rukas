@@ -5,10 +5,17 @@ import { createRefusalLoopDetector, refusalLoopEnabled } from "./refusal-loop-de
 import { appendRefusalLoopEntry, refusalLoopLogPaths } from "./refusal-loop-log.ts";
 import { traceWarn } from "./trace.ts";
 
+interface RefusalEventSnapshot {
+  toolName: unknown;
+  input: unknown;
+  toolCallId: unknown;
+}
+
 interface RefusalState {
   detector: ReturnType<typeof createRefusalLoopDetector>;
   logPaths: string[];
   refusedEvents: WeakMap<object, string>;
+  originalEvents: WeakMap<object, RefusalEventSnapshot>;
 }
 
 const states = new WeakMap<object, RefusalState>();
@@ -24,9 +31,38 @@ function stateFor(pi: ExtensionAPI): RefusalState {
     detector: createRefusalLoopDetector(),
     logPaths: refusalLoopLogPaths(process.env.PI_ENSEMBLE_CHILD_TMP, process.pid),
     refusedEvents: new WeakMap<object, string>(),
+    originalEvents: new WeakMap<object, RefusalEventSnapshot>(),
   };
   states.set(key, state);
   return state;
+}
+
+function snapshotInput(input: unknown): unknown {
+  try {
+    // Guards may mutate event.input in place (the bash timeout guard does).
+    // Clone before the first hook so fingerprinting sees the model's arguments.
+    return structuredClone(input);
+  } catch {
+    return input;
+  }
+}
+
+/** Capture the original call before any guard handler can rewrite its input. */
+export function captureGuardRefusalEvent(pi: ExtensionAPI, event: unknown): void {
+  try {
+    if (typeof event !== "object" || event === null) return;
+    const state = stateFor(pi);
+    const key = event as object;
+    if (state.originalEvents.has(key)) return;
+    const call = event as { toolName?: unknown; input?: unknown; toolCallId?: unknown };
+    state.originalEvents.set(key, {
+      toolName: call.toolName,
+      input: snapshotInput(call.input),
+      toolCallId: call.toolCallId,
+    });
+  } catch {
+    // Observation must never change a guard's verdict.
+  }
 }
 
 /** Record a returned guard block. Non-block results are allowed calls/errors. */
@@ -35,12 +71,14 @@ export function recordGuardRefusal(pi: ExtensionAPI, event: unknown, result: unk
   if ((result as { block?: unknown }).block !== true) return;
   if (typeof event !== "object" || event === null) return;
   try {
-    const call = event as { toolName?: unknown; input?: unknown; toolCallId?: unknown };
-    if (typeof call.toolName !== "string") return;
     const state = stateFor(pi);
     if (state.logPaths.length === 0) {
       state.logPaths = refusalLoopLogPaths(process.env.PI_ENSEMBLE_CHILD_TMP, process.pid);
     }
+    const snapshot = state.originalEvents.get(event);
+    const call =
+      snapshot ?? (event as { toolName?: unknown; input?: unknown; toolCallId?: unknown });
+    if (typeof call.toolName !== "string") return;
     // Pi reuses one event object while its guard hooks run. Count that call
     // once. The ID is only a lease value: fixtures and resumed sessions can
     // reuse it for a later physical call, so it must not suppress that call.
@@ -84,6 +122,7 @@ export function wrapGuardRefusals(pi: ExtensionAPI): ExtensionAPI {
     if (event === "tool_call" && typeof handler === "function") {
       const original = handler as (event: unknown, context: unknown) => unknown;
       const wrapped = async (event: unknown, context: unknown): Promise<unknown> => {
+        captureGuardRefusalEvent(pi, event);
         const result = await original(event, context);
         recordGuardRefusal(pi, event, result);
         return result;
