@@ -8,10 +8,14 @@
  * lock is released after the record removal, before the replacement run starts;
  * the engine then takes its own lock for the run.
  */
+import { lstatSync } from "node:fs";
+import path from "node:path";
 import type { Forge } from "../forge.ts";
-import { forgeFor } from "../lean/io.ts";
+import { startsFresh } from "../lean-refused-tree.ts";
+import { fetchIssueBody, forgeFor } from "../lean/io.ts";
 import { LeanLockError, acquireLock, lockHolder } from "../lean/lock.ts";
 import { restartRefusalFor } from "../lean/restart.ts";
+import { specifyWorktreePath } from "../lean/specify-tree.ts";
 import { LeanStateError, isTerminal, leanLockFile, loadRun, removeRun } from "../lean/state.ts";
 import { oneLine } from "../lean/text-fence.ts";
 import { trace } from "../trace.ts";
@@ -69,6 +73,16 @@ function failedLabel(err: unknown): RestartLabelResult {
   return { labelCleared: false, labelClearedReason: reason };
 }
 
+/** True unless the path is definitely absent; an unreadable path stays fail-closed. */
+function pathPresent(file: string): boolean {
+  try {
+    lstatSync(file);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code !== "ENOENT";
+  }
+}
+
 /** Take the restart lock and discard the old record, or refuse before touching it. */
 export async function prepareLeanRestart(
   repoRoot: string,
@@ -88,12 +102,22 @@ export async function prepareLeanRestart(
       try {
         return loadRun(repoRoot, issue);
       } catch (err) {
-        if (err instanceof LeanStateError) return undefined;
+        if (err instanceof LeanStateError && err.kind === "invalid") return undefined;
         throw err;
       }
     })();
-    if (found !== undefined && !isTerminal(found.state))
-      throw restartRefusalFor(issue, found.state);
+    if (found !== undefined) {
+      if (!isTerminal(found.state)) throw restartRefusalFor(issue, found.state);
+      // Preserve the record until the same refused-tree check the engine would
+      // run has had its chance to protect uncommitted or unpushed work. A
+      // non-git scratch root with no leftover path has nothing for that check
+      // to protect; any metadata or path uncertainty still enters it fail-closed.
+      if (
+        pathPresent(path.join(repoRoot, ".git")) ||
+        pathPresent(specifyWorktreePath(repoRoot, issue))
+      )
+        await startsFresh(repoRoot, found, () => fetchIssueBody(repoRoot, issue));
+    }
     const label = await clearRestartAttention(repoRoot, issue, forge);
     removeRun(repoRoot, issue);
     // The lock unlink is deliberately last: no state or lock is removed before

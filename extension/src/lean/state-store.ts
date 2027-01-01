@@ -48,7 +48,7 @@ export function loadRun(repoRoot: string, issue: number): LeanRun | undefined {
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
     if (code === "ENOENT" || code === "ENOTDIR") return undefined;
-    throw new LeanStateError(`cannot read ${file}: ${(err as Error).message}`);
+    throw new LeanStateError(`cannot read ${file}: ${(err as Error).message}`, "read");
   }
   let obj: unknown;
   try {

@@ -10,7 +10,7 @@ import { USAGE, runWorkLeanVerb } from "../src/headless/work-lean.ts";
 import type { VerbContext } from "../src/headless/verb.ts";
 import { runLean } from "../src/lean/engine.ts";
 import { acquireLock } from "../src/lean/lock.ts";
-import { EXIT_CODES } from "../src/lean/machine.ts";
+import { EXIT_CODES, OUTCOME_KINDS } from "../src/lean/machine.ts";
 import {
   TERMINAL_STATES,
   type LeanState,
@@ -326,6 +326,24 @@ for (const [name, st, code, steps] of [
       JSON.stringify([...TERMINAL_STATES].sort()) ===
         JSON.stringify(["handed-back", "landed", "not-ready"].sort()),
     "LeanState terminal values and EXIT_CODES keys retain their literal sets",
+  );
+  const allStates = [...Object.keys(OUTCOME_KINDS), ...TERMINAL_STATES].sort();
+  const expectedStates = [
+    "ready",
+    "direct",
+    "publish",
+    "review",
+    "ci",
+    "land",
+    "handback",
+    "decline",
+    "not-ready",
+    "landed",
+    "handed-back",
+  ].sort();
+  assert(
+    JSON.stringify(allStates) === JSON.stringify(expectedStates),
+    "the complete LeanState set retains its literal values",
   );
   const caps = buildCapabilities();
   assert(

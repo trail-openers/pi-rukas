@@ -184,6 +184,12 @@ export const INITIAL_COUNTERS: RunCounters = {
 
 export class LeanStateError extends Error {
   override readonly name = "LeanStateError";
+  constructor(
+    message: string,
+    readonly kind: "read" | "invalid" = "invalid",
+  ) {
+    super(message);
+  }
 }
 
 export function stepKey(issue: number, state: LeanState, n: number): string {
