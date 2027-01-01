@@ -71,7 +71,22 @@ export function assertChildScratchLocation(
       if (parent === current) return false;
     }
   };
-  const roots = [cwd, ...protectedRoots, process.cwd(), homeDir(), os.homedir()];
+  const harnessCwd = process.cwd();
+  const harnessCwdIsVolumeRoot = path.parse(harnessCwd).root === harnessCwd;
+  // A filesystem root is not a checkout or an operator directory. In
+  // particular, a harness started from `/` must not make every possible temp
+  // directory overlap a protected tree. Keep an explicit child cwd protected,
+  // but ignore the harness cwd when it supplied that root through the fallback
+  // session repo root as well.
+  const roots = [
+    cwd,
+    ...protectedRoots.filter(
+      (root) => root === undefined || !harnessCwdIsVolumeRoot || root !== harnessCwd,
+    ),
+    ...(harnessCwdIsVolumeRoot ? [] : [harnessCwd]),
+    homeDir(),
+    os.homedir(),
+  ];
   // Developer children already have a write fence. Their extra location check
   // protects real checkouts and homes without treating every caller-supplied
   // directory as a protected tree.
@@ -79,7 +94,10 @@ export function assertChildScratchLocation(
     ? roots.filter(
         (root) =>
           root !== undefined &&
-          (root === process.cwd() || root === homeDir() || root === os.homedir() || inClone(root)),
+          ((!harnessCwdIsVolumeRoot && root === harnessCwd) ||
+            root === homeDir() ||
+            root === os.homedir() ||
+            inClone(root)),
       )
     : roots;
   const overlaps = (other: string | undefined): boolean => {
