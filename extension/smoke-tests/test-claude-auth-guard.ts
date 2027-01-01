@@ -1,7 +1,8 @@
 #!/usr/bin/env bun
 /** The child-only Claude Code authentication guard (#2061). */
 
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { claudeAuthVerdictOf, isClaudeAuthCommand } from "../src/bash-claude-auth.ts";
@@ -9,6 +10,7 @@ import childGuards from "../src/child-guards.ts";
 import { CLAUDE_AUTH_REASON, registerClaudeAuthGuard } from "../src/claude-auth-guard.ts";
 import { HEADLESS_INPUTS } from "../src/headless/inputs.ts";
 import { registerSubagentGuard } from "../src/permission-subagent-guard.ts";
+import { readRefusalLoopEntries, refusalLoopLogPath } from "../src/refusal-loop-log.ts";
 import { ROLE_NAMES } from "../src/roles.ts";
 import { withEnv } from "./lib/env-scope.ts";
 import { assert, exit } from "./merge-guard-helpers.ts";
@@ -86,6 +88,29 @@ const refused: Array<[string, string]> = [
   ["quoted words", `claude "auth" "logout"`],
   ["auth option terminator", "claude auth -- logout --help"],
   ["global options", "claude --name auth --verbose auth logout"],
+  ["global variadic option", "claude --disallowed-tools foo -- auth logout"],
+  ["global variadic directories", "claude --add-dir /tmp /var -- auth logout"],
+  ["time option", "time -p claude auth logout"],
+  ["time quoted payload", "time -p 'claude auth logout'"],
+  ["external time", "/usr/bin/time -f %E claude auth logout"],
+  ["sudo timeout", "sudo -T 5 claude auth logout"],
+  ["xargs replacement", "printf 'x\\n' | xargs -I q claude auth logout"],
+  ["xargs optional replacement", "xargs -i 'claude auth logout'"],
+  ["xargs plain optional replacement", "xargs -i q claude auth logout"],
+  ["parallel short jobs", "parallel -j2 claude auth logout"],
+  ["parallel long jobs", "parallel --jobs 2 claude auth login"],
+  ["parallel boolean option", "parallel --will-cite claude auth logout"],
+  ["parallel terminator", "parallel -- 'claude auth logout'"],
+  ["parallel quote option", "parallel -q 'claude auth logout'"],
+  ["parallel payload and argument", "parallel 'claude auth logout' extra"],
+  ["parallel here string", "parallel -j2 claude auth logout <<< x"],
+  ["parallel joblog", "parallel --joblog out claude auth logout"],
+  ["parallel workdir", "parallel --workdir . claude auth login"],
+  ["parallel unknown option", "parallel --unknown-value claude auth logout"],
+  ["watch interval", "watch --interval 5 'claude auth logout'"],
+  ["nested shell stdin", "printf 'claude auth logout\\n' | bash -c sh"],
+  ["nested source stdin", "printf 'claude auth logout\\n' | bash -c 'source /dev/stdin'"],
+  ["nested shell file stdin", "bash -c sh < input"],
   ["case substitution", "echo $(case x in x) claude auth logout;; esac)"],
   ["nested backticks", "echo `echo \\`claude auth logout\\``"],
   ["piped shell", "echo 'claude auth logout' | bash"],
@@ -123,6 +148,22 @@ const allowed: Array<[string, string]> = [
   ["find echo", "find . -exec echo {} \\;"],
   ["watch status", "watch -n 5 'claude auth status'"],
   ["global options status", "claude --name auth --verbose auth status"],
+  ["global variadic status", "claude --disallowed-tools foo -- auth status"],
+  ["global variadic directories status", "claude --add-dir /tmp /var -- auth status"],
+  ["global variadic consumes auth as a value", "claude --disallowed-tools foo auth logout"],
+  ["time status", "time -p claude auth status"],
+  ["time prose", "time echo 'claude auth logout'"],
+  ["sudo timeout prose", "sudo -T 5 echo 'claude auth logout'"],
+  ["xargs replacement prose", "xargs -I q echo 'claude auth logout'"],
+  ["xargs optional replacement prose", "xargs -i q echo 'claude auth logout'"],
+  ["parallel status", "parallel -j2 claude auth status"],
+  ["parallel prose", "parallel echo 'claude auth logout'"],
+  ["parallel boolean option prose", "parallel --will-cite echo 'claude auth logout'"],
+  ["watch interval status", "watch --interval 5 'claude auth status'"],
+  ["nested shell prose", "printf 'echo nested-shell-executed\\n' | bash -c sh"],
+  ["nested shell does not read stdin", "printf 'claude auth logout\\n' | bash -c 'echo sh'"],
+  ["nested source file", "printf 'claude auth logout\\n' | bash -c 'source file'"],
+  ["shell body stdin data", "bash -c 'echo hi' </dev/null"],
   ["literal escaped backticks in dollar substitution", "echo $(echo \\`claude auth logout\\`)"],
   ["brace placeholder pipeline", "echo '{}' | bash"],
   ["xargs shell prose", "printf 'claude auth logout\\n' | xargs -I{} sh -c 'echo {}'"],
@@ -283,6 +324,43 @@ await withEnv(ENV, async () => {
     "the trace never echoes command text",
   );
 });
+
+// The refusal-loop channel keeps its count without publishing the command or
+// any secret in it. The fixed label is the only command evidence stored.
+await withEnv(
+  {
+    ...ENV,
+    PI_ENSEMBLE_ROLE: "ops",
+    PI_ENSEMBLE_CHILD_TMP: mkdtempSync(path.join(os.tmpdir(), "claude-auth-refusal-")),
+    PI_ENSEMBLE_REFUSAL_LOOP_TMP: undefined,
+    PI_ENSEMBLE_DISPATCH_CAPS: undefined,
+    PI_ENSEMBLE_LOOP_DETECTOR: undefined,
+    PI_ENSEMBLE_REFUSAL_LOOP: undefined,
+  },
+  async () => {
+    const childTmp = process.env.PI_ENSEMBLE_CHILD_TMP!;
+    const log = refusalLoopLogPath(childTmp, process.pid)!;
+    try {
+      const fake = makeFakePi();
+      childGuards(fake as unknown as ExtensionAPI);
+      const result = await dispatch(fake, "bash", "claude auth logout --token s3cr3t");
+      assert((result as Refusal | undefined)?.block === true, "the auth refusal is returned");
+      const entries = readRefusalLoopEntries(log);
+      assert(entries.length === 1, "the auth refusal is counted once");
+      assert(
+        entries[0]?.command === "Claude Code authentication change",
+        "the refusal-loop entry uses a fixed label",
+      );
+      const stored = readFileSync(log, "utf8");
+      assert(
+        !stored.includes("s3cr3t") && !stored.includes("claude auth logout"),
+        "the refusal-loop log never stores command text",
+      );
+    } finally {
+      rmSync(childTmp, { recursive: true, force: true });
+    }
+  },
+);
 
 // Inventory, documentation and the single shared registration site.
 {

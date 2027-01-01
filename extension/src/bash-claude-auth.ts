@@ -18,16 +18,15 @@ import {
   pipelineVerdict,
   xargsShellInputVerdict,
 } from "./bash-claude-auth-input.ts";
+import { parallelCommand, stripAuthPrefix } from "./bash-claude-auth-wrappers.ts";
 
 export type { ClaudeAuthVerdict } from "./bash-claude-auth-args.ts";
-import { unwrap } from "./bash-destructive-write.ts";
 import { type Tok, type Word, lex } from "./write-fence-bash-lex.ts";
-import { commandName, isWrapper, stripPrefix } from "./write-fence-bash-split.ts";
+import { commandName, isWrapper } from "./write-fence-bash-split.ts";
 
 const MAX_DEPTH = 4;
 const SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh"]);
 const FIND_EXEC = new Set(["-exec", "-execdir", "-ok", "-okdir"]);
-const EXTRA_WRAPPERS = new Set(["time", "parallel", "su", "runuser", "coproc"]);
 
 const quoteWord = (word: string): string => `'${word.replace(/'/g, `'\\''`)}'`;
 
@@ -163,6 +162,42 @@ function shellBodyVerdict(words: readonly Word[], depth: number): ClaudeAuthVerd
   return claudeAuthVerdictOf(body.text, depth + 1);
 }
 
+/** The literal program word supplied to a shell `-c` option. */
+function shellBodyText(words: readonly Word[], option: number): string | undefined {
+  const optionWord = words[option];
+  if (optionWord === undefined) return undefined;
+  const attached = optionWord.text.startsWith("--command=")
+    ? optionWord.text.slice("--command=".length)
+    : optionWord.text.startsWith("--session-command=")
+      ? optionWord.text.slice("--session-command=".length)
+      : (/^-([a-zA-Z]*?)c(.*)$/.exec(optionWord.text)?.[2] ?? "");
+  if (attached !== "") return attached;
+  const bodyIndex = words[option + 1]?.text === "--" ? option + 2 : option + 1;
+  return words[bodyIndex]?.text;
+}
+
+/** Whether a shell body reads commands from its standard input. */
+function commandBodyReadsStdin(body: string, depth: number): boolean {
+  if (depth > MAX_DEPTH) return true;
+  const parsed = lex(body);
+  if (parsed === undefined) return true;
+  return commandWords(parsed.toks, parsed.bodies).some((command) => {
+    const words = stripAuthPrefix(command.words).words;
+    const head = commandName(words[0]?.text ?? "");
+    if (!SHELLS.has(head) && head !== "source" && head !== ".") return false;
+    const option = shellCommandOption(words);
+    if (option >= 0) {
+      const nested = shellBodyText(words, option);
+      return nested !== undefined && commandBodyReadsStdin(nested, depth + 1);
+    }
+    if (head === "source" || head === ".") {
+      return words.slice(1).some((word) => ["/dev/stdin", "/dev/fd/0", "-"].includes(word.text));
+    }
+    if (words.some((word) => word.text === "-s")) return true;
+    return words.slice(1).every((word) => word.text.startsWith("-"));
+  });
+}
+
 /** Judge a coprocess command, trying both the direct and optional-NAME forms. */
 function coprocVerdict(words: readonly Word[], depth: number): ClaudeAuthVerdict | undefined {
   const rest = words.slice(1);
@@ -191,11 +226,13 @@ function nestedVerdict(words: readonly Word[], depth: number): ClaudeAuthVerdict
   }
   if (head === "coproc") return coprocVerdict(words, depth);
   if (head === "parallel") {
-    const rest = words.slice(1);
-    if (rest.length === 1 && rest[0] !== undefined && /\s/.test(rest[0].text)) {
-      return claudeAuthVerdictOf(rest[0].text, depth + 1);
-    }
-    return undefined;
+    const parsed = parallelCommand(words);
+    if (parsed.unresolved) return unresolved();
+    const first = parsed.words[0];
+    if (first === undefined) return undefined;
+    if (isDynamic(first)) return unresolved();
+    if (/\s/.test(first.text)) return claudeAuthVerdictOf(first.text, depth + 1);
+    return argvVerdict(parsed.words, depth + 1);
   }
   if (head === "eval") {
     const args = words.slice(1);
@@ -269,33 +306,40 @@ function argvVerdict(
     }
     return undefined;
   }
-  const raw = words.map((word) => word.text);
-  const unwrapped = unwrap(raw).argv;
-  const lastUnwrapped = unwrapped.at(-1);
-  // watch executes one quoted word as a shell command. Other wrappers pass
-  // their arguments to the named program; re-parsing those arguments here
-  // would turn prose such as `env echo "claude auth logout"` into a refusal.
-  // parallel's single-payload form is handled by nestedVerdict below.
-  if (
-    commandName(words[0]?.text ?? "") === "watch" &&
-    unwrapped.length === 1 &&
-    lastUnwrapped !== undefined &&
-    /\s/.test(lastUnwrapped)
-  ) {
-    return claudeAuthVerdictOf(lastUnwrapped, depth + 1);
+  if (commandName(words[0]?.text ?? "") === "xargs") {
+    // A spaced replacement can be read as either the option value or the
+    // command. Judge both readings; a plain word must not hide the command.
+    for (let i = 1; i < words.length; i++) {
+      if (words[i]?.text !== "-i" && words[i]?.text !== "-I") continue;
+      for (const start of [i + 1, i + 2]) {
+        const candidate = words.slice(start);
+        const single = candidate[0];
+        if (candidate.length === 1 && single !== undefined && /\s/.test(single.text)) {
+          const verdict = claudeAuthVerdictOf(single.text, depth + 1);
+          if (verdict !== undefined) return verdict;
+        }
+        const verdict = argvVerdict(candidate, depth + 1);
+        if (verdict !== undefined) return verdict;
+      }
+    }
   }
-  const stripped = stripPrefix([...words]).words;
+  const prefix = stripAuthPrefix(words);
+  const stripped = prefix.words;
   if (stripped.length === 0) return words.some(isDynamic) ? unresolved() : undefined;
+  // watch and time can execute one quoted word as a shell program. Other
+  // wrappers pass their arguments to the named program; re-parsing those
+  // arguments would turn prose such as `env echo "claude auth logout"` into a refusal.
+  if (
+    prefix.payload &&
+    stripped.length === 1 &&
+    stripped[0] !== undefined &&
+    /\s/.test(stripped[0].text)
+  ) {
+    return claudeAuthVerdictOf(stripped[0].text, depth + 1);
+  }
   const nested = nestedVerdict(stripped, depth);
   if (nested !== undefined) return nested;
-  const verdict = invocationVerdict(stripped);
-  if (verdict !== undefined) return verdict;
-  // parallel takes its command as the next word. Judge only that position;
-  // later words can be arguments to echo, grep, gh, or other prose.
-  if (commandName(words[0]?.text ?? "") === "parallel") {
-    return invocationVerdict(words.slice(1)) ?? undefined;
-  }
-  return undefined;
+  return invocationVerdict(stripped);
 }
 
 /** Whether wrapper stripping leaves a shell interpreter or source builtin. */
@@ -308,7 +352,7 @@ function isShellConsumer(words: readonly Word[]): boolean {
   ) {
     return true;
   }
-  const head = stripPrefix([...words]).words[0];
+  const head = stripAuthPrefix(words).words[0];
   if (head === undefined || isDynamic(head)) return false;
   const name = commandName(head.text);
   return SHELLS.has(name) || name === "source" || name === ".";
@@ -328,10 +372,28 @@ function shellInputVerdict(
   depth: number,
 ): ClaudeAuthVerdict | undefined {
   if (!isShellConsumer(command.words)) return undefined;
-  const stripped = stripPrefix([...command.words]).words;
+  const stripped = stripAuthPrefix(command.words).words;
   const option = shellCommandOption(stripped);
   if (option >= 0) {
-    return xargsShellInputVerdict(command, producer, stripped, option, depth, inputDeps);
+    if (commandName(command.words[0]?.text ?? "") === "xargs") {
+      return xargsShellInputVerdict(command, producer, stripped, option, depth, inputDeps);
+    }
+    const body = shellBodyText(stripped, option);
+    if (body === undefined || !commandBodyReadsStdin(body, depth + 1)) return undefined;
+    for (const input of command.heredocs) {
+      const verdict = claudeAuthVerdictOf(input, depth + 1);
+      if (verdict !== undefined) return verdict;
+    }
+    for (const operand of command.hereStrings) {
+      if (isDynamic(operand)) return unresolved();
+      const verdict = claudeAuthVerdictOf(operand.text, depth + 1);
+      if (verdict !== undefined) return verdict;
+    }
+    if (command.piped && isDirectShellConsumer(command.words)) {
+      return producer === undefined ? unresolved() : pipelineVerdict(producer, depth, inputDeps);
+    }
+    if (command.inputRedirect) return unresolved();
+    return undefined;
   }
   for (const body of command.heredocs) {
     const verdict = claudeAuthVerdictOf(body, depth + 1);

@@ -1,12 +1,12 @@
 /** Pipeline and xargs stdin readers for the Claude auth predicate. */
 
 import type { ClaudeAuthVerdict } from "./bash-claude-auth-args.ts";
+import { stripAuthPrefix } from "./bash-claude-auth-wrappers.ts";
 import type { Word } from "./write-fence-bash-lex.ts";
 import {
   attachedPlaceholder,
   commandName,
   isReplaceOption,
-  stripPrefix,
   xargsPlaceholders,
 } from "./write-fence-bash-split.ts";
 
@@ -23,7 +23,7 @@ export interface InputDeps {
 }
 
 function producerWords(producer: InputCommand): { head: string; args: Word[] } {
-  const words = stripPrefix([...producer.words]).words;
+  const words = stripAuthPrefix(producer.words).words;
   return {
     head: commandName(words[0]?.text ?? ""),
     args: words.slice(1).filter((word) => word.text !== "--" && !word.text.startsWith("-")),
