@@ -152,6 +152,8 @@ export type ReadBack = {
 export type StoredTextRow = {
   body: string;
   id?: string | number;
+  /** Canonical row URL; GitHub GraphQL ids are not always numeric. */
+  url?: string;
 };
 
 export type StoredTextInput = string | StoredTextRow;
@@ -165,11 +167,11 @@ export type StoredTextResult = StoredTextInput | StoredTextInput[];
  * forge would not answer is the forge saying NOTHING, never a failed write. Three
  * outcomes, never a fourth:
  *
- *   - the post's own row equals what was sent after line-ending/trailing-newline
- *     normalisation, or equals the sent text after GitHub's ASCII control removal:
- *     `ok`. A foreign comment posted while the confirmation ran cannot turn a good
- *     post into a failed one, but neither can it confirm a different post. A
- *     multi-row page without the post's row identity is unconfirmed.
+ *   - a row equals what was sent after line-ending/trailing-newline normalisation,
+ *     or equals the sent text after GitHub's ASCII control removal: `ok`. An exact
+ *     row anywhere confirms the write when the post's own row cannot be identified.
+ *     When it can be identified, that row decides instead: a foreign matching row
+ *     cannot confirm a different post, and the post's stored path remains a failure.
  *   - the stored text is itself a path token: a failed write naming it, because
  *     that is precisely the original defect and a success line would be the lie
  *     this module exists to stop.
@@ -205,6 +207,7 @@ export async function readBackStoredText(
   const want = normaliseLineEndings(sent);
   const rows = (Array.isArray(stored) ? stored : [stored]).map((row) => ({
     id: typeof row === "string" ? undefined : row.id,
+    url: typeof row === "string" ? undefined : row.url,
     body: normaliseLineEndings(typeof row === "string" ? row : row.body),
   }));
   // A page with no text rows is the read saying nothing — not a disagreement with
@@ -213,12 +216,6 @@ export async function readBackStoredText(
     return {
       ok: undefined,
       reason: `forge ${writer}: stored text not confirmed — the read-back answered no text`,
-    };
-  }
-  if (rows.length > 1 && ownRowId === undefined) {
-    return {
-      ok: undefined,
-      reason: `forge ${writer}: stored text not confirmed — the read-back returned multiple rows without the post's row identity`,
     };
   }
   // GitHub control removal is one-directional: it can explain bytes GitHub dropped
@@ -233,13 +230,14 @@ export async function readBackStoredText(
   const ownRow =
     ownRowId === undefined
       ? undefined
-      : rows.find((row) => row.id !== undefined && String(row.id) === String(ownRowId));
-  if (ownRowId !== undefined && ownRow === undefined) {
-    return {
-      ok: undefined,
-      reason: `forge ${writer}: stored text not confirmed — the post's own row was not found in the read-back`,
-    };
-  }
+      : rows.find((row) => {
+          if (row.id !== undefined && String(row.id) === String(ownRowId)) return true;
+          const urlId =
+            row.url === undefined
+              ? undefined
+              : /#(?:issuecomment-|note_)(\d+)(?:\s|$)/.exec(row.url)?.[1];
+          return urlId === String(ownRowId);
+        });
   const ownMatches = ownRow !== undefined && matches(ownRow);
   const ownPath =
     ownRow !== undefined &&

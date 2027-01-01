@@ -168,11 +168,21 @@ function commentRows(forge: ForgeType, stdout: string): StoredTextRow[] | undefi
       forge === "gitlab" && typeof r === "object" && r !== null
         ? safeGlCommentBody(r as Record<string, unknown>)
         : storedField(r, "body");
-    const id = typeof r === "object" && r !== null ? (r as Record<string, unknown>).id : undefined;
+    const raw = typeof r === "object" && r !== null ? (r as Record<string, unknown>) : undefined;
+    const id = raw?.id;
+    const url =
+      typeof raw?.url === "string"
+        ? raw.url
+        : typeof raw?.html_url === "string"
+          ? raw.html_url
+          : typeof raw?.web_url === "string"
+            ? raw.web_url
+            : undefined;
     if (typeof body === "string") {
       bodies.push({
         body,
         ...(typeof id === "string" || typeof id === "number" ? { id } : {}),
+        ...(url === undefined ? {} : { url }),
       });
     }
   }
