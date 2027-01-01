@@ -76,7 +76,8 @@ export async function fullTierExcuse(opts: {
     },
     exec: deps.exec,
   });
-  if (probe.status === "unusable") throw new VerifyInfraError(probe.reason);
+  if (probe.status === "unusable" && probe.infrastructure === true)
+    throw new VerifyInfraError(probe.reason);
   const excuse = baselineExcuse({
     tierName: CI_FULL_TIER,
     cmd: full,

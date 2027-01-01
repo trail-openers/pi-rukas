@@ -41,7 +41,12 @@ export type BaseProbe =
   | { status: "red" }
   | { status: "unknown"; reason: string }
   /** The probe could not run at all: checkout or project provisioning refused. */
-  | { status: "unusable"; reason: string };
+  | {
+      status: "unusable";
+      reason: string;
+      /** A hook refusal is infrastructure; a caller-command refusal is not. */
+      infrastructure?: true;
+    };
 
 /**
  * The exit code a tier run ended with, or `undefined` when it exited 0 — the one place this step decides
@@ -207,6 +212,7 @@ export async function probeTierAtBase(opts: {
         return {
           status: "unusable",
           reason: `the baseline probe has no time left to run ${WORKTREE_SETUP_HOOK}`,
+          infrastructure: true,
         };
       const provisioned = await runHookProvisioning(exec, repoRoot, abs, hook, hookTimeoutMs).catch(
         (err: unknown) =>
@@ -221,6 +227,7 @@ export async function probeTierAtBase(opts: {
         return {
           status: "unusable",
           reason: provisioned.problem ?? `${WORKTREE_SETUP_HOOK} failed`,
+          infrastructure: true,
         };
       // The hook runner's source-side problem is not a verdict on a hook that installs from
       // scratch. Ask the BASE COMMIT what dependencies this checkout actually received.

@@ -23,7 +23,7 @@ import { commandLeg } from "./lean-direct-command.ts";
  * There is no frozen leg and no frozen-integrity leg: with no frozen map both are vacuous, and the
  * ordinary step's refusal is replaced by this module's answer. A base probe that cannot be
  * provisioned throws `VerifyInfraError`, so the caller hands back instead of disclosing an unknown
- * verdict. Every other refusal the hardened gates produce — a roster that could not be built or read,
+ * verdict. Caller-command and other unjudged probe refusals stay unknown; every other refusal the hardened gates produce — a roster that could not be built or read,
  * a roster that came back red, an unobserved base, a tier that could not start or overflowed its
  * bound, an unreadable command leg, a roster in which no test passed at head — is recorded with its
  * named reason and the verdict becomes `unknown`. A verdict of `unknown` is disclosure, never a build round, never a handback, never a reason to drop the head: the machine routes to `review` whatever this says.
@@ -376,18 +376,23 @@ export async function directVerifyOutcome(
       remainingMs: left,
       exec: deps.exec,
     }).catch((err: unknown) => {
-      throw new VerifyInfraError(
-        `the base probe could not be read: ${(err as Error)?.message ?? String(err)}`,
-      );
+      if (err instanceof VerifyInfraError) throw err;
+      return undefined;
     });
-    if (probe.status === "unusable") throw new VerifyInfraError(probe.reason);
+    if (probe?.status === "unusable" && probe.infrastructure === true)
+      throw new VerifyInfraError(probe.reason);
     if (left() <= 0) {
       legs.push(wallLeg(`verify.${name}`, `red at head on two runs: ${one.reason}`));
       continue;
     }
-    if (probe.status === "unknown") {
-      // An unobserved base is no colour either: it must not become a pre-existing-pass excuse.
-      legs.push(refused(`verify.${name}`, `${one.reason}; base probe: ${probe.reason}`));
+    if (probe === undefined || probe.status === "unusable" || probe.status === "unknown") {
+      // No base colour excuses a head red; an unreadable probe is disclosed as unknown too.
+      legs.push(
+        refused(
+          `verify.${name}`,
+          `${one.reason}${probe === undefined ? "; the base probe could not be read" : `; base probe: ${probe.reason}`}`,
+        ),
+      );
       continue;
     }
     if (probe.status === "green") {
