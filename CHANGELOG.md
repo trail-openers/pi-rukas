@@ -8,6 +8,53 @@ After v0.1.0, version bumps are driven automatically by
 [release-please](https://github.com/googleapis/release-please) from
 [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [3.4.0](https://github.com/trail-openers/pi-rukas/compare/v3.3.0...v3.4.0) (2027-01-01)
+
+
+### Features
+
+* **plan:** record per-child and per-gate-round durations ([9f146a5](https://github.com/trail-openers/pi-rukas/commit/9f146a5e64e93fed67456dae1b7d1b41c120604e))
+* **work:** version information in pi ([253615b](https://github.com/trail-openers/pi-rukas/commit/253615b11a68df1b173b7789c45cc79066f58a6f))
+
+
+### Bug Fixes
+
+* **git-state:** the footer counts the whole history for a branch with no remote copy ([f678ce9](https://github.com/trail-openers/pi-rukas/commit/f678ce987c82c8c5e8c4244ac62c0774c2a400aa))
+* **lean:** a failure the base has too does not hold a change that edits a test ([#3444](https://github.com/trail-openers/pi-rukas/issues/3444)) ([8e67f38](https://github.com/trail-openers/pi-rukas/commit/8e67f385b391a2b3dc8845d7a18b02c18d986ce1))
+* **lean:** a proof check may push to a repository it made itself ([#3394](https://github.com/trail-openers/pi-rukas/issues/3394)) ([9048967](https://github.com/trail-openers/pi-rukas/commit/90489677d84fb246f223577980819b993f06747d))
+* **lean:** a proof reviewer that never answered is sent once more ([#3376](https://github.com/trail-openers/pi-rukas/issues/3376)) ([8aa0923](https://github.com/trail-openers/pi-rukas/commit/8aa0923bc0b8ce3bd217f1ef5f2242517bca9b54))
+* **lean:** a red CI check must repeat before it hands a run back ([#3442](https://github.com/trail-openers/pi-rukas/issues/3442)) ([1052989](https://github.com/trail-openers/pi-rukas/commit/1052989be10ecddd0f17123f04d93ac4965fedd0))
+* **lean:** a red gate alone buys a repair ([#3379](https://github.com/trail-openers/pi-rukas/issues/3379)) ([1f065c4](https://github.com/trail-openers/pi-rukas/commit/1f065c47c978a713fd9b2ed68665c8b3e100582a))
+* **lean:** a second hold buys a second repair ([#3369](https://github.com/trail-openers/pi-rukas/issues/3369)) ([556bcc5](https://github.com/trail-openers/pi-rukas/commit/556bcc5727325044a6f1b45380acfda146716930))
+* **lean:** a third repair round before the last review ([#3423](https://github.com/trail-openers/pi-rukas/issues/3423)) ([5899a2c](https://github.com/trail-openers/pi-rukas/commit/5899a2c1c4af7899bb2f290feebbed87caef8b86))
+* **lean:** ask GitHub again after a failed read in ci ([#3417](https://github.com/trail-openers/pi-rukas/issues/3417)) ([660d3b3](https://github.com/trail-openers/pi-rukas/commit/660d3b3314dde3995b6c077590bd07217cdbf638)), closes [#3339](https://github.com/trail-openers/pi-rukas/issues/3339)
+* **lean:** one rule for which pull request is the run's own ([#3429](https://github.com/trail-openers/pi-rukas/issues/3429)) ([bec0316](https://github.com/trail-openers/pi-rukas/commit/bec0316bb44e19e0e1297901c6fc2b6960e8b882)), closes [#3428](https://github.com/trail-openers/pi-rukas/issues/3428)
+* **lean:** read a lost create back before opening the PR again ([#3419](https://github.com/trail-openers/pi-rukas/issues/3419)) ([583eabe](https://github.com/trail-openers/pi-rukas/commit/583eabe6804f70e551e03e780b3947bea4e56634)), closes [#3292](https://github.com/trail-openers/pi-rukas/issues/3292)
+* **lean:** recovery keeps a moved file and ignores stashes older than the save ([#3400](https://github.com/trail-openers/pi-rukas/issues/3400)) ([f597cdb](https://github.com/trail-openers/pi-rukas/commit/f597cdb066dbbc833b6be44f1a38880400f6ec75))
+* **lean:** send the proof reviewer once more after a provider error ([#3398](https://github.com/trail-openers/pi-rukas/issues/3398)) ([3153c21](https://github.com/trail-openers/pi-rukas/commit/3153c2195c9ea3d14442b0259ec4108753036c42))
+* **lean:** the last review lists a new fault the base does not pass either ([#3404](https://github.com/trail-openers/pi-rukas/issues/3404)) ([bd50c03](https://github.com/trail-openers/pi-rukas/commit/bd50c03b59fd3a346ba6574f58a1834bbd7e6565))
+* **work:** /plan inserts item text as a String.replace replacement and duplicates the spec body ([0aa2ebc](https://github.com/trail-openers/pi-rukas/commit/0aa2ebc72e2b8b2cedb5742ec5fe6ee91f1fcaa1))
+* **work:** a cut finisher's leftover file can hide that it lost the work ([879a137](https://github.com/trail-openers/pi-rukas/commit/879a1377177fe365d0115da0b7ab8beda3b655b8))
+* **work:** a lean step keeps dispatching children after its run was killed ([2eb69f3](https://github.com/trail-openers/pi-rukas/commit/2eb69f36f7eb93c1d820cedf849fa5623b450a19))
+* **work:** findings read-path test fails on a long temp path ([aea0ffd](https://github.com/trail-openers/pi-rukas/commit/aea0ffd1a5aafacba5f20c22e81d8f8c0ba53426))
+* **work:** forge write check reports a filed issue as not filed ([fefb6a7](https://github.com/trail-openers/pi-rukas/commit/fefb6a7bdf9567e5ee130c53c993dc1cd671047c))
+* **work:** forge_read cannot resolve a forge outside a repo checkout ([f31b3f1](https://github.com/trail-openers/pi-rukas/commit/f31b3f1b75bb55ff8071215d7e7b0d95597eeb5d))
+* **work:** hygiene scan blames the tip commit for a range overflow ([57815dd](https://github.com/trail-openers/pi-rukas/commit/57815dd6eed6eba9fdb539670dcd5b4c5f41e32a))
+* **work:** lean's protected-path glob matcher backtracks; replace the regex with a linear segment matcher ([7f8e15b](https://github.com/trail-openers/pi-rukas/commit/7f8e15b2853d361e3d0af14a978243d1b1668642))
+* **work:** probeTierAtBase should run the project setup hook: the baseline tier probe provisions its base checkout with symlinked deps only, so on a project whose tier needs what .pi/worktree-setup generates the probe answers red and every run hands back at ([bb07cb0](https://github.com/trail-openers/pi-rukas/commit/bb07cb00fec0dc3f609e643407147b937a30c91c))
+* **work:** push guard reads a shell redirect as a refspec and refuses ([ea8521c](https://github.com/trail-openers/pi-rukas/commit/ea8521c43a709b3e6cae845d00e77335ff591ca5))
+* **work:** push guard refuses `git --git-dir=X --work-tree=Y stash push` ([4f7b99c](https://github.com/trail-openers/pi-rukas/commit/4f7b99cc3ee3155288106bb64c9cfdbfdc4a0f0a))
+* **work:** skip the roster base leg at the failing-ids cap ([978a0a9](https://github.com/trail-openers/pi-rukas/commit/978a0a951bd60be679052c777632177e97346279))
+* **work:** the git-state footer says "up to date" about origin/main for a feature branch that tracks it ([1b3d6a7](https://github.com/trail-openers/pi-rukas/commit/1b3d6a7a814765e2ae26fdcf2fbeb4c203172eaa))
+* **work:** Tighten the Python verify arm's TOML walker (`extension/src/agents ([38b181b](https://github.com/trail-openers/pi-rukas/commit/38b181b8a7e0818a0da58cd0dc9eb40422f08ac3))
+* **work:** verify-loop timing tie case still flakes on a straddled tick ([ac65045](https://github.com/trail-openers/pi-rukas/commit/ac650452b83002eda6b2dc798f7e2655982d40aa))
+
+
+### Performance Improvements
+
+* **lean:** do not repeat a red project suite as verify.full ([#3344](https://github.com/trail-openers/pi-rukas/issues/3344)) ([6f63f95](https://github.com/trail-openers/pi-rukas/commit/6f63f95649d9e1f00f604ba338e654e17ab8e121))
+* **plan:** read each line once in the conflict filter ([#3348](https://github.com/trail-openers/pi-rukas/issues/3348)) ([8389b11](https://github.com/trail-openers/pi-rukas/commit/8389b1123aef6ee01ec6f97713fa0813ef739632))
+
 ## [3.3.0](https://github.com/trail-openers/pi-rukas/compare/v3.2.0...v3.3.0) (2026-12-31)
 
 
