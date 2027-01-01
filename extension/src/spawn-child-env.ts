@@ -203,6 +203,8 @@ export function buildChildEnv(
       childEnv.PI_ENSEMBLE_RUNS_DIR = path.join(childTmp, "ensemble-runs");
       childEnv.PI_ENSEMBLE_HOST_SPAWN_DIR = path.join(childTmp, "spawn-slots");
       childEnv.VIPUNE_DATABASE_PATH = path.join(childTmp, "vipune-memories.db");
+      // Pi gives this variable precedence over a copied settings.json sessionDir.
+      childEnv.PI_CODING_AGENT_SESSION_DIR = childTmp;
       childEnv.GIT_OPTIONAL_LOCKS = "0";
     }
     linkWarmJitiCache(childTmp);

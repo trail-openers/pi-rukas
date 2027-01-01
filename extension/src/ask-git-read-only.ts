@@ -1,0 +1,288 @@
+/** Read-only Git subcommand policy for headless ask children. */
+
+import { hasLongOptionPrefix, optionName } from "./ask-command-options.ts";
+
+const GIT_READ_COMMANDS = new Set([
+  "status",
+  "diff",
+  "log",
+  "show",
+  "ls-files",
+  "ls-tree",
+  "rev-parse",
+  "rev-list",
+  "merge-base",
+  "shortlog",
+  "blame",
+  "cat-file",
+  "check-ignore",
+  "describe",
+  "name-rev",
+  "for-each-ref",
+  "show-ref",
+]);
+const GIT_GLOBAL_VALUE_OPTIONS = new Set(["-C", "--git-dir", "--work-tree"]);
+const GIT_GLOBAL_FLAGS = new Set(["--no-pager", "--no-replace-objects", "--literal-pathspecs"]);
+const GIT_FSMONITOR_COMMANDS = new Set(["status", "diff", "ls-files", "blame"]);
+const GIT_DIFF_COMMANDS = new Set(["diff", "log", "show", "blame"]);
+const BRANCH_VALUE_OPTIONS = new Set([
+  "--contains",
+  "--no-contains",
+  "--merged",
+  "--no-merged",
+  "--sort",
+  "--format",
+  "--color",
+  "--column",
+]);
+const BRANCH_READ_FLAGS = new Set([
+  "--list",
+  "--all",
+  "--remotes",
+  "--show-current",
+  "--verbose",
+  "--ignore-case",
+  "--no-ignore-case",
+  "--count",
+  "--no-color",
+  "--no-column",
+]);
+const TAG_VALUE_OPTIONS = new Set([
+  "--contains",
+  "--no-contains",
+  "--merged",
+  "--no-merged",
+  "--sort",
+  "--format",
+  "--points-at",
+]);
+const CONFIG_READ_FLAGS = new Set(["--get", "--get-all", "--get-regexp", "--list", "-l"]);
+const CONFIG_WRITE_FLAGS = new Set([
+  "--add",
+  "--replace-all",
+  "--unset",
+  "--unset-all",
+  "--rename-section",
+  "--remove-section",
+  "--edit",
+  "-e",
+]);
+const CONFIG_READ_MODIFIERS = new Set([
+  "--global",
+  "--system",
+  "--local",
+  "--file",
+  "--includes",
+  "--no-includes",
+  "--show-origin",
+  "--show-scope",
+  "--null",
+  "--name-only",
+  "--type",
+  "--default",
+  "--fixed-value",
+  "--regexp",
+  "--basic",
+  "--extended",
+  "--perl-regexp",
+]);
+const REMOTE_GET_URL_READ_OPTIONS = new Set(["--all", "--push"]);
+const REMOTE_SHOW_READ_OPTIONS = new Set(["-n", "--no-update", "--verbose"]);
+const SYMBOLIC_REF_READ_OPTIONS = new Set(["-q", "--quiet", "-s", "--short"]);
+
+function hasGitOption(args: readonly string[], name: string): boolean {
+  const end = args.indexOf("--");
+  return args.slice(0, end === -1 ? args.length : end).includes(name);
+}
+
+function hasUnsafeDiffOption(args: readonly string[]): boolean {
+  return args.some(
+    (arg) =>
+      arg === "--ext-diff" ||
+      arg === "--textconv" ||
+      arg.startsWith("--out") ||
+      arg.startsWith("--ext-") ||
+      arg.startsWith("--textc"),
+  );
+}
+
+export function askGitReadOnly(args: readonly string[]): boolean {
+  if (args[0] === "--version" || args[0] === "--help" || args[0] === "-h") return true;
+  let at = 0;
+  let fsmonitorDisabled = false;
+  while (at < args.length) {
+    const word = args[at] ?? "";
+    // A repository can name an fsmonitor helper in its config. Only the
+    // command-line opt-out is safe for commands that inspect the worktree.
+    if (word === "-c") {
+      if (args[at + 1] !== "core.fsmonitor=false") return false;
+      fsmonitorDisabled = true;
+      at += 2;
+      continue;
+    }
+    if (GIT_GLOBAL_VALUE_OPTIONS.has(word)) {
+      if (at + 1 >= args.length) return false;
+      at += 2;
+      continue;
+    }
+    if (GIT_GLOBAL_FLAGS.has(word)) {
+      at += 1;
+      continue;
+    }
+    if (word.startsWith("-")) return false;
+    break;
+  }
+  const command = args[at];
+  if (command === undefined) return true;
+  const rest = args.slice(at + 1);
+  if (GIT_READ_COMMANDS.has(command)) {
+    if (GIT_FSMONITOR_COMMANDS.has(command) && !fsmonitorDisabled) return false;
+    if (
+      hasUnsafeDiffOption(rest) ||
+      (command === "cat-file" && hasLongOptionPrefix(rest, ["--filters"]))
+    )
+      return false;
+    // Repository config can name an external diff or textconv helper even when
+    // the command has no explicit helper flag. Require both opt-outs for diffs.
+    if (
+      GIT_DIFF_COMMANDS.has(command) &&
+      (!hasGitOption(rest, "--no-ext-diff") || !hasGitOption(rest, "--no-textconv"))
+    )
+      return false;
+    return true;
+  }
+  if (command === "branch") return askBranch(rest);
+  if (command === "tag") return askTag(rest);
+  if (command === "config") return askConfig(rest);
+  if (command === "remote") return askRemote(rest);
+  if (command === "worktree") return rest[0] === "list";
+  if (command === "stash") {
+    if (rest[0] === "list") return true;
+    if (rest[0] === "show") {
+      const showArgs = rest.slice(1);
+      if (hasUnsafeDiffOption(showArgs)) return false;
+      return hasGitOption(showArgs, "--no-ext-diff") && hasGitOption(showArgs, "--no-textconv");
+    }
+    return false;
+  }
+  if (command === "submodule") return rest[0] === "status" && fsmonitorDisabled;
+  if (command === "symbolic-ref") {
+    const operands = rest.filter((arg) => !arg.startsWith("-"));
+    return (
+      operands.length === 1 &&
+      rest.every((arg) => {
+        const name = optionName(arg);
+        return !arg.startsWith("-") || SYMBOLIC_REF_READ_OPTIONS.has(name);
+      })
+    );
+  }
+  return false;
+}
+
+function askBranch(args: readonly string[]): boolean {
+  let listing = args.length === 0;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] ?? "";
+    const name = optionName(arg);
+    if (BRANCH_VALUE_OPTIONS.has(name)) {
+      if (!arg.includes("=")) {
+        if (i + 1 >= args.length) return false;
+        i += 1;
+      }
+      if (name !== "--sort" && name !== "--format" && name !== "--color" && name !== "--column")
+        listing = true;
+      continue;
+    }
+    if (BRANCH_READ_FLAGS.has(name)) {
+      if (
+        name !== "--verbose" &&
+        name !== "--ignore-case" &&
+        name !== "--no-ignore-case" &&
+        name !== "--count" &&
+        name !== "--no-color" &&
+        name !== "--no-column"
+      )
+        listing = true;
+      continue;
+    }
+    if (arg.startsWith("-")) {
+      const flags = arg.slice(1);
+      if (flags.length > 0 && [...flags].every((flag) => "arvlVqV".includes(flag))) {
+        if (/[arvlV]/.test(flags)) listing = true;
+        continue;
+      }
+      return false;
+    }
+    if (!listing) return false;
+  }
+  return true;
+}
+
+function askTag(args: readonly string[]): boolean {
+  let listing = args.length === 0;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] ?? "";
+    const name = optionName(arg);
+    if (name === "-l" || name === "--list") {
+      listing = true;
+      continue;
+    }
+    if (TAG_VALUE_OPTIONS.has(name)) {
+      if (!arg.includes("=")) {
+        if (i + 1 >= args.length) return false;
+        i += 1;
+      }
+      listing = true;
+      continue;
+    }
+    if (arg.startsWith("-")) {
+      if (
+        arg === "-n" ||
+        arg.startsWith("-n") ||
+        arg === "--contains" ||
+        arg === "--no-contains" ||
+        arg === "--merged" ||
+        arg === "--no-merged"
+      )
+        continue;
+      return false;
+    }
+    if (!listing) return false;
+  }
+  return true;
+}
+
+function askConfig(args: readonly string[]): boolean {
+  if (args.some((arg) => CONFIG_WRITE_FLAGS.has(optionName(arg)))) return false;
+  const reads = args.some((arg) => CONFIG_READ_FLAGS.has(optionName(arg)));
+  return (
+    reads &&
+    args.every((arg) => {
+      const name = optionName(arg);
+      return !arg.startsWith("-") || CONFIG_READ_FLAGS.has(name) || CONFIG_READ_MODIFIERS.has(name);
+    })
+  );
+}
+
+function askRemote(args: readonly string[]): boolean {
+  if (args.length === 0) return true;
+  if (args[0] === "-v" || args[0] === "--verbose") return askRemote(args.slice(1));
+  const command = args[0];
+  if (command === "get-url") {
+    return args.slice(1).every((arg) => {
+      const name = optionName(arg);
+      return !arg.startsWith("-") || REMOTE_GET_URL_READ_OPTIONS.has(name);
+    });
+  }
+  if (command === "show") {
+    const rest = args.slice(1);
+    return (
+      rest.some((arg) => arg === "-n" || arg === "--no-update") &&
+      rest.every((arg) => {
+        const name = optionName(arg);
+        return !arg.startsWith("-") || REMOTE_SHOW_READ_OPTIONS.has(name);
+      })
+    );
+  }
+  return false;
+}

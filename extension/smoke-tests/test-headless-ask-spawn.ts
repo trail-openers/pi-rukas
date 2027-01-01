@@ -118,6 +118,10 @@ try {
     "Pi config state stays in session directory",
   );
   assert(
+    child.env.PI_CODING_AGENT_SESSION_DIR.startsWith(path.join(sessions, path.sep)),
+    "Pi sessions cannot be redirected by copied settings",
+  );
+  assert(
     child.env.PI_ENSEMBLE_FORGE_PROTECTED_PATHS?.split(":").includes(child.env.PI_CODING_AGENT_DIR),
     "copied Pi credentials are protected from reads",
   );

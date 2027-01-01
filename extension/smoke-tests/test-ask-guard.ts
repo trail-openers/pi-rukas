@@ -27,7 +27,11 @@ async function call(toolName: string, input: unknown): Promise<boolean> {
   return false;
 }
 
-assert.equal(await call("bash", { command: "git status" }), false);
+assert.equal(await call("bash", { command: "git status" }), true);
+assert.equal(
+  await call("bash", { command: "git -c core.fsmonitor=false status" }),
+  false,
+);
 assert.equal(await call("bash", { command: "git branch proof" }), true);
 assert.equal(await call("bash", { command: "gh issue create -t bad -b bad" }), true);
 assert.equal(await call("read", { path: "README.md" }), false);

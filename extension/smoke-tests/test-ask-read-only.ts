@@ -3,12 +3,17 @@ import assert from "node:assert/strict";
 import { askBashReadOnly } from "../src/ask-read-only.ts";
 
 for (const command of [
-  "git status",
-  "git diff --no-ext-diff --no-textconv -- src/example.ts",
+  "git -c core.fsmonitor=false status",
+  "git -c core.fsmonitor=false diff --no-ext-diff --no-textconv -- src/example.ts",
+  "git -c core.fsmonitor=false ls-files",
+  "git -c core.fsmonitor=false blame README.md --no-ext-diff --no-textconv",
+  "git -c core.fsmonitor=false submodule status",
   "git cat-file -p HEAD:README.md",
-  "git log -3 --oneline",
-  "git show HEAD:README.md",
-  "git ls-files",
+  "git log -3 --oneline --no-ext-diff --no-textconv",
+  "git log -1 -p --no-ext-diff --no-textconv",
+  "git show HEAD:README.md --no-ext-diff --no-textconv",
+  "git show -p HEAD --no-ext-diff --no-textconv",
+  "git stash show -p --no-ext-diff --no-textconv",
   "git branch --show-current",
   "git branch --list proof",
   "git branch --contains HEAD",
@@ -21,14 +26,25 @@ for (const command of [
   "sort README.md",
   "vipune search ask",
   "oo git --no-pager branch --list proof",
-  "timeout 10 git status",
-  "command git status",
+  "timeout 10 git -c core.fsmonitor=false status",
+  "command git -c core.fsmonitor=false status",
   "echo 'git branch proof'",
 ]) {
   assert.equal(askBashReadOnly(command), true, command);
 }
 
 for (const command of [
+  "git status",
+  "git status --short",
+  "git diff --no-ext-diff --no-textconv",
+  "git ls-files",
+  "git blame README.md",
+  "git log -1 -p",
+  "git show -p HEAD",
+  "git stash show -p",
+  "git stash show -p --ext-diff --no-ext-diff --no-textconv",
+  "git submodule status",
+  "git -c core.fsmonitor=true status",
   "git branch proof",
   "git branch -d proof",
   "git branch -m old new",
