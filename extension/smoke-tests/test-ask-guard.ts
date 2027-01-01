@@ -47,6 +47,24 @@ assert.equal(
   true,
   "bash cannot smuggle a protected path through --file=",
 );
+process.env.PI_ENSEMBLE_FORGE_PROTECTED_PATHS = "/home/operator/.config/gh/hosts.yml";
+assert.equal(
+  await call("bash", {
+    command: `printf -v p -- '/home/operator/.config/'; printf -v q -- 'gh/hosts.yml'; cat "$p$q"`,
+  }),
+  true,
+  "bash cannot assemble a protected path from shell variables",
+);
+assert.equal(
+  await call("rg", { pattern: "secret", path: "/home/operator/.config" }),
+  true,
+  "rg cannot recursively read a parent of a protected file",
+);
+assert.equal(
+  await call("rg", { pattern: "secret", path: "/home/operator/.config/*" }),
+  true,
+  "rg cannot use a glob to reach a protected file",
+);
 if (previousProtected === undefined) delete process.env.PI_ENSEMBLE_FORGE_PROTECTED_PATHS;
 else process.env.PI_ENSEMBLE_FORGE_PROTECTED_PATHS = previousProtected;
 assert.equal(await call("write", { path: "README.md" }), true);

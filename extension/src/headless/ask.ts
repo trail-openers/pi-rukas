@@ -216,15 +216,23 @@ async function runAsk(args: AskArgs, ctx: VerbContext, child: AskChild): Promise
       },
     );
     const text = result.text.trim();
+    const incompleteStop =
+      result.stopReason !== undefined &&
+      result.stopReason !== "end_turn" &&
+      result.stopReason !== "stop";
     if (
       !result.ok ||
       result.exitCode !== 0 ||
       result.errorStop !== undefined ||
+      incompleteStop ||
       text === "" ||
       text === "(no output)"
     ) {
       const detail =
-        result.errorStop?.message ?? result.killCause ?? `child exited ${String(result.exitCode)}`;
+        result.errorStop?.message ??
+        (incompleteStop ? `child stopped with ${result.stopReason}` : undefined) ??
+        result.killCause ??
+        `child exited ${String(result.exitCode)}`;
       return refused("child-failed", detail, { id, turn: session.turn });
     }
     const paths = citedPaths(text, ctx.repoRoot, result.toolUses);

@@ -1,7 +1,7 @@
 /** Read-only shell command policy for headless ask children. */
 
 import path from "node:path";
-import { simpleCommands, unwrap } from "./bash-destructive-write.ts";
+import { simpleCommands } from "./bash-destructive-write.ts";
 
 const SAFE_COMMANDS = new Set([
   "cat",
@@ -136,6 +136,26 @@ const UNIQ_VALUE_OPTIONS = new Set([
 
 const base = (word: string): string => path.basename(word);
 const optionName = (word: string): string => word.split("=", 1)[0] ?? word;
+
+/** GNU accepts unique long-option prefixes; judge those prefixes as the full option. */
+function longOptionIsPrefix(arg: string, full: string): boolean {
+  if (!arg.startsWith("--") || arg === "--") return false;
+  const name = optionName(arg);
+  return name.length > 2 && full.startsWith(name);
+}
+
+function hasLongOptionPrefix(args: readonly string[], fullNames: readonly string[]): boolean {
+  return args.some((arg) => fullNames.some((full) => longOptionIsPrefix(arg, full)));
+}
+
+function hasShortOption(args: readonly string[], chars: string): boolean {
+  return args.some(
+    (arg) =>
+      arg.startsWith("-") &&
+      !arg.startsWith("--") &&
+      [...arg.slice(1)].some((char) => chars.includes(char)),
+  );
+}
 
 function askGit(args: readonly string[]): boolean {
   if (args[0] === "--version" || args[0] === "--help" || args[0] === "-h") return true;
@@ -358,11 +378,16 @@ function askWords(words: readonly string[]): boolean {
       if (rest.length === 0) return false;
       continue;
     }
-    if (["timeout", "gtimeout", "command", "builtin", "exec"].includes(head)) {
-      const unwrapped = unwrap(rest);
-      if (unwrapped.split !== undefined) return askWords(unwrapped.split);
-      rest = unwrapped.argv;
+    if (["command", "builtin", "exec"].includes(head)) {
+      rest = rest.slice(1);
+      if (rest[0] === "--") rest = rest.slice(1);
       if (rest.length === 0) return false;
+      continue;
+    }
+    if (head === "timeout" || head === "gtimeout") {
+      rest = rest.slice(1);
+      if (rest.length < 2 || (rest[0] ?? "").startsWith("-")) return false;
+      rest = rest.slice(1);
       continue;
     }
     break;
@@ -377,38 +402,79 @@ function askWords(words: readonly string[]): boolean {
       (arg) =>
         FIND_WRITE_OPTIONS.has(arg) || arg.startsWith("-fprintf=") || arg.startsWith("-fprint="),
     );
-  if (head === "sort")
+  if (head === "file")
     return !args.some(
-      (arg) =>
-        arg === "-o" ||
-        arg === "--output" ||
-        arg.startsWith("-o") ||
-        arg.startsWith("--output=") ||
-        arg === "--compress-program" ||
-        arg.startsWith("--compress-program=") ||
-        arg.startsWith("-T") ||
-        arg === "--temporary-directory" ||
-        arg.startsWith("--temporary-directory="),
+      (arg) => hasShortOption([arg], "C") || hasLongOptionPrefix([arg], ["--compile"]),
+    );
+  if (head === "sort")
+    return (
+      !hasLongOptionPrefix(args, ["--output", "--compress-program", "--temporary-directory"]) &&
+      !hasShortOption(args, "oT") &&
+      !args.some(
+        (arg) =>
+          arg === "--output" ||
+          arg.startsWith("--output=") ||
+          arg === "--compress-program" ||
+          arg.startsWith("--compress-program=") ||
+          arg === "--temporary-directory" ||
+          arg.startsWith("--temporary-directory="),
+      )
     );
   if (head === "tree")
-    return !args.some(
-      (arg) =>
-        arg === "-o" || arg.startsWith("-o") || arg === "--output" || arg.startsWith("--output="),
+    return (
+      !hasLongOptionPrefix(args, ["--output"]) &&
+      !hasShortOption(args, "o") &&
+      !args.some((arg) => arg === "--output" || arg.startsWith("--output="))
     );
   if (head === "rg")
-    return !args.some(
-      (arg) =>
-        arg === "--pre" ||
-        arg.startsWith("--pre=") ||
-        arg === "--hostname-bin" ||
-        arg.startsWith("--hostname-bin="),
+    return (
+      !hasLongOptionPrefix(args, ["--pre", "--hostname-bin"]) &&
+      !args.some(
+        (arg) =>
+          arg === "--pre" ||
+          arg.startsWith("--pre=") ||
+          arg === "--hostname-bin" ||
+          arg.startsWith("--hostname-bin="),
+      )
     );
   return SAFE_COMMANDS.has(head);
 }
 
+/** Shell glob expansion can turn one literal word into options or several paths. */
+function hasUnquotedGlob(command: string): boolean {
+  let quote: '"' | "'" | null = null;
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i] ?? "";
+    if (quote === "'") {
+      if (ch === "'") quote = null;
+      continue;
+    }
+    if (ch === "\\") {
+      i++;
+      continue;
+    }
+    if (quote === '"') {
+      if (ch === '"') quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      continue;
+    }
+    if (/[*?[\]{}]/.test(ch)) return true;
+  }
+  return false;
+}
+
 /** Whether a shell command is restricted to read-only inspection operations. */
 export function askBashReadOnly(command: string): boolean {
-  if (command.trim() === "" || /[<>`]|\$\(/.test(command)) return false;
+  if (
+    command.trim() === "" ||
+    /[<>`]/.test(command) ||
+    command.includes("$") ||
+    hasUnquotedGlob(command)
+  )
+    return false;
   const commands = simpleCommands(command);
   return commands.length > 0 && commands.every((words) => askWords(words));
 }

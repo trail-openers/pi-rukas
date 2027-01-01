@@ -4,11 +4,7 @@
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { runAskVerb } from "../src/headless/ask.ts";
-import { ASK_READ_ONLY_ENV } from "../src/ask-read-only.ts";
-import { makeAssert } from "./headless-verb-harness.ts";
 
-const { assert, state } = makeAssert();
 const root = await mkdtemp(path.join(os.tmpdir(), "headless-ask-spawn-"));
 const repo = path.join(root, "checkout");
 const sessions = path.join(root, "sessions");
@@ -18,6 +14,15 @@ const piBin = path.join(root, "fake-pi");
 await mkdir(repo);
 await mkdir(sessions);
 await mkdir(outsideAgent);
+const promptDir = path.join(root, "prompts");
+await mkdir(promptDir);
+await writeFile(path.join(promptDir, "explore.md"), "explore\n");
+const previousPrompts = process.env.PI_ENSEMBLE_PROMPTS_DIR;
+process.env.PI_ENSEMBLE_PROMPTS_DIR = promptDir;
+const { runAskVerb } = await import("../src/headless/ask.ts");
+const { ASK_READ_ONLY_ENV } = await import("../src/ask-read-only.ts");
+const { makeAssert } = await import("./headless-verb-harness.ts");
+const { assert, state } = makeAssert();
 await writeFile(path.join(outsideAgent, "auth.json"), '{"token":"secret"}\n');
 await writeFile(path.join(repo, "README.md"), "read only\n");
 await writeFile(
@@ -132,6 +137,8 @@ try {
     "Pi transcript is in session directory",
   );
 } finally {
+  if (previousPrompts === undefined) delete process.env.PI_ENSEMBLE_PROMPTS_DIR;
+  else process.env.PI_ENSEMBLE_PROMPTS_DIR = previousPrompts;
   await chmod(repo, 0o755);
   for (const name of names) {
     const value = saved.get(name);

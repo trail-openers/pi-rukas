@@ -6,7 +6,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { askBashReadOnly } from "./ask-read-only-bash.ts";
 import { simpleCommands } from "./bash-destructive-write.ts";
 import { codebaseMemoryProject } from "./reviewer-tree.ts";
-import { isInside, safeResolve } from "./write-fence-path.ts";
+import { expandHome, isInside, safeResolve } from "./write-fence-path.ts";
 
 export { askBashReadOnly };
 
@@ -39,11 +39,16 @@ function pathInsideRoot(raw: string, root: string): boolean {
   return resolved !== undefined && realRoot !== undefined && isInside(resolved, realRoot);
 }
 
+function resolveCandidate(raw: string): string | undefined {
+  const expanded = expandHome(raw);
+  return safeResolve(path.isAbsolute(expanded) ? expanded : path.resolve(process.cwd(), expanded));
+}
+
 function referencesProtectedPath(input: unknown): boolean {
   const roots = (process.env.PI_ENSEMBLE_FORGE_PROTECTED_PATHS ?? "")
     .split(":")
     .filter((entry) => entry !== "")
-    .map((entry) => safeResolve(entry))
+    .map(resolveCandidate)
     .filter((entry): entry is string => entry !== undefined);
   const visit = (value: unknown): boolean => {
     if (typeof value === "string") {
@@ -51,10 +56,16 @@ function referencesProtectedPath(input: unknown): boolean {
         ? [value, value.slice(value.indexOf("=") + 1)]
         : [value];
       return candidates.some((candidate) => {
-        const resolved = safeResolve(
-          path.isAbsolute(candidate) ? candidate : path.resolve(process.cwd(), candidate),
-        );
-        return resolved !== undefined && roots.some((root) => isInside(resolved, root));
+        const globAt = candidate.search(/[*?[\]{}]/);
+        if (globAt >= 0) {
+          const prefix = resolveCandidate(candidate.slice(0, globAt) || ".");
+          return prefix !== undefined
+            ? roots.some((root) => root.startsWith(prefix))
+            : roots.length > 0;
+        }
+        const resolved = resolveCandidate(candidate);
+        if (resolved === undefined) return roots.length > 0;
+        return roots.some((root) => isInside(resolved, root) || isInside(root, resolved));
       });
     }
     if (Array.isArray(value)) return value.some(visit);
@@ -62,6 +73,17 @@ function referencesProtectedPath(input: unknown): boolean {
     return false;
   };
   return visit(input);
+}
+
+function bashReferencesProtectedPath(command: string): boolean {
+  const commands = simpleCommands(command);
+  if (referencesProtectedPath(commands)) return true;
+  // rg/grep search cwd recursively when no path is supplied. A protected root
+  // below cwd makes that implicit search unsafe even without a literal path.
+  return (
+    referencesProtectedPath(process.cwd()) &&
+    commands.some((words) => words.some((word) => ["rg", "grep"].includes(path.basename(word))))
+  );
 }
 
 function projectCandidates(root: string): Set<string> {
@@ -112,7 +134,7 @@ export function registerAskReadOnlyGuard(pi: ExtensionAPI): void {
         if (
           typeof command !== "string" ||
           !askBashReadOnly(command) ||
-          referencesProtectedPath(simpleCommands(command))
+          bashReferencesProtectedPath(command)
         ) {
           return {
             block: true,
@@ -121,7 +143,12 @@ export function registerAskReadOnlyGuard(pi: ExtensionAPI): void {
         }
         return undefined;
       }
-      if ((toolName === "read" || toolName === "rg") && referencesProtectedPath(event.input)) {
+      const input = objectInput(event.input);
+      const protectedInput =
+        toolName === "rg" && input.path === undefined
+          ? { ...input, path: process.cwd() }
+          : event.input;
+      if ((toolName === "read" || toolName === "rg") && referencesProtectedPath(protectedInput)) {
         return { block: true, reason: "Refused: ask may not read credential config paths." };
       }
       if (

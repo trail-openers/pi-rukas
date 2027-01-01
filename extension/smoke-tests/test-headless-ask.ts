@@ -240,6 +240,22 @@ assert(
   "a nonzero child exit is a failed ask even when the result text is present",
 );
 
+result = async () => ({
+  role: "explore",
+  ok: true,
+  text: "Partial answer cut off by the output limit",
+  toolUses: [],
+  ms: 1,
+  exitCode: 0,
+  stopReason: "length",
+});
+const truncated = await runVerb("ask", ["Will this be truncated?"], repo, ask);
+assert(
+  truncated.code === 40 &&
+    (truncated.doc.failure as { reason?: string } | undefined)?.reason === "child-failed",
+  "a length-stopped child is a failed ask, not a completed answer",
+);
+
 assert(
   JSON.stringify(buildCapabilities().verbs.ask?.flags) === JSON.stringify([...ASK_FLAGS]),
   "capabilities publishes verbs.ask",

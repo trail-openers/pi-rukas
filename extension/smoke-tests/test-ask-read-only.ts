@@ -78,6 +78,18 @@ for (const command of [
   "sort --compress-program='touch owned' README.md",
   "tree -o listing.txt .",
   "rg --pre 'touch' x",
+  "printf -v x -- '--output=/tmp/x'; git diff \"$x\"",
+  "printf -v p -- '--pre=touch /tmp/ask-owned'; rg \"$p\" x",
+  "command env LD_PRELOAD=/tmp/malicious.so cat README.md",
+  "sort --out=/tmp/ask-owned README.md",
+  "sort -S 1 --compress='touch /tmp/ask-owned' README.md",
+  "file -C -m /tmp/ask-owned README.md",
+  "file --compile -m /tmp/ask-owned README.md",
+  "command /usr/bin/time -o /tmp/ask-owned git status",
+  "sort --o* README.md",
+  "file -bC -m /tmp/ask-owned README.md",
+  "sort -no/tmp/ask-owned README.md",
+  "tree -ao/tmp/ask-owned .",
 ]) {
   assert.equal(askBashReadOnly(command), false, command);
 }
