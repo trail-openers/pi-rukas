@@ -10,6 +10,12 @@
 
 import { homeDir } from "./write-fence-path.ts";
 
+/** A process substitution and the command whose output or input it connects. */
+export interface ProcessSubstitution {
+  body: string;
+  direction: "<" | ">";
+}
+
 /** What a `$` expansion means to the fence: the text it stands for, and whether that text is unknowable. */
 export interface Expansion {
   /** Position after the expansion, or -1 when it is not closed. */
@@ -18,6 +24,10 @@ export interface Expansion {
   text: string;
   /** The value is only known when the command runs, so a path built from it cannot be judged. */
   dyn: boolean;
+  /** Command and process-substitution bodies nested in a parameter expansion. */
+  subs?: string[];
+  /** Process substitutions nested in a parameter expansion, with their input direction. */
+  processSubs?: ProcessSubstitution[];
 }
 
 /** The single-character escapes bash resolves inside `$'…'`. */
@@ -105,8 +115,20 @@ export function skipDoubleQuoted(src: string, i: number): number {
  * and nested substitutions are skipped as units, so a `)` inside them does not close it.
  */
 export function skipSubst(src: string, i: number): number {
+  if (src[i] !== "$" || src[i + 1] !== "(") return -1;
+  return skipParenthesized(src, i + 1);
+}
+
+/** `src[i]` is the `<` or `>` of a process substitution. */
+export function skipProcessSubst(src: string, i: number): number {
+  if ((src[i] !== "<" && src[i] !== ">") || src[i + 1] !== "(") return -1;
+  return skipParenthesized(src, i + 1);
+}
+
+/** Skip a parenthesized body whose opening parenthesis is at `open`. */
+function skipParenthesized(src: string, open: number): number {
   let depth = 1;
-  for (let k = i + 2; k < src.length; ) {
+  for (let k = open + 1; k < src.length; ) {
     const c = src[k];
     if (c === "\\") {
       k += 2;
@@ -132,23 +154,111 @@ export function skipSubst(src: string, i: number): number {
   return -1;
 }
 
+interface ParameterExpansion {
+  end: number;
+  subs: string[];
+  processSubs: ProcessSubstitution[];
+}
+
+/**
+ * Find a `${...}` expansion's end and the command/process substitutions in its word.
+ * The outer lexer keeps the expansion in one dynamic word, but substitutions
+ * nested in its value still execute and need their own verdict.
+ */
+function parameterExpansion(
+  src: string,
+  start: number,
+  inDoubleQuotes = false,
+): ParameterExpansion | undefined {
+  const subs: string[] = [];
+  const processSubs: ProcessSubstitution[] = [];
+  let quote: '"' | "'" | null = null;
+  for (let i = start + 2; i < src.length; ) {
+    const ch = src[i] ?? "";
+    const doubleQuoted = inDoubleQuotes || quote === '"';
+    if (quote === "'") {
+      if (ch === "'") quote = null;
+      i++;
+      continue;
+    }
+    if (ch === "\\") {
+      i += 2;
+      continue;
+    }
+    if (quote === '"' && ch === '"') {
+      quote = null;
+      i++;
+      continue;
+    }
+    if (quote === null && !doubleQuoted && (ch === "'" || ch === '"')) {
+      quote = ch;
+      i++;
+      continue;
+    }
+    if (!doubleQuoted && (ch === "<" || ch === ">") && src[i + 1] === "(") {
+      const end = skipProcessSubst(src, i);
+      if (end < 0) return undefined;
+      const body = src.slice(i + 2, end - 1);
+      subs.push(body);
+      processSubs.push({ body, direction: ch });
+      i = end;
+      continue;
+    }
+    if (ch === "`") {
+      const end = skipBacktick(src, i);
+      if (end < 0) return undefined;
+      subs.push(src.slice(i + 1, end - 1));
+      i = end;
+      continue;
+    }
+    if (ch === "$" && src[i + 1] === "(") {
+      const end = skipSubst(src, i);
+      if (end < 0) return undefined;
+      subs.push(src.slice(i + 2, end - 1));
+      i = end;
+      continue;
+    }
+    if (ch === "$" && src[i + 1] === "{") {
+      const nested = parameterExpansion(src, i, doubleQuoted);
+      if (nested === undefined) return undefined;
+      subs.push(...nested.subs);
+      processSubs.push(...nested.processSubs);
+      i = nested.end;
+      continue;
+    }
+    if (ch === "}" && quote === null) return { end: i + 1, subs, processSubs };
+    i++;
+  }
+  return undefined;
+}
+
 /**
  * The `$` expansion at `src[k]`, when it is one the fence reads. `$(…)` and
  * backticks are substitutions, handled by the lexer (they carry a command body).
  * Undefined for a literal `$`, and for `$'…'` (the lexer decodes that one) and
  * `$"…"` (a plain double-quoted string).
  */
-export function dollarExpansion(src: string, k: number): Expansion | undefined {
+export function dollarExpansion(
+  src: string,
+  k: number,
+  inDoubleQuotes = false,
+): Expansion | undefined {
   const rest = src.slice(k);
   if (rest.startsWith("$'")) return undefined;
   if (rest.startsWith('$"')) return { end: k + 1, text: "", dyn: false };
   if (/^\$HOME(?![A-Za-z0-9_])/.test(rest)) return { end: k + 5, text: homeDir(), dyn: false };
   if (rest.startsWith("${HOME}")) return { end: k + 7, text: homeDir(), dyn: false };
   if (rest.startsWith("${")) {
-    const close = src.indexOf("}", k + 2);
-    return close < 0
+    const expansion = parameterExpansion(src, k, inDoubleQuotes);
+    return expansion === undefined
       ? { end: -1, text: "", dyn: true }
-      : { end: close + 1, text: src.slice(k, close + 1), dyn: true };
+      : {
+          end: expansion.end,
+          text: src.slice(k, expansion.end),
+          dyn: true,
+          subs: expansion.subs,
+          processSubs: expansion.processSubs,
+        };
   }
   const name = /^\$(?:[A-Za-z_][A-Za-z0-9_]*|[0-9@*#?!$-])/.exec(rest);
   if (name) return { end: k + name[0].length, text: name[0], dyn: true };

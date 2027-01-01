@@ -24,10 +24,12 @@ import {
   skipHeredocBodies,
 } from "./write-fence-bash-heredoc.ts";
 import {
+  type ProcessSubstitution,
   decodeAnsiC,
   dollarExpansion,
   skipBacktick,
   skipDoubleQuoted,
+  skipProcessSubst,
   skipSubst,
 } from "./write-fence-bash-words.ts";
 import { expandHome } from "./write-fence-path.ts";
@@ -49,6 +51,8 @@ export interface Word {
    * harness redirected it to, and the operator's config lives at another home.
    */
   raw?: string;
+  /** Process substitutions contained in this word, for shell-input judges. */
+  processSubs?: ProcessSubstitution[];
   /**
    * Set on a synthetic word the fence refuses outright, with the reason. Used for a
    * write whose path the command does not name (`git config` writes the shared config).
@@ -67,6 +71,7 @@ export type Tok = { kind: "word"; word: Word } | { kind: "op"; text: string };
 /** The lexer's output: the token stream, the body of each substitution, and every heredoc body. */
 export interface Lexed {
   toks: Tok[];
+  /** Command, backtick and process-substitution bodies, which the shell runs. */
   subs: string[];
   /**
    * Every heredoc body, quoted delimiter or not. A heredoc is how a child hands a
@@ -87,6 +92,7 @@ interface State {
   glob: boolean;
   /** The word as typed, when it began with a bare `~` or `~/` (see `lexTilde`). */
   raw?: string;
+  processSubs: ProcessSubstitution[];
 }
 
 function add(s: State, text: string): void {
@@ -102,13 +108,20 @@ function endWord(s: State): void {
   if (s.word !== undefined) {
     s.toks.push({
       kind: "word",
-      word: { text: s.word, dyn: s.dyn, glob: s.glob, raw: s.raw },
+      word: {
+        text: s.word,
+        dyn: s.dyn,
+        glob: s.glob,
+        raw: s.raw,
+        ...(s.processSubs.length > 0 ? { processSubs: s.processSubs } : {}),
+      },
     });
   }
   s.word = undefined;
   s.dyn = false;
   s.glob = false;
   s.raw = undefined;
+  s.processSubs = [];
 }
 
 function op(s: State, text: string): void {
@@ -125,7 +138,7 @@ function dropFdNumber(s: State): void {
  * A `$` or backtick expansion at `src[k]`, applied to the word. `none` when the `$`
  * is literal; `unclosed` when the expansion never closes (the command does not lex).
  */
-function expansionAt(s: State, src: string, k: number): Expanded {
+function expansionAt(s: State, src: string, k: number, inDoubleQuotes = false): Expanded {
   if (src[k] === "`") {
     const end = skipBacktick(src, k);
     if (end < 0) return { status: "unclosed" };
@@ -140,9 +153,11 @@ function expansionAt(s: State, src: string, k: number): Expanded {
     mark(s);
     return { status: "ok", end };
   }
-  const exp = dollarExpansion(src, k);
+  const exp = dollarExpansion(src, k, inDoubleQuotes);
   if (exp === undefined) return { status: "none" };
   if (exp.end < 0) return { status: "unclosed" };
+  if (exp.subs !== undefined) s.subs.push(...exp.subs);
+  if (exp.processSubs !== undefined) s.processSubs.push(...exp.processSubs);
   add(s, exp.text);
   if (exp.dyn) s.dyn = true;
   return { status: "ok", end: exp.end };
@@ -163,7 +178,7 @@ function lexDouble(s: State, src: string, i: number): number {
       continue;
     }
     if (c === "$" || c === "`") {
-      const exp = expansionAt(s, src, k);
+      const exp = expansionAt(s, src, k, true);
       if (exp.status === "unclosed") return -1;
       if (exp.status === "ok") {
         k = exp.end;
@@ -203,12 +218,30 @@ function lexTilde(s: State, src: string, i: number): number {
 
 /** Lex a command. Undefined when it does not lex (see the module doc). */
 export function lex(src: string): Lexed | undefined {
-  const s: State = { toks: [], subs: [], bodies: [], dyn: false, glob: false };
+  const s: State = {
+    toks: [],
+    subs: [],
+    bodies: [],
+    dyn: false,
+    glob: false,
+    processSubs: [],
+  };
   const heredocs: Heredoc[] = [];
   let i = 0;
   while (i < src.length) {
     const ch = src[i] ?? "";
     const next = src[i + 1] ?? "";
+    if ((ch === "<" || ch === ">") && next === "(") {
+      const end = skipProcessSubst(src, i);
+      if (end < 0) return undefined;
+      const body = src.slice(i + 2, end - 1);
+      s.subs.push(body);
+      s.processSubs.push({ body, direction: ch });
+      mark(s);
+      add(s, src.slice(i, end));
+      i = end;
+      continue;
+    }
     if (ch === "\\") {
       // `\<newline>` is a line continuation: it joins nothing and is not a word break.
       if (next !== "\n") add(s, next);

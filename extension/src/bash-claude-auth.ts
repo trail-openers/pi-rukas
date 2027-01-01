@@ -16,6 +16,7 @@ import {
 import { unwrap } from "./bash-destructive-write.ts";
 import { type Tok, type Word, lex } from "./write-fence-bash-lex.ts";
 import { commandName, isWrapper, stripPrefix } from "./write-fence-bash-split.ts";
+import type { ProcessSubstitution } from "./write-fence-bash-words.ts";
 
 const MAX_DEPTH = 4;
 const SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh"]);
@@ -40,6 +41,7 @@ interface SimpleCommand {
   words: Word[];
   heredocs: string[];
   hereStrings: Word[];
+  processSubs: ProcessSubstitution[];
   inputRedirect: boolean;
   piped: boolean;
 }
@@ -48,6 +50,7 @@ const emptyCommand = (): SimpleCommand => ({
   words: [],
   heredocs: [],
   hereStrings: [],
+  processSubs: [],
   inputRedirect: false,
   piped: false,
 });
@@ -67,6 +70,9 @@ function commandWords(tokens: readonly Tok[], bodies: readonly string[]): Simple
     const token = tokens[i];
     if (token === undefined) continue;
     if (token.kind === "word") {
+      if (token.word.processSubs !== undefined) {
+        current.processSubs.push(...token.word.processSubs);
+      }
       current.words.push(token.word);
       continue;
     }
@@ -203,17 +209,25 @@ function shellBodyVerdict(words: readonly Word[], depth: number): ClaudeAuthVerd
   return claudeAuthVerdictOf(body.text, depth + 1);
 }
 
-/** Judge shell, eval and find bodies before judging the outer argv. */
+/** Judge shell, eval, find and function bodies before judging the outer argv. */
 function nestedVerdict(words: readonly Word[], depth: number): ClaudeAuthVerdict | undefined {
   const head = commandName(words[0]?.text ?? "");
   if (depth >= MAX_DEPTH) {
     if (
-      (SHELLS.has(head) || head === "eval" || head === "script" || head === "find") &&
+      (SHELLS.has(head) ||
+        head === "eval" ||
+        head === "script" ||
+        head === "find" ||
+        head === "function") &&
       words.some((word) => word.text.includes("claude") || isDynamic(word))
     ) {
       return unresolved();
     }
     return undefined;
+  }
+  if (head === "function") {
+    const open = words.findIndex((word, i) => i > 1 && word.text === "{" && !isDynamic(word));
+    if (open >= 0) return argvVerdict(words.slice(open + 1), depth + 1);
   }
   if (head === "coproc") return coprocVerdict(words, depth);
   if (head === "parallel") return parallelVerdict(words, depth, wrapperDeps);
@@ -368,10 +382,12 @@ function isShellConsumer(words: readonly Word[]): boolean {
     argv = [...words];
   }
   const head = stripPrefix(argv).words[0];
-  return head !== undefined && !isDynamic(head) && SHELLS.has(commandName(head.text));
+  if (head === undefined || isDynamic(head)) return false;
+  const name = commandName(head.text);
+  return SHELLS.has(name) || name === "source" || name === ".";
 }
 
-/** Judge stdin programs only when the command is a shell interpreter. */
+/** Judge stdin programs only when the command is a shell interpreter or source builtin. */
 function shellInputVerdict(
   command: SimpleCommand,
   producer: SimpleCommand | undefined,
@@ -387,6 +403,16 @@ function shellInputVerdict(
     if (isDynamic(operand)) return unresolved();
     const verdict = claudeAuthVerdictOf(operand.text, depth + 1);
     if (verdict !== undefined) return verdict;
+  }
+  for (const process of command.processSubs) {
+    if (process.direction !== "<") continue;
+    const parsed = lex(process.body);
+    if (parsed === undefined) return unresolved();
+    for (const producer of commandWords(parsed.toks, parsed.bodies)) {
+      if (producer.words.length === 0) continue;
+      const verdict = pipelineVerdict(producer, depth + 1);
+      if (verdict !== undefined) return verdict;
+    }
   }
   if (command.inputRedirect) return unresolved();
   if (command.piped)
