@@ -1,24 +1,22 @@
 #!/usr/bin/env bun
 /** Real-git identity fallback for the commits the lean driver still makes. */
-import { spawnSync } from "node:child_process";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { execp } from "../src/exec.ts";
 import { gitWithDriverIdentity } from "../src/lean-commit-identity.ts";
 import { normaliseDirectBuild } from "../src/lean-direct-fold.ts";
 import { normaliseBuild } from "../src/lean/build-normalise.ts";
 import { openVisit, saveInterrupted, saveWork } from "../src/lean/keep-work.ts";
 import type { ExecFn } from "../src/worktree.ts";
 import { withEnv } from "./lib/env-scope.ts";
-import { gitTestEnv, trackedTempDir } from "./lib/git-test-env.ts";
-
-const IDENTITY_VARS = [
-	"GIT_AUTHOR_NAME",
-	"GIT_AUTHOR_EMAIL",
-	"GIT_COMMITTER_NAME",
-	"GIT_COMMITTER_EMAIL",
-	"EMAIL",
-] as const;
+import { trackedTempDir } from "./lib/git-test-env.ts";
+import {
+	IDENTITY_VARS,
+	ambientIdentity,
+	envWithoutIdentity,
+	executor,
+	git,
+	repo,
+} from "./lib/lean-commit-identity-fixtures.ts";
 
 for (const key of IDENTITY_VARS) delete process.env[key];
 const emptyGitConfig = path.join(
@@ -35,62 +33,6 @@ function check(condition: boolean, message: string): void {
 	else {
 		console.error(`✗ ${message}`);
 		failed = 1;
-	}
-}
-
-function envWithoutIdentity(
-	extra: Record<string, string> = {},
-): Record<string, string> {
-	const env = { ...gitTestEnv() };
-	for (const key of IDENTITY_VARS) delete env[key];
-	return { ...env, ...extra };
-}
-
-function git(cwd: string, argv: string[], env: Record<string, string>): string {
-	const result = spawnSync("git", argv, { cwd, env, encoding: "utf8" });
-	if (result.status !== 0)
-		throw new Error(
-			`git ${argv.join(" ")} failed: ${result.stderr ?? result.stdout}`,
-		);
-	return result.stdout.trim();
-}
-
-function repo(
-	label: string,
-	env: Record<string, string>,
-): { root: string; base: string } {
-	const root = trackedTempDir(`lean-commit-identity-${label}-`);
-	git(root, ["init", "-q", "-b", "main"], env);
-	mkdirSync(path.join(root, "src"), { recursive: true });
-	writeFileSync(path.join(root, "src", "a.txt"), "base\n");
-	writeFileSync(path.join(root, "src", "b.txt"), "base\n");
-	git(root, ["add", "-A"], env);
-	git(
-		root,
-		[
-			"-c",
-			"user.name=fixture",
-			"-c",
-			"user.email=fixture@invalid",
-			"commit",
-			"-q",
-			"-m",
-			"base",
-		],
-		env,
-	);
-	return { root, base: git(root, ["rev-parse", "HEAD"], env) };
-}
-
-function executor(env: Record<string, string>): ExecFn {
-	return (cmd, opts = {}) => execp(cmd, { ...opts, env: opts.env ?? env });
-}
-
-function ambientIdentity(env: Record<string, string>): void {
-	for (const key of IDENTITY_VARS) {
-		const value = env[key];
-		if (value === undefined) delete process.env[key];
-		else process.env[key] = value;
 	}
 }
 
@@ -173,19 +115,29 @@ const noIdentity = envWithoutIdentity();
 			GIT_CONFIG_NOSYSTEM: "1",
 			EMAIL: "environment@invalid",
 		};
-		for (const key of IDENTITY_VARS) if (key !== "EMAIL") overrides[key] = undefined;
+		for (const key of IDENTITY_VARS)
+			if (key !== "EMAIL") overrides[key] = undefined;
 		await withEnv(overrides, () => saveWork(exec, root, 44, base));
 		const ident = git(
 			root,
-			["log", "-1", "--format=%an|%ae|%cn|%ce", "refs/pi-rukas/lean-keep/lean-44"],
+			[
+				"log",
+				"-1",
+				"--format=%an|%ae|%cn|%ce",
+				"refs/pi-rukas/lean-keep/lean-44",
+			],
 			configured,
 		);
 		check(
-			ident === "Configured Author|environment@invalid|Configured Author|environment@invalid",
+			ident ===
+				"Configured Author|environment@invalid|Configured Author|environment@invalid",
 			`saved work keeps a configured name and EMAIL (${ident})`,
 		);
 	} catch (err) {
-		check(false, `the saved-work configured-email commit (${(err as Error).message})`);
+		check(
+			false,
+			`the saved-work configured-email commit (${(err as Error).message})`,
+		);
 	}
 }
 
@@ -524,8 +476,13 @@ const noIdentity = envWithoutIdentity();
 		calls.push(opts.argv ?? []);
 		throw new Error("fatal: Committer identity unknown");
 	};
-	await gitWithDriverIdentity(exec, "/repo", ["commit", "-m", "x"]).catch(() => undefined);
-	check(calls.length === 2 && calls[1]?.[0] === "-c", "a missing committer identity is retried");
+	await gitWithDriverIdentity(exec, "/repo", ["commit", "-m", "x"]).catch(
+		() => undefined,
+	);
+	check(
+		calls.length === 2 && calls[1]?.[0] === "-c",
+		"a missing committer identity is retried",
+	);
 }
 
 process.exit(failed);
