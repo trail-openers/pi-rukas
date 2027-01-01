@@ -10,6 +10,7 @@
  */
 
 import { defaultConfig } from "../src/lean/config.ts";
+import type { HandlerCtx } from "../src/lean/engine.ts";
 import { A_FINDING, G_FINDING, N_FINDING } from "./lib/lean-direct-proof-fix-fixture.ts";
 import { NEW_BEHAVIOUR_CHECK, reviewer } from "./lib/lean-direct-proof-fixture.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
@@ -52,6 +53,32 @@ await row(
   { checks: N, findings: N_FINDING },
   "finding-remaining",
   (d) => d.review.blocking === 1 && d.review.unproven === 0,
+);
+/** The review after the second repair: the run has no build round left. */
+const lastReview = {
+  onCtx: (ctx: HandlerCtx) => {
+    gated({})(ctx);
+    ctx.run.counters.buildAttempts = 3;
+  },
+};
+await row(
+  assert,
+  "R2c a new HIGH red at base in the last review",
+  { checks: N, findings: N_FINDING, ...lastReview },
+  "",
+  (d, r) => d.review.blocking === 0 && r.outcome?.reason?.includes("HIGH red at base too") === true,
+);
+await row(
+  assert,
+  "R2d a new CRITICAL red at base in the last review",
+  { checks: N, findings: N_FINDING.replace("HIGH", "CRITICAL"), ...lastReview },
+  "finding-remaining",
+);
+await row(
+  assert,
+  "R2e a HIGH regression in the last review",
+  { checks: A, findings: A_FINDING, ...lastReview },
+  "finding-remaining",
 );
 await row(
   assert,

@@ -36,6 +36,7 @@ import { findingsComment } from "./lean-direct-proof-telemetry.ts";
 import type { PrReadBack } from "./lean-pr-read-back.ts";
 import { isUnprepared } from "./lean-unprepared.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
+import { MAX_BUILD_ATTEMPTS } from "./lean/machine.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
 import { ReviewInfraError } from "./lean/review-errors.ts";
 import { specFor } from "./lean/spec-for.ts";
@@ -129,7 +130,7 @@ export async function certifiedReview(ctx: HandlerCtx, deps: ReviewDeps): Promis
     return proof;
   }
   const causes = directCertificate.causes;
-  const blocking = blockingOf(facts.judged ?? []);
+  const blocking = blockingOf(facts.judged ?? [], noRepairLeft(ctx));
   // More than the record holds is not repaired: the next review could not ask about the rest again.
   const repair =
     leanDirectLandEnabled() && isRepairable(causes) && blocking.length <= PROOF_BLOCKING_MAX;
@@ -200,7 +201,7 @@ export async function gatherCertificate(
   const range = ["diff", "--name-only", "--no-renames", "-z", ctx.run.baseSha, head ?? ""];
   const touched = head === null ? undefined : await git(repoRoot, range);
   const severe = judged.filter((j) => isBlockingSeverity(j.finding));
-  const blocking = blockingOf(judged).length;
+  const blocking = blockingOf(judged, noRepairLeft(ctx)).length;
   return certify({
     head,
     gate: {
@@ -246,14 +247,25 @@ const BLOCKING_SEVERITIES: readonly string[] = ["CRITICAL", "HIGH"];
 const isBlockingSeverity = (f: ProofFinding): boolean => BLOCKING_SEVERITIES.includes(f.severity);
 
 /** The findings that block: HIGH or above, proven at the head. Green at the base is a regression; red there,
- *  or a check the base cannot even load, is something the issue asks for that the change does not do. */
+ *  or a check the base cannot even load, is something the issue asks for that the change does not do. The
+ *  second buys a repair; once none is left (`last`), a new HIGH one is listed when its check is red at the base too. An unread base, and an earlier finding
+ *  still red at the head (never asked at the base), go on blocking. */
 export function blockingOf(
   judged: readonly { finding: ProofFinding; verdict: ProofVerdict }[],
+  last = false,
 ): ProofFinding[] {
   return judged
     .filter((j) => j.verdict.proven && isBlockingSeverity(j.finding))
+    .filter(
+      ({ finding, verdict }) =>
+        !last || finding.severity === "CRITICAL" || verdict.regression !== false,
+    )
     .map((j) => j.finding);
 }
+
+/** Whether the run has no repair left, so that this review's word on the change is the last one. */
+const noRepairLeft = (ctx: HandlerCtx): boolean =>
+  ctx.run.counters.buildAttempts >= MAX_BUILD_ATTEMPTS;
 
 /** The spec's criteria against the gate's two maps. */
 function criteriaOf(
