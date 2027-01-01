@@ -157,6 +157,10 @@ export function registerLensReviewTool(pi: ExtensionAPI) {
               summary = await runLensReview({
                 ...params,
                 cwd: reviewCwd,
+                // The tool binds reviewCwd for its own reads even when the
+                // caller omitted cwd. Preserve that distinction for lenses:
+                // only an explicitly named cwd opts into reviewer isolation.
+                callerCwd: params.cwd,
                 sessionRepoRoot: ctx?.cwd,
                 threshold,
                 overrideCap: admission.overrideCap,

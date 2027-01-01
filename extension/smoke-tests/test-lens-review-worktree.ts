@@ -144,12 +144,16 @@ try {
   await ledgerWrite;
   eq(diffs.length > 0, true, "the bound review reaches the lens fan-out");
   assert(diffs.every((diff) => diff === expected), "the default cwd is bound before any git read");
-  assert(childCwds.every((cwd) => cwd === main), "every lens receives the same bound cwd");
+  assert(
+    childCwds.every((cwd) => cwd === undefined),
+    "a default review leaves the child cwd absent so reviewer isolation is not activated",
+  );
   eq(summary.reviewedHead, head, "the ledger head is the requested head commit");
   eq(cwdReads, 1, "the run resolves process.cwd once");
 
   for (const cwd of [linked, main]) {
     const received: string[] = [];
+    const receivedCwds: Array<string | undefined> = [];
     let write: Promise<unknown> | undefined;
     const result = await runLensReview({
       base,
@@ -158,6 +162,7 @@ try {
       full: true,
       lensChildFn: async (childOpts) => {
         received.push(childOpts.opts.diff);
+        receivedCwds.push(childOpts.opts.cwd);
         return cleanChild(childOpts);
       },
       onLedgerWrite: (w) => {
@@ -166,6 +171,10 @@ try {
     });
     await write;
     assert(received.length > 0 && received.every((diff) => diff === expected), `base...head is byte-identical from ${path.basename(cwd)}`);
+    assert(
+      receivedCwds.length > 0 && receivedCwds.every((childCwd) => childCwd === cwd),
+      `an explicit cwd stays caller-named for ${path.basename(cwd)}`,
+    );
     eq(result.reviewedHead, head, `the head identity is resolved from ${path.basename(cwd)}`);
   }
 

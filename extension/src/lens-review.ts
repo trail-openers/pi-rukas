@@ -98,6 +98,8 @@ export async function runLensReview(opts: {
   diff?: string;
   context?: string;
   cwd?: string;
+  /** Original caller cwd when a wrapper bound a default for this run's reads. */
+  callerCwd?: string;
   /** Parent session repository used for forge_read slug resolution. */
   sessionRepoRoot?: string;
   /** Where admission, findings memory and the ledger live when `cwd` is a scratch tree. */
@@ -157,6 +159,8 @@ export async function runLensReview(opts: {
 }): Promise<LensReviewSummary> {
   // One review-tree binding; ledgerCwd only relocates state.
   const cwd = opts.cwd ?? process.cwd();
+  const { callerCwd, ...reviewOpts } = opts;
+  const childCwd = "callerCwd" in opts ? callerCwd : opts.cwd;
   const stateCwd = opts.ledgerCwd ?? cwd;
   const runId = makeRunId();
   const skillsDir = piSkillsDir();
@@ -387,8 +391,9 @@ export async function runLensReview(opts: {
             context,
             roster,
             opts: {
-              ...opts,
-              cwd,
+              ...reviewOpts,
+              // A synthesized cwd must not opt default reviews into isolation.
+              cwd: childCwd,
               sessionRepoRoot: opts.sessionRepoRoot,
               diff: diff ?? "",
               priorFindings,
