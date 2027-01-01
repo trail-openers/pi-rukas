@@ -192,7 +192,7 @@ function directPreexistingProblem(value: unknown): string | undefined {
     if (problem !== undefined)
       return problem
         .replace("outcome preexistingFailures", "outcome directVerify.preexistingFailures")
-        .replace("preexistingFailures.full", `preexistingFailures.${tier}`);
+        .replace("preexistingFailures.full", () => `preexistingFailures.${tier}`);
   }
   return undefined;
 }
