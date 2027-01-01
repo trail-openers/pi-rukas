@@ -78,10 +78,17 @@ export function openPointsSection(points: PlanGap[]): string {
 /**
  * #1132: the disclosure for a spec drafted from the local checkout because the
  * origin base could not be read. "" when the run had a base.
+ *
+ * #3421: the section is fixed text in both probe modes. The reason carries git
+ * output (the checkout folder, git arguments, a remote address), which does not
+ * belong in a ticket body; it stays on the run's result (`baseFallback`) and in
+ * the report's BASE FALLBACK note for the operator.
  */
+const BASE_FALLBACK_SECTION =
+  "## Base fallback\n\nThis spec was drafted from the local checkout because origin/<default> could not be resolved. The investigators read the checkout, so the spec may reflect uncommitted or unpushed local changes.\n";
+
 export function baseFallbackSection(reason: string | undefined): string {
-  if (!reason) return "";
-  return `## Base fallback\n\nThis spec was drafted from the local checkout, not origin/<default>: ${reason}. The investigators read the checkout, so the spec may reflect uncommitted or unpushed local changes.\n`;
+  return reason ? BASE_FALLBACK_SECTION : "";
 }
 
 /**

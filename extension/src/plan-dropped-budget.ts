@@ -224,7 +224,7 @@ export const DROPPED_SECTION_HEADING = "## Dropped investigation items";
  *   `RESIDUAL_DISPLAY_MAX` (300) by `truncateForDisclosure`, and the gap list
  *   itself is bounded by the gate's iteration cap;
  * - `openPointsSection` — same 300-char clip, plus the contract intro line;
- * - `baseFallbackSection` — one sentence plus the reason string;
+ * - `baseFallbackSection` — fixed text (#3421: the reason stays off the body);
  * - `duplicateExclusionSection` (plan-duplicate-self.ts) — a fixed lead plus at
  *   most `EXCLUSION_DISCLOSURE_MAX_ROWS` (10) rows, each carrying one issue
  *   number, a state word and a reason/clause, plus the "and N more" summary
