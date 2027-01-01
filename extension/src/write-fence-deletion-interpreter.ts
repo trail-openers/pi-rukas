@@ -46,7 +46,7 @@ const JS_CALL = /\b(?:rmSync|unlinkSync|rmdirSync|removeSync|rm\s*\(|rmdir\s*\(|
  * never sees, and `execFileSync("rm", […])` deletes exactly what `execSync("rm -rf …")` does.
  */
 const SHELL_DELETE_CALL =
-  /\b(?:exec|execSync|execFileSync|spawn|spawnSync|execFile)\s*\(\s*['"`]\s*(?:rm|rmdir|unlink|shred)\b|\bBun\.(?:spawn|spawnSync)\s*\(\s*\[?\s*['"`]\s*(?:rm|rmdir|unlink|shred)\b/;
+  /\b(?:exec|execSync|execFileSync|spawn|spawnSync|execFile)\s*\(\s*['"`]\s*(?:[^\s'"`]+\/)?(?:rm|rmdir|unlink|shred)\b|\bBun\.(?:spawn|spawnSync)\s*\(\s*\[?\s*['"`]\s*(?:[^\s'"`]+\/)?(?:rm|rmdir|unlink|shred)\b/;
 
 /** The Python spellings that hand a command to a shell: `os.system`, `os.popen`, `subprocess`'s call family. */
 const PY_SHELL_CALL = /\bsubprocess\s*\.\s*\w+\s*\(|\bos\.(?:system|popen)\s*\(/;
@@ -185,7 +185,10 @@ function readsAsPath(p: string): boolean {
  * incident's script, and the string it produces is not knowable here.
  */
 const DYNAMIC_TARGET =
-  /(?:process\.env|os\.environ|sys\.argv|process\.argv|argv\[|\$[A-Za-z_|]|\+\s*[A-Za-z_$]|[A-Za-z_$][\w$]*\s*\+)/;
+  /(?:process\.env|os\.environ|os\.getenv|sys\.argv|process\.argv|argv\[|\$[A-Za-z_|]|\+\s*[A-Za-z_$]|[A-Za-z_$][\w$]*\s*\+)/;
+
+/** A Python f-string interpolates a run-time value into a deletion path. */
+const PYTHON_F_STRING = /\bf["'][^"'\n]*\{[^{}]*\}/i;
 
 /**
  * A body word that names a shell module rather than a shell call: the module a JS body
@@ -220,7 +223,11 @@ export function interpreterDeletions(
   // A target assembled at run time — an interpolation, a concatenation, an env
   // read — cannot be judged, and a body that deletes without naming one is the
   // same case in another spelling. Both are refused, not waved through.
-  if (DYNAMIC_TARGET.test(body.text) || TEMPLATE_WITH_SUBSTITUTION.test(body.text)) {
+  if (
+    DYNAMIC_TARGET.test(body.text) ||
+    TEMPLATE_WITH_SUBSTITUTION.test(body.text) ||
+    ((name === "python" || name === "python3") && PYTHON_F_STRING.test(body.text))
+  ) {
     return { reason: INTERPRETER_TARGET_REASON };
   }
   const literals = interpreterLiterals(body.text);

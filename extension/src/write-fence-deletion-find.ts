@@ -424,9 +424,20 @@ function execRemovals(
 function splitFind(args: Word[]): { starts: Word[]; expr: Word[]; follows: boolean } {
   let from = 0;
   let follows = false;
-  while (from < args.length && /^-[HLP]$/.test(args[from]?.text ?? "")) {
-    if (args[from]?.text === "-L") follows = true;
-    from++;
+  while (from < args.length) {
+    const option = args[from]?.text ?? "";
+    if (/^-[HLP]$/.test(option)) {
+      if (option === "-L") follows = true;
+      from++;
+      continue;
+    }
+    // GNU find's optimisation level is a global option before the start paths,
+    // not an expression that hides those paths from the deletion reader.
+    if (/^-O[0-9]+$/.test(option)) {
+      from++;
+      continue;
+    }
+    break;
   }
   let to = from;
   while (to < args.length && !/^[-(!]/.test(args[to]?.text ?? "")) to++;

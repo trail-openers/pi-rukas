@@ -59,6 +59,40 @@ try {
     "the guard allowed git to remove another lane's registered worktree by basename",
   );
 
+  // A stale marker is not a registered direct worktree and must not hide the
+  // registered tree git selects by the same basename.
+  writeFileSync(
+    path.join(repo, "other", ".git"),
+    `gitdir: ${repo}/.git/worktrees/stale\n`,
+  );
+  const staleBasenameResult = await toolCall(ops, basenameCommand);
+  if (staleBasenameResult?.block !== true) runIfAllowed(basenameCommand, opsEnv, repo);
+  assert.equal(
+    existsSync(other),
+    true,
+    "a stale .git marker masked the registered worktree during basename removal",
+  );
+
+  rmSync(path.join(repo, "other", ".git"));
+  mkdirSync(path.join(repo, "other", ".git"));
+  writeFileSync(path.join(repo, "other", ".git", "HEAD"), "ref: refs/heads/main\n");
+  const staleDirectoryResult = await toolCall(ops, basenameCommand);
+  if (staleDirectoryResult?.block !== true) runIfAllowed(basenameCommand, opsEnv, repo);
+  assert.equal(
+    existsSync(other),
+    true,
+    "a stale .git directory masked the registered worktree during basename removal",
+  );
+
+  const absoluteRmCommand = `node -e 'require("child_process").execFileSync("/bin/rm", ["-rf", ${JSON.stringify(other)}])'`;
+  const absoluteRmResult = await toolCall(ops, absoluteRmCommand);
+  if (absoluteRmResult?.block !== true) runIfAllowed(absoluteRmCommand, opsEnv, repo);
+  assert.equal(
+    existsSync(other),
+    true,
+    "an absolute rm executable escaped the interpreter deletion reader",
+  );
+
   const developerEnv = {
     PI_ENSEMBLE_ROLE: "developer",
     PI_ENSEMBLE_WRITE_ROOT: own,
@@ -77,11 +111,29 @@ try {
     "the guard allowed find -delete to remove another lane's worktree",
   );
 
+  const optimizedFindCommand = `find -O2 ${other} -delete`;
+  const optimizedFindResult = await toolCall(developer, optimizedFindCommand);
+  if (optimizedFindResult?.block !== true)
+    runIfAllowed(optimizedFindCommand, developerEnv, own);
+  assert.equal(
+    existsSync(other),
+    true,
+    "a find global option hid the foreign start path",
+  );
+
   const foreignFile = path.join(other, "foreign-untracked");
   writeFileSync(foreignFile, "must survive");
   const substitutionEnv = { ...developerEnv, GIT_WORK_TREE: own, TARGET: other };
   const substitution = fakePi();
   registerDeletionGuard(substitution, { env: substitutionEnv, cwd: own });
+  const pythonCommand = `python3 -c 'import os; base=os.getenv("TARGET"); os.remove(f"{base}/foreign-untracked")'`;
+  const pythonResult = await toolCall(substitution, pythonCommand);
+  if (pythonResult?.block !== true) runIfAllowed(pythonCommand, substitutionEnv, own);
+  assert.equal(
+    existsSync(foreignFile),
+    true,
+    "a Python f-string hid an environment-built foreign target",
+  );
   for (const command of [
     `GIT_WORK_TREE=$TARGET; echo "$(git clean -fdx)"; GIT_WORK_TREE=${own}`,
     `GIT_WORK_TREE=${other}; echo "$(git clean -fdx)"; GIT_WORK_TREE=${own}`,

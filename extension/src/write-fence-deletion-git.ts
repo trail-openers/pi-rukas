@@ -1,7 +1,7 @@
 /** Git deletion operands for the child deletion reader. */
 
 import path from "node:path";
-import { hasWorktreeGitMarker } from "./worktree-deletion-audit.ts";
+import { hasRegisteredWorktreeGitMarker, hasWorktreeGitMarker } from "./worktree-deletion-audit.ts";
 import { type Tok, type Word, lex } from "./write-fence-bash-lex.ts";
 import { commandName, isWrapper, operands } from "./write-fence-bash-split.ts";
 import { MAGIC_PATHSPEC_REASON } from "./write-fence-deletion-tokens.ts";
@@ -304,8 +304,8 @@ function worktreeRemovals(inv: Invocation): Word[] {
     const expanded = expandHome(word.text);
     const direct = absolute(word, base);
     // git prefers a directly named registered worktree, then a registered
-    // worktree with that basename under .worktrees; an ordinary directory does
-    // not mask the latter.
+    // worktree with that basename under .worktrees; an ordinary directory or a
+    // stale .git marker does not mask the latter.
     const directPath = path.resolve(base, expanded);
     const conventional = path.join(base, ".worktrees", expanded);
     if (
@@ -314,7 +314,7 @@ function worktreeRemovals(inv: Invocation): Word[] {
       expanded !== "." &&
       expanded !== ".." &&
       !expanded.includes("/") &&
-      !hasWorktreeGitMarker(directPath) &&
+      !hasRegisteredWorktreeGitMarker(directPath, base) &&
       hasWorktreeGitMarker(conventional)
     )
       return { ...word, text: conventional };

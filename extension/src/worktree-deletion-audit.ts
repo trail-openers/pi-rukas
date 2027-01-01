@@ -74,6 +74,37 @@ export function hasWorktreeGitMarker(target: string): boolean {
   }
 }
 
+/**
+ * Whether a marker identifies a removable linked worktree rather than a stale
+ * `.git` marker. A linked worktree has a gitdir whose `gitdir` file points back
+ * to this marker; checking both sides keeps an ordinary directory with a stale
+ * marker from masking the registered worktree that git would select by basename.
+ */
+export function hasRegisteredWorktreeGitMarker(target: string, repoRoot?: string): boolean {
+  const marker = path.join(path.resolve(target), ".git");
+  try {
+    const stat = statSync(marker);
+    // A main checkout has a .git directory, not the gitfile of a removable
+    // linked worktree. Treating one as a direct match would hide a stale
+    // directory that git ignores in favour of the conventional worktree.
+    if (!stat.isFile()) return false;
+    const match = /^gitdir:\s*(.+)$/m.exec(readFileSync(marker, "utf8"));
+    const raw = match?.[1]?.trim();
+    if (raw === undefined || raw === "") return false;
+    const gitDir = path.resolve(path.dirname(marker), raw);
+    if (!statSync(gitDir).isDirectory()) return false;
+    if (repoRoot !== undefined && canonicalRepoRoot(target) !== canonicalRepoRoot(repoRoot))
+      return false;
+    const back = readFileSync(path.join(gitDir, "gitdir"), "utf8").trim();
+    if (back === "") return false;
+    const backPath = path.isAbsolute(back) ? back : path.resolve(gitDir, back);
+    const backReal = safeResolve(backPath);
+    return backReal !== undefined && backReal === safeResolve(marker);
+  } catch {
+    return false;
+  }
+}
+
 /** Follow a linked worktree's `.git` file back to its main checkout. */
 function mainCheckoutFromGitFile(gitFile: string): string | undefined {
   try {
