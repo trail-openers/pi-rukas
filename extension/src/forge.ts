@@ -47,7 +47,7 @@ import { checkGithubReadiness, checkGitlabReadiness, composeGlReadiness } from "
 import { listOwnIssueComments } from "./forge-own-comments.ts";
 import { createPullRequest } from "./forge-pr-create.ts";
 import { forgePublishTarget } from "./forge-publish-target.ts";
-import { readStoredNewestComment } from "./forge-read-back.ts";
+import { readStoredCommentRows } from "./forge-read-back.ts";
 import type { ReadBackRun } from "./forge-read-back.ts";
 import { type NormalizedReview, mapReviews } from "./forge-reviews.ts";
 import { createTehasForge } from "./forge-tehas.ts";
@@ -409,7 +409,7 @@ export function createForge(det: ForgeDetection, opts: CreateForgeOpts = {}): Fo
           run,
           withBodyFile,
           checkPublicText,
-          readStoredComment: () => readStoredNewestComment(forge, run, "pr", number),
+          readStoredComment: () => readStoredCommentRows(forge, run, "pr", number),
         },
         number,
         body,

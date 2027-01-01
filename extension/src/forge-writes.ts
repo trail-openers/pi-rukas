@@ -35,7 +35,7 @@ import {
   readBackStoredText,
   refusePathTokenBody,
 } from "./forge-body-transport.ts";
-import type { BodyWriter } from "./forge-body-transport.ts";
+import type { BodyWriter, StoredTextInput } from "./forge-body-transport.ts";
 import * as cmds from "./forge-commands.ts";
 import type { PublicTextCheck } from "./forge-comments.ts";
 import type { ForgeType } from "./forge-detect.ts";
@@ -43,8 +43,9 @@ import { createIssue } from "./forge-issue-create.ts";
 import { asRecord, mapGhIssue, mapGlIssue } from "./forge-mapping.ts";
 import { createPullRequest } from "./forge-pr-create.ts";
 import {
+  readStoredCommentRows,
   readStoredIssueBody,
-  readStoredNewestComment,
+  storedRowIdFromReply,
   storedTextFromReply,
 } from "./forge-read-back.ts";
 import type { ReadBackRun } from "./forge-read-back.ts";
@@ -102,9 +103,10 @@ export interface ForgeWritesDeps {
 async function confirm(
   writer: BodyWriter,
   sent: string,
-  readStored: () => string[] | Promise<string[]>,
+  readStored: () => StoredTextInput[] | Promise<StoredTextInput[]>,
   outcome: string,
   forge: ForgeType,
+  ownRowId?: string | number,
 ): Promise<void> {
   // The named mutant switch: with it off, the read-back is not run at all and the
   // write reports as posted on the forge's word alone — the state the field run sat
@@ -112,7 +114,7 @@ async function confirm(
   // body-transport.ts` drives it to prove the rows below are the read-back's and not
   // decoration.
   if (!readBackEnabled()) return;
-  const back = await readBackStoredText(writer, sent, readStored, forge);
+  const back = await readBackStoredText(writer, sent, readStored, forge, ownRowId);
   if (back.ok === false) throw new Error(back.reason);
   if (back.ok !== true) trace(`${back.reason} (${outcome})`);
 }
@@ -121,15 +123,15 @@ async function confirm(
  * The stored texts a write's confirmation may compare against, or the reason there
  * are none — thrown, so the transport sees it as the read it could not make.
  *
- * The rule the transport applies is satisfied by ANY row of the thread that equals
+ * The rule the transport applies is satisfied by the post's own row when it equals
  * what was sent — an author who posts while the confirmation is in flight puts their
- * own row on top of ours, and comparing only one row would call our good post a
+ * own row on top of ours, and comparing only the newest row would call our good post a
  * failed write. A single stored text (a GitLab write's own reply carries one) is
  * still just a page of one, and a create whose issue answered no description is a
  * read that said nothing: a NAMED SKIP, never a create error whose retry files a
  * duplicate in public.
  */
-function requireStored(found: string[] | undefined): string[] {
+function requireStored(found: StoredTextInput[] | undefined): StoredTextInput[] {
   if (found === undefined) throw new Error("the forge gave no stored text for this write");
   return found;
 }
@@ -160,7 +162,7 @@ async function postBody<T>(
     map: (stdout: string) => T;
     /** The field of a GitLab write's own reply that carries the stored text. */
     replyField?: string;
-    readStored: () => Promise<string[] | undefined>;
+    readStored: () => Promise<StoredTextInput[] | undefined>;
   },
 ): Promise<{ mapped: Mapped<T>; reply: string }> {
   if (refusePathTokenBody(body)) throw new Error(pathTokenBodyRefusal(writer, body));
@@ -221,7 +223,7 @@ async function confirmPost(
   writer: BodyWriter,
   body: string,
   reply: string,
-  opts: { replyField?: string; readStored?: () => Promise<string[] | undefined> },
+  opts: { replyField?: string; readStored?: () => Promise<StoredTextInput[] | undefined> },
 ): Promise<void> {
   // The switch is consulted BEFORE the fallback read, not after it: with the
   // guarantees off this seam must issue exactly the command it issued before the
@@ -237,9 +239,10 @@ async function confirmPost(
   // mutable row at a later moment could turn a real disagreement into an agreement —
   // the lie this whole module exists to refuse. So `undefined` means "the reply said
   // nothing", never "the reply was unreadable". The fallback read answers the whole
-  // thread's texts (a single text from a write's own reply is the one row it kept),
-  // and the rule below is satisfied by ANY row that equals what was sent.
-  const found: string[] | undefined = stored === undefined ? await opts.readStored?.() : [stored];
+  // thread's rows (a single text from a write's own reply is the one row it kept),
+  // and the rule below is satisfied by the post's own row that equals what was sent.
+  const found: StoredTextInput[] | undefined =
+    stored === undefined ? await opts.readStored?.() : [stored];
   // The write's own verdict comes first, from the raw bytes: a stored path reference
   // or any other disagreement throws whatever the mapper made of the reply.
   await confirm(
@@ -248,6 +251,7 @@ async function confirmPost(
     async () => requireStored(found),
     "write reported as posted",
     deps.forge,
+    stored === undefined ? storedRowIdFromReply(reply) : undefined,
   );
 }
 
@@ -342,7 +346,7 @@ export function forgeWrites(deps: ForgeWritesDeps) {
         command: (file) => cmds.issueCommentCmd(forge, number, file),
         map: (stdout) => stdout,
         replyField: "body",
-        readStored: () => readStoredNewestComment(forge, readRun, "issue", number),
+        readStored: () => readStoredCommentRows(forge, readRun, "issue", number),
       });
       return unwritten("issue comment", posted.mapped);
     },
