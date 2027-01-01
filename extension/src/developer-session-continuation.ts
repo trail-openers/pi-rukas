@@ -50,6 +50,8 @@ import { scrubGitLocation } from "./git-env.ts";
 import { FIXER_ROLE } from "./lean/step-budget.ts";
 import { resolveModel } from "./models.ts";
 import { getPiInvocation } from "./pi-binary-resolve.ts";
+import type { RefusalLoopEvidence } from "./refusal-loop-detector.ts";
+import { createRefusalLoopMonitor, refusalLoopLogPaths } from "./refusal-loop-log.ts";
 import { excludeToolsFor } from "./role-tools.ts";
 import { ROLES, type RoleName } from "./roles.ts";
 import {
@@ -86,6 +88,7 @@ export type ContinuationFailure =
   | "unverified-role"
   | "spawn-failed"
   | "timeout"
+  | "refusal-loop"
   | "no-answer";
 
 /** What a continuation returned: the resumed child's own final reply, or why it did not. There is
@@ -114,6 +117,8 @@ export type ContinuationOutcome =
        *  can diagnose — which is how a whole class of continuations died unnoticed —
        *  and the stream used to be discarded here. */
       stderrTail?: string;
+      /** The parent-owned evidence when a guard-refusal loop ended the child. */
+      loopEvidence?: RefusalLoopEvidence;
       /** The child's own reported exit code or signal — absent for a child that never
        *  started and for one the bound killed, which `reason` already names. */
       exit?: OneShotChildExit;
@@ -351,6 +356,23 @@ async function runContinuationChild(
     registerChild(child, true);
   }
   attachStdinErrorGuard(child.stdin, CONTINUATION_SOURCE_TAG);
+  let childExited = false;
+  child.on("exit", () => {
+    childExited = true;
+  });
+  child.on("error", () => {
+    childExited = true;
+  });
+  // Resumed children bypass spawnSpecialist's cap session. Watch the same
+  // child-side refusal log here so a continuation cannot loop outside the cap.
+  const refusalMonitor = createRefusalLoopMonitor({
+    child,
+    logPaths: refusalLoopLogPaths(childEnv.PI_ENSEMBLE_CHILD_TMP, child.pid),
+    childExited: () => childExited,
+    writeSteer: (message) => {
+      child.stdin?.write(`${JSON.stringify({ type: "steer", message })}\n`);
+    },
+  });
   // ONE prompt, stdin held open, and the close done by the first `agent_end`. The
   // bound below stays the backstop — this kills nothing, so a hung child that never
   // answers is still ended by the timer, and its group is still killed as a tree.
@@ -382,7 +404,19 @@ async function runContinuationChild(
         finish({ timedOut: false, spawnError: err.code ?? String(err) }),
       );
     });
-  });
+  }).finally(() => refusalMonitor.cleanup());
+  const refusalEvidence = refusalMonitor.evidence();
+  if (refusalEvidence !== undefined) {
+    trace(
+      `${CONTINUATION_SOURCE_TAG}: refusal-loop stopped the child (${String(refusalEvidence.count)} refused ${refusalEvidence.tool} calls)`,
+    );
+    return {
+      ok: false,
+      reason: "refusal-loop",
+      loopEvidence: refusalEvidence,
+      ...detailFields(run),
+    };
+  }
   if (run.spawnError !== undefined) {
     trace(`${CONTINUATION_SOURCE_TAG}: child spawn failed (${run.spawnError})`);
     return { ok: false, reason: "spawn-failed", ...detailFields(run) };

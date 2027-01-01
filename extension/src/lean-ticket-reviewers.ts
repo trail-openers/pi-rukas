@@ -153,6 +153,15 @@ async function adversarialReviewer(
         makeRunId(),
       );
       rows.push(adversarialRow(result));
+      // A refusal-loop is a cap kill, not a transient unreadable verdict.
+      // Re-dispatching it would spend the same review bound again.
+      if (result.killCause === "refusal-loop") {
+        return {
+          complete: false,
+          why: result.text || "the adversarial reviewer stopped on a refusal loop",
+          rows,
+        };
+      }
       const verdict = result.adversarialRounds?.[0];
       const readable =
         result.loopOutcome !== "infra-failure" &&
