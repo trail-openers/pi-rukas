@@ -223,6 +223,42 @@ export function draftedPiLabelGrowth(body: string): number {
 }
 
 /**
+ * Whether angle items or finding prose can change a fence between budget
+ * renders. A short item in a section that fits both caps is stable; a clipped
+ * item, a cap-dropped item, or clipped finding prose is not. The caller uses
+ * this to broaden the reservation candidates, never to render another draft.
+ */
+export function hasClippableFenceInDraft(
+  items: readonly { kind: string; text: string }[],
+  prose: readonly { text: string; clippable: boolean }[],
+  budget: { itemClipChars: number; maxItemsPerSection: number },
+): boolean {
+  const fence = /^(?: {0,3})(?:`{3,}|~{3,})/m;
+  if (
+    prose.some(
+      (line) => line.clippable && line.text.length > budget.itemClipChars && fence.test(line.text),
+    )
+  ) {
+    return true;
+  }
+  for (const kind of new Set(items.map((item) => item.kind))) {
+    const group = items.filter((item) => item.kind === kind);
+    if (!group.some((item) => fence.test(item.text))) continue;
+    if (kind === "out-of-scope") {
+      if (group.some((item) => fence.test(item.text) && item.text.length > budget.itemClipChars)) {
+        return true;
+      }
+    } else if (
+      group.length > budget.maxItemsPerSection ||
+      group.some((item) => item.text.length > budget.itemClipChars)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
  * Whether a fence can be changed by a render-budget pass. Prior-context
  * inventory is not clipped itself, but a later clipped item can supply its
  * closing fence; a fence wholly inside the prior region cannot change alone.

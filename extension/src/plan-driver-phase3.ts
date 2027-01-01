@@ -23,9 +23,11 @@ import {
   criteriaBullets,
   criteriaBulletsFromItem,
   criteriaBulletsFromOtherItem,
+  reservationBulletTexts,
 } from "./plan-pi-spec-descriptor.ts";
 import {
   hasClippableFence,
+  hasClippableFenceInDraft,
   mergeReservationBullets,
   piSpecReservation,
 } from "./plan-pi-spec-reservation.ts";
@@ -134,6 +136,15 @@ function reservationFindings(args: Phase3Args): AngleFindings[] {
   ).findings;
 }
 
+function reservationProse(findings: AngleFindings[]) {
+  return findings.map((finding) => ({
+    text: finding.ok
+      ? techContextLine(finding)
+      : `- **${finding.name}**: (${angleFailureDetail(finding)} — NOT investigated; treat this surface as unverified)`,
+    clippable: finding.ok,
+  }));
+}
+
 const POTENTIAL_AC_TEXT = /##\s+Acceptance criteria/;
 
 /** AC bullet texts one budget render can retain, including suggested criteria. */
@@ -142,6 +153,8 @@ function possibleReservationCriteria(
   findings: AngleFindings[],
   budget: RenderBudget,
   fencePossible: (heading?: string) => boolean,
+  broadFence: boolean,
+  stage0Body: string,
 ): string[] {
   const operatorRaw = operatorAcSource(args.directives);
   const operator = capOperatorItems(operatorRaw).items;
@@ -155,14 +168,18 @@ function possibleReservationCriteria(
     .filter((text) => !opKeys.has(normalisedTextKey(text)))
     .slice(0, budget.maxItemsPerSection);
   const angleSelected = operator.length > 0 ? suggested : angle.slice(0, budget.maxItemsPerSection);
-  const prose = findings.flatMap((finding) => {
-    const rendered = finding.ok
-      ? clipItem(techContextLine(finding), budget.itemClipChars)
-      : `- **${finding.name}**: (${angleFailureDetail(finding)} — NOT investigated; treat this surface as unverified)`;
+  const proseLines = reservationProse(findings);
+  const renderedProse = (line: { text: string; clippable: boolean }) =>
+    line.clippable ? clipItem(line.text, budget.itemClipChars) : line.text;
+  const prose = proseLines.flatMap((line) => {
+    const rendered = renderedProse(line);
     return fencePossible("References") && POTENTIAL_AC_TEXT.test(rendered)
       ? criteriaBulletsFromOtherItem(rendered, true)
       : [];
   });
+  const broadProse = broadFence
+    ? proseLines.flatMap((line) => reservationBulletTexts(renderedProse(line)))
+    : [];
   const other = (texts: readonly string[], clippable: boolean, heading?: string): string[] =>
     fencePossible(heading)
       ? texts.flatMap((text) => criteriaBulletsFromOtherItem(text, clippable))
@@ -201,7 +218,23 @@ function possibleReservationCriteria(
         criteriaBulletsFromOtherItem(`${item.fact} [${item.source}]`, false),
       )
     : [];
+  // Fixed sections and disclosures are already in the stage-0 body. When a
+  // fence can change, also read every bullet in each budget's variable items;
+  // this covers bullets exposed across item and section boundaries.
+  const broadItem = (text: string) => reservationBulletTexts(`- ${text}`);
+  const broadItems = broadFence
+    ? [
+        ...angleSelected.flatMap(broadItem),
+        ...angleEdge.flatMap(broadItem),
+        ...angleTestSurface.flatMap(broadItem),
+        ...angleReferences.flatMap(broadItem),
+        ...angleOutOfScope.flatMap(broadItem),
+      ]
+    : [];
   return [
+    ...(broadFence ? reservationBulletTexts(stage0Body) : []),
+    ...broadProse,
+    ...broadItems,
     ...operator.flatMap((text) => criteriaBulletsFromItem(text, false)),
     ...angleSelected.flatMap((text) => criteriaBulletsFromItem(text, true)),
     ...prose,
@@ -347,6 +380,14 @@ export function phase3Draft(args: Phase3Args): Phase3Outcome {
   const first = draftAt(RENDER_BUDGETS[0] as RenderBudget);
   const excluded = args.type === "epic" || args.type === "spike";
   const survivors = excluded ? [] : reservationFindings(args);
+  // Only angle items and finding prose can change fence state between budgets.
+  const fenceRisk =
+    !excluded &&
+    hasClippableFenceInDraft(
+      survivors.flatMap((finding) => finding.toolUses),
+      reservationProse(survivors),
+      RENDER_BUDGETS[1] as RenderBudget,
+    );
   const fenceCache = new Map<string, boolean>();
   const fencePossible = (heading?: string): boolean => {
     const key = heading ?? "";
@@ -362,7 +403,14 @@ export function phase3Draft(args: Phase3Args): Phase3Outcome {
         (all, budget) =>
           mergeReservationBullets(
             all,
-            possibleReservationCriteria(args, survivors, budget, fencePossible),
+            possibleReservationCriteria(
+              args,
+              survivors,
+              budget,
+              fencePossible,
+              fenceRisk,
+              first.body,
+            ),
           ),
         [],
       );

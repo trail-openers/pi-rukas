@@ -386,5 +386,86 @@ function render(
   }
 }
 
+{
+  // A prior-context fence can be closed by a reference after ## References.
+  // Compaction drops that closer, exposing twelve hidden criteria; the real
+  // placer must still be covered by the reservation.
+  const hidden = Array.from({ length: 12 }, (_, i) =>
+    `${i}-${'"\\'.repeat(249)}${i % 2 ? "x" : ""}`.slice(0, 500),
+  );
+  const longItem = (prefix: string) => `${prefix}-${"x".repeat(380)}`;
+  const findings = [
+    {
+      name: "angle",
+      ok: true,
+      text: "",
+      toolUses: [
+        ...Array.from({ length: 20 }, (_, i) => ({
+          kind: "acceptance-criterion" as const,
+          text: longItem(`angle-${i}`),
+          angle: "x",
+        })),
+        ...Array.from({ length: 20 }, (_, i) => ({
+          kind: "reference" as const,
+          text: i === 19 ? `reference-last\n\`\`\`\n${"r".repeat(380)}` : longItem(`reference-${i}`),
+          angle: "x",
+        })),
+        ...Array.from({ length: 20 }, (_, i) => ({
+          kind: "edge-case" as const,
+          text: longItem(`edge-${i}`),
+          angle: "x",
+        })),
+        ...Array.from({ length: 20 }, (_, i) => ({
+          kind: "test-surface-item" as const,
+          text: longItem(`test-${i}`),
+          angle: "x",
+        })),
+        ...Array.from({ length: 20 }, (_, i) => ({
+          kind: "out-of-scope" as const,
+          text: longItem(`scope-${i}`),
+          angle: "x",
+        })),
+      ],
+    },
+  ];
+  const outcome = phase3Draft({
+    type: "feature",
+    descriptor: "d",
+    title: "d",
+    findings,
+    inventoryContext: [
+      {
+        source: "test",
+        fact: `context\n\`\`\`md\n## Acceptance criteria\n${hidden.map((text) => `- ${text}`).join("\n")}\n${"c".repeat(25_000)}`,
+      },
+    ],
+    directives: emptyDirectives,
+    depth: 0,
+    priorContext: [],
+    failedAngles: [],
+    timings: () => [],
+  });
+  assert(!outcome.halt, "regression: the clipped-closer fixture reaches a filing");
+  if (!outcome.halt) {
+    assert(
+      criteriaBullets(outcome.body).some((text) => text.startsWith("0-")),
+      "regression: the fixture exposes the hidden inventory criteria",
+    );
+    const placed = placePiSpecSection(
+      outcome.body,
+      "feature",
+      outcome.title,
+      undefined,
+      undefined,
+      outcome.specReservation,
+    );
+    assert(placed.omitted === undefined, "regression: the clipped closer keeps its block reserved");
+    assert(
+      outcome.specReservation >= placed.body.length - outcome.body.length,
+      "regression: the clipped-closer append is covered by a real render",
+    );
+  }
+}
+
 console.log(`${specExit() === 0 ? "PASS" : "FAIL"} test-plan-spec-reservation-regressions`);
 process.exit(specExit());

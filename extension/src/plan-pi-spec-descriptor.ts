@@ -265,6 +265,11 @@ function bulletTexts(lines: readonly string[]): string[] {
     );
 }
 
+/** Bullet lines in one already-rendered item, including lines hidden by its fences. */
+export function reservationBulletTexts(renderedItem: string): string[] {
+  return bulletTexts(renderedItem.split(/\r?\n/));
+}
+
 export function criteriaBullets(body: string): string[] {
   return bulletTexts(sectionLines(body, "Acceptance criteria").map(([l]) => l));
 }
