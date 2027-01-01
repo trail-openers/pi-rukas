@@ -369,8 +369,9 @@ or `ready` refuses the run.
 - **`verify.fast` / `verify.full`** — shell strings run with `cwd` at the
   worktree root, fast before full — the first red tier ends the loop, each under its own
   bound, 30 minutes unless `verify.tierMinutes` says otherwise. A committed `.pi/verify-cmd` is the fallback for the full
-  tier **only when `work.json` is absent** — the loader's answer, which a lean
-  run never reaches, since `ready` refuses an absent `work.json`.
+  tier **only when `work.json` is absent** — the loader's answer, which a lean run reaches only when its
+  caller gives the test commands ([below](#test-commands-from-the-caller)). Beside a `work.json`, lean's gate and `ci`
+  step read the tiers from `work.json` alone and no step runs `.pi/verify-cmd`.
 - **`verify.tierMinutes`** — how many minutes one run of `verify.fast`, of `verify.full` or of
   the project roster may take in the `direct` step's gate, and the full check of `merge-check` when it
   comes from this file: a whole number from 1 to 1440, 30 when absent.
@@ -1032,7 +1033,7 @@ recorded; it never changes the verdict.
 ## A repository with no verify settings
 
 `work <issue> --unprepared draft` runs lean where the base commit states no test command at all: no
-`verify.fast`, `full`, `test` or `roster` in `.pi/work.json`, and no `.pi/verify-cmd`
+`verify.fast`, `full`, `test` or `roster` in `.pi/work.json` (and, with no `work.json` at all, no `.pi/verify-cmd`)
 (`extension/src/lean-unprepared.ts`). The default, `refuse`, is the setup refusal. It is a flag of the headless
 verb only, and it is stored when the run is created, so a resume keeps it.
 
@@ -1087,7 +1088,10 @@ shell, the other two commands do not (`extension/src/lean-caller-verify.ts`).
   then the caller. A committed command is never replaced, nor is the report command derived from
   a committed pytest. An option the base already answers is ignored, changes nothing, and is named in the messages
   and in `issues[].callerCommands`; both are read at the base each time, never from the run record. Beside a
-  `work.json` with no `verify.full`, a `.pi/verify-cmd` is read by the steps that read it in any run.
+  `work.json`, lean's gate and `ci` step read the tiers from `work.json` alone, and no step runs
+  `.pi/verify-cmd`; yet a committed one still counts as the full command, so `--verify-full` is ignored and
+  the `ci` step is red for want of a full tier. Put that command in `verify.full`. Lean runs `.pi/verify-cmd` only where the base has
+  no `work.json`.
   An invalid `.pi/work.json` still refuses.
 - **Stored at creation, and the run's own.** A record that has taken a step, decided or not, keeps the commands
   it was created with: a start that gives none or the same ones resumes it, and a start that gives any other is

@@ -107,6 +107,12 @@ function assert(cond: boolean, msg: string): void {
     (r.outcome?.reason ?? "").includes("no full verify tier") && r.outcome?.ciNotRun === true,
     `(b) the red names the missing full tier (${r.outcome?.reason})`,
   );
+  // No step of a run beside a work.json reads `.pi/verify-cmd`, so the refusal must not offer it.
+  assert(
+    (r.outcome?.reason ?? "").includes(".pi/work.json verify.full") &&
+      !(r.outcome?.reason ?? "").includes("verify-cmd"),
+    `(b) the red names only work.json's verify.full as the cure (${r.outcome?.reason})`,
+  );
   assert(
     !r.cmds.some((c) => c.startsWith("gh ")),
     "(b) a run with no full tier never reads the forge — there is no green on offer",
