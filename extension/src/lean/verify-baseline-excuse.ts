@@ -17,7 +17,11 @@
  * probe's provisioning, not the commit's.
  */
 import { realpathSync } from "node:fs";
-import { FAILURE_LINE_SCAN_MAX, failureLines } from "../work-driver-verify-failures.ts";
+import {
+  FAILURE_LINE_SCAN_MAX,
+  failureLines,
+  isSuccessLine,
+} from "../work-driver-verify-failures.ts";
 import { splitLines } from "../work-driver-verify-support.ts";
 import { PREEXISTING_NAME_MAX_CHARS } from "./state-outcome-maps.ts";
 import type { BaseProbe } from "./verify-baseline.ts";
@@ -201,7 +205,7 @@ export function baselineExcuse(opts: {
    * early prints a subset of the base's lines while hiding the checks it never ran.
    */
   bothWays?: boolean;
-  /** The direct gate discloses every comparable line when a classified failure anchors the excuse. */
+  /** The direct gate also discloses comparable non-success lines when a classified failure anchors the excuse. */
   includeUnclassified?: boolean;
 }): { kind: "excused"; failed: string[] } | { kind: "refused"; why: string } {
   if (opts.probe.status !== "red") {
@@ -252,14 +256,20 @@ export function baselineExcuse(opts: {
       return { kind: "refused", why: `the base printed a line the head did not: ${baseOnly}` };
   }
   // An unread-only stream has no failure name to disclose and therefore refuses. With a classified
-  // anchor, the direct gate discloses every comparable line as well; CI keeps the classifier-only list.
+  // anchor, the direct gate discloses comparable non-success lines as well; CI keeps the classifier-only
+  // list. A passing line is output evidence for the comparison, never a pre-existing failure disclosure.
   const classified = failureLinesOf(headStream)
     .map((line) => stripRoot(line, headRoot))
     .filter((line) => line.length > 0);
   const classifiedKeys = new Set(classified);
   const disclosed = head
     .map((line) => stripRoot(line, headRoot))
-    .filter((line) => line.length > 0 && (!residue(line) || classifiedKeys.has(line)));
+    .filter(
+      (line) =>
+        line.length > 0 &&
+        (!residue(line) || classifiedKeys.has(line)) &&
+        (classifiedKeys.has(line) || !isSuccessLine(line)),
+    );
   const matched =
     classified.length === 0
       ? []
