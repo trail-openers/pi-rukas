@@ -98,19 +98,17 @@ function issueNumber(value: string): number | undefined {
 /** Read the issue association without guessing when a reused or hand-edited PR is ambiguous. */
 function prAssociation(title: string, body: string): number | undefined {
   const issues = new Set<number>();
-  let sawClosingLine = false;
+  let sawIssueReference = false;
   for (const line of body.split(/\r?\n/)) {
     if (!CLOSING_LINE.test(line)) continue;
-    sawClosingLine = true;
     for (const match of line.matchAll(/#(\d+)\b/g)) {
+      sawIssueReference = true;
       const issue = issueNumber(match[1] ?? "");
       if (issue !== undefined) issues.add(issue);
     }
   }
-  if (sawClosingLine) {
-    if (issues.size !== 1) return undefined;
-    return issues.values().next().value;
-  }
+  if (issues.size === 1) return issues.values().next().value;
+  if (issues.size > 1 || sawIssueReference) return undefined;
   const titleIssue = /^work-lean #(\d+):/.exec(title.trim());
   return titleIssue === null ? undefined : issueNumber(titleIssue[1] ?? "");
 }
