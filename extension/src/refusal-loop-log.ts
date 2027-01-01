@@ -2,12 +2,14 @@
  * refusal-loop-log — the child-to-parent refusal channel and its cap monitor.
  *
  * The child appends one JSON line per guard refusal to its own temporary
- * directory. The parent reads that per-child file; it never guesses a refusal
- * from an isError tool result, so ordinary command failures stay uncounted.
+ * directory, with a parent-readable fallback when that directory is unusable.
+ * The parent reads those per-child files; it never guesses a refusal from an
+ * isError tool result, so ordinary command failures stay uncounted.
  */
 
 import type { ChildProcess } from "node:child_process";
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import type { SteerSource } from "./dispatch-steer.ts";
 import {
@@ -18,8 +20,9 @@ import {
   refusalLoopEnabled,
   refusalLoopSteerText,
 } from "./refusal-loop-detector.ts";
+import { redactSecrets } from "./secret-patterns.ts";
 import { killProcessTree } from "./spawn-kill.ts";
-import { trace, traceWarn } from "./trace.ts";
+import { traceWarn } from "./trace.ts";
 
 export interface RefusalLoopLogEntry {
   tool: string;
@@ -44,13 +47,38 @@ export function refusalLoopLogPath(
   return path.join(childTmp, `refusal-loop-${String(pid)}.jsonl`);
 }
 
+/** A parent-readable fallback when the child's private temp directory is unusable. */
+export function refusalLoopFallbackLogPath(pid: number | undefined): string | undefined {
+  if (pid === undefined || !Number.isInteger(pid) || pid <= 0) return undefined;
+  return path.join(os.tmpdir(), `pi-rukas-refusal-loop-${String(pid)}.jsonl`);
+}
+
+/** Both channels are read by the parent; the fallback is only used on failure. */
+export function refusalLoopLogPaths(
+  childTmp: string | undefined,
+  pid: number | undefined,
+): string[] {
+  const primary = refusalLoopLogPath(childTmp, pid);
+  const fallback = refusalLoopFallbackLogPath(pid);
+  return primary && fallback && primary !== fallback
+    ? [primary, fallback]
+    : [primary ?? fallback].filter((entry): entry is string => entry !== undefined);
+}
+
 /** Append one refusal without ever turning a logging fault into another block. */
-export function appendRefusalLoopEntry(logPath: string, entry: RefusalLoopLogEntry): void {
+export function appendRefusalLoopEntry(logPath: string, entry: RefusalLoopLogEntry): boolean {
   try {
+    const safeEntry = {
+      ...entry,
+      fingerprint: redactSecrets(entry.fingerprint).text,
+      ...(entry.command === undefined ? {} : { command: redactSecrets(entry.command).text }),
+    };
     mkdirSync(path.dirname(logPath), { recursive: true });
-    appendFileSync(logPath, `${JSON.stringify(entry)}\n`);
+    appendFileSync(logPath, `${JSON.stringify(safeEntry)}\n`);
+    return true;
   } catch (err) {
-    trace(`refusal-loop: could not record refusal: ${String(err)}`);
+    traceWarn(`refusal-loop: could not record refusal: ${String(err)}`);
+    return false;
   }
 }
 
@@ -61,7 +89,7 @@ export function readRefusalLoopEntries(logPath: string): RefusalLoopLogEntry[] {
     text = readFileSync(logPath, "utf8");
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
-      trace(`refusal-loop: could not read refusal log: ${String(err)}`);
+      traceWarn(`refusal-loop: could not read refusal log: ${String(err)}`);
     }
     return [];
   }
@@ -78,11 +106,12 @@ export function readRefusalLoopEntries(logPath: string): RefusalLoopLogEntry[] {
         value.count > 0 &&
         (value.command === undefined || typeof value.command === "string")
       ) {
+        const fingerprint = redactSecrets(value.fingerprint).text;
         entries.push({
           tool: value.tool,
-          fingerprint: value.fingerprint,
+          fingerprint,
           count: value.count,
-          command: value.command || value.fingerprint,
+          command: redactSecrets(value.command || value.fingerprint).text,
         });
       }
     } catch {
@@ -103,6 +132,7 @@ export interface RefusalLoopMonitor {
 export function createRefusalLoopMonitor(deps: {
   child: ChildProcess;
   logPath?: string;
+  logPaths?: readonly string[];
   childExited: () => boolean;
   onSteer?: (message: string, source: SteerSource) => void;
   writeSteer?: (message: string) => void;
@@ -112,50 +142,54 @@ export function createRefusalLoopMonitor(deps: {
   let evidence: RefusalLoopEvidence | undefined;
   let timer: ReturnType<typeof setInterval> | undefined;
   let cleanedUp = false;
+  const logPaths = deps.logPaths ?? (deps.logPath ? [deps.logPath] : []);
 
   const startTimer = (): void => {
-    if (cleanedUp || timer || !deps.logPath || !refusalLoopEnabled() || deps.childExited()) return;
+    if (cleanedUp || timer || logPaths.length === 0 || !refusalLoopEnabled() || deps.childExited())
+      return;
     timer = setInterval(poll, 100);
     timer.unref();
   };
 
   const poll = (): void => {
-    if (!deps.logPath || !refusalLoopEnabled() || killed || deps.childExited()) return;
+    if (logPaths.length === 0 || !refusalLoopEnabled() || killed || deps.childExited()) return;
     startTimer();
-    for (const entry of readRefusalLoopEntries(deps.logPath)) {
-      if (entry.count >= REFUSAL_LOOP_STEER_AT && !steered) {
-        steered = true;
-        const text = refusalLoopSteerText(
-          entry.tool,
-          entry.count,
-          entry.command || entry.fingerprint,
-        );
-        try {
-          if (deps.onSteer) deps.onSteer(text, "driver-refusal-loop");
-          else deps.writeSteer?.(text);
-        } catch {
-          // The stop below does not depend on a steer reaching a dead pipe.
+    for (const logPath of logPaths) {
+      for (const entry of readRefusalLoopEntries(logPath)) {
+        if (entry.count >= REFUSAL_LOOP_STEER_AT && !steered) {
+          steered = true;
+          const text = refusalLoopSteerText(
+            entry.tool,
+            entry.count,
+            entry.command || entry.fingerprint,
+          );
+          try {
+            if (deps.onSteer) deps.onSteer(text, "driver-refusal-loop");
+            else deps.writeSteer?.(text);
+          } catch {
+            // The stop below does not depend on a steer reaching a dead pipe.
+          }
         }
+        if (entry.count < REFUSAL_LOOP_KILL_AT || killed) continue;
+        killed = true;
+        evidence = {
+          tool: entry.tool,
+          count: entry.count,
+          fingerprint: entry.fingerprint,
+          command: clipRefusalCommand(entry.command || entry.fingerprint),
+          kind: "refusal",
+        };
+        try {
+          killProcessTree(deps.child);
+        } catch (err) {
+          traceWarn(`refusal-loop killProcessTree failed: ${String(err)}`);
+        }
+        return;
       }
-      if (entry.count < REFUSAL_LOOP_KILL_AT || killed) continue;
-      killed = true;
-      evidence = {
-        tool: entry.tool,
-        count: entry.count,
-        fingerprint: entry.fingerprint,
-        command: clipRefusalCommand(entry.command || entry.fingerprint),
-        kind: "refusal",
-      };
-      try {
-        killProcessTree(deps.child);
-      } catch (err) {
-        traceWarn(`refusal-loop killProcessTree failed: ${String(err)}`);
-      }
-      return;
     }
   };
 
-  if (deps.logPath && refusalLoopEnabled() && !deps.childExited()) startTimer();
+  if (logPaths.length > 0 && refusalLoopEnabled() && !deps.childExited()) startTimer();
   return {
     poll,
     killed: () => killed,

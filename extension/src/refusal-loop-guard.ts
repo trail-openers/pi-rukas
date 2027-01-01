@@ -2,12 +2,12 @@
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { createRefusalLoopDetector, refusalLoopEnabled } from "./refusal-loop-detector.ts";
-import { appendRefusalLoopEntry, refusalLoopLogPath } from "./refusal-loop-log.ts";
-import { trace } from "./trace.ts";
+import { appendRefusalLoopEntry, refusalLoopLogPaths } from "./refusal-loop-log.ts";
+import { traceWarn } from "./trace.ts";
 
 interface RefusalState {
   detector: ReturnType<typeof createRefusalLoopDetector>;
-  logPath?: string;
+  logPaths: string[];
   refusedEvents: WeakMap<object, string>;
 }
 
@@ -20,7 +20,7 @@ function stateFor(pi: ExtensionAPI): RefusalState {
   if (existing) return existing;
   const state: RefusalState = {
     detector: createRefusalLoopDetector(),
-    logPath: refusalLoopLogPath(process.env.PI_ENSEMBLE_CHILD_TMP, process.pid),
+    logPaths: refusalLoopLogPaths(process.env.PI_ENSEMBLE_CHILD_TMP, process.pid),
     refusedEvents: new WeakMap<object, string>(),
   };
   states.set(key, state);
@@ -36,28 +36,36 @@ export function recordGuardRefusal(pi: ExtensionAPI, event: unknown, result: unk
     const call = event as { toolName?: unknown; input?: unknown; toolCallId?: unknown };
     if (typeof call.toolName !== "string") return;
     const state = stateFor(pi);
-    state.logPath ??= refusalLoopLogPath(process.env.PI_ENSEMBLE_CHILD_TMP, process.pid);
+    if (state.logPaths.length === 0) {
+      state.logPaths = refusalLoopLogPaths(process.env.PI_ENSEMBLE_CHILD_TMP, process.pid);
+    }
     // Pi reuses one event object while its guard hooks run. Count that call
     // once, but allow a new toolCallId on a reused object to count separately.
     const callId = typeof call.toolCallId === "string" ? call.toolCallId : "";
     if (state.refusedEvents.get(event) === callId) return;
     state.refusedEvents.set(event, callId);
-    // Id-less events are reused only within one hook turn; release the lease
-    // after the other handlers have had a chance to return their verdicts.
-    if (!callId) queueMicrotask(() => state.refusedEvents.delete(event));
+    // Pi creates a fresh event object for each tool call. Keep an id-less
+    // lease for that object's lifetime: a microtask (or timer) can run between
+    // sequentially awaited handlers and count one physical call again. The
+    // WeakMap does not retain the event after the call is gone.
     state.detector.observe(call.toolName, call.input);
     const refusal = state.detector.last();
-    if (!refusal || !state.logPath) return;
-    appendRefusalLoopEntry(state.logPath, {
+    if (!refusal) return;
+    const entry = {
       tool: refusal.tool,
       fingerprint: refusal.fingerprint,
       count: refusal.count,
       command: refusal.command,
-    });
+    };
+    const [primary, fallback] = state.logPaths;
+    if (!primary) return;
+    if (!appendRefusalLoopEntry(primary, entry) && fallback) {
+      appendRefusalLoopEntry(fallback, entry);
+    }
   } catch (err) {
     // The counter is observational: a malformed call or log fault must never
     // turn an allowed call into a refusal or break the guard's verdict.
-    trace(`refusal-loop: counter failed: ${String(err)}`);
+    traceWarn(`refusal-loop: counter failed: ${String(err)}`);
   }
 }
 

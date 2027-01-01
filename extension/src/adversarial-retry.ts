@@ -167,5 +167,6 @@ export const infraFailureResult = (
     //    the opposite direction: a self-kill buys the 60 s provider floor.
     //    `retryLadderKillCause` is the single list of which causes qualify.
     ...(capKillOrWatchdogKillCause(r) ? { killCause: capKillOrWatchdogKillCause(r) } : {}),
+    ...(r.loopEvidence ? { loopEvidence: r.loopEvidence } : {}),
   };
 };

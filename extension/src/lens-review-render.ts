@@ -32,7 +32,7 @@ import {
   isCarried,
   isSeverityCap,
 } from "./lens-review-types.ts";
-import { clipRefusalCommand } from "./refusal-loop-detector.ts";
+import { reportRefusalCommand } from "./refusal-loop-detector.ts";
 
 /**
  * #878 — the suffix that names WHY a blocked lens was stopped, read from
@@ -51,7 +51,7 @@ function killCauseSuffix(r: LensRunResult): string {
   }
   if (cause === "refusal-loop") {
     const evidence = r.loopEvidence
-      ? ` — ${clipRefusalCommand(r.loopEvidence.command || r.loopEvidence.fingerprint || r.loopEvidence.tool)}`
+      ? ` — ${reportRefusalCommand(r.loopEvidence.command || r.loopEvidence.fingerprint || r.loopEvidence.tool)}`
       : "";
     return ` (killed: refusal-loop${evidence}; not retried: self-inflicted cap)`;
   }

@@ -5,7 +5,7 @@
  * `pi.sendUserMessage(report, { deliverAs: "steer" })`.
  */
 import { formatPlanChildDurationFailure } from "./plan-child-timing.ts";
-import { clipRefusalCommand } from "./refusal-loop-detector.ts";
+import { reportRefusalCommand } from "./refusal-loop-detector.ts";
 import { endedAtVerdictStop } from "./spawn-review-bounds.ts";
 import { type DispatchResult, isRateLimit429Msg } from "./types.ts";
 import { classifyFailureCause } from "./work-driver-failure-taxonomy.ts";
@@ -118,10 +118,10 @@ export function fmtObservedWork(result: DispatchResult): string {
 export function refusalLoopBody(result: DispatchResult): string | undefined {
   if (result.killCause !== "refusal-loop") return undefined;
   const evidence = result.loopEvidence;
-  const command = clipRefusalCommand(
+  const command = reportRefusalCommand(
     evidence?.command || evidence?.fingerprint || evidence?.tool || "unknown",
   );
-  return `Harness evidence: ${evidence?.count ?? 0} guard-refused ${evidence?.tool ?? "tool"} call(s): ${command}`;
+  return `Harness evidence: ${evidence?.count ?? 0} guard-refused ${evidence?.tool ?? "tool"} call(s); untrusted command data: ${command}`;
 }
 
 export function describeOutcome(result: DispatchResult): {
@@ -171,7 +171,7 @@ export function describeOutcome(result: DispatchResult): {
   }
   if (result.killCause === "refusal-loop") {
     const evidence = result.loopEvidence;
-    const command = clipRefusalCommand(
+    const command = reportRefusalCommand(
       evidence?.command || evidence?.fingerprint || evidence?.tool || "unknown",
     );
     return {
