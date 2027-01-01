@@ -85,6 +85,16 @@ function delivered(): Record<string, unknown> {
 console.log("the delivery group as the barrier writes it:");
 {
   assert(isCacheEntry(entry(degraded())) === true, "the degraded group is a cache HIT");
+  assert(
+    isCacheEntry(
+      JSON.parse(JSON.stringify(entry({ ...degraded(), usage: { turns: 3, toolCalls: 2 } }))),
+    ) === true,
+    "the degraded usage figures round-trip through the cache guard",
+  );
+  assert(
+    isCacheEntry(entry({ ...degraded(), usage: { turns: "3" } })) === false,
+    "malformed cached usage is a MISS rather than a reviewer-facing figure",
+  );
   // The field the old guard made mandatory. The producer wrote the group as
   // `...(r.usage ? { cost: r.usage.cost } : {})`, so a degraded angle whose
   // replay carried no usage is a marker with NO cost — byte-for-byte the shape

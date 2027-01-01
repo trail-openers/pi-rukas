@@ -12,7 +12,7 @@
  */
 import type { PlanItemKind } from "./plan-draft.ts";
 import { PLAN_STRAGGLER_EXTENSION_MS, PLAN_STRAGGLER_GRACE_DEFAULT_MS } from "./plan-straggler.ts";
-import type { DispatchResult } from "./types.ts";
+import type { DispatchResult, DispatchUsage } from "./types.ts";
 
 /**
  * The angle's failure wording, decided by the ladder below. `undefined` when
@@ -129,6 +129,17 @@ export function angleDelivered(f: {
 }
 
 /**
+ * Whether the record is the prose-only degraded shape, not a transport failure sharing its marker.
+ * Absence of `delivered` does not itself mark an angle degraded.
+ */
+export function angleDegraded(f: Pick<AngleFindings, "ok" | "delivered" | "failure">): boolean {
+  return (
+    f.delivered === false &&
+    (f.ok || f.failure === undefined || f.failure === PLAN_DEGRADED_FAILURE)
+  );
+}
+
+/**
  * The reporter-missing arm's bytes — the child ran and never touched the
  * reporter. Kept as the ONE constant the ladder writes and {@link
  * angleDelivered} compares, so the two spellings of this string cannot drift
@@ -165,14 +176,17 @@ export interface AngleFindings {
    * nothing schema-valid from them — so the verdict can key on what was
    * DELIVERED while the failure literal still names the child's own tool.
    *
-   * It is the ONLY field the group carries. `ok: false` plus
-   * `failure === PLAN_DEGRADED_FAILURE` already state the same claim, and a
-   * companion extraction count and the child's cost were written for the #2704 /
-   * #2705 render sites that never read them — on the one shape that wrote them
-   * the count was provably always 0 — so the cache guard no longer polices bytes
-   * no consumer can observe.
+   * `delivered` is the delivery marker; the optional `usage` field below also
+   * carries the turns/toolCalls figures read by the degraded reviewer summary.
+   * The retired extraction count and child's cost are not part of that group,
+   * so the cache guard polices no bytes no consumer can observe.
    */
   delivered?: false;
+  /**
+   * The dispatch figures quoted by the degraded reviewer summary. Each absent
+   * figure is unknown, not zero; cache-replayed legacy entries may omit usage.
+   */
+  usage?: Partial<Pick<DispatchUsage, "turns" | "toolCalls">>;
 }
 
 /** A barrier-imposed cut after the other investigation angles had settled. */

@@ -55,7 +55,20 @@ export function findingFromDispatch(name: string, r: DispatchResult): AngleFindi
     // The delivery group is written on the degraded shape only (AC4):
     // an ok angle — and every other failure shape — keeps the pre-#2703
     // two-field-plus-failure bytes, so an old cache entry stays a hit.
-    ...(ok || killedAtBound || rawCalls === 0 ? {} : { delivered: false as const }),
+    ...(ok || killedAtBound || rawCalls === 0
+      ? {}
+      : {
+          delivered: false as const,
+          // Only the two figures the degraded reviewer summary reads cross the barrier.
+          ...(r.usage === undefined
+            ? {}
+            : {
+                usage: {
+                  ...(r.usage.turns === undefined ? {} : { turns: r.usage.turns }),
+                  ...(r.usage.toolCalls === undefined ? {} : { toolCalls: r.usage.toolCalls }),
+                },
+              }),
+        }),
   };
 }
 

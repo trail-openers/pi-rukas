@@ -149,6 +149,10 @@ installNoPlanCacheStub();
     round2.includes("RE-DRAFTED SPEC"),
     "SCOPED-R2: the verification prompt carries the re-drafted body",
   );
+  assert(
+    round1.includes("PHASE 2 FINDINGS SUMMARY") && !round2.includes("PHASE 2 FINDINGS SUMMARY"),
+    "SCOPED-R2: findings are round-1 only; round 2 verifies carried CRITICALs",
+  );
 
   setPlanDispatch(null);
 }

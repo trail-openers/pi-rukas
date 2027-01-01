@@ -28,6 +28,7 @@ import { anglePromptsFor } from "../src/plan-angles.ts";
 import { PROSE_REF_SUFFIX, draftSpec, extractPlanItems } from "../src/plan-draft.ts";
 import type { AngleFindings } from "../src/plan-draft.ts";
 import { PLAN_ITEM_KINDS, REFERENCE_KIND_DEFS } from "../src/plan-reporter.ts";
+import { REFERENCES_FALLBACK } from "../src/plan-validate.ts";
 
 let exit = 0;
 function assert(cond: boolean, msg: string) {
@@ -254,6 +255,112 @@ function referencesSection(body: string): string {
       oldSuffix,
     ) === false,
     "canary: re-rendering the fabrication with the live code does NOT produce the old label",
+  );
+}
+
+// --------------------------------------------------- degraded angles never supply references
+
+{
+  const degraded: AngleFindings = {
+    name: "degraded",
+    ok: false,
+    text: "extension/src/degraded-prose.ts",
+    toolUses: [
+      {
+        kind: "reference",
+        text: "extension/src/degraded-structured.ts",
+        angle: "degraded",
+      },
+    ],
+    delivered: false,
+    failure: "degraded: made report_plan_item calls but delivered 0 schema-valid items (prose only)",
+  };
+  const draft = (findings: AngleFindings[]) =>
+    draftSpec(
+      "bug",
+      "a tool crashes on a stale verdict",
+      findings,
+      [],
+      [],
+      [],
+      0,
+      NO_DIRS,
+      [],
+    ).body;
+
+  const allDegradedRefs = referencesSection(draft([degraded]));
+  assert(
+    allDegradedRefs.includes(REFERENCES_FALLBACK),
+    "degraded-refs: an all-degraded angle renders REFERENCES_FALLBACK even with structured items",
+  );
+  assert(
+    !allDegradedRefs.includes("degraded-prose.ts") &&
+      !allDegradedRefs.includes("degraded-structured.ts"),
+    "degraded-refs: neither degraded prose nor structured items leak into References",
+  );
+
+  const proseOnlyDegraded = { ...degraded, toolUses: [] };
+  const allProseRefs = referencesSection(draft([proseOnlyDegraded]));
+  assert(
+    allProseRefs.includes(REFERENCES_FALLBACK) && !allProseRefs.includes("degraded-prose.ts"),
+    "degraded-refs: degraded prose cannot become the cross-angle path fallback",
+  );
+
+  const live = findingsFor("live", "extension/src/live-prose.ts", []);
+  const mixedRefs = referencesSection(draft([proseOnlyDegraded, ...live]));
+  assert(
+    mixedRefs.includes("extension/src/live-prose.ts") &&
+      !mixedRefs.includes("degraded-prose.ts") &&
+      !mixedRefs.includes("degraded-structured.ts"),
+    "degraded-refs: a delivering angle contributes paths without admitting degraded prose",
+  );
+
+  const liveStructured = findingsFor("live", "extension/src/live-prose.ts", [
+    { kind: "reference", text: "extension/src/live-structured.ts" },
+  ]);
+  const mixedStructuredRefs = referencesSection(draft([degraded, ...liveStructured]));
+  assert(
+    mixedStructuredRefs.includes("extension/src/live-structured.ts") &&
+      mixedStructuredRefs.includes("extension/src/degraded-structured.ts") &&
+      !mixedStructuredRefs.includes("degraded-prose.ts"),
+    "degraded-refs: with a non-degraded angle, structured items remain a cross-angle union",
+  );
+
+  const provider: AngleFindings = {
+    name: "provider",
+    ok: false,
+    text: "extension/src/provider-prose.ts",
+    toolUses: [],
+    delivered: false,
+    failure: "provider error mid-stream",
+  };
+  const transport: AngleFindings = {
+    ...provider,
+    name: "transport",
+    text: "extension/src/transport-prose.ts",
+    failure: "dispatch failed or timed out (exit 1)",
+  };
+  const failedButNotDegradedRefs = referencesSection(
+    draft([proseOnlyDegraded, provider, transport]),
+  );
+  assert(
+    failedButNotDegradedRefs.includes("extension/src/provider-prose.ts") &&
+      failedButNotDegradedRefs.includes("extension/src/transport-prose.ts") &&
+      !failedButNotDegradedRefs.includes("degraded-prose.ts"),
+    "degraded-refs: provider and transport failures are non-degraded and keep their prose eligible",
+  );
+
+  const providerStructured: AngleFindings = {
+    ...provider,
+    toolUses: [
+      { kind: "reference", text: "extension/src/provider-structured.ts", angle: "provider" },
+    ],
+  };
+  const nonDegradedStructuredRefs = referencesSection(draft([degraded, providerStructured]));
+  assert(
+    nonDegradedStructuredRefs.includes("extension/src/provider-structured.ts") &&
+      nonDegradedStructuredRefs.includes("extension/src/degraded-structured.ts"),
+    "degraded-refs: a non-degraded provider admits the cross-angle structured union",
   );
 }
 

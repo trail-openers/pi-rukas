@@ -15,7 +15,9 @@
  * test-plan-gap-gate.ts.
  */
 
+import { createHash } from "node:crypto";
 import {
+  type AngleFindings,
   draftSpec,
   extractPlanItems,
   renderPriorContext,
@@ -24,7 +26,10 @@ import {
   VIPUNE_PRIOR_SOURCE,
 } from "../src/plan-draft.ts";
 import { gapGatePrompt, parseGapsForTest } from "../src/plan-driver.ts";
+import { gapGateVerifyPrompt } from "../src/plan-gate-prompt.ts";
 import { anglePromptsFor } from "../src/plan-angles.ts";
+import { findingFromDispatch } from "../src/plan-angle-finding.ts";
+import { correctiveRedraft } from "../src/plan-driver-redraft.ts";
 import { REFERENCE_KIND_DEFS } from "../src/plan-reporter.ts";
 
 let exit = 0;
@@ -208,6 +213,153 @@ function assert(cond: boolean, msg: string) {
   // D3: clean reply with explicit READY verdict.
   const clean = parseGapsForTest("No issues found.\nVERDICT: READY");
   assert(clean.verdict === "READY" && clean.verdictParsed === true, "D3: explicit READY verdict → verdictParsed: true");
+}
+
+// --------------------------------------------------- degraded-angle rendering
+
+{
+  const degraded: AngleFindings = {
+    name: "degraded",
+    ok: true,
+    text: "extension/src/degraded-prose.ts",
+    toolUses: [],
+    delivered: false,
+    usage: { turns: 4, toolCalls: 2 },
+    failure: "degraded: made report_plan_item calls but delivered 0 schema-valid items (prose only)",
+  };
+  const findings: AngleFindings[] = [
+    {
+      name: "delivered",
+      ok: true,
+      text: "delivered prose",
+      toolUses: [{ kind: "edge-case", text: "delivered item", angle: "delivered" }],
+    },
+    degraded,
+    { name: "failed", ok: false, text: "", toolUses: [] },
+    {
+      name: "provider",
+      ok: false,
+      text: "",
+      toolUses: [],
+      delivered: false,
+      failure: "provider error mid-stream",
+    },
+  ];
+  const prompt = gapGatePrompt("body", findings, []);
+  assert(
+    prompt.includes("- delivered: ran (1 structured item)"),
+    "degraded-summary: delivered angles keep the structured-item count",
+  );
+  assert(
+    prompt.includes("- degraded: DEGRADED (0 items, turns=4 toolCalls=2)"),
+    "degraded-summary: degraded angles quote their recorded usage and do not read as ran",
+  );
+  assert(
+    prompt.includes("- failed: skipped/failed"),
+    "degraded-summary: skipped/failed remains a separate state",
+  );
+  assert(!prompt.includes("ran (no structured items)"), "degraded-summary: the old collapsed wording is gone");
+  assert(
+    prompt.includes("- provider: skipped/failed"),
+    "degraded-summary: a provider failure with the delivery marker remains skipped/failed",
+  );
+  const absentUsagePrompt = gapGatePrompt(
+    "body",
+    [{ ...degraded, usage: undefined }],
+    [],
+  );
+  assert(
+    absentUsagePrompt.includes("- degraded: DEGRADED (0 items, turns=unknown toolCalls=unknown)"),
+    "degraded-summary: absent usage is explicit unknown rather than zero",
+  );
+
+  const { body } = draftSpec(
+    "bug",
+    "descriptor",
+    [degraded],
+    [],
+    [],
+    [],
+    0,
+    { acceptanceCriteria: [], pitfalls: [], outOfScope: [], operatorOutcomes: [] },
+    [],
+  );
+  const tech = body.slice(body.indexOf("## Technical context"), body.indexOf("## Acceptance criteria"));
+  assert(
+    tech.includes("NOT investigated; treat this surface as unverified"),
+    "degraded-tech: the existing not-ok branch renders the unverified wording",
+  );
+  assert(!tech.includes("extension/src/degraded-prose.ts"), "degraded-tech: degraded prose never reaches techContextLine");
+
+  let corrective = "";
+  correctiveRedraft(
+    [
+      {
+        severity: "CRITICAL",
+        description: "the reference limitation is missing",
+        resolution: "add the reference limitation in the References section",
+        resolutionType: "concrete",
+      },
+    ],
+    {
+      type: "bug",
+      descriptor: "descriptor",
+      findings: [degraded],
+      inventoryContext: [],
+      openQuestions: [],
+      outOfScope: [],
+      depth: 0,
+      directives: { acceptanceCriteria: [], pitfalls: [], outOfScope: [], operatorOutcomes: [] },
+      chosenBudget: { maxItemsPerSection: 20, itemClipChars: 400 },
+      setCarried: () => {},
+      setTitleBody: (_title, body) => {
+        corrective = body;
+      },
+    },
+  );
+  assert(
+    corrective.includes("## Verification limit") &&
+      corrective.includes("Round 2 verifies only the carried CRITICALs") &&
+      corrective.includes("appendBulletsToSection writeback"),
+    "round-2: the filed corrective spec discloses the verification limit and writeback boundary",
+  );
+  assert(
+    corrective.includes("(gate resolution) add the reference limitation in the References section"),
+    "round-2: the corrective References writeback still lands",
+  );
+
+  const verify = gapGateVerifyPrompt("body", []);
+  assert(gapGateVerifyPrompt.length === 2, "round-2: the verification signature still takes only body and carried CRITICALs");
+  assert(
+    createHash("sha256").update(verify).digest("hex") ===
+      "536ab3062da470f3c71c6b67da7779240fd42dfe19f0a483e0807df6f219da58",
+    "round-2: the verification prompt bytes remain unchanged",
+  );
+  assert(!verify.includes("PHASE 2 FINDINGS SUMMARY"), "round-2: findings are not threaded into verification");
+}
+
+{
+  const produced = findingFromDispatch("produced", {
+    role: "explore",
+    ok: true,
+    text: "prose",
+    toolUses: [
+      { name: "report_plan_item", arguments: { kind: "not-a-kind", text: "refused", angle: "x" } },
+    ],
+    ms: 1,
+    exitCode: 0,
+    usage: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0, cost: 0.1, turns: 7, toolCalls: 5 },
+  });
+  assert(
+    produced.delivered === false && produced.usage?.turns === 7 && produced.usage?.toolCalls === 5,
+    "degraded-summary: the dispatch producer carries the figures needed by the reviewer",
+  );
+  assert(
+    gapGatePrompt("body", [produced], []).includes(
+      "- produced: DEGRADED (0 items, turns=7 toolCalls=5)",
+    ),
+    "degraded-summary: the real dispatch-to-prompt path renders numeric usage",
+  );
 }
 
 console.log(`\nexit ${exit}`);
