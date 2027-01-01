@@ -54,7 +54,7 @@ export interface PublishBodyInput {
   specSource?: SpecSource;
   /** What the direct gate says of the head (`directGreenAt`); absent when it left no green. */
   directGreen?: string;
-  /** Direct-gate tier reds excused over the base, keyed by tier. */
+  /** Direct-gate leg reds excused over the base, keyed by leg. */
   preexistingFailures?: Record<string, PreexistingTierRecord>;
   /**
    * The criterion ids the gate EXECUTED as `command` criteria and that exited 0,

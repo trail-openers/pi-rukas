@@ -89,7 +89,7 @@ export interface DirectVerify extends DirectVerifyMeasures {
   newlyFailing?: string[];
   /** {@link NEWLY_FAILING_MAX} cut {@link newlyFailing}. */
   newlyFailingTruncated?: boolean;
-  /** Tiers whose red was excused because every head failure also appeared at the base. */
+  /** Legs whose red was excused because every head failure also appeared at the base. */
   preexistingFailures?: Record<string, PreexistingTierRecord>;
   /**
    * The FIRST project tier the gate judged red at this head and green at the run's base — the run's own
@@ -275,6 +275,29 @@ export async function directVerifyOutcome(
       status: "none" as const,
       reason: (err as Error)?.message ?? String(err),
     }));
+    let rosterDisclosure = "";
+    if (built.status === "roster" || built.status === "red") {
+      const record = built.record;
+      const cmd = config.verify.roster ?? config.verify.test;
+      if (record !== undefined && cmd !== undefined) {
+        // A roster outcome means every head failure was also red at base. A red outcome also has
+        // head-only failures; disclose only the names the base record confirms as shared.
+        const names =
+          built.preexisting ??
+          (built.status === "roster"
+            ? record.failed
+            : record.failed.filter((name) => record.baseFailed.includes(name)));
+        if (names.length > 0) {
+          preexistingFailures.roster = {
+            cmd,
+            names,
+            total: names.length,
+            baseSha: record.baseSha,
+          };
+          rosterDisclosure = `pre-existing at base ${record.baseSha.slice(0, 12)}: ${names.join("; ")}`;
+        }
+      }
+    }
     if (built.status === "roster") {
       roster = built.record;
       if (built.unstable !== undefined)
@@ -283,8 +306,15 @@ export async function directVerifyOutcome(
       // Every head test failed and the base excused each one: no test judged the head.
       legs.push(
         passedNothing(roster.passed)
-          ? refused("project roster", ROSTER_NO_PASS)
-          : { name: "project roster", kind: "pass" },
+          ? refused(
+              "project roster",
+              [ROSTER_NO_PASS, rosterDisclosure].filter((part) => part !== "").join("; "),
+            )
+          : {
+              name: "project roster",
+              kind: "pass",
+              ...(rosterDisclosure === "" ? {} : { reason: rosterDisclosure }),
+            },
       );
       // A roster that passed nothing covers nothing, whatever its exit, so `full` is still judged.
       if (passedNothing(roster.passed)) fullSatisfiedBy = undefined;
@@ -298,7 +328,12 @@ export async function directVerifyOutcome(
       // A cap-skipped head with no passing witness keeps the existing no-pass refusal.
       if (built.record?.baseSkipped === true && passedNothing(built.record.passed))
         legs.push(refused("project roster", ROSTER_NO_PASS));
-      else legs.push({ name: "project roster", kind: "judged", reason: built.reason });
+      else
+        legs.push({
+          name: "project roster",
+          kind: "judged",
+          reason: `${built.reason}${rosterDisclosure === "" ? "" : `; ${rosterDisclosure}`}`,
+        });
     } else if (left() <= 0) legs.push(wallLeg("project roster", built.reason));
     else legs.push(refused("project roster", built.reason));
   }
@@ -383,7 +418,7 @@ export async function directVerifyOutcome(
         cmd,
         baseSha: ctx.run.baseSha,
         probe,
-        headExitCode: tierExitCode(rerun.ran),
+        headExitCodes: [one.exitCode, tierExitCode(rerun.ran)],
         headStream: [one.stream, tierOutputStream(rerun.ran)]
           .filter((s): s is string => s !== undefined && s !== "")
           .join("\n"),

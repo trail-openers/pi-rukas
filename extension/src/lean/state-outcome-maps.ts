@@ -114,7 +114,7 @@ export const PREEXISTING_NAME_MAX_CHARS = 200;
 
 /** What one tier's pre-existing-failure disclosure records. */
 export interface PreexistingTierRecord {
-  /** The tier's command, verbatim, as the disclosure names it. */
+  /** The leg's command, verbatim, as the disclosure names it. */
   cmd: string;
   /** The head run's failing names, in stream order; CI caps them, complete direct records keep all. */
   names: string[];

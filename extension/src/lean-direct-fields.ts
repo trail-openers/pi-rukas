@@ -443,7 +443,7 @@ export interface DirectVerifyRecord extends DirectVerifyMeasures {
   newlyFailing?: string[];
   /** {@link NEWLY_FAILING_MAX} cut the list, so the brief says so rather than implying it is complete. */
   newlyFailingTruncated?: boolean;
-  /** Tiers whose red was excused because every head failure also appeared at the base. */
+  /** Legs whose red was excused because every head failure also appeared at the base. */
   preexistingFailures?: Record<string, PreexistingTierRecord>;
   /**
    * The FIRST project tier the gate judged red at this head and green at the base — the run's own tier

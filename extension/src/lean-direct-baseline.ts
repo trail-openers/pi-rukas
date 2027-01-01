@@ -25,6 +25,8 @@ export function directBaselineExcuse(opts: {
   cmd: string;
   baseSha: string;
   probe: BaseProbe & { exitCode?: number };
+  /** Exit statuses of every observed head run, in order; each must match the base probe. */
+  headExitCodes?: readonly (number | undefined)[];
   /** The confirmed head run's exit status, compared with the base probe's. */
   headExitCode?: number;
   headStream: string;
@@ -46,14 +48,15 @@ export function directBaselineExcuse(opts: {
   });
   if (excuse.kind === "refused") return { kind: "refused", why: excuse.why };
   // The same failures must end the same way; identical text with different statuses is not an excuse.
+  const headExitCodes = opts.headExitCodes ?? [opts.headExitCode];
   if (
-    typeof opts.headExitCode !== "number" ||
+    headExitCodes.length === 0 ||
     typeof opts.probe.exitCode !== "number" ||
-    opts.headExitCode !== opts.probe.exitCode
+    headExitCodes.some((code) => typeof code !== "number" || code !== opts.probe.exitCode)
   )
     return {
       kind: "refused",
-      why: `the base exited ${String(opts.probe.exitCode ?? "unknown")} and the head exited ${String(opts.headExitCode ?? "unknown")}`,
+      why: `the base exited ${String(opts.probe.exitCode ?? "unknown")} and the head runs exited ${headExitCodes.map((code) => String(code ?? "unknown")).join(", ")}`,
     };
   // Deduplicate complete lines before any presentation decision: distinct failures must never fold
   // onto one name, and this record is complete rather than a capped CI-style excerpt.

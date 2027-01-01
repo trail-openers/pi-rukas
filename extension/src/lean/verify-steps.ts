@@ -47,7 +47,7 @@ export const TIER_TAIL_LINES = 40;
  */
 export type Executed =
   | { kind: "pass" }
-  | { kind: "fail"; reason: string; stream?: string }
+  | { kind: "fail"; reason: string; stream?: string; exitCode?: number }
   | { kind: "infra"; reason: string };
 
 /** Join whatever a command printed into one block for a tail. */
@@ -157,6 +157,7 @@ export async function runTier(
     reason: `verify.${name} exited ${e.code}: ${cmd}\n${tailLines(out)}`,
     // The baseline comparison reads the tier's own streams, not the executor's error message.
     stream: outputOf([e.stdout, e.stderr]),
+    exitCode: typeof e.code === "number" ? e.code : undefined,
   };
 }
 

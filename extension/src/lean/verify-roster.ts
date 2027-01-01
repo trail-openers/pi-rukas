@@ -36,6 +36,8 @@ export type ProjectRosterOutcome =
       record: ProjectRosterRecord;
       /** Tests that failed in the first head run and passed when the same head was run again. */
       unstable?: string;
+      /** Complete shared failures when the capped record cannot represent them all. */
+      preexisting?: string[];
     }
   | {
       status: "red";
@@ -43,6 +45,8 @@ export type ProjectRosterOutcome =
       record?: ProjectRosterRecord;
       /** Head failures the base has no result for: red, and not tests this run broke. */
       absent?: readonly string[];
+      /** Complete shared failures when the capped record cannot represent them all. */
+      preexisting?: string[];
     }
   | { status: "none"; reason: string };
 
@@ -317,16 +321,6 @@ export async function buildProjectRoster(opts: {
       ? { fullSatisfied: true }
       : {}),
   };
-  const redWith = (
-    reason: string,
-    absent: readonly string[],
-    record: ProjectRosterRecord = observed,
-  ): ProjectRosterOutcome => ({
-    status: "red",
-    reason,
-    absent,
-    ...(projectRosterProblem(record) === undefined ? { record } : {}),
-  });
   const unexplainedReason = (names: readonly string[]): string =>
     `project tests fail that the base run never ran: ${clip(names)} — they are new, or could not be collected at ${baseSha.slice(0, 12)}, so this run did not break them, but its head fails them`;
 
@@ -345,6 +339,30 @@ export async function buildProjectRoster(opts: {
   // Failing on BOTH sides is the mainline's own and is not charged. A name the base has no result for is
   // a new test, or one the base could not collect: the head ships it failing, and did not break it.
   const absent = headFailed.filter((name) => !passedAtBase(name) && !baseFailed.has(name));
+  const completeShared = headFailed.filter((name) => baseFailed.has(name));
+  const sharedDisclosure = (record: ProjectRosterRecord): string[] | undefined => {
+    const recordedShared = record.failed.filter((name) => record.baseFailed.includes(name));
+    const same =
+      completeShared.length === recordedShared.length &&
+      completeShared.every((name, i) => name === recordedShared[i]);
+    // The record caps each side independently; preserve the complete set only when that cut
+    // would otherwise hide or fold a shared failure in the direct gate's disclosure.
+    return same ? undefined : completeShared;
+  };
+  const redWith = (
+    reason: string,
+    absent: readonly string[],
+    record: ProjectRosterRecord = observed,
+  ): ProjectRosterOutcome => {
+    const disclosure = sharedDisclosure(record);
+    return {
+      status: "red",
+      reason,
+      absent,
+      ...(disclosure === undefined ? {} : { preexisting: disclosure }),
+      ...(projectRosterProblem(record) === undefined ? { record } : {}),
+    };
+  };
   if (!capSkip && newlyFailing.length > 0) {
     // A test this run broke fails again on the same bytes; one that a loaded host upset does not. So the
     // red has to repeat: only a second head run that passes every test of the first takes its place.
@@ -436,7 +454,13 @@ export async function buildProjectRoster(opts: {
     return none("the roster this run built is not a record the step log would accept");
   if (capReason !== undefined) return redWith(capReason, absent, roster);
   const unstable = opts.rerun?.unstable;
-  return { status: "roster", record: roster, ...(unstable === undefined ? {} : { unstable }) };
+  const disclosure = sharedDisclosure(roster);
+  return {
+    status: "roster",
+    record: roster,
+    ...(disclosure === undefined ? {} : { preexisting: disclosure }),
+    ...(unstable === undefined ? {} : { unstable }),
+  };
 }
 
 /**
