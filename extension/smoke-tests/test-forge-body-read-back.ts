@@ -301,7 +301,7 @@ function assert(cond: unknown, msg: string): void {
     read: () =>
       JSON.stringify([
         { id: 1, body, author: { username: "bot" } },
-        { id: 2, body: "a stranger posted after us", author: { username: "someone-else" } },
+        { id: 2, body: "@acme/team", author: { username: "someone-else" } },
       ]),
   });
   const forge = createForge(glDetection("acme", "widget"), { execFn: fn });

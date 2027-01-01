@@ -203,25 +203,29 @@ export async function readBackStoredText(
       reason: `forge ${writer}: stored text not confirmed — the read-back answered no text`,
     };
   }
-  // The page's newest row is the forge's most recent word, so it is the row whose
-  // length a reader compares with the one they sent. Check it before accepting a
-  // normalised match: control removal can otherwise hide a stored path reference.
+  // GitHub control removal is one-directional: it can explain bytes GitHub dropped
+  // from the sent body, never bytes inserted into the stored body. Prefer an exact
+  // match, then its control-normalised form, so a newer foreign row cannot hide
+  // the row that was stored for this post.
   const last = got[got.length - 1] ?? "";
-  const comparableLast = forge === "github" ? normaliseStoredText(last) : last;
-  if (isPathTokenBody(comparableLast)) {
+  const wantWithoutControls = forge === "github" ? normaliseStoredText(sent) : want;
+  const matching =
+    got.find((row) => row === want) ?? got.find((row) => row === wantWithoutControls);
+  // A matching row wins over a newer foreign row, but a pointer remains a failure
+  // even when control removal made it match. With no match, inspect the newest row
+  // as before; its text is the one used for the disagreement's stored length.
+  const pathRow = matching ?? last;
+  const comparablePathRow = forge === "github" ? normaliseStoredText(pathRow) : pathRow;
+  if (isPathTokenBody(comparablePathRow)) {
     return {
       ok: false,
       reason:
         `forge ${writer}: write failed — the forge stored the path reference ` +
-        `"${comparableLast.slice(0, 120)}" instead of the ${sent.length}-character body that was sent ` +
-        `(${last.length} characters stored)`,
+        `"${comparablePathRow.slice(0, 120)}" instead of the ${sent.length}-character body that was sent ` +
+        `(${pathRow.length} characters stored)`,
     };
   }
-  // GitHub control removal is one-directional: it can explain bytes GitHub dropped
-  // from the sent body, never bytes inserted into the stored body. An exact match
-  // still covers a forge that preserved those controls.
-  const wantWithoutControls = forge === "github" ? normaliseStoredText(sent) : want;
-  if (got.includes(want) || got.includes(wantWithoutControls)) return { ok: true };
+  if (matching !== undefined) return { ok: true };
   return {
     ok: false,
     reason:
