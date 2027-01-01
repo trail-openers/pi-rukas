@@ -245,12 +245,13 @@ export async function directProofReview(
     };
     let budget = arm();
     let result = await send(budget);
+    let fired = budget.fired(result);
     // It ended without a review, so nothing of it is kept: one more is sent, and only one.
-    if (endedWithoutReview(result) && stopped() === undefined) {
+    if (endedWithoutReview(result) && fired === undefined && stopped() === undefined) {
       budget = arm();
       result = await send(budget);
+      fired = budget.fired(result);
     }
-    const fired = budget.fired(result);
     // #2943 AC4 — the budget sentence the step's clock produced, plus the bound's own
     // facts when a bound (rather than the step) ended the child.
     // #3043 AC2 — the stop no longer RETURNS before the salvage below can read: a seat
