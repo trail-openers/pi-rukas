@@ -205,6 +205,26 @@ function assert(cond: unknown, msg: string): void {
   }
 }
 
+{
+  // Removing a control can expose a trailing newline; normalise in storage order.
+  for (const [sent, stored, label] of [
+    ["a\n\u0007", "a\n", "a newline before a removed control"],
+    ["a\n\u0007", "a", "a newline and removed control at the end"],
+  ] as Array<[string, string, string]>) {
+    const back = await readBackStoredText("issue comment", sent, () => stored);
+    assert(back.ok === true, `${label} is confirmed after transport normalisation`);
+  }
+}
+
+{
+  // Control removal must not turn a stored path reference into a confirmed body.
+  const back = await readBackStoredText("issue comment", "@/x/\u000bbody", () => "@/x/body");
+  assert(
+    back.ok === false && /path reference/.test(back.reason ?? ""),
+    `a stored path token remains a failed write after control removal (${String(back.reason)})`,
+  );
+}
+
 // ── AC2: a read the forge will not answer is a NAMED SKIP, never a pass/failed write ──
 
 {

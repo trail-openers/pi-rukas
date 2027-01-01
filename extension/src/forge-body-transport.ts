@@ -203,13 +203,9 @@ export async function readBackStoredText(
       reason: `forge ${writer}: stored text not confirmed — the read-back answered no text`,
     };
   }
-  // GitHub control removal is one-directional: it can explain bytes GitHub dropped
-  // from the sent body, never bytes inserted into the stored body. An exact match
-  // above still covers a forge that preserved those controls.
-  const wantWithoutControls = forge === "github" ? normaliseStoredText(sent) : want;
-  if (got.includes(want) || got.includes(wantWithoutControls)) return { ok: true };
   // The page's newest row is the forge's most recent word, so it is the row whose
-  // length a reader compares with the one they sent.
+  // length a reader compares with the one they sent. Check it before accepting a
+  // normalised match: control removal can otherwise hide a stored path reference.
   const last = got[got.length - 1] ?? "";
   const comparableLast = forge === "github" ? normaliseStoredText(last) : last;
   if (isPathTokenBody(comparableLast)) {
@@ -221,6 +217,11 @@ export async function readBackStoredText(
         `(${last.length} characters stored)`,
     };
   }
+  // GitHub control removal is one-directional: it can explain bytes GitHub dropped
+  // from the sent body, never bytes inserted into the stored body. An exact match
+  // still covers a forge that preserved those controls.
+  const wantWithoutControls = forge === "github" ? normaliseStoredText(sent) : want;
+  if (got.includes(want) || got.includes(wantWithoutControls)) return { ok: true };
   return {
     ok: false,
     reason:
@@ -232,8 +233,8 @@ export async function readBackStoredText(
 /**
  * The transport's side of the comparison: line endings, GitHub's ASCII control
  * characters and the run of trailing newlines are transport details, not the author's.
- * Control removal is applied to the SENT baseline only; the stored text is not
- * stripped independently, so an inserted control cannot become a false match.
+ * Control removal is applied to the SENT baseline for matching; the stored text
+ * is not stripped for matching, so an inserted control cannot become a false match.
  *
  * Each CLI is free to add its own line ending to a body it stores, and the two do
  * it differently — one newline or two, LF or CRLF — so a comparison that stripped
@@ -268,5 +269,5 @@ function normaliseLineEndings(text: string): string {
 }
 
 export function normaliseStoredText(text: string): string {
-  return stripTransportControls(normaliseLineEndings(text));
+  return normaliseLineEndings(stripTransportControls(text));
 }
