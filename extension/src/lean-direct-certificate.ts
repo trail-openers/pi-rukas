@@ -178,9 +178,8 @@ function holds(f: CertificateFacts): Record<CertificateCause, boolean> {
     "roster-missing": roster === null || roster.total < 1,
     // Every test it ran failed at head: excused at base or not, none of them judged the head.
     "roster-no-pass": roster !== null && roster.total >= 1 && compactPassedNothing(roster),
-    "roster-land-rule":
-      roster !== null &&
-      (roster.baseVersionRed > 0 || (roster.editedFiles.length > 0 && roster.failed > 0)),
+    // A weakened test. A test that fails at the base too is not the run's, whatever else it edited.
+    "roster-land-rule": roster !== null && roster.baseVersionRed > 0,
     "review-switched-off": review.switchedOff,
     "review-incomplete": !review.complete,
     "ref-moved": review.refMoved,

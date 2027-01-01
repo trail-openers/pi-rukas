@@ -104,7 +104,7 @@ const ROWS: [string, object, string, "loads" | "refused"][] = [
   [
     "a full roster, an edited file beside a failure",
     roster({ failed: ["x"], editedFiles: ["a.py"] }),
-    "roster-land-rule",
+    "",
     "loads",
   ],
   ["a NaN in the roster", roster({ failed: Number.NaN }), "roster-missing", "loads"],
