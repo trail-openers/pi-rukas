@@ -373,7 +373,7 @@ export function gitCalls(command: string): GitCallFound[] {
   // A substitution body is a command the shell runs; the lexer hands it over rather
   // than dropping the words that follow it.
   for (const body of lexed.subs) found.push(...gitCalls(body));
-  // A quoted delimiter makes the body data; only an unquoted body is scanned as commands.
+  // Unquoted bodies are commands; quoted bodies are data unless a shell reads stdin.
   for (const body of lexed.commandBodies) found.push(...gitCalls(body));
   return found;
 }

@@ -23,6 +23,7 @@ import {
   heredocSubstitutions,
   skipHeredocBodies,
 } from "./write-fence-bash-heredoc.ts";
+import { commandName, simpleCommands, stripPrefix } from "./write-fence-bash-split.ts";
 import {
   decodeAnsiC,
   dollarExpansion,
@@ -75,7 +76,7 @@ export interface Lexed {
    * the quoting decides expansion, not whether the child wrote the path.
    */
   bodies: string[];
-  /** Heredoc bodies whose delimiter was unquoted, so their commands run. */
+  /** Heredoc bodies whose shell expands or executes them as commands. */
   commandBodies: string[];
   /** Whether any heredoc reached the end of the command without its delimiter. */
   unterminated: boolean;
@@ -120,6 +121,32 @@ function endWord(s: State): void {
 function op(s: State, text: string): void {
   endWord(s);
   s.toks.push({ kind: "op", text });
+}
+
+const STDIN_SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh"]);
+const SHELL_C_FLAG = /^-[a-zA-Z]*c[a-zA-Z]*$/;
+const SHELL_S_FLAG = /^-[a-zA-Z]*s[a-zA-Z]*$/;
+const SHELL_VALUE_OPTIONS = new Set(["-O", "-o", "--init-file", "--rcfile"]);
+
+/** Whether the current simple command may execute this heredoc as commands. */
+function readsStdin(toks: Tok[]): boolean {
+  const steps = simpleCommands(toks);
+  const step = steps[steps.length - 1];
+  if (step?.kind !== "command") return false;
+  const { words } = stripPrefix(step.simple.words);
+  const head = words[0];
+  if (head === undefined) return false;
+  // A dynamic head cannot prove the body is inert data rather than a shell script.
+  if (head.dyn) return true;
+  if (!STDIN_SHELLS.has(commandName(head.text))) return false;
+  const args = words.slice(1);
+  if (args.some((word) => SHELL_C_FLAG.test(word.text))) return false;
+  if (args.some((word) => word.dyn)) return true;
+  const script = args.find(
+    (word, index) =>
+      !word.text.startsWith("-") && !SHELL_VALUE_OPTIONS.has(args[index - 1]?.text ?? ""),
+  );
+  return script === undefined || args.some((word) => SHELL_S_FLAG.test(word.text));
 }
 
 /** A bare fd number before a redirect (`2>file`) names the redirect's fd, not an argument. */
@@ -276,14 +303,15 @@ export function lex(src: string): Lexed | undefined {
       op(s, "\n");
       const unquoted: string[] = [];
       const all: string[] = [];
+      const commandBodies: string[] = [];
       const unterminatedBodies: string[] = [];
-      i = skipHeredocBodies(src, i + 1, heredocs, unquoted, all, unterminatedBodies);
+      i = skipHeredocBodies(src, i + 1, heredocs, unquoted, all, unterminatedBodies, commandBodies);
       if (unterminatedBodies.length > 0) s.unterminated = true;
       // Every body travels, quoted or not: a `cat <F>` inside a quoted body is a
       // read even though the shell expands nothing there. The substitutions of an
       // UNQUOTED body are additionally judged as commands, because the shell runs them.
       s.bodies.push(...all);
-      s.commandBodies.push(...unquoted);
+      s.commandBodies.push(...commandBodies);
       for (const body of unquoted) {
         const subs = heredocSubstitutions(body);
         if (subs === undefined) return undefined;
@@ -340,8 +368,13 @@ export function lex(src: string): Lexed | undefined {
       } else if (next === "<") {
         const heredoc = heredocDelimiter(src, i);
         if (heredoc === -1) return undefined;
-        heredocs.push({ delim: heredoc.delim, strip: heredoc.strip, quoted: heredoc.quoted });
         op(s, "<<");
+        heredocs.push({
+          delim: heredoc.delim,
+          strip: heredoc.strip,
+          quoted: heredoc.quoted,
+          executes: readsStdin(s.toks),
+        });
         i = heredoc.end;
       } else {
         op(s, "<");

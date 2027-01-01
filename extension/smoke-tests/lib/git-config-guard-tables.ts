@@ -164,6 +164,13 @@ for (const [target, cwd] of [
   }
 }
 
+// Quoting makes the body data to `cat`, but bash executes this stdin script.
+REFUSED.push({
+  label: "a quoted heredoc consumed by bash runs a config write",
+  command: "bash <<'EOF'\ngit config user.name j\nEOF",
+  cwd: "main",
+});
+
 const QUOTED_HEREDOC_BODY =
   "plain `word`\nthe child's file\nodd ` tick\n{file} classname::name tests/test_x.py::A::B";
 

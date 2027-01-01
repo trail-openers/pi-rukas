@@ -1,9 +1,10 @@
 /**
  * write-fence-bash-heredoc — heredocs for the bash lexer (#1655).
  *
- * A heredoc body is data, not commands, so the lexer skips it. This module finds
- * the delimiter word after `<<` / `<<-`, and the end of each body that follows
- * the line its operator sits on. Both return positions in the command text, or
+ * A heredoc body is data to the shell, except for unquoted substitutions and a
+ * shell interpreter reading stdin. This module finds the delimiter word after
+ * `<<` / `<<-`, and the end of each body that follows the line its operator sits on.
+ * Both return positions in the command text, or
  * -1 when a quote in the delimiter is not closed.
  *
  * An unquoted delimiter does not make the body data to the shell: `$(…)` and
@@ -18,6 +19,8 @@ export interface Heredoc {
   strip: boolean;
   /** Any quoting in the delimiter turns off expansion in the body. */
   quoted: boolean;
+  /** A shell reads this heredoc as its script even when the delimiter is quoted. */
+  executes?: boolean;
 }
 
 /**
@@ -109,7 +112,8 @@ export function heredocDelimiter(
  * bodies whose delimiter was unquoted, i.e. the ones the shell expands `$(…)`
  * and backticks in. Returns the position after the last body read. When
  * `unterminatedBodies` is supplied, it collects bodies that reached the end of
- * the command without their delimiter line.
+ * the command without their delimiter line. `commandBodies` receives bodies the
+ * shell expands OR a shell interpreter executes from standard input.
  */
 export function skipHeredocBodies(
   src: string,
@@ -118,6 +122,7 @@ export function skipHeredocBodies(
   unquoted: string[],
   all?: string[],
   unterminatedBodies?: string[],
+  commandBodies?: string[],
 ): number {
   let i = from;
   for (const doc of heredocs.splice(0)) {
@@ -136,6 +141,7 @@ export function skipHeredocBodies(
     if (!closed) unterminatedBodies?.push(body);
     all?.push(body);
     if (!doc.quoted) unquoted.push(body);
+    if (!doc.quoted || doc.executes === true) commandBodies?.push(body);
   }
   return i;
 }
