@@ -8,8 +8,17 @@
  * one import site and the layout of `.pi/lean-state/` is stated once.
  */
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  linkSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
+import { formatIdentity, judgeOwner, parseIdentity, selfIdentity } from "../process-liveness.ts";
 import { refreshRunRecord } from "./progress-record.ts";
 import { type LeanRun, LeanStateError, assertRunFile } from "./state.ts";
 
@@ -30,27 +39,32 @@ export function leanLockFile(repoRoot: string, issue: number): string {
 
 /** A run as found on disk, or `undefined` when no file exists yet. Throws on garbage.
  * Liveness is refreshed on the read and written back when it changes, so the raw JSON cannot
- * continue to claim a process is alive after the read has proved otherwise. */
+ * continue to claim a process is alive after the read has proved otherwise. The read, refresh and
+ * conditional write share the write lock with saveRun, so a status read cannot write an old run over
+ * a newer terminal record. */
 export function loadRun(repoRoot: string, issue: number): LeanRun | undefined {
   const file = leanStateFile(repoRoot, issue);
-  let raw: string;
-  try {
-    raw = readFileSync(file, "utf8");
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code;
-    if (code === "ENOENT" || code === "ENOTDIR") return undefined;
-    throw new LeanStateError(`cannot read ${file}: ${(err as Error).message}`);
-  }
-  let obj: unknown;
-  try {
-    obj = JSON.parse(raw);
-  } catch (err) {
-    throw new LeanStateError(`${file} is not valid JSON: ${(err as Error).message}`);
-  }
-  const run = assertRunFile(obj, file);
-  const refreshed = refreshRunRecord(run);
-  if (refreshed !== run) saveRun(repoRoot, refreshed);
-  return refreshed;
+  if (!existsSync(file)) return undefined;
+  return withWriteLock(file, () => {
+    let raw: string;
+    try {
+      raw = readFileSync(file, "utf8");
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code === "ENOENT" || code === "ENOTDIR") return undefined;
+      throw new LeanStateError(`cannot read ${file}: ${(err as Error).message}`);
+    }
+    let obj: unknown;
+    try {
+      obj = JSON.parse(raw);
+    } catch (err) {
+      throw new LeanStateError(`${file} is not valid JSON: ${(err as Error).message}`);
+    }
+    const run = assertRunFile(obj, file);
+    const refreshed = refreshRunRecord(run);
+    if (refreshed !== run) writeRun(file, refreshed);
+    return refreshed;
+  });
 }
 
 /**
@@ -66,6 +80,128 @@ export function loadRun(repoRoot: string, issue: number): LeanRun | undefined {
  */
 export function saveRun(repoRoot: string, run: LeanRun): void {
   const file = leanStateFile(repoRoot, run.issue);
+  withWriteLock(file, () => writeRun(file, run));
+}
+
+/** Serialize the read/refresh/write sequence as well as ordinary saves. */
+function withWriteLock<T>(file: string, write: () => T): T {
+  const release = acquireWriteLock(file);
+  try {
+    return write();
+  } finally {
+    release();
+  }
+}
+
+const writeLockWait = new Int32Array(new SharedArrayBuffer(4));
+const WRITE_LOCK_TIMEOUT_MS = 5_000;
+
+function acquireWriteLock(file: string): () => void {
+  mkdirSync(path.dirname(file), { recursive: true });
+  const lock = `${file}.write-lock`;
+  const own = formatIdentity(selfIdentity());
+  const deadline = Date.now() + WRITE_LOCK_TIMEOUT_MS;
+  for (;;) {
+    if (tryWriteLock(lock, own)) return () => releaseWriteLock(lock, own);
+    const body = readWriteLockBody(lock);
+    if (body === undefined) continue;
+    const holder = parseIdentity(body);
+    if (holder === undefined)
+      throw new LeanStateError(`cannot write ${file}: write lock is unreadable`);
+    const verdict = judgeOwner(holder, selfIdentity());
+    if (verdict === "dead") {
+      stealWriteLock(lock, body);
+      continue;
+    }
+    if (verdict === "foreign")
+      throw new LeanStateError(`cannot write ${file}: write lock is held by a foreign process`);
+    if (Date.now() >= deadline)
+      throw new LeanStateError(`cannot write ${file}: write lock is still held`);
+    Atomics.wait(writeLockWait, 0, 0, 1);
+  }
+}
+
+function tryWriteLock(lock: string, own: string): boolean {
+  const tmp = `${lock}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(tmp, own, "utf8");
+    try {
+      linkSync(tmp, lock);
+      return true;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "EEXIST") return false;
+      throw err;
+    }
+  } finally {
+    rmSync(tmp, { force: true });
+  }
+}
+
+function readWriteLockBody(lock: string): string | undefined {
+  try {
+    return readFileSync(lock, "utf8");
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return undefined;
+    throw new LeanStateError(`cannot read write lock ${lock}: ${(err as Error).message}`);
+  }
+}
+
+/** Claim a dead writer's lock by rename, then remove only the bytes that were claimed. */
+function stealWriteLock(lock: string, expected: string): void {
+  const stale = `${lock}.stale-${process.pid}-${randomUUID()}`;
+  try {
+    renameSync(lock, stale);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw err;
+  }
+  let claimed: string | undefined;
+  try {
+    claimed = readFileSync(stale, "utf8");
+  } catch {
+    claimed = undefined;
+  }
+  if (claimed?.trim() !== expected.trim()) {
+    // Link rather than rename: a fresh lock may have appeared since the claim.
+    try {
+      linkSync(stale, lock);
+      rmSync(stale, { force: true });
+    } catch {
+      /* a competing writer kept the path; the stale claim is inert */
+    }
+    return;
+  }
+  rmSync(stale, { force: true });
+}
+
+/** Release only the lock inode this writer claimed, never a replacement's lock. */
+function releaseWriteLock(lock: string, own: string): void {
+  const claimed = `${lock}.release-${process.pid}-${randomUUID()}`;
+  try {
+    renameSync(lock, claimed);
+  } catch {
+    return;
+  }
+  let current: string | undefined;
+  try {
+    current = readFileSync(claimed, "utf8");
+  } catch {
+    current = undefined;
+  }
+  if (current?.trim() === own.trim()) {
+    rmSync(claimed, { force: true });
+    return;
+  }
+  try {
+    linkSync(claimed, lock);
+    rmSync(claimed, { force: true });
+  } catch {
+    /* a competing writer kept the path; the stale claim is inert */
+  }
+}
+
+function writeRun(file: string, run: LeanRun): void {
   mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.${randomUUID()}.tmp`;
   try {
