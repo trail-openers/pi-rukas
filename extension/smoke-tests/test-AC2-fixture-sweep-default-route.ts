@@ -99,7 +99,7 @@ function siblingNames(): string[] {
     GENERATED.listSlow,
   ]);
   return generated().filter(
-    (f) => listed.has(f) || (/-2719ac[123](?:-|\.ts$)/.test(f) && !f.includes(TAG)),
+    (f) => listed.has(f) || (/-2719ac\d+(?:-|\.ts$)/.test(f) && !f.includes(TAG)),
   );
 }
 

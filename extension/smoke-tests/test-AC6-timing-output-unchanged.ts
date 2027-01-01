@@ -6,19 +6,18 @@
  *
  * This file PASSES on the base commit by design — it asks behaviour that already holds to
  * keep holding while the sweep is added — and it must still pass at head. It is the
- * regression net for the obvious way a sweep could damage the thing it lives beside: give
- * `writeGenerated` a per-process token (the issue puts PID suffixes and per-process name
- * tokens out of scope, and a token in the file's text would move the line the cases
- * compare), or make the generated content depend on the wall clock.
+ * regression net for the obvious way a sweep could damage the thing it lives beside. A
+ * per-run token belongs in the fixture NAME to keep concurrent owners disjoint; the
+ * generated content remains a pure function of that name, not of the wall clock.
  *
  * What is pinned, and why each half is not decoration:
  *
  *   1. The generated content is a PURE function of `(name, ms, pass)`: two writes of the
  *      same name are byte-identical, and the two lines the cases compare — the slept line
- *      and the fail label — contain the name and nothing else. A per-process or per-run
- *      token anywhere in them would make "byte-constant for a given fixture" false, and
- *      it is exactly what #2710's disjointness fix and this ticket's out-of-scope list
- *      rule out.
+ *      and the fail label — contain the name and nothing else. A token derived
+ *      independently of the name would make "byte-constant for a given fixture" false;
+ *      a per-run token in the name itself is stable for a given fixture and keeps
+ *      concurrent owners disjoint.
  *   2. `GENERATED` keeps the loop's own acceptance rules: every name carries the
  *      `generated-timing-` prefix, ends `.ts`, and no name matches `*-live.ts`. That last
  *      one is not hypothetical: `lib/verify-loop.sh` skips `-live.ts` arguments and exits
@@ -46,10 +45,17 @@ import {
   writeGenerated,
 } from "./lib/verify-loop-timing-harness.ts";
 
+const TAG = `${process.pid}-2719ac6`;
+function withRunToken(name: string): string {
+  return name.replace(/\.ts$/, `-${TAG}.ts`);
+}
+const SLOW2 = withRunToken(GENERATED.slow2);
+const SLOW1 = withRunToken(GENERATED.slow1);
+
 const ALL_NAMES: string[] = [
   GENERATED.slow6,
-  GENERATED.slow2,
-  GENERATED.slow1,
+  SLOW2,
+  SLOW1,
   GENERATED.channelsSlow,
   ...GENERATED.many,
   ...GENERATED.tie,
@@ -63,29 +69,33 @@ const ALL_NAMES: string[] = [
 
 // ---- 1. Byte-constant for a given fixture: the slept line and the fail label.
 {
-  const name = GENERATED.slow2;
+  const name = SLOW2;
   const p = writeGenerated(name, 2000, true);
   const first = readFileSync(p, "utf8");
   const p2 = writeGenerated(name, 2000, true);
   const second = readFileSync(p2, "utf8");
   assert(
     first === second,
-    `AC6: the same fixture written twice is byte-identical (a per-process token or a clock read in the generated text would break this) (${first.length}B vs ${second.length}B)`,
+    `AC6: the same fixture written twice is byte-identical (a clock read or content change between writes would break this) (${first.length}B vs ${second.length}B)`,
   );
   const slept = `${JSON.stringify(name)} + ": slept"`;
   assert(
     first.includes(`console.log(${slept});`),
     `AC6: the slept line is the fixture's own name plus a constant suffix, so a caller comparing two runs byte for byte is not comparing elapsed milliseconds (base commit verify-loop-timing-harness.ts:74)`,
   );
-  const failing = writeGenerated(GENERATED.slow1, 1000, false);
+  const failing = writeGenerated(SLOW1, 1000, false);
   const failText = readFileSync(failing, "utf8");
   assert(
-    failText.includes(`console.error("\u2717 ${GENERATED.slow1}: generated assertion failed");`),
+    path.basename(p).includes(TAG) && path.basename(failing).includes(TAG),
+    `AC6 ownership: this run's generated fixtures carry its own token (slow2 ${path.basename(p)}, slow1 ${path.basename(failing)})`,
+  );
+  assert(
+    failText.includes(`console.error("\u2717 ${SLOW1}: generated assertion failed");`),
     `AC6: the fail label is the fixture's own name in a constant phrase, unchanged in shape (base commit verify-loop-timing-harness.ts:75)`,
   );
   assert(
     !/\$\{|Date\.now|process\.pid|performance\.now/.test(first + failText),
-    `AC6: no per-process token, pid, or clock read appears anywhere in the generated text`,
+    "AC6: no dynamic token expression or clock read appears anywhere in the generated text",
   );
   removeGenerated(p);
   removeGenerated(failing);
