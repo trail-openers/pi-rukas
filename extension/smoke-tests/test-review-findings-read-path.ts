@@ -221,12 +221,18 @@ try {
     // The same disclosure must survive a path long enough to exceed the
     // store's bounded read-detail field. Use a long ledger override rather
     // than relying on the host's TMPDIR, so this regression runs in CI too.
-    const longLedgerDir = mkdtempSync(
-      path.join(broken.ledgerDir, `${"long-ledger-".padEnd(100, "x")}-`),
+    const longLedgerRoot = mkdtempSync(
+      path.join(broken.ledgerDir, `${"long-ledger-".padEnd(220, "x")}-`),
     );
+    const longLedgerDir = path.join(longLedgerRoot, `${"nested-".padEnd(120, "y")}`);
+    mkdirSync(longLedgerDir);
     const longLedger = path.join(longLedgerDir, "review-ledger.json");
     const longFile = path.join(longLedgerDir, FINDINGS_FILE);
-    writeFileSync(longFile, junk, "utf8");
+    // The long token makes the parse cause reach the reader's 100-char cap;
+    // the path also exceeds the original 360-char head clip, exercising both
+    // truncation sides and making this regression fail on the unfixed store.
+    assert(longFile.length > 360, "the regression path exceeds the original clip");
+    writeFileSync(longFile, "a".repeat(200), "utf8");
     const savedBrokenLedger = process.env.PI_ENSEMBLE_REVIEW_LEDGER_FILE;
     process.env.PI_ENSEMBLE_REVIEW_LEDGER_FILE = longLedger;
     try {

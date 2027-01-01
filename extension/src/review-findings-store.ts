@@ -271,14 +271,19 @@ export async function recordFindingRunOutcome(run: FindingRun): Promise<RecordOu
       branchRows = readBranchRowsRaw(loc.file, run.branch) ?? { rows: [], malformed: [] };
     } catch (err) {
       // Keep the actionable prefix and the copy/cause suffix when the detail
-      // exceeds the field bound. A head-only clip can cut the 16-hex copy
-      // suffix on a long path; the ellipsis is part of the 360-char bound.
+      // exceeds the field bound. Start the tail at the complete 16-hex copy
+      // suffix so a long parse cause cannot push it out of the clip; the
+      // ellipsis is part of the 360-char bound.
       const detail = (err as Error).message.replace(
         /^the branch's findings rows could not be read: ?/,
         "",
       );
-      const clipped =
-        detail.length > 360 ? `${detail.slice(0, 255)} … ${detail.slice(-102)}` : detail;
+      let clipped = detail;
+      if (detail.length > 360) {
+        const copy = detail.match(/\.corrupt-[0-9a-f]{16}/);
+        const tailStart = copy?.index ?? detail.length - 102;
+        clipped = `${detail.slice(0, 255)} … ${detail.slice(tailStart, tailStart + 102)}`;
+      }
       const reason = `the branch's findings rows could not be read: ${clipped}`;
       trace(`review-findings: ${reason}`);
       return { ok: false, reason };
