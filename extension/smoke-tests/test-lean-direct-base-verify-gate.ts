@@ -1,11 +1,12 @@
 #!/usr/bin/env bun
 /** The direct step checks the base fast tier before buying a developer. */
+import nodeAssert from "node:assert/strict";
 import {
 	type DirectBaseVerifyRecord,
 	directBaseVerifyProblem,
 } from "../src/lean-direct-base-verify-record.ts";
 import { withEnv } from "./lib/env-scope.ts";
-import { type Answer, gate } from "./lib/lean-direct-gate-harness.ts";
+import { type Answer, type Row, gate } from "./lib/lean-direct-gate-harness.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import { cleanupRoots } from "./lib/lean-review-fixtures.ts";
 
@@ -19,13 +20,19 @@ function baseRecord(value: unknown): DirectBaseVerifyRecord {
 	return value as DirectBaseVerifyRecord;
 }
 
+/** The red row's dispatch assertion, shared with the fixture-mutant observation. */
+function assertZeroDispatch(r: Row): void {
+	nodeAssert.equal(
+		r.prompts.length,
+		0,
+		`(red base) no developer or finisher was dispatched (${r.prompts.length})`,
+	);
+}
+
 // Two red observations in fresh base checkouts park before the first developer.
 {
 	const r = await gate({}, { verify: { fast: "typecheck" }, baseVerify: red });
-	assert(
-		r.prompts.length === 0,
-		`(red base) no developer or finisher was dispatched (${r.prompts.length})`,
-	);
+	assertZeroDispatch(r);
 	assert(
 		r.outcome.kind === "fell-through",
 		`(red base) the direct step fell through (${String(r.outcome.kind)})`,
@@ -149,18 +156,22 @@ function baseRecord(value: unknown): DirectBaseVerifyRecord {
 	assert(r.prompts.length > 0, "(probe switch false) the developer still ran");
 	const record = baseRecord(r.outcome.directBaseVerify);
 	assert(
-		record.status === "skipped" && record.reason.includes("PI_ENSEMBLE_DEVELOP_BASELINE_PROBE=false"),
+		record.status === "skipped" &&
+			record.reason.includes("PI_ENSEMBLE_DEVELOP_BASELINE_PROBE=false"),
 		`(probe switch false) the skip names the switch (${JSON.stringify(record)})`,
 	);
 }
 
-// The fixture mutant skips the pre-check; the red row's zero-dispatch assertion would fail here.
+// The fixture mutant skips the pre-check; the original red-row assertion must fail under it.
 {
-	const r = await gate({}, { verify: { fast: "typecheck" }, baseVerify: red, skipBaseVerify: true });
-	const zeroDispatch = r.prompts.length === 0;
-	assert(
-		!zeroDispatch,
-		"(mutant) skipping the pre-check lets the developer run on a red base",
+	const r = await gate(
+		{},
+		{ verify: { fast: "typecheck" }, baseVerify: red, skipBaseVerify: true },
+	);
+	nodeAssert.throws(
+		() => assertZeroDispatch(r),
+		/no developer or finisher was dispatched/,
+		"(mutant) the original zero-dispatch assertion observed its failure",
 	);
 	const record = baseRecord(r.outcome.directBaseVerify);
 	assert(
