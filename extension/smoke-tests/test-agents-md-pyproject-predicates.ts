@@ -61,6 +61,64 @@ const PYTEST_PROSE: [string, string][] = [
     "an inline table field",
     '[project]\ndependencies = [{ name = "pytest" }]\n',
   ],
+  [
+    "a multi-line keywords array",
+    '[project]\nkeywords = [\n    "pytest",\n    "cli",\n]\n',
+  ],
+  [
+    "a multi-line classifiers array",
+    '[project]\nclassifiers = [\n    "pytest",\n]\n',
+  ],
+  [
+    "build-system requirements",
+    '[build-system]\nrequires = [\n    "setuptools",\n    "pytest",\n]\n',
+  ],
+  [
+    "a description inside a dependency table",
+    '[project.optional-dependencies]\ndescription = ["pytest"]\n',
+  ],
+  [
+    "keywords inside a dependency table",
+    '[dependency-groups]\nkeywords = ["pytest"]\n',
+  ],
+  [
+    "CRLF and tab-indented keywords",
+    '[project]\r\nkeywords = [\r\n\t"pytest",\r\n]\r\n',
+  ],
+  [
+    "a multi-line inline-table field",
+    '[project]\ndependencies = [\n    { name = "pytest" },\n    "black",\n]\n',
+  ],
+  [
+    "a bracket in a literal string",
+    "[project]\ndependencies = [\n    'foo\\\\[',\n    \"black\",\n]\ndescription = \"pytest\"\n",
+  ],
+  [
+    "a backslash before a literal string's closing quote",
+    String.raw`[project]
+dependencies = [
+    'foo\',
+    "black",
+]
+description = "pytest"
+`,
+  ],
+  [
+    "a multiline inline-table field",
+    '[project]\ndependencies = [\n    {\n        name = "pytest"\n    },\n    "black",\n]\n',
+  ],
+  [
+    "a multiline string containing a pytest table",
+    '[project]\ndescription = """\n[tool.pytest.ini_options]\n"""\n',
+  ],
+  [
+    "a pytest-like table name",
+    '[tool.pytestfoo]\ntestpaths = ["tests"]\n',
+  ],
+  [
+    "uv dependency metadata as a table",
+    '[tool.uv.dependency-metadata]\nrequires = ["pytest"]\n',
+  ],
 ];
 for (const [why, manifest] of PYTEST_PROSE) {
   assert(
@@ -85,6 +143,31 @@ const PYTEST_DECLARED: [string, string][] = [
   ["a single-quoted entry", "[project]\ndependencies = ['pytest']\n"],
   ["an extras entry", '[project]\ndependencies = ["pytest[toml]>=7"]\n'],
   ["a pytest-cov entry", '[project]\ndependencies = ["pytest-cov"]\n'],
+  [
+    "a multi-line optional-dependencies group",
+    '[project.optional-dependencies]\ntest = [\n    "pytest>=7",\n]\n',
+  ],
+  [
+    "a multi-line dependency-groups entry",
+    '[dependency-groups]\ndev = [\n    "pytest>=8",\n]\n',
+  ],
+  [
+    "CRLF project dependencies with tab indentation",
+    '[project]\r\ndependencies = [\r\n\t"pytest>=8",\r\n]\r\n',
+  ],
+  [
+    "CRLF optional-dependencies with tab indentation",
+    '[project.optional-dependencies]\r\ntest = [\r\n\t"pytest>=7",\r\n]\r\n',
+  ],
+  [
+    "tab-indented dependency-groups",
+    '[dependency-groups]\ndev = [\n\t"pytest>=8",\n]\n',
+  ],
+  ["spaced dependency-groups header", '[ dependency-groups ]\ndev = ["pytest"]\n'],
+  [
+    "spaced optional-dependencies header",
+    '[ project.optional-dependencies ]\ntest = ["pytest"]\n',
+  ],
 ];
 for (const [why, manifest] of PYTEST_DECLARED) {
   assert(
@@ -114,6 +197,26 @@ const RUFF_ABSENT: [string, string][] = [
   ["a prose mention", '[project]\ndependencies = ["black"]\ndescription = "ruff compatible"\n'],
   ["a comment", '# run ruff over the python helpers\n[project]\ndependencies = ["black"]\n'],
   ["no ruff at all", '[project]\ndependencies = ["black"]\n'],
+  [
+    "a multi-line keywords array",
+    '[project]\nkeywords = [\n    "ruff",\n    "cli",\n]\n',
+  ],
+  [
+    "a multi-line classifiers array",
+    '[project]\nclassifiers = [\n    "ruff",\n]\n',
+  ],
+  [
+    "build-system requirements",
+    '[build-system]\nrequires = [\n    "setuptools",\n    "ruff",\n]\n',
+  ],
+  [
+    "a metadata key inside a dependency table",
+    '[project.optional-dependencies]\ndescription = ["ruff"]\n',
+  ],
+  [
+    "a multiline string containing a ruff table",
+    '[project]\ndescription = """\n[tool.ruff]\n"""\n',
+  ],
 ];
 for (const [why, manifest] of RUFF_ABSENT) {
   assert(
@@ -135,6 +238,18 @@ for (const name of ["ruff.toml", ".ruff.toml"]) {
     assert(
       pyprojectConfiguresRuff('[project]\ndependencies = ["pytest"]\n', dir) === true,
       `ruff: a root ${name} configures the lint half`,
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+{
+  const dir = withFile("pytest.ini");
+  try {
+    assert(
+      pyprojectNamesPytest('[project]\nname = "x"\n', dir) === true,
+      "pytest: a root pytest.ini is an independent signal",
     );
   } finally {
     rmSync(dir, { recursive: true, force: true });

@@ -311,6 +311,7 @@
     "smoke-tests/test-git-range-probe-failures-1153.ts",
     "smoke-tests/lib/verify-pytest-switch.ts",
     "smoke-tests/test-agents-md-pyproject-predicates.ts",
+    "smoke-tests/test-work-driver-verify-pytest-discovery.ts",
     
     
     
