@@ -56,7 +56,7 @@ export async function tierFailure(
       timeout: timeoutMs,
       maxBuffer: 16 * 1024 * 1024,
       killGroup: true,
-      env: projectCommandEnv(),
+      env: projectCommandEnv(process.env, wt),
     });
   })
     .then((r) => ({ err: undefined as unknown, out: r }))

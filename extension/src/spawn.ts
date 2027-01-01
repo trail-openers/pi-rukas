@@ -36,7 +36,7 @@ import { createBoundArmed } from "./spawn-bound-armed.ts";
 import { armChildBounds } from "./spawn-budget-arms.ts";
 import { capKillAttribution } from "./spawn-caps.ts";
 import { applyChildBound } from "./spawn-child-bound.ts";
-import { buildChildEnv } from "./spawn-child-env.ts";
+import { buildSpawnChildEnv } from "./spawn-child-env.ts";
 import { installExitKillSeam, settleChildExit, startExitWait } from "./spawn-exit-await-session.ts";
 import { parentEndStdin } from "./spawn-stdin-close.ts";
 
@@ -165,8 +165,8 @@ async function spawnSpecialistInner(
   // child's temp root LAST (#2241), so nothing between here and `spawn()` may write
   // the env. A second build would hand `spawn()` a different env than the one every
   // other step adjusted, and would silently undo the forge strip —
-  // test-child-forge-credentials.ts pins the call to exactly one occurrence.
-  const childEnv = buildChildEnv(spec.role, permissions, opts.writeFence, tmpDir, spec.failOpen);
+  // test-child-forge-credentials.ts pins the builder to exactly one occurrence.
+  const childEnv = buildSpawnChildEnv(spec, permissions, opts, tmpDir, cwd);
   const leadsGroup = leadsProcessGroup(opts.processGroup);
   const child = spawn(invocation.command, invocation.args, {
     cwd,

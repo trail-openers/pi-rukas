@@ -4,6 +4,7 @@
  * old work driver calls the shared functions directly and keeps its behaviour. A lean module imports these
  * three from here, never from the shared modules (`test-lean-project-env-guard.ts`).
  */
+import { importEnv } from "./lean-import-env.ts";
 import { projectCommandEnv } from "./lean-project-env.ts";
 import {
   WORKTREE_SETUP_TIMEOUT_MS,
@@ -15,6 +16,7 @@ import {
   type WorktreeCreateOpts,
   type WorktreeCreateResult,
   worktreeCreate as create,
+  worktreePath,
 } from "./worktree.ts";
 
 export function provisionWorktree(
@@ -22,7 +24,7 @@ export function provisionWorktree(
   repoRoot: string,
   worktreeAbs: string,
 ): Promise<ProvisionResult> {
-  return provision(exec, repoRoot, worktreeAbs, projectCommandEnv());
+  return provision(exec, repoRoot, worktreeAbs, projectCommandEnv(process.env, worktreeAbs));
 }
 
 export function runHookProvisioning(
@@ -58,12 +60,27 @@ export function runHookProvisioning(
             );
           return exec(cmd, { ...opts, timeout });
         };
-  return runHook(boundedExec, repoRoot, worktreeAbs, hook, projectCommandEnv(), timeoutMs);
+  return runHook(
+    boundedExec,
+    repoRoot,
+    worktreeAbs,
+    hook,
+    projectCommandEnv(process.env, worktreeAbs),
+    timeoutMs,
+  );
 }
 
 export function worktreeCreate(
   exec: ExecFn,
   opts: WorktreeCreateOpts,
 ): Promise<WorktreeCreateResult> {
-  return create(exec, { ...opts, hookEnv: projectCommandEnv() });
+  const env = projectCommandEnv();
+  const tree = worktreePath(opts.repoRoot, opts.name);
+  return create(exec, {
+    ...opts,
+    // The tree does not exist yet; read its layout when the hook starts.
+    get hookEnv() {
+      return { ...env, ...importEnv(tree, env) };
+    },
+  });
 }
