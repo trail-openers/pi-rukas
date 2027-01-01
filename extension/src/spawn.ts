@@ -24,7 +24,7 @@ import path from "node:path";
 import { preflightChildGuards } from "./child-guards.ts";
 import { armParentChannelExit } from "./child-parent-channel.ts";
 import { ChildProgress } from "./child-progress.ts";
-import { withHostSpawnSlot } from "./host-spawn-slots.ts";
+import { hostSpawnSlotRoot, withHostSpawnSlot } from "./host-spawn-slots.ts";
 import { type ResolvedModelChoice, resolveModel } from "./models.ts";
 import { getPiInvocation } from "./pi-binary-resolve.ts";
 import type { PiJsonEvent, SpawnOptions } from "./pi-event-shapes.ts";
@@ -101,7 +101,7 @@ export async function spawnSpecialist(
         () => withOperatorConfigGuard(s.role, () => spawnSpecialistInner(s, opts)),
         opts.signal,
         undefined,
-        opts.tempRoot === undefined ? undefined : path.join(opts.tempRoot, "spawn-slots"),
+        hostSpawnSlotRoot(opts),
       ),
     ),
   );

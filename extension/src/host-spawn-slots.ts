@@ -89,6 +89,15 @@ export function hostSpawnDir(): string {
   );
 }
 
+/** Ask sessions share the host admission slots; only their scratch files move. */
+export function hostSpawnSlotRoot(opts: {
+  tempRoot?: string;
+  askReadOnly?: boolean;
+}): string | undefined {
+  if (opts.askReadOnly === true || opts.tempRoot === undefined) return undefined;
+  return path.join(opts.tempRoot, "spawn-slots");
+}
+
 const POLL_MS = 250;
 /**
  * A reap lock older than this belongs to a reaper that died mid-reap. The next

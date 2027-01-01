@@ -34,17 +34,14 @@ const READ_ONLY_LONG_OPTIONS = new Set([
   "--show-current",
   "--sort",
   "--format",
-  "--color",
-  "--column",
   "--all",
   "--remotes",
-  "--verbose",
   "--ignore-case",
   "--no-ignore-case",
 ]);
 // Single-dash long options used by git branch. The short write flags are
 // d/D/m/M/c/C/u; other single-dash words are read-only unless they contain one.
-const READ_ONLY_SHORT_OPTIONS = new Set(["a", "r", "v", "vv", "l", "count", "color"]);
+const READ_ONLY_SHORT_OPTIONS = new Set(["a", "r", "l", "count"]);
 const FIND_EXEC = new Set(["-exec", "-execdir", "-ok", "-okdir"]);
 const SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh", "script"]);
 

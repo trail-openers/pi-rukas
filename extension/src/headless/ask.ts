@@ -11,7 +11,10 @@
  * the checkout.
  */
 
+import { randomUUID } from "node:crypto";
+import fs from "node:fs/promises";
 import path from "node:path";
+import { NO_TEXT_PLACEHOLDER } from "../lens-review-incomplete.ts";
 import type { SpawnOptions } from "../pi-event-shapes.ts";
 import { codebaseMemoryProject } from "../reviewer-tree.ts";
 import { spawnSpecialist } from "../spawn.ts";
@@ -176,7 +179,7 @@ function promptFor(
     history === "" ? "" : `## Earlier turns in this session\n\n${history}\n\n`,
     `## Operator input\n\n${resumed ? "The operator's reply to the previous answer is:" : "Question:"}\n\n${question}\n\n`,
     context === undefined ? "" : `Context: ${context}\n\n`,
-    `Code-index project for this checkout: "${codebaseMemoryProject(repoRoot)}". Use read-only tools to inspect the code. Use the code-index/MCP tools when their cache is available, and otherwise use read-only search and file reads. For git inspection use \`git -c core.fsmonitor=false ...\`; for diff, log, show, blame or stash show also pass \`--no-ext-diff --no-textconv\`. Forge reads are allowed for context; do not create or modify forge issues, comments, labels or pull requests. Do not modify the working tree, run \`vipune add\`, or perform any other write. Answer in Markdown and end with a \`## Cited paths\` section listing each working-tree path you relied on in backticks.`,
+    `Code-index project for this checkout: "${codebaseMemoryProject(repoRoot)}". Use read-only tools to inspect the code. Use the code-index/MCP tools when their cache is available, and otherwise use read-only search and file reads. For git inspection use \`git -c core.fsmonitor=false ...\`; for diff, log, show, blame, stash list or stash show also pass \`--no-ext-diff --no-textconv\`. Forge reads are allowed for context; do not create or modify forge issues, comments, labels or pull requests. Do not modify the working tree, run \`vipune add\`, or perform any other write. Answer in Markdown and end with a \`## Cited paths\` section listing each working-tree path you relied on in backticks.`,
   ].join("");
 }
 
@@ -217,6 +220,16 @@ async function runAsk(args: AskArgs, ctx: VerbContext, child: AskChild): Promise
       if (answer.text === undefined) return refused("bad-arguments", answer.error ?? "no answer");
       question = answer.text;
     }
+    // Write a pending marker before the child. A normal resume can use the
+    // committed Pi transcript; after a crash or a failed commit, the marker
+    // makes the next turn start fresh from the JSON history instead.
+    const recovering = session.pending !== undefined;
+    const transcriptPath = recovering
+      ? path.join(dir, `${id}.child-${randomUUID()}.json`)
+      : session.transcriptPath;
+    if (recovering) await fs.rm(transcriptPath, { force: true });
+    session.pending = { transcriptPath, turn: session.turn + 1 };
+    await writeAskSession(dir, session);
     const result = await child(
       {
         role: "explore",
@@ -228,7 +241,7 @@ async function runAsk(args: AskArgs, ctx: VerbContext, child: AskChild): Promise
       },
       {
         runId: id,
-        transcriptPath: session.transcriptPath,
+        transcriptPath,
         tempRoot: dir,
         askReadOnly: true,
         writeFence: { root: dir, repo: dir, scratch: dir },
@@ -247,7 +260,10 @@ async function runAsk(args: AskArgs, ctx: VerbContext, child: AskChild): Promise
       result.exitCode !== 0 ||
       result.errorStop !== undefined ||
       incompleteStop ||
+      result.answerFromAssistant !== true ||
+      result.thinkingOnly === true ||
       text === "" ||
+      text === NO_TEXT_PLACEHOLDER ||
       text === "(no output)"
     ) {
       const detail =
@@ -258,6 +274,8 @@ async function runAsk(args: AskArgs, ctx: VerbContext, child: AskChild): Promise
       return refused("child-failed", detail, { id, turn: session.turn });
     }
     const paths = citedPaths(text, ctx.repoRoot, result.toolUses);
+    session.transcriptPath = transcriptPath;
+    session.pending = undefined;
     session.turn += 1;
     session.turns.push({
       question,

@@ -26,6 +26,8 @@ export interface AskSession {
   updatedAt: string;
   turn: number;
   transcriptPath: string;
+  /** A child attempt not yet committed to the JSON history. */
+  pending?: { transcriptPath: string; turn: number };
   turns: AskTurn[];
 }
 
@@ -82,6 +84,14 @@ export async function readAskSession(
   }
   try {
     const session = JSON.parse(raw) as AskSession;
+    const pending = session.pending;
+    const pendingOk =
+      pending === undefined ||
+      (typeof pending === "object" &&
+        pending !== null &&
+        typeof pending.transcriptPath === "string" &&
+        transcriptPathInside(dir, pending.transcriptPath) &&
+        pending.turn === session.turn + 1);
     const ok =
       session.v === ASK_SESSION_VERSION &&
       session.id === id &&
@@ -91,6 +101,7 @@ export async function readAskSession(
       typeof session.updatedAt === "string" &&
       typeof session.transcriptPath === "string" &&
       transcriptPathInside(dir, session.transcriptPath) &&
+      pendingOk &&
       Array.isArray(session.turns) &&
       session.turn === session.turns.length &&
       session.turns.every(
@@ -111,6 +122,8 @@ export async function writeAskSession(dir: string, session: AskSession): Promise
   if (!isSessionId(session.id)) throw new Error("invalid ask session id");
   if (!transcriptPathInside(dir, session.transcriptPath))
     throw new Error("ask transcript path escapes the session directory");
+  if (session.pending !== undefined && !transcriptPathInside(dir, session.pending.transcriptPath))
+    throw new Error("ask pending transcript path escapes the session directory");
   await fs.mkdir(dir, { recursive: true });
   const file = fileOf(dir, session.id);
   const tmp = `${file}.${process.pid}.${randomUUID()}.tmp`;

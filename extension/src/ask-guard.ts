@@ -11,7 +11,9 @@ import { expandHome, isInside, safeResolve } from "./write-fence-path.ts";
 
 export { ASK_READ_ONLY_ENV, askBashReadOnly };
 
-const DIRECT_READ_TOOLS = new Set(["read", "rg", "list", "webfetch", "forge_read", "codemode"]);
+// Web fetches are not confined: redirects can reach internal services. Codemode
+// stays available because its nested tool calls pass through these same hooks.
+const DIRECT_READ_TOOLS = new Set(["read", "rg", "list", "forge_read", "codemode"]);
 const CODE_INDEX_READ_TOOLS = new Set([
   "mcp__codebase_memory__search_code",
   "mcp__codebase_memory__search_graph",
@@ -51,6 +53,62 @@ function pathInsideRoot(raw: string, root: string): boolean {
   const resolved = safeResolve(path.isAbsolute(raw) ? raw : path.resolve(root, raw));
   const realRoot = safeResolve(root);
   return resolved !== undefined && realRoot !== undefined && isInside(resolved, realRoot);
+}
+
+function askRoots(): string[] {
+  const roots: string[] = [];
+  for (const entry of [
+    process.cwd(),
+    process.env.PI_ENSEMBLE_WRITE_ROOT,
+    process.env.PI_ENSEMBLE_CHILD_TMP,
+  ]) {
+    if (entry === undefined || !path.isAbsolute(entry)) continue;
+    const resolved = safeResolve(entry);
+    if (resolved !== undefined && !roots.includes(resolved)) roots.push(resolved);
+  }
+  return roots;
+}
+
+function pathInsideAskRoots(raw: string): boolean {
+  if (raw === "/dev/null") return true;
+  if (raw === "" || raw.startsWith("~")) return false;
+  const resolved = safeResolve(path.isAbsolute(raw) ? raw : path.resolve(process.cwd(), raw));
+  return resolved !== undefined && askRoots().some((root) => isInside(resolved, root));
+}
+
+/** Reject absolute/relative path escapes in shell arguments, including option values. */
+function commandPathsInsideRoots(command: string): boolean {
+  for (const words of simpleCommands(command)) {
+    for (const word of words) {
+      const candidates = [word];
+      const equal = word.indexOf("=");
+      if (equal >= 0) candidates.push(word.slice(equal + 1));
+      const attached = /^-([A-Za-z]+)([./].*)$/.exec(word);
+      if (attached?.[2] !== undefined) candidates.push(attached[2]);
+      for (const candidate of candidates) {
+        if (candidate === "" || candidate.startsWith("~")) return false;
+        if (!candidate.startsWith("/") && !candidate.includes("/") && !candidate.startsWith("."))
+          continue;
+        if (!pathInsideAskRoots(candidate)) return false;
+      }
+    }
+  }
+  return true;
+}
+
+function directReadPathsAllowed(toolName: string, input: Record<string, unknown>): boolean {
+  if (!["read", "rg", "list"].includes(toolName)) return true;
+  for (const key of ["path", "filePath", "file"]) {
+    const value = input[key];
+    if (value === undefined) continue;
+    if (typeof value !== "string" || !pathInsideAskRoots(value)) return false;
+  }
+  const paths = input.paths;
+  return (
+    paths === undefined ||
+    (Array.isArray(paths) &&
+      paths.every((entry) => typeof entry === "string" && pathInsideAskRoots(entry)))
+  );
 }
 
 function resolveCandidate(raw: string): string | undefined {
@@ -179,6 +237,7 @@ export function registerAskReadOnlyGuard(pi: ExtensionAPI): void {
         if (
           typeof command !== "string" ||
           !askBashReadOnly(command) ||
+          !commandPathsInsideRoots(command) ||
           bashReferencesProtectedPath(command)
         ) {
           return refusal(
@@ -188,6 +247,9 @@ export function registerAskReadOnlyGuard(pi: ExtensionAPI): void {
         return undefined;
       }
       const input = objectInput(event.input);
+      if (!directReadPathsAllowed(toolName, input)) {
+        return refusal("Refused: ask may read only the checkout and its session scratch.");
+      }
       const protectedInput =
         (toolName === "rg" || toolName === "read") && input.path === undefined
           ? { ...input, path: process.cwd() }

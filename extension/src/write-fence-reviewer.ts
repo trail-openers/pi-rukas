@@ -43,7 +43,7 @@
 import { statSync } from "node:fs";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { askGitBranchWrite } from "./ask-read-only.ts";
+import { ASK_READ_ONLY_ENV, askBashReadOnly, askGitBranchWrite } from "./ask-read-only.ts";
 import { isConfinedRole } from "./reviewer-scratch-home.ts";
 import { UNISOLATED_CHILD_ENV } from "./reviewer-tree.ts";
 import { trace, traceWarn } from "./trace.ts";
@@ -229,6 +229,11 @@ export function registerReviewerWriteGuard(
     if (askReadOnly && askGitBranchWrite(command)) {
       const reason =
         "Refused: ask is read-only. git ref updates and branch-creating checkout/switch commands are not allowed.";
+      recordRefusal(log, "(reviewer write)", reason, role);
+      return { block: true, reason };
+    }
+    if (env[ASK_READ_ONLY_ENV] === "1" && !askBashReadOnly(command)) {
+      const reason = "Refused: ask is read-only; only read-only inspection commands are allowed.";
       recordRefusal(log, "(reviewer write)", reason, role);
       return { block: true, reason };
     }

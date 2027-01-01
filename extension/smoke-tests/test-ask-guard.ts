@@ -17,6 +17,10 @@ for (const command of [
   "git log -3 --oneline --no-ext-diff --no-textconv",
   "git show HEAD:README.md --no-ext-diff --no-textconv",
   "git stash show -p --no-ext-diff --no-textconv",
+  "git stash list --no-ext-diff --no-textconv",
+  "git -c core.fsmonitor=false -C . status",
+  "git branch -v",
+  "git branch --color=always --list",
   "git branch --show-current",
   "git branch --list proof",
   "git branch --contains HEAD",
@@ -61,6 +65,15 @@ for (const command of [
   "git clean -fd",
   "git reset --hard",
   "git push origin main",
+  "git -c core.fsmonitor=false stash list -p",
+  "git -c core.fsmonitor=false stash list -p --output=/tmp/ask-stash.patch",
+  "git branch -v proof",
+  "git branch -vv proof",
+  "git branch --color proof",
+  "git -C /tmp/other-repo cat-file -p HEAD:README.md",
+  "oo git add .",
+  "oo git commit -m x",
+  "oo git push origin HEAD:main",
   "gh issue create -t bad -b bad",
   "find . -fprint0 /tmp/ask-owned",
   "find . -fls /tmp/ask-owned",
@@ -130,6 +143,16 @@ async function blocked(toolName: string, input: unknown): Promise<boolean> {
 assert.equal(await blocked("bash", { command: "git status" }), true);
 assert.equal(await blocked("bash", { command: "git -c core.fsmonitor=false status" }), false);
 assert.equal(await blocked("bash", { command: "git apply change.patch" }), true);
+assert.equal(await blocked("bash", { command: "oo git add ." }), true);
+assert.equal(await blocked("bash", { command: "oo git push origin HEAD:main" }), true);
+assert.equal(await blocked("bash", { command: "cat /tmp/ask-outside" }), true);
+assert.equal(await blocked("bash", { command: "file -m../outside README.md" }), true);
+assert.equal(await blocked("read", { path: "/tmp/ask-outside" }), true);
+assert.equal(await blocked("read", { path: "README.md" }), false);
+assert.equal(
+  await blocked("webfetch", { url: "http://169.254.169.254/latest/meta-data/" }),
+  true,
+);
 assert.equal(await blocked("write", { path: "README.md" }), true);
 assert.equal(await blocked("dispatch_specialist", {}), true);
 assert.equal(await blocked("codemode", {}), false);
@@ -163,6 +186,8 @@ assert.equal(
   }),
   true,
 );
+const operatorAuth = path.join(process.env.HOME ?? "/home", ".pi", "agent", "auth.json");
+assert.equal(await blocked("bash", { command: `cat ${operatorAuth}` }), true);
 const secret = path.join(process.cwd(), "credential-config", "hosts.yml");
 process.env.PI_ENSEMBLE_FORGE_PROTECTED_PATHS = secret;
 assert.equal(await blocked("bash", { command: `cat ${secret}` }), true);

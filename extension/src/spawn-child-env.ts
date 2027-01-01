@@ -40,6 +40,7 @@
  */
 
 import { copyFileSync, existsSync, mkdirSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { ASK_READ_ONLY_ENV } from "./ask-read-only.ts";
 import { childCodemodeWorkersEnv } from "./child-codemode.ts";
@@ -72,23 +73,28 @@ const ASK_AGENT_FILES = ["models.json", "auth.json", "settings.json", "mcp.json"
 function confineAskAgentDir(childEnv: Record<string, string>, childTmp: string): void {
   const target = path.join(childTmp, "agent");
   mkdirSync(target, { recursive: true, mode: 0o700 });
-  const sources = [childEnv.PI_CODING_AGENT_DIR, childEnv.PI_AGENT_DIR].filter(
-    (source): source is string => source !== undefined && source !== "",
-  );
+  const sources = [
+    ...new Set([
+      ...[childEnv.PI_CODING_AGENT_DIR, childEnv.PI_AGENT_DIR].filter(
+        (source): source is string => source !== undefined && source !== "",
+      ),
+      path.join(os.homedir(), ".pi", "agent"),
+    ]),
+  ];
   const protectedPaths = childEnv.PI_ENSEMBLE_FORGE_PROTECTED_PATHS;
   for (const name of ASK_AGENT_FILES) {
     const source = sources.map((dir) => path.join(dir, name)).find((file) => existsSync(file));
-    // Never copy Pi configuration without a protection set that lets the read
-    // guard account for both the original and the copied file. Some of these
-    // files can contain credentials as well as auth.json.
-    if (protectedPaths === undefined || protectedPaths === "") continue;
-    if (source !== undefined) copyFileSync(source, path.join(target, name));
+    // Copy only into the session scratch, and protect both names below. Some
+    // of these files can contain credentials as well as auth.json.
+    const destination = path.join(target, name);
+    if (source !== undefined && source !== destination) copyFileSync(source, destination);
   }
   const protectedRoots = new Set([
     ...(protectedPaths?.split(":").filter((entry) => entry !== "") ?? []),
     target,
   ]);
   for (const source of sources) {
+    protectedRoots.add(source);
     for (const name of ASK_AGENT_FILES) {
       const file = path.join(source, name);
       if (existsSync(file)) protectedRoots.add(file);
@@ -208,7 +214,6 @@ export function buildChildEnv(
       childEnv.PI_ENSEMBLE_WRITE_SCRATCH = askRoot;
       confineAskAgentDir(childEnv, childTmp);
       childEnv.PI_ENSEMBLE_RUNS_DIR = path.join(childTmp, "ensemble-runs");
-      childEnv.PI_ENSEMBLE_HOST_SPAWN_DIR = path.join(askRoot, "spawn-slots");
       childEnv.VIPUNE_DATABASE_PATH = path.join(childTmp, "vipune-memories.db");
       childEnv.PI_CODING_AGENT_SESSION_DIR = childTmp;
       childEnv.PI_ENSEMBLE_REFUSAL_LOOP_TMP = childTmp;

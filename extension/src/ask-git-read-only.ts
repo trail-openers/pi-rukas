@@ -1,6 +1,8 @@
 /** Read-only Git subcommand policy for headless ask children. */
 
+import path from "node:path";
 import { hasLongOptionPrefix, longOptionIsPrefix, optionName } from "./ask-command-options.ts";
+import { isInside, safeResolve } from "./write-fence-path.ts";
 
 const GIT_READ_COMMANDS = new Set([
   "status",
@@ -32,8 +34,6 @@ const BRANCH_VALUE_OPTIONS = new Set([
   "--no-merged",
   "--sort",
   "--format",
-  "--color",
-  "--column",
 ]);
 const BRANCH_READ_FLAGS = new Set([
   "--list",
@@ -46,6 +46,8 @@ const BRANCH_READ_FLAGS = new Set([
   "--count",
   "--no-color",
   "--no-column",
+  "--color",
+  "--column",
 ]);
 const TAG_VALUE_OPTIONS = new Set([
   "--contains",
@@ -103,6 +105,14 @@ function hasGitOption(args: readonly string[], name: string): boolean {
   return args.slice(0, end === -1 ? args.length : end).includes(name);
 }
 
+/** Repository-selection options may only name the checkout the child was given. */
+function gitLocationInsideCwd(value: string): boolean {
+  if (value === "") return false;
+  const cwd = safeResolve(process.cwd());
+  const resolved = safeResolve(path.isAbsolute(value) ? value : path.resolve(process.cwd(), value));
+  return cwd !== undefined && resolved !== undefined && isInside(resolved, cwd);
+}
+
 function hasUnsafeDiffOption(args: readonly string[]): boolean {
   return args.some(
     (arg) =>
@@ -149,7 +159,7 @@ export function askGitReadOnly(args: readonly string[]): boolean {
       continue;
     }
     if (GIT_GLOBAL_VALUE_OPTIONS.has(word)) {
-      if (at + 1 >= args.length) return false;
+      if (at + 1 >= args.length || !gitLocationInsideCwd(args[at + 1] ?? "")) return false;
       at += 2;
       continue;
     }
@@ -180,16 +190,16 @@ export function askGitReadOnly(args: readonly string[]): boolean {
   if (command === "remote") return askRemote(rest);
   if (command === "worktree") return rest[0] === "list";
   if (command === "stash") {
-    if (rest[0] === "list") return true;
-    if (rest[0] === "show") {
-      const showArgs = rest.slice(1);
-      return (
-        !hasUnsafeDiffOption(showArgs) &&
-        hasGitOption(showArgs, "--no-ext-diff") &&
-        hasGitOption(showArgs, "--no-textconv")
-      );
-    }
-    return false;
+    if (rest[0] !== "list" && rest[0] !== "show") return false;
+    const stashArgs = rest.slice(1);
+    // Both subcommands accept log/diff options. In particular, `stash list`
+    // accepts `--output` and patch output just like `git log`.
+    return (
+      !hasDangerousOption(stashArgs) &&
+      !hasUnsafeDiffOption(stashArgs) &&
+      hasGitOption(stashArgs, "--no-ext-diff") &&
+      hasGitOption(stashArgs, "--no-textconv")
+    );
   }
   if (command === "submodule") return rest[0] === "status" && fsmonitorDisabled;
   if (command === "symbolic-ref") {
@@ -225,7 +235,9 @@ function askBranch(args: readonly string[]): boolean {
         name !== "--no-ignore-case" &&
         name !== "--count" &&
         name !== "--no-color" &&
-        name !== "--no-column"
+        name !== "--no-column" &&
+        name !== "--color" &&
+        name !== "--column"
       )
         listing = true;
       continue;
@@ -233,7 +245,8 @@ function askBranch(args: readonly string[]): boolean {
     if (arg.startsWith("-")) {
       const flags = arg.slice(1);
       if (flags.length > 0 && [...flags].every((flag) => "arvlVqV".includes(flag))) {
-        if (/[arvlV]/.test(flags)) listing = true;
+        // -v/-vv only change listing verbosity; a following word is a new branch.
+        if (/[arl]/.test(flags)) listing = true;
         continue;
       }
       return false;

@@ -341,6 +341,7 @@ export function collapseEvents(
     role,
     ok: exitCode === 0 && !errorStop,
     text: resolvedText,
+    answerFromAssistant: text.trim() !== "",
     toolUses,
     ...(toolResults.length > 0 ? { toolResults } : {}),
     ms,

@@ -37,6 +37,7 @@ let childResult: (call: Call) => Promise<DispatchResult> = async (call) => {
     role: "explore",
     ok: true,
     text: "The implementation is in `src/example.ts`.\n\n## Cited paths\n\n- `src/example.ts`",
+    answerFromAssistant: true,
     toolUses: [],
     ms: 1,
     exitCode: 0,
@@ -45,6 +46,13 @@ let childResult: (call: Call) => Promise<DispatchResult> = async (call) => {
 const child = async (spec: DispatchSpec, opts: SpawnOptions): Promise<DispatchResult> => {
   const call = { spec, opts };
   calls.push(call);
+  if (calls.length === 3) {
+    assert(calls[2]?.opts.transcriptPath !== transcript, "recovery uses a fresh transcript");
+    assert(
+      (await readFile(call.opts.transcriptPath ?? "", "utf8").catch(() => "")) === "",
+      "a pending transcript is not replayed",
+    );
+  }
   return childResult(call);
 };
 const ask = (argv: readonly string[], ctx: VerbContext) => runAskVerb(argv, ctx, { child });
@@ -154,6 +162,7 @@ for (const tool of ["write", "edit", "multiedit"]) {
 }
 assert(childArgs.includes("builtin:mcp"), "child keeps the MCP/code-index tool surface");
 
+await writeFile(transcript, "stale transcript from an earlier turn\n");
 const second = await runVerb(
   "ask",
   ["--resume", id, "--answer", await answerFile("What about the parser's error handling?")],
@@ -161,7 +170,7 @@ const second = await runVerb(
   ask,
 );
 assert(second.violations.length === 0, `resume: output contract (${second.violations.join("; ")})`);
-assert(second.code === 0, `resume: answered exits 0 (got ${second.code})`);
+assert(second.code === 0, `resume: answered exits 0 (got ${second.code}: ${JSON.stringify(second.doc)})`);
 const secondSession = second.doc.session as { id?: string; turn?: number };
 assert(
   secondSession.id === id && secondSession.turn === 2,
@@ -183,6 +192,31 @@ assert(
   "resume: earlier turns remain in the session record",
 );
 
+// Simulate a crash after the child wrote its transcript but before the JSON
+// commit. The pending marker must make the next turn start from the record.
+const pendingRecordPath = path.join(sessions, `${id}.json`);
+const pendingRecord = JSON.parse(await readFile(pendingRecordPath, "utf8")) as Record<string, unknown>;
+pendingRecord.pending = { transcriptPath: transcript, turn: 3 };
+await writeFile(pendingRecordPath, JSON.stringify(pendingRecord));
+await writeFile(transcript, "uncommitted transcript\n");
+const recovered = await runVerb(
+  "ask",
+  ["--resume", id, "--answer", await answerFile("Continue after the interrupted turn")],
+  repo,
+  ask,
+);
+assert(recovered.code === 0, `recovery answers from the committed record (${JSON.stringify(recovered.doc)})`);
+assert(calls.length === 3, "recovery starts one child");
+assert(
+  (recovered.doc.session as { turn?: number } | undefined)?.turn === 3,
+  "recovery commits turn 3 without losing earlier turns",
+);
+assert(
+  calls[2]?.spec.prompt.includes("The implementation is in `src/example.ts`.") &&
+    calls[2]?.spec.prompt.includes("error handling"),
+  "recovery carries the committed history into the fresh child",
+);
+
 const missing = await runVerb(
   "ask",
   ["--resume", "00000000-0000-4000-8000-000000000000", "--answer", await answerFile("hello")],
@@ -195,7 +229,7 @@ assert(
     (missing.doc.session as { turn?: number } | undefined)?.turn === 0,
   "missing session exits 41 with turn 0",
 );
-assert(calls.length === 2, "missing session starts no child");
+assert(calls.length === 3, "missing session starts no child");
 
 const escapedId = "11111111-1111-4111-8111-111111111111";
 const escapedAnswer = path.join(sessions, "escaped-answer.md");
@@ -222,7 +256,7 @@ assert(
   escaped.code === 41 && escaped.doc.lost === true,
   "a session transcript outside the session directory is lost, not followed",
 );
-assert(calls.length === 2, "an unsafe transcript path starts no child");
+assert(calls.length === 3, "an unsafe transcript path starts no child");
 
 for (const argv of [
   [],
@@ -259,6 +293,7 @@ childResult = async () => ({
   role: "explore",
   ok: true,
   text: "Answer despite a nonzero child exit",
+  answerFromAssistant: true,
   toolUses: [],
   ms: 1,
   exitCode: 1,
@@ -273,6 +308,7 @@ childResult = async () => ({
   role: "explore",
   ok: true,
   text: "Partial answer",
+  answerFromAssistant: true,
   toolUses: [],
   ms: 1,
   exitCode: 0,
@@ -283,6 +319,54 @@ assert(
   truncated.code === 40 &&
     (truncated.doc.failure as { reason?: string } | undefined)?.reason === "child-failed",
   "a length-stopped child is not a completed answer",
+);
+
+childResult = async () => ({
+  role: "explore",
+  ok: true,
+  text: "(thinking content only - no text output)",
+  answerFromAssistant: false,
+  thinkingOnly: true,
+  toolUses: [],
+  ms: 1,
+  exitCode: 0,
+});
+const thinkingOnly = await runVerb("ask", ["Will this only think?"], repo, ask);
+assert(
+  thinkingOnly.code === 40 &&
+    (thinkingOnly.doc.failure as { reason?: string } | undefined)?.reason === "child-failed",
+  "thinking-only output is not an answer",
+);
+
+childResult = async () => ({
+  role: "explore",
+  ok: true,
+  text: "child stderr, not an assistant answer",
+  answerFromAssistant: false,
+  toolUses: [],
+  ms: 1,
+  exitCode: 0,
+});
+const stderrOnly = await runVerb("ask", ["Will this only write stderr?"], repo, ask);
+assert(
+  stderrOnly.code === 40 &&
+    (stderrOnly.doc.failure as { reason?: string } | undefined)?.reason === "child-failed",
+  "stderr fallback is not an answer",
+);
+
+childResult = async () => ({
+  role: "explore",
+  ok: true,
+  text: "Synthetic text without answer provenance",
+  toolUses: [],
+  ms: 1,
+  exitCode: 0,
+});
+const unproven = await runVerb("ask", ["Will this lack provenance?"], repo, ask);
+assert(
+  unproven.code === 40 &&
+    (unproven.doc.failure as { reason?: string } | undefined)?.reason === "child-failed",
+  "text without assistant provenance is not an answer",
 );
 
 assert(

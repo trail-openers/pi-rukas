@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { runAskVerb } from "../src/headless/ask.ts";
 import { ASK_READ_ONLY_ENV } from "../src/ask-read-only.ts";
+import { hostSpawnSlotRoot } from "../src/host-spawn-slots.ts";
 import { UNISOLATED_CHILD_ENV } from "../src/reviewer-tree.ts";
 import { firstReviewerWriteOutside, reviewerRootsFrom } from "../src/write-fence-reviewer.ts";
 import { makeAssert } from "./headless-verb-harness.ts";
@@ -115,11 +116,19 @@ try {
     child.env.PI_AGENT_DIR?.startsWith(sessions + path.sep) &&
       child.env.PI_CODING_AGENT_DIR?.startsWith(sessions + path.sep) &&
       child.env.PI_ENSEMBLE_RUNS_DIR?.startsWith(sessions + path.sep) &&
-      child.env.PI_ENSEMBLE_HOST_SPAWN_DIR?.startsWith(sessions + path.sep) &&
       child.env.PI_ENSEMBLE_REFUSAL_LOOP_TMP?.startsWith(sessions + path.sep) &&
       child.env.VIPUNE_DATABASE_PATH?.startsWith(sessions + path.sep) &&
       child.env.TMPDIR?.startsWith(sessions + path.sep),
     "ask child state and scratch stay below the session directory",
+  );
+  assert(
+    child.env.PI_ENSEMBLE_HOST_SPAWN_DIR === path.join(outsideAgent, "slots"),
+    "the host-wide spawn slot directory is not partitioned by an ask session",
+  );
+  assert(
+    hostSpawnSlotRoot({ tempRoot: sessions, askReadOnly: true }) === undefined &&
+      hostSpawnSlotRoot({ tempRoot: sessions }) === path.join(sessions, "spawn-slots"),
+    "only ordinary spawns partition slot roots by tempRoot",
   );
   assert(
     child.env.GH_CONFIG_DIR?.startsWith(sessions + path.sep) &&
