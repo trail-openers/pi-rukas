@@ -50,6 +50,11 @@ export function failureLinesOf(stream: string): string[] {
   return out;
 }
 
+/** A shell diagnostic that names the command or script it could not start. */
+function namedCommandFailure(line: string): boolean {
+  return /^(?:sh|bash|zsh):.*(?:No such file|not found)/i.test(line);
+}
+
 /**
  * The harness's OWN residue, discounted from the comparison.
  *
@@ -270,8 +275,9 @@ export function baselineExcuse(opts: {
         (!residue(line) || classifiedKeys.has(line)) &&
         (classifiedKeys.has(line) || (!isSuccessLine(line) && !/^\s*PASSED\b/i.test(line))),
     );
+  const commandFailure = disclosed.some(namedCommandFailure);
   const matched =
-    classified.length === 0
+    classified.length === 0 && !commandFailure
       ? []
       : opts.includeUnclassified === true
         ? [...new Set(disclosed)]
