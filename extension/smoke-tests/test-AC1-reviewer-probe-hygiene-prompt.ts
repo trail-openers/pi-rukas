@@ -1,13 +1,11 @@
 #!/usr/bin/env bun
 /**
- * #2031 AC1 — both reviewer ROLE PROMPTS tell the reviewer that a probe needing
- * hostile or alternate config points HOME, GIT_CONFIG_GLOBAL and XDG_CONFIG_HOME
- * at a mktemp directory, and that a reviewer never writes under $HOME or outside
- * its review tree. #2051 AC1 adds the other half of the same rule: the probes go
- * in ONE directory the reviewer made for the run, that directory stays under
- * 50 MB in total, and the reviewer deletes it before reporting — the temp-dir
- * leak this rule exists to stop is a lens that filled the host's temp quota and
- * took the next child down with it.
+ * Both reviewer ROLE PROMPTS tell the reviewer that a probe needing hostile or
+ * alternate config points HOME, GIT_CONFIG_GLOBAL and XDG_CONFIG_HOME at the
+ * harness-provided scratch directory, and that a reviewer never writes under
+ * $HOME or outside its review tree except in that scratch. The probes go in ONE
+ * directory for the run, stay under 50 MB in total, and the harness removes the
+ * directory when the child ends.
  *
  * Asserted against the BUILT prompt (`dist/prompts/standard/<role>.md`, rebuilt
  * here through build.sh, the same way test-built-prompts.ts inspects it), so the
@@ -51,18 +49,18 @@ const LEVERS = ["HOME", "GIT_CONFIG_GLOBAL", "XDG_CONFIG_HOME"];
 
 function hasRule(prompt: string): { missing: string[] } {
   const missing: string[] = [];
-  if (!/mktemp/i.test(prompt)) missing.push("mktemp");
+  if (!prompt.includes("PI_ENSEMBLE_CHILD_SCRATCH")) missing.push("harness scratch env");
   for (const lever of LEVERS) if (!prompt.includes(lever)) missing.push(lever);
   if (!/never write under \$HOME/i.test(prompt)) missing.push("never write under $HOME");
   if (!/outside (its|the|your) review tree/i.test(prompt)) missing.push("outside its review tree");
   // #2051 AC1 — the size and cleanup half of the rule, asserted as three separate
   // obligations: each one the module must state, and each one a rule a reviewer
-  // can ignore while still honouring the mktemp/HOME sentences above.
-  if (!/one (mktemp -d|directory)[^.]*(for|in) (this|the) run/i.test(prompt))
+  // can ignore while still honouring the scratch/HOME sentences above.
+  if (!/one directory[^.]*(for|in) (this|the) run/i.test(prompt))
     missing.push("one directory for the run");
   if (!/under 50 MB/i.test(prompt)) missing.push("under 50 MB");
   if (!/delete[s]? (the|it|your|all)[^.]*before (you |it )?report/i.test(prompt))
-    missing.push("delete the directory before reporting");
+    missing.push("delete probe files before reporting");
   return { missing };
 }
 

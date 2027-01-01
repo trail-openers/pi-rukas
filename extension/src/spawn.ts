@@ -18,9 +18,9 @@
  * `spawn-review-supervisors.ts` (#2943); keeps `spawnSpecialist`.
  */
 
-import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { cleanupSpawn } from "./child-scratch.ts";
 import { preflightChildGuards } from "./child-guards.ts";
 import { armParentChannelExit } from "./child-parent-channel.ts";
 import { ChildProgress } from "./child-progress.ts";
@@ -68,6 +68,7 @@ import {
   createStderrAppend,
   makeRunId,
   reconcileObservedCounts,
+  spawnChildProcess,
   transcriptPathFor,
   willRetryAfter,
   writeRolePromptFile,
@@ -120,7 +121,10 @@ async function spawnSpecialistInner(
   const cwd = spec.cwd ?? process.cwd();
 
   const { tmpDir, tmpPromptFile } = await writeRolePromptFile(spec.role, systemPrompt);
+  let permissions: ReturnType<typeof planChildPermissions> | undefined;
+  let spawnCleanupOwned = false;
 
+  try {
   // Per-child transcript path. Pi will write its native session JSON here.
   // #573 — accept a caller-supplied runId (derived by the driver BEFORE spawn
   // so crash-resume can locate the surviving session file).
@@ -134,7 +138,7 @@ async function spawnSpecialistInner(
   // Subagent-permission wiring (spawn-permission.ts, #1666): strict children get
   // a broker, trust children (interactive parent, or a headless /work cycle via
   // opts.workCycleTrust) get the trust marker and no socket.
-  const permissions = planChildPermissions({ ...opts, runId, role: spec.role, cwd });
+  permissions = planChildPermissions({ ...opts, runId, role: spec.role, cwd });
   const { subagentGuardEnabled, broker } = permissions;
   // #2160 — wait for the forge-read bind before the env is built. A bind
   // failure resolves the same way a success does (with no socket), so this
@@ -168,7 +172,7 @@ async function spawnSpecialistInner(
   // test-child-forge-credentials.ts pins the builder to exactly one occurrence.
   const childEnv = buildSpawnChildEnv(spec, permissions, opts, tmpDir, cwd);
   const leadsGroup = leadsProcessGroup(opts.processGroup);
-  const child = spawn(invocation.command, invocation.args, {
+  const child = await spawnChildProcess(invocation.command, invocation.args, tmpDir, spec.role, {
     cwd,
     shell: false,
     // stdin "pipe" (not "ignore") so we can send the initial prompt and
@@ -180,6 +184,11 @@ async function spawnSpecialistInner(
     // #1024/#1260 — own process group when headless, when stdin is no TTY, or
     // when the caller asks (spawn-kill.ts); normal exit still closes stdin.
     ...groupSpawnOpts(leadsGroup),
+    onThrow: () => {
+      permissions?.stopForgeBroker();
+      broker?.stop();
+      spawnCleanupOwned = true;
+    },
   });
   registerChild(child, leadsGroup);
   // #1863 — the kill SEAM goes in HERE, before any supervisor is armed below.
@@ -223,7 +232,7 @@ async function spawnSpecialistInner(
   // `spec.cwd`, a runtime note names the concrete working directory from line
   // 1: weak local models skim past generic "do not cd" doctrine, and a runtime
   // absolute path is a much harder cue to ignore (PR #192).
-  const cwdHint = buildCwdHint(spec.cwd);
+  const cwdHint = buildCwdHint(spec.cwd, childEnv);
   try {
     child.stdin.write(
       `${JSON.stringify({ type: "prompt", message: cwdHint + spec.prompt, images: spec.images })}\n`,
@@ -417,23 +426,6 @@ async function spawnSpecialistInner(
     caps.cleanup();
     detachAbortKill();
     stdoutPump.close(); // #1827 — why, at `attachStdoutLinePump`
-    // Best-effort cleanup of the temp prompt file; ignore errors.
-    fs.rm(tmpDir, { recursive: true, force: true }).catch(() => undefined);
-    // Stop the per-spawn permission broker; unlinks the socket file. Neither
-    // teardown step can fail the dispatch: the temp dir is best-effort and a
-    // leftover socket file says nothing about the child's result.
-    try {
-      broker?.stop();
-    } catch (err) {
-      trace(`spawn[${spec.role}]: broker stop failed: ${(err as Error).message}`);
-    }
-    // #2160 — same finally, same best-effort rule: a leftover forge-read socket
-    // says nothing about the child's result.
-    try {
-      permissions.stopForgeBroker();
-    } catch (err) {
-      trace(`spawn[${spec.role}]: forge broker stop failed: ${(err as Error).message}`);
-    }
   }
 
   // The five kill-cause stderr lines come from the module that owns the flags
@@ -492,4 +484,10 @@ async function spawnSpecialistInner(
   if (result.model && !runningState.model) runningState.model = result.model;
   opts.onProgress?.({ ...runningState, usage: { ...runningState.usage } });
   return result;
+  } finally {
+    // The spawn owns its per-spawn tree for the whole setup and child lifetime,
+    // including failures before a ChildProcess exists. A synchronous spawn
+    // throw has already run the wrapper's teardown; do not clean it twice.
+    if (!spawnCleanupOwned) await cleanupSpawn(tmpDir, spec.role, permissions);
+  }
 }

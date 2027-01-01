@@ -153,6 +153,8 @@ export const HEADLESS_INPUTS_A: readonly HostInput[] = [
   // scratch dir (both named by the fence's own variables); this one is read here and
   // not through `loadFenceConfig`, so a reviewer (no write root) and the
   // `PI_ENSEMBLE_WRITE_FENCE=0` case still get judged.
+  // The spawn layer's private scratch directory for confined children.
+  dir("CHILD_SCRATCH", null, "internal"),
   dir("CHILD_TMP", null, "internal"),
   ms("CI_WATCH_TIMEOUT_MS", 1_800_000),
   flag("CLAIM_SCAN", true),

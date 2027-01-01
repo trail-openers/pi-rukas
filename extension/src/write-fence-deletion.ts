@@ -16,8 +16,9 @@
  * So the deletion rule is a second one, with a different allowance, registered
  * beside the fence but NOT gated on it:
  *
- *   - the allowed roots are the worktree, the cycle scratch dir and the child's
- *     OWN per-child temp root — never the shared temp root, whatever its name.
+ *   - the allowed roots are the worktree, the cycle scratch dir, the child's
+ *     OWN per-child temp root and its named scratch subdirectory — never the
+ *     shared temp root, whatever its name.
  *     They come from the raw env, never from `loadFenceConfig`: that returns
  *     undefined for exactly the reviewer (no `PI_ENSEMBLE_WRITE_ROOT`) and the
  *     `PI_ENSEMBLE_WRITE_FENCE=0` cases this hook must still refuse.
@@ -51,6 +52,7 @@ import { statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { CHILD_SCRATCH_ENV } from "./child-scratch.ts";
 import { trace, traceWarn } from "./trace.ts";
 import { deletePositions } from "./write-fence-deletion-positions.ts";
 import {
@@ -371,8 +373,9 @@ function usableWorkingDirectory(
 
 /**
  * The roots this child may delete into, from the RAW env. Every role receives a
- * per-child temp root; a fenced dispatch also has its worktree and its scratch
- * dir. Never `loadFenceConfig` — it is undefined for exactly the reviewer and the
+ * per-child temp root; confined children also receive their named scratch
+ * subdirectory, and a fenced dispatch has its worktree and cycle scratch dir.
+ * Never `loadFenceConfig` — it is undefined for exactly the reviewer and the
  * hatch cases this rule must still judge. A root the env names that is not a
  * usable directory is left out, so a child the driver gave nothing has NO allowed
  * root and every deletion it attempts is refused.
@@ -385,6 +388,7 @@ export function deletionRootsFrom(
     usableRoot(env.PI_ENSEMBLE_WRITE_ROOT),
     usableRoot(env.PI_ENSEMBLE_WRITE_SCRATCH),
     usableRoot(env[CHILD_TMP_ENV]),
+    usableRoot(env[CHILD_SCRATCH_ENV]),
     // The ops role's own working tree (see UNSCOPED_ROLE), and only while it is a working
     // tree: a cwd that is the temp root, $HOME or / is no one's working directory.
     isUnscopedRole(env.PI_ENSEMBLE_ROLE) ? usableWorkingDirectory(cwd, env) : undefined,

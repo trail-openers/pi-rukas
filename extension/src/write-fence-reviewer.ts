@@ -23,11 +23,11 @@
  * judged); this one is the roots, the verdict, the record and the hook.
  *
  * Allowed roots are the child's resolved `cwd` (the throwaway reviewer tree when
- * isolation succeeded, the caller's cwd when it fell back — `reviewer-tree.ts`)
- * plus `PI_ENSEMBLE_CHILD_TMP`, which holds the scratch HOME
- * (`reviewer-scratch-home.ts`). One root variable, no new allocation, and
- * `PI_ENSEMBLE_REVIEWER_ISOLATION=0` narrows nothing: the cwd judged is the one the
- * child really runs in.
+ * isolation succeeded, the caller's cwd when it fell back — `reviewer-tree.ts`),
+ * `PI_ENSEMBLE_CHILD_TMP`, and its named `PI_ENSEMBLE_CHILD_SCRATCH` subdirectory.
+ * The temp root holds the scratch HOME (`reviewer-scratch-home.ts`) and the scratch
+ * is allocated with that same per-spawn root. `PI_ENSEMBLE_REVIEWER_ISOLATION=0`
+ * narrows nothing: the cwd judged is the one the child really runs in.
  *
  * The consequence is the siblings' (R6): ONE tool call is refused, the child sees
  * the reason, and the refusal is recorded through `appendWriteFenceRefusal` — into
@@ -43,6 +43,7 @@
 import { statSync } from "node:fs";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { CHILD_SCRATCH_ENV } from "./child-scratch.ts";
 import { isConfinedRole } from "./reviewer-scratch-home.ts";
 import { UNISOLATED_CHILD_ENV } from "./reviewer-tree.ts";
 import { trace, traceWarn } from "./trace.ts";
@@ -97,8 +98,8 @@ function usableRoot(raw: string | undefined): { label: string; real: string } | 
 
 /**
  * The roots a confined child may write into: its own cwd (the reviewer tree, or the
- * caller's cwd when isolation fell back) and its per-spawn dir, which holds the
- * scratch HOME. Both read from the RAW env and the child's own cwd, never
+ * caller's cwd when isolation fell back), its per-spawn dir (which holds the scratch
+ * HOME), and its named scratch subdirectory. All read from the RAW env and the child's cwd, never
  * `loadFenceConfig` — a reviewer has no write root, and that absence is the case
  * this rule exists for.
  *
@@ -115,7 +116,10 @@ export function reviewerRootsFrom(
   env: NodeJS.ProcessEnv = process.env,
   cwd: string = process.cwd(),
 ): ReviewerRoots {
-  const dirs = env[UNISOLATED_CHILD_ENV] === "1" ? [env[CHILD_TMP_ENV]] : [cwd, env[CHILD_TMP_ENV]];
+  const dirs =
+    env[UNISOLATED_CHILD_ENV] === "1"
+      ? [env[CHILD_TMP_ENV], env[CHILD_SCRATCH_ENV]]
+      : [cwd, env[CHILD_TMP_ENV], env[CHILD_SCRATCH_ENV]];
   const usable = dirs
     .map((raw) => usableRoot(raw))
     .filter((r): r is { label: string; real: string } => r !== undefined);

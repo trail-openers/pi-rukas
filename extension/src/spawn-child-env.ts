@@ -42,10 +42,12 @@
 import { childCodemodeWorkersEnv } from "./child-codemode.ts";
 import { linkWarmJitiCache } from "./child-extension-load.ts";
 import { CHILD_ROLE_ENV, childRoleEnvEnabled, childRoleEnvValue } from "./child-role-env.ts";
+import { assertChildScratchLocation, childScratchEnv } from "./child-scratch.ts";
 import { scrubGitLocation } from "./git-env.ts";
 import { importEnv, importTreeFor } from "./lean-import-env.ts";
 import type { SpawnOptions } from "./pi-event-shapes.ts";
 import {
+  isConfinedRole,
   reviewerScratchHomeEnabled,
   reviewerScratchHomeEnv,
   reviewerWriteGuardEnabled,
@@ -85,6 +87,7 @@ export function buildChildEnv(
   childTmp?: string,
   failOpen?: boolean,
   importTree?: string,
+  withScratch = true,
 ): Record<string, string> {
   // #2160 — the base env comes from the one helper both spawn paths call: it
   // strips a non-ops child's forge tokens, points its config roots at a fresh
@@ -141,6 +144,7 @@ export function buildChildEnv(
   // `GIT_*` canary in test-subagent-git-guard.ts pins for its own assignments.
   if (childTmp !== undefined) {
     childEnv[CHILD_TMP_ENV] = childTmp;
+    if (withScratch) Object.assign(childEnv, childScratchEnv(role, childTmp));
     // #2352 R12 — a read-only child's bash sees a scratch HOME and its own XDG
     // roots, so a probe that writes through `$HOME` or `$XDG_STATE_HOME` lands
     // under the per-spawn dir instead of the operator's live state. The scratch
@@ -167,6 +171,7 @@ export function buildSpawnChildEnv(
   childTmp: string,
   cwd: string,
 ): Record<string, string> {
+  if (isConfinedRole(spec.role)) assertChildScratchLocation(childTmp, cwd);
   return buildChildEnv(
     spec.role,
     plan,
@@ -187,7 +192,9 @@ export function buildSpawnChildEnv(
  * DELETING both halves of any inherited forge-read pair rather than trusting it.
  * Everything else the dispatched child gets is here: the forge strip, the role
  * stamp (`PI_ENSEMBLE_ROLE`), the non-interactive git pins, the per-child temp
- * root and, for a read-only role, the scratch `HOME`/XDG under it. Those are the
+ * root and, for a read-only role, the scratch `HOME`/XDG under it. The main
+ * spawn's private `PI_ENSEMBLE_CHILD_SCRATCH` is deliberately not added here:
+ * this resumed path is outside that allocation and cleanup contract. Those are the
  * rules the sibling re-ask sites quietly lacked, and the role stamp is the one
  * that matters: every role-scoped child-side rule reads the role out of the
  * child's own env, so a re-ask built on `forgeReadChildEnv` alone ran the same
@@ -209,5 +216,5 @@ export function buildResumedChildEnv(
     ready: Promise.resolve(),
     stopForgeBroker: (): void => {},
   } satisfies ChildPermissionPlan;
-  return buildChildEnv(role, noPlan, undefined, childTmp, undefined, importTree);
+  return buildChildEnv(role, noPlan, undefined, childTmp, undefined, importTree, false);
 }

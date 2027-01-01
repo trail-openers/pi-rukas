@@ -69,6 +69,7 @@ import {
   protectedForgePathsEnvValue,
 } from "./child-forge-read-roots.ts";
 import { CHILD_ROLE_ENV } from "./child-role-env.ts";
+import { CHILD_SCRATCH_ENV } from "./child-scratch.ts";
 import { withoutCallerMerge } from "./lean-caller-merge.ts";
 import { trace } from "./trace.ts";
 
@@ -257,6 +258,8 @@ export function buildChildForgeEnv(
   // the forge names below use: an `env[k] = undefined` here survives the
   // reattach copy as the literal string "undefined".
   Reflect.deleteProperty(env, CHILD_ROLE_ENV);
+  // Scratch roots are private to one dispatch, never inherited by its child.
+  Reflect.deleteProperty(env, CHILD_SCRATCH_ENV);
   withoutCallerMerge(env);
   stripForgeCredentials(env, role, configDir);
   // The protected set travels with the strip, in the ONE place every child env is

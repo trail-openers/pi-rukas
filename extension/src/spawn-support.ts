@@ -8,13 +8,14 @@
  * guideline (AGENTS.md §12, #171).
  */
 
-import type { ChildProcess } from "node:child_process";
+import { type ChildProcess, type SpawnOptions, spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import type { Writable } from "node:stream";
+import type { Readable, Writable } from "node:stream";
 import { childCodemodeEnabled } from "./child-codemode.ts";
 import { childGuardsArgs } from "./child-guards.ts";
+import { childScratchHint, removeSpawnTempDir } from "./child-scratch.ts";
 import type { ResolvedModelChoice } from "./models.ts";
 import type { PiJsonEvent } from "./pi-event-shapes.ts";
 import { excludeToolsFor } from "./role-tools.ts";
@@ -128,9 +129,9 @@ export const STDERR_TAIL_BYTES = 64 * 1024;
  *
  * The directory is ALSO the child's own temp root (#2200, #2241): the child gets
  * it as `PI_ENSEMBLE_CHILD_TMP` and, through `childTempEnv`, as its `TMPDIR`,
- * `TMP` and `TEMP` — the only temp tree the deletion rule lets it remove, and the
- * only one its tools write into. One dir for both jobs: the spawn already makes
- * exactly one, and a second is a root nobody owns.
+ * `TMP` and `TEMP` — the temp tree the deletion rule lets it remove. The
+ * confined child's `PI_ENSEMBLE_CHILD_SCRATCH` is a subdirectory of this same
+ * root, so the prompt, temp files and scratch share one cleanup owner.
  *
  * Lives here rather than inline in `spawn.ts` for the AGENTS.md §12 size cap;
  * the seam is the write AND the directory it lives in, so the caller cannot end
@@ -145,6 +146,31 @@ export async function writeRolePromptFile(
   const tmpPromptFile = path.join(tmpDir, `${role}.md`);
   await fs.writeFile(tmpPromptFile, systemPrompt);
   return { tmpDir, tmpPromptFile };
+}
+
+/** A child whose three stdio pipes are present, as this spawn call requests. */
+type PipedChildProcess = ChildProcess & { stdin: Writable; stdout: Readable; stderr: Readable };
+/** Spawn a child, removing its per-spawn tree if process creation throws. */
+export async function spawnChildProcess(
+  command: string,
+  args: string[],
+  childTmp: string,
+  role: string,
+  options: SpawnOptions & { onThrow?: () => void },
+): Promise<PipedChildProcess> {
+  const { onThrow, ...spawnOptions } = options;
+  try {
+    // The caller always passes stdio: ["pipe", "pipe", "pipe"].
+    return spawn(command, args, spawnOptions) as PipedChildProcess;
+  } catch (err) {
+    try {
+      onThrow?.();
+    } catch (cleanupError) {
+      traceWarn(`spawn cleanup: ${(cleanupError as Error).message}`);
+    }
+    await removeSpawnTempDir(childTmp, role);
+    throw err;
+  }
 }
 
 /**
@@ -217,9 +243,10 @@ export function attachStderrTail(
   stderr?.on("data", appendStderr);
 }
 
-export function buildCwdHint(cwd: string | undefined): string {
-  if (!cwd) return "";
-  return `[runtime context: your shell starts in ${cwd}. Do NOT 'cd' to any worktree path — you are already there. If you genuinely need to operate on a different directory, use the tool's flag (\`git -C <path>\`, \`cargo --manifest-path <path>\`, \`npm --prefix <path>\`) — never \`cd && X\`, which prompts the user and caches as an exact-hash entry that never re-matches.]\n\n`;
+export function buildCwdHint(cwd: string | undefined, env?: NodeJS.ProcessEnv): string {
+  const scratch = env === undefined ? "" : childScratchHint(env);
+  if (!cwd) return scratch;
+  return `[runtime context: your shell starts in ${cwd}. Do NOT 'cd' to any worktree path — you are already there. If you genuinely need to operate on a different directory, use the tool's flag (\`git -C <path>\`, \`cargo --manifest-path <path>\`, \`npm --prefix <path>\`) — never \`cd && X\`, which prompts the user and caches as an exact-hash entry that never re-matches.]\n\n${scratch}`;
 }
 
 /**

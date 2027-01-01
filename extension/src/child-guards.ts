@@ -117,8 +117,9 @@ export default function registerChildGuards(pi: ExtensionAPI): void {
   // site. It self-gates on its own switch and on the role — a child the spawn did
   // not stamp a read-only role into (a developer, an ops child) registers nothing,
   // so the count below moves only for a confined role. Its roots are the child's
-  // own cwd and `PI_ENSEMBLE_CHILD_TMP`, which is also where the scratch HOME
-  // (reviewer-scratch-home.ts) lives, so the guard and the redirect name one tree.
+  // own cwd, `PI_ENSEMBLE_CHILD_TMP` and its named `PI_ENSEMBLE_CHILD_SCRATCH`
+  // subdirectory. The scratch HOME lives under the same per-spawn tree, so the
+  // guard, redirect and cleanup name one owner.
   registerReviewerWriteGuard(failClosedPi(pi));
   // #2160 — the helper roles' only forge surface, and #2382 — one line because
   // the rule lives in the function's jsdoc: the companion owns `forge_read` in

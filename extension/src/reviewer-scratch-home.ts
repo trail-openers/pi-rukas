@@ -14,8 +14,9 @@
  * per-spawn temp dir the spawn layer already makes (#2241), plus the four XDG
  * roots pointed inside it. It is set on the CHILD PROCESS env, not on the pi
  * process of anyone else, and the scratch lives under `PI_ENSEMBLE_CHILD_TMP`,
- * which that spawn's existing `finally` removes — so this adds no allocation,
- * no new root variable, and no cleanup site.
+ * which that spawn's existing `finally` removes. The HOME redirect itself adds
+ * no allocation, root variable, or cleanup site; the separate per-child scratch
+ * directory uses that same tree.
  *
  * Why the env and not a rewritten command: `tool_call` may mutate `event.input`
  * (Pi's extensions doc, "In-place mutation"), so a hook could prefix `HOME=… `
