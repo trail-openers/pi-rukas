@@ -45,7 +45,7 @@ import { createInactivityPoll, stallLever } from "./spawn-inactivity-poll.ts";
 import { InFlightTools, attachStdoutLinePump, createStdoutLineHandler } from "./spawn-inflight.ts";
 import { groupSpawnOpts, leadsProcessGroup, registerChild } from "./spawn-kill.ts";
 import { withOperatorConfigGuard } from "./spawn-operator-config.ts";
-import { planChildPermissions, spawnRepoRoot } from "./spawn-permission.ts";
+import { planChildPermissions } from "./spawn-permission.ts";
 import { failedByKill, lastActivitySilence, recordKillBudgets } from "./spawn-review-bounds.ts";
 import { wireReviewSupervisors } from "./spawn-review-supervisors.ts";
 import { runWithReviewerTree } from "./spawn-reviewer-isolation.ts";
@@ -134,13 +134,7 @@ async function spawnSpecialistInner(
   // Subagent-permission wiring (spawn-permission.ts, #1666): strict children get
   // a broker, trust children (interactive parent, or a headless /work cycle via
   // opts.workCycleTrust) get the trust marker and no socket.
-  const permissions = planChildPermissions({
-    runId,
-    role: spec.role,
-    cwd,
-    sessionRepoRoot: spawnRepoRoot(opts),
-    workCycleTrust: opts.workCycleTrust,
-  });
+  const permissions = planChildPermissions({ ...opts, runId, role: spec.role, cwd });
   const { subagentGuardEnabled, broker } = permissions;
   // #2160 — wait for the forge-read bind before the env is built. A bind
   // failure resolves the same way a success does (with no socket), so this
