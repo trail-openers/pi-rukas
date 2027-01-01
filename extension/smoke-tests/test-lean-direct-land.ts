@@ -182,22 +182,13 @@ const quality: [string, Case, string, string?][] = [
     { onCtx: touching("pkg/CLAUDE.md") },
     "touches-gate-file",
   ],
-  // A pre-existing test edited so its base version fails, and a failing test beside an edited file: the
-  // certificate's roster rule withholds both, and nothing on the direct route accepts them.
+  // A pre-existing test edited so its base version fails: the certificate's roster rule withholds it, and
+  // nothing on the direct route accepts it.
   [
     "(6) a weakened edited test whose base version is red",
     {
       onCtx: gated({
         roster: { total: 3, failed: 0, baseVersionRed: 1, editedFiles: ["t_test.sh"] },
-      }),
-    },
-    "roster-land-rule",
-  ],
-  [
-    "(6) an edited test beside a failing test",
-    {
-      onCtx: gated({
-        roster: { total: 3, failed: 1, baseVersionRed: 0, editedFiles: ["t_test.sh"] },
       }),
     },
     "roster-land-rule",
@@ -261,7 +252,10 @@ for (const [name, c, cause, route = "handback"] of quality) {
       roster: { total: 3, failed: 1, baseVersionRed: 0, editedFiles: ["t_test.sh"] },
     }),
   });
-  assert(!earned(beside), "(E) an edited test beside a failing test does not earn the merge");
+  assert(
+    beside.routed === "ci" && mergedCertified(beside) && earned(beside),
+    `(E) an edited test beside a test that fails at the base too lands (${String(beside.routed)})`,
+  );
 }
 
 // (L3) land's own refusals on a clean certificate: CI red, and the merge grant off.

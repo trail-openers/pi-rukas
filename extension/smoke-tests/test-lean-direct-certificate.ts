@@ -110,11 +110,6 @@ const ROWS: [string, CertificateFacts, CertificateCause][] = [
     "roster-no-pass",
   ],
   ["a base test version is red", withRoster({ baseVersionRed: 1 }), "roster-land-rule"],
-  [
-    "an edited test beside a failure",
-    withRoster({ failed: 1, editedFiles: ["tests/a.py"] }),
-    "roster-land-rule",
-  ],
   ["the review is switched off", withReview({ switchedOff: true }), "review-switched-off"],
   ["the review did not complete", withReview({ complete: false }), "review-incomplete"],
   ["a ref moved", withReview({ refMoved: true }), "ref-moved"],
