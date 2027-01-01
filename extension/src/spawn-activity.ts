@@ -66,7 +66,7 @@ export function isPromiseOnlyReport(text: string): boolean {
   ) {
     return false;
   }
-  return /^(?:i(?:\s+am|['’]m|['’]ll|\s+will)?\s+)?(?:(?:going to|about to|just|be)\s+)?(?:write|writing|send|sending|provide|providing|report|reporting|summariz(?:e|ing)|compile|compiling|finish|finishing|wrap(?:ing)?(?:\s+up)?|get|getting|prepare|preparing)\b[\w\s'’.,!?;:…-]*$/i.test(
+  return /^(?:i(?:\s+am|['’]m|['’]ll|\s+will)?\s+)?(?:(?:going to|about to|just|be)\s+)?(?:write|writing|send|sending|provide|providing|report|reporting|summariz(?:e|ing)|compile|compiling|finish|finishing|wrap(?:ing)?(?:\s+up)?|get|getting|prepare|preparing)(?:\s+(?:(?:the|a|an)\s+)?(?:report|summary|findings?|results?|answer|status))?(?:\s+(?:now|please|up))?[\s.!;:,…-]*$/i.test(
     normalized,
   );
 }
@@ -163,8 +163,8 @@ export function createActivitySupervision(deps: {
     }
     if (stopped) return;
     if (hasTool) {
-      // Tool work is not a report-only answer. Keep the steer pending, but it
-      // breaks any earlier promise-only sequence.
+      // Tool work answers the older steers with work, not with a report promise.
+      pendingSteers = 0;
       promiseReplies = 0;
     } else if (text) {
       if (pendingSteers === 0) {
@@ -202,8 +202,13 @@ export function createActivitySupervision(deps: {
         // reply (a final report is allowed to finish naturally).
         for (const candidate of event.messages) {
           if (candidate?.role === "assistant" && Array.isArray(candidate.content)) {
-            const text = contentText(candidate.content as PiContentBlock[]);
-            if (text) lastText = text;
+            const blocks = candidate.content as PiContentBlock[];
+            const text = contentText(blocks);
+            if (text) {
+              lastText = text;
+              const hasTool = blocks.some((block) => block.type === "toolCall");
+              if (hasTool || !isPromiseOnlyReport(text)) lastSubstantiveText = text;
+            }
           }
         }
       }
@@ -212,22 +217,16 @@ export function createActivitySupervision(deps: {
     }
   };
 
-  const unregister = registerSteerObserver(deps.stdin, (message, source) => {
-    if (!enabled || stopped || unavailable()) return;
+  const observeSteer = (message: string, source: SteerSource): void => {
+    if (!enabled || stopped || unavailable() || source === "driver-tool-call-cap") return;
     pendingSteers += 1;
-    // Keep the source in the callback signature: it is part of the registry
-    // contract and makes lifecycle/source mismatches visible to tests.
-    void source;
-  });
+    void message;
+  };
+  const unregister = registerSteerObserver(deps.stdin, observeSteer);
 
   return {
     observeEvent,
-    observeSteer: (message, source) => {
-      if (!enabled || stopped || unavailable()) return;
-      pendingSteers += 1;
-      void message;
-      void source;
-    },
+    observeSteer,
     apply: (result, appendStderr) => {
       if (!enabled) return;
       if (
@@ -241,11 +240,12 @@ export function createActivitySupervision(deps: {
         result.ok = !result.errorStop;
       }
       const partialText = lastSubstantiveText ?? lastText;
-      if (
-        (capKilled || promiseEnded) &&
-        partialText &&
-        (!result.text || result.text === "(no output)" || !result.text.includes(partialText))
-      ) {
+      const resultHasLatestText =
+        !!result.text &&
+        result.text !== "(no output)" &&
+        ((lastText !== undefined && result.text.includes(lastText)) ||
+          (partialText !== undefined && result.text.includes(partialText)));
+      if ((capKilled || promiseEnded) && partialText && !resultHasLatestText) {
         result.text = partialText;
       }
       if (capKilled) {

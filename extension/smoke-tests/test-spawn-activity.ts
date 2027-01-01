@@ -7,6 +7,7 @@ import { Writable } from "node:stream";
 import {
   createActivitySupervision,
   isPromiseOnlyReport,
+  notifySteer,
 } from "../src/spawn-activity.ts";
 import { classifyDispatchOutcome } from "../src/adversarial-classify.ts";
 import { childHandles, registerChildHandle } from "../src/async-jobs-registry.ts";
@@ -42,7 +43,10 @@ function harness(cap?: number, graceTurns = 1) {
     stdin,
     state: () => state,
     ...(cap === undefined ? {} : { cap, graceTurns }),
-    onSteer: (message) => steers.push(message),
+    onSteer: (message, source) => {
+      steers.push(message);
+      notifySteer(stdin, message, source);
+    },
     armBound: () => {
       armed = true;
     },
@@ -173,6 +177,96 @@ function assistant(text: string, withTool = false) {
   h.activity.stop();
 }
 
+// Real reports are not promise-only acknowledgements.
+{
+  const h = harness();
+  h.activity.observeSteer("report now", "pm-tool");
+  h.setState({ turns: 1, toolCalls: 0 });
+  h.activity.observeEvent(assistant("Report: the build is broken"));
+  h.activity.observeSteer("report now", "pm-tool");
+  h.setState({ turns: 2, toolCalls: 0 });
+  h.activity.observeEvent(assistant("Report: 3 issues found"));
+  assert(h.kills.length === 0, "substantive reports do not trigger the promise-only kill");
+  h.activity.stop();
+}
+
+// Tool work retires older steers instead of letting them combine with later promises.
+{
+  const h = harness();
+  h.activity.observeSteer("report now", "pm-tool");
+  h.setState({ turns: 1, toolCalls: 1 });
+  h.activity.observeEvent(assistant("I will read the next file", true));
+  h.setState({ turns: 2, toolCalls: 1 });
+  h.activity.observeEvent(assistant("writing the report now"));
+  h.activity.observeSteer("report now", "pm-tool");
+  h.setState({ turns: 3, toolCalls: 1 });
+  h.activity.observeEvent(assistant("I'll write the report now"));
+  assert(h.kills.length === 0, "tool work breaks the old promise-only sequence");
+  h.activity.stop();
+}
+
+// The cap's own report demand is not a promise-only steer reply.
+{
+  const h = harness(1, 3);
+  h.setState({ turns: 1, toolCalls: 1 });
+  h.activity.observeEvent({ type: "tool_execution_start", toolCallId: "one" });
+  h.setState({ turns: 2, toolCalls: 1 });
+  h.activity.observeEvent(assistant("writing the report now"));
+  h.activity.observeSteer("report now", "pm-tool");
+  h.setState({ turns: 3, toolCalls: 1 });
+  h.activity.observeEvent(assistant("I'll write the report now"));
+  assert(h.kills.length === 0, "the cap steer does not feed the promise-only tracker");
+  h.setState({ turns: 4, toolCalls: 1 });
+  h.activity.observeEvent(assistant("final report"));
+  assert(h.kills.length === 1, "the cap still ends the child after its grace turns");
+  const result = {
+    role: "explore",
+    ok: false,
+    text: "final report",
+    toolUses: [],
+    ms: 1,
+    exitCode: null,
+  } as DispatchResult;
+  h.activity.apply(result, () => undefined);
+  assert(
+    result.killCause === "tool-call-cap" && result.endedAsDone !== "reported",
+    "the cap outcome is not hidden by a promise-only ending",
+  );
+  h.activity.stop();
+}
+
+// A final agent_end report is newer than the earlier partial assistant text.
+{
+  const h = harness(1, 1);
+  h.setState({ turns: 1, toolCalls: 1 });
+  h.activity.observeEvent({ type: "tool_execution_start", toolCallId: "one" });
+  h.setState({ turns: 2, toolCalls: 1 });
+  h.activity.observeEvent(assistant("partial findings"));
+  h.activity.observeEvent({
+    type: "agent_end",
+    messages: [
+      {
+        role: "assistant",
+        content: [{ type: "text", text: "final report" }],
+      },
+    ],
+  } as never);
+  const result = {
+    role: "explore",
+    ok: false,
+    text: "(no output)",
+    toolUses: [],
+    ms: 1,
+    exitCode: null,
+  } as DispatchResult;
+  h.activity.apply(result, () => undefined);
+  assert(result.text === "final report", "agent_end supplies the retained partial report");
+  const collapsed = { ...result, text: "final report", killCause: undefined } as DispatchResult;
+  h.activity.apply(collapsed, () => undefined);
+  assert(collapsed.text === "final report", "a valid final result is not overwritten by stale text");
+  h.activity.stop();
+}
+
 // AC3 through the real dispatch_steer registry, not only the direct test seam.
 {
   const child = new EventEmitter() as ChildProcess;
@@ -297,6 +391,16 @@ assert(isPromiseOnlyReport("writing the report now"), "the report-promise recogn
 assert(isPromiseOnlyReport("I’m going to write the report now"), "the recognizer accepts going-to phrasing");
 assert(isPromiseOnlyReport("I will be writing the report now:"), "the recognizer accepts will-be phrasing and punctuation");
 assert(!isPromiseOnlyReport("I will now read the next file"), "ordinary work is not a promise-only reply");
+assert(!isPromiseOnlyReport("Report: the build is broken"), "a real report is not a promise");
+assert(!isPromiseOnlyReport("Report: 3 issues found"), "a report with findings is not a promise");
+assert(
+  !isPromiseOnlyReport("I will write the report and then review the files"),
+  "a follow-up review is not a promise-only reply",
+);
+assert(
+  !isPromiseOnlyReport("I will write the report and then commit the changes"),
+  "a follow-up commit is not a promise-only reply",
+);
 
 const cappedResult = {
   role: "explore",
