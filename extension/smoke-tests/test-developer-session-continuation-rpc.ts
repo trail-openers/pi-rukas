@@ -21,7 +21,7 @@
  * find the guard companion, which it does in this checkout.
  */
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
@@ -95,10 +95,23 @@ const ask = async (
 try {
   // ── (1) THE ANSWER ARRIVES ONLY IF STDIN STAYS OPEN ───────────────────────
   {
-    const out = await ask({
-      stdoutLines: [agentEndLine("edited and committed")],
-      replyMs: 300,
-    });
+    const forgeRoot = path.join(dir, "forge-tmp");
+    mkdirSync(forgeRoot, { recursive: true });
+    const countForgeDirs = (): number =>
+      readdirSync(forgeRoot, { recursive: true, encoding: "utf8" }).filter((name) =>
+        name.split(path.sep).some((part) => part.startsWith("pi-rukas-forge-")),
+      ).length;
+    const forgeBefore = countForgeDirs();
+    const out = await withEnv({ TMPDIR: forgeRoot }, () =>
+      ask({
+        stdoutLines: [agentEndLine("edited and committed")],
+        replyMs: 300,
+      }),
+    );
+    assert(
+      countForgeDirs() === forgeBefore,
+      `(1) the continuation leaves no pi-rukas-forge-* dir (${forgeBefore} -> ${countForgeDirs()})`,
+    );
     assert(
       out.ok === true && out.text.includes("edited and committed"),
       `(1) a resumed child whose reply exists only 300ms into its turn still answers — the wave's continuation is not spent on a child that never ran (${JSON.stringify(out).slice(0, 120)})`,

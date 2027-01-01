@@ -40,6 +40,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -239,9 +240,17 @@ try {
       lines: [agentEnd("INTENT-VERDICT: proceed\n\n## Spec\n\n### Intent\nx")],
       lingerMs: 0,
     });
+    const forgeRoot = path.join(dir, "forge-tmp");
+    mkdirSync(forgeRoot, { recursive: true });
+    const countForgeDirs = (): number =>
+      readdirSync(forgeRoot, { recursive: true, encoding: "utf8" }).filter((name) =>
+        name.split(path.sep).some((part) => part.startsWith("pi-rukas-forge-")),
+      ).length;
+    const forgeBefore = countForgeDirs();
     let out: Awaited<ReturnType<typeof spawnExploreReaskChild>> | undefined;
     await withEnv(
       {
+        TMPDIR: forgeRoot,
         // The offline gate's fence names the two reviewer roles only, so this
         // case — which swaps in a stub and never forks a real `pi` — states its
         // own bypass, scoped to the block like the `PI_ENSEMBLE_PI_BIN` it pairs
@@ -265,6 +274,10 @@ try {
       },
     );
     assert(out !== undefined && out.ok === true, `(3) the child answered (${JSON.stringify(out)})`);
+    assert(
+      countForgeDirs() === forgeBefore,
+      `(3) the resumed explore child leaves no pi-rukas-forge-* dir (${forgeBefore} -> ${countForgeDirs()})`,
+    );
     const rec = readRecorded();
     // The premise gate: every claim below is an ABSENCE or a path assertion over
     // `rec.env`, and an empty dump satisfies some of them vacuously — so a stub
@@ -279,6 +292,23 @@ try {
       `(3) the child carries PI_ENSEMBLE_ROLE=explore, so the role-scoped child guards judge it as the role it is (got ${JSON.stringify(rec.env[CHILD_ROLE_ENV])})`,
     );
     const childTmp = rec.env[CHILD_TMP_ENV];
+    const childConfig = rec.env.GH_CONFIG_DIR;
+    const snapshotConfig =
+      childTmp !== undefined &&
+      childConfig !== undefined &&
+      childConfig.startsWith(`${childTmp}${path.sep}`)
+        ? path.join(snapshots, "latest", path.relative(childTmp, childConfig))
+        : undefined;
+    assert(
+      childConfig !== undefined &&
+        snapshotConfig !== undefined &&
+        existsSync(snapshotConfig),
+      `(3) the forge config dir exists inside the child's snapshot while it is in flight (${childConfig ?? "<unset>"})`,
+    );
+    assert(
+      childConfig === undefined || !existsSync(childConfig),
+      `(3) settlement removes the in-flight forge config dir (${childConfig ?? "<unset>"})`,
+    );
     // The dir the stub printed is its OWN (its `finally` removed the tree once the
     // child exited, so the parent cannot stat it) — and it must not be the one
     // this case poisoned into `process.env`.

@@ -23,7 +23,11 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { VERDICT_REASK_SOURCE_TAG } from "./adversarial-verdict-reask-constants.ts";
-import { forgeReadChildEnv } from "./child-forge-env.ts";
+import {
+  createChildForgeConfigDir,
+  forgeReadChildEnv,
+  keepsForgeLogin,
+} from "./child-forge-env.ts";
 import { childGuardsArgs } from "./child-guards.ts";
 import { stampChildRole } from "./child-role-env.ts";
 import { scrubGitLocation } from "./git-env.ts";
@@ -274,7 +278,11 @@ async function runReaskChild(
   /** Hands the caller's `finally` the group reaper for this exact child. */
   onReap: (reap: () => Promise<boolean>) => void,
 ): Promise<ReaskOutcome> {
-  const childEnv = forgeReadChildEnv(process.env, args.role);
+  // The prompt directory is owned and removed by spawnVerdictReaskChild's
+  // finally. Allocate the forge config below it so settlement removes both the
+  // inner config dir and its parent on every outcome.
+  const configDir = keepsForgeLogin(args.role) ? undefined : createChildForgeConfigDir(childTmp);
+  const childEnv = forgeReadChildEnv(process.env, args.role, undefined, configDir);
   childEnv.PI_ENSEMBLE_CHILD_TMP = childTmp;
   childEnv.PI_ENSEMBLE_REFUSAL_LOOP_TMP = refusalLoopTmpRoot();
   // The role stamp, asked through the same helper the spawn path uses — gated

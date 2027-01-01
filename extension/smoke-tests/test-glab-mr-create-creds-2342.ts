@@ -18,6 +18,8 @@
  *     above is not a regression of #2214.
  */
 
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { createForge } from "../src/forge.ts";
 import type { ForgeExecFn } from "../src/forge-types.ts";
 import { glDetection } from "./forge-fixtures.ts";
@@ -155,6 +157,22 @@ await withEnv(
     "the strip removes credentials only — GITLAB_HOST is not one",
   );
 }
+
+// The operator-facing paragraph must describe the same broker-pair removal as
+// glabCreateEnv, not just the two non-interactive additions.
+const troubleshooting = readFileSync(
+  path.resolve(import.meta.dirname, "..", "..", "docs", "troubleshooting.md"),
+  "utf8",
+);
+const createFix = troubleshooting
+  .split(/^### /m)
+  .find((section) => section.includes("The create runs with the **run's own credentials**"));
+assert(
+  createFix !== undefined &&
+    createFix.includes("PI_ENSEMBLE_FORGE_READ_SOCKET") &&
+    createFix.includes("PI_ENSEMBLE_FORGE_READ_SECRET"),
+  "the glab-create troubleshooting paragraph names both removed broker-pair variables",
+);
 
 console.log(
   `\n${exit === 0 ? "glab mr create creds green" : "glab mr create creds RED"} — exit ${exit}`,

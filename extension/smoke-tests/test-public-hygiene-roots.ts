@@ -28,6 +28,12 @@ import {
   resetDenylistCacheForTests,
 } from "../src/public-denylist.ts";
 import { admissibleRoots, pushGitCwd, segmentCwds, within } from "../src/public-hygiene-cwd.ts";
+import { readPublishFile } from "../src/public-hygiene-files.ts";
+import {
+  CHILD_TMP_ENV,
+  deletionRootsFrom,
+  firstDeletionOutside,
+} from "../src/write-fence-deletion.ts";
 import {
   inspectCommand,
   registerPublicHygieneGuard,
@@ -362,6 +368,30 @@ async function inspectWith(
     lone.problems.length === 0,
     "a file that only the command's own directory holds is no problem",
   );
+}
+
+// The documented child scratch location is both readable by the publish guard
+// and deletable by the child's own delete fence when TMPDIR is the child root.
+{
+  const bodyRoot = mkdtempSync(path.join(tmpdir(), "ops-body-"));
+  const body = path.join(bodyRoot, "body.md");
+  writeFileSync(body, "ordinary body\n", "utf8");
+  await withEnv({ TMPDIR: bodyRoot }, async () => {
+    const read = readPublishFile(body, dir, "--body-file");
+    assert(
+      read.problem === undefined && read.text === "ordinary body\n",
+      `a body file below the pinned TMPDIR is admitted (${JSON.stringify(read.problem)})`,
+    );
+    const roots = deletionRootsFrom(
+      { [CHILD_TMP_ENV]: bodyRoot, TMPDIR: bodyRoot },
+      dir,
+    );
+    assert(
+      firstDeletionOutside(`rm -rf ${body}`, roots) === undefined,
+      "the delete fence admits the same body file beneath the child's own temp root",
+    );
+  });
+  rmSync(bodyRoot, { recursive: true, force: true });
 }
 
 rmSync(dir, { recursive: true, force: true });

@@ -286,6 +286,10 @@ try {
   mkdirSync(sweepTmp, { recursive: true });
   const countPromptDirs = (): number =>
     readdirSync(sweepTmp).filter((n) => n.startsWith("pi-rukas-reask-")).length;
+  const countForgeDirs = (): number =>
+    readdirSync(sweepTmp, { recursive: true, encoding: "utf8" }).filter((name) =>
+      name.split(path.sep).some((part) => part.startsWith("pi-rukas-forge-")),
+    ).length;
   const sweepPi = path.join(dir, "pi-sweep.sh");
   const answerLine = JSON.stringify({
     type: "agent_end",
@@ -307,6 +311,7 @@ try {
       { mode: 0o755 },
     );
     chmodSync(sweepPi, 0o755);
+    const forgeBefore = countForgeDirs();
     await withEnv({ TMPDIR: sweepTmp, PI_ENSEMBLE_PI_BIN: sweepPi }, async () => {
       _resetPiBinaryCache();
       await spawnVerdictReaskChild({
@@ -318,6 +323,10 @@ try {
         prompt: "reply with the verdict line",
       });
     });
+    assert(
+      countForgeDirs() === forgeBefore,
+      `(17) the re-ask leaves no pi-rukas-forge-* dir after ${opts.hang ? "a bound kill" : "an answer"} (${forgeBefore} -> ${countForgeDirs()})`,
+    );
   };
   // The bound arm first: a child that never exits is the arm a `finally` is easiest
   // to lose, and it runs while a working temp root still exists to fail loudly on.
