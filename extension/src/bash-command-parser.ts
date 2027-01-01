@@ -394,7 +394,9 @@ export function discardsUncommittedWork(command: string): string | undefined {
     hit("reset\\s+(?:--hard|--merge|--keep)\\b") ??
     // `git clean -f` deletes untracked files outright — including whole new
     // files a developer just wrote.
-    hit("clean\\s+[^;&|]*(?:-[a-zA-Z]*f|--force)")
+    hit("clean\\s+[^;&|]*(?:-[a-zA-Z]*f|--force)") ??
+    // Branch deletion can discard unmerged commits even with a clean tree.
+    hit("branch\\s+[^;&|]*(?:-[a-zA-Z]*[dD]\\b|--delete\\b)")
   );
 }
 

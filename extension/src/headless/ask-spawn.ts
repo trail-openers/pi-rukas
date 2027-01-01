@@ -1,12 +1,8 @@
 /** Code-index discovery and spawn-artifact confinement for headless `ask`. */
-import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { promisify } from "node:util";
 import { codebaseMemoryProject } from "../reviewer-tree.ts";
-
-const execFileP = promisify(execFile);
 
 // The spawn path reads process.env while it assembles the child. Serialize ask
 // turns in this process so one turn cannot restore another turn's environment.
@@ -30,32 +26,13 @@ async function hasCache(root: string, cacheDir: string): Promise<boolean> {
   return false;
 }
 
-async function mainCheckout(root: string): Promise<string | undefined> {
-  try {
-    const { stdout } = await execFileP(
-      "git",
-      ["-C", root, "rev-parse", "--path-format=absolute", "--git-common-dir"],
-      { timeout: 10_000, encoding: "utf8" },
-    );
-    const common = stdout.trim();
-    if (!common || path.basename(common) !== ".git") return undefined;
-    const main = path.dirname(common);
-    return main === root ? undefined : main;
-  } catch {
-    return undefined;
-  }
-}
-
-/** The indexed project for this checkout, or its main checkout in a worktree. */
+/** The indexed project for this exact checkout, when its cache exists. */
 export async function codeIndexProject(
   repoRoot: string,
   cacheDir: string = defaultCacheDir(),
 ): Promise<string | undefined> {
   const root = path.resolve(repoRoot);
-  if (await hasCache(root, cacheDir)) return codebaseMemoryProject(root);
-  const main = await mainCheckout(root);
-  if (main && (await hasCache(main, cacheDir))) return codebaseMemoryProject(main);
-  return undefined;
+  return (await hasCache(root, cacheDir)) ? codebaseMemoryProject(root) : undefined;
 }
 
 /**

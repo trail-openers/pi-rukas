@@ -49,6 +49,9 @@ for (const cmd of [
   "git reset --hard origin/main",
   "git clean -fd",
   "git clean --force",
+  "git branch -D topic",
+  "git branch -d topic",
+  "git -C /repo branch --delete topic",
   // The shapes that actually appear in agent output.
   "cd /repo/.worktrees/issue-686-task-a && git checkout .",
   "git -C /repo/.worktrees/issue-686-task-a reset --hard",

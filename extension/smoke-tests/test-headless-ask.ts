@@ -1,9 +1,11 @@
 #!/usr/bin/env bun
 /** Offline contract tests for the headless, read-only `ask` verb. */
 
+import { execFile } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 import { citedPaths, runAskVerb } from "../src/headless/ask.ts";
 import { NO_TEXT_PLACEHOLDER } from "../src/lens-review-incomplete.ts";
 import { collapseEvents } from "../src/spawn-collapse-events.ts";
@@ -12,6 +14,7 @@ import { buildChildArgs } from "../src/spawn-support.ts";
 import type { DispatchResult, DispatchSpec } from "../src/types.ts";
 import { makeAssert, runVerb } from "./headless-verb-harness.ts";
 
+const execFileP = promisify(execFile);
 const { assert, state } = makeAssert();
 const dir = await mkdtemp(path.join(os.tmpdir(), "headless-ask-"));
 const repo = path.join(dir, "repo");
@@ -80,6 +83,19 @@ assert(
     JSON.stringify(["README.md", "src/a.ts"]),
   "citations retain their textual order",
 );
+assert(
+  JSON.stringify(citedPaths("See `src/my file.ts` and `src/a.ts`.")) ===
+    JSON.stringify(["src/my file.ts", "src/a.ts"]),
+  "backtick citations keep spaces without emitting path fragments",
+);
+{
+  const started = performance.now();
+  assert(citedPaths("[".repeat(80_000)).length === 0, "unmatched Markdown brackets cite nothing");
+  assert(
+    performance.now() - started < 1_000,
+    "citation parsing is linear on unmatched Markdown brackets",
+  );
+}
 
 {
   const r = await run(["How does the example work?", "--context", "fixture context", "--json"]);
@@ -293,6 +309,35 @@ reply = { ...reply, ok: true, text: "ok", errorStop: undefined, textFromStderr: 
     await chmod(repo, 0o755);
     await chmod(path.join(repo, "README.md"), 0o644);
   }
+}
+
+{
+  const main = path.join(dir, "main");
+  const worktree = path.join(dir, "worktree");
+  const cache = path.join(dir, "worktree-cache");
+  await mkdir(main, { recursive: true });
+  await mkdir(cache, { recursive: true });
+  await execFileP("git", ["init", "-q", main]);
+  await execFileP("git", [
+    "-C",
+    main,
+    "-c",
+    "user.name=Fixture",
+    "-c",
+    "user.email=fixture@example.com",
+    "commit",
+    "--allow-empty",
+    "-m",
+    "fixture",
+  ]);
+  await execFileP("git", ["-C", main, "worktree", "add", "-q", "--detach", worktree]);
+  const mainProject = codebaseMemoryProject(main);
+  await writeFile(path.join(cache, `${mainProject}.db`), "cache");
+  const { codeIndexProject } = await import("../src/headless/ask.ts");
+  assert(
+    (await codeIndexProject(worktree, cache)) === undefined,
+    "a linked worktree never uses the main checkout's code index",
+  );
 }
 
 await rm(dir, { recursive: true, force: true });

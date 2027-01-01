@@ -146,14 +146,14 @@ export function askPrompt(
     .join("\n\n");
 }
 
-function pathCandidate(raw: string): string | undefined {
+function pathCandidate(raw: string, allowSpaces = false): string | undefined {
   const value = raw.trim().replace(/^[<(]+|[)>\],;:.!?]+$/g, "");
   if (
     value === "" ||
     value.startsWith("/") ||
     value.startsWith("~/") ||
     value.startsWith("../") ||
-    value.includes(" ") ||
+    (value.includes(" ") && !allowSpaces) ||
     value.includes("\t") ||
     value.includes("\n") ||
     /^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(value)
@@ -167,12 +167,30 @@ function pathCandidate(raw: string): string | undefined {
 
 /** Repo-relative paths cited by the Markdown answer, in first-citation order. */
 export function citedPaths(text: string): string[] {
-  const candidates: { value: string; at: number }[] = [];
-  const add = (match: RegExpMatchArray, value = match[0]): void => {
-    candidates.push({ value, at: match.index ?? 0 });
+  const candidates: { value: string; at: number; explicit: boolean }[] = [];
+  const explicitSpans: { start: number; end: number }[] = [];
+  const add = (
+    match: RegExpMatchArray,
+    value = match[0],
+    explicit = false,
+    span?: { start: number; end: number },
+  ): void => {
+    const at = match.index ?? 0;
+    candidates.push({ value, at, explicit });
+    if (span) explicitSpans.push(span);
   };
-  for (const match of text.matchAll(/`([^`\n]+)`/g)) add(match, match[1] ?? "");
-  for (const match of text.matchAll(/\[[^\]]*\]\(([^)\s]+)\)/g)) add(match, match[1] ?? "");
+  for (const match of text.matchAll(/`([^`\n]+)`/g)) {
+    const at = match.index ?? 0;
+    add(match, match[1] ?? "", true, { start: at, end: at + match[0].length });
+  }
+  // Excluding `[` from the label makes repeated unmatched brackets fail at the
+  // next character instead of rescanning the rest of the answer.
+  for (const match of text.matchAll(/\[[^\[\]\n]*\]\(([^)\s]+)\)/g)) {
+    const at = match.index ?? 0;
+    const destination = match[1] ?? "";
+    const start = at + match[0].lastIndexOf("(") + 1;
+    add(match, destination, true, { start, end: start + destination.length });
+  }
   for (const match of text.matchAll(
     /(?<![A-Za-z0-9_./-])(?:\.{0,2}\/)?[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+/g,
   ))
@@ -182,10 +200,19 @@ export function citedPaths(text: string): string[] {
   ))
     add(match);
   candidates.sort((a, b) => a.at - b.at);
+  explicitSpans.sort((a, b) => a.start - b.start);
   const out: string[] = [];
   const seen = new Set<string>();
-  for (const { value: candidate } of candidates) {
-    const p = pathCandidate(candidate);
+  let spanIndex = 0;
+  for (const candidate of candidates) {
+    while (spanIndex < explicitSpans.length && (explicitSpans[spanIndex]?.end ?? 0) <= candidate.at)
+      spanIndex++;
+    const span = explicitSpans[spanIndex];
+    // A bare-path match inside an explicit citation is a fragment, not another
+    // citation. Keep the explicit value (which may contain spaces) instead.
+    if (!candidate.explicit && span && candidate.at >= span.start && candidate.at < span.end)
+      continue;
+    const p = pathCandidate(candidate.value, candidate.explicit);
     if (p !== undefined && !seen.has(p)) {
       seen.add(p);
       out.push(p);
