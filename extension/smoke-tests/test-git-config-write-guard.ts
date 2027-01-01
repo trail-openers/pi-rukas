@@ -356,7 +356,8 @@ for (const row of ALLOWED) {
       contextOf(fx.main),
     );
     assert(
-      write.refused?.reason.includes("shared repository configuration") &&
+      write.refused !== undefined &&
+        write.refused.reason.includes("shared repository configuration") &&
         !write.refused.reason.includes("could not be read"),
       "A10: a real write beside the body keeps the write refusal, not the unreadable refusal",
     );
