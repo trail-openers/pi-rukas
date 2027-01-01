@@ -34,7 +34,7 @@ import { acquireLock } from "./lock.ts";
 import { exitCodeFor, hasTransition } from "./machine.ts";
 import { verifiedPosition } from "./resume.ts";
 import type { SeedFields } from "./run-opts.ts";
-import { progressProblem } from "./state-outcome.ts";
+import { mergeOutcomeProgress, progressProblem } from "./state-outcome.ts";
 import {
   type LeanRun,
   type LeanState,
@@ -284,9 +284,10 @@ async function settle(
   } catch (err) {
     outcome = errorOutcome(state, err);
   }
-  // What the step saved before it decided rides its outcome on every arm, a throw included.
+  // Saved progress rides the outcome, except that an error keeps the review arm in progress only:
+  // an infrastructure error is not a skipped-review verdict.
   const progress = current.steps.find((s) => s.key === key)?.progress;
-  const logged = withOutcome(current, key, { ...progress, ...outcome }, now());
+  const logged = withOutcome(current, key, mergeOutcomeProgress(progress, outcome), now());
   // `ready`'s verdict also has to land on the RUN, not only its step record:
   // `derivedSpec` is the only copy of a contract that exists on no issue. Keyed on the
   // step's STATE — `key` is `<issue>:<state>:<n>`, so it is never the bare `ready`.

@@ -135,6 +135,10 @@ export async function certifiedReview(ctx: HandlerCtx, deps: ReviewDeps): Promis
   try {
     directCertificate = await gatherCertificate(ctx, deps, facts);
   } catch (err) {
+    if (proof.directReviewSwitchedOff !== undefined)
+      throw new ReviewInfraError(
+        `could not certify the skipped direct review: ${String((err as Error)?.message ?? err)}`,
+      );
     trace(`lean/direct: no shadow certificate (${String((err as Error)?.message ?? err)})`);
     return proof;
   }
@@ -167,8 +171,8 @@ async function discloseSkippedReview(
   try {
     await deps.prComment(ctx.repoRoot, number, text);
   } catch (err) {
-    trace(
-      `lean/review: skipped-review disclosure not posted (${String((err as Error)?.message ?? err)})`,
+    throw new ReviewInfraError(
+      `could not disclose the skipped direct review on the PR: ${String((err as Error)?.message ?? err)}`,
     );
   }
 }

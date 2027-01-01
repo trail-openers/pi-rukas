@@ -16,8 +16,11 @@ export interface DirectReviewSwitchRecord {
   value: string;
 }
 
-/** Read the engine's environment once. Only the literal `1` skips; every other value runs. */
-export function directProofReviewSkip(): DirectReviewSwitchRecord | undefined {
+/** Read the engine's environment once, unless the step already saved its arm. Only `1` skips. */
+export function directProofReviewSkip(
+  saved?: DirectReviewSwitchRecord,
+): DirectReviewSwitchRecord | undefined {
+  if (saved !== undefined) return saved;
   const value = process.env.PI_ENSEMBLE_LEAN_DIRECT_REVIEW_SKIP;
   return value === "1" ? { name: DIRECT_REVIEW_SKIP_ENV, value } : undefined;
 }

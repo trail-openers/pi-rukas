@@ -11,7 +11,11 @@
  */
 import { isFullCommitSha } from "../commit-sha.ts";
 import { attemptsField } from "../lean-direct-attempts.ts";
-import { directCertificateField, directSalvageField } from "../lean-direct-certificate.ts";
+import {
+  directCertificateField,
+  directSalvageField,
+  loadedCertificate,
+} from "../lean-direct-certificate.ts";
 import { directFellCauseField } from "../lean-direct-fell-cause.ts";
 import {
   buildDirectVerify,
@@ -181,7 +185,11 @@ function rowsField(rows: DispatchUsageRow[]): { dispatches?: DispatchUsageRow[] 
  * With `state` supplied, a field belonging to another state is refused; omitting
  * it keeps the shape-only checks for callers that have not resolved the state yet.
  */
-export function outcomeProblem(oc: Record<string, unknown>, state?: LeanState): string | undefined {
+export function outcomeProblem(
+  oc: Record<string, unknown>,
+  state?: LeanState,
+  progress = false,
+): string | undefined {
   if (typeof oc.kind !== "string") return "outcome needs a string kind";
   // Step-owned fields are checked BEFORE their shape: a forged `prUrl` on a handback step
   // is refused whatever its value, so a caller cannot dodge the ownership rule with a
@@ -235,8 +243,26 @@ export function outcomeProblem(oc: Record<string, unknown>, state?: LeanState): 
   // bug, refused at the engine's own gate (`apply`), never carried and never routed.
   if (typeof oc.adoptedHead === "string" && !isFullCommitSha(oc.adoptedHead))
     return "outcome adoptedHead must be a 40-hex commit sha";
-  if (oc.directReviewSwitchedOff !== undefined && oc.kind !== "done")
+  if (
+    oc.directReviewSwitchedOff !== undefined &&
+    oc.kind !== "done" &&
+    !(progress && oc.kind === "progress")
+  )
     return "outcome directReviewSwitchedOff is carried only by a done review";
+  if (oc.kind === "done") {
+    const certificate = loadedCertificate(oc.directCertificate);
+    if (oc.directReviewSwitchedOff !== undefined) {
+      if (
+        certificate === undefined ||
+        certificate.review.switchedOff !== true ||
+        certificate.review.complete !== false ||
+        !certificate.causes.includes("review-switched-off")
+      )
+        return "outcome directReviewSwitchedOff requires the matching switched-off certificate";
+    } else if (certificate?.review.switchedOff === true) {
+      return "outcome review.switchedOff requires directReviewSwitchedOff";
+    }
+  }
   if (oc.kind === "adopted" && !isFullCommitSha(String(oc.adoptedHead ?? "")))
     return "outcome adopted must carry adoptedHead, the 40-hex commit the entry check resolved";
   if (oc.kind !== "adopted" && oc.adoptedHead !== undefined)
@@ -284,7 +310,7 @@ export function progressProblem(
 ): string | undefined {
   const stray = Object.keys(fields).find((f) => OWNER_OF_FIELD[f] !== state);
   if (stray !== undefined) return `progress ${stray} is not a ${state}-owned field`;
-  return outcomeProblem({ ...fields, kind: "progress" }, state);
+  return outcomeProblem({ ...fields, kind: "progress" }, state, true);
 }
 
 /**
@@ -356,7 +382,7 @@ export function buildOutcome(oc: Record<string, unknown>, state?: LeanState): Ou
     ...directSalvageField(oc, state),
     ...proofBlockingField(oc),
     ...directMovedField(oc),
-    ...(state === "review" && oc.kind === "done"
+    ...(state === "review" && (oc.kind === "done" || oc.kind === "progress")
       ? directReviewSwitchedOffField(oc.directReviewSwitchedOff)
       : {}),
     ...prReadBackField(oc.prReadBack),
@@ -375,4 +401,15 @@ export function buildOutcome(oc: Record<string, unknown>, state?: LeanState): Ou
     ...refusalFields(oc),
     ...unpreparedFields(oc),
   };
+}
+
+/** Merge saved progress without turning an infrastructure error into a skipped-review verdict. */
+export function mergeOutcomeProgress(
+  progress: Partial<Outcome> | undefined,
+  outcome: Outcome,
+): Outcome {
+  const merged = { ...progress, ...outcome };
+  if (merged.kind !== "error") return merged;
+  const { directReviewSwitchedOff: _switchedOff, ...withoutArm } = merged;
+  return withoutArm;
 }

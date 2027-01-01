@@ -4,22 +4,29 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { buildChildForgeEnv } from "../src/child-forge-env.ts";
-import { HEADLESS_INPUTS } from "../src/headless/inputs.ts";
 import { buildCapabilities } from "../src/headless/capabilities.ts";
-import { leanResultDocument } from "../src/headless/work-lean-result.ts";
+import { HEADLESS_INPUTS } from "../src/headless/inputs.ts";
 import { gateClearedPublishedHead, reviewCompleteOf } from "../src/headless/work-lean-pr.ts";
-import { certifiedHead, directLandEarned } from "../src/lean-direct-land.ts";
-import { defaultConfig } from "../src/lean/config.ts";
+import { leanResultDocument } from "../src/headless/work-lean-result.ts";
 import { preChildReads } from "../src/lean-direct-adopt-gate.ts";
+import { certify } from "../src/lean-direct-certificate.ts";
+import { certifiedHead, directLandEarned, directLandRefusal } from "../src/lean-direct-land.ts";
 import { proofCheckEnv } from "../src/lean-direct-proof-review-checks.ts";
+import { directProofReviewSkip } from "../src/lean-direct-proof-review-switch.ts";
+import { defaultConfig } from "../src/lean/config.ts";
 import { neededFromLog } from "../src/lean/handback.ts";
 import { next } from "../src/lean/machine.ts";
-import { buildOutcome, outcomeProblem } from "../src/lean/state-outcome.ts";
-import { createRun, type LeanRun, type Step } from "../src/lean/state.ts";
 import type { ReviewDeps } from "../src/lean/review-args.ts";
-import { direct, reviewer } from "./lib/lean-direct-proof-fixture.ts";
-import { TEST_ONLY, gated } from "./lib/lean-direct-certificate-run-rig.ts";
+import {
+  buildOutcome,
+  mergeOutcomeProgress,
+  outcomeProblem,
+  progressProblem,
+} from "../src/lean/state-outcome.ts";
+import { type LeanRun, type Step, assertRunFile, createRun } from "../src/lean/state.ts";
 import { withEnv } from "./lib/env-scope.ts";
+import { TEST_ONLY, gated } from "./lib/lean-direct-certificate-run-rig.ts";
+import { direct, reviewer } from "./lib/lean-direct-proof-fixture.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import { cleanupRoots, ctxFor, depsWith } from "./lib/lean-review-fixtures.ts";
 
@@ -30,6 +37,7 @@ const ARM = { name: SWITCH, value: "1" };
 
 async function row(value: string | undefined) {
   const comments: string[] = [];
+  const progress: unknown[] = [];
   const over = {
     fetchIssueBody: async () => TEST_ONLY,
     loadConfig: async () => ({ ...defaultConfig(), autoMerge: true }),
@@ -42,13 +50,16 @@ async function row(value: string | undefined) {
     over,
     () => {},
     (ctx) => {
+      ctx.noteProgress = (fields) => {
+        progress.push(fields.directReviewSwitchedOff);
+      };
       gated()(ctx);
       const published = ctx.steps.find((s) => s.state === "publish")?.outcome;
       if (published !== undefined) published.prUrl = "https://github.com/o/r/pull/42";
     },
     { [SWITCH]: value, PI_ENSEMBLE_LEAN_DIRECT_LAND: "0" },
   );
-  return { r, comments };
+  return { r, comments, progress };
 }
 
 // The reader's truth table is also the dispatch counter: only the new literal 1 skips.
@@ -98,8 +109,14 @@ for (const [value, children] of [
     buildCapabilities().inputs.some((i) => i.name === SWITCH),
     "--capabilities names the new switch",
   );
-  const docs = readFileSync(path.resolve(import.meta.dirname, "..", "..", "docs", "configuration.md"), "utf8");
-  const lean = readFileSync(path.resolve(import.meta.dirname, "..", "..", "docs", "lean.md"), "utf8");
+  const docs = readFileSync(
+    path.resolve(import.meta.dirname, "..", "..", "docs", "configuration.md"),
+    "utf8",
+  );
+  const lean = readFileSync(
+    path.resolve(import.meta.dirname, "..", "..", "docs", "lean.md"),
+    "utf8",
+  );
   const docRow = docs.split("\n").find((l) => l.startsWith(`| \`${SWITCH}\``));
   assert(
     docRow?.includes("Sources:") && docRow.includes("`1`") && docRow.includes("engine"),
@@ -116,8 +133,15 @@ for (const [value, children] of [
 }
 
 // A clean gate still carries only the switched-off cause; it is never a passed review.
-const { r, comments } = await row("1");
-assert(r.children === 0 && r.sameHead && r.sameTree, "the skip leaves the branch and worktree alone");
+const { r, comments, progress } = await row("1");
+assert(
+  r.children === 0 && r.sameHead && r.sameTree,
+  "the skip leaves the branch and worktree alone",
+);
+assert(
+  progress.some((arm) => JSON.stringify(arm) === JSON.stringify(ARM)),
+  "the skip arm is saved before the review verdict",
+);
 const certificate = r.outcome?.directCertificate;
 assert(
   certificate?.schema === 8 &&
@@ -150,10 +174,8 @@ assert(
       { ...r.outcome, directReviewSwitchedOff: { name: "other", value: "1" } },
       "review",
     ) !== undefined &&
-    outcomeProblem(
-      { ...r.outcome, kind: "error", directReviewSwitchedOff: ARM },
-      "review",
-    ) !== undefined,
+    outcomeProblem({ ...r.outcome, kind: "error", directReviewSwitchedOff: ARM }, "review") !==
+      undefined,
   "the outcome validator accepts the recorded arm and rejects a forged one",
 );
 assert(
@@ -234,11 +256,115 @@ await withEnv({ PI_ENSEMBLE_LEAN_DIRECT_LAND: "1" }, async () => {
   );
   assert(routed.state === "handback", "direct landing on still hands a skipped review back");
   const ci: Step = { key: "7:ci:0", state: "ci", startedAt: 4, outcome: { kind: "green" } };
-  assert(
-    !directLandEarned([...reviewSteps, ci]),
-    "CI green does not make a skipped review land",
-  );
+  assert(!directLandEarned([...reviewSteps, ci]), "CI green does not make a skipped review land");
 });
+
+// A recorded arm and a certificate are one fact: a clean certificate cannot be paired with a skip.
+{
+  if (certificate === undefined) throw new Error("the skip row has no certificate");
+  const {
+    causes: _causes,
+    schema: _schema,
+    seal: _seal,
+    shasEqual: _shasEqual,
+    ...facts
+  } = certificate;
+  const cleanCertificate = certify({
+    ...facts,
+    review: { ...certificate.review, switchedOff: false, complete: true },
+  });
+  assert(
+    cleanCertificate.causes.length === 0,
+    `the control certificate is clean (${JSON.stringify(cleanCertificate.causes)})`,
+  );
+  const forged = { ...r.outcome, directCertificate: cleanCertificate };
+  assert(
+    outcomeProblem(forged, "review") !== undefined,
+    "an arm beside a clean certificate is refused as an inconsistent run record",
+  );
+  assert(
+    certifiedHead(forged) === undefined,
+    "a recorded skip cannot certify a head even beside a clean certificate",
+  );
+  const inconsistent = JSON.parse(JSON.stringify(run));
+  inconsistent.steps[2].progress = { directReviewSwitchedOff: ARM };
+  inconsistent.steps[2].outcome.directReviewSwitchedOff = undefined;
+  inconsistent.steps[2].outcome.directCertificate = cleanCertificate;
+  let refused = false;
+  try {
+    assertRunFile(inconsistent, "inconsistent-progress");
+  } catch {
+    refused = true;
+  }
+  assert(refused, "progress carrying an arm cannot be paired with a clean done outcome");
+  const forgedReview: Step = {
+    key: "7:review:0",
+    state: "review",
+    startedAt: 3,
+    outcome: forged,
+  };
+  const forgedSteps = [...reviewSteps.slice(0, 2), forgedReview];
+  const ci: Step = { key: "7:ci:0", state: "ci", startedAt: 4, outcome: { kind: "green" } };
+  await withEnv({ PI_ENSEMBLE_LEAN_DIRECT_LAND: "1" }, () => {
+    assert(
+      directLandRefusal(forgedSteps, r.head) !== undefined,
+      "the landing refusal reads the recorded skip, not only the certificate causes",
+    );
+    assert(
+      !directLandEarned([...forgedSteps, ci]),
+      "CI green cannot make an inconsistent skipped record land",
+    );
+  });
+}
+
+// A failed PR disclosure is an infrastructure failure, never a silent skip without its disclosure.
+{
+  const failed = await direct(
+    reviewer({}, "REVIEW: DONE"),
+    {
+      fetchIssueBody: async () => TEST_ONLY,
+      loadConfig: async () => ({ ...defaultConfig(), autoMerge: true }),
+      prComment: async () => {
+        throw new Error("forge unavailable");
+      },
+    },
+    () => {},
+    (ctx) => {
+      gated()(ctx);
+      const published = ctx.steps.find((s) => s.state === "publish")?.outcome;
+      if (published !== undefined) published.prUrl = "https://github.com/o/r/pull/42";
+    },
+    { [SWITCH]: "1", PI_ENSEMBLE_LEAN_DIRECT_LAND: "0" },
+  );
+  assert(
+    failed.threw !== undefined && failed.outcome === undefined,
+    "a rejected skipped-review PR disclosure stops the review instead of continuing without it",
+  );
+}
+
+// The arm is write-ahead state too: a resume reads it instead of consulting a changed environment.
+{
+  assert(
+    progressProblem({ directReviewSwitchedOff: ARM }, "review") === undefined,
+    "the review step can save the arm before its verdict",
+  );
+  const progress = buildOutcome({ kind: "progress", directReviewSwitchedOff: ARM }, "review");
+  assert(
+    JSON.stringify(progress.directReviewSwitchedOff) === JSON.stringify(ARM),
+    "the progress loader keeps the durable arm identity",
+  );
+  await withEnv({ [SWITCH]: undefined }, () => {
+    assert(
+      JSON.stringify(directProofReviewSkip(ARM)) === JSON.stringify(ARM),
+      "a saved arm wins over the current environment on resume",
+    );
+  });
+  assert(
+    mergeOutcomeProgress({ directReviewSwitchedOff: ARM }, { kind: "error" })
+      .directReviewSwitchedOff === undefined,
+    "an infrastructure error does not become a skipped-review verdict",
+  );
+}
 
 // An adopted skip does not run the adoption gate either: no checks hide behind the early return.
 {

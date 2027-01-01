@@ -18,7 +18,11 @@ import { newestDecided } from "./lean/state.ts";
 /** The head a clean certificate on a completed `review` covers, or `undefined` for any other outcome. */
 export function certifiedHead(outcome: Outcome | undefined): string | undefined {
   const cert = outcome?.kind === "done" ? outcome.directCertificate : undefined;
-  return cert !== undefined && cert.causes.length === 0 && cert.head !== null
+  return cert !== undefined &&
+    outcome?.directReviewSwitchedOff === undefined &&
+    cert.review.switchedOff !== true &&
+    cert.causes.length === 0 &&
+    cert.head !== null
     ? cert.head
     : undefined;
 }
@@ -40,8 +44,11 @@ export function directLandRefusal(steps: readonly Step[], head: string): string 
   if (oc === undefined) return "the direct head was never reviewed";
   if (oc.kind !== "done")
     return `the review ended ${oc.kind}, so the direct head was not certified`;
+  if (oc.directReviewSwitchedOff !== undefined)
+    return "the direct head's proof review was switched off";
   const cert = oc.directCertificate;
   if (cert === undefined) return "the review recorded no certificate for the direct head";
+  if (cert.review.switchedOff === true) return "the direct head's proof review was switched off";
   if (cert.causes.length > 0)
     return `the direct head's certificate withholds it: ${cert.causes.join(", ")}`;
   if (cert.head !== head)

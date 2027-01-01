@@ -120,7 +120,9 @@ export async function directProofReview(
   facts: ProofFacts = {},
 ): Promise<Outcome | undefined> {
   if (!(isDirectOnlyRun(ctx.steps) || isAdoptedRun(ctx.steps))) return undefined;
-  const skip = directProofReviewSkip();
+  const step = ctx.steps.find((s) => s.key === ctx.stepKey);
+  const skip = directProofReviewSkip(step?.progress?.directReviewSwitchedOff);
+  if (skip !== undefined) ctx.noteProgress?.({ directReviewSwitchedOff: skip });
   const { repoRoot, issue } = ctx;
   const branch = specifyBranch(ctx.run.branch, issue);
   const base = ctx.run.baseSha;

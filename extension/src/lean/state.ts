@@ -331,6 +331,12 @@ export function assertRunFile(obj: unknown, file: string): LeanRun {
       bad(`step ${key} progress must be an object`);
     const pgProblem = pg === undefined ? undefined : progressProblem(pg, st.state as LeanState);
     if (pgProblem !== undefined) bad(`step ${key} ${pgProblem}`);
+    if (
+      pg?.directReviewSwitchedOff !== undefined &&
+      oc?.kind === "done" &&
+      oc.directReviewSwitchedOff === undefined
+    )
+      bad(`step ${key} progress directReviewSwitchedOff requires the done outcome to carry it`);
     // The `:N` suffix is a derived field (the entry count) and the engine
     // trusts it when deciding whether a state still owes a handler call, so
     // a corrupt suffix is refused rather than read as attempt 0.
