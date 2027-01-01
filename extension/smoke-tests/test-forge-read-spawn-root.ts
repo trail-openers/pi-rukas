@@ -8,6 +8,7 @@ import { runWithSessionRepoRoot } from "../src/session-repo-root.ts";
 import { judgePolicy } from "../src/work-driver-policy.ts";
 import type { DispatchResult, DispatchSpec } from "../src/types.ts";
 import { assert, check, forgeExitCode } from "./lib/forge-harness.ts";
+import { withEnv } from "./lib/env-scope.ts";
 
 const spawnCalls: Array<{ spec: DispatchSpec; opts: SpawnOptions }> = [];
 
@@ -54,6 +55,36 @@ await check("the lens child forwards the parent session root", async () => {
   assert(
     spawnCalls[0]?.opts.sessionRepoRoot === session,
     `the lens spawn received ${String(spawnCalls[0]?.opts.sessionRepoRoot)}`,
+  );
+});
+
+await check("the lens review wrapper forwards the parent session root", async () => {
+  const seen: Array<string | undefined> = [];
+  const { runLensReview } = await import("../src/lens-review.ts");
+  await withEnv({ PI_ENSEMBLE_SKILLS_DIR: BUNDLED_SKILL_DIR }, () =>
+    runLensReview({
+      cwd: scratch,
+      diff: "diff --git a/a.ts b/a.ts\n+hello",
+      sessionRepoRoot: session,
+      lensChildFn: async (child) => {
+        seen.push(child.opts.sessionRepoRoot);
+        return {
+          lens: child.lens.name,
+          ok: true,
+          ms: 1,
+          startMs: Date.now(),
+          findings: [],
+          attempts: 1,
+          blocked: false,
+          summary: "ok",
+        };
+      },
+    }),
+  );
+  assert(seen.length > 0, "the wrapper reached lens children");
+  assert(
+    seen.every((root) => root === session),
+    `the wrapper dropped the session root (${JSON.stringify(seen)})`,
   );
 });
 

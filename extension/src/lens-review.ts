@@ -386,6 +386,7 @@ export async function runLensReview(opts: {
             roster,
             opts: {
               ...opts,
+              sessionRepoRoot: opts.sessionRepoRoot,
               diff: diff ?? "",
               priorFindings,
               // The range the lenses may re-read the cut part of their diff
