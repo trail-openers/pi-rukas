@@ -398,10 +398,14 @@ export async function loadPromptBody(name: SlashCommand): Promise<string> {
 }
 
 export function expandArgs(body: string, args: string) {
-  const tokens = args.trim().length === 0 ? [] : args.trim().split(/\s+/);
-  let out = body.replaceAll("$ARGUMENTS", args.trim()).replaceAll("$@", args.trim());
-  for (let i = 0; i < tokens.length; i++) {
-    out = out.replaceAll(`$${i + 1}`, tokens[i] ?? "");
-  }
-  return out;
+  const trimmed = args.trim();
+  const tokens = trimmed.length === 0 ? [] : trimmed.split(/\s+/);
+  // Expand only the original body. Reprocessing inserted arguments would let
+  // their own dollar patterns become placeholders in a later pass. Match whole
+  // numeric placeholders so $10 is never partially read as $1 plus "0".
+  return body.replace(/\$ARGUMENTS|\$@|\$[1-9]\d*/g, (match) => {
+    if (match === "$ARGUMENTS" || match === "$@") return trimmed;
+    const index = Number(match.slice(1));
+    return tokens[index - 1] ?? match;
+  });
 }
