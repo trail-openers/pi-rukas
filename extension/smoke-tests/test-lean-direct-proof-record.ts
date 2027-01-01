@@ -71,6 +71,7 @@ assert(
       a.severity === "CRITICAL" &&
       a.command === "sh proof-checks/a.sh" &&
       a.claim === "a changed" &&
+      a.unverifiedCheck === null &&
       a.reask === false &&
       a.reviewReasked === false &&
       a.verdict === "regression" &&

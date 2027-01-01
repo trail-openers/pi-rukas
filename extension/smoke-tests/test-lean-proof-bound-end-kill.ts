@@ -246,8 +246,8 @@ try {
     const records = proofRecords(r.repoRoot);
     const row = records.split("\n").find((l) => l.includes('"kind":"finding"')) ?? "";
     assert(
-      /"unverifiedCheck":"proof-checks\/b\.sh"/.test(row),
-      `(K2) the finding row's own field names it (${row.slice(0, 200)})`,
+      /"unverifiedCheck":"proof-checks\/b\.sh"/.test(row) && reason.includes("UNVERIFIED-CHECKS: proof-checks/b.sh "),
+      `(K2) the record field and reason clause name the same check (${row.slice(0, 200)})`,
     );
     // A review that verified ALL its checks by running them states the channel on no row.
     const genuine = await direct(async (spec: DispatchSpec) => {
