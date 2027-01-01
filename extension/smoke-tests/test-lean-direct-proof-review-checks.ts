@@ -8,7 +8,7 @@
  * and a check red on only one of three runs are each unproven. The reply parser is pinned here
  * too: a reply the driver cannot read is never a clean one.
  */
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
@@ -16,7 +16,9 @@ import {
   parseProofReply,
   proveFinding,
 } from "../src/lean-direct-proof-review-checks.ts";
+import type { ProofRunRecord } from "../src/lean-direct-proof-record.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
+import { withEnv } from "./lib/env-scope.ts";
 
 const { assert, failures } = makeAssert();
 const scratch = mkdtempSync(path.join(tmpdir(), "lean-proof-checks-"));
@@ -81,6 +83,32 @@ const noAssertion = finding("bare.sh", 'echo "something went wrong"; exit 1\n');
   assert(!out.proven, `(A7) an escaping check path is unproven (${out.why})`);
   const gone = await proveFinding(scratch, { ...red, check: "missing.sh" }, { timeoutMs: 1_000 });
   assert(!gone.proven, `(A7) a missing check file is unproven (${gone.why})`);
+}
+
+// (A8) an explicit check environment keeps its own PYTHONPATH behind the tree entries.
+{
+  const root = path.join(scratch, "python-env");
+  mkdirSync(root);
+  writeFileSync(path.join(root, "setup.py"), "");
+  writeFileSync(path.join(root, "check.py"), "");
+  const finding: ProofFinding = {
+    severity: "CRITICAL",
+    check: "check.py",
+    command: "python3 -c 'import os; print(os.environ[\"PYTHONPATH\"]); assert False' # check.py",
+    claim: "the check sees the caller's path",
+  };
+  const runs: ProofRunRecord[] = [];
+  await withEnv({ PYTHONPATH: "process-value" }, async () => {
+    const verdict = await proveFinding(root, finding, {
+      env: { ...process.env, PYTHONPATH: "caller-value" },
+      runs,
+    });
+    assert(verdict.proven, `(A8) the intentional assertion is red (${verdict.why})`);
+  });
+  assert(
+    runs.length === 3 && runs.every((run) => run.tail.includes(`${root}:caller-value`)),
+    `(A8) the explicit caller PYTHONPATH is preserved (${runs.map((run) => run.tail).join(" | ")})`,
+  );
 }
 
 // (P) the reply parser: strict, so a finding the grammar cannot read is never a clean reply.

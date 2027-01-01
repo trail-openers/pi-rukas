@@ -58,6 +58,7 @@ const {
   reviewerRound,
   dispose,
 } = createReaskSpawnStage("reask-spawn");
+writeFileSync(path.join(REVIEW_TREE, "setup.py"), "");
 const tally = NOOP_TALLY;
 
 /** A reviewer result that reported no model at all — the key is ABSENT, which is
@@ -103,6 +104,7 @@ try {
       // this process's, so an inherited session role would reach the child no
       // matter what the assembly did.
       PI_ENSEMBLE_ROLE: undefined,
+      PYTHONPATH: "caller-value",
       ...Object.fromEntries(TOKENS.map((t) => [t, "operator-login-must-not-travel"])),
       GH_CONFIG_DIR: path.join(dir, "operator-config"),
       [ROLE_MODEL_ENV]: "role-owned-model",
@@ -206,6 +208,10 @@ try {
   assert(
     rec.cwd !== "" && sameTree(rec.cwd, REVIEW_TREE),
     `(13) the child ran in the REVIEWED tree, not the parent's cwd (child ${JSON.stringify(rec.cwd)}, parent ${JSON.stringify(process.cwd())})`,
+  );
+  assert(
+    rec.env.PYTHONPATH === `${REVIEW_TREE}:caller-value`,
+    `(13) the re-ask child imports from the reviewed tree behind the caller's path (${rec.env.PYTHONPATH})`,
   );
   assert(
     recovered !== undefined && recovered.verdict.status === "ISSUES_FOUND",

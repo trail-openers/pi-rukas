@@ -157,6 +157,9 @@ export interface SpawnOptions extends WriteFenceOpt {
    * overrides it (spawn-permission.ts).
    */
   workCycleTrust?: boolean;
+  /** Python in the child imports from its own tree. Driver-cycle children default to this through
+   * `workCycleTrust` (including `false` for an interactive lean run); an explicit value overrides it. */
+  importsFromCwd?: boolean;
   /**
    * Group children from the same dispatch_parallel call under a shared id so
    * their session files sort together on disk.

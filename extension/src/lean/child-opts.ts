@@ -1,5 +1,5 @@
 /**
- * lean/child-opts — the permission stamp a lean run's children carry.
+ * lean/child-opts — the permission stamp and tree-local Python import option a lean run's children carry.
  *
  * The lean engine dispatches through `spawnSpecialist` directly. In an interactive session that is fine.
  * Headless it is not: there is no UI, so a child without a stamp lands on the headless path that hard-denies
@@ -9,11 +9,12 @@
  * remembered**: a module-level stamp set once from the headless verb makes a second lean run in the same
  * process inherit the first run's trust.
  * `PI_ENSEMBLE_STRICT_PERMISSIONS=1` is honoured by `workCycleTrustEnabled()`, which refuses the stamp.
+ * The import option is independent of that switch: it only chooses the tree used for Python imports.
  */
 import { cycleChildOpts } from "../work-cycle-trust.ts";
 
 /** Spread AFTER the caller's own options, so no caller can opt a child out of the stamp; `headless` is
  *  REQUIRED so a dispatch site that drops its run's mode is a compile error. */
-export function leanChildOpts(headless: boolean): { workCycleTrust: boolean } {
-  return cycleChildOpts({ headless });
+export function leanChildOpts(headless: boolean) {
+  return { ...cycleChildOpts({ headless }), importsFromCwd: true };
 }

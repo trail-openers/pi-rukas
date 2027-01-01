@@ -27,6 +27,7 @@ import { forgeReadChildEnv } from "./child-forge-env.ts";
 import { childGuardsArgs } from "./child-guards.ts";
 import { stampChildRole } from "./child-role-env.ts";
 import { scrubGitLocation } from "./git-env.ts";
+import { importEnv } from "./lean-import-env.ts";
 import { resolveModel } from "./models.ts";
 import { getPiInvocation } from "./pi-binary-resolve.ts";
 import { isReviewerRole } from "./review-bounds.ts";
@@ -270,6 +271,7 @@ async function runReaskChild(
   // role-less and every role-scoped guard stands down.
   stampChildRole(childEnv, args.role);
   scrubGitLocation(childEnv);
+  Object.assign(childEnv, importEnv(args.cwd ?? process.cwd(), childEnv));
   // #3074 — the re-ask child leads its own process group (`processGroup:
   // true`, as `lens-review-tool` already passes): the bare `child.kill()` below
   // reached the leader alone, so a child — or a probe it started — that trapped

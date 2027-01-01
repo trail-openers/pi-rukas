@@ -254,7 +254,7 @@ async function runExploreReaskChild(
   // the permission marker, and this child's own temp root with the scratch
   // `HOME`/XDG derived from it — written LAST, so no inherited `TMPDIR` wins.
   // Nothing below writes the env: it goes straight to `spawn()`.
-  const childEnv = buildResumedChildEnv("explore", childTmp);
+  const childEnv = buildResumedChildEnv("explore", childTmp, args.cwd);
   // #3074 — the re-ask child ALWAYS leads its own process group (`processGroup:
   // true`, as `lens-review-tool` already passes): the bare `child.kill()` below
   // reached the leader alone, so a probe the child started that trapped SIGTERM

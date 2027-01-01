@@ -42,6 +42,7 @@ import { childCodemodeWorkersEnv } from "./child-codemode.ts";
 import { linkWarmJitiCache } from "./child-extension-load.ts";
 import { CHILD_ROLE_ENV, childRoleEnvEnabled, childRoleEnvValue } from "./child-role-env.ts";
 import { scrubGitLocation } from "./git-env.ts";
+import { importEnv } from "./lean-import-env.ts";
 import {
   reviewerScratchHomeEnabled,
   reviewerScratchHomeEnv,
@@ -72,7 +73,8 @@ import { CHILD_TMP_ENV } from "./write-fence-deletion.ts";
  * and, when the guard that makes it meaningful is on, a scratch `HOME`/XDG set
  * derived from that same dir (#2352 R12). `failOpen` is the spec's mark that the
  * reviewer-isolation choke point left this child in the reviewed tree, and it
- * becomes the env name that rule reads (#2352 C2).
+ * becomes the env name that rule reads (#2352 C2). `importTree` is the child's cwd when Python
+ * must import from that tree; the caller's environment supplies the remaining `PYTHONPATH` entries.
  */
 export function buildChildEnv(
   role: string,
@@ -80,6 +82,7 @@ export function buildChildEnv(
   writeFence?: WriteFence,
   childTmp?: string,
   failOpen?: boolean,
+  importTree?: string,
 ): Record<string, string> {
   // #2160 — the base env comes from the one helper both spawn paths call: it
   // strips a non-ops child's forge tokens, points its config roots at a fresh
@@ -113,6 +116,7 @@ export function buildChildEnv(
   // #1571 — the child works in `cwd`; an inherited GIT_DIR & co. would point
   // its git at another tree (git-env.ts).
   scrubGitLocation(childEnv);
+  if (importTree !== undefined) Object.assign(childEnv, importEnv(importTree, childEnv));
   // Interactive-git hang prevention (#605). These win over the inherited
   // host env: a child that reaches an editor, sequence editor, terminal
   // prompt, or full-screen pager (git rebase -i, bare git commit, any
@@ -170,10 +174,15 @@ export function buildChildEnv(
  * role with every one of those guards inert.
  *
  * `childTmp` is the caller's own per-child dir — this names a tree it does not
- * allocate, so the caller creates it and its `finally` removes it. Nothing writes
- * the env after this returns: the caller hands the result straight to `spawn()`.
+ * allocate, so the caller creates it and its `finally` removes it. `importTree` is the resumed
+ * child's cwd for tree-local Python imports. Nothing writes the env after this returns: the caller
+ * hands the result straight to `spawn()`.
  */
-export function buildResumedChildEnv(role: string, childTmp: string): Record<string, string> {
+export function buildResumedChildEnv(
+  role: string,
+  childTmp: string,
+  importTree?: string,
+): Record<string, string> {
   const noPlan = {
     subagentGuardEnabled: false,
     trustChild: false,
@@ -181,5 +190,5 @@ export function buildResumedChildEnv(role: string, childTmp: string): Record<str
     ready: Promise.resolve(),
     stopForgeBroker: (): void => {},
   } satisfies ChildPermissionPlan;
-  return buildChildEnv(role, noPlan, undefined, childTmp);
+  return buildChildEnv(role, noPlan, undefined, childTmp, undefined, importTree);
 }
