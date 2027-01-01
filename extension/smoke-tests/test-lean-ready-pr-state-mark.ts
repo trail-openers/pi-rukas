@@ -4,10 +4,11 @@
  * `test-lean-ready-pr-state.ts`, a file of their own for more room under the time limit (that file
  * read at most 22 s on CI after #3254; this keeps a busy runner further from 30 s).
  */
+import { renderPiSpec } from "../src/lean/spec.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
-import { cleanRow, direct, seen } from "./lib/lean-ready-pr-rig.ts";
+import { cleanRow, direct, files, LAND, seen } from "./lib/lean-ready-pr-rig.ts";
 import { cleanupRoots } from "./lib/lean-review-fixtures.ts";
-import { cleanupUnprepared } from "./lib/lean-unprepared-rig.ts";
+import { cleanupUnprepared, unpreparedRig } from "./lib/lean-unprepared-rig.ts";
 
 const { assert, failures } = makeAssert();
 
@@ -40,6 +41,29 @@ await cleanRow(assert, "autoMerge false, on GitLab", { forge: "gitlab" }, "autoM
   assert(
     r.forge.draft === false && body.includes("verified `") && !/\bdraft\b|not verified/i.test(body),
     `a ready transition with a lost response keeps the refreshed body (${r.forge.draft}; ${body})`,
+  );
+}
+
+// A criterion may quote the status words without becoming a status claim itself.
+{
+  const rig = await unpreparedRig({
+    files: files(false),
+    body: renderPiSpec({
+      problem: "the work",
+      size: "S",
+      criteria: [
+        {
+          id: "AC1",
+          text: "the ready body contains no draft or 'not verified' wording",
+          verify: "test",
+        },
+      ],
+    }),
+  });
+  await rig.verb(["7", "--json"], LAND);
+  assert(
+    rig.forge.read().draft === false,
+    "a criterion quoting draft wording must not refuse the certified ready transition",
   );
 }
 

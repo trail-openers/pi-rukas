@@ -33,6 +33,20 @@ const DRAFT_LINE =
 const DRAFT_WORDING = /\bdrafts?\b|\bnot[\s-]+verified\b/i;
 
 /**
+ * The acceptance table quotes the issue's contract, not the run's status. Exclude that
+ * quoted table from the ready-wording check; the host block after Run remains covered.
+ */
+function readyWordingProblem(body: string): boolean {
+  const lines = body.split("\n");
+  const acceptanceAt = lines.indexOf("## Acceptance criteria");
+  const verificationAt = lines.indexOf("## Verification");
+  if (acceptanceAt < 0 || verificationAt <= acceptanceAt) return DRAFT_WORDING.test(body);
+  return DRAFT_WORDING.test(
+    [...lines.slice(0, acceptanceAt), ...lines.slice(verificationAt)].join("\n"),
+  );
+}
+
+/**
  * A path the body may print: a PRINT filter (no whitespace, no shell or markdown
  * metacharacters, no newline that could end the table row), not the pipeline's
  * traversal rule — `specify-tree`'s `pathProblem` refuses a test file at capture
@@ -315,7 +329,7 @@ export function refreshPublishBody(o: {
   const at = lines.indexOf("## Verification") + 1;
   lines.splice(at, 0, ...verificationLines({ verified }));
   const result = lines.join("\n");
-  if (DRAFT_WORDING.test(result))
+  if (readyWordingProblem(result))
     throw new Error("the ready body would retain draft or not-verified wording");
   return result;
 }
@@ -365,7 +379,7 @@ export function publishBody(o: PublishBodyInput): string {
   if (o.draft && o.verified === undefined) lines.push(DRAFT_LINE);
   if (o.specBlock !== undefined) lines.push("", o.specBlock);
   const result = `${lines.join("\n")}\n`;
-  if (o.verified !== undefined && DRAFT_WORDING.test(result))
+  if (o.verified !== undefined && readyWordingProblem(result))
     throw new Error("a ready body cannot contain draft or not-verified wording");
   return result;
 }

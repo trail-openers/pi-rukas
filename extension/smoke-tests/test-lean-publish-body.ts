@@ -164,6 +164,21 @@ function bodyOf(o: Omit<Partial<PublishBodyInput>, "spec"> & { spec: PiSpec }): 
       !/\bdraft\b|not verified/i.test(ready),
     "a verified body names its head, gate and checks without draft wording",
   );
+  const quoted = bodyOf({
+    spec: {
+      problem: "p",
+      size: "S",
+      criteria: [
+        { id: "AC1", text: "no draft or not verified wording", verify: "test" },
+      ],
+    },
+    draft: true,
+    verified: { head, gate: "direct gate", checks: ["project tests"] },
+  });
+  assert(
+    quoted.includes("- head: verified") && quoted.includes("no draft or not verified wording"),
+    "quoted criterion wording does not make a verified body refuse to render",
+  );
   const original = bodyOf({
     spec: spec("test"),
     draft: true,
