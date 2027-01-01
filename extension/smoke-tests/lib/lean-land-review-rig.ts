@@ -83,6 +83,7 @@ export async function landRig(opts: {
       size: "S",
       criteria: [{ id: "AC1", text: "it works", verify: "test" }],
     } as Parameters<typeof renderPiSpec>[0]),
+    prBody: "Closes #7",
   });
   const env: Record<string, string> = {
     ...gitEnv(),

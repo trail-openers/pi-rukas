@@ -312,8 +312,9 @@ export function setLeanCommentPoster(
 }
 
 /** Get `body` in front of a human: the seam when one is installed, else the forge.
- * The seam is consulted BEFORE `forgeFor` so a recorded count cannot depend on a
- * forge a temp repo does not have (two network probes would sit in front of it).
+ * Unmarked comments consult the seam BEFORE `forgeFor` so a recorded count cannot depend on a
+ * forge a temp repo does not have (two network probes would sit in front of it). Marked comments
+ * first read the forge for dedupe, then use the seam when one is installed.
  * `what` names the comment in the refusal, since a run with no adapter has to say
  * which of its promises it could not keep. `marker` is for a comment that must not repeat: it
  * opens the post, and `found` means an earlier run, maybe in another container, said it. */
@@ -326,13 +327,20 @@ export async function deliverComment(
   earlier?: Promise<string[]>,
 ): Promise<"posted" | "found"> {
   const text = marker === undefined ? body : `${marker}\n${body}`;
+  // A marked replay must be checked even when a custom poster will deliver it.
+  const forge =
+    commentPoster === undefined || marker !== undefined ? await forgeFor(repoRoot) : undefined;
+  if (
+    forge !== undefined &&
+    marker !== undefined &&
+    (await alreadySaid(forge, issue, marker, earlier))
+  )
+    return "found";
   if (commentPoster !== undefined) {
     await commentPoster(issue, text);
     return "posted";
   }
-  const forge = await forgeFor(repoRoot);
   if (!forge) throw new Error(`no forge adapter: cannot post the ${what} comment`);
-  if (marker !== undefined && (await alreadySaid(forge, issue, marker, earlier))) return "found";
   await forge.issueComment(issue, text);
   return "posted";
 }

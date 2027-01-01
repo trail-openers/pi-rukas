@@ -56,6 +56,8 @@ export interface LandDeps {
   stateAfter: (repoRoot: string, prNumber: number) => PromiseLike<string | undefined>;
   /** The commit created by the merge, read from the merged PR/MR. */
   mergeCommitAfter: (repoRoot: string, prNumber: number) => PromiseLike<string | undefined>;
+  /** The issue the merged PR/MR names in its closing line or lean title, when it can be verified. */
+  prAssociationAfter: (repoRoot: string, prNumber: number) => PromiseLike<number | undefined>;
   /** The issue's reported state after a successful merge, or undefined when it cannot be read. */
   issueState: (repoRoot: string, issue: number) => PromiseLike<IssueState | undefined>;
   /** Close the issue, optionally posting a dedupe-marked comment first. */
@@ -84,6 +86,33 @@ export interface LandDeps {
    * and changelog entry from it — leaving it to the forge's default left the changelog to luck.
    */
   mergeSubject?: (repoRoot: string, issue: number) => string | undefined;
+}
+
+const CLOSING_LINE = /^\s*(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?|implement(?:s|ed)?)\b/i;
+
+function issueNumber(value: string): number | undefined {
+  const number = Number(value);
+  return Number.isSafeInteger(number) && number > 0 ? number : undefined;
+}
+
+/** Read the issue association without guessing when a reused or hand-edited PR is ambiguous. */
+function prAssociation(title: string, body: string): number | undefined {
+  const issues = new Set<number>();
+  let sawClosingLine = false;
+  for (const line of body.split(/\r?\n/)) {
+    if (!CLOSING_LINE.test(line)) continue;
+    sawClosingLine = true;
+    for (const match of line.matchAll(/#(\d+)\b/g)) {
+      const issue = issueNumber(match[1] ?? "");
+      if (issue !== undefined) issues.add(issue);
+    }
+  }
+  if (sawClosingLine) {
+    if (issues.size !== 1) return undefined;
+    return issues.values().next().value;
+  }
+  const titleIssue = /^work-lean #(\d+):/.exec(title.trim());
+  return titleIssue === null ? undefined : issueNumber(titleIssue[1] ?? "");
 }
 
 /** Production wiring: the real evidence gatherer and the real adapter. */
@@ -120,6 +149,12 @@ export function landDeps(headless = false): LandDeps {
       const f = await adapter(repoRoot);
       if (f === undefined) return undefined;
       return (await f.prView(prNumber)).mergeCommitOid;
+    },
+    prAssociationAfter: async (repoRoot, prNumber) => {
+      const f = await adapter(repoRoot);
+      if (f === undefined) return undefined;
+      const pr = await f.prView(prNumber);
+      return prAssociation(pr.title, pr.body);
     },
     issueState: async (repoRoot, issue) => {
       const f = await adapter(repoRoot);

@@ -112,6 +112,7 @@ async function drive(c: Case, opts: Opts = {}): Promise<Land> {
     },
     stateAfter: async () => "MERGED",
     mergeCommitAfter: async () => "d".repeat(40),
+    prAssociationAfter: async () => ctx.issue,
     issueState: async () => "CLOSED",
     closeIssue: async () => {},
     checkAuthor: async () => ({ ok: true }),

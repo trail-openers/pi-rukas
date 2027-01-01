@@ -132,6 +132,18 @@ async function closeIssueAfterMerge(
   deps: LandDeps,
   prNumber: number,
 ): Promise<IssueCloseField> {
+  let associated: number | undefined;
+  try {
+    associated = await deps.prAssociationAfter(ctx.repoRoot, prNumber);
+  } catch (err) {
+    return issueCloseFailed(
+      `could not verify the issue association for PR #${String(prNumber)}: ${(err as Error)?.message ?? String(err)}`,
+    );
+  }
+  if (associated !== ctx.issue)
+    return issueCloseFailed(
+      `PR #${String(prNumber)} is not verifiably associated with issue #${String(ctx.issue)}; the issue backstop was skipped`,
+    );
   let state: IssueState | undefined;
   try {
     state = await deps.issueState(ctx.repoRoot, ctx.issue);

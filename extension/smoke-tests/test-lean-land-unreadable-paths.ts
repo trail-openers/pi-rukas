@@ -69,6 +69,7 @@ async function landWith(
     },
     stateAfter: async () => "MERGED",
     mergeCommitAfter: async () => "d".repeat(40),
+    prAssociationAfter: async () => 9,
     issueState: async () => "CLOSED",
     closeIssue: async () => {},
     toDraft: async () => {},

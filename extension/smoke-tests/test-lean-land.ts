@@ -130,6 +130,7 @@ async function run(
 		},
 		stateAfter: async () => (c.after === undefined ? "MERGED" : c.after),
 		mergeCommitAfter: async () => "d".repeat(40),
+		prAssociationAfter: async () => 9,
 		issueState: async () => {
 			issueReads++;
 			return "CLOSED";
@@ -406,6 +407,7 @@ for (const [name, c, left] of [
 		merge: async () => {},
 		stateAfter: async () => "MERGED",
 		mergeCommitAfter: async () => "d".repeat(40),
+		prAssociationAfter: async () => 9,
 		issueState: async () => "CLOSED",
 		closeIssue: async () => {},
 		changedPaths: async () => ({ ok: true, paths: ["src/a.ts"], mainline: "main" }),
@@ -454,6 +456,7 @@ for (const [name, c, left] of [
 		merge: async () => {},
 		stateAfter: async () => "MERGED",
 		mergeCommitAfter: async () => "d".repeat(40),
+		prAssociationAfter: async () => 9,
 		issueState: async () => "CLOSED",
 		closeIssue: async () => {},
 		changedPaths: async () => ({ ok: true, paths: ["src/a.ts"], mainline: "main" }),

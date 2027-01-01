@@ -47,6 +47,47 @@ for (const forge of ["github", "gitlab"] as const) {
 }
 
 for (const forge of ["github", "gitlab"] as const) {
+  const reused = await landRig({ forge });
+  reused.forge.patch({ prBody: "Closes #8" });
+  let issueReads = 0;
+  let issueCloses = 0;
+  const outcome = await reused.land({
+    deps: {
+      issueState: async () => {
+        issueReads++;
+        return "OPEN" as const;
+      },
+      closeIssue: async () => {
+        issueCloses++;
+      },
+    },
+  });
+  assert(
+    outcome.kind === "merged" &&
+      outcome.issueClose === "close-failed" &&
+      outcome.issueCloseReason?.includes("associated") === true &&
+      issueReads === 0 &&
+      issueCloses === 0,
+    `${forge}: a reused PR for another issue never reads or closes this run's issue (${JSON.stringify(outcome)})`,
+  );
+}
+
+{
+  const handFinished = await landRig({ forge: "github" });
+  handFinished.forge.patch({
+    prBody: "work-lean: issue #7 is handed back with a hand-written body",
+    row: { title: "work-lean #7: fix: the work" },
+  });
+  const outcome = await handFinished.land();
+  assert(
+    outcome.kind === "merged" &&
+      outcome.issueClose === "closed-by-landing" &&
+      handFinished.forge.read().closed === true,
+    `a hand-finished PR with a verified lean title is still backstopped (${JSON.stringify(outcome)})`,
+  );
+}
+
+for (const forge of ["github", "gitlab"] as const) {
   const refused = await landRig({ forge });
   let issueReads = 0;
   let issueCloses = 0;
@@ -169,13 +210,21 @@ for (const forge of ["github", "gitlab"] as const) {
   });
   try {
     const rig = await landRig({ forge: "github" });
-    const outcome = await rig.land();
+    rig.forge.patch({ ownComments: true, issueCloseFails: true });
+    const first = await rig.land();
     assert(
-      outcome.issueClose === "closed-by-landing" &&
+      first.issueClose === "close-failed" && posted.length === 1,
+      "the first close attempt uses the lean comment seam once",
+    );
+    rig.forge.patch({ merged: false, issueCloseFails: false, comments: [...posted] });
+    const second = await rig.land();
+    assert(
+      second.issueClose === "closed-by-landing" &&
         posted.length === 1 &&
         posted[0]?.includes("PR #42") === true &&
-        posted[0]?.includes("<!-- pi-rukas:land-closed") === true,
-      "the close comment uses the lean comment seam as well as the forge close",
+        posted[0]?.includes("<!-- pi-rukas:land-closed") === true &&
+        rig.forge.read().closed === true,
+      "a replay finds the poster's marked comment and does not post it twice",
     );
   } finally {
     undo();

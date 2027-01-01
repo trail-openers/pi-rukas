@@ -102,7 +102,7 @@ if (a[1] === "graphql") {
 }
 if (cli === "gh") {
   const url = "https://github.com/o/r/pull/42";
-  const pr = () => over({ number: 42, title: "t", body: "", state: s.merged ? "MERGED" : "OPEN", url, headRefName: s.branch, baseRefName: "main", author: { login: AUTHOR }, mergeable: "MERGEABLE", mergeStateStatus: s.draft ? "DRAFT" : "CLEAN", isDraft: s.draft, labels: [], createdAt: at, updatedAt: at, headRefOid: head(), mergeCommit: s.merged ? { oid: "d".repeat(40) } : null, isCrossRepository: false, ...late });
+  const pr = () => over({ number: 42, title: "t", body: s.prBody ?? "", state: s.merged ? "MERGED" : "OPEN", url, headRefName: s.branch, baseRefName: "main", author: { login: AUTHOR }, mergeable: "MERGEABLE", mergeStateStatus: s.draft ? "DRAFT" : "CLEAN", isDraft: s.draft, labels: [], createdAt: at, updatedAt: at, headRefOid: head(), mergeCommit: s.merged ? { oid: "d".repeat(40) } : null, isCrossRepository: false, ...late });
   const k = a[0] + " " + a[1];
   const other = a[0] === "pr" && (s.others || []).find((o) => String(o.number) === a[2]);
   const row = (o) => ({ ...pr(), url: "https://github.com/o/r/pull/" + o.number, ...o });
@@ -128,7 +128,7 @@ if (cli === "gh") {
   if (k === "issue comment" || k === "pr comment") { s.comments.push(body()); out("https://github.com/o/r/issues/7#issuecomment-1\n"); }
 } else {
   const url = "https://gitlab.com/o/r/-/merge_requests/42";
-  const mr = () => over({ iid: 42, id: 4200, source_project_id: 9, target_project_id: 9, title: "t", description: "", state: s.merged ? "merged" : "opened", web_url: url, source_branch: s.branch, target_branch: "main", author: { username: AUTHOR }, draft: s.draft, work_in_progress: s.draft, labels: [], created_at: at, updated_at: at, merge_status: "can_be_merged", detailed_merge_status: s.draft ? "draft_status" : "mergeable", has_conflicts: false, blocking_discussions_resolved: true, approvals_left: 0, sha: head(), squash_commit_sha: s.merged ? "d".repeat(40) : null, merge_commit_sha: s.merged ? "d".repeat(40) : null, diff_refs: { head_sha: head() }, head_pipeline: { id: 5001, sha: head(), status: "success" } });
+  const mr = () => over({ iid: 42, id: 4200, source_project_id: 9, target_project_id: 9, title: "t", description: s.prBody ?? "", state: s.merged ? "merged" : "opened", web_url: url, source_branch: s.branch, target_branch: "main", author: { username: AUTHOR }, draft: s.draft, work_in_progress: s.draft, labels: [], created_at: at, updated_at: at, merge_status: "can_be_merged", detailed_merge_status: s.draft ? "draft_status" : "mergeable", has_conflicts: false, blocking_discussions_resolved: true, approvals_left: 0, sha: head(), squash_commit_sha: s.merged ? "d".repeat(40) : null, merge_commit_sha: s.merged ? "d".repeat(40) : null, diff_refs: { head_sha: head() }, head_pipeline: { id: 5001, sha: head(), status: "success" } });
   const k = a[0] + " " + a[1];
   if (k === "issue view") out({ iid: 7, title: "fix: the work", description: s.issueBody, state: s.closed ? "closed" : "opened", web_url: "https://gitlab.com/o/r/-/issues/7", created_at: at, updated_at: at, labels: [], author: { username: AUTHOR } });
   if (k === "issue close") {

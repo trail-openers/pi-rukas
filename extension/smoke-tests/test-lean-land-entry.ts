@@ -138,6 +138,7 @@ async function drive(
       return opts.after === undefined ? "MERGED" : opts.after;
     },
     mergeCommitAfter: async () => "d".repeat(40),
+    prAssociationAfter: async () => issue,
     issueState: async () => "CLOSED",
     closeIssue: async () => {},
     // #2181 — the author gate, answered the way the production seam answers it for a

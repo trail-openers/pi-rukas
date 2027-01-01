@@ -101,6 +101,7 @@ async function landWithRepo(
     },
     stateAfter: async () => "MERGED",
     mergeCommitAfter: async () => "d".repeat(40),
+    prAssociationAfter: async () => issue,
     issueState: async () => "CLOSED",
     closeIssue: async () => {},
     changedPaths: async () => ({ ok: true, paths: ["src/a.ts"], mainline: "main" }),
