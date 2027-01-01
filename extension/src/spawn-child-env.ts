@@ -41,6 +41,7 @@
 
 import { childCodemodeWorkersEnv } from "./child-codemode.ts";
 import { linkWarmJitiCache } from "./child-extension-load.ts";
+import { createChildForgeConfigDir, keepsForgeLogin } from "./child-forge-env.ts";
 import { CHILD_ROLE_ENV, childRoleEnvEnabled, childRoleEnvValue } from "./child-role-env.ts";
 import { scrubGitLocation } from "./git-env.ts";
 import { importEnv, importTreeFor } from "./lean-import-env.ts";
@@ -205,10 +206,16 @@ export function buildResumedChildEnv(
   childTmp: string,
   importTree?: string,
 ): Record<string, string> {
+  // A resumed child has no broker tree to own its forge config. Put that config
+  // below childTmp, whose caller already removes it in its finally.
+  const configDir = keepsForgeLogin(role) ? undefined : createChildForgeConfigDir(childTmp);
   const noPlan = {
     subagentGuardEnabled: false,
     trustChild: false,
-    forge: { keepsLogin: false },
+    forge: {
+      keepsLogin: false,
+      ...(configDir === undefined ? {} : { configDir }),
+    },
     ready: Promise.resolve(),
     stopForgeBroker: (): void => {},
   } satisfies ChildPermissionPlan;

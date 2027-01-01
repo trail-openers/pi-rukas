@@ -4213,7 +4213,9 @@ it leaves neither token nor config root, and a **private** project answers 404 â
 and `glab auth login` cannot repair that, because the redirected config dir is
 not the one holding the login. The only additions to the env are `CI=1` and
 `GIT_TERMINAL_PROMPT=0`, which stop a non-interactive exec waiting on a prompt
-nobody can answer.
+nobody can answer. The create environment also removes the parent's broker pair,
+`PI_ENSEMBLE_FORGE_READ_SOCKET` and `PI_ENSEMBLE_FORGE_READ_SECRET`, because a
+driver exec has no helper child for that pair to authenticate.
 
 ### What to do
 

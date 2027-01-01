@@ -178,9 +178,8 @@ try {
     childConfig !== "" &&
       childConfig !== path.join(dir, "operator-config") &&
       rec.env.GLAB_CONFIG_DIR === childConfig &&
-      existsSync(childConfig) &&
-      readdirSync(childConfig).length === 0,
-    `(13) both forge config roots point at one fresh EMPTY dir, not the inherited one (${childConfig || "<unset>"})`,
+      !existsSync(childConfig),
+    `(13) both forge config roots named one fresh dir, not the inherited one, and settlement removed it (${childConfig || "<unset>"})`,
   );
   // No role is stamped for a child the switch lets go unstamped: with the
   // escape hatch off (and no inherited name to stand in for a stamp — the
@@ -222,14 +221,29 @@ try {
   // bound is supplied directly rather than through the loop's constant, so the
   // case measures its own seconds instead of the feature's five minutes.
   installStubPi({ hang: true, answer: "VERDICT: APPROVED" });
-  const killed = await spawnVerdictReaskChild({
+  clearRecorded();
+  const killedPromise = spawnVerdictReaskChild({
     transcriptPath: SESSION,
     role: "adversarial-developer",
     model: "reviewer-model-1",
     cwd: REVIEW_TREE,
-    boundMs: 300,
+    boundMs: 500,
     prompt: "reply with the verdict line",
   });
+  let liveConfig: string | undefined;
+  for (let i = 0; i < 50 && liveConfig === undefined; i++) {
+    liveConfig = readRecorded().env.GH_CONFIG_DIR;
+    if (liveConfig === undefined) await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert(
+    liveConfig !== undefined && existsSync(liveConfig) && readdirSync(liveConfig).length === 0,
+    `(14) the forge config dir exists and is empty while the child is in flight (${liveConfig ?? "<not recorded>"})`,
+  );
+  const killed = await killedPromise;
+  assert(
+    liveConfig === undefined || !existsSync(liveConfig),
+    `(14) settlement removes the in-flight forge config dir (${liveConfig ?? "<not recorded>"})`,
+  );
   assert(
     killed.ok === false && killed.reason === "timeout",
     `(14) a child killed by its own bound answers nothing even though its stream carried a verdict (${JSON.stringify(killed)})`,

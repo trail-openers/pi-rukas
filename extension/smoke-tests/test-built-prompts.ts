@@ -149,6 +149,17 @@ for (const manifestName of readdirSync(MANIFESTS).filter((name) => name.endsWith
     );
   }
 
+  if (role === "ops" || role === "explore") {
+    assert(
+      prompt.includes("$TMPDIR"),
+      `${role}: assembled prompt names the child's own $TMPDIR for scratch`,
+    );
+    assert(
+      !prompt.includes("/tmp/pi-rukas-ops") && !prompt.includes("/tmp/pi-rukas-explore"),
+      `${role}: assembled prompt contains no host-level ops/explore scratch path`,
+    );
+  }
+
   if (role === "code-review-specialist") {
     // #1992 — the approval evidence in the role prompt is the targeted checks,
     // not "all quality gates": a diff-scoped reviewer must not sit on the

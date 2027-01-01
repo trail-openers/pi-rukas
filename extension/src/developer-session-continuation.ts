@@ -42,7 +42,11 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { writeReaskPromptFile } from "./adversarial-verdict-reask-child.ts";
-import { forgeReadChildEnv } from "./child-forge-env.ts";
+import {
+  createChildForgeConfigDir,
+  forgeReadChildEnv,
+  keepsForgeLogin,
+} from "./child-forge-env.ts";
 import { childGuardsArgs, preflightChildGuards } from "./child-guards.ts";
 import { stampChildRole } from "./child-role-env.ts";
 import { continuationReplyText, lastAgentEndFinalTurn } from "./continuation-stream.ts";
@@ -301,7 +305,10 @@ async function runContinuationChild(
   childTmp: string,
   deps: { spawn?: typeof spawn },
 ): Promise<ContinuationOutcome> {
-  const childEnv = forgeReadChildEnv(process.env, args.role);
+  // The caller removes promptDir in its finally; keeping the config below that
+  // same tree gives the continuation the same settlement cleanup as its prompt.
+  const configDir = keepsForgeLogin(args.role) ? undefined : createChildForgeConfigDir(childTmp);
+  const childEnv = forgeReadChildEnv(process.env, args.role, undefined, configDir);
   childEnv.PI_ENSEMBLE_CHILD_TMP = childTmp;
   childEnv.PI_ENSEMBLE_REFUSAL_LOOP_TMP = refusalLoopTmpRoot();
 
