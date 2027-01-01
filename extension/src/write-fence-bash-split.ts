@@ -393,13 +393,16 @@ export function wrapperArgCount(name: string, args: Word[], chdir: Word[]): numb
       }
       break;
     }
-    if (name === "env" && (a === "-C" || a === "--chdir")) {
+    if (
+      (name === "env" && (a === "-C" || a === "--chdir")) ||
+      (name === "sudo" && (a === "-D" || a === "--chdir"))
+    ) {
       const dir = args[k + 1];
       if (dir) chdir.push(dir);
       k += 2;
       continue;
     }
-    if (name === "env" && a.startsWith("--chdir=")) {
+    if ((name === "env" || name === "sudo") && a.startsWith("--chdir=")) {
       chdir.push({ text: a.slice("--chdir=".length), dyn: args[k]?.dyn ?? false });
       k++;
       continue;

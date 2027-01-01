@@ -49,6 +49,7 @@ import { isParentInTrustMode, makeBrokerDeps } from "./permission-guard.ts";
 import { currentSessionRepoRoot } from "./session-repo-root.ts";
 import { trace } from "./trace.ts";
 import { strictOptIn, workCycleTrustEnabled } from "./work-cycle-trust.ts";
+import { recordDriverWorktreeCleanup } from "./worktree-deletion-audit.ts";
 
 /** The env a non-ops child carries for its forge reads. */
 export interface ChildForgePlan {
@@ -370,6 +371,7 @@ function describeError(err: unknown): string {
 /** Best-effort removal of one temp tree. A leftover dir is a temp leak, not a wrong answer. */
 function removeTree(dir: string): void {
   try {
+    recordDriverWorktreeCleanup({ command: "spawn-permission.ts", target: dir });
     rmSync(dir, { recursive: true, force: true });
   } catch (err) {
     trace(`spawn: could not remove ${dir}: ${describeError(err)}`);

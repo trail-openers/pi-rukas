@@ -48,6 +48,7 @@ import { withOperatorConfigGuard } from "./spawn-operator-config.ts";
 import { attachStdinErrorGuard } from "./stdin-guard.ts";
 import { trace } from "./trace.ts";
 import type { AdversarialVerdict, DispatchResult } from "./types.ts";
+import { cleanupDriverWorktree } from "./worktree-deletion-audit.ts";
 
 /** How a re-ask failed, for the trace line. The loop treats every one of these
  * the same way — today's infrastructure failure — but the reason is what an
@@ -260,7 +261,11 @@ export async function spawnVerdictReaskChild(args: {
       if (reap !== undefined) await reap().catch(() => undefined);
       if (promptDir !== undefined) {
         const fs = await import("node:fs/promises");
-        await fs.rm(promptDir, { recursive: true, force: true }).catch(() => undefined);
+        const dir = promptDir;
+        await cleanupDriverWorktree(
+          { command: "adversarial-verdict-reask-child.ts", target: dir },
+          () => fs.rm(dir, { recursive: true, force: true }).catch(() => undefined),
+        );
       }
     }
   });

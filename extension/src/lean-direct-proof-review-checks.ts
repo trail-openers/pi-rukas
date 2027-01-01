@@ -33,6 +33,7 @@ import { runnerCouldNotStart } from "./lean-direct-proof-runner.ts";
 import { redNotAnAssertion } from "./lean-direct-proof-verdict.ts";
 import { importEnv } from "./lean-import-env.ts";
 import { gitConfigEnv, gitResets, toolchainHomeEnv } from "./lean-project-env.ts";
+import { cleanupDriverWorktreeSync } from "./worktree-deletion-audit.ts";
 
 export const PROOF_SEVERITIES = ["CRITICAL", "HIGH", "MEDIUM", "LOW"] as const;
 export type ProofSeverity = (typeof PROOF_SEVERITIES)[number];
@@ -260,7 +261,15 @@ export function proofCheckEnv(): { env: NodeJS.ProcessEnv; dispose: () => void }
     GIT_CONFIG_GLOBAL: "/dev/null",
     ...gitConfigEnv([["protocol.allow", "never"], ...gitResets()]),
   });
-  return { env, dispose: () => rmSync(root, { recursive: true, force: true }) };
+  return {
+    env,
+    dispose: () => {
+      cleanupDriverWorktreeSync(
+        { command: "lean-direct-proof-review-checks.ts", target: root },
+        () => rmSync(root, { recursive: true, force: true }),
+      );
+    },
+  };
 }
 
 async function runOnce(

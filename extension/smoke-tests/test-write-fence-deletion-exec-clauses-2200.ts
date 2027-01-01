@@ -72,6 +72,9 @@ await withDeletionHost(HOST, async () => {
     [`find ${wt} -exec rm {} + -exec sudo rm -rf ${sharedTmp} \\;`, "a wrapped remover in the clause"],
     [`find ${wt} -execdir rm {} + -exec rm -rf ${sharedTmp} \\;`, "a chained clause behind `-execdir`"],
     [`find ${wt} -exec ls {} + | xargs rm -rf ${siblingTmp}`, "a printing clause feeds the pipe outward"],
+    [`find ${wt} -exec bash -c 'rm -rf ${sharedTmp}' \\;`, "a shell body hidden in -exec"],
+    [`find ${wt} -exec eval 'rm -rf ${sharedTmp}' \\;`, "an eval body hidden in -exec"],
+    [`find ${wt} -exec chroot ${sharedTmp} rm -rf payload \\;`, "a chroot relative target hidden in -exec"],
   ];
   for (const [command, why] of refusedRows) {
     assert(refused(command) !== undefined, `A9b refuse: ${why} — \`${command}\``);
@@ -85,6 +88,7 @@ await withDeletionHost(HOST, async () => {
     [`find ${wt} -exec rm -rf {} +`, "an `-exec rm` whose only operands are braces"],
     [`find ${wt} -exec ls {} + -exec rm -rf ${wt}/build \\;`, "a chained remover that stays in the worktree"],
     [`find ${wt} -exec rm {} \; -exec rm -rf ${wt}/build \;`, "the same with unquoted terminators"],
+    [`find ${wt} -exec bash -c 'rm -rf ${wt}/build' \\;`, "an owning lane's shell cleanup"],
   ];
   for (const [command, why] of allowedRows) {
     assert(refused(command) === undefined, `A9b allow: ${why} — \`${command}\``);

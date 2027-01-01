@@ -22,6 +22,7 @@ import { promisify } from "node:util";
 import type { PlanProvenance } from "../plan-provenance.ts";
 import type { PlanType } from "../plan-types.ts";
 import { processAlive } from "../process-liveness.ts";
+import { cleanupDriverWorktree } from "../worktree-deletion-audit.ts";
 
 const execFileP = promisify(execFile);
 
@@ -234,7 +235,11 @@ export async function lockSession(
       await fh.close();
       return async () => {
         const now = await fs.readFile(lock, "utf8").catch(() => "");
-        if (now === body) await fs.rm(lock, { force: true });
+        if (now === body) {
+          await cleanupDriverWorktree({ command: "headless/plan-session.ts", target: lock }, () =>
+            fs.rm(lock, { force: true }),
+          );
+        }
       };
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
@@ -251,10 +256,14 @@ export async function lockSession(
       if (moved !== raw) {
         // Put it back without overwriting a lock made since (link fails on an existing name).
         await fs.link(aside, lock).catch(() => undefined);
-        await fs.rm(aside, { force: true });
+        await cleanupDriverWorktree({ command: "headless/plan-session.ts", target: aside }, () =>
+          fs.rm(aside, { force: true }),
+        );
         return undefined;
       }
-      await fs.rm(aside, { force: true });
+      await cleanupDriverWorktree({ command: "headless/plan-session.ts", target: aside }, () =>
+        fs.rm(aside, { force: true }),
+      );
     }
   }
   return undefined;

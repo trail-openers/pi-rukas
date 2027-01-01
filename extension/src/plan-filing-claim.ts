@@ -31,6 +31,7 @@ import {
 import { type PlanProvenance, renderProvenance } from "./plan-provenance.ts";
 import type { PlanGap } from "./plan-types.ts";
 import { trace } from "./trace.ts";
+import { cleanupDriverWorktree } from "./worktree-deletion-audit.ts";
 
 /**
  * What a digest binds: the exact bytes a filing would send, PLUS the two things
@@ -218,7 +219,9 @@ async function restoreClaim(claim: string, file: string): Promise<void> {
       }
     }
   }
-  await fs.rm(claim, { force: true }).catch(() => undefined);
+  await cleanupDriverWorktree({ command: "plan-filing-claim.ts", target: claim }, () =>
+    fs.rm(claim, { force: true }).catch(() => undefined),
+  );
 }
 
 /**
@@ -280,7 +283,9 @@ export async function claimFileableDryRun(
         );
         return;
       }
-      await fs.rm(claim, { force: true }).catch(() => undefined);
+      await cleanupDriverWorktree({ command: "plan-filing-claim.ts", target: claim }, () =>
+        fs.rm(claim, { force: true }).catch(() => undefined),
+      );
     },
     release: () => restoreClaim(claim, file),
   };

@@ -12,6 +12,7 @@ import { adversarialChildBoundMs } from "../review-bounds.ts";
 import { spawnSpecialist } from "../spawn.ts";
 import type { DispatchResult } from "../types.ts";
 import { cycleChildOpts } from "../work-cycle-trust.ts";
+import { cleanupDriverWorktreeSync } from "../worktree-deletion-audit.ts";
 
 export interface ChildSeams {
   spawn?: typeof spawnSpecialist;
@@ -67,10 +68,15 @@ export async function dispatchChild(
           ...permission,
         });
       },
-      close: () => rmSync(childTmp, { recursive: true, force: true }),
+      close: () =>
+        cleanupDriverWorktreeSync({ command: "merge-check/child.ts", target: childTmp }, () =>
+          rmSync(childTmp, { recursive: true, force: true }),
+        ),
     };
   } catch (err) {
-    rmSync(childTmp, { recursive: true, force: true });
+    cleanupDriverWorktreeSync({ command: "merge-check/child.ts", target: childTmp }, () =>
+      rmSync(childTmp, { recursive: true, force: true }),
+    );
     throw err;
   }
 }

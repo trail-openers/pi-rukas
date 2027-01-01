@@ -56,6 +56,7 @@ import type { VisibilityFn } from "./public-hygiene-visibility.ts";
 import { isFullCommitSha } from "./review-head-sha.ts";
 import { trace } from "./trace.ts";
 import { forgePublishCheck } from "./work-driver-commit-hygiene.ts";
+import { cleanupDriverWorktreeSync } from "./worktree-deletion-audit.ts";
 export type { CiWatchOpts, CiWatchResult, Forge, ForgeExecFn } from "./forge-types.ts";
 export type { NormalizedReview } from "./forge-reviews.ts";
 import type {
@@ -240,7 +241,9 @@ export function createForge(det: ForgeDetection, opts: CreateForgeOpts = {}): Fo
       writeFileSync(file, body, "utf8");
       return await withFile(file);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      cleanupDriverWorktreeSync({ command: "forge.ts", target: dir }, () =>
+        rmSync(dir, { recursive: true, force: true }),
+      );
     }
   };
 

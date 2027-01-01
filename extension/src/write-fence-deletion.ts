@@ -52,12 +52,14 @@ import os from "node:os";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { trace, traceWarn } from "./trace.ts";
-import { deletePositions } from "./write-fence-deletion-positions.ts";
+import { hasWorktreeGitMarker, repoRootForWorktreeTarget } from "./worktree-deletion-audit.ts";
 import {
-  NOT_JUDGED_LOG_TOKEN,
-  OUTSIDE_REASON,
-  UNRESOLVED_REASON,
-} from "./write-fence-deletion-tokens.ts";
+  type DeletionHit,
+  type DeletionRoots,
+  judgeDeletionCommand,
+} from "./worktree-deletion-guard.ts";
+import type { ExecFn } from "./worktree.ts";
+import { NOT_JUDGED_LOG_TOKEN } from "./write-fence-deletion-tokens.ts";
 import { appendWriteFenceRefusal } from "./write-fence-log.ts";
 import { homeDir, isInside, safeResolve } from "./write-fence-path.ts";
 
@@ -68,45 +70,8 @@ export {
   OUTSIDE_REASON,
 } from "./write-fence-deletion-tokens.ts";
 
-/** What the hook may delete into, as the child's env named it. */
-export interface DeletionRoots {
-  /** The child's working directory: the base for a target the command left relative. */
-  cwd: string;
-  /** The worktree, scratch dir and per-child temp root, exactly as the env named them. */
-  labels: string[];
-  /** The same roots as realpaths; an unusable one is absent, never guessed at. */
-  allowed: string[];
-}
-
-/** A refused delete position: the log's `path` token, and the reason clause. */
-export interface DeletionHit {
-  token: string;
-  reason: string;
-}
-
-/** Resolve a target and judge it against the allowed roots; undefined when it lies inside one. */
-function judge(abs: string, roots: DeletionRoots, token: string): DeletionHit | undefined {
-  const real = safeResolve(abs);
-  if (real === undefined) return { token, reason: UNRESOLVED_REASON };
-  if (roots.allowed.some((allowed) => isInside(real, allowed))) return undefined;
-  return { token, reason: OUTSIDE_REASON };
-}
-
-/**
- * The first delete position this child may not take, or undefined when every one
- * lies inside its roots.
- */
-export function firstDeletionOutside(
-  command: string,
-  roots: DeletionRoots,
-): DeletionHit | undefined {
-  for (const hit of deletePositions(command, roots.cwd)) {
-    if (hit.reason !== "") return { token: hit.token, reason: hit.reason };
-    const judged = judge(hit.path ?? "", roots, hit.token);
-    if (judged !== undefined) return judged;
-  }
-  return undefined;
-}
+export { firstDeletionOutside } from "./worktree-deletion-guard.ts";
+export type { DeletionHit, DeletionRoots } from "./worktree-deletion-guard.ts";
 
 /** The per-child temp root the spawn layer names for one child (#2200), as
  * `writeRolePromptFile` creates it. Read as a NAME and not as a property, so the
@@ -389,7 +354,19 @@ export function deletionRootsFrom(
     // tree: a cwd that is the temp root, $HOME or / is no one's working directory.
     isUnscopedRole(env.PI_ENSEMBLE_ROLE) ? usableWorkingDirectory(cwd, env) : undefined,
   ].filter((r): r is { label: string; real: string } => r !== undefined);
-  return { cwd, labels: usable.map((r) => r.label), allowed: usable.map((r) => r.real) };
+  const envRepo = env.PI_ENSEMBLE_WRITE_REPO;
+  const repoRoot =
+    envRepo !== undefined && path.isAbsolute(envRepo) && hasWorktreeGitMarker(envRepo)
+      ? repoRootForWorktreeTarget(envRepo)
+      : hasWorktreeGitMarker(cwd)
+        ? repoRootForWorktreeTarget(cwd)
+        : undefined;
+  return {
+    cwd,
+    labels: usable.map((r) => r.label),
+    allowed: usable.map((r) => r.real),
+    repoRoot: repoRoot === undefined ? null : path.resolve(repoRoot),
+  };
 }
 
 /** The refusal the child sees: the rule, the allowed roots, and never the target. */
@@ -410,7 +387,13 @@ export function deletionRefusalText(roots: DeletionRoots, why: string): string {
  */
 export function registerDeletionGuard(
   pi: ExtensionAPI,
-  deps: { roots?: DeletionRoots; env?: NodeJS.ProcessEnv; cwd?: string } = {},
+  deps: {
+    roots?: DeletionRoots;
+    env?: NodeJS.ProcessEnv;
+    cwd?: string;
+    repoRoot?: string;
+    execFn?: ExecFn;
+  } = {},
 ): void {
   const env = deps.env ?? process.env;
   const roots = deps.roots ?? deletionRootsFrom(env, deps.cwd ?? process.cwd());
@@ -422,7 +405,12 @@ export function registerDeletionGuard(
     if (typeof command !== "string") return;
     let hit: DeletionHit | undefined;
     try {
-      hit = firstDeletionOutside(command, roots);
+      hit = await judgeDeletionCommand(command, roots, {
+        role,
+        repoRoot: deps.repoRoot ?? roots.repoRoot,
+        execFn: deps.execFn,
+        env,
+      });
     } catch (err) {
       // An internal fault is a refusal too: the call was not judged, so it does not run.
       const reason = `deletion guard could not judge this call: ${(err as Error).message}`;

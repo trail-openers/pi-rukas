@@ -77,6 +77,7 @@ import { type EmitSink, emitPersisted } from "./work-state-emit.ts";
 import type { InterruptReason, WorkStep } from "./workflow-state-events.ts";
 import { WORK_STATE_SCHEMA_VERSION, type WorkState } from "./workflow-state-schema.ts";
 import { appendEvent, initialState } from "./workflow-state-update.ts";
+import { cleanupDriverWorktree, cleanupDriverWorktreeSync } from "./worktree-deletion-audit.ts";
 
 export type {
   WorkStep,
@@ -191,7 +192,9 @@ async function writeSnapshot(file: string, state: WorkState, sink?: EmitSink): P
     await fs.writeFile(tmp, `${JSON.stringify(next, null, 2)}\n`, "utf8");
     await fs.rename(tmp, file);
   } catch (err) {
-    await fs.rm(tmp, { force: true }).catch(() => undefined);
+    await cleanupDriverWorktree({ command: "workflow-state.ts", target: tmp }, () =>
+      fs.rm(tmp, { force: true }).catch(() => undefined),
+    );
     throw err;
   }
   if (sink) emitPersisted(sink, next);
@@ -335,7 +338,9 @@ export function writeStateSync(repoRoot: string, state: WorkState): void {
   } catch (err) {
     // Best-effort: the original error is rethrown below, which is the one that matters.
     try {
-      rmSync(tmp, { force: true });
+      cleanupDriverWorktreeSync({ command: "workflow-state.ts", target: tmp }, () =>
+        rmSync(tmp, { force: true }),
+      );
     } catch {
       /* the tmp file is left behind; the caller already has the real error */
     }

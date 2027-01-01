@@ -123,7 +123,8 @@ const BRACE = /\{[^{}]*(,|\.\.)[^{}]*\}/;
 function resolveFrom(base: string, w: Word): string | undefined {
   if (w.dyn) return undefined;
   try {
-    return resolveLikeOs(path.isAbsolute(w.text) ? w.text : path.join(base, w.text));
+    const absolute = path.isAbsolute(w.text) ? w.text : `${base}${path.sep}${w.text}`;
+    return resolveLikeOs(absolute);
   } catch {
     return undefined;
   }

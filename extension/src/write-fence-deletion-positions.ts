@@ -37,16 +37,29 @@ import {
   stripPrefix,
   withoutPlaceholder,
 } from "./write-fence-bash-split.ts";
-import { writtenOperands } from "./write-fence-bash-writers.ts";
+import { embeddedBody, isEmbeddedCommand, writtenOperands } from "./write-fence-bash-writers.ts";
 import { type BashTarget, bashWriteTargets } from "./write-fence-bash.ts";
 import { findRemovals, removesMatches } from "./write-fence-deletion-find.ts";
-import { interpreterDeletions, isInterpreter } from "./write-fence-deletion-interpreter.ts";
+import {
+  type GitEnvironment,
+  gitDeletionWords,
+  gitEnvironment,
+} from "./write-fence-deletion-git.ts";
+import {
+  hasXargsArgFile,
+  hasXargsCommand,
+  hasXargsReplacement,
+  hasXargsSubstitution,
+  isGitDeletionCommand,
+  isOwnedDeletionCommand as owned,
+  unknownDeletionInput,
+} from "./write-fence-deletion-input.ts";
+import { interpreterDeletions } from "./write-fence-deletion-interpreter.ts";
 import {
   DELETION_LOG_TOKEN,
   DYNAMIC_TARGET_REASON,
   GIT_CLEAN_LOG_TOKEN,
   GLOB_TARGET_REASON,
-  MAGIC_PATHSPEC_REASON,
   NOT_JUDGED_LOG_TOKEN,
   UNREADABLE_REASON,
 } from "./write-fence-deletion-tokens.ts";
@@ -68,8 +81,12 @@ interface Command {
   name: string;
   args: Word[];
   dir: string;
+  /** The command's directory could not be resolved after an env -C selector. */
+  dirError?: string;
   /** Whether this command's output is handed to a remover whose victims are its matches. */
   pipedIntoRemover: boolean;
+  /** A non-find producer or xargs -a leaves targets outside the command line. */
+  unknownInput?: boolean;
   /** The words of the simple command before the wrappers were stripped, which is what
    * names the `xargs` in front of a remover (`xargs -I{} rm -rf {}` → `rm -rf {}`). */
   xargs: Word[];
@@ -78,7 +95,9 @@ interface Command {
 /** Resolve a deletion word the way the child's shell would, from `dir`. */
 function absolutise(text: string, dir: string): string {
   const expanded = expandHome(text);
-  return path.isAbsolute(expanded) ? expanded : path.resolve(dir, expanded);
+  // Keep `link/..` intact until safeResolve applies the OS's symlink-aware
+  // parent traversal; path.resolve here would erase that distinction.
+  return path.isAbsolute(expanded) ? expanded : `${dir}${path.sep}${expanded}`;
 }
 
 /**
@@ -131,12 +150,22 @@ function commands(command: string, cwd: string): { parsed: boolean; list: Comman
       // remover prints nothing and therefore hands over nothing.
       const producer = list[list.length - 1];
       const feeds = piped && producer?.name === "find" && removesMatches(cur, producer);
+      const unknownPipe =
+        piped &&
+        producer !== undefined &&
+        producer.name !== "find" &&
+        hasXargsCommand(cur) &&
+        (isGitDeletionCommand(cur) || removesMatches(cur, producer)) &&
+        (!hasXargsReplacement(cur) || hasXargsSubstitution(cur));
       if (feeds) producer.pipedIntoRemover = true;
+      const directory = commandDirectory(cur, dirs[index] ?? cwd);
       list.push({
         name,
         args: words.slice(1),
-        dir: dirs[index] ?? cwd,
+        dir: directory.dir,
+        ...(directory.error === undefined ? {} : { dirError: directory.error }),
         pipedIntoRemover: feeds,
+        unknownInput: unknownPipe || hasXargsArgFile(cur),
         xargs: cur,
       });
       if (name === "find") openFind = list[list.length - 1];
@@ -195,17 +224,73 @@ function continuesFindExpression(words: Word[]): boolean {
  * program the shell ends up running. That over-refusal is the price of a rule with no option
  * arithmetic in it.
  */
+function expandEnvSplit(words: Word[]): Word[] {
+  // `env -S` is one shell word until the env process splits it. Expand that
+  // value with the same lexer so a quoted git/remover command is not invisible.
+  if (commandName(words[0]?.text ?? "") !== "env") return words;
+  const expanded: Word[] = [];
+  let split = false;
+  for (let k = 0; k < words.length; k++) {
+    const word = words[k] as Word;
+    const attached = word.text.startsWith("--split-string=")
+      ? word.text.slice("--split-string=".length)
+      : undefined;
+    if (split || attached !== undefined) {
+      const parsed = lex(attached ?? word.text);
+      if (!parsed || parsed.toks.some((tok) => tok.kind !== "word")) {
+        return [{ text: "rm", dyn: false, refusal: UNREADABLE_REASON }];
+      }
+      expanded.push(
+        ...parsed.toks.flatMap((tok) =>
+          tok.kind === "word" ? [{ ...tok.word, dyn: tok.word.dyn || word.dyn }] : [],
+        ),
+      );
+      split = false;
+      continue;
+    }
+    expanded.push(word);
+    if (word.text === "-S" || word.text === "--split-string") split = true;
+  }
+  return expanded;
+}
+
 function judgedWords(words: Word[]): Word[] {
-  const first = words[0];
-  if (first === undefined || !isWrapper(commandName(first.text))) return stripPrefix(words).words;
-  for (let k = 1; k < words.length; k++) {
-    const word = words[k];
-    if (word !== undefined && owned(commandName(word.text))) return words.slice(k);
+  const expanded = expandEnvSplit(words);
+  const first = expanded[0];
+  if (first === undefined || !isWrapper(commandName(first.text)))
+    return stripPrefix(expanded).words;
+  for (let k = 1; k < expanded.length; k++) {
+    const word = expanded[k];
+    if (word !== undefined && owned(commandName(word.text))) return expanded.slice(k);
   }
   // A wrapper with nothing of this rule's behind it runs `make`, `ls`, `echo` or a project script, and
   // deletes nothing. `[]` rather than the strip's head: the wrapper's own options are not operands of
   // any command, and an owned name below the program the line execs is an argument, not a command.
   return [];
+}
+
+const EMBEDDED_BODY_REASON =
+  "it runs a command string built at run time, so its deletions cannot be judged";
+const CHROOT_REASON = "it runs through chroot, whose filesystem root cannot be judged";
+
+/** Apply directory selectors on a simple command before reading its operands. */
+function commandDirectory(raw: Word[], base: string): { dir: string; error?: string } {
+  const expanded = expandEnvSplit(raw);
+  const stripped = stripPrefix(expanded);
+  const first = stripped.words[0];
+  const firstIndex = first === undefined ? expanded.length : expanded.indexOf(first);
+  if (expanded.slice(0, firstIndex).some((word) => commandName(word.text) === "chroot"))
+    return { dir: base, error: CHROOT_REASON };
+  let dir = base;
+  for (const chdir of stripped.chdir) {
+    if (chdir.dyn || chdir.glob) return { dir, error: DYNAMIC_TARGET_REASON };
+    const expanded = expandHome(chdir.text);
+    const absolute = path.isAbsolute(expanded) ? expanded : `${dir}${path.sep}${expanded}`;
+    const resolved = safeResolve(absolute);
+    if (resolved === undefined) return { dir, error: UNREADABLE_REASON };
+    dir = resolved;
+  }
+  return { dir };
 }
 
 /**
@@ -239,7 +324,7 @@ function walkDirs(command: string, cwd: string, chdir: ReadonlySet<string>): str
  */
 function movedInto(t: BashTarget, chdir: ReadonlySet<string>): string | undefined {
   if (t.opaque !== undefined || !chdir.has(t.path)) return undefined;
-  const abs = path.isAbsolute(t.path) ? path.resolve(t.path) : path.resolve(t.cwd, t.path);
+  const abs = path.isAbsolute(t.path) ? t.path : `${t.cwd}${path.sep}${t.path}`;
   return safeResolve(abs) ?? abs;
 }
 
@@ -254,74 +339,6 @@ function chdirOperands(toks: Tok[]): Set<string> {
     for (const operand of operands(words.slice(1))) out.add(operand.text);
   }
   return out;
-}
-
-/**
- * The trees a forcing `git clean` would remove, or undefined when the command is not
- * one. A forcing clean (`-f`/`--force`, never `-n`) is judged by the tree it removes
- * in — the last `-C`/`--work-tree` it names, or the directory the command runs in —
- * which is what makes `git clean -fdx` under the shared temp root a deletion rather
- * than a git command (#2200 D1), AND by every PATH OPERAND after the verb: `git clean
- * -fdx <dir>` removes that pathspec's tree wherever it sits, and `git clean -fdx ..`
- * removes the parent of the directory it runs in. A clean with no operand is still
- * judged by its base (`base ?? "."`), which is the no-path case. A forcing clean carrying
- * a MAGIC PATHSPEC (`:/`, `:(top)…`) is refused, because git takes those pathspecs from the
- * repository top, so no directory this reader can name is the tree it removes.
- */
-function gitCleanTrees(args: Word[]): Word[] | undefined {
-  let base: Word | undefined;
-  let k = 0;
-  const take = (v: Word): void => {
-    base =
-      base === undefined || v.text.startsWith("/")
-        ? v
-        : { text: `${base.text}/${v.text}`, dyn: base.dyn || v.dyn };
-  };
-  while (k < args.length) {
-    const a = args[k] as Word;
-    if (a.text === "-C" || a.text === "--git-dir" || a.text === "--work-tree") {
-      const v = args[k + 1];
-      if (v !== undefined) take(v);
-      k += 2;
-      continue;
-    }
-    if (a.text.startsWith("-C") && a.text.length > 2) {
-      take({ text: a.text.slice(2), dyn: a.dyn });
-      k++;
-      continue;
-    }
-    if (a.text.startsWith("--git-dir=") || a.text.startsWith("--work-tree=")) {
-      take({ text: a.text.slice(a.text.indexOf("=") + 1), dyn: a.dyn });
-      k++;
-      continue;
-    }
-    if (a.text === "-c" || a.text === "--namespace") {
-      k += 2;
-      continue;
-    }
-    if (a.text.startsWith("-")) {
-      k++;
-      continue;
-    }
-    break;
-  }
-  if (args[k]?.text !== "clean") return undefined;
-  const rest = args.slice(k + 1);
-  const forcing =
-    rest.some((a) => a.text === "--force" || (/^-[^-]/.test(a.text) && a.text.includes("f"))) &&
-    !rest.some((a) => a.text === "-n" || a.text === "--dry-run");
-  if (!forcing) return undefined;
-  // A magic pathspec (`:/`, `:(top)…`, `:(literal)/abs`) is resolved by git from the top of the
-  // worktree, not from the directory the command runs in, so no reading of it here can name the
-  // tree it removes — the forcing case is refused on the operand rather than judged on a guess.
-  if (rest.some((a) => a.text.startsWith(":"))) {
-    return [{ text: ":", dyn: false, refusal: MAGIC_PATHSPEC_REASON }];
-  }
-  // git takes its tree selectors (`-C`/`--git-dir`/`--work-tree`) only before the verb: after
-  // `clean` they are top-level options git rejects, so only the operands are read here. Every
-  // non-option word after the verb is a pathspec git clean removes (`--` only ends the options,
-  // so it is skipped and what follows it read the same way).
-  return [...operands(rest), base ?? { text: ".", dyn: false }];
 }
 
 /**
@@ -341,6 +358,8 @@ const REMOVED_UNKNOWN_REASON =
   "it removes paths the command does not name (they arrive on standard input, or from a match), so the target cannot be judged. Name each path literally";
 
 function unnamedRemoval(cmd: Command): RawHit[] {
+  if (cmd.unknownInput === true && unknownDeletionInput(cmd))
+    return [{ token: DELETION_LOG_TOKEN, reason: REMOVED_UNKNOWN_REASON }];
   if (!isRemover(cmd.name)) return [];
   const named = withoutPlaceholder(removalOperands(cmd.args), cmd.xargs);
   if (named.length > 0) return [];
@@ -360,7 +379,11 @@ function unnamedRemoval(cmd: Command): RawHit[] {
  * is judged on both — the pipe still carries every match, so the literal cannot hide the
  * tree the `find` walks.
  */
-function deletedWords(cmd: Command): Word[] {
+function deletedWords(
+  cmd: Command,
+  env: GitEnvironment,
+  embedded: (body: Word, dir: string) => Word[],
+): Word[] {
   if (isRemover(cmd.name)) {
     const tabled = withoutPlaceholder(writtenOperands(cmd.name, cmd.args), cmd.xargs);
     // The table has no entry for `unlink` or `shred`; their operands are their targets.
@@ -370,17 +393,15 @@ function deletedWords(cmd: Command): Word[] {
     // then the `find`'s matches and the start paths it named are the evidence. Any other
     // remover that names nothing (`ls | xargs rm`, a bare `rm`) names no tree at all and
     // is left to `unnamedRemoval`, which refuses it rather than judging it on the cwd.
-    const fromFind = cmd.pipedIntoRemover ? findRemovals(cmd.args, true) : [];
+    const fromFind = cmd.pipedIntoRemover
+      ? findRemovals(cmd.args, true, { dir: cmd.dir, gitEnv: env, embedded })
+      : [];
     return [...named, ...fromFind];
   }
-  if (cmd.name === "find") return findRemovals(cmd.args, cmd.pipedIntoRemover);
-  if (cmd.name === "git") return gitCleanTrees(cmd.args) ?? [];
+  if (cmd.name === "find")
+    return findRemovals(cmd.args, cmd.pipedIntoRemover, { dir: cmd.dir, gitEnv: env, embedded });
+  if (cmd.name === "git") return gitDeletionWords(cmd.args, cmd.dir, env);
   return [];
-}
-
-/** Is this command one whose words this rule reads at all? */
-function owned(name: string): boolean {
-  return isRemover(name) || name === "find" || name === "git" || isInterpreter(name);
 }
 
 /** A word the rule refuses outright, or a path it can judge, resolved from `dir`. */
@@ -400,17 +421,48 @@ function hitFor(w: Word, dir: string, token: string): RawHit {
  * glob, a `$VAR` or a run-time body is refused without this module re-implementing
  * the pipe, the subshell or the `xargs` wrapper.
  */
-export function deletePositions(command: string, cwd: string): RawHit[] {
+export function deletePositions(
+  command: string,
+  cwd: string,
+  _env: NodeJS.ProcessEnv = process.env,
+): RawHit[] {
   const parsed = commands(command, cwd);
   if (!parsed.parsed) return [{ token: NOT_JUDGED_LOG_TOKEN, reason: UNREADABLE_REASON }];
   const hits: RawHit[] = [];
+  const gitEnv = gitEnvironment(command, _env);
+  const embeddedEnv = { ..._env };
+  if (gitEnv.error !== undefined) embeddedEnv.GIT_WORK_TREE = "";
+  else if (gitEnv.workTree !== undefined) embeddedEnv.GIT_WORK_TREE = gitEnv.workTree.text;
+  const embeddedWords = (body: Word, dir: string): Word[] =>
+    deletePositions(body.text, dir, embeddedEnv).map((hit) => {
+      if (hit.reason !== "") return { text: hit.reason, dyn: false, refusal: hit.reason };
+      if (hit.path !== undefined) return { text: hit.path, dyn: false };
+      return { text: "", dyn: false, refusal: UNREADABLE_REASON };
+    });
   const ownedCommands = parsed.list.filter((c) => owned(c.name));
   for (const cmd of ownedCommands) {
+    if (cmd.dirError !== undefined) {
+      hits.push({ token: DELETION_LOG_TOKEN, reason: cmd.dirError });
+      continue;
+    }
     hits.push(...unnamedRemoval(cmd));
-    for (const w of deletedWords(cmd)) hits.push(hitFor(w, cmd.dir, tokenFor(cmd.name)));
+    for (const w of deletedWords(cmd, gitEnv, embeddedWords))
+      hits.push(hitFor(w, cmd.dir, tokenFor(cmd.name)));
     const interp = interpreterDeletions(cmd.name, cmd.args, cmd.dir);
     if ("reason" in interp) hits.push({ token: DELETION_LOG_TOKEN, reason: interp.reason });
     else for (const d of interp) hits.push({ token: DELETION_LOG_TOKEN, reason: "", path: d.path });
+  }
+  for (const cmd of parsed.list) {
+    if (!isEmbeddedCommand(cmd.name)) continue;
+    const body = embeddedBody(cmd.name, cmd.args);
+    if (body === undefined) continue;
+    if (cmd.dirError !== undefined) {
+      hits.push({ token: DELETION_LOG_TOKEN, reason: cmd.dirError });
+    } else if (body.dyn) {
+      hits.push({ token: DELETION_LOG_TOKEN, reason: EMBEDDED_BODY_REASON });
+    } else {
+      hits.push(...deletePositions(body.text, cmd.dir, embeddedEnv));
+    }
   }
   for (const t of bashWriteTargets(command, cwd)) {
     if (t.opaque === undefined) continue;

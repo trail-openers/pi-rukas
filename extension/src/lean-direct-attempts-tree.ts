@@ -10,6 +10,7 @@ import { chmodSync, lstatSync, mkdirSync, realpathSync, rmSync, writeFileSync } 
 import path from "node:path";
 import { entryAt } from "./lean/build-capture.ts";
 import { type CaptureBudget, readOneDescriptor } from "./lean/specify-capture.ts";
+import { recordWorktreeDeletion } from "./worktree-deletion-audit.ts";
 
 /** One captured file. Only the executable bit is part of the commit contract. */
 export type SnapshotEntry = { bytes: Buffer; exec: boolean };
@@ -108,6 +109,12 @@ export function lay(
   for (const { to } of targets) parents(root, to, false);
   for (const { rel, to } of targets) {
     parents(root, to, true);
+    recordWorktreeDeletion({
+      role: "driver",
+      command: "lean-direct-attempts-tree.ts",
+      target: to,
+      verdict: "allowed",
+    });
     rmSync(to, { recursive: true, force: true });
     const one = snapshot.get(rel);
     if (one === null || one === undefined) continue;

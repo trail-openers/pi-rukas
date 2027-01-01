@@ -61,6 +61,7 @@ import { driverPublishCheck } from "./public-hygiene-driver.ts";
 import { remoteName } from "./review-ledger.ts";
 import { trace } from "./trace.ts";
 import { netRefProblem, runNetGit } from "./work-driver-net-git.ts";
+import { cleanupDriverWorktreeSync } from "./worktree-deletion-audit.ts";
 
 /**
  * The git-ref-safe character allowlist the marker's `branch=` value must
@@ -382,7 +383,9 @@ async function doPost(
           writeFileSync(file, b, "utf8");
           return await withFile(file);
         } finally {
-          rmSync(dir, { recursive: true, force: true });
+          cleanupDriverWorktreeSync({ command: "lens-review-residuals.ts", target: dir }, () =>
+            rmSync(dir, { recursive: true, force: true }),
+          );
         }
       },
       // The disclosure post is the ONE artefact the round-cap merge guard's

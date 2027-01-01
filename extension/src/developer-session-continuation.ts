@@ -63,6 +63,7 @@ import { attachStdinErrorGuard } from "./stdin-guard.ts";
 import { trace, traceWarn } from "./trace.ts";
 import type { DispatchUsage } from "./types.ts";
 import { workCycleTrustEnabled } from "./work-cycle-trust.ts";
+import { cleanupDriverWorktree } from "./worktree-deletion-audit.ts";
 import type { WriteFence } from "./write-fence-contract.ts";
 
 /** The trace tag for every line this module writes — an operator reading a log decides from it
@@ -281,7 +282,11 @@ export async function spawnDeveloperContinuationChild(
     } finally {
       if (promptDir !== undefined) {
         const fs = await import("node:fs/promises");
-        await fs.rm(promptDir, { recursive: true, force: true }).catch(() => undefined);
+        const dir = promptDir;
+        await cleanupDriverWorktree(
+          { command: "developer-session-continuation.ts", target: dir },
+          () => fs.rm(dir, { recursive: true, force: true }).catch(() => undefined),
+        );
       }
     }
   });

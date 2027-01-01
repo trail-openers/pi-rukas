@@ -60,6 +60,13 @@ const interpreterRefused: Array<[string, string]> = [
   [`python3 -c 'import os; os.remove("${foreignRun}/payload")'`, "`python3 -c` with `os.remove`"],
   [`perl -e 'unlink "${foreignRun}/payload"'`, "`perl -e` with `unlink`"],
   [`ruby -e 'FileUtils.rm_rf("${foreignRun}")'`, "`ruby -e` with `rm_rf`"],
+  [`bash -c 'rm -rf "${foreignRun}"'`, "`bash -c` with a literal remover"],
+  [`sh -c 'rm -rf "${foreignRun}"'`, "`sh -c` with a literal remover"],
+  [`eval 'rm -rf "${foreignRun}"'`, "`eval` with a literal remover"],
+  [`env -C ${foreignRun} rm -rf payload`, "`env -C` before a relative remover"],
+  [`env --chdir=${foreignRun} rm -rf payload`, "`env --chdir` before a relative remover"],
+  [`GIT_WORK_TREE=${foreignRun} bash -c 'git clean -ffdx'`, "a selector inherited by a shell body"],
+  [`env GIT_WORK_TREE=${foreignRun} bash -c 'git clean -ffdx'`, "env passes a selector to a shell body"],
 ];
 for (const [command, why] of interpreterRefused) {
   assert(refused(command) !== undefined, `A3 refuse: ${why}`);
@@ -80,6 +87,10 @@ assert(
 assert(
   refused("bun -e $BODY") !== undefined,
   "A3 refuse: an interpreter body word that is dynamic",
+);
+assert(
+  refused('bash -c "$BODY"') !== undefined,
+  "A3 refuse: a shell body built at run time",
 );
 // A body that deletes but whose only quoted literals are MODULE SPECIFIERS names no
 // path either: `"fs"`, `"fs/promises"`, `"node:fs"` are imports, not targets, so the
@@ -114,6 +125,7 @@ const interpreterAllows: Array<[string, string]> = [
   [`node -e 'const rm = 1; console.log(rm)'`, "a variable named rm"],
   [`ruby -e 'puts "unlink"'`, "a ruby body that prints the word unlink"],
   [`node -e 'console.log("# rm -rf everything")'`, "a message that reads like a delete"],
+  [`bash -c 'rm -rf "${wt}/build"'`, "an owning lane's shell cleanup"],
 ];
 for (const [command, why] of interpreterAllows) {
   assert(refused(command) === undefined, `A3 allow: ${why} — \`${command}\``);

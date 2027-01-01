@@ -68,6 +68,7 @@ import {
   selfIdentity,
 } from "./process-liveness.ts";
 import { trace, traceWarn } from "./trace.ts";
+import { cleanupDriverWorktreeSync } from "./worktree-deletion-audit.ts";
 
 /** Host-wide concurrent children. Default 64, the per-process default. */
 export function hostSpawnCap(): number {
@@ -241,7 +242,9 @@ function link(dir: string, file: string): boolean {
     if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
     return false;
   } finally {
-    fs.rmSync(tmp, { force: true });
+    cleanupDriverWorktreeSync({ command: "host-spawn-slots.ts", target: tmp }, () =>
+      fs.rmSync(tmp, { force: true }),
+    );
   }
 }
 

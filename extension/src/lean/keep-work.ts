@@ -6,6 +6,7 @@
  * the start belongs to a visit that never answered: its work is continued. Without one the step starts fresh,
  * whatever a finished run left on the tree. A companion mark bounds stash recovery to this visit.
  */
+import { recordWorktreeDeletion } from "../worktree-deletion-audit.ts";
 import type { ExecFn } from "../worktree.ts";
 import { changedSet, fields } from "./build-git.ts";
 import { NO_HOOKS, SpecifyResetError, gitQuiet } from "./specify-reset.ts";
@@ -265,6 +266,12 @@ export async function restoreWork(
   const run = (argv: string[]) => requiredRead(exec, wt, argv, ref);
   let tree = ref;
   if (preserveCurrent) tree = (await overlayCurrent(exec, wt, base, ref, run)) ?? ref;
+  recordWorktreeDeletion({
+    role: "driver",
+    command: "lean/keep-work.ts",
+    target: wt,
+    verdict: "allowed",
+  });
   for (const argv of [
     ["checkout", "-q", "-f", "-B", branch, base],
     ["clean", "-fdq"],

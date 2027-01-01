@@ -31,6 +31,7 @@ import type { ConfirmationLapse } from "./review-findings-store-types.ts";
 import { acquireLedgerLock } from "./review-ledger-lock.ts";
 import type { FindingsLocation } from "./review-state-path.ts";
 import { trace } from "./trace.ts";
+import { cleanupDriverWorktreeSync } from "./worktree-deletion-audit.ts";
 
 export interface FindingRun {
   cwd: string;
@@ -147,7 +148,9 @@ export function defaultWriteRows(file: string, rows: StoredFinding[]): void {
     writeFileSync(tmp, JSON.stringify({ rows: capPerBranch(rows) }, null, 2), "utf8");
     renameSync(tmp, file);
   } catch (err) {
-    rmSync(tmp, { force: true });
+    cleanupDriverWorktreeSync({ command: "review-findings-store-write.ts", target: tmp }, () =>
+      rmSync(tmp, { force: true }),
+    );
     throw err;
   }
 }

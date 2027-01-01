@@ -27,6 +27,7 @@ import {
   stderrOf,
 } from "./plan-base-probe.ts";
 import { trace } from "./trace.ts";
+import { recordWorktreeDeletion } from "./worktree-deletion-audit.ts";
 
 export {
   branchNameNotUsable,
@@ -119,6 +120,19 @@ async function sweepStaleBases(repoRoot: string, baseRoot: string, keep: string)
 
 /** Remove one base worktree and its directory. Best-effort: never throws. */
 async function removeBaseTree(repoRoot: string, dir: string): Promise<void> {
+  try {
+    recordWorktreeDeletion({
+      repoRoot,
+      role: "driver",
+      command: "plan-base-tree.ts",
+      target: dir,
+      verdict: "allowed",
+    });
+  } catch {
+    // Best-effort teardown: leave the tree rather than throwing or deleting
+    // without its attribution record.
+    return;
+  }
   await git(repoRoot, ["worktree", "remove", "--force", dir], 60_000).catch(() => undefined);
   await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined);
   await git(repoRoot, ["worktree", "prune"], 10_000).catch(() => undefined);

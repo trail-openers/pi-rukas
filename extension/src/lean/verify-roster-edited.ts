@@ -12,6 +12,7 @@ import { chmodSync, lstatSync, readFileSync, rmSync, utimesSync } from "node:fs"
 import path from "node:path";
 import { projectCommandEnv } from "../lean-project-env.ts";
 import { verifyHostEnv } from "../work-driver-verify-cmd.ts";
+import { recordWorktreeDeletion } from "../worktree-deletion-audit.ts";
 import { runTestFile } from "./specify-proof.ts";
 import { NO_HOOKS, writeCaptured } from "./specify-reset.ts";
 import type { VerifyExec } from "./verify-types.ts";
@@ -218,8 +219,16 @@ export async function runEditedBaseVersions(opts: {
       // version to every later tier. A failed put-back is left for the step's clean-tree re-check,
       // which reads base bytes in a tracked file as a dirty tree and hands back.
       try {
-        if (head === undefined) rmSync(path.join(wt, rel), { force: true });
-        else {
+        if (head === undefined) {
+          recordWorktreeDeletion({
+            repoRoot,
+            role: "driver",
+            command: "lean/verify-roster-edited.ts",
+            target: path.join(wt, rel),
+            verdict: "allowed",
+          });
+          rmSync(path.join(wt, rel), { force: true });
+        } else {
           writeCaptured(wt, new Map([[rel, head.bytes]]));
           chmodSync(path.join(wt, rel), head.mode);
           utimesSync(path.join(wt, rel), head.atime, head.mtime);

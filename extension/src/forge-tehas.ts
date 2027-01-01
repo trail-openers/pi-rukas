@@ -56,6 +56,7 @@ import type {
 import type { CreateForgeOpts } from "./forge.ts";
 import { isFullCommitSha } from "./review-head-sha.ts";
 import { forgePublishCheck } from "./work-driver-commit-hygiene.ts";
+import { cleanupDriverWorktreeSync } from "./worktree-deletion-audit.ts";
 
 /** Poll cadence and cap for `ciWatch` — the same contract as `forge-ci.ts`. */
 const DEFAULT_POLL_MS = 30_000;
@@ -157,7 +158,9 @@ export function createTehasForge(det: ForgeDetection, opts: CreateForgeOpts = {}
       writeFileSync(file, body, "utf8");
       return await withFile(file);
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      cleanupDriverWorktreeSync({ command: "forge-tehas.ts", target: dir }, () =>
+        rmSync(dir, { recursive: true, force: true }),
+      );
     }
   };
 

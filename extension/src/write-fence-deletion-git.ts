@@ -1,0 +1,252 @@
+/** Git deletion operands for the child deletion reader. */
+
+import path from "node:path";
+import { type Tok, type Word, lex } from "./write-fence-bash-lex.ts";
+import { operands } from "./write-fence-bash-split.ts";
+import { MAGIC_PATHSPEC_REASON } from "./write-fence-deletion-tokens.ts";
+import { expandHome, safeResolve } from "./write-fence-path.ts";
+
+const GIT_WORK_TREE_REASON =
+  "its git options do not name a removable tree the rule can judge. Name the path literally";
+const GIT_REMOVE_TARGET_REASON =
+  "it removes worktree paths the command does not name, so the target cannot be judged. Name each path literally";
+
+function refusal(reason: string): Word {
+  return { text: reason, refusal: reason, dyn: false };
+}
+
+function absolute(word: Word, base: string): Word {
+  const expanded = expandHome(word.text);
+  return {
+    ...word,
+    text: path.isAbsolute(expanded) ? expanded : `${base}${path.sep}${expanded}`,
+  };
+}
+
+interface Invocation {
+  verb: string;
+  rest: Word[];
+  dir: string;
+  workTree?: string;
+  error?: Word;
+}
+
+function selectorDirectory(base: string, word: Word): string | undefined {
+  if (word.dyn || word.glob) return undefined;
+  const expanded = expandHome(word.text);
+  const absolute = path.isAbsolute(expanded) ? expanded : `${base}${path.sep}${expanded}`;
+  return safeResolve(absolute);
+}
+
+export interface GitEnvironment {
+  workTree?: Word;
+  error?: Word;
+}
+
+/** Collect command-written GIT_WORK_TREE values, including export and env -S forms. */
+export function gitEnvironment(command: string, inherited: NodeJS.ProcessEnv = {}): GitEnvironment {
+  let workTree: Word | undefined =
+    inherited.GIT_WORK_TREE === undefined
+      ? undefined
+      : { text: inherited.GIT_WORK_TREE, dyn: false, glob: false };
+  let error: Word | undefined =
+    inherited.GIT_WORK_TREE === "" ? refusal(GIT_WORK_TREE_REASON) : undefined;
+  let dynamicSelector = false;
+  const visit = (toks: readonly Tok[], nested = false): void => {
+    for (const tok of toks) {
+      if (tok.kind !== "word") continue;
+      const word = tok.word;
+      if (word.text === "GIT_WORK_TREE") dynamicSelector = true;
+      if (!nested && /\s/.test(word.text)) {
+        const split = lex(word.text);
+        if (split && split.toks.length > 1) {
+          visit(split.toks, true);
+          continue;
+        }
+      }
+      const match = /^(GIT_WORK_TREE)=(.*)$/.exec(word.text);
+      if (match !== null) {
+        const value = match[2] ?? "";
+        if (word.dyn || word.glob || value.includes("$") || value.includes("`"))
+          error = refusal(GIT_WORK_TREE_REASON);
+        else
+          workTree = {
+            text: value,
+            dyn: word.dyn,
+            glob: word.glob,
+          };
+      }
+    }
+  };
+  const visitSub = (sub: string, depth = 0): void => {
+    if (depth > 8) return;
+    const nested = lex(sub);
+    if (!nested) return;
+    visit(nested.toks, true);
+    for (const inner of nested.subs) visitSub(inner, depth + 1);
+  };
+  const parsed = lex(command);
+  if (parsed) {
+    visit(parsed.toks);
+    for (const sub of parsed.subs) visitSub(sub);
+  }
+  if (dynamicSelector && error === undefined) error = refusal(GIT_WORK_TREE_REASON);
+  return {
+    ...(workTree === undefined ? {} : { workTree }),
+    ...(error === undefined ? {} : { error }),
+  };
+}
+
+/** Split git's global options from its verb, retaining the directory git runs in. */
+function invocation(args: readonly Word[], dir: string, environment: GitEnvironment): Invocation {
+  let current = dir;
+  let workTree: string | undefined;
+  const environmentWorkTree = environment.workTree;
+  const result = (verb: string, rest: Word[]): Invocation => {
+    let selected = workTree;
+    if (selected === undefined && environmentWorkTree !== undefined) {
+      const resolved = selectorDirectory(current, environmentWorkTree);
+      if (resolved === undefined)
+        return { verb: "", rest: [], dir: current, error: refusal(GIT_WORK_TREE_REASON) };
+      selected = resolved;
+    }
+    return {
+      verb,
+      rest,
+      dir: current,
+      ...(selected === undefined ? {} : { workTree: selected }),
+    };
+  };
+  let index = 0;
+  while (index < args.length) {
+    const word = args[index] as Word;
+    const text = word.text;
+    if (text === "-C" || text === "--git-dir" || text === "--work-tree") {
+      const value = args[index + 1];
+      if (value === undefined || value.dyn || value.glob)
+        return {
+          verb: "",
+          rest: [],
+          dir: current,
+          error: refusal(GIT_WORK_TREE_REASON),
+        };
+      const resolved = selectorDirectory(current, value);
+      if (resolved === undefined)
+        return {
+          verb: "",
+          rest: [],
+          dir: current,
+          error: refusal(GIT_WORK_TREE_REASON),
+        };
+      if (text === "-C") current = resolved;
+      else if (text === "--work-tree") workTree = resolved;
+      index += 2;
+      continue;
+    }
+    if (text.startsWith("-C") && text.length > 2) {
+      if (word.dyn || word.glob)
+        return {
+          verb: "",
+          rest: [],
+          dir: current,
+          error: refusal(GIT_WORK_TREE_REASON),
+        };
+      const resolved = selectorDirectory(current, { ...word, text: text.slice(2) });
+      if (resolved === undefined)
+        return {
+          verb: "",
+          rest: [],
+          dir: current,
+          error: refusal(GIT_WORK_TREE_REASON),
+        };
+      current = resolved;
+      index++;
+      continue;
+    }
+    if (text.startsWith("--git-dir=") || text.startsWith("--work-tree=")) {
+      if (word.dyn || word.glob)
+        return {
+          verb: "",
+          rest: [],
+          dir: current,
+          error: refusal(GIT_WORK_TREE_REASON),
+        };
+      const value = text.slice(text.indexOf("=") + 1);
+      if (text.startsWith("--work-tree=")) {
+        const resolved = selectorDirectory(current, { ...word, text: value });
+        if (resolved === undefined)
+          return {
+            verb: "",
+            rest: [],
+            dir: current,
+            error: refusal(GIT_WORK_TREE_REASON),
+          };
+        workTree = resolved;
+      }
+      index++;
+      continue;
+    }
+    if (text === "-c" || text === "--namespace") {
+      if (args[index + 1] === undefined)
+        return {
+          verb: "",
+          rest: [],
+          dir: current,
+          error: refusal(GIT_WORK_TREE_REASON),
+        };
+      index += 2;
+      continue;
+    }
+    if (text === "--no-pager" || text === "--paginate" || text === "--no-optional-locks") {
+      index++;
+      continue;
+    }
+    if (text.startsWith("-"))
+      return {
+        verb: "",
+        rest: [],
+        dir: current,
+        error: refusal(GIT_WORK_TREE_REASON),
+      };
+    return result(text, args.slice(index + 1));
+  }
+  return result("", []);
+}
+
+/** The trees a forcing `git clean` removes, as absolute lexical paths. */
+function cleanTrees(inv: Invocation): Word[] {
+  const rest = inv.rest;
+  const forcing =
+    rest.some(
+      (word) => word.text === "--force" || (/^-[^-]/.test(word.text) && word.text.includes("f")),
+    ) && !rest.some((word) => word.text === "-n" || word.text === "--dry-run");
+  if (!forcing) return [];
+  if (rest.some((word) => word.text.startsWith(":"))) return [refusal(MAGIC_PATHSPEC_REASON)];
+  const base = inv.workTree ?? inv.dir;
+  const paths = operands(rest);
+  return [absolute({ text: ".", dyn: false }, base), ...paths.map((word) => absolute(word, base))];
+}
+
+/** The paths `git worktree remove` names, as absolute lexical paths. */
+function worktreeRemovals(inv: Invocation): Word[] {
+  if (inv.verb !== "worktree" || inv.rest[0]?.text !== "remove") return [];
+  const args = inv.rest.slice(1);
+  if (args.some((word) => word.text === "-n" || word.text === "--dry-run")) return [];
+  const paths = operands(args);
+  if (paths.length === 0) return [refusal(GIT_REMOVE_TARGET_REASON)];
+  const base = inv.workTree ?? inv.dir;
+  return paths.map((word) => absolute(word, base));
+}
+
+/** Every deletion position named by one git simple command. */
+export function gitDeletionWords(
+  args: readonly Word[],
+  dir: string,
+  environment?: GitEnvironment,
+): Word[] {
+  if (environment?.error !== undefined) return [environment.error];
+  const inv = invocation(args, dir, environment ?? { workTree: undefined });
+  if (inv.error !== undefined) return [inv.error];
+  if (inv.verb === "clean") return cleanTrees(inv);
+  return worktreeRemovals(inv);
+}

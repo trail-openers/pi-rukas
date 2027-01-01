@@ -73,6 +73,7 @@ import { trace } from "./trace.ts";
 import { LOCAL_TSC_CMD } from "./work-driver-cap-checkpoint-typecheck.ts";
 import type { DriverExecFn } from "./work-driver-context.ts";
 import { verifyChildEnv } from "./work-driver-verify-cmd.ts";
+import { cleanupDriverWorktree, recordDriverWorktreeCleanup } from "./worktree-deletion-audit.ts";
 
 /**
  * Marker on the failure string the cap router keys on. A canary failure is
@@ -209,6 +210,10 @@ function canaryDirOnce(): Promise<string> {
           canaryDirCleanupArmed = true;
           process.once("exit", () => {
             try {
+              recordDriverWorktreeCleanup({
+                command: "work-driver-toolchain-canary.ts",
+                target: dir,
+              });
               fsSync.rmSync(dir, { recursive: true, force: true });
             } catch {
               // A temp dir that will not go away is not a reason to fail a run.
@@ -319,7 +324,9 @@ async function probe(
       why: `it exited non-zero without the expected ${CANARY_DIAGNOSTIC} diagnostic, which is a crash or an environment fault rather than a judgement (${first.slice(0, 160)})`,
     };
   } finally {
-    await fs.rm(file, { force: true }).catch(() => undefined);
+    await cleanupDriverWorktree({ command: "work-driver-toolchain-canary.ts", target: file }, () =>
+      fs.rm(file, { force: true }).catch(() => undefined),
+    );
   }
 }
 

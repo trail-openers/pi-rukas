@@ -15,6 +15,7 @@ import {
 import { importEnv } from "../lean-import-env.ts";
 import { NO_HOOKS } from "../lean/submodule-reads.ts";
 import { fenceText } from "../lean/text-fence.ts";
+import { cleanupDriverWorktreeSync } from "../worktree-deletion-audit.ts";
 import { type ChildSeams, type ChildSession, dispatchChild } from "./child.ts";
 import { proofDeps as deps, layable, trustSetup } from "./deps.ts";
 import { saveEvidence } from "./evidence.ts";
@@ -284,7 +285,9 @@ async function treeProblem(source: string, cwd: string, at: string): Promise<str
       : "the script edits tracked files";
   } finally {
     clean.dispose();
-    rmSync(own, { recursive: true, force: true });
+    cleanupDriverWorktreeSync({ command: "merge-check/run.ts", target: own }, () =>
+      rmSync(own, { recursive: true, force: true }),
+    );
   }
 }
 

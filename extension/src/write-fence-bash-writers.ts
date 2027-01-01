@@ -19,6 +19,11 @@ const DOT: Word = { text: ".", dyn: false };
 /** Shells whose `-c` argument is a command string the shell then runs as its own. */
 const SHELLS = new Set(["sh", "bash", "zsh", "dash"]);
 
+/** Whether this command runs a command string of its own rather than only naming files. */
+export function isEmbeddedCommand(name: string): boolean {
+  return name === "eval" || SHELLS.has(name);
+}
+
 /**
  * The command text a command runs as a body of its own: `eval`'s words, joined as
  * the shell joins them, or a shell's `-c` argument. Undefined when it runs none.

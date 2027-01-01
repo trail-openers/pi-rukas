@@ -13,6 +13,7 @@ import { LeanLockError } from "./lean/lock.ts";
 import { specifyBranch, specifyWorktreePath, worktreeExists } from "./lean/specify-tree.ts";
 import type { LeanRun } from "./lean/state.ts";
 import { NO_HOOKS } from "./lean/submodule-reads.ts";
+import { recordWorktreeDeletion } from "./worktree-deletion-audit.ts";
 import { inspectWorktreeForLoss } from "./worktree-loss.ts";
 
 /** A start refused before any step ran: the verb answers it as it answers a held lock (exit 40). */
@@ -61,5 +62,12 @@ async function clearRefusedTree(repoRoot: string, run: LeanRun): Promise<void> {
   if (on !== branch && on !== "HEAD") refuse(tree, `is on ${on === "" ? "no readable head" : on}`);
   await unpushed(head, tree);
   // `--force` is for the dependency links and build output the inspection exempts; a locked tree still refuses.
+  recordWorktreeDeletion({
+    repoRoot,
+    role: "driver",
+    command: "lean-refused-tree.ts",
+    target: wt,
+    verdict: "allowed",
+  });
   await git("worktree", "remove", "--force", wt).catch(() => refuse(tree, "could not be removed"));
 }

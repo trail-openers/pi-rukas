@@ -35,6 +35,7 @@ import {
 import { redactSecrets } from "./secret-patterns.ts";
 import { killProcessTree } from "./spawn-kill.ts";
 import { traceWarn } from "./trace.ts";
+import { recordDriverWorktreeCleanup } from "./worktree-deletion-audit.ts";
 
 // Child temp env deliberately redirects TMPDIR to the per-spawn directory. The
 // fallback must use one parent/child-shared root, not that redirected value.
@@ -327,6 +328,10 @@ export function createRefusalLoopMonitor(deps: {
       timer = undefined;
       if (deps.cleanupLogPath !== undefined) {
         try {
+          recordDriverWorktreeCleanup({
+            command: "refusal-loop-log.ts",
+            target: deps.cleanupLogPath,
+          });
           rmSync(deps.cleanupLogPath, { force: true });
         } catch {
           // Cleanup is best-effort and must not change the dispatch outcome.

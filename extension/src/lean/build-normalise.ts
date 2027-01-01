@@ -32,6 +32,7 @@ import { chmodSync, rmSync } from "node:fs";
 import path from "node:path";
 import { execWithSignal } from "../exec-cancel.ts";
 import { provisionWorktree } from "../lean-project-provision.ts";
+import { recordWorktreeDeletion } from "../worktree-deletion-audit.ts";
 import { entryAt } from "./build-capture.ts";
 import { BuildInfraError } from "./build-errors.ts";
 import {
@@ -222,6 +223,13 @@ export async function normaliseBuild(opts: {
       continue;
     }
     try {
+      recordWorktreeDeletion({
+        repoRoot,
+        role: "driver",
+        command: "lean/build-normalise.ts",
+        target: path.join(wt, rel),
+        verdict: "allowed",
+      });
       rmSync(path.join(wt, rel), { force: true });
     } catch (err) {
       throw new BuildInfraError(

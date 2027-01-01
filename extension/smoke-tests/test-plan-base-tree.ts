@@ -298,6 +298,18 @@ try {
   assert(await exists(recent), "a recent base tree from another run is left in place");
   assert(await exists(sweepRun.readRoot), "the sweeping run keeps its own base tree");
   await git(clone, ["worktree", "remove", "--force", recent]);
+
+  await fs.rm(path.join(clone, ".pi"), { recursive: true, force: true });
+  await fs.writeFile(path.join(clone, ".pi"), "not a directory");
+  const auditBlockedBase = await openPlanBase(clone);
+  held.push(auditBlockedBase);
+  let auditReleaseThrew = false;
+  try {
+    await auditBlockedBase.release();
+  } catch {
+    auditReleaseThrew = true;
+  }
+  assert(!auditReleaseThrew && (await exists(auditBlockedBase.readRoot)), "plan teardown stays best-effort on attribution failure");
 } finally {
   for (const b of held) await b.release();
   setPlanGitStateFn(null);

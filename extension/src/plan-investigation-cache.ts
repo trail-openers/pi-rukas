@@ -53,6 +53,7 @@ import { assemblePriorContext } from "./plan-prior-context-assembly.ts";
 import type { PlanProvenance } from "./plan-provenance.ts";
 import type { PlanGap, PlanType } from "./plan-types.ts";
 import { trace } from "./trace.ts";
+import { cleanupDriverWorktree } from "./worktree-deletion-audit.ts";
 
 const execFileP = promisify(execFile);
 
@@ -416,7 +417,10 @@ export async function readInvestigationCache(
  * reusable (and, after a filing, guarded by the filed-marker).
  */
 export async function dropInvestigationCache(cacheDir: string, inputs: CacheInputs): Promise<void> {
-  await fs.rm(entryFile(cacheDir, inputs), { force: true }).catch(() => undefined);
+  const file = entryFile(cacheDir, inputs);
+  await cleanupDriverWorktree({ command: "plan-investigation-cache.ts", target: file }, () =>
+    fs.rm(file, { force: true }).catch(() => undefined),
+  );
 }
 
 /**
@@ -455,7 +459,9 @@ export async function writeInvestigationCache(
     await fs.writeFile(tmp, JSON.stringify(entry));
     await fs.rename(tmp, file);
   } catch (err) {
-    await fs.rm(tmp, { force: true }).catch(() => undefined);
+    await cleanupDriverWorktree({ command: "plan-investigation-cache.ts", target: tmp }, () =>
+      fs.rm(tmp, { force: true }).catch(() => undefined),
+    );
     trace(
       `plan-investigation-cache: write failed — dry run not cached (${(err as Error).message})`,
     );
@@ -475,6 +481,10 @@ async function sweepStale(cacheDir: string, now: number): Promise<void> {
     const limit = name.endsWith(".json") ? ttl : RECENT_FILING_WINDOW_MS;
     const p = path.join(cacheDir, name);
     const st = await fs.stat(p).catch(() => undefined);
-    if (st && now - st.mtimeMs > limit) await fs.rm(p, { force: true }).catch(() => undefined);
+    if (st && now - st.mtimeMs > limit) {
+      await cleanupDriverWorktree({ command: "plan-investigation-cache.ts", target: p }, () =>
+        fs.rm(p, { force: true }).catch(() => undefined),
+      );
+    }
   }
 }

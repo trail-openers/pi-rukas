@@ -22,6 +22,7 @@
  * (a `sudo`-prefixed remover fell out of `owned()` entirely).
  */
 
+import { symlinkSync, writeFileSync } from "node:fs";
 import {
   CHILD_TMP_ENV,
   deletionRootsFrom,
@@ -68,6 +69,8 @@ const FENCED_ENV = {
   [CHILD_TMP_ENV]: childTmp,
 };
 const fenced = deletionRootsFrom(FENCED_ENV, wt);
+symlinkSync(sharedTmp, `${wt}/follow-link`, "dir");
+writeFileSync(`${sharedTmp}/xargs-list`, `${sharedTmp}/other-session-run/payload\n`);
 
 /** The refusal reason the rule gives this command, or undefined when it runs. */
 function refused(command: string, roots = fenced): string | undefined {
@@ -90,6 +93,12 @@ const refusedShapes: Array<[string, string]> = [
     `find ${sharedTmp} -maxdepth 1 -name 'a-*' -print0 | xargs -0 -r rm -rf`,
     "the incident's prefix sweep through `find … | xargs -0 -r rm -rf`",
   ],
+  [`find -L ${wt} -name payload -delete`, "find -L can delete through a link outside the root"],
+  [`find -L ${wt} -print0 | xargs -0 -r rm -rf`, "find -L can feed a sweep through a link"],
+  [`find -files0-from ${sharedTmp}/xargs-list ${wt} -delete`, "find -files0-from hides additional start paths"],
+  [`printf '${sharedTmp}/other-session-run/payload\\n' | xargs rm -rf ${wt}/build`, "a non-find pipe hides a second target"],
+  [`xargs -a ${sharedTmp}/xargs-list rm -rf ${wt}/build`, "xargs -a hides targets in a file"],
+  [`printf '${sharedTmp}/other-session-run/payload\\n' | xargs git clean -ffdx`, "xargs can add a git clean pathspec"],
   [`unlink ${foreignRun}/payload`, "`unlink` outside the roots"],
   [`shred -u ${foreignRun}/payload`, "`shred -u` outside the roots"],
   [`cd ${sharedTmp} && rm -rf other-session-run`, "a delete reached through `cd`"],

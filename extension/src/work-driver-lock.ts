@@ -52,6 +52,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { readTokenPid, sweepStaleLockfile, unlinkIfStillOurs } from "./stale-lock-sweep.ts";
 import { trace, traceWarn } from "./trace.ts";
+import { cleanupDriverWorktree, recordDriverWorktreeCleanup } from "./worktree-deletion-audit.ts";
 
 let integrationChain: Promise<unknown> = Promise.resolve();
 /**
@@ -156,7 +157,9 @@ async function acquireLockfile(repoRoot: string): Promise<() => Promise<void>> {
         // Remove only our own lock — never another holder's.
         const current = await readLockfile(file);
         if (current === token) {
-          await fs.rm(file, { force: true }).catch(() => undefined);
+          await cleanupDriverWorktree({ command: "work-driver-lock.ts", target: file }, () =>
+            fs.rm(file, { force: true }).catch(() => undefined),
+          );
           return;
         }
         if (signalReleased.delete(file)) return;
@@ -247,7 +250,10 @@ export function releaseHeldIntegrationLocks(): void {
   for (const [file, token] of heldLockfiles) {
     signalReleased.add(file);
     try {
-      if (readFileSync(file, "utf8") === token) rmSync(file, { force: true });
+      if (readFileSync(file, "utf8") === token) {
+        recordDriverWorktreeCleanup({ command: "work-driver-lock.ts", target: file });
+        rmSync(file, { force: true });
+      }
     } catch {
       // Already gone, or unreadable: nothing of ours to remove.
     }

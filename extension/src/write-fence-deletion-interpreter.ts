@@ -231,5 +231,5 @@ export function interpreterDeletions(
 /** Resolve a deletion word the way the child's shell would, from `dir`. */
 function absolutise(text: string, dir: string): string {
   const expanded = expandHome(text);
-  return path.isAbsolute(expanded) ? expanded : path.resolve(dir, expanded);
+  return path.isAbsolute(expanded) ? expanded : `${dir}${path.sep}${expanded}`;
 }

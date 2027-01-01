@@ -69,6 +69,7 @@ import { withOperatorConfigGuard } from "./spawn-operator-config.ts";
 import { assertLiveSpawnAllowed } from "./spawn-support.ts";
 import { attachStdinErrorGuard } from "./stdin-guard.ts";
 import { trace } from "./trace.ts";
+import { cleanupDriverWorktree } from "./worktree-deletion-audit.ts";
 
 /** The trace tag every line this module writes carries, so an operator can grep one word. */
 export const EXPLORE_REASK_SOURCE_TAG = "work-driver-explore-reask";
@@ -235,7 +236,10 @@ export async function spawnExploreReaskChild(args: {
       if (reap !== undefined) await reap().catch(() => undefined);
       for (const dir of [promptDir, childTmp]) {
         if (dir !== undefined) {
-          await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined);
+          await cleanupDriverWorktree(
+            { command: "work-driver-explore-reask.ts", target: dir },
+            () => fs.rm(dir, { recursive: true, force: true }).catch(() => undefined),
+          );
         }
       }
     }

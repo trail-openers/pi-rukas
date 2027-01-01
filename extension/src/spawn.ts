@@ -76,6 +76,7 @@ import { armCapSession, declareKillFlags, traceKillCauses } from "./spawn-watchd
 import { attachStdinErrorGuard } from "./stdin-guard.ts";
 import { trace, traceWarn } from "./trace.ts";
 import type { DispatchResult, DispatchSpec } from "./types.ts";
+import { cleanupDriverWorktree } from "./worktree-deletion-audit.ts";
 
 export { buildChildArgs, buildCwdHint, makeRunId };
 
@@ -420,7 +421,9 @@ async function spawnSpecialistInner(
     detachAbortKill();
     stdoutPump.close(); // #1827 — why, at `attachStdoutLinePump`
     // Best-effort cleanup of the temp prompt file; ignore errors.
-    fs.rm(tmpDir, { recursive: true, force: true }).catch(() => undefined);
+    await cleanupDriverWorktree({ command: "spawn.ts", target: tmpDir }, () =>
+      fs.rm(tmpDir, { recursive: true, force: true }).catch(() => undefined),
+    );
     // Stop the per-spawn permission broker; unlinks the socket file. Neither
     // teardown step can fail the dispatch: the temp dir is best-effort and a
     // leftover socket file says nothing about the child's result.

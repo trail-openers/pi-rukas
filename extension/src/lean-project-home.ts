@@ -15,6 +15,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { recordDriverWorktreeCleanup } from "./worktree-deletion-audit.ts";
 
 export const PROJECT_HOME_PREFIX = "pi-rukas-project-home-";
 /** How many stale homes one start removes; the rest wait for the next. A count, not a clock. */
@@ -55,6 +56,7 @@ export function sweepStaleHomes(dir: string = tmpdir()): void {
     try {
       const st = lstatSync(full);
       if (!st.isDirectory() || st.uid !== process.getuid?.()) continue;
+      recordDriverWorktreeCleanup({ command: "lean-project-home.ts", target: full });
       rmSync(full, { recursive: true, force: true });
       swept++;
     } catch {
@@ -87,6 +89,7 @@ export function projectHome(base: NodeJS.ProcessEnv): { home: string; forge: str
   carryGitSettings(base, path.join(home, ".gitconfig"));
   process.once("exit", () => {
     try {
+      recordDriverWorktreeCleanup({ command: "lean-project-home.ts", target: home });
       rmSync(home, { recursive: true, force: true });
     } catch {
       // Left on disk; the next start's sweep removes it once this process is gone.

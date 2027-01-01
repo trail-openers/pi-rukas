@@ -3,6 +3,7 @@ import path from "node:path";
 import { execp } from "../exec.ts";
 import { insideGitDir } from "../lean-direct-proof-review-checks.ts";
 import type { ReviewDeps } from "../lean/review-args.ts";
+import { recordWorktreeDeletion } from "../worktree-deletion-audit.ts";
 
 /** Where a reviewer puts its checks; nothing below it belongs to a change. */
 export const CHECK_DIR = "merge-check-proofs";
@@ -16,6 +17,12 @@ export const proofDeps = { exec: execp } as ReviewDeps;
  */
 export function trustSetup(source: string, repoRoot: string): void {
   const rel = path.join(".pi", "worktree-setup");
+  recordWorktreeDeletion({
+    role: "driver",
+    command: "merge-check/deps.ts",
+    target: path.join(source, ".pi"),
+    verdict: "allowed",
+  });
   rmSync(path.join(source, ".pi"), { recursive: true, force: true });
   if (existsSync(path.join(repoRoot, rel))) {
     mkdirSync(path.join(source, ".pi"));

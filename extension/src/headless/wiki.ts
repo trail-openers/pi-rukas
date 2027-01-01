@@ -30,6 +30,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSpecialist } from "../spawn.ts";
 import { cycleChildOpts } from "../work-cycle-trust.ts";
+import { cleanupDriverWorktree } from "../worktree-deletion-audit.ts";
 import { EXIT } from "./exit-code.ts";
 import { type VerbContext, type VerbOutcome, badArguments, parseFlags } from "./verb.ts";
 
@@ -130,7 +131,9 @@ export async function runWikiVerb(
       },
     );
   } finally {
-    await fs.rm(scratch, { recursive: true, force: true });
+    await cleanupDriverWorktree({ command: "headless/wiki.ts", target: scratch }, () =>
+      fs.rm(scratch, { recursive: true, force: true }),
+    );
   }
   const pages = diffPages(before, await snapshot(out));
   const changed = new Set(pages.map((pg) => pg.path));

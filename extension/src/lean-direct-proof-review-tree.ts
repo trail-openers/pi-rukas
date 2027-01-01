@@ -20,6 +20,7 @@ import type { ReviewDeps } from "./lean/review-args.ts";
 import { gitQuiet } from "./lean/specify-reset.ts";
 import { specifyWorktreePath } from "./lean/specify-tree.ts";
 import { traceWarn } from "./trace.ts";
+import { recordWorktreeDeletion } from "./worktree-deletion-audit.ts";
 import { linkShareableDeps } from "./worktree-provision.ts";
 import { worktreePath } from "./worktree.ts";
 
@@ -151,7 +152,19 @@ export async function openScratch(
 
 /** Remove a scratch tree and its private clone; neither is registered anywhere else. */
 export function closeScratch(dir: string): void {
+  recordWorktreeDeletion({
+    role: "driver",
+    command: "lean-direct-proof-review-tree.ts",
+    target: dir,
+    verdict: "allowed",
+  });
   rmSync(dir, { recursive: true, force: true });
+  recordWorktreeDeletion({
+    role: "driver",
+    command: "lean-direct-proof-review-tree.ts",
+    target: mainOf(dir),
+    verdict: "allowed",
+  });
   rmSync(mainOf(dir), { recursive: true, force: true });
 }
 
@@ -186,6 +199,13 @@ export async function layChecks(
     const dir = realpathSync(path.dirname(abs));
     if (dir !== top && !dir.startsWith(`${top}${path.sep}`)) continue;
     // Never through a link the commit holds at that path: the write would land where the link points.
+    recordWorktreeDeletion({
+      repoRoot,
+      role: "driver",
+      command: "lean-direct-proof-review-tree.ts",
+      target: abs,
+      verdict: "allowed",
+    });
     rmSync(abs, { recursive: true, force: true });
     writeFileSync(abs, bytes);
   }
@@ -241,9 +261,23 @@ export async function sweepScratch(
     if (!Number.isFinite(at) || at >= stamp) continue;
     const dir = path.join(parent, name);
     const tree = dir.replace(/\.main$/, "");
+    recordWorktreeDeletion({
+      repoRoot,
+      role: "driver",
+      command: "lean-direct-proof-review-tree.ts",
+      target: tree,
+      verdict: "allowed",
+    });
     if (!name.endsWith(".main"))
       await gitQuiet(deps.exec, repoRoot, ["worktree", "remove", "--force", tree]);
     rmSync(tree, { recursive: true, force: true });
+    recordWorktreeDeletion({
+      repoRoot,
+      role: "driver",
+      command: "lean-direct-proof-review-tree.ts",
+      target: `${tree}.main`,
+      verdict: "allowed",
+    });
     rmSync(`${tree}.main`, { recursive: true, force: true });
     swept = true;
   }

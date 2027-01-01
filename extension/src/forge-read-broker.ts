@@ -100,6 +100,7 @@ import {
 } from "./forge-read-tool.ts";
 import type { ForgeExecFn } from "./forge-types.ts";
 import { trace, traceWarn } from "./trace.ts";
+import { recordDriverWorktreeCleanup } from "./worktree-deletion-audit.ts";
 
 /**
  * How the parent resolves and runs one validated read.
@@ -324,6 +325,7 @@ export function bindForgeReadSocket(
 /** Remove the broker's temp dir. Best-effort: a leftover dir is a temp leak, not a wrong answer. */
 function removeSocketDir(dir: string): void {
   try {
+    recordDriverWorktreeCleanup({ command: "forge-read-broker.ts", target: dir });
     rmSync(dir, { recursive: true, force: true });
   } catch {
     /* the temp root is another process's to empty */

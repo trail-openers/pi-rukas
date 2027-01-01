@@ -39,6 +39,7 @@ import path from "node:path";
 import { isFullCommitSha } from "./commit-sha.ts";
 import { NO_HOOKS } from "./lean/specify-reset.ts";
 import { trace, traceWarn } from "./trace.ts";
+import { recordWorktreeDeletion } from "./worktree-deletion-audit.ts";
 import { linkShareableDeps } from "./worktree-provision.ts";
 
 /**
@@ -281,6 +282,18 @@ export async function removeReviewerTree(
     return;
   }
   const admin = ["--git-dir", commonDir];
+  try {
+    recordWorktreeDeletion({
+      repoRoot,
+      role: "driver",
+      command: "reviewer-tree.ts",
+      target: dir,
+      verdict: "allowed",
+    });
+  } catch (err) {
+    traceWarn(`reviewer-tree: could not record deletion attribution (${(err as Error).message})`);
+    return;
+  }
   // The removal's identity is what the branch below reads: a removal git
   // performed and reported (`{ stdout }`) is not the same answer as one that
   // threw, and only the second may leave a tree standing. The prune is issued
