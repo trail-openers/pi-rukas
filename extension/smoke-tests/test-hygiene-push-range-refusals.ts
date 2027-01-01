@@ -338,8 +338,9 @@ const VERB = ["pu", "sh"].join("");
   assert(
     reason.includes("smaller consecutive ranges") &&
       reason.includes("git push <remote> <ref>") &&
-      reason.includes("git push origin <base>..<head>"),
-    "the remedy names smaller consecutive pushes and the plain refspec form",
+      reason.includes("git push origin <ref>") &&
+      !reason.includes("git push origin <base>..<head>"),
+    "the remedy names smaller consecutive pushes and plain refspecs, never a revision range as a refspec",
   );
   assert(
     !reason.includes("one commit is the smallest piece") &&

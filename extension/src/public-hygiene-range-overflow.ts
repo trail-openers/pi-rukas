@@ -77,7 +77,7 @@ export function remedy(facts: RangeFacts): string {
 /** The aggregate-range remedy names the working push shape, not a history rewrite. */
 function rangeOverflowRemedy(facts: RangeFacts): string {
   const verb = facts.pushVerb === undefined || facts.pushVerb === "" ? "" : ` ${facts.pushVerb}`;
-  return `Push the branch in smaller consecutive ranges using plain refspecs (\`git${verb} <remote> <ref>\`, for example \`git${verb} origin <base>..<head>\` and \`git${verb} origin <ref>\`). Do not rewrite the history to make it fit.`;
+  return `Push the branch in smaller consecutive ranges using plain refspecs (\`git${verb} <remote> <ref>\`, for example \`git${verb} origin <ref>\`). Do not rewrite the history to make it fit.`;
 }
 
 /**
