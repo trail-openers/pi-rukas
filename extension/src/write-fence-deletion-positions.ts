@@ -88,10 +88,11 @@ interface Command {
   refusal?: string;
 }
 
-/** Resolve a deletion word the way the child's shell would, from `dir`. */
+/** Resolve a deletion word the way the child's shell would, from `dir`, without collapsing `..`
+ * before a symlink is followed. */
 function absolutise(text: string, dir: string): string {
   const expanded = expandHome(text);
-  return path.isAbsolute(expanded) ? expanded : path.resolve(dir, expanded);
+  return path.isAbsolute(expanded) ? expanded : `${path.resolve(dir)}${path.sep}${expanded}`;
 }
 
 const SHELL_COMMANDS = new Set(["sh", "bash", "zsh", "dash", "eval"]);
@@ -241,8 +242,9 @@ function continuesFindExpression(words: Word[]): boolean {
  * (`owned` names the set), whatever options precede it — and the words from there on are that
  * command's arguments. `watch -q rm -rf <outside>`, `env -S rm -rf <outside>`, `strace -p 1 rm -rf
  * <outside>`, `sudo -u nobody strace -p 1 rm -rf <outside>` and `sudo -u rm rm -rf <outside>` are each
- * read as the `rm` they exec. No option arity is reasoned about and no value table is replayed: the
- * strip's skip counts are what made a remover behind `watch -q`, `env -S` or `strace -p` invisible,
+ * read as the `rm` they exec. Only `env`'s separate value options (`-u`, `--unset`, `-C`,
+ * `--chdir`) are skipped; otherwise no option arity is reasoned about and no value table is replayed:
+ * the strip's skip counts are what made a remover behind `watch -q`, `env -S` or `strace -p` invisible,
  * so this side asks the raw words instead of trusting them. Any other segment — one that runs no
  * wrapper — keeps the head the splitter found, which is what the write fence reads too.
  *
@@ -254,14 +256,20 @@ function continuesFindExpression(words: Word[]): boolean {
  * `timeout 10 rm other` is judged as an `rm` of a relative path, which lands inside the child's cwd
  * and runs. And the accepted false positive: `env VAR=1 echo rm <outside>` is refused as the `rm` of
  * that path, because `env -S` splits its value into words, so no single word there stands for the
- * program the shell ends up running. That over-refusal is the price of a rule with no option
- * arithmetic in it.
+ * program the shell ends up running. That over-refusal is the price of the deliberately
+ * conservative raw-word scan.
  */
 function judgedWords(words: Word[]): Word[] {
   const first = words[0];
   if (first === undefined || !isWrapper(commandName(first.text))) return stripPrefix(words).words;
   for (let k = 1; k < words.length; k++) {
     const word = words[k];
+    if (
+      commandName(first.text) === "env" &&
+      word !== undefined &&
+      ["-u", "--unset", "-C", "--chdir"].includes(word.text)
+    )
+      k++;
     if (word !== undefined && owned(commandName(word.text))) return words.slice(k);
   }
   // A wrapper with nothing of this rule's behind it runs `make`, `ls`, `echo` or a project script, and

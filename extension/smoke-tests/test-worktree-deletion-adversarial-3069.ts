@@ -64,6 +64,16 @@ registerDeletionGuard(ops, {
 });
 const developer = fakePi();
 registerDeletionGuard(developer, { env: ownEnv, cwd: own });
+
+const wrapperResult = await toolCall(developer, `env -u git rm -rf ${foreign}`);
+assert(wrapperResult?.block === true, "an env option value cannot hide the remover");
+const dotdotLink = path.join(own, "dotdot-link");
+symlinkSync(foreign, dotdotLink, "dir");
+for (const target of [`${dotdotLink}/../foreign`, "dotdot-link/../foreign"]) {
+  const result = await toolCall(developer, `rm -rf ${target}`);
+  assert(result?.block === true, `a symlink/.. target is resolved before ownership: ${target}`);
+}
+
 const unscoped = fakePi();
 registerDeletionGuard(unscoped, {
   env: ownEnv,

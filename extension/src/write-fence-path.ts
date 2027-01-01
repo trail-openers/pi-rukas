@@ -139,7 +139,9 @@ export function resolveLikeOs(abs: string, depth = 0, probe?: { missing: boolean
  */
 export function safeResolve(p: string): string | undefined {
   try {
-    return resolveLikeOs(path.resolve(p));
+    // Do not normalise `..` before following a symlink: the OS applies it to the link target.
+    const absolute = path.isAbsolute(p) ? p : `${process.cwd()}${path.sep}${p}`;
+    return resolveLikeOs(absolute);
   } catch {
     return undefined;
   }
