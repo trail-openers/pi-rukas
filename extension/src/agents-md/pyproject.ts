@@ -1,5 +1,6 @@
 import { statSync } from "node:fs";
 import path from "node:path";
+import { sanitizeKeyedToml } from "./pyproject-keyed-toml.ts";
 
 /**
  * pyproject.toml predicates for a Python repository — the one place that
@@ -51,7 +52,7 @@ function stripTomlComments(content: string): string {
 /** The string bodies of ONE line. A TOML string is not allowed to span lines
  * here, so an unbalanced quote cannot pull the next line's values under this
  * line's key. */
-function stringBodies(line: string): string[] {
+function stringBodies(line: string, escapeLiteral = true): string[] {
   const bodies: string[] = [];
   let quote: string | null = null;
   let start = 0;
@@ -64,7 +65,7 @@ function stringBodies(line: string): string[] {
       }
       continue;
     }
-    if (c === "\\") {
+    if (c === "\\" && (quote === '"' || escapeLiteral)) {
       i++;
       continue;
     }
@@ -82,12 +83,12 @@ function stringBodies(line: string): string[] {
  * splitting there would judge `>=8",` — the entry's tail — instead of the
  * entry. An assignment's `=` sits in code, outside every quote.
  */
-function assignmentOffset(line: string): number {
+function assignmentOffset(line: string, escapeLiteral = true): number {
   let quote: string | null = null;
   for (let i = 0; i < line.length; i++) {
     const c = line[i] ?? "";
     if (quote !== null) {
-      if (c === "\\") i++;
+      if (c === "\\" && (quote === '"' || escapeLiteral)) i++;
       else if (c === quote) quote = null;
       continue;
     }
@@ -115,6 +116,8 @@ const TABLE_HEADER = /^[ \t]*\[{1,2}[^\]]*\]{1,2}[ \t]*$/;
 /** `[[table]]` — an array of tables, whose string fields are that table's own
  * metadata even when the header names "dependenc" (`[[tool.uv.dependency-metadata]]`). */
 const ARRAY_OF_TABLES_HEADER = /^[ \t]*\[\[[^\]]*\]\][ \t]*$/;
+/** uv's dependency metadata is prose in either table form. */
+const UV_DEPENDENCY_METADATA_HEADER = /^[ \t]*\[tool\.uv\.dependency-metadata\][ \t]*$/;
 /** A key or table header declaring a dependency section: `dependencies =`,
  * `[dependency-groups]`, `[project.optional-dependencies]`,
  * `[tool.poetry.group.dev.dependencies]`. */
@@ -141,7 +144,7 @@ const pinOf = (tool: string) =>
  * `readme`, `name`, `classifiers`, an author's name — is the manifest talking
  * about itself and never counts.
  */
-function manifestListsTool(pyprojectContent: string, tool: string): boolean {
+function manifestListsToolLegacy(pyprojectContent: string, tool: string): boolean {
   const spec = specOf(tool);
   const pin = pinOf(tool);
   let inDependencyTable = false;
@@ -180,6 +183,111 @@ function manifestListsTool(pyprojectContent: string, tool: string): boolean {
   return false;
 }
 
+/** Metadata fields are prose even when a dependency table is current. */
+const NON_DEPENDENCY_KEY =
+  /^(?:name|version|description|keywords|classifiers|readme|authors?|maintainers?|license|license-files?|urls?|scripts?|entry-points?|gui-scripts|requires-python|dynamic)$/i;
+/** A dependency list key, as opposed to a build requirement or prose field. */
+const DEPENDENCY_KEY = /^(?:optional-|dev-)?dependencies$/i;
+
+/** Count array brackets only in TOML code, not in quoted strings. */
+function arrayShape(value: string): { opened: number; closed: number } {
+  let quote: string | null = null;
+  let opened = 0;
+  let closed = 0;
+  for (let i = 0; i < value.length; i++) {
+    const c = value[i] ?? "";
+    if (quote !== null) {
+      if (quote === '"' && c === "\\") i++;
+      else if (c === quote) quote = null;
+      continue;
+    }
+    if (c === '"' || c === "'") quote = c;
+    else if (c === "[") opened++;
+    else if (c === "]") closed++;
+  }
+  return { opened, closed };
+}
+
+/** Normalize whitespace around TOML header punctuation for the keyed walker. */
+function normalizeTableHeader(line: string): string {
+  return line
+    .trim()
+    .replace(/^\[{1,2}[ \t]*/, (prefix) => prefix.replace(/[ \t]/g, ""))
+    .replace(/[ \t]*\]{1,2}$/, (suffix) => suffix.replace(/[ \t]/g, ""))
+    .replace(/[ \t]*\.[ \t]*/g, ".")
+    .replace(/["']/g, "");
+}
+
+/**
+ * Keyed walker: a continuation line belongs to the key that opened its array,
+ * not to whichever dependency-looking string happens to occur next. Only a
+ * real dependency key can open such an array. In a dependency table, known
+ * metadata keys remain prose; other keys are group or package names.
+ */
+function manifestListsToolKeyed(pyprojectContent: string, tool: string): boolean {
+  const spec = specOf(tool);
+  const pin = pinOf(tool);
+  let inDependencyTable = false;
+  let inNonDependencyTable = false;
+  let arrayDepth = 0;
+  let arrayIsDependency = false;
+  for (const line of sanitizeKeyedToml(pyprojectContent).split(/\r?\n/)) {
+    if (TABLE_HEADER.test(line)) {
+      const header = normalizeTableHeader(line);
+      inNonDependencyTable =
+        ARRAY_OF_TABLES_HEADER.test(header) || UV_DEPENDENCY_METADATA_HEADER.test(header);
+      inDependencyTable = DEPENDENCY_DECL.test(header) && !inNonDependencyTable;
+      arrayDepth = 0;
+      arrayIsDependency = false;
+      continue;
+    }
+    const eq = assignmentOffset(line, false);
+    const key = eq < 0 ? "" : line.slice(0, eq);
+    const value = eq < 0 ? line : line.slice(eq + 1);
+    const segment = keySegment(key);
+    const continuingArray = arrayDepth > 0;
+    const metadataKey = NON_DEPENDENCY_KEY.test(segment);
+    const dependencyKey =
+      eq >= 0 &&
+      !continuingArray &&
+      !inNonDependencyTable &&
+      !metadataKey &&
+      (inDependencyTable || DEPENDENCY_KEY.test(segment));
+    const shape = arrayShape(value);
+    const judgeEntries = continuingArray ? arrayIsDependency : dependencyKey && shape.opened > 0;
+    if (judgeEntries) {
+      for (const body of stringBodies(value, false)) if (spec.test(body.trim())) return true;
+    }
+    // Poetry/PDM package pins are the other valid dependency-table form.
+    if (
+      eq >= 0 &&
+      !continuingArray &&
+      inDependencyTable &&
+      !metadataKey &&
+      shape.opened === 0 &&
+      arrayDepth === 0 &&
+      pin.test(line)
+    ) {
+      return true;
+    }
+    arrayDepth = Math.max(0, arrayDepth + shape.opened - shape.closed);
+    if (!continuingArray) arrayIsDependency = dependencyKey && shape.opened > 0;
+  }
+  return false;
+}
+
+/** The compatibility switch is deliberately read for every predicate call. */
+const PYPROJECT_KEYED_WALK_ENV = "PI_ENSEMBLE_PYPROJECT_KEYED_WALK";
+export function pyprojectKeyedWalkEnabled(): boolean {
+  return process.env[PYPROJECT_KEYED_WALK_ENV] !== "0";
+}
+
+function manifestListsTool(pyprojectContent: string, tool: string, keyed: boolean): boolean {
+  return keyed
+    ? manifestListsToolKeyed(pyprojectContent, tool)
+    : manifestListsToolLegacy(pyprojectContent, tool);
+}
+
 /**
  * Does this repository hold a pytest suite? True when the manifest configures
  * pytest (`[tool.pytest…]`) or lists it as a dependency, or when either of its
@@ -190,9 +298,14 @@ function manifestListsTool(pyprojectContent: string, tool: string): boolean {
  * import a sync read.
  */
 export function pyprojectNamesPytest(pyprojectContent: string, root: string): boolean {
+  const keyed = pyprojectKeyedWalkEnabled();
+  const content = keyed ? sanitizeKeyedToml(pyprojectContent) : pyprojectContent;
+  const pytestTable = keyed ? /^[ \t]*\[tool\.pytest[ \t]*(?:[.\]])/ : /^[ \t]*\[tool\.pytest/m;
   return (
-    /^[ \t]*\[tool\.pytest/m.test(pyprojectContent) ||
-    manifestListsTool(pyprojectContent, "pytest") ||
+    (keyed
+      ? content.split(/\r\n|\n|\r/).some((line) => pytestTable.test(line))
+      : pytestTable.test(content)) ||
+    manifestListsTool(pyprojectContent, "pytest", keyed) ||
     isFile(root, "pytest.ini") ||
     isFile(root, "conftest.py")
   );
@@ -204,9 +317,14 @@ export function pyprojectNamesPytest(pyprojectContent: string, root: string): bo
  * ruff's own config filenames at the root.
  */
 export function pyprojectConfiguresRuff(pyprojectContent: string, root: string): boolean {
+  const keyed = pyprojectKeyedWalkEnabled();
+  const content = keyed ? sanitizeKeyedToml(pyprojectContent) : pyprojectContent;
+  const ruffTable = /^[ \t]*\[tool\.ruff[.\]]/;
   return (
-    /^[ \t]*\[tool\.ruff[.\]]/m.test(pyprojectContent) ||
-    manifestListsTool(pyprojectContent, "ruff") ||
+    (keyed
+      ? content.split(/\r\n|\n|\r/).some((line) => ruffTable.test(line))
+      : /^[ \t]*\[tool\.ruff[.\]]/m.test(content)) ||
+    manifestListsTool(pyprojectContent, "ruff", keyed) ||
     isFile(root, "ruff.toml") ||
     isFile(root, ".ruff.toml")
   );

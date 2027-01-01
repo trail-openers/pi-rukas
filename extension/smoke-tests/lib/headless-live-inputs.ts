@@ -1,5 +1,6 @@
 /** Live-default rows for the current headless input contract. */
 
+import { pyprojectKeyedWalkEnabled } from "../../src/agents-md/pyproject.ts";
 import { leanGlobLinearEnabled } from "../../src/lean/protected-glob-linear-switch.ts";
 import { planStragglerGraceMs } from "../../src/plan-straggler.ts";
 
@@ -7,6 +8,7 @@ import { planStragglerGraceMs } from "../../src/plan-straggler.ts";
 export const LIVE_INPUTS: [string, () => unknown][] = [
   ["PI_ENSEMBLE_LEAN_GLOB_LINEAR", leanGlobLinearEnabled],
   ["PI_ENSEMBLE_PLAN_STRAGGLER_GRACE_MS", planStragglerGraceMs],
+  ["PI_ENSEMBLE_PYPROJECT_KEYED_WALK", pyprojectKeyedWalkEnabled],
 ];
 
 /** Master switches that must also be cleared when checking a default. */
