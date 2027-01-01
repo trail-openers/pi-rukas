@@ -30,10 +30,12 @@ import { scrubGitLocation } from "./git-env.ts";
 import { importEnv } from "./lean-import-env.ts";
 import { resolveModel } from "./models.ts";
 import { getPiInvocation } from "./pi-binary-resolve.ts";
+import { refusalLoopTmpRoot } from "./refusal-loop-log.ts";
+import { runOneShotChildWithRefusalLoop } from "./refusal-loop-one-shot.ts";
 import { isReviewerRole } from "./review-bounds.ts";
 import { excludeToolsFor } from "./role-tools.ts";
 import { ROLES } from "./roles.ts";
-import { type OneShotChildExit, runOneShotChild } from "./rpc-oneshot-child.ts";
+import type { OneShotChildExit } from "./rpc-oneshot-child.ts";
 import {
   groupSpawnOpts,
   killProcessTree,
@@ -50,7 +52,7 @@ import type { AdversarialVerdict, DispatchResult } from "./types.ts";
 /** How a re-ask failed, for the trace line. The loop treats every one of these
  * the same way — today's infrastructure failure — but the reason is what an
  * operator needs in order to tell a wedged provider from a missing session. */
-export type ReaskFailure = "no-session" | "spawn-failed" | "timeout" | "no-answer";
+export type ReaskFailure = "no-session" | "spawn-failed" | "timeout" | "refusal-loop" | "no-answer";
 
 /** #2745 — why a round's re-ask yielded no verdict, as the round record names it:
  * a {@link ReaskFailure}, or `unreadable` when the child answered and the strict
@@ -77,6 +79,8 @@ export type ReaskOutcome =
       /** The child's own reported exit code or signal — absent for a child that never
        * started and for one the bound killed, which the `reason` already names. */
       exit?: OneShotChildExit;
+      /** Parent-owned evidence when the re-ask child hit the refusal cap. */
+      loopEvidence?: DispatchResult["loopEvidence"];
     };
 
 /** The answer a re-ask yielded that the strict reader still refused — the fenced
@@ -235,9 +239,15 @@ export async function spawnVerdictReaskChild(args: {
           ...(provider === undefined ? {} : { provider }),
         }),
       );
-      return await runReaskChild(invocation.command, invocation.args, args, (reapFn) => {
-        reap = reapFn;
-      });
+      return await runReaskChild(
+        invocation.command,
+        invocation.args,
+        args,
+        written.dir,
+        (reapFn) => {
+          reap = reapFn;
+        },
+      );
     } catch (err) {
       const reason = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
       trace(`${VERDICT_REASK_SOURCE_TAG}: prompt file could not be prepared (${reason})`);
@@ -260,10 +270,13 @@ async function runReaskChild(
   command: string,
   argv: string[],
   args: { role: string; cwd?: string; boundMs: number; prompt: string },
+  childTmp: string,
   /** Hands the caller's `finally` the group reaper for this exact child. */
   onReap: (reap: () => Promise<boolean>) => void,
 ): Promise<ReaskOutcome> {
   const childEnv = forgeReadChildEnv(process.env, args.role);
+  childEnv.PI_ENSEMBLE_CHILD_TMP = childTmp;
+  childEnv.PI_ENSEMBLE_REFUSAL_LOOP_TMP = refusalLoopTmpRoot();
   // The role stamp, asked through the same helper the spawn path uses — gated
   // and verbatim like the continuation child's, AFTER `forgeReadChildEnv`
   // deleted the inherited name at the shared copy point, so the only value the
@@ -294,7 +307,7 @@ async function runReaskChild(
   // ONE prompt, stdin held open, and the close done by the first `agent_end`. The
   // bound below stays the backstop: this kills nothing, so a child that never
   // answers is ended by the timer exactly as it was before.
-  const run = await runOneShotChild(child, args.prompt, () => {
+  const settle = () => {
     let done = false;
     let timer: ReturnType<typeof setTimeout>;
     return new Promise<{ timedOut: boolean; spawnError?: string }>((resolve) => {
@@ -323,8 +336,17 @@ async function runReaskChild(
         finish({ timedOut: false, spawnError: err.code ?? String(err) }),
       );
     });
-  });
+  };
+  const run = await runOneShotChildWithRefusalLoop(child, args.prompt, settle, childTmp);
   const text = reaskReplyText(run.rawStdout);
+  if (run.refusalLoopEvidence !== undefined) {
+    return {
+      ok: false,
+      reason: "refusal-loop",
+      loopEvidence: run.refusalLoopEvidence,
+      ...detailFields(run),
+    };
+  }
   if (run.spawnError !== undefined) {
     // A child that never started said nothing about the verdict; the reason goes
     // to the trace, where the operator reads why the round fell back.

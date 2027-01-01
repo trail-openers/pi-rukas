@@ -4,7 +4,7 @@
  * `workflow-state.ts` for module-size hygiene (AGENTS.md §12). Kept lean: payloads
  * live in the `workflow-state-events-*.ts` leaves; this file only assembles them.
  */
-import type { DispatchUsage } from "./types.ts";
+import type { DispatchResult, DispatchUsage } from "./types.ts";
 
 /** One crashed develop pass, as recorded on its `branch-completed` event.
  *  Lives with the event shape so the event vocabulary needs no driver import. */
@@ -214,7 +214,7 @@ export type WorkEvent =
        * persisted on `pipelineState.capEvidence` so `explainCap` renders WHAT looped.
        * #772 — `kind` names which counter fired ("streak" vs the success-keyed
        * "success") so the handoff rendering can tell the #753 shape apart. */
-      loopEvidence?: { tool: string; count: number; kind?: "streak" | "success" };
+      loopEvidence?: DispatchResult["loopEvidence"];
       /** #543 — the F6 budget + used tokens at a token-budget kill; same purpose as loopEvidence. */
       tokenBudget?: { budget: number; used: number };
       /** #1593/#1789 — a kill the caller's cycle deadline armed. */

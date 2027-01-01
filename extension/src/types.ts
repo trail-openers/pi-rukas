@@ -238,6 +238,7 @@ export interface DispatchResult {
     | "inactivity"
     | "abort"
     | "loop"
+    | "refusal-loop"
     | "token-budget"
     | "plan-timeout"
     | "tool-inactivity"
@@ -388,7 +389,13 @@ export interface DispatchResult {
    * "repeated the same tool call" — the ticket's AC: "the kill cause is
    * typed and distinguishable in the dispatch report".
    */
-  loopEvidence?: { tool: string; count: number; kind?: "streak" | "success" };
+  loopEvidence?: {
+    tool: string;
+    count: number;
+    kind?: "streak" | "success" | "refusal";
+    fingerprint?: string;
+    command?: string;
+  };
   /**
    * #543 — set when killCause is "token-budget". The F6 budget + the
    * cumulative tokens observed at the kill. Absent for every other killCause.

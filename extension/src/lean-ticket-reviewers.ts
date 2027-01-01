@@ -1,5 +1,6 @@
 import { adversarialFindingRows } from "./adversarial-verdict.ts";
 import { runAdversarialLoop } from "./adversarial.ts";
+import { refusalLoopBody } from "./async-jobs-report.ts";
 import { execWithSignal } from "./exec-cancel.ts";
 import { TICKET_REVIEW_ROW_MAX } from "./lean-direct-fields.ts";
 import { closeScratch, openScratch } from "./lean-direct-proof-review-tree.ts";
@@ -154,6 +155,17 @@ async function adversarialReviewer(
         makeRunId(),
       );
       rows.push(adversarialRow(result));
+      // A refusal-loop is a cap kill, not a transient unreadable verdict.
+      // Re-dispatching it would spend the same review bound again.
+      if (result.killCause === "refusal-loop") {
+        return {
+          complete: false,
+          why: `refusal-loop — ${
+            refusalLoopBody(result) ?? "the adversarial reviewer stopped on a refusal loop"
+          }`,
+          rows,
+        };
+      }
       const verdict = result.adversarialRounds?.[0];
       const readable =
         result.loopOutcome !== "infra-failure" &&
@@ -223,6 +235,24 @@ async function lensReviewer(
       const releaseNote = await admission.release(ledgerWrite);
       released = true;
       rows.push(lensRow(summary, summary.verdict === "APPROVED"));
+      const refusalLoopLens = summary.lenses.find((lens) => lens.killCause === "refusal-loop");
+      if (summary.capKill === "refusal-loop" || refusalLoopLens !== undefined) {
+        const capEvidence =
+          summary.capKill === "refusal-loop" &&
+          summary.capKillEvidence !== undefined &&
+          "kind" in summary.capKillEvidence
+            ? summary.capKillEvidence
+            : undefined;
+        const evidence = refusalLoopLens?.loopEvidence ?? capEvidence;
+        return {
+          complete: false,
+          why: `refusal-loop — ${
+            refusalLoopBody({ killCause: "refusal-loop", loopEvidence: evidence }) ??
+            "the lens reviewer stopped on a refusal loop"
+          }`,
+          rows,
+        };
+      }
       const incomplete =
         summary.noReview === true ||
         summary.unrecorded === true ||

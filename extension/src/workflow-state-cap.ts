@@ -29,6 +29,8 @@ export type CapEvidence =
       count: number;
       /** Normalised args fingerprint. */
       fingerprint?: string;
+      /** Guard-refused command, when the cap is refusal-loop. */
+      command?: string;
       /** First/last turn of the streak. */
       turnRange?: [number, number];
     }
@@ -60,7 +62,7 @@ export type EvidenceFailureKind = "tooling" | "ci";
  * what is still out in the tree.
  */
 export interface CapedPartialState {
-  /** The cap that fired ("loop-detected" | "token-budget"). */
+  /** The cap that fired ("loop-detected" | "refusal-loop" | "token-budget"). */
   cap: string;
   /** The killed child's role ("developer" | "code-review-specialist" | …).
    * Optional: a kill whose role the driver cannot name still gets a record —

@@ -46,6 +46,11 @@ import { enableChildCodemode } from "./child-codemode.ts";
 import { enableChildForgeRead, registerChildForgeReadTool } from "./child-forge-read-activation.ts";
 import { SRC_DIR } from "./extension-dir.ts";
 import { registerProviderEnvOverrides } from "./provider-env.ts";
+import {
+  captureGuardRefusalEvent,
+  recordGuardRefusal,
+  wrapGuardRefusals,
+} from "./refusal-loop-guard.ts";
 import { registerModeIndependentGuards } from "./subagent-guard-guards.ts";
 import { trace } from "./trace.ts";
 import { registerDeletionGuard } from "./write-fence-deletion.ts";
@@ -98,7 +103,8 @@ export function preflightChildGuards(): void {
  * would install a second `tool_call` hook and run the merge guard's gh/git
  * exec chain twice per merge attempt.
  */
-export default function registerChildGuards(pi: ExtensionAPI): void {
+export default function registerChildGuards(originalPi: ExtensionAPI): void {
+  const pi = wrapGuardRefusals(originalPi);
   // #2200 — the deletion rule is registered FIRST and unconditionally: it has no
   // env switch, so a reviewer (no write root), a read-only role, and a child under
   // the developer's `PI_ENSEMBLE_WRITE_FENCE=0` hatch are all still judged. It sits
@@ -206,20 +212,24 @@ export function failClosedPi(pi: ExtensionAPI): ExtensionAPI {
       if (event === "tool_call" && typeof handler === "function") {
         const original = handler as (e: unknown, c: unknown) => unknown;
         const wrappedHandler = async (e: unknown, c: unknown) => {
+          captureGuardRefusalEvent(pi, e);
           try {
-            return await original(e, c);
+            const result = await original(e, c);
+            recordGuardRefusal(pi, e, result);
+            return result;
           } catch (err) {
             trace(
               `child-guards: tool_call guard threw — fail-closed refusal: ${(err as Error).message}`,
             );
-            return {
+            const refusal = {
               block: true,
               reason: `pi-rukas guard error — command refused (fail-closed): ${(err as Error).message}`,
             };
+            recordGuardRefusal(pi, e, refusal);
+            return refusal;
           }
         };
-        (pi.on as (ev: string, h: unknown) => void).call(pi, event, wrappedHandler);
-        return undefined;
+        return (pi.on as (ev: string, h: unknown) => unknown).call(pi, event, wrappedHandler);
       }
       return (pi.on as (ev: string, h: unknown, ...r: unknown[]) => unknown).apply(pi, [
         event,

@@ -12,9 +12,22 @@
  * catch a missing row on its own).
  */
 
+import { reportRefusalCommand } from "./refusal-loop-detector.ts";
 import type { DispatchFailureCause, DispatchResult } from "./types.ts";
 import { type FailureTail, classifyFailureCause } from "./work-driver-failure-taxonomy.ts";
 import { clip, repeatsNote } from "./work-driver-failure-text.ts";
+
+function refusalLoopReason(tail: {
+  errorTail?: string;
+  loopEvidence?: DispatchResult["loopEvidence"];
+}): string {
+  const evidence = tail.loopEvidence;
+  const command = reportRefusalCommand(
+    evidence?.command || evidence?.fingerprint || evidence?.tool || "unknown",
+  );
+  const count = evidence?.count === undefined ? "unknown" : String(evidence.count);
+  return `killed by pi-rukas (refusal-loop — the same guard-refused call repeated ${count} times; repeated command: ${command}; retrying would loop again)`;
+}
 
 /**
  * #309 — produce the operator-facing reason string for a dispatch failure.
@@ -27,6 +40,7 @@ export function failureCauseReason(tail: {
   providerMessage?: string;
   killCause?: DispatchResult["killCause"];
   providerRepeats?: number;
+  loopEvidence?: DispatchResult["loopEvidence"];
 }): string {
   const cls = classifyFailureCause(tail);
   switch (cls.cause) {
@@ -40,6 +54,8 @@ export function failureCauseReason(tail: {
       return "cancelled (abort signal)";
     case "self-killed:loop":
       return "killed by pi-rukas (loop detected — the same tool call repeated; retrying would loop again)";
+    case "self-killed:refusal-loop":
+      return refusalLoopReason(tail);
     case "self-killed:token-budget":
       return "killed by pi-rukas (token budget crossed — a cost cap, not a provider fault)";
     case "self-killed:plan-timeout":
@@ -84,7 +100,12 @@ export function failureCauseReason(tail: {
  * same event (e.g. in runWorkDriver's step-completion handler).
  */
 export function failureCauseReasonForClass(
-  tail: { errorTail?: string; providerMessage?: string; providerRepeats?: number },
+  tail: {
+    errorTail?: string;
+    providerMessage?: string;
+    providerRepeats?: number;
+    loopEvidence?: DispatchResult["loopEvidence"];
+  },
   cls: { cause: DispatchFailureCause },
 ): string {
   switch (cls.cause) {
@@ -98,6 +119,8 @@ export function failureCauseReasonForClass(
       return "cancelled (abort signal)";
     case "self-killed:loop":
       return "killed by pi-rukas (loop detected — the same tool call repeated; retrying would loop again)";
+    case "self-killed:refusal-loop":
+      return refusalLoopReason(tail);
     case "self-killed:token-budget":
       return "killed by pi-rukas (token budget crossed — a cost cap, not a provider fault)";
     case "self-killed:plan-timeout":

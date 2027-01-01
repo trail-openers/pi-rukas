@@ -51,13 +51,12 @@ import { importEnv } from "./lean-import-env.ts";
 import { FIXER_ROLE } from "./lean/step-budget.ts";
 import { resolveModel } from "./models.ts";
 import { getPiInvocation } from "./pi-binary-resolve.ts";
+import type { RefusalLoopEvidence } from "./refusal-loop-detector.ts";
+import { refusalLoopTmpRoot } from "./refusal-loop-log.ts";
+import { runOneShotChildWithRefusalLoop } from "./refusal-loop-one-shot.ts";
 import { excludeToolsFor } from "./role-tools.ts";
 import { ROLES, type RoleName } from "./roles.ts";
-import {
-  type OneShotChildExit,
-  oneShotFailureDetail,
-  runOneShotChild,
-} from "./rpc-oneshot-child.ts";
+import { type OneShotChildExit, oneShotFailureDetail } from "./rpc-oneshot-child.ts";
 import { groupSpawnOpts, killProcessTree, leadsProcessGroup, registerChild } from "./spawn-kill.ts";
 import { withOperatorConfigGuard } from "./spawn-operator-config.ts";
 import { attachStdinErrorGuard } from "./stdin-guard.ts";
@@ -87,6 +86,7 @@ export type ContinuationFailure =
   | "unverified-role"
   | "spawn-failed"
   | "timeout"
+  | "refusal-loop"
   | "no-answer";
 
 /** What a continuation returned: the resumed child's own final reply, or why it did not. There is
@@ -118,6 +118,8 @@ export type ContinuationOutcome =
       /** The child's own reported exit code or signal — absent for a child that never
        *  started and for one the bound killed, which `reason` already names. */
       exit?: OneShotChildExit;
+      /** The parent-owned evidence when a guard-refusal loop ended the child. */
+      loopEvidence?: RefusalLoopEvidence;
     };
 
 /** The seam: asks the continuation child. Tests inject this; production is
@@ -265,7 +267,13 @@ export async function spawnDeveloperContinuationChild(
           ...(choice.provider === undefined ? {} : { provider: choice.provider }),
         }),
       );
-      return await runContinuationChild(invocation.command, invocation.args, args, deps);
+      return await runContinuationChild(
+        invocation.command,
+        invocation.args,
+        args,
+        written.dir,
+        deps,
+      );
     } catch (err) {
       const reason = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
       trace(`${CONTINUATION_SOURCE_TAG}: child could not be prepared (${reason})`);
@@ -290,9 +298,12 @@ async function runContinuationChild(
     prompt: string;
     workCycleTrust?: boolean;
   },
+  childTmp: string,
   deps: { spawn?: typeof spawn },
 ): Promise<ContinuationOutcome> {
   const childEnv = forgeReadChildEnv(process.env, args.role);
+  childEnv.PI_ENSEMBLE_CHILD_TMP = childTmp;
+  childEnv.PI_ENSEMBLE_REFUSAL_LOOP_TMP = refusalLoopTmpRoot();
 
   // The fence the first child ran behind, re-applied: the env names the root, the repo and the
   // scratch the child-guards companion judges every write against.
@@ -356,7 +367,7 @@ async function runContinuationChild(
   // ONE prompt, stdin held open, and the close done by the first `agent_end`. The
   // bound below stays the backstop — this kills nothing, so a hung child that never
   // answers is still ended by the timer, and its group is still killed as a tree.
-  const run = await runOneShotChild(child, args.prompt, () => {
+  const settle = () => {
     let done = false;
     let timer: ReturnType<typeof setTimeout>;
     return new Promise<{ timedOut: boolean; spawnError?: string }>((resolve) => {
@@ -384,7 +395,19 @@ async function runContinuationChild(
         finish({ timedOut: false, spawnError: err.code ?? String(err) }),
       );
     });
-  });
+  };
+  const run = await runOneShotChildWithRefusalLoop(child, args.prompt, settle, childTmp);
+  if (run.refusalLoopEvidence !== undefined) {
+    trace(
+      `${CONTINUATION_SOURCE_TAG}: refusal-loop stopped the child (${String(run.refusalLoopEvidence.count)} refused ${run.refusalLoopEvidence.tool} calls)`,
+    );
+    return {
+      ok: false,
+      reason: "refusal-loop",
+      loopEvidence: run.refusalLoopEvidence,
+      ...detailFields(run),
+    };
+  }
   if (run.spawnError !== undefined) {
     trace(`${CONTINUATION_SOURCE_TAG}: child spawn failed (${run.spawnError})`);
     return { ok: false, reason: "spawn-failed", ...detailFields(run) };

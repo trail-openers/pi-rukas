@@ -32,6 +32,8 @@
  *     an absent answer.
  */
 
+import { classifyDispatchOutcome } from "./adversarial-classify.ts";
+import { infraFailureResult } from "./adversarial-retry.ts";
 import { spawnVerdictReaskChild } from "./adversarial-verdict-reask-child.ts";
 import type {
   ReaskFailure,
@@ -130,7 +132,12 @@ async function reaskAdversarialVerdict(args: {
   reask?: VerdictReaskFn;
   /** #2755: what the run's deadline leaves a child sent now; the ask takes the smaller. */
   deadlineKillMs?: () => number;
-}): Promise<ReaskedVerdict | ReaskUnreadable | { failure: ReaskFailure } | undefined> {
+}): Promise<
+  | ReaskedVerdict
+  | ReaskUnreadable
+  | { failure: ReaskFailure; loopEvidence?: DispatchResult["loopEvidence"] }
+  | undefined
+> {
   const transcriptPath = args.transcriptPath;
   if (transcriptPath === undefined || transcriptPath === "") return undefined;
   const reask = args.reask ?? spawnVerdictReaskChild;
@@ -194,7 +201,12 @@ async function reaskAdversarialVerdict(args: {
     trace(
       `adversarial: verdict re-ask got no answer (${out.reason}${oneShotFailureDetail(diagnosis)}) for ${transcriptPath ?? "<none>"}`,
     );
-    return { failure: out.reason };
+    return {
+      failure: out.reason,
+      ...("loopEvidence" in out && out.loopEvidence !== undefined
+        ? { loopEvidence: out.loopEvidence }
+        : {}),
+    };
   }
   // The answer is read by the SAME strict reader the reviewer's reply goes
   // through, so a fenced answer, a menu echo or prose stays unreadable here
@@ -261,7 +273,12 @@ async function reaskRoundAttempt(
     ...(deadlineKillMs === undefined ? {} : { deadlineKillMs }),
   });
   if (recovered === undefined) return undefined;
-  if ("failure" in recovered) return { recovered: undefined, failure: recovered.failure };
+  if ("failure" in recovered)
+    return {
+      recovered: undefined,
+      failure: recovered.failure,
+      ...(recovered.loopEvidence === undefined ? {} : { loopEvidence: recovered.loopEvidence }),
+    };
   if ("unreadable" in recovered) {
     // Nothing was salvaged, so nothing was spent beyond the ask itself — but the
     // child still ran, and an operator reading the totals should see it.
@@ -344,6 +361,45 @@ export async function reaskRoundOnce(
 export interface ReaskAttempt {
   recovered: ReaskedRoundVerdict | undefined;
   failure?: ReaskRoundFailure;
+  loopEvidence?: DispatchResult["loopEvidence"];
+}
+
+/** Record one round and turn a refusal in its re-ask into the cap result. */
+export function recordAdversarialRound(
+  adv: DispatchResult,
+  asked: ReaskAttempt | undefined,
+  round: number,
+  rounds: RoundRecord[],
+  verdict: AdversarialVerdict,
+  infraCtx: Parameters<typeof infraFailureResult>[4],
+): {
+  recovered: ReaskedRoundVerdict | undefined;
+  finalVerdict: AdversarialVerdict;
+  cap?: DispatchResult;
+} {
+  const recovered = asked?.recovered;
+  const finalVerdict = recovered?.verdict ?? verdict;
+  rounds.push({ round, verdict: finalVerdict, ms: adv.ms, ...reaskRecordField(asked) });
+  if (asked?.failure === "refusal-loop") {
+    const refusalResult: DispatchResult = {
+      ...adv,
+      ok: false,
+      killCause: "refusal-loop",
+      ...(asked.loopEvidence === undefined ? {} : { loopEvidence: asked.loopEvidence }),
+    };
+    return {
+      recovered,
+      finalVerdict,
+      cap: infraFailureResult(
+        round,
+        "review",
+        refusalResult,
+        classifyDispatchOutcome(refusalResult),
+        reaskInfraCtx(infraCtx, asked, rounds),
+      ),
+    };
+  }
+  return { recovered, finalVerdict };
 }
 
 /** #2745 — the round record's re-ask fields: absent when no child was asked (the

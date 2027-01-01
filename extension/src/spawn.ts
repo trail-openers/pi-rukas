@@ -279,6 +279,7 @@ async function spawnSpecialistInner(
   });
   const caps = armCapSession(child, flags, {
     role: spec.role,
+    childTmp: tmpDir,
     onSteer: opts.onSteer,
     runningState,
     boundArmed: boundArmedState.armed,
@@ -414,6 +415,7 @@ async function spawnSpecialistInner(
     childBound.stop();
     budgetProgress.stop();
     inactivityPoll.stop();
+    caps.refusalLoopPollFinal?.();
     caps.cleanup();
     detachAbortKill();
     stdoutPump.close(); // #1827 — why, at `attachStdoutLinePump`

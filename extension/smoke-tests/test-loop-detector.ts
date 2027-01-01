@@ -238,7 +238,7 @@ const STEER_BASH_5 =
   );
 }
 
-/* (f) ops role: no observer */
+/* (f) ops role: the old streak observer stays exempt; refusal-loop has its own fixture */
 {
   const steers: string[] = [];
   const s = createCapSession({
@@ -256,9 +256,9 @@ const STEER_BASH_5 =
   assert(s.loopObserver === undefined, "F1(f): ops gets NO loop observer");
   for (let t = 0; t < 20; t++) s.loopObserver?.([bash("git log --oneline -5")], t);
   eq(steers, [], "F1(f): 223-grep shape on ops → no steer");
-  assert(!s.loopKilled(), "F1(f): ops never loop-killed");
+  assert(!s.loopKilled(), "F1(f): ops old streak detector never loop-killed");
   assert(s.loopEvidence() === undefined, "F1(f): no loop evidence recorded");
-  assert(s.killCause() === undefined, "F1(f): killCause stays undefined");
+  assert(s.killCause() === undefined, "F1(f): old cap killCause stays undefined without a refusal log");
 }
 
 /* (g) grace window */
