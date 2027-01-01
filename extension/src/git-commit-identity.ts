@@ -25,6 +25,14 @@ function withoutPartialIdentity(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return clean;
 }
 
+function hasPartialIdentity(env: NodeJS.ProcessEnv): boolean {
+  return GIT_IDENTITY_ROLES.some(
+    ([name, email]) =>
+      (env[name] !== undefined || env[email] !== undefined) &&
+      (!env[name]?.trim() || !env[email]?.trim()),
+  );
+}
+
 const GLOBAL_VALUE_OPTIONS = new Set([
   "-c",
   "-C",
@@ -64,9 +72,10 @@ function missingIdentity(err: unknown): boolean {
  *
  * The first attempt is the caller's exact argv. Only a commit whose git error
  * reports a missing identity is retried with the driver identity; other
- * commands and failures are surfaced unchanged. On retry, complete environment
- * identities keep their precedence; an incomplete pair is removed so the fallback
- * supplies both halves for the missing role.
+ * commands and failures are surfaced unchanged. On retry, an incomplete
+ * environment pair is removed first; if git still cannot identify the commit,
+ * the driver identity is supplied. Complete environment identities keep their
+ * precedence.
  */
 export async function gitWithDriverIdentity(
   exec: ExecFn,
@@ -90,9 +99,15 @@ export async function gitWithDriverIdentity(
     return await run(argv);
   } catch (err) {
     if (!isCommit(argv) || !missingIdentity(err)) throw err;
-    return run(
-      [...DRIVER_COMMIT_IDENTITY, ...argv],
-      withoutPartialIdentity(opts.env ?? process.env),
-    );
+    const env = opts.env ?? process.env;
+    const cleanEnv = withoutPartialIdentity(env);
+    if (hasPartialIdentity(env)) {
+      try {
+        return await run(argv, cleanEnv);
+      } catch (retryErr) {
+        if (!missingIdentity(retryErr)) throw retryErr;
+      }
+    }
+    return run([...DRIVER_COMMIT_IDENTITY, ...argv], cleanEnv);
   }
 }

@@ -238,6 +238,52 @@ const noIdentity = envWithoutIdentity();
 }
 
 {
+	const config = trackedTempDir("lean-commit-identity-config-empty-");
+	const configFile = path.join(config, "gitconfig");
+	writeFileSync(
+		configFile,
+		"[user]\n\tname = Configured Author\n\temail = configured@invalid\n",
+	);
+	const configured = envWithoutIdentity({ GIT_CONFIG_GLOBAL: configFile });
+	const emptyOverride = { ...configured, GIT_AUTHOR_NAME: "" };
+	const { root, base } = repo("configured-empty-env", configured);
+	writeFileSync(path.join(root, "src", "a.txt"), "configured empty env\n");
+	const previousGlobal = process.env.GIT_CONFIG_GLOBAL;
+	process.env.GIT_CONFIG_GLOBAL = configFile;
+	ambientIdentity(emptyOverride);
+	try {
+		await normaliseBuild({
+			exec: execp,
+			wt: root,
+			repoRoot: root,
+			branch: "",
+			headBefore: base,
+			frozen: {},
+			attempt: 1,
+			issue: 8,
+		});
+		const ident = git(
+			root,
+			["log", "-1", "--format=%an|%ae|%cn|%ce"],
+			configured,
+		);
+		check(
+			ident ===
+				"Configured Author|configured@invalid|Configured Author|configured@invalid",
+			`an empty environment override does not replace a configured identity (${ident})`,
+		);
+	} catch (err) {
+		check(
+			false,
+			`the configured-identity empty-environment fold commits (${(err as Error).message})`,
+		);
+	} finally {
+		process.env.GIT_CONFIG_GLOBAL = previousGlobal;
+		ambientIdentity(noIdentity);
+	}
+}
+
+{
 	const environment = envWithoutIdentity({
 		GIT_AUTHOR_NAME: "Environment Author",
 		GIT_AUTHOR_EMAIL: "environment@invalid",
