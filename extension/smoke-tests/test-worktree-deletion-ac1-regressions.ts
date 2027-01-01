@@ -123,6 +123,27 @@ try {
 
   const foreignFile = path.join(other, "foreign-untracked");
   writeFileSync(foreignFile, "must survive");
+
+  const unshareCommand = `unshare -w ${other} rm -rf foreign-untracked`;
+  const unshareResult = await toolCall(developer, unshareCommand);
+  if (unshareResult?.block !== true) runIfAllowed(unshareCommand, developerEnv, own);
+  assert.equal(
+    existsSync(foreignFile),
+    true,
+    "unshare --wd deleted a file in a foreign registered worktree",
+  );
+
+  const spacedFile = path.join(other, "foo bar");
+  writeFileSync(spacedFile, "must survive");
+  const spacedCommand = `cd ${other} && node -e 'require("fs").rmSync("foo bar"); console.log(${JSON.stringify(path.join(own, "keep"))})'`;
+  const spacedResult = await toolCall(developer, spacedCommand);
+  if (spacedResult?.block !== true) runIfAllowed(spacedCommand, developerEnv, own);
+  assert.equal(
+    existsSync(spacedFile),
+    true,
+    "a quoted relative interpreter target with a space deleted a foreign worktree file",
+  );
+
   const substitutionEnv = { ...developerEnv, GIT_WORK_TREE: own, TARGET: other };
   const substitution = fakePi();
   registerDeletionGuard(substitution, { env: substitutionEnv, cwd: own });

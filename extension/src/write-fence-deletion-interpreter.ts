@@ -68,6 +68,10 @@ const RUBY_CALL =
 /** A quoted literal inside a script body. */
 const STRING_ARG = /(['"])((?:[^'"\\\n]|\\.)*)\1/g;
 
+/** A quoted string in the first argument position of a recognised deletion call. */
+const DELETION_ARGUMENT_PREFIX =
+  /(?:\b(?:rmSync|unlinkSync|rmdirSync|removeSync|rm|rmdir|unlink|remove|rmtree|rm_rf|rm_f|remove_entry|remove_entry_secure|delete)\s*\(\s*|\bunlink\s+)$/;
+
 /**
  * A template literal that interpolates a run-time value (`${…}`). A path built
  * this way is the incident's own shape — the target assembled from the
@@ -126,7 +130,9 @@ export function interpreterLiterals(body: string): string[] {
   const out: string[] = [];
   for (const match of body.matchAll(STRING_ARG)) {
     const raw = match[2] ?? "";
-    if (raw !== "" && readsAsPath(raw)) out.push(raw);
+    const deletionArgument =
+      /\s/.test(raw) && DELETION_ARGUMENT_PREFIX.test(body.slice(0, match.index));
+    if (raw !== "" && (readsAsPath(raw) || deletionArgument)) out.push(raw);
   }
   return out;
 }

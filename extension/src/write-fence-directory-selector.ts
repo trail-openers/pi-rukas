@@ -1,4 +1,4 @@
-/** Directory selectors on env and sudo wrapper commands. */
+/** Directory selectors on env, sudo, unshare and nsenter wrapper commands. */
 
 import type { Word } from "./write-fence-bash-lex.ts";
 
@@ -14,22 +14,28 @@ export function directorySelector(
   at: number,
 ): DirectorySelector | undefined {
   const a = args[at]?.text ?? "";
+  const short = name === "env" ? "-C" : name === "sudo" ? "-D" : "-w";
+  const long = name === "env" || name === "sudo" ? "--chdir" : "--wd";
   if (
-    (name === "env" && (a === "-C" || a === "--chdir")) ||
-    (name === "sudo" && (a === "-D" || a === "--chdir"))
+    (name === "env" || name === "sudo" || name === "unshare" || name === "nsenter") &&
+    (a === short || a === long)
   )
     return { word: args[at + 1], consumed: 2 };
   if (
-    (name === "env" && a.startsWith("-C") && a.length > 2) ||
-    (name === "sudo" && a.startsWith("-D") && a.length > 2)
+    (name === "env" || name === "sudo" || name === "unshare" || name === "nsenter") &&
+    a.startsWith(short) &&
+    a.length > 2
   )
     return {
       word: { text: a.slice(2), dyn: args[at]?.dyn ?? false, glob: args[at]?.glob },
       consumed: 1,
     };
-  if ((name === "env" || name === "sudo") && a.startsWith("--chdir="))
+  if (
+    (name === "env" || name === "sudo" || name === "unshare" || name === "nsenter") &&
+    a.startsWith(`${long}=`)
+  )
     return {
-      word: { text: a.slice("--chdir=".length), dyn: args[at]?.dyn ?? false },
+      word: { text: a.slice(long.length + 1), dyn: args[at]?.dyn ?? false },
       consumed: 1,
     };
   return undefined;
