@@ -1,4 +1,3 @@
-import path from "node:path";
 import { execWithSignal } from "./exec-cancel.ts";
 import { runAttempts } from "./lean-direct-attempts-step.ts";
 import { DIRECT_FELL_KILLED, combinedSignal, directKilled } from "./lean-direct-cancel.ts";
@@ -13,6 +12,7 @@ import { takenBackCollector } from "./lean-direct-taken-back.ts";
 import type { DirectCtx, DirectVerdict } from "./lean-direct-types.ts";
 import { directVerifyDeps, directVerifyOutcome } from "./lean-direct-verify.ts";
 import type { DirectVerify } from "./lean-direct-verify.ts";
+import { directWriteFence } from "./lean-direct-write-fence.ts";
 import { RequiredOutputTracker } from "./lean-required-outputs.ts";
 import { type TicketReviewRecord, reviewDirect } from "./lean-ticket-review.ts";
 /**
@@ -39,7 +39,7 @@ import { NO_HOOKS } from "./lean/submodule-reads.ts";
 import { VerifyInfraError } from "./lean/verify-types.ts";
 import { tighterBound } from "./spawn-child-bound.ts";
 import { trace, traceWarn } from "./trace.ts";
-import type { WriteFence } from "./write-fence-contract.ts";
+export { directWriteFence };
 
 export { DIRECT_FELL_KILLED };
 export type { DirectCtx, DirectVerdict } from "./lean-direct-types.ts";
@@ -109,17 +109,6 @@ export interface DirectStepDeps {
   verifyDeps?: ReturnType<typeof directVerifyDeps>;
   /** One whole-change review round; older deps omit it and keep the old behaviour. */
   review?: import("./lean-ticket-review.ts").TicketReviewDeliveredOptions["review"];
-}
-
-/** The direct seat's write fence: the same three paths the build seat gets, rooted at `wt`. */
-export function directWriteFence(wt: string, repoRoot: string, issue: number): WriteFence {
-  return {
-    root: wt,
-    repo: repoRoot,
-    // `<repoRoot>/tmp/lean-<issue>`: the worktree's parent is `.worktrees`, so one `..` from it is
-    // the repo root — the scratch dir the scratch hygiene convention names.
-    scratch: path.join(path.dirname(wt), "..", "tmp", `lean-${String(issue)}`),
-  };
 }
 
 /**
@@ -351,8 +340,9 @@ export async function runDirectAttempt(
     if (lost && (await giveBack())) saved = false;
   }
   if (killed()) return fell(DIRECT_FELL_KILLED);
-  if (required.failedReport)
-    return refuseDirectReport(exec, wt, headBefore, ctx.run.branch, required, fell, died);
+  const refuse = (): Promise<DirectVerdict> =>
+    refuseDirectReport(exec, wt, headBefore, ctx.run.branch, ctx.issue, required, fell, died);
+  if (required.failedReport) return refuse();
   let attempt = await foldAttempt();
   if (killed()) return fell(DIRECT_FELL_KILLED);
   // The same for a finisher that emptied the tree or moved the branch off the base.
@@ -456,6 +446,7 @@ export async function runDirectAttempt(
   };
   await fixGate();
   if (killed()) return fell(DIRECT_FELL_KILLED);
+  if (required.failedReport) return refuse();
   let ticketReview: TicketReviewRecord | undefined;
   const review = deps.review;
   if (review !== undefined && ctx.run.notConfigured !== true) {
@@ -489,6 +480,7 @@ export async function runDirectAttempt(
     if (head !== before) await fixGate();
   }
   if (killed()) return fell(DIRECT_FELL_KILLED);
+  if (required.failedReport) return refuse();
   return {
     kind: "delivered",
     head,

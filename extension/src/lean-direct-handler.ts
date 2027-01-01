@@ -145,7 +145,7 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
         ? {}
         : { missingRequiredOutputs: verdict.missingRequiredOutputs }),
     };
-  await closeVisit(deps.exec, wt, issue);
+  if (verdict.preserveWork !== true) await closeVisit(deps.exec, wt, issue);
   // Children that could not run are the engine's crash to report, with what was spent on them.
   if (verdict.died !== undefined)
     throw Object.assign(verdict.died, { dispatches: verdict.dispatches });

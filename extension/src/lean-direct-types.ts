@@ -59,4 +59,6 @@ export interface DirectVerdict {
   ticketReview?: TicketReviewRecord;
   /** Declared labels missing or empty in the developer report, when the step fell through. */
   missingRequiredOutputs?: string[];
+  /** Keep the visit's private saved-work ref when a refused report was reset from the tree. */
+  preserveWork?: boolean;
 }
