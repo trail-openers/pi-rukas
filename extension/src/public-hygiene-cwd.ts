@@ -69,6 +69,7 @@ import { execFileSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { isEnvPayloadLine } from "./bash-redirects.ts";
 import { publishCommandLines } from "./public-hygiene-command.ts";
 import { gitVerbAt, isGitProgramWord, walkGitGlobals } from "./public-hygiene-target.ts";
 import { PUSH_VERB } from "./public-hygiene-verbs.ts";
@@ -139,7 +140,11 @@ export function segmentCwds(toolCwdValue: string, command: string): string[] {
       if (walk.refused && isPush) {
         dir = gitDirRefusal(walk.refusedFlag ?? "--git-dir");
       }
-    } else if (argv.length >= 2 && path.basename(argv[0] ?? "") === "cd") {
+    } else if (
+      !isEnvPayloadLine(argv) &&
+      argv.length >= 2 &&
+      path.basename(argv[0] ?? "") === "cd"
+    ) {
       // `cd <dir> && …` — a shell prefix that moves the rest of the chain.
       const target = argv[1] ?? "";
       if (target !== "" && !target.startsWith("-")) {

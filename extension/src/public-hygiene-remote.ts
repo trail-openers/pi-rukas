@@ -36,6 +36,7 @@
  */
 
 import {
+  expandRawRedirects,
   protectRawQuotedRedirects,
   pushWordsAreNormalized,
   withoutRedirects,
@@ -203,7 +204,7 @@ export function pushRemoteName(
 ): string {
   const words = pushWordsAreNormalized(rawWords)
     ? [...rawWords]
-    : withoutRedirects(protectRawQuotedRedirects(rawWords), true);
+    : withoutRedirects(expandRawRedirects(protectRawQuotedRedirects(rawWords)), true);
   if (pushVerb === "") return "origin";
   const at = words.indexOf(pushVerb);
   if (at < 0) return "origin";

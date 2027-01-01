@@ -38,6 +38,7 @@
  */
 
 import {
+  expandRawRedirects,
   markPushWordsNormalized,
   protectRawQuotedRedirects,
   pushWordsAreNormalized,
@@ -99,7 +100,7 @@ export function pushRefspecs(
 ): { refspecs: string[]; branches: boolean; tags: boolean; deletes: boolean } {
   const words = pushWordsAreNormalized(rawWords)
     ? [...rawWords]
-    : withoutRedirects(protectRawQuotedRedirects(rawWords), true);
+    : withoutRedirects(expandRawRedirects(protectRawQuotedRedirects(rawWords)), true);
   const refspecs: string[] = [];
   let branches = false;
   let tags = false;

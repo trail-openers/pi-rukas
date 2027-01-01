@@ -143,8 +143,9 @@ export function simpleCommands(src: string, preserveRedirectQuotes = false): str
   };
   const endWord = (): void => {
     if (inWord) {
-      if (preserveRedirectQuotes) words.push(...redirectWordParts(word, quoted, quoteCounts));
-      else words.push(word);
+      if (preserveRedirectQuotes) {
+        words.push(...redirectWordParts(word, quoted, quoteCounts, quoteCount));
+      } else words.push(word);
     }
     word = "";
     quoted = [];

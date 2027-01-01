@@ -58,7 +58,7 @@ import { isGitProgramWord, walkGitGlobals } from "./public-hygiene-target.ts";
  * for git's verb; a real push behind the same globals still matches.
  */
 export function commandCarriesPushVerb(command: string, pushVerb: string): boolean {
-  for (const words of publishCommandLines(command)) {
+  for (const words of publishCommandLines(command, true)) {
     if (!isGitProgramWord(words[0])) continue;
     const walk = walkGitGlobals(words);
     // A program is git's own only when the word carries NO whitespace. The

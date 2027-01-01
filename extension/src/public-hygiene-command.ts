@@ -20,6 +20,7 @@
 
 import { simpleCommands, unwrap } from "./bash-destructive-write.ts";
 import {
+  markEnvPayloadLine,
   markPushWordsNormalized,
   quoteEnvOperands,
   quoteWord,
@@ -65,7 +66,10 @@ export function publishCommandLines(command: string, preserveRedirectQuotes = fa
     }
     const [payload = "", ...tail] = split;
     if (preserveRedirectQuotes) {
-      lines.push(...publishCommandLines(quoteEnvOperands(payload, tail).join(" "), true));
+      const nested = publishCommandLines(quoteEnvOperands(payload, tail).join(" "), true);
+      // env -S executes its payload as argv; a `cd` there cannot move this shell.
+      for (const line of nested) markEnvPayloadLine(line);
+      lines.push(...nested);
     } else {
       lines.push(...publishCommandLines([payload, ...tail.map(quoteWord)].join(" ")));
     }
