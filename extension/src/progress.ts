@@ -69,6 +69,8 @@ export interface RunningState {
   done: boolean;
   /** Set when done — child exited cleanly. */
   ok?: boolean;
+  /** The closed empty-outcome cause, rendered on a terminal deck row. */
+  cause?: string;
 }
 
 export function emptyRunningState(role: string, tag?: string): RunningState {

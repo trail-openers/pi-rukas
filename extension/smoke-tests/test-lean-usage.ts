@@ -44,7 +44,15 @@ function usage(n: number) {
 }
 
 function row(role: string, n: number, ok = true): DispatchUsageRow {
-  return { role, ms: n * 1000, ok, usage: usage(n) };
+  return {
+    role,
+    ms: n * 1000,
+    ok,
+    cause: ok ? "output" : "child-exited-with-status",
+    started: true,
+    terminal: { kind: "status", code: ok ? 0 : 1 },
+    usage: usage(n),
+  };
 }
 
 /**

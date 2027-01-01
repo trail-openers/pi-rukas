@@ -4,7 +4,14 @@
  * that async-jobs.ts pushes back to the parent agent via
  * `pi.sendUserMessage(report, { deliverAs: "steer" })`.
  */
-import { formatPlanChildDurationFailure } from "./plan-child-timing.ts";
+import {
+  dispatchCause,
+  dispatchCauseText,
+  dispatchEmptyBody,
+  isEmptyDispatchResult,
+  realExitCode,
+  withDispatchCauseFallback,
+} from "./dispatch-empty-cause.ts";
 import { reportRefusalCommand } from "./refusal-loop-detector.ts";
 import { endedAtVerdictStop } from "./spawn-review-bounds.ts";
 import { type DispatchResult, isRateLimit429Msg } from "./types.ts";
@@ -128,10 +135,14 @@ export function refusalLoopBody(
   return `Harness evidence: ${count} guard-refused ${tool} call(s); untrusted command data: ${command}`;
 }
 
-export function describeOutcome(result: DispatchResult): {
+export function describeOutcome(rawResult: DispatchResult): {
   status: string;
   bodyPrefix: string | null;
 } {
+  const result = withDispatchCauseFallback(rawResult);
+  if (isEmptyDispatchResult(result) && dispatchCause(result) === "no-child-started") {
+    return { status: `FAILED (${dispatchCauseText(result)})`, bodyPrefix: null };
+  }
   // #309 — killCause wins over errorStop. A self-kill is never reported
   // as a provider error.
   if (result.killCause === "timeout") {
@@ -254,7 +265,20 @@ export function describeOutcome(result: DispatchResult): {
       bodyPrefix: null,
     };
   }
-  return { status: `FAILED (exit ${result.exitCode ?? "?"})`, bodyPrefix: null };
+  if (isEmptyDispatchResult(result)) {
+    return {
+      status: `FAILED (${dispatchCauseText(result)})`,
+      bodyPrefix: null,
+    };
+  }
+  const exitCode = realExitCode(result);
+  return {
+    status:
+      exitCode === null
+        ? "FAILED (process ended without a real exit status)"
+        : `FAILED (exit ${exitCode})`,
+    bodyPrefix: null,
+  };
 }
 
 /**
@@ -359,9 +383,10 @@ export function isFinishedDeveloper(label: string, result: DispatchResult): bool
 export function formatSingleReport(
   jobId: string,
   label: string,
-  result: DispatchResult,
+  rawResult: DispatchResult,
   gitLine?: string,
 ): string {
+  const result = withDispatchCauseFallback(rawResult);
   const turns = result.usage?.turns ?? 0;
   const elapsed = fmtElapsed(result.ms);
   // Five-way status: killCause (#296) is checked first — pi-rukas's own
@@ -381,7 +406,10 @@ export function formatSingleReport(
     isTruncatedNarration(result.text, turns);
 
   const head = `[ensemble:async] Subagent \`${label}\` (job ${jobId}) ${status} — ${turns} turns, ${elapsed}${fmtObservedWork(result)}${fmtUsage(result)}${truncated ? truncationBadge(result) : ""}`;
-  let body = refusalLoopBody(result) ?? (result.text?.trim() || "(no output)");
+  const emptyCause = isEmptyDispatchResult(result) ? dispatchEmptyBody(result) : undefined;
+  let body =
+    refusalLoopBody(result) ??
+    (isEmptyDispatchResult(result) ? (emptyCause ?? "(no output)") : result.text.trim());
   if (bodyPrefix) {
     body = [
       bodyPrefix,
@@ -406,89 +434,12 @@ export function formatSingleReport(
   return `${head}\n\n${body}\n\n${violationBlock}${gitLine ? `${gitLine}\n\n` : ""}${footer}`;
 }
 
-/**
- * #1044 — the rendered text of a compiled driver that is NOT a subagent.
- *
- * `formatSingleReport` renders "Subagent `<label>` … N turns, …" and appends
- * the developer gate footer. Both are false for a plan / research run: there
- * is no subagent (the pipeline is in-process TypeScript that dispatches
- * children of its own), no turn count, and no hand-managed-work gate for the
- * PM to run on a spec it did not write. What must survive verbatim is the
- * rendered result the tool used to RETURN — dry-run specs and NOT-FILEABLE
- * blocks included (the #1044 acceptance criterion).
- *
- * The header keeps the two invariants every async report has: the
- * `[ensemble:async]` prefix and the `(job <id>)` token, which is what
- * `test-pending-jobs-signal.ts` pins for clients and what correlates a
- * concurrent pair of launches to its own descriptor/topic.
- */
-export function formatDriverReport(
-  jobId: string,
-  label: string,
-  subject: string,
-  text: string,
-): string {
-  const head = `[ensemble:async] ${label} \`${subject}\` (job ${jobId}) complete`;
-  const body = text?.trim() || "(no output)";
-  return `${head}\n\n${body}\n\n---\nYou started this driver earlier. Continue the workflow.`;
-}
+export {
+  driverReportStandIn,
+  formatDriverReport,
+} from "./async-jobs-driver-report.ts";
 
-/**
- * The stand-in for a `reportKind: "driver"` job whose run COMPLETED but whose
- * report never reached the host (#1541 review HIGH).
- *
- * Sits beside `formatDriverReport`, the text it replaces when that text could
- * not be handed over — and is deliberately NOT that function's FAILED sibling,
- * `formatFailReport`. The generic wording says FAILED and "its result is lost;
- * re-dispatch", and both are false for this branch: the work function settled,
- * its rendered text was built, and the only thing that failed was the send. An
- * operator reading FAILED re-runs a plan that already drafted — and on a filing
- * run already FILED — its spec. The truthful report says the run is done, the
- * delivery is what broke, and names where the answer still lives.
- *
- * Keeps the two invariants every async report has (`[ensemble:async]` prefix,
- * `(job <id>)` token) so a client that correlates concurrent launches to their
- * descriptors keeps working on the fallback path. Swallow-safe by its caller:
- * `deliverStandIn` owns the never-throws contract.
- *
- * `err` is flattened and clamped before it is interpolated (#1541 review round 4,
- * same shape `formatFailReport` uses — `(err.message ?? "").slice(-200)`). This
- * text is a steer message, i.e. it goes into the PM's context and then into the
- * next model turn. An unbounded `String(err)` from a formatter that threw on a
- * multi-hundred-line report would put the very text that broke the render back in
- * front of the model that has to recover from it, and its newlines would break
- * the one-line-per-report shape the session reads.
- *
- * `where` is supplied by the caller rather than guessed here: this layer renders
- * reports, it does not know what the pipeline it never ran wrote to disk, and a
- * stand-in pointing at an artifact or issue that does not exist would be a
- * second lie on top of the first.
- */
-export function driverReportStandIn(
-  jobId: string,
-  label: string,
-  subject: string,
-  err: unknown,
-  where: string,
-): string {
-  const tail = String(err).replace(/\s+/g, " ").trim().slice(0, 200);
-  return (
-    `[ensemble:async] Job \`${label}\` \`${subject}\` (job ${jobId}) COMPLETED \u2014 but its ` +
-    `report could not be delivered: ${tail}. The run is not lost and should NOT be ` +
-    `re-run blindly. Look for its result: ${where}.`
-  );
-}
-
-export function formatFailReport(jobId: string, label: string, err: Error): string {
-  const tail = (err.message ?? "").slice(-200);
-  const report = [
-    `[ensemble:async] Subagent \`${label}\` (job ${jobId}) FAILED before producing output`,
-    `error tail: ${tail}`,
-    "",
-    "(See /runs for any partial transcript.)",
-  ].join("\n");
-  return `${report}${formatPlanChildDurationFailure(err)}`;
-}
+export { formatFailReport } from "./async-jobs-fail-report.ts";
 
 // The batch report lives in async-jobs-batch-report.ts (§12 size split) and
 // is re-exported here so every caller keeps importing the report layer from one

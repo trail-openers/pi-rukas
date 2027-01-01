@@ -175,6 +175,8 @@ export interface AngleRun {
    * plan-investigate.ts's failure strings).
    */
   failure?: string;
+  /** The empty-dispatch cause when the attempt produced no answer text. */
+  cause?: string;
   /**
    * Raw count of `report_research_claim` toolUses on the child (schema-
    * valid or not). #893: keys the per-angle "reporter may not have loaded"

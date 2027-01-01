@@ -57,6 +57,9 @@ function formatRowCore(
     );
     if (entry.state.lastToolHint) parts.push(truncateHint(entry.state.lastToolHint));
   }
+  if (entry.state.done && entry.state.cause) {
+    parts.push(toTerminalLine(entry.state.cause, 80));
+  }
   if (isStale(entry, now)) {
     parts.push(
       `STALE (no progress ${formatElapsed(now - (entry.state.lastEventAt ?? entry.startedAt))})`,

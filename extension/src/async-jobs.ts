@@ -20,6 +20,14 @@ import {
 import { makeSlowWatch } from "./async-jobs-slow.ts";
 import * as live from "./dispatch-deck-live.ts";
 import * as dispatchDeck from "./dispatch-deck.ts";
+import {
+  dispatchCauseText,
+  isEmptyDispatchResult,
+  isNoChildFailure,
+  noChildStartedResult,
+  realExitCode,
+  withDispatchCauseFallback,
+} from "./dispatch-empty-cause.ts";
 import { gitStateLine } from "./git-state.ts";
 import * as lifecycle from "./lifecycle-events.ts";
 import * as pendingJobs from "./pending-jobs-signal.ts";
@@ -90,6 +98,22 @@ export type { StartJobHandle, StartJobInput, WorkHooks } from "./async-jobs-inpu
 /** The stand-in for a single job whose report could not be built or handed to Pi. */
 function jobStandIn(jobId: string, label: string, err: unknown): string {
   return `[ensemble:async] Job \`${label}\` (job ${jobId}) FAILED \u2014 its report could not be built: ${String(err)}. Its result is lost; re-dispatch the job if it is still needed.`;
+}
+
+function emitFailedResult(
+  jobId: string,
+  label: string,
+  role: string,
+  result: DispatchResult,
+): void {
+  lifecycle.emitFailed(
+    jobId,
+    label,
+    role,
+    result.ms,
+    realExitCode(result) ?? undefined,
+    isEmptyDispatchResult(result) ? dispatchCauseText(result) : undefined,
+  );
 }
 
 /**
@@ -192,8 +216,9 @@ export function startJob(pi: DispatchHost, input: StartJobInput): StartJobHandle
   const completion = new Promise<DispatchResult>((resolve) =>
     resolve(input.work(abort.signal, hooks)),
   ).then(
-    (result) =>
+    (rawResult) =>
       pendingJobs.releaseAfter(jobId, async () => {
+        const result = withDispatchCauseFallback(rawResult);
         try {
           jobs.delete(jobId);
           childHandles.delete(jobId);
@@ -205,7 +230,11 @@ export function startJob(pi: DispatchHost, input: StartJobInput): StartJobHandle
           // any error stop → failed, ok → finished). Deliberately coarser than
           // the lifecycle's five-way classification: the header only needs the
           // three operator-visible states.
-          const status = result.killCause ? "killed" : result.errorStop ? "failed" : "finished";
+          const status = result.killCause
+            ? "killed"
+            : result.ok && !result.errorStop
+              ? "finished"
+              : "failed";
           live.markSettled(jobId, status);
           if (!input.skipDeck) dispatchDeck.clearEntry(jobId);
           // Five-way: ok / killCause / 429 / FAILED-PROVIDER-ERROR / process-exit-failed.
@@ -216,13 +245,7 @@ export function startJob(pi: DispatchHost, input: StartJobInput): StartJobHandle
           const is429 = result.errorStop && isRateLimit429Msg(result.errorStop.message);
           if (result.killCause) {
             // Self-kill: treat as process-level failure, not provider error.
-            lifecycle.emitFailed(
-              jobId,
-              input.label,
-              input.role,
-              result.ms,
-              result.exitCode ?? undefined,
-            );
+            emitFailedResult(jobId, input.label, input.role, result);
           } else if (result.errorStop && !is429) {
             // Genuine provider/transport error (not 429).
             // #299 — driver-owned jobs skip the per-child "terminated
@@ -237,23 +260,11 @@ export function startJob(pi: DispatchHost, input: StartJobInput): StartJobHandle
             // The child technically exited ok (it produced output), but the
             // provider rate-limited the request. Emit as failed so the
             // operator sees a consistent failure signal.
-            lifecycle.emitFailed(
-              jobId,
-              input.label,
-              input.role,
-              result.ms,
-              result.exitCode ?? undefined,
-            );
+            emitFailedResult(jobId, input.label, input.role, result);
           } else if (result.ok) {
             lifecycle.emitCompleted(jobId, input.label, input.role, result.ms, totalTokens(result));
           } else {
-            lifecycle.emitFailed(
-              jobId,
-              input.label,
-              input.role,
-              result.ms,
-              result.exitCode ?? undefined,
-            );
+            emitFailedResult(jobId, input.label, input.role, result);
           }
           sessionAutosave.recordOutcome(result.ok);
         } catch (settleErr) {
@@ -341,6 +352,18 @@ export function startJob(pi: DispatchHost, input: StartJobInput): StartJobHandle
       }),
     (err: Error) =>
       pendingJobs.releaseAfter(jobId, async () => {
+        const dispatch =
+          input.reportKind === "driver" ||
+          childHandles.has(jobId) ||
+          keyed.has(jobId) ||
+          !isNoChildFailure(err)
+            ? undefined
+            : noChildStartedResult(
+                input.role,
+                err,
+                Date.now() - state.startedAt,
+                abort.signal.aborted,
+              );
         try {
           jobs.delete(jobId);
           childHandles.delete(jobId);
@@ -351,7 +374,14 @@ export function startJob(pi: DispatchHost, input: StartJobInput): StartJobHandle
           // #916 — settle outcome for the live view (rejection = failed).
           live.markSettled(jobId, "failed");
           if (!input.skipDeck) dispatchDeck.clearEntry(jobId);
-          lifecycle.emitFailed(jobId, input.label, input.role, Date.now() - state.startedAt);
+          lifecycle.emitFailed(
+            jobId,
+            input.label,
+            input.role,
+            Date.now() - state.startedAt,
+            dispatch === undefined ? undefined : (realExitCode(dispatch) ?? undefined),
+            dispatch === undefined ? undefined : dispatchCauseText(dispatch),
+          );
           sessionAutosave.recordOutcome(false);
         } catch (settleErr) {
           trace(`async job ${jobId} (${input.label}) settle failed: ${String(settleErr)}`);
@@ -366,16 +396,21 @@ export function startJob(pi: DispatchHost, input: StartJobInput): StartJobHandle
           deliverOrStandIn(
             pi,
             `async job ${jobId}`,
-            () => formatFailReport(jobId, input.label, err),
+            () =>
+              formatFailReport(
+                jobId,
+                input.label,
+                err,
+                dispatch === undefined ? undefined : dispatchCauseText(dispatch),
+              ),
             (e) => jobStandIn(jobId, input.label, e),
           );
         }
         trace(`async job ${jobId} (${input.label}, owner=${ownerKind}) failed: ${err.message}`);
-        // Driver-owned callers want the error surfaced via the promise so
-        // they can route it into the state machine; PM-owned callers had the
-        // failure delivered as a fail-report steer and would have nothing to
-        // do with a rejection here. Re-throw uniformly — PM-owned callers
-        // ignore the promise.
+        // A pre-spawn refusal is a dispatch result, not a missing result. The
+        // caller can route its cause just like any other completed dispatch;
+        // unrelated runtime failures keep the original rejection contract.
+        if (dispatch !== undefined) return dispatch;
         throw err;
       }),
   );
@@ -385,7 +420,7 @@ export function startJob(pi: DispatchHost, input: StartJobInput): StartJobHandle
   // promise would trigger Node's unhandled-rejection warning. The internal
   // .catch attaches an observer — it does NOT consume the rejection from
   // the perspective of any other observer, so a driver-owned caller's
-  // `await completion` still throws as expected.
+  // `await completion` still throws for unrelated runtime failures.
   completion.catch(() => undefined);
 
   trace(`async job ${jobId} (${input.label}, owner=${ownerKind}) started`);

@@ -138,7 +138,7 @@ export function registerResearchTool(pi: ExtensionAPI) {
           text: renderResearchResult(result),
           toolUses: [],
           ms: 0,
-          exitCode: result.cancelled ? 143 : 0,
+          exitCode: null,
           ...(result.cancelled ? { killCause: "abort" as const } : {}),
           // #1541 review (HIGH) — the artifact is the run's durable output: if
           // the steer never lands, reading it beats re-running a 20-minute

@@ -20,6 +20,13 @@ import { type BatchReportInput, reportsGitState, totalTokens } from "./async-job
 import { makeSlowWatch } from "./async-jobs-slow.ts";
 import * as live from "./dispatch-deck-live.ts";
 import * as dispatchDeck from "./dispatch-deck.ts";
+import {
+  dispatchCauseText,
+  isEmptyDispatchResult,
+  isNoChildFailure,
+  noChildStartedResult,
+  withDispatchCauseFallback,
+} from "./dispatch-empty-cause.ts";
 import { type GitLineFor, gitStateLine } from "./git-state.ts";
 import * as lifecycle from "./lifecycle-events.ts";
 import * as pendingJobs from "./pending-jobs-signal.ts";
@@ -131,8 +138,27 @@ async function settleBatch(
     } catch {
       tokens = 0;
     }
+    let emptyCause: string | undefined;
+    for (const member of memberResults) {
+      const dispatch = "failed" in member.result ? member.result.dispatch : member.result;
+      if (
+        dispatch !== undefined &&
+        isEmptyDispatchResult(dispatch) &&
+        dispatch.cause !== "output"
+      ) {
+        emptyCause = dispatchCauseText(dispatch);
+        break;
+      }
+    }
     if (anyFailed) {
-      lifecycle.emitFailed(batchId, input.batchLabel, input.batchLabel, batchMs);
+      lifecycle.emitFailed(
+        batchId,
+        input.batchLabel,
+        input.batchLabel,
+        batchMs,
+        undefined,
+        emptyCause,
+      );
     } else {
       lifecycle.emitCompleted(batchId, input.batchLabel, input.batchLabel, batchMs, tokens);
     }
@@ -338,8 +364,9 @@ export function startBatch(
         resolve(m.work(memberAbort.signal, memberHooks)),
       )
         .then(
-          (result) => {
+          (rawResult) => {
             if (memberState.killedBySetupFailure) return;
+            const result = withDispatchCauseFallback(rawResult);
             // #916 — the settle outcome for the live view (member finished).
             releaseBatchMember(jobId, memberSlow.stop, "finished", memberState);
             sessionAutosave.recordOutcome(result.ok);
@@ -347,13 +374,26 @@ export function startBatch(
           },
           (err: Error) => {
             if (memberState.killedBySetupFailure) return;
+            const dispatch =
+              memberState.child === undefined && isNoChildFailure(err)
+                ? noChildStartedResult(
+                    m.role,
+                    err,
+                    Date.now() - memberState.startedAt,
+                    memberAbort.signal.aborted,
+                  )
+                : undefined;
             // #916 — settle outcome for the live view (member rejected).
             releaseBatchMember(jobId, memberSlow.stop, "failed", memberState);
             sessionAutosave.recordOutcome(false);
             memberResults.push({
               jobId,
               label: m.label,
-              result: { failed: true, error: err.message },
+              result: {
+                failed: true,
+                error: err.message,
+                ...(dispatch === undefined ? {} : { dispatch }),
+              },
             });
           },
         )

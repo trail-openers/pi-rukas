@@ -3,14 +3,15 @@
  * inside. The direct proof-review re-ask (`lean-direct-proof-review-reask.ts`) is the only caller.
  *
  * `continuationRow` normalises every child-authored value (token counts, cost, ms, stop reason)
- * through the loader's own predicates. The loader drops an unparseable row silently rather than
- * rejecting the array, so one malformed field would otherwise erase the record of a paid-for
- * continuation. Normalising at this boundary means no child-authored value can make its row
- * unrecordable.
+ * through the loader's own predicates. The loader refuses an unparseable row rather than letting
+ * one malformed field erase the record of a paid-for continuation. Normalising at this boundary
+ * means no child-authored value can make its row unrecordable.
  */
 
+import { dispatchCause, terminalFromExit } from "./dispatch-empty-cause.ts";
 import { STOP_REASON_MAX, isCount, isLine, isMeasure } from "./lean/state-dispatches.ts";
 import type { BudgetArms, DispatchUsageRow } from "./lean/step-budget.ts";
+import type { OneShotChildExit } from "./rpc-oneshot-child.ts";
 
 /**
  * The continuation's cost row, from what the resumed child REPORTED.
@@ -24,18 +25,20 @@ import type { BudgetArms, DispatchUsageRow } from "./lean/step-budget.ts";
  * Every value the CHILD authored is normalised on the way in — each token count through the loader's
  * `isCount`, `cost` and `ms` through its `isMeasure`, and the stop reason through its `isLine` at its
  * `STOP_REASON_MAX` — so the writer refuses exactly what `state-dispatches.ts` refuses, with one
- * definition of each rule. Not belt-and-braces: the loader `continue`s past a row it cannot parse
- * rather than rejecting the array, so one unparseable field deletes the WHOLE row silently. A child
- * that reported a malformed usage figure or a blank stop reason would thereby erase the record that a
- * second child was paid for, which is the #1930 under-billing shape arriving by the other door.
- * Normalising at the row boundary means no child-authored value can make its own row unrecordable.
+ * definition of each rule. The loader rejects a row it cannot parse rather than silently deleting
+ * the WHOLE row. A child that reported a malformed usage figure or a blank stop reason would
+ * otherwise erase the record that a second child was paid for, which is the #1930 under-billing
+ * shape arriving by the other door. Normalising at the row boundary means no child-authored value
+ * can make its own row unrecordable.
  */
 export function continuationRow(
   outcome: {
     ok: boolean;
+    reason?: string;
     ms?: number;
     usage?: DispatchUsageRow["usage"];
     stopReason?: string;
+    exit?: OneShotChildExit;
   },
   role: string,
   runId: DispatchUsageRow["runId"],
@@ -43,11 +46,45 @@ export function continuationRow(
   // `ms` is child-authored like the counts, so it is normalised by the same rule: the loader's
   // `isMeasure` narrows it here rather than `dispatchesProblem` refusing the row further down.
   const ms = outcome.ms;
+  const unspawned =
+    !outcome.ok &&
+    (outcome.reason === "no-session" ||
+      outcome.reason === "unverified-role" ||
+      outcome.reason === "spawn-failed");
+  const started = !unspawned;
+  const killCause =
+    outcome.reason === "timeout"
+      ? ("child-bound" as const)
+      : outcome.reason === "refusal-loop"
+        ? ("refusal-loop" as const)
+        : undefined;
+  const terminal = unspawned
+    ? { kind: "none" as const }
+    : outcome.ok
+      ? { kind: "status" as const, code: 0 }
+      : terminalFromExit(outcome.exit?.exitCode, outcome.exit?.signal);
+  const cause = dispatchCause({
+    role,
+    ok: outcome.ok === true,
+    text: outcome.ok ? "reply" : "",
+    toolUses: [],
+    ms: isMeasure(ms) ? ms : 0,
+    exitCode: terminal.kind === "status" ? terminal.code : null,
+    started,
+    terminal,
+    ...(killCause === undefined ? {} : { killCause }),
+  });
+  if (cause === undefined) throw new Error("continuation has no observable dispatch cause");
   return {
     role,
     ms: isMeasure(ms) ? ms : 0,
     ok: outcome.ok === true,
     usage: normaliseUsage(outcome.usage),
+    cause,
+    started,
+    terminal,
+    ...(cause === "no-child-started" ? { causeReason: "spawn-refused" as const } : {}),
+    ...(killCause === undefined ? {} : { killCause }),
     runId,
     ...(isStopReason(outcome.stopReason) ? { stopReason: outcome.stopReason } : {}),
   };

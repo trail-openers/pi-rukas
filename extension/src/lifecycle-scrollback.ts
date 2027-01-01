@@ -55,8 +55,12 @@ export function formatLine(d: LifecycleDetails): string {
     }
     case "failed": {
       const elapsed = d.elapsedMs != null ? ` · ${fmtElapsed(d.elapsedMs)}` : "";
-      const exit = d.exitCode != null ? ` · exit ${d.exitCode}` : "";
-      return `▸ ensemble: ✗ ${d.label} failed${elapsed}${exit} — see report`;
+      const exit =
+        d.exitCode != null && Number.isInteger(d.exitCode) && d.exitCode >= 0
+          ? ` · exit ${d.exitCode}`
+          : "";
+      const cause = d.cause ? ` · ${d.cause}` : "";
+      return `▸ ensemble: ✗ ${d.label} failed${elapsed}${cause || exit} — see report`;
     }
     case "errored": {
       const tokens =

@@ -10,6 +10,8 @@
  * ladder lives here for the same reason: it is part of how the barrier says what
  * one child delivered, and `plan-investigate.ts` sits at the cap.
  */
+import { dispatchExitText, realExitCode } from "./dispatch-empty-cause.ts";
+import type { DispatchOutcomeFacts } from "./dispatch-empty-cause.ts";
 import type { PlanItemKind } from "./plan-draft.ts";
 import { PLAN_STRAGGLER_EXTENSION_MS, PLAN_STRAGGLER_GRACE_DEFAULT_MS } from "./plan-straggler.ts";
 import type { DispatchResult } from "./types.ts";
@@ -39,14 +41,14 @@ import type { DispatchResult } from "./types.ts";
  * marker to disagree.
  */
 export function angleFailure(
-  r: Pick<DispatchResult, "ok" | "exitCode" | "errorStop">,
+  r: DispatchOutcomeFacts & Pick<DispatchResult, "ok" | "errorStop">,
   args: { ok: boolean; rawCalls: number; killedAtBound: boolean; cutShort?: boolean },
 ): string | undefined {
   if (args.cutShort) return PLAN_CUT_SHORT_FAILURE;
   return args.ok
     ? undefined
     : !r.ok
-      ? `dispatch failed or timed out (exit ${r.exitCode ?? "?"}${r.exitCode === 143 ? " — killed at the dispatch bound" : ""})`
+      ? `dispatch failed or timed out (${dispatchExitText(r)}${realExitCode(r) === 143 ? " — killed at the dispatch bound" : ""})`
       : r.errorStop
         ? "provider error mid-stream"
         : // #2703 AC2 — a child killed at a bound reports `toolUses: []` because

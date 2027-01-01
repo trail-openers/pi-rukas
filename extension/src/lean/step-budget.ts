@@ -9,12 +9,24 @@
  * `child-bound` cause; the stall verdict is only ever what the poll's breach froze.
  * Ask {@link readDispatched} BEFORE a caller's infra throw, so a stop is never read as a failure.
  */
+import {
+  dispatchCause,
+  dispatchCauseText,
+  isEmptyDispatchResult,
+  terminalFromExit,
+} from "../dispatch-empty-cause.ts";
 import { type StepBound, deadlineTrace } from "../lean-step-bound.ts";
 import type { RunningState } from "../progress.ts";
 import type { BudgetLimit, StallArms, StallFired, StallOpts } from "../request-stall-policy.ts";
 import { inertWarning, requestStallUnarmed, stallLever } from "../request-stall-policy.ts";
 import { traceWarn } from "../trace.ts";
-import type { DispatchResult, DispatchUsage } from "../types.ts";
+import type {
+  DispatchCause,
+  DispatchNoChildReason,
+  DispatchResult,
+  DispatchTerminal,
+  DispatchUsage,
+} from "../types.ts";
 import type { Budget, WorkConfig } from "./config.ts";
 import type { LeanState } from "./state.ts";
 
@@ -73,6 +85,13 @@ export interface DispatchUsageRow {
   ms: number;
   ok: boolean;
   usage: DispatchUsage;
+  /** Required cause and process discriminator for every paid child. */
+  cause: DispatchCause;
+  started: boolean;
+  terminal: DispatchTerminal;
+  causeReason?: DispatchNoChildReason;
+  causeDetail?: string;
+  killCause?: DispatchResult["killCause"];
   /** The disposable tree a fixer worked in, when this row IS a fixer's. */
   runId?: FixRunId;
   /** The last assistant turn's stop reason, as the child's replay recorded it. Absent when nobody
@@ -271,13 +290,81 @@ export function budgetFor(cfg: WorkConfig, state: LeanState): Budget | undefined
  * cost, which is the truth; `ok` is the step's own judgement.
  */
 export function dispatchUsageRow(result: DispatchResult): DispatchUsageRow {
+  const reattached = result.cause === "reattached-without-replay";
+  // In-process aggregate builders have no pid of their own. Preserve their
+  // output without turning a fabricated numeric status into a child terminal.
+  const syntheticOutput =
+    !isEmptyDispatchResult(result) &&
+    result.started === undefined &&
+    result.terminal === undefined &&
+    result.cause === undefined &&
+    result.killCause === undefined &&
+    result.errorStop === undefined;
+  if (
+    !syntheticOutput &&
+    result.started === undefined &&
+    result.terminal === undefined &&
+    result.exitCode === null &&
+    result.cause === undefined &&
+    result.killCause === undefined &&
+    result.errorStop === undefined
+  )
+    throw new Error("cannot record a dispatch row without an observed process or dispatch cause");
+  const started =
+    syntheticOutput || reattached
+      ? (result.started ?? false)
+      : (result.started ?? !(typeof result.exitCode === "number" && result.exitCode < 0));
+  const terminal =
+    syntheticOutput || reattached || !started
+      ? { kind: "none" as const }
+      : (result.terminal ??
+        (started ? terminalFromExit(result.exitCode, null) : { kind: "none" as const }));
+  const withFacts = {
+    ...result,
+    started,
+    terminal,
+    exitCode: syntheticOutput || reattached || !started ? null : result.exitCode,
+  };
+  const cause = dispatchCause(withFacts);
+  if (cause === undefined)
+    throw new Error("cannot record a dispatch row without a recognised dispatch cause");
   return {
     role: result.role,
     ms: result.ms ?? 0,
-    ok: result.ok && result.killCause === undefined && result.errorStop === undefined,
+    ok:
+      (cause === "output" || cause === "reattached-without-replay"
+        ? result.ok
+        : started && result.ok) &&
+      result.killCause === undefined &&
+      result.errorStop === undefined,
     usage: result.usage ?? ZERO_DISPATCH_USAGE,
+    cause,
+    started,
+    terminal,
+    ...(cause === "no-child-started" ? { causeReason: result.causeReason ?? "spawn-refused" } : {}),
+    ...(result.causeDetail === undefined ? {} : { causeDetail: result.causeDetail }),
+    ...(result.killCause === undefined ? {} : { killCause: result.killCause }),
     ...(typeof result.stopReason === "string" ? { stopReason: result.stopReason } : {}),
   };
+}
+
+/** Render a durable row through the same cause wording as a live dispatch. */
+export function dispatchUsageCauseText(row: DispatchUsageRow): string {
+  if (row.cause === "output") return "child produced output";
+  return dispatchCauseText({
+    role: row.role,
+    ok: row.ok,
+    text: "",
+    toolUses: [],
+    ms: row.ms,
+    exitCode: row.terminal.kind === "status" ? row.terminal.code : null,
+    started: row.started,
+    terminal: row.terminal,
+    cause: row.cause,
+    ...(row.causeReason === undefined ? {} : { causeReason: row.causeReason }),
+    ...(row.causeDetail === undefined ? {} : { causeDetail: row.causeDetail }),
+    ...(row.killCause === undefined ? {} : { killCause: row.killCause }),
+  });
 }
 
 /** What a child that reported nothing cost: all zeroes, so the record never reads as "free". */

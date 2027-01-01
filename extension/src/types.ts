@@ -86,6 +86,34 @@ export interface DispatchUsage {
   toolErrors?: number;
 }
 
+/** The observable terminal state of a child process, when one was started. */
+export type DispatchTerminal =
+  | { kind: "status"; code: number }
+  | { kind: "signal"; signal: string }
+  | { kind: "none" };
+
+/** Why a dispatch started no child, as a stable enum rather than thrown prose. */
+export type DispatchNoChildReason =
+  | "guard-companion-missing"
+  | "live-spawn-forbidden"
+  | "spawn-refused"
+  | "preflight-failure"
+  | "reporter-extension-missing"
+  | "host-spawn-slot-refused"
+  | "job-table-full"
+  | "aborted-before-start";
+
+/** The closed cause vocabulary for empty dispatch outcomes. */
+export type DispatchCause =
+  | "output"
+  | "provider-error"
+  | "no-child-started"
+  | "child-exited-with-status"
+  | "child-killed-by-signal"
+  | "killed-at-bound"
+  | "ran-without-output"
+  | "reattached-without-replay";
+
 export interface DispatchResult {
   role: string;
   ok: boolean;
@@ -140,7 +168,18 @@ export interface DispatchResult {
    */
   reportWhere?: string;
   ms: number;
+  /** The real child exit status, or null when no real status was recorded. */
   exitCode: number | null;
+  /** True only when the spawn recorded a pid. Absent on legacy/synthetic results. */
+  started?: boolean;
+  /** The real exit status or signal, recorded at the spawn boundary. */
+  terminal?: DispatchTerminal;
+  /** The closed cause of an empty outcome; `output` means text was produced. */
+  cause?: DispatchCause;
+  /** Named reason when `cause` is `no-child-started`. */
+  causeReason?: DispatchNoChildReason;
+  /** Bounded detail for the refusal; never used as the cause enum itself. */
+  causeDetail?: string;
   usage?: DispatchUsage;
   /** Model id as reported by Pi (e.g. "zai-glm-4.7", "claude-sonnet-4"). */
   model?: string;

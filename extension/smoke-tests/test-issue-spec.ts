@@ -417,6 +417,9 @@ const read = async (manifest: unknown, files: Record<string, Buffer> = { "spec.m
     role: "explore",
     ms: 1,
     ok: true,
+    cause: "output",
+    started: true,
+    terminal: { kind: "status", code: 0 },
     usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, cost: 0, turns: 1 },
   };
   const specBlock: PublishDeps["specBlock"] = async (s) => {

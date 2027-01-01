@@ -49,6 +49,7 @@ import { NEEDS_DECISION, decisionQuestions } from "../lean-derive-reply.ts";
 import { eachText, publicWords } from "../lean-public-words.ts";
 import { specifyBranch } from "../lean/specify-tree.ts";
 import { type LeanRun, type Outcome, type Step, newestDecided } from "../lean/state.ts";
+import { dispatchUsageCauseText } from "../lean/step-budget.ts";
 import { leanUsage } from "../lean/usage-sum.ts";
 import { type HeadlessCap, capStep } from "./caps.ts";
 import type { ResultFailure } from "./failure.ts";
@@ -133,6 +134,18 @@ function lastRole(steps: Step[]): string | undefined {
   return undefined;
 }
 
+/** The newest paid child whose result was empty, for the host's stable cause field. */
+function lastEmptyDispatch(steps: Step[]) {
+  for (let i = steps.length - 1; i >= 0; i--) {
+    const rows = steps[i]?.outcome?.dispatches;
+    const row = rows?.[rows.length - 1];
+    if (row === undefined || row.cause === undefined || row.terminal === undefined) continue;
+    if (row.cause === "output") return undefined;
+    return row;
+  }
+  return undefined;
+}
+
 /**
  * Why the run stopped, as the host contract's stable fields.
  *
@@ -155,9 +168,9 @@ function lastRole(steps: Step[]): string | undefined {
  * dispatching step, added only when it has a value: lean's states are not `WorkStep`s, so the one handoff shape `work` uses
  * is the honest answer.
  *
- * `cause` is never set: a lean step records no kill cause of its own (only its
- * `ok: false` row and the engine's error text), and an invented one would send a
- * host's retry ladder off a fact the run never observed.
+ * `cause` is set from the newest empty dispatch row when one exists. Rows that
+ * produced output retain the existing coarse taxonomy; no cause is invented
+ * for a step that recorded no child result.
  */
 function leanFailure(run: LeanRun): ResultFailure | undefined {
   const steps = run.steps;
@@ -199,6 +212,13 @@ function leanFailure(run: LeanRun): ResultFailure | undefined {
   failure.step = LEAN_FAILURE_STEP;
   const role = lastRole(steps);
   if (role !== undefined) failure.role = role;
+  const dispatch = lastEmptyDispatch(steps);
+  if (dispatch !== undefined) {
+    failure.cause = dispatch.cause;
+    failure.errorTail = redactClip(dispatchUsageCauseText(dispatch), TEXT_MAX);
+    if (dispatch.killCause !== undefined) failure.killCause = dispatch.killCause;
+    if (dispatch.terminal.kind === "status") failure.exitCode = dispatch.terminal.code;
+  }
   return failure;
 }
 

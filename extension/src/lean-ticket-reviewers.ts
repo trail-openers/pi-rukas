@@ -76,10 +76,12 @@ function lensRow(summary: LensReviewSummary, complete: boolean): DispatchUsageRo
   return dispatchUsageRow({
     role: "lens-review",
     ok: complete,
-    text: "",
+    text: summary.verdict,
     toolUses: [],
     ms: summary.lenses.reduce((total, lens) => total + lens.ms, 0),
-    exitCode: 0,
+    exitCode: null,
+    started: summary.lenses.length > 0,
+    terminal: { kind: "none" },
     usage: summary.usage,
   });
 }

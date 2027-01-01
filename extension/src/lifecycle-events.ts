@@ -102,6 +102,8 @@ export interface LifecycleDetails {
   totalTokens?: number;
   /** Exit code for failed; omitted otherwise. */
   exitCode?: number;
+  /** Closed cause for an empty dispatch; takes precedence over a bare exit. */
+  cause?: string;
   /** Steer message (truncated for scrollback) — set for kind="steered" only. */
   steerMessage?: string;
   /**
@@ -248,8 +250,17 @@ export function emitFailed(
   role: string,
   elapsedMs: number,
   exitCode?: number,
+  cause?: string,
 ): void {
-  emit({ kind: "failed", jobId, label, role, elapsedMs, exitCode });
+  emit({
+    kind: "failed",
+    jobId,
+    label,
+    role,
+    elapsedMs,
+    exitCode,
+    ...(cause ? { cause } : {}),
+  });
 }
 
 /**

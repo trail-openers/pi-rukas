@@ -16,7 +16,7 @@ import { childHandles, registerChildHandle } from "./async-jobs-registry.ts";
 import * as dispatchDeck from "./dispatch-deck.ts";
 import { extractFindings } from "./lens-findings-extract.ts";
 import { isProviderContextLengthFailure } from "./lens-provider-cause.ts";
-import { failedLensRow } from "./lens-review-child-failure.ts";
+import { failedLensRow, lensAttemptFailure } from "./lens-review-child-failure.ts";
 import { lensRetryAllowed } from "./lens-review-child-kill-cause.ts";
 import { deliverLensSteer } from "./lens-review-child-stdin.ts";
 import { lensPromptFor } from "./lens-review-format.ts";
@@ -337,7 +337,7 @@ export async function runLensChild(opts: {
           lastError = undefined;
           break; // success
         }
-        lastError = `attempt ${attempts}/${MAX_LENS_ATTEMPTS}: exit ${result.exitCode ?? "?"}`;
+        lastError = `attempt ${attempts}/${MAX_LENS_ATTEMPTS}: ${lensAttemptFailure(result)}`;
       } catch (err) {
         lastError = `attempt ${attempts}/${MAX_LENS_ATTEMPTS}: spawn failed: ${(err as Error).message}`;
       }

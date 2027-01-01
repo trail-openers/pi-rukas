@@ -353,14 +353,15 @@ const driveLensChild = (reviewedCwd: string, reply = "clean") => {
   const { dir, git } = makeRepo("spawn-throw");
   stub.body = undefined;
   stub.throwSpawn = true;
-  let threw = false;
-  try {
-    await spawnSpecialist({ role: "code-review-specialist", prompt: "x", cwd: dir }, {});
-  } catch {
-    threw = true;
-  }
+  const refused = await spawnSpecialist(
+    { role: "code-review-specialist", prompt: "x", cwd: dir },
+    {},
+  );
   stub.throwSpawn = false;
-  assert(threw, "D: a dispatch whose spawn throws still rejects (nothing swallows it)");
+  assert(
+    refused.cause === "no-child-started" && refused.exitCode === null,
+    "D: a spawn throw returns a structured no-child result",
+  );
   assert(strayTrees(git).length === 0, "D: the tree is gone after a dispatch whose spawn threw");
 
   // A failing reviewer child still leaves no tree behind: the batch retries it,

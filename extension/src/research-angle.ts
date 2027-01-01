@@ -9,6 +9,13 @@
  * `parallel-outcome:` / `backend:` markers sit at the END of a reply — the
  * fallback classifier must see them, not the 500-char summary.
  */
+import {
+  dispatchCauseText,
+  dispatchEmptyBody,
+  isEmptyDispatchResult,
+  isNoChildFailure,
+  noChildStartedResult,
+} from "./dispatch-empty-cause.ts";
 import type { ResearchDispatchFn } from "./research-driver.ts";
 import { RESEARCH_DISPATCH_TIMEOUT_MS, RESEARCH_EXTRA_ARGS } from "./research-driver.ts";
 import { type ParallelOutcome, wigoloAnglePrompt } from "./research-fallback.ts";
@@ -64,14 +71,19 @@ export async function runResearchAngle(
     );
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
+    const refusal = isNoChildFailure(err)
+      ? noChildStartedResult("explore", err, 0, ctx.signal?.aborted === true)
+      : undefined;
+    const cause = refusal === undefined ? undefined : dispatchCauseText(refusal);
     trace(`research-driver: dispatch rejected for ${a.name}: ${msg}`);
     return {
       name: a.name,
       ok: false,
-      summary: `dispatch rejected: ${msg}`,
+      summary: `dispatch rejected: ${msg}${cause === undefined ? "" : `; ${cause}`}`,
       claims: [],
       backend,
       failure: msg,
+      ...(cause === undefined ? {} : { cause }),
       fullText: `dispatch rejected: ${msg}`,
     };
   }
@@ -86,10 +98,11 @@ export async function runResearchAngle(
     return (tu as { name?: string }).name === "report_research_claim";
   }).length;
   const ok = r.ok && !r.errorStop && claims.length > 0;
+  const empty = isEmptyDispatchResult(r);
   return {
     name: a.name,
     ok,
-    summary: r.text.trim().slice(0, 500),
+    summary: empty ? dispatchEmptyBody(r) : r.text.trim().slice(0, 500),
     claims,
     backend,
     failure: ok
@@ -102,6 +115,7 @@ export async function runResearchAngle(
             ? "0 report_research_claim calls — reporter may not have loaded (check pi version / --extension)"
             : "returned no structured claims",
     rawClaimCalls: rawCalls,
+    ...(empty ? { cause: dispatchCauseText(r) } : {}),
     fullText: r.text,
   };
 }

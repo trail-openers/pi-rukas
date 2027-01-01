@@ -36,6 +36,9 @@
   ],
   "ms": 4200,
   "exitCode": 0,
+  "started": true,
+  "terminal": { "kind": "status", "code": 0 },
+  "cause": "output",
   "usage": {
     "input": 24,
     "output": 16,

@@ -21,6 +21,7 @@
  */
 
 import { neutraliseEvidence } from "./comment-evidence.ts";
+import { dispatchExitText } from "./dispatch-empty-cause.ts";
 import { budgetSentence } from "./lean/step-budget.ts";
 import type { BudgetFired } from "./lean/step-budget.ts";
 import { REPEAT_BOUND_NAME } from "./review-repeat-detector.ts";
@@ -89,7 +90,7 @@ export function failedChild(
     (result.errorStop === undefined
       ? undefined
       : (result.errorStop.message ?? result.errorStop.reason)) ??
-    `exit ${String(result.exitCode)}`;
+    dispatchExitText(result);
   return `the proof reviewer failed (${why})${boundEnd === undefined ? "" : `; ${boundEnd}`}`;
 }
 

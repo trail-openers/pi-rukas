@@ -18,6 +18,11 @@
  */
 
 import {
+  dispatchCauseText,
+  dispatchExitText,
+  isEmptyDispatchResult,
+} from "./dispatch-empty-cause.ts";
+import {
   CONTEXT_LENGTH_HINT,
   isProviderContextLengthFailure,
   providerContextProblem,
@@ -27,6 +32,11 @@ import type { Finding, LensRunResult } from "./lens-review-types.ts";
 import { lensChildBoundMs } from "./spawn-child-bound.ts";
 import { boundedLaneEnd } from "./spawn-repeat-bound.ts";
 import type { DispatchResult } from "./types.ts";
+
+/** The retry loop's last-error wording, shared with the child-failure classifier. */
+export function lensAttemptFailure(result: DispatchResult): string {
+  return isEmptyDispatchResult(result) ? dispatchCauseText(result) : dispatchExitText(result);
+}
 
 /** What the caller owes this module to render one failed lane. */
 export interface LensFailureInput {

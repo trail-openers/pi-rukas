@@ -9,7 +9,7 @@
  * reads a WorkState, never writes.
  */
 
-import type { DispatchFailureCause } from "../types.ts";
+import type { DispatchCause, DispatchFailureCause } from "../types.ts";
 import type { WorkStep } from "../workflow-state-events.ts";
 
 /**
@@ -84,8 +84,8 @@ export interface ResultFailure {
   step?: WorkStep;
   /** The failed dispatch's role, or the role a guard cap names. */
   role?: string;
-  /** The failed dispatch's root cause, as the driver's retry router classified it. */
-  cause?: DispatchFailureCause;
+  /** The failed dispatch's root cause, including the empty-dispatch vocabulary. */
+  cause?: DispatchFailureCause | DispatchCause;
   /** One bounded plain-text sentence: why it stopped. */
   message: string;
   /** The provider's own error message (bounded, redacted). */

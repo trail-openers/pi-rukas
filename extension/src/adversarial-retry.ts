@@ -147,7 +147,7 @@ export const infraFailureResult = (
     ...(r.providerRepeats ? { providerRepeats: r.providerRepeats } : {}),
     toolUses: [],
     ms: Date.now() - c.start,
-    exitCode: 1,
+    exitCode: null,
     usage: c.usage,
     model: c.lastModel,
     transcriptPath: c.lastTranscript,

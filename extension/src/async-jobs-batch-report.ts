@@ -27,6 +27,7 @@ import {
   refusalLoopBody,
   truncationBadge,
 } from "./async-jobs-report.ts";
+import { dispatchEmptyBody, isEmptyDispatchResult } from "./dispatch-empty-cause.ts";
 import type { DispatchResult } from "./types.ts";
 
 export interface BatchReportInput {
@@ -36,7 +37,7 @@ export interface BatchReportInput {
   members: Array<{
     jobId: string;
     label: string;
-    result: DispatchResult | { failed: true; error: string };
+    result: DispatchResult | { failed: true; error: string; dispatch?: DispatchResult };
     /** #1015 — pre-computed git-state line for developer/ops members. */
     gitLine?: string;
   }>;
@@ -59,7 +60,11 @@ export function formatBatchReport(input: BatchReportInput): string {
   const head = `[ensemble:async] Batch \`${input.batchLabel}\` (batch ${input.batchId}) ${hasRefusalLoop ? "stopped with refusal-loop" : "finished"} — ${okCount}/${input.members.length} ok, ${fmtElapsed(ms)}${tokenTag}`;
   const sections = input.members.map((m) => {
     if ("failed" in m.result) {
-      return `=== ${m.label} (job ${m.jobId}) — FAILED ===\nerror: ${m.result.error.slice(-200)}`;
+      const cause =
+        m.result.dispatch !== undefined && isEmptyDispatchResult(m.result.dispatch)
+          ? dispatchEmptyBody(m.result.dispatch)
+          : undefined;
+      return `=== ${m.label} (job ${m.jobId}) — FAILED ===\nerror: ${m.result.error.slice(-200)}${cause === undefined ? "" : `\ncause: ${cause}`}`;
     }
     const turns = m.result.usage?.turns ?? 0;
     const elapsed = fmtElapsed(m.result.ms);
@@ -68,9 +73,11 @@ export function formatBatchReport(input: BatchReportInput): string {
     // completely and got the failure misdiagnosed as a bad prompt.
     const { status, bodyPrefix } = describeOutcome(m.result);
     const text = m.result.text?.trim();
+    const emptyCause = isEmptyDispatchResult(m.result) ? dispatchEmptyBody(m.result) : undefined;
     const body = bodyPrefix
-      ? [bodyPrefix, ...(text ? ["", text] : [])].join("\n")
-      : (refusalLoopBody(m.result) ?? (text || "(no output)"));
+      ? [bodyPrefix, ...(text && !isEmptyDispatchResult(m.result) ? ["", text] : [])].join("\n")
+      : (refusalLoopBody(m.result) ??
+        (isEmptyDispatchResult(m.result) ? (emptyCause ?? "(no output)") : text));
     // #546 — the same truncation tag the single-job report earns, so a
     // narration-tail child cannot hide inside a batch.
     const truncated =

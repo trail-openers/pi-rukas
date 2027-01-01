@@ -10,6 +10,7 @@ import {
   parseMaxMinutes,
   parseMaxTurns,
 } from "./dispatch-budget-params.ts";
+import { classifyNoChildReason, noChildStartedResult } from "./dispatch-empty-cause.ts";
 import { type RetryNotice, withProviderBackoff } from "./dispatch-retry.ts";
 import { type SteerSource, steerChild } from "./dispatch-steer.ts";
 import { excludeToolsFor } from "./role-tools.ts";
@@ -119,6 +120,19 @@ export function assertWithinCycleIssues(
   );
 }
 
+/** Start a job, turning only the job-table refusal into an empty dispatch result. */
+function startJobWithRefusal(
+  pi: DispatchHost,
+  input: Parameters<typeof startJob>[1],
+): Pick<ReturnType<typeof startJob>, "completion"> {
+  try {
+    return startJob(pi, input);
+  } catch (err) {
+    if (classifyNoChildReason(err) !== "job-table-full") throw err;
+    return { completion: Promise.resolve(noChildStartedResult(input.role, err, 0)) };
+  }
+}
+
 /**
  * Single-call dispatch surface for in-process orchestrators (the
  * work-driver — see workflow-state.ts / work-driver.ts).
@@ -135,11 +149,11 @@ export function assertWithinCycleIssues(
  * — adding a tool surface in the future means "register a new tool that
  * calls dispatchCore," not "build a parallel plumbing chain."
  *
- * Failure semantics: the promise resolves for ok/failed/errorStop
- * dispatches (failure is encoded in `result.ok` / `result.errorStop`). It
- * REJECTS only if the work function (spawnSpecialist) throws before any
- * DispatchResult is produced — i.e. spawn-level transport errors. The
- * work-driver routes both flavours through its state machine; callers
+ * Failure semantics: the promise resolves for ok/failed/errorStop dispatches
+ * and for a pre-spawn refusal, whose `DispatchResult.cause` names why no child
+ * started (failure is encoded in `result.ok` / `result.errorStop`). It REJECTS
+ * when a started child or its supervisor throws without producing a result.
+ * The work-driver routes both flavours through its state machine; callers
  * should catch the rejection and emit a `dispatch-failed-provider`
  * (or similar) event into the state file.
  */
@@ -187,20 +201,12 @@ export function dispatchCore(
   // boundary check runs first. Refusing here makes "no child spawns after a
   // kill" a property of the seam rather than a race — the child that is never
   // started is the one that cannot cost tokens, write a transcript, or file
-  // anything. A synthetic reply, shaped exactly like a killed child: the
-  // declared `killCause: "abort"` is what every downstream reader branches on
-  // first (work-driver-failure-taxonomy.ts),
-  // so a self-kill is never mistaken for a provider fault.
+  // anything. Keep the declared abort kill cause for retry readers, but publish
+  // no invented process status for a child that never existed.
   if (opts.signal?.aborted) {
-    return Promise.resolve({
-      role: stripped.role,
-      ok: false,
-      text: "",
-      toolUses: [],
-      ms: 0,
-      exitCode: 137,
-      killCause: "abort",
-    });
+    return Promise.resolve(
+      noChildStartedResult(stripped.role, new Error("aborted before start"), 0, true),
+    );
   }
   // #573 — derive the transcript path BEFORE dispatch so crash-resume can
   // locate the surviving session file. The driver calls beginDispatch with
@@ -217,7 +223,7 @@ export function dispatchCore(
   // fires it on each threshold crossing; the caller appends the event to the
   // cycle state and persists (see the runX call sites). Absent for PM jobs.
   const onSlow = opts.onSlow;
-  const handle = startJob(pi, {
+  const handle = startJobWithRefusal(pi, {
     label,
     role: stripped.role,
     ownerKind: "driver",

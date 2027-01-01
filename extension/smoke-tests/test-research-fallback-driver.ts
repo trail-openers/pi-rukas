@@ -212,6 +212,10 @@ async function freshRepo(): Promise<string> {
     rejected?.failure === "stub: wigolo dispatch exploded",
     `failure names the rejection (got ${rejected?.failure})`,
   );
+  assert(
+    !rejected?.summary.includes("no child started"),
+    "an arbitrary runtime rejection is not mislabeled as a pre-spawn refusal",
+  );
   rejectOnWigolo = false;
   await fs.rm(tmp, { recursive: true, force: true });
 }
@@ -386,6 +390,38 @@ async function freshRepo(): Promise<string> {
     "#896: summary records the keep-parallel decision",
   );
   setResearchDispatch(driverStub);
+  await fs.rm(tmp, { recursive: true, force: true });
+}
+
+{
+  // Both legs refuse before a pid exists. The failed angle must retain the
+  // primary cause and the wigolo fallback's own cause, not just the last one.
+  setResearchDispatch(((_pi: unknown, spec: { prompt: string }) => {
+    const isWigolo = spec.prompt.includes("WIGOLO CLI") || spec.prompt.includes("wigolo fallback");
+    return Promise.reject(
+      new Error(
+        `${isWigolo ? "wigolo" : "parallel"} spawn ENOENT${isWigolo ? "" : " parallel-outcome: credit-exhausted"}`,
+      ),
+    );
+  }) as never);
+  const tmp = await freshRepo();
+  const r = await runResearchPipeline(
+    FAKE_PI,
+    { topic: "what is a thing", tier: "quick" },
+    tmp,
+    deps,
+  );
+  const angle = r.angles.find((x) => x.name === "web-current");
+  const causeCount = angle?.summary.split("no child started").length - 1 ?? 0;
+  assert(
+    angle?.ok === false && causeCount >= 2,
+    `a fallback that starts no child reports both causes (got ${angle?.summary})`,
+  );
+  assert(
+    angle?.summary.includes("wigolo fallback failed"),
+    "the fallback leg is identified in the failed angle summary",
+  );
+  setResearchDispatch(null);
   await fs.rm(tmp, { recursive: true, force: true });
 }
 

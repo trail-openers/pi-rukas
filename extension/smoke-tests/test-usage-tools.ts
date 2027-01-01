@@ -100,8 +100,24 @@ const usage = (calls?: number, errors?: number) => ({
 
 // ── Lean: the step log keeps the counts, an old row still loads, and the driver.
 {
-  const row = { role: "developer", ms: 1, ok: true, usage: usage(7, 3) };
-  const old = { role: "developer", ms: 1, ok: true, usage: usage() };
+  const row = {
+    role: "developer",
+    ms: 1,
+    ok: true,
+    cause: "output",
+    started: true,
+    terminal: { kind: "status", code: 0 },
+    usage: usage(7, 3),
+  };
+  const old = {
+    role: "developer",
+    ms: 1,
+    ok: true,
+    cause: "output",
+    started: true,
+    terminal: { kind: "status", code: 0 },
+    usage: usage(),
+  };
   assert(dispatchesProblem([row, old]) === undefined, "rows with and without counts both load");
   assert(
     dispatchesProblem([{ ...row, usage: usage(-1, 0) }]) !== undefined,
