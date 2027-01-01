@@ -38,13 +38,14 @@ import { type CommandRecord, certification, directGreenAt } from "../lean-certif
 import { readyFromLog, readyLines } from "../lean-direct-attempts-ready.ts";
 import { runTakenBack } from "../lean-direct-taken-back.ts";
 import { isUnprepared } from "../lean-unprepared.ts";
+import { PublicHygieneError } from "../public-hygiene-config.ts";
 import { ledgerPathFor } from "../review-ledger-path.ts";
 import { readLedgerAt } from "../review-ledger-read.ts";
 import { incompleteHeadSha } from "../review-ledger-round.ts";
 import { netRefProblem } from "../work-driver-net-git.ts";
 import type { HandlerCtx } from "./engine.ts";
 import { ownPr } from "./own-pr.ts";
-import { publishBody } from "./publish-body.ts";
+import { type PublishBodyInput, publishBody, withheldInput } from "./publish-body.ts";
 import { createOnce } from "./publish-create.ts";
 import { type PublishDeps, PublishInfraError, assertPublishableBranch } from "./publish-deps.ts";
 import type { PublishForge } from "./publish-deps.ts";
@@ -194,6 +195,12 @@ async function pushHead(
   );
 }
 
+/** The PR's description, and the one that stands in when the public-text check refuses it. */
+interface PrBody {
+  own: string;
+  withheld: string;
+}
+
 /**
  * Reuse an open PR on the branch, or create one. Never both, also when a create lost its answer
  * (`publish-create.ts`).
@@ -210,7 +217,7 @@ async function openPr(
   f: PublishForge,
   branch: string,
   issue: number,
-  body: () => Promise<string>,
+  body: () => Promise<PrBody>,
   draft: boolean,
   sleep: PublishDeps["sleep"],
   baseBranch?: string,
@@ -223,12 +230,18 @@ async function openPr(
       throw new PublishInfraError(`issue #${issue} has no title to open the PR with`);
     // Built only here: a reused PR keeps its creation body, so nothing is paid for it.
     const text = await body();
-    const opened = await createOnce(f, branch, baseBranch, sleep, () =>
-      f.prCreate(`work-lean #${issue}: ${title}`, branch, text, {
-        draft,
-        ...(baseBranch === undefined ? {} : { baseBranch }),
-      }),
-    );
+    const create = (words: string) =>
+      createOnce(f, branch, baseBranch, sleep, () =>
+        f.prCreate(`work-lean #${issue}: ${title}`, branch, words, {
+          draft,
+          ...(baseBranch === undefined ? {} : { baseBranch }),
+        }),
+      );
+    // The public-text check throws before anything is sent, so a second create opens no second PR.
+    const opened = await create(text.own).catch((err: unknown) => {
+      if (!(err instanceof PublicHygieneError)) throw err;
+      return create(text.withheld);
+    });
     if ("found" in opened) return reusedDraftState(f, opened.found, draft);
     return { ...opened.created, isDraft: await createdDraftState(f, opened.created) };
   }
@@ -345,7 +358,7 @@ export async function publishOutcome(ctx: HandlerCtx, deps: PublishDeps): Promis
       const directOutcome = newestDecided(ctx.steps, "direct")?.outcome;
       const directTicketReview = directOutcome?.ticketReview;
       const takenBack = runTakenBack(ctx.steps);
-      const text = publishBody({
+      const input: PublishBodyInput = {
         issue,
         spec,
         // Provenance off the RECORD, so a resumed run reports it too.
@@ -371,11 +384,12 @@ export async function publishOutcome(ctx: HandlerCtx, deps: PublishDeps): Promis
         head,
         ...(reviewedHead === undefined ? {} : { reviewedHead }),
         ...(block === undefined ? {} : { specBlock: block.text }),
-      });
-      const problem = block && specBlockProblem(text);
+      };
+      const own = publishBody(input);
+      const problem = block && specBlockProblem(own);
       if (problem)
         throw new PublishInfraError(`the PR body's spec block is unreadable: ${problem}`);
-      return text;
+      return { own, withheld: publishBody(withheldInput(input)) };
     },
     draft,
     deps.sleep,

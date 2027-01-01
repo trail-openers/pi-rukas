@@ -863,6 +863,8 @@ the base sha, the version stamp, and the `role = model` pairs the run dispatched
 A run whose head
 is not green, or whose spec has a `manual` criterion or an unrunnable `command`
 criterion, opens the PR as a **draft**.
+A body the public-text check refuses is replaced once by one without the words of the ticket, the review
+and the gate; each of them then reads "a part of the report was withheld by the public-text check".
 
 **A state file** at `.pi/lean-state/<issue>.json`, written atomically
 (tmp + rename). It is WAL-shaped: `steps` is the append-only log (one entry per
