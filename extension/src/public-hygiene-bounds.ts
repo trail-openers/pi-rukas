@@ -41,6 +41,8 @@
 
 import { quoteWord } from "./public-hygiene-command.ts";
 import { commandCwdLines } from "./public-hygiene-cwd.ts";
+import { looksLikePublish } from "./public-hygiene-publish-shapes.ts";
+import { commandPushes } from "./public-hygiene-scan.ts";
 import { type Target, isRepoTarget, resolveCommandTarget } from "./public-hygiene-target.ts";
 import type { PushScanResult } from "./public-hygiene-types.ts";
 import { VISIBILITY_TIMEOUT_MS } from "./public-hygiene-visibility.ts";
@@ -98,34 +100,27 @@ export async function boundedScan(
   return underDeadline(ms, () => work());
 }
 
-/** Resolve each stripped line from its own shell directory, not the last push's. */
+/** Resolve each publish line from its own shell directory, not the last push's. */
 async function resolveTargetLines(
   command: string,
   toolCwd: string,
   exec: ExecFn | undefined,
   opts: { pushVerb?: string; remoteUrl?: (name: string, dir: string) => Promise<string> },
-): Promise<Target> {
-  let last: Target = { reason: "the command names no repository" };
+): Promise<Target[]> {
+  const targets: Target[] = [];
   for (const { argv, cwd } of commandCwdLines(toolCwd, command)) {
     if (argv.length === 0) continue;
-    const target = await resolveCommandTarget(argv.map(quoteWord).join(" "), cwd, exec, opts);
-    if (isRepoTarget(target)) return target;
-    last = target;
+    const raw = argv.join(" ");
+    if (!looksLikePublish(raw) && !commandPushes(raw)) continue;
+    targets.push(await resolveCommandTarget(argv.map(quoteWord).join(" "), cwd, exec, opts));
   }
-  return last;
+  return targets;
 }
 
 /**
- * The repository this surface writes to, or `undefined` when it could not be
- * named within {@link TARGET_RESOLVE_TIMEOUT_MS}. `undefined` is the unknown
- * target, not an error: the caller has no positive private answer and therefore
- * checks. A resolver that throws is the same absence of a name as one that hung.
- */
-/**
- * The repository this surface writes to, or `undefined` when it could not be
- * named within `ms`. `undefined` is the unknown target, not an error: the caller
- * has no positive private answer and therefore checks. A resolver that throws is
- * the same absence of a name as one that hung.
+ * The repositories this command publishes to, or `undefined` when resolution
+ * could not finish within `ms`. Each chained publish line is resolved in its
+ * own shell directory; an empty list means no target could be named.
  *
  * `ms` defaults to {@link TARGET_RESOLVE_TIMEOUT_MS} but is a parameter because
  * the bound is what this module's reason for existing is: a caller (or a test)
@@ -135,7 +130,7 @@ async function resolveTargetLines(
  * resolver walk chained segments from the tool call's directory rather than from
  * the already-moved push directory.
  */
-export async function boundedTarget(
+export async function boundedTargets(
   command: string,
   cwd: string,
   exec: ExecFn | undefined,
@@ -143,11 +138,11 @@ export async function boundedTarget(
   pushVerb: string | undefined,
   ms?: number,
   toolCwd?: string,
-): Promise<Target | undefined> {
+): Promise<Target[] | undefined> {
   const bound = targetBoundFor(ms);
   const resolved = await underDeadline(bound, () =>
     (toolCwd === undefined
-      ? resolveCommandTarget(command, cwd, exec, { pushVerb, remoteUrl })
+      ? resolveCommandTarget(command, cwd, exec, { pushVerb, remoteUrl }).then((target) => [target])
       : resolveTargetLines(command, toolCwd, exec, { pushVerb, remoteUrl })
     ).catch(() => undefined),
   );
@@ -160,6 +155,24 @@ export async function boundedTarget(
     );
   }
   return resolved;
+}
+
+/**
+ * The first named repository, or an unknown target, for existing callers.
+ * `undefined` still means that the bounded lookup did not finish.
+ */
+export async function boundedTarget(
+  command: string,
+  cwd: string,
+  exec: ExecFn | undefined,
+  remoteUrl: ((name: string, dir: string) => Promise<string>) | undefined,
+  pushVerb: string | undefined,
+  ms?: number,
+  toolCwd?: string,
+): Promise<Target | undefined> {
+  const targets = await boundedTargets(command, cwd, exec, remoteUrl, pushVerb, ms, toolCwd);
+  if (targets === undefined) return undefined;
+  return targets.find(isRepoTarget) ?? targets[0] ?? { reason: "the command names no repository" };
 }
 
 /** The one race both bounds share: resolve `work`, or `undefined` at `ms`. */

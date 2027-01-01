@@ -104,7 +104,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { simpleCommands } from "./bash-destructive-write.ts";
 import { execp } from "./exec.ts";
 import { type DenylistRead, readPublicDenylist } from "./public-denylist.ts";
-import { boundedScan, boundedTarget } from "./public-hygiene-bounds.ts";
+import { boundedScan, boundedTargets } from "./public-hygiene-bounds.ts";
 import { hygieneGuardDisabled } from "./public-hygiene-config.ts";
 import { pushGitCwd, toolCwd } from "./public-hygiene-cwd.ts";
 import { firstHit } from "./public-hygiene-hit.ts";
@@ -126,12 +126,7 @@ import { publicTextRefusal } from "./public-hygiene-text.ts";
 import type { PublishText, ScanProblem } from "./public-hygiene-types.ts";
 import type { Verdict } from "./public-hygiene-verdict.ts";
 import { traceVerdict } from "./public-hygiene-verdict.ts";
-import {
-  type VisibilityFn,
-  ghVisibility,
-  isPrivateTarget,
-  targetSlug,
-} from "./public-hygiene-visibility.ts";
+import { type VisibilityFn, allPrivateTargets, ghVisibility } from "./public-hygiene-visibility.ts";
 import { trace } from "./trace.ts";
 import type { ExecFn } from "./worktree.ts";
 
@@ -355,16 +350,17 @@ export async function inspectCommand(
   if (!scan.publishes && !push) return undefined;
 
   // Public repositories only. The guard exists to keep private text out of
-  // PUBLIC repositories, so the first question is which repository this surface
-  // writes to; a POSITIVE private answer skips the whole command. Every other
-  // answer — unknown repo, no remote, no `gh`, a failed lookup, a non-GitHub
-  // host — falls through to the checks below. The question is asked whenever a
+  // PUBLIC repositories, so the first question is which repositories these
+  // publish surfaces write to; a POSITIVE private answer skips the command only
+  // when every target is private. Every other answer — unknown repo, no remote,
+  // no `gh`, a failed lookup, a non-GitHub host — falls through to the checks
+  // below. The question is asked whenever a
   // transport exists (the injected remote-URL seam or an executor); with neither
   // there is no repository to name, and no name means the checks run.
   const askTarget = exec !== undefined || opts.remoteUrl !== undefined;
 
-  let target: Target | undefined = opts.target;
-  if (target === undefined && askTarget) {
+  let targets: Target[] | undefined = opts.target === undefined ? undefined : [opts.target];
+  if (targets === undefined && askTarget) {
     // The guard's `remoteUrl` seam takes only a remote name; the resolver also
     // wants to know WHICH directory it asked from, so the adapter drops it. The
     // non-optional local is what keeps the closure honest — an optional-chain on
@@ -385,17 +381,22 @@ export async function inspectCommand(
     // so the text IS judged. That is the fail-closed direction the module header
     // states as this guard's standing rule, and it is why timing out costs a
     // checked private repository rather than a leak.
-    const { pushVerb, toolCwd } = opts;
-    target = await boundedTarget(command, cwd, exec, viaRemote, pushVerb, undefined, toolCwd);
+    targets = await boundedTargets(
+      command,
+      cwd,
+      exec,
+      viaRemote,
+      opts.pushVerb,
+      undefined,
+      opts.toolCwd ?? cwd,
+    );
   }
-  if (target !== undefined && isRepoTarget(target)) {
-    const privateRepo = await isPrivateTarget(target, {
-      lookup: opts.visibility,
-    }).catch(() => false);
-    if (privateRepo) {
-      trace(
-        `public-hygiene: ${targetSlug(target)} is a private repository — publish checks skipped`,
-      );
+  if (targets !== undefined) {
+    const repositories = targets.filter(isRepoTarget);
+    if (
+      repositories.length === targets.length &&
+      (await allPrivateTargets(repositories, opts.visibility))
+    ) {
       return undefined;
     }
   }

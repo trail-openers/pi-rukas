@@ -13,8 +13,9 @@
  * ## Only a positive `private: true` skips a check
  *
  * `gh api repos/OWNER/REPO --jq .private` answers, in argv form under a wall
- * clock, once per OWNER/REPO for the life of the process. `true` means skip the
- * surface; `false` means check it. Every other answer — no remote, an
+ * clock, once per OWNER/REPO for the life of the process. `true` means skip a
+ * private-only command; `false` means check it. A chain with several targets is
+ * skipped only when every target is private. Every other answer — no remote, an
  * unparseable URL, a non-GitHub host (`gh` knows nothing about a GitLab
  * project's visibility, and pretending otherwise would report a private GitLab
  * repo as public), no `gh` on PATH, a network failure, an unknown repository, an
@@ -324,6 +325,27 @@ export function isPrivateTarget(
   // The public surface is a plain boolean either way: a failed lookup means
   // "check it", which is `false`, and that is the guard's rule, not a verdict.
   return pending.then((outcome) => (outcome === LOOKUP_FAILED ? false : outcome));
+}
+
+/**
+ * Whether every named publish target is private. An empty list is not a licence
+ * to skip: the caller must still check when a publish target is unknown.
+ */
+export async function allPrivateTargets(
+  targets: readonly RepoTarget[],
+  lookup?: VisibilityFn,
+): Promise<boolean> {
+  if (targets.length === 0) return false;
+  const privateTargets: RepoTarget[] = [];
+  for (const target of targets) {
+    const privateRepo = await isPrivateTarget(target, { lookup }).catch(() => false);
+    if (!privateRepo) return false;
+    privateTargets.push(target);
+  }
+  for (const target of privateTargets) {
+    trace(`public-hygiene: ${targetSlug(target)} is a private repository — publish checks skipped`);
+  }
+  return true;
 }
 
 /** A rejection's name/code, the only thing a trace may print about it. */
