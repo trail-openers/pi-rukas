@@ -161,6 +161,20 @@ async function main(): Promise<void> {
     },
   );
 
+  await check("prEdit replaces the description through a body file", async () => {
+    const { fn, argvs } = mkTehasExec({ "change edit 17": { stdout: tehasOkText(PR) } });
+    const forge = createTehasForge(det, { visibility, execFn: fn });
+    const edit = forge.prEdit;
+    if (edit === undefined) throw new Error("tehas prEdit is missing");
+    await edit(17, "new description");
+    const argv = argvs[0] ?? [];
+    assert(
+      argv[0] === "change" && argv[1] === "edit" && argv[2] === "17",
+      `change edit argv: ${JSON.stringify(argv)}`,
+    );
+    assert(argv.includes("--body-file"), `--body-file: ${JSON.stringify(argv)}`);
+  });
+
   await check("prComment answers the stored URL the envelope names", async () => {
     const { fn } = mkTehasExec({
       "change comment 17": {
@@ -264,6 +278,8 @@ async function main(): Promise<void> {
         resetVisibilityCacheForTests();
         const { fn, calls } = mkTehasExec({});
         const forge = createTehasForge(det, { visibility: async () => false, execFn: fn });
+        const edit = forge.prEdit;
+        if (edit === undefined) throw new Error("tehas prEdit is missing");
         const dirty = `a body naming ${TERM}`;
         const surfaces: Array<{ label: string; run: () => Promise<unknown> }> = [
           { label: "issue title", run: () => forge.issueCreate(`plan for ${TERM}`, "clean body") },
@@ -278,6 +294,7 @@ async function main(): Promise<void> {
             label: "pull request body",
             run: () => forge.prCreate("clean title", "feature/issue-17-x", dirty),
           },
+          { label: "pull request body (edit)", run: () => edit(17, dirty) },
           { label: "pull request comment", run: () => forge.prComment(17, dirty) },
           {
             label: "merge commit subject",

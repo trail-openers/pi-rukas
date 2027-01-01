@@ -317,6 +317,8 @@ export interface Forge {
     body: string,
     opts?: { baseBranch?: string; draft?: boolean },
   ): Promise<NormalizedPullRequest>;
+  /** Replace a PR/MR description after its verification state changes. */
+  prEdit?(number: number, body: string): Promise<void>;
   /** #1292 — mark a draft PR/MR ready for review (idempotent on a ready one). */
   prReady(number: number): Promise<void>;
   /**

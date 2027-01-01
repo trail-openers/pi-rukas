@@ -9,6 +9,8 @@ import type { DispatchUsageRow } from "./lean/step-budget.ts";
 export interface DirectCtx {
   repoRoot: string;
   issue: number;
+  /** The issue title used by the fold's commit subject. */
+  issueTitle?: string;
   exec: BuildExec;
   /** `run.branch` is the DERIVED branch — `specifyBranch(ctx.run.branch, issue)`, which the handler
    *  derives once (`lean-direct-handler.ts`) exactly as every sibling step derives it. The fold

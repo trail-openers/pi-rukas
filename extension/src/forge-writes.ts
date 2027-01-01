@@ -45,6 +45,7 @@ import { createPullRequest } from "./forge-pr-create.ts";
 import {
   readStoredCommentRows,
   readStoredIssueBody,
+  readStoredPrBody,
   storedRowIdFromReply,
   storedTextFromReply,
 } from "./forge-read-back.ts";
@@ -349,6 +350,32 @@ export function forgeWrites(deps: ForgeWritesDeps) {
         readStored: () => readStoredCommentRows(forge, readRun, "issue", number),
       });
       return unwritten("issue comment", posted.mapped);
+    },
+
+    /** Replace a PR/MR description, with the same transport and read-back guarantees as create. */
+    prEdit: async (number: number, body: string): Promise<void> => {
+      const checkedBody = (await checkPublicText("pull request body", body)).text;
+      if (refusePathTokenBody(checkedBody))
+        throw new Error(
+          pathTokenBodyRefusal(
+            forge === "gitlab" ? "merge request edit" : "pull request edit",
+            checkedBody,
+          ),
+        );
+      await postBody(
+        deps,
+        forge === "gitlab" ? "merge request edit" : "pull request edit",
+        checkedBody,
+        {
+          command: (file) => cmds.prEditCmd(forge, number, file),
+          map: (stdout) => stdout,
+          replyField: "description",
+          readStored: async () => {
+            const stored = await readStoredPrBody(forge, readRun, number);
+            return stored === undefined ? undefined : [stored];
+          },
+        },
+      );
     },
 
     /**

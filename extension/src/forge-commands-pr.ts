@@ -202,6 +202,13 @@ export function prCreateCmd(
   return { cmd: "glab", argv };
 }
 
+/** Replace a PR/MR description without changing its title or state. GitLab uses the
+ * REST file transport because `mr update` has no description-file flag at the supported floor. */
+export function prEditCmd(forge: ForgeType, number: number, bodyFile: string): string {
+  if (forge === "github") return `gh pr edit ${number} --body-file ${shq(bodyFile)}`;
+  return `glab api -X PUT --field "description=@${shq(bodyFile)}" /projects/:id/merge_requests/${number}`;
+}
+
 /**
  * #1292 — mark a draft PR/MR ready for review. `gh pr ready` on a PR that is
  * already ready warns and exits 0, as does `glab mr update --ready` on an MR

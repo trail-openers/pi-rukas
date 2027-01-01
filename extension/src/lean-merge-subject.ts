@@ -30,6 +30,17 @@ const cacheKey = (repoRoot: string, issue: number): string => `${repoRoot}\u0000
 export const mergeSubjectFor = (repoRoot: string, issue: number): string | undefined =>
   subjectCache.get(cacheKey(repoRoot, issue));
 
+/** The issue title as a commit subject, using the same convention as a squash merge. */
+export function subjectFromIssueTitle(
+  title: string,
+  issue: number,
+  conventional: boolean,
+): string | undefined {
+  const parsed = stripTitlePrefix(parseConventionalTitle(title).description || title);
+  const text = isStubTitle(parsed) ? `issue #${issue}` : parsed;
+  return conventional ? deriveConsolidationSubject(title, text, issue) : text;
+}
+
 /**
  * Read the issue's title and cache the squash subject its merge carries.
  *
@@ -66,11 +77,11 @@ export async function primeMergeSubject(
     subjectCache.set(key, undefined);
     return undefined;
   }
-  const parsed = stripTitlePrefix(parseConventionalTitle(title).description || title);
-  const text = isStubTitle(parsed) ? `issue #${issue}` : parsed;
-  const value = (await usesConventionalCommits(repoRoot, undefined, execp))
-    ? deriveConsolidationSubject(title, text, issue)
-    : text;
+  const value = subjectFromIssueTitle(
+    title,
+    issue,
+    await usesConventionalCommits(repoRoot, undefined, execp),
+  );
   subjectCache.set(key, value);
   return value;
 }

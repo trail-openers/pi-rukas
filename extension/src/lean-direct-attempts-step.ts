@@ -404,6 +404,7 @@ export async function runAttempts(
       frozen: {},
       attempt: deps.buildAttempts + 1,
       issue: ctx.issue,
+      issueTitle: ctx.issueTitle ?? o.spec.problem,
       ...(cfg.protectedPaths === undefined ? {} : { protected: cfg.protectedPaths }),
     }).catch((err: unknown) => {
       trace(`lean/direct attempts: the fold refused the pick (${(err as Error).message})`);

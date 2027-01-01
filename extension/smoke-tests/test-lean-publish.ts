@@ -125,8 +125,8 @@ function unfenced(ls: string[], heading: string): boolean {
     "(a) the reason names the publish and the head",
   );
   assert(
-    r.body.includes("| AC1 |") && r.body.includes("not run"),
-    "(a) the rows read not run: no gate of this run judged the head",
+    r.body.includes("| AC1 |") && r.body.includes("no test is known to hold it"),
+    "(a) the rows say no test is known to hold the criterion: no gate of this run judged the head",
   );
 }
 
@@ -166,8 +166,8 @@ function unfenced(ls: string[], heading: string): boolean {
   );
   assert(r.body.includes("not verified (draft)"), "(c) the body says the head is not verified");
   assert(
-    r.body.includes("not run"),
-    "(c) with no verdict every row reads not run rather than green",
+    r.body.includes("no test is known to hold it"),
+    "(c) with no verdict every test row says no test is known to hold it rather than green",
   );
 }
 

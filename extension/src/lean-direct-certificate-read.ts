@@ -38,6 +38,7 @@ import { reviewOutOfTime } from "./lean-direct-repair-room.ts";
 import type { PrReadBack } from "./lean-pr-read-back.ts";
 import { isUnprepared } from "./lean-unprepared.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
+import { refreshPublishBody } from "./lean/publish-body.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
 import { ReviewInfraError } from "./lean/review-errors.ts";
 import { prNumberFromLog } from "./lean/review-log.ts";
@@ -154,8 +155,9 @@ export async function certifiedReview(ctx: HandlerCtx, deps: ReviewDeps): Promis
     ...(repair ? { proofBlocking: proofBlockingRows(blocking, facts.checks ?? new Map()) } : {}),
   };
   // A clean certificate is what puts the PR up for merge, so it is marked ready here, before `ci` runs.
-  if (!leanDirectLandEnabled() || certifiedHead(out) === undefined) return out;
-  const prReadBack = await markReady(ctx, deps, facts);
+  const head = certifiedHead(out);
+  if (!leanDirectLandEnabled() || head === undefined) return out;
+  const prReadBack = await markReady(ctx, deps, facts, head);
   return prReadBack === undefined ? out : { ...out, prReadBack };
 }
 
@@ -169,6 +171,7 @@ async function markReady(
   ctx: HandlerCtx,
   deps: ReviewDeps,
   facts: ProofFacts,
+  head: string,
 ): Promise<PrReadBack | undefined> {
   if (deps.readyPr === undefined)
     throw new ReviewInfraError("the direct head is certified, but no seam marks the PR ready", []);
@@ -176,7 +179,21 @@ async function markReady(
     const number = prNumberFromLog(ctx.steps);
     if (number === undefined) throw new Error("the step log records no PR");
     const listed = findingsComment(facts.judged ?? []);
-    return await deps.readyPr(ctx.repoRoot, number, listed);
+    return await deps.readyPr(ctx.repoRoot, number, listed, async (current) => {
+      const read = specFor(facts.issueBody ?? "", ctx.run);
+      if (!read.ok) throw new Error(`the issue's spec is unusable: ${read.reason}`);
+      const direct = newestDecided(ctx.steps, "direct")?.outcome;
+      const gate = direct?.directVerify ?? facts.gateRun;
+      if (gate?.verdict !== "green" || gate.verifiedHead !== head)
+        throw new Error(`no green test gate names the certified head ${head}`);
+      return refreshPublishBody({
+        body: current.body,
+        spec: read.spec,
+        head,
+        gate,
+        gateName: direct?.directVerify === undefined ? "review gate" : "direct gate",
+      });
+    });
   } catch (err) {
     throw new ReviewInfraError(
       `could not mark the certified direct head's PR ready: ${(err as Error)?.message ?? String(err)}`,

@@ -97,8 +97,10 @@ export type BodyWriter =
   | "issue edit"
   | "pull request comment"
   | "pull request create"
+  | "pull request edit"
   | "merge request comment"
-  | "merge request create";
+  | "merge request create"
+  | "merge request edit";
 
 /**
  * The refusal for a path-token body, naming both halves the operator needs: the

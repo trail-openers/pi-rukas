@@ -364,6 +364,7 @@ export async function publishOutcome(ctx: HandlerCtx, deps: PublishDeps): Promis
         // Provenance off the RECORD, so a resumed run reports it too.
         specSource: specSource(ctx.run),
         ...("head" in certified ? { directGreen: directGreenAt(certified.head) } : {}),
+        ...("head" in certified ? { testGateGreenAt: certified.head } : {}),
         ...(commands.commandCriteria === undefined
           ? {}
           : { commandCriteria: Object.keys(commands.commandCriteria) }),

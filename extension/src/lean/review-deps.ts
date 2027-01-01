@@ -23,16 +23,46 @@ import type { ReviewDeps } from "./review-args.ts";
 export function reviewDeps(headless: boolean): ReviewDeps {
   return {
     headless,
-    readyPr: async (repoRoot, number, listed) => {
+    readyPr: async (repoRoot, number, listed, refreshBody) => {
       const f = await forgeFor(repoRoot);
       if (f === undefined) throw new Error("no forge adapter for this clone");
+      const edit = f.prEdit;
+      if (refreshBody !== undefined && edit === undefined)
+        throw new Error("the forge adapter cannot edit the pull request body");
       // Asked before the first write, as `land` asks it before the merge.
-      mustBeFromHere(await f.prView(number));
+      const current = await f.prView(number);
+      mustBeFromHere(current);
       if (listed !== "")
         await f
           .prComment(number, listed)
           .catch((err: unknown) => trace(`lean/review: findings not posted (${String(err)})`));
-      await f.prReady(number);
+      let restoreBody: (() => Promise<void>) | undefined;
+      try {
+        if (refreshBody !== undefined) {
+          const body = await refreshBody(current);
+          if (body !== current.body) {
+            if (edit === undefined)
+              throw new Error("the forge adapter cannot edit the pull request body");
+            const editBody = edit;
+            restoreBody = () => editBody(number, current.body);
+            await editBody(number, body);
+          }
+        }
+        await f.prReady(number);
+      } catch (err) {
+        // The body edit happens first so a ready PR never keeps the old draft text. If either
+        // write fails, put the draft text back rather than leaving a draft that claims to be verified.
+        if (restoreBody !== undefined) {
+          try {
+            await restoreBody();
+          } catch (restoreErr) {
+            throw new Error(
+              `${(err as Error)?.message ?? String(err)}; the draft body could not be restored: ${(restoreErr as Error)?.message ?? String(restoreErr)}`,
+            );
+          }
+        }
+        throw err;
+      }
       // One reply carries both halves, so the draft state cannot be about another head than the one named.
       const pr = await f.prView(number).catch(() => undefined);
       return prReadBackField({ head: pr?.headRefOid, draft: pr?.isDraft }).prReadBack;

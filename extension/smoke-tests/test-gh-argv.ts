@@ -44,6 +44,7 @@ import {
   mergeEvidenceViewCmd,
   pipelineViewCmd,
   prChecksCmd,
+  prEditCmd,
 } from "../src/forge-commands.ts";
 
 let exit = 0;
@@ -237,6 +238,18 @@ function requestedFields(cmd: string, flag: string): string[] {
 		glabAdd ===
 			'glab api -X PUT -f "add_labels=needs-human-attention" /projects/:id/merge_requests/17',
 		`gitlab mr target still uses the merge_requests path: ${glabAdd}`,
+	);
+}
+
+{
+	assert(
+		prEditCmd("github", 17, "/tmp/body.md") === "gh pr edit 17 --body-file /tmp/body.md",
+		"prEditCmd uses gh pr edit's body file",
+	);
+	assert(
+		prEditCmd("gitlab", 17, "/tmp/body.md") ===
+			'glab api -X PUT --field "description=@/tmp/body.md" /projects/:id/merge_requests/17',
+		"prEditCmd uses glab's REST description field without a prompt",
 	);
 }
 

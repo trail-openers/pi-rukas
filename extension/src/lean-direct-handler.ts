@@ -40,7 +40,7 @@ import { leanChildOpts } from "./lean/child-opts.ts";
 import { loadWorkConfig, protectedPathsOf } from "./lean/config.ts";
 import type { Budget } from "./lean/config.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
-import { fetchIssueBody } from "./lean/io.ts";
+import { fetchIssueBody, forgeFor } from "./lean/io.ts";
 import { closeVisit, openVisit, restoreWork, saveInterrupted } from "./lean/keep-work.ts";
 import { MAX_BUILD_ATTEMPTS } from "./lean/machine.ts";
 import { rereadSpec } from "./lean/spec-for.ts";
@@ -80,6 +80,10 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
   } catch (err) {
     throw new Error((err as Error).message);
   }
+  const issueTitle =
+    deps.issueTitle === undefined
+      ? undefined
+      : await deps.issueTitle(repoRoot, issue).catch(() => undefined);
   const repair = directRepairVisit(ctx.steps, ctx.stepKey);
   if (repair !== undefined) {
     const { spec, body } = await rereadSpec(
@@ -87,7 +91,11 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
       ctx.run,
       (m) => new Error(m),
     );
-    const repaired = await runDirectRepair(ctx, deps, repair, { spec, body });
+    const repaired = await runDirectRepair(ctx, deps, repair, {
+      spec,
+      body,
+      ...(issueTitle === undefined ? {} : { issueTitle }),
+    });
     return killed() ? killedOutcome() : repaired;
   }
   // The tree, put at the run's base BEFORE the attempt's starting commit is read: `headBefore` is what
@@ -117,6 +125,7 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
     {
       repoRoot,
       issue,
+      ...(issueTitle === undefined ? {} : { issueTitle }),
       exec: deps.exec,
       now: ctx.now,
       signal: ctx.signal,
@@ -250,6 +259,11 @@ export function sharedDeadline(ctx: HandlerCtx, share: number): HandlerCtx {
 export function directDeps(headless: boolean, repoRoot: string, ctx: HandlerCtx): DirectStepDeps {
   return {
     exec: (cmd: string, o?: Parameters<BuildExec>[1]) => execp(cmd, o ?? {}),
+    issueTitle: async (root, issue) => {
+      const forge = await forgeFor(root);
+      if (forge === undefined) throw new Error("no forge adapter for this clone");
+      return (await forge.issueView(issue)).title;
+    },
     ensureTree: (o) => ensureSpecifyWorktreeWithProvision(execp, o),
     dispatch: (spec: DispatchSpec, o: Parameters<DirectStepDeps["dispatch"]>[1]) =>
       spawnSpecialist(spec, {

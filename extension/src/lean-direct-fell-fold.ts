@@ -52,6 +52,7 @@ export async function directFold(opts: {
   at: string;
   attempt: number;
   issue: number;
+  issueTitle?: string;
   verify: Parameters<typeof normaliseDirectBuild>[0]["verify"];
   protectedPaths?: readonly string[];
   /** The changed-path count of the child's work, read while the tree still held it; -1
@@ -77,6 +78,7 @@ export async function directFold(opts: {
     headBefore: opts.at,
     attempt: opts.attempt,
     issue: opts.issue,
+    ...(opts.issueTitle === undefined ? {} : { issueTitle: opts.issueTitle }),
     verify: opts.verify,
     ...(opts.protectedPaths === undefined ? {} : { protected: opts.protectedPaths }),
     ...(opts.signal === undefined ? {} : { signal: opts.signal }),

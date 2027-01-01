@@ -102,6 +102,8 @@ export interface DirectStepDeps {
   maxBuildAttempts: number;
   /** The issue body, for the prompt's issue section. */
   issueBody?: string;
+  /** The issue title, for the fold's commit subject. */
+  issueTitle?: (repoRoot: string, issue: number) => Promise<string>;
   /** The direct gate's deps; production is `directVerifyDeps()`. */
   verifyDeps?: ReturnType<typeof directVerifyDeps>;
   /** What CI says against a pushed head (`lean-direct-ci-failure.ts`), for a repair's brief. */
@@ -252,6 +254,7 @@ export async function runDirectAttempt(
       at,
       attempt: deps.buildAttempts + 1,
       issue: ctx.issue,
+      issueTitle: ctx.issueTitle ?? spec.problem,
       verify: cfg.verify,
       ...(cfg.protectedPaths === undefined ? {} : { protectedPaths: cfg.protectedPaths }),
       nonTestFilesChanged: nonTest,

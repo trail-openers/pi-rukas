@@ -47,6 +47,11 @@ function assert(cond: unknown, msg: string): void {
   }
 }
 
+const editPr = (forge: ReturnType<typeof createForge>, body: string): Promise<void> => {
+  if (forge.prEdit === undefined) throw new Error("prEdit is missing");
+  return forge.prEdit(17, body);
+};
+
 /** Every writer reachable through the adapter, with the call that reaches it. */
 const WRITERS: Array<{
   name: string;
@@ -73,6 +78,16 @@ const WRITERS: Array<{
     name: "issue edit (gitlab)",
     detection: () => glDetection("acme", "widget"),
     invoke: (f, b) => f.issueEdit(7, b),
+  },
+  {
+    name: "pull request edit (github)",
+    detection: () => ghDetection("acme", "widget"),
+    invoke: editPr,
+  },
+  {
+    name: "pull request edit (gitlab)",
+    detection: () => glDetection("acme", "widget"),
+    invoke: editPr,
   },
   {
     name: "pull request comment (github)",

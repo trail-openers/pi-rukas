@@ -31,7 +31,10 @@
 import { chmodSync, rmSync } from "node:fs";
 import path from "node:path";
 import { execWithSignal } from "../exec-cancel.ts";
+import { subjectFromIssueTitle } from "../lean-merge-subject.ts";
 import { provisionWorktree } from "../lean-project-provision.ts";
+import { commitMessageForPublish } from "../work-driver-commit-hygiene.ts";
+import { usesConventionalCommits } from "../work-title.ts";
 import { entryAt } from "./build-capture.ts";
 import { BuildInfraError } from "./build-errors.ts";
 import {
@@ -116,6 +119,21 @@ function classify(
   return { captured, report };
 }
 
+/** The commit message: the change in the subject, the fold's housekeeping in the body. */
+export function buildCommitMessage(
+  issue: number,
+  attempt: number,
+  issueTitle?: string,
+  conventional = false,
+): string {
+  const title = issueTitle?.replace(/\s+/g, " ").trim() ?? "";
+  const subject =
+    title === ""
+      ? `build: issue #${issue}`
+      : (subjectFromIssueTitle(title, issue, conventional) ?? `build: issue #${issue}`);
+  return `${subject}\n\nattempt ${attempt} for #${issue}`;
+}
+
 /**
  * Fold the child's work into one provable commit on `headBefore`.
  *
@@ -131,6 +149,8 @@ export async function normaliseBuild(opts: {
   frozen: Record<string, string>;
   attempt: number;
   issue: number;
+  /** The issue title, used to name the change in the commit subject. */
+  issueTitle?: string;
   /** The aggregate capture ceiling; the default is the production one. */
   budget?: CaptureBudget;
   /**
@@ -261,17 +281,26 @@ export async function normaliseBuild(opts: {
     "stage the developer's work",
   );
   checkSignal();
+  const conventional =
+    opts.issueTitle === undefined || opts.issueTitle.trim() === ""
+      ? false
+      : await usesConventionalCommits(opts.repoRoot, undefined, exec, true);
+  const message = buildCommitMessage(opts.issue, opts.attempt, opts.issueTitle, conventional);
+  let commitMessage = message;
+  if (opts.issueTitle !== undefined) {
+    const split = message.indexOf("\n\n");
+    const checked = await commitMessageForPublish(
+      message.slice(0, split),
+      message.slice(split + 2),
+      { cwd: wt, repoRoot: opts.repoRoot, issue: opts.issue, exec },
+    );
+    if (checked.refusal !== undefined) throw new BuildInfraError(checked.refusal);
+    commitMessage = `${checked.title}\n\n${checked.body}`;
+  }
   await must(
     exec,
     wt,
-    [
-      "--literal-pathspecs",
-      "commit",
-      "-m",
-      `build: attempt ${opts.attempt} for #${opts.issue}`,
-      "--",
-      ...paths,
-    ],
+    ["--literal-pathspecs", "commit", "-m", commitMessage, "--", ...paths],
     "make the build commit",
   );
 

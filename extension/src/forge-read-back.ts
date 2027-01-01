@@ -135,6 +135,20 @@ export async function readStoredIssueBody(
   });
 }
 
+/** The PR/MR description, read back after an edit. */
+export async function readStoredPrBody(
+  forge: ForgeType,
+  run: ReadBackRun,
+  number: number,
+): Promise<string | undefined> {
+  return run(cmds.prViewCmd(forge, number), (stdout) => {
+    if (stdout.trim() === "") return undefined;
+    const o = row(stdout);
+    if (o === undefined) return undefined;
+    return storedField(o, forge === "github" ? "body" : "description");
+  });
+}
+
 /**
  * The comment rows of a thread read, in either shape the forges answer.
  *

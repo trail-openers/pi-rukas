@@ -16,7 +16,7 @@
  * run" apart from "not applicable".
  */
 import type { BindingRefusalPrefix } from "../adversarial-ledger-binding.ts";
-import type { TicketReviewRecord } from "../lean-direct-fields.ts";
+import type { DirectVerifyRecord, TicketReviewRecord } from "../lean-direct-fields.ts";
 import { type DirectTakenBack, takenBackLines } from "../lean-direct-taken-back.ts";
 import { WITHHELD } from "../lean-public-words.ts";
 import { ticketReviewDisclosure } from "../lean-ticket-review.ts";
@@ -27,6 +27,8 @@ import { oneLine } from "./text-fence.ts";
 
 /** The marker that says which renderer produced this body, for a later reader. */
 const BODY_MARKER = "<!-- work-lean v1 -->";
+const DRAFT_LINE =
+  "- draft: verification is not green, a criterion needs a human, or a command criterion was not runnable";
 
 /**
  * A path the body may print: a PRINT filter (no whitespace, no shell or markdown
@@ -77,6 +79,14 @@ export interface PublishBodyInput {
   baseSha: string;
   /** The commit this step publishes. */
   head: string;
+  /** A gate that passed the project tests at this head, when one is recorded. */
+  testGateGreenAt?: string;
+  /** The certified head and the gate/checks that established it, once the PR is ready. */
+  verified?: {
+    head: string;
+    gate: string;
+    checks: readonly string[];
+  };
   /**
    * The commit the branch's latest completed lens review covered, read off the review
    * ledger. Absent when no completed lens review is on file for the branch.
@@ -118,12 +128,14 @@ export function withheldInput(o: PublishBodyInput): PublishBodyInput {
  * (command): <reason>` for one it declined (absent at base, a symlink, or changed
  * since base), and `not executed (command)` when no reason was recorded. A declined
  * criterion is treated like `manual`, so publish opens a draft. Printing the overall
- * verdict here would be the body claiming an execution that never happened.
+ * verdict here would be the body claiming an execution that never happened. A test row
+ * names a green test gate at its head, or says no test is known to hold the criterion.
  */
 function resultCell(
   c: PiSpec["criteria"][number],
   passedCommands: ReadonlySet<string>,
   notRunnable?: Record<string, string>,
+  testGateGreenAt?: string,
 ): string {
   if (c.verify === "manual") return "manual — needs a human";
   if (c.verify === "command") {
@@ -139,8 +151,10 @@ function resultCell(
       ? "not executed (command)"
       : `not executed (command): ${oneLine(why, COMMAND_NOT_RUNNABLE_MAX_CHARS)}`;
   }
-  // The test criteria are judged by the direct gate, whose verdict this step does not
-  // carry, so the row says it has no verdict to print rather than that tests were not run.
+  if (c.verify === "test")
+    return testGateGreenAt === undefined
+      ? "no test is known to hold it"
+      : `test gate green at \`${testGateGreenAt}\``;
   return "no verdict recorded";
 }
 
@@ -174,9 +188,96 @@ function modelsLine(models: Record<string, string>): string {
   return pairs.length === 0 ? "—" : pairs.join(", ");
 }
 
+/** The checks a direct gate recorded, as names rather than its prose log. */
+function gateChecks(gate: DirectVerifyRecord | undefined): string[] {
+  const checks = new Set<string>();
+  for (const name of Object.keys(gate?.legSeconds ?? {})) {
+    if (name === "roster" || name.startsWith("roster")) checks.add("project tests");
+    else if (name === "commands") checks.add("command criteria");
+    else checks.add(`verify.${name}`);
+  }
+  if (gate?.roster !== undefined) checks.add("project tests");
+  if (gate?.commandCriteria !== undefined || gate?.commandNotRunnable !== undefined)
+    checks.add("command criteria");
+  if (checks.size === 0) checks.add("test gate");
+  return [...checks];
+}
+
+/** The verification lines shared by a draft body and the ready-body refresh. */
+function verificationLines(o: {
+  directGreen?: string;
+  verified?: PublishBodyInput["verified"];
+}): string[] {
+  if (o.verified !== undefined) {
+    const checks = o.verified.checks.map((check) => oneLine(check, 120));
+    return [
+      `- head: verified \`${o.verified.head}\` — gate: ${oneLine(o.verified.gate, 80)}`,
+      `- checks: ${checks.join(", ")}`,
+    ];
+  }
+  return [`- head: not verified (draft)${o.directGreen === undefined ? "" : `: ${o.directGreen}`}`];
+}
+
 /**
- * The full PR body. No gate of this run judged the head as a verified one, so every test row reads
- * "not run" and the head line says so: the body never claims more than the log holds.
+ * Refresh the generated sections of an existing lean PR body when review marks it ready.
+ * The rest of the body (including a host's spec block) stays byte-for-byte intact.
+ */
+export function refreshPublishBody(o: {
+  body: string;
+  spec: PiSpec;
+  head: string;
+  gate: DirectVerifyRecord;
+  gateName: string;
+}): string {
+  const testGateGreenAt =
+    o.gate.verdict === "green" && o.gate.verifiedHead === o.head ? o.head : undefined;
+  const verified: PublishBodyInput["verified"] = {
+    head: o.head,
+    gate: o.gateName,
+    checks: gateChecks(o.gate),
+  };
+  let lines = o.body.split("\n");
+  const tableEnd = lines.findIndex((line) => line === "## Verification");
+  lines = lines.map((line, index) => {
+    if (tableEnd >= 0 && index >= tableEnd) return line;
+    const criterion = o.spec.criteria.find(
+      (c) => c.verify === "test" && line.startsWith(`| ${oneLine(c.id, 40)} |`),
+    );
+    if (criterion === undefined) return line;
+    const result =
+      testGateGreenAt === undefined
+        ? "no test is known to hold it"
+        : `test gate green at \`${testGateGreenAt}\``;
+    const pipes: number[] = [];
+    for (let i = 0; i < line.length; i++) {
+      if (line[i] === "\\") {
+        i++;
+        continue;
+      }
+      if (line[i] === "|") pipes.push(i);
+    }
+    const verifyEnd = pipes[3];
+    if (verifyEnd === undefined) return line;
+    return `${line.slice(0, verifyEnd + 1)} ${result} |`;
+  });
+  const headAt = lines.findIndex((line) => line.startsWith("- head:"));
+  // A host's spec block may contain the same prose; only the renderer's own lines are removed.
+  const runAt = lines.findIndex((line) => line === "## Run");
+  lines = lines.filter((line, index) => {
+    if (index === headAt) return false;
+    if (index === headAt + 1 && line.startsWith("- checks:")) return false;
+    const generatedDraft = line === DRAFT_LINE && lines[index - 1]?.startsWith("- models:");
+    const generatedUnprepared = line === `- ${UNPREPARED_SENTENCE}` && (runAt < 0 || index < runAt);
+    return !generatedDraft && !generatedUnprepared;
+  });
+  const verificationAt = lines.findIndex((line) => line === "## Verification");
+  const at = verificationAt >= 0 ? verificationAt + 1 : lines.length;
+  lines.splice(at, 0, ...verificationLines({ verified }));
+  return lines.join("\n");
+}
+
+/**
+ * The full PR body. A draft body says so; a ready body carries the certified head and its checks.
  */
 export function publishBody(o: PublishBodyInput): string {
   const lines: string[] = [
@@ -190,7 +291,7 @@ export function publishBody(o: PublishBodyInput): string {
   const passedCommands = new Set(o.commandCriteria ?? []);
   for (const c of o.spec.criteria) {
     lines.push(
-      `| ${oneLine(c.id, 40)} | ${oneLine(c.text, 200)} | ${c.verify} | ${resultCell(c, passedCommands, o.commandNotRunnable)} |`,
+      `| ${oneLine(c.id, 40)} | ${oneLine(c.text, 200)} | ${c.verify} | ${resultCell(c, passedCommands, o.commandNotRunnable, o.testGateGreenAt)} |`,
     );
   }
   if (o.specSource === "derived")
@@ -199,11 +300,9 @@ export function publishBody(o: PublishBodyInput): string {
       "`spec: derived` — the criteria above were read out of the issue by this run (its issue carried no `pi-spec v1` block), not written by an author. Check them against the ticket.",
     );
   lines.push("", "## Verification");
-  lines.push(
-    `- head: not verified (draft)${o.directGreen === undefined ? "" : `: ${o.directGreen}`}`,
-  );
+  lines.push(...verificationLines(o));
   lines.push(reviewLine(o.head, o.reviewedHead));
-  if (o.notConfigured === true) lines.push(`- ${UNPREPARED_SENTENCE}`);
+  if (o.notConfigured === true && o.verified === undefined) lines.push(`- ${UNPREPARED_SENTENCE}`);
   // Under "Verification" in every mode: an `attempts` run's section below would otherwise take it.
   if (o.takenBack !== undefined)
     lines.push(...takenBackLines(o.takenBack, "markdown").map((l) => `- ${l}`));
@@ -219,10 +318,7 @@ export function publishBody(o: PublishBodyInput): string {
   // the run carries into verify either way, so this is the only place the fact
   // survives into the PR; `value`/`limit` are typed numbers/enums off the step
   // record, hence printed directly rather than as prose.
-  if (o.draft)
-    lines.push(
-      "- draft: verification is not green, a criterion needs a human, or a command criterion was not runnable",
-    );
+  if (o.draft && o.verified === undefined) lines.push(DRAFT_LINE);
   if (o.specBlock !== undefined) lines.push("", o.specBlock);
   return `${lines.join("\n")}\n`;
 }

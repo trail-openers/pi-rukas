@@ -35,12 +35,17 @@ export function fitsTitle(t: string | undefined, budget = TITLE_BUDGET): t is st
  * `PI_ENSEMBLE_CONVENTIONAL_COMMITS=1|0` decides outright. Otherwise the last
  * {@link HISTORY_DEPTH} non-merge subjects at `ref` (the cycle's base commit)
  * decide by majority. A history that cannot be read keeps the prefix, which is
- * what the driver wrote before it read history at all.
+ * what the driver wrote before it read history at all. `useArgv` selects the
+ * executor's argv form for callers that do not accept a shell command string.
  */
 export async function usesConventionalCommits(
   repoRoot: string,
   ref: string | undefined,
-  execFn: (cmd: string, o?: { cwd?: string; maxBuffer?: number }) => Promise<{ stdout: string }>,
+  execFn: (
+    cmd: string,
+    o?: { cwd?: string; maxBuffer?: number; argv?: string[] },
+  ) => Promise<{ stdout: string }>,
+  useArgv = false,
 ): Promise<boolean> {
   const forced = process.env.PI_ENSEMBLE_CONVENTIONAL_COMMITS;
   if (forced === "1") return true;
@@ -48,10 +53,16 @@ export async function usesConventionalCommits(
   const at = ref !== undefined && /^[0-9a-f]{7,40}$/.test(ref) ? ref : "HEAD";
   let subjects: string[];
   try {
-    const { stdout } = await execFn(`git log -n ${HISTORY_DEPTH} --no-merges --format=%s ${at}`, {
-      cwd: repoRoot,
-      maxBuffer: 256 * 1024,
-    });
+    const { stdout } = useArgv
+      ? await execFn("git", {
+          cwd: repoRoot,
+          maxBuffer: 256 * 1024,
+          argv: ["log", "-n", String(HISTORY_DEPTH), "--no-merges", "--format=%s", at],
+        })
+      : await execFn(`git log -n ${HISTORY_DEPTH} --no-merges --format=%s ${at}`, {
+          cwd: repoRoot,
+          maxBuffer: 256 * 1024,
+        });
     subjects = stdout.split("\n").filter((s) => s.trim() !== "");
   } catch {
     return true;

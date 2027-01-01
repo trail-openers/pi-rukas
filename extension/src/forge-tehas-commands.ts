@@ -138,6 +138,11 @@ export function changeCreateCmd(input: {
   ]);
 }
 
+/** `change edit N --body-file F`. */
+export function changeEditCmd(number: number, bodyFile: string): string[] {
+  return tehasArgv("change", "edit", [String(number), "--body-file", bodyFile]);
+}
+
 /** `change ready N [--undo]` — ready, or the draft direction with `--undo`. */
 export function changeReadyCmd(number: number, undo = false): string[] {
   return tehasArgv("change", "ready", [String(number), ...(undo ? ["--undo"] : [])]);

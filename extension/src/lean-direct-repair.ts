@@ -214,7 +214,7 @@ export async function runDirectRepair(
   ctx: HandlerCtx,
   deps: DirectStepDeps,
   visit: DirectRepairVisit,
-  contract: { spec: PiSpec; body: string },
+  contract: { spec: PiSpec; body: string; issueTitle?: string },
 ): Promise<Outcome> {
   const branch = specifyBranch(ctx.run.branch, ctx.issue);
   const wt = specifyWorktreePath(ctx.repoRoot, ctx.issue);
@@ -275,6 +275,7 @@ export async function runDirectRepair(
       at,
       attempt: deps.buildAttempts + 1,
       issue: ctx.issue,
+      issueTitle: contract.issueTitle ?? contract.spec.problem,
       verify: cfg.verify,
       ...(cfg.protectedPaths === undefined ? {} : { protectedPaths: cfg.protectedPaths }),
       nonTestFilesChanged: -1,

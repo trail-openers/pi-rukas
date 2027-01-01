@@ -26,6 +26,11 @@ await cleanRow(assert, "autoMerge false, on GitLab", { forge: "gitlab" }, "autoM
       r.got.issue.prState === "draft",
     `a failed mark: refused by name before ci, draft (${seen(r)}; ${JSON.stringify(said)})`,
   );
+  assert(
+    (r.forge.prBody ?? "").includes("not verified (draft)") &&
+      (r.forge.prBody ?? "").includes("- draft:"),
+    `a failed mark leaves the draft body intact (${r.forge.prBody ?? ""})`,
+  );
 }
 
 cleanupUnprepared();

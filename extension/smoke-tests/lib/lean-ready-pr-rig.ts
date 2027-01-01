@@ -90,6 +90,18 @@ export async function cleanRow(
     comment.includes(why) && !DRAFT_WORDS.test(comment),
     `${name}: the comment names who merges and claims no draft (${comment})`,
   );
+  const head = r.got.run.steps.find((s) => s.state === "direct")?.outcome?.directHead;
+  const body = r.forge.prBody ?? "";
+  assert(
+    typeof head === "string" &&
+      body.includes(`verified \`${head}\``) &&
+      !/\bdraft\b|not verified/i.test(body),
+    `${name}: the ready body names the verified head and drops the draft wording (${body})`,
+  );
+  assert(
+    body.includes("test gate green at") || body.includes("no test is known to hold it"),
+    `${name}: the ready body says what the test gate knows about the criterion (${body})`,
+  );
 }
 
 /** One row where the forge no longer holds what `ci` judged when `land` asks: not a PR that only lacks a merge. */

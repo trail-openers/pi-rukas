@@ -4,6 +4,7 @@
  * Every sibling that participates in the proof review compiles against this shape.
  */
 import type { DeveloperContinuationFn } from "../developer-session-continuation.ts";
+import type { NormalizedPullRequest } from "../forge-types.ts";
 import type { PrReadBack } from "../lean-pr-read-back.ts";
 import type { ExecFn } from "../worktree.ts";
 import type { BuildDispatch } from "./build-types.ts";
@@ -30,5 +31,7 @@ export interface ReviewDeps {
     prNumber: number,
     /** What the review found and lets ship, posted on the PR; `""` for nothing. */
     listed: string,
+    /** Refresh the PR body from the current forge row before the ready write. */
+    refreshBody?: (current: NormalizedPullRequest) => Promise<string>,
   ) => Promise<PrReadBack | undefined>;
 }

@@ -24,7 +24,7 @@
  *       the step off the review ledger
  */
 
-import { publishBody } from "../src/lean/publish-body.ts";
+import { publishBody, refreshPublishBody } from "../src/lean/publish-body.ts";
 import type { PublishBodyInput } from "../src/lean/publish-body.ts";
 import type { PiSpec } from "../src/lean/spec.ts";
 import { fenceText, oneLine } from "../src/lean/text-fence.ts";
@@ -75,8 +75,8 @@ function spec(verify: "test" | "command" | "manual", id = "AC1"): PiSpec {
 function bodyOf(o: Omit<Partial<PublishBodyInput>, "spec"> & { spec: PiSpec }): string {
   return publishBody({
     issue: 1,
-    // Required in the input type, and the value every call here means: a run
-    // that never reached a verdict, so each row reads "no verdict recorded".
+    // Required in the input type; with no green gate, each test row says no
+    // test is known to hold the criterion.
     draft: false,
     version: "1.2.3",
     models: {},
@@ -141,6 +141,56 @@ function bodyOf(o: Omit<Partial<PublishBodyInput>, "spec"> & { spec: PiSpec }): 
 {
   const manual = lines(bodyOf({ spec: spec("manual") }))[6] ?? "";
   assert(manual.includes("manual"), "a manual criterion asks for a human");
+}
+
+// ------------------------------------------- (c3) test-gate status and the ready refresh
+{
+  const head = "b".repeat(40);
+  const unknown = lines(bodyOf({ spec: spec("test"), draft: true }))[6] ?? "";
+  assert(
+    unknown.endsWith("| no test is known to hold it |"),
+    `a test criterion without a green gate says no test is known to hold it (${unknown})`,
+  );
+  const ready = bodyOf({
+    spec: spec("test"),
+    draft: true,
+    testGateGreenAt: head,
+    verified: { head, gate: "direct gate", checks: ["project tests"] },
+  });
+  assert(
+    ready.includes(`| test | test gate green at \`${head}\` |`) &&
+      ready.includes(`- head: verified \`${head}\` — gate: direct gate`) &&
+      ready.includes("- checks: project tests") &&
+      !/\bdraft\b|not verified/i.test(ready),
+    "a verified body names its head, gate and checks without draft wording",
+  );
+  const original = bodyOf({
+    spec: spec("test"),
+    draft: true,
+    notConfigured: true,
+    specBlock: "host block",
+  });
+  const refreshed = refreshPublishBody({
+    body: original,
+    spec: spec("test"),
+    head,
+    gate: {
+      verdict: "green",
+      verifiedHead: head,
+      reason: "the project tests passed",
+      legSeconds: { roster: 1, full: 2 },
+    },
+    gateName: "direct gate",
+  });
+  assert(
+    refreshed.includes(`| test | test gate green at \`${head}\` |`) &&
+      refreshed.includes(`- head: verified \`${head}\` — gate: direct gate`) &&
+      refreshed.includes("project tests") &&
+      refreshed.includes("verify.full") &&
+      refreshed.includes("host block") &&
+      !/\bdraft\b|not verified/i.test(refreshed),
+    "refreshing a ready body updates the generated rows and keeps the host block",
+  );
 }
 
 // -------------------------------------------------- (e) a criterion id is untrusted too

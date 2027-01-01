@@ -235,6 +235,8 @@ export async function normaliseDirectBuild(opts: {
   headBefore: string;
   attempt: number;
   issue: number;
+  /** The issue title used in the fold's commit subject. */
+  issueTitle?: string;
   /** The run's config verify block, for the project's own test location. */
   verify: { testDir?: string; testDirs?: readonly string[]; testGlob?: string };
   /** The project's configured protected globs, from the run's base-commit config. */
@@ -255,6 +257,7 @@ export async function normaliseDirectBuild(opts: {
     frozen: {},
     attempt: opts.attempt,
     issue: opts.issue,
+    ...(opts.issueTitle === undefined ? {} : { issueTitle: opts.issueTitle }),
     protected: opts.protected,
     ...(opts.signal === undefined ? {} : { signal: opts.signal }),
   });

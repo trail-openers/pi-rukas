@@ -85,7 +85,7 @@ if (a[1] === "graphql")
   out({ data: cli === "gh" ? { repository: { issue: { comments: NONE } } } : { currentUser: { username: AUTHOR }, project: { issue: { notes: NONE } } } });
 if (cli === "gh") {
   const url = "https://github.com/o/r/pull/42";
-  const pr = () => over({ number: 42, title: "t", body: "", state: s.merged ? "MERGED" : "OPEN", url, headRefName: s.branch, baseRefName: "main", author: { login: AUTHOR }, mergeable: "MERGEABLE", mergeStateStatus: s.draft ? "DRAFT" : "CLEAN", isDraft: s.draft, labels: [], createdAt: at, updatedAt: at, headRefOid: head(), isCrossRepository: false, ...late });
+  const pr = () => over({ number: 42, title: "t", body: s.prBody || "", state: s.merged ? "MERGED" : "OPEN", url, headRefName: s.branch, baseRefName: "main", author: { login: AUTHOR }, mergeable: "MERGEABLE", mergeStateStatus: s.draft ? "DRAFT" : "CLEAN", isDraft: s.draft, labels: [], createdAt: at, updatedAt: at, headRefOid: head(), isCrossRepository: false, ...late });
   const k = a[0] + " " + a[1];
   const other = a[0] === "pr" && (s.others || []).find((o) => String(o.number) === a[2]);
   const row = (o) => ({ ...pr(), url: "https://github.com/o/r/pull/" + o.number, ...o });
@@ -95,6 +95,7 @@ if (cli === "gh") {
   if (k === "issue list") out(s.issueLabel === undefined ? [] : [{ number: 9, title: "paused", body: "", state: "OPEN", url: "https://github.com/o/r/issues/9", createdAt: at, updatedAt: at, labels: [{ name: s.issueLabel }], author: { login: AUTHOR } }]);
   if (k === "pr list") out([...(s.others || []).map(row), ...(s.opened && !s.merged ? [pr()] : [])]);
   if (k === "pr create") { s.prBody = body(); s.opened = true; s.draft = has("--draft"); out(url + "\n"); }
+  if (k === "pr edit" && has("--body-file")) { s.prBody = body(); out(url); }
   // As gh does: only the fields the command names.
   if (k === "pr view" && s.viewFails && !s.draft && val("--json").includes("isDraft")) fail("view refused");
   if (k === "pr view") { const row = pr(); out(Object.fromEntries(val("--json").split(",").filter((f) => f in row).map((f) => [f, row[f]]))); }
@@ -106,7 +107,7 @@ if (cli === "gh") {
   if (k === "issue comment" || k === "pr comment") { s.comments.push(body()); out("https://github.com/o/r/issues/7#issuecomment-1\n"); }
 } else {
   const url = "https://gitlab.com/o/r/-/merge_requests/42";
-  const mr = () => over({ iid: 42, id: 4200, source_project_id: 9, target_project_id: 9, title: "t", description: "", state: s.merged ? "merged" : "opened", web_url: url, source_branch: s.branch, target_branch: "main", author: { username: AUTHOR }, draft: s.draft, work_in_progress: s.draft, labels: [], created_at: at, updated_at: at, merge_status: "can_be_merged", detailed_merge_status: s.draft ? "draft_status" : "mergeable", has_conflicts: false, blocking_discussions_resolved: true, approvals_left: 0, sha: head(), diff_refs: { head_sha: head() }, head_pipeline: { id: 5001, sha: head(), status: "success" } });
+  const mr = () => over({ iid: 42, id: 4200, source_project_id: 9, target_project_id: 9, title: "t", description: s.prBody || "", state: s.merged ? "merged" : "opened", web_url: url, source_branch: s.branch, target_branch: "main", author: { username: AUTHOR }, draft: s.draft, work_in_progress: s.draft, labels: [], created_at: at, updated_at: at, merge_status: "can_be_merged", detailed_merge_status: s.draft ? "draft_status" : "mergeable", has_conflicts: false, blocking_discussions_resolved: true, approvals_left: 0, sha: head(), diff_refs: { head_sha: head() }, head_pipeline: { id: 5001, sha: head(), status: "success" } });
   const k = a[0] + " " + a[1];
   if (k === "issue view") out({ iid: 7, title: "fix: the work", description: s.issueBody, state: "opened", web_url: "https://gitlab.com/o/r/-/issues/7", created_at: at, updated_at: at, labels: [], author: { username: AUTHOR } });
   if (k === "issue list") out(s.issueLabel === undefined ? [] : [{ iid: 9, title: "paused", description: "", state: "opened", web_url: "https://gitlab.com/o/r/-/issues/9", created_at: at, updated_at: at, labels: [s.issueLabel], author: { username: AUTHOR } }]);
@@ -114,7 +115,20 @@ if (cli === "gh") {
   if (k === "mr create") { s.prBody = val("-d"); s.opened = true; s.draft = has("--draft"); out(url + "\n"); }
   if (k === "mr view") out(mr());
   if (k === "mr merge") { s.merged = true; s.mergedAt = val("--sha"); out(""); }
-  if (k === "mr update") { if (s.draftFails) fail("draft refused"); s.draft = has("--draft"); out(""); }
+  if (k === "mr update") {
+    if (has("--description-file")) {
+      s.prBody = fs.readFileSync(val("--description-file"), "utf8");
+      if (!has("--ready") && !has("--draft")) out("");
+    }
+    if (s.draftFails) fail("draft refused");
+    s.draft = has("--draft");
+    out("");
+  }
+  if (a[0] === "api" && has("PUT") && /merge_requests\/42$/.test(a.at(-1))) {
+    const field = a.find((x) => x.startsWith("description=@"));
+    if (field !== undefined) s.prBody = fs.readFileSync(field.slice("description=@".length), "utf8");
+    out(mr());
+  }
   if (a[0] === "api" && has("POST") && /notes$/.test(a.at(-1))) {
     const i = a.findIndex((x) => x.startsWith("body="));
     const v = a[i].slice("body=".length);

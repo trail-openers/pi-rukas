@@ -162,6 +162,8 @@ export async function runFreshCase(opts: {
   lean?: Record<string, unknown>;
   /** Replace the `direct` step's deps whole (the leaf row wires `directDeps` itself). */
   direct?: (ctx: Parameters<NonNullable<LeanHandlers["direct"]>>[0]) => DirectStepDeps;
+  /** The issue title the default direct deps report to the fold. */
+  issueTitle?: string;
   /** Scripted verdicts beyond the defaults below. */
   scripted?: Scripted;
   /** Drive a second visit in the repository this one built, over the record it left. */
@@ -321,6 +323,9 @@ export async function runFreshCase(opts: {
               ctx,
               {
                 ...directDeps(false, repoRoot, ctx),
+                ...(opts.issueTitle === undefined
+                  ? {}
+                  : { issueTitle: async () => opts.issueTitle ?? "" }),
                 review: undefined,
                 exec: (cmd, o) => {
                   opts.onExec?.(cmd, o);

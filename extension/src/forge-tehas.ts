@@ -22,6 +22,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execp } from "./exec.ts";
+import { pathTokenBodyRefusal, refusePathTokenBody } from "./forge-body-transport.ts";
 import { terminalCiFor } from "./forge-ci-terminal.ts";
 import type { PublicTextCheck } from "./forge-comments.ts";
 import type { ForgeDetection } from "./forge-detect.ts";
@@ -222,6 +223,16 @@ export function createTehasForge(det: ForgeDetection, opts: CreateForgeOpts = {}
         ),
       );
       return mapTehasPr(data, ctx);
+    },
+
+    prEdit: async (number, body) => {
+      const checked = (await checkPublicText("pull request body", body)).text;
+      if (refusePathTokenBody(checked))
+        throw new Error(pathTokenBodyRefusal("pull request edit", checked));
+      const ctx = `change edit ${String(number)}`;
+      await withBodyFile("change-edit", checked, (file) =>
+        runEnvelope(cmds.changeEditCmd(number, file), ctx),
+      );
     },
 
     prReady: async (number) => {

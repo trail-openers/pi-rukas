@@ -95,6 +95,11 @@ const CALLS: GlabCall[] = [
   { name: "mr update --ready", key: "mr update", argv: argvOf(cmds.prReadyCmd("gitlab", 7)) },
   { name: "mr update --draft", key: "mr update", argv: argvOf(cmds.prDraftCmd("gitlab", 7)) },
   {
+    name: "mr edit (api) — description via --field",
+    key: "api",
+    argv: argvOf(cmds.prEditCmd("gitlab", 17, "/tmp/x/body.md")),
+  },
+  {
     name: "mr merge",
     key: "mr merge",
     argv: argvOf(cmds.prMergeCmd("gitlab", 17, OID, "squash")),
