@@ -63,6 +63,14 @@ function commandWords(tokens: readonly Tok[], bodies: readonly string[]): Simple
     const token = tokens[i];
     if (token === undefined) continue;
     if (token.kind === "word") {
+      // In `function f { … }`, the brace starts the function body rather than
+      // becoming an argument to the declaration. Split there so the body is
+      // judged as commands, including when the first body command is the auth
+      // invocation. Parenthesized declarations already reach this case after
+      // their `)` separator and are handled by the leading-brace keyword.
+      if (token.word.text === "{" && stripAuthPrefix(current.words).words[0]?.text === "function") {
+        flush();
+      }
       current.words.push(token.word);
       continue;
     }
@@ -139,6 +147,26 @@ function shellCommandOption(words: readonly Word[]): number {
   return -1;
 }
 
+// Options which consume a separate value after the shell's `-c` option. Other
+// options are boolean flags; an attached value (`-Oextglob`, `--rcfile=x`) is
+// already one word and therefore needs no special case here.
+const SHELL_VALUE_OPTIONS = new Set(["-O", "-o", "--init-file", "--rcfile"]);
+
+/** The word after the shell options which supplies a `-c` command body. */
+function shellBodyIndex(words: readonly Word[], option: number): number {
+  let at = option + 1;
+  while (at < words.length) {
+    const text = words[at]?.text ?? "";
+    if (text === "--") return at + 1;
+    if (text.startsWith("-") && text !== "-") {
+      at += SHELL_VALUE_OPTIONS.has(text) ? 2 : 1;
+      continue;
+    }
+    return at;
+  }
+  return -1;
+}
+
 /** Judge a shell/script command body, including attached option arguments. */
 function shellBodyVerdict(words: readonly Word[], depth: number): ClaudeAuthVerdict | undefined {
   const option = shellCommandOption(words);
@@ -149,14 +177,14 @@ function shellBodyVerdict(words: readonly Word[], depth: number): ClaudeAuthVerd
     ? optionWord.text.slice("--command=".length)
     : optionWord.text.startsWith("--session-command=")
       ? optionWord.text.slice("--session-command=".length)
-      : (/^-([a-zA-Z]*?)c(.*)$/.exec(optionWord.text)?.[2] ?? "");
+      : "";
   if (attached !== "") {
     if (isDynamic(optionWord)) return unresolved();
     return claudeAuthVerdictOf(attached, depth + 1);
   }
   if (isDynamic(optionWord)) return unresolved();
-  const bodyIndex = words[option + 1]?.text === "--" ? option + 2 : option + 1;
-  const body = words[bodyIndex];
+  const bodyIndex = shellBodyIndex(words, option);
+  const body = bodyIndex < 0 ? undefined : words[bodyIndex];
   if (body === undefined) return undefined;
   if (isDynamic(body)) return unresolved();
   return claudeAuthVerdictOf(body.text, depth + 1);
@@ -170,10 +198,10 @@ function shellBodyText(words: readonly Word[], option: number): string | undefin
     ? optionWord.text.slice("--command=".length)
     : optionWord.text.startsWith("--session-command=")
       ? optionWord.text.slice("--session-command=".length)
-      : (/^-([a-zA-Z]*?)c(.*)$/.exec(optionWord.text)?.[2] ?? "");
+      : "";
   if (attached !== "") return attached;
-  const bodyIndex = words[option + 1]?.text === "--" ? option + 2 : option + 1;
-  return words[bodyIndex]?.text;
+  const bodyIndex = shellBodyIndex(words, option);
+  return bodyIndex < 0 ? undefined : words[bodyIndex]?.text;
 }
 
 /** Whether a shell body reads commands from its standard input. */
