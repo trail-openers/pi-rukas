@@ -51,7 +51,7 @@ import type { InvestigationResult } from "./plan-investigate.ts";
 import { isCacheEntry } from "./plan-investigation-guard.ts";
 import { assemblePriorContext } from "./plan-prior-context-assembly.ts";
 import type { PlanProvenance } from "./plan-provenance.ts";
-import type { PlanGap, PlanType } from "./plan-types.ts";
+import type { PlanGap, PlanResult, PlanType } from "./plan-types.ts";
 import { trace } from "./trace.ts";
 
 const execFileP = promisify(execFile);
@@ -159,6 +159,8 @@ export interface ReviewedDryRun {
   priorContext: { source: string; fact: string }[];
   /** Angles that failed in the dry run — disclosed again on a verbatim filing. */
   failedAngles?: { name: string; detail: string }[];
+  /** Degraded angles and their usage figures from the reviewed dry run. */
+  degradedAngles?: PlanResult["degradedAngles"];
   /**
    * #1377: the labels the dry run would file with, and its provenance. Stored on
    * the reviewed entry (NOT on `CacheInputs` — a different label set is the same

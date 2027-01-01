@@ -239,6 +239,7 @@ export async function phase4GapGate(
     finishTimings: () => PlanPhaseTiming[];
     /** Angles that failed — disclosed on the re-draft halt, as the driver computes them. */
     failedAngles: { name: string; detail: string }[];
+    degradedAngles?: PlanResult["degradedAngles"];
     childDurations?: PlanChildDuration[];
   },
 ): Promise<Phase4Outcome> {
@@ -263,6 +264,7 @@ export async function phase4GapGate(
         title: args.title,
         priorContext: args.priorContext,
         failedAngles: args.failedAngles,
+        degradedAngles: args.degradedAngles,
         error: gate.error,
         timings: args.finishTimings,
         childDurations: args.childDurations,

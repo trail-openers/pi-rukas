@@ -186,6 +186,19 @@ const isGap = (x: unknown): boolean =>
 
 const isFact = (x: unknown): boolean => isShape(x) && isStr(x.source) && isStr(x.fact);
 
+const isDegradedAngles = (x: unknown): boolean =>
+  x === undefined ||
+  (Array.isArray(x) &&
+    x.every(
+      (a) =>
+        isShape(a) &&
+        isStr(a.name) &&
+        isStr(a.detail) &&
+        [a.turns, a.toolCalls, a.cost].every(
+          (v) => v === undefined || (typeof v === "number" && Number.isFinite(v) && v >= 0),
+        ),
+    ));
+
 const isInventory = (x: unknown): boolean =>
   isShape(x) &&
   Array.isArray(x.memory) &&
@@ -201,6 +214,7 @@ const isBarrier = (x: unknown): boolean =>
   isShape(x) &&
   Array.isArray(x.findings) &&
   x.findings.every(isFinding) &&
+  isDegradedAngles(x.degradedAngles) &&
   Array.isArray(x.neverClaimDisclosure) &&
   x.neverClaimDisclosure.every(isStr) &&
   (x.duplicateCheck === undefined || isDuplicateCheck(x.duplicateCheck)) &&
@@ -231,7 +245,8 @@ const isProvenance = (x: unknown): boolean => validateProvenance(x).ok === true;
 
 const isReviewed = (x: unknown): boolean => {
   if (!isShape(x)) return false;
-  const { fileable, title, spec, priorContext, failedAngles, labels, provenance } = x;
+  const { fileable, title, spec, priorContext, failedAngles, degradedAngles, labels, provenance } =
+    x;
   return (
     typeof fileable === "boolean" &&
     isStr(title) &&
@@ -241,6 +256,7 @@ const isReviewed = (x: unknown): boolean => {
     (failedAngles === undefined ||
       (Array.isArray(failedAngles) &&
         failedAngles.every((a) => isShape(a) && isStr(a.name) && isStr(a.detail)))) &&
+    isDegradedAngles(degradedAngles) &&
     // #1377: optional on both sides — an entry written before labels existed is
     // well-formed and files with no labels. But when they ARE present they must
     // be the shapes the digest and the create call assume, or a hand-edited

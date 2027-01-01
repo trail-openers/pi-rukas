@@ -29,6 +29,7 @@ import type { DroppedInvestigationItem } from "./plan-draft-conflicts.ts";
 import { DROPPED_ARTIFACT_DIR } from "./plan-dropped-budget.ts";
 import { lastDroppedRender } from "./plan-dropped-holder.ts";
 import { repointDroppedOmission } from "./plan-dropped-section.ts";
+import { angleDelivered } from "./plan-findings.ts";
 import { FORGE_BODY_MAX } from "./plan-validate.ts";
 import { trace } from "./trace.ts";
 import { ensureGitExclude } from "./work-driver-git-exclude.ts";
@@ -280,25 +281,31 @@ export function neverClaimDisclosureSection(disclosure: string[]): string {
 /**
  * The driver's one-line run summary, called at the end of every pipeline run.
  * Lives here because plan-driver.ts sits at the 500-line seam (AGENTS.md §12)
- * and this is self-contained formatting, not orchestration. `structured` is
- * how many angles produced ANY structured item — reported beside the angle
- * count because `angles=` alone read as "3 angles ran" when all three had
- * returned prose-only (the #633 case the all-angles-failed guard now catches).
+ * and this is self-contained formatting, not orchestration. `structured` counts
+ * only angles that delivered and still have items; `degraded` separately names
+ * the barrier's non-delivering verdicts so they are not logged as contributors.
  */
 export function tracePlanRun(args: {
   type: string;
-  findings: { toolUses: unknown[] }[];
+  findings: {
+    name?: string;
+    text?: string;
+    toolUses: unknown[];
+    ok?: boolean;
+    delivered?: false;
+    failure?: string;
+  }[];
   gaps: unknown[];
   issueUrl?: string;
   dryRun: boolean;
   capReason?: string;
 }): void {
-  // `structured=` is the post-filter count, deliberately NOT `angleDelivered`:
-  // this line reports what survived into the draft, while the all-angles halt
-  // decides on the barrier's delivery record. A killed or NEVER-CLAIM-emptied
-  // angle therefore reads 0 here while the run still takes the drafted path.
-  const structured = args.findings.filter((f) => f.toolUses.length > 0).length;
+  // `structured=` reports what survived into the draft. The delivery predicate
+  // also excludes a non-delivering finding if a malformed result carries items;
+  // the all-angles halt makes its own cut/killed-at-bound decisions.
+  const structured = args.findings.filter((f) => angleDelivered(f) && f.toolUses.length > 0).length;
+  const degraded = args.findings.filter((f) => f.delivered === false).length;
   trace(
-    `plan-driver: type=${args.type} angles=${args.findings.length} structured=${structured} gaps=${args.gaps.length} filed=${!!args.issueUrl} dryRun=${args.dryRun} capReason=${args.capReason ?? "none"}`,
+    `plan-driver: type=${args.type} angles=${args.findings.length} structured=${structured} degraded=${degraded} gaps=${args.gaps.length} filed=${!!args.issueUrl} dryRun=${args.dryRun} capReason=${args.capReason ?? "none"}`,
   );
 }

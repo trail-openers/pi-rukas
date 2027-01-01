@@ -28,6 +28,7 @@ import { dispatchCore } from "./dispatch.ts";
 import type { PlanBase } from "./plan-base-tree.ts";
 import { type PlanChildDuration, replayedPlanChildDurations } from "./plan-child-timing.ts";
 import { confirmVerbatim, heldForReview, settlePlanCache } from "./plan-confirm.ts";
+import { planAngleDisclosure } from "./plan-degraded.ts";
 import { codeIdentifiersIn, mechanicalInventory } from "./plan-draft.ts";
 import { cacheLineage, openRunCache, unresolvedBaseConfirm } from "./plan-driver-cache.ts";
 import { cancelledResult } from "./plan-driver-cancel.ts";
@@ -38,7 +39,7 @@ import {
 } from "./plan-driver-entry.ts";
 import { assembleFinalBody, proseRefusedHalt } from "./plan-driver-final-body.ts";
 import { gapGateApplies, phase4GapGate } from "./plan-driver-gate.ts";
-import { allAnglesFailedHalt, failedRows, haltResult, phaseTimer } from "./plan-driver-halt.ts";
+import { allAnglesFailedHalt, haltResult, phaseTimer } from "./plan-driver-halt.ts";
 import { phase3Draft } from "./plan-driver-phase3.ts";
 import {
   correctiveRedraftHalt,
@@ -245,7 +246,7 @@ async function runPipelineOn(
 
   // Disclosed downstream (result text, details, drafted body) — a killed child
   // must never vanish silently (vipune fixture run, C3).
-  const failedAngles = failedRows(findings);
+  const angleDisclosure = planAngleDisclosure(barrier, findings, neverClaimDisclosure);
 
   if (duplicateRisk?.level === "high") {
     return duplicateRiskHalt({
@@ -254,7 +255,7 @@ async function runPipelineOn(
       title: input.title,
       rationale: duplicateRisk.rationale,
       priorContext,
-      failedAngles,
+      ...angleDisclosure,
       timings: finishTimings(),
       childDurations: opts.childDurations,
     });
@@ -267,7 +268,7 @@ async function runPipelineOn(
     title: input.title,
     findings,
     priorContext,
-    failedAngles,
+    ...angleDisclosure,
     dryRun,
     timings: finishTimings,
     childDurations: opts.childDurations,
@@ -292,7 +293,7 @@ async function runPipelineOn(
     template: input.template,
     original: input.original,
     priorContext,
-    failedAngles,
+    ...angleDisclosure,
     timings: finishTimings,
     childDurations: opts.childDurations,
   });
@@ -323,7 +324,7 @@ async function runPipelineOn(
     operatorOmitted: phase3.operatorOmitted,
     title,
     priorContext,
-    failedAngles,
+    ...angleDisclosure,
     finishTimings,
     childDurations: opts.childDurations,
   });
@@ -369,7 +370,7 @@ async function runPipelineOn(
       timed,
       correctiveRedraft,
       input,
-      failedAngles,
+      ...angleDisclosure,
       finishTimings,
       childDurations: opts.childDurations,
       onChildDuration: (row: PlanChildDuration) => opts.childDurations.push(row),
@@ -443,7 +444,7 @@ async function runPipelineOn(
     title,
     spec: finalBody,
     priorContext: inventoryContext.slice(0, 15),
-    failedAngles,
+    ...angleDisclosure,
     // #1377: the reviewed entry records what the filing would send beyond the
     // body, so the verbatim confirm files the same labels and provenance.
     labels: input.labels,
@@ -465,7 +466,7 @@ async function runPipelineOn(
     capReason,
     residualForDisclosure,
     filingFailure,
-    failedAngles,
+    ...angleDisclosure,
     compacted,
     issueNumber,
     // #2940: the kept spec is named by the report whatever the create did.

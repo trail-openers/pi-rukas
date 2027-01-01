@@ -165,6 +165,10 @@ async function run(): Promise<Awaited<ReturnType<typeof runPlanPipeline>>> {
     "AC6: every failed angle in the halt names the degraded condition",
   );
   assert(
+    (r.degradedAngles ?? []).length === (r.failedAngles ?? []).length,
+    "AC6: the all-degraded halt carries the degraded channel too",
+  );
+  assert(
     (r.filingFailure?.detail ?? "").includes("angles produced zero structured items"),
     "AC6: the filing failure detail counts the angles that delivered nothing",
   );
@@ -276,6 +280,10 @@ async function run(): Promise<Awaited<ReturnType<typeof runPlanPipeline>>> {
   assert(
     r.spec.includes("## Dropped investigation items") || r.spec.includes("Dropped"),
     "W2: the drop is disclosed in the body rather than silently emptying the run",
+  );
+  assert(
+    (r.degradedAngles ?? []).some((a) => a.detail.includes("NEVER CLAIM")),
+    "W2: a delivered angle emptied by NEVER CLAIM is disclosed separately",
   );
 }
 

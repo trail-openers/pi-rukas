@@ -26,6 +26,7 @@
 import { PRIOR_CONTEXT_CHILD_PROMPT_CAP, renderPriorContext } from "../src/plan-draft.ts";
 import { runPlanPipeline, setPlanDispatch } from "../src/plan-driver.ts";
 import { gapGateVerifyPrompt } from "../src/plan-gate-prompt.ts";
+import { renderPlanResult } from "../src/plan-report.ts";
 import { parseDuplicateRisk } from "../src/plan-investigate.ts";
 import { registerPlanTool } from "../src/plan-tool.ts";
 import { destinationFor } from "../src/plan-writeback.ts";
@@ -34,6 +35,9 @@ import {
   installOfflineVipuneStub,
   invokePlanToolFull,
   makeJobDeliverer,
+  installForgeStub,
+  newPlanCache,
+  teardownPlanCache,
 } from "./plan-test-stubs.ts";
 
 let exit = 0;
@@ -190,11 +194,18 @@ function angleItem(kind: string, text: string) {
   return { name: "report_plan_item", arguments: { kind, text, angle: "x" } };
 }
 
-let angleMode: "no-ac" | "one-failed" = "no-ac";
+let angleMode:
+  | "no-ac"
+  | "one-failed"
+  | "one-degraded"
+  | "degraded-retry"
+  | "degraded-retry-failed" = "no-ac";
+let degradedDispatches = 0;
+let reaskOptions: { label?: string; timeoutMs?: number; childBoundMs?: number } | undefined;
 setPlanDispatch(((
   _pi: unknown,
   spec: { role: string; prompt: string },
-  opts?: { label?: string },
+  opts?: { label?: string; timeoutMs?: number; childBoundMs?: number },
 ) => {
   if (spec.role === "adversarial-developer") {
     return Promise.resolve({
@@ -225,6 +236,47 @@ setPlanDispatch(((
       toolUses: [],
       ms: 1,
       exitCode: 143,
+    });
+  }
+  if (
+    (angleMode === "one-degraded" ||
+      angleMode === "degraded-retry" ||
+      angleMode === "degraded-retry-failed") &&
+    (opts?.label ?? "").includes("interfaces")
+  ) {
+    degradedDispatches++;
+    const retry = spec.prompt.includes("DEGRADED ANGLE RE-ASK");
+    if (retry) reaskOptions = opts;
+    if (angleMode === "degraded-retry" && retry) {
+      return Promise.resolve({
+        role: "explore",
+        ok: true,
+        text: "re-ask delivered",
+        toolUses: [angleItem("acceptance-criterion", "the re-ask delivered")],
+        ms: 1,
+        exitCode: 0,
+        usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, cost: 0.1, turns: 2 },
+      });
+    }
+    if (angleMode === "degraded-retry-failed" && retry) {
+      return Promise.resolve({
+        role: "explore",
+        ok: false,
+        text: "items arrived before the dispatch failed",
+        toolUses: [angleItem("acceptance-criterion", "the re-ask delivered before failure")],
+        ms: 1,
+        exitCode: 1,
+        usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, cost: 0.1, turns: 2 },
+      });
+    }
+    return Promise.resolve({
+      role: "explore",
+      ok: true,
+      text: "schema refused",
+      toolUses: [{ name: "report_plan_item", arguments: { kind: "not-a-kind", text: "refused" } }],
+      ms: 1,
+      exitCode: 0,
+      usage: { input: 1, output: 2, cacheRead: 3, cacheWrite: 4, cost: 0.42, turns: 9, toolCalls: 17 },
     });
   }
   const toolUses =
@@ -295,6 +347,81 @@ setPlanDispatch(((
 }
 
 {
+  // A schema-refused reporter call is degraded, not a contributing angle.
+  angleMode = "one-degraded";
+  degradedDispatches = 0;
+  reaskOptions = undefined;
+  const previousExploreBound = process.env.PI_ENSEMBLE_EXPLORE_BOUND_MS;
+  process.env.PI_ENSEMBLE_EXPLORE_BOUND_MS = "1234";
+  try {
+    const { text, details } = await invoke({
+      descriptor: "add a lifecycle hook capture path for extension/src/plan-tool.ts",
+      dryRun: true,
+    });
+    assert(details.investigationStatusRendered === true, "degraded: INVESTIGATION STATUS renders");
+    assert(
+      text.includes("interfaces-and-contracts: degraded:") &&
+        text.includes("turns=9; toolCalls=17; cost=$0.4200"),
+      "degraded: the angle, usage and cost are named on the operator surface",
+    );
+    assert(degradedDispatches === 2, "degraded: exactly one re-ask is dispatched");
+    assert(
+      reaskOptions?.timeoutMs === undefined && reaskOptions.childBoundMs === 1234,
+      "degraded: the re-ask uses only the caps-aware explore bound, not the 30-minute wall clock",
+    );
+  } finally {
+    if (previousExploreBound === undefined) delete process.env.PI_ENSEMBLE_EXPLORE_BOUND_MS;
+    else process.env.PI_ENSEMBLE_EXPLORE_BOUND_MS = previousExploreBound;
+  }
+}
+
+{
+  // A successful re-ask replaces the degraded verdict rather than disclosing it.
+  angleMode = "degraded-retry";
+  degradedDispatches = 0;
+  const r = await runPlanPipeline(
+    { registerTool: () => {} } as never,
+    { descriptor: "add a lifecycle hook capture path for extension/src/plan-tool.ts", dryRun: true },
+    process.cwd(),
+  );
+  assert(degradedDispatches === 2, "degraded: a successful re-ask is still one-shot");
+  assert(r.degradedAngles === undefined, "degraded: delivered re-ask clears the degraded channel");
+}
+
+{
+  // Structured delivery is the re-ask outcome, even when the dispatch also fails.
+  angleMode = "degraded-retry-failed";
+  degradedDispatches = 0;
+  const r = await runPlanPipeline(
+    { registerTool: () => {} } as never,
+    { descriptor: "add a lifecycle hook capture path for extension/src/plan-tool.ts", dryRun: true },
+    process.cwd(),
+  );
+  assert(degradedDispatches === 2, "degraded: failed dispatch with items is still one re-ask");
+  assert(r.degradedAngles === undefined, "degraded: any structured re-ask yield clears the channel");
+}
+
+{
+  // Caps-off fails closed: no second child and no shortened dispatch.
+  angleMode = "one-degraded";
+  degradedDispatches = 0;
+  const previous = process.env.PI_ENSEMBLE_DISPATCH_CAPS;
+  process.env.PI_ENSEMBLE_DISPATCH_CAPS = "0";
+  try {
+    const r = await runPlanPipeline(
+      { registerTool: () => {} } as never,
+      { descriptor: "add a lifecycle hook capture path for extension/src/plan-tool.ts", dryRun: true },
+      process.cwd(),
+    );
+    assert(degradedDispatches === 1, "degraded: caps-off skips the re-ask entirely");
+    assert(r.degradedAngles?.length === 1, "degraded: the skipped re-ask leaves the disclosure intact");
+  } finally {
+    if (previous === undefined) delete process.env.PI_ENSEMBLE_DISPATCH_CAPS;
+    else process.env.PI_ENSEMBLE_DISPATCH_CAPS = previous;
+  }
+}
+
+{
   // C2/C5 ordering: context-param entries come FIRST in priorContext (the
   // clip site's droppable tail is vipune, never the operator).
   angleMode = "one-failed";
@@ -311,6 +438,45 @@ setPlanDispatch(((
     r.priorContext[0]?.source === "context param",
     `ordering: context-param entries lead priorContext (got ${r.priorContext[0]?.source})`,
   );
+}
+
+{
+  // A verbatim confirm replays the reviewed degraded disclosure and its figures.
+  angleMode = "one-degraded";
+  degradedDispatches = 0;
+  const previous = process.env.PI_ENSEMBLE_DISPATCH_CAPS;
+  process.env.PI_ENSEMBLE_DISPATCH_CAPS = "0";
+  try {
+    await newPlanCache();
+    installForgeStub();
+    const descriptor = "add a lifecycle hook capture path for extension/src/plan-tool.ts";
+    const dry = await runPlanPipeline(
+      { registerTool: () => {} } as never,
+      { descriptor, dryRun: true },
+      process.cwd(),
+    );
+    const beforeConfirm = degradedDispatches;
+    const confirmed = await runPlanPipeline(
+      { registerTool: () => {} } as never,
+      { descriptor, reviewedDigest: dry.reviewedDigest },
+      process.cwd(),
+    );
+    assert(
+      confirmed.degradedAngles?.[0]?.name === "interfaces-and-contracts" &&
+        confirmed.degradedAngles[0].turns === 9,
+      "cache-replayed confirm carries the degraded angle and usage",
+    );
+    assert(
+      renderPlanResult(confirmed, false).includes("interfaces-and-contracts: degraded:"),
+      "cache-replayed confirm renders the degraded INVESTIGATION STATUS line",
+    );
+    assert(degradedDispatches === beforeConfirm, "verbatim confirm does not re-dispatch the angle");
+  } finally {
+    await teardownPlanCache();
+    installNoPlanCacheStub();
+    if (previous === undefined) delete process.env.PI_ENSEMBLE_DISPATCH_CAPS;
+    else process.env.PI_ENSEMBLE_DISPATCH_CAPS = previous;
+  }
 }
 
 setPlanDispatch(null);
