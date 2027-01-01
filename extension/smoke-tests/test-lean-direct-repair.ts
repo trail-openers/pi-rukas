@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { execp } from "../src/exec.ts";
+import { isRepairable } from "../src/lean-direct-certificate-read.ts";
 import type { ProofBlocking } from "../src/lean-direct-fields.ts";
 import { DIRECT_COMPLETE_FIX_CONTRACT } from "../src/lean-direct-prompt.ts";
 import { proofBlockingRows } from "../src/lean-direct-proof-record.ts";
@@ -12,7 +13,6 @@ import {
   directRepairVisit,
   runDirectRepair,
 } from "../src/lean-direct-repair.ts";
-import { isRepairable } from "../src/lean-direct-certificate-read.ts";
 import type { DirectStepDeps } from "../src/lean-direct-step.ts";
 import { defaultConfig } from "../src/lean/config.ts";
 import type { HandlerCtx } from "../src/lean/engine.ts";
@@ -95,15 +95,19 @@ process.env[SWITCH] = "1";
   assert.equal(first.counters.buildAttempts, 2);
   assert.equal(first.counters.reviewDone, false);
 
-  // A second hold buys the second repair, a third hands back.
+  // Every hold buys a repair while a build round is left; the hold after the third repair hands back.
   const again = [reviewStep(outcome), directStep(B, "7:direct:1"), publishStep(B, "7:publish:1")];
   const second = next(routingRun([directStep(), publishStep(), ...again], 2), outcome);
   assert.equal(second.state, "direct");
   assert.equal(second.counters.buildAttempts, 3);
   assert.equal(second.counters.reviewDone, false);
   const third = next(routingRun([directStep(), publishStep(), ...again, ...again], 3), outcome);
-  assert.equal(third.state, "handback");
-  assert.equal(third.counters.reviewDone, true);
+  assert.equal(third.state, "direct");
+  assert.equal(third.counters.buildAttempts, 4);
+  const held = [directStep(), publishStep(), ...again, ...again, ...again];
+  const fourth = next(routingRun(held, 4), outcome);
+  assert.equal(fourth.state, "handback");
+  assert.equal(fourth.counters.reviewDone, true);
 
   // A red gate alone is a repair without findings; a certificate that asked for none hands back.
   const gateOnly = { ...certificate(["gate-red"]), proofBlocking: [] } as Outcome;
@@ -135,7 +139,7 @@ process.env[SWITCH] = "1";
   // A run recorded before the repair round existed has no rows, and its log ends at the handback.
   const old = { ...outcome, proofBlocking: undefined } as Outcome;
   assert.equal(next(routingRun([directStep(), publishStep()]), old).state, "handback");
-  console.log("✓ a held review buys a repair, a second one more, and the third hands back");
+  console.log("✓ a held review buys a repair, at most three, and the fourth hold hands back");
 }
 
 {

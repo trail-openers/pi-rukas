@@ -17,6 +17,7 @@ import { earlierBlocking } from "../src/lean-direct-proof-recheck.ts";
 import { proofBlockingRows } from "../src/lean-direct-proof-record.ts";
 import type { ProofFinding, ProofVerdict } from "../src/lean-direct-proof-review-checks.ts";
 import { layChecks } from "../src/lean-direct-proof-review-tree.ts";
+import { MAX_BUILD_ATTEMPTS } from "../src/lean/machine.ts";
 import { put } from "./lib/lean-build-fixture.ts";
 import {
   ADD,
@@ -159,7 +160,7 @@ const again = (check: string, checkText: string) =>
     () => {},
     (ctx) => {
       ctx.steps.unshift(...steps);
-      ctx.run.counters.buildAttempts = 3;
+      ctx.run.counters.buildAttempts = MAX_BUILD_ATTEMPTS;
     },
   );
   const said = r.outcome?.reason ?? r.threw ?? "";
@@ -167,7 +168,7 @@ const again = (check: string, checkText: string) =>
     said.includes("findings=1 proven=1") &&
       said.includes("fault of proof-checks/a.sh") &&
       r.outcome?.directCertificate?.review.blocking === 1,
-    `(R) a fault of the first review still holds at the third, the last one (${said})`,
+    `(R) a fault of the first review still holds at the last review (${said})`,
   );
 }
 
