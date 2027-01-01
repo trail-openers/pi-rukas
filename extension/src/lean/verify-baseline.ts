@@ -202,6 +202,7 @@ export async function probeTierAtBase(opts: {
   }
   try {
     let dependencyProblem: string | undefined;
+    let symlinkProblem: string | undefined;
     const hook = path.join(repoRoot, WORKTREE_SETUP_HOOK);
     const viaHook = leanBaselineBaseSetupEnabled() && existsSync(hook);
     if (viaHook) {
@@ -214,7 +215,14 @@ export async function probeTierAtBase(opts: {
           reason: `the baseline probe has no time left to run ${WORKTREE_SETUP_HOOK}`,
           infrastructure: true,
         };
-      const provisioned = await runHookProvisioning(exec, repoRoot, abs, hook, hookTimeoutMs).catch(
+      const provisioned = await runHookProvisioning(
+        exec,
+        repoRoot,
+        abs,
+        hook,
+        hookTimeoutMs,
+        remainingMs,
+      ).catch(
         (err: unknown) =>
           ({
             via: "hook" as const,
@@ -229,14 +237,33 @@ export async function probeTierAtBase(opts: {
           reason: provisioned.problem ?? `${WORKTREE_SETUP_HOOK} failed`,
           infrastructure: true,
         };
-      // The hook runner's source-side problem is not a verdict on a hook that installs from
-      // scratch. Ask the BASE COMMIT what dependencies this checkout actually received.
-      const undelivered = await undeliveredDeps(exec, repoRoot, baseSha, abs).catch(
-        () => undefined,
+    } else {
+      // With no hook (or the lever off), provision with symlinks only. Its result is not
+      // discarded: a failed link must not turn into an excuse-eligible base colour below.
+      const provisioned = await linkShareableDeps(exec, repoRoot, abs).catch(
+        (err: unknown) =>
+          ({
+            via: "none" as const,
+            linked: [],
+            problem: `the provisioner itself failed: ${(err as Error)?.message ?? String(err)}`,
+          }) as const,
       );
-      if (undelivered === undefined)
-        dependencyProblem = "the base commit's dependency listing could not be read";
-      else if (undelivered.length > 0) dependencyProblem = `missing: ${undelivered.join(", ")}`;
+      symlinkProblem = provisioned.problem;
+    }
+
+    // Ask the BASE COMMIT what dependencies this checkout actually received. The hook runner's
+    // source-side problem is not a verdict on a hook that installs from scratch; on the symlink
+    // path, however, its own problem is retained and makes the result unknown rather than red.
+    const undelivered = await undeliveredDeps(exec, repoRoot, baseSha, abs).catch(() => undefined);
+    if (undelivered === undefined)
+      dependencyProblem =
+        symlinkProblem === undefined
+          ? "the base commit's dependency listing could not be read"
+          : `${symlinkProblem}; the base commit's dependency listing could not be read`;
+    else if (undelivered.length > 0) dependencyProblem = `missing: ${undelivered.join(", ")}`;
+    else if (symlinkProblem !== undefined) dependencyProblem = symlinkProblem;
+
+    if (viaHook) {
       // Generated untracked inputs are provisioning. Tracked edits or hidden index flags are not:
       // the probe must never judge bytes other than the base commit's. A missing dependency gets
       // the more specific refusal below; either way the tier result is not a base colour.
@@ -256,9 +283,6 @@ export async function probeTierAtBase(opts: {
               : `the base checkout's dependencies were not confirmed (${dependencyProblem}), so its tier result is not a base colour`,
         };
       }
-    } else {
-      // With no hook (or the lever off), retain the original symlink-only sequence byte for byte.
-      await linkShareableDeps(exec, repoRoot, abs).catch(() => undefined);
     }
     trace(`lean/verify: baseline probe — running \`${cmd}\` at base ${baseSha.slice(0, 12)}`);
     // Provisioning consumes the same run budget as the tier. The symlink-only path keeps its

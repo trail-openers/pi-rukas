@@ -5,7 +5,10 @@
  * three from here, never from the shared modules (`test-lean-project-env-guard.ts`).
  */
 import { projectCommandEnv } from "./lean-project-env.ts";
-import { runHookProvisioning as runHook } from "./worktree-provision-hook.ts";
+import {
+  WORKTREE_SETUP_TIMEOUT_MS,
+  runHookProvisioning as runHook,
+} from "./worktree-provision-hook.ts";
 import { type ProvisionResult, provisionWorktree as provision } from "./worktree-provision.ts";
 import {
   type ExecFn,
@@ -28,8 +31,34 @@ export function runHookProvisioning(
   worktreeAbs: string,
   hook: string,
   timeoutMs?: number,
+  remainingMs?: () => number,
 ): Promise<ProvisionResult> {
-  return runHook(exec, repoRoot, worktreeAbs, hook, projectCommandEnv(), timeoutMs);
+  // The hook runner's preconditions use this executor too. Bound every call by the time
+  // left, not just the hook process, and re-read the clock immediately before the hook.
+  const boundedExec: ExecFn =
+    remainingMs === undefined && timeoutMs === undefined
+      ? exec
+      : (cmd, opts) => {
+          const left = Math.max(
+            0,
+            Math.floor(remainingMs?.() ?? timeoutMs ?? WORKTREE_SETUP_TIMEOUT_MS),
+          );
+          const timeout = Math.max(
+            0,
+            Math.min(opts?.timeout ?? timeoutMs ?? WORKTREE_SETUP_TIMEOUT_MS, left),
+          );
+          if (timeout < 1)
+            return Promise.reject(
+              Object.assign(new Error(`provisioning deadline exceeded: ${cmd}`), {
+                code: null,
+                timedOutKill: true,
+                stdout: "",
+                stderr: "",
+              }),
+            );
+          return exec(cmd, { ...opts, timeout });
+        };
+  return runHook(boundedExec, repoRoot, worktreeAbs, hook, projectCommandEnv(), timeoutMs);
 }
 
 export function worktreeCreate(

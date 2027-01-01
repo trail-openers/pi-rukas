@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /** The baseline probe provisions its disposable base like the run's own tree. */
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { execp } from "../src/exec.ts";
 import {
@@ -172,6 +172,35 @@ async function noHookCalls(
   assert(result.status === "green", `(no hook) the symlinked dependency makes the base green`);
 }
 
+// A symlink provisioning failure cannot become an excuse-eligible red base.
+{
+  const { repoRoot, baseSha } = makeRepo({
+    ".gitignore": ".worktrees/\nnode_modules\n",
+    "tier.sh": "#!/bin/sh\necho ordinary failure >&2\nexit 1\n",
+  });
+  put(repoRoot, "node_modules/dep/index.js", "export const dep = 1;\n");
+  const issue = 2679;
+  const probeDir = baselineProbeWorktreePath(repoRoot, issue);
+  const exec: VerifyExec = async (cmd, opts) => {
+    const result = await execp(cmd, opts);
+    if (cmd === "git" && opts?.argv?.includes("worktree") && opts.argv.includes("add"))
+      mkdirSync(path.join(probeDir, "node_modules"), { recursive: true });
+    return result;
+  };
+  const result = await probeTierAtBase({
+    repoRoot,
+    baseSha,
+    issue,
+    cmd: "sh tier.sh",
+    timeoutMs: 2_000,
+    exec,
+  });
+  assert(
+    result.status === "unknown" && result.reason.includes("dependenc"),
+    `(symlink failure) a provisioning problem is unknown, not an excuse-eligible red (${result.status})`,
+  );
+}
+
 // A hook's own non-zero exit is infrastructure, not a base colour.
 await withEnv({ [ENV]: undefined }, async () => {
   const f = fixture(2668, "#!/bin/sh\nexit 7\n");
@@ -193,6 +222,33 @@ await withEnv({ [ENV]: undefined }, async () => {
       result.reason.includes(".pi/worktree-setup") &&
       result.reason.includes("50"),
     `(timeout) the refusal names the hook and its bound`,
+  );
+});
+
+// Precondition git probes share the run budget, and the hook gets what remains after them.
+await withEnv({ [ENV]: undefined }, async () => {
+  const f = fixture(2678, "#!/bin/sh\nexit 0\n");
+  put(f.repoRoot, "node_modules/dep/index.js", "export const dep = 1;\n");
+  let now = 0;
+  let preconditionReads = 0;
+  let probeTimeout: number | undefined;
+  let hookTimeout: number | undefined;
+  const exec: VerifyExec = (cmd, opts) => {
+    if (cmd === "git" && opts?.argv?.includes("check-ignore")) {
+      probeTimeout = opts.timeout;
+      if (preconditionReads++ === 0) now += 80;
+    }
+    if (cmd.includes("worktree-setup")) hookTimeout = opts?.timeout;
+    return execp(cmd, opts);
+  };
+  await probe(f, 5_000, () => Math.max(0, 100 - now), exec);
+  assert(
+    probeTimeout === 100,
+    `(precondition) the git probe inherits the remaining bound (got ${String(probeTimeout)})`,
+  );
+  assert(
+    hookTimeout !== undefined && hookTimeout <= 20,
+    `(precondition) slow provisioning reduces the hook bound (got ${String(hookTimeout)})`,
   );
 });
 
