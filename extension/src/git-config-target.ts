@@ -172,11 +172,23 @@ export function processCheckoutContext(
   cwd: string = process.cwd(),
 ): GuardContext & { ready(): Promise<void> } {
   let known: string | undefined;
-  // Discover only from the process's own directory. Without a ceiling an
-  // unrelated enclosing repository can become the protected checkout and make
-  // a later write to the real checkout look outside it.
-  const settled = askToplevel(ask, cwd, false).then((r) => {
-    known = r.toplevel ?? "";
+  // Discover only from the process's own directory. A ceiling at the worktree
+  // root prevents Git from finding that root from a nested directory. Keep the
+  // bounded probe authoritative for an unrelated enclosing repository, but
+  // retry without the ceiling and accept only a linked worktree: nested-cwd
+  // commits in a linked worktree must remain allowed.
+  const settled = askToplevel(ask, cwd, false).then(async (r) => {
+    if (r.toplevel !== undefined) {
+      known = r.toplevel;
+      return;
+    }
+    const discovered = await askToplevel(ask, cwd, false, {});
+    const top = discovered.toplevel === undefined ? undefined : real(discovered.toplevel);
+    const set = top === undefined ? undefined : await checkoutSet(ask, top);
+    known =
+      top !== undefined && set !== undefined && set.all.includes(top) && set.all[0] !== top
+        ? top
+        : "";
   });
   return {
     protectedRoot: () => known ?? "",
