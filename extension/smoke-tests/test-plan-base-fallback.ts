@@ -49,9 +49,9 @@ function assert(cond: boolean, msg: string) {
   const withFallback = filedBodyOf("BODY", [], [], "origin/HEAD is not set");
   assert(
     withFallback.includes("## Base fallback") &&
-      withFallback.includes("origin/HEAD is not set") &&
+      !withFallback.includes("origin/HEAD is not set") &&
       withFallback.startsWith("BODY"),
-    "a fallback adds a Base fallback section with its reason after the spec",
+    "a fallback adds a fixed Base fallback section after the spec, without the reason (#3421)",
   );
   const all = filedBodyOf("BODY", [], open, "origin/HEAD is not set");
   assert(
