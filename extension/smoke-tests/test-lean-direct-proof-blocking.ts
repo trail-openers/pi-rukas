@@ -13,9 +13,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { blockingOf } from "../src/lean-direct-certificate-read.ts";
-import type { ProofFinding, ProofVerdict } from "../src/lean-direct-proof-review-checks.ts";
 import { earlierBlocking } from "../src/lean-direct-proof-recheck.ts";
 import { proofBlockingRows } from "../src/lean-direct-proof-record.ts";
+import type { ProofFinding, ProofVerdict } from "../src/lean-direct-proof-review-checks.ts";
 import { layChecks } from "../src/lean-direct-proof-review-tree.ts";
 import { put } from "./lib/lean-build-fixture.ts";
 import {
@@ -168,8 +168,9 @@ const again = (check: string, checkText: string) =>
   );
 }
 
-// (S) a reviewer whose model gave no token before the silence bound ended it is sent once more; one that
-// had answered is not, and a second silence is an incomplete review.
+// (S) a reviewer whose model gave no token before the silence bound ended it, or whose provider refused it
+// before it filed a finding, is sent once more; one that had filed something is not, and a second such end
+// is an incomplete review.
 {
   const silent = (output: number) =>
     reviewer({}, "[pi-rukas] killed after 1800000ms inactivity", {
@@ -177,11 +178,19 @@ const again = (check: string, checkText: string) =>
       killCause: "inactivity",
       usage: { ...USAGE, output, toolCalls: 0 },
     });
+  const refused = (text: string) =>
+    reviewer({}, text, {
+      ok: false,
+      errorStop: { reason: "error", message: "400: bad tool name" },
+    });
   const done = reviewer({}, "REVIEW: DONE");
   for (const [name, seats, sent, kind] of [
     ["silent, then done", [silent(0), done], 2, "done"],
     ["silent twice", [silent(0), silent(0), done], 2, "error"],
     ["silent after an answer", [silent(7), done], 1, "error"],
+    ["refused, then done", [refused("reading the change"), done], 2, "done"],
+    ["refused twice", [refused(""), refused(""), done], 2, "error"],
+    ["refused after a finding", [refused("FINDING: LOW | a.sh | sh a.sh | x"), done], 1, "error"],
   ] as const) {
     let n = 0;
     const r = await direct(async (spec) => seats[n++]?.(spec) as never, deps);

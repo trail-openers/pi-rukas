@@ -44,8 +44,8 @@ import {
   boundClause,
   boundEndWithoutQuote,
   budgetStopped,
+  endedWithoutReview,
   failedChild,
-  neverAnswered,
 } from "./lean-direct-proof-bound.ts";
 import { directProofClock } from "./lean-direct-proof-clock.ts";
 import { stillHeld } from "./lean-direct-proof-recheck.ts";
@@ -240,8 +240,8 @@ export async function directProofReview(
     };
     let budget = arm();
     let result = await send(budget);
-    // Its model never answered, so it did nothing and nothing of it is kept: one more is sent.
-    if (neverAnswered(result) && stopped() === undefined) {
+    // It ended without a review, so nothing of it is kept: one more is sent, and only one.
+    if (endedWithoutReview(result) && stopped() === undefined) {
       budget = arm();
       result = await send(budget);
     }

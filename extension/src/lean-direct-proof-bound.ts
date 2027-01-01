@@ -93,11 +93,18 @@ export function failedChild(
   return `the proof reviewer failed (${why})${boundEnd === undefined ? "" : `; ${boundEnd}`}`;
 }
 
-/** A child ended by silence before its model gave one token: a hung call, not a review. */
-export function neverAnswered(result: DispatchResult): boolean {
-  return (
-    result.killCause === "inactivity" && result.usage?.output === 0 && result.usage.toolCalls === 0
-  );
+/**
+ * A child that ended with no review to keep, through no act of the run: silence before its model gave
+ * one token, or a provider's refusal before it filed a finding. It says nothing about the work.
+ */
+export function endedWithoutReview(result: DispatchResult): boolean {
+  if (result.killCause !== undefined)
+    return (
+      result.killCause === "inactivity" &&
+      result.usage?.output === 0 &&
+      result.usage.toolCalls === 0
+    );
+  return result.errorStop !== undefined && !result.text.includes("FINDING:");
 }
 
 /**
