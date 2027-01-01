@@ -4,6 +4,13 @@
  * that async-jobs.ts pushes back to the parent agent via
  * `pi.sendUserMessage(report, { deliverAs: "steer" })`.
  */
+import { emptyDispatchBody, emptyDispatchStatus } from "./async-jobs-empty-report.ts";
+import {
+  classifyDispatchEmptyCause,
+  dispatchCauseText,
+  dispatchResultFromError,
+  formatDispatchCause,
+} from "./dispatch-empty-cause.ts";
 import { formatPlanChildDurationFailure } from "./plan-child-timing.ts";
 import { endedAtVerdictStop } from "./spawn-review-bounds.ts";
 import { type DispatchResult, isRateLimit429Msg } from "./types.ts";
@@ -52,7 +59,12 @@ export function fmtTokens(n: number | undefined): string {
  * cost from the token count if needed.
  */
 export function fmtUsage(result: {
-  usage?: { input: number; output: number; cacheRead: number; cacheWrite: number };
+  usage?: {
+    input: number;
+    output: number;
+    cacheRead: number;
+    cacheWrite: number;
+  };
   model?: string;
   provider?: string;
 }): string {
@@ -117,6 +129,16 @@ export function describeOutcome(result: DispatchResult): {
   status: string;
   bodyPrefix: string | null;
 } {
+  const emptyStatus = emptyDispatchStatus(result);
+  // A result which never created a process must not inherit the kill/provider
+  // headline of a synthetic result: its cause is the refusal itself. Real
+  // children keep the established kill and provider headlines below.
+  if (
+    emptyStatus !== undefined &&
+    classifyDispatchEmptyCause(result)?.startsWith("no-child-started:") === true
+  ) {
+    return { status: emptyStatus, bodyPrefix: null };
+  }
   // #309 — killCause wins over errorStop. A self-kill is never reported
   // as a provider error.
   if (result.killCause === "timeout") {
@@ -126,13 +148,19 @@ export function describeOutcome(result: DispatchResult): {
     };
   }
   if (result.killCause === "inactivity") {
-    return { status: "FAILED (self-killed: inactivity watchdog)", bodyPrefix: null };
+    return {
+      status: "FAILED (self-killed: inactivity watchdog)",
+      bodyPrefix: null,
+    };
   }
   // #951 — a distinct headline from the model-silence watchdog: this child
   // had a tool call in flight when it went silent (the tool bound fired), so
   // the operator can tell a silent model from a silent tool.
   if (result.killCause === "tool-inactivity") {
-    return { status: "FAILED (self-killed: tool-inactivity watchdog)", bodyPrefix: null };
+    return {
+      status: "FAILED (self-killed: tool-inactivity watchdog)",
+      bodyPrefix: null,
+    };
   }
   if (result.killCause === "abort") {
     return { status: "FAILED (cancelled: abort signal)", bodyPrefix: null };
@@ -159,7 +187,10 @@ export function describeOutcome(result: DispatchResult): {
     };
   }
   if (result.killCause === "token-budget") {
-    return { status: "FAILED (self-killed: token budget crossed)", bodyPrefix: null };
+    return {
+      status: "FAILED (self-killed: token budget crossed)",
+      bodyPrefix: null,
+    };
   }
   if (result.killCause === "no-progress") {
     return {
@@ -229,7 +260,11 @@ export function describeOutcome(result: DispatchResult): {
       bodyPrefix: null,
     };
   }
-  return { status: `FAILED (exit ${result.exitCode ?? "?"})`, bodyPrefix: null };
+  if (emptyStatus !== undefined) return { status: emptyStatus, bodyPrefix: null };
+  return {
+    status: `FAILED (exit ${result.exitCode ?? "?"})`,
+    bodyPrefix: null,
+  };
 }
 
 /**
@@ -356,7 +391,7 @@ export function formatSingleReport(
     isTruncatedNarration(result.text, turns);
 
   const head = `[ensemble:async] Subagent \`${label}\` (job ${jobId}) ${status} — ${turns} turns, ${elapsed}${fmtObservedWork(result)}${fmtUsage(result)}${truncated ? truncationBadge(result) : ""}`;
-  let body = result.text?.trim() || "(no output)";
+  let body = emptyDispatchBody(result, result.text?.trim() || "(no output)");
   if (bodyPrefix) {
     body = [
       bodyPrefix,
@@ -381,32 +416,7 @@ export function formatSingleReport(
   return `${head}\n\n${body}\n\n${violationBlock}${gitLine ? `${gitLine}\n\n` : ""}${footer}`;
 }
 
-/**
- * #1044 — the rendered text of a compiled driver that is NOT a subagent.
- *
- * `formatSingleReport` renders "Subagent `<label>` … N turns, …" and appends
- * the developer gate footer. Both are false for a plan / research run: there
- * is no subagent (the pipeline is in-process TypeScript that dispatches
- * children of its own), no turn count, and no hand-managed-work gate for the
- * PM to run on a spec it did not write. What must survive verbatim is the
- * rendered result the tool used to RETURN — dry-run specs and NOT-FILEABLE
- * blocks included (the #1044 acceptance criterion).
- *
- * The header keeps the two invariants every async report has: the
- * `[ensemble:async]` prefix and the `(job <id>)` token, which is what
- * `test-pending-jobs-signal.ts` pins for clients and what correlates a
- * concurrent pair of launches to its own descriptor/topic.
- */
-export function formatDriverReport(
-  jobId: string,
-  label: string,
-  subject: string,
-  text: string,
-): string {
-  const head = `[ensemble:async] ${label} \`${subject}\` (job ${jobId}) complete`;
-  const body = text?.trim() || "(no output)";
-  return `${head}\n\n${body}\n\n---\nYou started this driver earlier. Continue the workflow.`;
-}
+export { formatDriverReport } from "./async-jobs-driver-report.ts";
 
 /**
  * The stand-in for a `reportKind: "driver"` job whose run COMPLETED but whose
@@ -455,9 +465,11 @@ export function driverReportStandIn(
 }
 
 export function formatFailReport(jobId: string, label: string, err: Error): string {
-  const tail = (err.message ?? "").slice(-200);
+  const empty = dispatchResultFromError(label, err);
+  const cause = empty.cause === undefined ? undefined : formatDispatchCause(empty.cause);
+  const tail = (err.message ?? "").slice(-200) || cause || "no error detail was captured";
   const report = [
-    `[ensemble:async] Subagent \`${label}\` (job ${jobId}) FAILED before producing output`,
+    `[ensemble:async] Subagent \`${label}\` (job ${jobId}) FAILED before producing output${cause ? ` (${cause})` : ""}`,
     `error tail: ${tail}`,
     "",
     "(See /runs for any partial transcript.)",
@@ -468,4 +480,7 @@ export function formatFailReport(jobId: string, label: string, err: Error): stri
 // The batch report lives in async-jobs-batch-report.ts (§12 size split) and
 // is re-exported here so every caller keeps importing the report layer from one
 // module — the split is a file boundary, not an API change.
-export { type BatchReportInput, formatBatchReport } from "./async-jobs-batch-report.ts";
+export {
+  type BatchReportInput,
+  formatBatchReport,
+} from "./async-jobs-batch-report.ts";

@@ -68,7 +68,7 @@ export function cutAngleFinding(name: string, cut: AngleCut): AngleFindings {
     text: "",
     toolUses,
     failure: angleFailure(
-      { ok: false, exitCode: 137, errorStop: undefined },
+      { ok: false, exitCode: null, errorStop: undefined },
       { ok: false, rawCalls: 0, killedAtBound: true, cutShort: true },
     ),
     elapsedMs: cut.elapsedMs,

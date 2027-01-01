@@ -15,6 +15,7 @@
  * restore for that member still ran and is recorded on the trace, not here.
  */
 
+import { emptyDispatchBody } from "./async-jobs-empty-report.ts";
 import {
   GATE_LINE,
   describeOutcome,
@@ -26,6 +27,7 @@ import {
   isTruncatedNarration,
   truncationBadge,
 } from "./async-jobs-report.ts";
+import { formatDispatchCause } from "./dispatch-empty-cause.ts";
 import type { DispatchResult } from "./types.ts";
 
 export interface BatchReportInput {
@@ -35,7 +37,15 @@ export interface BatchReportInput {
   members: Array<{
     jobId: string;
     label: string;
-    result: DispatchResult | { failed: true; error: string };
+    result:
+      | DispatchResult
+      | {
+          failed: true;
+          error: string;
+          cause?: DispatchResult["cause"];
+          causeDetail?: string;
+          previousCause?: DispatchResult["previousCause"];
+        };
     /** #1015 — pre-computed git-state line for developer/ops members. */
     gitLine?: string;
   }>;
@@ -53,7 +63,14 @@ export function formatBatchReport(input: BatchReportInput): string {
   const head = `[ensemble:async] Batch \`${input.batchLabel}\` (batch ${input.batchId}) finished — ${okCount}/${input.members.length} ok, ${fmtElapsed(ms)}${tokenTag}`;
   const sections = input.members.map((m) => {
     if ("failed" in m.result) {
-      return `=== ${m.label} (job ${m.jobId}) — FAILED ===\nerror: ${m.result.error.slice(-200)}`;
+      const cause =
+        m.result.cause === undefined
+          ? undefined
+          : formatDispatchCause(m.result.cause, m.result.causeDetail) +
+            (m.result.previousCause === undefined
+              ? ""
+              : `; first dispatch: ${formatDispatchCause(m.result.previousCause)}`);
+      return `=== ${m.label} (job ${m.jobId}) — FAILED${cause ? ` (${cause})` : ""} ===\nerror: ${m.result.error.slice(-200) || cause || "no error detail was captured"}`;
     }
     const turns = m.result.usage?.turns ?? 0;
     const elapsed = fmtElapsed(m.result.ms);
@@ -62,9 +79,10 @@ export function formatBatchReport(input: BatchReportInput): string {
     // completely and got the failure misdiagnosed as a bad prompt.
     const { status, bodyPrefix } = describeOutcome(m.result);
     const text = m.result.text?.trim();
-    const body = bodyPrefix
+    const fallback = bodyPrefix
       ? [bodyPrefix, ...(text ? ["", text] : [])].join("\n")
       : text || "(no output)";
+    const body = emptyDispatchBody(m.result, fallback);
     // #546 — the same truncation tag the single-job report earns, so a
     // narration-tail child cannot hide inside a batch.
     const truncated =

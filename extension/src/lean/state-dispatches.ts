@@ -9,6 +9,12 @@
  * these, so a row that cannot be attributed to a role, a negative cost, or an `ok` that is not a
  * boolean each quietly corrupts the per-role comparison between the two engines.
  */
+import {
+  DISPATCH_EMPTY_CAUSE,
+  isDispatchEmptyCause,
+  isDispatchNoChildReason,
+  isDispatchTerminal,
+} from "../dispatch-empty-cause.ts";
 import type { DispatchUsageRow } from "./step-budget.ts";
 
 /// The shape one lane or its reason must hold: a value that would print as STRUCTURE in the PR comment
@@ -126,6 +132,51 @@ export function dispatchesProblem(value: unknown): string | undefined {
     // comparing against `"length"`. The same silence-is-never-a-pass rule as `role`.
     if (row.stopReason !== undefined && !isLine(row.stopReason, STOP_REASON_MAX))
       return `outcome dispatches[${String(i)}].stopReason must be a short printable single line`;
+    if (row.started !== undefined && typeof row.started !== "boolean")
+      return `outcome dispatches[${String(i)}].started must be a boolean`;
+    if (row.terminal !== undefined && !isDispatchTerminal(row.terminal))
+      return `outcome dispatches[${String(i)}].terminal must be a real status, signal or none`;
+    if (row.cause !== undefined && !isDispatchEmptyCause(row.cause))
+      return `outcome dispatches[${String(i)}].cause is not in the empty-dispatch vocabulary`;
+    if (row.causeReason !== undefined && !isDispatchNoChildReason(row.causeReason))
+      return `outcome dispatches[${String(i)}].causeReason is not a named no-child reason`;
+    if (row.causeDetail !== undefined && !isLine(row.causeDetail, 500))
+      return `outcome dispatches[${String(i)}].causeDetail must be a short printable single line`;
+    if (row.previousCause !== undefined && !isDispatchEmptyCause(row.previousCause))
+      return `outcome dispatches[${String(i)}].previousCause is not in the empty-dispatch vocabulary`;
+    if (row.aggregate !== undefined && row.aggregate !== true)
+      return `outcome dispatches[${String(i)}].aggregate must be true when present`;
+    if (
+      row.cause === undefined &&
+      row.aggregate !== true &&
+      (row.ok === false || row.started === false)
+    )
+      return `outcome dispatches[${String(i)}].cause is required for a failed or unstarted dispatch`;
+    if (row.cause !== undefined) {
+      if (typeof row.started !== "boolean" || row.terminal === undefined)
+        return `outcome dispatches[${String(i)}] with a cause must record started and terminal`;
+      const noChild = row.cause.startsWith("no-child-started:");
+      const reattached = row.cause === DISPATCH_EMPTY_CAUSE.REATTACHED_WITHOUT_REPLAY;
+      if ((noChild || reattached) && (row.started !== false || row.terminal.kind !== "none"))
+        return `outcome dispatches[${String(i)}] has inconsistent no-child spawn facts`;
+      if (!noChild && !reattached && row.started !== true)
+        return `outcome dispatches[${String(i)}] has a real-child cause without started=true`;
+      if (noChild && !isDispatchNoChildReason(row.causeReason))
+        return `outcome dispatches[${String(i)}] has no named no-child reason`;
+      if (
+        row.cause === DISPATCH_EMPTY_CAUSE.CHILD_EXITED &&
+        (row.terminal.kind !== "status" || row.terminal.code === 0)
+      )
+        return `outcome dispatches[${String(i)}].terminal does not match child-exited`;
+      if (row.cause === DISPATCH_EMPTY_CAUSE.CHILD_SIGNALLED && row.terminal.kind !== "signal")
+        return `outcome dispatches[${String(i)}].terminal does not match child-signalled`;
+      if (
+        row.cause === DISPATCH_EMPTY_CAUSE.RAN_WITHOUT_OUTPUT &&
+        row.terminal.kind === "status" &&
+        row.terminal.code !== 0
+      )
+        return `outcome dispatches[${String(i)}].terminal does not match ran-without-output`;
+    }
   }
   return undefined;
 }
@@ -137,15 +188,13 @@ export function validatedDispatches(value: unknown): DispatchUsageRow[] {
   for (const raw of value) {
     if (typeof raw !== "object" || raw === null || Array.isArray(raw)) continue;
     const row = raw as Record<string, unknown>;
-    if (typeof row.role !== "string" || row.role === "") continue;
-    if (typeof row.ok !== "boolean" || !isMeasure(row.ms) || !isUsageRow(row.usage)) continue;
-    if (row.runId !== undefined && !isRunId(row.runId)) continue;
+    if (dispatchesProblem([raw]) !== undefined) continue;
     const u = row.usage as Record<string, unknown>;
     // Each count is RE-DERIVED from the check rather than cast: `isUsageRow` already proved all six
     // are non-negative safe integers.
     const count = (k: (typeof USAGE_COUNTERS)[number] | "cost"): number => u[k] as number;
     out.push({
-      role: row.role,
+      role: row.role as string,
       ms: row.ms as number,
       ok: row.ok as boolean,
       usage: {
@@ -163,6 +212,19 @@ export function validatedDispatches(value: unknown): DispatchUsageRow[] {
       },
       ...(row.runId === undefined ? {} : { runId: row.runId as DispatchUsageRow["runId"] }),
       ...(typeof row.stopReason === "string" ? { stopReason: row.stopReason } : {}),
+      ...(row.cause === undefined ? {} : { cause: row.cause as DispatchUsageRow["cause"] }),
+      ...(row.started === undefined ? {} : { started: row.started as boolean }),
+      ...(row.terminal === undefined
+        ? {}
+        : { terminal: row.terminal as DispatchUsageRow["terminal"] }),
+      ...(row.causeReason === undefined
+        ? {}
+        : { causeReason: row.causeReason as DispatchUsageRow["causeReason"] }),
+      ...(typeof row.causeDetail === "string" ? { causeDetail: row.causeDetail } : {}),
+      ...(row.previousCause === undefined
+        ? {}
+        : { previousCause: row.previousCause as DispatchUsageRow["previousCause"] }),
+      ...(row.aggregate === true ? { aggregate: true as const } : {}),
     });
   }
   return out;

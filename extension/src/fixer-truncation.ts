@@ -9,6 +9,11 @@
  * unrecordable.
  */
 
+import {
+  DISPATCH_EMPTY_CAUSE,
+  normalizeDispatchCauseDetail,
+  terminalFromExit,
+} from "./dispatch-empty-cause.ts";
 import { STOP_REASON_MAX, isCount, isLine, isMeasure } from "./lean/state-dispatches.ts";
 import type { BudgetArms, DispatchUsageRow } from "./lean/step-budget.ts";
 
@@ -36,6 +41,9 @@ export function continuationRow(
     ms?: number;
     usage?: DispatchUsageRow["usage"];
     stopReason?: string;
+    reason?: "no-session" | "unverified-role" | "spawn-failed" | "timeout" | "no-answer";
+    exit?: { exitCode?: number; signal?: string };
+    stderrTail?: string;
   },
   role: string,
   runId: DispatchUsageRow["runId"],
@@ -43,13 +51,43 @@ export function continuationRow(
   // `ms` is child-authored like the counts, so it is normalised by the same rule: the loader's
   // `isMeasure` narrows it here rather than `dispatchesProblem` refusing the row further down.
   const ms = outcome.ms;
+  const failed = outcome.ok !== true;
+  const detail = normalizeDispatchCauseDetail(outcome.stderrTail ?? outcome.reason);
+  let cause: DispatchUsageRow["cause"];
+  let started: boolean | undefined;
+  let terminal: DispatchUsageRow["terminal"];
+  let causeReason: DispatchUsageRow["causeReason"];
+  if (failed && outcome.reason === "timeout") {
+    cause = DISPATCH_EMPTY_CAUSE.CHILD_KILLED;
+    started = true;
+    terminal = { kind: "none" };
+  } else if (failed && outcome.reason === "no-answer") {
+    started = true;
+    terminal = terminalFromExit(outcome.exit?.exitCode, outcome.exit?.signal);
+    cause =
+      terminal.kind === "signal"
+        ? DISPATCH_EMPTY_CAUSE.CHILD_SIGNALLED
+        : terminal.kind === "status" && terminal.code !== 0
+          ? DISPATCH_EMPTY_CAUSE.CHILD_EXITED
+          : DISPATCH_EMPTY_CAUSE.RAN_WITHOUT_OUTPUT;
+  } else if (failed) {
+    cause = DISPATCH_EMPTY_CAUSE.SPAWN_REFUSED;
+    causeReason = "spawn-refused";
+    started = false;
+    terminal = { kind: "none" };
+  }
   return {
     role,
     ms: isMeasure(ms) ? ms : 0,
-    ok: outcome.ok === true,
+    ok: !failed,
     usage: normaliseUsage(outcome.usage),
     runId,
     ...(isStopReason(outcome.stopReason) ? { stopReason: outcome.stopReason } : {}),
+    ...(cause === undefined ? {} : { cause }),
+    ...(started === undefined ? {} : { started }),
+    ...(terminal === undefined ? {} : { terminal }),
+    ...(causeReason === undefined ? {} : { causeReason }),
+    ...(detail === undefined ? {} : { causeDetail: detail }),
   };
 }
 

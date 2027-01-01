@@ -34,6 +34,11 @@
  * before its result arrived stays silent, exactly as it did before #2618.
  */
 
+import {
+  type DispatchTerminal,
+  finalizeDispatchResult,
+  terminalFromExit,
+} from "./dispatch-empty-cause.ts";
 import { CREDITED_NESTED_TOOLS } from "./lean-reporter-tools.ts";
 import { NO_TEXT_PLACEHOLDER } from "./lens-review-incomplete.ts";
 import { adapterFor } from "./model-adapters.ts";
@@ -152,7 +157,12 @@ function nestedToolUse(
   // transport is not a params object anybody recorded, and reads as the omitted
   // case rather than being handed to the extractor as fact.
   const args = isPlainObject(record.arguments) ? record.arguments : {};
-  return { type: "toolCall", id: record.id, name: record.name, arguments: args };
+  return {
+    type: "toolCall",
+    id: record.id,
+    name: record.name,
+    arguments: args,
+  };
 }
 
 /**
@@ -200,6 +210,8 @@ export function collapseEvents(
   ms: number,
   exitCode: number | null,
   stderr: string,
+  terminal?: DispatchTerminal,
+  started?: boolean,
 ): DispatchResult {
   // Prefer agent_end's assembled messages; fall back to last assistant
   // message_end if agent_end is missing. The two slots are filled by the
@@ -337,7 +349,7 @@ export function collapseEvents(
   // that distinguishes this case from actual "no output".
   const resolvedText = thinkingOnly ? NO_TEXT_PLACEHOLDER : text || stderr || "(no output)";
 
-  return {
+  const result: DispatchResult = {
     role,
     ok: exitCode === 0 && !errorStop,
     text: resolvedText,
@@ -345,6 +357,10 @@ export function collapseEvents(
     ...(toolResults.length > 0 ? { toolResults } : {}),
     ms,
     exitCode,
+    // This collapse is the real-child seam: its caller has already awaited a
+    // spawned process. Rebuilt callers must pass their own spawn facts instead.
+    started: started ?? true,
+    terminal: terminal ?? terminalFromExit(exitCode, undefined),
     usage: { ...usage, turns },
     model,
     provider,
@@ -353,4 +369,5 @@ export function collapseEvents(
     ...(finalStopReason === undefined ? {} : { stopReason: finalStopReason }),
     thinkingOnly,
   };
+  return finalizeDispatchResult(result);
 }

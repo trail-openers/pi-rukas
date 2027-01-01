@@ -9,6 +9,7 @@
  * reads a WorkState, never writes.
  */
 
+import type { DispatchEmptyCause } from "../dispatch-empty-cause.ts";
 import type { DispatchFailureCause } from "../types.ts";
 import type { WorkStep } from "../workflow-state-events.ts";
 
@@ -85,7 +86,10 @@ export interface ResultFailure {
   /** The failed dispatch's role, or the role a guard cap names. */
   role?: string;
   /** The failed dispatch's root cause, as the driver's retry router classified it. */
-  cause?: DispatchFailureCause;
+  cause?: DispatchFailureCause | DispatchEmptyCause;
+  /** The lean dispatch's closed-set empty-output cause, when one was recorded. */
+  dispatchCause?: DispatchEmptyCause;
+  dispatchCauseDetail?: string;
   /** One bounded plain-text sentence: why it stopped. */
   message: string;
   /** The provider's own error message (bounded, redacted). */

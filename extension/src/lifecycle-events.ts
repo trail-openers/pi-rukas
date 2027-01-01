@@ -33,6 +33,7 @@
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
+import type { DispatchEmptyCause } from "./dispatch-empty-cause.ts";
 import * as scrollback from "./lifecycle-scrollback.ts";
 import type { EntryRenderTheme } from "./lifecycle-scrollback.ts";
 import { trace } from "./trace.ts";
@@ -100,8 +101,14 @@ export interface LifecycleDetails {
   elapsedMs?: number;
   /** Total tokens (input + output + cache); set for completed/errored/step-completed. */
   totalTokens?: number;
-  /** Exit code for failed; omitted otherwise. */
+  /** Exit code for failed; omitted otherwise. Never use a synthetic status. */
   exitCode?: number;
+  /** Closed-set cause for an empty failed dispatch. */
+  cause?: DispatchEmptyCause;
+  /** Real terminal/detail text for the cause. */
+  causeDetail?: string;
+  /** The first empty cause when a retry/fallback also produced no output. */
+  previousCause?: DispatchEmptyCause;
   /** Steer message (truncated for scrollback) — set for kind="steered" only. */
   steerMessage?: string;
   /**
@@ -248,8 +255,21 @@ export function emitFailed(
   role: string,
   elapsedMs: number,
   exitCode?: number,
+  cause?: DispatchEmptyCause,
+  causeDetail?: string,
+  previousCause?: DispatchEmptyCause,
 ): void {
-  emit({ kind: "failed", jobId, label, role, elapsedMs, exitCode });
+  emit({
+    kind: "failed",
+    jobId,
+    label,
+    role,
+    elapsedMs,
+    exitCode,
+    cause,
+    causeDetail,
+    previousCause,
+  });
 }
 
 /**
@@ -280,7 +300,14 @@ export function emitSteered(
   message: string,
   source?: string,
 ): void {
-  emit({ kind: "steered", jobId, label, role, steerMessage: message, steerSource: source });
+  emit({
+    kind: "steered",
+    jobId,
+    label,
+    role,
+    steerMessage: message,
+    steerSource: source,
+  });
 }
 
 /**

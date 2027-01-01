@@ -20,6 +20,12 @@ import {
 import { makeSlowWatch } from "./async-jobs-slow.ts";
 import * as live from "./dispatch-deck-live.ts";
 import * as dispatchDeck from "./dispatch-deck.ts";
+import {
+  classifyDispatchEmptyCause,
+  dispatchCauseDetail,
+  dispatchResultFromError,
+  finalizeDispatchResult,
+} from "./dispatch-empty-cause.ts";
 import { gitStateLine } from "./git-state.ts";
 import * as lifecycle from "./lifecycle-events.ts";
 import * as pendingJobs from "./pending-jobs-signal.ts";
@@ -85,7 +91,11 @@ export {
  * of these types keeps working — async-jobs-batch.ts imports WorkHooks, and the
  * dispatch tools import StartJobHandle through here.
  */
-export type { StartJobHandle, StartJobInput, WorkHooks } from "./async-jobs-input.ts";
+export type {
+  StartJobHandle,
+  StartJobInput,
+  WorkHooks,
+} from "./async-jobs-input.ts";
 
 /** The stand-in for a single job whose report could not be built or handed to Pi. */
 function jobStandIn(jobId: string, label: string, err: unknown): string {
@@ -194,6 +204,7 @@ export function startJob(pi: DispatchHost, input: StartJobInput): StartJobHandle
   ).then(
     (result) =>
       pendingJobs.releaseAfter(jobId, async () => {
+        finalizeDispatchResult(result);
         try {
           jobs.delete(jobId);
           childHandles.delete(jobId);
@@ -206,6 +217,8 @@ export function startJob(pi: DispatchHost, input: StartJobInput): StartJobHandle
           // the lifecycle's five-way classification: the header only needs the
           // three operator-visible states.
           const status = result.killCause ? "killed" : result.errorStop ? "failed" : "finished";
+          const emptyCause = classifyDispatchEmptyCause(result);
+          const emptyCauseDetail = dispatchCauseDetail(result);
           live.markSettled(jobId, status);
           if (!input.skipDeck) dispatchDeck.clearEntry(jobId);
           // Five-way: ok / killCause / 429 / FAILED-PROVIDER-ERROR / process-exit-failed.
@@ -222,6 +235,9 @@ export function startJob(pi: DispatchHost, input: StartJobInput): StartJobHandle
               input.role,
               result.ms,
               result.exitCode ?? undefined,
+              emptyCause,
+              emptyCauseDetail,
+              result.previousCause,
             );
           } else if (result.errorStop && !is429) {
             // Genuine provider/transport error (not 429).
@@ -243,6 +259,9 @@ export function startJob(pi: DispatchHost, input: StartJobInput): StartJobHandle
               input.role,
               result.ms,
               result.exitCode ?? undefined,
+              emptyCause,
+              emptyCauseDetail,
+              result.previousCause,
             );
           } else if (result.ok) {
             lifecycle.emitCompleted(jobId, input.label, input.role, result.ms, totalTokens(result));
@@ -253,6 +272,9 @@ export function startJob(pi: DispatchHost, input: StartJobInput): StartJobHandle
               input.role,
               result.ms,
               result.exitCode ?? undefined,
+              emptyCause,
+              emptyCauseDetail,
+              result.previousCause,
             );
           }
           sessionAutosave.recordOutcome(result.ok);
@@ -282,7 +304,13 @@ export function startJob(pi: DispatchHost, input: StartJobInput): StartJobHandle
         // though it costs a second send. The helper's default is the siblings' shape.
         if (input.reportKind === "driver") {
           const build = () =>
-            formatDriverReport(jobId, input.label, input.subject ?? input.label, result.text ?? "");
+            formatDriverReport(
+              jobId,
+              input.label,
+              input.subject ?? input.label,
+              result.text ?? "",
+              result,
+            );
           // #1541 review (MEDIUM) — the boolean `deliverReport` returns is read,
           // not swallowed: Pi refusing the steer is the one failure mode this
           // branch actually has, and before it was read it produced a WARN in the
@@ -351,7 +379,16 @@ export function startJob(pi: DispatchHost, input: StartJobInput): StartJobHandle
           // #916 — settle outcome for the live view (rejection = failed).
           live.markSettled(jobId, "failed");
           if (!input.skipDeck) dispatchDeck.clearEntry(jobId);
-          lifecycle.emitFailed(jobId, input.label, input.role, Date.now() - state.startedAt);
+          const failure = dispatchResultFromError(input.label, err, Date.now() - state.startedAt);
+          lifecycle.emitFailed(
+            jobId,
+            input.label,
+            input.role,
+            Date.now() - state.startedAt,
+            undefined,
+            classifyDispatchEmptyCause(failure),
+            dispatchCauseDetail(failure),
+          );
           sessionAutosave.recordOutcome(false);
         } catch (settleErr) {
           trace(`async job ${jobId} (${input.label}) settle failed: ${String(settleErr)}`);

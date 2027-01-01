@@ -9,6 +9,15 @@
  * `child-bound` cause; the stall verdict is only ever what the poll's breach froze.
  * Ask {@link readDispatched} BEFORE a caller's infra throw, so a stop is never read as a failure.
  */
+import {
+  DISPATCH_EMPTY_CAUSE,
+  type DispatchEmptyCause,
+  type DispatchNoChildReason,
+  type DispatchTerminal,
+  classifyDispatchEmptyCause,
+  finalizeDispatchResult,
+  normalizeDispatchCauseDetail,
+} from "../dispatch-empty-cause.ts";
 import { type StepBound, deadlineTrace } from "../lean-step-bound.ts";
 import type { RunningState } from "../progress.ts";
 import type { BudgetLimit, StallArms, StallFired, StallOpts } from "../request-stall-policy.ts";
@@ -78,6 +87,17 @@ export interface DispatchUsageRow {
   /** The last assistant turn's stop reason, as the child's replay recorded it. Absent when nobody
    *  recorded one — which is not the same fact as the turn having ended cleanly. */
   stopReason?: string;
+  /** Required on a failed/empty dispatch row; absent on an ordinary successful row. */
+  cause?: DispatchEmptyCause;
+  /** Whether a child pid was recorded, when the row came from a spawn. */
+  started?: boolean;
+  /** The real exit/signal state, when the row came from a spawn. */
+  terminal?: DispatchTerminal;
+  causeReason?: DispatchNoChildReason;
+  causeDetail?: string;
+  previousCause?: DispatchEmptyCause;
+  /** Aggregate cost from several children, not one empty child result. */
+  aggregate?: true;
 }
 
 /**
@@ -254,7 +274,12 @@ export function armBudget(
       ...(tokens > 0 ? { budgetTokens: tokens } : {}),
       ...(stallOpts === undefined
         ? {}
-        : { stall: { ...stallOpts, fire: (b: StallFired) => fire(b as BudgetFired) } }),
+        : {
+            stall: {
+              ...stallOpts,
+              fire: (b: StallFired) => fire(b as BudgetFired),
+            },
+          }),
     },
     fired,
     ...(inert === undefined ? {} : { warning: inert }),
@@ -271,12 +296,30 @@ export function budgetFor(cfg: WorkConfig, state: LeanState): Budget | undefined
  * cost, which is the truth; `ok` is the step's own judgement.
  */
 export function dispatchUsageRow(result: DispatchResult): DispatchUsageRow {
+  const hadSpawnFacts =
+    result.started !== undefined ||
+    result.terminal !== undefined ||
+    result.cause !== undefined ||
+    result.signalCode !== undefined ||
+    result.signal !== undefined;
+  finalizeDispatchResult(result);
+  const cause = classifyDispatchEmptyCause(result);
+  const causeDetail = normalizeDispatchCauseDetail(
+    result.causeDetail ??
+      (cause === DISPATCH_EMPTY_CAUSE.CHILD_KILLED ? result.killCause : undefined),
+  );
   return {
     role: result.role,
     ms: result.ms ?? 0,
     ok: result.ok && result.killCause === undefined && result.errorStop === undefined,
     usage: result.usage ?? ZERO_DISPATCH_USAGE,
     ...(typeof result.stopReason === "string" ? { stopReason: result.stopReason } : {}),
+    ...(hadSpawnFacts || cause !== undefined ? { started: result.started } : {}),
+    ...(hadSpawnFacts || cause !== undefined ? { terminal: result.terminal } : {}),
+    ...(cause === undefined ? {} : { cause }),
+    ...(result.causeReason === undefined ? {} : { causeReason: result.causeReason }),
+    ...(causeDetail === undefined ? {} : { causeDetail }),
+    ...(result.previousCause === undefined ? {} : { previousCause: result.previousCause }),
   };
 }
 

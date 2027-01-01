@@ -20,6 +20,7 @@ import { type BatchReportInput, reportsGitState, totalTokens } from "./async-job
 import { makeSlowWatch } from "./async-jobs-slow.ts";
 import * as live from "./dispatch-deck-live.ts";
 import * as dispatchDeck from "./dispatch-deck.ts";
+import { dispatchResultFromError, finalizeDispatchResult } from "./dispatch-empty-cause.ts";
 import { type GitLineFor, gitStateLine } from "./git-state.ts";
 import * as lifecycle from "./lifecycle-events.ts";
 import * as pendingJobs from "./pending-jobs-signal.ts";
@@ -340,6 +341,7 @@ export function startBatch(
         .then(
           (result) => {
             if (memberState.killedBySetupFailure) return;
+            finalizeDispatchResult(result);
             // #916 — the settle outcome for the live view (member finished).
             releaseBatchMember(jobId, memberSlow.stop, "finished", memberState);
             sessionAutosave.recordOutcome(result.ok);
@@ -350,10 +352,17 @@ export function startBatch(
             // #916 — settle outcome for the live view (member rejected).
             releaseBatchMember(jobId, memberSlow.stop, "failed", memberState);
             sessionAutosave.recordOutcome(false);
+            const failure = dispatchResultFromError(m.role, err);
             memberResults.push({
               jobId,
               label: m.label,
-              result: { failed: true, error: err.message },
+              result: {
+                failed: true,
+                error: err.message,
+                cause: failure.cause,
+                causeDetail: failure.causeDetail,
+                previousCause: failure.previousCause,
+              },
             });
           },
         )

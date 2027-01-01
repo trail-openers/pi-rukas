@@ -4,6 +4,7 @@
  * `workflow-state.ts` for module-size hygiene (AGENTS.md §12). Kept lean: payloads
  * live in the `workflow-state-events-*.ts` leaves; this file only assembles them.
  */
+import type { DispatchEmptyCause } from "./dispatch-empty-cause.ts";
 import type { DispatchUsage } from "./types.ts";
 
 /** One crashed develop pass, as recorded on its `branch-completed` event.
@@ -191,6 +192,10 @@ export type WorkEvent =
       at: number;
       /** Provider's error message captured from the synthetic stopReason: "error". */
       providerMessage?: string;
+      /** Closed-set cause when the dispatch produced no output. */
+      cause?: DispatchEmptyCause;
+      causeDetail?: string;
+      previousCause?: DispatchEmptyCause;
       /** #79 — the adversarial loop stopped after this many identical provider failures in a row; ≥2 is not retried. */
       providerRepeats?: number;
       transcriptPath?: string;
@@ -208,6 +213,10 @@ export type WorkEvent =
       /** Process-level failure (non-zero exit), distinct from provider-error. */
       exitCode?: number | null;
       errorTail?: string;
+      /** Closed-set cause when the dispatch produced no output. */
+      cause?: DispatchEmptyCause;
+      causeDetail?: string;
+      previousCause?: DispatchEmptyCause;
       /** Structured self-kill cause (#296; #543 adds loop/token-budget; #754 adds plan-timeout; #951 adds tool-inactivity; #1567 adds child-bound/no-progress/stuck-tool; #1827 adds review-skill-reread). A clean reviewer stop is NOT a cause here — it is `reviewStopReason` on the result. Named type, not a literal union: see `DispatchFailKillCause`. */
       killCause?: DispatchFailKillCause;
       /** #543 — the F1 streak evidence at a loop kill (tool + count);

@@ -46,6 +46,7 @@
 
 import { redactClip } from "../decision-log.ts";
 import { NEEDS_DECISION, decisionQuestions } from "../lean-derive-reply.ts";
+import { formatEmptyDispatchCause, newestEmptyDispatchCause } from "../lean-handback-cause.ts";
 import { eachText, publicWords } from "../lean-public-words.ts";
 import { specifyBranch } from "../lean/specify-tree.ts";
 import { type LeanRun, type Outcome, type Step, newestDecided } from "../lean/state.ts";
@@ -155,9 +156,10 @@ function lastRole(steps: Step[]): string | undefined {
  * dispatching step, added only when it has a value: lean's states are not `WorkStep`s, so the one handoff shape `work` uses
  * is the honest answer.
  *
- * `cause` is never set: a lean step records no kill cause of its own (only its
- * `ok: false` row and the engine's error text), and an invented one would send a
- * host's retry ladder off a fact the run never observed.
+ * `cause` remains the driver taxonomy's root-cause field. A lean dispatch's
+ * empty-outcome cause is additive: `dispatchCause`/`dispatchCauseDetail` carry
+ * the closed set recorded on the step, while the existing retry classification
+ * is left untouched.
  */
 function leanFailure(run: LeanRun): ResultFailure | undefined {
   const steps = run.steps;
@@ -165,7 +167,10 @@ function leanFailure(run: LeanRun): ResultFailure | undefined {
   const questions = decisionQuestions(steps);
   if (questions !== undefined) {
     // The questions without their quotes: three at their bound fit, and the report carries the quotes.
-    failure = { kind: NEEDS_DECISION, message: redactClip(questions.join("; "), TEXT_MAX) };
+    failure = {
+      kind: NEEDS_DECISION,
+      message: redactClip(questions.join("; "), TEXT_MAX),
+    };
   } else {
     const step = newestFailureStep(steps);
     if (step === undefined) return undefined;
@@ -199,6 +204,19 @@ function leanFailure(run: LeanRun): ResultFailure | undefined {
   failure.step = LEAN_FAILURE_STEP;
   const role = lastRole(steps);
   if (role !== undefined) failure.role = role;
+  const empty = newestEmptyDispatchCause(steps);
+  if (empty !== undefined) {
+    const causeText = formatEmptyDispatchCause(empty);
+    failure.cause = empty.cause;
+    failure.dispatchCause = empty.cause;
+    failure.dispatchCauseDetail = empty.detail;
+    failure.errorTail = [failure.errorTail, causeText]
+      .filter((text): text is string => text !== undefined)
+      .join("; ");
+    if (!failure.message.includes(causeText)) {
+      failure.message = redactClip(`${failure.message}; ${causeText}`, TEXT_MAX);
+    }
+  }
   return failure;
 }
 

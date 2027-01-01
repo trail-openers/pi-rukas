@@ -24,7 +24,7 @@ import path from "node:path";
 import { preflightChildGuards } from "./child-guards.ts";
 import { armParentChannelExit } from "./child-parent-channel.ts";
 import { ChildProgress } from "./child-progress.ts";
-import { withHostSpawnSlot } from "./host-spawn-slots.ts";
+import { dispatchCauseDetail, recordSpawnTerminal } from "./dispatch-empty-cause.ts";
 import { type ResolvedModelChoice, resolveModel } from "./models.ts";
 import { getPiInvocation } from "./pi-binary-resolve.ts";
 import type { PiJsonEvent, SpawnOptions } from "./pi-event-shapes.ts";
@@ -40,21 +40,19 @@ import { buildSpawnChildEnv } from "./spawn-child-env.ts";
 import { installExitKillSeam, settleChildExit, startExitWait } from "./spawn-exit-await-session.ts";
 import { parentEndStdin } from "./spawn-stdin-close.ts";
 
+import { emitNoChildProgress, spawnSpecialistEntry } from "./spawn-entry.ts";
 import { discoverPackageExtensions, extensionForwardArgs } from "./spawn-extension-forward.ts";
 import { createInactivityPoll, stallLever } from "./spawn-inactivity-poll.ts";
 import { InFlightTools, attachStdoutLinePump, createStdoutLineHandler } from "./spawn-inflight.ts";
 import { groupSpawnOpts, leadsProcessGroup, registerChild } from "./spawn-kill.ts";
-import { withOperatorConfigGuard } from "./spawn-operator-config.ts";
 import { planChildPermissions } from "./spawn-permission.ts";
 import { failedByKill, lastActivitySilence, recordKillBudgets } from "./spawn-review-bounds.ts";
 import { wireReviewSupervisors } from "./spawn-review-supervisors.ts";
-import { runWithReviewerTree } from "./spawn-reviewer-isolation.ts";
 import {
   collapseDispatch,
   createDispatchSegments,
   createPromptCompletion,
 } from "./spawn-segments.ts";
-import { withSpawnSlot } from "./spawn-semaphore.ts";
 // The two spawn-level KILLING timers owned by neither the caps session nor the run
 // bound (§12 size cap). A child is ended from outside by four owners: these two,
 // the inactivity poll (spawn-inflight.ts), the caps (spawn-caps.ts), the bound.
@@ -95,19 +93,15 @@ export async function spawnSpecialist(
   // a reviewer child's cwd and releases the tree in its own finally. #2019 — the
   // operator-config guard is innermost, inside BOTH holds: a snapshot taken
   // before a queue wait would blame this child for the other's write.
-  return runWithReviewerTree(spec, (s) =>
-    withSpawnSlot(() =>
-      withHostSpawnSlot(
-        () => withOperatorConfigGuard(s.role, () => spawnSpecialistInner(s, opts)),
-        opts.signal,
-      ),
-    ),
-  );
+  const result = await spawnSpecialistEntry(spec, opts, spawnSpecialistInner);
+  emitNoChildProgress(spec, opts, result);
+  return result;
 }
 
 async function spawnSpecialistInner(
   spec: DispatchSpec,
-  opts: SpawnOptions = {},
+  opts: SpawnOptions,
+  onChildStarted: () => void,
 ): Promise<DispatchResult> {
   if (!isRoleName(spec.role)) throw new Error(`Unknown role: ${spec.role}`);
 
@@ -168,7 +162,7 @@ async function spawnSpecialistInner(
   // test-child-forge-credentials.ts pins the builder to exactly one occurrence.
   const childEnv = buildSpawnChildEnv(spec, permissions, opts, tmpDir, cwd);
   const leadsGroup = leadsProcessGroup(opts.processGroup);
-  const child = spawn(invocation.command, invocation.args, {
+  const child = (opts.spawnFn ?? spawn)(invocation.command, invocation.args, {
     cwd,
     shell: false,
     // stdin "pipe" (not "ignore") so we can send the initial prompt and
@@ -181,6 +175,8 @@ async function spawnSpecialistInner(
     // when the caller asks (spawn-kill.ts); normal exit still closes stdin.
     ...groupSpawnOpts(leadsGroup),
   });
+  if (child.pid === undefined) throw new Error("spawn returned without a pid");
+  onChildStarted();
   registerChild(child, leadsGroup);
   // #1863 — the kill SEAM goes in HERE, before any supervisor is armed below.
   const exitKillSeam = installExitKillSeam(child);
@@ -404,11 +400,12 @@ async function spawnSpecialistInner(
   // longer show. The seam itself went in at `registerChild`, above every arm.
   const exitWait = startExitWait(child, exitKillSeam);
   let exitCode: number | null = null;
+  let signalCode: NodeJS.Signals | null = null;
   try {
     // #3074 — the settle REAPS the child's process group (SIGTERM then SIGKILL,
     // awaited) whenever it leads one — the orphan incident was a review that
     // deleted its scratch dir while the tree it started ran on (settleChildExit).
-    [exitCode] = await settleChildExit(child, exitWait);
+    [exitCode, signalCode] = await settleChildExit(child, exitWait);
   } finally {
     stopWallClockBackstop();
     childBound.stop();
@@ -482,6 +479,7 @@ async function spawnSpecialistInner(
     result.model = modelChoice.model;
   }
 
+  recordSpawnTerminal(result, exitCode, signalCode);
   reconcileObservedCounts(result, runningState);
   // Final onProgress emit — flips the child from running to done so the
   // aggregator's last render shows the resolved icon (✓ / ✗) instead of the
@@ -490,6 +488,10 @@ async function spawnSpecialistInner(
   runningState.ok = result.ok;
   runningState.elapsedMs = ms;
   if (result.model && !runningState.model) runningState.model = result.model;
+  if (result.cause !== undefined) runningState.cause = result.cause;
+  if (result.previousCause !== undefined) runningState.previousCause = result.previousCause;
+  const causeDetail = dispatchCauseDetail(result);
+  if (causeDetail !== undefined) runningState.causeDetail = causeDetail;
   opts.onProgress?.({ ...runningState, usage: { ...runningState.usage } });
   return result;
 }

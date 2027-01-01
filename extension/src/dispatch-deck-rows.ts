@@ -13,6 +13,7 @@
 
 import { collapseToSpaces, toTerminalLine } from "./dispatch-deck-line.ts";
 import type { BatchDeckEntry, DeckEntry } from "./dispatch-deck.ts";
+import { formatDispatchCause } from "./dispatch-empty-cause.ts";
 import type { RunningState } from "./progress.ts";
 import { formatElapsed } from "./progress.ts";
 
@@ -60,6 +61,14 @@ function formatRowCore(
   if (isStale(entry, now)) {
     parts.push(
       `STALE (no progress ${formatElapsed(now - (entry.state.lastEventAt ?? entry.startedAt))})`,
+    );
+  }
+  if (entry.state.done && entry.state.cause !== undefined) {
+    parts.push(
+      formatDispatchCause(entry.state.cause, entry.state.causeDetail) +
+        (entry.state.previousCause === undefined
+          ? ""
+          : `; first dispatch: ${formatDispatchCause(entry.state.previousCause)}`),
     );
   }
   return parts.join(" ");

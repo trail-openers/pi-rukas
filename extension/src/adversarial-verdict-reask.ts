@@ -278,7 +278,7 @@ async function reaskRoundAttempt(
     text: "",
     toolUses: [],
     ms: recovered.ms,
-    exitCode: 0,
+    exitCode: null,
     usage: recovered.usage,
   });
   trace(`adversarial: round ${String(round)} ${VERDICT_REASK_NOTE} (${recovered.source})`);

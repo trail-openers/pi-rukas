@@ -201,7 +201,7 @@ export function registerLensReviewTool(pi: ExtensionAPI) {
             text: extra.length > 0 ? `${text}\n\n${extra.join("\n\n")}` : text,
             toolUses: [],
             ms: Date.now() - start,
-            exitCode: 0,
+            exitCode: null,
           };
         },
       });

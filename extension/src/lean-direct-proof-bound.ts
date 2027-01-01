@@ -21,6 +21,7 @@
  */
 
 import { neutraliseEvidence } from "./comment-evidence.ts";
+import { dispatchCauseText, isRealExitCode } from "./dispatch-empty-cause.ts";
 import { budgetSentence } from "./lean/step-budget.ts";
 import type { BudgetFired } from "./lean/step-budget.ts";
 import { REPEAT_BOUND_NAME } from "./review-repeat-detector.ts";
@@ -84,12 +85,19 @@ export function failedChild(
     return undefined;
   // The provider's stop object is not a sentence: the reason names the provider's message when it
   // carried one, and the stopReason when it did not. A template over the object read `[object Object]`.
+  const emptyCause =
+    result.killCause === undefined &&
+    result.errorStop === undefined &&
+    result.boundedPartial === undefined
+      ? dispatchCauseText(result)
+      : undefined;
   const why =
     result.killCause ??
     (result.errorStop === undefined
       ? undefined
       : (result.errorStop.message ?? result.errorStop.reason)) ??
-    `exit ${String(result.exitCode)}`;
+    emptyCause ??
+    (isRealExitCode(result.exitCode) ? `exit ${String(result.exitCode)}` : "no process status");
   return `the proof reviewer failed (${why})${boundEnd === undefined ? "" : `; ${boundEnd}`}`;
 }
 

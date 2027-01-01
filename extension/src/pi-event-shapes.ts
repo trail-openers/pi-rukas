@@ -9,6 +9,7 @@
  * see spawn.ts's module header for the full contract description.
  */
 
+import type { spawn as NodeSpawn } from "node:child_process";
 import type { RunningState } from "./progress.ts";
 import type { WriteFenceOpt } from "./types.ts";
 
@@ -173,6 +174,8 @@ export interface SpawnOptions extends WriteFenceOpt {
    * specialised dispatchers (e.g. lens review pinning a specific --skill).
    */
   extraArgs?: readonly string[];
+  /** Test seam for a spawn that throws before a pid exists or exits silently. */
+  spawnFn?: typeof NodeSpawn;
   /**
    * Optional tag appended to the transcript filename (e.g. "security",
    * "performance"). Distinguishes children sharing the same role within a

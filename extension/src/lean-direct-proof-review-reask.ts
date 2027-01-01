@@ -195,6 +195,10 @@ export async function askReviewerOnce(
           toolUses: [],
           ms: elapsed,
           exitCode: null,
+          started: true,
+          terminal: { kind: "none" },
+          cause: "child-killed",
+          causeDetail: "child-bound",
           killCause: "child-bound",
           killBudgetMs: boundMs,
         })

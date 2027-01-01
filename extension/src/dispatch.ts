@@ -1,5 +1,6 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "@sinclair/typebox";
+import type { StartJobInput } from "./async-jobs-input.ts";
 import type { DispatchHost } from "./async-jobs-lifecycle.ts";
 import { startBatch, startJob } from "./async-jobs.ts";
 import { prepareDevelopTree } from "./develop-branch.ts";
@@ -10,6 +11,7 @@ import {
   parseMaxMinutes,
   parseMaxTurns,
 } from "./dispatch-budget-params.ts";
+import { makeNoChildResult, noChildResultFromError } from "./dispatch-empty-cause.ts";
 import { type RetryNotice, withProviderBackoff } from "./dispatch-retry.ts";
 import { type SteerSource, steerChild } from "./dispatch-steer.ts";
 import { excludeToolsFor } from "./role-tools.ts";
@@ -143,6 +145,17 @@ export function assertWithinCycleIssues(
  * should catch the rejection and emit a `dispatch-failed-provider`
  * (or similar) event into the state file.
  */
+function startJobWithCause(
+  pi: DispatchHost,
+  input: StartJobInput,
+): Pick<ReturnType<typeof startJob>, "completion"> {
+  try {
+    return startJob(pi, input);
+  } catch (error) {
+    return { completion: Promise.resolve(noChildResultFromError(input.role, error)) };
+  }
+}
+
 export function dispatchCore(
   pi: DispatchHost,
   spec: DispatchSpec,
@@ -192,15 +205,9 @@ export function dispatchCore(
   // first (work-driver-failure-taxonomy.ts),
   // so a self-kill is never mistaken for a provider fault.
   if (opts.signal?.aborted) {
-    return Promise.resolve({
-      role: stripped.role,
-      ok: false,
-      text: "",
-      toolUses: [],
-      ms: 0,
-      exitCode: 137,
-      killCause: "abort",
-    });
+    return Promise.resolve(
+      makeNoChildResult(stripped.role, "aborted-before-start", "caller signal already aborted", 0),
+    );
   }
   // #573 — derive the transcript path BEFORE dispatch so crash-resume can
   // locate the surviving session file. The driver calls beginDispatch with
@@ -217,7 +224,7 @@ export function dispatchCore(
   // fires it on each threshold crossing; the caller appends the event to the
   // cycle state and persists (see the runX call sites). Absent for PM jobs.
   const onSlow = opts.onSlow;
-  const handle = startJob(pi, {
+  const handle = startJobWithCause(pi, {
     label,
     role: stripped.role,
     ownerKind: "driver",
@@ -295,7 +302,11 @@ export function registerDispatchTools(pi: ExtensionAPI) {
   // validator and codemode's tags state it; the live minutes ceiling is parsed.
   const budgetParams = {
     maxTurns: Type.Optional(
-      Type.Integer({ minimum: 1, maximum: MAX_TURNS_LIMIT, description: MAX_TURNS_DESCRIPTION }),
+      Type.Integer({
+        minimum: 1,
+        maximum: MAX_TURNS_LIMIT,
+        description: MAX_TURNS_DESCRIPTION,
+      }),
     ),
     maxMinutes: Type.Optional(Type.Integer({ minimum: 1, description: MAX_MINUTES_DESCRIPTION })),
   };
@@ -307,7 +318,9 @@ export function registerDispatchTools(pi: ExtensionAPI) {
       "Spawn EXACTLY ONE specialist (developer, ops, explore, adversarial-developer, code-review-specialist) and return a job handle immediately. **Use this whenever you need a single subagent.** If you need TWO OR MORE subagents to run simultaneously, use `dispatch_parallel` instead — never use `dispatch_parallel` with a single spec. The final report arrives later as a user message starting with `[ensemble:async]`. End your turn after dispatching unless you have other independent work to do.",
     parameters: Type.Object({
       role: Type.String({ description: roleDesc }),
-      prompt: Type.String({ description: "Task description for the specialist." }),
+      prompt: Type.String({
+        description: "Task description for the specialist.",
+      }),
       cwd: Type.Optional(
         Type.String({
           description: "Working directory; defaults to current cwd.",

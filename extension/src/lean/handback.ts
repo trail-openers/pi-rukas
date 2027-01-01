@@ -15,6 +15,7 @@ import {
   directFellCause,
   directFellReason,
   directTakenBackLines,
+  emptyDispatchCauseText,
   endedBy,
   refusedByReady,
 } from "../lean-handback-cause.ts";
@@ -104,7 +105,10 @@ export function neededFromLog(steps: Step[], onOrigin?: string): string {
     "the run ended without recording why";
   // What the run's folds took back as protected (#3269) is APPENDED to whichever reason spoke —
   // never a reason of its own, so a red CI or a ready refusal after a delivered run keeps its words.
-  return [reason, ...directTakenBackLines(steps)].join("\n");
+  const emptyCause = emptyDispatchCauseText(steps);
+  const causeLine =
+    emptyCause !== undefined && !reason.includes(emptyCause) ? [`Dispatch: ${emptyCause}`] : [];
+  return [reason, ...causeLine, ...directTakenBackLines(steps)].join("\n");
 }
 
 /** The comment body: what is needed, and where the work is. */
@@ -228,7 +232,10 @@ export async function handbackOutcome(
       report: body,
       ...(facts.shippedHead === undefined
         ? {}
-        : { shippedHead: facts.shippedHead, shippedVerified: facts.shippedVerified }),
+        : {
+            shippedHead: facts.shippedHead,
+            shippedVerified: facts.shippedVerified,
+          }),
     };
   } catch (err) {
     // The run ends here either way; the record says whether anyone was told.

@@ -1,4 +1,9 @@
 import type { AdversarialVerdictStatus } from "./dispatch-classification.ts";
+import type {
+  DispatchEmptyCause,
+  DispatchNoChildReason,
+  DispatchTerminal,
+} from "./dispatch-empty-cause.ts";
 import type { BoundedBound } from "./spawn-repeat-bound.ts";
 import type { FixerBoundSource } from "./work-driver-fixer-bound.ts";
 import type { WriteFence } from "./write-fence-contract.ts";
@@ -141,6 +146,22 @@ export interface DispatchResult {
   reportWhere?: string;
   ms: number;
   exitCode: number | null;
+  /** True only when the spawn recorded a child pid. Optional on legacy/rebuilt results. */
+  started?: boolean;
+  /** The child's real terminal state, or none when no exit was observed. */
+  terminal?: DispatchTerminal;
+  /** Closed-set cause when this dispatch produced no output. */
+  cause?: DispatchEmptyCause;
+  /** Named reason for a no-child-started cause. */
+  causeReason?: DispatchNoChildReason;
+  /** Bounded diagnostic detail for the cause, not a process status. */
+  causeDetail?: string;
+  /** Real signal reported by Node, when the child was signalled. */
+  signalCode?: NodeJS.Signals | string;
+  /** Alias accepted when a result is rebuilt from a process record. */
+  signal?: string;
+  /** The first empty cause when a retry/fallback dispatch also starts no child. */
+  previousCause?: DispatchEmptyCause;
   usage?: DispatchUsage;
   /** Model id as reported by Pi (e.g. "zai-glm-4.7", "claude-sonnet-4"). */
   model?: string;
@@ -443,3 +464,8 @@ export type {
   AdversarialVerdictStatus,
   DispatchFailureCause,
 } from "./dispatch-classification.ts";
+export type {
+  DispatchEmptyCause,
+  DispatchNoChildReason,
+  DispatchTerminal,
+} from "./dispatch-empty-cause.ts";

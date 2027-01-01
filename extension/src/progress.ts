@@ -12,6 +12,7 @@
  * updating roughly once per child turn.
  */
 
+import type { DispatchEmptyCause } from "./dispatch-empty-cause.ts";
 import type { PiContentBlock, PiUsage } from "./pi-event-shapes.ts";
 import { addUsage } from "./pi-usage.ts";
 import type { DispatchUsage } from "./types.ts";
@@ -69,6 +70,12 @@ export interface RunningState {
   done: boolean;
   /** Set when done — child exited cleanly. */
   ok?: boolean;
+  /** Closed-set cause when the completed child produced no output. */
+  cause?: DispatchEmptyCause;
+  /** Real terminal or diagnostic detail for that cause. */
+  causeDetail?: string;
+  /** The first empty cause when a retry/fallback also produced no output. */
+  previousCause?: DispatchEmptyCause;
 }
 
 export function emptyRunningState(role: string, tag?: string): RunningState {

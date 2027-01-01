@@ -72,15 +72,21 @@ function adversarialRow(result: DispatchResult): DispatchUsageRow {
 }
 
 function lensRow(summary: LensReviewSummary, complete: boolean): DispatchUsageRow {
-  return dispatchUsageRow({
+  // This is an aggregate of lens results, not one child result to classify.
+  return {
     role: "lens-review",
     ok: complete,
-    text: "",
-    toolUses: [],
     ms: summary.lenses.reduce((total, lens) => total + lens.ms, 0),
-    exitCode: 0,
-    usage: summary.usage,
-  });
+    usage: summary.usage ?? {
+      input: 0,
+      output: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+      cost: 0,
+      turns: 0,
+    },
+    ...(!complete ? { aggregate: true as const } : {}),
+  };
 }
 
 function lensFindings(summary: LensReviewSummary): string[] {

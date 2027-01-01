@@ -17,6 +17,7 @@
  * (a prompt too large for the model's window) was nowhere in the output.
  */
 
+import { dispatchCauseText, isRealExitCode } from "./dispatch-empty-cause.ts";
 import {
   CONTEXT_LENGTH_HINT,
   isProviderContextLengthFailure,
@@ -77,6 +78,19 @@ function laneProviderCause(result: DispatchResult | undefined): string | undefin
 function retryClause(attempts: number): string {
   if (attempts <= 1) return "and it was not retried";
   return `and the loop made ${String(attempts)} attempts before giving up`;
+}
+
+/** The retry loop's bounded last-error line, with no invented process status. */
+export function lensAttemptError(
+  attempts: number,
+  maxAttempts: number,
+  result: DispatchResult,
+): string {
+  const cause = dispatchCauseText(result);
+  const status = isRealExitCode(result.exitCode)
+    ? `exit ${String(result.exitCode)}`
+    : "no process status";
+  return `attempt ${attempts}/${maxAttempts}: ${cause ?? status}`;
 }
 
 /**
@@ -190,7 +204,9 @@ export function failedLensRow(input: LensFailureInput): LensRunResult {
             `not reviewed — ended by ${result?.killCause ?? "a bound"} with no verdict; ${String(kept.length)} finding(s) kept`
           : hasEvidence
             ? undefined
-            : (lastError ?? "unknown failure"),
+            : ((result === undefined ? undefined : dispatchCauseText(result)) ??
+              lastError ??
+              "unknown failure"),
     summary: hasEvidence ? summary : undefined,
     usage: result?.usage,
     // #2040 — the calls this child made travel with its findings: a HIGH's

@@ -311,7 +311,7 @@ export function synthesizeResult(i: SynthesizeInput): DispatchResult {
     text: i.text,
     toolUses: [],
     ms: i.ms,
-    exitCode: i.ok ? 0 : 1,
+    exitCode: null,
     usage: i.usage,
     model: i.model,
     transcriptPath: i.transcriptPath,

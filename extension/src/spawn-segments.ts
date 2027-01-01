@@ -70,6 +70,7 @@
  * not finish.
  */
 
+import type { DispatchTerminal } from "./dispatch-empty-cause.ts";
 import type { PiContentBlock, PiJsonEvent, PiMessage } from "./pi-event-shapes.ts";
 import {
   TOOL_RESULT_DETAILS_MAX,
@@ -204,6 +205,8 @@ export function collapseDispatch(
   ms: number,
   exitCode: number | null,
   stderr: string,
+  terminal?: DispatchTerminal,
+  started?: boolean,
 ): DispatchResult {
   const result = collapseEvents(
     segments.finalAgentEnd(),
@@ -212,6 +215,8 @@ export function collapseDispatch(
     ms,
     exitCode,
     stderr,
+    terminal,
+    started,
   );
   if (segments.observed() === 0) return result;
   const { toolUses, toolResults, truncated } = segments.calls();

@@ -4,6 +4,11 @@
  * The reporting step's NEEDING line is a reading of the step log. `lean/handback.ts` owns the comment and
  * the order of causes; this module owns the handback's finding shape and the `ended by an error` reading.
  */
+import {
+  DISPATCH_EMPTY_CAUSE,
+  type DispatchEmptyCause,
+  formatDispatchCause,
+} from "./dispatch-empty-cause.ts";
 import { inert } from "./lean-derive-inert.ts";
 import { directFellCauseSentence, newestDirectFellCause } from "./lean-direct-fell-cause.ts";
 import {
@@ -19,6 +24,56 @@ import type { Step } from "./lean/state.ts";
  * What the head rule answers for one log; the shape `lean/handback-heads.ts` declares. `applies` is true
  * when this handback stands over bytes no gate of this run certified and names what it can ship.
  */
+export interface EmptyDispatchCauseRecord {
+  cause: DispatchEmptyCause;
+  detail?: string;
+  previousCause?: DispatchEmptyCause;
+}
+
+/** Render the current cause and, when a fallback had one, the first cause. */
+export function formatEmptyDispatchCause(record: EmptyDispatchCauseRecord): string {
+  const own = formatDispatchCause(record.cause, record.detail);
+  return record.previousCause === undefined
+    ? own
+    : `${own}; first dispatch: ${formatDispatchCause(record.previousCause)}`;
+}
+
+/** The newest recorded empty dispatch, in the form every handback surface renders. */
+export function newestEmptyDispatchCause(
+  steps: readonly Step[],
+): EmptyDispatchCauseRecord | undefined {
+  for (let i = steps.length - 1; i >= 0; i--) {
+    const rows = steps[i]?.outcome?.dispatches;
+    for (let j = (rows?.length ?? 0) - 1; j >= 0; j--) {
+      const row = rows?.[j];
+      if (row?.cause === undefined) continue;
+      const terminal = row.terminal;
+      const detail =
+        row.cause === DISPATCH_EMPTY_CAUSE.CHILD_EXITED && terminal?.kind === "status"
+          ? `exit ${String(terminal.code)}`
+          : row.cause === DISPATCH_EMPTY_CAUSE.CHILD_SIGNALLED && terminal?.kind === "signal"
+            ? terminal.signal
+            : (row.causeDetail ??
+              (terminal?.kind === "status"
+                ? `exit ${String(terminal.code)}`
+                : terminal?.kind === "signal"
+                  ? terminal.signal
+                  : undefined));
+      return {
+        cause: row.cause,
+        ...(detail === undefined ? {} : { detail }),
+        ...(row.previousCause === undefined ? {} : { previousCause: row.previousCause }),
+      };
+    }
+  }
+  return undefined;
+}
+
+export function emptyDispatchCauseText(steps: readonly Step[]): string | undefined {
+  const found = newestEmptyDispatchCause(steps);
+  return found === undefined ? undefined : formatEmptyDispatchCause(found);
+}
+
 export interface HandbackFindings {
   applies: boolean;
   /** Why nothing is shipped, in the finding's own words, when there is no head to ship. */

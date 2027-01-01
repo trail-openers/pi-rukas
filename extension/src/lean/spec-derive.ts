@@ -25,6 +25,7 @@
  * Every outside call is a field of {@link DeriveDeps}, so a case drives
  * the whole boundary with a stubbed reply and no model is contacted.
  */
+import { dispatchCauseText, isRealExitCode } from "../dispatch-empty-cause.ts";
 import { execp } from "../exec.ts";
 import { inert } from "../lean-derive-inert.ts";
 import { replyPublishProblem } from "../lean-derive-publish.ts";
@@ -147,7 +148,13 @@ export async function deriveSpec(
     );
   if (!result.ok || result.killCause !== undefined || result.errorStop !== undefined)
     throw new SpecDeriveError(
-      `the spec-derive child failed: ${result.killCause ?? result.errorStop?.message ?? result.errorStop?.reason ?? `exit ${String(result.exitCode)}`}`,
+      `the spec-derive child failed: ${
+        result.killCause ??
+        result.errorStop?.message ??
+        result.errorStop?.reason ??
+        dispatchCauseText(result) ??
+        (isRealExitCode(result.exitCode) ? `exit ${String(result.exitCode)}` : "no process status")
+      }`,
       [row],
     );
   const asked = parseDecisionReply(result.text ?? "", input.body);

@@ -14,6 +14,7 @@ import { adversarialSkillPath } from "./adversarial-skill-path.ts";
 import { childHandles, registerChildHandle } from "./async-jobs-registry.ts";
 import { setOrchestratorActiveChild } from "./async-jobs.ts";
 import * as dispatchDeck from "./dispatch-deck.ts";
+import { makeNoChildResult } from "./dispatch-empty-cause.ts";
 import { type SteerSource, steerChild } from "./dispatch-steer.ts";
 import type { PiJsonEvent } from "./pi-event-shapes.ts";
 import type { RunningState } from "./progress.ts";
@@ -158,12 +159,7 @@ export function makeRunPhase(opts: RunPhaseOpts): RunPhase {
         // output, no exit (nothing ran), and the cause the step's budget reader
         // consults. `ok` is false by `failedByKill`'s own rule.
         return {
-          role,
-          ok: false,
-          text: "",
-          toolUses: [],
-          ms: 0,
-          exitCode: null,
+          ...makeNoChildResult(role, "aborted-before-start", "budget already fired", 0),
           killCause: "child-bound",
         };
       }

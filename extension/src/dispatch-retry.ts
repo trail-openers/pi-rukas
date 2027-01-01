@@ -26,6 +26,7 @@
  * of a provider that is willing.
  */
 
+import { classifyDispatchEmptyCause } from "./dispatch-empty-cause.ts";
 import type { DispatchResult } from "./types.ts";
 import {
   classifyFailureCause,
@@ -91,6 +92,7 @@ export async function withProviderBackoff(
   const maxAttempts = opts.maxAttempts ?? 3;
   const sleep = opts.sleep ?? abortableSleep;
   let result = await work(opts.signal);
+  let firstEmptyCause = classifyDispatchEmptyCause(result);
 
   for (let attempt = 1; attempt < maxAttempts; attempt++) {
     if (!transientRetryEnabled()) return result;
@@ -102,7 +104,14 @@ export async function withProviderBackoff(
     opts.onRetry?.({ attempt, waitMs, cause: decision.cause });
     await sleep(waitMs, opts.signal);
     if (opts.signal?.aborted) return result;
-    result = await work(opts.signal);
+    const fallback = await work(opts.signal);
+    const fallbackCause = classifyDispatchEmptyCause(fallback);
+    const previousCause = firstEmptyCause ?? classifyDispatchEmptyCause(result);
+    if (previousCause !== undefined && fallbackCause !== undefined) {
+      fallback.previousCause = previousCause;
+    }
+    firstEmptyCause ??= fallbackCause;
+    result = fallback;
   }
   return result;
 }
