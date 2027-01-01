@@ -61,14 +61,58 @@ function readOnlyBranchOption(arg: string): boolean {
   return arg.startsWith("-") && READ_ONLY_SHORT_OPTIONS.has(arg.slice(1));
 }
 
-function branchWriteInArgv(argv: readonly string[]): boolean {
+// Global options which consume a separate word before git's subcommand.
+const GIT_GLOBAL_VALUE_OPTIONS = new Set([
+  "-C",
+  "-c",
+  "--git-dir",
+  "--work-tree",
+  "--namespace",
+  "--exec-path",
+  "--config-env",
+  "--attr-source",
+]);
+
+interface GitInvocation {
+  command: string;
+  args: readonly string[];
+}
+
+function gitInvocation(argv: readonly string[]): GitInvocation | undefined {
   let at = 0;
   if (path.basename(argv[at] ?? "") === "oo") at += 1;
-  if (path.basename(argv[at] ?? "") !== "git") return false;
+  if (path.basename(argv[at] ?? "") !== "git") return undefined;
   at += 1;
-  while (argv[at] === "-C") at += 2;
-  if (argv[at] !== "branch") return false;
-  const args = argv.slice(at + 1);
+  while (at < argv.length) {
+    const word = argv[at] ?? "";
+    if (GIT_GLOBAL_VALUE_OPTIONS.has(word)) {
+      at += 2;
+      continue;
+    }
+    if (word.startsWith("-")) {
+      at += 1;
+      continue;
+    }
+    return { command: word, args: argv.slice(at + 1) };
+  }
+  return undefined;
+}
+
+function createsBranchOption(arg: string, shortFlags: string): boolean {
+  if (arg === "--orphan") return true;
+  if (!arg.startsWith("-") || arg.startsWith("--")) return false;
+  return [...arg.slice(1)].some((flag) => shortFlags.includes(flag));
+}
+
+function gitWriteInArgv(argv: readonly string[]): boolean {
+  const invocation = gitInvocation(argv);
+  if (invocation === undefined) return false;
+  const { command, args } = invocation;
+  if (command === "checkout" || command === "switch") {
+    const shortFlags = command === "checkout" ? "bB" : "cC";
+    return args.some((arg) => createsBranchOption(arg, shortFlags));
+  }
+  if (command !== "branch") return false;
   if (args.some(mutatingBranchOption)) return true;
   const hasPositional = args.some((arg) => arg !== "" && !arg.startsWith("-"));
   // A positional word is a new branch name unless a read-only listing or
@@ -76,7 +120,7 @@ function branchWriteInArgv(argv: readonly string[]): boolean {
   return hasPositional && !args.some(readOnlyBranchOption);
 }
 
-/** Whether a command creates, deletes, moves or renames a git branch. */
+/** Whether a command changes git refs or HEAD for a read-only ask child. */
 export function askGitBranchWrite(command: string, depth = 0): boolean {
   if (depth > MAX_DEPTH) return command.includes("git");
   for (const words of simpleCommands(command)) {
@@ -85,7 +129,7 @@ export function askGitBranchWrite(command: string, depth = 0): boolean {
       if (askGitBranchWrite(split.join(" "), depth + 1)) return true;
       continue;
     }
-    if (branchWriteInArgv(argv)) return true;
+    if (gitWriteInArgv(argv)) return true;
     const head = path.basename(argv[0] ?? "");
     if (head === "eval") {
       if (argv.length > 1 && askGitBranchWrite(argv.slice(1).join(" "), depth + 1)) return true;

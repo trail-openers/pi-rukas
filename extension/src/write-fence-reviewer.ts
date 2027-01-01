@@ -230,7 +230,7 @@ export function registerReviewerWriteGuard(
     if (typeof command !== "string") return;
     if (askReadOnly && askGitBranchWrite(command)) {
       const reason =
-        "Refused: ask is read-only. git branch may inspect refs but may not create, delete, move or rename them.";
+        "Refused: ask is read-only. git ref updates and branch-creating checkout/switch commands are not allowed.";
       recordRefusal(log, "(reviewer write)", reason, role);
       return { block: true, reason };
     }
