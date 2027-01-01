@@ -74,6 +74,8 @@ export interface ReadyFacts {
 
 /** What `ready` needs from the outside world: the seam a case drives the step itself through. */
 export interface ReadyDeps {
+  /** The headless run's cooperative signal, combined with each derivation budget. */
+  signal?: AbortSignal;
   /** The issue body, as the forge answers it. */
   fetchBody: (repoRoot: string, issue: number) => Promise<string>;
   /** The issue's TITLE, read by the deriving child's brief. */
@@ -101,13 +103,14 @@ export interface ReadyDeps {
 }
 
 /** Production wiring: the real forge reads, the real config load, the real child. */
-export function readyDeps(headless: boolean): ReadyDeps {
-  const derive = deriveDeps(headless);
+export function readyDeps(headless: boolean, signal?: AbortSignal): ReadyDeps {
+  const derive = deriveDeps(headless, signal);
   return {
     fetchBody: fetchIssueBody,
     issueTitle: derive.issueTitle,
     loadConfig: (repoRoot, baseSha) => loadWorkConfig(execp, repoRoot, baseSha),
     dispatch: derive.dispatch,
+    ...(derive.signal === undefined ? {} : { signal: derive.signal }),
     ...(derive.arm === undefined ? {} : { arm: derive.arm }),
     mainlineWhy: async (repoRoot) => (await mainlineSha(repoRoot)).why,
     post: postDerivedSpec,
@@ -219,6 +222,7 @@ export async function readyOutcome(
     };
   }
   const derive: DeriveDeps = {
+    ...(d.signal === undefined ? {} : { signal: d.signal }),
     issueTitle: d.issueTitle,
     loadConfig: d.loadConfig,
     dispatch: d.dispatch,

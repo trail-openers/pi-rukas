@@ -17,7 +17,8 @@
  *     makes (`lean/legacy-work-state.ts`) — a run that reached this arm died
  *     before the engine could answer, and the operator's fix is the same;
  *   - a lean record → this module's lean arms: a terminal run answers with its
- *     own code (0 / 10 / 11 through `leanIssueResult`), and a non-terminal one
+ *     own code (0 / 10 / 11 through `leanIssueResult`), a signal stop with
+ *     `stopCode` answers its resumable interrupt code, and a non-terminal one
  *     — the write-ahead a kill leaves — is `crashed` at 30. An unreadable
  *     record (garbage JSON, or a record `assertRunFile` refuses) is the same
  *     answer as a non-terminal one: `loadRun` throwing is evidence a run
@@ -118,6 +119,13 @@ export async function projectIssueFromRecords(
   }
   if (lean === undefined) {
     return { issue, stateFile: leanFile, entry: notStartedResult(issue, leanFile, EXIT.crash) };
+  }
+  if (lean.stopCode !== undefined) {
+    return {
+      issue,
+      stateFile: leanFile,
+      entry: leanIssueResult(lean, lean.stopCode, repoRoot),
+    };
   }
   if (isTerminal(lean.state)) {
     const code = exitCodeFor(lean.state);

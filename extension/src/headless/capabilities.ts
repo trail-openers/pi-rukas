@@ -55,9 +55,9 @@ import { WORK_LEAN_FLAGS } from "./work-lean.ts";
  * flag list — `work` publishes the lean flags. A key added to `verbs` is a
  * shape change, not an addition to one
  * field, so the version moves rather than rides the additive rule below.
- * v4 (#2950): the classic driver is deleted — its verb key and its two signal
- * exit codes leave the published set (exit-code contract v2).
- * v5: merge-audit adds its verb key and the unchecked exit code.
+ * v4 (#2950): the classic driver is deleted — its verb key leaves the published set.
+ * v5: merge-audit adds its verb key and the unchecked exit code. The shared
+ * exit-code contract separately carries the lean signal interrupt (21).
  * Additive, no bump (docs/headless.md versioning rule): `resources` (#1325),
  * `contracts.resultSchema.failureKinds` (#1367), the S6 verbs (#1021),
  * `features.issueSpec`, the `wiki` verb (#2456).

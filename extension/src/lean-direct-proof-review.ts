@@ -40,6 +40,7 @@
  * readers would all list it (`lean-direct-proof-weigh.ts`).
  */
 import { preChildReads } from "./lean-direct-adopt-gate.ts";
+import { combinedSignal } from "./lean-direct-cancel.ts";
 import { type ProofFacts, proofReviewRange } from "./lean-direct-certificate-read.ts";
 import {
   boundClause,
@@ -225,6 +226,7 @@ export async function directProofReview(
             // it under the repeated-message bound (#2943); no other child the step dispatches has it.
             reviewerSeat: true,
             ...arms,
+            signal: combinedSignal(ctx.childSignal, arms.signal),
           },
         );
       } catch (err) {

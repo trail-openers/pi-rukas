@@ -41,6 +41,8 @@ async function drive(
   config: string | undefined,
   body: () => Promise<string>,
   intake = "derive",
+  childSignal?: AbortSignal,
+  onDispatch?: (signal: AbortSignal | undefined) => void,
 ) {
   const { dir, cleanup } = tempGitRepo(tag);
   const base = worktreeCommit(
@@ -55,15 +57,16 @@ async function drive(
     const handlers: LeanHandlers = phase1Handlers(
       dir,
       2511,
-      {},
+      { ...(childSignal === undefined ? {} : { childSignal }) },
       {
         fetchBody: async () => {
           calls.fetches++;
           return body();
         },
         issueTitle: async () => "t",
-        dispatch: async () => {
+        dispatch: async (_spec, arms) => {
           calls.children++;
+          onDispatch?.(arms.opts.signal);
           return NO_BLOCK_REPLY;
         },
         mainlineWhy: async () => undefined,
@@ -82,6 +85,7 @@ async function drive(
           repoRoot: dir,
           issue: 2511,
           handlers,
+          ...(childSignal === undefined ? {} : { childSignal }),
           seed: { version: "t", baseSha: base },
         });
       },
@@ -156,6 +160,26 @@ for (const [tag, body, state, intake] of [
           result.run.steps.length === 2)),
     `issue cause ${tag}: no-spec ${noSpec ? "at exit 11, no child, posted once" : "absent"} (${result.code}, ${JSON.stringify(doc.failure)}, ${JSON.stringify(calls)}, ${result.run.steps.length} steps)`,
   );
+}
+
+// ── The headless signal reaches the derivation child through the real ready wiring.
+{
+  const controller = new AbortController();
+  let seen: AbortSignal | undefined;
+  const driven = await drive(
+    "signal",
+    USABLE,
+    async () => "prose with no block",
+    "derive",
+    controller.signal,
+    (signal) => {
+      seen = signal;
+      controller.abort("signal");
+    },
+  );
+  assert(driven.calls.children === 1, "the derivation child was dispatched once");
+  assert(seen?.aborted === true, "the derivation child receives the run's aborted signal");
+  assert(driven.result.code === 21, "the ready signal stops at the step boundary with 21");
 }
 
 // ── A git that never answered is not "no config": a timed-out read propagates as a crash.

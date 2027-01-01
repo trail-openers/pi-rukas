@@ -241,16 +241,13 @@ function leanCap(
  * ISSUE was refused (an issue-text fault is `causeClass: "issue"` in `work`'s
  * vocabulary, not a change fault).
  *
- * Anything else is a state the verb's own gate has already refused: `wellFormed`
- * (`headless/work-lean.ts`) is the sole production caller's precondition and it
- * admits only a state `EXIT_CODES` names — one of the three above. A fourth arm
- * here would be a status no run can produce, and a status is a field a host
- * switches on: `running` or `interrupted` invented for a shape the caller says
- * cannot arrive would be a confident wrong answer about a bug elsewhere. So the
- * unreachable case fails loudly at the projection instead of quietly reporting a
- * state the run never reached.
+ * A record carrying `stopCode` is the signal-stop arm: it has no terminal
+ * `result`, is resumable, and projects as `interrupted`. Ordinary answers still
+ * admit only the three states in `EXIT_CODES`; the verb's `wellFormed` gate
+ * rejects any other stamped state/code pair before this projection is called.
  */
 function leanStatus(run: LeanRun, code: number): IssueResult["status"] {
+  if (run.stopCode !== undefined) return "interrupted";
   if (run.state === "landed") return "merged";
   if (run.state === "not-ready") return "aborted";
   if (run.state === "handed-back") return "handoff";
@@ -334,7 +331,7 @@ export function leanIssueResult(raw: LeanRun, code: number, repoRoot?: string): 
     durationMs: durationOf(steps),
     steps: stepTimings(steps),
     exitCode: code,
-    resumable: false,
+    resumable: run.stopCode !== undefined,
     driver: "lean",
     usage: resultUsageOf(steps),
     // The same derivation every lean surface uses, so the branch the document

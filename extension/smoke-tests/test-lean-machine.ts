@@ -181,6 +181,11 @@ for (const kind of ["done", "report-failed", "ok"] as const) {
 
 // ── every terminal state has an exit code, and no non-terminal one does ───
 
+assert(
+  JSON.stringify(Object.keys(EXIT_CODES).sort()) ===
+    JSON.stringify(["handed-back", "landed", "not-ready"]),
+  "the machine table has exactly the three terminal keys",
+);
 assert(EXIT_CODES.landed === 0, "landed exits 0");
 assert(EXIT_CODES["handed-back"] === 10, "handed-back exits 10");
 assert(EXIT_CODES["not-ready"] === 11, "not-ready exits 11");

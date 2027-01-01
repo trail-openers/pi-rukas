@@ -9,6 +9,7 @@
 import path from "node:path";
 import { spawnDeveloperContinuationChild } from "../developer-session-continuation.ts";
 import { execp } from "../exec.ts";
+import { combinedSignal } from "../lean-direct-cancel.ts";
 import { prReadBackField } from "../lean-pr-read-back.ts";
 import { spawnSpecialist } from "../spawn.ts";
 import { trace } from "../trace.ts";
@@ -20,7 +21,7 @@ import { mustBeFromHere } from "./own-pr.ts";
 import type { ReviewDeps } from "./review-args.ts";
 
 /** Production dependencies: the real executor, the spawner, the issue and the config reads. */
-export function reviewDeps(headless: boolean): ReviewDeps {
+export function reviewDeps(headless: boolean, signal?: AbortSignal): ReviewDeps {
   return {
     headless,
     readyPr: async (repoRoot, number, listed) => {
@@ -59,7 +60,9 @@ export function reviewDeps(headless: boolean): ReviewDeps {
         // necessity) falls under the repeated-message bound. A worker child of the same step
         // never carries it.
         ...(o.reviewerSeat === undefined ? {} : { reviewerSeat: o.reviewerSeat }),
-        ...(o.signal === undefined ? {} : { signal: o.signal }),
+        ...(combinedSignal(signal, o.signal) === undefined
+          ? {}
+          : { signal: combinedSignal(signal, o.signal) }),
         ...(o.onProgress === undefined ? {} : { onProgress: o.onProgress }),
         ...leanChildOpts(headless),
       }),

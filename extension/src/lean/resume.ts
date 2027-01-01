@@ -11,7 +11,9 @@
  * every state the walk stood in, and the fold needs no exemptions to reproduce it.
  *
  * Two positions the snapshot may legitimately hold: the fold's own (`pos`), and the one before its last step
- * (`before`) — a crash between recording an outcome and applying it. Anything else throws.
+ * (`before`) — a crash between recording an outcome and applying it. A signal stop is the one exception:
+ * its terminal snapshot is not a verdict, so the fold's position is derived and the marker is cleared.
+ * Anything else throws.
  */
 import { isReportRoute, routedThrowEntry } from "../lean-report-route.ts";
 import { hasTransition, next } from "./machine.ts";
@@ -36,8 +38,14 @@ import {
  */
 export function verifiedPosition(file: string, run: LeanRun): Position {
   const { pos, before, decided } = foldLog(run, file);
-  // A snapshot may lag the log by exactly one step and no more.
-  if (!samePosition(run, pos) && !(decided && samePosition(run, before)))
+  // A signal stop deliberately keeps a terminal snapshot without a result. Its
+  // trailing step is still the authority, so a resume derives the position and
+  // clears the stop marker instead of treating the snapshot as a verdict.
+  if (
+    run.stopCode === undefined &&
+    !samePosition(run, pos) &&
+    !(decided && samePosition(run, before))
+  )
     throw new LeanStateError(
       `${file}: snapshot disagrees with the step log (snapshot ${run.state} ${JSON.stringify(
         run.counters,

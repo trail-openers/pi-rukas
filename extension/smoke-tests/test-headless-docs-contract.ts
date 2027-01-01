@@ -10,10 +10,9 @@
  *
  * Five things are held:
  *
- *   1. the lean verb's published exit-code SET — {0, 10, 11, 30, 40} — whose
+ *   1. the lean verb's published exit-code SET — {0, 10, 11, 21, 30, 40} — whose
  *      members come from the same `EXIT` object `--capabilities` publishes;
- *   2. that exit 20 and 21 are reachable ONLY through the bridge (its code names
- *      are `EXIT`'s, and the exclusive-to sentence names the bridge's own key);
+ *   2. that the lean signal interrupt is 21, while 20 remains outside the lean set;
  *   3. the crash projection reads whichever record the issue's engine wrote
  *      (#2836): a lean record that never terminalized, or that cannot be read,
  *      answers `crashed`/30, and only an issue with NO record of either engine
@@ -70,6 +69,7 @@ const LEAN_EXIT_SET = `{${[
   EXIT.merged,
   EXIT.handoff,
   EXIT.clarification,
+  EXIT.interrupted,
   EXIT.crash,
   EXIT.refused,
 ].join(", ")}}`;
@@ -82,26 +82,20 @@ has(
   "docs/headless.md states the lean verb's published exit-code set, built from EXIT",
 );
 assert(
-  LEAN_EXIT_SET === "{0, 10, 11, 30, 40}",
+  LEAN_EXIT_SET === "{0, 10, 11, 21, 30, 40}",
   `the set derived from EXIT is the one decision (i) names (${LEAN_EXIT_SET})`,
 );
 
-// ── 2. 20 and 21 left the published set with the classic driver (#2950), and
-// the document carries neither code nor the verb that produced them. Both
-// directions are pinned: the contract publishes neither code, and the docs
-// carry no row that does.
+// ── 2. The shared table names both signal codes, while the lean set publishes
+// only the interrupt (21), never the abort code (20).
+assert(EXIT.aborted === 20 && EXIT.interrupted === 21, "EXIT publishes abort 20 and interrupt 21");
 assert(
-  !("aborted" in EXIT) && !("interrupted" in EXIT),
-  "EXIT publishes neither aborted nor interrupted",
+  !LEAN_EXIT_SET.includes("20") && LEAN_EXIT_SET.includes("21"),
+  "the lean verb publishes interrupt 21 and no abort 20",
 );
 assert(
-  !LEAN_EXIT_SET.includes("20") && !LEAN_EXIT_SET.includes("21"),
-  "the lean verb's published set holds neither signal code",
-);
-assert(!headless.includes("| 20 | `aborted`"), "the exit-code table carries no aborted row");
-assert(
-  !headless.includes("| 21 | `interrupted`"),
-  "the exit-code table carries no interrupted row",
+  headless.includes("| 21 | `interrupted`"),
+  "the exit-code table carries the interrupted row",
 );
 
 // ── 3. The lean crash projection reads the lean record (#2836). Both halves are

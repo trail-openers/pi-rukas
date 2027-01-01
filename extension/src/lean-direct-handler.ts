@@ -22,7 +22,7 @@
  * (`lean-direct-step.ts`).
  */
 import { execp } from "./exec.ts";
-import { DIRECT_FELL_KILLED, directKilled } from "./lean-direct-cancel.ts";
+import { DIRECT_FELL_KILLED, combinedSignal, directKilled } from "./lean-direct-cancel.ts";
 import { ciFailure } from "./lean-direct-ci-failure.ts";
 import { buildDirectVerify } from "./lean-direct-fields.ts";
 import { directGateReserveMs } from "./lean-direct-gate-wall.ts";
@@ -261,7 +261,7 @@ export function directDeps(headless: boolean, repoRoot: string, ctx: HandlerCtx)
         // deadline-derived bound from killing a full grace late — the same arms `build` forwards.
         childBoundMs: o.childBoundMs,
         childBoundGraceMs: o.childBoundGraceMs,
-        signal: o.signal,
+        signal: combinedSignal(ctx.signal, o.signal),
         onProgress: o.onProgress,
         budgetTurns: o.budgetTurns,
         ...(o.stall === undefined ? {} : { stall: o.stall }),

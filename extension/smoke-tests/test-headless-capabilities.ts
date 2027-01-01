@@ -83,14 +83,11 @@ assert(caps.contracts.exitCodes.values.merged === 0, "merged → 0");
 assert(caps.contracts.exitCodes.values.handoff === 10, "handoff → 10");
 assert(caps.contracts.exitCodes.values.unchecked === 20, "unchecked → 20");
 assert(caps.contracts.exitCodes.values.clarification === 11, "clarification → 11");
-// The classic driver's signal meanings (20 aborted, 21 interrupted) left the
-// published set; 20 is now merge-audit's unchecked code and 21 remains absent.
-assert(
-  !("aborted" in caps.contracts.exitCodes.values) &&
-    !("interrupted" in caps.contracts.exitCodes.values),
-  "aborted and interrupted are absent from the published exit-code set",
-);
-assert(caps.contracts.exitCodes.version === 3, "exit-code contract version is 3");
+// The shared table keeps the abort name beside merge-audit's unchecked code
+// and publishes the lean signal interrupt alongside it.
+assert(caps.contracts.exitCodes.values.aborted === 20, "aborted → 20");
+assert(caps.contracts.exitCodes.values.interrupted === 21, "interrupted → 21");
+assert(caps.contracts.exitCodes.version === 4, "exit-code contract version is 4");
 assert(caps.contracts.exitCodes.values.crash === 30, "crash → 30");
 assert(caps.contracts.exitCodes.values.refused === 40, "refused → 40");
 

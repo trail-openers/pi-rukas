@@ -36,6 +36,10 @@ export type SeedFields = Partial<
 
 export type LeanRunOpts = {
   headless?: boolean;
+  /** The agent tool's job kill, forwarded to the engine's existing boundary stop. */
+  signal?: AbortSignal;
+  /** The headless verb's cooperative signal, forwarded separately from the job kill. */
+  childSignal?: AbortSignal;
   /**
    * `--base <branch>`: the run stacks on this branch instead of the default one. It seeds from the
    * FETCHED `origin/<branch>` only — a local branch of the same name is refused as the stale-base

@@ -35,6 +35,7 @@
 import { runWorkLean } from "../lean/command.ts";
 import { withResultGuarantee } from "./ensure-result.ts";
 import type { ResultGuaranteeOpts, RunOutcome } from "./ensure-result.ts";
+import type { LeanSignalTarget } from "./lean-signals.ts";
 import { SUPERVISED_ENV, type SuperviseOptions, superviseWork } from "./supervise.ts";
 import type { VerbContext, VerbOutcome } from "./verb.ts";
 import { defaultContinuePr } from "./work-lean-continue-pr.ts";
@@ -97,6 +98,8 @@ interface LeanRunOptions {
    * real `runWorkLean`.
    */
   run?: RunLean;
+  /** Injected signal target for the headless verb's cooperative abort. */
+  signalTarget?: LeanSignalTarget;
 }
 
 /**
@@ -180,9 +183,14 @@ export async function leanRun(opts: LeanRunOptions): Promise<number> {
     // stream and writes nothing over them.
     work: async () =>
       outcomeToRun(
-        await runWorkLeanVerb(opts.argv, opts.ctx, opts.run ?? runWorkLean, defaultContinuePr, {
-          allowEntryFlags: false,
-        }),
+        await runWorkLeanVerb(
+          opts.argv,
+          opts.ctx,
+          opts.run ?? runWorkLean,
+          defaultContinuePr,
+          { allowEntryFlags: false },
+          opts.signalTarget,
+        ),
       ),
   });
 }

@@ -7,7 +7,7 @@
  *   - `SUBCOMMANDS` registers `work` and `work-lean` (the SAME entry, the SAME
  *     flags) and no classic verb: the classic driver is deleted;
  *   - `--capabilities` publishes the lean flag list for `work` and `work-lean`,
- *     no classic verb key, and the exit-code contract no longer publishes 20/21;
+ *     no classic verb key, and lean publishes its signal interrupt (21);
  *   - the headless verb and the `/work` slash command both reach the lean engine
  *     entry (`runWorkLean`), and no classic slash command is registered.
  *
@@ -87,9 +87,9 @@ assert(
   "capabilities.ts carries no classic verb key or constant (migration note: CHANGELOG and docs)",
 );
 
-// ── The published exit-code set no longer carries the classic signal codes.
+// ── The published exit-code set includes the lean signal interrupt.
 // `EXIT_CODES` (lean/machine.ts) is the engine's own table: its three terminal
-// codes plus this verb's two refusals and its crash are the whole published set.
+// codes plus this verb's signal, refusal and crash are the whole published set.
 {
   const published = Object.values(EXIT_CODES);
   assert(
@@ -101,12 +101,12 @@ assert(
     "the verb adds 40 (refusal) and 30 (crash) to the engine's three",
   );
   assert(
-    !("aborted" in EXIT) && !("interrupted" in EXIT),
-    "the contract publishes no aborted/interrupted code (20/21 left with the classic driver)",
+    EXIT.aborted === 20 && EXIT.interrupted === 21,
+    "the shared contract publishes abort 20 and interrupt 21",
   );
   assert(
-    !Object.values(EXIT).includes(21 as never) && EXIT.unchecked === 20,
-    "21 stays unpublished; 20 is merge-audit's unchecked code",
+    Object.values(EXIT).includes(21 as never) && EXIT.unchecked === 20,
+    "21 is published for lean signals; 20 remains merge-audit's unchecked code",
   );
 }
 

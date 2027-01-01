@@ -5,7 +5,8 @@
  *
  *   0  merged (or completed with nothing to merge)
  *  10  handoff for any cap other than the clarification caps, or awaiting-human-merge
- *  20  merge-audit could not establish one or more facts or report
+ *  20  merge-audit could not establish one or more facts or report, or an abort
+ *  21  interrupted by a signal
  *  11  handoff whose cap is intent-park or explore-needs-clarification
  *  12  `plan` turns only (#1471): a drafted plan waits for a confirm
  *  30  the driver threw, or interrupted by the runner's own --timeout
@@ -21,13 +22,16 @@ import type { WorkEvent, WorkState } from "../workflow-state.ts";
 
 /** Version of the exit-code contract. Bump on any change to the code values or their meanings.
  * v3: 20 (`unchecked`) joins the published set for merge-audit.
+ * v4: signal abort/interrupt names join the shared table for the lean verbs.
  */
-export const EXIT_CODE_VERSION = 3 as const;
+export const EXIT_CODE_VERSION = 4 as const;
 
 export const EXIT = {
   merged: 0,
   handoff: 10,
   unchecked: 20,
+  aborted: 20,
+  interrupted: 21,
   clarification: 11,
   crash: 30,
   refused: 40,

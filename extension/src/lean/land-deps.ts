@@ -79,7 +79,7 @@ export interface LandDeps {
 }
 
 /** Production wiring: the real evidence gatherer and the real adapter. */
-export function landDeps(headless = false): LandDeps {
+export function landDeps(headless = false, signal?: AbortSignal): LandDeps {
   const adapter = async (repoRoot: string) => forgeFor(repoRoot);
   return {
     // The forge this seam already resolves for every other operation, named on the evidence read rather than
@@ -116,7 +116,12 @@ export function landDeps(headless = false): LandDeps {
       await reusedDraftState(f, pr, true);
     },
     loadConfig: landConfig,
-    judge: (repoRoot) => judgePolicy(repoRoot, { processGroup: true, ...leanChildOpts(headless) }),
+    judge: (repoRoot) =>
+      judgePolicy(repoRoot, {
+        processGroup: true,
+        ...leanChildOpts(headless),
+        ...(signal === undefined ? {} : { signal }),
+      }),
     changedPaths: (root, branch, head) => mergeDeclaredGateFileChanges(execp, root, branch, head),
     // The shared gate on this process's executor: reads the allowlist at the run's base sha, so a run cannot
     // land its own PR by widening the file it is judged by.

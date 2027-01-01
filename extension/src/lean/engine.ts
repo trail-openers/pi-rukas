@@ -13,6 +13,7 @@ import { isFullCommitSha } from "../commit-sha.ts";
 import { EXIT } from "../headless/exit-code.ts";
 import { lowerCallerMerge } from "../lean-caller-merge.ts";
 import { startedCaller } from "../lean-caller-verify-args.ts";
+import { combinedSignal } from "../lean-direct-cancel.ts";
 import { reportErroredReview } from "../lean-errored-review-report.ts";
 import { handlerErrorReason } from "../lean-handler-error-reason.ts";
 import { runWithSessionRepoRoot } from "../session-repo-root.ts";
@@ -28,6 +29,7 @@ import { apply, buildRun, installEndRun, newRunSeedProblem } from "./engine-appl
 import { engineFacts } from "./engine-facts.ts";
 import { killCause, settleHandler } from "./engine-kill.ts";
 import { type HandbackHandler, stopAtBoundary } from "./engine-report.ts";
+import { clearStopCode, endRun, ended, stopForSignal, withOutcome } from "./engine-stamp.ts";
 import { errorOutcome } from "./error-outcome.ts";
 import { refuseLegacyWorkState } from "./legacy-work-state.ts";
 import { acquireLock } from "./lock.ts";
@@ -65,8 +67,10 @@ export interface HandlerCtx {
   stepKey: string;
   /** The injected clock. The only way a handler sees time. */
   now: () => number;
-  /** The caller's kill signal, so a handler can stop starting work after the engine cuts it off. */
+  /** The caller's kill and headless signal combined, so a handler can stop starting work. */
   signal?: AbortSignal;
+  /** The headless signal alone, for seams that must not inherit the job kill. */
+  childSignal?: AbortSignal;
   /**
    * Save fields the step owns onto its own write-ahead entry before it decides, so a crash
    * mid-step leaves them for the re-run; the decided outcome carries them too. Throws on a
@@ -108,6 +112,11 @@ export interface RunLeanOpts {
    */
   signal?: AbortSignal;
   /**
+   * The headless lean verb's signal. It aborts children cooperatively and stops at a step
+   * boundary without stamping a terminal result; unlike `signal`, it never cuts a handler.
+   */
+  childSignal?: AbortSignal;
+  /**
    * The grace a running step gets once the kill has arrived, before it is cut. Injectable for
    * the reason `now` is: production reads `KILL_ESCALATION_GRACE_MS` and a case has to watch it
    * fire without waiting half a minute for it.
@@ -119,7 +128,7 @@ export interface RunLeanOpts {
 
 export interface RunLeanResult {
   run: LeanRun;
-  /** 0 landed, 10 handed-back, 11 not-ready. */
+  /** 0 landed, 10 handed-back, 11 not-ready, or a derived signal/crash code. */
   code: number;
   state: LeanState;
 }
@@ -170,31 +179,9 @@ function reportWriters(drive: Drive, opts: RunLeanOpts, now: () => number): Repo
   };
 }
 
-/** Stamp the terminal result and persist — the only place `result` is written. */
-function endRun(drive: Drive, run: LeanRun, state: LeanState, reason: string): LeanRun {
-  const done: LeanRun = { ...run, state, result: { code: exitCodeFor(state), reason } };
-  drive.save(done);
-  return done;
-}
 // `apply` ends a run through THIS stamp — one writer of the terminal record, whichever module
 // reaches it. Installed at load; the seam throws loudly if a build ever forgets it.
 installEndRun(endRun);
-
-/** `endRun` in the shape `runLean` returns, for a gate that stops a resumed run. */
-function ended(drive: Drive, run: LeanRun, state: LeanState, reason: string): RunLeanResult {
-  const done = endRun(drive, run, state, reason);
-  return { run: done, code: done.result?.code ?? exitCodeFor(state), state };
-}
-
-/** Attach an outcome to one step, leaving the others alone. */
-function withOutcome(run: LeanRun, key: string, outcome: Outcome, endedAt: number): LeanRun {
-  return {
-    ...run,
-    steps: run.steps.map((s) =>
-      s.key === key ? { key, state: s.state, startedAt: s.startedAt, endedAt, outcome } : s,
-    ),
-  };
-}
 
 /**
  * Copy `ready`'s two run-level fields off its verdict onto the run — field by
@@ -247,6 +234,8 @@ async function settle(
     };
     drive.save(current);
   };
+  const signalled = (): boolean => opts.childSignal?.aborted === true;
+  if (signalled()) return stopForSignal(drive, current);
   try {
     const settled = await settleHandler(
       state,
@@ -259,12 +248,14 @@ async function settle(
         steps: run.steps,
         stepKey: key,
         now,
-        signal: opts.signal,
+        signal: combinedSignal(opts.signal, opts.childSignal),
+        childSignal: opts.childSignal,
         noteProgress,
       },
       opts.signal,
       opts.stepKillGraceMs,
     );
+    if (signalled()) return stopForSignal(drive, current);
     if (settled === "cut") {
       // The step never answered. Save the log as it stands — the open entry is what makes a
       // resume re-run this one step and nothing else — and stop the run the way the boundary
@@ -282,8 +273,10 @@ async function settle(
     }
     outcome = settled;
   } catch (err) {
+    if (signalled()) return stopForSignal(drive, current);
     outcome = errorOutcome(state, err);
   }
+  if (signalled()) return stopForSignal(drive, current);
   // What the step saved before it decided rides its outcome on every arm, a throw included.
   const progress = current.steps.find((s) => s.key === key)?.progress;
   const logged = withOutcome(current, key, { ...progress, ...outcome }, now());
@@ -368,6 +361,10 @@ async function runLeanInner(opts: RunLeanOpts): Promise<RunLeanResult> {
       // Drive from the DERIVED position, never the snapshot.
       const position = verifiedPosition(file, loaded);
       run = { ...loaded, state: position.state, counters: position.counters };
+      if (run.stopCode !== undefined) {
+        run = clearStopCode(run);
+        drive.save(run);
+      }
       const derivedState = position.state;
       if (run.result !== undefined) {
         // A second `/work-lean` on a finished issue. The verbatim return is only for a record
@@ -402,7 +399,11 @@ async function driveLoop(
   // The loop's current position, not the parameter: biome's noParameterAssign forbids reassigning.
   let run = initial;
 
-  while (run.result === undefined) {
+  while (run.result === undefined && run.stopCode === undefined) {
+    if (opts.childSignal?.aborted === true) {
+      run = stopForSignal(drive, run);
+      break;
+    }
     if (++iterations > maxSteps) {
       run = endRun(drive, run, "handed-back", `step cap ${maxSteps} reached at ${run.state}`);
       break;
@@ -466,7 +467,11 @@ async function driveLoop(
     run = await startStep(drive, opts, run, state, now);
   }
 
-  return { run, code: run.result?.code ?? exitCodeFor(run.state), state: run.state };
+  return {
+    run,
+    code: run.result?.code ?? run.stopCode ?? exitCodeFor(run.state),
+    state: run.state,
+  };
 }
 
 /** Write one step ahead and run it: the half of the loop's body that touches the record. */

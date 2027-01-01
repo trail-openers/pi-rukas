@@ -15,11 +15,12 @@
  *     `steps` through `next()`. They are cached for reads, not trusted as
  *     truth: `steps` is the record.
  *
- * A step WITHOUT an `outcome` is a crash mid-step, and is what makes a resume
- * safe to reason about: the engine re-runs exactly that step and no other (see
- * {@link newestDecided}).
+ * A step WITHOUT an `outcome` is a crash or signal stop mid-step, and is what
+ * makes a resume safe to reason about: the engine re-runs exactly that step
+ * and no other (see {@link newestDecided}).
  */
 import { isFullCommitSha } from "../commit-sha.ts";
+import { EXIT } from "../headless/exit-code.ts";
 import { type CallerMerge, callerMergeField } from "../lean-caller-merge.ts";
 import { callerVerifyField } from "../lean-caller-verify-args.ts";
 import type { CallerVerify } from "../lean-caller-verify.ts";
@@ -148,6 +149,8 @@ export interface LeanRun {
   steps: Step[];
   /** Set once the run is over: the exit code and the reason it ended there. */
   result?: { code: number; reason: string };
+  /** A signal stop has no terminal result; this is its published exit code. */
+  stopCode?: number;
   /** The caller's whole-cycle deadline, in epoch ms. `readCycleDeadline`/`resolveCycleDeadline`
    *  accept only an epoch at least `EPOCH_MS_FLOOR`, so a smaller persisted value is read
    *  as NO arm: the run keeps working and the caller's own kill ends it — a loud, bounded
@@ -250,6 +253,10 @@ export function assertRunFile(obj: unknown, file: string): LeanRun {
     bad("issue must be a positive integer");
   if (typeof r.version !== "string") bad("version must be a string");
   if (typeof r.state !== "string") bad("state must be a string");
+  if (r.stopCode !== undefined) {
+    if (r.stopCode !== EXIT.interrupted) bad("stopCode must be the signal interrupt 21");
+    if (r.result !== undefined) bad("stopCode and result cannot both be present");
+  }
   // baseSha and branch are required to be STRINGS; branch may be empty (a
   // phase-1 run is created before a branch is cut) and so may baseSha (a seed
   // whose probe failed, which `ready` then refuses with a reason).
@@ -271,6 +278,8 @@ export function assertRunFile(obj: unknown, file: string): LeanRun {
   if (RETIRED_REVIEW_STATES.includes(r.state as LeanState)) bad(retiredReviewMessage(r.issue));
   if (!isTerminal(r.state as LeanState) && !NON_TERMINAL.includes(r.state as LeanState))
     bad(`unknown state ${JSON.stringify(r.state)}`);
+  if (r.stopCode !== undefined && !isTerminal(r.state as LeanState))
+    bad("stopCode requires a terminal snapshot");
   if (typeof r.counters !== "object" || r.counters === null || Array.isArray(r.counters))
     bad("counters must be an object");
   const c = r.counters as Record<string, unknown>;
@@ -369,6 +378,7 @@ export function assertRunFile(obj: unknown, file: string): LeanRun {
     },
     steps,
     ...(r.result !== undefined ? { result: assertResult(r.result, bad) } : {}),
+    ...(r.stopCode === undefined ? {} : { stopCode: r.stopCode as number }),
     ...(r.deadlineMs === undefined ? {} : { deadlineMs: assertDeadline(r.deadlineMs) }),
     ...(r.derivedSpec === undefined ? {} : { derivedSpec: assertDerivedSpec(r.derivedSpec) }),
     ...callerMergeField(r.callerMerge, bad),

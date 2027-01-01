@@ -30,6 +30,8 @@
  *   0   `landed`
  *  10   `handed-back`
  *  11   `not-ready`
+ *  21   SIGTERM, SIGINT or SIGHUP stopped the run at a step boundary; no terminal
+ *       result is stamped and a rerun resumes from the step log
  *  30   the run threw for any reason other than a held lock, with `error.code:
  *       "crash"`
  *  40   bad arguments, an old `.pi/work-state` file for the issue, or a live run
@@ -61,13 +63,13 @@ import { LeanAdoptRefusal } from "../lean/adopt.ts";
 import type { RunLeanResult } from "../lean/engine.ts";
 import { refuseLegacyWorkState } from "../lean/legacy-work-state.ts";
 import { LeanLockError, acquireLock } from "../lean/lock.ts";
-import { EXIT_CODES, exitCodeFor } from "../lean/machine.ts";
 import { LeanRestartRefusal } from "../lean/restart.ts";
 import { newestDecided } from "../lean/state.ts";
 import { oneLine } from "../lean/text-fence.ts";
 import { traceWarn } from "../trace.ts";
 import { ensureGitExclude } from "../work-driver-git-exclude.ts";
 import { EXIT } from "./exit-code.ts";
+import { type LeanSignalTarget, armLeanSignals } from "./lean-signals.ts";
 import { type VerbContext, type VerbOutcome, emitVerbDoc } from "./verb.ts";
 import { leanAnswerDocument } from "./work-answer.ts";
 import {
@@ -75,6 +77,7 @@ import {
   defaultContinuePr,
   runContinuePrVerb,
 } from "./work-lean-continue-pr.ts";
+import { wellFormed } from "./work-lean-outcome.ts";
 import { type LeanVerbPlan, type LeanVerbPolicy, planLeanVerb } from "./work-lean-plan.ts";
 import { leanResultDocument } from "./work-lean-result.ts";
 /**
@@ -127,6 +130,8 @@ export type RunLean = (
   opts?: {
     headless?: boolean;
     timeoutMs?: number;
+    signal?: AbortSignal;
+    childSignal?: AbortSignal;
     callerMerge?: CallerMerge;
     unprepared?: Unprepared;
     callerVerify?: CallerVerify;
@@ -184,47 +189,13 @@ export function leanFailureDocument(
   };
 }
 
-/**
- * Does this object have the shape `RunLeanResult` says it has? The engine's
- * return value is the host's document, so a field that is missing or of the
- * wrong type is reported as a crash rather than thrown at the caller.
- *
- * `summary` and `code` are checked here rather than where they are printed:
- * both are typed non-optional and both are values this verb puts in front of a
- * host, so a `null` from a JSON round-trip is a malformed outcome, judged once
- * and before anything reads it.
- *
- * The code is judged against `EXIT_CODES` and `exitCodeFor` rather than being
- * range-checked: those two ARE the state→code contract, and this verb restates
- * the run's answer instead of keeping its own copy of it. `{code: 99, state:
- * "landed"}` is a malformed outcome, not a document that tells the host to
- * exit 99 for work that landed.
- */
-function wellFormed(outcome: unknown): outcome is LeanRunOutcome {
-  const o = outcome as LeanRunOutcome | undefined;
-  const result = o?.result;
-  if (
-    typeof o?.summary !== "string" ||
-    typeof result !== "object" ||
-    result === null ||
-    result.run === undefined ||
-    !Array.isArray(result.run?.steps) ||
-    typeof result.code !== "number" ||
-    typeof result.state !== "string" ||
-    !Object.hasOwn(EXIT_CODES, result.state)
-  )
-    return false;
-  // `exitCodeFor` throws on a non-terminal state, which the `hasOwn` test above
-  // already refused, so this only ever compares two numbers.
-  return result.code === exitCodeFor(result.state);
-}
-
 export async function runWorkLeanVerb(
   argv: readonly string[],
   ctx: VerbContext,
   run: RunLean = runWorkLean,
   adopt: ContinuePrFn = defaultContinuePr,
   policy?: LeanVerbPolicy,
+  signalTarget?: LeanSignalTarget,
 ): Promise<VerbOutcome> {
   const plan = planLeanVerb(argv, policy);
   // The refusal's bytes go out through the context's print channel — the one
@@ -263,7 +234,7 @@ export async function runWorkLeanVerb(
       release();
     }
   }
-  return emitVerbDoc(ctx, await runLeanPlan(plan, ctx, run));
+  return emitVerbDoc(ctx, await runLeanPlan(plan, ctx, run, signalTarget));
 }
 
 /**
@@ -288,6 +259,7 @@ async function runLeanPlan(
   plan: LeanVerbPlan,
   ctx: VerbContext,
   run: RunLean,
+  signalTarget?: LeanSignalTarget,
 ): Promise<VerbOutcome> {
   const issue = plan.issue as number;
   const timeoutMs = plan.timeoutMs;
@@ -386,20 +358,27 @@ async function runLeanPlan(
     // The run's record must not show in the `git status` of a repository that ignores nothing of lean's.
     if (unprepared.value !== undefined || commands.value !== undefined)
       await ensureGitExclude(ctx.repoRoot, [".pi/lean-state/"]);
-    const raw = await asLeanRun(() =>
-      run(ctx.repoRoot, issue, {
-        headless: true,
-        timeoutMs,
-        ...(merge.value === undefined ? {} : { callerMerge: merge.value }),
-        ...(unprepared.value === undefined ? {} : { unprepared: unprepared.value }),
-        ...(commands.value === undefined ? {} : { callerVerify: commands.value }),
-        ...(plan.restart === true ? { restart: true } : {}),
-        // #2929 — the caller's rev travels verbatim to the entry check, which resolves it and
-        // refuses the adoption (40) BEFORE the record exists; the run only ever sees the oid.
-        ...(plan.adopt === undefined ? {} : { adopt: plan.adopt }),
-        ...(plan.base === undefined ? {} : { base: plan.base }),
-      }),
-    );
+    const signals = armLeanSignals(signalTarget);
+    let raw: LeanRunOutcome;
+    try {
+      raw = await asLeanRun(() =>
+        run(ctx.repoRoot, issue, {
+          headless: true,
+          timeoutMs,
+          childSignal: signals.signal,
+          ...(merge.value === undefined ? {} : { callerMerge: merge.value }),
+          ...(unprepared.value === undefined ? {} : { unprepared: unprepared.value }),
+          ...(commands.value === undefined ? {} : { callerVerify: commands.value }),
+          ...(plan.restart === true ? { restart: true } : {}),
+          // #2929 — the caller's rev travels verbatim to the entry check, which resolves it and
+          // refuses the adoption (40) BEFORE the record exists; the run only ever sees the oid.
+          ...(plan.adopt === undefined ? {} : { adopt: plan.adopt }),
+          ...(plan.base === undefined ? {} : { base: plan.base }),
+        }),
+      );
+    } finally {
+      signals.disarm();
+    }
     if (!wellFormed(raw)) throw new Error("the run returned a malformed outcome");
     const kept = raw.result.run.callerMerge;
     // `never` is kept by every run that takes a step, so only a finished one can answer with another word.

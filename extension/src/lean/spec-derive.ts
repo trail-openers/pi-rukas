@@ -34,6 +34,7 @@ import {
   parseDecisionReply,
   parseDerivedBlock,
 } from "../lean-derive-reply.ts";
+import { combinedSignal } from "../lean-direct-cancel.ts";
 import { spawnSpecialist } from "../spawn.ts";
 import { traceWarn } from "../trace.ts";
 import type { DispatchResult, DispatchSpec } from "../types.ts";
@@ -87,6 +88,8 @@ export type DeriveDispatch = (
 
 /** What one derivation needs from the outside world, all of it injectable. */
 export interface DeriveDeps {
+  /** The run signal combined with each derivation's budget signal. */
+  signal?: AbortSignal;
   /** The issue's TITLE — the body comes from the caller's own fetch, never a second one. */
   issueTitle: (repoRoot: string, issue: number) => Promise<string>;
   /** The run's config, for the `derive` budget row. */
@@ -198,7 +201,17 @@ export async function deriveSpecForRun(
     traceDerive(issue, "refused", `issueTitle: ${String((err as Error)?.message ?? err)}`);
   }
   const config = await deps.loadConfig(repoRoot, baseSha);
-  return deriveSpec({ title, body }, deps.dispatch, {
+  const dispatch: DeriveDispatch =
+    deps.signal === undefined
+      ? deps.dispatch
+      : (spec, arms) =>
+          deps.dispatch(spec, {
+            opts: {
+              ...arms.opts,
+              signal: combinedSignal(deps.signal, arms.opts.signal),
+            },
+          });
+  return deriveSpec({ title, body }, dispatch, {
     budget: deriveBudget(config),
     publishProblem: deps.publishProblem ?? ((reply) => replyPublishProblem(repoRoot, reply)),
     ...(deps.arm === undefined ? {} : { arms: deps.arm }),
@@ -227,8 +240,9 @@ export function traceDerive(issue: number, stage: "refused" | "unposted", why: s
 }
 
 /** Production wiring: the real forge read, the real config load, the real child. */
-export function deriveDeps(headless: boolean): DeriveDeps {
+export function deriveDeps(headless: boolean, signal?: AbortSignal): DeriveDeps {
   return {
+    signal,
     issueTitle: async (repoRoot, issue) => {
       const { forgeFor } = await import("./io.ts");
       const forge = await forgeFor(repoRoot);

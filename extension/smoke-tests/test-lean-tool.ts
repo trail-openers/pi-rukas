@@ -11,6 +11,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { clearJobsForTesting, killJob } from "../src/async-jobs.ts";
+import { LEAN_SIGNALS } from "../src/headless/lean-signals.ts";
 import { getStatus, markViewOpen } from "../src/dispatch-deck-live.ts";
 import { type RunLean, registerLeanTool } from "../src/lean-tool.ts";
 import { phase1Handlers } from "../src/lean/command.ts";
@@ -91,7 +92,20 @@ try {
 
   // ── Launch: returns at once, the run still pending, with the session's trust mode.
   const envBefore = process.env.PI_ENSEMBLE_LEAN_SPEC_INTAKE;
-  const launch = await call({ issue: 7, specIntake: "derive", timeoutMinutes: 2 });
+  let leanSignalHandlers = 0;
+  const launch = await (async () => {
+    const originalOn = process.on;
+    process.on = function (signal, listener) {
+      if ((LEAN_SIGNALS as readonly string[]).includes(signal)) leanSignalHandlers++;
+      return originalOn.call(this, signal, listener);
+    } as typeof process.on;
+    try {
+      return await call({ issue: 7, specIntake: "derive", timeoutMinutes: 2 });
+    } finally {
+      process.on = originalOn;
+    }
+  })();
+  check(leanSignalHandlers === 0, "start_lean_driver installs no lean signal handlers");
   const jobId = String(launch.details.jobId);
   check(
     launch.details.started === true && launch.details.async === true,

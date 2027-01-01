@@ -33,11 +33,12 @@ export function ciLandHandlers(
   repoRoot: string,
   issue: number,
   headless = false,
+  signal?: AbortSignal,
 ): Pick<LeanHandlers, "ci" | "land"> {
   void primeMergeSubject(repoRoot, issue).catch(() => undefined);
   return {
     ci: (ctx: HandlerCtx) => ciOutcome(ctx, ciDeps()),
-    land: (ctx: HandlerCtx) => landOutcome(ctx, landDeps(headless)),
+    land: (ctx: HandlerCtx) => landOutcome(ctx, landDeps(headless, signal)),
   };
 }
 

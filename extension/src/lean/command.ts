@@ -66,6 +66,7 @@ export function phase1Handlers(
   deps: Partial<ReadyDeps> = {},
 ): LeanHandlers {
   const headless = opts.headless === true;
+  const runSignal = opts.childSignal;
   // Why the seed could not resolve a base, carried in a closure so the `ready` rule can name it.
   // A resumed run never ran this process's seed, so it has no cause and `readyOutcome` probes.
   const seedWhy = opts.seedWhy;
@@ -74,7 +75,7 @@ export function phase1Handlers(
   // The step's outside calls, resolved once per run: a caller that supplied none gets
   // the production wiring built with THIS run's trust stamp, so a headless run cannot
   // lend its stamp to an interactive one that follows it in the same process.
-  const d: ReadyDeps = { ...readyDeps(headless), ...deps };
+  const d: ReadyDeps = { ...readyDeps(headless, runSignal), ...deps };
   // The rows of `ready`'s drafting child ride on every verdict (a dead child still cost
   // tokens); a `ready` that billed none records no key. See `DISPATCH_STATES`.
   const rowsField = (facts: ReadyFacts): { dispatches?: DispatchUsageRow[] } =>
@@ -162,8 +163,12 @@ export function phase1Handlers(
   handlers.direct = directHandlerEntry(headless, repoRoot);
   // The two post-publish steps, in the same one-line shape as the ones above: the step body is
   // the algorithm and `<step>Deps()` is the production wiring.
-  Object.assign(handlers, ciLandHandlers(repoRoot, issue, headless), publishHandler(headless));
-  handlers.review = (ctx) => certifiedReview(ctx, reviewDeps(headless));
+  Object.assign(
+    handlers,
+    ciLandHandlers(repoRoot, issue, headless, runSignal),
+    publishHandler(headless),
+  );
+  handlers.review = (ctx) => certifiedReview(ctx, reviewDeps(headless, runSignal));
   // The two steps that REPORT how the run ended live in `lean/report-handlers.ts`: the only
   // handlers that read the host channel, claim `posted`, or send text outside the process.
   Object.assign(handlers, reportHandlers(repoRoot, issue));
@@ -253,6 +258,7 @@ export async function runWorkLean(
       ? {}
       : { budgetMs: flagBudgetMs(opts.timeoutMs) as CycleBudgetMs }),
     ...(opts.signal === undefined ? {} : { signal: opts.signal }),
+    ...(opts.childSignal === undefined ? {} : { childSignal: opts.childSignal }),
     // `--restart` rides the same under-the-lock seam: a finished record is superseded, an
     // unfinished one refuses (`restartSupersedes`). It is ORed LAST, so a record the existing
     // stale rules already drop never reaches the restart judgement. `--adopt` excludes `--restart`

@@ -758,19 +758,22 @@ build without the feature writes lean's own
 pre-#1920 document (`state`, `summary`, `steps`, `prUrl`) and has no `prState`:
 refuse the image rather than guess.
 
-**Exit codes** (`EXIT_CODES` in `machine.ts`, plus the two the verb adds):
+**Exit codes** (`EXIT_CODES` in `machine.ts`, plus the verb's derived codes):
 
 | Code | Meaning |
 |---|---|
 | 0 | `landed` |
 | 10 | `handed-back` — a setup refusal at `ready` included (`failure.kind: "setup"`), and an empty `direct` attempt (`failure.kind: "direct-empty"`) |
 | 11 | `not-ready` — the issue's spec was refused, or the issue needs a decision first (`failure.kind: "needs-decision"`) |
+| 21 | SIGTERM, SIGINT or SIGHUP stopped the headless run at the next step boundary; the record has `stopCode: 21` and no terminal `result` |
 | 30 | the run threw, with `error.code: "crash"` |
 | 40 | bad arguments, or a live run already holds this issue's lock (`error.code: "refused"`) |
 
-30 and 40 come from the headless runner's `EXIT` table, not from the machine;
+21, 30 and 40 come from the headless runner's `EXIT` table, not from the machine;
 `0`/`10`/`11` are the machine's and are re-validated against it, so a run that
-reported `{code: 99, state: "landed"}` is a crash rather than a document.
+reported `{code: 99, state: "landed"}` is a crash rather than a document. The
+machine's `EXIT_CODES` table itself remains exactly `landed` 0, `handed-back` 10
+and `not-ready` 11.
 
 **Resume.** The state file *is* the resume. `runLean` loads it, folds the
 append-only step log through the table, and refuses a file whose snapshot the
@@ -779,8 +782,11 @@ and is the only thing re-run — so a crash never double-bills a build or re-pos
 a comment. A run carrying a terminal `result` returns verbatim provided the stamp
 agrees with the log (terminal state, matching code, and a `landed` whose land
 gate actually holds); a stamp the log did not earn is a `LeanStateError`.
-One record does not return: a `not-ready` one whose ticket text changed starts a fresh
-run ([headless.md → Bad tickets for hosts](headless.md#bad-tickets-for-hosts)).
+A signal-killed record instead carries `stopCode: 21`, no `result`, and the
+trailing step without an outcome; a rerun clears that marker, runs the undecided
+step again, and publishes the code it derives. One record does not return: a
+`not-ready` one whose ticket text changed starts a fresh run
+([headless.md → Bad tickets for hosts](headless.md#bad-tickets-for-hosts)).
 
 **Lock.** `<repoRoot>/.pi/lean-state/<issue>.lock`, taken atomically with its
 owner identity (`<host> <pidns> <pid> <starttime>`) written inside it. Only a
