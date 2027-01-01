@@ -70,7 +70,7 @@ import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { simpleCommands } from "./bash-destructive-write.ts";
-import { publishArgv } from "./public-hygiene-command.ts";
+import { publishArgv, publishCommandLinesBySegment } from "./public-hygiene-command.ts";
 import { gitVerbAt, isGitProgramWord, walkGitGlobals } from "./public-hygiene-target.ts";
 import { PUSH_VERB } from "./public-hygiene-verbs.ts";
 
@@ -134,6 +134,33 @@ export function pushGitCwd(toolCwdValue: string, command: string): string {
  */
 export function segmentCwds(toolCwdValue: string, command: string): string[] {
   return segmentCwdEntries(toolCwdValue, command).map((entry) => entry.dir);
+}
+
+/** One stripped command line and the shell directory it starts in. */
+export interface CommandCwdLine {
+  argv: string[];
+  cwd: string;
+}
+
+/**
+ * The command lines in execution order, with `cd` carried forward. Unlike
+ * `segmentCwds`, this keeps the shell directory before a git `-C`, so callers
+ * can apply that global to the command that actually carries it.
+ */
+export function commandCwdLines(toolCwdValue: string, command: string): CommandCwdLine[] {
+  const lines: CommandCwdLine[] = [];
+  let fromCd: string | undefined;
+  for (const group of publishCommandLinesBySegment(command)) {
+    for (const argv of group) {
+      const cwd = fromCd ?? toolCwdValue;
+      lines.push({ argv, cwd });
+      if (argv.length >= 2 && path.basename(argv[0] ?? "") === "cd") {
+        const target = argv[1] ?? "";
+        if (target !== "" && !target.startsWith("-")) fromCd = path.resolve(cwd, target);
+      }
+    }
+  }
+  return lines;
 }
 
 interface SegmentCwdEntry {

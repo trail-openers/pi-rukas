@@ -39,7 +39,9 @@
  * keep out of a transcript.
  */
 
-import { type Target, resolveCommandTarget } from "./public-hygiene-target.ts";
+import { quoteWord } from "./public-hygiene-command.ts";
+import { commandCwdLines } from "./public-hygiene-cwd.ts";
+import { type Target, isRepoTarget, resolveCommandTarget } from "./public-hygiene-target.ts";
 import type { PushScanResult } from "./public-hygiene-types.ts";
 import { VISIBILITY_TIMEOUT_MS } from "./public-hygiene-visibility.ts";
 import { trace } from "./trace.ts";
@@ -96,6 +98,23 @@ export async function boundedScan(
   return underDeadline(ms, () => work());
 }
 
+/** Resolve each stripped line from its own shell directory, not the last push's. */
+async function resolveTargetLines(
+  command: string,
+  toolCwd: string,
+  exec: ExecFn | undefined,
+  opts: { pushVerb?: string; remoteUrl?: (name: string, dir: string) => Promise<string> },
+): Promise<Target> {
+  let last: Target = { reason: "the command names no repository" };
+  for (const { argv, cwd } of commandCwdLines(toolCwd, command)) {
+    if (argv.length === 0) continue;
+    const target = await resolveCommandTarget(argv.map(quoteWord).join(" "), cwd, exec, opts);
+    if (isRepoTarget(target)) return target;
+    last = target;
+  }
+  return last;
+}
+
 /**
  * The repository this surface writes to, or `undefined` when it could not be
  * named within {@link TARGET_RESOLVE_TIMEOUT_MS}. `undefined` is the unknown
@@ -112,7 +131,9 @@ export async function boundedScan(
  * the bound is what this module's reason for existing is: a caller (or a test)
  * that must prove the deadline produces a verdict rather than a hang asks the
  * question with its own number, rather than reaching into `process.env` and
- * hoping the module has not been loaded yet.
+ * hoping the module has not been loaded yet. `toolCwd`, when supplied, makes the
+ * resolver walk chained segments from the tool call's directory rather than from
+ * the already-moved push directory.
  */
 export async function boundedTarget(
   command: string,
@@ -121,10 +142,14 @@ export async function boundedTarget(
   remoteUrl: ((name: string, dir: string) => Promise<string>) | undefined,
   pushVerb: string | undefined,
   ms?: number,
+  toolCwd?: string,
 ): Promise<Target | undefined> {
   const bound = targetBoundFor(ms);
   const resolved = await underDeadline(bound, () =>
-    resolveCommandTarget(command, cwd, exec, { pushVerb, remoteUrl }).catch(() => undefined),
+    (toolCwd === undefined
+      ? resolveCommandTarget(command, cwd, exec, { pushVerb, remoteUrl })
+      : resolveTargetLines(command, toolCwd, exec, { pushVerb, remoteUrl })
+    ).catch(() => undefined),
   );
   if (resolved === undefined) {
     // Traced, and it says the operative fact: the guard could not name the

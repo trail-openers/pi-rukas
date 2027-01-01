@@ -19,11 +19,10 @@
  * the clean tree and passed. So the scan locates the first segment whose git takes
  * the push verb as its verb.
  *
- * The segment is located by its `-C` operand, not by replaying the chain walk:
- * `segmentCwds` carries a `cd` forward, so a replay from a reconstructed start
- * would disagree with `pushGitCwd`'s answer in a `cd`-prefixed chain and send the
- * scan's reads to a tree the push never ran in. A push segment with no `-C` runs
- * where the scan was already pointed, which is the conservative answer.
+ * The segment is located by `commandCwdLines`, which carries `cd` forward and
+ * leaves each segment's `-C` to be applied to that shell directory. A push
+ * segment with no `-C` therefore runs in the same directory the shell reached,
+ * including after a `cd`; a `-C` from another segment never leaks into it.
  *
  * ## What a refusal may say about a directory
  *
@@ -38,6 +37,7 @@
 import path from "node:path";
 import { type DenylistRead, matchDenylist } from "./public-denylist.ts";
 import { publishCommandLines } from "./public-hygiene-command.ts";
+import { commandCwdLines } from "./public-hygiene-cwd.ts";
 import type { PushScanDeps } from "./public-hygiene-push.ts";
 import { commandPushes } from "./public-hygiene-scan.ts";
 import { isGitProgramWord, walkGitGlobals } from "./public-hygiene-target.ts";
@@ -84,7 +84,7 @@ export function ownPushSegment(deps: PushScanDeps): PushSegment {
   const pushVerb = deps.pushVerb ?? "";
   const base = deps.toolCwd ?? deps.cwd;
   let refused = false;
-  for (const argv of publishCommandLines(command)) {
+  for (const { argv, cwd } of commandCwdLines(base, command)) {
     if (!isGitProgramWord(argv[0] ?? "")) continue;
     const walk = walkGitGlobals(argv);
     const isPush = gitPushArgv(argv, pushVerb);
@@ -93,8 +93,8 @@ export function ownPushSegment(deps: PushScanDeps): PushSegment {
     // verb there — the one predicate in {@link gitPushArgv}. A refused global on a
     // stash or status segment does not make that segment a push.
     if (!isPush) continue;
-    if (walk.dir !== undefined && walk.dir !== "") return path.resolve(base, walk.dir);
-    return deps.cwd;
+    if (walk.dir !== undefined && walk.dir !== "") return path.resolve(cwd, walk.dir);
+    return walk.refused ? deps.cwd : cwd;
   }
   return refused ? "refused" : "self";
 }

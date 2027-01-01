@@ -301,10 +301,10 @@ export type InspectOpts = {
    */
   denylist?: DenylistRead;
   /**
-   * The tool call's own directory, threaded to the push scan so a chain of pushes
-   * in two trees is located segment by segment (`PushScanDeps.toolCwd`), and to
-   * the publish-file scan so each segment reads its own relative paths. Defaults
-   * to the `cwd` argument, which is what a caller that resolved no `-C` means.
+   * The tool call's own directory, threaded to target resolution, the push scan
+   * and the publish-file scan so each segment reads its own relative paths and
+   * repository. Defaults to the `cwd` argument, which is what a caller that
+   * resolved no `-C` means.
    */
   toolCwd?: string;
 };
@@ -385,7 +385,8 @@ export async function inspectCommand(
     // so the text IS judged. That is the fail-closed direction the module header
     // states as this guard's standing rule, and it is why timing out costs a
     // checked private repository rather than a leak.
-    target = await boundedTarget(command, cwd, exec, viaRemote, opts.pushVerb);
+    const { pushVerb, toolCwd } = opts;
+    target = await boundedTarget(command, cwd, exec, viaRemote, pushVerb, undefined, toolCwd);
   }
   if (target !== undefined && isRepoTarget(target)) {
     const privateRepo = await isPrivateTarget(target, {

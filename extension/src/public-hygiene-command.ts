@@ -61,4 +61,4 @@ export function publishCommandLinesBySegment(command: string): string[][][] {
 }
 
 /** Shell-quote one word, so the re-split sees it as the same single word. */
-const quoteWord = (w: string): string => `'${w.replace(/'/g, "'\\''")}'`;
+export const quoteWord = (w: string): string => `'${w.replace(/'/g, "'\\''")}'`;
