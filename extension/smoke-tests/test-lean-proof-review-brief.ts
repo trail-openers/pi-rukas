@@ -78,6 +78,18 @@ assert(
 );
 assert(
   brief.includes(
+    "one an agent writes in ordinary work (a pipe, `&&`, `bash -c`, a heredoc) keeps its severity, and one that somebody would have to build to get past the guard (`eval` of a built string, a command name kept in a variable, a shell nobody here uses) is MEDIUM",
+  ),
+  "a guard that misses a spelling built to get past it is MEDIUM, an ordinary one keeps its severity",
+);
+assert(
+  brief.includes(
+    "This is for no other filter: one that reads untrusted input, keeps a credential from leaking or is documented as a security boundary is judged by what gets through.",
+  ),
+  "a filter of untrusted input or of credentials is not meant",
+);
+assert(
+  brief.includes(
     "The claim names what the check protects: the sentence of the problem or criteria it holds the change to, or the behaviour outside the issue's scope it keeps working.",
   ),
   "each finding's claim names what its check protects",
