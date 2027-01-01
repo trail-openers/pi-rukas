@@ -12,17 +12,40 @@
  */
 import type { PlanChildDuration } from "./plan-child-timing.ts";
 import type { OperatorDirectives } from "./plan-directives.ts";
+import { applyOperatorConflicts } from "./plan-draft-conflicts.ts";
+import { applyOperatorDedupe } from "./plan-draft-dedupe.ts";
 import type { AngleFindings } from "./plan-draft.ts";
-import { draftSpec } from "./plan-draft.ts";
+import { draftSpec, itemsByKind, techContextLine } from "./plan-draft.ts";
 import { haltResult } from "./plan-driver-halt.ts";
+import { angleFailureDetail } from "./plan-findings.ts";
 import { type PlanOriginal, originalReservation } from "./plan-original.ts";
-import { PI_SPEC_MAX_CRITERIA, piSpecReservation } from "./plan-pi-spec.ts";
+import {
+  criteriaBullets,
+  criteriaBulletsFromItem,
+  criteriaBulletsFromOtherItem,
+} from "./plan-pi-spec-descriptor.ts";
+import {
+  hasClippableFence,
+  mergeReservationBullets,
+  piSpecReservation,
+} from "./plan-pi-spec-reservation.ts";
+import type { PiSpecDraft } from "./plan-pi-spec.ts";
 import { type PlanProvenance, provenanceReservation } from "./plan-provenance.ts";
 import { type PlanTemplate, templateReservation } from "./plan-template.ts";
 import type { PlanPhaseTiming, PlanResult, PlanType } from "./plan-types.ts";
 import { planTitle } from "./plan-types.ts";
 import type { OperatorOmission, RenderBudget } from "./plan-validate.ts";
-import { FORGE_BODY_MAX, RENDER_BUDGETS, fitDraftToBudget } from "./plan-validate.ts";
+import {
+  FORGE_BODY_MAX,
+  RENDER_BUDGETS,
+  capOperatorItems,
+  clipItem,
+  clipRef,
+  dedupeByNormalised,
+  fitDraftToBudget,
+  normalisedTextKey,
+  operatorAcSource,
+} from "./plan-validate.ts";
 import { trace } from "./trace.ts";
 
 /** The Phase-3 inputs: what the drafted body is built from. */
@@ -53,6 +76,8 @@ export interface Phase3Fitted {
   body: string;
   operatorOmitted: OperatorOmission[];
   chosenBudget: RenderBudget;
+  /** The pi-spec-only part of the reservation, for final placement checks. */
+  specReservation: number;
   compacted: boolean;
   /** Shared with the Phase-4 re-draft: it appends to the same arrays. */
   openQuestions: string[];
@@ -70,16 +95,16 @@ export type Phase3Outcome = { halt: PlanResult } | ({ halt?: undefined } & Phase
  * so compaction can never trim them — and to keep the FINAL body inside the
  * forge cap, their rendered size is reserved out of the budget up front
  * (`fitDraftToBudget` compares against BODY_BUDGET minus the reservation). The
- * reservation is 0 with no provenance, so the budget the fitter sees — and
- * therefore the body it picks — is byte-identical for every existing caller. The
- * compaction note and the `filedBodyOf` sections are budgeted exactly as today
+ * provenance reservation is 0 with no provenance; the spec reservation is derived
+ * separately from the draft. The compaction note and the `filedBodyOf` sections
+ * are budgeted exactly as today
  * (BODY_BUDGET's 4,096-char headroom covers them; `validateFinalSpec`'s existing
  * `body-too-large` halt is their bound).
  *
  * #1883: the `## Spec (pi-spec v1)` block is reserved exactly like the marker —
  * code places it AFTER the fitter (plan-pi-spec.ts, at `finalDraftBody`) and
- * compaction never sees it, so nothing can trim it; its rendered width comes out
- * of the budget up front so the FINAL body still fits the forge cap.
+ * compaction never sees it, so nothing can trim it; its criteria-derived upper
+ * bound comes out of the budget up front so the FINAL body still fits the forge cap.
  */
 /**
  * #1883 — what the budget fitter holds back for the TWO code appends that land
@@ -92,22 +117,206 @@ export type Phase3Outcome = { halt: PlanResult } | ({ halt?: undefined } & Phase
  * the budget test, which asserts a fitted body plus its reservation stays under
  * BODY_BUDGET (a reservation nothing checks is a reservation that drifts).
  *
- * The block's reservation is a CONSTANT derived from the bounds in `piSpecFromDraft`
- * (a title at `PI_SPEC_PROBLEM_MAX_CHARS`, at most `PI_SPEC_MAX_CRITERIA` criteria
- * at the criterion bound each) plus the width of the omission line, so it can never
- * under-count whatever the draft says. The earlier
- * version measured a rendered section, which meant a third `draftSpec` call per run
- * and a reservation computed on a render the fitter had thrown away (#1383).
+ * The block's reservation is derived from the stage-0 draft and the surviving
+ * raw criteria at both budget widths, using the same reader and bounds as the
+ * placer, plus the width of the omission line. The stage-0 render is reused by
+ * the fitter, so this adds no `draftSpec` call and does not touch the dropped-
+ * render holder.
+ */
+/** The findings left after the same operator filters as `draftSpec`. */
+function reservationFindings(args: Phase3Args): AngleFindings[] {
+  const conflicts = applyOperatorConflicts(args.findings, args.directives, args.inventoryContext);
+  return applyOperatorDedupe(
+    conflicts.findings,
+    args.directives,
+    args.inventoryContext,
+    conflicts.endorsed,
+  ).findings;
+}
+
+const POTENTIAL_AC_TEXT = /##\s+Acceptance criteria/;
+
+/** AC bullet texts one budget render can retain, including suggested criteria. */
+function possibleReservationCriteria(
+  args: Phase3Args,
+  findings: AngleFindings[],
+  budget: RenderBudget,
+  fencePossible: (heading?: string) => boolean,
+): string[] {
+  const operatorRaw = operatorAcSource(args.directives);
+  const operator = capOperatorItems(operatorRaw).items;
+  const angle = dedupeByNormalised(
+    itemsByKind(findings, "acceptance-criterion").map((item) =>
+      clipItem(item.text, budget.itemClipChars),
+    ),
+  );
+  const opKeys = new Set(operatorRaw.map(normalisedTextKey));
+  const suggested = angle
+    .filter((text) => !opKeys.has(normalisedTextKey(text)))
+    .slice(0, budget.maxItemsPerSection);
+  const angleSelected = operator.length > 0 ? suggested : angle.slice(0, budget.maxItemsPerSection);
+  const prose = findings.flatMap((finding) => {
+    const rendered = finding.ok
+      ? clipItem(techContextLine(finding), budget.itemClipChars)
+      : `- **${finding.name}**: (${angleFailureDetail(finding)} — NOT investigated; treat this surface as unverified)`;
+    return fencePossible("References") && POTENTIAL_AC_TEXT.test(rendered)
+      ? criteriaBulletsFromOtherItem(rendered, true)
+      : [];
+  });
+  const other = (texts: readonly string[], clippable: boolean, heading?: string): string[] =>
+    fencePossible(heading)
+      ? texts.flatMap((text) => criteriaBulletsFromOtherItem(text, clippable))
+      : [];
+  const opPitfalls = capOperatorItems(dedupeByNormalised(args.directives.pitfalls)).items;
+  const opTestSurface = capOperatorItems(
+    dedupeByNormalised(args.directives.testSurface ?? []),
+  ).items;
+  const opDecomposition = capOperatorItems(
+    dedupeByNormalised(args.directives.decomposition ?? []),
+  ).items;
+  const opPitfallKeys = new Set(opPitfalls.map(normalisedTextKey));
+  const angleEdge = dedupeByNormalised(
+    itemsByKind(findings, "edge-case")
+      .map((item) => clipItem(item.text, budget.itemClipChars))
+      .slice(0, budget.maxItemsPerSection),
+  ).filter((text) => !opPitfallKeys.has(normalisedTextKey(text)));
+  const angleTestSurface =
+    opTestSurface.length === 0
+      ? dedupeByNormalised(
+          itemsByKind(findings, "test-surface-item")
+            .map((item) => clipItem(item.text, budget.itemClipChars))
+            .slice(0, budget.maxItemsPerSection),
+        )
+      : [];
+  const angleReferences = dedupeByNormalised(
+    itemsByKind(findings, "reference")
+      .map((item) => clipRef(item.text, budget.itemClipChars))
+      .slice(0, budget.maxItemsPerSection),
+  );
+  const angleOutOfScope = itemsByKind(findings, "out-of-scope").map((item) =>
+    clipItem(item.text, budget.itemClipChars),
+  );
+  const inventory = fencePossible("References")
+    ? args.inventoryContext.flatMap((item) =>
+        criteriaBulletsFromOtherItem(`${item.fact} [${item.source}]`, false),
+      )
+    : [];
+  return [
+    ...operator.flatMap((text) => criteriaBulletsFromItem(text, false)),
+    ...angleSelected.flatMap((text) => criteriaBulletsFromItem(text, true)),
+    ...prose,
+    ...other(opPitfalls, false, "Edge cases & pitfalls"),
+    ...other(angleEdge, true, "Edge cases & pitfalls"),
+    ...other(opTestSurface, false, "Test surface"),
+    ...other(angleTestSurface, true, "Test surface"),
+    ...other(opDecomposition, false, "Operator decomposition"),
+    ...other(args.directives.outOfScope, false, "Out of scope"),
+    ...other(angleOutOfScope, true, "Out of scope"),
+    ...other(angleReferences, true, "References"),
+    ...inventory,
+  ];
+}
+
+/** Keep only candidates not already represented by the first render. */
+function additionalReservationBullets(
+  visible: readonly string[],
+  possible: readonly string[],
+): string[] {
+  const remaining = new Map<string, number>();
+  for (const bullet of visible) remaining.set(bullet, (remaining.get(bullet) ?? 0) + 1);
+  return possible.filter((bullet) => {
+    const count = remaining.get(bullet) ?? 0;
+    if (count === 0) return true;
+    remaining.set(bullet, count - 1);
+    return false;
+  });
+}
+
+function isDraft(value: unknown): value is PiSpecDraft {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "type" in value &&
+    "body" in value &&
+    "title" in value
+  );
+}
+
+function isTemplate(value: unknown): value is PlanTemplate {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "text" in value &&
+    "sha256" in value &&
+    !("id" in value)
+  );
+}
+
+function isOriginal(value: unknown): value is PlanOriginal {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "text" in value &&
+    "id" in value &&
+    "sha256" in value
+  );
+}
+
+/**
+ * Reserve every code append made after the fitter. The draft-object form is the
+ * phase-3 path; the template/original form remains for existing callers.
  */
 export function codeAppendReservation(
   provenance: PlanProvenance | undefined,
   type: PlanType,
-  template?: PlanTemplate,
-  original?: PlanOriginal,
+  draftOrTemplate?: PiSpecDraft | PlanTemplate | string,
+  originalOrTemplate?: PlanOriginal | PlanTemplate,
+  bodyOrOriginal?: string | PlanOriginal,
 ): number {
+  let draft: PiSpecDraft | undefined;
+  let template: PlanTemplate | undefined;
+  let original: PlanOriginal | undefined;
+  if (isDraft(draftOrTemplate)) {
+    draft = draftOrTemplate;
+    template = isTemplate(originalOrTemplate) ? originalOrTemplate : undefined;
+    original = isOriginal(bodyOrOriginal)
+      ? bodyOrOriginal
+      : isOriginal(originalOrTemplate)
+        ? originalOrTemplate
+        : undefined;
+  } else if (typeof draftOrTemplate === "string") {
+    draft = { type, body: draftOrTemplate, title: "" };
+    template = isTemplate(originalOrTemplate) ? originalOrTemplate : undefined;
+    original = isOriginal(bodyOrOriginal)
+      ? bodyOrOriginal
+      : isOriginal(originalOrTemplate)
+        ? originalOrTemplate
+        : undefined;
+  } else {
+    template = isTemplate(draftOrTemplate)
+      ? draftOrTemplate
+      : isTemplate(originalOrTemplate)
+        ? originalOrTemplate
+        : undefined;
+    original = isOriginal(bodyOrOriginal)
+      ? bodyOrOriginal
+      : isOriginal(originalOrTemplate)
+        ? originalOrTemplate
+        : isOriginal(draftOrTemplate)
+          ? draftOrTemplate
+          : undefined;
+    if (typeof bodyOrOriginal === "string") draft = { type, body: bodyOrOriginal, title: "" };
+  }
   return (
     provenanceReservation(provenance) +
-    piSpecReservation(type) +
+    piSpecReservation(
+      type,
+      draft?.body,
+      draft?.title ?? "",
+      original ? { id: original.id, sha256: original.sha256 } : undefined,
+      draft?.reservationCriteria,
+      draft?.reservationUseRawCandidates === true ? false : undefined,
+    ) +
     templateReservation(template) +
     originalReservation(original)
   );
@@ -116,28 +325,67 @@ export function codeAppendReservation(
 export function phase3Draft(args: Phase3Args): Phase3Outcome {
   const openQuestions: string[] = [];
   const outOfScope: string[] = [];
-  const fitted = fitDraftToBudget(
-    (b) =>
-      draftSpec(
-        args.type,
-        args.descriptor,
-        args.findings,
-        args.inventoryContext,
-        openQuestions,
-        outOfScope,
-        args.depth,
-        args.directives,
+  const draftAt = (b: RenderBudget) =>
+    draftSpec(
+      args.type,
+      args.descriptor,
+      args.findings,
+      args.inventoryContext,
+      openQuestions,
+      outOfScope,
+      args.depth,
+      args.directives,
+      [],
+      undefined,
+      b,
+      args.title,
+    );
+  // Render stage 0 once, before the fitter's stage loop. The reservation also
+  // includes the surviving AC candidates at both budget widths, so compaction
+  // cannot expose an unreserved criterion. No second draft or spec render is
+  // needed, and the dropped-render holder stays on this same render.
+  const first = draftAt(RENDER_BUDGETS[0] as RenderBudget);
+  const excluded = args.type === "epic" || args.type === "spike";
+  const survivors = excluded ? [] : reservationFindings(args);
+  const fenceCache = new Map<string, boolean>();
+  const fencePossible = (heading?: string): boolean => {
+    const key = heading ?? "";
+    const cached = fenceCache.get(key);
+    if (cached !== undefined) return cached;
+    const value = !excluded && hasClippableFence(first.body, heading);
+    fenceCache.set(key, value);
+    return value;
+  };
+  const possible = excluded
+    ? []
+    : RENDER_BUDGETS.reduce<string[]>(
+        (all, budget) =>
+          mergeReservationBullets(
+            all,
+            possibleReservationCriteria(args, survivors, budget, fencePossible),
+          ),
         [],
-        undefined,
-        b,
-        args.title,
-      ),
-    // #1377 + #1883: both after-the-fitter appends (the provenance marker and
-    // the spec block) are reserved before drafting runs. The block's reservation
-    // is a constant per plan type — 0 for an epic or a spike — so it needs no
-    // render to measure, and an under-count is structurally impossible.
-    codeAppendReservation(args.provenance, args.type, args.template, args.original),
+      );
+  const draft: PiSpecDraft = {
+    type: args.type,
+    body: first.body,
+    title: first.title,
+    reservationCriteria: additionalReservationBullets(criteriaBullets(first.body), possible),
+    reservationUseRawCandidates: true,
+  };
+  const reservation = codeAppendReservation(
+    args.provenance,
+    args.type,
+    draft,
+    args.template,
+    args.original,
   );
+  const specReservation =
+    reservation -
+    provenanceReservation(args.provenance) -
+    templateReservation(args.template) -
+    originalReservation(args.original);
+  const fitted = fitDraftToBudget(draftAt, reservation, first);
   if ("tooLarge" in fitted) {
     trace(`plan-driver: body too large even after compaction (${fitted.size} chars) — halting`);
     return {
@@ -159,6 +407,7 @@ export function phase3Draft(args: Phase3Args): Phase3Outcome {
   return {
     ...fitted.result,
     chosenBudget: fitted.budget,
+    specReservation,
     compacted: fitted.compacted,
     openQuestions,
     outOfScope,

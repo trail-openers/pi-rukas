@@ -103,6 +103,7 @@ const ORIGINAL = minted(REQUEST, { issue: 226 });
 const NONE = { risk: undefined, sourceIssue: undefined };
 const PIECES = { type: "feature" as const, title: "diff returns the distance" };
 const drafted = draftBodyWithDescriptor(["diff returns the distance"], "diff of two u32");
+const reservationDraft = { ...PIECES, body: drafted };
 
 /** The `pi-original v1` blocks of a body. */
 const originals = (body: string) =>
@@ -141,7 +142,7 @@ const originals = (body: string) =>
   const widest = minted("x".repeat(PLAN_ORIGINAL_MAX_CHARS - 300), { issue: 2_147_483_647 });
   const left =
     BODY_BUDGET -
-    piSpecReservation("feature") -
+    piSpecReservation("feature", drafted, PIECES.title) -
     (PLAN_TEMPLATE_MAX_CHARS + 2 * TEMPLATE_SLOTS.length) -
     originalReservation(widest);
   assert(
@@ -232,12 +233,22 @@ const body = finalDraftBody(
   );
 }
 
-// The fitter holds the folded width back.
+// The fitter holds the folded width back and the contract's original reference.
+const withoutOriginal = codeAppendReservation(undefined, "feature", reservationDraft);
+const withOriginal = codeAppendReservation(undefined, "feature", reservationDraft, undefined, ORIGINAL);
+const referenceDelta =
+  piSpecReservation("feature", drafted, PIECES.title, {
+    id: ORIGINAL.id,
+    sha256: ORIGINAL.sha256,
+  }) - piSpecReservation("feature", drafted, PIECES.title);
 assert(
-  codeAppendReservation(undefined, "feature", undefined, ORIGINAL) ===
-    codeAppendReservation(undefined, "feature") + originalReservation(ORIGINAL) &&
+  withOriginal === withoutOriginal + originalReservation(ORIGINAL) + referenceDelta &&
     originalReservation(ORIGINAL) > REQUEST.length,
-  "size: the original has its own reservation",
+  "size: the original has its own reservation and contract reference",
+);
+assert(
+  codeAppendReservation(undefined, "feature", reservationDraft, ORIGINAL) === withOriginal,
+  "size: an original in the fourth argument is not mistaken for a template",
 );
 
 // Overflow: over the byte budget, the original goes whole to the comment.

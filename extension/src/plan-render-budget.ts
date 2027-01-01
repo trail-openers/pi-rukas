@@ -187,19 +187,23 @@ export type FittedDraft<T extends { body: string }> =
  * Pure: at most two cheap string re-renders, byte-deterministic.
  *
  * #1377: `reserve` is the size of content the caller appends to the body AFTER
- * this fitter has chosen it — the caller's provenance lines (plan-provenance.ts),
- * which are deliberately invisible to compaction so nothing can trim them. The
- * budget shrinks by that amount so the FINAL body still fits the forge cap.
+ * this fitter has chosen it — provenance lines, the post-fit pi-spec block and
+ * other caller-owned sections. They are deliberately invisible to compaction so
+ * nothing can trim them. The budget shrinks by that amount so the FINAL body
+ * still fits the forge cap.
  * The default 0 leaves the comparison at BODY_BUDGET exactly, which is what
- * every existing caller passes — its chosen body is byte-identical.
+ * every existing caller passes — its chosen body is byte-identical. A caller
+ * that already rendered stage 0 can supply it as `firstDraft`; the fitter reuses
+ * that result and only invokes `draftAt` for compaction.
  */
 export function fitDraftToBudget<T extends { body: string }>(
   draftAt: (budget: RenderBudget) => T,
   reserve = 0,
+  firstDraft?: T,
 ): FittedDraft<T> {
   const budget = BODY_BUDGET - reserve;
   const stage0 = RENDER_BUDGETS[0] as RenderBudget;
-  const first = draftAt(stage0);
+  const first = firstDraft ?? draftAt(stage0);
   if (first.body.length <= budget) return { result: first, budget: stage0, compacted: false };
   const stage1 = RENDER_BUDGETS[1] as RenderBudget;
   const second = draftAt(stage1);

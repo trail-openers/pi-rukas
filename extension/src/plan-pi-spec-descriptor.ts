@@ -18,7 +18,7 @@
  * zero-criteria draft is a legitimate shape and the title fallback sits behind
  * the zero-criteria return, so nothing says why the block vanished.
  */
-import { closesFenceLine } from "./lean/spec.ts";
+import { closesFenceLine, outsideFences } from "./lean/spec.ts";
 import { AC_FALLBACK } from "./plan-validate.ts";
 
 /** The line `plan-draft.ts` renders the caller's descriptor as, in `## Context & motivation`. */
@@ -255,12 +255,99 @@ export function descriptorProblem(body: string): string {
  * readers is only WHERE the section ends: here at a heading outside a code
  * sample, there at the next line starting `## `.
  */
-export function criteriaBullets(body: string): string[] {
-  return sectionLines(body, "Acceptance criteria")
-    .map(([l]) => l.trim())
+function bulletTexts(lines: readonly string[]): string[] {
+  return lines
+    .map((l) => l.trim())
     .filter((l) => l.startsWith("- ") || l.startsWith("* "))
     .map((l) => l.replace(/^[-*]\s+/, "").trim())
     .filter(
       (l) => l !== "" && !l.startsWith("_") && !l.startsWith(AC_FALLBACK) && !l.startsWith("..."),
     );
+}
+
+export function criteriaBullets(body: string): string[] {
+  return bulletTexts(sectionLines(body, "Acceptance criteria").map(([l]) => l));
+}
+
+/** Alternative fence readings of one item contribute the widest single reading. */
+function mergeBulletReadings(readings: readonly (readonly string[])[]): string[] {
+  const counts = new Map<string, number>();
+  for (const reading of readings) {
+    const local = new Map<string, number>();
+    for (const bullet of reading) local.set(bullet, (local.get(bullet) ?? 0) + 1);
+    for (const [bullet, count] of local)
+      counts.set(bullet, Math.max(counts.get(bullet) ?? 0, count));
+  }
+  return [...counts.keys()].flatMap((bullet) =>
+    Array.from({ length: counts.get(bullet) as number }, () => bullet),
+  );
+}
+
+/** Possible bullet lines from one rendered AC item, including embedded newlines. */
+export function criteriaBulletsFromItem(item: string, allowFenceExposure = true): string[] {
+  const lines = item.split(/\r?\n/);
+  const acceptanceHead = sectionHead("Acceptance criteria");
+  const suggestedHead = sectionHead("Suggested additional criteria");
+  const readings = [criteriaBullets(`## Acceptance criteria\n- ${item}`)];
+  const outside = outsideFences(lines);
+  for (let i = 1; i < lines.length; i++) {
+    const line = lines[i] as string;
+    if (!acceptanceHead.test(line) && !suggestedHead.test(line)) continue;
+    if (!allowFenceExposure && outside[i] !== true) continue;
+    let end = i + 1;
+    while (end < lines.length && !/^## /.test(lines[end] as string)) end++;
+    readings.push(criteriaBullets(lines.slice(i, end).join("\n")));
+  }
+  return mergeBulletReadings(readings);
+}
+
+/** Possible criteria from an item rendered outside the AC section. */
+export function criteriaBulletsFromOtherItem(item: string, allowFenceExposure = true): string[] {
+  const lines = item.split(/\r?\n/);
+  const outside = outsideFences(lines);
+  const acceptanceHead = sectionHead("Acceptance criteria");
+  const suggestedHead = sectionHead("Suggested additional criteria");
+  const readings = [criteriaBullets(`## Prior context inventory\n- ${item}`)];
+  for (let i = 1; i < lines.length; i++) {
+    const line = lines[i] as string;
+    if (!acceptanceHead.test(line) && !suggestedHead.test(line)) continue;
+    // A closed sample in operator text cannot be opened by budget clipping. An
+    // unterminated one can be closed by a later angle item, so its heading is
+    // still a possible boundary in the other render.
+    if (!allowFenceExposure && outside[i] !== true) continue;
+    let end = i + 1;
+    while (end < lines.length && !/^## /.test(lines[end] as string)) end++;
+    readings.push(criteriaBullets(lines.slice(i, end).join("\n")));
+  }
+  return mergeBulletReadings(readings);
+}
+
+/**
+ * Bullet lines that a later budget render could read as acceptance criteria.
+ * Start at the first raw AC heading, stop at the next heading outside a fence,
+ * and keep headings hidden by a fence as possible boundaries. This covers a
+ * closing fence clipped away without charging for unrelated later sections or
+ * the dropped-items disclosure.
+ */
+export function criteriaBulletsForReservation(body: string): string[] {
+  const lines = body.split(/\r?\n/);
+  const outside = outsideFences(lines);
+  const acceptanceHead = sectionHead("Acceptance criteria");
+  const suggestedHead = sectionHead("Suggested additional criteria");
+  const first = lines.findIndex((line) => acceptanceHead.test(line));
+  if (first < 0) return [];
+  const possible: string[] = [];
+  for (let i = first + 1; i < lines.length; i++) {
+    const line = lines[i] as string;
+    if (
+      /^## /.test(line) &&
+      outside[i] === true &&
+      !acceptanceHead.test(line) &&
+      !suggestedHead.test(line)
+    ) {
+      break;
+    }
+    possible.push(line);
+  }
+  return bulletTexts(possible);
 }

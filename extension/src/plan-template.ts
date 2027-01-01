@@ -452,9 +452,9 @@ export function templateLayout(template: PlanTemplate): PlanBodyLayout {
     let contract = "";
     let spec: PiSpec | undefined;
     if (parts.contract) {
-      const { type, title } = parts.contract;
+      const { type, title, reservation } = parts.contract;
       const ref = original ? { id: original.id, sha256: original.sha256 } : undefined;
-      const placed = placePiSpecSection(assembled, type, title, undefined, ref);
+      const placed = placePiSpecSection(assembled, type, title, undefined, ref, reservation);
       // As the placer writes it: its blank-line runs folded to one, so a section with a
       // readiness line (a size-L or not-ready contract) is still found at the top.
       const section = placed.spec

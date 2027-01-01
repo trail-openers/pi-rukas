@@ -177,12 +177,12 @@ export function finalDraftBody(
   duplicate: { risk: DuplicateRisk | undefined; sourceIssue: number | undefined },
   // #1883: everything the `pi-spec v1` block is derived from — the ticket TYPE
   // (so the placer knows not to write one for an epic or a spike) and the filed
-  // TITLE (the block's `problem` field). ONE optional object rather than two
-  // optional trailing positionals: two optionals in a row are two flags a call
+  // TITLE (the block's `problem` field), and its optional fitter reservation.
+  // ONE optional object rather than two optional trailing positionals: two flags a call
   // site can pass in the wrong combination, and "type but no title" is a block
   // whose problem is a guess. Absent = no block, which keeps every pre-#1883 call
   // site byte-identical.
-  piSpec?: { type: PlanType; title: string },
+  piSpec?: { type: PlanType; title: string; reservation?: number },
   // The caller's layout (`plan --template`); absent = the default, byte for byte.
   template?: PlanTemplate,
   // The person's request kept verbatim (`plan --original`); absent = none.
