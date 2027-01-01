@@ -61,7 +61,11 @@ import {
   keepBoundEndFindings,
   unverifiedChecksClause,
 } from "./lean-direct-proof-review-bound-end.ts";
-import { budgetStoppedOutcome, fillStoppedState } from "./lean-direct-proof-review-budget-end.ts";
+import {
+  budgetStoppedOutcome,
+  fillStoppedState,
+  withBoundEndSalvage,
+} from "./lean-direct-proof-review-budget-end.ts";
 import {
   PROOF_SEVERITIES,
   type ProofFinding,
@@ -212,6 +216,7 @@ export async function directProofReview(
               // One source for the number the brief states: the arms' turns ceiling, also the
               // budget-progress steer's denominator, so brief and steer cannot disagree (#3011).
               ...(arms.budgetTurns === undefined ? {} : { turnBudget: arms.budgetTurns }),
+              ...(arms.budgetTokens === undefined ? {} : { tokenBudget: arms.budgetTokens }),
             }),
           },
           {
@@ -321,26 +326,33 @@ export async function directProofReview(
       // The bound and its own counters ride this sentence beside the cause — and its `said=` quote
       // never does: the reason is the bound, its counters and what the salvage read, never an ended
       // reviewer's prose quoted as the reason a review has for anything.
-      if (failed !== undefined)
-        return incomplete(
+      if (failed !== undefined) {
+        const outcome = incomplete(
           `${failedChild(result, boundEnd === undefined ? undefined : boundEndWithoutQuote(boundEnd))}${unverifiedChecksClause(kept.laidPaths)}`,
         );
+        return result.boundedPartial?.bound === "token-budget"
+          ? withBoundEndSalvage(outcome, kept)
+          : outcome;
+      }
       if (kept.keptCount > 0 && boundEndIsDone(result.boundedPartial?.bound))
         return {
           kind: "done",
           // `boundEndDisclosure` LAST: its KEPT clause is the reason's last clause, so a row's own
           // `; ` or ` / ` cannot pull a later clause into the handback's reading of it (the arm's
           // own test in `test-lean-proof-bound-end-salvage.ts`).
-          reason: `direct proof review at ${head.slice(0, 12)}, disclose-only${ended()}: ${boundEnd}; ${numbers()}${tail()}${unverifiedChecksClause(kept.laidPaths)}${boundEndDisclosure(kept.judged, bound)}`,
+          reason: `direct proof review at ${head.slice(0, 12)}, disclose-only${ended()}: ${boundEnd}; ${numbers()}${tail()}${unverifiedChecksClause(kept.laidPaths)}${boundEndDisclosure(kept.judged, bound, kept.stated.length)}`,
           ...counts(),
           ...cost(),
           // The rows the handback lists, built once from the same findings the KEPT clause was
           // built from, so the comment and the reason cannot describe two different sets.
           directSalvage: kept.rows,
         };
-      return incomplete(
-        `${boundEndWithoutQuote(boundEnd ?? "")}${unverifiedChecksClause(kept.laidPaths)}${boundEndDisclosure(kept.judged, bound)}`,
+      const outcome = incomplete(
+        `${boundEndWithoutQuote(boundEnd ?? "")}${unverifiedChecksClause(kept.laidPaths)}${boundEndDisclosure(kept.judged, bound, kept.stated.length)}`,
       );
+      return result.boundedPartial?.bound === "token-budget"
+        ? withBoundEndSalvage(outcome, kept)
+        : outcome;
     }
     if (failed !== undefined) return incomplete(failed);
     if (afterChild !== undefined) return incomplete(afterChild);

@@ -134,12 +134,13 @@ export function unmatchedStatements(
   lines: readonly string[],
   findings: readonly { severity: string; claim: string }[],
 ): string[] {
+  // Index the exact restatement rule once; a stopped reviewer can leave a long reply.
+  const restated = new Set(findings.map((f) => JSON.stringify([f.severity, plain(f.claim)])));
   return lines.filter((line) => {
     if (!statesFinding(line)) return false;
     const m = RESTATED.exec(plain(line));
-    return !findings.some(
-      (f) => m?.[1]?.toUpperCase() === f.severity && plain(m?.[2] ?? "") === plain(f.claim),
-    );
+    const key = m === null ? "" : JSON.stringify([m[1]?.toUpperCase() ?? "", plain(m[2] ?? "")]);
+    return !restated.has(key);
   });
 }
 
@@ -194,6 +195,62 @@ function isHeading(line: string): boolean {
   if (/^Findings:?$/.test(text)) return true;
   const closed = text.endsWith(":") || text !== line;
   return closed && /^Findings(?:\s*\((?:(?!\)\s*:).)*\)|,[^:]+):?$/.test(text);
+}
+
+/** Whether a line has the grammar's finding shape, before any formatting repair. */
+export function proofLineShaped(line: string): boolean {
+  return LOOKS_LIKE_FINDING.test(line) || FINDING_TABLE_ROW.test(line);
+}
+
+/** Whether a line can carry evidence that a stopped review must retain. Ordinary prose is not
+ *  evidence; prose that states a finding is retained even without a check. */
+export function proofLineSalvageable(line: string): boolean {
+  return statesFinding(line) || proofLineShaped(line);
+}
+
+/** Iterate lines without allocating an array for the whole reply. */
+function* replyLines(text: string): Generator<string> {
+  let start = 0;
+  for (let i = 0; i <= text.length; i++) {
+    if (i !== text.length && text[i] !== "\n") continue;
+    yield text.slice(start, i);
+    start = i + 1;
+  }
+}
+
+/** Collect finding evidence without retaining unrelated prose. One heading and one denial preserve
+ *  the parser's context; repeated non-evidence lines are not allowed to grow the salvage. */
+function collectSalvage(text: string): { lines: string[]; last: string } {
+  const lines: string[] = [];
+  let last = "";
+  let heading = false;
+  let denial = false;
+  let evidence = false;
+  for (const line of replyLines(text)) {
+    const trimmed = line.trim();
+    if (trimmed !== "") last = trimmed;
+    const isHead = isHeading(trimmed);
+    const isDenial = deniedLine(trimmed);
+    if ((isHead && heading) || (isDenial && denial)) continue;
+    heading ||= isHead;
+    denial ||= isDenial;
+    if (!proofLineSalvageable(trimmed)) continue;
+    lines.push(line);
+    evidence ||= !isHead && !isDenial;
+  }
+  return { lines: evidence ? lines : [], last };
+}
+
+/** The finding-bearing lines of a reply, without retaining the rest of the reviewer's prose. */
+export function proofSalvageLines(text: string): string[] {
+  return collectSalvage(text).lines;
+}
+
+/** A reply for the bound-end reader: every finding-bearing line, with unrelated prose discarded
+ *  and at most one bounded fallback line when nothing finding-shaped was filed. */
+export function proofSalvageText(text: string): string {
+  const { lines, last } = collectSalvage(text);
+  return lines.length > 0 ? lines.join("\n") : last.slice(0, 1000);
 }
 
 /**

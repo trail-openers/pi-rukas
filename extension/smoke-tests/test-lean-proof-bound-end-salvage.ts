@@ -6,15 +6,14 @@
  * the flag's own rows.
  *
  * The arm reads the ended child's WHOLE accumulated reply, and a wanderer the bound ends can hold
- * hundreds of finding-shaped lines and the same number of check files. So the salvage is bounded
- * the way the run path bounds itself — the cap on what it keeps, the remainder COUNTED rather than
- * dropped, and a disclosure with a length — and a bound end that also moved the reviewed ref is
- * reported as the moved ref, which the step's failure guard cannot see either.
+ * hundreds of finding-shaped lines and the same number of check files. Every filed finding is kept
+ * and recorded; the run cap limits check probes and verdict rows, while the disclosure has a length.
+ * A bound end that also moved the reviewed ref is reported as the moved ref, which the step's failure
+ * guard cannot see either.
  *
- * Rows: (S7) a reply filing more finding-shaped lines and more check files than the cap keeps at
- * most `PROOF_MAX_FINDINGS` of each, while `findings`/`proven`/`unproven` still count EVERY shaped
- * line; the reason's disclosure is a fixed number of rows plus one `+K more` clause and a bounded
- * length; the record and the `trackedAt`/`readChecks` probes see the cap too. (S9) a bound end whose
+ * Rows: (S7) a reply filing more finding-shaped lines and more check files than the cap keeps
+ * every finding in the record, caps `trackedAt`/`readChecks` and verdict rows, and still counts
+ * EVERY shaped line; the reason's disclosure is a fixed number of rows plus one `+K more` clause. (S9) a bound end whose
  * reviewed ref MOVED is the moved-ref incomplete, never a plain bound end. (S8) the "steered once,
  * then ended" clause belongs to the REPEAT bound alone — the only bound whose escalation steers —
  * and an `inactivity` or `token-budget` end carries its own `key=value` tokens without it.
@@ -104,6 +103,10 @@ const { assert, failures } = makeAssert();
     r.outcome?.proven === 0 && r.outcome?.unproven === N,
     `(S7) the remainder is counted, not dropped (${String(r.outcome?.proven)}/${String(r.outcome?.unproven)})`,
   );
+  assert(
+    r.outcome?.directCertificate?.review.unproven === PROOF_MAX_FINDINGS,
+    `(S7) the execution cap still governs certificate verdicts (${String(r.outcome?.directCertificate?.review.unproven)})`,
+  );
   // The KEPT rows specifically — the run path's own `disclosure()` also lists the findings, with a
   // different why, and is bounded by DISCLOSURE_MAX on its own.
   const kept = (reason.match(/unproven \(ended by the repeat bound\)/g) ?? []).length;
@@ -123,7 +126,7 @@ const { assert, failures } = makeAssert();
     /proof-checks\/c0\.sh/.test(reason),
     "(S7) the most serious kept finding is disclosed (CRITICAL first, never skipped by the cap)",
   );
-  // The durable record is written from what the arm KEPT, so the cap is observable there too.
+  // The durable record is written from every finding the arm kept, not just the capped verdict set.
   const stateDir = path.join(r.repoRoot, ".pi", "lean-state");
   const records = (existsSync(stateDir) ? readdirSync(stateDir) : [])
     .filter((n) => /^7-proof-.*\.jsonl$/.test(n))
@@ -131,8 +134,8 @@ const { assert, failures } = makeAssert();
     .join("");
   const recordChecks = (records.match(/"kind":"finding"/g) ?? []).length;
   assert(
-    recordChecks === PROOF_MAX_FINDINGS,
-    `(S7) the record holds exactly the cap of kept findings (${String(recordChecks)})`,
+    recordChecks === N,
+    `(S7) the record holds every filed finding (${String(recordChecks)} of ${String(N)})`,
   );
   assert(
     catFile === PROOF_MAX_FINDINGS * 2,
@@ -156,23 +159,18 @@ const { assert, failures } = makeAssert();
     `(S7) and the read landed on exactly the cap of check files (${String(asked.length)})`,
   );
   // The findings past the cap are named by NO `cat-file` probe, so their check files were never
-  // asked about and never laid — `readChecks` can only be handed checks the arm looked up first.
+  // asked about or laid; they are still recorded as filed evidence.
   const unasked = Array.from({ length: N }, (_, i) => `proof-checks/c${String(i)}.sh`).filter(
     (c) => !records.includes(`"${c}"`),
   );
   assert(
-    unasked.length === N - PROOF_MAX_FINDINGS,
-    `(S7) the findings past the cap are counted but never read or recorded (${String(unasked.length)} of ${String(N - PROOF_MAX_FINDINGS)})`,
+    unasked.length === 0,
+    `(S7) every finding is recorded, including those past the check cap (${String(unasked.length)} missing)`,
   );
 }
 
-// ── (S10) the bound-end salvage bounds its INPUT, not just its output (#2969 scoped re-review,
-// micro-fix-2969-salvage-input-cap). The cap above bounds what the arm KEEPS and DISCLOSES; it never
-// bounded what it READ: `proofReplyEvidence` ran over the child's WHOLE accumulated reply — a scan
-// O(valid x stated) — and every prose-stated line it found rode into the reason as its own SKIPPED
-// row, so a 300-line prose reply made a ~48 KB reason. Rows: the arm reads at most the cap of the
-// reply, observed AT the parser's seam and through the step; the reason has a ceiling whatever the
-// reply held; and what it read stays truthful — every shaped line of the tail is counted,
+// ── (S10) the bound-end salvage reads its whole reply while bounding its disclosure (#2969 scoped
+// re-review). Rows: every shaped line is counted, the reason has a ceiling whatever the reply held,
 // `proven + unproven === findings`, and the arm still returns `incomplete`.
 {
   // Far past the cap, so no row can pass on a reply the cap never touched: prose-stated lines only,
@@ -182,8 +180,7 @@ const { assert, failures } = makeAssert();
   const prose = (i: number): string =>
     `HIGH: the parser in a.ts drops the trailing newline on line ${String(i)} and the caller cannot tell it is gone at all, so the report on line 2 is wrong`;
   const long = Array.from({ length: N }, (_, i) => prose(i)).join("\n");
-  const tail = long.slice(-BOUND_END_REPLY_MAX);
-  const whole = tail.slice(tail.indexOf("\n") + 1).split("\n");
+  const whole = long.split("\n");
   const dispatch: Dispatch = async (spec: DispatchSpec) => {
     put(spec.cwd as string, "proof-checks/b.sh", REGRESSION_CHECK);
     return result({ role: "developer", text: long, boundedPartial: BOUND });
@@ -218,21 +215,19 @@ const { assert, failures } = makeAssert();
     skipped.split(" / ").length <= Math.ceil(BOUND_END_REPLY_MAX / 160),
     `(S10) the SKIPPED row count is bounded by the input cap and the clip (${String(skipped.split(" / ").length)})`,
   );
-  // Truthful about WHAT IT READ. `findings` is the reader's own shaped count of the tail, so
-  // `proven + unproven === findings` holds by construction; what could go wrong is a cap that read
-  // less than it counted, so the row pins the count to the tail's own whole lines.
+  // Truthful about WHAT IT READ: the count is over the whole reply, not just its tail.
   assert(
     r.outcome?.findings === whole.length,
-    `(S10) findings counts exactly the shaped lines of the tail it read (${String(r.outcome?.findings)} of ${String(whole.length)})`,
+    `(S10) findings counts exactly the shaped lines of the whole reply (${String(r.outcome?.findings)} of ${String(whole.length)})`,
   );
   assert(
     r.outcome?.proven === 0 &&
       r.outcome?.unproven === (r.outcome?.findings ?? -1) - (r.outcome?.proven ?? 0),
-    `(S10) proven + unproven = findings for the tail that was read (${String(r.outcome?.findings)}/${String(r.outcome?.proven)}/${String(r.outcome?.unproven)})`,
+    `(S10) proven + unproven = findings for the whole reply (${String(r.outcome?.findings)}/${String(r.outcome?.proven)}/${String(r.outcome?.unproven)})`,
   );
   assert(
-    r.outcome?.findings !== undefined && r.outcome.findings < whole.length + 2,
-    "(S10) the head of an over-long reply is not counted, because it was not read",
+    r.outcome?.findings === N && reason.includes("line 0"),
+    "(S10) the head of an over-long reply is read and counted, not discarded",
   );
 }
 
@@ -301,7 +296,9 @@ const { assert, failures } = makeAssert();
       `(S8) a ${bound} end claims no steer that never landed (${reason.slice(0, 140)})`,
     );
     assert(
-      bound === "inactivity" ? /boundMs=60000/.test(reason) : /boundTokens=100000/.test(reason),
+      bound === "inactivity"
+        ? /boundMs=60000/.test(reason)
+        : /boundTokens=100000 pace=80%/.test(reason),
       `(S8) the ${bound} end keeps its own key=value tokens`,
     );
   }

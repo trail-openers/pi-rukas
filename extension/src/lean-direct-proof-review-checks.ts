@@ -27,6 +27,7 @@ import {
   type ProofNormalised,
   denialExemption,
   normaliseProofLines,
+  proofLineShaped,
   unmatchedStatements,
 } from "./lean-direct-proof-review-normalise.ts";
 import { runnerCouldNotStart } from "./lean-direct-proof-runner.ts";
@@ -89,16 +90,6 @@ export const REVIEW_DONE = "REVIEW: DONE";
  */
 const FINDING_LINE =
   /^FINDING: (CRITICAL|HIGH|MEDIUM|LOW) \| ([^|\s][^|]*?) \| ([^|\s][^|]*?) \| ([^|\s].*?)$/;
-/**
- * A line that is SHAPED like a finding, however it is dressed: one that opens (after a bullet, a list
- * number or markdown emphasis) with "finding"/"findings", optionally after "critical" — `FINDING 1:`,
- * `Finding #1:`, `FINDINGS:`, `FINDING -`, `CRITICAL FINDING |` — or a markdown table row that names
- * one. Such a line must then match the grammar exactly. Prose that mentions a finding mid-sentence
- * is not shaped like one and stays readable.
- * No two neighbouring repeats can match the same text, so a long line is read in linear time.
- */
-const LOOKS_LIKE_FINDING = /^\W*(?:\d+[.)]\s*(?:\*+\s*)?)?(?:critical\s+)?findings?\b/i;
-const FINDING_TABLE_ROW = /^\s*\|.*finding/i;
 
 /**
  * Read the reviewer's reply. Strict: the last non-empty line is `REVIEW: DONE`, and every line that
@@ -138,8 +129,7 @@ const statedOutside = (lines: readonly string[], findings: readonly ProofFinding
 
 const inGrammar = (line: string): boolean => readFindingLine(line) !== undefined;
 
-const shapedLikeFinding = (line: string): boolean =>
-  LOOKS_LIKE_FINDING.test(line) || FINDING_TABLE_ROW.test(line);
+const shapedLikeFinding = proofLineShaped;
 
 /** One trimmed line read by the grammar, or `undefined` when it is off it. */
 function readFindingLine(line: string): ProofFinding | undefined {

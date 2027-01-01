@@ -115,12 +115,14 @@ export function handbackBody(
     branch: string;
     pr: RecordedPr;
     heads?: Heads;
+    /** Salvaged findings are evidence, not an ordinary reason to clip. */
+    preserveSalvage?: boolean;
   },
 ): string {
   return [
     `work-lean: issue #${issue} is handed back — this is still needed:`,
     "",
-    fenceText(opts.needed, REASON_CLIP),
+    fenceText(opts.needed, opts.preserveSalvage === true ? opts.needed.length : REASON_CLIP),
     "",
     ...(headLines(opts.heads) ?? []),
     ...branchLine(opts.branch),
@@ -212,6 +214,9 @@ export async function handbackOutcome(
     const { render } = facts;
     body = handbackBody(ctx.issue, {
       needed: neededFromLog(ctx.steps, onOrigin),
+      preserveSalvage: ctx.steps.some(
+        (step) => step.state === "review" && (step.outcome?.directSalvage?.length ?? 0) > 0,
+      ),
       branch: ctx.run.branch,
       pr: await recorded,
       ...(render ? { heads: facts } : {}),

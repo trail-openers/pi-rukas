@@ -70,7 +70,7 @@ export interface BudgetProgressLevers {
   /**
    * #3043 — cumulative tokens (input + output + cache reads, as `RunningState.totalTokens`
    * counts them) the child may spend — the same number `armBudget`'s `tokens` lever aborts
-   * at. The caller supplies the ceiling only; the used figure arrives per turn on
+   * at. The caller supplies the ceiling only; the used figure arrives per usage event on
    * {@link BudgetProgressSteer.onAssistantTurn}, since only the pump holds the child's tally.
    */
   tokens?: number;
@@ -184,6 +184,17 @@ export function budgetProgressReached(used: number, limit: number | undefined, f
   return used >= Math.ceil(f * limit);
 }
 
+/** The highest pacing threshold a reading has reached, using the steer's own ceiling rule. */
+export function budgetPacePoint(
+  used: number,
+  limit: number | undefined,
+): "50%" | "80%" | undefined {
+  if (limit === undefined || limit <= 0) return undefined;
+  if (budgetProgressReached(used, limit, BUDGET_PROGRESS_CLOSE_OUT)) return "80%";
+  if (budgetProgressReached(used, limit, BUDGET_PROGRESS_HALF)) return "50%";
+  return undefined;
+}
+
 /**
  * Which lever to speak of: the larger used/limit fraction among the armed levers,
  * minutes winning every tie. The levers have different units, so a fraction is
@@ -220,9 +231,10 @@ export function closestBudgetLever(o: {
  */
 export interface BudgetProgressSteer {
   /**
-   * Drive the levers after an assistant turn completed. Never throws.
+   * Drive the levers after an assistant turn or a token-usage event. Never throws.
    * `tokens` is the child's cumulative spend (#3043) — supplied only when a tokens
    * ceiling exists; absent reads as 0, which keeps a turns/minutes child unchanged.
+   * The pump calls this after assistant turns and tool-result usage events.
    */
   onAssistantTurn(turns: number, now?: number, tokens?: number): void;
   /** Tear down the wall-clock timers (the spawn's `finally`). */

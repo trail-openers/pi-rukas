@@ -90,6 +90,8 @@ export interface DispatchResult {
   role: string;
   ok: boolean;
   text: string;
+  /** Finding-bearing assistant text accumulated across turns for reviewer-seat bound-end salvage. */
+  salvageText?: string;
   toolUses: unknown[];
   /**
    * #1652 — the tool RESULTS the child's session recorded, keyed by

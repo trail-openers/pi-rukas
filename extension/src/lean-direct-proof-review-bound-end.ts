@@ -13,13 +13,10 @@
  * a file the child left behind it (its own mode bits, a half-written script) must not turn the
  * bound's own record into a throw.
  *
- * The salvage is BOUNDED the way the run path bounds itself. A wanderer ended by the bound can
- * hold hundreds of finding-shaped lines and the same number of check files, and this arm reads the
- * child's WHOLE accumulated reply — so `stated`/`judged` are capped at `PROOF_MAX_FINDINGS` (the
- * run path's own cap, applied by index the way it applies it), at most the cap of check files is
- * read, and the reason's disclosure is a fixed number of rows plus one `+K more` clause. `total`
- * still counts every shaped line, so `findings`/`proven`/`unproven` stay truthful about a review
- * that filed more than it kept.
+ * The salvage reads the child's WHOLE accumulated reply so an early finding is not lost. Every
+ * filed finding stays in `stated`, the record and the handback; `PROOF_MAX_FINDINGS` caps only
+ * check probes and verdict rows. The reason's disclosure is a fixed number of rows plus one
+ * `+K more` clause, while `total` still counts every shaped line.
  *
  * What a salvage decides about the review is split from what it reads out of the bytes, and the
  * split is the whole contract of this file: a bound that ENDED the child mid-work says the review
@@ -48,7 +45,7 @@ import {
   proofReplyEvidence,
   treeRelative,
 } from "./lean-direct-proof-review-checks.ts";
-import type { ProofNormalised } from "./lean-direct-proof-review-normalise.ts";
+import { type ProofNormalised, proofSalvageText } from "./lean-direct-proof-review-normalise.ts";
 import { readChecks, trackedAt } from "./lean-direct-proof-review-tree.ts";
 import type { Judged } from "./lean-direct-proof-telemetry.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
@@ -64,19 +61,11 @@ export const BOUND_END_DISCLOSURE_ROWS = 5;
 /** The whole KEPT clause's ceiling, characters — the bound that makes the arm's reason short. */
 const BOUND_END_DISCLOSURE_MAX = 1200;
 
-/** How much of an ended child's reply the arm reads: the last this many characters.
- *  `proofReplyEvidence` is O(valid x stated) over what it is handed, and every prose-stated line of it
- *  becomes its own SKIPPED row in the reason — so an unbounded reply is unbounded work and an
- *  unbounded clause whatever the caps above then keep. 32 KB of tail is a hundred-odd finding-shaped
- *  lines, well past `PROOF_MAX_FINDINGS`, so the arm reads enough to count and disclose and the HEAD of
- *  an over-long reply is not read. Sized with the module's own disclosures (rows x `MAX_RENDERED_CHARS`
- *  with room to count what was dropped), not with a prompt body the way `ISSUE_MAX` is. */
+/** Reference reply size used by the whole-reply salvage regression; it is not a truncation point. */
 export const BOUND_END_REPLY_MAX = 32 * 1024;
 
-/** How many of those prose-stated lines the reason discloses. The input cap bounds the WORK and the
- *  COUNT of rows a reply can produce (at worst one row per `BOUND_END_REPLY_MAX / MAX_RENDERED_CHARS`,
- *  and far more once rows get short), but a clause of even two hundred rows is no longer a disclosure
- *  anyone reads — so the rows are capped where they are built, and `+K more` says what fell off. */
+/** How many prose-stated lines the reason discloses. The full reply is read, but the reason stays
+ *  bounded; `+K more` says what the handback can still carry in full. */
 export const BOUND_END_DISCLOSURE_STATED_ROWS = 20;
 
 /** The bounds whose end salvages into a disclose-only `done` (#2996): every bound that ends the
@@ -150,8 +139,10 @@ export async function keepBoundEndFindings(
   },
 ): Promise<BoundEndKept> {
   const bound = String(child.result.boundedPartial?.bound);
-  // Only the TAIL: the head of an over-long reply is not read (`BOUND_END_REPLY_MAX`).
-  const read = proofReplyEvidence((child.result.text ?? "").slice(-BOUND_END_REPLY_MAX));
+  // Read every assistant turn: a finding filed early is still evidence when a later
+  // bound ends the child, and a tail-only or last-message-only read silently loses it.
+  const reply = proofSalvageText(child.result.salvageText ?? child.result.text ?? "");
+  const read = proofReplyEvidence(reply);
   // CRITICAL first, then the reviewer's own order — the ordering the run path applies before it
   // caps by index, so the cap never skips the most serious findings of an ended review.
   const all = read.valid
@@ -159,9 +150,10 @@ export async function keepBoundEndFindings(
     .sort((a, b) => PROOF_SEVERITIES.indexOf(a.severity) - PROOF_SEVERITIES.indexOf(b.severity));
   // The cap, applied the way the run path applies it: the first N are kept, the remainder is
   // COUNTED (`total` is every shaped line) and never silently dropped.
-  const stated = all.slice(0, PROOF_MAX_FINDINGS);
+  // Keep every filed finding. The run cap limits checks and verdict rows, not evidence.
+  const stated = all;
   const written: string[] = [];
-  for (const f of stated)
+  for (const f of stated.slice(0, PROOF_MAX_FINDINGS))
     if (!(await trackedAt(deps, child.scratch, [child.head, child.base], f.check)))
       written.push(f.check);
   let laid: ReadonlyMap<string, Buffer> = new Map();
@@ -176,8 +168,8 @@ export async function keepBoundEndFindings(
   // finding-shaped line at all. Decided on the SAME reader's shaped count — `proofReplyEvidence`
   // exempts a lone denial line, and a bound-ended reply's closing prose beside the done sentinel can
   // read as that denial — so a reply whose only "evidence" is its own claim is what gets labelled.
-  const claimRows = read.shaped === 0 ? claimRowsFor(child.result.text, laidPaths.length) : [];
-  const judged: Judged[] = stated.map((finding) => ({
+  const claimRows = read.shaped === 0 ? claimRowsFor(reply, laidPaths.length) : [];
+  const judged: Judged[] = stated.slice(0, PROOF_MAX_FINDINGS).map((finding) => ({
     finding,
     verdict: {
       proven: false,
@@ -192,7 +184,7 @@ export async function keepBoundEndFindings(
     stated,
     laid,
     laidPaths,
-    rows: boundEndSalvageRows(stated),
+    rows: [...boundEndSalvageRows(stated), ...read.stated.map((line) => neutraliseEvidence(line))],
     keptCount: stated.length,
     judged,
     normalised: [
@@ -270,20 +262,24 @@ function claimRowsFor(text: string | undefined, checks: number): string[] {
 export type SalvageRow = Pick<ProofFinding, "severity" | "claim">;
 
 /** The kept findings as the handback's rows: severity and claim, clipped per row by the shared
- *  `neutraliseEvidence` bound. The handback caps the COUNT itself and says what fell off, so the
- *  arm can name every finding it kept. The reason's KEPT clause has its own row cap, because a
- *  reason is read at a terminal — the point where two ceilings are one fact, not two. */
+ *  `neutraliseEvidence` bound. Every filed finding gets a row; the reason's KEPT clause has its
+ *  own row cap because a reason is read at a terminal. */
 export function boundEndSalvageRows(rows: readonly SalvageRow[]): string[] {
   return rows.map(({ severity, claim }) => neutraliseEvidence(`${severity} ${claim}`));
 }
 
 /**
  * The bound end's disclosure — the kept findings, at most `BOUND_END_DISCLOSURE_ROWS` of them,
- * plus one `+K more` clause for what the reply filed past them. Each row is neutralised on its
+ * plus one `+K more` clause for what the reply filed past them. `total` is the full filed count,
+ * including findings beyond the verdict cap. Each row is neutralised on its
  * own (one long claim cannot push the rest off) and the whole clause is then clipped, so the
  * reason this arm returns has a bounded length whatever the child's reply held.
  */
-export function boundEndDisclosure(judged: readonly Judged[], bound: string): string {
+export function boundEndDisclosure(
+  judged: readonly Judged[],
+  bound: string,
+  total = judged.length,
+): string {
   if (judged.length === 0) return "";
   const shown = judged.slice(0, BOUND_END_DISCLOSURE_ROWS);
   const rows = shown
@@ -295,7 +291,7 @@ export function boundEndDisclosure(judged: readonly Judged[], bound: string): st
     .join(" / ");
   // The count is of what the CLAUSE shows, not of what a cap would have dropped: at or under the
   // row cap there is nothing to say, and `+0 more` on a two-finding review is a lie about a drop.
-  const dropped = judged.length - shown.length;
+  const dropped = Math.max(0, total - shown.length);
   return `; KEPT: ${(dropped <= 0 ? rows : `${rows} / +${String(dropped)} more`).slice(
     0,
     BOUND_END_DISCLOSURE_MAX,

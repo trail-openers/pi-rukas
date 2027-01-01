@@ -64,6 +64,30 @@ const spec = { role: "developer", prompt: "review the range", cwd: process.cwd()
   );
 }
 
+// (R3) the token ceiling and both progress seams travel with the abort.
+{
+  calls = 0;
+  handed = undefined;
+  const controller = new AbortController();
+  const onProgress = () => undefined;
+  const onSteer = () => true;
+  const deps = reviewDeps(false);
+  await deps.dispatch(spec, {
+    budgetTokens: 60_000_000,
+    signal: controller.signal,
+    onProgress,
+    onSteer,
+  });
+  assert(calls === 1, `(R3) the budgeted dispatch reaches the spawner (${String(calls)})`);
+  assert(
+    handed?.budgetTokens === 60_000_000 &&
+      handed.signal === controller.signal &&
+      handed.onProgress === onProgress &&
+      handed.onSteer === onSteer,
+    `(R3) the token ceiling, abort, progress and steer hooks all reach the spawn (${JSON.stringify(handed ?? null).slice(0, 160)})`,
+  );
+}
+
 // (R2) and it is not invented: a worker dispatch of the same step (the direct builder, the finisher) carries
 // no flag, so the bound cannot be widened to every child of the step by the seam.
 {

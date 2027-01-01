@@ -92,8 +92,9 @@ try {
       `(${row.tag}) the stopped reviewer hands back naming its ${String(row.findings)} filed findings, in the counters and the reason (${String(r.outcome?.findings)}; ${reason.slice(0, 200)})`,
     );
     assert(
-      (r.outcome?.directSalvage ?? []).length === 0,
-      `(${row.tag}) the incomplete arm still publishes no salvage rows (${JSON.stringify(r.outcome?.directSalvage)})`,
+      (r.outcome?.directSalvage ?? []).length === row.findings &&
+        (r.outcome?.directSalvage ?? []).every((row) => row.includes("add()")),
+      `(${row.tag}) the incomplete arm publishes every salvaged finding for the handback (${JSON.stringify(r.outcome?.directSalvage)})`,
     );
   }
 } finally {

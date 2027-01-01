@@ -61,6 +61,7 @@ export function reviewDeps(headless: boolean): ReviewDeps {
         ...(o.reviewerSeat === undefined ? {} : { reviewerSeat: o.reviewerSeat }),
         ...(o.signal === undefined ? {} : { signal: o.signal }),
         ...(o.onProgress === undefined ? {} : { onProgress: o.onProgress }),
+        ...(o.onSteer === undefined ? {} : { onSteer: o.onSteer }),
         ...leanChildOpts(headless),
       }),
     fetchIssueBody,
