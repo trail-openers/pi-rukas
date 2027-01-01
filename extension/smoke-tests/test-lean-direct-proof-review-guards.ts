@@ -138,7 +138,11 @@ for (const [tag, move, named] of [
     (repo: string) => git(repo, "update-ref", `refs/remotes/origin/${BRANCH}`, "HEAD~1"),
     `local refs/remotes/origin/${BRANCH}`,
   ],
-  ["refs/stash", (repo: string) => git(repo, "update-ref", "refs/stash", "refs/heads/main"), "local refs/stash"],
+  [
+    "refs/stash",
+    (repo: string) => git(repo, "update-ref", "refs/stash", "refs/heads/main"),
+    "local refs/stash",
+  ],
 ] as const) {
   const r = await direct(async (spec: DispatchSpec) => {
     move(path.join(spec.cwd as string, "..", ".."));
@@ -249,6 +253,44 @@ for (const [tag, move, named] of [
     ),
   );
   heldRow("G2b a check pushes to origin's URL", r);
+}
+
+// (G2c) a check makes a repository of its own and pushes to it, as the repo's fixtures do. That runs when
+// every remote of the project is on another host, and a path among them keeps the transport refused.
+for (const [tag, remotes, proven] of [
+  [
+    "elsewhere",
+    "origin\thttps://github.com/o/r.git (fetch)\norigin\tgit@github.com:o/r.git (push)\n",
+    1,
+  ],
+  [
+    "a path among them",
+    "origin\thttps://github.com/o/r.git (fetch)\nlocal\t/srv/r.git (fetch)\n",
+    0,
+  ],
+  ["a file URL", "origin\tfile:///srv/r.git (fetch)\n", 0],
+  ["a relative path with a colon", "origin\t./a:b/r.git (fetch)\n", 0],
+  ["none read", "", 0],
+] as const) {
+  const seed =
+    'set -e; d=$(mktemp -d); git init -q --bare "$d/o.git"; git push -q "$d/o.git" HEAD:refs/heads/main; echo "AssertionError: x"; exit 1\n';
+  const r = await direct(
+    reviewer(
+      { "proof-checks/s.sh": seed },
+      "FINDING: LOW | proof-checks/s.sh | sh proof-checks/s.sh | seeds\nREVIEW: DONE",
+    ),
+    {
+      exec: async (cmd, o) =>
+        o?.argv?.slice(-2).join(" ") === "remote -v"
+          ? { stdout: remotes, stderr: "" }
+          : execp(cmd, { ...(o ?? {}), env: { ...stepGitEnv(), ...(o?.env ?? {}) } }),
+    },
+  );
+  heldRow(`G2c remotes: ${tag}`, r);
+  assert(
+    new RegExp(`proven=${String(proven)}\\b`).test(r.outcome?.reason ?? ""),
+    `(G2c ${tag}) a check that seeds its own repository: proven=${String(proven)} (${r.outcome?.reason})`,
+  );
 }
 
 // (G3) a check runs with the child's scrubbed env: no forge token, no driver knob.

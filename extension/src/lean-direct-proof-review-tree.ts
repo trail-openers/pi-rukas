@@ -50,6 +50,20 @@ export async function refsSnapshot(
 }
 
 /**
+ * Whether a check may use git's `file` transport, which a test needs to make a repository of its own
+ * and push to it. Only when every remote of the run repo is on another host: a remote that is a local
+ * path would be within the check's reach by that same transport. No remote read is no.
+ */
+export async function fileTransportIsSafe(deps: ReviewDeps, repoRoot: string): Promise<boolean> {
+  const read = await gitQuiet(deps.exec, repoRoot, ["remote", "-v"]);
+  const urls = (read?.stdout ?? "")
+    .split("\n")
+    .flatMap((l) => l.match(/\t(.+) \(\w+\)/)?.[1] ?? []);
+  const scpLike = (url: string) => !/:\/\/|::/.test(url) && /^[^/]+:/.test(url);
+  return urls.length > 0 && urls.every((u) => /^(?:https?|ssh|git):\/\//i.test(u) || scpLike(u));
+}
+
+/**
  * The keys a review depends on, as the one rule every ref-compare site takes:
  * the run's own branch locally, on origin and tracked, `refs/stash` and the run worktree's HEAD.
  * Every other ref is noise, the base branch included: the checks are judged at the run's frozen base
