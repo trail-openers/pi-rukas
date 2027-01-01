@@ -38,6 +38,7 @@
  * the same role running unjudged (#2611).
  */
 
+import path from "node:path";
 import { childCodemodeWorkersEnv } from "./child-codemode.ts";
 import { linkWarmJitiCache } from "./child-extension-load.ts";
 import { CHILD_ROLE_ENV, childRoleEnvEnabled, childRoleEnvValue } from "./child-role-env.ts";
@@ -147,6 +148,12 @@ export function buildChildEnv(
     // rely on and a tree nobody asked for.
     if (reviewerScratchHomeEnabled() && reviewerWriteGuardEnabled()) {
       Object.assign(childEnv, reviewerScratchHomeEnv(role, childTmp));
+    }
+    // Ask must not re-export the operator's memory store: its only writable
+    // location is the per-spawn dir below the plan session root. This is
+    // independent of the reviewer scratch-HOME switches.
+    if (failOpen === true && role === "explore") {
+      childEnv.VIPUNE_DATABASE_PATH = path.join(childTmp, "vipune-memories.db");
     }
     linkWarmJitiCache(childTmp);
     Object.assign(childEnv, childTempEnv(childTmp));

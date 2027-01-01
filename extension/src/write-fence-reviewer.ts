@@ -45,6 +45,7 @@
 import { statSync } from "node:fs";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { askGitBranchWrite } from "./ask-read-only.ts";
 import { isConfinedRole } from "./reviewer-scratch-home.ts";
 import { UNISOLATED_CHILD_ENV } from "./reviewer-tree.ts";
 import { trace, traceWarn } from "./trace.ts";
@@ -227,6 +228,12 @@ export function registerReviewerWriteGuard(
     }
     const command = (event.input as { command?: unknown } | undefined | null)?.command;
     if (typeof command !== "string") return;
+    if (askReadOnly && askGitBranchWrite(command)) {
+      const reason =
+        "Refused: ask is read-only. git branch may inspect refs but may not create, delete, move or rename them.";
+      recordRefusal(log, "(reviewer write)", reason, role);
+      return { block: true, reason };
+    }
     let hit: ReviewerHit | undefined;
     try {
       hit = firstReviewerWriteOutside(command, roots);
