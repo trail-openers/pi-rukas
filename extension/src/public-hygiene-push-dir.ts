@@ -19,11 +19,12 @@
  * dirty and whose second is clean would be scanned in the clean tree and passed.
  * So the scan locates the first segment whose git takes the push verb as its verb.
  *
- * The segment is located by its `-C` operand, not by replaying the chain walk:
- * `segmentCwds` carries a `cd` forward, so a replay from a reconstructed start
- * would disagree with `pushGitCwd`'s answer in a `cd`-prefixed chain and send the
- * scan's reads to a tree the push never ran in. A push segment with no `-C` runs
- * where the scan was already pointed, which is the conservative answer.
+ * The segment is located by the same per-segment walk as target resolution:
+ * `segmentCwds` carries a `cd` forward and resolves each `-C` against that
+ * segment's directory. Replaying only the operand from the tool cwd would
+ * disagree with target resolution in a `cd`-prefixed chain and send the scan's
+ * reads to a tree the push never ran in. A push segment with no `-C` runs at
+ * the directory the walk established.
  *
  * ## What a refusal may say about a directory
  *
@@ -38,10 +39,13 @@
 import path from "node:path";
 import { type DenylistRead, matchDenylist } from "./public-denylist.ts";
 import { publishCommandLines } from "./public-hygiene-command.ts";
+import { segmentCwds } from "./public-hygiene-cwd.ts";
 import type { PushScanDeps } from "./public-hygiene-push.ts";
+import { unreadableRefusal } from "./public-hygiene-refusals.ts";
 import { commandPushes } from "./public-hygiene-scan.ts";
 import { isGitProgramWord, walkGitGlobals } from "./public-hygiene-target.ts";
 import { PUSH_VERB } from "./public-hygiene-verbs.ts";
+import type { Verdict } from "./public-hygiene-verdict.ts";
 
 /**
  * Does this stripped argv name a git whose VERB is `pushVerb`?
@@ -83,8 +87,10 @@ export function ownPushSegment(deps: PushScanDeps): PushSegment {
   const command = deps.command ?? "";
   const pushVerb = deps.pushVerb ?? "";
   const base = deps.toolCwd ?? deps.cwd;
+  const lines = publishCommandLines(command, true);
+  const dirs = segmentCwds(base, command, pushVerb);
   let refused = false;
-  for (const argv of publishCommandLines(command, true)) {
+  for (const [index, argv] of lines.entries()) {
     if (!isGitProgramWord(argv[0] ?? "")) continue;
     const walk = walkGitGlobals(argv);
     const isPush = gitPushArgv(argv, pushVerb);
@@ -93,8 +99,11 @@ export function ownPushSegment(deps: PushScanDeps): PushSegment {
     // verb there — the one predicate in {@link gitPushArgv}. A refused global on a
     // stash or status segment does not make that segment a push.
     if (!isPush) continue;
-    if (walk.dir !== undefined && walk.dir !== "") return path.resolve(base, walk.dir);
-    return deps.cwd;
+    if (walk.refused) {
+      if (walk.dir !== undefined && walk.dir !== "") return path.resolve(base, walk.dir);
+      return deps.cwd;
+    }
+    return dirs[index] ?? deps.cwd;
   }
   return refused ? "refused" : "self";
 }
@@ -320,6 +329,22 @@ export const UNPARSABLE_PUSH_REASON =
  */
 export const ONE_PUSH_REASON =
   "the push command pushes more than once, so run each push on its own: one push per command";
+
+/**
+ * The decision for a chain the one-segment scan cannot cover. The guard asks
+ * this before target resolution so a private first target cannot exempt the
+ * later pushes; the count is zero or one for every other command.
+ */
+export function multiPushDecision(
+  command: string,
+  pushVerb: string,
+): { reason: string; verdict: Verdict } | undefined {
+  if (pushSegmentCount(command, pushVerb) <= 1) return undefined;
+  return {
+    reason: unreadableRefusal("push", ONE_PUSH_REASON, pushVerb),
+    verdict: { kind: "unreadable", location: "push", length: 0 },
+  };
+}
 
 /**
  * The `--git-dir`/`--work-tree` the scan's own command types, or `undefined`.

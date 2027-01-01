@@ -338,6 +338,60 @@ async function inspectWith(
   });
 }
 
+// ── 3. A private first push cannot hide a later public push, and a cd-aware
+// relative `-C` has one directory for both target resolution and the scan.
+{
+  const work = path.join(dir, "multi-push");
+  const reads: string[] = [];
+  const execMulti = ((_cmd: string, o?: { argv?: string[]; cwd?: string }) => {
+    if (o?.argv) reads.push(o.cwd ?? "");
+    const argv = o?.argv ?? [];
+    if (argv[0] === "remote" && argv[1] === "get-url") {
+      const repo = o?.cwd?.endsWith("private") ? "private" : "public";
+      return Promise.resolve({ stdout: `https://github.com/acme/${repo}.git` });
+    }
+    if (argv[0] === "remote") return Promise.resolve({ stdout: "origin\n" });
+    return Promise.resolve({ stdout: "" });
+  }) as unknown as ExecFn;
+  const callMulti = hook({
+    execFn: execMulti,
+    readDenylist: () => readPublicDenylist(denylistEnv),
+    visibility: async (target) => target.repo === "private",
+  });
+  const multi = await callMulti(
+    `cd private && git ${PUSH} origin main && cd ../public && git ${PUSH} origin main`,
+    { cwd: work },
+  );
+  assert(multi?.block === true, "a private first push cannot exempt a later public push");
+  assert(
+    (multi?.reason ?? "").includes("one push per command"),
+    "the multi-push refusal is evaluated before the private-target exemption",
+  );
+  assert(reads.length === 0, "the multi-push refusal happens before target reads");
+}
+
+{
+  const work = path.join(dir, "cd-relative");
+  const reads: string[] = [];
+  const execDirs = ((_cmd: string, o?: { argv?: string[]; cwd?: string }) => {
+    if (o?.argv) reads.push(o.cwd ?? "");
+    return Promise.resolve({ stdout: "" });
+  }) as unknown as ExecFn;
+  const callDirs = hook({
+    execFn: execDirs,
+    readDenylist: () => readPublicDenylist(denylistEnv),
+    remoteUrl: async () => "https://github.com/example-owner/example-repo.git",
+    visibility: async () => false,
+  });
+  await callDirs(`cd sub && git -C ../other ${PUSH} origin main`, { cwd: work });
+  const expected = path.join(work, "other");
+  assert(reads.length > 0, "the cd plus relative -C shape performs git reads");
+  assert(
+    reads.every((cwd) => cwd === expected),
+    `target resolution and the push scan agree on the cd-aware directory (${JSON.stringify(reads)})`,
+  );
+}
+
 rmSync(dir, { recursive: true, force: true });
 rmSync(scratch, { recursive: true, force: true });
 process.exit(exit);

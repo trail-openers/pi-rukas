@@ -109,6 +109,7 @@ import { hygieneGuardDisabled } from "./public-hygiene-config.ts";
 import { pushGitCwd, segmentCwds, toolCwd } from "./public-hygiene-cwd.ts";
 import { firstHit } from "./public-hygiene-hit.ts";
 import { looksLikePublish, unseenPublishReason } from "./public-hygiene-publish-shapes.ts";
+import { multiPushDecision } from "./public-hygiene-push-dir.ts";
 import { scanPushRange } from "./public-hygiene-push.ts";
 import {
   type DenylistHitLocation,
@@ -354,6 +355,9 @@ export async function inspectCommand(
   }
   if (!scan.publishes && !push) return undefined;
 
+  const multiPush = multiPushDecision(command, PUSH_VERB);
+  if (exec !== undefined && multiPush !== undefined) return multiPush;
+
   // Public repositories only. The guard exists to keep private text out of
   // PUBLIC repositories, so the first question is which repository this surface
   // writes to; a POSITIVE private answer skips the whole command. Every other
@@ -400,7 +404,7 @@ export async function inspectCommand(
     const privateRepo = await isPrivateTarget(target, {
       lookup: opts.visibility,
     }).catch(() => false);
-    if (privateRepo) {
+    if (privateRepo && multiPush === undefined) {
       trace(
         `public-hygiene: ${targetSlug(target)} is a private repository — publish checks skipped`,
       );

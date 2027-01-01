@@ -71,7 +71,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { isEnvPayloadLine } from "./bash-redirects.ts";
 import { publishCommandLines } from "./public-hygiene-command.ts";
-import { gitVerbAt, isGitProgramWord, walkGitGlobals } from "./public-hygiene-target.ts";
+import { isGitProgramWord, walkGitGlobals } from "./public-hygiene-target.ts";
 import { PUSH_VERB } from "./public-hygiene-verbs.ts";
 
 /** The git program, assembled from fragments like the guard assembles its verbs. */
@@ -135,7 +135,11 @@ interface SegmentCwdEntry {
 }
 
 /** The per-segment directory walk shared by `pushGitCwd` and `segmentCwds`. */
-function segmentCwdEntries(toolCwdValue: string, command: string): SegmentCwdEntry[] {
+function segmentCwdEntries(
+  toolCwdValue: string,
+  command: string,
+  pushVerb = PUSH_VERB,
+): SegmentCwdEntry[] {
   const entries: SegmentCwdEntry[] = [];
   // The directory a `cd` established, carried forward as a shell carries it;
   // undefined until the first `cd` of the chain.
@@ -149,12 +153,12 @@ function segmentCwdEntries(toolCwdValue: string, command: string): SegmentCwdEnt
     // the git exactly as the bare form does, and a reader that only saw the bare
     // one resolved the scan in the session clone while git ran in the worktree.
     const isGit = isGitProgramWord(argv[0]);
-    const isPush = isGit && gitVerbAt(argv)?.verb === PUSH_VERB;
-    if (isGit) {
+    const walk = isGit ? walkGitGlobals(argv) : undefined;
+    const isPush = walk !== undefined && argv[walk.end] === pushVerb;
+    if (walk !== undefined) {
       // `git -C <dir>` wherever it sits — git's global, and it consumes its
       // operand — plus the `--git-dir`/`--work-tree` pair this guard refuses
       // rather than resolves.
-      const walk = walkGitGlobals(argv);
       // A refused global on a non-push segment must not move the directory used
       // for an earlier push's scan. In particular, a later stash with `-C` and
       // `--git-dir` is not a reason to read a different repository.
@@ -187,8 +191,8 @@ function segmentCwdEntries(toolCwdValue: string, command: string): SegmentCwdEnt
  * cannot represent, so the per-segment list is the primitive and `pushGitCwd`
  * selects the last push from the same walk.
  */
-export function segmentCwds(toolCwdValue: string, command: string): string[] {
-  return segmentCwdEntries(toolCwdValue, command).map((entry) => entry.dir);
+export function segmentCwds(toolCwdValue: string, command: string, pushVerb = PUSH_VERB): string[] {
+  return segmentCwdEntries(toolCwdValue, command, pushVerb).map((entry) => entry.dir);
 }
 
 /**
