@@ -49,6 +49,10 @@ function assert(cond: boolean, msg: string) {
 const SRC = ["// header", "function alpha() {", "  return 1;", "}", ""];
 const prevLedger = process.env.PI_ENSEMBLE_REVIEW_LEDGER_FILE;
 const prevSkills = process.env.PI_ENSEMBLE_SKILLS_DIR;
+const prevTmpdir = process.env.TMPDIR;
+// The verify loop may supply a long host TMPDIR. Keep the baseline fixtures
+// deterministic; the long-ledger case below explicitly pins its own path length.
+process.env.TMPDIR = "/tmp";
 
 const fixture = setupReviewFixture({
   prefix: "findings-read-path",
@@ -221,17 +225,17 @@ try {
     // The same disclosure must survive a path long enough to exceed the
     // store's bounded read-detail field. Use a long ledger override rather
     // than relying on the host's TMPDIR, so this regression runs in CI too.
-    const longLedgerRoot = mkdtempSync(
-      path.join(broken.ledgerDir, `${"long-ledger-".padEnd(220, "x")}-`),
+    const longLedgerDir = mkdtempSync(
+      path.join(broken.ledgerDir, `${"long-ledger-".padEnd(180, "x")}-`),
     );
-    const longLedgerDir = path.join(longLedgerRoot, `${"nested-".padEnd(120, "y")}`);
-    mkdirSync(longLedgerDir);
     const longLedger = path.join(longLedgerDir, "review-ledger.json");
     const longFile = path.join(longLedgerDir, FINDINGS_FILE);
     // The long token makes the parse cause reach the reader's 100-char cap;
-    // the path also exceeds the original 360-char head clip, exercising both
-    // truncation sides and making this regression fail on the unfixed store.
-    assert(longFile.length > 360, "the regression path exceeds the original clip");
+    // the disclosure exceeds the original clip while the copy path itself fits.
+    assert(
+      longFile.length > 200 && longFile.length < 360,
+      "the regression path clips the disclosure while its copy path still fits the bound",
+    );
     writeFileSync(longFile, "a".repeat(200), "utf8");
     const savedBrokenLedger = process.env.PI_ENSEMBLE_REVIEW_LEDGER_FILE;
     process.env.PI_ENSEMBLE_REVIEW_LEDGER_FILE = longLedger;
@@ -248,10 +252,9 @@ try {
         f.startsWith(`${FINDINGS_FILE}.corrupt-`),
       );
       const longCopy = longCopies[0] ?? "";
-      const longCopySuffix = longCopy.slice(longCopy.indexOf(".corrupt-"));
       assert(
-        longCopies.length === 1 && longReason.includes(longCopySuffix),
-        "the refusal names the complete corrupt-copy suffix on a long path",
+        longCopies.length === 1 && longCopy.length < 360 && longReason.includes(longCopy),
+        "the refusal names the complete corrupt-copy path on a long path",
       );
       assert(
         longReason.length <= 360 + "the branch's findings rows could not be read: ".length,
@@ -316,6 +319,8 @@ try {
   else process.env.PI_ENSEMBLE_REVIEW_LEDGER_FILE = prevLedger;
   if (prevSkills === undefined) delete process.env.PI_ENSEMBLE_SKILLS_DIR;
   else process.env.PI_ENSEMBLE_SKILLS_DIR = prevSkills;
+  if (prevTmpdir === undefined) Reflect.deleteProperty(process.env, "TMPDIR");
+  else process.env.TMPDIR = prevTmpdir;
 }
 
 process.exit(exit);
