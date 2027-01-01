@@ -241,6 +241,23 @@ export function closeDirectChild(
     return;
   }
   if (child?.alive !== true) return;
+  if (child.pid !== undefined) {
+    // A recorded process identity must be re-probed before resume or settlement calls it dead.
+    // A still-live child stays live; a foreign or unreadable identity stays unknown; only a proved
+    // death gets a childless timestamp.
+    const refreshed = refreshChildFields({
+      child,
+      noChildSince: step?.progress?.noChildSince,
+    });
+    noteProgress({
+      child: refreshed.child,
+      noChildSince:
+        refreshed.child?.alive === false
+          ? (refreshed.noChildSince ?? child.lastActivityAt)
+          : refreshed.noChildSince,
+    });
+    return;
+  }
   noteProgress({ child: { ...child, alive: false }, noChildSince: now() });
 }
 

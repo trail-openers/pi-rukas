@@ -264,8 +264,9 @@ async function settle(
       opts.stepKillGraceMs,
       state === "direct" ? settlement.drainCut : undefined,
     );
-    // Invalidate late callbacks and end any child still owned by a cut handler before stamping.
-    await settlement.close();
+    // A direct cut has already made one bounded attempt to drain its progress closers. Awaiting
+    // the same close again here would wait forever when one of those closers never settles.
+    if (settled !== "cut" || state !== "direct") await settlement.close();
     if (settled === "cut") {
       // The step never answered. Save the log as it stands — the open entry is what makes a
       // resume re-run this one step and nothing else — and stop the run the way the boundary

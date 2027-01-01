@@ -46,9 +46,10 @@ export function createSettlementProgress(
     closePending: () => progress.closePending(),
     close: () => progress.close(),
     drainCut: async (call, graceMs) => {
-      if (state !== "direct" || !drainHandler) return;
+      if (state !== "direct") return;
       // Give a cooperative handler one more grace interval to unwind, but never let it hold the
-      // terminal record or lock release open indefinitely.
+      // terminal record or lock release open indefinitely. The progress close is bounded on every
+      // direct cut, including one whose handler did not register a drainable closer.
       let timer: ReturnType<typeof setTimeout> | undefined;
       const timeout = new Promise<void>((resolve) => {
         timer = setTimeout(resolve, Math.max(1, graceMs * 2));
@@ -57,7 +58,7 @@ export function createSettlementProgress(
         try {
           await progress.close();
         } finally {
-          await call.catch(() => undefined);
+          if (drainHandler) await call.catch(() => undefined);
         }
       })();
       try {
