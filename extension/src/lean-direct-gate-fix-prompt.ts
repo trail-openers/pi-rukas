@@ -137,7 +137,7 @@ export function directGateFixPrompt(o: {
     "",
     `Run each test above and make it pass by **fixing the source**. ${runner}`,
     "",
-    "**Fix the source, and update a test when the issue changes what it asserts.** Test edits ship with the change. Never delete a test, remove an assertion or skip a test to get a green run: that blocks the change.",
+    "**Do not edit, delete or rename any test file, and do not add one.** The driver holds its own copy of the project's tests and re-runs them: a test you change to make it pass is reverted, the round is lost, and the red ships anyway. Where a test asserts behaviour the issue asked to change, say so in your reply instead of editing it.",
     "",
     "Change nothing else the issue does not ask for. **Do not commit and do not push** — leave your edits in the working tree; the driver folds and commits them itself, then re-runs its gate at the new head.",
     ...(protectedPromptBlock(o.protectedPaths) === ""

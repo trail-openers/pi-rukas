@@ -2,7 +2,7 @@
 /**
  * test-lean-direct-fold-testglob — `verify.testGlob` scopes test-side classification to the
  * configured test directories. The attempts mode and the protected-path reference scan use the
- * same helper; the direct fold itself no longer reverts test files.
+ * same helper; the direct fold uses it to revert test files.
  */
 import { directTestFileProblem } from "../src/lean-direct-fold.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";

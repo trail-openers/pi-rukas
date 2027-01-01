@@ -241,9 +241,8 @@ const healthy = await withEnv({ [SWITCH]: undefined }, () =>
   }),
 );
 assert(
-  healthy.kind === "delivered" &&
-    healthy.files === "src/retry.ts\ntests/retry.test.sh",
-  `(2) the module and its test both ship (${healthy.kind}, ${healthy.files})`,
+  healthy.kind === "delivered" && healthy.files === "src/retry.ts",
+  `(2) the module ships and its test is reverted (${healthy.kind}, ${healthy.files})`,
 );
 
 const imported = await withEnv({ [SWITCH]: undefined }, () =>

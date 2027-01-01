@@ -130,6 +130,7 @@ export async function directFold(opts: {
       ...taken,
       fellCause: buildDirectFellCause({
         arm: "kept-nothing",
+        report,
         nonTestFilesChanged: Math.max(0, nonTestFilesChanged),
       }),
     };

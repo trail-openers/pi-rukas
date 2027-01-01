@@ -90,8 +90,8 @@ const passes = (r: Row): number => r.legs["fast@head"] ?? 0;
     "(1) the brief says to make it pass by fixing the source",
   );
   assert(
-    brief.includes("Never delete a test, remove an assertion or skip a test"),
-    "(1) the brief forbids weakening tests to pass",
+    brief.includes("Do not edit, delete or rename any test file"),
+    "(1) the brief forbids test edits to pass",
   );
   assert(
     /\*\*Do not commit and do not push\*\*/.test(brief),

@@ -6,7 +6,7 @@ import type { PiSpec } from "./lean/spec.ts";
 
 /** The rules the child works to, one bullet each. No code checks them: the brief is the rule. */
 export const DIRECT_COMPLETE_FIX_CONTRACT = [
-  "- **Make a complete change**: every case, name, default, error and behaviour the problem statement and the criteria name. The change is the deliverable: an attempt that ends without one has failed.",
+  "- **Make a complete change**: every case, name, default, error and behaviour the problem statement and the criteria name. The source change is the deliverable: an attempt that ends without one has failed.",
   "- The issue is done when the feature works through every way the repository uses it, not when the lines it names exist. Anything that stops it from working is part of the issue, also when it was there before you and the issue does not mention it: a call to a function, method, constructor or import that does not exist, a name used only in a comment or behind a type-only import, a caller that passes arguments nobody accepts.",
   "- Before you change anything, run the existing tests of every package the issue touches and of the code that uses it, and keep the list of failures. Read each failure down to the line that raises it.",
   '- Never set aside an undefined name, a failed import, a missing attribute or a wrong signature that the feature, its callers or those tests run into as "pre-existing", "unrelated" or "out of scope". Restore what is missing, in the form its callers, comments, documentation and sibling code show. Broken code that the feature never reaches is not yours to repair: name it in your report.',
@@ -16,9 +16,9 @@ export const DIRECT_COMPLETE_FIX_CONTRACT = [
   "- Do not add behaviour that nobody asked for, do not rewrite code that works, and delete your scratch files.",
 ].join("\n");
 
-/** Tests ship with the change; only weakening them to obtain a green run is forbidden. */
+/** Test files are welcome, and the fold reverts every one of them, so they check the change but never ship. */
 export const DIRECT_TESTS_RULE =
-  "**Tests are welcome.** Write them in the project's test directory and in its own style, and they ship with the change. Update an existing test when the issue changes what it asserts. Never delete a test, remove an assertion or skip a test to get a green run: that can hold the change back.";
+  "**Tests are welcome.** Write them in the project's test directory and in its own style. The fold reverts every test file you wrote, so they check your change but do not ship.";
 
 /** The prompt's first line, so a harness and a test can name the child without paraphrasing it. */
 export const DIRECT_PROMPT_LEAD = "You implement this issue on your own.";
@@ -140,7 +140,7 @@ function directBrief(lead: string, opts: DirectPromptOpts): string {
         "",
         "## What you write",
         "",
-        "The change the criteria ask for, with its tests and the fixtures it needs.",
+        "The source change the criteria ask for, with the fixtures it needs.",
         "",
         DIRECT_COMPLETE_FIX_CONTRACT,
         "",
