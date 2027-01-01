@@ -20,7 +20,7 @@
  */
 import { chmodSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { E2E_VERDICT_TEXT, e2eAgentEndLine } from "./lean-direct-e2e-seats.ts";
+import { E2E_TICKET_VERDICT_TEXT, e2eAgentEndLine } from "./lean-direct-e2e-seats.ts";
 
 /** The source file the seat writes, and the bytes it writes. */
 export const STUB_SRC_REL = "src/retry.ts";
@@ -56,7 +56,7 @@ export function writeVerbStubPi(dir: string): string {
     "fi",
     // Any other seat (a reviewer) answers with the event the harness's done-detection reads, then waits
     // for the stdin close that event triggers.
-    `printf '%s\\n' ${JSON.stringify(e2eAgentEndLine(E2E_VERDICT_TEXT))}`,
+    `printf '%s\\n' ${JSON.stringify(e2eAgentEndLine(E2E_TICKET_VERDICT_TEXT))}`,
     "while IFS= read -r LINE; do :; done",
     "exit 0",
     "",

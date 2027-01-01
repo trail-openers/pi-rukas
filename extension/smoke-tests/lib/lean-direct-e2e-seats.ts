@@ -12,6 +12,9 @@ import type { DispatchResult } from "../../src/types.ts";
 /** The clean proof-review reply the reviewer seat answers with. */
 export const E2E_VERDICT_TEXT = "REVIEW: DONE";
 
+/** The clean ticket-review reply the verb stub answers with. */
+export const E2E_TICKET_VERDICT_TEXT = "VERDICT: APPROVED\nNo blocking findings.";
+
 /** The dispatch cost a stubbed child reports: real fields, all accounted for. */
 function stubUsage(input: number, output: number): DispatchResult["usage"] {
   return {
