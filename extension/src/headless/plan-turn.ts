@@ -358,8 +358,11 @@ async function confirm(dir: string, s: PlanSession, ctx: VerbContext): Promise<V
   }
   const { title, spec, digest, check } = prepared;
   if (title !== shown.title || spec !== shown.spec || digest !== shown.digest) {
-    s.shown = { ...shown, title, spec, digest };
-    await writeSession(dir, s);
+    return refused(
+      "shown-plan-changed",
+      "public-text scrubbing changed the shown plan; run the plan again before confirming",
+      { session },
+    );
   }
   if (!check.ok) {
     return failedOutcome(s, {

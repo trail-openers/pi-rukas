@@ -38,20 +38,39 @@ try {
 
   const dashedHome = codebaseMemoryProject(home);
   const dashedRepo = codebaseMemoryProject(repo);
+  const planBaseRoot = codebaseMemoryProject(path.join(common, "pi-plan-base"));
+  const planBase = codebaseMemoryProject(path.join(common, "pi-plan-base", "0123456789abcdef"));
+  const nearPlanBase = `${planBaseRoot}-old`;
   const dashed = scrubPlanPublicText(
-    `index ${dashedRepo}; plan ${codebaseMemoryProject(path.join(common, "pi-plan-base", "run"))}; sibling ${dashedHome}-old`,
+    `index ${dashedRepo}; plan ${planBase}; near ${nearPlanBase}; dotted ${planBase}. sibling ${dashedHome}-old`,
     hygiene,
   );
   assert(
     !dashed.text.includes(dashedRepo) &&
-      !dashed.text.includes(codebaseMemoryProject(path.join(common, "pi-plan-base", "run"))) &&
+      !dashed.text.includes(planBase) &&
+      dashed.text.includes("<git common dir>.") &&
+      dashed.text.includes(nearPlanBase) &&
       dashed.text.includes(`${dashedHome}-old`) &&
       dashed.residual === true,
-    "dashed index names fold while a near-miss sibling remains visible to the residual refusal",
+    "dashed index names fold while plan-base siblings and sentence punctuation remain visible",
   );
   assert(
     hasPlanHomeSpelling(`index ${dashedHome}-old`, hygiene),
     "the residual check sees a dashed home spelling as a plain substring",
+  );
+
+  const withMask = scrubPlanPublicText(
+    `\u0001 repo ${repo}/src; common ${common}/config; home ${home}/notes`,
+    hygiene,
+  );
+  assert(
+    !withMask.text.includes(repo) &&
+      !withMask.text.includes(common) &&
+      !withMask.text.includes(home) &&
+      withMask.text.includes("<repo>/src") &&
+      withMask.text.includes("<git common dir>/config") &&
+      withMask.text.includes("<home>/notes"),
+    "a stray mask character cannot disable repository or common-dir scrubbing",
   );
 
   const marker = `<!-- pi-rukas:provenance v1 run=${home} -->`;

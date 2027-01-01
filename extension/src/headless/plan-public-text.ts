@@ -1,10 +1,11 @@
 /** Prepare shown /plan bytes for a headless confirm without publishing host paths. */
-import { gitOutput } from "../plan-base-probe.ts";
+import { planGitCommonDir } from "../plan-base-probe.ts";
 import { reviewedDigestOf } from "../plan-filing-claim.ts";
 import { type PlanOriginal, planOriginal, scrubPlanOriginal } from "../plan-original.ts";
 import type { PlanProvenance } from "../plan-provenance.ts";
 import {
   type DraftValidation,
+  PLAN_PATH_SCRUB_PROBE_DETAIL,
   homePathPublicTextFailure,
   validateFinalSpec,
 } from "../plan-validate.ts";
@@ -15,12 +16,13 @@ import type { PlanSession } from "./plan-session.ts";
 export async function publicPlanOriginal(
   original: PlanOriginal,
   repoRoot: string,
-): Promise<PlanOriginal> {
-  const gitCommonDir = await gitOutput(repoRoot, [
-    "rev-parse",
-    "--path-format=absolute",
-    "--git-common-dir",
-  ]).catch(() => undefined);
+): Promise<PlanOriginal | { error: string }> {
+  let gitCommonDir: string | undefined;
+  try {
+    gitCommonDir = await planGitCommonDir(repoRoot);
+  } catch {
+    return { error: PLAN_PATH_SCRUB_PROBE_DETAIL };
+  }
   return scrubPlanOriginal(
     original,
     (text) => scrubPlanPublicText(text, { repoRoot, gitCommonDir }).text,
@@ -59,11 +61,18 @@ export async function prepareShownPlan(args: {
   templateSha256?: string;
   originalRequestSha256?: string;
 }): Promise<PreparedShownPlan> {
-  const gitCommonDir = await gitOutput(args.repoRoot, [
-    "rev-parse",
-    "--path-format=absolute",
-    "--git-common-dir",
-  ]).catch(() => undefined);
+  let gitCommonDir: string | undefined;
+  try {
+    gitCommonDir = await planGitCommonDir(args.repoRoot);
+  } catch {
+    const detail = PLAN_PATH_SCRUB_PROBE_DETAIL;
+    return {
+      title: scrubPlanPublicText(args.title, { repoRoot: args.repoRoot }).text,
+      spec: scrubPlanPublicText(args.spec, { repoRoot: args.repoRoot }).text,
+      check: { ok: false, problems: [detail] },
+      homeFailure: { reason: "home-path-in-public-text", detail },
+    };
+  }
   const hygiene = { repoRoot: args.repoRoot, gitCommonDir };
   const title = scrubPlanPublicText(args.title, hygiene).text;
   const spec = scrubPlanPublicText(args.spec, hygiene).text;

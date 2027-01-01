@@ -1,5 +1,7 @@
 /** Diagnostic origin/<default> probes for /plan, kept separate from worktree plumbing. */
 import { execFile } from "node:child_process";
+import { stat } from "node:fs/promises";
+import path from "node:path";
 import { promisify } from "node:util";
 import { execp } from "./exec.ts";
 import { detectMainline } from "./mainline.ts";
@@ -142,6 +144,48 @@ export function failureDetail(err: unknown): string {
     if (probe) return describeGitProbe(probe);
   }
   return planBaseProbeEnabled() ? bounded(firstLine(err)) : firstLine(err);
+}
+
+/**
+ * Resolve the common dir used by the plan path scrub. A missing `.git` means
+ * this is not a worktree and there is no common dir to fold; an existing one
+ * whose probes fail is an error, never permission to publish unscrubbed paths.
+ */
+export async function planGitCommonDir(repoRoot: string): Promise<string | undefined> {
+  try {
+    const dir = await gitOutput(repoRoot, [
+      "rev-parse",
+      "--path-format=absolute",
+      "--git-common-dir",
+    ]);
+    if (dir !== "") return dir;
+    throw new Error("git printed no common dir");
+  } catch (absoluteError) {
+    try {
+      const legacy = await gitOutput(repoRoot, ["rev-parse", "--git-common-dir"]);
+      if (legacy === "") throw new Error("git printed no common dir");
+      return path.isAbsolute(legacy) ? legacy : path.resolve(repoRoot, legacy);
+    } catch {
+      const optionalStat = async (file: string) => {
+        try {
+          return await stat(file);
+        } catch (err) {
+          if ((err as { code?: unknown }).code === "ENOENT") return undefined;
+          throw absoluteError;
+        }
+      };
+      const marker = await optionalStat(path.join(repoRoot, ".git"));
+      if (marker === undefined) return undefined;
+      if (marker.isFile()) throw absoluteError;
+      // ensureGitExclude creates .git/info/exclude in scratch filing roots;
+      // that artifact alone does not make the directory a repository.
+      const head = await optionalStat(path.join(repoRoot, ".git", "HEAD"));
+      const config = await optionalStat(path.join(repoRoot, ".git", "config"));
+      const exclude = await optionalStat(path.join(repoRoot, ".git", "info", "exclude"));
+      if (head === undefined && config === undefined && exclude !== undefined) return undefined;
+      throw absoluteError;
+    }
+  }
 }
 
 /** The output-returning git wrapper; off retains the original execFile error shape. */

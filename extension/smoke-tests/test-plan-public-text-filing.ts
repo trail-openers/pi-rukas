@@ -218,8 +218,11 @@ try {
   installCountingDispatch(GAP_HIGH);
   const dry = await run({ descriptor, type: "bug", dryRun: true });
   assert(dry.reviewedDigest !== undefined, "verbatim fixture has a reviewed digest");
+  // Raw cached bytes and their raw digest do not authorize different scrubbed
+  // bytes; the confirm must fall back to a reviewed dry run instead.
   const rawTitle = `${dry.title} ${home}/title`;
-  const rawSpec = `${dry.spec}\n${home}/leak`;
+  const rawSpec = dry.spec.replace('"problem": "', `"problem": "${home}/retry`);
+  assert(rawSpec.includes(home), "the cached fixture puts the home spelling inside the pi-spec JSON");
   await mutateEntry((entry) => {
     if (entry.reviewed) {
       entry.reviewed.title = rawTitle;
@@ -232,13 +235,12 @@ try {
     type: "bug",
     reviewedDigest: reviewedDigestOf(rawTitle, rawSpec),
   });
-  const confirmedFile = forgeStub.created.at(-1);
   assert(
-    confirmed.filedFromDryRun !== undefined &&
-      confirmedFile &&
-      !confirmedFile.title.includes(home) &&
-      !confirmedFile.body.includes(home),
-    "verbatim confirm re-scrubs cached bytes before filing",
+    confirmed.filedFromDryRun === undefined &&
+      forgeStub.created.every(
+        (file) => !file.title.includes(home) && !file.body.includes(home),
+      ),
+    "verbatim confirm does not authorize scrubbed bytes under the cached raw digest",
   );
 
   await newPlanCache();

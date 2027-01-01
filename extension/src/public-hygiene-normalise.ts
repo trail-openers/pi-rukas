@@ -47,6 +47,7 @@
 import { realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { dashedSpellings, replaceDashedRoot } from "./public-hygiene-dashed.ts";
 
 /**
  * The SINGLE class that decides whether a root ended, at either flank (#1820
@@ -256,8 +257,8 @@ interface PlanReplacement {
 
 /**
  * Scrub one composed /plan body. Unlike the /work fold this always runs and
- * uses explicit placeholders; provenance marker bytes are masked, then checked
- * for a residual home spelling so their values are refused rather than rewritten.
+ * uses explicit placeholders; provenance marker bytes are preserved verbatim,
+ * then checked for a residual home spelling so their values are refused rather than rewritten.
  */
 export function scrubPlanPublicText(
   text: string,
@@ -291,13 +292,7 @@ export function scrubPlanPublicText(
         : "home";
     const placeholder =
       kind === "repo" ? "<repo>" : kind === "home" ? "<home>" : "<git common dir>";
-    add(
-      dashedSpellings(path.join(root, "pi-plan-base")).map((prefix) => prefix),
-      placeholder,
-      kind,
-      true,
-      true,
-    );
+    add(dashedSpellings(path.join(root, "pi-plan-base")), placeholder, kind, true, true);
   }
   const unique = new Map<string, PlanReplacement>();
   for (const replacement of replacements) {
@@ -308,29 +303,24 @@ export function scrubPlanPublicText(
     (a, b) =>
       b.root.length - a.root.length || Number(a.kind === "home") - Number(b.kind === "home"),
   );
-  const spans = markers(text);
-  const masked = maskMarkers(text, spans);
-  if (masked === undefined) {
-    return { text, rewritten: false, kinds: [], residual: hasPlanHomeSpelling(text, opts) };
-  }
-  let out = masked;
+  let out = text;
   const kinds: NormaliseKind[] = [];
   for (const replacement of ordered) {
-    const next = replacement.dashed
-      ? replaceDashedRoot(out, replacement.root, replacement.placeholder, replacement.project)
-      : replaceRoot(out, replacement.root, replacement.placeholder);
+    const next = replacePlanRoot(
+      out,
+      replacement.root,
+      replacement.placeholder,
+      replacement.dashed,
+      replacement.project === true,
+    );
     if (next !== out) kinds.push(replacement.kind);
     out = next;
   }
-  const restored = unmaskMarkers(out, spans);
-  if (restored === undefined) {
-    return { text, rewritten: false, kinds: [], residual: hasPlanHomeSpelling(text, opts) };
-  }
   return {
-    text: restored,
+    text: out,
     rewritten: kinds.length > 0,
     kinds,
-    residual: hasPlanHomeSpelling(restored, opts),
+    residual: hasPlanHomeSpelling(out, opts),
   };
 }
 
@@ -348,57 +338,27 @@ function planSpellings(dir: string | undefined, realpath: (dir: string) => strin
   return isUsableRoot(dir) ? spellings([dir, ...realpathsOf(dir, realpath)]) : [];
 }
 
-/** Raw slash-to-dash and the code-index normalised spelling of one absolute path. */
-function dashedSpellings(dir: string): string[] {
-  return [...new Set([dir.replace(/\//g, "-"), dashedIndexName(dir)])];
-}
-
-/** The codebase-memory project-name alphabet and trimming rules, kept local to avoid a reviewer import. */
-function dashedIndexName(dir: string): string {
-  let name = "";
-  for (const byte of Buffer.from(dir)) {
-    const c = String.fromCharCode(byte);
-    name += /[A-Za-z0-9._-]/.test(c) ? c : byte >= 0x80 ? byte.toString(16) : "-";
-  }
-  return (
-    name
-      .replace(/-+/g, "-")
-      .replace(/\.+/g, ".")
-      .replace(/^[-.]+/, "")
-      .replace(/-+$/, "") || "root"
-  );
-}
-
-/** Dashed names use the code-index token boundary, not the absolute-path boundary. */
-function replaceDashedRoot(
+/** Rewrite only the non-marker segments, so a control byte cannot disable the fold. */
+function replacePlanRoot(
   text: string,
   root: string,
   placeholder: string,
-  project = false,
+  dashed: boolean,
+  project: boolean,
 ): string {
-  if (root === "" || !text.includes(root)) return text;
-  const flank = /[A-Za-z0-9_-]/;
+  const rewrite = (segment: string): string =>
+    dashed
+      ? replaceDashedRoot(segment, root, placeholder, project)
+      : replaceRoot(segment, root, placeholder);
+  const spans = markers(text);
+  if (spans.length === 0) return rewrite(text);
   let out = "";
   let from = 0;
-  let cursor = text.indexOf(root, from);
-  while (cursor >= 0) {
-    let end = cursor + root.length;
-    if (project) while (end < text.length && /[A-Za-z0-9._-]/.test(text[end] ?? "")) end++;
-    const before = cursor === 0 ? undefined : text[cursor - 1];
-    const after = text[end];
-    if (
-      (before === undefined || !flank.test(before)) &&
-      (after === undefined || !flank.test(after))
-    ) {
-      out += text.slice(from, cursor) + placeholder;
-      from = end;
-    } else {
-      out += text.slice(from, end);
-      from = end;
-    }
-    cursor = text.indexOf(root, from);
+  for (const span of spans) {
+    out += rewrite(text.slice(from, span.start)) + span.raw;
+    from = span.end;
   }
-  return out + text.slice(from);
+  return out + rewrite(text.slice(from));
 }
 
 /** A root this rewrite can act on: a string, non-empty after trimming. */

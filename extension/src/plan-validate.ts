@@ -31,7 +31,7 @@
  * draftSpec — single source, so a reworded placeholder cannot silently
  * stop matching the validator.
  */
-import { outsideFences, stripFencedBlocks } from "./lean/spec.ts";
+import { NO_BLOCK_RULE, outsideFences, parsePiSpec, stripFencedBlocks } from "./lean/spec.ts";
 import { type OperatorDirectives, parseOperatorDirectives } from "./plan-directives.ts";
 import { keptOriginalInfo } from "./plan-original.ts";
 import type { PlanProvenance } from "./plan-provenance.ts";
@@ -193,8 +193,26 @@ export interface DraftValidation {
   reason?: "home-path-in-public-text";
 }
 
+/** A scrub may not turn a placed contract into a different one. */
+export function piSpecReadBackStable(before: string, after: string): boolean {
+  const original = parsePiSpec(before);
+  const scrubbed = parsePiSpec(after);
+  if (original.ok && scrubbed.ok)
+    return JSON.stringify(original.spec) === JSON.stringify(scrubbed.spec);
+  return (
+    !original.ok &&
+    !scrubbed.ok &&
+    original.reason === NO_BLOCK_RULE &&
+    scrubbed.reason === NO_BLOCK_RULE
+  );
+}
+
 export const HOME_PATH_PUBLIC_TEXT_DETAIL =
   "the plan contains a home-directory path or derived code-index name; replace it with a placeholder and file again";
+
+/** A failed path-scrub probe is a policy refusal, never a reason to publish raw paths. */
+export const PLAN_PATH_SCRUB_PROBE_DETAIL =
+  "the plan was not filed because the git common directory could not be resolved for path scrubbing";
 
 /** The fixed, path-free refusal shared by pipeline and confirmation filing paths. */
 export function homePathPublicTextFailure(

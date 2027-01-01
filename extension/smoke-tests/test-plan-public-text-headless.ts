@@ -41,8 +41,11 @@ try {
     assert(shown.code === 12 && id !== "", "headless start shows a plan");
     const session = await readSession(sessions, id);
     if (typeof session !== "object" || !session.shown) throw new Error("shown session missing");
+    // Changing shown bytes invalidates their digest; confirm must not file the
+    // scrubbed replacement under the old authorization.
     const rawTitle = `${session.shown.title} ${home}/title`;
-    const rawSpec = `${session.shown.spec}\n${home}/leak`;
+    const rawSpec = session.shown.spec.replace('"problem": "', `"problem": "${home}/retry`);
+    assert(rawSpec.includes(home), "the shown fixture puts the home spelling inside the pi-spec JSON");
     const digest = reviewedDigestOf(rawTitle, rawSpec, { provenance: sessionProvenance(id) });
     await writeSession(sessions, {
       ...session,
@@ -50,10 +53,12 @@ try {
     });
     forgeStub.created.length = 0;
     const confirmed = await runVerb("plan", ["--resume", id, "--confirm", "--json"], repoRoot);
-    const filed = forgeStub.created[0];
+    const error = confirmed.doc.error as { code?: string } | undefined;
     assert(
-      confirmed.code === 0 && filed && !filed.title.includes(home) && !filed.body.includes(home),
-      "headless confirm files scrubbed shown bytes",
+      confirmed.code === 40 &&
+        error?.code === "shown-plan-changed" &&
+        forgeStub.created.length === 0,
+      "headless confirm does not file changed bytes under the shown raw digest",
     );
 
     const originalFile = path.join(root, "original.txt");

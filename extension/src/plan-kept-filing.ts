@@ -44,7 +44,11 @@ import {
   classifyPlanType,
   planTitle,
 } from "./plan-types.ts";
-import { HOME_PATH_PUBLIC_TEXT_DETAIL, homePathPublicTextFailure } from "./plan-validate.ts";
+import {
+  HOME_PATH_PUBLIC_TEXT_DETAIL,
+  homePathPublicTextFailure,
+  piSpecReadBackStable,
+} from "./plan-validate.ts";
 import { type PlanPublicTextOptions, scrubPlanPublicText } from "./public-hygiene-normalise.ts";
 import { trace } from "./trace.ts";
 
@@ -61,7 +65,7 @@ export const RECENT_KEPT_CLAIM_MS = 10 * 60_000;
  * Reached only from a confirm, and only where the cache's own verbatim path did not
  * answer: the operator's digest says "file this", and a previous filing of the same
  * descriptor kept its bytes because its own create failed. Filing them is the whole
- * point of keeping them — the rerun files verbatim and pays no investigation, no
+ * point of keeping them — the rerun applies the public-text scrub and pays no investigation, no
  * drafting and no gate. Returns undefined when nothing was kept for this title (the
  * ordinary case), which sends the call to the pipeline exactly as before.
  *
@@ -86,28 +90,26 @@ export async function fileKeptSpec(
     classifyPlanType(input.descriptor, input.type),
     input.title,
   );
-  const derivedCleanTitle = planTitle(
-    scrubPlanPublicText(input.descriptor, publicText).text,
-    classifyPlanType(input.descriptor, input.type),
-    input.title === undefined ? undefined : scrubPlanPublicText(input.title, publicText).text,
-  );
-  const cleanTitle = scrubPlanPublicText(derivedCleanTitle, publicText).text;
-  let lookupTitle = cleanTitle;
-  let file = await findKeptSpec(repoRoot, cleanTitle);
-  if (file === undefined && derivedRawTitle !== derivedCleanTitle) {
-    lookupTitle = derivedRawTitle;
-    file = await findKeptSpec(repoRoot, derivedRawTitle);
-  }
+  // A scrubbed title is only a public rendering, never a second identity for a
+  // kept file. Looking it up could claim another plan whose literal title is
+  // that rendering; the raw derived title is the exact recovery key.
+  const file = await findKeptSpec(repoRoot, derivedRawTitle);
   if (file === undefined) return undefined;
   const suffix = planRunSuffix();
-  const kept = await claimKeptSpec(file, lookupTitle);
+  const kept = await claimKeptSpec(file, derivedRawTitle);
   if (kept === undefined) return undefined;
+  const title = scrubPlanPublicText(kept.title, publicText).text;
+  const spec = scrubPlanPublicText(kept.spec, publicText).text;
+  if (!piSpecReadBackStable(kept.spec, spec)) {
+    await restoreKeptSpec(file, kept);
+    return undefined;
+  }
   // The claim is what makes a second confirm of these same bytes refuse: the marker
   // is written BEFORE the create, and the filed marker stays after it lands, so
   // neither an in-flight sibling nor a confirm arriving after the filing can start a
   // create of its own. A filing that could not write its marker refuses rather than
   // filing unguarded — an unguarded filing is the duplicate this is for.
-  const claim = await openKeptClaim(repoRoot, suffix, kept.title);
+  const claim = await openKeptClaim(repoRoot, suffix, title);
   if (claim === "in-flight") {
     // Nothing was filed and nothing will be by this call, so the bytes go back
     // UNCONSUMED under the name they had: they are claimed, not read-and-deleted, and
@@ -123,7 +125,7 @@ export async function fileKeptSpec(
     );
   }
   if (claim === "no-marker") {
-    await discardKeptClaim(repoRoot, suffix, kept.title);
+    await discardKeptClaim(repoRoot, suffix, title);
     await restoreKeptSpecUnderFreshName(file, kept);
     return keptRefusal(
       input,
@@ -133,8 +135,6 @@ export async function fileKeptSpec(
       "this filing could not write its in-flight marker, so it refused to file a kept spec that a concurrent identical confirm could not see",
     );
   }
-  const title = scrubPlanPublicText(kept.title, publicText).text;
-  const spec = scrubPlanPublicText(kept.spec, publicText).text;
   const homeFailure = homePathPublicTextFailure(
     title,
     spec,
@@ -143,7 +143,7 @@ export async function fileKeptSpec(
     publicText,
   );
   if (homeFailure) {
-    await discardKeptClaim(repoRoot, suffix, kept.title);
+    await discardKeptClaim(repoRoot, suffix, title);
     await restoreKeptSpec(file, kept);
     return keptRefusal(
       input,
@@ -161,7 +161,7 @@ export async function fileKeptSpec(
     if (gate) {
       // Nothing reached the forge, so the bytes go back: this is a policy refusal,
       // not a consumed filing, and the operator fixes the label and confirms again.
-      await discardKeptClaim(repoRoot, suffix, kept.title);
+      await discardKeptClaim(repoRoot, suffix, title);
       await restoreKeptSpec(file, kept);
       return keptRefusal(input, finishTimings, currentTarget, kept, gate.detail ?? "", gate.reason);
     }
@@ -170,6 +170,7 @@ export async function fileKeptSpec(
     url,
     number: issueNumber,
     failure,
+    keptSpec: filedKeptSpec,
   } = await fileIssue(
     repoRoot,
     title,
@@ -178,12 +179,16 @@ export async function fileKeptSpec(
     { labels, claimSuffix: suffix },
     input.descriptor,
   );
+  // fileIssue wrote a second kept artifact with the public title. The raw-title
+  // identity is restored below, so remove that duplicate before answering.
+  if (filedKeptSpec !== undefined) await discardKeptArtifact(filedKeptSpec);
+  const recoverable = { title: kept.title, spec };
   // The markers go by the OUTCOME, not by the url: `fileIssue` answers a url on the
   // `created-comment-failed` arm as well, and there the report tells the operator to
   // POST THE KEPT TEXT as the issue's first comment and NOT to re-file — so those
   // bytes must still exist. A claim left standing after a genuinely FAILED create
   // would make the very rerun this path exists to enable refuse itself as concurrent.
-  await discardKeptClaim(repoRoot, suffix, kept.title);
+  await discardKeptClaim(repoRoot, suffix, title);
   // Where the bytes live after this call, for the report: `claimKeptSpec` renamed the
   // claimed copy away, so a restoration lands at a fresh name and the result must
   // name THAT path — the report points the operator at the only complete copy of the
@@ -194,10 +199,18 @@ export async function fileKeptSpec(
     // second one: the filed marker goes. And the full text is missing from the ticket,
     // so the kept file goes back — it is what the report names as the only complete
     // copy of it.
-    await markKeptFiled(repoRoot, suffix, kept.title);
-    restoredTo = await restoreKeptSpecUnderFreshName(file, kept);
-  } else if (url !== undefined) await markKeptFiled(repoRoot, suffix, kept.title);
-  else restoredTo = await restoreKeptSpecUnderFreshName(file, kept);
+    await markKeptFiled(repoRoot, suffix, title);
+    restoredTo = await restoreKeptSpecUnderFreshName(file, recoverable);
+  } else if (url !== undefined) await markKeptFiled(repoRoot, suffix, title);
+  else restoredTo = await restoreKeptSpecUnderFreshName(file, recoverable);
+  const reportedFailure =
+    failure && restoredTo && filedKeptSpec
+      ? {
+          ...failure,
+          detail: failure.detail?.replaceAll(filedKeptSpec, restoredTo),
+          keptSpecFile: restoredTo,
+        }
+      : failure;
   return buildPlanResult({
     type: classifyPlanType(input.descriptor, input.type),
     title,
@@ -207,7 +220,7 @@ export async function fileKeptSpec(
     priorContext: [],
     issueUrl: url,
     issueNumber,
-    filingFailure: failure,
+    filingFailure: reportedFailure,
     keptSpec: restoredTo ?? file,
     timings: finishTimings(),
   });

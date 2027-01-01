@@ -1,6 +1,6 @@
 /** The forge and claim halves of verbatim /plan confirmation. */
 import { buildPlanResult } from "./plan-driver-halt.ts";
-import { type ClaimedDryRun, claimFileableDryRun } from "./plan-filing-claim.ts";
+import { type ClaimedDryRun, claimFileableDryRun, reviewedDigestOf } from "./plan-filing-claim.ts";
 import type { FilingFailure } from "./plan-filing.ts";
 import { fileIssue, getPlanForge, planForgeFor } from "./plan-filing.ts";
 import { type CacheInputs, entryFile, readEntryAt } from "./plan-investigation-cache.ts";
@@ -8,6 +8,7 @@ import type { PlanPhaseTiming, PlanResult } from "./plan-types.ts";
 import {
   HOME_PATH_PUBLIC_TEXT_DETAIL,
   homePathPublicTextFailure,
+  piSpecReadBackStable,
   validateFinalSpec,
 } from "./plan-validate.ts";
 import { type PlanPublicTextOptions, scrubPlanPublicText } from "./public-hygiene-normalise.ts";
@@ -37,11 +38,17 @@ export async function claimVerbatim(
   if (existing?.reviewed) {
     const title = scrubPlanPublicText(existing.reviewed.title, hygiene).text;
     const spec = scrubPlanPublicText(existing.reviewed.spec, hygiene).text;
+    const provenance = existing.reviewed.provenance
+      ? {
+          ...existing.reviewed.provenance,
+          line: scrubPlanPublicText(existing.reviewed.provenance.line, hygiene).text,
+        }
+      : undefined;
     const failure = homePathPublicTextFailure(
       title,
       spec,
       existing.reviewed.labels,
-      existing.reviewed.provenance,
+      provenance,
       hygiene,
     );
     if (failure) return { refusal: { failure } };
@@ -52,7 +59,13 @@ export async function claimVerbatim(
     if (!claimed) return undefined;
     const title = scrubPlanPublicText(claimed.reviewed.title, hygiene).text;
     const spec = scrubPlanPublicText(claimed.reviewed.spec, hygiene).text;
-    const reviewed = { ...claimed.reviewed, title, spec };
+    const provenance = claimed.reviewed.provenance
+      ? {
+          ...claimed.reviewed.provenance,
+          line: scrubPlanPublicText(claimed.reviewed.provenance.line, hygiene).text,
+        }
+      : undefined;
+    const reviewed = { ...claimed.reviewed, title, spec, ...(provenance ? { provenance } : {}) };
     const homeFailure = homePathPublicTextFailure(
       title,
       spec,
@@ -63,6 +76,20 @@ export async function claimVerbatim(
     if (homeFailure) {
       await claimed.release().catch(() => undefined);
       return { refusal: { failure: homeFailure } };
+    }
+    // The digest authorized the cached bytes. If the scrub changed any of them,
+    // those bytes were not what the operator reviewed; do not file a new contract
+    // under the old digest. This also preserves the placer's pi-spec read-back.
+    const authorizedDigest = reviewedDigestOf(title, spec, {
+      labels: reviewed.labels,
+      provenance: reviewed.provenance,
+      target: reviewed.target,
+      template: reviewed.template,
+      original: reviewed.original,
+    });
+    if (!piSpecReadBackStable(claimed.reviewed.spec, spec) || authorizedDigest !== digest) {
+      await claimed.release().catch(() => undefined);
+      return undefined;
     }
     const check = validateFinalSpec(title, spec, inputs.context, inputs.original, {
       hygiene,

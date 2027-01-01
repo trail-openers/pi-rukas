@@ -5,12 +5,14 @@
  * that can add observations to every return, including early halts and
  * cancellation, without threading a field through each halt builder.
  */
-import { gitOutput } from "./plan-base-probe.ts";
+import { planGitCommonDir } from "./plan-base-probe.ts";
 import { type PlanBase, withPlanBase } from "./plan-base-tree.ts";
 import { type PlanChildDuration, attachPlanChildDurations } from "./plan-child-timing.ts";
+import { haltResult } from "./plan-driver-halt.ts";
 import { scrubPlanOriginal } from "./plan-original.ts";
 import type { PlanTarget } from "./plan-target.ts";
-import type { PlanDriverInput, PlanResult } from "./plan-types.ts";
+import { type PlanDriverInput, type PlanResult, classifyPlanType } from "./plan-types.ts";
+import { PLAN_PATH_SCRUB_PROBE_DETAIL } from "./plan-validate.ts";
 import { type PlanPublicTextOptions, scrubPlanPublicText } from "./public-hygiene-normalise.ts";
 import type { DriverHost } from "./work-driver-host.ts";
 
@@ -67,11 +69,24 @@ export async function runPlanPipelineTimed(
   run: PlanPipelineRun,
 ): Promise<PlanResult> {
   const root = opts.target?.repoRoot ?? repoRoot;
-  const gitCommonDir =
-    opts.gitCommonDir ??
-    (await gitOutput(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).catch(
-      () => undefined,
-    ));
+  let gitCommonDir = opts.gitCommonDir;
+  if (gitCommonDir === undefined) {
+    try {
+      gitCommonDir = await planGitCommonDir(root);
+    } catch {
+      return haltResult({
+        type: classifyPlanType(input.descriptor, input.type),
+        title: "(not filed)",
+        spec: "(spec not filed — repository path scrubbing unavailable)",
+        priorContext: [],
+        failure: {
+          reason: "home-path-in-public-text",
+          detail: PLAN_PATH_SCRUB_PROBE_DETAIL,
+        },
+        timings: [],
+      });
+    }
+  }
   const hygiene = { repoRoot: root, gitCommonDir, homeDir: opts.homeDir, realpath: opts.realpath };
   const provenance = input.provenance
     ? {
