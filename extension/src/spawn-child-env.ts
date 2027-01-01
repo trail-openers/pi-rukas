@@ -73,8 +73,9 @@ import { CHILD_TMP_ENV } from "./write-fence-deletion.ts";
  * and, when the guard that makes it meaningful is on, a scratch `HOME`/XDG set
  * derived from that same dir (#2352 R12). `failOpen` is the spec's mark that the
  * reviewer-isolation choke point left this child in the reviewed tree, and it
- * becomes the env name that rule reads (#2352 C2). `importTree` is the child's cwd when Python
- * must import from that tree; the caller's environment supplies the remaining `PYTHONPATH` entries.
+ * becomes the env name that rule reads (#2352 C2). `importTree` is the worktree root whose Python
+ * project must be imported; for an unfenced child it is the child's cwd. The caller's environment
+ * supplies the remaining `PYTHONPATH` entries.
  */
 export function buildChildEnv(
   role: string,

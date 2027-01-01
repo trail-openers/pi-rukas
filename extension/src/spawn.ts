@@ -167,8 +167,17 @@ async function spawnSpecialistInner(
   // other step adjusted, and would silently undo the forge strip —
   // test-child-forge-credentials.ts pins the call to exactly one occurrence.
   const imports = opts.importsFromCwd ?? opts.workCycleTrust !== undefined;
-  const [fence, tree] = [opts.writeFence, imports ? cwd : undefined];
-  const childEnv = buildChildEnv(spec.role, permissions, fence, tmpDir, spec.failOpen, tree);
+  // A nested child still tests the run's worktree, not a nested project. The
+  // fence root names that worktree; cwd is only the fallback for unfenced children.
+  const tree = imports ? (opts.writeFence?.root ?? cwd) : undefined;
+  const childEnv = buildChildEnv(
+    spec.role,
+    permissions,
+    opts.writeFence,
+    tmpDir,
+    spec.failOpen,
+    tree,
+  );
   const leadsGroup = leadsProcessGroup(opts.processGroup);
   const child = spawn(invocation.command, invocation.args, {
     cwd,

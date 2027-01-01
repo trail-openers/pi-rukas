@@ -324,7 +324,7 @@ async function runContinuationChild(
     Reflect.deleteProperty(childEnv, "PI_ENSEMBLE_PERM_SOCKET");
   }
   scrubGitLocation(childEnv);
-  Object.assign(childEnv, importEnv(args.cwd, childEnv));
+  Object.assign(childEnv, importEnv(args.writeFence.root, childEnv));
   // Same non-interactive git pins the spawn path stacks — a continuation child that reached a
   // credential prompt or an editor would wait for a TTY it does not have.
   childEnv.GIT_EDITOR = "true";
