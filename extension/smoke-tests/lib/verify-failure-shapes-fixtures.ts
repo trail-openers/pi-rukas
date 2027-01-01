@@ -159,7 +159,7 @@ export const CARGO_TARGET_SUMMARIES: readonly string[] = [
   CARGO_TARGET_SUMMARY,
   CARGO_SIGABRT_SUMMARY,
   "error: 1 target failed:",
-  "error: could not compile `nessie` (bin \"nessie\") due to 1 previous error",
+  'error: could not compile `nessie` (bin "nessie") due to 1 previous error',
   "error: aborting due to 1 previous error",
 ];
 
@@ -238,11 +238,7 @@ export const RUST_TRAP_MESSAGE = "assertion failed: elapsed < 100ms";
 export const RUST_TRAP_PAIR = `${rustPanicHeader("b::slow_path", RUST_TRAP_AT)} ${RUST_TRAP_MESSAGE}`;
 
 function rustShouldPanicTrapStream(captureFirst: boolean): string {
-  const capture = [
-    "thread 'a::t' panicked at src/a.rs:7:5:",
-    "explicit panic",
-    "test a::t ... ok",
-  ];
+  const capture = ["thread 'a::t' panicked at src/a.rs:7:5:", "explicit panic", "test a::t ... ok"];
   const failing = [
     "test b::slow_path ... FAILED",
     rustPanicHeader("b::slow_path", RUST_TRAP_AT),

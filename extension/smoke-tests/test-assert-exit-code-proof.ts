@@ -2,10 +2,13 @@
 /**
  * Execute the assertion helper through the real verify loop. The dead-form
  * control must stay green (and print its planted row); the fixed form must
- * exit non-zero. Thus the proof fails if either arm stops distinguishing them.
+ * exit non-zero. A separate old-helper typecheck proves the proof goes red when
+ * the old API is restored.
  */
 
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import { runLoop } from "./lib/verify-loop-timing-harness.ts";
@@ -31,10 +34,77 @@ assert(
 );
 
 const fixedForm = runLoop([fixed]);
-assert(fixedForm.status === 1, `the fixed exit idiom fails on a planted row (got ${fixedForm.status})`);
+assert(
+  fixedForm.status === 1,
+  `the fixed exit idiom fails on a planted row (got ${fixedForm.status})`,
+);
 assert(
   `${fixedForm.stdout}\n${fixedForm.stderr}`.includes("planted failing row: fixed form"),
   "the fixed-form run really printed its planted failing row",
 );
+
+// The runtime control above cannot distinguish the two helper APIs: both still
+// return a callable count. Restore the old helper shape in an isolated fixture
+// and run the type-level proof against it. The old numeric `length` makes the
+// expected error unused, so this child typecheck must fail for that reason.
+const mutantDir = mkdtempSync(path.join(tmpdir(), "assert-exit-code-mutant-"));
+try {
+  writeFileSync(
+    path.join(mutantDir, "old-helper.ts"),
+    `export function makeAssert(): {
+  assert: (cond: boolean, msg: string) => void;
+  failures: () => number;
+} {
+  let failed = 0;
+  return {
+    assert: (cond, msg) => {
+      if (!cond) {
+        console.error(msg);
+        failed = 1;
+      }
+    },
+    failures: () => failed,
+  };
+}
+`,
+  );
+  writeFileSync(
+    path.join(mutantDir, "fixture.ts"),
+    readFileSync(dead, "utf8").replace("../../lib/lean-engine-fixtures.ts", "./old-helper.ts"),
+  );
+  const config = path.join(mutantDir, "tsconfig.json");
+  writeFileSync(
+    config,
+    JSON.stringify({
+      compilerOptions: {
+        target: "ES2022",
+        module: "ESNext",
+        moduleResolution: "bundler",
+        strict: true,
+        noEmit: true,
+        skipLibCheck: true,
+        allowImportingTsExtensions: true,
+        types: ["node"],
+        typeRoots: [path.join(import.meta.dirname, "..", "node_modules", "@types")],
+      },
+      include: ["fixture.ts"],
+    }),
+  );
+  const mutant = spawnSync("bun", ["run", "tsc", "--noEmit", "-p", config, "--pretty", "false"], {
+    cwd: path.join(import.meta.dirname, ".."),
+    encoding: "utf8",
+  });
+  const mutantOutput = `${mutant.stdout ?? ""}\n${mutant.stderr ?? ""}`;
+  assert(
+    mutant.status !== 0,
+    `the old-helper mutant is rejected by the proof (got ${mutant.status})`,
+  );
+  assert(
+    mutantOutput.includes("TS2578"),
+    `the old-helper mutant fails on the unused expected error (${mutantOutput})`,
+  );
+} finally {
+  rmSync(mutantDir, { recursive: true, force: true });
+}
 
 process.exit(failures());

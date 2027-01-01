@@ -112,14 +112,7 @@ export function seedUpTo(
   at: LeanState,
   base: Partial<Pick<LeanRun, "baseSha" | "branch">> = {},
 ): void {
-  const order: LeanState[] = [
-    "ready",
-    "direct",
-    "publish",
-    "review",
-    "ci",
-    "land",
-  ];
+  const order: LeanState[] = ["ready", "direct", "publish", "review", "ci", "land"];
   const firstOutcome: Partial<Record<LeanState, Outcome>> = {
     ready: { kind: "ok" },
     direct: { kind: "delivered" },

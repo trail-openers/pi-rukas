@@ -55,4 +55,3 @@ const { assert, failures } = createAssert();
 }
 
 process.exit(failures());
-

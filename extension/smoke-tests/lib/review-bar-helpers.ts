@@ -62,11 +62,13 @@ export const ownBlockingSentences = (doctrine: string): string[] => {
 };
 
 /** The §1 sentence that states the bar, matched by relation rather than value. */
-export const HIGH_BAR = /^\**Six-pass review findings are blocking at [A-Z]+ severity and above\.*$/;
+export const HIGH_BAR =
+  /^\**Six-pass review findings are blocking at [A-Z]+ severity and above\.*$/;
 
 /**
  * The repository root. Resolved from `import.meta.url` rather than the process
  * cwd, so the suite reads the doctrine of the checkout it lives in whatever
  * directory the verify loop was started from.
  */
-export const repoRoot = (): string => new URL("../../../", import.meta.url).pathname.replace(/\/$/, "");
+export const repoRoot = (): string =>
+  new URL("../../../", import.meta.url).pathname.replace(/\/$/, "");

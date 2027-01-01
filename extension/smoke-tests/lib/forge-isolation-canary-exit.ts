@@ -1,3 +1,4 @@
+import type { FailureAccessor } from "./failure-accessor.ts";
 /**
  * Issue #2787 — the pass/fail exit convention shared by every forge-isolation canary
  * file, so the split files report the same way the single canary did.
@@ -19,7 +20,6 @@
  * below is the one place that claim is checked rather than argued.
  */
 import { canaryTag, cleanupScratch, scratchTag } from "./forge-isolation-harness.ts";
-import type { FailureAccessor } from "./failure-accessor.ts";
 
 export interface Canary {
   assert: (cond: boolean, msg: string) => void;

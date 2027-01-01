@@ -6,6 +6,7 @@
  * as a number a TypeScript error while leaving the correct `accessor()` call
  * form unchanged.
  */
-export type FailureAccessor<T> = (() => T) & {
+export type FailureAccessor<T> = {
+  (): T;
   length: "call the accessor";
 };

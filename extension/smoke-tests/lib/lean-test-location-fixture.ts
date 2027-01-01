@@ -15,8 +15,8 @@
 
 import { type WorkConfig, defaultConfig } from "../../src/lean/config.ts";
 import type { PiSpec } from "../../src/lean/spec.ts";
-import { RUNNER } from "./lean-build-fixture.ts";
 import type { FailureAccessor } from "./failure-accessor.ts";
+import { RUNNER } from "./lean-build-fixture.ts";
 
 let exit = 0;
 
