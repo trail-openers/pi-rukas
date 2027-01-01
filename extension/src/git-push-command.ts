@@ -176,7 +176,13 @@ function textPushesRemote(command: string): string | undefined {
       // this segment gets none and the text locator below still reads it, which
       // is the direction that cannot lose a push.
       if (at === undefined) continue;
-      if (at.verb === PUSH_VERB) return words.join(" ");
+      if (at.verb === PUSH_VERB) {
+        // The argv has already been unquoted. Never return it in a refusal:
+        // quoted arguments can carry private text. Prefer the stripped text's
+        // span, with a verb-only fallback when separate-value globals hide it
+        // from the text regex.
+        return GIT_PUSH.exec(stripped)?.[0]?.trim() ?? "git push";
+      }
     }
   } catch {
     // A command the segmenter cannot read has no words to locate a verb in,
@@ -333,7 +339,7 @@ export function pushesRemote(command: string): string | undefined {
   //    shell will actually run, so `echo "git push"` and a PR comment naming
   //    the verb stay allowed.
   for (const body of executedBodies(command)) {
-    const hit = GIT_PUSH.exec(stripQuotedSegments(body))?.[0]?.trim();
+    const hit = textPushesRemote(body);
     if (hit) return hit;
   }
   return undefined;
@@ -351,7 +357,7 @@ export function pushRunsCommand(command: string): string | undefined {
   const bodies = executedBodies(command);
   if (bodies.length === 0) return undefined;
   for (const body of bodies) {
-    const hit = GIT_PUSH.exec(stripQuotedSegments(body))?.[0]?.trim();
+    const hit = textPushesRemote(body);
     if (hit) return hit;
   }
   return undefined;

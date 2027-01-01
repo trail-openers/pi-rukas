@@ -22,7 +22,13 @@
  * Run: bun run smoke-tests/test-hygiene-push-segment.ts
  */
 
-import { ownPushSegment, pushCommandWords } from "../src/public-hygiene-push-dir.ts";
+import {
+  gitPushArgv,
+  ownPushSegment,
+  pushCommandWords,
+  pushSegmentCount,
+  refusedGlobalFlag,
+} from "../src/public-hygiene-push-dir.ts";
 import { scanDirectoryProblem } from "../src/public-hygiene-push-probe.ts";
 import type { PushScanDeps } from "../src/public-hygiene-push.ts";
 import type { ExecFn } from "../src/worktree.ts";
@@ -77,6 +83,63 @@ for (const spelling of [
     asked.length === 0,
     `and the refusal came BEFORE the probe: no git call was made for \`${spelling}\` (H1)`,
   );
+}
+
+// A refused global on a NON-push segment is not a push refusal. The flag is
+// considered only when git's verb at the end of its globals is `push`.
+{
+  const stash = `git ${GIT_DIR} X stash ${PUSH} -u -m x`;
+  const stashWords = pushCommandWords(depsOf(stash));
+  assert(
+    gitPushArgv(stashWords[0] ?? [], PUSH) === false,
+    "the verb reader does not count a stash sub-verb as a push segment",
+  );
+  assert(
+    refusedGlobalFlag(stashWords) === undefined,
+    "a refused global on a stash segment does not fire the push flag refusal",
+  );
+  assert(
+    ownPushSegment(depsOf(stash)) === "self",
+    "a non-push refused-global segment does not claim the scan",
+  );
+  const realPush = `git ${GIT_DIR}=X ${PUSH} origin main`;
+  assert(
+    gitPushArgv(pushCommandWords(depsOf(realPush))[0] ?? [], PUSH) === true,
+    "the same verb reader still counts a real push behind a refused global",
+  );
+  const chain = `${stash} && git ${PUSH} origin b`;
+  assert(
+    pushSegmentCount(chain, PUSH) === 1,
+    "the stash segment contributes nothing and the later push contributes one",
+  );
+  assert(
+    pushSegmentCount(`git ${PUSH} origin b && ${stash}`, PUSH) === 1,
+    "the reverse chain also counts only its real push segment",
+  );
+}
+
+for (const global of [
+  "--attr-source HEAD",
+  "--config-env user.name=HOME",
+  "--shallow-file .git/shallow",
+  "--exec-path",
+]) {
+  const command = `git ${GIT_DIR}=X ${global} ${PUSH} origin main`;
+  const problem = await ask(depsOf(command), () => Promise.reject(new Error("no git")));
+  assert(
+    problem !== undefined && problem.includes(GIT_DIR),
+    `a real push behind ${global} still reaches the refused-flag check`,
+  );
+}
+
+// Separate-value globals cannot hide a second push from the segment count.
+{
+  const shallow = `git ${PUSH} origin a && git ${GIT_DIR}=X --shallow-file .git/shallow ${PUSH} origin b`;
+  assert(pushSegmentCount(shallow, PUSH) === 2, "a shallow-file value does not hide its push");
+  const execPath = `git ${PUSH} origin a && git ${GIT_DIR}=X --exec-path ${PUSH} origin b`;
+  assert(pushSegmentCount(execPath, PUSH) === 2, "exec-path does not consume the push verb");
+  const execWords = pushCommandWords(depsOf(`git --exec-path ${PUSH} origin b`));
+  assert(gitPushArgv(execWords[0] ?? [], PUSH), "the optional-value global leaves push as the verb");
 }
 
 // A command with the refused flag AND a real repository still refuses on the

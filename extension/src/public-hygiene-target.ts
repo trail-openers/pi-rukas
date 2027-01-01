@@ -178,9 +178,9 @@ export function gitVerbAt(words: readonly string[]): { verb: string; index: numb
   for (let i = 1; i < words.length; i++) {
     const w = words[i] ?? "";
     if (w === "") continue;
-    // A flag either carries its value with `=` or takes it as the next word; the
-    // two git globals that take a value as a SEPARATE word before the verb are
-    // `-C <dir>` and `-c k=v`, so both consume their follower.
+    // A flag either carries its value with `=` or takes it as the next word;
+    // git's value-taking globals consume that follower (`-C`, `-c`,
+    // `--config-env`, `--attr-source`, and the other forms in the table below).
     if (w.startsWith("-")) {
       if (gitGlobalTakesSeparateValue(w)) i += 1;
       continue;
@@ -271,19 +271,23 @@ export function walkGitGlobals(words: readonly string[]): GitGlobalWalk {
  *
  * The short pair is the one that collides with `git commit`'s reuse letters
  * (`-C <dir>`, `-c k=v`), and the long forms are the same globals spelled out:
- * `--work-tree <dir>`, `--git-dir <dir>`, `--namespace <ns>`, `--exec-path <p>`,
- * `--super-prefix <p>` and the config-pair forms. A walker that treats their
- * follower as a word of its own can stop at the value: `git --work-tree /x commit
- * -m x` has `/x` as its first non-flag word, and declaring that the verb is `/x`
- * makes the real commit unread — the scan then reports a publish it could not see
- * (#1820 lens round 1). A `=`-attached form (`--work-tree=/x`) carries its value
- * and consumes nothing.
+ * `--work-tree <dir>`, `--git-dir <dir>`, `--namespace <ns>`,
+ * `--super-prefix <p>`, `--config-env name=env`, `--attr-source <tree>` and
+ * `--shallow-file <path>`. A walker that treats their follower as a word of its own
+ * can stop at the value: `git --work-tree /x commit -m x` has `/x` as its first
+ * non-flag word, and declaring that the verb is `/x` makes the real commit unread —
+ * the scan then reports a publish it could not see (#1820 lens round 1). A
+ * `=`-attached form (`--work-tree=/x`) carries its value and consumes nothing.
+ * `--exec-path` is different: its value is optional and only attached with `=`, so
+ * a separate word after it is the verb, not the option's operand.
  */
 const GIT_GLOBAL_VALUE_FLAGS = new Set([
   "-C",
   "-c",
-  "--exec-path",
   "--git-dir",
+  "--config-env",
+  "--attr-source",
+  "--shallow-file",
   "--namespace",
   "--super-prefix",
   "--work-tree",

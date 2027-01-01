@@ -352,6 +352,18 @@ await withEnv(env, async () => {
       why: "-C sub-verb with a pathspec",
     },
     { command: `cd d && git stash ${PUSH} -m x`, why: "a stash push after a cd" },
+    {
+      command: `git --git-dir=X --work-tree=Y stash ${PUSH} -u -m x`,
+      why: "attached refused globals before the sub-verb",
+    },
+    {
+      command: `git --git-dir X --work-tree Y stash ${PUSH} -u -m x`,
+      why: "separate refused globals before the sub-verb",
+    },
+    {
+      command: `git --git-dir X stash ${PUSH} -u -m x -- some/path`,
+      why: "one refused global and a pathspec",
+    },
   ];
   for (const { command, why } of stashAllowed) {
     const d = await ask(command);

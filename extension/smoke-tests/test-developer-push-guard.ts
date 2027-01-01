@@ -72,6 +72,10 @@ for (const cmd of [
   // matcher that only strips reads "nothing here" and lets the push through.
   'bash -c "git push"',
   "bash -c 'git push origin main'",
+  'bash -c "git --config-env user.name=HOME push origin main"',
+  'bash -c "git --attr-source HEAD push origin main"',
+  'bash -c "git --shallow-file .git/shallow push origin main"',
+  "git --git-dir=.git stash push -u -m x && bash -c 'git --config-env user.name=HOME push origin main'",
   'sh -c "git push --force"',
   "zsh -c 'git push'",
   // A push that also does other things in the same shell payload.
@@ -129,6 +133,10 @@ for (const cmd of [
 {
   const hidden = 'bash -c "git push origin main"';
   assert(pushRunsCommand(hidden) !== undefined, "body path: catches the shell payload");
+  assert(
+    pushRunsCommand('bash -c "git --config-env user.name=HOME push origin main"') !== undefined,
+    "body path: a separate-value global does not hide the payload",
+  );
   assert(executedBodies(hidden).length > 0, "body path: the payload was extracted");
   // A quoted word that is a STRING, not a program, yields no body — which is
   // what keeps `echo "git push"` open while `bash -c "git push"` closes.
@@ -196,6 +204,17 @@ function withRole(role: string | undefined, fn: () => Promise<void>): Promise<vo
       `developer: the refusal for \`${cmd}\` names the route that IS open (commit in the worktree)`,
     );
   }
+  // A decoded shell body must not put quoted argument text into the refusal.
+  const secret = "example-private-host";
+  const redacted = await withRole("developer", async () =>
+    refuse(fake, `bash -c "git push origin main --push-option='${secret}'"`),
+  );
+  assert(redacted?.block === true, "developer: a shell-body push is refused");
+  assert(
+    !(redacted?.reason ?? "").includes(secret),
+    "developer: the refusal does not echo a quoted push argument",
+  );
+
   // And the work the develop gate REQUIRES stays open — a guard that refuses
   // `git add`/`git commit` reproduces #621's 100% develop-step failure.
   for (const cmd of [

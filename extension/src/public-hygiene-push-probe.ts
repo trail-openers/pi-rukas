@@ -83,7 +83,7 @@ export async function scanDirectoryProblem(
   const deny: DenylistRead = deps.denylist ?? { state: "absent" };
   const command = deps.command ?? "";
   const dir = segment === "self" || segment === "refused" ? deps.cwd : segment;
-  const refusedFlag = refusedGlobalFlag(words);
+  const refusedFlag = refusedGlobalFlag(words, deps.pushVerb);
   if (segment === "refused" || refusedFlag !== undefined) {
     // The flag itself is what disqualifies the command, so it is read off the
     // words rather than inferred from a failed read: a `--git-dir` push can be
