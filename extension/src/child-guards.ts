@@ -42,6 +42,7 @@
 import { statSync } from "node:fs";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { registerAskReadOnlyGuard } from "./ask-guard.ts";
 import { enableChildCodemode } from "./child-codemode.ts";
 import { enableChildForgeRead, registerChildForgeReadTool } from "./child-forge-read-activation.ts";
 import { SRC_DIR } from "./extension-dir.ts";
@@ -105,6 +106,10 @@ export function preflightChildGuards(): void {
  */
 export default function registerChildGuards(originalPi: ExtensionAPI): void {
   const pi = wrapGuardRefusals(originalPi);
+  // The companion is always loaded, including when extension forwarding fails.
+  // Register here as well as in the full extension so ask confinement cannot
+  // depend on that optional forward succeeding.
+  registerAskReadOnlyGuard(failClosedPi(pi));
   // #2200 — the deletion rule is registered FIRST and unconditionally: it has no
   // env switch, so a reviewer (no write root), a read-only role, and a child under
   // the developer's `PI_ENSEMBLE_WRITE_FENCE=0` hatch are all still judged. It sits

@@ -63,7 +63,7 @@ export const CLI_VALUE_FLAGS = new Set([
   "--test-glob",
   "--timeout",
   "--unprepared",
-  // plan / research / lens-review / wiki.
+  // plan / ask / research / lens-review / wiki.
   "--file",
   "--type",
   "--context",

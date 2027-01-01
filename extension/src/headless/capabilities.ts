@@ -32,6 +32,7 @@ import { GATE_SEVERITIES } from "../lean/gate-severities.ts";
 import { type ResourceReport, resourceReport } from "../resource-budget.ts";
 import { strictOptIn } from "../work-cycle-trust.ts";
 import { AGENTS_MD_FLAGS } from "./agents-md.ts";
+import { ASK_FLAGS } from "./ask.ts";
 import { INSTALL_ROOT, readBuildCommit, readBuildVersion } from "./build.ts";
 import { capVocabulary } from "./caps.ts";
 import { EXIT, EXIT_CODE_VERSION } from "./exit-code.ts";
@@ -58,11 +59,12 @@ import { WORK_LEAN_FLAGS } from "./work-lean.ts";
  * v4 (#2950): the classic driver is deleted — its verb key and its two signal
  * exit codes leave the published set (exit-code contract v2).
  * v5: merge-audit adds its verb key and the unchecked exit code.
+ * v6: ask adds its verb key.
  * Additive, no bump (docs/headless.md versioning rule): `resources` (#1325),
  * `contracts.resultSchema.failureKinds` (#1367), the S6 verbs (#1021),
  * `features.issueSpec`, the `wiki` verb (#2456).
  */
-export const CAPABILITIES_VERSION = 5 as const;
+export const CAPABILITIES_VERSION = 6 as const;
 
 export { HEADLESS_FILES, HEADLESS_INPUTS } from "./inputs.ts";
 export { readBakedCommit, readBuildVersion } from "./build.ts";
@@ -227,6 +229,7 @@ export interface Capabilities {
   verbs: {
     work: { flags: (typeof WORK_LEAN_FLAGS)[number][] };
     plan: { flags: (typeof PLAN_FLAGS)[number][] };
+    ask: { flags: (typeof ASK_FLAGS)[number][] };
     research: { flags: (typeof RESEARCH_FLAGS)[number][] };
     "agents-md": { flags: (typeof AGENTS_MD_FLAGS)[number][] };
     "lens-review": { flags: (typeof LENS_REVIEW_FLAGS)[number][] };
@@ -281,6 +284,7 @@ export function buildCapabilities(installRoot: string = INSTALL_ROOT): Capabilit
     verbs: {
       work: { flags: [...WORK_LEAN_FLAGS] },
       plan: { flags: [...PLAN_FLAGS] },
+      ask: { flags: [...ASK_FLAGS] },
       research: { flags: [...RESEARCH_FLAGS] },
       "agents-md": { flags: [...AGENTS_MD_FLAGS] },
       "lens-review": { flags: [...LENS_REVIEW_FLAGS] },

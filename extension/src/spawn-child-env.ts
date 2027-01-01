@@ -39,6 +39,9 @@
  * the same role running unjudged (#2611).
  */
 
+import { copyFileSync, existsSync, mkdirSync } from "node:fs";
+import path from "node:path";
+import { ASK_READ_ONLY_ENV } from "./ask-read-only.ts";
 import { childCodemodeWorkersEnv } from "./child-codemode.ts";
 import { linkWarmJitiCache } from "./child-extension-load.ts";
 import { CHILD_ROLE_ENV, childRoleEnvEnabled, childRoleEnvValue } from "./child-role-env.ts";
@@ -63,6 +66,39 @@ import type { WriteFence } from "./write-fence-contract.ts";
 import { childTempEnv, writeFenceChildEnv } from "./write-fence-contract.ts";
 import { CHILD_TMP_ENV } from "./write-fence-deletion.ts";
 
+const ASK_AGENT_FILES = ["models.json", "auth.json", "settings.json", "mcp.json"] as const;
+
+/** Keep Pi's config readable without leaving its writable state in the operator's agent dir. */
+function confineAskAgentDir(childEnv: Record<string, string>, childTmp: string): void {
+  const target = path.join(childTmp, "agent");
+  mkdirSync(target, { recursive: true, mode: 0o700 });
+  const sources = [childEnv.PI_CODING_AGENT_DIR, childEnv.PI_AGENT_DIR].filter(
+    (source): source is string => source !== undefined && source !== "",
+  );
+  const protectedPaths = childEnv.PI_ENSEMBLE_FORGE_PROTECTED_PATHS;
+  for (const name of ASK_AGENT_FILES) {
+    const source = sources.map((dir) => path.join(dir, name)).find((file) => existsSync(file));
+    // Never copy Pi configuration without a protection set that lets the read
+    // guard account for both the original and the copied file. Some of these
+    // files can contain credentials as well as auth.json.
+    if (protectedPaths === undefined || protectedPaths === "") continue;
+    if (source !== undefined) copyFileSync(source, path.join(target, name));
+  }
+  const protectedRoots = new Set([
+    ...(protectedPaths?.split(":").filter((entry) => entry !== "") ?? []),
+    target,
+  ]);
+  for (const source of sources) {
+    for (const name of ASK_AGENT_FILES) {
+      const file = path.join(source, name);
+      if (existsSync(file)) protectedRoots.add(file);
+    }
+  }
+  childEnv.PI_ENSEMBLE_FORGE_PROTECTED_PATHS = [...protectedRoots].join(":");
+  childEnv.PI_CODING_AGENT_DIR = target;
+  childEnv.PI_AGENT_DIR = target;
+}
+
 /**
  * Build the environment one specialist child runs with.
  *
@@ -75,9 +111,10 @@ import { CHILD_TMP_ENV } from "./write-fence-deletion.ts";
  * is named as its deletion root and, last, as its temp root (#2241). A
  * read-only role's child also gets `PI_ENSEMBLE_ROLE` stamped here (#2352 R11)
  * and, when the guard that makes it meaningful is on, a scratch `HOME`/XDG set
- * derived from that same dir (#2352 R12). `failOpen` is the spec's mark that the
- * reviewer-isolation choke point left this child in the reviewed tree, and it
- * becomes the env name that rule reads (#2352 C2).
+ * derived from that same dir (#2352 R12). `failOpen` is the spec's mark that an
+ * intentionally unisolated child must not treat its cwd as writable: a reviewer
+ * isolation fail-open or a headless `ask` turn. It becomes the env name that
+ * rule reads (#2352 C2).
  */
 export function buildChildEnv(
   role: string,
@@ -91,6 +128,7 @@ export function buildChildEnv(
   // strips a non-ops child's forge tokens, points its config roots at a fresh
   // empty dir, and names the parent's forge-read socket.
   const childEnv = childBaseEnv(role, plan.forge);
+  const askReadOnly = plan.askReadOnly === true;
   // #2352 R11 — the role is stamped HERE, the one env construction the spawn
   // path calls. Every role-scoped child-side rule (`write-fence.ts`'s
   // read-only dependency rule, `write-fence-deletion.ts`'s roots and its `ops`
@@ -153,10 +191,36 @@ export function buildChildEnv(
     // load-bearing half (R10 — a tool that resolves home through getpwuid
     // ignores `HOME`), so the redirect alone would be an isolation nobody could
     // rely on and a tree nobody asked for.
-    if (reviewerScratchHomeEnabled() && reviewerWriteGuardEnabled()) {
+    if ((reviewerScratchHomeEnabled() && reviewerWriteGuardEnabled()) || askReadOnly) {
       Object.assign(childEnv, reviewerScratchHomeEnv(role, childTmp));
     }
-    linkWarmJitiCache(childTmp);
+    if (askReadOnly) {
+      if (!plan.subagentGuardEnabled) Reflect.deleteProperty(childEnv, "PI_ENSEMBLE_SUBAGENT_MODE");
+      childEnv[ASK_READ_ONLY_ENV] = "1";
+      // These switches are harness policy for ask, not caller-controllable
+      // reviewer escape hatches.
+      childEnv.PI_ENSEMBLE_WRITE_FENCE = "1";
+      childEnv.PI_ENSEMBLE_REVIEWER_WRITE_GUARD = "1";
+      childEnv.PI_ENSEMBLE_REVIEWER_SCRATCH_HOME = "1";
+      const askRoot = plan.forge.tempRoot ?? childTmp;
+      childEnv.PI_ENSEMBLE_WRITE_ROOT = askRoot;
+      childEnv.PI_ENSEMBLE_WRITE_REPO = askRoot;
+      childEnv.PI_ENSEMBLE_WRITE_SCRATCH = askRoot;
+      confineAskAgentDir(childEnv, childTmp);
+      childEnv.PI_ENSEMBLE_RUNS_DIR = path.join(childTmp, "ensemble-runs");
+      childEnv.PI_ENSEMBLE_HOST_SPAWN_DIR = path.join(askRoot, "spawn-slots");
+      childEnv.VIPUNE_DATABASE_PATH = path.join(childTmp, "vipune-memories.db");
+      childEnv.PI_CODING_AGENT_SESSION_DIR = childTmp;
+      childEnv.PI_ENSEMBLE_REFUSAL_LOOP_TMP = childTmp;
+      childEnv.GIT_OPTIONAL_LOCKS = "0";
+      Reflect.deleteProperty(childEnv, "PI_SESSION_FILE");
+    } else if (failOpen === true && role === "explore") {
+      childEnv.PI_CODING_AGENT_SESSION_DIR = childTmp;
+      childEnv.PI_AGENT_DIR = childTmp;
+      childEnv.VIPUNE_DATABASE_PATH = path.join(childTmp, "vipune-memories.db");
+    } else {
+      linkWarmJitiCache(childTmp);
+    }
     Object.assign(childEnv, childTempEnv(childTmp));
   }
   return childEnv;

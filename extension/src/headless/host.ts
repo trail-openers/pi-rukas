@@ -39,7 +39,7 @@ export function createHeadlessHost(issue: number, write: LineWriter): DriverHost
 }
 
 /**
- * A DriverHost for a verb that is not tied to an issue (plan, research,
+ * A DriverHost for a verb that is not tied to an issue (plan, ask, research,
  * agents-md, lens-review — headless S6, #1021). Messages become `log` lines
  * without `issue`; an event, which these pipelines do not emit, still gets a
  * line (marked unstable when its kind is).

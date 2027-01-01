@@ -115,11 +115,12 @@ export const MAX_BODY_DEPTH = 12;
 export const DRIVER_ROUTES: Record<string, string> = {
   work: "start_lean_driver",
   plan: "start_plan_driver",
+  ask: "",
   research: "start_research_driver",
   "work-lean": "start_lean_driver",
   "agents-md": "agents_md_run",
   "lens-review": "dispatch_lens_review",
-  // `wiki` and the deterministic merge verbs have no project-manager tool.
+  // `wiki`, `ask` and the deterministic merge verbs have no project-manager tool.
   wiki: "",
   "merge-audit": "",
   "merge-check": "",

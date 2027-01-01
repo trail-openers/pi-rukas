@@ -139,8 +139,9 @@ export const STDERR_TAIL_BYTES = 64 * 1024;
 export async function writeRolePromptFile(
   role: string,
   systemPrompt: string,
+  tempRoot?: string,
 ): Promise<{ tmpDir: string; tmpPromptFile: string }> {
-  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "pi-rukas-"));
+  const tmpDir = await fs.mkdtemp(path.join(tempRoot ?? os.tmpdir(), "pi-rukas-"));
   await fs.chmod(tmpDir, 0o700); // the #2051 walk reads a harness tree by owner AND mode
   const tmpPromptFile = path.join(tmpDir, `${role}.md`);
   await fs.writeFile(tmpPromptFile, systemPrompt);
@@ -234,6 +235,15 @@ export function transcriptPathFor(role: string, runId: string, seq?: number, tag
   if (tag) parts.push(tag);
   if (seq != null) parts.push(String(seq));
   return path.join(piAgentDir, "ensemble-runs", date, `${runId}-${parts.join("-")}.json`);
+}
+
+/** Resolve a caller-supplied transcript before using the per-child default. */
+export function transcriptPathForSpawn(
+  role: string,
+  runId: string,
+  opts: { seq?: number; tag?: string; transcriptPath?: string },
+): string {
+  return opts.transcriptPath ?? transcriptPathFor(role, runId, opts.seq, opts.tag);
 }
 
 export function makeRunId(): string {

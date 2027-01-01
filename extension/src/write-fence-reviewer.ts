@@ -43,6 +43,7 @@
 import { statSync } from "node:fs";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { askGitBranchWrite } from "./ask-read-only.ts";
 import { isConfinedRole } from "./reviewer-scratch-home.ts";
 import { UNISOLATED_CHILD_ENV } from "./reviewer-tree.ts";
 import { trace, traceWarn } from "./trace.ts";
@@ -65,6 +66,29 @@ export const REVIEWER_UNRESOLVED_REASON =
 
 /** Re-exported so the position reader and the judge cannot name different verbs. */
 export { GUARDED_COMMANDS, POSITION_UNJUDGED_REASON } from "./write-fence-reviewer-positions.ts";
+
+/** Code-index tools that only read or query the index; indexing and deletion stay blocked. */
+const ASK_READ_ONLY_MCP_TOOLS = new Set([
+  "mcp__codebase_memory__search_code",
+  "mcp__codebase_memory__search_graph",
+  "mcp__codebase_memory__trace_path",
+  "mcp__codebase_memory__detect_changes",
+  "mcp__codebase_memory__get_code_snippet",
+  "mcp__codebase_memory__get_architecture",
+  "mcp__codebase_memory__query_graph",
+  "mcp__codebase_memory__get_file_outline",
+  "mcp__codebase_memory__check_index_coverage",
+  "mcp__codebase_memory__list_projects",
+  "mcp__codebase_memory__index_status",
+  "mcp__codebase_memory__compare_graphs",
+]);
+
+/** Whether an MCP tool is safe for an ask child, including tools without annotations. */
+function askReadOnlyMcpTool(pi: ExtensionAPI, toolName: string): boolean {
+  if (ASK_READ_ONLY_MCP_TOOLS.has(toolName)) return true;
+  const tool = pi.getAllTools().find((candidate) => candidate.name === toolName);
+  return tool?.annotations?.readOnlyHint === true;
+}
 
 /** The two roots this child may write into, as its env and cwd named them. */
 export interface ReviewerRoots {
@@ -184,10 +208,30 @@ export function registerReviewerWriteGuard(
   if (!isConfinedRole(role)) return;
   const roots = deps.roots ?? reviewerRootsFrom(env, deps.cwd ?? process.cwd());
   const log = { scratch: env.PI_ENSEMBLE_WRITE_SCRATCH, repo: env.PI_ENSEMBLE_WRITE_REPO };
+  const askReadOnly = role === "explore" && env[UNISOLATED_CHILD_ENV] === "1";
   pi.on("tool_call", async (event) => {
-    if (event.toolName !== "bash") return;
+    if (event.toolName !== "bash") {
+      if (
+        askReadOnly &&
+        event.toolName.startsWith("mcp__") &&
+        !askReadOnlyMcpTool(pi, event.toolName)
+      ) {
+        return {
+          block: true,
+          reason:
+            "Refused: ask is read-only. Only MCP tools annotated read-only, or the code index's read tools, may run.",
+        };
+      }
+      return;
+    }
     const command = (event.input as { command?: unknown } | undefined | null)?.command;
     if (typeof command !== "string") return;
+    if (askReadOnly && askGitBranchWrite(command)) {
+      const reason =
+        "Refused: ask is read-only. git ref updates and branch-creating checkout/switch commands are not allowed.";
+      recordRefusal(log, "(reviewer write)", reason, role);
+      return { block: true, reason };
+    }
     let hit: ReviewerHit | undefined;
     try {
       hit = firstReviewerWriteOutside(command, roots);

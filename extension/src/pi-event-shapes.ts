@@ -164,6 +164,12 @@ export interface SpawnOptions extends WriteFenceOpt {
    * their session files sort together on disk.
    */
   runId?: string;
+  /** Use this Pi session file instead of the default per-child transcript path. */
+  transcriptPath?: string;
+  /** Keep prompt, socket and child scratch files below this directory. */
+  tempRoot?: string;
+  /** Mark the one headless ask child; ordinary explore fail-open dispatches are not ask children. */
+  askReadOnly?: boolean;
   /** Parent session directory used to resolve forge_read repository slugs. */
   sessionRepoRoot?: string;
   /** Sequence number within a parallel batch (helps disambiguate identical roles). */
