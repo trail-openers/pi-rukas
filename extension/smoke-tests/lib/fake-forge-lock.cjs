@@ -10,60 +10,81 @@
 const fs = require("node:fs");
 const { randomUUID } = require("node:crypto");
 
+const pause = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+const discard = (path) => {
+  try {
+    fs.rmSync(path, { force: true });
+  } catch {}
+};
+
 const alive = (pid) => {
   try {
     process.kill(pid, 0);
     return true;
   } catch (e) {
-    // EPERM means the process exists but belongs to another user.
-    return e.code === "EPERM";
+    // EPERM means the process exists but belongs to another user; an invalid pid is not a live owner.
+    return e.code !== "ESRCH" && e.code !== "ERR_INVALID_ARG_TYPE";
   }
 };
 
-/** Claim a dead owner's lock by renaming it, so a replacement cannot be deleted by path. */
-const stealStale = (lock, expected, expectedIno) => {
-  const moved = `${lock}.stale-${process.pid}-${randomUUID()}`;
-  try {
-    fs.renameSync(lock, moved);
-  } catch (e) {
-    if (e.code === "ENOENT" || e.code === "ENOTDIR") return;
-    throw e;
-  }
-  let claimed;
-  let claimedIno;
-  try {
-    claimedIno = fs.statSync(moved).ino;
-    claimed = fs.readFileSync(moved, "utf8");
-  } catch {}
-  if (claimed !== expected || (expectedIno !== undefined && claimedIno !== expectedIno)) {
-    // The rename claimed a replacement, not the owner that was judged dead. Put it back without
-    // overwriting a client that won the path while the claim was being checked.
+/**
+ * Serialize canonical-lock operations with append-only guard slots. A slot is published by a hard link,
+ * so its owner is complete when it becomes visible. Dead slots are skipped rather than removed: removing
+ * one by name could remove a replacement just as removing the canonical lock could.
+ */
+const acquireGuard = (lock) => {
+  for (let index = 0; ; index++) {
+    const slot = `${lock}.guard-${index}`;
+    let owner;
     try {
-      fs.linkSync(moved, lock);
-      try {
-        fs.unlinkSync(moved);
-      } catch {}
+      owner = fs.readFileSync(slot, "utf8");
     } catch (e) {
-      if (e.code !== "EEXIST" && e.code !== "ENOENT" && e.code !== "ENOTDIR") throw e;
+      if (e.code !== "ENOENT" && e.code !== "ENOTDIR") throw e;
+      const token = `${process.pid}:${randomUUID()}`;
+      const mine = `${slot}.${process.pid}.${randomUUID()}`;
+      fs.writeFileSync(mine, token);
+      try {
+        fs.linkSync(mine, slot);
+        const ino = fs.statSync(mine).ino;
+        discard(mine);
+        return { slot, ino, token };
+      } catch (e) {
+        discard(mine);
+        if (e.code !== "EEXIST") throw e;
+        index = -1;
+        continue;
+      }
     }
-    return;
+    if (owner === "released") continue;
+    const pid = Number(owner.split(":", 1)[0]);
+    if (Number.isInteger(pid) && pid > 0 && !alive(pid)) continue;
+    index = -1;
+    pause();
   }
-  try {
-    fs.unlinkSync(moved);
-  } catch {}
 };
 
-/** Take the lock and return its path; the caller releases it. */
-const take = (file) => {
-  const lock = `${file}.lock`;
-  const mine = `${lock}.${process.pid}`;
-  fs.writeFileSync(mine, String(process.pid));
+const releaseGuard = (guard) => {
+  const released = `${guard.slot}.released-${process.pid}-${randomUUID()}`;
+  try {
+    if (fs.statSync(guard.slot).ino !== guard.ino) return;
+    if (fs.readFileSync(guard.slot, "utf8") !== guard.token) return;
+    // Replace the slot with a tombstone; never make its path available for a new owner.
+    fs.writeFileSync(released, "released");
+    fs.renameSync(released, guard.slot);
+  } catch (e) {
+    if (e.code !== "ENOENT" && e.code !== "ENOTDIR") throw e;
+  } finally {
+    discard(released);
+  }
+};
+
+/** Try to take the canonical lock while the caller holds its operation guard. */
+const tryTake = (lock, mine) => {
   for (;;) {
     try {
       fs.linkSync(mine, lock);
-      break;
+      return { lock, ino: fs.statSync(mine).ino };
     } catch (e) {
-      // ENOENT: the case has removed its directory, so this client has nobody left to answer.
       if (e.code !== "EEXIST") throw e;
     }
     let owner = "";
@@ -72,26 +93,66 @@ const take = (file) => {
       ownerIno = fs.statSync(lock).ino;
       owner = fs.readFileSync(lock, "utf8");
     } catch {}
-    if (owner !== "" && !alive(Number(owner))) stealStale(lock, owner, ownerIno);
-    else Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+    if (owner === "" || ownerIno === undefined || alive(Number(owner))) return;
+    try {
+      if (fs.statSync(lock).ino !== ownerIno) continue;
+    } catch (e) {
+      if (e.code === "ENOENT" || e.code === "ENOTDIR") return;
+      throw e;
+    }
+    // The operation guard excludes every other client's acquisition and release.
+    fs.rmSync(lock, { force: true });
   }
-  fs.rmSync(mine, { force: true });
-  return lock;
+};
+
+/** Take the lock and return its path and inode; the caller releases it. */
+const take = (file) => {
+  const lock = `${file}.lock`;
+  const mine = `${lock}.${process.pid}.${randomUUID()}`;
+  fs.writeFileSync(mine, String(process.pid));
+  try {
+    for (;;) {
+      const guard = acquireGuard(lock);
+      let held;
+      try {
+        held = tryTake(lock, mine);
+      } finally {
+        releaseGuard(guard);
+      }
+      if (held) return held;
+      pause();
+    }
+  } finally {
+    discard(mine);
+  }
+};
+
+const release = (held) => {
+  const guard = acquireGuard(held.lock);
+  try {
+    try {
+      if (fs.statSync(held.lock).ino === held.ino) fs.rmSync(held.lock, { force: true });
+    } catch (e) {
+      if (e.code !== "ENOENT" && e.code !== "ENOTDIR") throw e;
+    }
+  } finally {
+    releaseGuard(guard);
+  }
 };
 
 /** A client holds the state until it exits. */
 exports.holdForge = (file) => {
-  const lock = take(file);
-  process.on("exit", () => fs.rmSync(lock, { force: true }));
+  const held = take(file);
+  process.on("exit", () => release(held));
 };
 
 /** The case edits the state under the same lock, so a client that read before the edit cannot write over it. */
 exports.withForge = (file, edit) => {
-  const lock = take(file);
+  const held = take(file);
   try {
     return edit();
   } finally {
-    fs.rmSync(lock, { force: true });
+    release(held);
   }
 };
 
