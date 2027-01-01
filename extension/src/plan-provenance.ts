@@ -27,6 +27,7 @@
 import { isPlainObject } from "./plain-object.ts";
 import { neutraliseFenceEntry } from "./plan-fence-render.ts";
 import { depthZeroLines } from "./plan-pi-spec-fences.ts";
+import { type PlanPublicTextOptions, scrubPlanPublicText } from "./public-hygiene-normalise.ts";
 
 /** At most five labels per filing — the gh/glab create call stays one argv line. */
 export const MAX_LABELS = 5;
@@ -267,21 +268,6 @@ export function validateProvenance(
 export const PROVENANCE_MARKER_PREFIX = "<!-- pi-rukas:provenance v1";
 
 /**
- * The provenance object represented by a rendered body. The visible line is
- * allowed to be folded by the public-text scrub; the marker is not. Hash the
- * line that is actually in the body, not a stale caller-supplied spelling.
- */
-export function provenanceForRenderedBody(
-  provenance: PlanProvenance | undefined,
-  body: string,
-): PlanProvenance | undefined {
-  if (!provenance || !body.includes(markerLineOf(provenance))) return provenance;
-  const first = body.split("\n", 1)[0] ?? "";
-  if (first.length < 2 || !first.startsWith("_") || !first.endsWith("_")) return provenance;
-  return { ...provenance, line: first.slice(1, -1) };
-}
-
-/**
  * The line a driver-appended disclosure begins with (`> Compacted to fit …`, the
  * NEVER-CLAIM block). The ONLY reason `withProvenance` knows it: those lines are
  * appended after drafting and must not push the provenance marker off the last line.
@@ -298,6 +284,26 @@ export function markerLineOf(provenance: PlanProvenance): string {
   return pairs.length === 0
     ? `${PROVENANCE_MARKER_PREFIX} -->`
     : `${PROVENANCE_MARKER_PREFIX} ${pairs.join(" ")} -->`;
+}
+
+/**
+ * Use the visible line in the digest only when it is exactly this provenance
+ * line after the same public-text scrub. An unrelated attribution with the
+ * same marker remains distinct, and cached provenance keeps its validated form.
+ */
+export function provenanceForRenderedBody(
+  provenance: PlanProvenance | undefined,
+  body: string,
+  opts: PlanPublicTextOptions = {},
+): PlanProvenance | undefined {
+  if (!provenance || !body.includes(markerLineOf(provenance))) return provenance;
+  const first = body.split("\n", 1)[0] ?? "";
+  if (first.length < 2 || !first.startsWith("_") || !first.endsWith("_")) return provenance;
+  const renderedLine = first.slice(1, -1);
+  if (renderedLine === provenance.line) return provenance;
+  const folded = scrubPlanPublicText(provenance.line, opts);
+  if (folded.residual || folded.text !== renderedLine) return provenance;
+  return { ...provenance, line: renderedLine };
 }
 
 /** The rendered provenance line: italic, one line, caller text verbatim. */

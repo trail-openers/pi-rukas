@@ -101,6 +101,8 @@ export interface NormaliseResult {
 export interface PlanPublicTextOptions {
   repoRoot?: string;
   gitCommonDir?: string;
+  /** A failed common-dir probe makes remaining absolute paths a refusal. */
+  gitCommonDirUnresolved?: boolean;
   homeDir?: string;
   realpath?: (dir: string) => string;
 }
@@ -288,7 +290,15 @@ export function planPublicTextHasHomePath(text: string, opts: PlanPublicTextOpti
   const home = opts.homeDir ?? homeFromEnv();
   const dirs = isUsableRoot(home) ? [home, ...realpathsOf(home, realpath)] : [];
   const needles = spellings(dirs).flatMap((dir) => [dir, ...dashedForms(dir)]);
-  return needles.some((needle) => needle !== "" && text.includes(needle));
+  if (needles.some((needle) => needle !== "" && text.includes(needle))) return true;
+  return opts.gitCommonDirUnresolved === true && hasUnresolvedAbsolutePath(text);
+}
+
+/** An absolute path left after the known roots were folded cannot be trusted. */
+function hasUnresolvedAbsolutePath(text: string): boolean {
+  const unresolved =
+    /(?<![A-Za-z0-9_.:/-])\/(?!home\/(?:dev|user|example|ops|runner)(?:\/|$))(?:[^/\s]+\/)+[^/\s]*/;
+  return unresolved.test(text);
 }
 
 interface PlanRoot {

@@ -1,4 +1,5 @@
 /** Shared /plan public-text scrub and fail-closed refusal vocabulary. */
+import type { AngleFindings } from "./plan-findings.ts";
 import { resolvePlanGitCommonDir } from "./plan-git-common.ts";
 import type { PlanGitState } from "./plan-investigation-cache.ts";
 import type { PlanProvenance } from "./plan-provenance.ts";
@@ -17,9 +18,12 @@ export async function planPublicTextForRun(
   opts: { gitCommonDir?: string; homeDir?: string; realpath?: (dir: string) => string },
   input: PlanDriverInput,
 ): Promise<PlanPublicTextInput> {
+  const gitCommonDir =
+    opts.gitCommonDir ?? git?.commonDir ?? (await resolvePlanGitCommonDir(repoRoot));
   return {
     repoRoot,
-    gitCommonDir: opts.gitCommonDir ?? git?.commonDir ?? (await resolvePlanGitCommonDir(repoRoot)),
+    gitCommonDir,
+    ...(gitCommonDir === undefined ? { gitCommonDirUnresolved: true } : {}),
     ...(opts.homeDir !== undefined ? { homeDir: opts.homeDir } : {}),
     ...(opts.realpath !== undefined ? { realpath: opts.realpath } : {}),
     labels: input.labels,
@@ -61,6 +65,34 @@ export interface ScrubbedPlanText {
   title: string;
   body: string;
   residual: boolean;
+}
+
+/** Fold only the visible provenance line; marker values stay byte-identical. */
+export function scrubPlanProvenance(
+  provenance: PlanProvenance | undefined,
+  opts: PlanPublicTextInput,
+): PlanProvenance | undefined {
+  if (provenance === undefined) return undefined;
+  return { ...provenance, line: scrubPlanPublicText(provenance.line, opts).text };
+}
+
+/** Fold investigator text before the render budget can clip a path fragment. */
+export function scrubPlanFindings(
+  findings: readonly AngleFindings[],
+  opts: PlanPublicTextInput,
+): AngleFindings[] {
+  const scrub = (text: string): string => scrubPlanPublicText(text, opts).text;
+  return findings.map((finding) => ({
+    ...finding,
+    name: scrub(finding.name),
+    text: scrub(finding.text),
+    ...(finding.failure === undefined ? {} : { failure: scrub(finding.failure) }),
+    toolUses: finding.toolUses.map((item) => ({
+      ...item,
+      text: scrub(item.text),
+      ...(item.angle === undefined ? {} : { angle: scrub(item.angle) }),
+    })),
+  }));
 }
 
 /** Scrub title and body together; labels and provenance values are never rewritten. */

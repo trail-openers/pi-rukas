@@ -212,7 +212,9 @@ export async function confirmVerbatim(
   if (result || digest === undefined) return { result };
   const kept = await keptWhenCacheAbsent();
   if (kept) return { result: kept };
-  return { missReason: await verbatimMissReason(git.cacheDir, inputs, digest, targetIdentity) };
+  return {
+    missReason: await verbatimMissReason(git.cacheDir, inputs, digest, targetIdentity, publicText),
+  };
 }
 
 /**
@@ -242,6 +244,7 @@ async function verbatimMissReason(
   inputs: CacheInputs,
   digest: string,
   currentTarget?: string,
+  publicText?: PlanPublicTextInput,
 ): Promise<string> {
   const entry = await readEntryAt(entryFile(cacheDir, inputs));
   if (!entry) {
@@ -269,16 +272,21 @@ async function verbatimMissReason(
   // the ones this call passed — a confirm that changed either is a digest
   // mismatch, and the reason says so rather than the generic one.
   if (
-    reviewedDigestOf(entry.reviewed.title, entry.reviewed.spec, {
-      labels: entry.reviewed.labels,
-      provenance: entry.reviewed.provenance,
-      // #1854: the digest the entry was written with included its target; the
-      // comparison must use the same tuple or every confirm mismatches on a
-      // cross-repo dry run.
-      target: entry.reviewed.target,
-      template: entry.reviewed.template,
-      original: entry.reviewed.original,
-    }) !== digest
+    reviewedDigestOf(
+      entry.reviewed.title,
+      entry.reviewed.spec,
+      {
+        labels: entry.reviewed.labels,
+        provenance: entry.reviewed.provenance,
+        // #1854: the digest the entry was written with included its target; the
+        // comparison must use the same tuple or every confirm mismatches on a
+        // cross-repo dry run.
+        target: entry.reviewed.target,
+        template: entry.reviewed.template,
+        original: entry.reviewed.original,
+      },
+      publicText,
+    ) !== digest
   ) {
     return "the reviewedDigest does not match the cached dry run (title, body, labels or provenance changed)";
   }
@@ -307,20 +315,26 @@ export function heldForReview(
    * session-repo run passes `undefined` — the same term its dry run hashed.
    */
   targetIdentity: string | undefined,
+  publicText?: PlanPublicTextInput,
 ): { reason: string } | undefined {
   if (input.dryRun || input.reviewedDigest === undefined) return undefined;
   // #1377: the same inputs the dry run hashed — labels and provenance are part
   // of what was reviewed, so a re-draft is compared on all of them.
   if (
-    reviewedDigestOf(title, spec, {
-      labels: input.labels,
-      provenance: input.provenance,
-      // #1854: the destination is part of what was reviewed, so a re-draft is
-      // compared on it too — the same rule #1377 applies to labels.
-      target: targetIdentity,
-      template: input.template?.sha256,
-      original: input.original?.sha256,
-    }) === input.reviewedDigest
+    reviewedDigestOf(
+      title,
+      spec,
+      {
+        labels: input.labels,
+        provenance: input.provenance,
+        // #1854: the destination is part of what was reviewed, so a re-draft is
+        // compared on it too — the same rule #1377 applies to labels.
+        target: targetIdentity,
+        template: input.template?.sha256,
+        original: input.original?.sha256,
+      },
+      publicText,
+    ) === input.reviewedDigest
   ) {
     return undefined;
   }

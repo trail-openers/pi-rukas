@@ -29,6 +29,7 @@ import {
   homePathInPublicTextFailure,
 } from "./plan-public-text.ts";
 import type { PlanPhaseTiming, PlanResult, PlanType } from "./plan-types.ts";
+import type { PlanPublicTextOptions } from "./public-hygiene-normalise.ts";
 
 /** The driver's final-return inputs, plus the two the builder does not decide. */
 export interface FinalPlanResultArgs extends PlanResultFields {
@@ -44,6 +45,8 @@ export interface FinalPlanResultArgs extends PlanResultFields {
   original?: string;
   /** True when this run is a dry run (explicit, or a held re-draft). */
   asDryRun: boolean;
+  /** The same injected roots used by the body scrub, for provenance digest folding. */
+  publicText?: PlanPublicTextOptions;
 }
 
 /** A path-free result for the home-path policy skip, before cache/digest work. */
@@ -67,19 +70,33 @@ export function homePathPlanResult(
 }
 
 export function buildFinalPlanResult(a: FinalPlanResultArgs): PlanResult {
-  const { targetIdentity, labels, provenance, template, original, asDryRun, ...fields } = a;
+  const {
+    targetIdentity,
+    labels,
+    provenance,
+    template,
+    original,
+    asDryRun,
+    publicText,
+    ...fields
+  } = a;
   return buildPlanResult({
     ...fields,
     ...(targetIdentity ? { targetRepository: targetIdentity } : {}),
     reviewedDigest:
       asDryRun && !fields.filingFailure
-        ? reviewedDigestOf(fields.title, fields.spec, {
-            labels,
-            provenance,
-            ...(targetIdentity ? { target: targetIdentity } : {}),
-            template,
-            original,
-          })
+        ? reviewedDigestOf(
+            fields.title,
+            fields.spec,
+            {
+              labels,
+              provenance,
+              ...(targetIdentity ? { target: targetIdentity } : {}),
+              template,
+              original,
+            },
+            publicText,
+          )
         : undefined,
   });
 }

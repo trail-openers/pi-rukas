@@ -24,6 +24,7 @@
 import { stat as fsStat, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { buildPlanResult, haltResult } from "./plan-driver-halt.ts";
+import { reviewedDigestOf } from "./plan-filing-claim.ts";
 import { type FilingFailure, fileIssue, getPlanForge, planForgeFor } from "./plan-filing.ts";
 import {
   CLAIM_PREFIX,
@@ -94,9 +95,15 @@ export async function fileKeptSpec(
   );
   const foldOpts = await planPublicTextForRun(repoRoot, undefined, publicText ?? {}, input);
   const foldedTitle = scrubPlanText(rawTitle, "", foldOpts).title;
-  const foldedFile = await findKeptSpec(repoRoot, foldedTitle);
-  const useRawTitle = foldedFile === undefined && foldedTitle !== rawTitle;
-  const file = useRawTitle ? await findKeptSpec(repoRoot, rawTitle) : foldedFile;
+  // Preserve the raw title's identity first. A folded title is only a fallback
+  // for a digest-authorized recovery; without one it can name another plan.
+  const rawFile = await findKeptSpec(repoRoot, rawTitle);
+  const foldedFile =
+    rawFile === undefined && input.reviewedDigest !== undefined && foldedTitle !== rawTitle
+      ? await findKeptSpec(repoRoot, foldedTitle)
+      : undefined;
+  const useRawTitle = rawFile !== undefined || foldedFile === undefined;
+  const file = useRawTitle ? rawFile : foldedFile;
   const title = useRawTitle ? rawTitle : foldedTitle;
   if (file === undefined) return undefined;
   const suffix = planRunSuffix();
@@ -151,6 +158,25 @@ export async function fileKeptSpec(
       failure: homePathInPublicTextFailure(),
       timings: finishTimings(),
     });
+  }
+  if (!useRawTitle && input.reviewedDigest !== undefined) {
+    const digest = reviewedDigestOf(
+      kept.title,
+      kept.spec,
+      {
+        labels: input.labels,
+        provenance: input.provenance,
+        ...(currentTarget ? { target: currentTarget } : {}),
+        template: input.template?.sha256,
+        original: input.original?.sha256,
+      },
+      foldOpts,
+    );
+    if (digest !== input.reviewedDigest) {
+      await discardKeptClaim(repoRoot, suffix, kept.title);
+      await restoreKeptSpec(file, kept);
+      return undefined;
+    }
   }
   if (input.reviewedDigest !== undefined && changed) {
     await discardKeptClaim(repoRoot, suffix, kept.title);

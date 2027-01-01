@@ -2,7 +2,7 @@ import type { PlanChildDuration } from "./plan-child-timing.ts";
 import { haltResult } from "./plan-driver-halt.ts";
 import { finalDraftBody } from "./plan-gap-disclosure.ts";
 import type { DuplicateRisk } from "./plan-investigate.ts";
-import { scrubPlanText } from "./plan-public-text.ts";
+import { scrubPlanProvenance, scrubPlanText } from "./plan-public-text.ts";
 import type { PlanPublicTextInput } from "./plan-public-text.ts";
 import { PlanProseRefused } from "./plan-template.ts";
 import type {
@@ -60,13 +60,14 @@ export function assembleFinalBody(
 ): AssembledFinalBody | string | { refused: string } {
   try {
     const prepared = scrubPlanText(args.title ?? args.piSpec.title, args.body, args);
+    const renderedProvenance = scrubPlanProvenance(args.provenance, args);
     const rendered = finalDraftBody(
       prepared.body,
       args.residual,
       args.openPoints,
       args.baseFallback,
       args.images,
-      args.provenance,
+      renderedProvenance,
       args.duplicate,
       { ...args.piSpec, title: prepared.title },
       args.template,

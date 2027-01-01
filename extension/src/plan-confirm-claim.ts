@@ -45,7 +45,7 @@ export async function claimVerbatimForFiling(
     ) {
       return { homePath: true };
     }
-    claimed = await claimFileableDryRun(cacheDir, inputs, { digest });
+    claimed = await claimFileableDryRun(cacheDir, inputs, { digest, publicText: hygiene });
     if (!claimed) return undefined;
     const opts: PlanPublicTextInput = {
       ...hygiene,

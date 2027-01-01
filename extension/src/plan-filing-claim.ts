@@ -34,6 +34,7 @@ import {
   renderProvenance,
 } from "./plan-provenance.ts";
 import type { PlanGap } from "./plan-types.ts";
+import type { PlanPublicTextOptions } from "./public-hygiene-normalise.ts";
 import { trace } from "./trace.ts";
 
 /**
@@ -105,7 +106,7 @@ export type DigestExtra = Omit<DigestInputs, "title" | "spec">;
  * read the same own keys through `markerLineOf`, so a marker the render would
  * not print cannot be covered by the digest either.
  */
-function digestTuple(i: DigestInputs): string[] {
+function digestTuple(i: DigestInputs, publicText: PlanPublicTextOptions): string[] {
   return [
     "plan-reviewed-v3",
     i.title,
@@ -113,7 +114,7 @@ function digestTuple(i: DigestInputs): string[] {
     // Sorted AND deduped: a repeated label files the same issue, so it must not
     // be a digest input (the dry run and the confirm must agree on one ticket).
     JSON.stringify([...new Set(i.labels ?? [])].sort()),
-    JSON.stringify(renderProvenance(provenanceForRenderedBody(i.provenance, i.spec))),
+    JSON.stringify(renderProvenance(provenanceForRenderedBody(i.provenance, i.spec, publicText))),
     // #1854: the destination. Absent → "" — one spelling of "the session repo"
     // rather than the two (`undefined` and `""`) `JSON.stringify` would render
     // differently depending on which caller held the field.
@@ -130,9 +131,14 @@ function digestTuple(i: DigestInputs): string[] {
  * sha256 over the title, the body, the labels and the rendered provenance. The
  * dry run reports it; a verbatim filing must echo it back.
  */
-export function reviewedDigestOf(title: string, spec: string, extra: DigestExtra = {}): string {
+export function reviewedDigestOf(
+  title: string,
+  spec: string,
+  extra: DigestExtra = {},
+  publicText: PlanPublicTextOptions = {},
+): string {
   return createHash("sha256")
-    .update(JSON.stringify(digestTuple({ title, spec, ...extra })))
+    .update(JSON.stringify(digestTuple({ title, spec, ...extra }, publicText)))
     .digest("hex")
     .slice(0, 16);
 }
@@ -169,6 +175,7 @@ function fileableEntry(
   inputs: CacheInputs,
   digest: string | undefined,
   now: number,
+  publicText: PlanPublicTextOptions,
 ): entry is InvestigationCacheEntry {
   if (!entry || !entry.reviewed.fileable || entry.key !== investigationCacheKey(inputs)) {
     return false;
@@ -176,15 +183,20 @@ function fileableEntry(
   if (!withinPlanCacheTtl(now - entry.createdAt)) return false;
   return (
     digest === undefined ||
-    reviewedDigestOf(entry.reviewed.title, entry.reviewed.spec, {
-      labels: entry.reviewed.labels,
-      provenance: entry.reviewed.provenance,
-      // #1854: the target the ENTRY recorded — the repository its author saw —
-      // never the one this call happens to be running against.
-      target: entry.reviewed.target,
-      template: entry.reviewed.template,
-      original: entry.reviewed.original,
-    }) === digest
+    reviewedDigestOf(
+      entry.reviewed.title,
+      entry.reviewed.spec,
+      {
+        labels: entry.reviewed.labels,
+        provenance: entry.reviewed.provenance,
+        // #1854: the target the ENTRY recorded — the repository its author saw —
+        // never the one this call happens to be running against.
+        target: entry.reviewed.target,
+        template: entry.reviewed.template,
+        original: entry.reviewed.original,
+      },
+      publicText,
+    ) === digest
   );
 }
 
@@ -239,11 +251,13 @@ async function restoreClaim(claim: string, file: string): Promise<void> {
 export async function claimFileableDryRun(
   cacheDir: string,
   inputs: CacheInputs,
-  opts: { now?: number; digest?: string } = {},
+  opts: { now?: number; digest?: string; publicText?: PlanPublicTextOptions } = {},
 ): Promise<ClaimedDryRun | undefined> {
   const now = opts.now ?? Date.now();
+  const publicText = opts.publicText ?? {};
   const file = entryFile(cacheDir, inputs);
-  if (!fileableEntry(await readEntryAt(file), inputs, opts.digest, now)) return undefined;
+  if (!fileableEntry(await readEntryAt(file), inputs, opts.digest, now, publicText))
+    return undefined;
   const claim = `${file}.${process.pid}.${Math.random().toString(36).slice(2)}.claim`;
   try {
     await fs.rename(file, claim);
@@ -259,7 +273,7 @@ export async function claimFileableDryRun(
     );
   });
   const entry = await readEntryAt(claim);
-  if (!fileableEntry(entry, inputs, opts.digest, now)) {
+  if (!fileableEntry(entry, inputs, opts.digest, now, publicText)) {
     await restoreClaim(claim, file);
     return undefined;
   }

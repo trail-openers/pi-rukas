@@ -27,7 +27,7 @@
 import { dispatchCore } from "./dispatch.ts";
 import type { PlanBase } from "./plan-base-tree.ts";
 import { type PlanChildDuration, replayedPlanChildDurations } from "./plan-child-timing.ts";
-import { confirmVerbatim, heldForReview, settlePlanCache } from "./plan-confirm.ts";
+import { confirmVerbatim, heldForReview as heldCheck, settlePlanCache } from "./plan-confirm.ts";
 import { codeIdentifiersIn, mechanicalInventory } from "./plan-draft.ts";
 import { cacheLineage, openRunCache, unresolvedBaseConfirm } from "./plan-driver-cache.ts";
 import { cancelledResult } from "./plan-driver-cancel.ts";
@@ -67,15 +67,10 @@ import { phase5FilingFailure } from "./plan-phase5.ts";
 import { precheckDescriptor } from "./plan-precheck.ts";
 import { assemblePriorContext } from "./plan-prior-context-assembly.ts";
 import { withProvenance } from "./plan-provenance.ts";
-import { planPublicTextForRun, planPublicTextInputHasHomePath } from "./plan-public-text.ts";
+import * as planPublicText from "./plan-public-text.ts";
 import { planTargetFacts } from "./plan-target.ts";
-import {
-  type PlanDriverInput,
-  type PlanGap,
-  type PlanResult,
-  classifyPlanType,
-  planTitle,
-} from "./plan-types.ts";
+import type { PlanDriverInput, PlanGap, PlanResult } from "./plan-types.ts";
+import { classifyPlanType, planTitle } from "./plan-types.ts";
 import { FORGE_BODY_MAX, parsePinnedSubIssueCount } from "./plan-validate.ts";
 import { trace } from "./trace.ts";
 import type { DriverHost } from "./work-driver-host.ts";
@@ -115,7 +110,7 @@ async function runPipelineOn(
   const targetIdentity = planTargetFacts(input.targetRepository, opts.target).targetIdentity;
   // Per-phase wall-clock record (research next-step #1: measure, then cut).
   const { timed, finishTimings } = phaseTimer();
-  if (planPublicTextInputHasHomePath(repoRoot, opts, input))
+  if (planPublicText.planPublicTextInputHasHomePath(repoRoot, opts, input))
     return homePathPlanResult(type, !!dryRun, targetIdentity, finishTimings());
 
   // #1043 — the cache lineage at the run's base (the whole protocol lives in
@@ -130,7 +125,7 @@ async function runPipelineOn(
     inputs: cacheInputs,
     settled,
   } = await openRunCache(repoRoot, base, lineage, dryRun === true);
-  const publicText = await planPublicTextForRun(repoRoot, gitState, opts, input);
+  const publicText = await planPublicText.planPublicTextForRun(repoRoot, gitState, opts, input);
 
   const baseHalt = unresolvedBaseConfirm(input, base, gitState, finishTimings, targetIdentity);
   if (baseHalt) return baseHalt;
@@ -279,7 +274,7 @@ async function runPipelineOn(
     type,
     descriptor,
     title: input.title,
-    findings,
+    findings: planPublicText.scrubPlanFindings(findings, publicText),
     inventoryContext,
     directives,
     depth,
@@ -352,7 +347,7 @@ async function runPipelineOn(
         title = t;
         body = b;
       },
-      findings,
+      findings: planPublicText.scrubPlanFindings(findings, publicText),
       priorContext,
       inventoryContext,
       directives,
@@ -407,7 +402,7 @@ async function runPipelineOn(
   const finalBody = finalAssembly.body;
 
   const resolvedGaps = gateRan ? gaps : [];
-  const held = heldForReview(input, confirmed.missReason, title, finalBody, targetIdentity);
+  const held = heldCheck(input, confirmed.missReason, title, finalBody, targetIdentity, publicText);
   const asDryRun = dryRun || !!held;
 
   // Phase 5 — file (unless dryRun OR the cap routed to surface). D2: the cap-routing to
@@ -476,6 +471,7 @@ async function runPipelineOn(
     targetIdentity,
     labels: input.labels,
     provenance: input.provenance,
+    publicText,
     template: input.template?.sha256,
     original: input.original?.sha256,
     asDryRun,
