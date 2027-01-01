@@ -103,6 +103,6 @@ export const SEAMS_SPAWN_CONFIG: Seam[] = [
       ONE_SHOT_STDOUT_TAIL_BYTES:
         "the newest-bytes bound the pump retains PAST the cap (below it the stream is kept whole), whole-chunk evicted and never dropping the newest read; test-rpc-oneshot-child.ts (6) and (8) pin the kept bytes stay bounded by it — whole-chunk eviction holds the bound in whole chunks — end at the last byte written, and drop the oldest chunk",
     },
-    canary: { symbol: "runOneShotChild", importer: "adversarial-verdict-reask-child.ts" },
+    canary: { symbol: "runOneShotChild", importer: "refusal-loop-one-shot.ts" },
   },
 ];

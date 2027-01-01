@@ -406,7 +406,7 @@ export function recordAdversarialRound(
  * pre-feature record, byte for byte), `verdictFromReask: true` when the ask
  * recovered the verdict, and `false` with `reaskFailure` naming why when it did
  * not — so a lost verdict says whether the rescue ran and what stopped it. */
-export function reaskRecordField(
+function reaskRecordField(
   asked: ReaskAttempt | undefined,
 ): Pick<RoundRecord, "verdictFromReask" | "reaskFailure"> {
   if (asked === undefined) return {};
