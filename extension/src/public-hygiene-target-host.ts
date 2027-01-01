@@ -46,6 +46,14 @@ export function commandEnvironment(argv: readonly string[]): Record<string, stri
       environment[assignment[1]] = assignment[2];
       continue;
     }
+    if (env && (word === "-i" || word === "--ignore-environment")) {
+      // `env -i` starts with an empty environment, not with the parent's
+      // values minus the assignments that follow. Clear every inherited name
+      // so GH_REPO/GH_HOST cannot select a target the command cannot see.
+      for (const name of Object.keys(environment)) delete environment[name];
+      for (const name of Object.keys(process.env)) environment[name] = undefined;
+      continue;
+    }
     if (env && (word === "-u" || word === "--unset")) {
       const name = argv[i + 1];
       if (name !== undefined) environment[name] = undefined;
