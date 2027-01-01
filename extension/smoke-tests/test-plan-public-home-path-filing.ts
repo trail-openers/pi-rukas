@@ -68,6 +68,26 @@ try {
       }) === dry.reviewedDigest,
     "pipeline dry-run title and body are scrubbed before the digest",
   );
+  const provenance = { line: `run ${home} notes`, marker: { run: "plan" } };
+  const provenanceDry = await runPlanPipeline(
+    {} as never,
+    { ...input, dryRun: true, provenance },
+    repo,
+    opts,
+  );
+  const provenanceFirst = provenanceDry.spec.split("\n")[0] ?? "";
+  const visibleProvenanceLine =
+    provenanceFirst.startsWith("_") && provenanceFirst.endsWith("_")
+      ? provenanceFirst.slice(1, -1)
+      : provenanceFirst;
+  assert(
+    provenanceDry.reviewedDigest !== undefined &&
+      provenanceDry.spec.includes("<home>") &&
+      reviewedDigestOf(provenanceDry.title, provenanceDry.spec, {
+        provenance: { ...provenance, line: visibleProvenanceLine },
+      }) === provenanceDry.reviewedDigest,
+    "the digest covers the visible scrubbed provenance line",
+  );
   forgeStub.created.length = 0;
   const filed = await runPlanPipeline({} as never, input, repo, opts);
   assert(
@@ -199,11 +219,11 @@ try {
     opts,
   );
   assert(
-    confirmed.filedFromDryRun !== undefined &&
-      forgeStub.created[0]?.body === confirmed.spec &&
-      !forgeStub.created[0]?.body.includes(home) &&
-      !forgeStub.created[0]?.title.includes(home),
-    "verbatim confirm re-scrubs cached bytes before filing",
+    confirmed.filingFailure?.reason === "home-path-in-public-text" &&
+      !confirmed.reviewedDigest &&
+      forgeStub.created.length === 0 &&
+      !renderPlanResult(confirmed, true).includes(home),
+    "verbatim confirm refuses cached bytes that would change under the reviewed digest",
   );
 
   await newPlanCache();
@@ -317,6 +337,43 @@ try {
       !forgeStub.created[0]?.body.includes(home),
     "the kept-spec filing path also posts scrubbed title and body bytes",
   );
+  if (keptFiled) {
+    const recoveredRepo = path.join(root, "kept-scrubbed-repo");
+    const recoveredBody = keptFiled.spec;
+    await writeKeptSpec(recoveredRepo, keptFiled.title, recoveredBody, "home-path-scrubbed");
+    forgeStub.created.length = 0;
+    const recovered = await fileKeptSpec(
+      { ...input, reviewedDigest: reviewedDigestOf(keptFiled.title, recoveredBody) },
+      recoveredRepo,
+      () => [],
+      undefined,
+      { repoRoot: recoveredRepo, homeDir: home, realpath: (dir) => dir },
+    );
+    assert(
+      recovered?.filed &&
+        forgeStub.created[0]?.title === keptFiled.title &&
+        forgeStub.created[0]?.body === recoveredBody,
+      "a kept artifact written under the scrubbed title remains recoverable",
+    );
+
+    const rawKeptRepo = path.join(root, "kept-raw-repo");
+    const rawBody = `body ${home}/notes`;
+    const rawDigest = reviewedDigestOf(keptTitle, rawBody);
+    await writeKeptSpec(rawKeptRepo, keptTitle, rawBody, "home-path-raw-digest");
+    forgeStub.created.length = 0;
+    const rawKept = await fileKeptSpec(
+      { ...input, reviewedDigest: rawDigest },
+      rawKeptRepo,
+      () => [],
+      undefined,
+      { repoRoot: rawKeptRepo, homeDir: home, realpath: (dir) => dir },
+    );
+    assert(
+      rawKept?.filingFailure?.reason === "home-path-in-public-text" &&
+        forgeStub.created.length === 0,
+      "a kept artifact cannot file rewritten bytes under its raw digest",
+    );
+  }
 
   await withEnv({ HOME: home, PI_ENSEMBLE_PLAN_SESSION_DIR: root }, async () => {
     installNoPlanCacheStub();
@@ -342,11 +399,11 @@ try {
       });
       const headless = await runVerb("plan", ["--resume", sessionId, "--confirm"], repo);
       assert(
-        headless.code === 0 &&
-          forgeStub.created[0]?.body === `${String(started.doc.spec)}\n\n<home>/notes` &&
-          !forgeStub.created[0]?.body.includes(home) &&
-          !forgeStub.created[0]?.title.includes(home),
-        "headless confirm re-scrubs shown bytes before filing",
+        headless.code === 40 &&
+          headless.doc.status === "policy-skip" &&
+          forgeStub.created.length === 0 &&
+          !JSON.stringify(headless.doc).includes(home),
+        "headless confirm refuses shown bytes that would change under the shown digest",
       );
     }
 

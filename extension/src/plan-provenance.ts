@@ -263,8 +263,23 @@ export function validateProvenance(
   return { ok: true, provenance: { line, marker } };
 }
 
-/** The comment prefix identifying a pi-rukas provenance marker. */
+/** The marker comment is rendered from the same own keys the digest hashes. */
 export const PROVENANCE_MARKER_PREFIX = "<!-- pi-rukas:provenance v1";
+
+/**
+ * The provenance object represented by a rendered body. The visible line is
+ * allowed to be folded by the public-text scrub; the marker is not. Hash the
+ * line that is actually in the body, not a stale caller-supplied spelling.
+ */
+export function provenanceForRenderedBody(
+  provenance: PlanProvenance | undefined,
+  body: string,
+): PlanProvenance | undefined {
+  if (!provenance || !body.includes(markerLineOf(provenance))) return provenance;
+  const first = body.split("\n", 1)[0] ?? "";
+  if (first.length < 2 || !first.startsWith("_") || !first.endsWith("_")) return provenance;
+  return { ...provenance, line: first.slice(1, -1) };
+}
 
 /**
  * The line a driver-appended disclosure begins with (`> Compacted to fit …`, the

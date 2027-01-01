@@ -82,6 +82,8 @@ function isStandalonePath(text: string, start: number, end: number): boolean {
 
 /** The marker spans whose bytes a rewrite may not touch. */
 const MARKER = /<!--\s*pi-rukas:.*?-->/gs;
+/** Only provenance markers are immutable on the /plan public-text path. */
+const PLAN_MARKER = /<!--\s*pi-rukas:provenance v1(?=\s|-->).*?-->/gs;
 
 /** What one rewrite did — enough for the trace, never the rewritten text. */
 export type NormaliseKind = "repo" | "home";
@@ -251,8 +253,8 @@ export function normaliseDriverPublishPaths(
 /**
  * Fold the paths a /plan body is allowed to publish. Unlike the /work fold,
  * this is not visibility- or hatch-gated: the plan body is assembled once and
- * every later consumer receives these bytes. Marker comments are masked so
- * provenance values remain byte-identical; the residual check deliberately
+ * every later consumer receives these bytes. Provenance marker comments are masked so
+ * their values remain byte-identical; the residual check deliberately
  * runs on the restored text and therefore refuses a marker that names a home.
  */
 export function scrubPlanPublicText(
@@ -261,7 +263,7 @@ export function scrubPlanPublicText(
 ): PlanPublicTextScrubResult {
   const residualOf = (value: string): boolean => planPublicTextHasHomePath(value, opts);
   if (text === "") return { text, rewritten: false, residual: false };
-  const spans = markers(text);
+  const spans = markers(text, true);
   const masked = maskMarkers(text, spans);
   if (masked === undefined) {
     return { text, rewritten: false, residual: residualOf(text) };
@@ -467,10 +469,14 @@ function replaceRoot(text: string, root: string, placeholder: string): string {
 }
 
 /** The `<!-- pi-rukas: … -->` spans of a body, in source order. */
-function markers(text: string): { start: number; end: number; raw: string }[] {
+function markers(
+  text: string,
+  provenanceOnly = false,
+): { start: number; end: number; raw: string }[] {
   const spans: { start: number; end: number; raw: string }[] = [];
-  MARKER.lastIndex = 0;
-  for (const m of text.matchAll(MARKER)) {
+  const pattern = provenanceOnly ? PLAN_MARKER : MARKER;
+  pattern.lastIndex = 0;
+  for (const m of text.matchAll(pattern)) {
     if (m.index === undefined || m[0] === undefined) continue;
     spans.push({ start: m.index, end: m.index + m[0].length, raw: m[0] });
   }

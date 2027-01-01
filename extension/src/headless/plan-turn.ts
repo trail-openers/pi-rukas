@@ -315,7 +315,7 @@ async function confirm(dir: string, s: PlanSession, ctx: VerbContext): Promise<V
   if (s.filed) {
     return filedOutcome(s, { alreadyFiled: true });
   }
-  let shown = s.shown;
+  const shown = s.shown;
   if (!shown || s.pending?.status !== "shown") {
     return refused("nothing-to-confirm", "the last turn showed no plan to confirm", { session });
   }
@@ -327,7 +327,7 @@ async function confirm(dir: string, s: PlanSession, ctx: VerbContext): Promise<V
   if (original && "error" in original) {
     return refused("original-invalid", original.error, { session });
   }
-  let digest = reviewedDigestOf(shown.title, shown.spec, {
+  const digest = reviewedDigestOf(shown.title, shown.spec, {
     provenance: sessionProvenance(s.id),
     template: template?.sha256,
     original: original?.sha256,
@@ -352,15 +352,10 @@ async function confirm(dir: string, s: PlanSession, ctx: VerbContext): Promise<V
     return failedOutcome(s, homePathInPublicTextFailure());
   }
   if (folded.title !== shown.title || folded.body !== shown.spec) {
-    shown = { ...shown, title: folded.title, spec: folded.body };
-    s.shown = shown;
-    digest = reviewedDigestOf(shown.title, shown.spec, {
-      provenance: sessionProvenance(s.id),
-      template: template?.sha256,
-      original: original?.sha256,
-    });
-    shown.digest = digest;
-    await writeSession(dir, s);
+    // Rewriting after the shown digest was minted would file bytes the operator
+    // did not review. Keep the refusal path-free; the shown digest is not
+    // re-minted here.
+    return failedOutcome(s, homePathInPublicTextFailure());
   }
   const check = validateFinalSpec(
     shown.title,

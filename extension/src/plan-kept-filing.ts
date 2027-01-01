@@ -41,6 +41,7 @@ import {
   HOME_PATH_REFUSAL_SPEC,
   HOME_PATH_REFUSAL_TITLE,
   type PlanPublicTextInput,
+  hasPlanPublicHomePath,
   homePathInPublicTextFailure,
   planPublicTextForRun,
   scrubPlanText,
@@ -86,12 +87,17 @@ export async function fileKeptSpec(
   currentTarget?: string,
   publicText?: PlanPublicTextInput,
 ): Promise<PlanResult | undefined> {
-  const title = planTitle(
+  const rawTitle = planTitle(
     input.descriptor,
     classifyPlanType(input.descriptor, input.type),
     input.title,
   );
-  const file = await findKeptSpec(repoRoot, title);
+  const foldOpts = await planPublicTextForRun(repoRoot, undefined, publicText ?? {}, input);
+  const foldedTitle = scrubPlanText(rawTitle, "", foldOpts).title;
+  const foldedFile = await findKeptSpec(repoRoot, foldedTitle);
+  const useRawTitle = foldedFile === undefined && foldedTitle !== rawTitle;
+  const file = useRawTitle ? await findKeptSpec(repoRoot, rawTitle) : foldedFile;
+  const title = useRawTitle ? rawTitle : foldedTitle;
   if (file === undefined) return undefined;
   const suffix = planRunSuffix();
   const kept = await claimKeptSpec(file, title);
@@ -127,9 +133,14 @@ export async function fileKeptSpec(
       "this filing could not write its in-flight marker, so it refused to file a kept spec that a concurrent identical confirm could not see",
     );
   }
-  const foldOpts = await planPublicTextForRun(repoRoot, undefined, publicText ?? {}, input);
   const folded = scrubPlanText(kept.title, kept.spec, foldOpts);
-  if (folded.residual) {
+  const changed = folded.title !== kept.title || folded.body !== kept.spec;
+  const homeRefusal =
+    folded.residual ||
+    (input.reviewedDigest !== undefined &&
+      changed &&
+      hasPlanPublicHomePath(kept.title, kept.spec, foldOpts));
+  if (homeRefusal) {
     await discardKeptClaim(repoRoot, suffix, kept.title);
     await restoreKeptSpec(file, kept);
     return haltResult({
@@ -140,6 +151,11 @@ export async function fileKeptSpec(
       failure: homePathInPublicTextFailure(),
       timings: finishTimings(),
     });
+  }
+  if (input.reviewedDigest !== undefined && changed) {
+    await discardKeptClaim(repoRoot, suffix, kept.title);
+    await restoreKeptSpec(file, kept);
+    return undefined;
   }
   const forge = (await (getPlanForge() ?? (() => planForgeFor(repoRoot)))()) ?? undefined;
   const labels = input.labels ?? [];

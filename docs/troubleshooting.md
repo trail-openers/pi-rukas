@@ -1422,7 +1422,8 @@ Provenance marker values and issue labels are never rewritten. If either contain
 or any literal, realpath or dashed home spelling remains after the fold, filing stops with
 `home-path-in-public-text` before a digest, cache entry or issue is created. The refusal is a policy
 skip and its detail never quotes the path. Re-confirming a reviewed or headless-shown plan applies
-the same fold and residual check to the saved bytes before filing.
+the same fold and residual check to the saved bytes before filing; if that pass would change the
+reviewed bytes, the confirm refuses instead of minting a new digest.
 
 ## Image acquisition
 

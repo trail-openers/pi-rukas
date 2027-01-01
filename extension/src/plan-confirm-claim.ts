@@ -57,6 +57,16 @@ export async function claimVerbatimForFiling(
       await claimed.release().catch(() => undefined);
       return { homePath: true };
     }
+    if (folded.title !== claimed.reviewed.title || folded.body !== claimed.reviewed.spec) {
+      // The digest authorised the cached bytes, not different bytes produced by
+      // this pass. A home spelling that needs folding is a policy refusal;
+      // other rewrites are a miss so the normal held-for-review path handles them.
+      await claimed.release().catch(() => undefined);
+      if (hasPlanPublicHomePath(claimed.reviewed.title, claimed.reviewed.spec, opts)) {
+        return { homePath: true };
+      }
+      return undefined;
+    }
     const check = validateFinalSpec(
       folded.title,
       folded.body,

@@ -28,7 +28,11 @@ import {
   readEntryAt,
   withinPlanCacheTtl,
 } from "./plan-investigation-cache.ts";
-import { type PlanProvenance, renderProvenance } from "./plan-provenance.ts";
+import {
+  type PlanProvenance,
+  provenanceForRenderedBody,
+  renderProvenance,
+} from "./plan-provenance.ts";
 import type { PlanGap } from "./plan-types.ts";
 import { trace } from "./trace.ts";
 
@@ -109,7 +113,7 @@ function digestTuple(i: DigestInputs): string[] {
     // Sorted AND deduped: a repeated label files the same issue, so it must not
     // be a digest input (the dry run and the confirm must agree on one ticket).
     JSON.stringify([...new Set(i.labels ?? [])].sort()),
-    JSON.stringify(renderProvenance(i.provenance)),
+    JSON.stringify(renderProvenance(provenanceForRenderedBody(i.provenance, i.spec))),
     // #1854: the destination. Absent → "" — one spelling of "the session repo"
     // rather than the two (`undefined` and `""`) `JSON.stringify` would render
     // differently depending on which caller held the field.

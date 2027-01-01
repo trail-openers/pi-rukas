@@ -114,6 +114,16 @@ try {
     "provenance marker bytes are not rewritten and a residual marker path refuses",
   );
 
+  const noteMarker = `<!-- pi-rukas:note repo=${repo} common=${common} -->`;
+  const noted = scrubPlanPublicText(noteMarker, opts);
+  assert(
+    !noted.text.includes(repo) &&
+      !noted.text.includes(common) &&
+      noted.text.includes("<repo>") &&
+      noted.text.includes("<git common dir>"),
+    "non-provenance markers are scrubbed rather than used as a path leak",
+  );
+
   await withEnv({ PI_ENSEMBLE_PUBLIC_HYGIENE: "0" }, async () => {
     const hatch = scrubPlanPublicText(`${home}/notes`, opts);
     assert(
