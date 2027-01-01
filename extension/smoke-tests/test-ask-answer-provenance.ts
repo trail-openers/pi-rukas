@@ -18,11 +18,12 @@ const thinking = collapseEvents(
   1,
   0,
   "child stderr",
+  true,
 );
 assert.equal(thinking.answerFromAssistant, false);
 assert.equal(thinking.thinkingOnly, true);
 
-const stderrOnly = collapseEvents(null, null, "explore", 1, 0, "child stderr");
+const stderrOnly = collapseEvents(null, null, "explore", 1, 0, "child stderr", true);
 assert.equal(stderrOnly.answerFromAssistant, false);
 assert.equal(stderrOnly.text, "child stderr");
 
@@ -42,6 +43,7 @@ const answered = collapseEvents(
   1,
   0,
   "",
+  true,
 );
 assert.equal(answered.answerFromAssistant, true);
 assert.equal(answered.text, "Markdown answer");

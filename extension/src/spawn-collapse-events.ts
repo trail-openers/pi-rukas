@@ -200,6 +200,7 @@ export function collapseEvents(
   ms: number,
   exitCode: number | null,
   stderr: string,
+  includeAnswerProvenance = false,
 ): DispatchResult {
   // Prefer agent_end's assembled messages; fall back to last assistant
   // message_end if agent_end is missing. The two slots are filled by the
@@ -341,7 +342,7 @@ export function collapseEvents(
     role,
     ok: exitCode === 0 && !errorStop,
     text: resolvedText,
-    answerFromAssistant: text.trim() !== "",
+    ...(includeAnswerProvenance ? { answerFromAssistant: text.trim() !== "" } : {}),
     toolUses,
     ...(toolResults.length > 0 ? { toolResults } : {}),
     ms,

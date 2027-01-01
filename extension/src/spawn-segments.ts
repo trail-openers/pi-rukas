@@ -204,6 +204,7 @@ export function collapseDispatch(
   ms: number,
   exitCode: number | null,
   stderr: string,
+  includeAnswerProvenance = false,
 ): DispatchResult {
   const result = collapseEvents(
     segments.finalAgentEnd(),
@@ -212,6 +213,7 @@ export function collapseDispatch(
     ms,
     exitCode,
     stderr,
+    includeAnswerProvenance,
   );
   if (segments.observed() === 0) return result;
   const { toolUses, toolResults, truncated } = segments.calls();

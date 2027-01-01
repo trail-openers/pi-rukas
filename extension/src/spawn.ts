@@ -121,7 +121,6 @@ async function spawnSpecialistInner(
   const systemPrompt = await fs.readFile(role.promptFile, "utf8");
   const cwd = spec.cwd ?? process.cwd();
   const tempRoot = opts.tempRoot;
-
   const { tmpDir, tmpPromptFile } = await writeRolePromptFile(spec.role, systemPrompt, tempRoot);
 
   // Per-child transcript path. Pi will write its native session JSON here.
@@ -454,6 +453,7 @@ async function spawnSpecialistInner(
     ms,
     exitCode,
     stderr,
+    opts.askReadOnly === true,
   );
   // #543 F1/F6 — the cap-kill stderr lines + killCause + structured trigger
   // evidence (loopEvidence / tokenBudget) follow #296's structured-kill
