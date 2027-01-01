@@ -30,20 +30,92 @@ export function cleanSlug(raw: string): RepoTarget | undefined {
   };
 }
 
-/** Assignments in the command's own environment, before `unwrap` discards them. */
-export function commandEnvironment(argv: readonly string[]): Record<string, string> {
-  const environment: Record<string, string> = {};
-  for (const word of argv) {
+/** Assignments and unsets in the command's own environment, before `unwrap` discards them. */
+export function commandEnvironment(argv: readonly string[]): Record<string, string | undefined> {
+  const environment: Record<string, string | undefined> = {};
+  let env = false;
+  for (let i = 0; i < argv.length; i++) {
+    const word = argv[i] ?? "";
+    const base = word.replace(/^.*\//, "");
+    if (base === "env") {
+      env = true;
+      continue;
+    }
     const assignment = word.match(/^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/);
     if (assignment?.[1] !== undefined && assignment[2] !== undefined) {
       environment[assignment[1]] = assignment[2];
       continue;
     }
-    const base = word.replace(/^.*\//, "");
-    if (word.startsWith("-") || base === "env" || base === "sudo" || base === "command") continue;
+    if (env && (word === "-u" || word === "--unset")) {
+      const name = argv[i + 1];
+      if (name !== undefined) environment[name] = undefined;
+      i++;
+      continue;
+    }
+    if (env && word.startsWith("--unset=")) {
+      environment[word.slice(8)] = undefined;
+      continue;
+    }
+    if (env && word.startsWith("-u") && word.length > 2) {
+      environment[word.slice(2)] = undefined;
+      continue;
+    }
+    if (word.startsWith("-") || base === "sudo" || base === "command") continue;
     break;
   }
   return environment;
+}
+
+/** Read a command-local value, falling back to the process only when it was not changed. */
+export function commandEnvironmentValue(
+  environment: Record<string, string | undefined>,
+  name: string,
+): string | undefined {
+  return Object.prototype.hasOwnProperty.call(environment, name)
+    ? environment[name]
+    : process.env[name];
+}
+
+/** Options whose following word is data, not another option. */
+const VALUE_OPTIONS = new Set([
+  "--title",
+  "-t",
+  "--body",
+  "-b",
+  "--body-file",
+  "--notes",
+  "--notes-file",
+  "--subject",
+  "--description",
+  "-d",
+  "--message",
+  "-m",
+  "-F",
+  "-f",
+  "--field",
+  "--raw-field",
+  "--input",
+  "-i",
+  "-X",
+  "--method",
+  "-H",
+  "--header",
+]);
+
+/** The value of gh's `-R`/`--repo`, or undefined. */
+export function repoFlag(argv: readonly string[]): string | undefined {
+  for (let i = 0; i < argv.length; i++) {
+    const w = argv[i] ?? "";
+    if (VALUE_OPTIONS.has(w)) {
+      i++;
+      continue;
+    }
+    if (w === "-R" || w === "--repo") return argv[i + 1];
+    if (w.startsWith("--repo=")) return w.slice(7);
+    if (w.startsWith("-R=")) return w.slice(3);
+    if (w.startsWith("-R") && w.length > 2) return w.slice(2);
+  }
+  return undefined;
 }
 
 export function commandForge(argv: readonly string[]): "gh" | "glab" | undefined {
@@ -104,10 +176,10 @@ export async function withHost(
 ): Promise<RepoTarget> {
   if (t.host !== undefined)
     return { ...t, resolvedFrom: source, hostSource: t.hostSource ?? "endpoint" };
-  const environmentHost =
-    program === "gh"
-      ? (environment.GH_HOST ?? process.env.GH_HOST)
-      : (environment.GLAB_HOST ?? process.env.GLAB_HOST);
+  const environmentHost = commandEnvironmentValue(
+    environment,
+    program === "gh" ? "GH_HOST" : "GLAB_HOST",
+  );
   if (environmentHost !== undefined && environmentHost.trim() !== "")
     return {
       ...t,

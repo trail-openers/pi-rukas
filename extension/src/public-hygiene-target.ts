@@ -38,7 +38,9 @@ import { parsePushUrlTarget, pushRemoteName } from "./public-hygiene-remote.ts";
 import {
   cleanSlug,
   commandEnvironment,
+  commandEnvironmentValue,
   commandForge,
+  repoFlag,
   targetFromEndpoint,
   withHost,
 } from "./public-hygiene-target-host.ts";
@@ -57,18 +59,6 @@ export type Target = RepoTarget | UnknownTarget;
 /** Is this a named repository, or "I could not work out which one"? */
 export function isRepoTarget(t: Target): t is RepoTarget {
   return (t as RepoTarget).owner !== undefined && (t as RepoTarget).repo !== undefined;
-}
-
-/** The value of gh's `-R`/`--repo`, or undefined. */
-function repoFlag(argv: readonly string[]): string | undefined {
-  for (let i = 0; i < argv.length; i++) {
-    const w = argv[i] ?? "";
-    if (w === "-R" || w === "--repo") return argv[i + 1];
-    if (w.startsWith("--repo=")) return w.slice(7);
-    if (w.startsWith("-R=")) return w.slice(3);
-    if (w.startsWith("-R") && w.length > 2) return w.slice(2);
-  }
-  return undefined;
 }
 
 /** The endpoint operand of `gh api …`, skipping options and their operands. */
@@ -430,10 +420,10 @@ export async function resolveCommandTarget(
         // An endpoint that names no repository falls through to the cwd's own
         // origin, which is the repository `gh` itself would resolve it against.
       }
-      const environmentRepo =
-        program === "gh"
-          ? (environment.GH_REPO ?? process.env.GH_REPO)
-          : (environment.GLAB_REPO ?? process.env.GLAB_REPO);
+      const environmentRepo = commandEnvironmentValue(
+        environment,
+        program === "gh" ? "GH_REPO" : "GLAB_REPO",
+      );
       if (environmentRepo !== undefined) {
         const t = cleanSlug(environmentRepo);
         if (t) return withHost(t, cwd, askUrl, "repository-flag", program, environment);
