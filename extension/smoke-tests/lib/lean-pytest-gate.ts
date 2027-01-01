@@ -107,16 +107,6 @@ export async function gate(
   });
   worktreeCommit(wt, { note: "the change\n", ...head });
   rmSync(log, { force: true });
-  let checkouts = 0;
-  const exec = async (cmd: string, o: object) => {
-    const argv = (o as { argv?: string[] }).argv;
-    if (
-      cmd === "git" &&
-      argv?.some((word, i) => word === "worktree" && argv[i + 1] === "add")
-    )
-      checkouts++;
-    return execp(cmd, o);
-  };
   try {
     return await withEnv(
       {
@@ -135,7 +125,7 @@ export async function gate(
             reserveMs: 0,
           },
           {
-            exec: exec as never,
+            exec: ((cmd: string, o: object) => execp(cmd, o)) as never,
             loadConfig: (root, sha) => loadWorkConfig(execp, root, sha),
             fetchIssueBody: async () => opts.body ?? "",
           },
@@ -146,7 +136,7 @@ export async function gate(
           env: gitTestEnv(),
         });
         const ran = existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [];
-        return { v, ran, dirt: stdout, checkouts, said: `${v.verdict}: ${v.reason}` };
+        return { v, ran, dirt: stdout, said: `${v.verdict}: ${v.reason}` };
       },
     );
   } finally {
