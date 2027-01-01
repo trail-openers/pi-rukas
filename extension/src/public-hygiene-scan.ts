@@ -78,6 +78,7 @@ import { commandCarriesPushVerb } from "./git-push-words.ts";
 import { PUSH_VERB } from "./public-hygiene-verbs.ts";
 export { PUSH_VERB } from "./public-hygiene-verbs.ts";
 import { publishArgv, publishCommandLines } from "./public-hygiene-command.ts";
+import { segmentCwds } from "./public-hygiene-cwd.ts";
 import { codeOf } from "./public-hygiene-files.ts";
 import { isAssignment } from "./public-hygiene-operands.ts";
 import { COMMIT_TREE_VERB, scanCommitTree } from "./public-hygiene-plumbing.ts";
@@ -140,23 +141,38 @@ export function publishesText(argv: readonly string[]): boolean {
  * `scanPush` is passed when the caller wants the push range scanned; it is
  * async and the caller decides whether to pay for it (only a command that
  * actually contains a push verb does).
+ *
+ * `startDir` is the directory the whole command starts in. With it each simple command's files are read
+ * where that command runs: `cwd` is the push's tree, and a `gh` beside that push does not run there.
+ * That place is a reading of the words, and a subshell's `cd` can make it wrong, so a file of the same
+ * name in any other directory of the line is judged as well.
  */
-export function scanPublishSurfaces(command: string, cwd: string): PublishScan {
+export function scanPublishSurfaces(command: string, cwd: string, startDir?: string): PublishScan {
   const scan: PublishScan = { publishes: false, texts: [], problems: [] };
   // Asked ONCE of the raw command, not per simple command: `simpleCommands` ends
   // a command at `$(` and throws the rest of the operand away, so an argv cut
   // that way can be missing the very flag that names the publish.
   const substitutes = containsShellExpansion(command);
   const words = publishCommandLines(command);
-  for (const argv of words) {
+  const dirs = startDir === undefined ? [] : segmentCwds(startDir, command);
+  const places = new Set(startDir === undefined ? [] : [startDir, cwd, ...dirs]);
+  const scanArgv = (argv: string[], own: string): void => {
+    for (const dir of new Set([own, ...places])) {
+      const into: PublishScan = dir === own ? scan : { publishes: false, texts: [], problems: [] };
+      scanGhPublish(argv, dir, into);
+      scanGhApi(argv, dir, into);
+      scanGitCommit(argv, dir, into);
+      // The plumbing verb that writes a commit object is a publish whose message the
+      // commit reader declines (`commit-tree` is not the word `commit`), so it is
+      // registered here rather than by loosening the raw-text backstop.
+      scanCommitTree(argv, dir, into);
+      if (into !== scan) scan.texts.push(...into.texts);
+    }
+  };
+  for (const [at, argv] of words.entries()) {
     if (argv.length === 0) continue;
-    scanGhPublish(argv, cwd, scan);
-    scanGhApi(argv, cwd, scan);
-    scanGitCommit(argv, cwd, scan);
-    // The plumbing verb that writes a commit object is a publish whose message the
-    // commit reader declines (`commit-tree` is not the word `commit`), so it is
-    // registered here rather than by loosening the raw-text backstop.
-    scanCommitTree(argv, cwd, scan);
+    const dir = dirs[at] ?? cwd;
+    scanArgv(argv, dir);
     // A publish-text flag whose value the shell builds (`--body "$(cat x)"`,
     // `--body $BODY`, a backtick, a process substitution) is a surface this
     // module cannot read, and the rule for one of those has never changed: it is
@@ -182,11 +198,10 @@ export function scanPublishSurfaces(command: string, cwd: string): PublishScan {
     // write guard refuses the identical shape).
     const nested = shellBody(argv);
     if (nested !== undefined) {
-      for (const inner of publishCommandLines(nested)) {
-        scanGhPublish(inner, cwd, scan);
-        scanGhApi(inner, cwd, scan);
-        scanGitCommit(inner, cwd, scan);
-        scanCommitTree(inner, cwd, scan);
+      const inside = startDir === undefined ? [] : segmentCwds(dir, nested);
+      for (const place of inside) places.add(place);
+      for (const [nth, inner] of publishCommandLines(nested).entries()) {
+        scanArgv(inner, inside[nth] ?? dir);
         if (publishesText(inner)) {
           for (const operand of unreadableOperands(inner, substitutes ? nested : undefined)) {
             scan.problems.push({ location: operand.location, reason: SHELL_BUILT_REASON });
