@@ -54,7 +54,11 @@ import {
   reviewerWriteGuardEnabled,
 } from "./reviewer-scratch-home.ts";
 import { UNISOLATED_CHILD_ENV } from "./reviewer-tree.ts";
-import { SESSION_REPO_ROOT_ENV, currentSessionRepoRoot } from "./session-repo-root.ts";
+import {
+  SESSION_REPO_ROOT_ENV,
+  currentSessionRepoRoot,
+  runWithSessionRepoRoot,
+} from "./session-repo-root.ts";
 import {
   type ChildPermissionPlan,
   applyChildPermissionEnv,
@@ -144,7 +148,9 @@ export function buildChildEnv(
   // are the spellings the child's own tools honour. An inherited value must
   // never win, so nothing below this line may touch the env — the placement the
   // `GIT_*` canary in test-subagent-git-guard.ts pins for its own assignments.
-  if (sessionRepoRoot !== undefined) childEnv[SESSION_REPO_ROOT_ENV] = sessionRepoRoot;
+  const resolvedSessionRepoRoot = sessionRepoRoot ?? currentSessionRepoRoot();
+  if (resolvedSessionRepoRoot !== undefined)
+    childEnv[SESSION_REPO_ROOT_ENV] = resolvedSessionRepoRoot;
   if (childTmp !== undefined) {
     // Keep the fallback root independent of the redirected TMPDIR values.
     childEnv.PI_ENSEMBLE_REFUSAL_LOOP_TMP = refusalLoopTmpRoot();
@@ -175,17 +181,21 @@ export function buildSpawnChildEnv(
   childTmp: string,
   cwd: string,
 ): Record<string, string> {
-  return buildChildEnv(
-    spec.role,
-    plan,
-    opts.writeFence,
-    childTmp,
-    spec.failOpen,
-    importTreeFor(opts, cwd),
+  return runWithSessionRepoRoot(
     opts.sessionRepoRoot ??
       currentSessionRepoRoot() ??
       process.env[SESSION_REPO_ROOT_ENV] ??
       process.cwd(),
+    () => {
+      return buildChildEnv(
+        spec.role,
+        plan,
+        opts.writeFence,
+        childTmp,
+        spec.failOpen,
+        importTreeFor(opts, cwd),
+      );
+    },
   );
 }
 
