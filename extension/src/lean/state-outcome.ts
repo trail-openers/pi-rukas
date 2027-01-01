@@ -20,6 +20,7 @@ import {
   directMovedField,
   isDirectHead,
 } from "../lean-direct-fields.ts";
+import { directReviewSwitchedOffField } from "../lean-direct-proof-review-switch.ts";
 import { directTakenBackField } from "../lean-direct-taken-back.ts";
 import { prReadBackField } from "../lean-pr-read-back.ts";
 import { refusalFields } from "../lean-refusal-fields.ts";
@@ -137,6 +138,8 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   directTakenBack: "direct",
   attempts: "direct",
   directMoved: "review",
+  // The skipped arm's identity is fixed by the review step's own record.
+  directReviewSwitchedOff: "review",
   // The forge's answer after the mark; `review` is the only step that marks a PR ready.
   prReadBack: "review",
   // #2943 AC4 — the proof review's own counts. The step that ran the checks is the only one
@@ -232,6 +235,8 @@ export function outcomeProblem(oc: Record<string, unknown>, state?: LeanState): 
   // bug, refused at the engine's own gate (`apply`), never carried and never routed.
   if (typeof oc.adoptedHead === "string" && !isFullCommitSha(oc.adoptedHead))
     return "outcome adoptedHead must be a 40-hex commit sha";
+  if (oc.directReviewSwitchedOff !== undefined && oc.kind !== "done")
+    return "outcome directReviewSwitchedOff is carried only by a done review";
   if (oc.kind === "adopted" && !isFullCommitSha(String(oc.adoptedHead ?? "")))
     return "outcome adopted must carry adoptedHead, the 40-hex commit the entry check resolved";
   if (oc.kind !== "adopted" && oc.adoptedHead !== undefined)
@@ -351,6 +356,9 @@ export function buildOutcome(oc: Record<string, unknown>, state?: LeanState): Ou
     ...directSalvageField(oc, state),
     ...proofBlockingField(oc),
     ...directMovedField(oc),
+    ...(state === "review" && oc.kind === "done"
+      ? directReviewSwitchedOffField(oc.directReviewSwitchedOff)
+      : {}),
     ...prReadBackField(oc.prReadBack),
     ...directFellCauseField(oc),
     ...directTakenBackField(oc),

@@ -31,4 +31,6 @@ export interface ReviewDeps {
     /** What the review found and lets ship, posted on the PR; `""` for nothing. */
     listed: string,
   ) => Promise<PrReadBack | undefined>;
+  /** Post a disclosure without marking the PR ready (used by a switched-off review). */
+  prComment?: (repoRoot: string, prNumber: number, text: string) => Promise<void>;
 }

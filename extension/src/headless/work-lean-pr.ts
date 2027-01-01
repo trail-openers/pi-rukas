@@ -86,6 +86,7 @@ function lastAttempt(steps: Step[], state: Step["state"]): number {
  */
 export function gateClearedPublishedHead(steps: Step[], head: string | undefined): boolean {
   if (head === undefined) return false;
+  if (newestAttempt(steps, "review")?.outcome?.directReviewSwitchedOff !== undefined) return false;
   const ci = newestAttempt(steps, "ci");
   if (ci !== undefined && ci.outcome?.kind !== "green") return false;
   const certified = certification(steps, head);
@@ -136,14 +137,15 @@ export function prStateOf(steps: Step[], draftCounter: boolean): IssueResult["pr
   return gateClearedPublishedHead(steps, publishedHeadOf(publish)) ? "ready" : "draft";
 }
 
-/** The review outcome kind that says the step RETURNED: the proof review's only verdict. */
+/** The review outcome kind that says the step RETURNED (including a recorded skip). */
 const REVIEW_DONE: OutcomeKind<"review"> = "done";
 
 /** Is this `done` the proof review's bound-cut arm — a reviewer the bound ended mid-work, whose
  *  findings were read out of its last message and judged nothing? `directSalvage` is written by that
  *  arm alone (`lean-direct-proof-review.ts`), the record's owner table gives the field to no other
  *  step, and the loader rebuilds it only onto a `done` `review` step. It is the fact the arm itself
- *  states, so a review that returned its own verdict — the same `done` kind — still reads complete. */
+ *  states, so a review that returned its own verdict — the same `done` kind — still reads complete.
+ * A `directReviewSwitchedOff` outcome is different: its `done` kind records a skip, not a verdict. */
 const boundCutReview = (outcome: Step["outcome"]): boolean =>
   outcome?.kind === REVIEW_DONE &&
   Array.isArray(outcome.directSalvage) &&
@@ -154,11 +156,17 @@ const boundCutReview = (outcome: Step["outcome"]): boolean =>
  * The review's record is the proof review's `done`, and no `publish` may follow it with an undecided attempt.
  * A bound-cut `done` is NOT that record: it says what the reviewer had reached when a bound ended it,
  * and the step's own completion fact stays unset, so the host keeps `review-incomplete` for it (#2996).
+ * A switched-off `done` is also incomplete: its arm identity, not its kind, says the review was skipped.
  */
 export function reviewCompleteOf(steps: Step[]): boolean {
   const review = lastAttempt(steps, "review");
   if (review < 0) return false;
   const outcome = steps[review]?.outcome;
-  if (outcome?.kind !== REVIEW_DONE || boundCutReview(outcome)) return false;
+  if (
+    outcome?.kind !== REVIEW_DONE ||
+    boundCutReview(outcome) ||
+    outcome.directReviewSwitchedOff !== undefined
+  )
+    return false;
   return lastAttempt(steps, "publish") < review;
 }

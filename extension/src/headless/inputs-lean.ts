@@ -10,10 +10,10 @@
  * identically by `test-headless-inputs.ts` whichever module carries it.
  *
  * The rows live together because they share a reader convention as well as a
- * prefix: each is one exported predicate in `extension/src/lean/`, read at CALL
- * time, whose only off value is the literal `"0"` (`LEAN_DIRECT_LAND` is off by default and on only
- * at `"1"`). A name goes here when its
- * reader lives under `lean/`; the builders are `entry.ts`'s.
+ * prefix: each is one exported reader read at CALL time. Most only turn off at the literal `"0"`
+ * (`LEAN_DIRECT_LAND` is off by default and on only at `"1"`); the direct review skip row is the
+ * explicit exception, where only `"1"` skips. A name goes here when its reader lives under `lean/`
+ * or beside the direct proof review switches; the builders are `entry.ts`'s.
  */
 
 import { type HostInput, flag, input, ms } from "./entry.ts";
@@ -47,6 +47,11 @@ export const HEADLESS_INPUTS_LEAN: readonly HostInput[] = [
   // which merges the certified head. Only the literal `1` turns it on. The reader is
   // `leanDirectLandEnabled` in lean-direct-land-switch.ts.
   flag("LEAN_DIRECT_LAND", false),
+  // Skip the direct proof review for a measurement arm. Default OFF (the review runs); only the
+  // literal `1` skips. The reader is `directProofReviewSkip` in lean-direct-proof-review-switch.ts,
+  // read once at review start and recorded on the review outcome. The engine process alone sets it;
+  // child environments and proof checks do not inherit it.
+  flag("LEAN_DIRECT_REVIEW_SKIP", false),
   // How wide the roster's head run reaches over the project's `verify.full` tier: on, the tier may end in
   // one directory of the tree the roster scanned, sparing a duplicate whole-suite run. The reader is
   // lean/full-tier-operand-switch.ts; the comparison is lean/verify-suite-command.ts.

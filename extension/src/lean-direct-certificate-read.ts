@@ -31,6 +31,10 @@ import { certifiedHead } from "./lean-direct-land.ts";
  */
 import { proofBlockingRows } from "./lean-direct-proof-record.ts";
 import type { ProofFinding, ProofVerdict } from "./lean-direct-proof-review-checks.ts";
+import {
+  type DirectReviewSwitchRecord,
+  proofReviewSkipDisclosure,
+} from "./lean-direct-proof-review-switch.ts";
 import { directProofReview } from "./lean-direct-proof-review.ts";
 import { findingsComment } from "./lean-direct-proof-telemetry.ts";
 import type { PrReadBack } from "./lean-pr-read-back.ts";
@@ -60,6 +64,8 @@ export interface ProofFacts {
   checks?: ReadonlyMap<string, Buffer>;
   /** The review read every finding to its end. */
   complete?: true;
+  /** The arm identity fixed when this review was skipped. */
+  directReviewSwitchedOff?: DirectReviewSwitchRecord;
   /**
    * The record of the gate this review EXECUTED over the head it judged, for the run that brings no
    * gate record of its own: an adopted head's one executed reading (#3041). A direct run never
@@ -123,6 +129,8 @@ export async function certifiedReview(ctx: HandlerCtx, deps: ReviewDeps): Promis
     throw new ReviewInfraError(
       "the proof review did not run: the run has no direct head, delivered or adopted",
     );
+  if (proof.kind === "done" && proof.directReviewSwitchedOff !== undefined)
+    await discloseSkippedReview(ctx, deps, proof.directReviewSwitchedOff);
   let directCertificate: DirectCertificate;
   try {
     directCertificate = await gatherCertificate(ctx, deps, facts);
@@ -145,6 +153,24 @@ export async function certifiedReview(ctx: HandlerCtx, deps: ReviewDeps): Promis
   if (!leanDirectLandEnabled() || certifiedHead(out) === undefined) return out;
   const prReadBack = await markReady(ctx, deps, facts);
   return prReadBack === undefined ? out : { ...out, prReadBack };
+}
+
+/** Disclose a skipped arm on the PR without marking it ready. */
+async function discloseSkippedReview(
+  ctx: HandlerCtx,
+  deps: ReviewDeps,
+  arm: DirectReviewSwitchRecord,
+): Promise<void> {
+  const number = prNumberFromLog(ctx.steps);
+  if (number === undefined || deps.prComment === undefined) return;
+  const text = `${proofReviewSkipDisclosure(arm)}. Only the lean engine's own process environment (the host that starts work-lean) can set it; child processes and proof checks cannot change a later run. This is not a completed review, and landing remains fail-closed.`;
+  try {
+    await deps.prComment(ctx.repoRoot, number, text);
+  } catch (err) {
+    trace(
+      `lean/review: skipped-review disclosure not posted (${String((err as Error)?.message ?? err)})`,
+    );
+  }
 }
 
 /**
@@ -173,7 +199,7 @@ async function markReady(
   }
 }
 
-/** The certificate from the run's records and `facts`. The review always runs, so `switchedOff` is never set. */
+/** The certificate from the run's records and `facts`, including a recorded skipped arm. */
 export async function gatherCertificate(
   ctx: HandlerCtx,
   deps: ReviewDeps,
@@ -186,6 +212,7 @@ export async function gatherCertificate(
   // comes from its delivered step alone; the two heads never coexist on one log.
   const runHead = direct?.directHead ?? newestDecided(ctx.steps, "ready")?.outcome?.adoptedHead;
   const { judged = [] } = facts;
+  const switchedOff = facts.directReviewSwitchedOff !== undefined;
   const ticket = direct === undefined ? undefined : buildTicketReview(direct.ticketReview);
   const ticketRequired =
     direct?.kind === "delivered" && direct.directHead !== undefined && !isUnprepared(ctx.steps);
@@ -217,10 +244,10 @@ export async function gatherCertificate(
     },
     criteria: criteriaOf(ctx, facts.issueBody, gate),
     review: {
-      // Kept in the certificate's shape for records written while the review could be switched off.
-      switchedOff: false,
-      // The ticket review must have run; one that a reviewer left unfinished is listed in the PR.
-      complete: facts.complete === true && (!ticketRequired || ticket !== undefined),
+      switchedOff,
+      // A skip is not complete; its own cause, not review-incomplete, holds the head.
+      complete:
+        !switchedOff && facts.complete === true && (!ticketRequired || ticket !== undefined),
       refMoved: facts.refMoved === true,
       blocking,
       unproven: severe.filter((j) => !j.verdict.proven).length,

@@ -32,8 +32,8 @@
  * Every arm's reason carries `findings=N proven=P provenRegression=R redAtBase=B provenCritical=C
  * selfReview=true`: the reviewer is
  * the builder's model family, which a reading of its precision must know. The scratch tree is removed
- * on every arm; nothing it holds reaches the branch. Off (`"0"`), `review` runs as before. Only `"0"`
- * turns it off; read when the review step starts.
+ * on every arm; nothing it holds reaches the branch. `directProofReviewSkip` reads
+ * `PI_ENSEMBLE_LEAN_DIRECT_REVIEW_SKIP` once when the review step starts; only `"1"` skips it.
  *
  * A completed review is disclose-only: its proven HIGH/CRITICAL findings are reported and the head is
  * never moved; the certificate treats every one as blocking, whatever the base says.
@@ -75,6 +75,7 @@ import { judgeFindings } from "./lean-direct-proof-review-judge.ts";
 import { proofReviewPrompt } from "./lean-direct-proof-review-prompt.ts";
 import { type ReaskOpts, reaskProofReply } from "./lean-direct-proof-review-reask.ts";
 import { pathRefusals, repathRefused } from "./lean-direct-proof-review-repath.ts";
+import { directProofReviewSkip, skippedProofReview } from "./lean-direct-proof-review-switch.ts";
 import {
   closeScratch,
   dependentRefKeys,
@@ -119,11 +120,12 @@ export async function directProofReview(
   facts: ProofFacts = {},
 ): Promise<Outcome | undefined> {
   if (!(isDirectOnlyRun(ctx.steps) || isAdoptedRun(ctx.steps))) return undefined;
+  const skip = directProofReviewSkip();
   const { repoRoot, issue } = ctx;
   const branch = specifyBranch(ctx.run.branch, issue);
   const base = ctx.run.baseSha;
   await assertReviewEntry({ repoRoot, branch, base, exec: deps.exec });
-  const { config, issueBody, gateRun } = await preChildReads(ctx, deps, base);
+  const { config, issueBody, gateRun } = await preChildReads(ctx, deps, base, skip === undefined);
   const rows: DispatchUsageRow[] = [];
   const head = await reviewedHead(deps, repoRoot, branch, rows);
   Object.assign(facts, { head, issueBody, autoMerge: config.autoMerge });
@@ -132,6 +134,11 @@ export async function directProofReview(
   const saved = ctx.steps.find((s) => s.key === ctx.stepKey)?.progress?.directMoved?.head;
   if (head !== (saved ?? newestDecided(ctx.steps, "direct")?.outcome?.directHead))
     ctx.noteProgress?.({ directMoved: { head } });
+  if (skip !== undefined) {
+    facts.directReviewSwitchedOff = skip;
+    facts.origin = (await refsSnapshot(deps, repoRoot, issue)).get(`origin refs/heads/${branch}`);
+    return skippedProofReview(skip);
+  }
   // Everything every arm reports from, and the three formatters over it, in `arms` — this body decides
   // what the review found; the arms module states it (the reason's clauses, the record, the error route).
   // This route's own stop: the handoff allowance, with no room for steps that do not follow it.

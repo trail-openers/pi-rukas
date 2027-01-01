@@ -3,6 +3,7 @@ import { leanDirectCertifyEnabled } from "./lean-direct-certify-switch.ts";
 import type { DirectMoved } from "./lean-direct-fields.ts";
 import { leanDirectLandEnabled } from "./lean-direct-land-switch.ts";
 import { BOUND_END_DISCLOSURE_ROWS } from "./lean-direct-proof-review-bound-end.ts";
+import { proofReviewSkipDisclosure } from "./lean-direct-proof-review-switch.ts";
 import { prReadBackReady } from "./lean-pr-read-back.ts";
 import { ticketReviewDisclosure } from "./lean-ticket-review.ts";
 import { type Step, newestDecided } from "./lean/state.ts";
@@ -13,7 +14,9 @@ import { type Step, newestDecided } from "./lean/state.ts";
  * Every run is direct-only now: the `verify` step that once judged an ordinary head is retired, so a
  * delivered direct head is the only head a run has, and `review` is its proof review. A direct run
  * ends at `handback` after a review verdict unless its certificate is clean and direct landing is on;
- * a finding-only certificate can instead buy one repair round (`lean/machine.ts`).
+ * a finding-only certificate can instead buy one repair round (`lean/machine.ts`). The proof review's
+ * separate skip arm is `directProofReviewSkip` (`PI_ENSEMBLE_LEAN_DIRECT_REVIEW_SKIP=1`), read once at
+ * review start; this module does not read that variable.
  */
 
 /** A run whose head came from the direct step: the runs the proof review covers. */
@@ -102,6 +105,9 @@ export function directReviewCause(steps: readonly Step[], onOrigin?: string): st
   if (!(isDirectOnlyRun(steps) || isAdoptedRun(steps))) return undefined;
   const review = [...steps].reverse().find((s) => s.state === "review" && s.outcome !== undefined);
   const kind = review?.outcome?.kind;
+  const skipped = review?.outcome?.directReviewSwitchedOff;
+  if (kind === "done" && skipped !== undefined)
+    return `${proofReviewSkipDisclosure(skipped)}; the head stays a draft because ${directUnverifiedReason(steps, onOrigin)}`;
   if (prReadBackReady(steps) === true)
     return steps.some((s) => s.state === "ci" && s.outcome !== undefined)
       ? undefined

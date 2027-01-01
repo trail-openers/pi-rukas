@@ -122,7 +122,7 @@ const { assert, failures } = makeAssert();
   );
 }
 
-// (R5) the retired proof-review switch has no docs row: the review is not switchable any more.
+// (R5) the retired proof-review switch name stays retired; the new skip arm has its own docs row.
 {
   const docs = readFileSync(
     path.join(import.meta.dirname, "..", "..", "docs", "configuration.md"),
@@ -130,7 +130,7 @@ const { assert, failures } = makeAssert();
   );
   assert(
     !docs.split("\n").some((l) => l.startsWith("| `PI_ENSEMBLE_LEAN_DIRECT_PROOF_REVIEW`")),
-    "(R5) no docs row documents the removed PI_ENSEMBLE_LEAN_DIRECT_PROOF_REVIEW switch",
+    "(R5) no docs row resurrects the retired PI_ENSEMBLE_LEAN_DIRECT_PROOF_REVIEW name",
   );
 }
 
