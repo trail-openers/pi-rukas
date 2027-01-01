@@ -11,13 +11,18 @@ import { shq } from "../forge-commands.ts";
 import { namesPytest } from "../lean-caller-verify.ts";
 import { projectCommandEnv } from "../lean-project-env.ts";
 import { failureLines } from "../work-driver-verify-failures.ts";
-import { recordWorktreeDeletion } from "../worktree-deletion-audit.ts";
+import { recordWorktreeDeletion, repoRootForWorktreeTarget } from "../worktree-deletion-audit.ts";
 import type { VerifyExec, VerifyRosterConfig } from "./verify-types.ts";
 
 const JUNIT_REPORT_FILE = ".lean-roster-report.xml";
 
 function auditReport(target: string): void {
+  // Plain fixture trees can also use the roster helpers. Without a repository root there is no
+  // state directory to attribute to; real worktrees resolve through their git metadata.
+  const repoRoot = repoRootForWorktreeTarget(target);
+  if (repoRoot === undefined) return;
   recordWorktreeDeletion({
+    repoRoot,
     role: "driver",
     command: "lean/verify-roster-command.ts",
     target,
