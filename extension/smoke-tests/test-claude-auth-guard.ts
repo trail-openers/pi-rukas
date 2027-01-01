@@ -180,6 +180,12 @@ const refused: Array<[string, string]> = [
   ["two auth verbs", "claude auth status && claude auth logout"],
   ["second auth verb", "claude auth login; claude auth status"],
   ["brace-expanded command", "{claude,echo} auth logout"],
+  ["case substitution", "echo $(case x in x) claude auth logout;; esac)"],
+  ["case fallthrough substitution", "echo $(case x in x) echo ok;& y) claude auth logout;; esac)"],
+  ["global options", "claude --name auth --verbose auth logout"],
+  ["xargs shell input", "printf 'claude auth logout\\n' | xargs -I{} sh -c '{}'"],
+  ["xargs custom shell input", "printf 'claude auth logout\\n' | xargs -I q sh -c 'q'"],
+  ["nested backticks", "echo `echo \\`claude auth logout\\``"],
 ];
 for (const [name, command] of refused) {
   assert(isClaudeAuthCommand(command), `refused: ${name} (${command})`);
@@ -189,6 +195,8 @@ for (const [name, command] of refused) {
 const allowed: Array<[string, string]> = [
   ["status", "claude auth status"],
   ["status with an option", "claude auth status --json"],
+  ["global option value", "claude --name auth --verbose"],
+  ["global options status", "claude --name auth --verbose auth status"],
   ["version", "claude --version"],
   ["bare claude", "claude"],
   ["auth help", "claude auth --help"],
@@ -209,6 +217,7 @@ const allowed: Array<[string, string]> = [
   ["shell body separate stdin redirect", `bash -c 'claude auth status' < input`],
   ["status with benign substitution", "claude auth status $(printf ok)"],
   ["single-quoted substitution", "echo '$(claude auth logout)'"],
+  ["literal escaped backticks in dollar substitution", "echo $(echo \\`claude auth logout\\`)"],
   ["substitution in prose", 'echo "claude auth $(echo logout)"'],
   ["grep substitution prose", 'grep "claude auth $(echo logout)" file'],
   ["git grep prose", "git log --grep 'claude auth logout'"],
@@ -226,6 +235,9 @@ const allowed: Array<[string, string]> = [
   ["parallel boolean option prose", "parallel --will-cite echo 'claude auth logout'"],
   ["closed stdin", "bash <&-"],
   ["brace placeholder pipeline", "echo '{}' | bash"],
+  ["benign xargs shell input", "printf 'echo ok\\n' | xargs -I{} sh -c '{}'"],
+  ["xargs shell prose", "printf 'claude auth logout\\n' | xargs -I{} sh -c 'echo {}'"],
+  ["xargs without replacement", "printf 'claude auth logout\\n' | xargs sh -c '{}'"],
   ["brace prose", "echo '{claude auth logout}'"],
   ["busybox prose", "busybox echo 'claude auth logout'"],
 ];

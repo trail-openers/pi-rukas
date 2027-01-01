@@ -125,9 +125,40 @@ export function skipProcessSubst(src: string, i: number): number {
   return skipParenthesized(src, i + 1);
 }
 
+interface CaseContext {
+  depth: number;
+  in: boolean;
+  pattern: boolean;
+}
+
+/** Whether `word` starts at a shell word boundary at `at`. */
+function keywordAt(src: string, at: number, word: string): boolean {
+  const before = src[at - 1] ?? "";
+  const after = src[at + word.length] ?? "";
+  return (
+    src.startsWith(word, at) &&
+    (at === 0 || /[\s;(|&]/.test(before)) &&
+    (after === "" || /[\s;)|&]/.test(after))
+  );
+}
+
+/** Whether a keyword is at a command position rather than an argument. */
+function commandKeywordAt(src: string, open: number, at: number, word: string): boolean {
+  if (!keywordAt(src, at, word)) return false;
+  let previous = at - 1;
+  while (previous > open && /\s/.test(src[previous] ?? "")) previous--;
+  if (previous <= open || /[;(|&{!]/.test(src[previous] ?? "")) return true;
+  const priorWord = /([A-Za-z]+)\s*$/.exec(src.slice(open + 1, at))?.[1];
+  return (
+    priorWord !== undefined &&
+    ["then", "do", "else", "elif", "if", "while", "until"].includes(priorWord)
+  );
+}
+
 /** Skip a parenthesized body whose opening parenthesis is at `open`. */
 function skipParenthesized(src: string, open: number): number {
   let depth = 1;
+  const cases: CaseContext[] = [];
   for (let k = open + 1; k < src.length; ) {
     const c = src[k];
     if (c === "\\") {
@@ -145,6 +176,39 @@ function skipParenthesized(src: string, open: number): number {
     else if (c === "$" && src[k + 1] === "(") {
       k = skipSubst(src, k);
     } else {
+      if (commandKeywordAt(src, open, k, "case")) {
+        cases.push({ depth, in: false, pattern: false });
+        k += 4;
+        continue;
+      }
+      const current = cases[cases.length - 1];
+      if (current?.depth === depth) {
+        if (current.in && current.pattern && c === ")") {
+          current.pattern = false;
+          k++;
+          continue;
+        }
+        if (current.in && !current.pattern && c === ";") {
+          const terminator =
+            src[k + 1] === ";" ? (src[k + 2] === "&" ? 3 : 2) : src[k + 1] === "&" ? 2 : 0;
+          if (terminator > 0) {
+            current.pattern = true;
+            k += terminator;
+            continue;
+          }
+        }
+        if (current.in && commandKeywordAt(src, open, k, "esac")) {
+          cases.pop();
+          k += 4;
+          continue;
+        }
+        if (!current.in && keywordAt(src, k, "in")) {
+          current.in = true;
+          current.pattern = true;
+          k += 2;
+          continue;
+        }
+      }
       if (c === "(") depth++;
       if (c === ")" && --depth === 0) return k + 1;
       k++;

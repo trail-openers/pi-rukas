@@ -7,11 +7,14 @@
  * wrapper splitter are shared with the write fence.
  */
 
+import { pipelineLiteralOutput, pipelineVerdict } from "./bash-claude-auth-pipeline.ts";
 import {
   PROSE_HEADS,
   type WrapperDeps,
+  authSubcommandIndex,
   parallelVerdict,
   userShellVerdict,
+  xargsShellPlaceholders,
 } from "./bash-claude-auth-wrappers.ts";
 import { unwrap } from "./bash-destructive-write.ts";
 import { type Tok, type Word, lex } from "./write-fence-bash-lex.ts";
@@ -126,9 +129,10 @@ function commandWords(tokens: readonly Tok[], bodies: readonly string[]): Simple
 function authVerdict(args: readonly Word[]): ClaudeAuthVerdict | undefined {
   const literal = (word: Word | undefined): word is Word =>
     word !== undefined && !isDynamic(word) && !isBraceDynamic(word);
-  const authAt = args.findIndex((word) => literal(word) && word.text === "auth");
+  const authAt = authSubcommandIndex(args);
   const hasDynamic = args.some((word) => isDynamic(word) || isBraceDynamic(word));
-  if (authAt >= 0) {
+  if (authAt === -1) return unresolved();
+  if (authAt !== undefined && authAt >= 0) {
     const separator = args[authAt + 1];
     const verbIndex =
       authAt +
@@ -339,36 +343,6 @@ function argvVerdict(
   return undefined;
 }
 
-/** Judge the literal output a pipeline producer can give a shell consumer. */
-function pipelineVerdict(producer: SimpleCommand, depth: number): ClaudeAuthVerdict | undefined {
-  const words = stripPrefix([...producer.words]).words;
-  const head = commandName(words[0]?.text ?? "");
-  const args = words.slice(1).filter((word) => word.text !== "--" && !word.text.startsWith("-"));
-  if (head === "echo") {
-    if (args.some(isDynamic)) return unresolved();
-    return claudeAuthVerdictOf(args.map((word) => word.text).join(" "), depth + 1);
-  }
-  if (head === "printf") {
-    if (args.some(isDynamic)) return unresolved();
-    for (const arg of args) {
-      const verdict = claudeAuthVerdictOf(arg.text, depth + 1);
-      if (verdict !== undefined) return verdict;
-    }
-    return claudeAuthVerdictOf(args.map((word) => word.text).join(" "), depth + 1);
-  }
-  if (head === "cat") {
-    if (args.length > 0) return unresolved();
-    const bodies = [...producer.heredocs, ...producer.hereStrings.map((word) => word.text)];
-    if (bodies.length === 0) return unresolved();
-    for (const body of bodies) {
-      const verdict = claudeAuthVerdictOf(body, depth + 1);
-      if (verdict !== undefined) return verdict;
-    }
-    return undefined;
-  }
-  return unresolved();
-}
-
 /** Whether wrapper stripping leaves a shell interpreter as the command. */
 function isShellConsumer(words: readonly Word[]): boolean {
   const split = envSplit(words);
@@ -394,7 +368,22 @@ function shellInputVerdict(
   depth: number,
 ): ClaudeAuthVerdict | undefined {
   if (!isShellConsumer(command.words)) return undefined;
-  if (shellCommandOption(stripPrefix([...command.words]).words) >= 0) return undefined;
+  const stripped = stripPrefix([...command.words]).words;
+  const option = shellCommandOption(stripped);
+  if (option >= 0) {
+    const bodyIndex = stripped[option + 1]?.text === "--" ? option + 2 : option + 1;
+    const body = stripped[bodyIndex];
+    const placeholders = xargsShellPlaceholders(command.words);
+    if (body !== undefined && placeholders.some((placeholder) => body.text.includes(placeholder))) {
+      if (producer === undefined) return unresolved();
+      const output = pipelineLiteralOutput(producer, wrapperDeps);
+      if ("verdict" in output) return output.verdict;
+      let text = body.text;
+      for (const placeholder of placeholders) text = text.split(placeholder).join(output.text);
+      return claudeAuthVerdictOf(text, depth + 1);
+    }
+    return undefined;
+  }
   for (const body of command.heredocs) {
     const verdict = claudeAuthVerdictOf(body, depth + 1);
     if (verdict !== undefined) return verdict;
@@ -410,13 +399,13 @@ function shellInputVerdict(
     if (parsed === undefined) return unresolved();
     for (const producer of commandWords(parsed.toks, parsed.bodies)) {
       if (producer.words.length === 0) continue;
-      const verdict = pipelineVerdict(producer, depth + 1);
+      const verdict = pipelineVerdict(producer, depth + 1, wrapperDeps);
       if (verdict !== undefined) return verdict;
     }
   }
   if (command.inputRedirect) return unresolved();
   if (command.piped)
-    return producer === undefined ? unresolved() : pipelineVerdict(producer, depth);
+    return producer === undefined ? unresolved() : pipelineVerdict(producer, depth, wrapperDeps);
   return undefined;
 }
 
@@ -425,7 +414,11 @@ export function claudeAuthVerdictOf(command: string, depth = 0): ClaudeAuthVerdi
   if (depth > MAX_DEPTH) return command.includes("claude") ? unresolved() : undefined;
   const parsed = lex(command);
   if (parsed === undefined) return command.includes("claude") ? unresolved() : undefined;
-  for (const body of parsed.subs) {
+  const bodies = [
+    ...parsed.subs,
+    ...(parsed.backtickSubs ?? []).map((body) => body.replace(/\\`/g, "`")),
+  ];
+  for (const body of bodies) {
     const verdict = claudeAuthVerdictOf(body, depth + 1);
     if (verdict !== undefined) return verdict;
   }
