@@ -22,6 +22,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { FORGE_CONFIG_DIR_VARS } from "./child-forge-env.ts";
 import { execp } from "./exec.ts";
+import { findingLines, plantsIn } from "./lean-direct-parts-line.ts";
 import { type ProofRunRecord, runRecord } from "./lean-direct-proof-record.ts";
 import {
   type ProofNormalised,
@@ -52,7 +53,7 @@ export interface ProofFinding {
 }
 
 export type ProofReply =
-  | { ok: true; findings: ProofFinding[]; normalised?: ProofNormalised }
+  | { ok: true; findings: ProofFinding[]; normalised?: ProofNormalised; plants?: string[] }
   | { ok: false; why: string };
 
 /** What one finding's runs proved, and why not when they did not. */
@@ -111,7 +112,7 @@ const FINDING_TABLE_ROW = /^\s*\|.*finding/i;
  * line that states a finding in a shape `statesFinding` knows and restates none in grammar exactly.
  */
 export function parseProofReply(text: string): ProofReply {
-  const raw = text.split("\n").map((l) => l.trim());
+  const raw = findingLines(text);
   const last = [...raw].reverse().find((l) => l !== "");
   if (last !== REVIEW_DONE) return { ok: false, why: `the last line is not "${REVIEW_DONE}"` };
   const { lines, normalised } = normaliseProofLines(raw, inGrammar, REVIEW_DONE);
@@ -131,7 +132,8 @@ export function parseProofReply(text: string): ProofReply {
   const [prose] = statedOutside(lines, findings);
   if (prose !== undefined)
     return { ok: false, why: `a finding stated outside the grammar: ${prose.slice(0, 160)}` };
-  return { ok: true, findings, ...(normalised === undefined ? {} : { normalised }) };
+  const more = { ...(normalised === undefined ? {} : { normalised }), ...plantsIn(text) };
+  return { ok: true, findings, ...more };
 }
 
 const statedOutside = (lines: readonly string[], findings: readonly ProofFinding[]): string[] =>
@@ -172,7 +174,7 @@ export function proofReplyEvidence(text: string): {
 } {
   let shaped = 0;
   const valid: ProofFinding[] = [];
-  const raw = text.split("\n").map((l) => l.trim());
+  const raw = findingLines(text);
   const { lines, normalised } = normaliseProofLines(raw, inGrammar, REVIEW_DONE);
   // The same one-denial rule as `parseProofReply`, through the same one function, so the two readers can
   // never disagree on what is finding-shaped — the fixed point the re-ask's `heldTo` is judged against.

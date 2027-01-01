@@ -154,7 +154,7 @@ const MARKED = new RegExp(
 );
 
 /** `**X**` around the whole line with no other emphasis in reach, else the line itself. */
-function unbold(line: string): string {
+export function unbold(line: string): string {
   const inner = /^\*\*([^*].*)\*\*$/.exec(line)?.[1]?.trim();
   return inner === undefined || inner.includes("**") || inner.endsWith("*") ? line : inner;
 }

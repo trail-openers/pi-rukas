@@ -4,6 +4,8 @@
  * Every sibling that participates in the proof review compiles against this shape.
  */
 import type { DeveloperContinuationFn } from "../developer-session-continuation.ts";
+import type { PartRow } from "../lean-direct-parts-record.ts";
+import type { PartPlant } from "../lean-direct-parts.ts";
 import type { PrReadBack } from "../lean-pr-read-back.ts";
 import type { ExecFn } from "../worktree.ts";
 import type { BuildDispatch } from "./build-types.ts";
@@ -31,4 +33,12 @@ export interface ReviewDeps {
     /** What the review found and lets ship, posted on the PR; `""` for nothing. */
     listed: string,
   ) => Promise<PrReadBack | undefined>;
+  /**
+   * Judge the breaks the proof reviewer made of the issue's parts, in the review's scratch tree at the
+   * head: one row each, `held`, `unseen` or `not-judged`. Absent, no break is judged.
+   */
+  judgeParts?: (
+    plants: readonly PartPlant[],
+    at: { repoRoot: string; scratch: string; head: string; stop: () => string | undefined },
+  ) => Promise<PartRow[]>;
 }

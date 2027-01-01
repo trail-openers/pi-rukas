@@ -28,6 +28,7 @@ import {
   isDirectHead,
   isSeconds,
 } from "./lean-direct-fields.ts";
+import type { PartRow } from "./lean-direct-parts-record.ts";
 import { PROOF_MAX_FINDINGS } from "./lean-direct-proof-review-checks.ts";
 import type { PrReadBack } from "./lean-pr-read-back.ts";
 import { compactPassedNothing } from "./lean-roster-no-pass.ts";
@@ -153,6 +154,10 @@ export interface DirectReviewFields {
   /** #3425: why the repair this review would have bought could not finish before the deadline, so the
    *  review was the run's last. The handback states it beside the certificate's causes. */
   directNoRepair?: string;
+  /** The parts of the issue the review broke on purpose, and what became of each break. */
+  directParts?: PartRow[];
+  /** How many refused breaks past the record's cap are counted only. */
+  directPartsRefused?: number;
 }
 
 function shasEqualOf(shas: CertificateFacts["shas"]): boolean | null {

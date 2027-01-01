@@ -20,6 +20,7 @@ import {
   directMovedField,
   isDirectHead,
 } from "../lean-direct-fields.ts";
+import { directPartsField } from "../lean-direct-parts-record.ts";
 import { directTakenBackField } from "../lean-direct-taken-back.ts";
 import { prReadBackField } from "../lean-pr-read-back.ts";
 import { readyFields } from "../lean-ready-facts.ts";
@@ -159,6 +160,9 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   proofBlocking: "review",
   // #3425 — the review that decided no repair could finish in time is the only one that can say why.
   directNoRepair: "review",
+  // The parts the review broke: only the step that read its reviewer's breaks can state them.
+  directParts: "review",
+  directPartsRefused: "review",
   // Which tier and which criterion a red gate failed on. The two steps that RUN the gate,
   // and no other: `handback` printing a tier nobody ran would send a host to a check this
   // run never made.
@@ -367,6 +371,7 @@ export function buildOutcome(oc: Record<string, unknown>, state?: LeanState): Ou
     ...(typeof oc.directNoRepair === "string" && oc.directNoRepair !== ""
       ? { directNoRepair: oc.directNoRepair.slice(0, NO_REPAIR_MAX) }
       : {}),
+    ...directPartsField(oc, state),
     ...(oc.directResumed === true ? { directResumed: true } : {}),
     ...directMovedField(oc),
     ...prReadBackField(oc.prReadBack),
