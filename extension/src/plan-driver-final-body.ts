@@ -61,10 +61,15 @@ export function assembleFinalBody(
   try {
     const prepared = scrubPlanText(args.title ?? args.piSpec.title, args.body, args);
     const renderedProvenance = scrubPlanProvenance(args.provenance, args);
+    const scrubGap = (gap: PlanGap): PlanGap => ({
+      ...gap,
+      description: scrubPlanText("", gap.description, args).body,
+      resolution: scrubPlanText("", gap.resolution, args).body,
+    });
     const rendered = finalDraftBody(
       prepared.body,
-      args.residual,
-      args.openPoints,
+      args.residual.map(scrubGap),
+      args.openPoints.map(scrubGap),
       args.baseFallback,
       args.images,
       renderedProvenance,
