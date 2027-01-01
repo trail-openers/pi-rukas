@@ -325,14 +325,15 @@ export async function deliverComment(
   marker?: string,
   earlier?: Promise<string[]>,
 ): Promise<"posted" | "found"> {
+  const text = marker === undefined ? body : `${marker}\n${body}`;
   if (commentPoster !== undefined) {
-    await commentPoster(issue, body);
+    await commentPoster(issue, text);
     return "posted";
   }
   const forge = await forgeFor(repoRoot);
   if (!forge) throw new Error(`no forge adapter: cannot post the ${what} comment`);
   if (marker !== undefined && (await alreadySaid(forge, issue, marker, earlier))) return "found";
-  await forge.issueComment(issue, marker === undefined ? body : `${marker}\n${body}`);
+  await forge.issueComment(issue, text);
   return "posted";
 }
 

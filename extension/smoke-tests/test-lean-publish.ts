@@ -109,6 +109,10 @@ function unfenced(ls: string[], heading: string): boolean {
     "(a) the body names both criterion ids",
   );
   assert(
+    lines(r.body)[1] === "Closes #401",
+    "(a) the created PR body carries the closing keyword on its own line",
+  );
+  assert(
     typeof r.outcome?.prUrl === "string" && r.outcome.prUrl.startsWith("https://"),
     `(a) the outcome records the PR url (${r.outcome?.prUrl})`,
   );
@@ -173,6 +177,7 @@ function unfenced(ls: string[], heading: string): boolean {
 // ------------------------------------------- (d) an open PR on the branch -> reuse it
 {
   const existing = fakePr(9, "https://forge.example/pull/9", "lean/issue-404");
+  existing.body = "Closes #404\nexisting creation body";
   // The row the LIST carries says nothing about draft (`gh pr list --json` has
   // no such field), and the VIEW — the only reply that does — says it is ready.
   const r = await runPublish({
@@ -195,6 +200,10 @@ function unfenced(ls: string[], heading: string): boolean {
     `(d) a reused ready PR is put back to draft and recorded so (got ${String(r.outcome?.draft)})`,
   );
   assert(r.forge.prListCalls === 1, "(d) the forge was asked before it was told");
+  assert(
+    existing.body === "Closes #404\nexisting creation body",
+    "(d) a reused PR keeps its creation body; it is not rewritten by this step",
+  );
 }
 
 // ------------------------------------------------- (e) prList throws -> no duplicate

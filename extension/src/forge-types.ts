@@ -91,6 +91,8 @@ export interface NormalizedPullRequest {
   isDraft?: boolean;
   /** The commit the PR stands on. Only a view carries it: a `gh pr list` row, or a forge that does not say, leaves it out. */
   headRefOid?: string;
+  /** The commit created by the merge, when the forge reports it after merging. */
+  mergeCommitOid?: string;
   /** Does its head stand in another repository than its base? Absent when the forge did not say. */
   crossRepository?: boolean;
   labels: NormalizedLabel[];
@@ -269,6 +271,8 @@ export interface Forge {
   issueCreate(title: string, body: string, opts?: FileIssueOpts): Promise<NormalizedIssue>;
   issueEdit(number: number, body: string): Promise<NormalizedIssue>;
   issueComment(number: number, body: string): Promise<string>;
+  /** Close an issue, optionally leaving a comment first. The comment uses the same checked body transport as issueComment. */
+  issueClose(number: number, comment?: string): Promise<void>;
   /** #775 — list the issue's comments (idempotency check before re-posting). */
   issueComments(number: number): Promise<NormalizedComment[]>;
   /** The bodies of the issue comments this account wrote itself. */

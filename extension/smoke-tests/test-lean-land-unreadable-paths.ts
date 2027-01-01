@@ -68,6 +68,9 @@ async function landWith(
       calls.push(call);
     },
     stateAfter: async () => "MERGED",
+    mergeCommitAfter: async () => "d".repeat(40),
+    issueState: async () => "CLOSED",
+    closeIssue: async () => {},
     toDraft: async () => {},
     // The grant is `autoMerge: true` on every row: a judge call would be a fault of the case.
     judge: () => () => Promise.reject(new Error("this case asks no policy judge")),

@@ -35,12 +35,19 @@
  * call's return value. If the merge cannot be performed exactly and confirmed,
  * this step returns `refused` — never an approximation (no unpinned merge, no
  * method guess, no fallback).
+ *
+ * After that read-back, the step also reads the merge commit and the issue's
+ * state, then closes an open issue with a comment naming that commit. A failed
+ * read or close is disclosed on the merged outcome; it never reclassifies an
+ * already completed merge as a refusal.
  */
 import { isFullCommitSha } from "../commit-sha.ts";
+import type { IssueState } from "../forge-types.ts";
 import { leanDirectLandEnabled } from "../lean-direct-land-switch.ts";
 import { landableHead } from "../lean-direct-land.ts";
 import { landGrant, landHold, otherTarget, sourceProblem } from "../lean-land-grant.ts";
 import { heldForReview, landReviewRefusal } from "../lean-land-review.ts";
+import { handoffChannel } from "../work-driver-handoff-channel.ts";
 import type { MergeEvidence } from "../work-driver-merge-evidence.ts";
 import { authorFromRead, evidenceAuthorRead } from "./../merge-guard-author.ts";
 import type { HandlerCtx } from "./engine.ts";
@@ -107,6 +114,64 @@ async function verifiedPr(
       why: `the PR head ${prHead.slice(0, 12)} is not the verified head ${head.slice(0, 12)}`,
     };
   return { number, ev };
+}
+
+type IssueCloseField = Pick<Outcome, "issueClose" | "issueCloseReason">;
+
+function issueCloseFailed(reason: string): IssueCloseField {
+  return { issueClose: "close-failed", issueCloseReason: reason };
+}
+
+/**
+ * The issue backstop, deliberately outside the merge's refusal path. Once the
+ * forge has said MERGED, a failed read or close is a disclosure on a merged
+ * outcome, never a reason to call the merge refused.
+ */
+async function closeIssueAfterMerge(
+  ctx: HandlerCtx,
+  deps: LandDeps,
+  prNumber: number,
+): Promise<IssueCloseField> {
+  let state: IssueState | undefined;
+  try {
+    state = await deps.issueState(ctx.repoRoot, ctx.issue);
+  } catch (err) {
+    return issueCloseFailed(
+      `could not read issue #${String(ctx.issue)}: ${(err as Error)?.message ?? String(err)}`,
+    );
+  }
+  if (state === "CLOSED") return { issueClose: "closed-by-keyword" };
+  if (state !== "OPEN")
+    return issueCloseFailed(
+      `issue #${String(ctx.issue)} reported an unreadable state: ${String(state)}`,
+    );
+  let comment: string | undefined;
+  if (handoffChannel() !== "host") {
+    let mergeCommit: string | undefined;
+    try {
+      mergeCommit = await deps.mergeCommitAfter(ctx.repoRoot, prNumber);
+    } catch (err) {
+      return issueCloseFailed(
+        `could not read merge commit for PR #${String(prNumber)}: ${(err as Error)?.message ?? String(err)}`,
+      );
+    }
+    if (mergeCommit === undefined || !isFullCommitSha(mergeCommit))
+      return issueCloseFailed(
+        `could not read merge commit for PR #${String(prNumber)}: forge reported ${String(mergeCommit)}`,
+      );
+    const marker = `<!-- pi-rukas:land-closed issue=${String(ctx.issue)} pr=${String(prNumber)} commit=${mergeCommit} -->`;
+    comment = `${marker}\nClosed by lean: PR #${String(prNumber)} merged at merge commit ${mergeCommit}.`;
+  }
+  try {
+    // The host owns handoff text, not the issue's state. The close still happens;
+    // only the optional comment is withheld on that channel.
+    await deps.closeIssue(ctx.repoRoot, ctx.issue, comment);
+    return { issueClose: "closed-by-landing" };
+  } catch (err) {
+    return issueCloseFailed(
+      `could not close issue #${String(ctx.issue)}: ${(err as Error)?.message ?? String(err)}`,
+    );
+  }
 }
 
 /** The `land` step. Returns `merged` | `refused`; never throws. */
@@ -186,9 +251,15 @@ export async function landOutcome(ctx: HandlerCtx, deps: LandDeps): Promise<Outc
     const after = await deps.stateAfter(ctx.repoRoot, number);
     if (after !== "MERGED")
       return refuse(`the PR reports ${String(after)} after the merge, not MERGED`);
+    const issueClose = await closeIssueAfterMerge(ctx, deps, number).catch((err: unknown) =>
+      issueCloseFailed(
+        `could not close issue #${String(ctx.issue)}: ${(err as Error)?.message ?? String(err)}`,
+      ),
+    );
     return {
       kind: "merged",
       reason: `merged PR #${String(number)} at ${head.slice(0, 12)} — ${grant.why}`,
+      ...issueClose,
     };
   } catch (err) {
     return refuse(`the forge refused the pinned merge — ${(err as Error)?.message ?? String(err)}`);

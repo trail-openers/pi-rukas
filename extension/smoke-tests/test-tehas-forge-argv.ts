@@ -110,6 +110,31 @@ async function main(): Promise<void> {
     },
   );
 
+  await check("issue close posts its optional comment and closes the ticket", async () => {
+    const fake = mkTehasFake([
+      { key: "blueprint comment 42", stdout: tehasOkText({ url: "https://example.invalid/comment" }) },
+      { key: "ticket close 42", stdout: tehasOkText(null) },
+    ]);
+    try {
+      await withEnv(fake.env, async () => {
+        const forge = createTehasForge(det, { visibility });
+        await forge.issueClose(42, "Closed by lean");
+        const calls = fake.calls();
+        assert(
+          calls.length === 2 &&
+            calls[0]?.argv[0] === "blueprint" &&
+            calls[0]?.argv[1] === "comment" &&
+            calls[1]?.argv[0] === "ticket" &&
+            calls[1]?.argv[1] === "close" &&
+            calls[1]?.argv[2] === "42",
+          `comment then ticket close: ${JSON.stringify(calls.map((c) => c.argv))}`,
+        );
+      });
+    } finally {
+      fake.cleanup();
+    }
+  });
+
   await check(
     "the merge argv over a real spawn: head pin, --how, --subject as one word, --delete-branch, pinned pair last",
     async () => {

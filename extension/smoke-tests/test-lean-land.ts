@@ -101,6 +101,8 @@ async function run(
 	});
 	const head = c.verifiedHead ?? f.head;
 	const calls: MergeCall[] = [];
+	let issueReads = 0;
+	let issueCloses = 0;
 	let unknown = c.unknownReads ?? 0;
 	const deps: LandDeps = {
 		wait: async () => {},
@@ -127,6 +129,14 @@ async function run(
 				throw new Error("branch protection refused it");
 		},
 		stateAfter: async () => (c.after === undefined ? "MERGED" : c.after),
+		mergeCommitAfter: async () => "d".repeat(40),
+		issueState: async () => {
+			issueReads++;
+			return "CLOSED";
+		},
+		closeIssue: async () => {
+			issueCloses++;
+		},
 		toDraft: async () => {},
 		// The grant is autoMerge in these cases: a judge call would be a fault of the case.
 		judge: () => () => Promise.reject(new Error("this case asks no policy judge")),
@@ -154,7 +164,13 @@ async function run(
 				: { ok: false, reason: "the author could not be read" };
 		},
 	};
-	return { outcome: await landOutcome(f.ctx as HandlerCtx, deps), calls, head };
+	const outcome = await landOutcome(f.ctx as HandlerCtx, deps);
+	if (outcome.kind === "refused")
+		assert(
+			issueReads === 0 && issueCloses === 0,
+			`a refused landing never reads or closes the issue (${JSON.stringify(outcome)})`,
+		);
+	return { outcome, calls, head };
 }
 
 // ── (a) everything observed -> merged, and the merge carried the pin ──────
@@ -389,6 +405,9 @@ for (const [name, c, left] of [
 		paused: async () => ({ paused: false, why: "no open merge-paused issue" }),
 		merge: async () => {},
 		stateAfter: async () => "MERGED",
+		mergeCommitAfter: async () => "d".repeat(40),
+		issueState: async () => "CLOSED",
+		closeIssue: async () => {},
 		changedPaths: async () => ({ ok: true, paths: ["src/a.ts"], mainline: "main" }),
 		loadConfig: async () => ({ autoMerge: true }),
 		checkAuthor: async () => ({
@@ -434,6 +453,9 @@ for (const [name, c, left] of [
 		paused: async () => ({ paused: false, why: "no open merge-paused issue" }),
 		merge: async () => {},
 		stateAfter: async () => "MERGED",
+		mergeCommitAfter: async () => "d".repeat(40),
+		issueState: async () => "CLOSED",
+		closeIssue: async () => {},
 		changedPaths: async () => ({ ok: true, paths: ["src/a.ts"], mainline: "main" }),
 		loadConfig: async () => ({ autoMerge: true }),
 		checkAuthor: async (_repo: string, base: string, author: AuthorRead) => {

@@ -163,6 +163,13 @@ export function mapGhPr(raw: Record<string, unknown>): NormalizedPullRequest {
   const mergeable = raw.mergeable;
   const mergeState = raw.mergeStateStatus;
   const isDraft = typeof raw.isDraft === "boolean" ? raw.isDraft : undefined;
+  const merge = raw.mergeCommit;
+  const mergeCommitOid =
+    typeof merge === "string"
+      ? merge
+      : typeof merge === "object" && merge !== null
+        ? str((merge as Record<string, unknown>).oid)
+        : undefined;
   return {
     number: req<number>(raw, "number", "gh pr view"),
     title: str(raw.title) ?? "",
@@ -177,6 +184,7 @@ export function mapGhPr(raw: Record<string, unknown>): NormalizedPullRequest {
     mergeStateStatus: typeof mergeState === "string" ? mergeState : null,
     isDraft,
     ...(typeof raw.headRefOid === "string" ? { headRefOid: raw.headRefOid } : {}),
+    ...(mergeCommitOid === undefined ? {} : { mergeCommitOid }),
     ...(typeof raw.isCrossRepository === "boolean"
       ? { crossRepository: raw.isCrossRepository }
       : {}),
@@ -209,6 +217,7 @@ function glDraftOf(raw: Record<string, unknown>): boolean | undefined {
 export function mapGlMr(raw: Record<string, unknown>): NormalizedPullRequest {
   const labels = Array.isArray(raw.labels) ? (raw.labels as unknown[]).map(mapGlIssueLabel) : [];
   const state = req<string>(raw, "state", "glab mr view").toLowerCase();
+  const mergeCommitOid = str(raw.squash_commit_sha) ?? str(raw.merge_commit_sha);
   return {
     number: req<number>(raw, "iid", "glab mr view"),
     title: str(raw.title) ?? "",
@@ -234,6 +243,7 @@ export function mapGlMr(raw: Record<string, unknown>): NormalizedPullRequest {
     isDraft: glDraftOf(raw),
     // GitLab names the MR's head commit `sha`.
     ...(typeof raw.sha === "string" ? { headRefOid: raw.sha } : {}),
+    ...(mergeCommitOid === undefined ? {} : { mergeCommitOid }),
     ...(typeof raw.source_project_id === "number" && typeof raw.target_project_id === "number"
       ? { crossRepository: raw.source_project_id !== raw.target_project_id }
       : {}),

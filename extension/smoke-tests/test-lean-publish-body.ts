@@ -24,6 +24,10 @@
  *       the step off the review ledger
  */
 
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { prCreateCmd } from "../src/forge-commands-pr.ts";
 import { publishBody } from "../src/lean/publish-body.ts";
 import type { PublishBodyInput } from "../src/lean/publish-body.ts";
 import type { PiSpec } from "../src/lean/spec.ts";
@@ -84,6 +88,50 @@ function bodyOf(o: Omit<Partial<PublishBodyInput>, "spec"> & { spec: PiSpec }): 
     head: "b".repeat(40),
     ...o,
   });
+}
+
+// ------------------------------------------------------ closing reference
+// The closing keyword is part of the forge contract, not prose in the criteria
+// table. Keep it at the front so the GitLab argv clip cannot drop it.
+for (const forge of ["github", "gitlab"] as const) {
+  for (const draft of [true, false]) {
+    const body = bodyOf({
+      spec: spec("test"),
+      draft,
+      specBlock: "```pi-spec v1\n{}\n```",
+    });
+    const dir = mkdtempSync(path.join(tmpdir(), "lean-publish-body-"));
+    ROOTS.push(dir);
+    const file = path.join(dir, "body.md");
+    writeFileSync(file, body);
+    const created = prCreateCmd(
+      forge,
+      "title",
+      "branch",
+      forge === "github" ? file : body,
+    );
+    const sent =
+      forge === "github"
+        ? readFileSync(file, "utf8")
+        : (created.argv?.[created.argv.indexOf("-d") + 1] ?? "");
+    const bodyLines = lines(sent);
+    assert(
+      bodyLines[1] === "Closes #1" &&
+        bodyLines.indexOf("Closes #1") < bodyLines.findIndex((l) => l === "## Acceptance criteria") &&
+        bodyLines.indexOf("Closes #1") < bodyLines.indexOf("```pi-spec v1"),
+      `${forge}: draft=${String(draft)} carries Closes #1 above the criteria and spec block`,
+    );
+  }
+}
+
+{
+  const body = `${bodyOf({ spec: spec("test"), draft: false })}\n${"x".repeat(70_000)}`;
+  const created = prCreateCmd("gitlab", "title", "branch", body);
+  const sent = created.argv?.[created.argv.indexOf("-d") + 1] ?? "";
+  assert(
+    lines(sent)[1] === "Closes #1" && sent.includes("body truncated"),
+    "gitlab: the closing line survives the MR argv clip at the front of the body",
+  );
 }
 
 // ------------------------------------------------------ (a) text-fence's guarantees

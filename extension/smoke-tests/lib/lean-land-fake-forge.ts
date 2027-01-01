@@ -19,6 +19,10 @@ export interface FakeForgeState {
   opened: boolean;
   draft: boolean;
   merged: boolean;
+  /** The issue's mutable state; the close command changes it. */
+  closed?: boolean;
+  /** Make the issue-close command fail after a successful merge. */
+  issueCloseFails?: boolean;
   /** The draft write answers an error, so the PR stays ready. */
   draftFails?: boolean;
   /** Every view that asks for the draft state of a PR that is not a draft answers an error. */
@@ -45,6 +49,8 @@ export interface FakeForgeState {
   /** An open issue with this label is listed; without it no issue is. */
   issueLabel?: string;
   comments: string[];
+  /** Expose this account's comments through the own-comments GraphQL seam. */
+  ownComments?: boolean;
   calls: string[][];
 }
 
@@ -79,19 +85,35 @@ const over = (r) => {
   for (const [k, v] of Object.entries(s.row || {})) if (v === null) delete r[k]; else r[k] = v;
   return r;
 };
-// The thread holds nothing this account wrote before the run.
-const NONE = { nodes: [], pageInfo: { hasPreviousPage: false, startCursor: null } };
-if (a[1] === "graphql")
-  out({ data: cli === "gh" ? { repository: { issue: { comments: NONE } } } : { currentUser: { username: AUTHOR }, project: { issue: { notes: NONE } } } });
+// The thread holds nothing this account wrote before the run unless a case
+// explicitly asks the fake to expose its own comments for a replay assertion.
+const own = s.ownComments === true;
+const nodes = own ? s.comments.map((body, i) => ({ id: String(i + 1), body })) : [];
+const pageInfo = { hasPreviousPage: false, startCursor: null };
+if (a[1] === "graphql") {
+  const bodies = a.some((x) => x.includes("ids[]="));
+  if (cli === "gh") {
+    if (bodies) out({ data: { nodes: nodes.map((n) => ({ body: n.body })) } });
+    out({ data: { repository: { issue: { comments: { nodes: nodes.map((n) => ({ id: n.id, viewerDidAuthor: true })), pageInfo } } } } });
+  } else {
+    if (bodies) out({ data: { nodes: nodes.map((n) => ({ body: n.body })) } });
+    out({ data: { currentUser: { username: AUTHOR }, project: { issue: { notes: { nodes: nodes.map((n) => ({ id: "gid://gitlab/Note/" + n.id, author: { username: AUTHOR } })), pageInfo } } } } });
+  }
+}
 if (cli === "gh") {
   const url = "https://github.com/o/r/pull/42";
-  const pr = () => over({ number: 42, title: "t", body: "", state: s.merged ? "MERGED" : "OPEN", url, headRefName: s.branch, baseRefName: "main", author: { login: AUTHOR }, mergeable: "MERGEABLE", mergeStateStatus: s.draft ? "DRAFT" : "CLEAN", isDraft: s.draft, labels: [], createdAt: at, updatedAt: at, headRefOid: head(), isCrossRepository: false, ...late });
+  const pr = () => over({ number: 42, title: "t", body: "", state: s.merged ? "MERGED" : "OPEN", url, headRefName: s.branch, baseRefName: "main", author: { login: AUTHOR }, mergeable: "MERGEABLE", mergeStateStatus: s.draft ? "DRAFT" : "CLEAN", isDraft: s.draft, labels: [], createdAt: at, updatedAt: at, headRefOid: head(), mergeCommit: s.merged ? { oid: "d".repeat(40) } : null, isCrossRepository: false, ...late });
   const k = a[0] + " " + a[1];
   const other = a[0] === "pr" && (s.others || []).find((o) => String(o.number) === a[2]);
   const row = (o) => ({ ...pr(), url: "https://github.com/o/r/pull/" + o.number, ...o });
   if (other && k === "pr view") { const r = row(other); out(Object.fromEntries(val("--json").split(",").filter((f) => f in r).map((f) => [f, r[f]]))); }
   if (other && k === "pr ready") { other.isDraft = has("--undo"); out(""); }
-  if (k === "issue view") out({ number: 7, title: "fix: the work", body: s.issueBody, state: "OPEN", url: "https://github.com/o/r/issues/7", createdAt: at, updatedAt: at, labels: [], author: { login: AUTHOR }, comments: [] });
+  if (k === "issue view") out({ number: 7, title: "fix: the work", body: s.issueBody, state: s.closed ? "CLOSED" : "OPEN", url: "https://github.com/o/r/issues/7", createdAt: at, updatedAt: at, labels: [], author: { login: AUTHOR }, comments: [] });
+  if (k === "issue close") {
+    if (s.issueCloseFails) fail("issue close refused");
+    s.closed = true;
+    out("");
+  }
   if (k === "issue list") out(s.issueLabel === undefined ? [] : [{ number: 9, title: "paused", body: "", state: "OPEN", url: "https://github.com/o/r/issues/9", createdAt: at, updatedAt: at, labels: [{ name: s.issueLabel }], author: { login: AUTHOR } }]);
   if (k === "pr list") out([...(s.others || []).map(row), ...(s.opened && !s.merged ? [pr()] : [])]);
   if (k === "pr create") { s.prBody = body(); s.opened = true; s.draft = has("--draft"); out(url + "\n"); }
@@ -106,9 +128,14 @@ if (cli === "gh") {
   if (k === "issue comment" || k === "pr comment") { s.comments.push(body()); out("https://github.com/o/r/issues/7#issuecomment-1\n"); }
 } else {
   const url = "https://gitlab.com/o/r/-/merge_requests/42";
-  const mr = () => over({ iid: 42, id: 4200, source_project_id: 9, target_project_id: 9, title: "t", description: "", state: s.merged ? "merged" : "opened", web_url: url, source_branch: s.branch, target_branch: "main", author: { username: AUTHOR }, draft: s.draft, work_in_progress: s.draft, labels: [], created_at: at, updated_at: at, merge_status: "can_be_merged", detailed_merge_status: s.draft ? "draft_status" : "mergeable", has_conflicts: false, blocking_discussions_resolved: true, approvals_left: 0, sha: head(), diff_refs: { head_sha: head() }, head_pipeline: { id: 5001, sha: head(), status: "success" } });
+  const mr = () => over({ iid: 42, id: 4200, source_project_id: 9, target_project_id: 9, title: "t", description: "", state: s.merged ? "merged" : "opened", web_url: url, source_branch: s.branch, target_branch: "main", author: { username: AUTHOR }, draft: s.draft, work_in_progress: s.draft, labels: [], created_at: at, updated_at: at, merge_status: "can_be_merged", detailed_merge_status: s.draft ? "draft_status" : "mergeable", has_conflicts: false, blocking_discussions_resolved: true, approvals_left: 0, sha: head(), squash_commit_sha: s.merged ? "d".repeat(40) : null, merge_commit_sha: s.merged ? "d".repeat(40) : null, diff_refs: { head_sha: head() }, head_pipeline: { id: 5001, sha: head(), status: "success" } });
   const k = a[0] + " " + a[1];
-  if (k === "issue view") out({ iid: 7, title: "fix: the work", description: s.issueBody, state: "opened", web_url: "https://gitlab.com/o/r/-/issues/7", created_at: at, updated_at: at, labels: [], author: { username: AUTHOR } });
+  if (k === "issue view") out({ iid: 7, title: "fix: the work", description: s.issueBody, state: s.closed ? "closed" : "opened", web_url: "https://gitlab.com/o/r/-/issues/7", created_at: at, updated_at: at, labels: [], author: { username: AUTHOR } });
+  if (k === "issue close") {
+    if (s.issueCloseFails) fail("issue close refused");
+    s.closed = true;
+    out("");
+  }
   if (k === "issue list") out(s.issueLabel === undefined ? [] : [{ iid: 9, title: "paused", description: "", state: "opened", web_url: "https://gitlab.com/o/r/-/issues/9", created_at: at, updated_at: at, labels: [s.issueLabel], author: { username: AUTHOR } }]);
   if (k === "mr list") out(s.opened && !s.merged ? [mr()] : []);
   if (k === "mr create") { s.prBody = val("-d"); s.opened = true; s.draft = has("--draft"); out(url + "\n"); }
@@ -121,6 +148,15 @@ if (cli === "gh") {
     const reads = a[i - 1] === "-F" || a[i - 1] === "--field";
     s.comments.push(reads && v.startsWith("@") ? fs.readFileSync(v.slice(1), "utf8") : v);
     out({ id: 1 });
+  }
+  if (a[0] === "api" && a.some((x) => /issues\/7\/notes\/\d+/.test(x))) {
+    const note = a.find((x) => /issues\/7\/notes\/\d+/.test(x)) || "";
+    const id = Number((note.match(/notes\/(\d+)/) || [])[1]);
+    const row = s.comments[id - 1];
+    out(row === undefined ? {} : { id, body: row, author: { username: AUTHOR } });
+  }
+  if (a[0] === "api" && a.some((x) => /issues\/7\/notes/.test(x))) {
+    out(s.comments.map((body, i) => ({ id: i + 1, body, author: { username: AUTHOR }, web_url: "https://gitlab.com/o/r/-/issues/7#note_" + (i + 1) })));
   }
   if (a[0] === "api") {
     const e = a.find((x) => x.startsWith("/") || x.startsWith("projects")) || "";

@@ -137,6 +137,9 @@ async function drive(
       d.statesRead++;
       return opts.after === undefined ? "MERGED" : opts.after;
     },
+    mergeCommitAfter: async () => "d".repeat(40),
+    issueState: async () => "CLOSED",
+    closeIssue: async () => {},
     // #2181 — the author gate, answered the way the production seam answers it for a
     // forge that reports an allowlisted login: these cases are about the seams AFTER
     // it (the merge call, the state read-back, the grant). The refusals themselves are

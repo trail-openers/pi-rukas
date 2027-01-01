@@ -22,6 +22,7 @@ import type { ForgeArgvCmd } from "./forge-commands.ts";
 import { listIssueComments, listPrComments, postPrComment } from "./forge-comments.ts";
 import type { PublicTextCheck } from "./forge-comments.ts";
 import type { ForgeDetection, ForgeType } from "./forge-detect.ts";
+import { forgeIssueClose } from "./forge-issue-close.ts";
 import { readIssueText } from "./forge-issue-text.ts";
 import { type LabelListResult, labelOps } from "./forge-label-ops.ts";
 import { mapIssueListReply, mapIssueSearchReply, mapPrListReply } from "./forge-list.ts";
@@ -271,6 +272,7 @@ export function createForge(det: ForgeDetection, opts: CreateForgeOpts = {}): Fo
     repo,
     cwd,
     ...writes,
+    ...forgeIssueClose({ forge, run, comment: writes.issueComment }),
 
     // ── Issues ────────────────────────────────────────────────────────────
 

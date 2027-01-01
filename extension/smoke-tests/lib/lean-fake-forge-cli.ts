@@ -128,6 +128,10 @@ if (/^(issue|pr|mr) view \d+/.test(line)) {
       }),
     );
   } else view(argv[0] === "issue" ? "issue" : "pr");
+} else if (/^issue close \d+/.test(line)) {
+  f.closed = true;
+  save();
+  console.log("{}");
 } else if (line.startsWith("issue comment ")) post();
 else if (/^(issue|pr) edit \d+ --add-label /.test(line))
   addLabel(argv[argv.length - 1] as string, argv[0] as string);

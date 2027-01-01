@@ -57,6 +57,11 @@ export function ticketViewCmd(number: number): string[] {
   return tehasArgv("ticket", "view", [String(number)]);
 }
 
+/** `ticket close N` — close the ticket after its optional comment. */
+export function ticketCloseCmd(number: number): string[] {
+  return tehasArgv("ticket", "close", [String(number)]);
+}
+
 /** `ticket recent [--state S] --limit N`. */
 export function ticketRecentCmd(state?: string): string[] {
   return tehasArgv("ticket", "recent", [

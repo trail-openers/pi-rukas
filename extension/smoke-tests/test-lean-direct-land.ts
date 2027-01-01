@@ -111,6 +111,9 @@ async function drive(c: Case, opts: Opts = {}): Promise<Land> {
       calls.push(call);
     },
     stateAfter: async () => "MERGED",
+    mergeCommitAfter: async () => "d".repeat(40),
+    issueState: async () => "CLOSED",
+    closeIssue: async () => {},
     checkAuthor: async () => ({ ok: true }),
     toDraft: async () => {},
     judge: () => () => Promise.reject(new Error("no policy judge in this row")),
@@ -129,6 +132,7 @@ async function drive(c: Case, opts: Opts = {}): Promise<Land> {
 
 const mergedCertified = (r: Land) =>
   r.outcome?.kind === "merged" &&
+  r.outcome.issueClose === "closed-by-keyword" &&
   r.calls.length === 1 &&
   r.calls[0]?.headOid === r.head &&
   r.calls[0]?.method === "squash";

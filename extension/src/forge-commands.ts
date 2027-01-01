@@ -49,6 +49,11 @@ export function issueViewCmd(forge: ForgeType, number: number): string {
   return `glab issue view ${number} --output json`;
 }
 
+/** Close an issue. A comment, when requested, is posted through issueCommentCmd first. */
+export function issueCloseCmd(forge: ForgeType, number: number): string {
+  return forge === "github" ? `gh issue close ${number}` : `glab issue close ${number}`;
+}
+
 /**
  * One label flag per label, each through `shq` — the same quoting the title
  * gets. A label name may contain a space and a `:` (`auto-filed`, `kind: bug`),

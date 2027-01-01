@@ -100,6 +100,9 @@ async function landWithRepo(
       calls.push(call);
     },
     stateAfter: async () => "MERGED",
+    mergeCommitAfter: async () => "d".repeat(40),
+    issueState: async () => "CLOSED",
+    closeIssue: async () => {},
     changedPaths: async () => ({ ok: true, paths: ["src/a.ts"], mainline: "main" }),
     loadConfig: async () => ({ autoMerge: true }),
   } satisfies Partial<LandDeps>;
@@ -194,7 +197,9 @@ const ALLOWED_BODY = `# the maintainers\n${LEAN_FIXTURE_AUTHOR}\n`;
   // …and the control: the listed author lands through the same deps, exactly once.
   const ok = await landWithRepo(9408, ALLOWED_BODY, { production: true });
   assert(
-    ok.outcome.kind === "merged" && ok.calls.length === 1,
+    ok.outcome.kind === "merged" &&
+      ok.outcome.issueClose === "closed-by-keyword" &&
+      ok.calls.length === 1,
     `lean production deps: an allowlisted author lands once (${JSON.stringify(ok.outcome)})`,
   );
 }

@@ -170,6 +170,15 @@ export function createTehasForge(det: ForgeDetection, opts: CreateForgeOpts = {}
     return text;
   };
 
+  const issues = tehasIssueMethods({
+    runData,
+    runRaw,
+    runEnvelope,
+    checkPublicText,
+    withBodyFile,
+    commentAnswer,
+  });
+
   return {
     forge: det.forge,
     host: det.host,
@@ -180,14 +189,11 @@ export function createTehasForge(det: ForgeDetection, opts: CreateForgeOpts = {}
     // ── Issues ────────────────────────────────────────────────────────────
     // The issue family (the blueprint+ticket two-record model) lives in
     // `forge-tehas-issues.ts` behind the same seams this object closes over.
-    ...tehasIssueMethods({
-      runData,
-      runRaw,
-      runEnvelope,
-      checkPublicText,
-      withBodyFile,
-      commentAnswer,
-    }),
+    ...issues,
+    issueClose: async (number, comment?) => {
+      if (comment !== undefined) await issues.issueComment(number, comment);
+      await runEnvelope(cmds.ticketCloseCmd(number), `ticket close ${String(number)}`);
+    },
 
     // ── Changes (pull/merge requests) ─────────────────────────────────────
 

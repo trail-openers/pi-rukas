@@ -7,9 +7,11 @@
  * `prMerge` is the adapter's pinned merge. Neither is re-implemented here.
  *
  * A test injects a recorder into `LandDeps` and the suite never touches a real PR: every `merged` claim came
- * from an evidence read saying `ok` plus a merge read back as `MERGED`.
+ * from an evidence read saying `ok` plus a merge read back as `MERGED`. The same record also carries the
+ * post-merge issue-state read and close used as the issue backstop.
  */
 import { execp } from "../exec.ts";
+import type { IssueState } from "../forge-types.ts";
 import { type LandConfig, landConfig } from "../lean-land-grant.ts";
 import { mergeSubjectFor } from "../lean-merge-subject.ts";
 import type { AuthorRead } from "../merge-author-allowlist.ts";
@@ -24,7 +26,7 @@ import { ciDeps } from "./ci-deps.ts";
 import type { GlForge } from "./ci-forge-gl.ts";
 import { checksRedReason } from "./ci-tier.ts";
 import type { HandlerCtx } from "./engine.ts";
-import { forgeFor } from "./io.ts";
+import { deliverComment, forgeFor } from "./io.ts";
 import { mustBeFromHere } from "./own-pr.ts";
 import { reusedDraftState } from "./publish-draft.ts";
 
@@ -36,7 +38,7 @@ export interface MergeCall {
   subject: string | undefined;
 }
 
-/** What `land` reaches outside itself: the evidence read, the merge, and config. */
+/** What `land` reaches outside itself: the evidence read, the merge, post-merge reads, and config. */
 export interface LandDeps {
   /** The executed merge evidence for a PR, or `undefined` when it could not be read. */
   evidence: (repoRoot: string, prNumber: number) => PromiseLike<MergeEvidence | undefined>;
@@ -52,6 +54,12 @@ export interface LandDeps {
   merge: (repoRoot: string, call: MergeCall) => PromiseLike<void>;
   /** The state the forge reports after the merge — the only proof of `merged`. */
   stateAfter: (repoRoot: string, prNumber: number) => PromiseLike<string | undefined>;
+  /** The commit created by the merge, read from the merged PR/MR. */
+  mergeCommitAfter: (repoRoot: string, prNumber: number) => PromiseLike<string | undefined>;
+  /** The issue's reported state after a successful merge, or undefined when it cannot be read. */
+  issueState: (repoRoot: string, issue: number) => PromiseLike<IssueState | undefined>;
+  /** Close the issue, optionally posting a dedupe-marked comment first. */
+  closeIssue: (repoRoot: string, issue: number, comment?: string) => PromiseLike<void>;
   /** Put the PR back to draft and read that back; throws when the forge does not say it is one. */
   toDraft: (repoRoot: string, prNumber: number) => PromiseLike<void>;
   loadConfig: (repoRoot: string, baseSha: string) => Promise<LandConfig>;
@@ -107,6 +115,28 @@ export function landDeps(headless = false): LandDeps {
       const f = await adapter(repoRoot);
       if (f === undefined) return undefined;
       return (await f.prView(prNumber))?.state;
+    },
+    mergeCommitAfter: async (repoRoot, prNumber) => {
+      const f = await adapter(repoRoot);
+      if (f === undefined) return undefined;
+      return (await f.prView(prNumber)).mergeCommitOid;
+    },
+    issueState: async (repoRoot, issue) => {
+      const f = await adapter(repoRoot);
+      if (f === undefined) return undefined;
+      return (await f.issueView(issue)).state;
+    },
+    closeIssue: async (repoRoot, issue, comment) => {
+      const f = await adapter(repoRoot);
+      if (f === undefined) throw new Error("no forge adapter for this clone");
+      if (comment !== undefined) {
+        const [marker = "", ...rest] = comment.split(/\r?\n/);
+        // deliverComment owns marker-based dedupe and the lean comment seam.
+        // A replay can find the comment but still need the state change, so
+        // the close is never skipped when the comment was already present.
+        await deliverComment(repoRoot, issue, rest.join("\n"), "land-close", marker);
+      }
+      await f.issueClose(issue);
     },
     toDraft: async (repoRoot, prNumber) => {
       const f = await adapter(repoRoot);

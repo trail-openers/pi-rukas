@@ -237,6 +237,15 @@ export function mapTehasPr(data: unknown, ctx: string): NormalizedPullRequest {
   const o = tehasRecord(data, ctx);
   const mergeable = mergeableOf(o.mergeable);
   const mergeState = str(o.merge_state);
+  const merge = o.merge_commit;
+  const mergeCommitOid =
+    str(o.squash_commit_sha) ??
+    str(o.merge_commit_sha) ??
+    (typeof merge === "string"
+      ? merge
+      : typeof merge === "object" && merge !== null
+        ? str((merge as Record<string, unknown>).oid)
+        : undefined);
   return {
     number: req<number>(o, "number", ctx),
     title: str(o.title) ?? "",
@@ -249,6 +258,7 @@ export function mapTehasPr(data: unknown, ctx: string): NormalizedPullRequest {
     mergeable,
     mergeStateStatus: mergeState === undefined ? null : mergeState.toUpperCase(),
     isDraft: typeof o.draft === "boolean" ? o.draft : undefined,
+    ...(mergeCommitOid === undefined ? {} : { mergeCommitOid }),
     ...(typeof o.from_fork === "boolean" ? { crossRepository: o.from_fork } : {}),
     labels: labelsOf(o.labels),
     createdAt: str(o.created_at),
