@@ -29,7 +29,6 @@ export const KEYWORDS = new Set([
   "{",
   "}",
   "!",
-  "time",
 ]);
 
 /** Commands that run their operand as the command. Their own options are skipped to reach it. */
@@ -41,6 +40,7 @@ const WRAPPERS = new Set([
   "builtin",
   "nice",
   "ionice",
+  "time",
   "timeout",
   "xargs",
   "stdbuf",
@@ -79,8 +79,10 @@ const WRAPPERS = new Set([
  */
 export const VALUE_OPTIONS: Record<string, readonly string[]> = {
   env: ["-u", "--unset", "-S", "--split-string"],
+  exec: ["-a"],
   nice: ["-n", "--adjustment"],
   ionice: ["-c", "-n", "-p", "-P", "-u", "--class", "--classdata", "--pid", "--pgid", "--uid"],
+  time: ["-f", "-o", "--format", "--output"],
   timeout: ["-s", "-k", "--signal", "--kill-after"],
   gtimeout: ["-s", "-k", "--signal", "--kill-after"],
   sudo: ["-u", "-g", "-C", "-D", "-p", "-r", "-t", "-U", "--user", "--group", "--chdir"],
@@ -436,20 +438,31 @@ export function wrapperArgCount(name: string, args: Word[], chdir: Word[]): numb
 /** Strip keywords, assignments and wrapper commands from the front of a simple command. */
 export function stripPrefix(words: Word[]): Prefixed {
   const chdir: Word[] = [];
-  let w = words;
+  let start = 0;
   for (;;) {
-    const head = w[0]?.text;
+    const head = words[start]?.text;
     if (head === undefined) break;
     if (ASSIGNMENT.test(head) || KEYWORDS.has(head)) {
-      w = w.slice(1);
+      start++;
       continue;
     }
     const name = commandName(head);
     if (!WRAPPERS.has(name)) break;
-    const n = 1 + wrapperArgCount(name, w.slice(1), chdir);
-    w = w.slice(n);
+    const next = words[start + 1];
+    // A bare env chain needs no option scan or suffix copies.
+    if (
+      name === "env" &&
+      next !== undefined &&
+      !next.text.startsWith("-") &&
+      !ASSIGNMENT.test(next.text)
+    ) {
+      start++;
+      continue;
+    }
+    const n = 1 + wrapperArgCount(name, words.slice(start + 1), chdir);
+    start += n;
   }
-  return { words: w, chdir };
+  return { words: words.slice(start), chdir };
 }
 
 /** One step of a command line: a simple command, or the separator (`&&`, `|`, `(`, `)`, …) after one. */
