@@ -2,6 +2,7 @@
 /** Regression rows for commits and branch writes aimed at the protected main checkout. */
 
 import { execFileSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { assert, exit } from "./lib/assert-rig.ts";
 import {
@@ -24,6 +25,9 @@ const linkedGitDir = path.resolve(
 );
 execFileSync("git", ["branch", "fooBbar"], { cwd: fx.main, env: gitTestEnv() });
 execFileSync("git", ["branch", "plainTopic"], { cwd: fx.main, env: gitTestEnv() });
+writeFileSync(path.join(fx.main, "tracked.txt"), "base\n");
+execFileSync("git", ["add", "tracked.txt"], { cwd: fx.main, env: gitTestEnv() });
+execFileSync("git", ["commit", "-m", "track a file"], { cwd: fx.main, env: gitTestEnv() });
 
 async function verdict(command: string, cwd: string): Promise<string> {
   const decision = await rootCheckoutCommitRefusal(
@@ -80,6 +84,12 @@ await row("git add -A", fx.outside, "allowed", "add outside");
 await row("git commit -m base", fx.outside, "allowed", "commit outside");
 await row("git add -A", fx.nonrepo, "refused", "unresolved repository");
 await row("git -C $TARGET add -A", fx.main, "refused", "dynamic target");
+await row(`echo "$(git add -A)" && cd ${fx.outside}`, fx.main, "refused", "substitution uses its own cwd before a later cd");
+await row(`echo \`git add -A\` && cd ${fx.outside}`, fx.main, "refused", "backtick substitution uses its own cwd before a later cd");
+await row(`git checkout main && echo "$(git checkout -b topic)" && git update-ref refs/heads/topic HEAD^`, fx.main, "refused", "substitution branch switch is ordered before the update-ref");
+await row(`GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.co GIT_CONFIG_VALUE_0=commit git co -m base`, fx.main, "refused", "environment-defined commit alias");
+await row(`GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.co GIT_CONFIG_VALUE_0=commit git co -m base`, fx.worktree, "allowed", "environment-defined commit alias in a linked worktree");
+await row(`GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.co GIT_CONFIG_VALUE_0=commit git co -m base`, fx.outside, "allowed", "environment-defined commit alias in scratch");
 
 await row("git branch -f main", fx.main, "refused", "force main");
 await row("git branch -f $BRANCH", fx.main, "refused", "dynamic branch target");
@@ -88,12 +98,18 @@ await row("git branch -f --sort refname main", fx.main, "refused", "force main b
 await row("git branch -f --set-upstream-to origin/main main", fx.main, "refused", "force main behind an upstream option");
 await row("git branch -f linked", fx.main, "refused", "force linked branch");
 await row("git branch -f topic", fx.main, "allowed", "force unprotected branch");
+await row("git branch --forc main HEAD", fx.main, "refused", "abbreviated force main");
 await row("git checkout -B main", fx.main, "refused", "force-checkout main");
+await row("git checkout -B topic -B main", fx.main, "refused", "last repeated force-checkout target");
+await row("git switch -C topic -C main", fx.main, "refused", "last repeated force-switch target");
+await row("git checkout -B topic -b other && git update-ref refs/heads/other HEAD", fx.main, "refused", "conflicting checkout branch options");
+await row("git switch -C topic -c other && git update-ref refs/heads/other HEAD", fx.main, "refused", "conflicting switch branch options");
 await row("git checkout --track fooBbar -B main", fx.main, "refused", "force-checkout main after a valued track option");
 await row("git checkout --recurse-submodules fooBbar -B main", fx.main, "refused", "force-checkout main after a valued recurse option");
 await row("git checkout -B linked", fx.main, "refused", "force-checkout linked");
 await row("git checkout -B topic", fx.main, "allowed", "force-checkout new branch");
 await row("git switch -C main", fx.main, "refused", "force-switch main");
+await row("git switch --force-c main", fx.main, "refused", "abbreviated force-switch main");
 await row("git switch -qC main", fx.main, "refused", "clustered force-switch main");
 await row("git switch -C linked", fx.main, "refused", "force-switch linked");
 await row("git switch -c topic", fx.main, "allowed", "create branch");
@@ -101,6 +117,10 @@ await row("git checkout -b topic", fx.main, "allowed", "create branch with check
 await row("git checkout main", fx.main, "allowed", "ordinary checkout");
 await row("git checkout -b topic && git branch -f topic", fx.main, "refused", "new current branch force");
 await row("git checkout -b topic && git branch -f other", fx.main, "allowed", "other branch after create");
+await row("git checkout -b other && git checkout tracked.txt && git commit-tree HEAD^{tree} -m other && git update-ref refs/heads/other HEAD", fx.main, "refused", "pathspec checkout does not become a branch switch");
+await row("git checkout -b topic || git checkout main; git update-ref refs/heads/topic HEAD^", fx.main, "refused", "or conditional switch keeps the possible current branch");
+await row("git checkout -b topic || git checkout -b other && git update-ref refs/heads/topic HEAD^", fx.main, "refused", "or then and keeps the skipped switch state");
+await row("git checkout -b topic && git checkout linked && git checkout fooBbar; git update-ref refs/heads/topic HEAD^", fx.main, "refused", "and conditional switch keeps the possible current branch");
 await row("git checkout --conflict diff3 plainTopic && git update-ref refs/heads/plainTopic HEAD", fx.main, "refused", "track plain checkout after a valued conflict option");
 await row("git checkout -p --unified 3 plainTopic && git update-ref refs/heads/plainTopic HEAD", fx.main, "refused", "track plain checkout after a valued unified option");
 await row("git checkout --orphan=orphanTopic && git update-ref refs/heads/orphanTopic HEAD", fx.main, "refused", "track an orphan branch created with an attached value");

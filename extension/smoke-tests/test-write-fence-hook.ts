@@ -196,8 +196,8 @@ for (const [tool, input] of directAllowed) {
   const trust = fakePi();
   childGuards(trust);
   assert(
-    (trust.handlers.tool_call ?? []).length === 14,
-    `D: trust mode: the twelve mode-independent guards plus the fence and the #2200 deletion rule (got ${trust.handlers.tool_call?.length ?? 0}, want 14)`,
+    (trust.handlers.tool_call ?? []).length === 14 + 1,
+    `D: trust mode: one more tool_call hook than before (the root-checkout commit guard), got ${trust.handlers.tool_call?.length ?? 0}`,
   );
   const refusal = await toolCall(trust, {
     toolName: "write",
@@ -243,8 +243,8 @@ for (const [tool, input] of directAllowed) {
   const bare = fakePi();
   childGuards(bare);
   assert(
-    (bare.handlers.tool_call ?? []).length === 12,
-    "E: no root, writer role: the companion keeps its eleven guards, no fence, and the #2200 deletion rule (which has no switch)",
+    (bare.handlers.tool_call ?? []).length === 12 + 1,
+    `E: no root, writer role: one more tool_call hook than before (the root-checkout commit guard), got ${bare.handlers.tool_call?.length ?? 0}`,
   );
   process.env.PI_ENSEMBLE_WRITE_ROOT = savedRoot;
 

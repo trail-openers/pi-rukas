@@ -3,7 +3,7 @@
 import { commandEnvAssignments } from "./git-config-command-env.ts";
 import { envSplitStringCall } from "./git-config-env-split.ts";
 import { decodedBodies, execBodies } from "./headless-driver-bodies.ts";
-import type { Word } from "./write-fence-bash-lex.ts";
+import type { Tok, Word } from "./write-fence-bash-lex.ts";
 import { lex } from "./write-fence-bash-lex.ts";
 import { simpleCommands, stripPrefix } from "./write-fence-bash-split.ts";
 
@@ -56,6 +56,13 @@ export interface GitCallFound {
   dyn: boolean;
   /** True when the command did not lex at all: the caller refuses it without inspecting it. */
   unlexable: boolean;
+  /** The shell operator immediately before this simple command, if it has one. */
+  preceding?: string;
+}
+
+export interface GitCallScanContext {
+  /** The operator introducing the command that contains a nested shell body. */
+  preceding?: string;
 }
 
 interface ScanState {
@@ -197,6 +204,7 @@ function collect(
   words: Word[],
   out: GitCallFound[],
   cwd: Word[],
+  context: GitCallScanContext,
 ): { cwd: Word[]; changed: boolean } {
   // The fail-closed rule for `env`'s split-string flag: an `env` call (`env`, `/usr/bin/env`,
   // `command env`, `\env` — whatever `stripPrefix` below walks past) carrying the flag in ANY
@@ -224,14 +232,18 @@ function collect(
   if (head !== undefined && base(head) === "git") {
     const invocation = gitInvocation(argv.slice(1), assigned);
     invocation.chdir = [...bodyCwd, ...invocation.chdir];
+    invocation.preceding = context.preceding ?? "start";
     out.push(invocation);
     return { cwd, changed: false };
   }
   if (argv.length === 0) return { cwd, changed: false };
   const texts = argv.map((w) => w.text);
-  for (const body of decodedBodies([texts])) out.push(...gitCalls(body.body, bodyCwd));
+  const nested = { preceding: context.preceding ?? "start" };
+  for (const body of decodedBodies([texts])) out.push(...gitCalls(body.body, bodyCwd, nested));
   for (const body of execBodies([texts])) {
-    out.push(...gitCalls(body.map((t) => `'${t.replace(/'/g, "'\\''")}'`).join(" "), bodyCwd));
+    out.push(
+      ...gitCalls(body.map((t) => `'${t.replace(/'/g, "'\\''")}'`).join(" "), bodyCwd, nested),
+    );
   }
   return { cwd, changed: false };
 }
@@ -256,40 +268,33 @@ function collect(
  * an unresolved `cd` (including one on the left of `||`) dynamic so the caller fails
  * closed instead of judging the command from the wrong repository.
  */
-export function gitCalls(command: string, inherited: Word[] = []): GitCallFound[] {
+export function gitCalls(
+  command: string,
+  inherited: Word[] = [],
+  context: GitCallScanContext = {},
+): GitCallFound[] {
   const lexed = lex(command);
   if (lexed === undefined) {
     return [{ args: [], chdir: [], env: {}, dyn: true, unlexable: true }];
   }
   const found: GitCallFound[] = [];
   let current = state(inherited);
+  let preceding = context.preceding ?? "start";
   const scopes: ScanState[] = [];
-  for (const step of simpleCommands(lexed.toks)) {
-    if (step.kind === "command") {
-      const result = collect(step.simple.words, found, current.cwd);
-      current.cwd = result.cwd;
-      if (result.changed) current.cdSinceSeparator = true;
-      continue;
-    }
-    const separator = step.text;
+
+  const applySeparator = (separator: string): void => {
     if (separator === "(") {
       scopes.push(current);
       current = state(current.cwd);
-      continue;
-    }
-    if (separator === ")") {
+    } else if (separator === ")") {
       const parent = scopes.pop();
       current = parent ?? state([UNKNOWN_CWD]);
-      continue;
-    }
-    if (separator === "|" || separator === "|&" || separator === "&") {
+    } else if (separator === "|" || separator === "|&" || separator === "&") {
       if (!current.pipeline) current.pipelineBase = copy(current.base);
       current.pipeline = true;
       current.cwd = copy(current.pipelineBase);
       current.cdSinceSeparator = false;
-      continue;
-    }
-    if (separator === "||") {
+    } else if (separator === "||") {
       if (current.cdSinceSeparator) {
         current.cwd = [UNKNOWN_CWD];
         current.base = [UNKNOWN_CWD];
@@ -300,17 +305,64 @@ export function gitCalls(command: string, inherited: Word[] = []): GitCallFound[
       current.pipelineBase = copy(current.base);
       current.pipeline = false;
       current.cdSinceSeparator = false;
+    } else {
+      if (current.pipeline) current.cwd = copy(current.pipelineBase);
+      current.base = copy(current.cwd);
+      current.pipelineBase = copy(current.cwd);
+      current.pipeline = false;
+      current.cdSinceSeparator = false;
+    }
+    preceding = separator;
+  };
+
+  const processCommand = (words: Word[]): void => {
+    const result = collect(words, found, current.cwd, { preceding });
+    current.cwd = result.cwd;
+    if (result.changed) current.cdSinceSeparator = true;
+  };
+
+  // A substitution is expanded while its containing simple command is read, not
+  // after the whole command line. Keep the tokens pending until their separator,
+  // but scan each substitution at its token position with the cwd at that point.
+  const pending: Tok[] = [];
+  const flush = (): void => {
+    if (pending.length === 0) return;
+    const steps = simpleCommands(pending);
+    pending.length = 0;
+    for (const step of steps) {
+      if (step.kind === "command") processCommand(step.simple.words);
+      else applySeparator(step.text);
+    }
+  };
+  const events = new Map<number, string[]>();
+  const addEvent = (token: number | undefined, body: string): void => {
+    if (token === undefined) return;
+    const bodies = events.get(token) ?? [];
+    bodies.push(body);
+    events.set(token, bodies);
+  };
+  lexed.subs.forEach((body, index) => addEvent(lexed.subTokens?.[index], body));
+  lexed.bodies.forEach((body, index) => addEvent(lexed.bodyTokens?.[index], body));
+
+  for (let index = 0; index < lexed.toks.length; index++) {
+    for (const body of events.get(index) ?? []) {
+      found.push(...gitCalls(body, current.cwd, { preceding }));
+    }
+    const token = lexed.toks[index];
+    if (token === undefined) continue;
+    if (
+      token.kind === "word" ||
+      token.text === ">" ||
+      token.text === "<" ||
+      token.text === "dup" ||
+      token.text === "<<"
+    ) {
+      pending.push(token);
       continue;
     }
-    if (current.pipeline) current.cwd = copy(current.pipelineBase);
-    current.base = copy(current.cwd);
-    current.pipelineBase = copy(current.cwd);
-    current.pipeline = false;
-    current.cdSinceSeparator = false;
+    flush();
+    applySeparator(token.text);
   }
-  // A substitution body is a command the shell runs; the lexer hands it over rather
-  // than dropping the words that follow it.
-  for (const body of lexed.subs) found.push(...gitCalls(body, current.cwd));
-  for (const body of lexed.bodies) found.push(...gitCalls(body, current.cwd));
+  flush();
   return found;
 }

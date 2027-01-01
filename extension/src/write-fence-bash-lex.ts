@@ -68,6 +68,8 @@ export type Tok = { kind: "word"; word: Word } | { kind: "op"; text: string };
 export interface Lexed {
   toks: Tok[];
   subs: string[];
+  /** Token index at which each substitution runs, aligned with `subs`. */
+  subTokens?: number[];
   /**
    * Every heredoc body, quoted delimiter or not. A heredoc is how a child hands a
    * PROGRAM to an interpreter (`python3 - << 'PY'`, `bash << 'EOF'`), so the caller
@@ -75,13 +77,17 @@ export interface Lexed {
    * the quoting decides expansion, not whether the child wrote the path.
    */
   bodies: string[];
+  /** Token index at which each heredoc body is available, aligned with `bodies`. */
+  bodyTokens?: number[];
 }
 
 /** The lexer's running state, threaded through the helpers that build words. */
 interface State {
   toks: Tok[];
   subs: string[];
+  subTokens: number[];
   bodies: string[];
+  bodyTokens: number[];
   word?: string;
   dyn: boolean;
   glob: boolean;
@@ -130,6 +136,7 @@ function expansionAt(s: State, src: string, k: number): Expanded {
     const end = skipBacktick(src, k);
     if (end < 0) return { status: "unclosed" };
     s.subs.push(src.slice(k + 1, end - 1));
+    s.subTokens.push(s.toks.length);
     mark(s);
     return { status: "ok", end };
   }
@@ -137,6 +144,7 @@ function expansionAt(s: State, src: string, k: number): Expanded {
     const end = skipSubst(src, k);
     if (end < 0) return { status: "unclosed" };
     s.subs.push(src.slice(k + 2, end - 1));
+    s.subTokens.push(s.toks.length);
     mark(s);
     return { status: "ok", end };
   }
@@ -203,7 +211,15 @@ function lexTilde(s: State, src: string, i: number): number {
 
 /** Lex a command. Undefined when it does not lex (see the module doc). */
 export function lex(src: string): Lexed | undefined {
-  const s: State = { toks: [], subs: [], bodies: [], dyn: false, glob: false };
+  const s: State = {
+    toks: [],
+    subs: [],
+    subTokens: [],
+    bodies: [],
+    bodyTokens: [],
+    dyn: false,
+    glob: false,
+  };
   const heredocs: Heredoc[] = [];
   let i = 0;
   while (i < src.length) {
@@ -266,11 +282,16 @@ export function lex(src: string): Lexed | undefined {
       // Every body travels, quoted or not: a `cat <F>` inside a quoted body is a
       // read even though the shell expands nothing there. The substitutions of an
       // UNQUOTED body are additionally judged as commands, because the shell runs them.
+      // The body belongs to the command on the line that introduced the
+      // heredoc. Record that token so callers do not judge it in a later cwd.
+      const bodyToken = s.toks.length - 1;
       s.bodies.push(...all);
+      s.bodyTokens.push(...all.map(() => bodyToken));
       for (const body of unquoted) {
         const subs = heredocSubstitutions(body);
         if (subs === undefined) return undefined;
         s.subs.push(...subs);
+        s.subTokens.push(...subs.map(() => bodyToken));
       }
       continue;
     }
@@ -337,5 +358,11 @@ export function lex(src: string): Lexed | undefined {
     }
   }
   endWord(s);
-  return { toks: s.toks, subs: s.subs, bodies: s.bodies };
+  return {
+    toks: s.toks,
+    subs: s.subs,
+    subTokens: s.subTokens,
+    bodies: s.bodies,
+    bodyTokens: s.bodyTokens,
+  };
 }

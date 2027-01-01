@@ -97,7 +97,7 @@ export async function rootCheckoutCommitRefusal(
     verdict: RootCommitClassification;
   }> = [];
   for (const call of calls) {
-    const verdict = rootCommitClassification(call);
+    const verdict = rootCommitClassification(call, env);
     classified.push({ call, verdict });
     if (verdict.kind === "unreadable") {
       return {
@@ -105,52 +105,79 @@ export async function rootCheckoutCommitRefusal(
       };
     }
   }
+
+  // Keep both the state on the path where the current && chain succeeded and
+  // the set of states reachable on short-circuited paths. A write after &&
+  // runs only on the former; a write after ; or || must consider the latter.
   let currentBranch: string | undefined;
-  let branchStateUnknown = false;
-  // Branch refs are shared by every worktree. Remember switches made earlier in
-  // this command so a later update-ref cannot move a branch just checked out in
-  // a linked worktree.
   const currentByWorktree = new Map<string, string>();
+  const possibleCurrent = new Set<string>();
+  const unknownWorktrees = new Set<string>();
+  let possibleUnknown = false;
   const knownWorktrees = new Set<string>();
+  const tracked = (location: CheckoutLocationResolution): boolean =>
+    location.answer === "main" || location.answer === "linked";
   const rememberWorktrees = (location: CheckoutLocationResolution): void => {
     for (const record of location.worktrees ?? []) {
-      if (knownWorktrees.has(record.path)) continue;
+      if (record.branch !== undefined) possibleCurrent.add(record.branch);
+      const first = !knownWorktrees.has(record.path);
       knownWorktrees.add(record.path);
-      if (record.branch !== undefined) currentByWorktree.set(record.path, record.branch);
+      if (first && record.branch !== undefined) {
+        currentByWorktree.set(record.path, record.branch);
+        if (location.answer === "main" && currentBranch === undefined) {
+          currentBranch = record.branch;
+        }
+      }
     }
   };
+  const markUnknown = (location?: CheckoutLocationResolution): void => {
+    if (location?.answer === "outside") return;
+    possibleUnknown = true;
+    const key = location !== undefined && tracked(location) ? (location.toplevel ?? "") : "*";
+    unknownWorktrees.add(key);
+    if (location === undefined || location.answer === "main") currentBranch = undefined;
+    if (location !== undefined && tracked(location)) currentByWorktree.delete(key);
+  };
+  const markCurrent = (
+    location: CheckoutLocationResolution,
+    branch: NonNullable<RootCommitCall["branch"]>,
+  ): void => {
+    if (!tracked(location)) return;
+    const key = location.toplevel ?? "";
+    currentByWorktree.set(key, branch.text);
+    possibleCurrent.add(branch.text);
+    unknownWorktrees.delete(key);
+    if (location.answer === "main") currentBranch = branch.text;
+  };
+  const markDetached = (location: CheckoutLocationResolution): void => {
+    if (!tracked(location)) return;
+    const key = location.toplevel ?? "";
+    currentByWorktree.delete(key);
+    unknownWorktrees.delete(key);
+    if (location.answer === "main") currentBranch = undefined;
+  };
+
+  let sawOr = false;
   for (const { call, verdict } of classified) {
+    if (call.preceding === "||") sawOr = true;
     if (verdict.kind === "ignore" || verdict.kind === "unreadable") continue;
     const kind = verdict.kind as RootCommitCall["kind"];
     const branch = verdict.branch;
+    // After A || B && C, C can run with A's state when B was skipped. Once
+    // any || appears, retain the possible-state view for the rest of the line.
+    const useCurrent = call.preceding === "&&" && !sawOr;
     if (kind === "branch-detach" || kind === "branch-unknown") {
       const location = await resolveCheckoutLocation(call, cwd, ask, env, context);
       rememberWorktrees(location);
-      if (location.answer === "main" || location.answer === "linked") {
-        currentByWorktree.delete(location.toplevel ?? "");
-        if (location.answer === "main") currentBranch = undefined;
-        if (kind === "branch-unknown") branchStateUnknown = true;
-      }
+      if (kind === "branch-detach") markDetached(location);
+      else markUnknown(location);
       continue;
     }
     if (kind === "branch-create") {
-      if (branch === undefined || isDynamic(branch)) {
-        currentBranch = undefined;
-        branchStateUnknown = true;
-        continue;
-      }
       const location = await resolveCheckoutLocation(call, cwd, ask, env, context);
       rememberWorktrees(location);
-      if (location.answer === "main" || location.answer === "linked") {
-        currentByWorktree.set(location.toplevel ?? "", branch.text);
-      }
-      if (location.answer === "main") {
-        currentBranch = branch.text;
-      }
-      if (location.answer === "unresolved") {
-        currentBranch = undefined;
-        branchStateUnknown = true;
-      }
+      if (branch === undefined || isDynamic(branch)) markUnknown(location);
+      else markCurrent(location, branch);
       continue;
     }
     const location = await resolveCheckoutLocation(call, cwd, ask, env, context);
@@ -167,8 +194,8 @@ export async function rootCheckoutCommitRefusal(
     // and verified outside repositories retain their existing behaviour.
     if (location.answer !== "main") {
       if (location.answer === "linked" && kind === "branch-force" && verdict.switches === true) {
-        if (branch === undefined || isDynamic(branch)) branchStateUnknown = true;
-        else currentByWorktree.set(location.toplevel ?? "", branch.text);
+        if (branch === undefined || isDynamic(branch)) markUnknown(location);
+        else markCurrent(location, branch);
       }
       continue;
     }
@@ -184,23 +211,32 @@ export async function rootCheckoutCommitRefusal(
       };
     }
     if (branch !== undefined) {
-      const current = currentByWorktree.get(location.toplevel ?? "");
+      const current = currentByWorktree.get(location.toplevel ?? "") ?? currentBranch;
+      const currentValues = [...currentByWorktree.values()];
       const headProtected =
         branch.text === "HEAD" &&
         (current !== undefined || (location.worktrees === undefined && location.answer === "main"));
-      const namedProtected =
+      const currentProtected =
         branch.text === "main" ||
-        [...currentByWorktree.values()].includes(branch.text) ||
+        branch.text === currentBranch ||
+        currentValues.includes(branch.text) ||
+        headProtected ||
         (location.worktrees === undefined && protectedBranch(branch.text, location.branches));
-      if (branchStateUnknown || branch.text === currentBranch || headProtected || namedProtected) {
+      const possibleProtected =
+        branch.text === "main" ||
+        possibleCurrent.has(branch.text) ||
+        currentValues.includes(branch.text) ||
+        (location.worktrees === undefined && protectedBranch(branch.text, location.branches));
+      const unknown = useCurrent
+        ? unknownWorktrees.size > 0
+        : possibleUnknown || unknownWorktrees.size > 0;
+      if (unknown || (useCurrent ? currentProtected : possibleProtected)) {
         return { refused: { reason: refusalFor(kind), token: `git ${kind}` } };
       }
     }
-    if (kind === "branch-force" && verdict.switches === true && branch !== undefined) {
-      currentByWorktree.set(location.toplevel ?? "", branch.text);
-      if (location.answer === "main") {
-        currentBranch = branch.text;
-      }
+    if (kind === "branch-force" && verdict.switches === true) {
+      if (branch === undefined || isDynamic(branch)) markUnknown(location);
+      else markCurrent(location, branch);
     }
   }
   return {};
