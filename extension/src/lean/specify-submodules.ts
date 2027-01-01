@@ -205,13 +205,13 @@ export async function initSubmodules(
   // The seeding arm's claim is negative — it never hands a recorded URL to git — and a negative is not
   // observable from a passing run. So one `submodule status` per absent path settles two questions:
   //
-  //   - did something FETCH it? An unseeded gitlink shows `-`, the unpopulated-gitlink glyph; anything else
-  //     means something populated it, and on this arm only a fetch from the recorded URL could have. `U` is
-  //     also treated as unreadable rather than as a fetch, though this step never produces an unmerged path.
+  //   - did something FETCH it? An unseeded gitlink shows `-`, the unpopulated-gitlink glyph; this step
+  //     skips `U` with it as unpopulated. Anything else means something populated it, and on this arm only
+  //     a fetch from the recorded URL could have.
   //   - or did the RUN create it? A store under this tree's own gitdir is invisible to `clean -fdx`, so a
   //     submodule the run added arrives populated and unseeded. Refused too.
   //
-  // An unreadable line is evidence of neither, and "could not tell" proceeds with the ordinary disclosure.
+  // An unreadable read is evidence of neither, and "could not tell" proceeds with the ordinary disclosure.
   for (const note of notes.filter((n) => n.kind === "absent")) {
     const status = await ask(exec, wt, [...NO_HOOKS, "submodule", "status", "--", note.path]);
     // "could not tell" is neither answer this read decides between, so the mark travels on the note.

@@ -15,9 +15,10 @@
  *      by the frozen tests' own path rule plus a no-whitespace/no-shell-metacharacter test, then handed to
  *      `verify.test` through `runTestFile` in **argv form** — no shell ever parses it.
  *   2. **A `command` names an EXISTING test, unchanged since the base — in the commit AND on disk.**
- *      `git ls-tree` answers for both trees and `git hash-object` for the working file, since
- *      `--assume-unchanged` keeps `git status` quiet about a changed blob. Checking the working tree with
- *      `existsSync` FOLLOWS symlinks, which is why the on-disk check exists alongside the tree reads.
+ *      `treeEntry` reads the base and HEAD trees, `parseTreeLine` checks their entries, and
+ *      `workingOid` hashes the working file, since `--assume-unchanged` keeps `git status` quiet
+ *      about a changed blob. `fileProblem` uses `lstatSync`/`realpathSync` to reject symlinks and
+ *      escapes, which is why the on-disk check exists alongside the tree reads.
  *   3. **Not-runnable is not a verdict.** A refused criterion is absent from the record — no throw, no red
  *      — with its reason in `notRunnable[id]`, treated like `manual`. As red it punishes the developer for
  *      the spec's defect; as passed it is a lie.

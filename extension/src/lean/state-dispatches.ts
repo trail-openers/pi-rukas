@@ -48,22 +48,18 @@ export function isMeasure(value: unknown): value is number {
  * The ONE grammar of a fixer row's `runId`, and the only fix-run-id regex in the product source:
  * a reader with its own looser literal silently deletes the rows it cannot parse.
  *
- * The shape: the epoch milliseconds `fixRunId` mints, then the `-<arm>-<wave>-<attempt>` composite that
- * `fixRound` builds for the fix-tree creation that made this tree. No sign, no fraction, no exponent — a
- * hand-edited record carries `"1e12"`, `"-5"` and `"1.5"`, all of which `Number()` would accept and no tree
- * name ever has.
+ * The shape: 13–17 digits, optionally followed by `-` and 1–24
+ * `[0-9a-z-]` characters. No sign, no fraction, no exponent — a hand-edited record carries `"1e12"`,
+ * `"-5"` and `"1.5"`, all of which `Number()` would accept but this grammar refuses.
  *
- * **Why the letters are admitted rather than the writer narrowed.** The suffix is what keeps the two
- * arms of one round apart: `fixTreeName` is `lean-<issue>-fix-<arm>-<round>-<attempt>-<epoch>`, and a
- * round dispatches a fixer on BOTH arms at the same round and epoch, so a digits-only suffix cannot
- * separate them — and `worktree add --force` ADOPTS a live tree at a path it is handed. The suffix
- * must not be a second free-floating grammar either: `[0-9a-z-]{1,24}` admits exactly the form the
- * writer produces, plus a bounded total length.
+ * **Why the suffix is not digits-only.** It can keep fix runs with the same epoch distinct, and
+ * `worktree add --force` can adopt a live tree at a path it is handed. The bounded character set keeps
+ * that identity grammar small.
  */
 export const FIX_RUN_ID = /^[0-9]{13,17}(-[0-9a-z-]{1,24})?$/;
 
-/** Is this a fixer row's tree identity, in the shape `fixRunId` mints? The READER of the same
- * field must ask the same question, so the predicate is owned by the module that owns the grammar.
+/** Does this value match the fixer row's `FIX_RUN_ID` grammar? The READER of the same field must
+ * ask the same question, so the predicate is owned by the module that owns the grammar.
  */
 export function isRunId(value: unknown): boolean {
   return typeof value === "string" && FIX_RUN_ID.test(value);
@@ -117,8 +113,7 @@ export function dispatchesProblem(value: unknown): string | undefined {
       return `outcome dispatches[${String(i)}].ms must be a finite number >= 0`;
     if (!isUsageRow(row.usage))
       return `outcome dispatches[${String(i)}].usage must carry non-negative integer input, output, cacheRead, cacheWrite, cost and turns`;
-    // `runId` is optional, but when present it must be the shape `fixRunId` mints: the reader that
-    // puts a resumed attempt onto the tree its crashed self left matches on this field.
+    // `runId` is optional, but when present it must satisfy `isRunId`.
     if (row.runId !== undefined && !isRunId(row.runId))
       return `outcome dispatches[${String(i)}].runId must be a decimal epoch-millisecond string`;
     // `stopReason` is optional, and optional the way the child's field is: a row that recorded none

@@ -365,11 +365,11 @@ export const NO_CHECKS_REASON =
  *     The rows are evidence about this commit and they have already answered; the readiness only says the
  *     forge has not finished deciding, and waiting on it would spend the `ci` budget on a build that is
  *     already red and hand back instead of routing a fix round;
- *   - no red row, and either a row still pending or a readiness that is not CLEAN: WAIT on this bound, and
- *     name in the reason what is being waited on — the pending rows, or `readiness <value>` with the
- *     composition's detail when only the readiness is undecided (an empty reason would be a handback
- *     nobody can act on);
- *   - a DIRTY readiness is a verdict, not a wait: red, quoting the composition's detail, because the value
+ *   - no red row, and either a row still pending or a GitLab readiness that is neither CLEAN nor DIRTY:
+ *     WAIT on this bound, and name in the reason what is being waited on — the pending rows, or
+ *     `readiness <value>` with the composition's detail when only the readiness is undecided (an empty
+ *     reason would be a handback nobody can act on);
+ *   - a GitLab DIRTY readiness is a verdict, not a wait: red, quoting the composition's detail, because the value
  *     that blocked the merge (`not_approved`, `need_rebase`, …) is the actionable part of the refusal.
  *
  * A `gh` read that fails starts the whole poll again after {@link READ_AGAIN_MS}, so a head and rows from two
