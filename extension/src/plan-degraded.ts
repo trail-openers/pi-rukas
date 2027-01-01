@@ -64,7 +64,6 @@ export function degradedRows(
     const emptiedByNeverClaim =
       angleDelivered(f) &&
       f.delivered === undefined &&
-      f.ok &&
       f.toolUses.length === 0 &&
       neverClaimDisclosure.some((d) => d.includes(`angle "${f.name}"`));
     if (emptiedByNeverClaim) {

@@ -27,14 +27,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { MechanicalInventory } from "../src/plan-draft.ts";
 import { settlePlanCache } from "../src/plan-confirm.ts";
-import { buildPlanResult, haltResult } from "../src/plan-driver-halt.ts";
+import { proseRefusedHalt } from "../src/plan-driver-final-body.ts";
+import { allAnglesFailedHalt, buildPlanResult, haltResult } from "../src/plan-driver-halt.ts";
 import { buildFinalPlanResult } from "../src/plan-driver-result.ts";
 import { degradedRows } from "../src/plan-degraded.ts";
 import { entryFile, readEntryAt, readInvestigationCache } from "../src/plan-investigation-cache.ts";
 import { tracePlanRun } from "../src/plan-dropped-artifact.ts";
 import { renderPlanResult } from "../src/plan-report.ts";
 import type { DispatchResult } from "../src/types.ts";
-import type { AngleFindings } from "../src/plan-findings.ts";
+import { PLAN_KILLED_FAILURE, type AngleFindings } from "../src/plan-findings.ts";
 import {
   PLAN_DEGRADED_FAILURE,
   PLAN_REPORTER_PATH,
@@ -353,12 +354,65 @@ const degraded = (f: AngleFindings | undefined): boolean => f?.failure === PLAN_
 }
 
 {
+  const result = proseRefusedHalt("bad prose", "bug", "T", [], [], {
+    failedAngles: [{ name: "a", detail: "failed" }],
+    degradedAngles: [{ name: "a", detail: "degraded" }],
+  });
+  assert(
+    result.failedAngles?.[0]?.name === "a" && result.degradedAngles?.[0]?.name === "a",
+    "prose-refusal halt carries both angle disclosure channels",
+  );
+}
+
+{
   const provider = await barrier(SCHEMA_INVALID, { errorStop: { reason: "error" } });
   const rows = degradedRows(provider);
   assert(
     rows.length === provider.length &&
       rows.every((row) => row.detail === "provider error mid-stream"),
     "every delivered:false verdict is disclosed with its original failure detail",
+  );
+}
+
+{
+  const valid = call({
+    kind: "acceptance-criterion",
+    text: "delivered before the transport failed",
+    angle: "x",
+  });
+  const findings = await barrier([valid], { ok: false, exitCode: 1 });
+  assert(
+    findings.every((f) => !f.ok && f.delivered === false),
+    "a failed dispatch with valid items remains non-delivered at the barrier",
+  );
+  const halt = allAnglesFailedHalt({
+    type: "bug",
+    descriptor: DESC,
+    findings,
+    priorContext: [],
+    failedAngles: findings.map((f) => ({ name: f.name, detail: f.failure ?? "failed" })),
+    timings: () => [],
+  });
+  assert(
+    halt?.filingFailure?.reason === "skipped-all-angles-failed",
+    "failed dispatches cannot rescue an all-angles run with valid items",
+  );
+}
+
+{
+  const emptied: AngleFindings = {
+    name: "killed-after-delivery",
+    ok: false,
+    text: "",
+    toolUses: [],
+    failure: PLAN_KILLED_FAILURE,
+  };
+  const rows = degradedRows([emptied], undefined, [
+    'NEVER CLAIM filter dropped an item from angle "killed-after-delivery"',
+  ]);
+  assert(
+    rows.length === 1 && rows[0]?.detail.includes("NEVER CLAIM") === true,
+    "a non-ok delivered absence emptied by NEVER CLAIM is still disclosed",
   );
 }
 

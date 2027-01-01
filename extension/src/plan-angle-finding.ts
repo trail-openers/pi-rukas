@@ -52,10 +52,10 @@ export function findingFromDispatch(name: string, r: DispatchResult): AngleFindi
     ...(reportedPlanModel(r.model) === undefined
       ? {}
       : { model: reportedPlanModel(r.model) as string }),
-    // The delivery group records zero extracted items after reporter calls;
-    // transport and provider details remain in `failure`. Kills and reporter-
-    // missing calls have no delivery judgement to record.
-    ...(items.length > 0 || killedAtBound || rawCalls === 0 ? {} : { delivered: false as const }),
+    // The delivery group is written on the degraded shape only (AC4):
+    // an ok angle — and every other failure shape — keeps the pre-#2703
+    // two-field-plus-failure bytes, so an old cache entry stays a hit.
+    ...(ok || killedAtBound || rawCalls === 0 ? {} : { delivered: false as const }),
   };
 }
 

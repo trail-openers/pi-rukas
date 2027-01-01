@@ -37,7 +37,7 @@ import {
   type PlanPipelineRunOptions,
   runPlanPipelineTimed,
 } from "./plan-driver-entry.ts";
-import { assembleFinalBody, proseRefusedHalt } from "./plan-driver-final-body.ts";
+import { assembleFinalBody, proseRefusedHalt as refusal } from "./plan-driver-final-body.ts";
 import { gapGateApplies, phase4GapGate } from "./plan-driver-gate.ts";
 import { allAnglesFailedHalt, haltResult, phaseTimer } from "./plan-driver-halt.ts";
 import { phase3Draft } from "./plan-driver-phase3.ts";
@@ -404,7 +404,7 @@ async function runPipelineOn(
     original: input.original,
   });
   if (typeof finalBody !== "string")
-    return proseRefusedHalt(finalBody.refused, type, title, priorContext, finishTimings());
+    return refusal(finalBody.refused, type, title, priorContext, finishTimings(), angleDisclosure);
 
   const resolvedGaps = gateRan ? gaps : [];
   const held = heldForReview(input, confirmed.missReason, title, finalBody, targetIdentity);

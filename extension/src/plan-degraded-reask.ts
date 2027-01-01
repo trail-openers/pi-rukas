@@ -4,7 +4,7 @@ import { findingFromDispatch } from "./plan-angle-finding.ts";
 import type { PlanChildDuration } from "./plan-child-timing.ts";
 import { recordPlanChildDispatch } from "./plan-child-timing.ts";
 import { isDegradedFinding } from "./plan-degraded.ts";
-import type { AngleFindings } from "./plan-findings.ts";
+import { type AngleFindings, killedAtDispatchBound } from "./plan-findings.ts";
 import type { InvestigateDispatch } from "./plan-investigate.ts";
 import { capsEnabled, exploreChildBoundMs } from "./spawn-child-bound.ts";
 import type { DispatchResult } from "./types.ts";
@@ -74,7 +74,7 @@ export async function reaskDegradedAngles(
           (row) => args.onChildDuration?.(row),
         );
         const next = findingFromDispatch(finding.name, result);
-        if (next.toolUses.length > 0) {
+        if (next.ok && !killedAtDispatchBound(result)) {
           out[index] = {
             ...next,
             ...(finding.durationMs === undefined ? {} : { durationMs: finding.durationMs }),

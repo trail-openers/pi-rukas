@@ -389,7 +389,7 @@ setPlanDispatch(((
 }
 
 {
-  // Structured delivery is the re-ask outcome, even when the dispatch also fails.
+  // A failed re-ask never clears the original degraded verdict, even with items.
   angleMode = "degraded-retry-failed";
   degradedDispatches = 0;
   const r = await runPlanPipeline(
@@ -398,7 +398,10 @@ setPlanDispatch(((
     process.cwd(),
   );
   assert(degradedDispatches === 2, "degraded: failed dispatch with items is still one re-ask");
-  assert(r.degradedAngles === undefined, "degraded: any structured re-ask yield clears the channel");
+  assert(
+    r.degradedAngles?.length === 1 && r.degradedAngles[0].turns === 9,
+    "degraded: a failed re-ask keeps the original disclosure and usage",
+  );
 }
 
 {

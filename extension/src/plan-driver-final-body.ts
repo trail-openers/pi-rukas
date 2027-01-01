@@ -62,6 +62,10 @@ export function proseRefusedHalt(
   title: string,
   priorContext: { source: string; fact: string }[],
   timings: PlanPhaseTiming[],
+  disclosure?: {
+    failedAngles?: { name: string; detail: string }[];
+    degradedAngles?: PlanResult["degradedAngles"];
+  },
   childDurations?: PlanChildDuration[],
 ): PlanResult {
   return haltResult({
@@ -72,5 +76,6 @@ export function proseRefusedHalt(
     spec: `(spec not filed — ${refused})\n\nThe plan's prose was refused for the reason above, and nothing was filed. Re-run start_plan_driver to draft it again.`,
     failure: { reason: "draft-invalid", detail: refused },
     childDurations,
+    ...disclosure,
   });
 }
