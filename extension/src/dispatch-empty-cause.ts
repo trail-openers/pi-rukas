@@ -250,6 +250,18 @@ export function dispatchCause(result: DispatchOutcomeFacts): DispatchCause | und
   if (!isEmptyDispatchResult(result)) return "output";
   if (result.cause === "reattached-without-replay") return result.cause;
   if (result.cause === "no-child-started" || result.started === false) return "no-child-started";
+  // An existing harness kill (other than the two synthetic pre-spawn arms)
+  // proves the child existed even on a legacy row without pid fields. Keep its
+  // taxonomy instead of letting the fast-empty compatibility rule erase it.
+  if (
+    result.started === undefined &&
+    result.terminal === undefined &&
+    (result.cause === undefined || result.cause === "killed-at-bound") &&
+    result.killCause !== undefined &&
+    result.killCause !== "abort" &&
+    result.killCause !== "child-bound"
+  )
+    return "killed-at-bound";
   if (isFastPidLessEmpty(result)) return "no-child-started";
   if (result.started !== true) {
     // Explicit terminal/kill facts without a pid cannot prove a child ran.

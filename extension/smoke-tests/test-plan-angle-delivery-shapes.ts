@@ -167,12 +167,14 @@ const failures = (fs: AngleFindings[]): string[] => fs.map((f) => String(f.failu
 
 {
   // The dispatch's own `ok: false` outranks everything, including an errorStop
-  // on the same result: the operator must see the exit code, since that is the
-  // fact they can check (`describeOutcome` renders FAILED either way).
+  // on the same result. A pid-less synthetic exit code is not a real process
+  // status, so the operator must see that fact rather than an invented exit.
   const fs = await barrier({ ok: false, exitCode: 1, errorStop: { reason: "error" } });
   assert(
-    failures(fs).every((x) => x === "dispatch failed or timed out (exit 1)"),
-    `AC2: ok:false outranks errorStop and keeps the exit code in the wording (got ${failures(fs)[0]})`,
+    failures(fs).every(
+      (x) => x === "dispatch failed or timed out (process ended without a real exit status)",
+    ),
+    `AC2: ok:false outranks errorStop without inventing an exit code (got ${failures(fs)[0]})`,
   );
   assert(
     failures(fs).every((x) => x !== PLAN_DEGRADED_FAILURE),

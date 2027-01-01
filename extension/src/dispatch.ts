@@ -1,7 +1,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "@sinclair/typebox";
 import type { DispatchHost } from "./async-jobs-lifecycle.ts";
-import { startBatch, startJob } from "./async-jobs.ts";
+import { startBatch, startJob, startJobWithRefusal } from "./async-jobs.ts";
 import { prepareDevelopTree } from "./develop-branch.ts";
 import {
   MAX_MINUTES_DESCRIPTION,
@@ -10,11 +10,7 @@ import {
   parseMaxMinutes,
   parseMaxTurns,
 } from "./dispatch-budget-params.ts";
-import {
-  classifyNoChildReason,
-  noChildStartedFailure,
-  noChildStartedResult,
-} from "./dispatch-empty-cause.ts";
+import { noChildStartedResult } from "./dispatch-empty-cause.ts";
 import { type RetryNotice, withProviderBackoff } from "./dispatch-retry.ts";
 import { type SteerSource, steerChild } from "./dispatch-steer.ts";
 import { excludeToolsFor } from "./role-tools.ts";
@@ -122,19 +118,6 @@ export function assertWithinCycleIssues(
   throw new Error(
     `Refused: this ${spec.role} dispatch names ${hashList(foreign)}, but the /work cycle in this session owns ${hashList(owned)} and no other issue. Its children are the driver's (dispatch_status marks them), and the driver develops, commits and parks on its own (/work-status ${[...owned][0]}). Do not start work on an issue the cycle was not given; to look something up, dispatch explore.`,
   );
-}
-
-/** Start a job, annotating only the job-table refusal without changing rejection semantics. */
-function startJobWithRefusal(
-  pi: DispatchHost,
-  input: Parameters<typeof startJob>[1],
-): Pick<ReturnType<typeof startJob>, "completion"> {
-  try {
-    return startJob(pi, input);
-  } catch (err) {
-    if (classifyNoChildReason(err) !== "job-table-full") throw err;
-    throw noChildStartedFailure(input.role, err, 0);
-  }
 }
 
 /**

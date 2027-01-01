@@ -21,6 +21,7 @@ import { makeSlowWatch } from "./async-jobs-slow.ts";
 import * as live from "./dispatch-deck-live.ts";
 import * as dispatchDeck from "./dispatch-deck.ts";
 import {
+  classifyNoChildReason,
   dispatchCauseText,
   dispatchResultForError,
   isEmptyDispatchResult,
@@ -115,6 +116,19 @@ function emitFailedResult(
     realExitCode(result) ?? undefined,
     isEmptyDispatchResult(result) ? dispatchCauseText(result) : undefined,
   );
+}
+
+/** Start a job, annotating only the job-table refusal without changing rejection semantics. */
+export function startJobWithRefusal(
+  pi: DispatchHost,
+  input: Parameters<typeof startJob>[1],
+): Pick<ReturnType<typeof startJob>, "completion"> {
+  try {
+    return startJob(pi, input);
+  } catch (err) {
+    if (classifyNoChildReason(err) !== "job-table-full") throw err;
+    throw noChildStartedFailure(input.role, err, 0);
+  }
 }
 
 /**
