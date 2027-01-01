@@ -139,6 +139,7 @@ const jobsOf = (n: number, failAt = -1): Record<string, unknown>[] =>
       has_conflicts: true,
       diff_refs: { head_sha: head, base_sha: base },
     }),
+    pipelineSha: FOREIGN_SHA,
   });
   assert(
     r.outcome?.kind === "red" &&
@@ -153,6 +154,10 @@ const jobsOf = (n: number, failAt = -1): Record<string, unknown>[] =>
     "(conflict) the empty MR pipeline does not hide the base conflict",
   );
   assert(r.tierRuns === 0, "(conflict) no tier runs over a conflicting MR");
+  assert(
+    r.jobsReads === 0 && !r.cmds.some((c) => c.includes("/pipelines/")),
+    "(conflict) a stale pipeline is not read or attributed before the conflict verdict",
+  );
 }
 
 // ── (g3) no forge adapter -> infra throw, and no gh command ──────────────
