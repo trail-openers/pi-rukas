@@ -224,6 +224,17 @@ for (const [name, c, cause, route = "handback"] of quality) {
     r.listed[0]?.includes("HIGH unproven") === true,
     `(L2b) an unproven HIGH: the PR lists it (${r.listed.join()})`,
   );
+  assert(
+    r.listed[0]?.includes("not an established fault") === true &&
+      r.listed[0]?.includes("a is 2") === true,
+    `(L2b) an unproven HIGH: the PR says it is not proven and keeps the whole claim (${r.listed.join()})`,
+  );
+  const review = r.steps.find((s) => s.state === "review")?.outcome;
+  assert(
+    review?.directUnproven?.[0]?.claim === "a is 2" &&
+      review?.directUnproven?.[0]?.why.includes("passed"),
+    `(L2b) an unproven HIGH: the review keeps the durable disclosure row (${JSON.stringify(review?.directUnproven)})`,
+  );
   assert(r.routed === "ci", `(L2b) an unproven HIGH: review routes to ci (${String(r.routed)})`);
   assert(
     mergedCertified(r),

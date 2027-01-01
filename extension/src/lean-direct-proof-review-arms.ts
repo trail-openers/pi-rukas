@@ -21,6 +21,7 @@ import { type ProofNormalised, normalisedNote } from "./lean-direct-proof-review
 import type { PathNote } from "./lean-direct-proof-review-repath.ts";
 import { readChecks, trackedAt } from "./lean-direct-proof-review-tree.ts";
 import { type Judged, disclosure, proofCounts, telemetry } from "./lean-direct-proof-telemetry.ts";
+import { unprovenOutcomeField } from "./lean-direct-unproven.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
 import { DISPATCHES_MAX_ROWS } from "./lean/state-dispatches.ts";
 import type { Outcome } from "./lean/state.ts";
@@ -81,8 +82,8 @@ export interface ProofReviewArms {
   cost: () => Partial<Outcome>;
   /** The numeric clause every arm's reason carries (`findings=… proven=… selfReview=true`). */
   numbers: () => string;
-  /** The same counts as typed fields beside the reason. */
-  counts: () => Partial<Outcome>;
+  /** The numeric counts and durable unproven rows beside the reason. */
+  counts: (fallbackWhy?: string) => Partial<Outcome>;
 }
 
 export function proofReviewArms(
@@ -127,11 +128,15 @@ export function proofReviewArms(
       // read the numbers off a green outcome cannot see them.
       ...proofCounts(state.judged, state.total),
       ...cost(),
+      ...unprovenOutcomeField(state, why),
     }),
     tail,
     cost,
     numbers: () => telemetry(state.judged, state.total),
-    counts: () => proofCounts(state.judged, state.total),
+    counts: (fallbackWhy) => ({
+      ...proofCounts(state.judged, state.total),
+      ...unprovenOutcomeField(state, fallbackWhy),
+    }),
   };
 
   function cost(): Partial<Outcome> {

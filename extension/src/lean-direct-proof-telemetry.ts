@@ -18,6 +18,7 @@
 import { neutraliseEvidence } from "./comment-evidence.ts";
 import { inert } from "./lean-derive-inert.ts";
 import type { ProofFinding, ProofVerdict } from "./lean-direct-proof-review-checks.ts";
+import { unprovenRow } from "./lean-direct-unproven.ts";
 
 /** How much of the findings' disclosure one reason line carries. */
 const DISCLOSURE_MAX = 1500;
@@ -63,8 +64,21 @@ function findingRow({ finding: f, verdict: v }: Judged): string {
  *  on a public page, so each is made {@link inert}: secrets, markup, markers and mentions. */
 export function findingsComment(judged: readonly Judged[]): string {
   if (judged.length === 0) return "";
-  const rows = judged.map((j) => `- ${inert(findingRow(j))}`);
-  return ["The review found these. None of them holds the change.", "", ...rows].join("\n");
+  const rows = judged.map((j) => {
+    const row = j.verdict.proven
+      ? findingRow(j)
+      : unprovenRow({
+          severity: j.finding.severity,
+          claim: j.finding.claim,
+          check: j.finding.check,
+          why: j.verdict.why,
+        });
+    return `- ${inert(row)}`;
+  });
+  const heading = judged.some((j) => !j.verdict.proven)
+    ? "The review found these. Unproven findings are NOT PROVEN, not established faults. None of them holds the change."
+    : "The review found these. None of them holds the change.";
+  return [heading, "", ...rows].join("\n");
 }
 
 /** The per-finding disclosure under the counts, clipped per row so one long claim cannot

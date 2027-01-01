@@ -14,6 +14,7 @@
 import { bringsSetup } from "../lean-caller-verify-args.ts";
 import { withCallerCommands } from "../lean-caller-verify-run.ts";
 import { certifiedReview } from "../lean-direct-certificate-read.ts";
+import { withUnprovenDisclosure } from "../lean-direct-unproven-log.ts";
 import { directHandlerEntry } from "../lean-direct-wiring.ts";
 import { withoutRule } from "../lean-public-words.ts";
 import { bindRefusal } from "../lean-refusal.ts";
@@ -33,7 +34,7 @@ import { baseSummary } from "./seed-base.ts";
 import type { LeanSeed } from "./seed.ts";
 import { leanSeed } from "./seed.ts";
 import { traceDerive } from "./spec-derive.ts";
-import type { Outcome } from "./state.ts";
+import { type Outcome, newestDecided } from "./state.ts";
 import type { DispatchUsageRow } from "./step-budget.ts";
 
 // Re-exported so the seed and the `ready` judgement stay reachable from the entry: consumers
@@ -178,7 +179,14 @@ export function phase1Handlers(
  * the helper alone could not see a printer that dropped the pair.
  */
 export function summarize(result: RunLeanResult, issue: number): string {
-  const reason = result.run.result?.reason ?? "no result recorded";
+  const withheld = newestDecided(result.run.steps, "handback")?.outcome?.withheld;
+  const reason =
+    withheld === undefined
+      ? withUnprovenDisclosure(
+          result.run.result?.reason ?? "no result recorded",
+          result.run.steps,
+        )
+      : withheld;
   // #2929 — an adoption is named in the line a host reads: the run took over existing bytes
   // instead of building them, and the host's one sentence has to say so (the record's `adopt` is
   // the fact; the summary never guesses from the step log).

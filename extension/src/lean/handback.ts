@@ -11,6 +11,7 @@ import { execp } from "../exec.ts";
  */
 import { readyFromLog, readyLines } from "../lean-direct-attempts-ready.ts";
 import { directReviewCause } from "../lean-direct-review-switch.ts";
+import { unprovenDisclosureFromLog } from "../lean-direct-unproven-log.ts";
 import {
   directFellCause,
   directFellReason,
@@ -115,8 +116,10 @@ export function handbackBody(
     branch: string;
     pr: RecordedPr;
     heads?: Heads;
+    steps?: readonly Step[];
   },
 ): string {
+  const unproven = unprovenDisclosureFromLog(opts.steps ?? []);
   return [
     `work-lean: issue #${issue} is handed back — this is still needed:`,
     "",
@@ -125,6 +128,7 @@ export function handbackBody(
     ...(headLines(opts.heads) ?? []),
     ...branchLine(opts.branch),
     recordedPrLine(opts.pr),
+    ...(unproven === "" ? [] : ["", unproven]),
   ].join("\n");
 }
 
@@ -214,6 +218,7 @@ export async function handbackOutcome(
       needed: neededFromLog(ctx.steps, onOrigin),
       branch: ctx.run.branch,
       pr: await recorded,
+      steps: ctx.steps,
       ...(render ? { heads: facts } : {}),
     });
     // First, so no clip of the report cuts it.

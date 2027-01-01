@@ -6,6 +6,7 @@
  */
 import { directLandEarned, directLandRefusal, landableHead } from "../lean-direct-land.ts";
 import { isAdoptedRun, isDirectOnlyRun } from "../lean-direct-review-switch.ts";
+import { withUnprovenDisclosure } from "../lean-direct-unproven-log.ts";
 import { refusedByReady } from "../lean-handback-cause.ts";
 import { ticketReviewDisclosure } from "../lean-ticket-review.ts";
 import { UNPREPARED_LAND, isUnprepared } from "../lean-unprepared.ts";
@@ -29,7 +30,7 @@ function lastFailedRules(steps: readonly { outcome?: Outcome }[]): unknown[] | u
 }
 
 /** Why a run ended where it did — for the result record and the summary line. */
-export function reasonFor(
+function reasonForBase(
   state: LeanState,
   outcome: Outcome | undefined,
   steps: readonly Step[] = [],
@@ -68,6 +69,15 @@ export function reasonFor(
   }
   if (outcome && typeof outcome.message === "string") return outcome.message;
   return `ended at ${state}`;
+}
+
+/** The terminal reason plus the review's complete, explicitly unproven disclosure. */
+export function reasonFor(
+  state: LeanState,
+  outcome: Outcome | undefined,
+  steps: readonly Step[] = [],
+): string {
+  return withUnprovenDisclosure(reasonForBase(state, outcome, steps), steps);
 }
 
 /**

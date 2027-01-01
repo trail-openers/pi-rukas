@@ -8,8 +8,9 @@
  */
 import { readdir } from "node:fs/promises";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import { unprovenDisclosureFromLog } from "./lean-direct-unproven-log.ts";
 import { leanStateFile, loadRun } from "./lean/state-store.ts";
-import { type LeanRun, isTerminal } from "./lean/state.ts";
+import { type LeanRun, isTerminal, newestDecided } from "./lean/state.ts";
 import { resolveRepoRoot } from "./repo-root.ts";
 import { trace } from "./trace.ts";
 import { isIssueNumberArg, resolveJobId } from "./work-status-jobid.ts";
@@ -47,8 +48,17 @@ export function renderLeanStatus(run: LeanRun, repoRoot: string): string {
   const badge = isTerminal(run.state) ? run.state.toUpperCase() : run.state;
   lines.push(`/work #${run.issue} — ${badge}`);
   if (run.branch) lines.push(`  branch: ${run.branch}`);
-  const reason = resultReason(run);
-  if (reason) lines.push(`  reason: ${reason.slice(0, 300)}`);
+  const storedDisclosure = unprovenDisclosureFromLog(run.steps);
+  const withheld = newestDecided(run.steps, "handback")?.outcome?.withheld;
+  const disclosure = withheld === undefined ? storedDisclosure : "";
+  const reason = withheld ?? resultReason(run);
+  const shownReason =
+    reason !== undefined && storedDisclosure !== "" && reason.endsWith(`\n${storedDisclosure}`)
+      ? reason.slice(0, -(storedDisclosure.length + 1))
+      : reason;
+  if (shownReason) lines.push(`  reason: ${shownReason.slice(0, 300)}`);
+  if (disclosure !== "")
+    lines.push(...disclosure.split("\n").map((line) => `  ${line}`));
   if (run.result?.code !== undefined) lines.push(`  exit code: ${run.result.code}`);
   lines.push(`  base: ${run.baseSha.slice(0, 12)}${run.baseRef ? ` (${run.baseRef})` : ""}`);
 

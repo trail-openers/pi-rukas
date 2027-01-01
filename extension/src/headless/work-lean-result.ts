@@ -45,6 +45,7 @@
  */
 
 import { redactClip } from "../decision-log.ts";
+import { unprovenDisclosureFromLog } from "../lean-direct-unproven-log.ts";
 import { NEEDS_DECISION, decisionQuestions } from "../lean-derive-reply.ts";
 import { eachText, publicWords } from "../lean-public-words.ts";
 import { specifyBranch } from "../lean/specify-tree.ts";
@@ -311,6 +312,11 @@ export type LeanIssueEntry = IssueResult &
   };
 
 export function leanIssueResult(raw: LeanRun, code: number, repoRoot?: string): LeanIssueEntry {
+  // Render the disclosure from the raw rows before the same public-path pass that the
+  // report receives. Passing it through leanHandoff avoids rendering already-normalised
+  // rows a second time, which can duplicate or alter the report's disclosure.
+  const disclosure = unprovenDisclosureFromLog(raw.steps);
+  const publicDisclosure = disclosure === "" ? "" : publicWords(disclosure, repoRoot);
   const run = eachText(raw, (text) => publicWords(text, repoRoot));
   const steps = run.steps;
   const prUrl = prUrlOf(steps);
@@ -360,7 +366,7 @@ export function leanIssueResult(raw: LeanRun, code: number, repoRoot?: string): 
   if (named !== undefined) result.failedStep = named;
   if (failure !== undefined) result.failure = failure;
   if (prUrl !== undefined) result.prUrl = prUrl;
-  const handoff = leanHandoff(run, cap);
+  const handoff = leanHandoff(run, cap, publicDisclosure);
   if (handoff !== undefined) result.handoff = handoff;
   // The gate events, attached whole or not at all. The projection builds the object
   // separately so the document either carries the key or does not: a field filled
