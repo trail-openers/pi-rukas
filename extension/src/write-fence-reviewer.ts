@@ -27,7 +27,9 @@
  * plus `PI_ENSEMBLE_CHILD_TMP`, which holds the scratch HOME
  * (`reviewer-scratch-home.ts`). One root variable, no new allocation, and
  * `PI_ENSEMBLE_REVIEWER_ISOLATION=0` narrows nothing: the cwd judged is the one the
- * child really runs in.
+ * child really runs in. Headless `ask` deliberately uses the fail-open marker for
+ * an explore child: its real checkout stays readable but is not a writable root,
+ * and its MCP calls are limited to read-only tools and the code index's reads.
  *
  * The consequence is the siblings' (R6): ONE tool call is refused, the child sees
  * the reason, and the refusal is recorded through `appendWriteFenceRefusal` — into
@@ -65,6 +67,29 @@ export const REVIEWER_UNRESOLVED_REASON =
 
 /** Re-exported so the position reader and the judge cannot name different verbs. */
 export { GUARDED_COMMANDS, POSITION_UNJUDGED_REASON } from "./write-fence-reviewer-positions.ts";
+
+/** Code-index tools that only read or query the index; indexing and deletion stay blocked. */
+const ASK_READ_ONLY_MCP_TOOLS = new Set([
+  "mcp__codebase_memory__search_code",
+  "mcp__codebase_memory__search_graph",
+  "mcp__codebase_memory__trace_path",
+  "mcp__codebase_memory__detect_changes",
+  "mcp__codebase_memory__get_code_snippet",
+  "mcp__codebase_memory__get_architecture",
+  "mcp__codebase_memory__query_graph",
+  "mcp__codebase_memory__get_file_outline",
+  "mcp__codebase_memory__check_index_coverage",
+  "mcp__codebase_memory__list_projects",
+  "mcp__codebase_memory__index_status",
+  "mcp__codebase_memory__compare_graphs",
+]);
+
+/** Whether an MCP tool is safe for an ask child, including tools without annotations. */
+function askReadOnlyMcpTool(pi: ExtensionAPI, toolName: string): boolean {
+  if (ASK_READ_ONLY_MCP_TOOLS.has(toolName)) return true;
+  const tool = pi.getAllTools().find((candidate) => candidate.name === toolName);
+  return tool?.annotations?.readOnlyHint === true;
+}
 
 /** The two roots this child may write into, as its env and cwd named them. */
 export interface ReviewerRoots {
@@ -184,8 +209,22 @@ export function registerReviewerWriteGuard(
   if (!isConfinedRole(role)) return;
   const roots = deps.roots ?? reviewerRootsFrom(env, deps.cwd ?? process.cwd());
   const log = { scratch: env.PI_ENSEMBLE_WRITE_SCRATCH, repo: env.PI_ENSEMBLE_WRITE_REPO };
+  const askReadOnly = role === "explore" && env[UNISOLATED_CHILD_ENV] === "1";
   pi.on("tool_call", async (event) => {
-    if (event.toolName !== "bash") return;
+    if (event.toolName !== "bash") {
+      if (
+        askReadOnly &&
+        event.toolName.startsWith("mcp__") &&
+        !askReadOnlyMcpTool(pi, event.toolName)
+      ) {
+        return {
+          block: true,
+          reason:
+            "Refused: ask is read-only. Only MCP tools annotated read-only, or the code index's read tools, may run.",
+        };
+      }
+      return;
+    }
     const command = (event.input as { command?: unknown } | undefined | null)?.command;
     if (typeof command !== "string") return;
     let hit: ReviewerHit | undefined;

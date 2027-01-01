@@ -70,9 +70,10 @@ import { CHILD_TMP_ENV } from "./write-fence-deletion.ts";
  * is named as its deletion root and, last, as its temp root (#2241). A
  * read-only role's child also gets `PI_ENSEMBLE_ROLE` stamped here (#2352 R11)
  * and, when the guard that makes it meaningful is on, a scratch `HOME`/XDG set
- * derived from that same dir (#2352 R12). `failOpen` is the spec's mark that the
- * reviewer-isolation choke point left this child in the reviewed tree, and it
- * becomes the env name that rule reads (#2352 C2).
+ * derived from that same dir (#2352 R12). `failOpen` is the spec's mark that an
+ * intentionally unisolated child must not treat its cwd as writable: a reviewer
+ * isolation fail-open or a headless `ask` turn. It becomes the env name that rule
+ * reads (#2352 C2).
  */
 export function buildChildEnv(
   role: string,

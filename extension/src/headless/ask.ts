@@ -5,7 +5,7 @@
  *   ask --resume <session> --answer <file> [--json]
  *
  * The child is an explore specialist: write, edit and multiedit are excluded
- * by the normal spawn path, while MCP and forge-read remain available. The
+ * by the normal spawn path, while read-only MCP tools and forge-read remain available. The
  * session record and the Pi transcript stay below PI_ENSEMBLE_PLAN_SESSION_DIR
  * (or plan's git-common-dir default), never in the checkout.
  */
@@ -204,6 +204,8 @@ async function runAsk(args: AskArgs, ctx: VerbContext, child: AskChild): Promise
         prompt: promptFor(session, question, context, ctx.repoRoot, args.kind === "resume"),
         cwd: ctx.repoRoot,
         runId: id,
+        // Ask keeps the real checkout as its cwd, but it is not a writable root.
+        failOpen: true,
       },
       {
         runId: id,

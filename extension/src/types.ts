@@ -57,8 +57,9 @@ export interface DispatchSpec {
    * when it could NOT relocate this child, so the child is about to run in the
    * reviewed tree instead of a throwaway one. `buildChildEnv` turns it into
    * `PI_ENSEMBLE_REVIEWER_UNISOLATED` (the name the reviewer write guard reads to
-   * drop that cwd from its roots). Internal: the dispatch tools never set it, and
-   * `undefined` (absent) means the child was isolated or isolation never applied.
+   * drop that cwd from its roots). Internal: the dispatch tools never set it;
+   * headless `ask` sets it for the same narrowing while keeping its real checkout
+   * as cwd. `undefined` (absent) means the child was isolated or isolation never applied.
    */
   failOpen?: boolean;
 }

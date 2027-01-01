@@ -13,7 +13,14 @@ import { buildCapabilities } from "../src/headless/capabilities.ts";
 import { ASK_FLAGS, citedPaths, runAskVerb } from "../src/headless/ask.ts";
 import type { VerbContext } from "../src/headless/verb.ts";
 import { excludeToolListFor } from "../src/role-tools.ts";
+import { UNISOLATED_CHILD_ENV } from "../src/reviewer-tree.ts";
 import { buildChildArgs } from "../src/spawn.ts";
+import { buildChildEnv } from "../src/spawn-child-env.ts";
+import {
+  firstReviewerWriteOutside,
+  registerReviewerWriteGuard,
+  reviewerRootsFrom,
+} from "../src/write-fence-reviewer.ts";
 import type { SpawnOptions } from "../src/pi-event-shapes.ts";
 import type { DispatchResult, DispatchSpec } from "../src/types.ts";
 import { makeAssert, runVerb } from "./headless-verb-harness.ts";
@@ -97,6 +104,62 @@ assert(
   calls[0]?.spec.prompt.includes("Focus on the parser") &&
     calls[0]?.spec.prompt.includes("How does the example work?"),
   "first: question and context reach the child",
+);
+assert(calls[0]?.spec.failOpen === true, "first: ask marks its child as unisolated");
+const askChildTmp = path.join(sessions, "ask-child-tmp");
+await mkdir(askChildTmp);
+const askEnv = buildChildEnv(
+  "explore",
+  {
+    subagentGuardEnabled: false,
+    trustChild: false,
+    forge: { keepsLogin: false },
+    ready: Promise.resolve(),
+    stopForgeBroker: () => undefined,
+  } as never,
+  undefined,
+  askChildTmp,
+  calls[0]?.spec.failOpen,
+);
+assert(askEnv[UNISOLATED_CHILD_ENV] === "1", "first: the spawn env carries the narrowing marker");
+const askRoots = reviewerRootsFrom(askEnv, repo);
+assert(
+  firstReviewerWriteOutside("tee README.md", askRoots) !== undefined,
+  "first: a shell write into the checkout is refused",
+);
+assert(
+  firstReviewerWriteOutside(`tee ${path.join(askChildTmp, "ok.txt")}`, askRoots) === undefined,
+  "first: the child scratch remains writable",
+);
+type ToolHandler = (event: {
+  toolName: string;
+  input?: unknown;
+}) => Promise<{ block?: boolean; reason?: string } | undefined>;
+const mcpHooks: ToolHandler[] = [];
+registerReviewerWriteGuard(
+  {
+    on: (_event: string, handler: ToolHandler) => mcpHooks.push(handler),
+    getAllTools: () => [
+      { name: "mcp__files__read", annotations: { readOnlyHint: true } },
+      { name: "mcp__files__write", annotations: { readOnlyHint: false } },
+      { name: "mcp__codebase_memory__search_code" },
+    ],
+  } as never,
+  { env: { ...askEnv, PI_ENSEMBLE_ROLE: "explore" } as never, cwd: repo },
+);
+assert(mcpHooks.length === 1, "first: the ask child has the read-only tool guard");
+assert(
+  (await mcpHooks[0]?.({ toolName: "mcp__files__write", input: {} }))?.block === true,
+  "first: a write-capable MCP tool is refused",
+);
+assert(
+  (await mcpHooks[0]?.({ toolName: "mcp__files__read", input: {} })) === undefined,
+  "first: an annotated read-only MCP tool remains available",
+);
+assert(
+  (await mcpHooks[0]?.({ toolName: "mcp__codebase_memory__search_code", input: {} })) ===
+    undefined,
+  "first: the code-index read tools remain available without annotations",
 );
 const transcript = calls[0]?.opts.transcriptPath ?? "";
 assert(
