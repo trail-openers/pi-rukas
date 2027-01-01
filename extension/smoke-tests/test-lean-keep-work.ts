@@ -333,29 +333,39 @@ await withEnv(onGitEnv(), async () => {
 		moved.repository.dispose();
 	}
 
-	// The same move after a stash, which took the other saved file with it: both come out.
-	{
+	// The same move after a stash, which took the other saved file with it: both come out, whether the
+	// moved file was in the base or the first child had made it.
+	for (const inBase of [true, false]) {
 		const repository = originRepo({
 			withOrigin: false,
-			files: { "src/a.ts": "base\n", "src/b.ts": "base\n" },
+			files: {
+				"src/b.ts": "base\n",
+				...(inBase ? { "src/a.ts": "base\n" } : {}),
+			},
 		});
 		const root = repository.repoRoot;
 		const base = spawnGit(root, "rev-parse", "HEAD");
+		const issue = inBase ? 9126 : 9129;
 		try {
-			await openVisit(exec, root, 9126, base);
+			await openVisit(exec, root, issue, base);
 			put(root, "src/a.ts", "saved a\n");
 			put(root, "src/b.ts", "saved b\n");
-			await saveWork(exec, root, 9126, base);
+			await saveWork(exec, root, issue, base);
 			spawnGit(root, "stash", "-u");
-			rmSync(path.join(root, "src/a.ts"));
+			rmSync(path.join(root, "src/a.ts"), { force: true });
 			put(root, "src/a2.ts", "saved a\n");
+			put(root, "src/stray.xml", "<report/>\n");
+			const back =
+				(await lostWork(exec, root, issue, base)) &&
+				(await restoreWork(exec, root, issue, base, `lean/m-${issue}`, true));
+			const files = spawnGit(root, "ls-files", "src").split("\n");
 			assert(
-				(await lostWork(exec, root, 9126, base)) &&
-					(await restoreWork(exec, root, 9126, base, "lean/moved", true)) &&
-					spawnGit(root, "show", ":src/a2.ts") === "saved a" &&
-					spawnGit(root, "show", ":src/b.ts") === "saved b" &&
-					spawnGit(root, "ls-files", "src/a.ts") === "",
-				"a file moved after a stash is kept beside the work the stash took",
+				back &&
+					files.includes("src/a2.ts") &&
+					!files.includes("src/stray.xml") &&
+					files.includes("src/a.ts") === !inBase &&
+					spawnGit(root, "show", ":src/b.ts") === "saved b",
+				`a file moved after a stash is kept beside the work the stash took, a stray is not (${files.join(" ")})`,
 			);
 		} finally {
 			repository.dispose();

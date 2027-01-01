@@ -86,9 +86,9 @@ async function stashRefs(
 }
 
 /**
- * Start with the saved tree and overlay finisher edits to those same paths. Current files outside the
- * saved set are stray output, not evidence that the saved work survived. Stash entries are applied oldest
- * first so an earlier finisher edit is not lost when a later stash does not mention the same path.
+ * Start with the saved tree and overlay finisher edits to those same paths, and the files it moved them to.
+ * Other current files are stray output, not evidence that the saved work survived. Stash entries are applied
+ * oldest first so an earlier finisher edit is not lost when a later stash does not mention the same path.
  */
 async function overlayCurrent(
   exec: ExecFn,
@@ -154,11 +154,14 @@ async function overlayCurrent(
     }
   }
 
-  // A saved file the finisher deleted may be one it moved, so the new files beside it are kept too.
-  const deleted = await Promise.all(
-    saved.map(async (p) => now.has(p) && (await entry(currentTree, p)) === ""),
+  // A file that git reads as a saved one renamed or copied is saved work the finisher moved.
+  const moves = fields(
+    await run(["diff", "-C", "--diff-filter=RC", "--name-status", "-z", ref, currentTree]),
   );
-  if (deleted.includes(true)) for (const p of now) desired.set(p, currentTree);
+  for (let i = 0; i + 2 < moves.length; i += 3) {
+    const [, from = "", to = ""] = moves.slice(i, i + 3);
+    if (saved.includes(from)) desired.set(to, currentTree);
+  }
 
   const overlays: { path: string; tree: string }[] = [];
   for (const [path, tree] of desired) {
@@ -199,6 +202,7 @@ async function markStash(exec: ExecFn, wt: string, issue: number, base: string):
 
 /** Stage everything on the tree and save it on the ref, as a child of `base`. Throws when it could not. */
 export async function saveWork(exec: ExecFn, wt: string, issue: number, base: string) {
+  await markStash(exec, wt, issue, base);
   const staged = await read(exec, wt, ["add", "-A", "--"]);
   const tree = staged === undefined ? undefined : await read(exec, wt, ["write-tree"]);
   const sha =
@@ -209,7 +213,6 @@ export async function saveWork(exec: ExecFn, wt: string, issue: number, base: st
     throw new SpecifyResetError(
       `could not save the unfinished work in ${wt}: \`git add -A\` there says why; repair it, or remove that worktree to start again without it`,
     );
-  await markStash(exec, wt, issue, base);
 }
 
 /**
@@ -222,7 +225,8 @@ export async function lostWork(exec: ExecFn, wt: string, issue: number, base: st
   const saved = await savedPaths(exec, wt, base, refOf(issue));
   const now = new Set(await changedSet(exec, wt, base));
   const missing = saved.filter((p) => !now.has(p)).length;
-  if (missing === 0 || missing === saved.length) return missing > 0;
+  if (missing === 0) return false;
+  if (missing === saved.length) return true;
   return (await stashRefs(exec, wt, base, refOf(issue))).length > 0;
 }
 
@@ -241,11 +245,12 @@ export async function saveInterrupted(exec: ExecFn, wt: string, issue: number, b
   const sha = await run(["commit-tree", tree, "-p", base, "-m", "lean: unfinished work"]);
   if (sha === "") throw new SpecifyResetError(`could not save the unfinished work in ${wt}`);
   await run(["update-ref", ref, sha]);
+  // After the ref: a run that dies in between lays the same stashes over the merged work again.
   await markStash(exec, wt, issue, base);
 }
 
 /** Put the saved work back on `branch` at `base`, staged. False when there is none on that base.
- * When `preserveCurrent` is true, current and stashed edits to saved paths are kept; unrelated stray files are not.
+ * When `preserveCurrent` is true, current and stashed edits to saved paths are kept, as are the files they were moved to; stray files are not.
  */
 export async function restoreWork(
   exec: ExecFn,
