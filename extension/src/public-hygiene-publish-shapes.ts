@@ -47,11 +47,13 @@
  */
 
 import { publishCommandLines } from "./public-hygiene-command.ts";
+import { withRefusalContext } from "./public-hygiene-refusals.ts";
 import { gitVerbAt, isGitProgramWord } from "./public-hygiene-target.ts";
+import type { RefusalContext } from "./public-hygiene-visibility.ts";
 
 /** `gh pr|issue|release create|comment|edit|review` — the nouns and verbs that publish text. */
 export const GH_PUBLISH_TEXT_SHAPE =
-  /\bgh\s+(?:-R\s+\S+\s+)?(?:pr|issue|release)\s+(?:create|comment|edit|review)\b/;
+  /\bgh\s+(?:(?:-R|--repo)(?:=|\s+)\S+\s+)?(?:pr|issue|release)\s+(?:create|comment|edit|review)\b/;
 
 /** A `gh api` field flag: the form that puts a value on the command line. */
 export const GH_API_FIELD_SHAPE = /(?:^|\s)(?:-f|-F|--field|--raw-field|--input)(?:=|\s)/;
@@ -186,14 +188,18 @@ export function looksLikePublish(raw: string): boolean {
  * operator can change, since the guard cannot name the command it could not
  * read without quoting the text it is refusing to publish.
  */
-export function unseenPublishReason(): string {
-  return [
-    "Refused: this command looks like a publish, but the public hygiene guard could not see the",
-    "publish in it — no title, body, comment, field or commit message was reachable to check.",
-    "An unchecked publish is not a clean one, so this is a refusal rather than a pass.",
-    "Run `gh` or `git` directly (without a wrapper or an interpreter such as `sudo`, `env`,",
-    "`timeout`, `xargs`, `watch` or `python3 -c`), and pass the text with --body-file (for",
-    "`gh api`, -F field=@file). If this publish is genuinely fine, an operator can set",
-    "PI_ENSEMBLE_PUBLIC_HYGIENE=0.",
-  ].join("\n");
+export function unseenPublishReason(context?: RefusalContext): string {
+  return withRefusalContext(
+    [
+      "Refused: this command looks like a publish, but the public hygiene guard could not see the",
+      "publish in it — no title, body, comment, field or commit message was reachable to check.",
+      "An unchecked publish is not a clean one, so this is a refusal rather than a pass.",
+      "Run `gh` or `git` directly (without a wrapper or an interpreter such as `sudo`, `env`,",
+      "`timeout`, `xargs`, `watch` or `python3 -c`), and pass the text with --body-file (for",
+      "`gh api`, -F field=@file). If this publish is genuinely fine, an operator can set",
+      "PI_ENSEMBLE_PUBLIC_HYGIENE=0.",
+    ].join("\n"),
+    context,
+    "publish",
+  );
 }

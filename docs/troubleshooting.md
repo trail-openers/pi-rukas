@@ -1114,6 +1114,17 @@ Refused: this publish would put private text in a public repository.
 A private-denylist entry matched the body (denylist line 4).
 ```
 
+That first sentence is used only after a GitHub lookup confirmed the target is public. When the
+visibility could not be checked (for example, a self-hosted GitLab host), the refusal instead says
+so and names the resolved target, host, publish surface and match category:
+
+```
+Refused: this publish was held because the private denylist matched; the target repository's visibility could not be checked.
+Target: group/project on gitlab.example.test; visibility could not be checked.
+Publish surface: body.
+Match category: private denylist.
+```
+
 or, for a push, `the ADDED diff lines of commit 1a2b3c4d (path/to/file.rs) …`. The command
 never ran — a `tool_call` hook refuses it before anything is published.
 
@@ -1220,9 +1231,11 @@ repository for the life of the process**, so a thirty-publish fan-out costs one 
 positive `true` skips. `false` checks. Anything else — no remote, an unparseable URL, a non-GitHub
 host (a GitLab or self-hosted project's visibility is not something `gh` can speak to), no `gh` on
 PATH, a network failure, an unknown repository, a lookup that never answered — **checks**, because
-for this guard "could not tell" has always meant "not clean". If a private repository is being
-refused, that is what the answer was: the lookup could not be made, and `gh api repos/OWNER/REPO
---jq .private` run by hand is how you see why.
+for this guard "could not tell" has always meant "not clean". In that case the refusal says
+**visibility could not be checked**, names the forge host and resolved target, and never calls the
+repository public. If a repository is being refused without a confirmed-public
+answer, its visibility could not be checked; `gh api repos/OWNER/REPO --jq .private`
+run by hand is how you see why.
 
 **A surface the guard cannot read is refused, never assumed clean.** An unreadable denylist, a
 `--body-file` outside the working-directory tree, the OS temp dir and the repository, a body file

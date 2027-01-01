@@ -23,7 +23,7 @@
 
 import { PublicHygieneError } from "./public-hygiene-config.ts";
 import { driverPublicTextCheck, driverPublishCheck } from "./public-hygiene-driver.ts";
-import type { VisibilityFn } from "./public-hygiene-visibility.ts";
+import type { RepoTarget, VisibilityFn } from "./public-hygiene-visibility.ts";
 import { trace } from "./trace.ts";
 import type { ExecFn } from "./worktree.ts";
 
@@ -128,7 +128,8 @@ export async function forgePublishCheck(
     cwd: string;
     exec: ExecFn;
     visibility?: VisibilityFn;
-    target?: { owner: string; repo: string; host?: string };
+    remoteUrl?: (name: string, dir: string) => Promise<string>;
+    target?: RepoTarget;
     timeoutMs?: number;
     /** The repository root whose paths collapse to `<repo>`; defaults to `cwd`. */
     repoRoot?: string;
@@ -138,10 +139,21 @@ export async function forgePublishCheck(
     realpath?: (dir: string) => string;
   },
 ): Promise<{ text: string; rewritten: boolean }> {
+  const target: RepoTarget | undefined =
+    opts.target === undefined
+      ? undefined
+      : {
+          ...opts.target,
+          resolvedFrom: opts.target.resolvedFrom ?? "forge",
+          ...(opts.target.host === undefined || opts.target.hostSource !== undefined
+            ? {}
+            : { hostSource: "forge" as const }),
+        };
   const checked = await driverPublicTextCheck(label, text, command, opts.cwd, {
     exec: opts.exec,
     visibility: opts.visibility,
-    target: opts.target,
+    remoteUrl: opts.remoteUrl,
+    target,
     timeoutMs: opts.timeoutMs,
     repoRoot: opts.repoRoot,
     homeDir: opts.homeDir,

@@ -108,6 +108,11 @@ import { boundedScan, boundedTarget } from "./public-hygiene-bounds.ts";
 import { hygieneGuardDisabled } from "./public-hygiene-config.ts";
 import { pushGitCwd } from "./public-hygiene-cwd.ts";
 import { firstHit } from "./public-hygiene-hit.ts";
+import {
+  contextForTarget,
+  inspectionSurface,
+  visibilityLookupFor,
+} from "./public-hygiene-inspect-context.ts";
 import { looksLikePublish, unseenPublishReason } from "./public-hygiene-publish-shapes.ts";
 import { scanPushRange } from "./public-hygiene-push.ts";
 import {
@@ -128,8 +133,7 @@ import type { Verdict } from "./public-hygiene-verdict.ts";
 import { traceVerdict } from "./public-hygiene-verdict.ts";
 import {
   type VisibilityFn,
-  ghVisibility,
-  isPrivateTarget,
+  assessTargetVisibility,
   targetSlug,
 } from "./public-hygiene-visibility.ts";
 import { trace } from "./trace.ts";
@@ -260,21 +264,6 @@ export function registerPublicHygieneGuard(pi: ExtensionAPI, opts: PublicHygiene
 }
 
 /**
- * The visibility question's own executor, resolved at registration.
- *
- * `undefined` means "do not ask": the guard then makes no visibility call and
- * checks every repository, which is the same outcome as a failed lookup and the
- * only honest answer for a process that never wired an executor. Splitting this
- * from `execFn` is what keeps an offline fixture's scripted git — one that
- * answers every command it is handed — from being asked `gh api` and replying
- * `true` for every repository.
- */
-function visibilityLookupFor(exec: ExecFn | undefined): VisibilityFn | undefined {
-  if (exec === undefined) return undefined;
-  return (target) => ghVisibility(target, exec, process.cwd());
-}
-
-/**
  * The tool call's own working directory, falling back to this process's.
  *
  * A `--body-file` is relative to the directory the command runs in, which for
@@ -343,30 +332,18 @@ export async function inspectCommand(
   opts: InspectOpts = {},
 ): Promise<Decision | undefined> {
   const deny = readDenylist();
-  // A configured denylist nobody could read is not a denylist: refuse rather
-  // than fall back to the generic set and report the guard as working.
-  if (deny.state === "unreadable") {
+  const scan = scanPublishSurfaces(command, cwd);
+  const push = commandPushes(command);
+  const unseen = !scan.publishes && !push && looksLikePublish(command);
+  // Preserve the unreadable-denylist refusal for an ordinary command, but
+  // resolve a publish target first when this refusal needs to name that target.
+  if (deny.state === "unreadable" && !scan.publishes && !push && !unseen) {
     return {
       reason: denylistUnreadableRefusal(deny.reason),
       verdict: { kind: "unreadable", location: "denylist", length: 0 },
     };
   }
-  const scan = scanPublishSurfaces(command, cwd);
-  const push = commandPushes(command);
-  // THE BACKSTOP. A command whose words name a publish is scanned; a command
-  // that only LOOKS like one in its raw text — a wrapper or interpreter the
-  // strip rule does not produce a command from (`python3 -c "gh pr comment
-  // …"`) — records no surface, and "the scan saw nothing" is not "the publish
-  // is clean". One refusal, naming that the guard could not see the publish.
-  // It is asked of the RAW text on purpose: that is the only view a scan that
-  // saw nothing can be contradicted by.
-  if (!scan.publishes && !push && looksLikePublish(command)) {
-    return {
-      reason: unseenPublishReason(),
-      verdict: { kind: "unreadable", location: "publish", length: 0 },
-    };
-  }
-  if (!scan.publishes && !push) return undefined;
+  if (!scan.publishes && !push && !unseen) return undefined;
 
   // Public repositories only. The guard exists to keep private text out of
   // PUBLIC repositories, so the first question is which repository this surface
@@ -401,16 +378,37 @@ export async function inspectCommand(
     // checked private repository rather than a leak.
     target = await boundedTarget(command, cwd, exec, viaRemote, opts.pushVerb);
   }
+  let refusalContext = { ...contextForTarget(target, deny), surface: scan.publishSurface };
   if (target !== undefined && isRepoTarget(target)) {
-    const privateRepo = await isPrivateTarget(target, {
+    const answer = await assessTargetVisibility(target, {
       lookup: opts.visibility,
-    }).catch(() => false);
-    if (privateRepo) {
+    }).catch(() => ({ private: false, state: "could-not-check" as const }));
+    refusalContext = { visibility: answer.state, target, deny, surface: scan.publishSurface };
+    // Unreadable-input refusals predate the visibility gate and still refuse a
+    // private target; keep that verdict while giving every arm the same state.
+    if (answer.private && deny.state !== "unreadable" && !unseen) {
       trace(
         `public-hygiene: ${targetSlug(target)} is a private repository — publish checks skipped`,
       );
       return undefined;
     }
+  }
+  const refusalSurface = inspectionSurface(scan, push);
+  // A configured denylist nobody could read is not a denylist: refuse rather
+  // than fall back to the generic set and report the guard as working.
+  if (deny.state === "unreadable") {
+    return {
+      reason: denylistUnreadableRefusal(deny.reason, refusalContext, refusalSurface),
+      verdict: { kind: "unreadable", location: "denylist", length: 0 },
+    };
+  }
+  // THE BACKSTOP: a raw publish shape the argv scan could not see is refused,
+  // after the target read so its wording can name the resolved target too.
+  if (unseen) {
+    return {
+      reason: unseenPublishReason(refusalContext),
+      verdict: { kind: "unreadable", location: "publish", length: 0 },
+    };
   }
 
   const texts = [...scan.texts];
@@ -476,13 +474,13 @@ export async function inspectCommand(
   if (problem) {
     return {
       // `PUSH_VERB` is caller data for the push remedy, so its dry run names a command.
-      reason: refusalFor(problem, undefined, undefined, PUSH_VERB) ?? "",
+      reason: refusalFor(problem, undefined, undefined, PUSH_VERB, refusalContext) ?? "",
       verdict: { kind: "unreadable", location: problem.location, length: 0 },
     };
   }
   const hit = firstHit(texts, deny);
   if (!hit) return undefined;
-  const reason = refusalFor(undefined, hit.denylistHit, hit.genericHit);
+  const reason = refusalFor(undefined, hit.denylistHit, hit.genericHit, "", refusalContext);
   if (reason === undefined) return undefined;
   return { reason, verdict: hit.verdict };
 }

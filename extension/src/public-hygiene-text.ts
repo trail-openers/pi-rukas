@@ -25,6 +25,19 @@
 import { type DenylistRead, publicTextProblem, readPublicDenylist } from "./public-denylist.ts";
 import { hygieneGuardDisabled } from "./public-hygiene-config.ts";
 import { denylistUnreadableRefusal, refusalFor } from "./public-hygiene-refusals.ts";
+import type { RefusalContext } from "./public-hygiene-visibility.ts";
+
+/** The interactive scanner's operand and forge surface for a driver label. */
+function refusalText(label: string): { location: string; surface?: string } {
+  if (label === "issue title") return { location: "title", surface: "issue" };
+  if (label === "pull request title") return { location: "title", surface: "pull request" };
+  if (label === "issue body") return { location: "body", surface: "issue" };
+  if (label === "pull request body") return { location: "body", surface: "pull request" };
+  if (label === "issue comment") return { location: "body", surface: "issue comment" };
+  if (label === "pull request comment")
+    return { location: "body", surface: "pull request comment" };
+  return { location: label };
+}
 
 /**
  * The pure text check the driver's own forge posts go through (#1788, PM
@@ -39,14 +52,40 @@ import { denylistUnreadableRefusal, refusalFor } from "./public-hygiene-refusals
 export function publicTextRefusal(
   label: string,
   text: string,
-  deny: DenylistRead = readPublicDenylist(),
+  denyOrContext: DenylistRead | RefusalContext = readPublicDenylist(),
+  context?: RefusalContext,
 ): string | undefined {
   if (hygieneGuardDisabled()) return undefined;
+  const contextForm = "visibility" in denyOrContext;
+  const contextArg = contextForm ? denyOrContext : context;
+  const deny =
+    "visibility" in denyOrContext ? (denyOrContext.deny ?? readPublicDenylist()) : denyOrContext;
+  const baseContext =
+    contextArg === undefined ? undefined : { ...contextArg, deny: contextArg.deny ?? deny };
+  const surface = refusalText(label);
+  const refusalContext =
+    baseContext?.visibility === "could-not-check"
+      ? { ...baseContext, surface: baseContext.surface ?? surface.surface }
+      : baseContext;
+  const renderedLabel = refusalContext?.visibility === "could-not-check" ? surface.location : label;
   const hit = publicTextProblem(text, deny, true);
   if (!hit) return undefined;
-  if (hit.kind === "unreadable") return denylistUnreadableRefusal(hit.reason);
+  if (hit.kind === "unreadable")
+    return denylistUnreadableRefusal(hit.reason, refusalContext, renderedLabel);
   if (hit.kind === "denylist") {
-    return refusalFor(undefined, { location: label, line: hit.line }, undefined);
+    return refusalFor(
+      undefined,
+      { location: renderedLabel, line: hit.line },
+      undefined,
+      "",
+      refusalContext,
+    );
   }
-  return refusalFor(undefined, undefined, { location: label, category: hit.category });
+  return refusalFor(
+    undefined,
+    undefined,
+    { location: renderedLabel, category: hit.category },
+    "",
+    refusalContext,
+  );
 }

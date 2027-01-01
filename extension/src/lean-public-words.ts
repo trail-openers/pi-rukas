@@ -17,7 +17,7 @@ export const WITHHELD = "a part of the report was withheld by the public-text ch
 /** The check's own refusal as another step quoted it (`public-hygiene-refusals.ts`): it names the rule and
  * the list. One that was clipped on the way has no end, so the rest of the text goes with it. */
 const REFUSAL =
-  /Refused: (?:this publish (?:would put private|could not be checked)|the private denylist could not)[\s\S]*?(?:can set PI_ENSEMBLE_PUBLIC_HYGIENE=0\.|$)/g;
+  /Refused: (?:this publish (?:would put private|could not be checked|was held because)|the private denylist could not|this command looks like a publish)[\s\S]*?(?:can set PI_ENSEMBLE_PUBLIC_HYGIENE=0\.|$)/g;
 
 export function withoutRule(text: string): string {
   return text.replace(REFUSAL, WITHHELD);

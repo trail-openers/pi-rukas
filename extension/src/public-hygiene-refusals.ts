@@ -23,13 +23,140 @@
  *   half ("the file is gone", "it is outside the tree", "git timed out").
  */
 
-import { publicDenylistPath } from "./public-denylist.ts";
+import {
+  type DenylistRead,
+  genericCategoryOf,
+  matchDenylist,
+  publicDenylistPath,
+  readPublicDenylist,
+} from "./public-denylist.ts";
 import type { GenericCategory } from "./public-denylist.ts";
 import { pushRemedy } from "./public-hygiene-push-source.ts";
 import type { ScanProblem } from "./public-hygiene-types.ts";
+import type { RefusalContext, RepoTarget } from "./public-hygiene-visibility.ts";
 
 /** The escape hatch, quoted verbatim in every refusal so it is discoverable. */
 export const HYGIENE_ESCAPE_HATCH = "PI_ENSEMBLE_PUBLIC_HYGIENE";
+
+const PUBLIC_REPOSITORY_HEADER =
+  "Refused: this publish would put private text in a public repository.";
+
+function unknownVisibility(context: RefusalContext | undefined): boolean {
+  return context?.visibility === "could-not-check" || context?.visibility === "private";
+}
+
+function sourceName(source: RepoTarget["resolvedFrom"]): string | undefined {
+  if (source === "repository-flag") return "repository flag";
+  if (source === "api-endpoint") return "API endpoint";
+  if (source === "clone-origin") return "the clone's origin";
+  if (source === "push-url") return "the push URL";
+  if (source === "forge") return "the forge target";
+  return source === "remote" ? "the named remote" : undefined;
+}
+
+/** Keep a denylist term out of the target metadata as well as the published text. */
+function safeTarget(target: RepoTarget, deny: DenylistRead): RepoTarget {
+  const privatePart = (value: string | undefined): string | undefined => {
+    if (value === undefined) return undefined;
+    if (deny.state === "ok" && matchDenylist(deny.entries, value) !== undefined) return "withheld";
+    return genericCategoryOf(value) === undefined ? value : "withheld";
+  };
+  return {
+    ...target,
+    owner: privatePart(target.owner) ?? "withheld",
+    repo: privatePart(target.repo) ?? "withheld",
+    ...(target.host === undefined ? {} : { host: privatePart(target.host) }),
+  };
+}
+
+/** Name the resolved target without hiding how an origin supplied its host. */
+function targetDescription(context: RefusalContext | undefined): string {
+  const target =
+    context?.target === undefined
+      ? undefined
+      : safeTarget(context.target, context.deny ?? readPublicDenylist());
+  if (target === undefined) return "unresolved repository (forge host could not be resolved)";
+  const slug = `${target.owner}/${target.repo}`;
+  const host = target.host || "unknown host";
+  const source = sourceName(target.resolvedFrom);
+  const hostSource =
+    target.hostSource === "clone-origin"
+      ? "host taken from the clone's origin"
+      : target.hostSource === "remote-url"
+        ? "host taken from the remote URL"
+        : target.hostSource === "endpoint"
+          ? "host named by the endpoint"
+          : target.hostSource === "push-url"
+            ? "host named by the push URL"
+            : target.hostSource === "forge"
+              ? "host supplied by the forge"
+              : undefined;
+  const detail = [source, hostSource].filter(Boolean).join("; ");
+  return `${slug} on ${host}${detail === "" ? "" : ` (${detail})`}`;
+}
+
+function surfaceName(context: RefusalContext | undefined, fallback: string): string {
+  const prefix = context?.surface;
+  if (prefix === undefined || fallback === prefix || fallback.startsWith(`${prefix} `))
+    return fallback;
+  // The scan retains `body` as the operand location for compatibility, while
+  // the context names the verb that makes it a comment.
+  if ((fallback === "body" || fallback === "body file") && /comment$/.test(prefix)) return prefix;
+  return `${prefix} ${fallback}`;
+}
+
+/** The target, surface and category lines shared by every refusal arm. */
+function contextLines(
+  context: RefusalContext | undefined,
+  surface: string,
+  category?: string,
+): string[] {
+  if (context?.visibility === "private") return [];
+  if (!unknownVisibility(context)) {
+    // A flag or endpoint can name a different slug from the clone's origin.
+    // Name it even when the lookup answered public; ordinary origin targets
+    // keep the historical refusal byte-for-byte.
+    if (
+      context?.target?.resolvedFrom === "repository-flag" ||
+      context?.target?.resolvedFrom === "api-endpoint"
+    ) {
+      return [`Target: ${targetDescription(context)}; visibility confirmed public.`];
+    }
+    return [];
+  }
+  return [
+    `Target: ${targetDescription(context)}; visibility could not be checked.`,
+    `Publish surface: ${surfaceName(context, surface)}.`,
+    ...(category === undefined ? [] : [`Match category: ${category}.`]),
+  ];
+}
+
+/** Add target-aware lines before the remedy, leaving the escape hatch last. */
+export function withRefusalContext(
+  refusal: string,
+  context: RefusalContext | undefined,
+  surface: string,
+  category?: string,
+): string {
+  const extra = contextLines(context, surface, category);
+  if (extra.length === 0) return refusal;
+  const lines = refusal.split("\n");
+  // Most remedies are one line. The unseen-publish remedy starts with `Run`
+  // and wraps before the escape hatch, so insert before that whole remedy rather
+  // than between its final words and PI_ENSEMBLE_PUBLIC_HYGIENE=0.
+  const remedy = lines.findIndex((line) => /^(?:Rewrite|Fix|Run `gh`)/.test(line));
+  const escapeAt = lines.findIndex((line) => line.includes(HYGIENE_ESCAPE_HATCH));
+  const at = remedy >= 0 ? remedy : escapeAt;
+  if (at < 0) return [...lines, ...extra].join("\n");
+  return [...lines.slice(0, at), ...extra, ...lines.slice(at)].join("\n");
+}
+
+function header(context: RefusalContext | undefined, kind: "denylist" | "generic"): string {
+  if (!unknownVisibility(context)) return PUBLIC_REPOSITORY_HEADER;
+  return kind === "denylist"
+    ? "Refused: this publish was held because the private denylist matched; the target repository's visibility could not be checked."
+    : "Refused: this publish was held because the built-in private-text check matched; the target repository's visibility could not be checked.";
+}
 
 /** A denylist entry matched in a piece of public text. */
 export interface DenylistHitLocation {
@@ -74,12 +201,23 @@ function remedy(line: number): string {
  * how the push refusal came to print `git --dry-run`, a dry run with no verb, which
  * is not a command anyone can run.
  */
-export function unreadableRefusal(what: string, reason: string, pushVerb = ""): string {
-  return [
-    "Refused: this publish could not be checked, and an unchecked publish is not a clean one.",
-    `The ${what} ${reason}.`,
-    `Fix why it could not be read and run the command again — ${remedyFor(what, pushVerb)}. If this publish is genuinely fine, an operator can set ${HYGIENE_ESCAPE_HATCH}=0.`,
-  ].join("\n");
+export function unreadableRefusal(
+  what: string,
+  reason: string,
+  pushVerb: string | RefusalContext = "",
+  context?: RefusalContext,
+): string {
+  const verb = typeof pushVerb === "string" ? pushVerb : "";
+  const refusalContext = typeof pushVerb === "string" ? context : pushVerb;
+  return withRefusalContext(
+    [
+      "Refused: this publish could not be checked, and an unchecked publish is not a clean one.",
+      `The ${what} ${reason}.`,
+      `Fix why it could not be read and run the command again — ${remedyFor(what, verb)}. If this publish is genuinely fine, an operator can set ${HYGIENE_ESCAPE_HATCH}=0.`,
+    ].join("\n"),
+    refusalContext,
+    what,
+  );
 }
 
 /**
@@ -108,37 +246,59 @@ function remedyFor(what: string, pushVerb: string): string {
 }
 
 /** A denylist entry matched in a piece of public text. */
-export function denylistRefusal(hit: DenylistHitLocation): string {
-  return [
-    "Refused: this publish would put private text in a public repository.",
-    `A private-denylist entry matched the ${hit.location} (denylist line ${hit.line}).`,
-    remedy(hit.line),
-  ].join("\n");
+export function denylistRefusal(hit: DenylistHitLocation, context?: RefusalContext): string {
+  return withRefusalContext(
+    [
+      header(context, "denylist"),
+      `A private-denylist entry matched the ${hit.location} (denylist line ${hit.line}).`,
+      remedy(hit.line),
+    ].join("\n"),
+    context,
+    hit.location,
+    "private denylist",
+  );
 }
 
 /** The generic set matched in a piece of public text (no file, no line). */
-export function genericRefusal(location: string, category: GenericCategory): string {
+export function genericRefusal(
+  location: string,
+  category: GenericCategory,
+  context?: RefusalContext,
+): string {
   const what =
     category === "private-ipv4"
       ? "a private network address (10/8, 172.16/12, 192.168/16 or 100.64/10)"
       : "a personal home directory path";
-  return [
-    "Refused: this publish would put private text in a public repository.",
-    `The ${location} contains ${what}. This check is built in — it applies whether or not a denylist file exists, so there is no line to look up.`,
-    `Rewrite the ${location} to name the thing instead of the address or the path (an example address from RFC 5737 such as 192.0.2.10, or a placeholder like /home/dev/). If this publish is genuinely fine, an operator can set ${HYGIENE_ESCAPE_HATCH}=0.`,
-  ].join("\n");
+  return withRefusalContext(
+    [
+      header(context, "generic"),
+      `The ${location} contains ${what}. This check is built in — it applies whether or not a denylist file exists, so there is no line to look up.`,
+      `Rewrite the ${location} to name the thing instead of the address or the path (an example address from RFC 5737 such as 192.0.2.10, or a placeholder like /home/dev/). If this publish is genuinely fine, an operator can set ${HYGIENE_ESCAPE_HATCH}=0.`,
+    ].join("\n"),
+    context,
+    location,
+    category,
+  );
 }
 
 /** A publish whose text this guard could not read. */
 
 /** The denylist file is configured but unreadable, so the private check cannot run. */
-export function denylistUnreadableRefusal(reason: string): string {
-  return [
-    "Refused: the private denylist could not be checked, and a publish without that check is " +
-      "not a checked one.",
-    `Reason: ${reason}.`,
-    `Fix the file (its path is ${publicDenylistPath()}), or remove it to fall back to the built-in generic set. If this publish is genuinely fine, an operator can set ${HYGIENE_ESCAPE_HATCH}=0.`,
-  ].join("\n");
+export function denylistUnreadableRefusal(
+  reason: string,
+  context?: RefusalContext,
+  surface = "publish",
+): string {
+  return withRefusalContext(
+    [
+      "Refused: the private denylist could not be checked, and a publish without that check is " +
+        "not a checked one.",
+      `Reason: ${reason}.`,
+      `Fix the file (its path is ${publicDenylistPath()}), or remove it to fall back to the built-in generic set. If this publish is genuinely fine, an operator can set ${HYGIENE_ESCAPE_HATCH}=0.`,
+    ].join("\n"),
+    context,
+    surface,
+  );
 }
 
 /**
@@ -150,14 +310,18 @@ export function refusalFor(
   problem: ScanProblem | undefined,
   hit: DenylistHitLocation | undefined,
   generic: { location: string; category: GenericCategory } | undefined,
-  pushVerb = "",
+  pushVerb: string | RefusalContext = "",
+  context?: RefusalContext,
 ): string | undefined {
+  const verb = typeof pushVerb === "string" ? pushVerb : "";
+  const refusalContext = typeof pushVerb === "string" ? context : pushVerb;
   // A problem that owns its refusal says so, and its own words are printed:
   // wrapping it would restore the subject it deliberately carries once and append
   // the remedy for a body file to a sentence about a git read.
-  if (problem?.selfRefusal === true) return problem.reason;
-  if (problem) return unreadableRefusal(problem.location, problem.reason, pushVerb);
-  if (hit) return denylistRefusal(hit);
-  if (generic) return genericRefusal(generic.location, generic.category);
+  if (problem?.selfRefusal === true)
+    return withRefusalContext(problem.reason, refusalContext, problem.location);
+  if (problem) return unreadableRefusal(problem.location, problem.reason, verb, refusalContext);
+  if (hit) return denylistRefusal(hit, refusalContext);
+  if (generic) return genericRefusal(generic.location, generic.category, refusalContext);
   return undefined;
 }

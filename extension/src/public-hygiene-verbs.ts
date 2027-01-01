@@ -77,6 +77,23 @@ export function ghPublishNoun(argv: string[]): string | undefined {
   return GH_PUBLISH_VERBS[noun]?.has(verb) ? noun : undefined;
 }
 
+/** The publish verb after gh's global options, including a repository flag. */
+function ghPublishVerb(argv: string[]): string | undefined {
+  let k = commandPrefixLength(argv) + 1;
+  while (k < argv.length && (argv[k] ?? "").startsWith("-")) {
+    k += ["-R", "--repo"].includes(argv[k] ?? "") ? 2 : 1;
+  }
+  return argv[k + 1];
+}
+
+/** The forge family and verb that an operator needs to identify the surface. */
+function ghPublishSurface(noun: string, verb: string | undefined): string | undefined {
+  if (noun === "pr") return verb === "comment" ? "pull request comment" : "pull request";
+  if (noun === "issue") return verb === "comment" ? "issue comment" : "issue";
+  if (noun === "release") return "release";
+  return undefined;
+}
+
 /**
  * Does `w` use a gh api field flag? Accepts the separate form (`-F`, `--field`),
  * the glued LONG form (`--field=body=x`, delimited by `=` so `--fieldx` is not a
@@ -136,6 +153,7 @@ export function scanGhPublish(argv: string[], cwd: string, scan: PublishScan): v
   const noun = ghPublishNoun(argv);
   if (noun === undefined) return;
   scan.publishes = true;
+  scan.publishSurface ??= ghPublishSurface(noun, ghPublishVerb(argv));
   scan.publishKind ??= noun === "release" ? "release notes" : "body";
   // `-n` means two things to `gh release`: the NOTES text for
   // `release create`, and the NOTES FILE for `release edit`. Which one it is
@@ -144,7 +162,7 @@ export function scanGhPublish(argv: string[], cwd: string, scan: PublishScan): v
   // by both would read a PATH as prose and never open the file. The pair for
   // this (noun, verb) is built ONCE at module load in `public-hygiene-gh-flags.ts`
   // rather than filtered from the source sets on every publish.
-  const verb = argv[commandPrefixLength(argv) + 2] ?? "";
+  const verb = ghPublishVerb(argv) ?? "";
   // The pair the reader asked for. A MISSING pair is the fail-closed case, not a
   // pass with empty tables: a `gh <noun> <verb>` the verb set admits but no table
   // covers would otherwise collect no text, name no surface, and sail through the
@@ -342,6 +360,7 @@ export function scanGhApi(argv: string[], cwd: string, scan: PublishScan): void 
   const writes = method === undefined ? fields > 0 || inputs > 0 : API_WRITE_METHODS.has(method);
   if (!writes || !API_PUBLIC_PATH.test(endpoint)) return;
   scan.publishes = true;
+  scan.publishSurface ??= "comment";
   scan.publishKind ??= "comment";
   scan.texts.push(...texts);
   scan.problems.push(...problems);
@@ -354,6 +373,7 @@ export function scanGitCommit(argv: string[], cwd: string, scan: PublishScan): v
   if (base !== "git") return;
   if (!argv.includes("commit")) return;
   scan.publishes = true;
+  scan.publishSurface ??= "commit message";
   scan.publishKind ??= "commit message";
   // `--amend` alone and a plain `git commit` take their message from the editor
   // or from the commit being amended: the guard was never given a text, so there

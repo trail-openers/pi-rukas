@@ -21,8 +21,9 @@
  * unparseable body, or a lookup that never finished inside its bound — means
  * CHECK. That is the guard's standing rule that "could not tell" is never
  * "clean", and it is also the cheap direction to be wrong in: a failed lookup
- * costs a checked private repo, while the other direction costs a leak. There is
- * therefore no third answer.
+ * costs a checked private repo, while the other direction costs a leak. The
+ * boolean exemption still has no third answer; the refusal renderer additionally
+ * receives the `could-not-check` state so it never calls an unknown target public.
  *
  * ## The cache
  *
@@ -60,6 +61,7 @@
  */
 
 import { execp } from "./exec.ts";
+import type { DenylistRead } from "./public-denylist.ts";
 import { trace, traceWarn } from "./trace.ts";
 import type { ExecFn } from "./worktree.ts";
 
@@ -79,6 +81,38 @@ export interface RepoTarget {
    * thing that makes a non-GitHub host an explicit "unknown, so check".
    */
   host?: string;
+  /** Where the slug was named, when the resolver knows it. */
+  resolvedFrom?:
+    | "repository-flag"
+    | "api-endpoint"
+    | "clone-origin"
+    | "remote"
+    | "push-url"
+    | "forge";
+  /** Where the host came from when it was not named with the slug. */
+  hostSource?: "remote-url" | "clone-origin" | "endpoint" | "push-url" | "forge";
+}
+
+/** What the visibility question established, rather than a boolean's lossy summary. */
+export type VisibilityState = "private" | "confirmed-public" | "could-not-check";
+
+/** The target and visibility answer shared by every refusal renderer. */
+export interface RefusalContext {
+  visibility: VisibilityState;
+  target?: RepoTarget;
+  /** Forge family used to qualify the surface (for example, pull request body). */
+  surface?: string;
+  /** The matcher used to keep a private term out of target metadata too. */
+  deny?: DenylistRead;
+}
+
+/** The options accepted by the visibility resolver. */
+export interface VisibilityOpts {
+  host?: string;
+  lookup?: VisibilityFn;
+  exec?: ExecFn;
+  cwd?: string;
+  timeoutMs?: number;
 }
 
 /** `owner/repo`, for the cache key and the one trace line this module writes. */
@@ -121,7 +155,7 @@ function namesHostedRepo(t: RepoTarget, host: string | undefined): boolean {
 
 /**
  * Asks whether a repository is private. `true` ONLY on a positive private
- * answer; a resolver that throws or hangs is treated as public (check).
+ * answer; a resolver that throws or hangs is treated as unknown (check).
  */
 export type VisibilityFn = (target: RepoTarget) => Promise<boolean>;
 
@@ -224,16 +258,10 @@ export function visibilityLookupCount(): number {
  * host the lookup below is issued against. It is asked BEFORE the cache, so a
  * `true` cached under a real slug can never be re-served to a malformed one.
  */
-export function isPrivateTarget(
+export async function assessTargetVisibility(
   target: RepoTarget,
-  opts: {
-    host?: string;
-    lookup?: VisibilityFn;
-    exec?: ExecFn;
-    cwd?: string;
-    timeoutMs?: number;
-  } = {},
-): Promise<boolean> {
+  opts: VisibilityOpts = {},
+): Promise<{ private: boolean; state: VisibilityState }> {
   // A blank host names no forge, so it is read as absent once here: the shape
   // rule, the transport branch and the cache key all then agree that `""` is
   // github.com rather than "some other host", which is what let a `host: ""`
@@ -247,7 +275,7 @@ export function isPrivateTarget(
     traceOnce(
       `public-hygiene: ${slug} is not a repository ${host ?? GITHUB_HOST} serves — checking`,
     );
-    return Promise.resolve(false);
+    return { private: false, state: "could-not-check" };
   }
   // A host the resolver could not read is not evidence of github.com: `git
   // remote get-url` can hand back a bare slug or a path, and the resolver leaves
@@ -261,7 +289,7 @@ export function isPrivateTarget(
     // the answer is derived from the host every time and never stored, so the
     // trace is the only thing a repeated call would duplicate.
     traceOnce(`public-hygiene: ${slug} is on ${host}, not github.com — checking`);
-    return Promise.resolve(false);
+    return { private: false, state: "could-not-check" };
   }
   const key = cacheKey(host, slug);
   const table = cacheTable();
@@ -273,13 +301,16 @@ export function isPrivateTarget(
     if (hit.answer === undefined) {
       // Still in flight — the caller joins this lookup rather than starting
       // another one, and gets the plain-boolean reading of the outcome.
-      return hit.pending.then((outcome) => (outcome === LOOKUP_FAILED ? false : outcome));
+      return hit.pending.then(visibilityOutcome);
     }
-    return Promise.resolve(hit.answer);
+    return {
+      private: hit.answer,
+      state: hit.answer ? "private" : "confirmed-public",
+    };
   }
   const lookup =
     opts.lookup ??
-    ((t: RepoTarget) => ghVisibility(t, opts.exec ?? execp, opts.cwd ?? ".", opts.timeoutMs));
+    ((t: RepoTarget) => ghVisibilityAnswer(t, opts.exec ?? execp, opts.cwd ?? ".", opts.timeoutMs));
   // A bounded question: an executor that ignores the timeout it is handed must
   // not hang a tool_call hook, because a guard that hangs a session is a guard
   // an operator disables. A lookup that never answers comes back as
@@ -291,10 +322,14 @@ export function isPrivateTarget(
     opts.timeoutMs ?? VISIBILITY_TIMEOUT_MS,
     Promise.resolve()
       .then(() => lookup(target))
+      .then((answer) => {
+        if (typeof answer !== "boolean") throw new Error("invalid visibility response");
+        return answer;
+      })
       .catch((err: unknown) => {
         // The reason is a category, never repository text beyond the slug.
         traceWarn(
-          `public-hygiene: visibility lookup failed for ${slug} (${errName(err)}) — treating as public`,
+          `public-hygiene: visibility lookup failed for ${slug} (${errName(err)}) — visibility unknown, checking`,
         );
         return LOOKUP_FAILED;
       }),
@@ -321,9 +356,25 @@ export function isPrivateTarget(
     // `false` — public, check it — is an answer, and it stays.
     entry.answer = outcome;
   });
-  // The public surface is a plain boolean either way: a failed lookup means
-  // "check it", which is `false`, and that is the guard's rule, not a verdict.
-  return pending.then((outcome) => (outcome === LOOKUP_FAILED ? false : outcome));
+  // The boolean seam maps a failed lookup to `false` (check it), while the
+  // state seam retains `could-not-check` for the refusal renderer.
+  return pending.then(visibilityOutcome);
+}
+
+/** The boolean seam remains for callers that only need the private exemption. */
+export function isPrivateTarget(target: RepoTarget, opts: VisibilityOpts = {}): Promise<boolean> {
+  return assessTargetVisibility(target, opts).then((answer) => answer.private);
+}
+
+/** Convert the cache's internal outcome without losing a failed lookup. */
+function visibilityOutcome(outcome: LookupOutcome): {
+  private: boolean;
+  state: VisibilityState;
+} {
+  if (outcome === LOOKUP_FAILED) return { private: false, state: "could-not-check" };
+  return outcome
+    ? { private: true, state: "private" }
+    : { private: false, state: "confirmed-public" };
 }
 
 /** A rejection's name/code, the only thing a trace may print about it. */
@@ -350,19 +401,46 @@ async function bounded(ms: number, work: Promise<LookupOutcome>): Promise<Lookup
  * Ask `gh` whether OWNER/REPO is private. argv form, so the slug is one
  * argument and cannot carry a flag; any failure at all resolves `false`.
  */
-export async function ghVisibility(
+async function visibilityReply(
   target: RepoTarget,
   exec: ExecFn,
   cwd: string,
-  timeoutMs = VISIBILITY_TIMEOUT_MS,
-): Promise<boolean> {
+  timeoutMs: number,
+): Promise<string> {
   const { stdout } = await exec("gh", {
     argv: ["api", `repos/${target.owner}/${target.repo}`, "--jq", ".private"],
     cwd,
     timeout: timeoutMs,
     maxBuffer: 64 * 1024,
   });
-  // The answer is one word. Anything else — a usage banner on stdout, a page of
-  // JSON, an empty body — said nothing, and "said nothing" is not "private".
-  return stdout.trim().toLowerCase() === "true";
+  return stdout;
+}
+
+/**
+ * The strict visibility answer used by the guard. A malformed reply is a
+ * failed lookup, not evidence that the repository is public.
+ */
+export async function ghVisibilityAnswer(
+  target: RepoTarget,
+  exec: ExecFn,
+  cwd: string,
+  timeoutMs = VISIBILITY_TIMEOUT_MS,
+): Promise<boolean> {
+  const answer = (await visibilityReply(target, exec, cwd, timeoutMs)).trim().toLowerCase();
+  if (answer === "true") return true;
+  if (answer === "false") return false;
+  throw new Error("invalid visibility response");
+}
+
+/** The original boolean raw lookup, retained for its direct callers. */
+export async function ghVisibility(
+  target: RepoTarget,
+  exec: ExecFn,
+  cwd: string,
+  timeoutMs = VISIBILITY_TIMEOUT_MS,
+): Promise<boolean> {
+  // Anything other than a positive private answer means CHECK. The strict
+  // wrapper above is what preserves the distinction between `false` and a
+  // malformed response for refusal wording.
+  return (await visibilityReply(target, exec, cwd, timeoutMs)).trim().toLowerCase() === "true";
 }

@@ -51,7 +51,8 @@ export async function checkedForPublish(
     });
   } catch (err) {
     const why = err instanceof PublicHygieneError ? ruleOf(text) : "the check could not run";
-    trace(`lean: public text withheld: ${why}`);
+    const detail = err instanceof PublicHygieneError ? ` ${err.message.replace(/\n/g, " | ")}` : "";
+    trace(`lean: public text withheld: ${why}${detail}`);
     return undefined;
   }
 }

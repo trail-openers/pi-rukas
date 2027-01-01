@@ -40,10 +40,11 @@ import { normaliseDriverPublishPaths } from "./public-hygiene-normalise.ts";
 import { type Target, isRepoTarget, resolveCommandTarget } from "./public-hygiene-target.ts";
 import { publicTextRefusal } from "./public-hygiene-text.ts";
 import {
+  type RefusalContext,
   type RepoTarget,
   type VisibilityFn,
-  ghVisibility,
-  isPrivateTarget,
+  assessTargetVisibility,
+  ghVisibilityAnswer,
 } from "./public-hygiene-visibility.ts";
 import { trace } from "./trace.ts";
 import type { ExecFn } from "./worktree.ts";
@@ -97,6 +98,8 @@ export async function driverPublishCheck(
     cwd: string;
     exec?: ExecFn;
     visibility?: VisibilityFn;
+    /** Optional remote-URL seam for command-based target resolution. */
+    remoteUrl?: (name: string, dir: string) => Promise<string>;
     /** A target the caller already knows (the forge slug); skips resolution. */
     target?: Target;
     /** Bound on the visibility question; see `driverPublicTextCheck`. */
@@ -116,6 +119,7 @@ export async function driverPublishCheck(
   return driverPublicTextCheck(label, text, opts.command, opts.cwd, {
     exec: opts.exec,
     visibility: opts.visibility,
+    remoteUrl: opts.remoteUrl,
     target: opts.target,
     timeoutMs: opts.timeoutMs,
     repoRoot: opts.repoRoot,
@@ -141,6 +145,7 @@ export async function driverPublishCheck(
 export interface DriverTextCheckOpts {
   exec?: ExecFn;
   visibility?: VisibilityFn;
+  remoteUrl?: (name: string, dir: string) => Promise<string>;
   target?: Target;
   timeoutMs?: number;
   /** The repository root whose paths collapse to `<repo>`; defaults to `cwd`. */
@@ -162,8 +167,12 @@ export async function driverPublicTextCheck(
   // against no check would be a silent content change in a disabled guard.
   if (hygieneGuardDisabled()) return checked(text, false);
   const target = opts.target ?? (await resolveTarget(command, cwd, opts));
+  let refusalContext: RefusalContext = {
+    visibility: "could-not-check",
+    ...(target !== undefined && isRepoTarget(target) ? { target } : {}),
+  };
   if (target !== undefined && isRepoTarget(target)) {
-    const isPrivate = await isPrivateTarget(target, {
+    const answer = await assessTargetVisibility(target, {
       // The injected resolver answers for any host. Without this the stub a
       // caller passes would be handed to `gh` only for a github.com target, and
       // a target whose host came from anywhere else would be reported public
@@ -175,8 +184,9 @@ export async function driverPublicTextCheck(
       // one command, and inheriting a 10 s default while the adapter's own execs
       // time out at 50 ms would make the gate the slowest thing on the path.
       timeoutMs: opts.timeoutMs,
-    }).catch(() => false);
-    if (isPrivate) {
+    }).catch(() => ({ private: false, state: "could-not-check" as const }));
+    refusalContext = { visibility: answer.state, target };
+    if (answer.private) {
       // A private repository keeps its exact paths: nothing is published, so
       // there is nothing to normalise, and an operator reading a private repo's
       // own comment wants the real path.
@@ -195,7 +205,9 @@ export async function driverPublicTextCheck(
     // line reaches the run transcript.
     trace(`public-hygiene: driver ${label} — paths normalised (${normalised.kinds.join(", ")})`);
   }
-  const refusal = publicTextRefusal(label, normalised.text);
+  const refusal = publicTextRefusal(label, normalised.text, undefined, refusalContext);
+  if (refusal !== undefined)
+    trace(`public-hygiene: driver ${label} refused — ${refusal.replace(/\n/g, " | ")}`);
   return refusal === undefined
     ? checked(normalised.text, normalised.rewritten)
     : { refusal, text: normalised.text, rewritten: normalised.rewritten };
@@ -207,18 +219,24 @@ export async function driverPublicTextCheck(
  * `isPrivateTarget` treats the resulting failure as "check".
  */
 function defaultVisibility(t: RepoTarget, opts: { exec?: ExecFn; cwd?: string }): Promise<boolean> {
-  return ghVisibility(t, opts.exec ?? execp, opts.cwd ?? ".");
+  return ghVisibilityAnswer(t, opts.exec ?? execp, opts.cwd ?? ".");
 }
 
 /** The driver post's repository, or undefined when nothing can name it. */
 async function resolveTarget(
   command: string,
   cwd: string,
-  opts: { exec?: ExecFn; visibility?: VisibilityFn },
+  opts: {
+    exec?: ExecFn;
+    visibility?: VisibilityFn;
+    remoteUrl?: (name: string, dir: string) => Promise<string>;
+  },
 ): Promise<Target | undefined> {
-  if (opts.exec === undefined) return undefined;
+  if (opts.exec === undefined && opts.remoteUrl === undefined) return undefined;
   try {
-    return await resolveCommandTarget(command, cwd, opts.exec, {});
+    return await resolveCommandTarget(command, cwd, opts.exec, {
+      remoteUrl: opts.remoteUrl,
+    });
   } catch (err) {
     // A target this module could not name is a target it must check, and the
     // trace says only which transport broke — never a path or a repository name

@@ -48,6 +48,8 @@ export interface PublishScan {
    * at risk in its refusal when no operand survived to carry a location.
    */
   publishKind?: string;
+  /** The forge family, used to qualify a surface in the refusal (pull request, issue). */
+  publishSurface?: string;
   /**
    * True when a recognised publish named a flag that carries text or names a
    * file (`--body`, `-m`, `-F`, `--input`, …) — set by the verb readers. The scan

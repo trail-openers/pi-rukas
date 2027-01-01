@@ -16,6 +16,9 @@
  * - the driver's forge seam: the forge's own `owner/repo` slug, which the caller
  *   passes in rather than having it re-derived from a command string.
  *
+ * The tool-call scan remains gh-only; the resolver also records glab's repository
+ * flag so a driver refusal can name that target without widening the scan.
+ *
  * ## Unknown is not a verdict
  *
  * When the repository cannot be named, this module says so with a reason and the
@@ -32,6 +35,7 @@ import { publishCommandLines } from "./public-hygiene-command.ts";
 import { COMMIT_TREE_VERB } from "./public-hygiene-plumbing.ts";
 import { commandPrefixLength } from "./public-hygiene-prefix.ts";
 import { parsePushUrlTarget, pushRemoteName } from "./public-hygiene-remote.ts";
+import { targetFromEndpoint, withHost } from "./public-hygiene-target-host.ts";
 import type { RepoTarget } from "./public-hygiene-visibility.ts";
 import { GITHUB_HOST } from "./public-hygiene-visibility.ts";
 import type { ExecFn } from "./worktree.ts";
@@ -49,40 +53,20 @@ export function isRepoTarget(t: Target): t is RepoTarget {
   return (t as RepoTarget).owner !== undefined && (t as RepoTarget).repo !== undefined;
 }
 
-/**
- * The host a flag-named target lives on.
- *
- * `-R owner/repo` and a `repos/OWNER/REPO` endpoint name a repository without
- * naming a host, so the only host the process actually knows is the one this
- * clone publishes to — `origin`, asked through the same `remoteUrl` seam every
- * other read here uses so an offline fixture still answers it. When the clone has
- * no parseable remote the host stays undefined, which the visibility module reads
- * as "do not claim to know" and checks. A `-R` at another forge while `origin` is
- * github.com is the one shape this could get wrong; guessing a host the clone has
- * never named would be an unverified claim, so it asks `gh` instead, and a wrong
- * `gh` answer means a checked repository — the conservative side.
- */
-async function withHost(
-  t: RepoTarget,
-  cwd: string,
-  remote: (name: string, dir: string) => Promise<string>,
-): Promise<RepoTarget> {
-  if (t.host !== undefined) return t;
-  try {
-    const parsed = parseRemoteUrl((await remote("origin", cwd)).trim());
-    return parsed === undefined ? t : { ...t, host: parsed.host };
-  } catch {
-    return t;
-  }
-}
-
-/** A well-formed `owner/repo`, and nothing else — no path, no flag, no traversal. */
+/** A well-formed `owner/repo` or nested forge namespace, with no traversal. */
 function cleanSlug(raw: string): RepoTarget | undefined {
-  const m = raw.trim().match(/^([^/\s]+)\/([^/\s]+)$/);
-  if (!m || m[1] === undefined || m[2] === undefined) return undefined;
-  const owner = m[1].replace(/\.git$/i, "");
-  const repo = m[2].replace(/\.git$/i, "");
-  if (owner === "" || repo === "" || owner === "." || repo === "..") return undefined;
+  const parts = raw.trim().split("/");
+  if (
+    parts.length < 2 ||
+    parts.some((part) => part === "" || part === "." || part === ".." || /\s/.test(part))
+  )
+    return undefined;
+  const owner = parts
+    .slice(0, -1)
+    .join("/")
+    .replace(/\.git$/i, "");
+  const repo = (parts[parts.length - 1] ?? "").replace(/\.git$/i, "");
+  if (owner === "" || repo === "") return undefined;
   return { owner, repo };
 }
 
@@ -92,6 +76,7 @@ function repoFlag(argv: readonly string[]): string | undefined {
     const w = argv[i] ?? "";
     if (w === "-R" || w === "--repo") return argv[i + 1];
     if (w.startsWith("--repo=")) return w.slice(7);
+    if (w.startsWith("-R=")) return w.slice(3);
   }
   return undefined;
 }
@@ -114,14 +99,6 @@ function apiEndpoint(argv: readonly string[]): string | undefined {
   return undefined;
 }
 
-/** The `repos/OWNER/REPO` segment of a gh api endpoint, when it has one. */
-function targetFromEndpoint(endpoint: string): RepoTarget | undefined {
-  const bare = endpoint.replace(/^https?:\/\/[^/]+/i, "").replace(/^\/+/, "");
-  const m = bare.match(/(?:^|\/)repos\/([^/?#\s]+)\/([^/?#\s]+)/);
-  if (!m) return undefined;
-  return cleanSlug(`${m[1]}/${m[2]}`);
-}
-
 /**
  * Does this argv run `gh`, and which noun? Runner prefixes are skipped by the
  * shared rule — the wrapper pass (`unwrap`) and then `oo`/`KEY=value`
@@ -133,11 +110,15 @@ function ghNoun(argv: readonly string[]): string | undefined {
   const stripped = unwrap(argv).argv;
   let i = commandPrefixLength(stripped);
   const words = stripped;
-  if (words[i] !== "gh") return undefined;
-  // Skip gh's OWN global options, with one exception: `-R owner/repo` is the flag
-  // this resolver exists to read, and skipping it with its value would make
-  // `-R acme/private-backlog pr create …` resolve to the cwd repo — the exact
-  // case the visibility gate is for.
+  const program = words[i]?.replace(/^.*\//, "");
+  // The resolver may understand glab's repository flag without the tool-call
+  // scan understanding glab publishes. Keeping those two decisions separate
+  // lets the refusal name a resolved target without widening the gh-only scan.
+  if (program !== "gh" && program !== "glab") return undefined;
+  i += 1;
+  // Skip the CLI's OWN global options, with one exception: `-R owner/repo` is
+  // the flag this resolver exists to read, and skipping it with its value would
+  // make `-R acme/private-backlog pr create …` resolve to the cwd repo.
   while (i < words.length && (words[i] ?? "").startsWith("-")) {
     i += words[i] === "-R" || words[i] === "--repo" ? 2 : 1;
   }
@@ -425,6 +406,8 @@ export async function resolveCommandTarget(
       owner: parsed.path.slice(0, -1).join("/"),
       repo,
       host: parsed.host,
+      resolvedFrom: name === "origin" ? "clone-origin" : "remote",
+      hostSource: "remote-url",
     };
   };
 
@@ -438,13 +421,17 @@ export async function resolveCommandTarget(
       const flagged = repoFlag(words0);
       if (flagged !== undefined) {
         const t = cleanSlug(flagged);
-        if (t) return withHost(t, cwd, askUrl);
+        if (t) return withHost(t, cwd, askUrl, "repository-flag");
         continue;
       }
       if (noun === "api") {
         const endpoint = apiEndpoint(words0);
         const t = endpoint === undefined ? undefined : targetFromEndpoint(endpoint);
-        if (t) return withHost(t, cwd, askUrl);
+        if (t) return withHost(t, cwd, askUrl, "api-endpoint");
+        if (endpoint?.includes("repos/")) {
+          last = { reason: "the API endpoint does not name a repository" };
+          continue;
+        }
         // An endpoint that names no repository falls through to the cwd's own
         // origin, which is the repository `gh` itself would resolve it against.
       }
