@@ -7,11 +7,25 @@
  * of other commands as data.
  */
 
-import { bodyCarryingHead, decodedBodies } from "./headless-driver-bodies.ts";
+import { decodedBodies } from "./headless-driver-bodies.ts";
 import { type Tok, type Word, lex } from "./write-fence-bash-lex.ts";
-import { commandName, stripPrefix, xargsPlaceholders } from "./write-fence-bash-split.ts";
+import { commandName, stripPrefix } from "./write-fence-bash-split.ts";
 
-const STDIN_SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh"]);
+const STDIN_SHELLS = new Set(["bash", "sh", "zsh", "dash", "ksh", "fish", "csh", "tcsh"]);
+// These commands consume standard input as data, never as a program. Everything
+// else fails closed: an unfamiliar interpreter may execute the heredoc.
+const STDIN_DATA_COMMANDS = new Set(["cat", "echo", "printf", "true", "false", "test", "["]);
+const NON_COMMAND_WORDS = new Set([
+  "for",
+  "while",
+  "until",
+  "select",
+  "case",
+  "fi",
+  "done",
+  "esac",
+]);
+const STDIN_FD_OPERAND = /^\/(?:dev|proc\/self)\/fd\/0+$/;
 const SHELL_C_FLAG = /^-[a-zA-Z]*c[a-zA-Z]*$/;
 const SHELL_S_FLAG = /^-[a-zA-Z]*s[a-zA-Z]*$/;
 const SHELL_VALUE_OPTIONS = new Set(["-o", "-O", "--init-file", "--rcfile", "--eval"]);
@@ -77,28 +91,31 @@ function stepsReadStdin(toks: readonly Tok[], offset: number, at: number): boole
 }
 
 /** Whether a nested command inherits the outer stdin without redirecting it itself. */
-function inheritedStepsReadStdin(toks: readonly Tok[], depth: number): boolean {
+function inheritedStepsReadStdin(
+  toks: readonly Tok[],
+  depth: number,
+  subs: readonly string[] = [],
+): boolean {
+  if (depth >= MAX_NESTED_SHELLS) return true;
+  // A substitution in even a redirect target runs with the inherited stdin.
+  if (toks.some((token) => token.kind === "word" && token.word.dyn)) return true;
+  // Substitutions in a heredoc body do not mark a command word dynamic. They
+  // still inherit the shell's stdin, so inspect those bodies as commands too.
+  for (const sub of subs) {
+    const parsed = lex(sub);
+    if (parsed === undefined || inheritedStepsReadStdin(parsed.toks, depth + 1, parsed.subs)) {
+      return true;
+    }
+  }
   return stdinSteps(toks).some((step) => !step.redirected && commandReadsStdin(step.words, depth));
 }
 
 /** Nested wrappers are followed only to this depth; beyond it the answer fails closed. */
 const MAX_NESTED_SHELLS = 4;
 
-/** Placeholders a heredoc-fed xargs template may substitute. */
-function xargsScriptPlaceholders(words: Word[], xargsAt: number): string[] {
-  const args = words.slice(xargsAt + 1);
-  const out = new Set(xargsPlaceholders(args));
-  for (let k = 0; k < args.length; k++) {
-    const text = args[k]?.text ?? "";
-    const next = args[k + 1]?.text;
-    if (text === "-I" || text === "-i" || text === "--replace") {
-      out.add("{}");
-      if (next !== undefined && /^(?:\{\}|[-%+^@#~]+)/.test(next)) out.add(next);
-    }
-    const attached = /^(?:-I|-i|--replace)=?(.*)$/.exec(text);
-    if (attached?.[1] !== undefined && attached[1] !== "") out.add(attached[1]);
-  }
-  return [...out];
+/** Whether a shell operand names standard input rather than a script file. */
+function isStdinFileOperand(text: string): boolean {
+  return text === "/dev/stdin" || STDIN_FD_OPERAND.test(text.replace(/\/+/g, "/"));
 }
 
 /** Whether a literal shell command string can read the outer heredoc as a script. */
@@ -106,36 +123,36 @@ function scriptReadsStdin(word: Word, depth: number): boolean {
   if (word.dyn) return true;
   const parsed = lex(word.text);
   if (parsed === undefined) return true;
-  return inheritedStepsReadStdin(parsed.toks, depth + 1);
+  return inheritedStepsReadStdin(parsed.toks, depth + 1, parsed.subs);
 }
 
 /** Whether a wrapper such as eval hands its heredoc to a shell as a program. */
 function nestedShellStdin(words: Word[], depth: number): boolean {
+  // Use the wrapper-stripped words and retain the dynamic check in the caller:
+  // decoding plain strings here would erase a dynamic eval operand.
   return decodedBodies([words.map((word) => word.text)]).some(({ body }) => {
     const parsed = lex(body);
     if (parsed === undefined) return true;
-    return inheritedStepsReadStdin(parsed.toks, depth + 1);
+    return inheritedStepsReadStdin(parsed.toks, depth + 1, parsed.subs);
   });
 }
 
 /** Whether one simple command executes its standard input as a shell script. */
 function commandReadsStdin(words: Word[], depth = 0): boolean {
   if (depth >= MAX_NESTED_SHELLS) return true;
+  // A dynamic word can become a command, an option, or a script operand. Do
+  // not erase that possibility by decoding only its static text.
+  if (words.some((word) => word.dyn)) return true;
   const { words: argv } = stripPrefix(words);
   const head = argv[0];
   if (head === undefined) return false;
-  // A dynamic head cannot prove the body is inert data rather than a shell script.
-  if (head.dyn) return true;
   const name = commandName(head.text);
+  if (name === "eval") return nestedShellStdin(argv, depth);
   if (!STDIN_SHELLS.has(name)) {
-    return bodyCarryingHead(name) ? nestedShellStdin(words, depth) : false;
+    if (NON_COMMAND_WORDS.has(name)) return false;
+    return !STDIN_DATA_COMMANDS.has(name);
   }
 
-  const headAt = words.indexOf(head);
-  const xargsAt = words.findIndex(
-    (word, index) => index < headAt && commandName(word.text) === "xargs",
-  );
-  const xargs = xargsAt >= 0;
   const args = argv.slice(1);
   let commandStringAt = -1;
   let optionValue = false;
@@ -156,25 +173,12 @@ function commandReadsStdin(words: Word[], depth = 0): boolean {
 
   if (commandStringAt >= 0) {
     const script = args[commandStringAt + 1];
-    if (!xargs) return script === undefined || scriptReadsStdin(script, depth);
-    // xargs supplies its input as arguments, not as the shell's stdin. It runs
-    // each input line as the script only when the template substitutes it.
-    if (script === undefined) return false;
-    const placeholders = xargsScriptPlaceholders(words, xargsAt);
-    return script.dyn || placeholders.some((placeholder) => script.text.includes(placeholder));
+    return script === undefined || scriptReadsStdin(script, depth);
   }
 
-  // Without -c, xargs supplies its input as arguments rather than as bash's stdin.
-  if (xargs) return false;
-  if (
-    args.some(
-      (word, index) =>
-        word.text === "/dev/stdin" && !SHELL_VALUE_OPTIONS.has(args[index - 1]?.text ?? ""),
-    )
-  ) {
-    return true;
-  }
-  if (args.some((word) => word.dyn)) return true;
+  // With no -c script, a shell reads a named file rather than stdin, except
+  // for the standard-input file aliases and an explicit -s option.
+  if (args.some((word) => isStdinFileOperand(word.text))) return true;
   const script = args.find(
     (word, index) =>
       !word.text.startsWith("-") && !SHELL_VALUE_OPTIONS.has(args[index - 1]?.text ?? ""),
@@ -305,7 +309,11 @@ function readsStdinAt(toks: readonly Tok[], at: number): boolean {
     }
   }
   if (overridden) return false;
-  if (stepsReadStdin(toks.slice(start, end), start, at)) return true;
+  const statement = toks.slice(start, end);
+  // Redirect targets are not command words, but a substitution in one still
+  // inherits this stdin and can execute the body.
+  if (statement.some((token) => token.kind === "word" && token.word.dyn)) return true;
+  if (stepsReadStdin(statement, start, at)) return true;
   return compoundReadsStdin(toks, at, end);
 }
 

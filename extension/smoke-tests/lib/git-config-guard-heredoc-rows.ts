@@ -126,6 +126,96 @@ export const HEREDOC_REFUSED: RefuseRow[] = [
     command: "bash -c 'bash' <<'EOF'\ngit config user.name j\nEOF",
     cwd: "main",
   },
+  {
+    label: "source reading stdin executes a quoted heredoc",
+    command: "source /dev/stdin <<'EOF'\ngit config user.name j\nEOF",
+    cwd: "main",
+  },
+  {
+    label: "a nested source reads a quoted heredoc stdin script",
+    command: "bash -c 'source /dev/stdin' <<'EOF'\ngit config user.name j\nEOF",
+    cwd: "main",
+  },
+  {
+    label: "a command substitution inherits a quoted heredoc stdin script",
+    command: "bash -c 'echo $(bash)' <<'EOF'\ngit config user.name j\nEOF",
+    cwd: "main",
+  },
+  {
+    label: "a substitution in a nested heredoc inherits the outer stdin",
+    command: "bash -c 'cat <<INNER\n$(bash)\nINNER' <<'OUTER'\ngit config user.name j\nOUTER",
+    cwd: "main",
+  },
+  {
+    label: "a bash file descriptor operand reads a quoted heredoc",
+    command: "bash /dev/fd/0 <<'EOF'\ngit config user.name j\nEOF",
+    cwd: "main",
+  },
+  {
+    label: "a proc file descriptor operand reads a quoted heredoc",
+    command: "bash /proc/self/fd/0 <<'EOF'\ngit config user.name j\nEOF",
+    cwd: "main",
+  },
+  {
+    label: "a zero-padded file descriptor operand reads a quoted heredoc",
+    command: "bash /dev/fd/00 <<'EOF'\ngit config user.name j\nEOF",
+    cwd: "main",
+  },
+  {
+    label: "a dot source reads a quoted heredoc stdin script",
+    command: ". /dev/stdin <<'EOF'\ngit config user.name j\nEOF",
+    cwd: "main",
+  },
+  {
+    label: "an env option value is not an xargs wrapper",
+    command: "env -u xargs bash <<'EOF'\ngit config user.name j\nEOF",
+    cwd: "main",
+  },
+  {
+    label: "fish executes a quoted heredoc stdin script",
+    command: "fish <<'EOF'\ngit config user.name j\nEOF",
+    cwd: "main",
+  },
+  {
+    label: "csh executes a quoted heredoc stdin script",
+    command: "csh <<'EOF'\ngit config user.name j\nEOF",
+    cwd: "main",
+  },
+  {
+    label: "tcsh executes a quoted heredoc stdin script",
+    command: "tcsh <<'EOF'\ngit config user.name j\nEOF",
+    cwd: "main",
+  },
+  {
+    label: "a dynamic eval word cannot hide a quoted stdin write",
+    command: "eval \"$(printf bash)\" <<'EOF'\ngit config user.name j\nEOF",
+    cwd: "main",
+  },
+  {
+    label: "command eval preserves the shell stdin route",
+    command: "command eval bash <<'EOF'\ngit config user.name j\nEOF",
+    cwd: "main",
+  },
+  {
+    label: "builtin eval preserves the shell stdin route",
+    command: "builtin eval bash <<'EOF'\ngit config user.name j\nEOF",
+    cwd: "main",
+  },
+  {
+    label: "a nested eval substitution cannot hide a quoted stdin write",
+    command: "bash -c 'eval \"$(cat)\"' <<'EOF'\ngit config user.name j\nEOF",
+    cwd: "main",
+  },
+  {
+    label: "find exec inherits a quoted heredoc stdin script",
+    command: "find . -exec bash \\; <<'EOF'\ngit config user.name j\nEOF",
+    cwd: "main",
+  },
+  {
+    label: "an xargs replacement eval executes a quoted stdin write",
+    command: "xargs -I % bash -c 'eval \"$1\"' _ % <<'EOF'\ngit config user.name j\nEOF",
+    cwd: "main",
+  },
 ];
 
 export const HEREDOC_ALLOWED: AllowRow[] = [
