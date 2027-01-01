@@ -88,7 +88,7 @@ export const EXEMPTIONS: Exemption[] = [
   },
   {
     file: "lean/verify-roster-command.ts",
-    line: 150,
+    line: 161,
     column: 46,
     replacement: '"\\\\$&"',
     reason: "escapeRegExp intentionally reinserts the matched character with $&",
@@ -96,7 +96,7 @@ export const EXEMPTIONS: Exemption[] = [
   },
   {
     file: "lean/verify-roster-command.ts",
-    line: 167,
+    line: 178,
     column: 58,
     replacement: '"\\\\$&"',
     reason: "the second escapeRegExp intentionally reinserts the matched character with $&",
@@ -104,7 +104,7 @@ export const EXEMPTIONS: Exemption[] = [
   },
   {
     file: "work-driver-toolchain-canary.ts",
-    line: 241,
+    line: 246,
     column: 47,
     replacement: '"\\\\$&"',
     reason: "escapeRegExp intentionally reinserts the matched character with $&",
@@ -189,7 +189,7 @@ export const EXEMPTIONS: Exemption[] = [
   },
   {
     file: "lean-direct-proof-review-checks.ts",
-    line: 322,
+    line: 331,
     column: 54,
     replacement: '"\\\\$&"',
     reason: "constant regex escape intentionally reinserts the matched character",

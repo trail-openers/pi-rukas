@@ -68,6 +68,8 @@ export async function unpreparedRig(opts: {
   finding?: { check: string; text: string; command: string; claim?: string };
 }): Promise<UnpreparedRig> {
   const { repoRoot, origin } = makeRepo();
+  // Match the main checkout's per-clone excludes for durable driver state.
+  put(repoRoot, ".git/info/exclude", ".pi/work-state/\n.pi/lean-state/\n");
   for (const [file, text] of Object.entries(opts.files ?? {})) put(repoRoot, file, text);
   git(repoRoot, "add", "-A", "-f");
   git(repoRoot, "commit", "-q", "--allow-empty", "-m", "chore: the project");
@@ -136,6 +138,7 @@ export async function unpreparedRig(opts: {
     PI_ENSEMBLE_QUIET_STATUS: "1",
     PI_ENSEMBLE_HANDOFF_CHANNEL: undefined,
     PI_ENSEMBLE_LEAN_DIRECT_FIRST: undefined,
+    PI_ENSEMBLE_LEAN_DIRECT_LAND: undefined,
     PI_ENSEMBLE_LEAN_SPEC_INTAKE: undefined,
   };
   return {
