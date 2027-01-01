@@ -98,6 +98,8 @@ export async function runLensReview(opts: {
   diff?: string;
   context?: string;
   cwd?: string;
+  /** Original caller cwd when a wrapper bound a default for this run's reads. */
+  callerCwd?: string;
   /** Parent session repository used for forge_read slug resolution. */
   sessionRepoRoot?: string;
   /** Where admission, findings memory and the ledger live when `cwd` is a scratch tree. */
@@ -155,6 +157,11 @@ export async function runLensReview(opts: {
    * keys the ledger entry when no branch resolves. */
   ledgerKey?: string;
 }): Promise<LensReviewSummary> {
+  // One review-tree binding; ledgerCwd only relocates state.
+  const cwd = opts.cwd ?? process.cwd();
+  const { callerCwd, ...reviewOpts } = opts;
+  const childCwd = "callerCwd" in opts ? callerCwd : opts.cwd;
+  const stateCwd = opts.ledgerCwd ?? cwd;
   const runId = makeRunId();
   const skillsDir = piSkillsDir();
   // The RESOLVED threshold (computed once; both the verdict and the ledger
@@ -168,7 +175,7 @@ export async function runLensReview(opts: {
   // not-posted note is derived from the same resolution outcome. Computed
   // here — synchronously before the fan-out — so the note can never lie
   // about a fire-and-forget write's outcome.
-  const { branch: branchResolved } = await resolveLensReviewBranch(opts);
+  const { branch: branchResolved } = await resolveLensReviewBranch({ ...opts, cwd });
   // #873 — the roster is data: the INSTALLED skills dir's `code-review-*`
   // SKILL.md files (precedence in frontmatter), PLUS a blocked entry for
   // every expected lens (the BUNDLED skill/ dir) that is absent from the
@@ -199,9 +206,8 @@ export async function runLensReview(opts: {
   // commit sits on exactly one local branch (or a PR is given); a purely
   // detached head keyed `detached:<sha>` changes key on every commit, so
   // it gets a full review.
-  const stateCwd = opts.ledgerCwd ?? opts.cwd;
   const budgetKey = await resolveBudgetKey({
-    cwd: stateCwd ?? process.cwd(),
+    cwd: stateCwd,
     head: opts.head,
     pr: opts.pr,
   });
@@ -212,7 +218,7 @@ export async function runLensReview(opts: {
     base: opts.base,
     head: opts.head,
     branch: budgetKey.key ?? branchResolved,
-    cwd: opts.cwd,
+    cwd,
   });
   if (resolved.kind === "ok") {
     diff = resolved.diff ?? "";
@@ -233,7 +239,7 @@ export async function runLensReview(opts: {
     fullContext =
       resolved.kind === "ok" && resolved.delta && opts.base && opts.head
         ? await buildDeltaFullContext(
-            opts.cwd,
+            cwd,
             opts.base,
             opts.head,
             resolved.delta.since,
@@ -251,7 +257,7 @@ export async function runLensReview(opts: {
   // equality against a PR head OID and a branch name there corrupts the
   // round-cap comparison. An unresolvable or malformed head is absent, and the
   // round-cap check fails closed on the absence — conservative by design.
-  const headSha = await resolveRoundHeadSha(resolved, opts.cwd ?? process.cwd(), opts.head, execp);
+  const headSha = await resolveRoundHeadSha(resolved, cwd, opts.head, execp);
   // #1934 — the one identity, shared by the ledger write and the findings record.
   const identityOf = lensPatchIdentityOf(stateCwd, opts.identityHead);
   // #1000 — the single finish path for every exit of this run: the identical
@@ -366,7 +372,7 @@ export async function runLensReview(opts: {
   const { batchKey, bumpBatch } = startPersistentBatch(runId, roster.length);
   // #1105 — the branch's open and accepted findings from earlier rounds, as a
   // fenced DATA block every lens receives (empty on a first review).
-  const priorFindings = await priorFindingsFor(stateCwd ?? process.cwd(), branchResolved, headSha);
+  const priorFindings = await priorFindingsFor(stateCwd, branchResolved, headSha);
   // #873 — blocked roster entries become blocked lens results (no spawn,
   // the named error as parseError) and feed REVIEW_INCOMPLETE via
   // computeVerdict; healthy entries fan out as before.
@@ -385,7 +391,9 @@ export async function runLensReview(opts: {
             context,
             roster,
             opts: {
-              ...opts,
+              ...reviewOpts,
+              // A synthesized cwd must not opt default reviews into isolation.
+              cwd: childCwd,
               sessionRepoRoot: opts.sessionRepoRoot,
               diff: diff ?? "",
               priorFindings,
@@ -444,7 +452,7 @@ export async function runLensReview(opts: {
     deduped,
     lensResults,
     delta,
-    cwd: opts.cwd,
+    cwd,
     ledgerCwd: stateCwd,
     base: opts.base ?? diffBaseOf(resolved),
     branchResolved,

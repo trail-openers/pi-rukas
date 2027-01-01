@@ -37,7 +37,16 @@
  */
 
 import { execp } from "./exec.ts";
+import {
+  type ForgeBackend,
+  type ForgeConfig,
+  parseForgeConfig,
+  readForgeConfig,
+} from "./forge-config.ts";
 import { defaultProbe, shouldProbe } from "./forge-probe.ts";
+
+export { parseForgeConfig };
+export type { ForgeBackend, ForgeConfig };
 // The segment grammar is imported, not restated: what a remote URL may name and
 // what a plan target may name are the same set of strings, and a second copy of
 // the predicate is a second copy that can drift — the divergence this parser
@@ -59,16 +68,6 @@ export type ProbeResult = ForgeType;
 
 /** A probe is a host + kind → verdict. Injectable so tests stay offline. */
 export type ProbeFn = (host: string, kind: ProbeKind) => Promise<ProbeResult | undefined>;
-
-/** The transport a cycle's forge work uses: the host CLIs or the `tehas-forge` CLI. */
-export type ForgeBackend = "cli" | "tehas";
-
-/** `.pi/forge` config: required `type`, optional `host=…` and `backend=tehas`. */
-export interface ForgeConfig {
-  type: "github" | "gitlab";
-  host?: string;
-  backend?: ForgeBackend;
-}
 
 /**
  * Everything detectForge hands to downstream modules (S2's forge.ts needs
@@ -271,44 +270,6 @@ function parseNamespace(
 }
 
 /**
- * Read the `.pi/forge` config file.
- *
- * Format (one `key=value` per line, `#` comments):
- * ```
- * type=gitlab
- * host=gitlab.mycompany.com
- * backend=tehas
- * ```
- * `type` is required: a file without a valid `type` line is not a config,
- * even one carrying a valid `backend` line. Unrecognised values are ignored
- * on every key. Returns `undefined` for a missing or malformed file.
- */
-export function parseForgeConfig(content: string): ForgeConfig | undefined {
-  const lines = content.split("\n");
-  let type: "github" | "gitlab" | undefined;
-  let host: string | undefined;
-  let backend: ForgeBackend | undefined;
-  for (const raw of lines) {
-    const line = raw.trim();
-    if (!line || line.startsWith("#")) continue;
-    const eq = line.indexOf("=");
-    if (eq < 0) continue;
-    const key = line.slice(0, eq).trim().toLowerCase();
-    const value = line.slice(eq + 1).trim();
-    if (key === "type") {
-      if (value === "github" || value === "gitlab") type = value;
-      // unknown type → ignore the line
-    } else if (key === "host") {
-      if (value) host = value;
-    } else if (key === "backend") {
-      if (value === "cli" || value === "tehas") backend = value;
-    }
-  }
-  if (!type) return undefined;
-  return { type, ...(host ? { host } : {}), ...(backend ? { backend } : {}) };
-}
-
-/**
  * Resolve which remote to use: `origin` → `upstream` → first remote.
  *
  * Returns `{ remote, url }` or `undefined` if no remotes exist.
@@ -377,19 +338,14 @@ export async function detectForge(
   const probeEnv = opts.probeEnv ?? env;
 
   // .pi/forge is read before the env override: its optional `backend=tehas`
-  // line names the transport whichever way the forge is answered. Fail-soft.
-  let config: ForgeConfig | undefined;
-  try {
-    if (opts.forgeConfigContent !== undefined) {
-      config = parseForgeConfig(opts.forgeConfigContent);
-    } else {
-      const { readFileSync } = await import("node:fs");
-      const raw = readFileSync(`${repoRoot}/.pi/forge`, "utf8");
-      config = parseForgeConfig(raw);
-    }
-  } catch {
-    config = undefined; // no config file, or unreadable — fall through
-  }
+  // line names the transport whichever way the forge is answered. A linked
+  // worktree falls back to the main checkout's shared config. Fail-soft.
+  const config: ForgeConfig | undefined = await readForgeConfig(
+    repoRoot,
+    execFn,
+    timeoutMs,
+    opts.forgeConfigContent,
+  );
   const backend: ForgeBackend = config?.backend === "tehas" ? "tehas" : "cli";
 
   // 1. Hard override: PI_ENSEMBLE_FORGE. Wins over config, remote, everything.
