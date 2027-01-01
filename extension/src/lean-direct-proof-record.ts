@@ -209,6 +209,7 @@ function findingLine(i: ProofRecordInput, f: ProofFinding): string {
     repathed: i.paths?.get(f)?.repathed ?? false,
     verdict: verdict === undefined ? (i.unjudged ?? NOT_REACHED).verdict : verdictWord(verdict),
     why: verdict?.why ?? (i.unjudged ?? NOT_REACHED).why,
+    listed: verdict?.listed ?? false,
     headRuns: i.evidence.head.get(f) ?? [],
     baseRun: i.evidence.base.get(f)?.[0] ?? null,
     checkText: text?.text ?? null,

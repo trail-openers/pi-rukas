@@ -17,6 +17,7 @@ import { earlierBlocking } from "../src/lean-direct-proof-recheck.ts";
 import { proofBlockingRows } from "../src/lean-direct-proof-record.ts";
 import type { ProofFinding, ProofVerdict } from "../src/lean-direct-proof-review-checks.ts";
 import { layChecks } from "../src/lean-direct-proof-review-tree.ts";
+import { listedIn, weighPrompt } from "../src/lean-direct-proof-weigh.ts";
 import { MAX_BUILD_ATTEMPTS } from "../src/lean/machine.ts";
 import { put } from "./lib/lean-build-fixture.ts";
 import {
@@ -34,6 +35,7 @@ import {
   SUBTRACT_CHECK,
   direct,
   reviewer,
+  weighers,
 } from "./lib/lean-direct-proof-fixture.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import { USAGE, cleanupRoots, depsWith, git, makeRepo } from "./lib/lean-review-fixtures.ts";
@@ -277,23 +279,49 @@ assert(
   "(X8) a proven HIGH blocks when its base run proves nothing",
 );
 
-// With no repair left, a new HIGH that is red at the base too is listed. What an earlier review held is
-// never asked at the base again, so its verdict is the unread one and it still blocks.
-const lastBlocks = (severity: ProofFinding["severity"], verdict: ProofVerdict): number =>
-  blockingOf([judged(severity, verdict)], true).length;
-assert(lastBlocks("HIGH", RED_AT_BASE) === 0, "(LAST) a new HIGH red at the base too is listed");
-assert(
-  lastBlocks("HIGH", RED_HEAD_GREEN_BASE) === 1 &&
-    lastBlocks("HIGH", BASE_UNREAD) === 1 &&
-    lastBlocks("CRITICAL", RED_AT_BASE) === 1 &&
-    lastBlocks("CRITICAL", BASE_UNREAD) === 1,
-  "(LAST) a regression, an unread base and every CRITICAL still block",
-);
-assert(
-  lastBlocks("MEDIUM", RED_HEAD_GREEN_BASE) === 0 &&
-    lastBlocks("CRITICAL", { proven: false, why: "" }) === 0,
-  "(LAST) nothing blocks there that did not block before",
-);
+// (W) a finding every reader lists ships; one HOLD, a missing answer or no answer at all holds it.
+{
+  const listed: ProofVerdict = { ...RED_HEAD_GREEN_BASE, listed: true };
+  assert(
+    blocks("HIGH", listed) === 0 && blocks("CRITICAL", { ...RED_AT_BASE, listed: true }) === 0,
+    "(W) a listed finding never blocks",
+  );
+  assert(
+    [...listedIn("VERDICT 1: LIST\nVERDICT 2: HOLD\n**VERDICT 3:** list\nVERDICT 2: LIST")].join() ===
+      "1,3",
+    "(W) a finding held anywhere in a reply is not listed by it",
+  );
+  const LIST = "a rare spelling\nVERDICT 1: LIST";
+  for (const [name, replies, blocking] of [
+    ["three LIST", [LIST, LIST, LIST], 0],
+    ["one HOLD", [LIST, "VERDICT 1: HOLD", LIST], 1],
+    ["one without a verdict", [LIST, LIST, "it is rare"], 1],
+    ["one reader that failed", [LIST, LIST], 1],
+  ] as const) {
+    weighers.replies = replies;
+    const r = await direct(reviewer(A, `${A_FINDING}\nREVIEW: DONE`), deps);
+    weighers.replies = [];
+    assert(
+      r.outcome?.directCertificate?.review.blocking === blocking &&
+        r.outcome.reason?.includes("HIGH (rare, listed) proven regression") === (blocking === 0) &&
+        r.outcome.dispatches?.length === 1 + replies.length,
+      `(W) ${name}: ${String(blocking)} blocks (${r.outcome?.reason ?? r.threw ?? ""})`,
+    );
+  }
+  const prompt = weighPrompt({
+    issueBody: "the ticket",
+    range: "b..h",
+    diff: "+a = 1",
+    findings: [judged("HIGH", RED_AT_BASE)],
+    checks: new Map([["proof-checks/a.sh", Buffer.from("exit 1 # the check")]]),
+  });
+  assert(
+    ["the ticket", "git diff b..h", "+a = 1", "a = 1 is wrong", "exit 1 # the check", "fails before"].every(
+      (part) => prompt.includes(part),
+    ),
+    "(W) a reader gets the ticket, the change, the claim, its check and what the base said",
+  );
+}
 
 cleanupRoots();
 if (failures() > 0) process.exit(1);

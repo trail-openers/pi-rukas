@@ -97,6 +97,10 @@ function assertDivergable(repoRoot: string): void {
     );
 }
 
+/** What the readers that weigh a proven serious finding answer, by turn. With no answer they fail, which
+ *  holds the change; they are never among a row's `children`. */
+export const weighers: { replies: readonly string[] } = { replies: [] };
+
 export async function direct(
   dispatch: ReviewDeps["dispatch"],
   over: Partial<ReviewDeps> = {},
@@ -190,6 +194,7 @@ export async function direct(
   onCtx(ctx);
   const before = { tree: treeDigest(wt), status: git(wt, "status", "--porcelain") };
   let children = 0;
+  let weighed = 0;
   const briefs: DispatchSpec[] = [];
   const { outcome, threw } = await withEnv(
     {
@@ -198,6 +203,11 @@ export async function direct(
     () => {
       const stubs = depsWith({
         dispatch: async (spec, o) => {
+          if (spec.role === "explore") {
+            const text = weighers.replies[weighed++];
+            if (text === undefined) throw new Error("no weigher in this row");
+            return result({ role: spec.role, text });
+          }
           children++;
           briefs.push(spec);
           return dispatch(spec, o);

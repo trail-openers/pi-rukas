@@ -66,8 +66,7 @@ await row(
   assert,
   "R2c a new HIGH red at base in the last review",
   { checks: N, findings: N_FINDING, ...lastReview },
-  "",
-  (d, r) => d.review.blocking === 0 && r.outcome?.reason?.includes("HIGH red at base too") === true,
+  "finding-remaining",
 );
 await row(
   assert,

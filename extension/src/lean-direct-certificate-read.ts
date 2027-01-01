@@ -30,14 +30,14 @@ import { certifiedHead } from "./lean-direct-land.ts";
  * certificate. A review that THROWS has none either, as a run killed inside it has none.
  */
 import { proofBlockingRows } from "./lean-direct-proof-record.ts";
-import type { ProofFinding, ProofVerdict } from "./lean-direct-proof-review-checks.ts";
+import type { ProofFinding } from "./lean-direct-proof-review-checks.ts";
 import { directProofReview } from "./lean-direct-proof-review.ts";
-import { findingsComment } from "./lean-direct-proof-telemetry.ts";
+import { type Judged, findingsComment } from "./lean-direct-proof-telemetry.ts";
+import { holds } from "./lean-direct-proof-weigh.ts";
 import { reviewOutOfTime } from "./lean-direct-repair-room.ts";
 import type { PrReadBack } from "./lean-pr-read-back.ts";
 import { isUnprepared } from "./lean-unprepared.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
-import { MAX_BUILD_ATTEMPTS } from "./lean/machine.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
 import { ReviewInfraError } from "./lean/review-errors.ts";
 import { prNumberFromLog } from "./lean/review-log.ts";
@@ -56,7 +56,7 @@ export interface ProofFacts {
   /** Origin's head of the run's branch before the reviewer ran, which no later snapshot saw move. */
   origin?: string;
   refMoved?: true;
-  judged?: readonly { finding: ProofFinding; verdict: ProofVerdict }[];
+  judged?: readonly Judged[];
   /** The check files laid by this review, used to brief a repair of its proven faults. */
   checks?: ReadonlyMap<string, Buffer>;
   /** The review read every finding to its end. */
@@ -132,7 +132,7 @@ export async function certifiedReview(ctx: HandlerCtx, deps: ReviewDeps): Promis
     return proof;
   }
   const causes = directCertificate.causes;
-  const blocking = blockingOf(facts.judged ?? [], noRepairLeft(ctx));
+  const blocking = blockingOf(facts.judged ?? []);
   // More than the record holds is not repaired: the next review could not ask about the rest again.
   const buys =
     leanDirectLandEnabled() && isRepairable(causes) && blocking.length <= PROOF_BLOCKING_MAX;
@@ -214,8 +214,8 @@ export async function gatherCertificate(
   const worktree = await git(specifyWorktreePath(repoRoot, issue), ["rev-parse", "HEAD"]);
   const range = ["diff", "--name-only", "--no-renames", "-z", ctx.run.baseSha, head ?? ""];
   const touched = head === null ? undefined : await git(repoRoot, range);
-  const severe = judged.filter((j) => isBlockingSeverity(j.finding));
-  const blocking = blockingOf(judged, noRepairLeft(ctx)).length;
+  const severe = judged.filter((j) => ["CRITICAL", "HIGH"].includes(j.finding.severity));
+  const blocking = blockingOf(judged).length;
   return certify({
     head,
     gate: {
@@ -255,31 +255,12 @@ export async function gatherCertificate(
   });
 }
 
-const BLOCKING_SEVERITIES: readonly string[] = ["CRITICAL", "HIGH"];
-
-/** Whether a finding is one that can block at all. */
-const isBlockingSeverity = (f: ProofFinding): boolean => BLOCKING_SEVERITIES.includes(f.severity);
-
-/** The findings that block: HIGH or above, proven at the head. Green at the base is a regression; red there,
- *  or a check the base cannot even load, is something the issue asks for that the change does not do. The
- *  second buys a repair; once none is left (`last`), a new HIGH one is listed when its check is red at the base too. An unread base, and an earlier finding
- *  still red at the head (never asked at the base), go on blocking. */
-export function blockingOf(
-  judged: readonly { finding: ProofFinding; verdict: ProofVerdict }[],
-  last = false,
-): ProofFinding[] {
-  return judged
-    .filter((j) => j.verdict.proven && isBlockingSeverity(j.finding))
-    .filter(
-      ({ finding, verdict }) =>
-        !last || finding.severity === "CRITICAL" || verdict.regression !== false,
-    )
-    .map((j) => j.finding);
+/** The findings that block: HIGH or above, proven at the head, and not one that all readers would list. Green at
+ *  the base is a regression; red there, or a check the base cannot even load, is something the issue asks
+ *  for that the change does not do. An earlier finding still red at the head goes on blocking. */
+export function blockingOf(judged: readonly Judged[]): ProofFinding[] {
+  return judged.filter(holds).map((j) => j.finding);
 }
-
-/** Whether the run has no repair left, so that this review's word on the change is the last one. */
-const noRepairLeft = (ctx: HandlerCtx): boolean =>
-  ctx.run.counters.buildAttempts >= MAX_BUILD_ATTEMPTS;
 
 /** The spec's criteria against the gate's two maps. */
 function criteriaOf(

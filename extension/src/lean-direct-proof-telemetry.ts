@@ -53,9 +53,10 @@ export function proofCounts(judged: readonly Judged[], total: number) {
 function findingRow({ finding: f, verdict: v }: Judged): string {
   const what = `${f.claim} (${f.check})`;
   if (!v.proven) return `${f.severity} unproven (${v.why}): ${what}`;
-  if (v.regression === true) return `${f.severity} proven regression: ${what}`;
-  if (v.regression === false) return `${f.severity} red at base too: ${what}`;
-  return `${f.severity} proven at the head, base unread (${v.why}): ${what}`;
+  const rated = v.listed === true ? `${f.severity} (rare, listed)` : f.severity;
+  if (v.regression === true) return `${rated} proven regression: ${what}`;
+  if (v.regression === false) return `${rated} red at base too: ${what}`;
+  return `${rated} proven at the head, base unread (${v.why}): ${what}`;
 }
 
 /** What a merging change's review found, as a PR comment; `""` for nothing. The rows are model text

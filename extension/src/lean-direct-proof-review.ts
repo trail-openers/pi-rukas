@@ -36,7 +36,8 @@
  * turns it off; read when the review step starts.
  *
  * A completed review is disclose-only: its proven HIGH/CRITICAL findings are reported and the head is
- * never moved; the certificate treats every one as blocking, whatever the base says.
+ * never moved; the certificate treats each as blocking, whatever the base says, unless three separate
+ * readers would all list it (`lean-direct-proof-weigh.ts`).
  */
 import { preChildReads } from "./lean-direct-adopt-gate.ts";
 import { type ProofFacts, proofReviewRange } from "./lean-direct-certificate-read.ts";
@@ -85,6 +86,7 @@ import {
   refsSnapshot,
   sweepScratch,
 } from "./lean-direct-proof-review-tree.ts";
+import { weighFindings } from "./lean-direct-proof-weigh.ts";
 import { isAdoptedRun, isDirectOnlyRun } from "./lean-direct-review-switch.ts";
 import { leanChildOpts } from "./lean/child-opts.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
@@ -468,6 +470,13 @@ export async function directProofReview(
     if (afterChecks !== undefined) return incomplete(afterChecks);
     // A stop is incomplete and fixes nothing; what was proven before it rides the reason either way.
     if (run.stop !== undefined) return incomplete(run.stop);
+    if (stopped() === undefined) {
+      const o = { issueBody, range, checks, cwd: scratch, arm, rows };
+      state.judged = [...held, ...(await weighFindings(deps, run.judged, o))];
+      facts.judged = state.judged;
+      const afterWeighing = await moved();
+      if (afterWeighing !== undefined) return incomplete(afterWeighing);
+    }
     facts.complete = true;
     facts.checks = state.laid;
     return {
