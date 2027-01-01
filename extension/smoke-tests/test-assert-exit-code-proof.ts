@@ -73,27 +73,36 @@ try {
     readFileSync(dead, "utf8").replace("../../lib/lean-engine-fixtures.ts", "./old-helper.ts"),
   );
   const config = path.join(mutantDir, "tsconfig.json");
-  writeFileSync(
-    config,
-    JSON.stringify({
-      compilerOptions: {
-        target: "ES2022",
-        module: "ESNext",
-        moduleResolution: "bundler",
-        strict: true,
-        noEmit: true,
-        skipLibCheck: true,
-        allowImportingTsExtensions: true,
-        types: ["node"],
-        typeRoots: [path.join(import.meta.dirname, "..", "node_modules", "@types")],
-      },
-      include: ["fixture.ts"],
-    }),
+  const configSource = {
+    compilerOptions: {
+      target: "ES2022",
+      module: "ESNext",
+      moduleResolution: "bundler",
+      strict: true,
+      noEmit: true,
+      skipLibCheck: true,
+      allowImportingTsExtensions: true,
+      types: ["node"],
+      typeRoots: [path.join(import.meta.dirname, "..", "node_modules", "@types")],
+    },
+    files: [dead],
+  };
+  writeFileSync(config, JSON.stringify(configSource));
+  const typecheck = () =>
+    spawnSync("bun", ["run", "tsc", "--noEmit", "-p", config, "--pretty", "false"], {
+      cwd: path.join(import.meta.dirname, ".."),
+      encoding: "utf8",
+    });
+  // This positive control makes the proof itself fail if the old helper is
+  // restored: its numeric `length` leaves the fixture's expected error unused.
+  const current = typecheck();
+  assert(
+    current.status === 0,
+    `the current helper accepts the type-level control (got ${current.status}; ${current.stdout ?? ""}\n${current.stderr ?? ""})`,
   );
-  const mutant = spawnSync("bun", ["run", "tsc", "--noEmit", "-p", config, "--pretty", "false"], {
-    cwd: path.join(import.meta.dirname, ".."),
-    encoding: "utf8",
-  });
+  configSource.files = [path.join(mutantDir, "fixture.ts")];
+  writeFileSync(config, JSON.stringify(configSource));
+  const mutant = typecheck();
   const mutantOutput = `${mutant.stdout ?? ""}\n${mutant.stderr ?? ""}`;
   assert(
     mutant.status !== 0,
