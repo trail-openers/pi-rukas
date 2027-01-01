@@ -156,3 +156,9 @@ export function directReadyOf(
     ci: !ran ? {} : { head: review?.head, ...(ci?.kind === "red" ? { red: ci.reason ?? "" } : {}) },
   });
 }
+
+/** The verdict in plain words, then its parts. Each why can quote a test's name, so it stays in a code span. */
+export const directReadyLines = ({ verdict, head, parts }: DirectReady): [string, ...string[]] => [
+  `**Ready to merge: ${verdict}**, for commit ${head ?? "unknown"} (a report only)`,
+  ...parts.map((r) => `- ${r.part}: ${r.state}, \`${r.why.replaceAll("`", "ˋ")}\``),
+];

@@ -19,6 +19,8 @@ import {
   refusedByReady,
 } from "../lean-handback-cause.ts";
 import { landHeldCause } from "../lean-land-review.ts";
+import { eachText, publicWords } from "../lean-public-words.ts";
+import { directReadyLines, directReadyOf } from "../lean-ready-verdict.ts";
 import { unpreparedLines } from "../lean-unprepared.ts";
 import { assertSafeRef } from "../worktree-loss.ts";
 import type { HandlerCtx } from "./engine.ts";
@@ -223,8 +225,14 @@ export async function handbackOutcome(
       pr: await recorded,
       ...(render ? { heads: facts } : {}),
     });
-    // First, so no clip of the report cuts it.
-    body = [...unpreparedLines(ctx.steps), body].join("\n");
+    // First, so no clip of the report cuts them, and above any quoted output, which cannot pass for the
+    // verdict: the unprepared sentence, then the ready block. An `attempts` run's verdict is the reason
+    // above, so a run prints one ready block, never two.
+    const direct = published && readyFromLog(ctx.steps) === undefined;
+    // Host paths are shortened before the verdict clips its quotes: a cut path is not known as one.
+    const shown = eachText({ ...ctx.run, steps: ctx.steps }, (t) => publicWords(t, ctx.repoRoot));
+    const ready = direct ? [...directReadyLines(directReadyOf(shown, standing)), ""] : [];
+    body = [...unpreparedLines(ctx.steps), ...ready, body].join("\n");
     await post(ctx.repoRoot, ctx.issue, body);
     // `posted: true` is the only place the claim lives: the kind is `done` either way. The record carries the
     // shipped head and its verdict only; the rewind's reason is printed in the comment and recorded nowhere else.
