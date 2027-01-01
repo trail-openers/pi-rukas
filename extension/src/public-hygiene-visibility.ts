@@ -61,7 +61,12 @@
  */
 
 import { execp } from "./exec.ts";
-import type { DenylistRead } from "./public-denylist.ts";
+import {
+  type DenylistRead,
+  genericCategoryOf,
+  matchDenylist,
+  readPublicDenylist,
+} from "./public-denylist.ts";
 import { trace, traceWarn } from "./trace.ts";
 import type { ExecFn } from "./worktree.ts";
 
@@ -90,7 +95,14 @@ export interface RepoTarget {
     | "push-url"
     | "forge";
   /** Where the host came from when it was not named with the slug. */
-  hostSource?: "remote-url" | "clone-origin" | "endpoint" | "push-url" | "forge";
+  hostSource?:
+    | "remote-url"
+    | "clone-origin"
+    | "endpoint"
+    | "push-url"
+    | "forge"
+    | "repository-flag"
+    | "environment";
 }
 
 /** What the visibility question established, rather than a boolean's lossy summary. */
@@ -118,6 +130,25 @@ export interface VisibilityOpts {
 /** `owner/repo`, for the cache key and the one trace line this module writes. */
 export function targetSlug(t: RepoTarget): string {
   return `${t.owner}/${t.repo}`;
+}
+
+/** A trace label that cannot repeat a denylisted component, slug, host, or full label. */
+export function safeTargetLabel(target: RepoTarget, deny = readPublicDenylist()): string {
+  const privateValue = (value: string): boolean => {
+    if (deny.state === "ok" && matchDenylist(deny.entries, value) !== undefined) return true;
+    return genericCategoryOf(value) !== undefined;
+  };
+  const slug = targetSlug(target);
+  const label = `${slug} on ${target.host || "unknown host"}`;
+  if (
+    privateValue(slug) ||
+    privateValue(target.owner) ||
+    privateValue(target.repo) ||
+    (target.host !== undefined && privateValue(target.host)) ||
+    privateValue(label)
+  )
+    return "withheld target";
+  return label;
 }
 
 /**
@@ -262,33 +293,41 @@ export async function assessTargetVisibility(
   target: RepoTarget,
   opts: VisibilityOpts = {},
 ): Promise<{ private: boolean; state: VisibilityState }> {
-  // A blank host names no forge, so it is read as absent once here: the shape
-  // rule, the transport branch and the cache key all then agree that `""` is
-  // github.com rather than "some other host", which is what let a `host: ""`
-  // target waive the rule and still reach the lookup.
+  // A blank host names no forge and is handled as unknown below, never as
+  // github.com.
   const host = (opts.host ?? target.host) || undefined;
   const slug = targetSlug(target);
+  // An absent host is not github.com. In particular, a failed remote read must
+  // not turn into a GitHub lookup whose positive answer can waive the text check.
+  if (host === undefined) {
+    traceOnce("public-hygiene: target has no resolved forge host — checking");
+    return { private: false, state: "could-not-check" };
+  }
+  // A repository flag without a host may name a different forge from this
+  // clone's origin. The origin is disclosed to the refusal renderer, but its
+  // answer is not a licence to skip checking the flag's actual target.
+  if (target.hostSource === "clone-origin") {
+    traceOnce("public-hygiene: target has only an origin-inferred host — checking");
+    return { private: false, state: "could-not-check" };
+  }
   // Asked before the cache and before the transport: a slug the host does not
   // serve must not reach `gh`, must not reach an injected resolver, and must not
   // be served a cached `true` — the answer is refused on its shape alone.
   if (!namesHostedRepo(target, host)) {
     traceOnce(
-      `public-hygiene: ${slug} is not a repository ${host ?? GITHUB_HOST} serves — checking`,
+      `public-hygiene: ${safeTargetLabel(target)} is not a repository this host serves — checking`,
     );
     return { private: false, state: "could-not-check" };
   }
-  // A host the resolver could not read is not evidence of github.com: `git
-  // remote get-url` can hand back a bare slug or a path, and the resolver leaves
-  // `host` undefined for those rather than guessing. An undefined host therefore
-  // still asks `gh` (a lookup that fails resolves to "check", so an unknown host
-  // is never a pass) but goes through the shared lookup path below.
-  if (host !== undefined && host !== GITHUB_HOST) {
+  // A non-GitHub host is not evidence that the repository is public: `gh` cannot
+  // answer its visibility, so the text is checked without a lookup.
+  if (host !== GITHUB_HOST) {
     // An explicit "unknown, so check": `gh` has no idea what a GitLab or
     // self-hosted project's visibility is, and a wrong `false` there would be
     // an unverified claim rather than a conservative one. Said once per slug —
     // the answer is derived from the host every time and never stored, so the
     // trace is the only thing a repeated call would duplicate.
-    traceOnce(`public-hygiene: ${slug} is on ${host}, not github.com — checking`);
+    traceOnce(`public-hygiene: ${safeTargetLabel(target)} is not github.com — checking`);
     return { private: false, state: "could-not-check" };
   }
   const key = cacheKey(host, slug);
@@ -329,7 +368,7 @@ export async function assessTargetVisibility(
       .catch((err: unknown) => {
         // The reason is a category, never repository text beyond the slug.
         traceWarn(
-          `public-hygiene: visibility lookup failed for ${slug} (${errName(err)}) — visibility unknown, checking`,
+          `public-hygiene: visibility lookup failed for ${safeTargetLabel(target)} (${errName(err)}) — visibility unknown, checking`,
         );
         return LOOKUP_FAILED;
       }),

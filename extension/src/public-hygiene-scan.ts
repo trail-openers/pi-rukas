@@ -133,6 +133,17 @@ export function publishesText(argv: readonly string[]): boolean {
   return false;
 }
 
+/** Attach the current operation to only the operands this reader added. */
+function runReader(scan: PublishScan, reader: () => void): void {
+  const textAt = scan.texts.length;
+  const problemAt = scan.problems.length;
+  reader();
+  const surface = scan.publishSurface;
+  if (surface === undefined) return;
+  for (const text of scan.texts.slice(textAt)) text.surface ??= surface;
+  for (const problem of scan.problems.slice(problemAt)) problem.surface ??= surface;
+}
+
 /**
  * Every publish surface in a bash command. Wrappers and `bash -c` bodies are
  * followed, so a publish hidden one layer down is still a publish.
@@ -150,13 +161,14 @@ export function scanPublishSurfaces(command: string, cwd: string): PublishScan {
   const words = publishCommandLines(command);
   for (const argv of words) {
     if (argv.length === 0) continue;
-    scanGhPublish(argv, cwd, scan);
-    scanGhApi(argv, cwd, scan);
-    scanGitCommit(argv, cwd, scan);
+    scan.publishSurface = undefined;
+    runReader(scan, () => scanGhPublish(argv, cwd, scan));
+    runReader(scan, () => scanGhApi(argv, cwd, scan));
+    runReader(scan, () => scanGitCommit(argv, cwd, scan));
     // The plumbing verb that writes a commit object is a publish whose message the
     // commit reader declines (`commit-tree` is not the word `commit`), so it is
     // registered here rather than by loosening the raw-text backstop.
-    scanCommitTree(argv, cwd, scan);
+    runReader(scan, () => scanCommitTree(argv, cwd, scan));
     // A publish-text flag whose value the shell builds (`--body "$(cat x)"`,
     // `--body $BODY`, a backtick, a process substitution) is a surface this
     // module cannot read, and the rule for one of those has never changed: it is
@@ -169,12 +181,14 @@ export function scanPublishSurfaces(command: string, cwd: string): PublishScan {
       // backtick: for `--body $(cat f)` the operand half is gone from `argv`, so
       // the per-word test sees a flag with nothing after it and reports nothing
       // to refuse.
-      for (const operand of unreadableOperands(argv, substitutes ? command : undefined)) {
-        scan.problems.push({
-          location: operand.location,
-          reason: SHELL_BUILT_REASON,
-        });
-      }
+      runReader(scan, () => {
+        for (const operand of unreadableOperands(argv, substitutes ? command : undefined)) {
+          scan.problems.push({
+            location: operand.location,
+            reason: SHELL_BUILT_REASON,
+          });
+        }
+      });
     }
     // `bash -c 'gh pr comment …'`: the body word IS a command line, so it is
     // scanned as one. `simpleCommands` already split it out of the outer layer,
@@ -183,14 +197,17 @@ export function scanPublishSurfaces(command: string, cwd: string): PublishScan {
     const nested = shellBody(argv);
     if (nested !== undefined) {
       for (const inner of publishCommandLines(nested)) {
-        scanGhPublish(inner, cwd, scan);
-        scanGhApi(inner, cwd, scan);
-        scanGitCommit(inner, cwd, scan);
-        scanCommitTree(inner, cwd, scan);
+        scan.publishSurface = undefined;
+        runReader(scan, () => scanGhPublish(inner, cwd, scan));
+        runReader(scan, () => scanGhApi(inner, cwd, scan));
+        runReader(scan, () => scanGitCommit(inner, cwd, scan));
+        runReader(scan, () => scanCommitTree(inner, cwd, scan));
         if (publishesText(inner)) {
-          for (const operand of unreadableOperands(inner, substitutes ? nested : undefined)) {
-            scan.problems.push({ location: operand.location, reason: SHELL_BUILT_REASON });
-          }
+          runReader(scan, () => {
+            for (const operand of unreadableOperands(inner, substitutes ? nested : undefined)) {
+              scan.problems.push({ location: operand.location, reason: SHELL_BUILT_REASON });
+            }
+          });
         }
       }
     }

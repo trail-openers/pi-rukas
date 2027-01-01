@@ -5,8 +5,10 @@
  * guard stay within its file-size budget without duplicating either contract.
  */
 import type { DenylistRead } from "./public-denylist.ts";
+import type { FirstHit } from "./public-hygiene-hit.ts";
+import { refusalFor } from "./public-hygiene-refusals.ts";
 import { type Target, isRepoTarget } from "./public-hygiene-target.ts";
-import type { PublishScan } from "./public-hygiene-types.ts";
+import type { PublishScan, ScanProblem } from "./public-hygiene-types.ts";
 import {
   type RefusalContext,
   type VisibilityFn,
@@ -50,4 +52,24 @@ export function contextForTarget(target: Target | undefined, deny?: DenylistRead
     ...(target !== undefined && isRepoTarget(target) ? { target } : {}),
     ...(deny === undefined ? {} : { deny }),
   };
+}
+
+/** Render the first unreadable problem or dirty operand with its own surface. */
+export function inspectionRefusal(
+  problem: ScanProblem | undefined,
+  hit: FirstHit | undefined,
+  context: RefusalContext,
+  fallbackSurface: string,
+  pushVerb: string,
+): string | undefined {
+  if (problem)
+    return refusalFor(problem, undefined, undefined, pushVerb, {
+      ...context,
+      surface: problem.surface ?? fallbackSurface,
+    });
+  if (hit === undefined) return undefined;
+  return refusalFor(undefined, hit.denylistHit, hit.genericHit, "", {
+    ...context,
+    surface: hit.surface ?? fallbackSurface,
+  });
 }

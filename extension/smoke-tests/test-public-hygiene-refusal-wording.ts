@@ -198,7 +198,7 @@ await withEnv(env, async () => {
   );
   unknownWording(wrappedFlag?.reason ?? "", "publish");
   const publicFlag = await inspectCommand(
-    `gh -R other/proj pr create --body "${dirty}"`,
+    `gh -R github.com/other/proj pr create --body "${dirty}"`,
     dir,
     undefined,
     deny,

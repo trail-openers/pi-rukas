@@ -54,12 +54,18 @@ function sourceName(source: RepoTarget["resolvedFrom"]): string | undefined {
   return source === "remote" ? "the named remote" : undefined;
 }
 
+/** Does this complete value match either private-text rule? */
+function privateValue(value: string, deny: DenylistRead): boolean {
+  if (deny.state === "ok" && matchDenylist(deny.entries, value) !== undefined) return true;
+  return genericCategoryOf(value) !== undefined;
+}
+
 /** Keep a denylist term out of the target metadata as well as the published text. */
 function safeTarget(target: RepoTarget, deny: DenylistRead): RepoTarget {
+  const slugPrivate = privateValue(`${target.owner}/${target.repo}`, deny);
   const privatePart = (value: string | undefined): string | undefined => {
     if (value === undefined) return undefined;
-    if (deny.state === "ok" && matchDenylist(deny.entries, value) !== undefined) return "withheld";
-    return genericCategoryOf(value) === undefined ? value : "withheld";
+    return slugPrivate || privateValue(value, deny) ? "withheld" : value;
   };
   return {
     ...target,
@@ -71,28 +77,36 @@ function safeTarget(target: RepoTarget, deny: DenylistRead): RepoTarget {
 
 /** Name the resolved target without hiding how an origin supplied its host. */
 function targetDescription(context: RefusalContext | undefined): string {
-  const target =
-    context?.target === undefined
-      ? undefined
-      : safeTarget(context.target, context.deny ?? readPublicDenylist());
-  if (target === undefined) return "unresolved repository (forge host could not be resolved)";
-  const slug = `${target.owner}/${target.repo}`;
-  const host = target.host || "unknown host";
-  const source = sourceName(target.resolvedFrom);
+  if (context?.target === undefined)
+    return "unresolved repository (forge host could not be resolved)";
+  const deny = context.deny ?? readPublicDenylist();
+  const original = context.target;
+  const source = sourceName(original.resolvedFrom);
   const hostSource =
-    target.hostSource === "clone-origin"
+    original.hostSource === "clone-origin"
       ? "host taken from the clone's origin"
-      : target.hostSource === "remote-url"
+      : original.hostSource === "remote-url"
         ? "host taken from the remote URL"
-        : target.hostSource === "endpoint"
+        : original.hostSource === "endpoint"
           ? "host named by the endpoint"
-          : target.hostSource === "push-url"
+          : original.hostSource === "push-url"
             ? "host named by the push URL"
-            : target.hostSource === "forge"
+            : original.hostSource === "forge"
               ? "host supplied by the forge"
-              : undefined;
+              : original.hostSource === "repository-flag"
+                ? "host named by the repository flag"
+                : original.hostSource === "environment"
+                  ? "host supplied by the CLI environment"
+                  : undefined;
   const detail = [source, hostSource].filter(Boolean).join("; ");
-  return `${slug} on ${host}${detail === "" ? "" : ` (${detail})`}`;
+  const suffix = detail === "" ? "" : ` (${detail})`;
+  const originalDescription = `${original.owner}/${original.repo} on ${original.host || "unknown host"}${suffix}`;
+  // Judge the complete rendered value too: a literal or regex can span the
+  // owner/repo boundary or include the host even when no component matches.
+  if (privateValue(originalDescription, deny)) return "withheld target";
+  const target = safeTarget(original, deny);
+  const description = `${target.owner}/${target.repo} on ${target.host || "unknown host"}${suffix}`;
+  return privateValue(description, deny) ? "withheld target" : description;
 }
 
 function surfaceName(context: RefusalContext | undefined, fallback: string): string {

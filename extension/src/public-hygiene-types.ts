@@ -17,6 +17,8 @@ export interface PublishText {
   text: string;
   /** False for a code diff: the generic set does not apply there. */
   generic: boolean;
+  /** The forge operation that owns this operand, when commands are chained. */
+  surface?: string;
 }
 
 /** Something the command publishes that this module could not read. */
@@ -34,6 +36,8 @@ export interface ScanProblem {
   reason: string;
   /** The reason IS the refusal: print it verbatim, adding no subject and no remedy. */
   selfRefusal?: boolean;
+  /** The forge operation that owns this unreadable operand. */
+  surface?: string;
 }
 
 /** Everything one command contributes. */

@@ -154,6 +154,7 @@ export function commitTreeMessageReason(cause: string, line?: number): string {
 export function scanCommitTree(argv: string[], cwd: string, scan: PublishScan): boolean {
   if (!isCommitTreeArgv(argv)) return false;
   scan.publishes = true;
+  scan.publishSurface = LOCATION;
   scan.publishKind ??= LOCATION;
   // A message lifted from another commit (`-c`/`-C`, `--reuse-message`) is text
   // this reader cannot reach at all, and the reason is the commit reader's own

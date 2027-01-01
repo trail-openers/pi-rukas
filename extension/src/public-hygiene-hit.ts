@@ -33,6 +33,8 @@ export interface FirstHit {
   denylistHit?: DenylistHitLocation;
   genericHit?: { location: string; category: "private-ipv4" | "home-path" };
   verdict: Verdict;
+  /** The operation that owns the dirty operand in a chained command. */
+  surface?: string;
 }
 
 /** The first dirty surface across every text this command would publish. */
@@ -43,11 +45,13 @@ export function firstHit(texts: readonly PublishText[], deny: DenylistRead): Fir
     if (hit.kind === "unreadable") {
       return {
         verdict: { kind: "unreadable", location: text.location, length: text.text.length },
+        surface: text.surface,
       };
     }
     if (hit.kind === "denylist") {
       return {
         denylistHit: { location: text.location, line: hit.line },
+        surface: text.surface,
         verdict: {
           kind: "denylist",
           location: text.location,
@@ -58,6 +62,7 @@ export function firstHit(texts: readonly PublishText[], deny: DenylistRead): Fir
     }
     return {
       genericHit: { location: text.location, category: hit.category },
+      surface: text.surface,
       verdict: {
         kind: "generic",
         location: text.location,

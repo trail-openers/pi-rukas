@@ -148,12 +148,25 @@ function inputValue(v: string): string {
   return v.startsWith("@") ? v.slice(1) : v;
 }
 
+/** The operator-facing publish surface named by an API endpoint. */
+function apiPublishSurface(endpoint: string): string {
+  const path = endpoint.split(/[?#]/, 1)[0] ?? endpoint;
+  if (/(?:^|\/)issues(?:\/|$)/.test(path))
+    return /(?:^|\/)issues\/[^/]+\/comments(?:\/|$)/.test(path) ? "issue comment" : "issue";
+  if (/(?:^|\/)pulls?(?:\/|$)/.test(path))
+    return /(?:^|\/)pulls?\/[^/]+\/(?:comments|reviews)(?:\/|$)/.test(path)
+      ? "pull request comment"
+      : "pull request";
+  if (/(?:^|\/)releases(?:\/|$)/.test(path)) return "release";
+  return "comment";
+}
+
 /** One argument's worth of a command word list, with quotes already removed. */
 export function scanGhPublish(argv: string[], cwd: string, scan: PublishScan): void {
   const noun = ghPublishNoun(argv);
   if (noun === undefined) return;
   scan.publishes = true;
-  scan.publishSurface ??= ghPublishSurface(noun, ghPublishVerb(argv));
+  scan.publishSurface = ghPublishSurface(noun, ghPublishVerb(argv));
   scan.publishKind ??= noun === "release" ? "release notes" : "body";
   // `-n` means two things to `gh release`: the NOTES text for
   // `release create`, and the NOTES FILE for `release edit`. Which one it is
@@ -360,8 +373,14 @@ export function scanGhApi(argv: string[], cwd: string, scan: PublishScan): void 
   const writes = method === undefined ? fields > 0 || inputs > 0 : API_WRITE_METHODS.has(method);
   if (!writes || !API_PUBLIC_PATH.test(endpoint)) return;
   scan.publishes = true;
-  scan.publishSurface ??= "comment";
-  scan.publishKind ??= "comment";
+  const surface = apiPublishSurface(endpoint);
+  const location = /comment$/.test(surface) ? "comment" : "body";
+  scan.publishSurface = surface;
+  scan.publishKind ??= location;
+  for (const text of texts) text.location = location;
+  for (const problem of problems) {
+    if (problem.location === "comment" || problem.location === "body") problem.location = location;
+  }
   scan.texts.push(...texts);
   scan.problems.push(...problems);
 }
@@ -373,7 +392,7 @@ export function scanGitCommit(argv: string[], cwd: string, scan: PublishScan): v
   if (base !== "git") return;
   if (!argv.includes("commit")) return;
   scan.publishes = true;
-  scan.publishSurface ??= "commit message";
+  scan.publishSurface = "commit message";
   scan.publishKind ??= "commit message";
   // `--amend` alone and a plain `git commit` take their message from the editor
   // or from the commit being amended: the guard was never given a text, so there

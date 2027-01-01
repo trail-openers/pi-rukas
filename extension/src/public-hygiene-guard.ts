@@ -110,16 +110,13 @@ import { pushGitCwd } from "./public-hygiene-cwd.ts";
 import { firstHit } from "./public-hygiene-hit.ts";
 import {
   contextForTarget,
+  inspectionRefusal,
   inspectionSurface,
   visibilityLookupFor,
 } from "./public-hygiene-inspect-context.ts";
 import { looksLikePublish, unseenPublishReason } from "./public-hygiene-publish-shapes.ts";
 import { scanPushRange } from "./public-hygiene-push.ts";
-import {
-  type DenylistHitLocation,
-  denylistUnreadableRefusal,
-  refusalFor,
-} from "./public-hygiene-refusals.ts";
+import { type DenylistHitLocation, denylistUnreadableRefusal } from "./public-hygiene-refusals.ts";
 import {
   PUSH_SCAN_TIMEOUT_MS,
   PUSH_VERB,
@@ -134,7 +131,7 @@ import { traceVerdict } from "./public-hygiene-verdict.ts";
 import {
   type VisibilityFn,
   assessTargetVisibility,
-  targetSlug,
+  safeTargetLabel,
 } from "./public-hygiene-visibility.ts";
 import { trace } from "./trace.ts";
 import type { ExecFn } from "./worktree.ts";
@@ -388,7 +385,7 @@ export async function inspectCommand(
     // private target; keep that verdict while giving every arm the same state.
     if (answer.private && deny.state !== "unreadable" && !unseen) {
       trace(
-        `public-hygiene: ${targetSlug(target)} is a private repository — publish checks skipped`,
+        `public-hygiene: ${safeTargetLabel(target, deny)} is a private repository — publish checks skipped`,
       );
       return undefined;
     }
@@ -471,17 +468,14 @@ export async function inspectCommand(
   }
 
   const problem = problems[0];
-  if (problem) {
+  const hit = firstHit(texts, deny);
+  const reason = inspectionRefusal(problem, hit, refusalContext, refusalSurface, PUSH_VERB);
+  if (problem)
     return {
-      // `PUSH_VERB` is caller data for the push remedy, so its dry run names a command.
-      reason: refusalFor(problem, undefined, undefined, PUSH_VERB, refusalContext) ?? "",
+      reason: reason ?? "",
       verdict: { kind: "unreadable", location: problem.location, length: 0 },
     };
-  }
-  const hit = firstHit(texts, deny);
-  if (!hit) return undefined;
-  const reason = refusalFor(undefined, hit.denylistHit, hit.genericHit, "", refusalContext);
-  if (reason === undefined) return undefined;
+  if (hit === undefined || reason === undefined) return undefined;
   return { reason, verdict: hit.verdict };
 }
 

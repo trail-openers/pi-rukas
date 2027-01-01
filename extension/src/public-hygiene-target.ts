@@ -28,14 +28,20 @@
  */
 
 import path from "node:path";
-import { unwrap } from "./bash-destructive-write.ts";
+import { simpleCommands, unwrap } from "./bash-destructive-write.ts";
 import { markPushWordsNormalized } from "./bash-redirects.ts";
 import { parseRemoteUrl } from "./forge-detect.ts";
 import { publishCommandLines } from "./public-hygiene-command.ts";
 import { COMMIT_TREE_VERB } from "./public-hygiene-plumbing.ts";
 import { commandPrefixLength } from "./public-hygiene-prefix.ts";
 import { parsePushUrlTarget, pushRemoteName } from "./public-hygiene-remote.ts";
-import { targetFromEndpoint, withHost } from "./public-hygiene-target-host.ts";
+import {
+  cleanSlug,
+  commandEnvironment,
+  commandForge,
+  targetFromEndpoint,
+  withHost,
+} from "./public-hygiene-target-host.ts";
 import type { RepoTarget } from "./public-hygiene-visibility.ts";
 import { GITHUB_HOST } from "./public-hygiene-visibility.ts";
 import type { ExecFn } from "./worktree.ts";
@@ -51,23 +57,6 @@ export type Target = RepoTarget | UnknownTarget;
 /** Is this a named repository, or "I could not work out which one"? */
 export function isRepoTarget(t: Target): t is RepoTarget {
   return (t as RepoTarget).owner !== undefined && (t as RepoTarget).repo !== undefined;
-}
-
-/** A well-formed `owner/repo` or nested forge namespace, with no traversal. */
-function cleanSlug(raw: string): RepoTarget | undefined {
-  const parts = raw.trim().split("/");
-  if (
-    parts.length < 2 ||
-    parts.some((part) => part === "" || part === "." || part === ".." || /\s/.test(part))
-  )
-    return undefined;
-  const owner = parts
-    .slice(0, -1)
-    .join("/")
-    .replace(/\.git$/i, "");
-  const repo = (parts[parts.length - 1] ?? "").replace(/\.git$/i, "");
-  if (owner === "" || repo === "") return undefined;
-  return { owner, repo };
 }
 
 /** The value of gh's `-R`/`--repo`, or undefined. */
@@ -411,29 +400,42 @@ export async function resolveCommandTarget(
     };
   };
 
-  for (const words0 of publishCommandLines(command, true)) {
+  const rawLines = simpleCommands(command, true);
+  const commandLines = publishCommandLines(command, true);
+  const alignRawLines = rawLines.length === commandLines.length;
+  for (const [lineIndex, words0] of commandLines.entries()) {
     if (words0.length === 0) continue;
     // The shared word pass removed redirects; keep literal refs literal for the
     // remote reader when it walks this argv.
     markPushWordsNormalized(words0);
+    const program = commandForge(words0);
+    const environment = commandEnvironment(alignRawLines ? (rawLines[lineIndex] ?? []) : words0);
     const noun = ghNoun(words0);
-    if (noun !== undefined) {
+    if (noun !== undefined && program !== undefined) {
       const flagged = repoFlag(words0);
       if (flagged !== undefined) {
         const t = cleanSlug(flagged);
-        if (t) return withHost(t, cwd, askUrl, "repository-flag");
+        if (t) return withHost(t, cwd, askUrl, "repository-flag", program, environment);
         continue;
       }
       if (noun === "api") {
         const endpoint = apiEndpoint(words0);
         const t = endpoint === undefined ? undefined : targetFromEndpoint(endpoint);
-        if (t) return withHost(t, cwd, askUrl, "api-endpoint");
+        if (t) return withHost(t, cwd, askUrl, "api-endpoint", program, environment);
         if (endpoint?.includes("repos/")) {
           last = { reason: "the API endpoint does not name a repository" };
           continue;
         }
         // An endpoint that names no repository falls through to the cwd's own
         // origin, which is the repository `gh` itself would resolve it against.
+      }
+      const environmentRepo =
+        program === "gh"
+          ? (environment.GH_REPO ?? process.env.GH_REPO)
+          : (environment.GLAB_REPO ?? process.env.GLAB_REPO);
+      if (environmentRepo !== undefined) {
+        const t = cleanSlug(environmentRepo);
+        if (t) return withHost(t, cwd, askUrl, "repository-flag", program, environment);
       }
       const fromCwd = await ask("origin", cwd);
       if (isRepoTarget(fromCwd)) return fromCwd;

@@ -225,7 +225,7 @@ await withEnv(denylistEnv, async () => {
 
   // A second repository is a second lookup — the cache is keyed per OWNER/REPO,
   // not globally, or one private repo would silence the guard everywhere.
-  const other = await ask('gh pr create -R other-org/other-repo --body "x"', {
+  const other = await ask('gh pr create -R github.com/other-org/other-repo --body "x"', {
     visibility: async () => false,
   });
   assert(other === undefined, "a clean publish to another repo passes");

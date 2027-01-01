@@ -52,14 +52,16 @@ function refusalText(label: string): { location: string; surface?: string } {
 export function publicTextRefusal(
   label: string,
   text: string,
-  denyOrContext: DenylistRead | RefusalContext = readPublicDenylist(),
+  denyOrContext: DenylistRead | RefusalContext | undefined,
   context?: RefusalContext,
 ): string | undefined {
   if (hygieneGuardDisabled()) return undefined;
-  const contextForm = "visibility" in denyOrContext;
-  const contextArg = contextForm ? denyOrContext : context;
+  const contextArg =
+    denyOrContext !== undefined && "visibility" in denyOrContext ? denyOrContext : context;
   const deny =
-    "visibility" in denyOrContext ? (denyOrContext.deny ?? readPublicDenylist()) : denyOrContext;
+    denyOrContext !== undefined && "visibility" in denyOrContext
+      ? (denyOrContext.deny ?? readPublicDenylist())
+      : (denyOrContext ?? context?.deny ?? readPublicDenylist());
   const baseContext =
     contextArg === undefined ? undefined : { ...contextArg, deny: contextArg.deny ?? deny };
   const surface = refusalText(label);
