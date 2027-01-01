@@ -32,7 +32,7 @@ function assertZeroDispatch(r: Row): void {
 	);
 }
 
-// Two red observations in fresh base checkouts park before the first developer.
+// One red observation parks before the first developer, without a confirming probe.
 {
 	const r = await gate({}, { verify: { fast: "typecheck" }, baseVerify: red });
 	assertZeroDispatch(r);
@@ -42,24 +42,24 @@ function assertZeroDispatch(r: Row): void {
 	);
 	assert(
 		String(r.outcome.reason).includes("[baseline-red]") &&
-			String(r.outcome.reason).includes("typecheck: base failure again"),
+			String(r.outcome.reason).includes("typecheck: base failure"),
 		`(red base) the hand-off names the baseline cause and failing output (${String(r.outcome.reason)})`,
 	);
 	assert(
-		String(r.handback.report).includes("typecheck: base failure again"),
+		String(r.handback.report).includes("typecheck: base failure"),
 		"(red base) the posted hand-back carries the failing output tail",
 	);
 	assert(
-		r.runs === "fast@base fast@base",
-		`(red base) exactly two base probes ran (${r.runs})`,
+		r.runs === "fast@base",
+		`(red base) exactly one base probe ran (${r.runs})`,
 	);
 	const record = baseRecord(r.outcome.directBaseVerify);
 	assert(
 		record.status === "red" &&
-			record.runs === 2 &&
+			record.runs === 1 &&
 			record.parked === true &&
 			record.seconds >= 0,
-		`(red base) the record carries the confirmed red and its wall time (${JSON.stringify(record)})`,
+		`(red base) the record carries the red and its wall time (${JSON.stringify(record)})`,
 	);
 }
 
@@ -116,16 +116,17 @@ function assertZeroDispatch(r: Row): void {
 	}
 }
 
-// A red that the second probe does not confirm is a note, not a baseline-red park.
+// A green answer on a would-be second probe is never requested after a red.
 {
 	const r = await gate({}, { baseVerify: [red[0] ?? {}, {}] });
-	assert(r.prompts.length > 0, "(unconfirmed red) the developer still ran");
+	assertZeroDispatch(r);
 	const record = baseRecord(r.outcome.directBaseVerify);
 	assert(
-		record.status === "unknown" &&
-			record.runs === 2 &&
-			record.parked === undefined,
-		`(unconfirmed red) the record does not claim a confirmed red (${JSON.stringify(record)})`,
+		record.status === "red" &&
+			record.runs === 1 &&
+			record.parked === true &&
+			String(r.outcome.reason).includes("[baseline-red]"),
+		`(red base) the record parks after one red (${JSON.stringify(record)})`,
 	);
 }
 
@@ -200,7 +201,7 @@ function assertZeroDispatch(r: Row): void {
 	);
 }
 
-// The durable field refuses a red that does not have two confirming runs.
+// The durable field admits one red probe and refuses a second, confirming run.
 assert(
 	directBaseVerifyProblem({
 		status: "green",
@@ -213,8 +214,16 @@ assert(
 			runs: 1,
 			seconds: 0,
 			reason: "bad",
+			parked: true,
+		}) === undefined &&
+		directBaseVerifyProblem({
+			status: "red",
+			runs: 2,
+			seconds: 0,
+			reason: "bad",
+			parked: true,
 		}) !== undefined,
-	"(record) a one-run red is not a valid baseline park",
+	"(record) a red records one parked probe, not two runs",
 );
 
 cleanupRoots();

@@ -127,7 +127,7 @@ export async function gate(
      *  resolves with no exit code, which the base probe reads as a clean exit, i.e. a tier the base
      *  passed, which is an oracle. */
     tierRedAtBase?: boolean;
-    /** Answers for the pre-dispatch base fast-tier probes, in order. Absent is one green probe. */
+    /** Answers for the pre-dispatch base fast-tier probes, in order. A second answer proves a red row does not request it; absent is one green probe. */
     baseVerify?: Answer[];
     /** Fixture mutant: disable the pre-check through its existing switch. */
     skipBaseVerify?: boolean;

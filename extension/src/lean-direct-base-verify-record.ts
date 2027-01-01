@@ -3,7 +3,7 @@
  *
  * This is disclosure, not another gate verdict. It records what the cheap base probe actually did,
  * including skips and unreadable answers, and the wall time a green cycle paid for it. The direct
- * outcome keeps its existing `kind`; only a confirmed red base uses the fall-through reason.
+ * outcome keeps its existing `kind`; only a red base uses the fall-through reason.
  */
 
 export const DIRECT_BASE_VERIFY_STATUSES = ["green", "red", "unknown", "skipped"] as const;
@@ -12,13 +12,13 @@ export type DirectBaseVerifyStatus = (typeof DIRECT_BASE_VERIFY_STATUSES)[number
 /** What one pre-dispatch probe of the run's base fast tier observed. */
 export interface DirectBaseVerifyRecord {
   status: DirectBaseVerifyStatus;
-  /** Base probe attempts made by this check (a red check makes two). */
+  /** Base probe attempts made by this check (at most one). */
   runs: number;
   /** The check's own wall clock, in seconds, including checkout and provisioning. */
   seconds: number;
-  /** The observation or skip reason, including the failing output tail for a confirmed red. */
+  /** The observation or skip reason, including the failing output tail for a red. */
   reason: string;
-  /** A red is parked only when two fresh base checkouts agreed on red. */
+  /** A red parks the direct step before its first child is dispatched. */
   parked?: true;
 }
 
@@ -34,8 +34,8 @@ export function directBaseVerifyProblem(value: unknown): string | undefined {
     !DIRECT_BASE_VERIFY_STATUSES.includes(v.status as DirectBaseVerifyStatus)
   )
     return `outcome directBaseVerify.status must be one of ${DIRECT_BASE_VERIFY_STATUSES.join(", ")}`;
-  if (!Number.isInteger(v.runs) || (v.runs as number) < 0 || (v.runs as number) > 2)
-    return "outcome directBaseVerify.runs must be 0, 1 or 2";
+  if (!Number.isInteger(v.runs) || (v.runs as number) < 0 || (v.runs as number) > 1)
+    return "outcome directBaseVerify.runs must be 0 or 1";
   if (typeof v.seconds !== "number" || !Number.isFinite(v.seconds) || v.seconds < 0)
     return "outcome directBaseVerify.seconds must be a non-negative number";
   if (typeof v.reason !== "string" || v.reason.trim() === "")
@@ -48,10 +48,10 @@ export function directBaseVerifyProblem(value: unknown): string | undefined {
     return "outcome directBaseVerify.skipped must not claim a probe run";
   if (v.status === "green" && v.runs !== 1)
     return "outcome directBaseVerify.green must record one probe run";
-  if (v.status === "red" && (v.runs !== 2 || v.parked !== true))
-    return "outcome directBaseVerify.red must record two agreeing runs and parked=true";
+  if (v.status === "red" && (v.runs !== 1 || v.parked !== true))
+    return "outcome directBaseVerify.red must record one probe run and parked=true";
   if (v.parked === true && v.status !== "red")
-    return "outcome directBaseVerify.parked is only valid for a confirmed red";
+    return "outcome directBaseVerify.parked is only valid for a red";
   return undefined;
 }
 

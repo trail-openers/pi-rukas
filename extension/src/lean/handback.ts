@@ -87,7 +87,7 @@ export function neededFromLog(steps: Step[], onOrigin?: string): string {
     .map((s) => (s.length > REASON_CLIP ? `${s.slice(0, REASON_CLIP)}…` : s))
     .join("; ");
   const ready = readyFromLog(steps);
-  // A confirmed red base is why the current direct visit stopped; an older review must not replace it.
+  // A red base is why the current direct visit stopped; an older review must not replace it.
   const baselineFell = fell.includes("[baseline-red]") ? fell : undefined;
   const reason =
     baselineFell ??

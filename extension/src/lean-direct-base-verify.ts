@@ -6,9 +6,9 @@
  * the unchanged base commit? It uses the existing baseline probe, so checkout, dependency links,
  * environment scrubbing, output bounds and the unreadable-result classification stay in one place.
  *
- * A green base costs one probe. A red is not enough to blame the base: the same command must go red
- * again in a second fresh checkout. A green, an absent tier, a disabled probe, or an unreadable
- * answer never becomes a silent green; the record says which happened and the direct step proceeds.
+ * A green base costs one probe. A red base parks the direct step before any child is dispatched. A
+ * green, an absent tier, a disabled probe, or an unreadable answer never becomes a silent green; the
+ * record says which happened and the direct step proceeds.
  */
 import type {
   DirectBaseVerifyRecord,
@@ -127,8 +127,8 @@ function outputTail(stream: string | undefined): string {
  * Check the base fast tier before any direct child is dispatched.
  *
  * The returned record is always explicit: `skipped` names why no tier ran, `unknown` names an
- * unreadable answer, and `red` is parked only after two agreeing runs. No exception from a probe is
- * allowed to become a green or to prevent the ordinary direct-step error handling.
+ * unreadable answer, and `red` is parked when the base probe observes a failure. No exception from a
+ * probe is allowed to become a green or to prevent the ordinary direct-step error handling.
  */
 export async function preDispatchBaseVerify(
   opts: DirectBaseVerifyContext,
@@ -240,27 +240,14 @@ export async function preDispatchBaseVerify(
     return answer;
   }
 
-  // A single red can be a flake or a broken probe. Only two red observations in two fresh
-  // checkouts earn the baseline-red hand-off; every other second answer leaves the child path open.
-  const second = await probe();
-  if (second.status === "red") {
-    const where = `on a clean checkout of the cycle's base commit ${opts.baseSha.slice(0, 12)}, without this change`;
-    const answer = record(
-      "red",
-      runs,
-      started,
-      `[baseline-red] verify.fast \`${fast.slice(0, 200)}\` ALSO FAILS ${where} — two agreeing runs; failing output:\n${outputTail(second.stream ?? first.stream)}`,
-      opts.now,
-      true,
-    );
-    traceWarn(`lean/direct: ${answer.reason}`);
-    return answer;
-  }
-  const answer = unreadable(
-    `the first base run was red, but the confirming run was ${second.status === "green" ? "green" : probeReason(second)}; the red is not confirmed`,
+  const where = `on a clean checkout of the cycle's base commit ${opts.baseSha.slice(0, 12)}, without this change`;
+  const answer = record(
+    "red",
     runs,
     started,
+    `[baseline-red] verify.fast \`${fast.slice(0, 200)}\` ALSO FAILS ${where}; failing output:\n${outputTail(first.stream)}`,
     opts.now,
+    true,
   );
   traceWarn(`lean/direct: ${answer.reason}`);
   return answer;

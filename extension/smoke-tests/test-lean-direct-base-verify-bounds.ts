@@ -37,7 +37,7 @@ try {
 		`the fast tier was clamped to the deadline room (got ${String(timeout)}ms)`,
 	);
 
-	// A red first run that consumes the deadline room must not buy a second checkout.
+	// A red first run parks even when it consumes the deadline room; no second checkout is needed.
 	{
 		let clock = 1_700_000_000_000;
 		let tierRuns = 0;
@@ -65,9 +65,11 @@ try {
 				loadConfig: async () => ({ verify: { fast: "true" } }),
 			}),
 		);
-		assert.equal(tierRuns, 1, "no confirming probe starts after the deadline room is gone");
-		assert.equal(measured.status, "unknown");
+		assert.equal(tierRuns, 1, "exactly one base probe runs");
+		assert.equal(measured.status, "red");
 		assert.equal(measured.runs, 1);
+		assert.equal(measured.parked, true);
+		assert.match(measured.reason, /\[baseline-red\]/);
 	}
 
 	// The run's injected clock, not the host clock, is the one the record may measure.
