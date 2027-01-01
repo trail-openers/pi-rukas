@@ -44,6 +44,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { tmpdir } from "node:os";
+import { mapPrListReply } from "../src/forge-list.ts";
 import { handbackOutcome } from "../src/lean/handback.ts";
 import { PublishInfraError } from "../src/lean/publish-deps.ts";
 import type { PiSpec } from "../src/lean/spec.ts";
@@ -209,6 +210,22 @@ function unfenced(ls: string[], heading: string): boolean {
     originHead(r.origin, "lean/issue-405") === r.head,
     "(e) the head origin already held stays there — the refusal is about the PR",
   );
+}
+
+// ------------------------------------------- (e2) an empty list is not "no PRs"
+{
+  const r = await runPublish({
+    issue: 406,
+    noPush: true,
+    forgeOver: {
+      prList: async () => mapPrListReply("github", ""),
+    },
+  });
+  assert(
+    r.threw instanceof PublishInfraError && /empty reply/.test(r.threw.message),
+    `(e2) an empty list reply is refused by name (got ${r.threw?.name}: ${r.threw?.message})`,
+  );
+  assert(r.forge.prCreateCalls.length === 0, "(e2) an empty list opens no PR");
 }
 
 // ------------------------------------------------------------- (g) a dirty tree
