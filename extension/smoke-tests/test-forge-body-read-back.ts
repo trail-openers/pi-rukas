@@ -13,8 +13,7 @@
  *   - a body the CLI ended with a run of newlines, or with CRLF, is NOT a difference —
  *     a false failure costs a public post, because the retry publishes twice;
  *   - a thread page whose NEWEST row is a stranger's still confirms our post: the
- *     write is confirmed when ANY row equals what was sent, and is a failed write only
- *     when none does;
+ *     post's own row decides the verdict, not a foreign row posted at the same moment;
  *   - a created issue that answers no description is a NAMED SKIP (reported as filed),
  *     never a create error whose retry files a duplicate;
  *   - a read the forge would not answer is a NAMED SKIP, never a pass and never a
@@ -294,14 +293,14 @@ function assert(cond: unknown, msg: string): void {
   // A comment posted by another author while the confirmation is in flight puts their
   // row on top of ours. Comparing only the newest row would call our good post a
   // failed write, and a false failure costs a public post: the caller retries and
-  // publishes the same text twice. ANY row of the page matching is the write confirmed.
+  // publishes the same text twice. The post's own row matching is the write confirmed.
   const body = "the body we posted";
   const { fn } = rig({
     write: () => "https://gitlab.com/acme/widget/-/issues/7#note_1",
     read: () =>
       JSON.stringify([
         { id: 1, body, author: { username: "bot" } },
-        { id: 2, body: "a stranger posted after us", author: { username: "someone-else" } },
+        { id: 2, body: "@acme/team", author: { username: "someone-else" } },
       ]),
   });
   const forge = createForge(glDetection("acme", "widget"), { execFn: fn });
@@ -309,6 +308,25 @@ function assert(cond: unknown, msg: string): void {
   assert(
     err === undefined,
     `a foreign comment newer than ours is NOT a failed write (${String(err).slice(0, 70)})`,
+  );
+}
+
+{
+  // A foreign row with the sent text must not hide this post's stored pointer.
+  const body = "the body we posted";
+  const { fn } = rig({
+    write: () => "https://gitlab.com/acme/widget/-/issues/7#note_1",
+    read: () =>
+      JSON.stringify([
+        { id: 1, body: POINTER, author: { username: "bot" } },
+        { id: 2, body, author: { username: "someone-else" } },
+      ]),
+  });
+  const forge = createForge(glDetection("acme", "widget"), { execFn: fn });
+  const err = await refusalOf(() => forge.issueComment(7, body));
+  assert(
+    err !== undefined && /path reference/.test(err),
+    `a foreign matching row does not hide the post's own path reference (${String(err).slice(0, 80)})`,
   );
 }
 

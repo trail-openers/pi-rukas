@@ -17,7 +17,7 @@
  * permission layer, but the unchained shape is pinned by test-forge-*.ts).
  */
 
-import type { BodyWriter } from "./forge-body-transport.ts";
+import type { BodyWriter, StoredTextInput } from "./forge-body-transport.ts";
 import {
   pathTokenBodyRefusal,
   readBackEnabled,
@@ -27,7 +27,7 @@ import {
 import * as cmds from "./forge-commands.ts";
 import type { ForgeType } from "./forge-detect.ts";
 import { asArray, asRecord, mapGhComment, mapGlComment } from "./forge-mapping.ts";
-import { storedTextFromReply } from "./forge-read-back.ts";
+import { storedRowIdFromReply, storedTextFromReply } from "./forge-read-back.ts";
 import type { NormalizedComment } from "./forge-types.ts";
 import type { ForgeExecFn } from "./forge.ts";
 import { trace } from "./trace.ts";
@@ -69,7 +69,7 @@ export interface CommentSeamDeps {
    * whose forge cannot be read passes a function that returns `undefined`, which
    * the transport reports as a NAMED SKIP rather than a confirmed write.
    */
-  readStoredComment: () => Promise<string[] | undefined>;
+  readStoredComment: () => Promise<StoredTextInput[] | undefined>;
   /**
    * #1788 — the forge's public-text check, threaded from `createForge` so a
    * comment posted through this seam is held to the same rule as one posted
@@ -178,16 +178,17 @@ export async function postPrComment(
     // the guarantees off this seam must issue exactly the command it issued before
     // this module existed, which is what makes the switch a baseline rather than a
     // different shape of the same code.
-    let missingRead: Promise<string[] | undefined> | undefined;
+    let missingRead: Promise<StoredTextInput[] | undefined> | undefined;
     // Memoised so a read-back that reads the thread pays for it once, whatever the
     // reply carried.
-    const threadRead = async (): Promise<string[] | undefined> => {
+    const threadRead = async (): Promise<StoredTextInput[] | undefined> => {
       if (missingRead === undefined) missingRead = deps.readStoredComment();
       return missingRead;
     };
     // The read-back reads BEFORE the post is reported: the thread read is a command,
     // and with the guarantees off the seam must issue exactly the command it issued
     // before this module existed — that is what makes the switch a baseline.
+    const replyStored = storedTextFromReply(deps.forge, stdout, "body");
     const back = readBackEnabled()
       ? await readBackStoredText(
           writer,
@@ -197,11 +198,12 @@ export async function postPrComment(
             // text at all: a reply that carried text and disagrees is already a verdict,
             // and re-reading a mutable note a moment later could turn a real disagreement
             // into an agreement. `undefined` therefore means "the reply said nothing".
-            const found = storedTextFromReply(deps.forge, stdout, "body") ?? (await threadRead());
+            const found = replyStored ?? (await threadRead());
             if (found === undefined) throw new Error("the forge gave no stored text for this post");
             return found;
           },
           deps.forge,
+          replyStored === undefined ? storedRowIdFromReply(stdout) : undefined,
         )
       : { ok: true as const };
     if (back.ok === false) throw new Error(back.reason);

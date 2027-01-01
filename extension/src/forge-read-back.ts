@@ -31,6 +31,7 @@
  * bound and its timeout.
  */
 
+import type { StoredTextRow } from "./forge-body-transport.ts";
 import * as cmds from "./forge-commands.ts";
 import type { ForgeType } from "./forge-detect.ts";
 import { asArray, mapGlComment, mapGlIssue } from "./forge-mapping.ts";
@@ -91,6 +92,20 @@ export function storedTextFromReply(
   return storedTextFromWriteReply(stdout, field);
 }
 
+/** The row identity printed by a comment write, when the reply carries one. */
+export function storedRowIdFromReply(stdout: string): string | number | undefined {
+  const o = row(stdout);
+  const id = o?.id;
+  if (typeof id === "string" || typeof id === "number") return id;
+  const url =
+    typeof o?.web_url === "string"
+      ? o.web_url
+      : typeof o?.html_url === "string"
+        ? o.html_url
+        : stdout;
+  return /#(?:issuecomment-|note_)(\d+)(?:\s|$)/.exec(url)?.[1];
+}
+
 /** The issue's stored description, read back after an edit. */
 export async function readStoredIssueBody(
   forge: ForgeType,
@@ -130,7 +145,7 @@ export async function readStoredIssueBody(
  * of none", which is an empty array and means the same to the caller's rule as any
  * other read that found no text.
  */
-function commentRows(forge: ForgeType, stdout: string): string[] | undefined {
+function commentRows(forge: ForgeType, stdout: string): StoredTextRow[] | undefined {
   const trimmed = stdout.trim();
   let rows: unknown[] | undefined;
   if (trimmed.startsWith("[")) {
@@ -145,7 +160,7 @@ function commentRows(forge: ForgeType, stdout: string): string[] | undefined {
     if (!Array.isArray(carried)) return undefined;
     rows = carried;
   }
-  const bodies: string[] = [];
+  const bodies: StoredTextRow[] = [];
   for (const r of rows) {
     // GitLab names a note's text `body` too, but its author/ids are snake_case, so
     // the row still goes through the forge's own mapper for the text it keeps.
@@ -153,7 +168,23 @@ function commentRows(forge: ForgeType, stdout: string): string[] | undefined {
       forge === "gitlab" && typeof r === "object" && r !== null
         ? safeGlCommentBody(r as Record<string, unknown>)
         : storedField(r, "body");
-    if (typeof body === "string") bodies.push(body);
+    const raw = typeof r === "object" && r !== null ? (r as Record<string, unknown>) : undefined;
+    const id = raw?.id;
+    const url =
+      typeof raw?.url === "string"
+        ? raw.url
+        : typeof raw?.html_url === "string"
+          ? raw.html_url
+          : typeof raw?.web_url === "string"
+            ? raw.web_url
+            : undefined;
+    if (typeof body === "string") {
+      bodies.push({
+        body,
+        ...(typeof id === "string" || typeof id === "number" ? { id } : {}),
+        ...(url === undefined ? {} : { url }),
+      });
+    }
   }
   return bodies;
 }
@@ -168,18 +199,18 @@ function safeGlCommentBody(raw: Record<string, unknown>): string | undefined {
 }
 
 /**
- * The stored bodies of this post's thread, read back after the post.
+ * The stored rows of this post's thread, read back after the post.
  *
  * The list builders are the adapter's own, so the read is the same command the
  * idempotency check issues — one shape, one set of fixtures. It returns the WHOLE
- * page's texts, not the newest row: an author who posts while this write is being
+ * page's rows and identities, not the newest row: an author who posts while this write is being
  * confirmed puts their own row on top of the thread, and a rule that compared only
  * the last row would report our good post as a failed write — a false failure whose
  * cost is the retry, which publishes the same text twice. The caller decides; a
  * thread with no text rows answers `undefined` (unconfirmed), never a comparison
  * against somebody else's comment.
  */
-export async function readStoredNewestComment(
+export async function readStoredCommentRows(
   forge: ForgeType,
   run: ReadBackRun,
   target: "issue" | "pr",
@@ -190,15 +221,27 @@ export async function readStoredNewestComment(
   // fail, and a failed read is an unconfirmed post, never a failed one; so the read
   // that answers "what did you store?" gets the larger bound the thread itself needs.
   maxBuffer = 4 * 1024 * 1024,
-): Promise<string[] | undefined> {
+): Promise<StoredTextRow[] | undefined> {
   const cmd =
     target === "issue" ? cmds.issueCommentsCmd(forge, number) : cmds.prCommentsCmd(forge, number);
   return run(
     cmd,
     (stdout) => {
-      const bodies = commentRows(forge, stdout);
-      return bodies === undefined || bodies.length === 0 ? undefined : bodies;
+      const rows = commentRows(forge, stdout);
+      return rows === undefined || rows.length === 0 ? undefined : rows;
     },
     { maxBuffer },
   );
+}
+
+/** The stored bodies form of the thread read, for callers that only need text. */
+export async function readStoredNewestComment(
+  forge: ForgeType,
+  run: ReadBackRun,
+  target: "issue" | "pr",
+  number: number,
+  maxBuffer?: number,
+): Promise<string[] | undefined> {
+  const rows = await readStoredCommentRows(forge, run, target, number, maxBuffer);
+  return rows?.map((row) => row.body);
 }

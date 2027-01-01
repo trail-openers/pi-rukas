@@ -148,6 +148,17 @@ export type ReadBack = {
   reason?: string;
 };
 
+/** A stored body and the forge row identity needed to distinguish it from a stranger's row. */
+export type StoredTextRow = {
+  body: string;
+  id?: string | number;
+  /** Canonical row URL; GitHub GraphQL ids are not always numeric. */
+  url?: string;
+};
+
+export type StoredTextInput = string | StoredTextRow;
+export type StoredTextResult = StoredTextInput | StoredTextInput[];
+
 /**
  * Compare what the forge stores with what was sent.
  *
@@ -156,12 +167,11 @@ export type ReadBack = {
  * forge would not answer is the forge saying NOTHING, never a failed write. Three
  * outcomes, never a fourth:
  *
- *   - equal to what was sent after line-ending/trailing-newline normalisation, or
- *     equal to the sent text after GitHub's ASCII control removal, or MATCHED
- *     by any row of a thread page: `ok`. One row is enough because the page is the
- *     forge's own answer for the thread, and a foreign comment posted while
- *     the confirmation ran must not turn a good post into a failed one — a false
- *     failure costs a public post, because the caller retries and publishes twice.
+ *   - a row equals what was sent after line-ending/trailing-newline normalisation,
+ *     or equals the sent text after GitHub's ASCII control removal: `ok`. An exact
+ *     row anywhere confirms the write when the post's own row cannot be identified.
+ *     When it can be identified, that row decides instead: a foreign matching row
+ *     cannot confirm a different post, and the post's stored path remains a failure.
  *   - the stored text is itself a path token: a failed write naming it, because
  *     that is precisely the original defect and a success line would be the lie
  *     this module exists to stop.
@@ -179,10 +189,11 @@ export type ReadBack = {
 export async function readBackStoredText(
   writer: BodyWriter,
   sent: string,
-  readStored: () => string | string[] | Promise<string | string[]>,
+  readStored: () => StoredTextResult | Promise<StoredTextResult>,
   forge: ForgeType = "github",
+  ownRowId?: string | number,
 ): Promise<ReadBack> {
-  let stored: string | string[];
+  let stored: StoredTextResult;
   try {
     stored = await readStored();
   } catch (err) {
@@ -194,39 +205,77 @@ export async function readBackStoredText(
     };
   }
   const want = normaliseLineEndings(sent);
-  const got = (Array.isArray(stored) ? stored : [stored]).map(normaliseLineEndings);
+  const rows = (Array.isArray(stored) ? stored : [stored]).map((row) => ({
+    id: typeof row === "string" ? undefined : row.id,
+    url: typeof row === "string" ? undefined : row.url,
+    body: normaliseLineEndings(typeof row === "string" ? row : row.body),
+  }));
   // A page with no text rows is the read saying nothing — not a disagreement with
   // texts that were never there.
-  if (got.length === 0) {
+  if (rows.length === 0) {
     return {
       ok: undefined,
       reason: `forge ${writer}: stored text not confirmed — the read-back answered no text`,
     };
   }
-  // The page's newest row is the forge's most recent word, so it is the row whose
-  // length a reader compares with the one they sent. Check it before accepting a
-  // normalised match: control removal can otherwise hide a stored path reference.
-  const last = got[got.length - 1] ?? "";
-  const comparableLast = forge === "github" ? normaliseStoredText(last) : last;
-  if (isPathTokenBody(comparableLast)) {
+  // GitHub control removal is one-directional: it can explain bytes GitHub dropped
+  // from the sent body, never bytes inserted into the stored body. Prefer an exact
+  // match, then its control-normalised form.
+  const lastRow = rows[rows.length - 1] ?? { body: "" };
+  const wantWithoutControls = forge === "github" ? normaliseStoredText(sent) : want;
+  const matches = (row: (typeof rows)[number]) =>
+    row.body === want || row.body === wantWithoutControls;
+  const matchingRow =
+    rows.find((row) => row.body === want) ?? rows.find((row) => row.body === wantWithoutControls);
+  const ownRow =
+    ownRowId === undefined
+      ? undefined
+      : rows.find((row) => {
+          if (row.id !== undefined && String(row.id) === String(ownRowId)) return true;
+          const urlId =
+            row.url === undefined
+              ? undefined
+              : /#(?:issuecomment-|note_)(\d+)(?:\s|$)/.exec(row.url)?.[1];
+          return urlId === String(ownRowId);
+        });
+  const ownMatches = ownRow !== undefined && matches(ownRow);
+  const ownPath =
+    ownRow !== undefined &&
+    isPathTokenBody(forge === "github" ? normaliseStoredText(ownRow.body) : ownRow.body);
+  // An identified post is authoritative when another row matches too. With no
+  // matching row, retain the newest-row path check and disagreement length.
+  const pathRow =
+    ownRow !== undefined && (ownMatches || ownPath || matchingRow !== undefined)
+      ? ownRow
+      : (matchingRow ?? lastRow);
+  const comparablePathRow = forge === "github" ? normaliseStoredText(pathRow.body) : pathRow.body;
+  if (isPathTokenBody(comparablePathRow)) {
     return {
       ok: false,
       reason:
         `forge ${writer}: write failed — the forge stored the path reference ` +
-        `"${comparableLast.slice(0, 120)}" instead of the ${sent.length}-character body that was sent ` +
-        `(${last.length} characters stored)`,
+        `"${comparablePathRow.slice(0, 120)}" instead of the ${sent.length}-character body that was sent ` +
+        `(${pathRow.body.length} characters stored)`,
     };
   }
-  // GitHub control removal is one-directional: it can explain bytes GitHub dropped
-  // from the sent body, never bytes inserted into the stored body. An exact match
-  // still covers a forge that preserved those controls.
-  const wantWithoutControls = forge === "github" ? normaliseStoredText(sent) : want;
-  if (got.includes(want) || got.includes(wantWithoutControls)) return { ok: true };
+  if (ownRow !== undefined) {
+    if (ownMatches) return { ok: true };
+    if (matchingRow !== undefined) {
+      return {
+        ok: false,
+        reason:
+          `forge ${writer}: write failed — the post's own stored text differs from what was sent ` +
+          `(sent ${sent.length} characters, stored ${ownRow.body.length})`,
+      };
+    }
+  } else if (matchingRow !== undefined) {
+    return { ok: true };
+  }
   return {
     ok: false,
     reason:
       `forge ${writer}: write failed — the stored text differs from what was sent ` +
-      `(sent ${sent.length} characters, stored ${last.length})`,
+      `(sent ${sent.length} characters, stored ${lastRow.body.length})`,
   };
 }
 
