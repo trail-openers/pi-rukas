@@ -236,11 +236,21 @@ export async function landOutcome(ctx: HandlerCtx, deps: LandDeps): Promise<Outc
     const pr = await verifiedPr(deps, ctx, head);
     if ("why" in pr) {
       // A previous attempt may have merged before its issue backstop failed. The
-      // PR is no longer open, but its merged read-back is enough to retry only
-      // that backstop; never issue a second merge.
+      // PR is no longer open, but its merged read-back and matching head are enough
+      // to retry only that backstop; never issue a second merge.
       if (pr.why === NO_OPEN_PR && deps.mergedPr !== undefined) {
-        const number = await deps.mergedPr(ctx.repoRoot, prNumberFromLog(ctx.steps));
-        if (number !== undefined) return merged(number);
+        const mergedPr = await deps.mergedPr(ctx.repoRoot, prNumberFromLog(ctx.steps));
+        if (mergedPr !== undefined) {
+          const mergedHead = mergedPr.headRefOid;
+          if (mergedHead === head) return merged(mergedPr.number);
+          if (mergedHead === undefined || !isFullCommitSha(mergedHead))
+            return refuse(
+              `the merged PR #${String(mergedPr.number)} gave no full head OID to verify against the verified head`,
+            );
+          return refuse(
+            `the merged PR head ${mergedHead.slice(0, 12)} is not the verified head ${head.slice(0, 12)}`,
+          );
+        }
       }
       return refuse(pr.why);
     }

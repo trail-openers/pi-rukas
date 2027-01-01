@@ -11,7 +11,7 @@
  * post-merge issue-state read and close used as the issue backstop.
  */
 import { execp } from "../exec.ts";
-import type { IssueState } from "../forge-types.ts";
+import type { IssueState, NormalizedPullRequest } from "../forge-types.ts";
 import { type LandConfig, landConfig } from "../lean-land-grant.ts";
 import { mergeSubjectFor } from "../lean-merge-subject.ts";
 import type { AuthorRead } from "../merge-author-allowlist.ts";
@@ -48,8 +48,11 @@ export interface LandDeps {
   blocked: (ctx: HandlerCtx, prNumber: number, head: string) => PromiseLike<string | undefined>;
   /** The PR that `publish` recorded, while the forge holds it open; `undefined` when it does not. */
   openPr: (repoRoot: string, recorded: number | undefined) => PromiseLike<number | undefined>;
-  /** The recorded PR when it is already MERGED, so a replay can retry the post-merge backstop. */
-  mergedPr: (repoRoot: string, recorded: number | undefined) => PromiseLike<number | undefined>;
+  /** The recorded PR when it is already MERGED, including the head a replay must verify. */
+  mergedPr?: (
+    repoRoot: string,
+    recorded: number | undefined,
+  ) => PromiseLike<Pick<NormalizedPullRequest, "number" | "headRefOid"> | undefined>;
   /** Whether an open pause issue or an unreadable forge holds the merge, and why. */
   paused: (repoRoot: string) => PromiseLike<{ paused: boolean; why: string }>;
   /** Perform the merge pinned to `headOid`. */
@@ -140,7 +143,8 @@ export function landDeps(headless = false): LandDeps {
     mergedPr: async (repoRoot, recorded) => {
       const f = await adapter(repoRoot);
       if (f === undefined || recorded === undefined) return undefined;
-      return (await f.prView(recorded)).state === "MERGED" ? recorded : undefined;
+      const pr = await f.prView(recorded);
+      return pr.state === "MERGED" ? pr : undefined;
     },
     paused: async (repoRoot) => mergingPaused(await forgeFor(repoRoot)),
     merge: async (repoRoot, call) => {
