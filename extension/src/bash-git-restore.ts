@@ -28,6 +28,8 @@ export interface GitRestoreScan {
   unsafeRestore?: string;
   /** A checkout that can restore more than the one named file. */
   unsafeCheckout?: string;
+  /** A forced clean that can delete untracked work. */
+  unsafeClean?: string;
   /** A bare reset or stash that can shelve or unstage unrelated work. */
   bareResetOrStash?: string;
   /** An indirect shell command that hides a restore-related git invocation. */
@@ -54,11 +56,13 @@ function gitCall(segment: Segment, cwd: string): GitCall | undefined {
   let rest = [...segment.args];
   let directory = cwd;
   let unresolved = segment.unresolved >= 0;
+  let treeRedirect = false;
   // Skip git's own global options. A path after -C is not the subcommand, and
   // it also changes where a relative restore path is judged.
   while (rest.length > 0) {
     const word = rest[0] ?? "";
     if (GIT_OPERAND_OPTIONS.has(word)) {
+      if (word === "--work-tree" || word === "--git-dir") treeRedirect = true;
       const next = rest[1];
       if (next === undefined) unresolved = true;
       else {
@@ -85,6 +89,7 @@ function gitCall(segment: Segment, cwd: string): GitCall | undefined {
       continue;
     }
     if (word.startsWith("--work-tree=")) {
+      treeRedirect = true;
       const next = word.slice("--work-tree=".length);
       directory = resolve(directory, next);
       unresolved ||= dynamicPath(next);
@@ -92,6 +97,7 @@ function gitCall(segment: Segment, cwd: string): GitCall | undefined {
       continue;
     }
     if (word.startsWith("--git-dir=")) {
+      treeRedirect = true;
       unresolved ||= dynamicPath(word.slice("--git-dir=".length));
       rest = rest.slice(1);
       continue;
@@ -108,6 +114,10 @@ function gitCall(segment: Segment, cwd: string): GitCall | undefined {
   const sub = rest[0];
   if (sub === undefined) return undefined;
   if (dynamicPath(sub)) unresolved = true;
+  // The source repository and the destination work tree can differ when these
+  // options are present. Do not validate a restore against one tree and then
+  // apply it to another; read-only commands do not need this refusal.
+  if (treeRedirect && ["checkout", "restore", "reset", "stash"].includes(sub)) unresolved = true;
   return {
     sub: dynamicPath(sub) ? "indirect" : sub,
     args: rest.slice(1),
@@ -276,6 +286,7 @@ export function scanGitRestore(command: string, cwd = process.cwd()): GitRestore
     invalidRestore?.label ?? (restores.length > 1 ? (restores[1]?.label ?? undefined) : undefined);
   let checkoutPathCount = 0;
   let unsafeCheckout: string | undefined;
+  let unsafeClean: string | undefined;
   let bareResetOrStash: string | undefined;
   // commandSegments deliberately unwraps substitutions as separate commands. If a
   // restore-related git call is present anywhere, an unread substitution in the
@@ -337,6 +348,15 @@ export function scanGitRestore(command: string, cwd = process.cwd()): GitRestore
     } else if (call.sub === "stash") {
       if (call.unresolved || call.cwdUnresolved || !safeStash(call.args))
         bareResetOrStash ??= call.label;
+    } else if (call.sub === "clean") {
+      const optionEnd = call.args.indexOf("--");
+      const options = optionEnd < 0 ? call.args : call.args.slice(0, optionEnd);
+      const force = options.some(
+        (word) =>
+          word === "--force" ||
+          (word.startsWith("-") && !word.startsWith("--") && word.slice(1).includes("f")),
+      );
+      if (call.unresolved || call.cwdUnresolved || force) unsafeClean ??= call.label;
     }
   }
   // A compound command is still one restore operation budget: one checkout
@@ -354,6 +374,7 @@ export function scanGitRestore(command: string, cwd = process.cwd()): GitRestore
       ),
     ...(unsafeRestore === undefined ? {} : { unsafeRestore }),
     ...(unsafeCheckout === undefined ? {} : { unsafeCheckout }),
+    ...(unsafeClean === undefined ? {} : { unsafeClean }),
     ...(bareResetOrStash === undefined ? {} : { bareResetOrStash }),
     ...(unsafeIndirect === undefined ? {} : { unsafeIndirect }),
   };

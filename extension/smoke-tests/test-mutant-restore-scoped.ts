@@ -197,6 +197,8 @@ const refused = [
   "cd $DIR && git checkout HEAD -- src/a.ts",
   "git -C $DIR checkout HEAD -- src/a.ts",
   "git --work-tree=$DIR checkout HEAD -- src/a.ts",
+  "git -C . --work-tree /tmp checkout HEAD -- AGENTS.md",
+  "git -c core.foo=bar clean -fd",
   "git checkout $(git rev-parse HEAD) -- src/a.ts",
   "git checkout `git rev-parse HEAD` -- src/a.ts",
   "bash -c 'git checkout $(git rev-parse HEAD) -- src/a.ts'",

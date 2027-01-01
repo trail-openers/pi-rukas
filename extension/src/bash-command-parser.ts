@@ -399,6 +399,7 @@ export function discardsUncommittedWork(command: string): string | undefined {
     // `git clean -f` deletes untracked files outright — including whole new
     // files a developer just wrote.
     hit("clean\\s+[^;&|]*(?:-[a-zA-Z]*f|--force)") ??
+    restoreScan.unsafeClean ??
     restoreScan.unsafeRestore ??
     restoreScan.unsafeCheckout ??
     restoreScan.unsafeIndirect ??
