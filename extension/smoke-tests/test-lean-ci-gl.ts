@@ -137,7 +137,7 @@ const jobsOf = (n: number, failAt = -1): Record<string, unknown>[] =>
     mr: (head) => ({
       ...glMrChecking(head, "conflict"),
       has_conflicts: true,
-      diff_refs: { head_sha: head, base_sha: base },
+      diff_refs: { head_sha: head, base_sha: FOREIGN_SHA, start_sha: base },
     }),
     pipelineSha: FOREIGN_SHA,
   });

@@ -197,7 +197,7 @@ async function readForge(
     // Both reads are the adapter's own argv, so the command strings stay in its pinned glab form.
     const read = await glRead(forge, prNumber);
     const mr = forge.lastMrRow(prNumber) as
-      | { has_conflicts?: unknown; diff_refs?: { base_sha?: unknown } }
+      | { has_conflicts?: unknown; diff_refs?: { start_sha?: unknown } }
       | undefined;
     return {
       state: undefined,
@@ -207,7 +207,7 @@ async function readForge(
       detail: read.detail,
       status: read.status,
       conflict: mr?.has_conflicts === true || read.status === "conflict",
-      baseHead: mr?.diff_refs?.base_sha,
+      baseHead: mr?.diff_refs?.start_sha,
     };
   }
   const reads = ghReads(prNumber);
