@@ -1,12 +1,8 @@
 import path from "node:path";
-import {
-  dispatchResultForError,
-  isNoChildFailure,
-  noChildStartedResult,
-} from "./dispatch-empty-cause.ts";
 import { execWithSignal } from "./exec-cancel.ts";
 import { runAttempts } from "./lean-direct-attempts-step.ts";
 import { DIRECT_FELL_KILLED, combinedSignal, directKilled } from "./lean-direct-cancel.ts";
+import { directChildRefusal } from "./lean-direct-child.ts";
 import { directFold } from "./lean-direct-fell-fold.ts";
 import type { DirectFellCause, DirectFoldOutcome } from "./lean-direct-fell-fold.ts";
 import { changedSourceCount } from "./lean-direct-fold.ts";
@@ -215,16 +211,7 @@ export async function runDirectAttempt(
       budget.fired(result);
       return result.ok && result.stopReason !== "length";
     } catch (err) {
-      const refusal =
-        dispatchResultForError(err) ??
-        (isNoChildFailure(err)
-          ? noChildStartedResult(
-              "developer",
-              err,
-              Date.now() - childStartedAt,
-              ctx.signal?.aborted === true,
-            )
-          : undefined);
+      const refusal = directChildRefusal(err, ctx, childStartedAt);
       if (refusal !== undefined) rows.push(dispatchUsageRow(refusal));
       died ??= err as Error;
       traceWarn(
