@@ -5,11 +5,14 @@ import { DIRECT_VERIFY_REASON_CAP } from "./lean-direct-fields.ts";
  * legs' raw tier and roster output, which runs to thousands of characters, and the loader of the
  * record this lands in refuses a reason over {@link DIRECT_VERIFY_REASON_CAP}: clipped here, at that
  * cap, no answer the gate gives can become the record that ends the run after its PR was opened.
+ * A complete pre-existing disclosure is the exception: its names are evidence, so they are preserved
+ * and the loader checks that every one is present instead of clipping them away.
  * The TAIL is the larger half, as everywhere a reason is clipped: a runner prints what it died of
  * last; a cap-skip marker keeps its complete roster leg instead.
  */
-export function directReason(reason: string): string {
-  if (reason.length <= DIRECT_VERIFY_REASON_CAP) return reason;
+export function directReason(reason: string, preserveDisclosure = false): string {
+  // A complete pre-existing disclosure is data the record must retain in full, not prose to clip.
+  if (reason.length <= DIRECT_VERIFY_REASON_CAP || preserveDisclosure) return reason;
   const marker = "base skipped: head failures reach the names cap";
   const at = reason.indexOf(marker);
   const tail = Math.min(DIRECT_REASON_TAIL, DIRECT_VERIFY_REASON_CAP - 1);

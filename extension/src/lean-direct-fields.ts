@@ -22,6 +22,7 @@ import {
   commandCriteriaProblem,
   commandNotRunnableProblem,
   preexistingFailuresProblem,
+  reasonNamesEveryFailure,
   validatedCommandCriteria,
   validatedCommandNotRunnable,
   validatedPreexistingFailures,
@@ -112,7 +113,10 @@ export function directVerifyProblem(value: unknown): string | undefined {
   // required rather than carried when absent: the commit the legs ran at, and the words they said.
   if (typeof v.reason !== "string" || v.reason.trim() === "")
     return "outcome directVerify.reason must be a non-empty string";
-  if (v.reason.length > DIRECT_VERIFY_REASON_CAP)
+  if (
+    v.reason.length > DIRECT_VERIFY_REASON_CAP &&
+    !reasonNamesEveryFailure(v.reason, v.preexistingFailures)
+  )
     return `outcome directVerify.reason must be at most ${String(DIRECT_VERIFY_REASON_CAP)} characters`;
   if (v.verdict !== "unknown" && v.verifiedHead === undefined)
     return "outcome directVerify must name the commit it judged on a green or a red";
@@ -139,6 +143,11 @@ export function directVerifyProblem(value: unknown): string | undefined {
     return "outcome directVerify.newlyFailingTruncated must be a boolean";
   const preexistingProblem = directPreexistingProblem(v.preexistingFailures);
   if (preexistingProblem !== undefined) return preexistingProblem;
+  if (
+    v.preexistingFailures !== undefined &&
+    !reasonNamesEveryFailure(v.reason, v.preexistingFailures)
+  )
+    return "outcome directVerify.reason must name every pre-existing failure";
   // The tier that decided the red is the fix round's first sentence and the only part of the record
   // printed outside a fence — inline in the brief's own prose — so its name is bounded and keeps no
   // control character, as a roster name does. Its words are fenced, so they need only the shape and
@@ -175,7 +184,7 @@ function isSatisfiedBy(value: unknown): value is "identical" | "covering" {
   return value === "identical" || value === "covering";
 }
 
-/** Validate the direct gate's per-tier disclosures with the CI record's own name and count rules. */
+/** Validate per-tier disclosures with the CI shape rules and the direct gate's complete-list rule. */
 function directPreexistingProblem(value: unknown): string | undefined {
   if (value === undefined) return undefined;
   if (typeof value !== "object" || value === null || Array.isArray(value))
@@ -188,7 +197,7 @@ function directPreexistingProblem(value: unknown): string | undefined {
   for (const [tier, entry] of entries) {
     if (tier.length === 0 || tier.length > DIRECT_TIER_NAME_CAP || /\p{Cc}/u.test(tier))
       return `outcome directVerify.preexistingFailures tier ${JSON.stringify(tier)} is not a bounded name`;
-    const problem = preexistingFailuresProblem({ full: entry });
+    const problem = preexistingFailuresProblem({ full: entry }, { complete: true });
     if (problem !== undefined)
       return problem
         .replace("outcome preexistingFailures", "outcome directVerify.preexistingFailures")
@@ -200,9 +209,9 @@ function directPreexistingProblem(value: unknown): string | undefined {
 /** Rebuild only the disclosures the validator admitted, without carrying child-authored extras. */
 function buildDirectPreexisting(value: unknown): Record<string, PreexistingTierRecord> | undefined {
   if (value === undefined || directPreexistingProblem(value) !== undefined) return undefined;
-  const out: Record<string, PreexistingTierRecord> = {};
+  const out = Object.create(null) as Record<string, PreexistingTierRecord>;
   for (const [tier, entry] of Object.entries(value as Record<string, unknown>)) {
-    const record = validatedPreexistingFailures({ full: entry })?.full;
+    const record = validatedPreexistingFailures({ full: entry }, { complete: true })?.full;
     if (record !== undefined) out[tier] = record;
   }
   return out;

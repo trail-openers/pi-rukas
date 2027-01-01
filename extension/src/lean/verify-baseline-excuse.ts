@@ -201,8 +201,8 @@ export function baselineExcuse(opts: {
    * early prints a subset of the base's lines while hiding the checks it never ran.
    */
   bothWays?: boolean;
-  /** The direct gate may name one unclassified line; CI keeps the classifier-only default. */
-  allowUnclassified?: boolean;
+  /** The direct gate discloses every comparable line when a classified failure anchors the excuse. */
+  includeUnclassified?: boolean;
 }): { kind: "excused"; failed: string[] } | { kind: "refused"; why: string } {
   if (opts.probe.status !== "red") {
     const said = "reason" in opts.probe ? `: ${opts.probe.reason}` : "";
@@ -251,23 +251,30 @@ export function baselineExcuse(opts: {
     if (baseOnly !== undefined)
       return { kind: "refused", why: `the base printed a line the head did not: ${baseOnly}` };
   }
-  // The excuse normally names only failures the classifier could read. The direct gate may instead
-  // name one unclassified line: its non-zero tier and identical base line still provide evidence.
+  // An unread-only stream has no failure name to disclose and therefore refuses. With a classified
+  // anchor, the direct gate discloses every comparable line as well; CI keeps the classifier-only list.
   const classified = failureLinesOf(headStream)
     .map((line) => stripRoot(line, headRoot))
     .filter((line) => line.length > 0);
-  const unclassified = head
+  const classifiedKeys = new Set(classified);
+  const disclosed = head
     .map((line) => stripRoot(line, headRoot))
-    .filter((line) => line.length > 0 && !residue(line));
+    .filter((line) => line.length > 0 && (!residue(line) || classifiedKeys.has(line)));
   const matched =
-    classified.length > 0
-      ? classified
-      : opts.allowUnclassified === true && unclassified.length === 1
-        ? unclassified
-        : [];
+    classified.length === 0
+      ? []
+      : opts.includeUnclassified === true
+        ? [...new Set(disclosed)]
+        : classified;
   if (matched.length === 0)
     return { kind: "refused", why: "the head printed no failure line the classifier reads" };
-  if (matched.some((line) => /\p{Cc}/u.test(line.slice(0, PREEXISTING_NAME_MAX_CHARS))))
+  if (
+    matched.some((line) =>
+      /\p{Cc}/u.test(
+        opts.includeUnclassified === true ? line : line.slice(0, PREEXISTING_NAME_MAX_CHARS),
+      ),
+    )
+  )
     return { kind: "refused", why: "a failure line carries a control character" };
   return { kind: "excused", failed: matched };
 }

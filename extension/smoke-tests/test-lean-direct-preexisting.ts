@@ -36,7 +36,7 @@ const OLD2 = "FAILED tests/old2.py::old2 - AssertionError";
   assert(JSON.stringify(r.reloaded).includes(OLD), "(excused) the persisted record keeps the disclosure");
 }
 
-// A single unclassified tier line is still named when both runs printed it.
+// An unreadable-only tier names no failure to the classifier, so it cannot be excused.
 {
   const r = await gate(
     {
@@ -46,10 +46,10 @@ const OLD2 = "FAILED tests/old2.py::old2 - AssertionError";
     { tierRedAtBase: true },
   );
   assert(
-    r.verify.verdict === "green" &&
-      String(r.verify.reason).includes("E501 line too long") &&
-      r.reloaded.preexistingFailures?.fast?.names.includes("E501 line too long") === true,
-    "(unclassified) the identical raw failure is excused and disclosed",
+    r.verify.verdict === "red" &&
+      String(r.verify.reason).includes("base excuse refused") &&
+      r.reloaded.preexistingFailures === undefined,
+    "(unclassified) identical raw output without a classifier-read failure stays red",
   );
 }
 
@@ -121,7 +121,7 @@ const OLD2 = "FAILED tests/old2.py::old2 - AssertionError";
     noPush: true,
     directVerify: {
       verdict: "green",
-      reason: "every leg that ran passed",
+      reason: `every leg that ran passed; pre-existing: ${OLD}; ${OLD2}`,
       preexistingFailures: {
         fast: { cmd: "lint", names: [OLD, OLD2], total: 2, baseSha: "a".repeat(40) },
       },

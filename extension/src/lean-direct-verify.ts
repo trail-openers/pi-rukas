@@ -52,7 +52,7 @@ import {
 import type { PreexistingTierRecord, ProjectRosterRecord } from "./lean/state-outcome-maps.ts";
 import { rosterNewlyFailing } from "./lean/state-outcome-maps.ts";
 import { tierTimeoutMs } from "./lean/tier-minutes.ts";
-import { confirmTierRedFrom, probeTierAtBase } from "./lean/verify-baseline.ts";
+import { confirmTierRedFrom, probeTierAtBase, tierExitCode } from "./lean/verify-baseline.ts";
 import type { VerifyDeps } from "./lean/verify-deps.ts";
 import { commandsFailedAsExecuted, specCriteriaFor } from "./lean/verify-reads.ts";
 import { buildProjectRoster } from "./lean/verify-roster.ts";
@@ -240,7 +240,7 @@ export async function directVerifyOutcome(
   if (unsound !== undefined) return refusal(`toolchain canary: ${unsound}`, head);
 
   const legs: Leg[] = [];
-  const preexistingFailures: Record<string, PreexistingTierRecord> = {};
+  const preexistingFailures = Object.create(null) as Record<string, PreexistingTierRecord>;
   // The FIRST tier the base excuses — the round's brief leads with its tail, and a later tier never
   // displaces the one that broke first.
   let tierRed: DirectVerify["tierRed"];
@@ -383,6 +383,7 @@ export async function directVerifyOutcome(
         cmd,
         baseSha: ctx.run.baseSha,
         probe,
+        headExitCode: tierExitCode(rerun.ran),
         headStream: [one.stream, tierOutputStream(rerun.ran)]
           .filter((s): s is string => s !== undefined && s !== "")
           .join("\n"),
@@ -433,12 +434,16 @@ export async function directVerifyOutcome(
 
   const verdict = verdictOf(legs);
   const note = found === undefined ? "" : detectedNote(found.from, verdict, roster);
+  const hasPreexisting = Object.keys(preexistingFailures).length > 0;
   return answer({
     verdict,
     verifiedHead: head,
-    reason: directReason(directLegReason(legs, head, unstable, fullSatisfiedBy) + note),
+    reason: directReason(
+      directLegReason(legs, head, unstable, fullSatisfiedBy) + note,
+      hasPreexisting,
+    ),
     ...(roster === undefined ? {} : { projectRoster: roster }),
-    ...(Object.keys(preexistingFailures).length === 0 ? {} : { preexistingFailures }),
+    ...(hasPreexisting ? { preexistingFailures } : {}),
     ...(own === undefined || own.length === 0
       ? {}
       : {

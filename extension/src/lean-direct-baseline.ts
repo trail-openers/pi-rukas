@@ -6,7 +6,6 @@
  * The returned record is the durable disclosure; the reason is the same disclosure in the gate's words.
  */
 import type { PreexistingTierRecord } from "./lean/state-outcome-maps.ts";
-import { PREEXISTING_NAMES_CAP, PREEXISTING_NAME_MAX_CHARS } from "./lean/state-outcome-maps.ts";
 import { baselineExcuse } from "./lean/verify-baseline-excuse.ts";
 import { type BaseProbe, baselineProbeWorktreePath } from "./lean/verify-baseline.ts";
 
@@ -25,7 +24,9 @@ export function directBaselineExcuse(opts: {
   tierName: string;
   cmd: string;
   baseSha: string;
-  probe: BaseProbe;
+  probe: BaseProbe & { exitCode?: number };
+  /** The confirmed head run's exit status, compared with the base probe's. */
+  headExitCode?: number;
   headStream: string;
   baseStream: string | undefined;
   headRoot: string;
@@ -41,22 +42,31 @@ export function directBaselineExcuse(opts: {
     baseStream: opts.baseStream,
     headRoot: opts.headRoot,
     probeRoot: baselineProbeWorktreePath(opts.repoRoot, opts.issue),
-    allowUnclassified: true,
+    includeUnclassified: true,
   });
   if (excuse.kind === "refused") return { kind: "refused", why: excuse.why };
-  const folded = [
-    ...new Set(excuse.failed.map((line) => line.slice(0, PREEXISTING_NAME_MAX_CHARS))),
-  ];
+  // The same failures must end the same way; identical text with different statuses is not an excuse.
+  if (
+    typeof opts.headExitCode !== "number" ||
+    typeof opts.probe.exitCode !== "number" ||
+    opts.headExitCode !== opts.probe.exitCode
+  )
+    return {
+      kind: "refused",
+      why: `the base exited ${String(opts.probe.exitCode ?? "unknown")} and the head exited ${String(opts.headExitCode ?? "unknown")}`,
+    };
+  // Deduplicate complete lines before any presentation decision: distinct failures must never fold
+  // onto one name, and this record is complete rather than a capped CI-style excerpt.
+  const names = [...new Set(excuse.failed)];
   const record: PreexistingTierRecord = {
     cmd: opts.cmd,
-    names: folded.slice(0, PREEXISTING_NAMES_CAP),
-    total: folded.length,
+    names,
+    total: names.length,
     baseSha: opts.baseSha,
   };
-  const more = record.total - record.names.length;
   return {
     kind: "excused",
     record,
-    reason: `pre-existing at base ${opts.baseSha.slice(0, 12)}: ${record.names.join("; ")}${more > 0 ? `; ${String(more)} more failure(s)` : ""}`,
+    reason: `pre-existing at base ${opts.baseSha.slice(0, 12)}: ${names.join("; ")}`,
   };
 }

@@ -23,7 +23,7 @@ import { ticketReviewDisclosure } from "../lean-ticket-review.ts";
 import { UNPREPARED_SENTENCE } from "../lean-unprepared.ts";
 import type { SpecSource } from "./spec-for.ts";
 import type { PiSpec } from "./spec.ts";
-import { PREEXISTING_NAME_MAX_CHARS, type PreexistingTierRecord } from "./state-outcome-maps.ts";
+import type { PreexistingTierRecord } from "./state-outcome-maps.ts";
 import { oneLine } from "./text-fence.ts";
 
 /** The marker that says which renderer produced this body, for a later reader. */
@@ -199,7 +199,7 @@ function preexistingLines(records: Record<string, PreexistingTierRecord>): strin
   const lines = ["## Pre-existing"];
   for (const [tier, record] of Object.entries(records)) {
     lines.push(`- direct gate ${oneLine(tier, 60)} (${oneLine(record.cmd, 200)}):`);
-    for (const name of record.names) lines.push(`  - ${oneLine(name, PREEXISTING_NAME_MAX_CHARS)}`);
+    for (const name of record.names) lines.push(`  - ${oneLine(name, Number.MAX_SAFE_INTEGER)}`);
     if (record.total > record.names.length)
       lines.push(`  - … ${String(record.total - record.names.length)} more failure(s)`);
   }
