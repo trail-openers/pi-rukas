@@ -100,6 +100,37 @@ async function stashRefs(
   return states;
 }
 
+/** Whether a commit on HEAD after the stash touched `path`. */
+async function stashHasNewerHead(
+  exec: ExecFn,
+  wt: string,
+  stash: string,
+  head: string,
+  path: string,
+): Promise<boolean> {
+  const parent = await requiredRead(exec, wt, ["rev-parse", "-q", "--verify", `${stash}^1`], stash);
+  if (parent === head) return false;
+  const ancestor = await exec("git", {
+    argv: [...NO_HOOKS, "merge-base", "--is-ancestor", parent, head],
+    cwd: wt,
+    timeout: 60_000,
+    maxBuffer: 1024 * 1024,
+  })
+    .then(() => true)
+    .catch((err: unknown) => {
+      if ((err as { code?: unknown }).code === 1) return false;
+      throw new SpecifyResetError(`could not inspect the stash in ${wt}`);
+    });
+  if (!ancestor) return false;
+  const count = await requiredRead(
+    exec,
+    wt,
+    ["--literal-pathspecs", "rev-list", "--count", `${parent}..${head}`, "--", path],
+    stash,
+  );
+  return count !== "0";
+}
+
 /**
  * Start with the saved tree and overlay finisher edits to those same paths, and the files it moved them to.
  * Other current files are stray output, not evidence that the saved work survived. Stash entries are applied
@@ -115,7 +146,9 @@ async function overlayCurrent(
 ): Promise<string | undefined> {
   const saved = await savedPaths(exec, wt, base, ref);
   const now = new Set(await changedSet(exec, wt, base));
-  const stashes = await stashRefs(exec, wt, base, ref, allCurrent);
+  const stashes = await stashRefs(exec, wt, base, ref, true);
+  const head = await run(["rev-parse", "HEAD"]);
+  const headTree = await run(["rev-parse", "HEAD^{tree}"]);
   const indexTree = await run(["write-tree"]);
   await run(["add", "-A", "--"]);
   const currentTree = await run(["write-tree"]);
@@ -161,8 +194,6 @@ async function overlayCurrent(
     // A successful finisher may have stashed edits while the first child's
     // checkpoint is already on HEAD. Merge every current and stashed path,
     // rather than looking only for saved paths missing from the base diff.
-    const head = await run(["rev-parse", "HEAD"]);
-    const headTree = await run(["rev-parse", "HEAD^{tree}"]);
     const paths = new Set(saved);
     const addDiff = async (from: string, to: string, target: Set<string>): Promise<void> => {
       for (const p of fields(await run(["diff", "--no-renames", "--name-only", "-z", from, to])))
@@ -170,7 +201,11 @@ async function overlayCurrent(
     };
     await addDiff(base, headTree, paths);
     await addDiff(headTree, currentTree, paths);
-    const stashData: Array<{ stash: string; hasUntracked: boolean; paths: Set<string> }> = [];
+    const stashData: Array<{
+      stash: string;
+      hasUntracked: boolean;
+      paths: Set<string>;
+    }> = [];
     for (const stash of stashes) {
       const untrackedRef = await read(exec, wt, ["rev-parse", "-q", "--verify", `${stash}^3`]);
       const hasUntracked = untrackedRef !== undefined && untrackedRef !== "";
@@ -195,7 +230,8 @@ async function overlayCurrent(
       if (currentEntry !== headEntry) chosenTree = currentTree;
       if (currentEntry === headEntry) {
         for (const { stash, hasUntracked, paths: touchedPaths } of stashData) {
-          if (!touchedPaths.has(p)) continue;
+          // A commit on HEAD after this stash and touching this path is newer than the stashed bytes.
+          if (!touchedPaths.has(p) || (await stashHasNewerHead(exec, wt, stash, head, p))) continue;
           const indexEntry = await entry(`${stash}^2`, p);
           const mainEntry = await entry(stash, p);
           const untrackedEntry = hasUntracked ? await entry(`${stash}^3`, p) : "";
@@ -226,13 +262,16 @@ async function overlayCurrent(
         mainEntry !== baseEntry ||
         untrackedEntry !== "" ||
         (mainEntry === baseEntry && indexEntry !== baseEntry);
-      if (touched) desired.set(p, mainEntry === "" && untrackedEntry !== "" ? `${stash}^3` : stash);
+      if (touched && !(await stashHasNewerHead(exec, wt, stash, head, p)))
+        desired.set(p, mainEntry === "" && untrackedEntry !== "" ? `${stash}^3` : stash);
     }
   }
   for (const p of saved) {
     if (now.has(p)) {
-      // Anything written after the last stash is newer than every stash entry.
-      desired.set(p, currentTree);
+      // A current edit after a stash is newer; at HEAD, keep the stash recovered above instead.
+      const currentEntry = await entry(currentTree, p);
+      const headEntry = await entry(headTree, p);
+      if (currentEntry !== headEntry || !desired.has(p)) desired.set(p, currentTree);
     } else if (stashes.length === 0 && currentOnlySaved) {
       // saveWork leaves the saved tree in the index. A worktree file returned to base without being
       // staged is a finisher's revert, not evidence that the saved edit survived.

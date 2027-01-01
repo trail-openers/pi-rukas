@@ -330,8 +330,8 @@ export async function runDirectAttempt(
     traceWarn("lean/direct: the finisher lost the first child's work — putting it back");
     return restoreWork(exec, wt, ctx.issue, headBefore, ctx.run.branch, true, allCurrent);
   };
-  // A finisher cut inside a `git stash` leaves the base, with whatever its test run wrote. One that ended
-  // by itself is taken at its word: it may have moved the change to other files.
+  // A cut finisher may have its edits only in a stash; a finisher that ended by itself may have moved
+  // the change to other files.
   const stashed = saved && (await hasStashedWork(exec, wt, ctx.issue, headBefore));
   if (saved && (cut || stashed)) {
     const lost = stashed || (await lostWork(exec, wt, ctx.issue, headBefore));
