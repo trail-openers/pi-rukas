@@ -365,6 +365,8 @@ export async function resolveCommandTarget(
     pushVerb?: string;
     /** `git remote get-url <name>` in `dir`, injected so tests never ask git. */
     remoteUrl?: (name: string, dir: string) => Promise<string>;
+    /** Actual cwd of each simple command, when the caller has the tool cwd. */
+    cwds?: readonly string[];
   } = {},
 ): Promise<Target> {
   let last: UnknownTarget = { reason: "the command names no repository" };
@@ -428,7 +430,11 @@ export async function resolveCommandTarget(
     };
   };
 
-  for (const words0 of publishCommandLines(command, true)) {
+  const lines = publishCommandLines(command, true);
+  const dirs = opts.cwds;
+  for (let i = 0; i < lines.length; i++) {
+    const words0 = lines[i] ?? [];
+    const segmentDir = dirs?.[i] ?? cwd;
     if (words0.length === 0) continue;
     // The shared word pass removed redirects; keep literal refs literal for the
     // remote reader when it walks this argv.
@@ -438,23 +444,25 @@ export async function resolveCommandTarget(
       const flagged = repoFlag(words0);
       if (flagged !== undefined) {
         const t = cleanSlug(flagged);
-        if (t) return withHost(t, cwd, askUrl);
+        if (t) return withHost(t, segmentDir, askUrl);
         continue;
       }
       if (noun === "api") {
         const endpoint = apiEndpoint(words0);
         const t = endpoint === undefined ? undefined : targetFromEndpoint(endpoint);
-        if (t) return withHost(t, cwd, askUrl);
+        if (t) return withHost(t, segmentDir, askUrl);
         // An endpoint that names no repository falls through to the cwd's own
         // origin, which is the repository `gh` itself would resolve it against.
       }
-      const fromCwd = await ask("origin", cwd);
+      const fromCwd = await ask("origin", segmentDir);
       if (isRepoTarget(fromCwd)) return fromCwd;
     }
     const words = gitWords(words0);
     if (words === undefined) continue;
     markPushWordsNormalized(words);
     const verb = gitVerb(words);
+    const gitDir =
+      dirs === undefined || walkGitGlobals(words).refused ? segmentCwd(words, cwd) : segmentDir;
     // A commit becomes public text when it is pushed, so the remote it would go
     // to is the right one to ask about — for the plain verb AND for the plumbing
     // verb that writes the same object. Declining the plumbing verb here left the
@@ -463,13 +471,13 @@ export async function resolveCommandTarget(
     // refused while the identical plain commit was excused. Same object, same
     // remote, same answer.
     if (verb === "commit" || verb === COMMIT_TREE_VERB) {
-      const t = await ask("origin", segmentCwd(words, cwd));
+      const t = await ask("origin", gitDir);
       if (isRepoTarget(t)) return t;
       last = t;
       continue;
     }
     if (opts.pushVerb !== undefined && verb === opts.pushVerb) {
-      const dir = segmentCwd(words, cwd);
+      const dir = gitDir;
       const remotes = await remoteList(exec, dir);
       const remote = pushRemoteName(words, opts.pushVerb, remotes);
       // A URL in the remote slot names the repository itself, and the clone's

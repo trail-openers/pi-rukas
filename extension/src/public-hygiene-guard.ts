@@ -104,7 +104,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { simpleCommands } from "./bash-destructive-write.ts";
 import { execp } from "./exec.ts";
 import { type DenylistRead, readPublicDenylist } from "./public-denylist.ts";
-import { boundedScan, boundedTarget } from "./public-hygiene-bounds.ts";
+import { boundedScan, boundedTargetAt } from "./public-hygiene-bounds.ts";
 import { hygieneGuardDisabled } from "./public-hygiene-config.ts";
 import { pushGitCwd } from "./public-hygiene-cwd.ts";
 import { firstHit } from "./public-hygiene-hit.ts";
@@ -399,7 +399,7 @@ export async function inspectCommand(
     // so the text IS judged. That is the fail-closed direction the module header
     // states as this guard's standing rule, and it is why timing out costs a
     // checked private repository rather than a leak.
-    target = await boundedTarget(command, cwd, exec, viaRemote, opts.pushVerb);
+    target = await boundedTargetAt(command, cwd, exec, viaRemote, opts);
   }
   if (target !== undefined && isRepoTarget(target)) {
     const privateRepo = await isPrivateTarget(target, {

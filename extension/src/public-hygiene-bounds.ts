@@ -39,6 +39,7 @@
  * keep out of a transcript.
  */
 
+import { segmentCwds } from "./public-hygiene-cwd.ts";
 import { type Target, resolveCommandTarget } from "./public-hygiene-target.ts";
 import type { PushScanResult } from "./public-hygiene-types.ts";
 import { VISIBILITY_TIMEOUT_MS } from "./public-hygiene-visibility.ts";
@@ -121,10 +122,11 @@ export async function boundedTarget(
   remoteUrl: ((name: string, dir: string) => Promise<string>) | undefined,
   pushVerb: string | undefined,
   ms?: number,
+  cwds?: readonly string[],
 ): Promise<Target | undefined> {
   const bound = targetBoundFor(ms);
   const resolved = await underDeadline(bound, () =>
-    resolveCommandTarget(command, cwd, exec, { pushVerb, remoteUrl }).catch(() => undefined),
+    resolveCommandTarget(command, cwd, exec, { pushVerb, remoteUrl, cwds }).catch(() => undefined),
   );
   if (resolved === undefined) {
     // Traced, and it says the operative fact: the guard could not name the
@@ -135,6 +137,27 @@ export async function boundedTarget(
     );
   }
   return resolved;
+}
+
+/** The command options the guard already carries for target resolution. */
+export interface TargetCommandOpts {
+  pushVerb?: string;
+  toolCwd?: string;
+}
+
+/**
+ * Resolve a command with its original tool cwd available to each target segment.
+ * Without that cwd, keep the positional resolver's existing fallback exactly.
+ */
+export async function boundedTargetAt(
+  command: string,
+  cwd: string,
+  exec: ExecFn | undefined,
+  remoteUrl: ((name: string, dir: string) => Promise<string>) | undefined,
+  opts: TargetCommandOpts = {},
+): Promise<Target | undefined> {
+  const cwds = opts.toolCwd === undefined ? undefined : segmentCwds(opts.toolCwd, command);
+  return await boundedTarget(command, cwd, exec, remoteUrl, opts.pushVerb, undefined, cwds);
 }
 
 /** The one race both bounds share: resolve `work`, or `undefined` at `ms`. */
