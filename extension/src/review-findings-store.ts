@@ -270,14 +270,37 @@ export async function recordFindingRunOutcome(run: FindingRun): Promise<RecordOu
       }
       branchRows = readBranchRowsRaw(loc.file, run.branch) ?? { rows: [], malformed: [] };
     } catch (err) {
-      // The prefix is short and the tail is the load-bearing part (the operator
-      // action and the copy the bytes are in), so this clip keeps the actionable
-      // end of the message rather than the cause's wording.
+      // Keep the actionable prefix and the copy/cause suffix when the detail
+      // exceeds the field bound. If the complete copy path fits, retain it
+      // rather than just its hash; otherwise retain the complete 16-hex suffix.
+      // The ellipsis is part of the 360-char bound.
       const detail = (err as Error).message.replace(
         /^the branch's findings rows could not be read: ?/,
         "",
       );
-      const reason = `the branch's findings rows could not be read: ${detail.slice(0, 360)}`;
+      let clipped = detail;
+      if (detail.length > 360) {
+        const copy = detail.match(/the bytes are copied to (.+\.corrupt-[0-9a-f]{16})/);
+        const copyPath = copy?.[1];
+        const copyStart =
+          copy?.index === undefined || copyPath === undefined
+            ? undefined
+            : copy.index + copy[0].lastIndexOf(copyPath);
+        if (copyPath !== undefined && copyStart !== undefined && copyPath.length <= 360) {
+          const headLength = Math.min(255, 357 - copyPath.length);
+          if (headLength > 0) {
+            const tailLength = 360 - headLength - 3;
+            clipped = `${detail.slice(0, headLength)} … ${detail.slice(copyStart, copyStart + tailLength)}`;
+          } else {
+            clipped = detail.slice(copyStart, copyStart + 360);
+          }
+        } else {
+          const suffix = detail.match(/\.corrupt-[0-9a-f]{16}/);
+          const tailStart = suffix?.index ?? detail.length - 102;
+          clipped = `${detail.slice(0, 255)} … ${detail.slice(tailStart, tailStart + 102)}`;
+        }
+      }
+      const reason = `the branch's findings rows could not be read: ${clipped}`;
       trace(`review-findings: ${reason}`);
       return { ok: false, reason };
     }

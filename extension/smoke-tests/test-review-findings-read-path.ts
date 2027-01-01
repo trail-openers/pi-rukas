@@ -19,7 +19,14 @@
  * Offline: no Pi child is spawned; both ledgers are temp dirs.
  */
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import {
   FINDINGS_FILE,
@@ -42,6 +49,10 @@ function assert(cond: boolean, msg: string) {
 const SRC = ["// header", "function alpha() {", "  return 1;", "}", ""];
 const prevLedger = process.env.PI_ENSEMBLE_REVIEW_LEDGER_FILE;
 const prevSkills = process.env.PI_ENSEMBLE_SKILLS_DIR;
+const prevTmpdir = process.env.TMPDIR;
+// The verify loop may supply a long host TMPDIR. Keep the baseline fixtures
+// deterministic; the long-ledger case below explicitly pins its own path length.
+process.env.TMPDIR = "/tmp";
 
 const fixture = setupReviewFixture({
   prefix: "findings-read-path",
@@ -211,6 +222,52 @@ try {
       "the prompt read treats the corrupt file as no memory and does not throw",
     );
 
+    // The same disclosure must survive a path long enough to exceed the
+    // store's bounded read-detail field. Use a long ledger override rather
+    // than relying on the host's TMPDIR, so this regression runs in CI too.
+    const longLedgerDir = mkdtempSync(
+      path.join(broken.ledgerDir, `${"long-ledger-".padEnd(180, "x")}-`),
+    );
+    const longLedger = path.join(longLedgerDir, "review-ledger.json");
+    const longFile = path.join(longLedgerDir, FINDINGS_FILE);
+    // The long token makes the parse cause reach the reader's 100-char cap;
+    // the disclosure exceeds the original clip while the copy path itself fits.
+    assert(
+      longFile.length > 200 && longFile.length < 360,
+      "the regression path clips the disclosure while its copy path still fits the bound",
+    );
+    writeFileSync(longFile, "a".repeat(200), "utf8");
+    const savedBrokenLedger = process.env.PI_ENSEMBLE_REVIEW_LEDGER_FILE;
+    process.env.PI_ENSEMBLE_REVIEW_LEDGER_FILE = longLedger;
+    try {
+      const longOut = await recordFindingRunOutcome({
+        cwd: broken.repo,
+        branch: "feat/x",
+        headSha: broken.sh("git rev-parse HEAD"),
+        findings: [],
+        review: "full",
+      });
+      const longReason = longOut.ok === false ? longOut.reason : "";
+      const longCopies = readdirSync(longLedgerDir).filter((f) =>
+        f.startsWith(`${FINDINGS_FILE}.corrupt-`),
+      );
+      const longCopy = longCopies[0] ?? "";
+      assert(
+        longCopies.length === 1 && longCopy.length < 360 && longReason.includes(longCopy),
+        "the refusal names the complete corrupt-copy path on a long path",
+      );
+      assert(
+        longReason.length <= 360 + "the branch's findings rows could not be read: ".length,
+        "the refusal keeps the 360-character read-detail bound",
+      );
+    } finally {
+      if (savedBrokenLedger === undefined) {
+        Reflect.deleteProperty(process.env, "PI_ENSEMBLE_REVIEW_LEDGER_FILE");
+      } else {
+        process.env.PI_ENSEMBLE_REVIEW_LEDGER_FILE = savedBrokenLedger;
+      }
+    }
+
     // ── 4. present but UNREADABLE (EISDIR) is the same fail-closed disclosure ─
     // A directory where the findings file should be is not "no file": it exists,
     // it cannot be read, and a round that treated that as an empty store would
@@ -262,6 +319,8 @@ try {
   else process.env.PI_ENSEMBLE_REVIEW_LEDGER_FILE = prevLedger;
   if (prevSkills === undefined) delete process.env.PI_ENSEMBLE_SKILLS_DIR;
   else process.env.PI_ENSEMBLE_SKILLS_DIR = prevSkills;
+  if (prevTmpdir === undefined) Reflect.deleteProperty(process.env, "TMPDIR");
+  else process.env.TMPDIR = prevTmpdir;
 }
 
 process.exit(exit);
