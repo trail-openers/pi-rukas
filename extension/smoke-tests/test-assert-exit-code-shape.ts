@@ -45,8 +45,8 @@ function assert(cond: boolean, msg: string): void {
   }
 }
 
-/** The broken shape: `.length` on the accessor rather than a call to it. */
-const BROKEN = /process\.exit\(\s*failures\.length/;
+/** The broken shapes: `.length` on the accessor rather than a call to it. */
+const BROKEN = /process\.exit\(\s*failures\.length|if\s*\(\s*failures\.length\b/;
 
 const dir = import.meta.dirname;
 const files = readdirSync(dir)
@@ -86,7 +86,13 @@ assert(
   "canary: the broken form is matched",
 );
 assert(
-  !BROKEN.test("process.exit(failures());") && !BROKEN.test("process.exit(failures() ? 1 : 0);"),
+  BROKEN.test("if (failures" + ".length > 0) process.exit(1);"),
+  "canary: the condition form is matched",
+);
+assert(
+  !BROKEN.test("process.exit(failures());") &&
+    !BROKEN.test("process.exit(failures() ? 1 : 0);") &&
+    !BROKEN.test("if (failures() > 0) process.exit(1);"),
   "canary: the correct forms are not matched",
 );
 
