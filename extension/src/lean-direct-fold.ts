@@ -102,7 +102,8 @@ export function directTestFileProblem(
 ): string | undefined {
   const base = rel.split("/").pop() ?? "";
   const loc = testLocationOf(verify);
-  const inSourceRoot = sourceRoots.some((d) => rel.startsWith(`${d}/`));
+  const sourceRoot = sourceRoots.find((d) => rel.startsWith(`${d}/`));
+  const selfTestPath = sourceRoot === undefined ? rel : rel.slice(sourceRoot.length + 1);
   if (loc !== undefined) {
     if (loc.testDirs.some((d) => rel.startsWith(`${d}/`) && !sourceRoots.includes(d)))
       return "inside the project's test directory";
@@ -120,9 +121,10 @@ export function directTestFileProblem(
   // Precedence: configured testDir/testGlob, then test-data directory, then document, then the rest.
   const document = !loc?.testDirs.some((d) => rel.startsWith(`${d}/`)) && isDocument(rel);
   if (!document && TEST_BASENAME.test(base)) return "its name reads as a test file";
-  // A source package root may itself be named `tests`; its directory name does not make its
-  // source files tests. Basename and test-support rules still apply inside the root.
-  if (!document && !inSourceRoot && SELF_TEST_DIR.test(rel))
+  // A source package root may itself be named `tests`; its own directory name does not make its
+  // source files tests. Nested test directories still do, and basename/test-support rules apply
+  // inside the root.
+  if (!document && SELF_TEST_DIR.test(selfTestPath))
     return "a directory on its path is a test directory";
   if (SELF_TEST_SUPPORT.test(base)) return "its name is a test-support file";
   return undefined;
