@@ -52,6 +52,21 @@ export const HEREDOC_REFUSED: RefuseRow[] = [
     cwd: "main",
   },
   {
+    label: "a quoted shell stdin script after an fd duplication",
+    command: "bash <<'EOF' <&0\ngit config user.name j\nEOF",
+    cwd: "main",
+  },
+  {
+    label: "a quoted shell stdin script behind an fd duplication",
+    command: "bash <&0 <<'EOF'\ngit config user.name j\nEOF",
+    cwd: "main",
+  },
+  {
+    label: "a dynamic fd duplication cannot hide a quoted stdin write",
+    command: "bash <<'EOF' <&$FD\ngit config user.name j\nEOF",
+    cwd: "main",
+  },
+  {
     label: "a dynamic shell head cannot hide a quoted stdin write",
     command: "$(echo bash) <<'EOF'\ngit config user.name j\nEOF",
     cwd: "main",
@@ -237,6 +252,16 @@ export const HEREDOC_ALLOWED: AllowRow[] = [
   {
     label: "a quoted heredoc body containing git config text is data",
     command: "cat > f <<'EOF'\ngit config user.name j\nEOF",
+    cwd: "main",
+  },
+  {
+    label: "a data heredoc after an fd duplication stays inert",
+    command: "cat > f <<'EOF' <&0\ngit config user.name j\nEOF",
+    cwd: "main",
+  },
+  {
+    label: "a data heredoc behind an fd duplication stays inert",
+    command: "cat <&0 <<'EOF'\ngit config user.name j\nEOF",
     cwd: "main",
   },
   {

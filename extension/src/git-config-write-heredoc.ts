@@ -41,6 +41,28 @@ interface StdinStep {
   owner?: number;
 }
 
+/** The target of an input descriptor duplication in the lexer's `<`, `&`, word tokens. */
+function inputFdDuplication(toks: readonly Tok[], at: number): Word | undefined {
+  const redirect = toks[at];
+  const ampersand = toks[at + 1];
+  const target = toks[at + 2];
+  if (
+    redirect?.kind !== "op" ||
+    redirect.text !== "<" ||
+    ampersand?.kind !== "op" ||
+    ampersand.text !== "&" ||
+    target?.kind !== "word"
+  ) {
+    return undefined;
+  }
+  return target.word;
+}
+
+/** Whether a literal input fd duplication replaces stdin; unknown targets stay fail-closed. */
+function replacesStdin(word: Word): boolean {
+  return !word.dyn && (word.text === "-" || (/^\d+$/.test(word.text) && !/^0+$/.test(word.text)));
+}
+
 /** Split commands while retaining which command owns each stdin redirect. */
 function stdinSteps(toks: readonly Tok[], offset = 0): StdinStep[] {
   const out: StdinStep[] = [];
@@ -58,6 +80,15 @@ function stdinSteps(toks: readonly Tok[], offset = 0): StdinStep[] {
     if (token === undefined) continue;
     if (token.kind === "word") {
       words.push(token.word);
+      continue;
+    }
+    const fdDuplication = inputFdDuplication(toks, k);
+    if (fdDuplication !== undefined) {
+      if (replacesStdin(fdDuplication)) {
+        redirected = true;
+        owner = undefined;
+      }
+      k += 2;
       continue;
     }
     if (token.text === "<<") {
@@ -276,6 +307,9 @@ function readsStdinAt(toks: readonly Tok[], at: number): boolean {
       start = k + 1;
       break;
     }
+    if (depth === 0 && token.text === "&" && inputFdDuplication(toks, k - 1) !== undefined) {
+      continue;
+    }
     if (depth === 0 && STATEMENT_SEPARATORS.has(token.text)) {
       start = k + 1;
       break;
@@ -303,6 +337,12 @@ function readsStdinAt(toks: readonly Tok[], at: number): boolean {
     if (depth === 0 && STATEMENT_SEPARATORS.has(token.text)) {
       end = k;
       break;
+    }
+    const fdDuplication = inputFdDuplication(toks, k);
+    if (fdDuplication !== undefined) {
+      if (replacesStdin(fdDuplication)) overridden = true;
+      k += 2;
+      continue;
     }
     if (depth === 0 && (token.text === "<" || token.text === "<<<" || token.text === "<<")) {
       overridden = true;
