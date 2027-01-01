@@ -147,3 +147,32 @@ await withEnv(onGitEnv(), async () => {
     }
   }
 });
+
+await withEnv(onGitEnv(), async () => {
+  const checkpointRepo = originRepo({ files: { "src/a.ts": "base\n" } });
+  try {
+    const base = spawnGit(checkpointRepo.repoRoot, "rev-parse", "HEAD");
+    const result = await visit(checkpointRepo.repoRoot, base, {
+      first: {
+        writes: { "src/a.ts": "checkpoint\n" },
+        commits: true,
+        git: [["config", "--file", "src/b.ts", "a.b", "c"]],
+      },
+      finisher: {
+        writes: {},
+        git: [
+          ["reset", "--hard", base],
+          ["clean", "-fd"],
+          ["config", "--file", "src/c.ts", "a.b", "c"],
+        ],
+      },
+    });
+    assert.equal(result.kind, "delivered");
+    assert.equal(spawnGit(checkpointRepo.repoRoot, "show", `${result.head}:src/a.ts`), "checkpoint");
+    assert(spawnGit(checkpointRepo.repoRoot, "show", `${result.head}:src/b.ts`).includes("b = c"));
+    assert(spawnGit(checkpointRepo.repoRoot, "show", `${result.head}:src/c.ts`).includes("b = c"));
+    console.log("✓ a checkpoint survives a finisher reset followed by new work");
+  } finally {
+    checkpointRepo.dispose();
+  }
+});

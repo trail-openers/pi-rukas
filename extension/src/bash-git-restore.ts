@@ -190,9 +190,9 @@ function callsFromCommand(command: string, cwd = process.cwd()): GitCall[] {
   return calls;
 }
 
-/** A path is safe only when the named source contains exactly that blob. */
-function singleFile(path: string, cwd: string, source?: string): boolean {
-  if (
+/** Whether a word is one literal path rather than a pathspec or an unsafe path shape. */
+function literalPath(path: string): boolean {
+  return !(
     path === "" ||
     path === "." ||
     path === ".." ||
@@ -202,21 +202,41 @@ function singleFile(path: string, cwd: string, source?: string): boolean {
     path.startsWith(":") ||
     path.includes("\0") ||
     dynamicPath(path)
-  )
-    return false;
+  );
+}
+
+/** The source object type for a literal path, or undefined for an unsafe path. */
+function entryType(path: string, cwd: string, source?: string): string | undefined {
+  if (!literalPath(path)) return undefined;
   // The worktree can be missing a file (or a whole directory) after an
   // uncommitted deletion. Ask the source tree, not the basename or stat: a
   // pathspec can recursively match a directory even when it is absent here.
   const revision = source === undefined ? `:${path}` : `${source}:${path}`;
   try {
-    return (
-      execFileSync("git", ["cat-file", "-t", revision], {
-        cwd,
-        stdio: ["ignore", "pipe", "ignore"],
-      })
-        .toString()
-        .trim() === "blob"
-    );
+    return execFileSync("git", ["cat-file", "-t", revision], {
+      cwd,
+      stdio: ["ignore", "pipe", "ignore"],
+    })
+      .toString()
+      .trim();
+  } catch {
+    return undefined;
+  }
+}
+
+/** A scoped restore is safe only when the named source contains exactly that blob. */
+function singleFile(path: string, cwd: string, source?: string): boolean {
+  return entryType(path, cwd, source) === "blob";
+}
+
+/** A branch or commit operand is a checkout target, even if a path has the same name. */
+function resolvesCommit(path: string, cwd: string): boolean {
+  try {
+    execFileSync("git", ["rev-parse", "--verify", "--quiet", `${path}^{commit}`], {
+      cwd,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    return true;
   } catch {
     return false;
   }
@@ -309,7 +329,29 @@ export function scanGitRestore(command: string, cwd = process.cwd()): GitRestore
       const separator = args.indexOf("--");
       const force = args.some((word) => word === "-f" || word === "--force");
       if (separator < 0) {
-        if (call.unresolved || force || args.includes(".")) unsafeCheckout ??= call.label;
+        const branchCreation = args.some(
+          (word) => word === "-b" || word === "-B" || word === "--orphan",
+        );
+        const operands = args.filter((word) => !word.startsWith("-"));
+        const pathspec = args.some((word) => word.startsWith("--pathspec"));
+        // Without `--`, git still accepts path arguments. A branch switch has
+        // one non-option operand; a tree-ish plus a path, a path list, or an
+        // operand naming an index blob/tree is a restore, not a branch switch.
+        if (
+          call.unresolved ||
+          call.cwdUnresolved ||
+          force ||
+          pathspec ||
+          args.includes(".") ||
+          (!branchCreation &&
+            (operands.length > 1 ||
+              operands.some((word) => {
+                if (!literalPath(word)) return true;
+                const type = entryType(word, call.cwd);
+                return (type === "blob" || type === "tree") && !resolvesCommit(word, call.cwd);
+              })))
+        )
+          unsafeCheckout ??= call.label;
         continue;
       }
       checkoutPathCount++;

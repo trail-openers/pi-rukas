@@ -332,15 +332,26 @@ export async function saveWork(exec: ExecFn, wt: string, issue: number, base: st
 /**
  * Is saved work gone from the tree? Every path back at the base is a loss. Some of them are one only when
  * this visit stashed something, so a recreated stray does not hide it; without a stash it is the
- * finisher's own edit, such as a file moved to a new path.
+ * finisher's own edit, such as a file moved to a new path. A checkpoint at handover also makes a
+ * partial loss recoverable if the finisher later moves HEAD back to the base.
  */
-export async function lostWork(exec: ExecFn, wt: string, issue: number, base: string) {
+export async function lostWork(
+  exec: ExecFn,
+  wt: string,
+  issue: number,
+  base: string,
+  checkpoint = false,
+) {
   if ((await visitOf(exec, wt, issue, base)) !== "saved") return false;
   const saved = await savedPaths(exec, wt, base, refOf(issue));
   const now = new Set(await changedSet(exec, wt, base));
   const missing = saved.filter((p) => !now.has(p)).length;
   if (missing === 0) return false;
   if (missing === saved.length) return true;
+  // A checkpoint at handover, or currently on HEAD, is saved work too. If a
+  // directory restore removed only some saved paths, recover the whole saved
+  // tree instead of folding the remaining base bytes as though nothing was lost.
+  if (checkpoint || (await read(exec, wt, ["rev-parse", "HEAD"])) !== base) return true;
   return (await stashRefs(exec, wt, base, refOf(issue))).length > 0;
 }
 

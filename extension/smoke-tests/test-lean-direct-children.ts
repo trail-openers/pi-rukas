@@ -118,6 +118,10 @@ await withEnv(onGitEnv(), async () => {
         "(4) a self-committed first child reaches the finisher with its checkpoint intact",
       );
       check(
+        v.prompts[1]?.includes(DIRECT_FINISHER_LEAD) === false,
+        "(4) a checkpoint-only handover does not claim the tree is uncommitted",
+      );
+      check(
         v.kind === "delivered" && shipped(repo.repoRoot, v.head).includes("src/own.ts"),
         `(4) and its work ships (${v.kind})`,
       );
