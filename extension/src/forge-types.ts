@@ -295,6 +295,8 @@ export interface Forge {
    * covered, because "what is open" is not the same question as a search.
    */
   issueList(opts?: IssueListOpts): Promise<NormalizedIssue[]>;
+  /** Every matching issue, following pages until a short final page. */
+  issueListAll?(opts?: IssueListOpts): Promise<NormalizedIssue[]>;
   /**
    * The SAME command as `issueList`, answering the forge's own bytes rather
    * than mapped rows. The `forge_read` list verbs need both: the rows to hand

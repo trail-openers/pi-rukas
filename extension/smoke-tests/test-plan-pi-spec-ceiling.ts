@@ -16,6 +16,7 @@
 import {
   PI_SPEC_CRITERION_MAX_CHARS,
   PI_SPEC_HEADING,
+  PI_SPEC_MAX_CRITERIA,
   PI_SPEC_OMISSION_LINE_MAX_CHARS,
   PI_SPEC_PROBLEM_MAX_CHARS,
   PI_SPEC_SECTION_MAX_CHARS,
@@ -23,7 +24,13 @@ import {
   placePiSpecSection,
   renderPiSpecSection,
 } from "../src/plan-pi-spec.ts";
-import { assert, draftBody, draftBodyWithDescriptor, mustSpec, specExit } from "./lib/plan-pi-spec-fixture.ts";
+import {
+  assert,
+  draftBody,
+  draftBodyWithDescriptor,
+  mustSpec,
+  specExit,
+} from "./lib/plan-pi-spec-fixture.ts";
 
 // ------------------------------------------- the ceiling holds for ANY input
 
@@ -166,6 +173,40 @@ import { assert, draftBody, draftBodyWithDescriptor, mustSpec, specExit } from "
   assert(
     placed.omitted === undefined,
     `ceiling: the worst case files, and its block reads back (omitted=${placed.omitted})`,
+  );
+}
+
+// ------------------------------ the plan ceiling at exactly MAX_CRITERIA
+
+{
+  // The widest input that can still file: every JSON-escaped unit is a
+  // backslash, with the problem at its own bound as well as every criterion.
+  const bs = "\\";
+  const exact = mustSpec(
+    piSpecFromDraft({
+      type: "feature",
+      title: "t",
+      body: draftBodyWithDescriptor(
+        Array.from({ length: PI_SPEC_MAX_CRITERIA }, () => bs.repeat(PI_SPEC_CRITERION_MAX_CHARS)),
+        bs.repeat(PI_SPEC_PROBLEM_MAX_CHARS),
+      ),
+    }),
+    "ceiling: exactly MAX_CRITERIA",
+  );
+  assert(
+    exact.criteria.length === PI_SPEC_MAX_CRITERIA &&
+      exact.criteria.every(
+        (c) =>
+          c.text.length === PI_SPEC_CRITERION_MAX_CHARS &&
+          c.text === bs.repeat(PI_SPEC_CRITERION_MAX_CHARS),
+      ) &&
+      exact.problem === bs.repeat(PI_SPEC_PROBLEM_MAX_CHARS),
+    "ceiling: the exact-cap fixture really carries MAX_CRITERIA maximum-width fields",
+  );
+  const section = renderPiSpecSection(exact);
+  assert(
+    section.length <= PI_SPEC_SECTION_MAX_CHARS,
+    `ceiling: MAX_CRITERIA maximum-width criteria render within the section ceiling (${section.length} <= ${PI_SPEC_SECTION_MAX_CHARS})`,
   );
 }
 

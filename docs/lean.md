@@ -228,7 +228,8 @@ an authored one is worth:
   **8** criteria, the count at which the mapper still calls the change `M`; a child
   that returns 9 anyway gets the size-`L` refusal with the rendered block quoted, and
   the list is **never silently truncated** to make the gate green. Regression guards
-  (below) count toward the 8: criteria plus guards above 8 is size `L`.
+  (below) count toward the 8: an over-ceiling guard list is refused by name rather
+  than clipped, and criteria plus guards above 8 is size `L`.
 - **Two shapes stay `require`'s refusal, in both modes**, because in each the
   issue is genuinely at fault and no model call should be billed for it: a body that
   is blank (a ticket with nothing in it is not prose to derive from), and a block that

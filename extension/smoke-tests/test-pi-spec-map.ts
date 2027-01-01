@@ -15,11 +15,14 @@
 
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
+import { GUARD_MAX } from "../src/lean/derive-guards.ts";
+import { DERIVE_MAX_CRITERIA } from "../src/lean/spec-derive.ts";
 import { parsePiSpec, readiness, renderPiSpec } from "../src/lean/spec.ts";
 import {
   CRITERION_MAX_CHARS,
   MAX_CRITERIA,
   PROBLEM_MAX_CHARS,
+  SIZE_MEDIUM_MAX,
   clip,
   criterionText,
   mappingDisagrees,
@@ -340,6 +343,16 @@ for (const [problem, bullets, label] of [
     "…and a band that disagrees with the count names the stamp",
   );
 }
+
+// ── The derive and guard ceilings are the top of the M band, below the plan cap.
+assert(
+  DERIVE_MAX_CRITERIA === GUARD_MAX && GUARD_MAX === SIZE_MEDIUM_MAX,
+  `derive, guard and M-band ceilings agree (${DERIVE_MAX_CRITERIA}/${GUARD_MAX}/${SIZE_MEDIUM_MAX})`,
+);
+assert(
+  GUARD_MAX < MAX_CRITERIA && sizeOf(GUARD_MAX) === "M" && sizeOf(GUARD_MAX + 1) === "L",
+  `the shared ceiling stays below the plan ceiling and at the M/L boundary (${GUARD_MAX} < ${MAX_CRITERIA})`,
+);
 
 // ── The leaf rule: this module imports only ./lean/spec.ts, and lean/ never
 // reaches /plan through it. A leaf that gained an import would let `lean/` pull

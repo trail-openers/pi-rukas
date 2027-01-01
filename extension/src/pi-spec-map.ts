@@ -47,7 +47,7 @@ export const CRITERION_MAX_CHARS = 500;
 
 /** The size bands the contract's `size` field reports. */
 const SIZE_SMALL_MAX = 3;
-const SIZE_MEDIUM_MAX = 8;
+export const SIZE_MEDIUM_MAX = 8;
 
 /**
  * Every run of three or more backticks or tildes in `s` replaced by look-alikes,

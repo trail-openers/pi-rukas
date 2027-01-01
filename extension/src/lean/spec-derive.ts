@@ -40,12 +40,14 @@ import type { DispatchResult, DispatchSpec } from "../types.ts";
 import { leanChildOpts } from "./child-opts.ts";
 import { type Budget, type WorkConfig, loadWorkConfig } from "./config.ts";
 import { DERIVE_DEFAULT_BUDGET } from "./derive-budget.ts";
-import { GUARDS_ONLY_RULE, type Guard } from "./derive-guards.ts";
-import type { PiSpec } from "./spec.ts";
+import { GUARDS_ONLY_RULE, type Guard, guardsProblem } from "./derive-guards.ts";
+import { type PiSpec, renderPiSpec } from "./spec.ts";
 import { derivedSpecProblem } from "./state-derived-spec.ts";
 import { type BudgetArms, armBudget, dispatchUsageRow } from "./step-budget.ts";
 import type { DispatchUsageRow } from "./step-budget.ts";
 import { oneLine } from "./text-fence.ts";
+
+export { DERIVE_MAX_CRITERIA } from "../lean-derive-reply.ts";
 
 /** The role of the one child: a reader, never a writer. */
 export const DERIVE_ROLE = "explore";
@@ -169,6 +171,9 @@ export async function deriveSpec(
   const derived = parseDerivedBlock(result.text ?? "");
   if (derived === undefined)
     throw new SpecDeriveError("the spec-derive child returned no parsable pi-spec v1 block", [row]);
+  const guardProblem = derived.guards === undefined ? undefined : guardsProblem(derived.guards);
+  if (guardProblem !== undefined)
+    throw new SpecDeriveError(`${guardProblem}\n\n${renderPiSpec(derived.spec)}`, [row]);
   if (derived.spec.criteria.length === 0 && derived.guards !== undefined)
     throw new SpecDeriveError(GUARDS_ONLY_RULE, [row], true);
   const problem = derivedSpecProblem({ ...derived, model: "", at: 0 });

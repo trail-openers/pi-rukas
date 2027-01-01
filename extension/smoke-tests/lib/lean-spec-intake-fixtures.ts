@@ -17,7 +17,11 @@ import { gitTestEnv } from "./git-test-env.ts";
 export type SpecBullet = string | { id?: string; text?: string };
 
 /** A `PiSpec` block in the shape `parsePiSpec` accepts, as one fenced string. */
-export function specBlock(criteria: SpecBullet[], problem: string): string {
+export function specBlock(
+  criteria: SpecBullet[],
+  problem: string,
+  guards?: readonly unknown[],
+): string {
   // The fields are written EXPLICITLY rather than spread from the caller's
   // object: a spread of a bare `{ text }` produced `{"0": "a"}`, which
   // `parsePiSpec` rightly refuses and every case then failed on the fixture
@@ -30,13 +34,18 @@ export function specBlock(criteria: SpecBullet[], problem: string): string {
       verify: "test",
     })),
     size: "S",
+    ...(guards === undefined ? {} : { guards: [...guards] }),
   };
   return "```pi-spec v1\n" + JSON.stringify(body, null, 2) + "\n```";
 }
 
 /** The child's reply: the fenced block a derived spec arrives in. */
-export function deriveReply(criteria: SpecBullet[], problem = "the problem"): string {
-  return ["Here is the contract.", specBlock(criteria, problem), "Done."].join("\n");
+export function deriveReply(
+  criteria: SpecBullet[],
+  problem = "the problem",
+  guards?: readonly unknown[],
+): string {
+  return ["Here is the contract.", specBlock(criteria, problem, guards), "Done."].join("\n");
 }
 
 /** A reply with no parsable block — the handback case. */

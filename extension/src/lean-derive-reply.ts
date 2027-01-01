@@ -13,7 +13,15 @@ import { GUARD_MAX, type Guard, isRegressionGuard } from "./lean/derive-guards.t
 import { type PiSpec, SPEC_INFO, fencedBlocks, normalizeProse, parsePiSpec } from "./lean/spec.ts";
 import type { Step } from "./lean/state.ts";
 import { fenceText, oneLine } from "./lean/text-fence.ts";
-import { clip, criterionText, piSpecFromBullets, sizeOf } from "./pi-spec-map.ts";
+import {
+  CRITERION_MAX_CHARS,
+  clip,
+  criterionText,
+  oneLine as mapOneLine,
+  neutraliseFenceRuns,
+  piSpecFromBullets,
+  sizeOf,
+} from "./pi-spec-map.ts";
 
 /** The most criteria the deriving child may return: the count at which the mapper
  * still calls the change `M`. NOT the mapper's embedding cap (12) and not to be
@@ -232,9 +240,20 @@ export function parseDerivedBlock(text: string): DerivedContract | undefined {
   // `guards` is not a PiSpec field: it is read because `parsePiSpec` hands back the parsed
   // object itself, unknown keys included.
   const listed = (parsed.spec as { guards?: unknown }).guards;
-  const listedText = (Array.isArray(listed) ? listed : []).filter(
-    (g): g is string => typeof g === "string",
+  const listedRows = Array.isArray(listed) ? listed : [];
+  const listedText = listedRows.filter((g): g is string => typeof g === "string");
+  // Keep the raw rows until the derive validator has judged them. Slicing,
+  // de-duplicating or clipping here would turn an over-ceiling reply into a
+  // contract that looks valid instead of refusing the reply by name.
+  const rawGuardRows = [...listedRows, ...bullets.filter(isRegressionGuard)];
+  const rawGuards = rawGuardRows.filter((g): g is string => typeof g === "string");
+  const listedOverflow = listedRows.length > GUARD_MAX;
+  const guardClipped = rawGuards.some(
+    (g) => neutraliseFenceRuns(mapOneLine(g)).length > CRITERION_MAX_CHARS,
   );
+  const invalidListed =
+    listed !== undefined &&
+    (!Array.isArray(listed) || listedRows.some((g) => typeof g !== "string"));
   // One sentence is one guard: a child that lists a line under `guards` AND leaves it in
   // `criteria`, or repeats it with other trailing punctuation, must not count it twice.
   const key = (g: string) =>
@@ -242,12 +261,22 @@ export function parseDerivedBlock(text: string): DerivedContract | undefined {
       .replace(/[\s.!;:,]+$/, "")
       .toLowerCase();
   const listedKeys = new Set(listedText.map(key));
-  const guards = [...listedText, ...bullets.filter(isRegressionGuard)]
+  const guards = rawGuards
     .map(criterionText)
     .filter((g, i, all) => key(g) !== "" && all.findIndex((o) => key(o) === key(g)) === i);
   const kept = bullets.filter((b) => !isRegressionGuard(b) && !listedKeys.has(key(b)));
+  const preserveRawGuards =
+    listedOverflow || guards.length > GUARD_MAX || guardClipped || invalidListed;
+  const rawGuardField = [
+    ...rawGuardRows,
+    ...(listed !== undefined && !Array.isArray(listed) ? [listed] : []),
+  ].map((g) => ({ text: typeof g === "string" ? g : "" }));
   const guardField =
-    guards.length === 0 ? {} : { guards: guards.slice(0, GUARD_MAX).map((g) => ({ text: g })) };
+    guards.length === 0 && !preserveRawGuards
+      ? {}
+      : {
+          guards: preserveRawGuards ? rawGuardField : guards.map((g) => ({ text: g })),
+        };
   // An EMPTY criteria array is not "nothing parsable": the child wrote a block, and
   // `readiness` has the sentence that says what is wrong with it ("no acceptance
   // criteria") — or, beside guards, `deriveSpec` has the guards-only decline. The
@@ -260,7 +289,9 @@ export function parseDerivedBlock(text: string): DerivedContract | undefined {
     };
   const spec = piSpecFromBullets(parsed.spec.problem, kept);
   if (spec === undefined) return undefined;
-  return guards.length === 0
-    ? { spec }
-    : { spec: { ...spec, size: sizeOf(kept.length + guards.length) }, ...guardField };
+  if (guardField.guards === undefined) return { spec };
+  return {
+    spec: { ...spec, size: sizeOf(kept.length + guards.length) },
+    ...guardField,
+  };
 }

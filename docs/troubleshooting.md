@@ -12,6 +12,22 @@ Symptoms → causes → fixes. Most issues here come from running an older sandb
 
 **Fix:** the read-back accepts the sent text after that control removal, while still refusing truncation, ordinary content changes, and controls inserted into the stored text. Do not retry the comment post: retrying can publish a duplicate.
 
+## Catching up tickets whose plan block was omitted
+
+Some open tickets still carry the plain `pi-spec block omitted:` disclosure from an older plan filing. Run the operator script from the repository root to report them without changing anything:
+
+```bash
+bun extension/scripts/catch-up-pi-spec.ts
+```
+
+The report lists open issues it would rewrite and skips tickets the current mapper cannot file honestly. To apply the deterministic rewrites, pass the explicit write flag:
+
+```bash
+bun extension/scripts/catch-up-pi-spec.ts --write
+```
+
+The script follows every open-issue page and reads each ticket's full text, including an author-marked overflow comment, through the forge adapter. It removes the old disclosure, rebuilds the block from the ticket's own descriptor and acceptance criteria with the current plan mapper, and preserves provenance and any original-request reference. Compacted tickets are reported and skipped rather than rewritten from a partial description. It never calls a model and never clips an over-bound criterion to make a ticket pass; those tickets remain unchanged and are reported as skipped. A ticket changed after its full read is also skipped. Without `--write`, it performs no issue edits.
+
 ## Plan timing reports
 
 The interactive plan report keeps the existing `=== TIMINGS ===` phase totals and adds `=== CHILD DURATIONS ===` immediately after them. Each investigation child and each gap-gate round has its own row, including the strict-format retry; cached rows are marked `replayed-from-cache`, and an unreported model is left unnamed rather than defaulted.

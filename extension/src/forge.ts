@@ -22,6 +22,7 @@ import type { ForgeArgvCmd } from "./forge-commands.ts";
 import { listIssueComments, listPrComments, postPrComment } from "./forge-comments.ts";
 import type { PublicTextCheck } from "./forge-comments.ts";
 import type { ForgeDetection, ForgeType } from "./forge-detect.ts";
+import { listAllIssues } from "./forge-issue-list-all.ts";
 import { readIssueText } from "./forge-issue-text.ts";
 import { type LabelListResult, labelOps } from "./forge-label-ops.ts";
 import { mapIssueListReply, mapIssueSearchReply, mapPrListReply } from "./forge-list.ts";
@@ -319,6 +320,8 @@ export function createForge(det: ForgeDetection, opts: CreateForgeOpts = {}): Fo
     // #2160 — the list read the search never covered.
     issueList: (opts) =>
       run(cmds.issueListCmd(forge, opts), (stdout) => mapIssueListReply(forge, stdout)),
+
+    issueListAll: (opts) => listAllIssues(forge, run, owner, repo, opts),
 
     issueListRaw: (opts) => run(cmds.issueListCmd(forge, opts), (stdout) => stdout),
 
