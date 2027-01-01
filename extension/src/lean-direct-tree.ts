@@ -16,6 +16,7 @@
  */
 import { NO_HOOKS } from "./lean/submodule-reads.ts";
 import type { VerifyExec } from "./lean/verify-types.ts";
+import { recordWorktreeDeletion } from "./worktree-deletion-audit.ts";
 
 /** Put the run's worktree back to the commit the gate judged, as it was before the legs ran. A
  *  cleanup that cannot be done is no reason to lose the gate's answer, so a failed git is swallowed. */
@@ -25,6 +26,12 @@ export async function resetGateTree(exec: VerifyExec, wt: string, head: string):
     cwd: wt,
     timeout: 60_000,
   }).catch(() => undefined);
+  recordWorktreeDeletion({
+    role: "driver",
+    command: "lean-direct-tree.ts",
+    target: wt,
+    verdict: "allowed",
+  });
   await exec("git", { argv: [...NO_HOOKS, "clean", "-fdq"], cwd: wt, timeout: 60_000 }).catch(
     () => undefined,
   );

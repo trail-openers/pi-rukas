@@ -27,22 +27,20 @@
  * issue asks.
  */
 
-import path from "node:path";
-import { commandPrefixThroughWrappers, leadingAssignments } from "./git-config-command-env.ts";
+import { commandEnvironmentForDeletion, leadingAssignments } from "./git-config-command-env.ts";
 import { envSplitStringCall } from "./git-config-env-split.ts";
-import { type Tok, type Word, lex } from "./write-fence-bash-lex.ts";
+import { type Word, lex } from "./write-fence-bash-lex.ts";
 import {
   commandName,
   isRemover,
   isWrapper,
-  operands,
   removalOperands,
-  simpleCommands,
   stripPrefix,
   withoutPlaceholder,
 } from "./write-fence-bash-split.ts";
 import { writtenOperands } from "./write-fence-bash-writers.ts";
-import { type BashTarget, bashWriteTargets } from "./write-fence-bash.ts";
+import { bashWriteTargets } from "./write-fence-bash.ts";
+import { commandDirectories } from "./write-fence-deletion-dirs.ts";
 import { findRemovals, removesMatches } from "./write-fence-deletion-find.ts";
 import { gitCleanTrees } from "./write-fence-deletion-git-clean.ts";
 import { GIT_ENV_NAMES } from "./write-fence-deletion-git-config.ts";
@@ -56,7 +54,7 @@ import {
   NOT_JUDGED_LOG_TOKEN,
   UNREADABLE_REASON,
 } from "./write-fence-deletion-tokens.ts";
-import { absolutePath, expandHome, safeResolve } from "./write-fence-path.ts";
+import { absolutePath, expandHome } from "./write-fence-path.ts";
 
 /** One delete position, ready to judge: `path` set means judge it, `reason` means refuse it. */
 export interface RawHit {
@@ -85,13 +83,6 @@ interface Command {
   env: Record<string, Word>;
   /** An unreadable command shape that must be refused rather than judged by its visible words. */
   refusal?: string;
-}
-
-/** Read Git environment assignments without losing ones hidden behind a wrapper. */
-function commandEnvironment(words: Word[]): Record<string, Word> {
-  const env: Record<string, Word> = {};
-  for (const { name, word } of commandPrefixThroughWrappers(words).assignments) env[name] = word;
-  return env;
 }
 
 const UNKNOWN_GIT_ENV = { text: "", dyn: true, glob: false };
@@ -161,7 +152,7 @@ function commands(
 ): { parsed: boolean; list: Command[] } {
   const lexed = lex(command);
   if (!lexed) return { parsed: false, list: [] };
-  const dirs = walkDirs(command, cwd, chdirOperands(lexed.toks));
+  const dirs = commandDirectories(command, cwd);
   const list: Command[] = [];
   let cur: Word[] = [];
   let index = 0;
@@ -204,7 +195,7 @@ function commands(
       return;
     }
     shellGitAmbiguous ||= updateShellGitEnv(shellGitEnv, cur);
-    const env = { ...shellGitEnv, ...commandEnvironment(cur) };
+    const env = commandEnvironmentForDeletion(cur, shellGitEnv);
     const words = judgedWords(cur);
     const first = words[0];
     if (first !== undefined) {
@@ -297,54 +288,6 @@ function judgedWords(words: Word[]): Word[] {
   // deletes nothing. `[]` rather than the strip's head: the wrapper's own options are not operands of
   // any command, and an owned name below the program the line execs is an argument, not a command.
   return [];
-}
-
-/**
- * The directory each simple command of the line runs in, indexed by SEGMENT as the
- * walk's own splitter cuts them (so it has a slot per separator, empty or not).
- * Read back out of the walk's targets, which each carry the directory they were
- * written from. A `cd`/`pushd` operand is itself one of those targets, so it
- * advances the directory for every segment after it. A segment with no target of
- * its own (a `git clean`, an interpreter call, an `xargs` whose paths come from
- * stdin) keeps the last directory the line had reached — which is the point: `cd
- * <shared temp root> && git clean -fdx` is the incident's shape, and the command
- * that does the deleting names no path for the walk to carry a directory on.
- */
-function walkDirs(command: string, cwd: string, chdir: ReadonlySet<string>): string[] {
-  let reached = cwd;
-  const out: string[] = [];
-  for (const t of bashWriteTargets(command, cwd)) {
-    out.push(reached);
-    const moved = movedInto(t, chdir);
-    if (moved !== undefined) reached = moved;
-  }
-  out.push(reached);
-  return out;
-}
-
-/**
- * The directory a `cd`/`pushd` operand moves the line into, or undefined for any
- * other word. Only the operands the splitter attributed to a `cd`/`pushd` count,
- * so a `find` start path or an `rm` operand never drags the rest of the line to
- * where it points.
- */
-function movedInto(t: BashTarget, chdir: ReadonlySet<string>): string | undefined {
-  if (t.opaque !== undefined || !chdir.has(t.path)) return undefined;
-  const abs = path.isAbsolute(t.path) ? path.resolve(t.path) : path.resolve(t.cwd, t.path);
-  return safeResolve(abs) ?? abs;
-}
-
-/** The operand words of every `cd`/`pushd` on the line, from the same split the walk used. */
-function chdirOperands(toks: Tok[]): Set<string> {
-  const out = new Set<string>();
-  for (const step of simpleCommands(toks)) {
-    if (step.kind !== "command") continue;
-    const words = stripPrefix(step.simple.words).words;
-    const name = words[0] === undefined ? "" : commandName(words[0].text);
-    if (name !== "cd" && name !== "pushd") continue;
-    for (const operand of operands(words.slice(1))) out.add(operand.text);
-  }
-  return out;
 }
 
 /**

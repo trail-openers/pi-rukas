@@ -99,13 +99,32 @@ function repoRootOf(roots: DeletionRoots, context: DeletionContext): string | un
   return inferred !== undefined && isGitCheckout(inferred) ? inferred : undefined;
 }
 
-function repoForTarget(target: string, baseRepo: string | undefined): string | undefined {
+function repoForTarget(
+  target: string,
+  baseRepo: string | undefined,
+  cwd: string,
+): string | undefined {
   // An explicitly registered checkout owns targets inside it, even when a
   // nested .git entry or a parent worktree container suggests another root.
   if (baseRepo !== undefined && isInside(real(target), real(baseRepo))) return baseRepo;
-  // Without a registered root, only a target that is itself a git checkout can
-  // supply one. Plain fixture directories must not inherit an ancestor worktree.
-  if (baseRepo === undefined && !isGitCheckout(target)) return undefined;
+  // Without a registered root, a plain directory must not inherit an ancestor
+  // worktree. A conventional .worktrees target is different: its registration
+  // can outlive a removed .git marker, so the main checkout still owns it.
+  if (baseRepo === undefined && !isGitCheckout(target)) {
+    const inferred = repoRootForWorktreeTarget(target);
+    if (inferred === undefined || !isGitCheckout(inferred)) return undefined;
+    // Do not let a strict ancestor checkout's container turn an ordinary fixture
+    // or scratch path into a protected worktree target. A checkout at the cwd
+    // itself still owns its .worktrees subtree when its marker is missing.
+    if (isInside(cwd, inferred) && real(cwd) !== real(inferred)) return undefined;
+    const root = worktreesRoot(inferred);
+    const related =
+      isInside(real(target), real(root)) ||
+      isInside(real(root), real(target)) ||
+      isInside(path.resolve(target), path.resolve(root)) ||
+      isInside(path.resolve(root), path.resolve(target));
+    return related ? inferred : undefined;
+  }
   return repoRootForWorktreeTarget(target) ?? baseRepo;
 }
 
@@ -252,7 +271,7 @@ async function judgeCommand(
 
   for (const position of positions) {
     const absolute = absolutePath(position.path ?? roots.cwd);
-    const repoRoot = repoForTarget(absolute, baseRepo);
+    const repoRoot = repoForTarget(absolute, baseRepo, roots.cwd);
     if (position.audit !== false) {
       if (position.path === undefined) addAudit(roots.cwd, repoRoot);
       else addAudit(absolute, repoRoot);
@@ -329,7 +348,7 @@ export function firstDeletionOutside(
   const baseRepo = repoRootOf(roots, {});
   for (const position of deletePositions(command, roots.cwd)) {
     const absolute = absolutePath(position.path ?? roots.cwd);
-    const repoRoot = repoForTarget(absolute, baseRepo);
+    const repoRoot = repoForTarget(absolute, baseRepo, roots.cwd);
     if (position.reason !== "") return { token: position.token, reason: position.reason };
     const judged = judge(absolute, roots, position.token);
     if (repoRoot !== undefined) {

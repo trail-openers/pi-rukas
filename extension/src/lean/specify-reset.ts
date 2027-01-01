@@ -275,6 +275,13 @@ export async function resetWorktreeToBase(
     [...NO_HOOKS, "clean", "-fdx"],
   ];
   for (const argv of steps) {
+    if (argv.includes("clean"))
+      recordWorktreeDeletion({
+        role: "driver",
+        command: "lean/specify-reset.ts",
+        target: wt,
+        verdict: "allowed",
+      });
     try {
       await exec("git", { argv, cwd: wt, timeout: LOCAL_GIT_MS, maxBuffer: 4 * 1024 * 1024 });
     } catch (err) {

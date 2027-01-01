@@ -198,3 +198,114 @@ export function commandPrefixThroughWrappers(words: readonly Word[]): {
     rest = rest.slice(count);
   }
 }
+
+/**
+ * The environment a deletion command actually receives, including env's
+ * `-u`/`--unset` and `-i` operations. The write-fence assignment reader is
+ * deliberately conservative about env options; deletion must instead distinguish
+ * an unset selector from a stale inherited one.
+ */
+export function commandEnvironmentForDeletion(
+  words: readonly Word[],
+  inherited: Record<string, Word> = {},
+): Record<string, Word> {
+  const env: Record<string, Word> = { ...inherited };
+  let rest = [...words];
+  const unreadable = (): Record<string, Word> => ({
+    ...env,
+    GIT_DIR: UNKNOWABLE_ASSIGNMENT,
+    GIT_WORK_TREE: UNKNOWABLE_ASSIGNMENT,
+  });
+  for (;;) {
+    const first = rest[0];
+    if (first === undefined) return env;
+    const assigned = assignmentName(first.text);
+    if (assigned !== undefined) {
+      env[assigned] = {
+        text: first.text.slice(assigned.length + 1),
+        dyn: first.dyn,
+        glob: first.glob,
+      };
+      rest = rest.slice(1);
+      continue;
+    }
+    if (KEYWORDS.has(first.text)) {
+      rest = rest.slice(1);
+      continue;
+    }
+    const name = commandName(first.text);
+    if (name !== "env") {
+      if (!isWrapper(name)) return env;
+      const count = 1 + wrapperArgCount(name, rest.slice(1), []);
+      if (count >= rest.length) return unreadable();
+      rest = rest.slice(count);
+      continue;
+    }
+    rest = rest.slice(1);
+    while (rest[0] !== undefined) {
+      const word = rest[0];
+      const envAssignment = assignmentName(word.text);
+      if (envAssignment !== undefined) {
+        env[envAssignment] = {
+          text: word.text.slice(envAssignment.length + 1),
+          dyn: word.dyn,
+          glob: word.glob,
+        };
+        rest = rest.slice(1);
+        continue;
+      }
+      if (word.text === "--") {
+        rest = rest.slice(1);
+        break;
+      }
+      if (word.text === "-u" || word.text === "--unset") {
+        const variable = rest[1]?.text;
+        if (variable === undefined) return unreadable();
+        delete env[variable];
+        rest = rest.slice(2);
+        continue;
+      }
+      if (word.text.startsWith("--unset=")) {
+        delete env[word.text.slice("--unset=".length)];
+        rest = rest.slice(1);
+        continue;
+      }
+      if (word.text.startsWith("-u") && word.text.length > 2) {
+        delete env[word.text.slice(2)];
+        rest = rest.slice(1);
+        continue;
+      }
+      if (word.text === "-i" || word.text === "--ignore-environment") {
+        for (const key of Object.keys(env)) delete env[key];
+        rest = rest.slice(1);
+        continue;
+      }
+      if (word.text === "-C" || word.text === "--chdir") {
+        if (rest[1] === undefined) return unreadable();
+        rest = rest.slice(2);
+        continue;
+      }
+      if (
+        word.text.startsWith("--chdir=") ||
+        (word.text.startsWith("-C") && word.text.length > 2)
+      ) {
+        rest = rest.slice(1);
+        continue;
+      }
+      if (isSplitStringFlag(word.text) || word.dyn) return unreadable();
+      if (word.text.startsWith("-")) {
+        if (["-f", "--file", "-a", "--argv0"].includes(word.text)) {
+          if (rest[1] === undefined) return unreadable();
+          rest = rest.slice(2);
+          continue;
+        }
+        if (["-0", "--null", "-v", "--debug"].includes(word.text)) {
+          rest = rest.slice(1);
+          continue;
+        }
+        return unreadable();
+      }
+      break;
+    }
+  }
+}
