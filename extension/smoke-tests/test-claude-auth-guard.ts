@@ -70,6 +70,7 @@ const REFUSED: Array<[string, string]> = [
   ["command wrapper", "command claude auth logout"],
   ["nohup wrapper", "nohup claude auth login"],
   ["xargs wrapper", "xargs claude auth logout"],
+  ["xargs plain replacement", "printf 'x\\n' | xargs -I q claude auth logout"],
   ["nice wrapper", "nice -n 10 claude auth login"],
   ["stdbuf wrapper", "stdbuf -oL claude auth logout"],
   ["setsid wrapper", "setsid -w claude auth login"],
@@ -119,6 +120,7 @@ const ALLOWED: Array<[string, string]> = [
   ["forge heredoc body", "gh issue create --body-file - <<'EOF'\nclaude auth logout\nEOF"],
   ["env split data heredoc", "env -S cat <<'EOF'\nclaude auth logout\nEOF"],
   ["here-string", "cat <<< 'claude auth logout'"],
+  ["bash -c with stdin redirect", "bash -c 'echo hi' </dev/null"],
   ["empty", ""],
 ];
 for (const [name, command] of ALLOWED) {

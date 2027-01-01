@@ -422,6 +422,12 @@ export function wrapperArgCount(name: string, args: Word[], chdir: Word[]): numb
         continue;
       }
       const command = args[k + 2];
+      // `-I` always consumes its value. Keep the `-i` optional-value
+      // disambiguation below for the write/deletion readers.
+      if (a === "-I") {
+        k += 2;
+        continue;
+      }
       if (command === undefined || isRemover(commandName(command.text))) return k + 2;
       k++;
       continue;

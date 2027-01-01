@@ -136,9 +136,9 @@ function execBody(words: readonly Word[], start: number): Word[] {
   return words.slice(start, end < 0 ? undefined : end);
 }
 
-/** Judge a shell/script command body, including attached option arguments. */
-function shellBodyVerdict(words: readonly Word[], depth: number): ClaudeAuthVerdict | undefined {
-  const option = words.findIndex((word, i) => {
+/** The option that supplies a shell/script program body, if present. */
+function shellCommandOption(words: readonly Word[]): number {
+  return words.findIndex((word, i) => {
     if (i === 0) return false;
     return (
       /^-([a-zA-Z]*?)c/.test(word.text) ||
@@ -146,6 +146,11 @@ function shellBodyVerdict(words: readonly Word[], depth: number): ClaudeAuthVerd
       word.text.startsWith("--command=")
     );
   });
+}
+
+/** Judge a shell/script command body, including attached option arguments. */
+function shellBodyVerdict(words: readonly Word[], depth: number): ClaudeAuthVerdict | undefined {
+  const option = shellCommandOption(words);
   if (option < 0) return undefined;
   const optionWord = words[option];
   if (optionWord === undefined) return undefined;
@@ -303,6 +308,8 @@ function shellInputVerdict(
   depth: number,
 ): ClaudeAuthVerdict | undefined {
   if (!isShellConsumer(command.words)) return undefined;
+  // `-c` supplies the program; stdin is data to that program, not another program to judge.
+  if (shellCommandOption(stripPrefix([...command.words]).words) >= 0) return undefined;
   for (const body of command.heredocs) {
     const verdict = claudeAuthVerdictOf(body, depth + 1);
     if (verdict !== undefined) return verdict;
