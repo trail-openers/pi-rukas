@@ -61,4 +61,9 @@ export function registerBuildInfo(pi: ExtensionAPI): void {
     startupShown = true;
     ctx.ui.notify(formatBuildLine(getBuildInfo()), "info");
   });
+  pi.on("session_shutdown", (event) => {
+    if (event.reason === "new" || event.reason === "resume" || event.reason === "fork") {
+      startupShown = false;
+    }
+  });
 }

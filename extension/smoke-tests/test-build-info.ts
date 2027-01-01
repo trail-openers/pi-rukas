@@ -124,12 +124,24 @@ try {
   registerBuildInfo(parent.pi);
   assert(parent.commands.has("pi-rukas-version"), "/pi-rukas-version is registered");
   const sessionStart = parent.events.get("session_start")?.[0];
+  const sessionShutdown = parent.events.get("session_shutdown")?.[0];
   assert(sessionStart !== undefined, "parent session_start handler is registered");
-  await sessionStart?.({}, parent.ctx);
-  await sessionStart?.({}, parent.ctx);
+  assert(sessionShutdown !== undefined, "parent session_shutdown handler is registered");
+  await sessionStart?.({ reason: "startup" }, parent.ctx);
+  await sessionStart?.({ reason: "startup" }, parent.ctx);
   assert(
     parent.notifies.filter((notice) => notice.msg.startsWith("pi-rukas v")).length === 1,
     "startup version line is shown once per session",
+  );
+
+  for (const reason of ["new", "resume", "fork"]) {
+    await sessionShutdown?.({ reason }, parent.ctx);
+    await sessionStart?.({ reason }, parent.ctx);
+    await sessionStart?.({ reason }, parent.ctx);
+  }
+  assert(
+    parent.notifies.filter((notice) => notice.msg.startsWith("pi-rukas v")).length === 4,
+    "startup version line is shown once per replacement session",
   );
   assert(
     parent.notifies[0]?.msg === formatBuildLine(getBuildInfo()),
@@ -142,7 +154,10 @@ try {
     await parent.commands.get("pi-rukas-version")?.handler("", parent.ctx);
     const commandReport = parent.notifies.at(-1)?.msg ?? "";
     assert(commandReport.includes("Pi version: 9.8.7"), `/pi-rukas-version works in ${mode} mode`);
-    assert(commandReport.includes(getBuildInfo().installRoot), `${mode} report names the install root`);
+    assert(
+      commandReport.includes(getBuildInfo().installRoot),
+      `${mode} report names the install root`,
+    );
     assert(
       commandReport.includes(getBuildInfo().commit ?? "unknown"),
       `${mode} report uses the recorded commit`,
@@ -152,7 +167,10 @@ try {
   process.env.PI_ENSEMBLE_SUBAGENT_MODE = "1";
   const subagent = makePi();
   registerBuildInfo(subagent.pi);
-  assert(subagent.commands.size === 0 && subagent.events.size === 0, "subagents register no build-info UI");
+  assert(
+    subagent.commands.size === 0 && subagent.events.size === 0,
+    "subagents register no build-info UI",
+  );
 } finally {
   const restoreEnv = (name: string, value: string | undefined): void => {
     if (value === undefined) Reflect.deleteProperty(process.env, name);
