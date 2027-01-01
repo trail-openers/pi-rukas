@@ -119,6 +119,7 @@ for (const [issue, name, err] of [
   [907, "a GraphQL refusal", failed("pull request create failed: GraphQL: No commits between main and x\n")],
   [920, "a first create refused because a PR exists", failed("GraphQL: A pull request already exists for acme:x.\n")],
   [908, "a refused login", failed("gh auth login\n", { code: 4 })],
+  [922, "a line a restricted gh does not serve", failed("gh: 'pr create' is not in this gh subset, and nothing was asked\n", { code: 64 })],
   [909, "a refusal of the body, before anything is sent", new Error("refusing to open")],
   [910, "a refusal by tehas-forge", new TehasForgeError("denied", "change create: denied")],
 ] as [number, string, Error][]) {

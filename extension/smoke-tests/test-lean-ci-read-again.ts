@@ -108,6 +108,7 @@ for (const read of ["view", "checks", "branch", "rules"] as const) {
 for (const [name, err] of [
   ["login", failed("HTTP 401: Bad credentials (https://api.github.com/graphql)\n")],
   ["permission", failed("gh: Resource not accessible by integration (HTTP 403)\n")],
+  ["line (exit 64)", failed("gh: 'api' is not in this gh subset, and nothing was asked\n", 64)],
 ] as [string, Error][])
   for (const read of ["view", "branch"] as const) {
     const r = await poll({ blocked: true, always: { [read]: err } });

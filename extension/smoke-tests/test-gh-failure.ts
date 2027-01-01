@@ -16,8 +16,9 @@ function assert(cond: boolean, msg: string): void {
   }
 }
 
-const failed = (stderr: string, code: number | null = 1) =>
-  Object.assign(new Error(`Command failed: gh\n${stderr}`), { code, stdout: "", stderr });
+const failed = (stderr: string, code: number | null = 1, cmd = "gh") =>
+  Object.assign(new Error(`Command failed: ${cmd}\n${stderr}`), { code, stdout: "", stderr });
+const UNSERVED = "gh: 'run list' is not in this gh subset, and nothing was asked\n";
 
 for (const [name, err] of [
   ["a refused login", failed("HTTP 401: Bad credentials (https://api.github.com/graphql)\n")],
@@ -36,6 +37,8 @@ for (const [name, err] of [
   ["a flag this gh does not know", failed("unknown flag: --json\n\nUsage:  gh pr checks\n")],
   ["a field this gh does not know", failed('Unknown JSON field: "bucket"\n')],
   ["no gh on the PATH", failed("/bin/sh: 1: gh: not found\n", 127)],
+  ["a line a restricted gh does not serve", failed(UNSERVED, 64, "gh run list --json databaseId")],
+  ["a line a restricted gh by its path does not serve", Object.assign(failed(UNSERVED, 64), { cmd: "/usr/bin/gh run list" })],
 ] as [string, unknown][])
   assert(ghAnswered(err), `${name} is an answer`);
 
@@ -49,6 +52,8 @@ for (const [name, err] of [
   ["a rate limit said by GraphQL", failed("GraphQL: API rate limit exceeded for user ID 1.\n")],
   ["a GraphQL fault", failed("GraphQL: Something went wrong while executing your query.\n")],
   ["a call stopped at its time limit", Object.assign(failed("", null), { killed: true })],
+  ["an exit 64 of glab with the same words", failed(UNSERVED, 64, "glab mr list")],
+  ["an exit 64 of gh without those words", failed("usage: gh run list [flags]\n", 64)],
 ] as [string, unknown][])
   assert(!ghAnswered(err), `${name} is no answer`);
 
