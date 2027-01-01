@@ -133,8 +133,7 @@ function ownedBySpecificRoot(
     // path in its own form; a lexical container and a real target are not interchangeable.
     return (
       container === undefined ||
-      (isInside(allowed, real(container)) &&
-        isInside(lexicalAllowed, path.resolve(container)))
+      (isInside(allowed, real(container)) && isInside(lexicalAllowed, path.resolve(container)))
     );
   });
 }
@@ -209,8 +208,7 @@ function unresolvedWorktreeHit(target: string, roots: DeletionRoots): DeletionHi
   const absolute = path.resolve(target);
   const resolved = real(target);
   const root = roots.allowed.find(
-    (allowed) =>
-      isInside(resolved, real(allowed)) || isInside(absolute, path.resolve(allowed)),
+    (allowed) => isInside(resolved, real(allowed)) || isInside(absolute, path.resolve(allowed)),
   );
   if (root === undefined) return undefined;
   const lexicalRoot = path.resolve(root);
