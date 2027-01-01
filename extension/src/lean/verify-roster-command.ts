@@ -133,7 +133,10 @@ export function retargetRosterCommand(
     word.replace(from, (hit) => (hit === fromReport ? toReport : toTree));
   // A template with no `{report}` reports to a path this gate cannot predict, so the base run is
   // not run at all — the caller hands back rather than reading one tree's report as the other's.
-  if (fromReport === toReport) return { bin: "", args: [], report: toReport };
+  // The rendered command carries that path only when the template named `{report}`.
+  const hasReport =
+    rendered.bin.includes(fromReport) || rendered.args.some((word) => word.includes(fromReport));
+  if (fromReport === toReport || !hasReport) return { bin: "", args: [], report: toReport };
   const args = rendered.args.map(swap);
   return {
     bin: swap(rendered.bin),
@@ -322,7 +325,8 @@ async function runAndRead(
     return { ran: false, reason: "the roster command could not be started" };
   // A resolution with no `code` is the child's exit 0. A REJECTION that carries no numeric exit — a
   // child whose status was never read — is the residue the observation arms above do not answer, and
-  // the residue is "did not run", never "passed".
+  // the residue is "did not run", never "passed". A readable report does not change that reading:
+  // even when it names tests, the run is a hand-back at HEAD and BASE alike without a numeric exit.
   const code = rejected === undefined && e.code === undefined ? 0 : e.code;
   if (typeof code !== "number" || !Number.isInteger(code))
     return {

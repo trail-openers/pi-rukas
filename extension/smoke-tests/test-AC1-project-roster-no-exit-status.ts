@@ -70,7 +70,11 @@ const resolving = (shape: Record<string, unknown>): VerifyExec =>
     return Promise.resolve(shape as never);
   }) as unknown as VerifyExec;
 const rejecting = (fields: Record<string, unknown>): VerifyExec =>
-  (() => Promise.reject(Object.assign(new Error("failed"), fields))) as unknown as VerifyExec;
+  (() => {
+    // The report is present beside the missing status: it must not turn the run into an observed one.
+    writeFileSync(report, PASSING);
+    return Promise.reject(Object.assign(new Error("failed"), fields));
+  }) as unknown as VerifyExec;
 
 {
   // A resolution with no code is exit 0 — the executor's contract.
@@ -81,31 +85,29 @@ const rejecting = (fields: Record<string, unknown>): VerifyExec =>
   );
 }
 
-{
-  // A rejection that carries no numeric exit is the residue: "did not run", never "passed".
-  for (const [label, bad] of [
-    ["absent", undefined],
-    ["null", null],
-    ["NaN", Number.NaN],
-  ] as const) {
-    const r = await run(rejecting({ code: bad, stdout: "", stderr: "" }), "pytest", ["."]);
-    assert(
-      r.ran === false && /exit status/i.test(r.reason),
-      `(rejected, code ${label}) is refused as no exit status (${r.ran === false ? r.reason.slice(0, 100) : "ran"})`,
-    );
-  }
-  // A resolution whose code is present but not an integer is refused too, never compared to zero.
-  for (const [label, bad] of [
-    ["null", null],
-    ["string 0", "0"],
-    ["NaN", Number.NaN],
-  ] as const) {
-    const r = await run(resolving({ code: bad, stdout: "", stderr: "" }), "pytest", ["."]);
-    assert(
-      r.ran === false,
-      `(resolved, code ${label}) is refused (${JSON.stringify(r).slice(0, 100)})`,
-    );
-  }
+// A rejection that carries no numeric exit is the residue: "did not run", never "passed".
+for (const [label, bad] of [
+  ["absent", undefined],
+  ["null", null],
+  ["NaN", Number.NaN],
+] as const) {
+  const r = await run(rejecting({ code: bad, stdout: "", stderr: "" }), "pytest", ["."]);
+  assert(
+    r.ran === false && /exit status/i.test(r.reason),
+    `(rejected, code ${label}) is refused as no exit status (${r.ran === false ? r.reason.slice(0, 100) : "ran"})`,
+  );
+}
+// A resolution whose code is present but not an integer is refused too, never compared to zero.
+for (const [label, bad] of [
+  ["null", null],
+  ["string 0", "0"],
+  ["NaN", Number.NaN],
+] as const) {
+  const r = await run(resolving({ code: bad, stdout: "", stderr: "" }), "pytest", ["."]);
+  assert(
+    r.ran === false,
+    `(resolved, code ${label}) is refused (${JSON.stringify(r).slice(0, 100)})`,
+  );
 }
 
 rmSync(tree, { recursive: true, force: true });

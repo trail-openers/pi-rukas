@@ -24,6 +24,7 @@ import type { DirectStepDeps } from "../../src/lean-direct-step.ts";
 import { loadWorkConfig } from "../../src/lean/config.ts";
 import { loadRun } from "../../src/lean/state.ts";
 import { probeWorktreePath } from "../../src/lean/verify-baseline.ts";
+import { ROSTER_REPORT_FILE } from "../../src/lean/verify-roster-command.ts";
 import { withEnv } from "./env-scope.ts";
 import type { ChildTurn } from "./lean-direct-child-turn.ts";
 import { gitExec } from "./lean-direct-git.ts";
@@ -48,6 +49,12 @@ export interface Answer {
   edited?: Answer;
   /** A base leg whose report names `a`/`b` rather than the ids it was handed. */
   ids?: boolean;
+  /** Write the gate's default report even when the command has no `{report}` operand. */
+  writeReport?: boolean;
+  /** Write a readable report with no test cases. */
+  emptyReport?: boolean;
+  /** Reject after writing the report without an executor exit code. */
+  noExitStatus?: boolean;
   out?: string;
 }
 export type Leg = "roster@head" | "roster@base" | "fast@head" | "full@head" | "full@base";
@@ -216,7 +223,11 @@ export async function gate(
     // asks for a head failure hands the id in THAT shape — a row naming a bare `a` gets the same
     // test the gate sees as `t::a`.
     const gateNamed = (n: string): string => (n.includes("::") ? n : `t::${n}`);
-    const report = argv?.find((w) => w.endsWith(".xml"));
+    const report =
+      argv?.find((w) => w.endsWith(".xml")) ??
+      (kind === "roster" && answered.writeReport === true
+        ? path.join(cwd, ROSTER_REPORT_FILE)
+        : undefined);
     // A red roster row must be red in the REPORT, not only on the stream: the roster's verdicts come
     // from the report, so a row naming a failing id writes the `<testcase>` for that id — in the
     // `classname::name` shape the gate's own reader joins — beside the green ones it always names.
@@ -246,7 +257,7 @@ export async function gate(
             ...reported,
             ...(answered.passing ?? []),
           ];
-      const names = [...new Set(cases)];
+      const names = answered.emptyReport === true ? [] : [...new Set(cases)];
       const caseOf = (n: string): [string, string] => {
         const cut = n.lastIndexOf("::");
         // An id with no `::` in it is one the template cannot EXPRESS, and the roster's own reader
@@ -272,6 +283,11 @@ export async function gate(
     await new Promise((r) => setTimeout(r, 60));
     if (answered.killed === true)
       throw Object.assign(new Error("killed"), { killed: true, timedOutKill: true, code: null });
+    if (answered.noExitStatus === true)
+      throw Object.assign(new Error("no exit status"), {
+        stdout: answered.out ?? "",
+        stderr: "",
+      });
     if (answered.resolves === true)
       return { code: answered.code, stdout: answered.out ?? "", stderr: "" };
     if ((answered.code ?? 0) !== 0)
