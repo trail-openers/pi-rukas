@@ -13,9 +13,9 @@
  *      a head from another. The pipeline jobs are the second read, made ONCE per poll.
  *   2. **A forge fault is never a verdict.** An unreadable read, an absent readiness field
  *      (`ForgeFieldError`), or a head that is not a full 40-hex sha all THROW — none is about the code.
- *   3. **A gate that cannot fail is not green.** Graded by `gradeGlJobState`: only a blocking job's
- *      `success` passes; `skipped`, `manual` and `allow_failure: true` are refused, and an unseen state
- *      waits rather than passing.
+ *   3. **A gate that cannot fail is not green.** Graded by `gradeGlJobState`: `success` passes;
+ *      `skipped` and `manual` pass when `allow_failure: true` makes the job non-blocking, otherwise they
+ *      are not-passing. `failed` and `canceled` stay red and an unseen state waits rather than passing.
  *   4. **The jobs are the head's jobs, and all of them.** The adapter's own `prChecks` is off this path
  *      because it reaches a pipeline through the MR's pipelines LIST and so its rows carry no commit — they
  *      can belong to another one. The step reads the jobs of

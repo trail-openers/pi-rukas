@@ -326,7 +326,7 @@ export async function probeTierAtBase(opts: {
  *
  * Observation is asked FIRST: a killed, timed-out, un-startable or overflowed run has no exit
  * code, and an exit-code test ahead of it handed `{status: "green"}` to every one of those shapes.
- * `confirmTierRed` asks in the same order.
+ * `confirmTierRedFrom` asks in the same order: observation first, then the exit code.
  *
  * A red base needs the child's OWN output: a run that exited non-zero having printed nothing but
  * the executor's message is a harness speaking, not a gate. The three no-colour families name
