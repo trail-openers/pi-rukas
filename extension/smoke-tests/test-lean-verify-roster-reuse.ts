@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /** A red full tier reuses only the roster runs that answer the same command and tree. */
-import { writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import {
   buildDirectVerify,
@@ -12,9 +12,11 @@ import {
   type RosterRunEvidence,
   ROSTER_REUSE_REASONS,
   makeRosterRunEvidence,
+  observeRosterBase,
   reusableRosterTier,
 } from "../src/lean-verify-roster-reuse.ts";
 import { leanVerifyRosterReuseEnabled } from "../src/lean-verify-roster-reuse-switch.ts";
+import { baselineProbeWorktreePath } from "../src/lean/verify-baseline.ts";
 import { deriveSuiteTemplate, renderRosterCommand } from "../src/lean/verify-roster-command.ts";
 import { withEnv } from "./lib/env-scope.ts";
 import { type Answer, FAILING_ID, type Leg, gate } from "./lib/lean-direct-gate-harness.ts";
@@ -225,12 +227,39 @@ for (const [name, opts] of [
   );
 }
 
-const execFor = (currentHead: string, dirty = "") =>
+const stateExec = (
+  currentHead: string,
+  status: (argv?: string[]) => string,
+  flags = "",
+  worktrees = "",
+) =>
   (async (cmd: string, opts: { argv?: string[] } = {}) => {
     if (cmd === "git" && opts.argv?.includes("rev-parse")) return { stdout: currentHead };
-    if (cmd === "git" && opts.argv?.includes("status")) return { stdout: dirty };
+    if (cmd === "git" && opts.argv?.includes("status")) return { stdout: status(opts.argv) };
+    if (cmd === "git" && opts.argv?.includes("ls-files")) return { stdout: flags };
+    if (cmd === "git" && opts.argv?.includes("worktree") && opts.argv?.includes("list"))
+      return { stdout: worktrees };
     throw new Error(`unexpected exec ${cmd}`);
   }) as unknown as VerifyExec;
+
+// Cleanliness includes ignored files and hidden index flags, not just ordinary porcelain output.
+{
+  const ignored = await observeRosterBase(
+    stateExec(baseSha, (argv) => (argv?.includes("--ignored") ? "!! generated" : "")),
+    wt,
+    baseSha,
+  );
+  assert(ignored.clean === false, "(clean evidence) an ignored file refuses reuse");
+  const flagged = await observeRosterBase(
+    stateExec(baseSha, () => "", "h tests/t.py\0"),
+    wt,
+    baseSha,
+  );
+  assert(flagged.clean === false, "(clean evidence) a hidden index flag refuses reuse");
+}
+
+const execFor = (currentHead: string, dirty = "") =>
+  stateExec(currentHead, () => dirty);
 const reuse = async (
   candidate: RosterRunEvidence,
   cmd = roster,
@@ -268,6 +297,43 @@ const reuse = async (
   );
 }
 
+// The baseline probe has its own tree; a stale directory there must keep the old schedule.
+{
+  const baseline = baselineProbeWorktreePath(repoRoot, 7);
+  mkdirSync(baseline, { recursive: true });
+  try {
+    const r = await reuse(evidence);
+    assert(!r.ok && r.reasons.length === 0, "(identity) a stale baseline tree refuses reuse");
+  } finally {
+    rmSync(baseline, { recursive: true, force: true });
+  }
+}
+
+{
+  const baseline = baselineProbeWorktreePath(repoRoot, 7);
+  const registered = stateExec(headSha, () => "", "", `worktree ${baseline}\n`);
+  const r = await reuse(evidence, roster, registered);
+  assert(!r.ok && r.reasons.length === 0, "(identity) a registered baseline tree refuses reuse");
+}
+
+// A rendered command is not the configured template: the shell tier and argv roster retarget it differently.
+{
+  const concrete = [renderedRoster.bin, ...renderedRoster.args].join(" ");
+  const r = await reuse(evidence, concrete);
+  assert(!r.ok && r.reasons.length === 0, "(identity) a concrete rendered command refuses reuse");
+}
+
+// A shell builtin is not an argv command, even when its spelling survives the plain-word check.
+{
+  const config = { roster: "set --junitxml {report} {dir}" };
+  const rendered = renderRosterCommand(config, wt);
+  if ("reason" in rendered) throw new Error(rendered.reason);
+  const candidate = makeRosterRunEvidence({ ...evidenceOpts(), config, rendered });
+  if (candidate === undefined) throw new Error("the shell-builtin fixture did not produce evidence");
+  const r = await reuse(candidate, config.roster, execFor(headSha), config);
+  assert(!r.ok && r.reasons.length === 0, "(identity) a shell builtin refuses reuse");
+}
+
 const stale: [string, RosterRunEvidence][] = [
   [
     "head command",
@@ -302,6 +368,30 @@ const stale: [string, RosterRunEvidence][] = [
     { ...evidence, baseProbe: { ...evidence.baseProbe, stream: "stale" } },
   ],
   ["dirty base evidence", { ...evidence, baseClean: false }],
+  [
+    "different head and base exit codes",
+    { ...evidence, head: { ...evidence.head, exitCode: 2 } },
+  ],
+  [
+    "a partial base failure report",
+    { ...evidence, base: { ...evidence.base, failed: [...evidence.base.failed, "tests.t::b"] } },
+  ],
+  [
+    "a one-way base stream",
+    {
+      ...evidence,
+      head: { ...evidence.head, stream: "FAILED tests.t::a" },
+      base: {
+        ...evidence.base,
+        failed: [...evidence.base.failed, "tests.t::b"],
+        stream: "FAILED tests.t::a\nFAILED tests.t::b",
+      },
+      baseProbe: {
+        ...evidence.baseProbe,
+        stream: "FAILED tests.t::a\nFAILED tests.t::b",
+      },
+    },
+  ],
   ["stale base commit", { ...evidence, baseCommit: headSha }],
   ["no head witness", { ...evidence, head: { ...evidence.head, passed: [] } }],
   ["unconfirmed evidence", { ...evidence, unconfirmed: true }],

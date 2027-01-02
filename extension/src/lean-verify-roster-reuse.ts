@@ -6,21 +6,26 @@
  * when the command, commit, tree and provisioning are the same, the base was observably red, and the
  * existing baseline excuse accepts both streams. Every other shape keeps the old runs.
  */
-import { existsSync } from "node:fs";
+import { existsSync, lstatSync } from "node:fs";
 import path from "node:path";
 import { callerTierAtBase } from "./lean-caller-verify.ts";
 import { leanVerifyRosterReuseEnabled } from "./lean-verify-roster-reuse-switch.ts";
 import { leanBaselineBaseSetupEnabled } from "./lean/baseline-base-setup-switch.ts";
-import { headSha, porcelain } from "./lean/build-git.ts";
+import { headSha } from "./lean/build-git.ts";
+import { NO_HOOKS } from "./lean/specify-reset.ts";
 import { baselineExcuse } from "./lean/verify-baseline-excuse.ts";
-import { type BaseProbe, classifyBaseRun, probeWorktreePath } from "./lean/verify-baseline.ts";
+import {
+  type BaseProbe,
+  baselineProbeWorktreePath,
+  classifyBaseRun,
+  probeWorktreePath,
+} from "./lean/verify-baseline.ts";
 import {
   type SuiteRun,
   deriveSuiteTemplate,
   renderRosterCommand,
   retargetRosterCommand,
 } from "./lean/verify-roster-command.ts";
-import { isRosterCommand } from "./lean/verify-suite-command.ts";
 import type { VerifyExec, VerifyRosterConfig } from "./lean/verify-types.ts";
 import { WORKTREE_SETUP_HOOK } from "./worktree-provision.ts";
 
@@ -58,38 +63,98 @@ export const ROSTER_REUSE_REASONS = [
 ] as const;
 
 const PLAIN_WORD = /^(?:[\w ./:=@%+-]|\{dir\}|\{report\})+$/;
+// A superset of POSIX/Bash keywords and builtins: argv and shell must not give a word different meanings.
 const SHELL_WORDS = new Set(
-  "if then elif else fi for while until do done case esac function select time coproc command builtin exec eval source . : true false test echo printf".split(
+  "if then elif else fi for while until do done case esac function select time coproc command builtin exec eval source . : true false test echo printf set unset alias unalias bg fg jobs kill wait suspend trap return break continue shift exit export readonly local declare typeset in times cd pwd read ulimit umask getopts type hash fc history bind caller compgen complete compopt dirs disown enable help let mapfile popd pushd readarray which".split(
     " ",
   ),
 );
 const plainCommand = (text: string): boolean => {
-  const bin = text.trim().split(/\s+/, 1)[0] ?? "";
-  return PLAIN_WORD.test(text) && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(bin) && !SHELL_WORDS.has(bin);
+  const words = text
+    .trim()
+    .split(/\s+/)
+    .filter((word) => word !== "");
+  const bin = words[0] ?? "";
+  return (
+    words.length > 0 &&
+    PLAIN_WORD.test(text) &&
+    !/^[A-Za-z_][A-Za-z0-9_]*=/.test(bin) &&
+    words.every((word) => !SHELL_WORDS.has(word))
+  );
 };
-const plainWord = (word: string): boolean => !/\s/.test(word) && PLAIN_WORD.test(word);
-const sameTierCommand = (
-  cmd: string,
-  config: VerifyRosterConfig,
-  wt: string,
-  rendered: RenderedCommand | { reason: string },
-): boolean => {
-  const text = cmd.trim();
+const sameTierCommand = (cmd: string, config: VerifyRosterConfig): boolean => {
   const template =
     config.roster ?? (config.test === undefined ? undefined : deriveSuiteTemplate(config.test));
-  if (template !== undefined && text === template.trim() && plainCommand(text)) return true;
-  if ("reason" in rendered) return false;
-  return (
-    plainCommand(text) &&
-    [rendered.bin, ...rendered.args].every(plainWord) &&
-    isRosterCommand(cmd, config, wt)
-  );
+  return template !== undefined && cmd.trim() === template.trim() && plainCommand(template);
 };
 const sameCommand = (a: RenderedCommand, b: RenderedCommand): boolean =>
   a.bin === b.bin &&
   a.report === b.report &&
   a.args.length === b.args.length &&
   a.args.every((word, i) => word === b.args[i]);
+const sameNames = (a: readonly string[], b: readonly string[]): boolean => {
+  if (a.length !== b.length) return false;
+  const left = new Set(a);
+  const right = new Set(b);
+  return left.size === right.size && [...left].every((name) => right.has(name));
+};
+
+async function gitOutput(
+  exec: VerifyExec,
+  tree: string,
+  argv: string[],
+): Promise<string | undefined> {
+  const result = await exec("git", {
+    argv: [...NO_HOOKS, ...argv],
+    cwd: tree,
+    timeout: 30_000,
+    maxBuffer: 8 * 1024 * 1024,
+  }).catch(() => undefined);
+  return result?.stdout;
+}
+
+/** A complete clean-tree proof: ordinary and ignored state, plus hidden index flags. */
+async function treeState(
+  exec: VerifyExec,
+  tree: string,
+  expected: string,
+): Promise<{ commit: string; clean: boolean }> {
+  const commit = await headSha(exec, tree).catch(() => "");
+  const status = await gitOutput(exec, tree, [
+    "status",
+    "--porcelain",
+    "--untracked-files=all",
+    "--ignored",
+  ]);
+  const flags = await gitOutput(exec, tree, ["ls-files", "-v", "-z"]);
+  const hidden =
+    flags === undefined ||
+    flags.split("\0").some((entry) => entry !== "" && (entry.length <= 2 || entry[0] !== "H"));
+  return { commit, clean: commit === expected && status === "" && !hidden };
+}
+
+function pathPresent(tree: string): boolean | undefined {
+  try {
+    lstatSync(tree);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "ENOENT" ? false : undefined;
+  }
+}
+
+async function registeredWorktrees(
+  exec: VerifyExec,
+  repoRoot: string,
+): Promise<Set<string> | undefined> {
+  const output = await gitOutput(exec, repoRoot, ["worktree", "list", "--porcelain"]);
+  if (output === undefined) return undefined;
+  return new Set(
+    output
+      .split(/\r?\n/)
+      .filter((line) => line.startsWith("worktree "))
+      .map((line) => path.resolve(line.slice("worktree ".length))),
+  );
+}
 
 /** Read the base commit and cleanliness before its throwaway checkout is removed. */
 export async function observeRosterBase(
@@ -97,9 +162,7 @@ export async function observeRosterBase(
   tree: string,
   baseSha: string,
 ): Promise<{ commit: string; clean: boolean }> {
-  const commit = await headSha(exec, tree).catch(() => "");
-  const dirty = await porcelain(exec, tree).catch(() => "unreadable");
-  return { commit, clean: commit === baseSha && dirty === "" };
+  return await treeState(exec, tree, baseSha);
 }
 
 /**
@@ -138,10 +201,10 @@ export function makeRosterRunEvidence(opts: {
   )
     return undefined;
   const { head, base } = opts;
-  const baseFailed = new Set(base.failed);
   if (
     head.failed.length === 0 ||
-    !head.failed.every((name) => baseFailed.has(name)) ||
+    !sameNames(head.failed, base.failed) ||
+    !sameNames(head.passed, base.passed) ||
     head.passed.length === 0 ||
     typeof head.exitCode !== "number" ||
     !Number.isInteger(head.exitCode) ||
@@ -149,6 +212,7 @@ export function makeRosterRunEvidence(opts: {
     typeof base.exitCode !== "number" ||
     !Number.isInteger(base.exitCode) ||
     base.exitCode === 0 ||
+    head.exitCode !== base.exitCode ||
     typeof head.stream !== "string" ||
     typeof base.stream !== "string"
   )
@@ -219,7 +283,9 @@ export async function reusableRosterTier(opts: {
     evidence.baseCommit !== evidence.baseSha ||
     evidence.unconfirmed ||
     evidence.head.passed.length === 0 ||
-    !evidence.head.failed.every((name) => evidence.base.failed.includes(name)) ||
+    !sameNames(evidence.head.failed, evidence.base.failed) ||
+    !sameNames(evidence.head.passed, evidence.base.passed) ||
+    evidence.head.exitCode !== evidence.base.exitCode ||
     evidence.baseProbe.status !== "red" ||
     !Number.isInteger(evidence.head.exitCode) ||
     !Number.isInteger(evidence.base.exitCode) ||
@@ -238,14 +304,22 @@ export async function reusableRosterTier(opts: {
   if (
     "reason" in rendered ||
     !sameCommand(rendered, evidence.command) ||
-    !sameTierCommand(cmd, config, wt, rendered)
+    !sameTierCommand(cmd, config)
   )
     return false;
   const baseTree = probeWorktreePath(repoRoot, issue, "roster");
+  const baselineTree = baselineProbeWorktreePath(repoRoot, issue);
   const baseCommand = retargetRosterCommand(rendered, wt, baseTree);
   const hookPresent = existsSync(path.join(repoRoot, WORKTREE_SETUP_HOOK));
+  const registered = await registeredWorktrees(exec, repoRoot);
+  const basePath = pathPresent(baseTree);
+  const baselinePath = pathPresent(baselineTree);
   if (
-    existsSync(baseTree) ||
+    basePath !== false ||
+    baselinePath !== false ||
+    registered === undefined ||
+    registered.has(path.resolve(baseTree)) ||
+    registered.has(path.resolve(baselineTree)) ||
     evidence.headTree !== wt ||
     evidence.baseTree !== baseTree ||
     evidence.baseSha !== baseSha ||
@@ -263,13 +337,11 @@ export async function reusableRosterTier(opts: {
     baseStream: evidence.base.stream,
     headRoot: wt,
     probeRoot: evidence.baseTree,
+    bothWays: true,
   });
   if (excuse.kind !== "excused") return false;
-  try {
-    if ((await headSha(exec, wt)) !== head || (await porcelain(exec, wt)) !== "") return false;
-  } catch {
-    return false;
-  }
+  const headState = await treeState(exec, wt, head);
+  if (!headState.clean) return false;
   if (left() <= 0 || callerTierAtBase(cmd, evidence.baseProbe.status) !== undefined) return false;
   reasons.push(...ROSTER_REUSE_REASONS);
   return true;
