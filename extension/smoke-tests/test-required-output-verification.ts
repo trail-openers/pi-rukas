@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 /** Harness-derived changed-file and line-count evidence, including hostile paths. */
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
@@ -74,6 +74,13 @@ try {
     repo,
   )[0];
   check(linked?.status === "failed", "a symlink cannot escape the dispatch tree");
+
+  const marker = path.join(outside, "fsmonitor-ran");
+  const hook = path.join(repo, "fsmonitor.sh");
+  writeFileSync(hook, `#!/bin/sh\nprintf ran > ${JSON.stringify(marker)}\nexit 0\n`, { mode: 0o755 });
+  git(["config", "--file", ".git/config", "core.fsmonitor", hook]);
+  verifyRequiredOutputs([{ name: "Changed files", verify: "changed-files" }], repo, { base });
+  check(!existsSync(marker), "git verification disables a child-configured fsmonitor hook");
 } finally {
   rmSync(repo, { recursive: true, force: true });
   rmSync(outside, { recursive: true, force: true });

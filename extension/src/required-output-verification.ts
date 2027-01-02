@@ -41,11 +41,7 @@ export function captureRequiredOutputBase(
   if (!spec.requiredOutputs?.some((item) => verificationOf(item) === "changed-files"))
     return undefined;
   try {
-    const head = execFileSync("git", ["rev-parse", "HEAD"], {
-      cwd: spec.cwd ?? process.cwd(),
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
+    const head = git(["rev-parse", "HEAD"], spec.cwd ?? process.cwd()).trim();
     return head === "" ? null : head;
   } catch {
     return null;
@@ -60,7 +56,7 @@ function outputPaths(stdout: string): string[] {
 }
 
 function git(args: string[], cwd: string): string {
-  return execFileSync("git", args, {
+  return execFileSync("git", ["-c", "core.fsmonitor=false", ...args], {
     cwd,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "ignore"],
