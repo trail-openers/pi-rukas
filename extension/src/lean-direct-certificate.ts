@@ -28,7 +28,7 @@ import {
   isDirectHead,
   isSeconds,
 } from "./lean-direct-fields.ts";
-import { PROOF_MAX_FINDINGS } from "./lean-direct-proof-review-checks.ts";
+import { PROOF_MAX_FINDINGS, proofFindingRowRecord } from "./lean-direct-proof-review-checks.ts";
 import type { PrReadBack } from "./lean-pr-read-back.ts";
 import { compactPassedNothing } from "./lean-roster-no-pass.ts";
 import type { LeanState } from "./lean/state.ts";
@@ -142,6 +142,9 @@ export interface DirectReviewFields {
   findings?: number;
   proven?: number;
   unproven?: number;
+  /** The review's blocking findings as structured rows. The hand-back reads these rows rather than
+   *  mining the reason's clipped `DISCLOSED:` clause; it neutralises and clips each row when rendering. */
+  directFindings?: string[];
   /** #2996: the bound-cut arm's salvaged findings, one `severity claim` row each, already neutralised
    *   and clipped per row by `lean-direct-proof-review-bound-end.ts`. The review kept them but never
    *   judged them, so they are disclosure and nothing else — no cause, no blocking count and no
@@ -305,6 +308,18 @@ export function directSalvageField(
 /** The longest one row can be — the salvage module's per-row clip with room for a severity word, so
  *  a record cannot smuggle a wider row than the step that wrote it could ever have built. */
 const SALVAGE_ROW_MAX = 200;
+
+/** The blocking rows written by the review, rebuilt with review ownership and the same raw-row
+ *  canonicalisation as the producer. The renderer applies the shared neutralisation and final clip. */
+export function directFindingsField(
+  oc: Raw,
+  state: LeanState | undefined,
+): { directFindings?: string[] } {
+  if (state !== "review" || !REVIEW_KINDS.includes(oc.kind) || !Array.isArray(oc.directFindings))
+    return {};
+  const rows = oc.directFindings.filter((r): r is string => typeof r === "string");
+  return rows.length === 0 ? {} : { directFindings: rows.map(proofFindingRowRecord) };
+}
 
 /**
  * The outcome field, for the record's rebuilder: the certificate when it stands on a `review` step, else

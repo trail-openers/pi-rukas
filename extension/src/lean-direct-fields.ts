@@ -51,6 +51,8 @@ export interface ProofBlocking {
   check: string;
   command: string;
   checkText: string;
+  /** The earlier base run's verdict; absent when that run was unread. */
+  regression?: boolean;
 }
 
 /** Why a persisted repair brief is not one this run may carry, or `undefined`. */
@@ -69,6 +71,8 @@ export function proofBlockingProblem(value: unknown): string | undefined {
         return `outcome proofBlocking row ${String(i)} ${field} must be a non-empty string`;
     if (typeof r.checkText !== "string")
       return `outcome proofBlocking row ${String(i)} checkText must be a string`;
+    if (r.regression !== undefined && typeof r.regression !== "boolean")
+      return `outcome proofBlocking row ${String(i)} regression must be a boolean`;
     if (r.checkText.length > PROOF_CHECK_TEXT_MAX)
       return `outcome proofBlocking row ${String(i)} checkText must be at most ${String(PROOF_CHECK_TEXT_MAX)} characters`;
   }
@@ -84,6 +88,7 @@ export function buildProofBlocking(value: unknown): ProofBlocking[] | undefined 
     check: r.check as string,
     command: r.command as string,
     checkText: r.checkText as string,
+    ...(r.regression === undefined ? {} : { regression: r.regression as boolean }),
   }));
 }
 

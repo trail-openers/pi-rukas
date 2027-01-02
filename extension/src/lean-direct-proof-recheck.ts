@@ -36,7 +36,13 @@ export async function stillHeld(
   const held: Judged[] = [];
   for (const row of rows) {
     const { checkText } = row;
-    const finding: ProofFinding = { ...row };
+    const finding: ProofFinding = {
+      severity: row.severity,
+      claim: row.claim,
+      check: row.check,
+      command: row.command,
+      checkText: row.checkText,
+    };
     const checks = new Map([[row.check, Buffer.from(checkText)]]);
     let passed = 0;
     let why = "its check was not kept whole";
@@ -52,7 +58,14 @@ export async function stillHeld(
       passed++;
     }
     if (passed < PROOF_RUNS)
-      held.push({ finding, verdict: { proven: true, why: `not repaired: ${why}` } });
+      held.push({
+        finding,
+        verdict: {
+          proven: true,
+          ...(row.regression === undefined ? {} : { regression: row.regression }),
+          why: `not repaired: ${why}`,
+        },
+      });
   }
   if (rows.length > 0 && !(await layChecks(deps, o.repoRoot, o.scratch, o.head, new Map())))
     throw new ReviewInfraError(`could not reset the scratch tree to ${o.head}`);

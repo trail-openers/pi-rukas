@@ -1,8 +1,10 @@
+import { neutraliseEvidence } from "./comment-evidence.ts";
 import { directGreenOf } from "./lean-certified-head.ts";
 import { leanDirectCertifyEnabled } from "./lean-direct-certify-switch.ts";
 import type { DirectMoved } from "./lean-direct-fields.ts";
 import { leanDirectLandEnabled } from "./lean-direct-land-switch.ts";
 import { BOUND_END_DISCLOSURE_ROWS } from "./lean-direct-proof-review-bound-end.ts";
+import { proofFindingRowRecord } from "./lean-direct-proof-review-checks.ts";
 import { prReadBackReady } from "./lean-pr-read-back.ts";
 import { ticketReviewDisclosure } from "./lean-ticket-review.ts";
 import { type Step, newestDecided } from "./lean/state.ts";
@@ -93,12 +95,29 @@ export function directUnverifiedReason(steps: readonly Step[], onOrigin?: string
 const BOUND_CUT =
   /^direct proof review at [0-9a-f]{12}, disclose-only: the reviewer was ended by its (\S+) bound /;
 
+/** The blocking rows a finding-remaining certificate withholds, rendered with the same per-row
+ *  neutralisation as the other finding disclosures. */
+export function directFindingRows(steps: readonly Step[]): string[] {
+  if (!(isDirectOnlyRun(steps) || isAdoptedRun(steps)) || prReadBackReady(steps) === true)
+    return [];
+  const review = [...steps].reverse().find((s) => s.state === "review" && s.outcome !== undefined);
+  const withheld = review?.outcome?.directCertificate?.causes ?? [];
+  if (!withheld.includes("finding-remaining")) return [];
+  return (review?.outcome?.directFindings ?? []).map((row) =>
+    neutraliseEvidence(proofFindingRowRecord(row)),
+  );
+}
+
 /**
  * The cause a direct-only run's handback states after review decided: the verdict, and why the head
  * is a draft instead of landed. An errored review keeps the causes the log already gives, and so does a
  * PR the forge was read to hold ready: what the run still needs is then what `ci` or `land` said.
  */
-export function directReviewCause(steps: readonly Step[], onOrigin?: string): string | undefined {
+export function directReviewCause(
+  steps: readonly Step[],
+  onOrigin?: string,
+  opts: { includeFindingRows?: boolean } = {},
+): string | undefined {
   if (!(isDirectOnlyRun(steps) || isAdoptedRun(steps))) return undefined;
   const review = [...steps].reverse().find((s) => s.state === "review" && s.outcome !== undefined);
   const kind = review?.outcome?.kind;
@@ -114,14 +133,26 @@ export function directReviewCause(steps: readonly Step[], onOrigin?: string): st
   // #3425: a review that bought no repair because none could finish in time says so, where a person looks.
   const noRepair = review?.outcome?.directNoRepair;
   const noRepairSuffix = noRepair === undefined ? "" : `; ${noRepair}`;
-  if (leanDirectLandEnabled() && withheld.length > 0)
-    return `review's certificate withholds the direct head (${withheld.join(", ")})${noRepairSuffix}${ticketSuffix}; it stays a draft`;
+  const salvageRows = kind === "done" ? (review?.outcome?.directSalvage ?? []) : [];
+  const allRows = directFindingRows(steps);
+  if (
+    withheld.length > 0 &&
+    ((leanDirectLandEnabled() && salvageRows.length === 0) ||
+      (withheld.includes("finding-remaining") && allRows.length > 0))
+  ) {
+    const rows = opts.includeFindingRows === false ? [] : allRows;
+    const findingNote =
+      allRows.length === 0
+        ? ""
+        : `; ${String(allRows.length)} blocking finding${allRows.length === 1 ? "" : "s"}${rows.length === 0 ? "" : `: ${rows.join(" / ")}`}`;
+    return `review's certificate withholds the direct head (${withheld.join(", ")})${findingNote}${noRepairSuffix}${ticketSuffix}; it stays a draft`;
+  }
   // #2996: a review the bound ended mid-work is `done`, and it names on its own record the findings
   // the reviewer had reached — `directSalvage`, which nothing but the cut arm writes. The handback
   // says which bound, how many turns it ran, and lists them; the clipped `said=` clause is the
   // child's last message, never the vehicle for the findings it filed. A `done` that carries no rows
   // is not a bound cut, and keeps the ordinary done sentence below.
-  const rows = kind === "done" ? (review?.outcome?.directSalvage ?? []) : [];
+  const rows = salvageRows;
   // The rows are the step's own, clipped per row by the salvage module when it built them; this
   // reader caps the COUNT and says what fell off, which is the only thing it may decide.
   if (rows.length > 0) {

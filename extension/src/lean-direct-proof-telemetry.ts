@@ -59,6 +59,12 @@ function findingRow({ finding: f, verdict: v }: Judged): string {
   return `${rated} proven at the head, base unread (${v.why}): ${what}`;
 }
 
+/** The structured rows a review records for its blocking findings. The hand-back applies the
+ *  shared evidence neutralisation when it renders them, so the record and the reason cannot diverge. */
+export function findingRows(judged: readonly Judged[]): string[] {
+  return judged.map(findingRow);
+}
+
 /** What a merging change's review found, as a PR comment; `""` for nothing. The rows are model text
  *  on a public page, so each is made {@link inert}: secrets, markup, markers and mentions. */
 export function findingsComment(judged: readonly Judged[]): string {
@@ -71,7 +77,7 @@ export function findingsComment(judged: readonly Judged[]): string {
  *  push the rest off the line. */
 export function disclosure(judged: readonly Judged[]): string {
   if (judged.length === 0) return "";
-  const rows = judged.map(findingRow);
+  const rows = findingRows(judged);
   // Each row is neutralised (and clipped) on its own, so one long claim cannot push the rest off.
   return `; DISCLOSED: ${rows.map(neutraliseEvidence).join(" / ").slice(0, DISCLOSURE_MAX)}`;
 }
