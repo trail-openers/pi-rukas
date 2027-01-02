@@ -29,7 +29,7 @@ import type { DroppedInvestigationItem } from "./plan-draft-conflicts.ts";
 import { DROPPED_ARTIFACT_DIR } from "./plan-dropped-budget.ts";
 import { lastDroppedRender } from "./plan-dropped-holder.ts";
 import { repointDroppedOmission } from "./plan-dropped-section.ts";
-import { angleDelivered } from "./plan-findings.ts";
+import { angleDegraded, angleDelivered } from "./plan-findings.ts";
 import { FORGE_BODY_MAX } from "./plan-validate.ts";
 import { trace } from "./trace.ts";
 import { ensureGitExclude } from "./work-driver-git-exclude.ts";
@@ -304,7 +304,7 @@ export function tracePlanRun(args: {
   // also excludes a non-delivering finding if a malformed result carries items;
   // the all-angles halt makes its own cut/killed-at-bound decisions.
   const structured = args.findings.filter((f) => angleDelivered(f) && f.toolUses.length > 0).length;
-  const degraded = args.findings.filter((f) => f.delivered === false).length;
+  const degraded = args.findings.filter((f) => angleDegraded(f)).length;
   trace(
     `plan-driver: type=${args.type} angles=${args.findings.length} structured=${structured} degraded=${degraded} gaps=${args.gaps.length} filed=${!!args.issueUrl} dryRun=${args.dryRun} capReason=${args.capReason ?? "none"}`,
   );

@@ -169,7 +169,7 @@ export interface PlanResult {
    * fixture run, 2026-09-09). Present only when at least one angle failed.
    */
   failedAngles?: { name: string; detail: string }[];
-  /** Angles with no surviving structured delivery, with usage when known. */
+  /** Angles recorded degraded at the investigation barrier, with usage when known. */
   degradedAngles?: DegradedAngle[];
   /**
    * #1043: set when the investigation (inventory, duplicate-risk, angles) was

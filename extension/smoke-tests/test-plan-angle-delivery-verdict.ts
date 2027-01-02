@@ -264,10 +264,13 @@ const degraded = (f: AngleFindings | undefined): boolean => f?.failure === PLAN_
     'NEVER CLAIM filter dropped 1 item(s) from angle "a": matched the operator\'s phrase 1.',
   ]);
   assert(
-    rows.length === 1 && rows[0]?.detail.includes("NEVER CLAIM") === true,
-    "NEVER CLAIM-empty angle is disclosed separately",
+    rows.length === 0 && emptied.ok === true && emptied.delivered === undefined,
+    "NEVER CLAIM-empty angle stays delivered and is not entered in the degraded channel",
   );
-  assert(rows[0]?.detail !== PLAN_DEGRADED_FAILURE, "NEVER CLAIM-empty angle is not mislabelled as never delivered");
+  assert(
+    emptied.failure !== PLAN_DEGRADED_FAILURE,
+    "NEVER CLAIM-empty angle is not mislabelled as never delivered",
+  );
 }
 
 {
@@ -368,9 +371,9 @@ const degraded = (f: AngleFindings | undefined): boolean => f?.failure === PLAN_
   const provider = await barrier(SCHEMA_INVALID, { errorStop: { reason: "error" } });
   const rows = degradedRows(provider);
   assert(
-    rows.length === provider.length &&
-      rows.every((row) => row.detail === "provider error mid-stream"),
-    "every delivered:false verdict is disclosed with its original failure detail",
+    rows.length === 0 &&
+      provider.every((f) => f.delivered === undefined && f.failure === "provider error mid-stream"),
+    "provider errors keep their failure detail without entering the degraded channel",
   );
 }
 
@@ -382,8 +385,10 @@ const degraded = (f: AngleFindings | undefined): boolean => f?.failure === PLAN_
   });
   const findings = await barrier([valid], { ok: false, exitCode: 1 });
   assert(
-    findings.every((f) => !f.ok && f.delivered === false),
-    "a failed dispatch with valid items remains non-delivered at the barrier",
+    findings.every(
+      (f) => !f.ok && f.delivered === undefined && f.failure?.startsWith("dispatch failed") === true,
+    ),
+    "a failed dispatch keeps its transport failure and has no degraded marker",
   );
   const halt = allAnglesFailedHalt({
     type: "bug",
@@ -411,8 +416,8 @@ const degraded = (f: AngleFindings | undefined): boolean => f?.failure === PLAN_
     'NEVER CLAIM filter dropped an item from angle "killed-after-delivery"',
   ]);
   assert(
-    rows.length === 1 && rows[0]?.detail.includes("NEVER CLAIM") === true,
-    "a non-ok delivered absence emptied by NEVER CLAIM is still disclosed",
+    rows.length === 0,
+    "a killed angle emptied by NEVER CLAIM is not relabelled as degraded",
   );
 }
 

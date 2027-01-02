@@ -417,6 +417,8 @@
     
     
     "smoke-tests/test-plan-angle-delivery-verdict.ts",
+    "smoke-tests/test-plan-angle-delivery-acceptance.ts",
+    "smoke-tests/test-plan-confirm-degraded.ts",
     "smoke-tests/test-plan-straggler.ts",
     "smoke-tests/test-plan-straggler-modes.ts",
     "smoke-tests/test-plan-straggler-process-tree.ts",

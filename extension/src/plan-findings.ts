@@ -102,6 +102,9 @@ export function killedAtDispatchBound(
  *     field, and the preflight-vs-generic wording choice in
  *     `allAnglesFailedSpec` (which matches the OTHER literal,
  *     `reporterMissingError`) is left exactly where it was.
+ *   - **dispatch/provider failure** — NOT delivered, even when a partial reply
+ *     retained structured items: the transport verdict, not the item array,
+ *     decides the aggregate guard's contributing angle.
  *   - **killed at a bound** — its `toolUses: []` is an artefact of the kill
  *     (`agent_end.messages` keeps only the last retry segment), so it is NOT
  *     evidence about delivery. The run is a real run: it reads as DELIVERED to
@@ -121,21 +124,49 @@ export function angleDelivered(f: {
   delivered?: false;
   toolUses: unknown[];
   failure?: string;
+  extractedItems?: number;
 }): boolean {
   if (f.failure === PLAN_CUT_SHORT_FAILURE) return true;
-  if (f.delivered === false) return false;
-  if (!f.ok && f.toolUses.length === 0 && f.failure === reporterMissingFailure) return false;
+  if (
+    f.delivered === false ||
+    f.failure === PLAN_DEGRADED_FAILURE ||
+    f.failure === reporterMissingFailure ||
+    f.failure?.startsWith("reporter extension missing:") ||
+    f.failure === "provider error mid-stream" ||
+    f.failure?.startsWith("dispatch failed or timed out")
+  ) {
+    return false;
+  }
+  // The barrier's pre-filter count survives NEVER CLAIM and the operator-line
+  // stages. A delivered angle can therefore have an empty post-filter array
+  // without becoming non-delivering.
+  if (f.extractedItems !== undefined) return f.extractedItems > 0;
+  // Legacy records have no count; their ok/delivery marker remains the best
+  // available evidence.
   return true;
 }
 
 /**
- * Whether the record is the prose-only degraded shape, not a transport failure sharing its marker.
- * Absence of `delivered` does not itself mark an angle degraded.
+ * Whether the record is the prose-only degraded shape rather than a transport
+ * failure with its own diagnosis. Absence of `delivered` does not itself mark
+ * an angle degraded; legacy records without a failure remain recognisable here
+ * for direct rendering, while the cache guard validates marker coherence separately.
  */
-export function angleDegraded(f: Pick<AngleFindings, "ok" | "delivered" | "failure">): boolean {
+export function angleDegraded(f: {
+  ok?: boolean;
+  delivered?: false;
+  failure?: string;
+}): boolean {
   return (
     f.delivered === false &&
-    (f.ok || f.failure === undefined || f.failure === PLAN_DEGRADED_FAILURE)
+    !(
+      f.failure === "provider error mid-stream" ||
+      f.failure?.startsWith("dispatch failed or timed out") ||
+      f.failure === reporterMissingFailure ||
+      f.failure?.startsWith("reporter extension missing:") ||
+      f.failure === PLAN_KILLED_FAILURE ||
+      f.failure === PLAN_CUT_SHORT_FAILURE
+    )
   );
 }
 
@@ -178,15 +209,18 @@ export interface AngleFindings {
    *
    * `delivered` is the delivery marker; the optional `usage` field below also
    * carries the turns/toolCalls figures read by the degraded reviewer summary.
-   * The retired extraction count and child's cost are not part of that group,
-   * so the cache guard polices no bytes no consumer can observe.
+   * `extractedItems` is recorded independently on every fresh barrier finding;
+   * it preserves the pre-filter delivery evidence after NEVER CLAIM or an
+   * operator-line stage removes items. Older cache entries may omit it.
    */
   delivered?: false;
+  /** Schema-valid items extracted at the barrier, before any post-filter. */
+  extractedItems?: number;
   /**
    * The dispatch figures quoted by the degraded reviewer summary. Each absent
    * figure is unknown, not zero; cache-replayed legacy entries may omit usage.
    */
-  usage?: Partial<Pick<DispatchUsage, "turns" | "toolCalls">>;
+  usage?: Partial<Pick<DispatchUsage, "turns" | "toolCalls" | "cost">>;
 }
 
 /** A barrier-imposed cut after the other investigation angles had settled. */

@@ -470,26 +470,6 @@ for (const [label, mutate] of [
   await rm(blocker, { recursive: true, force: true });
 }
 
-{
-  await newPlanCache();
-  installCountingDispatch(GAP_HIGH);
-  const d = await pipeline({ dryRun: true });
-  await mutateEntry((e) => {
-    const f = (e.barrier.findings as { name: string; ok: boolean }[])[0];
-    if (e.reviewed && f) {
-      Object.assign(f, { ok: false, delivered: false, failure: "legacy degraded" });
-      delete e.reviewed.degradedAngles;
-      e.reviewed.failedAngles = [{ name: f.name, detail: "legacy degraded" }];
-    }
-  });
-  installCountingDispatch(GAP_HIGH);
-  const r = await pipeline({ reviewedDigest: d.reviewedDigest });
-  assert(
-    r.degradedAngles?.[0]?.detail === "legacy degraded" && r.degradedAngles[0].turns === undefined,
-    "legacy cache confirm derives degraded disclosure with unknown usage",
-  );
-}
-
 // ------------------------------------------------------------- teardown
 
 await teardownPlanCache();

@@ -71,7 +71,8 @@ function deliveredSummary(n: number): string {
 }
 
 function degradedSummary(x: Pick<AngleFindings, "usage">): string {
-  const figure = (value: number | undefined) => (value === undefined ? "unknown" : String(value));
+  const figure = (value: number | undefined) =>
+    value === undefined || !Number.isFinite(value) || value < 0 ? "unknown" : String(value);
   // Absence is unknown, not zero; a cache-replayed legacy finding may have no usage.
   return SUMMARY_WORDING.degraded
     .replace("turns=N", () => `turns=${figure(x.usage?.turns)}`)
@@ -94,7 +95,7 @@ export function gapGatePrompt(
 ): string {
   const summary = findings
     .map((x) => {
-      const n = x.toolUses.filter((i) => typeof i === "object").length;
+      const n = x.extractedItems ?? x.toolUses.filter((i) => typeof i === "object").length;
       const status = angleDegraded(x)
         ? degradedSummary(x)
         : x.ok && angleDelivered(x)

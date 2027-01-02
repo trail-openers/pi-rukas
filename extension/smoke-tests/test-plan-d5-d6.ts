@@ -220,9 +220,10 @@ function assert(cond: boolean, msg: string) {
 {
   const degraded: AngleFindings = {
     name: "degraded",
-    ok: true,
+    ok: false,
     text: "extension/src/degraded-prose.ts",
     toolUses: [],
+    extractedItems: 0,
     delivered: false,
     usage: { turns: 4, toolCalls: 2 },
     failure: "degraded: made report_plan_item calls but delivered 0 schema-valid items (prose only)",

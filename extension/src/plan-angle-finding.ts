@@ -27,7 +27,12 @@ export function findingFromDispatch(name: string, r: DispatchResult): AngleFindi
   // items, and the one arm below that could name it never ran. Raw-call
   // presence is a diagnostic (it separates "reporter missing" from "child
   // was dumb"), never a verdict.
-  const ok = r.ok && !r.errorStop && items.length > 0;
+  const killedAtBound = killedAtDispatchBound(r);
+  const ok = r.ok && !r.errorStop && !killedAtBound && items.length > 0;
+  // Only a successful, uninterrupted dispatch with reporter calls but no valid
+  // items is the child-reporting degraded shape. Transport and kill outcomes
+  // keep their own failure and never acquire this delivery verdict.
+  const degraded = r.ok && !r.errorStop && !killedAtBound && items.length === 0 && rawCalls > 0;
   // Disclosure (vipune fixture run, C3/C5): a failed angle used to
   // vanish silently from the drafted body and the result. The failure
   // reason travels on the finding so both render sites can show the
@@ -38,13 +43,13 @@ export function findingFromDispatch(name: string, r: DispatchResult): AngleFindi
   // record `delivered: false` — is written on the degraded shape only.
   // Computed ONCE and handed to the ladder too, so the wording and the
   // marker cannot drift apart (`killedAtDispatchBound`, plan-findings.ts).
-  const killedAtBound = killedAtDispatchBound(r);
   const failure = angleFailure(r, { ok, rawCalls, killedAtBound });
   return {
     name,
     ok,
     text: r.text,
     toolUses: items,
+    extractedItems: items.length,
     failure,
     ...(reportedPlanDuration(r.ms) === undefined
       ? {}
@@ -52,23 +57,24 @@ export function findingFromDispatch(name: string, r: DispatchResult): AngleFindi
     ...(reportedPlanModel(r.model) === undefined
       ? {}
       : { model: reportedPlanModel(r.model) as string }),
-    // The delivery group is written on the degraded shape only (AC4):
-    // an ok angle — and every other failure shape — keeps the pre-#2703
-    // two-field-plus-failure bytes, so an old cache entry stays a hit.
-    ...(ok || killedAtBound || rawCalls === 0
-      ? {}
-      : {
+    // The delivery marker is written on the degraded shape only (AC4).
+    // extractedItems is recorded separately on every fresh finding, so an old
+    // cache entry without either field remains a hit.
+    ...(degraded
+      ? {
           delivered: false as const,
-          // Only the two figures the degraded reviewer summary reads cross the barrier.
+          // The usage figures needed by the reviewer and operator report cross the barrier.
           ...(r.usage === undefined
             ? {}
             : {
                 usage: {
                   ...(r.usage.turns === undefined ? {} : { turns: r.usage.turns }),
                   ...(r.usage.toolCalls === undefined ? {} : { toolCalls: r.usage.toolCalls }),
+                  ...(r.usage.cost === undefined ? {} : { cost: r.usage.cost }),
                 },
               }),
-        }),
+        }
+      : {}),
   };
 }
 
@@ -80,6 +86,7 @@ export function cutAngleFinding(name: string, cut: AngleCut): AngleFindings {
     ok: false,
     text: "",
     toolUses,
+    extractedItems: 0,
     failure: angleFailure(
       { ok: false, exitCode: 137, errorStop: undefined },
       { ok: false, rawCalls: 0, killedAtBound: true, cutShort: true },

@@ -263,9 +263,8 @@ export async function runInvestigation(
         text: "",
         toolUses: [] as PlanItemKind[],
         failure: msg,
-        // Nothing was dispatched, so nothing delivered: the guard reads this
-        // record, not the item array the post-filter may later empty.
-        delivered: false as const,
+        // Nothing was dispatched: keep the transport failure distinct from the
+        // child-reporting degraded marker, and leave the marker absent.
       }));
       return {
         duplicateCheck: skipDuplicateCheck ? "skipped-by-type" : "failed",

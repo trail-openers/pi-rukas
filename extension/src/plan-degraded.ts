@@ -1,11 +1,6 @@
 /** Operator-facing degraded-angle rows and their optional dispatch usage. */
 import type { AngleFindings } from "./plan-findings.ts";
-import {
-  PLAN_CUT_SHORT_FAILURE,
-  PLAN_DEGRADED_FAILURE,
-  angleDelivered,
-  angleFailureDetail,
-} from "./plan-findings.ts";
+import { PLAN_CUT_SHORT_FAILURE, angleDegraded, angleFailureDetail } from "./plan-findings.ts";
 import type { DispatchResult } from "./types.ts";
 
 export interface DegradedAngle {
@@ -16,22 +11,32 @@ export interface DegradedAngle {
   cost?: number;
 }
 
-/** Every barrier verdict that says no structured content was delivered. */
+/** The generic delivery marker; callers that need the child-reporting shape use angleDegraded. */
 export function isNonDeliveredFinding(f: Pick<AngleFindings, "delivered">): boolean {
   return f.delivered === false;
 }
 
 /** The child-reporting degraded shape eligible for the one-shot re-ask. */
-export function isDegradedFinding(f: Pick<AngleFindings, "delivered" | "failure">): boolean {
-  return (
-    isNonDeliveredFinding(f) && (f.failure === undefined || f.failure === PLAN_DEGRADED_FAILURE)
-  );
+export function isDegradedFinding(f: {
+  ok?: boolean;
+  delivered?: false;
+  failure?: string;
+}): boolean {
+  return f.ok !== true && angleDegraded(f);
 }
 
 function usageFigures(
   r: DispatchResult | undefined,
+  f: AngleFindings,
 ): Pick<DegradedAngle, "turns" | "toolCalls" | "cost"> {
-  const usage = r?.usage;
+  // A cache replay has no DispatchResult map, but the barrier may have stored
+  // the figures on the finding itself. Prefer fresh result figures and fill
+  // any missing fields from that record; absent figures remain unknown.
+  const usage = {
+    turns: r?.usage?.turns ?? f.usage?.turns,
+    toolCalls: r?.usage?.toolCalls ?? f.usage?.toolCalls,
+    cost: r?.usage?.cost ?? f.usage?.cost,
+  };
   const finite = (value: unknown): value is number =>
     typeof value === "number" && Number.isFinite(value) && value >= 0;
   return {
@@ -42,38 +47,24 @@ function usageFigures(
 }
 
 function row(f: AngleFindings, detail: string, result: DispatchResult | undefined): DegradedAngle {
-  return { name: f.name, detail, ...usageFigures(result) };
+  return { name: f.name, detail, ...usageFigures(result, f) };
 }
 
 /**
- * Build the report channel without adding usage to AngleFindings. A finding
- * emptied by NEVER CLAIM still delivered at the barrier; its absence of the
- * delivery marker plus its empty post-filter items is what distinguishes it.
+ * Build the report channel for actual degraded findings from the finding and,
+ * when available, its fresh dispatch result. NEVER CLAIM filtering is a separate
+ * disclosure channel: an angle emptied after delivery is not degraded.
  */
 export function degradedRows(
   findings: readonly AngleFindings[],
   results: ReadonlyMap<string, DispatchResult | undefined> = new Map(),
-  neverClaimDisclosure: readonly string[] = [],
+  // Retained for callers that already carry the separate NEVER CLAIM channel.
+  _neverClaimDisclosure: readonly string[] = [],
 ): DegradedAngle[] {
   const rows: DegradedAngle[] = [];
   for (const f of findings) {
-    if (isNonDeliveredFinding(f)) {
+    if (angleDegraded(f)) {
       rows.push(row(f, angleFailureDetail(f), results.get(f.name)));
-      continue;
-    }
-    const emptiedByNeverClaim =
-      angleDelivered(f) &&
-      f.delivered === undefined &&
-      f.toolUses.length === 0 &&
-      neverClaimDisclosure.some((d) => d.includes(`angle "${f.name}"`));
-    if (emptiedByNeverClaim) {
-      rows.push(
-        row(
-          f,
-          "NEVER CLAIM filter removed all structured items after this angle delivered",
-          results.get(f.name),
-        ),
-      );
     }
   }
   return rows;
@@ -93,7 +84,17 @@ export function planAngleDisclosure(
 ) {
   const derived = degradedRows(findings, undefined, neverClaimDisclosure);
   const stored = new Map((barrier.degradedAngles ?? []).map((a) => [a.name, a]));
-  const degradedAngles = derived.map((a) => stored.get(a.name) ?? a);
+  const degradedAngles = derived.map((a) => {
+    const previous = stored.get(a.name);
+    if (!previous) return a;
+    return {
+      ...a,
+      ...previous,
+      turns: previous.turns ?? a.turns,
+      toolCalls: previous.toolCalls ?? a.toolCalls,
+      cost: previous.cost ?? a.cost,
+    };
+  });
   return {
     failedAngles: failedRows(findings),
     degradedAngles: degradedAngles.length > 0 ? degradedAngles : undefined,

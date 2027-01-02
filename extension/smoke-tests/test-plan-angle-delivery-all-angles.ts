@@ -282,8 +282,8 @@ async function run(): Promise<Awaited<ReturnType<typeof runPlanPipeline>>> {
     "W2: the drop is disclosed in the body rather than silently emptying the run",
   );
   assert(
-    (r.degradedAngles ?? []).some((a) => a.detail.includes("NEVER CLAIM")),
-    "W2: a delivered angle emptied by NEVER CLAIM is disclosed separately",
+    r.degradedAngles === undefined && r.spec.includes("NEVER CLAIM"),
+    "W2: NEVER CLAIM disclosure remains without recording a degraded angle",
   );
 }
 

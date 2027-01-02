@@ -4,26 +4,24 @@
  * refuses it.
  *
  * The group is ONE claim ("this angle made reporter calls and delivered
- * nothing"), carried by `delivered` alone, so the only incoherent bytes the
- * guard can name are a marker that is not the literal `false` and a marker on an
- * angle that reported itself `ok`. The guard is the only thing between a
- * hand-edited `pi-plan-cache` file and a verbatim filing, so each of those is a
- * MISS rather than a filing whose operator line asserts a hole nobody recorded.
+ * nothing"), carried by `delivered` with `ok: false`. The guard is the only
+ * thing between a hand-edited `pi-plan-cache` file and a verbatim filing, so an
+ * invalid marker value or a marker on an ok angle is a MISS. Legacy failed
+ * shapes keep their existing cache compatibility; `angleDegraded` separately
+ * decides which failure is the child-reporting degraded verdict.
  *
  * The group used to carry a companion extraction count and the child's cost,
  * which no consumer read; requiring them made a genuine degraded entry whose
  * replay carried no usage a permanent MISS that re-dispatches on every confirm.
  * So a group with neither of them is asserted a HIT here — the row that keeps the
- * leak #2701 exists to close from reopening — and the rows that asserted those
- * two fields are gone with them rather than softened into rows that check
- * nothing. Extra keys left in an entry written before the collapse are inert: the
- * render sites read `ok` and `failure`.
+ * leak #2701 exists to close from reopening. Retired companion fields are inert;
+ * the optional usage figures are validated because the reviewer summary reads them.
  *
- * Absence is the other half and is a real answer: ABSENT means delivered, which
- * is exactly the pre-#2703 shape, so an entry written before the group existed
- * (and every hand-written fixture) must stay a HIT. A guard that required the
- * group would silently invalidate every cache entry on the upgrade — which
- * reads as a re-dispatched investigation, not as a broken guard.
+ * Absence is the other half and is a real answer: an entry written before the
+ * group existed (and every hand-written fixture without the marker) must stay a
+ * HIT. A guard that required the group would silently invalidate every cache
+ * entry on the upgrade — which reads as a re-dispatched investigation, not as a
+ * broken guard.
  *
  * The table runs through the same fixture the sibling guard test uses —
  * `entry()` plus a mutation — so a row is one field, not one scenario.
@@ -121,8 +119,12 @@ console.log("the delivery group as the barrier writes it:");
   // Bytes an entry written before the collapse still carries. They are inert —
   // nothing reads them — so they must not invalidate a real entry.
   assert(
+    isCacheEntry(entry({ ...degraded(), extractedItems: 0, cost: 0.42 })) === true,
+    "a producer-shaped zero pre-filter count is a HIT",
+  );
+  assert(
     isCacheEntry(entry({ ...degraded(), extractedItems: 3, cost: 0.42 })) === true,
-    "a marker still carrying the retired companion fields is a HIT (the guard polices `delivered` alone)",
+    "a legacy companion count remains inert beside the delivery marker",
   );
   const okWithNothing = { ...delivered(), ok: false, failure: "provider error mid-stream" };
   assert(
@@ -167,16 +169,16 @@ console.log("an incoherent marker is a MISS — one field, one row:");
 
 console.log("what the marker is allowed to look like alongside other fields:");
 {
-  // The producer writes the marker on the degraded shape, but the guard's job is
-  // coherence, not a copy of the ladder: a provider-error angle that carries the
-  // marker is admissible bytes (the barrier writes exactly that shape today).
+  // Older producers wrote the marker on other failed shapes. The cache guard
+  // keeps those entries readable; the narrower angleDegraded predicate decides
+  // which failure is the child-reporting degraded verdict.
   const providerErrWithGroup = {
     ...degraded(),
     failure: "provider error mid-stream",
   };
   assert(
     isCacheEntry(entry(providerErrWithGroup)) === true,
-    "a marker on the provider-error shape is a HIT (the barrier writes that shape)",
+    "a legacy provider-error marker remains a cache HIT",
   );
   const markerWithStrayFields = {
     ...degraded(),
@@ -186,7 +188,11 @@ console.log("what the marker is allowed to look like alongside other fields:");
   };
   assert(
     isCacheEntry(entry(markerWithStrayFields)) === true,
-    "a marker carrying stray / mistyped `extractedItems` + `cost` bytes is a HIT — the guard polices only `delivered`, and the render never reads those fields",
+    "unrelated stray fields remain inert when the delivery group is coherent",
+  );
+  assert(
+    isCacheEntry(entry({ ...delivered(), extractedItems: "0" })) === false,
+    "a non-numeric pre-filter count used without a marker is a MISS",
   );
   const markerWithItems = {
     ...degraded(),
@@ -194,7 +200,7 @@ console.log("what the marker is allowed to look like alongside other fields:");
   };
   assert(
     isCacheEntry(entry(markerWithItems)) === true,
-    "a marker beside a non-empty item list is admissible: `toolUses` is policed by its own rule, not cross-examined against the marker",
+    "a legacy marker beside items remains a cache HIT",
   );
   const markerWithoutFailure = {
     name: "a",
@@ -205,7 +211,7 @@ console.log("what the marker is allowed to look like alongside other fields:");
   };
   assert(
     isCacheEntry(entry(markerWithoutFailure)) === true,
-    "the marker does not require a failure string — `failure` stays optional as it was before #2703",
+    "a legacy marker without a failure string remains a cache HIT",
   );
 }
 

@@ -5,7 +5,7 @@ import {
   EXCLUSION_TITLE_MAX_CHARS,
 } from "./plan-duplicate-disclosure.ts";
 import { isIssueState } from "./plan-duplicate-self.ts";
-import { PLAN_CUT_SHORT_FAILURE } from "./plan-findings.ts";
+import { PLAN_CUT_SHORT_FAILURE, PLAN_DEGRADED_FAILURE } from "./plan-findings.ts";
 /**
  * plan-investigation-guard — the shape guard for a cached /plan dry run (#1377).
  *
@@ -144,27 +144,43 @@ const isToolUse = (x: unknown): boolean =>
  * #2703 — the delivery marker is ONE claim ("this angle made reporter calls and
  * delivered nothing"), carried by `delivered`; optional usage figures are
  * validated separately below. Absence is a
- * real answer ("delivered": the pre-#2703 shape, and every fixture that never
- * made reporter calls), so a finding carrying `delivered: false` on an angle that
- * reported itself ok asserts a hole the barrier cannot have written, and a
- * `delivered` that is not the literal `false` is no marker this producer emits.
+ * real answer (the pre-#2703 shape and fixtures without the marker), so a
+ * finding carrying `delivered: false` on an angle that reported itself ok
+ * asserts a hole the barrier cannot have written, and a `delivered` that is not
+ * the literal `false` is no marker this producer emits.
  *
- * It polices that field and nothing else. The group used to carry a companion
- * extraction count and the child's cost, which no consumer ever read; requiring
- * them made a genuine degraded entry whose replay carried no usage a permanent
- * MISS — re-dispatched on every confirm, the availability half of the cache leak
- * #2701 exists to close. Any such byte left in an old entry is inert. The
- * optional `usage` figures are validated separately because the reviewer summary reads them.
+ * A marker requires `ok: false`; the exact degraded failure requires the marker.
+ * Older producers also wrote the marker on other failed shapes, so those legacy
+ * entries remain readable and `angleDegraded` makes the narrower delivery
+ * judgement. The pre-filter count is validated when it is used without a
+ * marker; older entries without it remain valid. Other stray fields remain inert. The optional
+ * `usage` figures, including cost, are validated separately because the reviewer
+ * summary and operator report read them.
  */
-const isDeliveryGroup = (x: Record<string, unknown>): boolean =>
-  x.delivered === undefined || (x.delivered === false && x.ok === false);
+const isDeliveryGroup = (x: Record<string, unknown>): boolean => {
+  const validCount =
+    x.extractedItems === undefined ||
+    (typeof x.extractedItems === "number" &&
+      Number.isSafeInteger(x.extractedItems) &&
+      x.extractedItems >= 0);
+  if (x.delivered === undefined) {
+    return validCount && x.failure !== PLAN_DEGRADED_FAILURE;
+  }
+  // Older producers also wrote this marker on other failed shapes. Keep those
+  // cache entries readable; angleDegraded, not the cache guard, decides which
+  // failure is the child-reporting degraded verdict.
+  return x.delivered === false && x.ok === false;
+};
 
 const isNonNegativeFinite = (x: unknown): boolean =>
   x === undefined || (typeof x === "number" && Number.isFinite(x) && x >= 0);
 
 const isAngleUsage = (x: unknown): boolean =>
   x === undefined ||
-  (isShape(x) && isNonNegativeFinite(x.turns) && isNonNegativeFinite(x.toolCalls));
+  (isShape(x) &&
+    isNonNegativeFinite(x.turns) &&
+    isNonNegativeFinite(x.toolCalls) &&
+    isNonNegativeFinite(x.cost));
 
 const isFinding = (x: unknown): boolean =>
   isShape(x) &&

@@ -160,8 +160,8 @@ const failures = (fs: AngleFindings[]): string[] => fs.map((f) => String(f.failu
     "AC2: the provider-error string is not the degraded string",
   );
   assert(
-    fs.every((f) => f.delivered === false),
-    "AC2: the errorStop shape still records the delivery marker it shares with degraded",
+    fs.every((f) => f.delivered === undefined),
+    "AC2: the errorStop shape has no degraded delivery marker",
   );
 }
 

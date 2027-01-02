@@ -262,8 +262,8 @@ export async function claimFileableDryRun(
   }
   const ageMs = now - entry.createdAt;
   // Entries written before degradedAngles existed still carry the barrier's
-  // delivery verdicts. Rebuild only the missing disclosure; usage was never
-  // stored on AngleFindings, so these legacy rows intentionally render unknown.
+  // delivery verdicts. Rebuild only the missing disclosure. Legacy rows may not
+  // carry usage, so they intentionally render unknown; newer findings carry it.
   const degradedAngles =
     entry.reviewed.degradedAngles ??
     degradedRows(entry.barrier.findings, undefined, entry.barrier.neverClaimDisclosure);
