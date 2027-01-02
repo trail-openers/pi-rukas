@@ -1,9 +1,7 @@
 /** The direct gate's per-spawn deadline policy, kept outside the size-capped lean tree. */
 import type { GateClock } from "./lean-direct-gate-wall.ts";
 import type { VerifyExec } from "./lean/verify-types.ts";
-import { capsEnabled } from "./spawn-child-bound.ts";
-import { leanVerifyDeadlineBoundEnabled } from "./verify-deadline-bound-switch.ts";
-import { verifyDeadlineBoundMs, verifyDeadlineExec } from "./verify-deadline-bound.ts";
+import { verifyDeadlineExec } from "./verify-deadline-bound.ts";
 
 export interface VerifyDeadlineGateContext {
   run: { deadlineMs?: number };
@@ -30,14 +28,7 @@ export function verifyDeadlineGate(
     now: ctx.now,
   };
   const boundedExec = verifyDeadlineExec(boundCtx, exec);
-  const live = (): boolean =>
-    leanVerifyDeadlineBoundEnabled() && ctx.run.deadlineMs !== undefined && capsEnabled();
-  const left = (clock: GateClock): number => {
-    const remaining = clock.left();
-    if (live() && boundCtx.deadlineMs !== undefined && remaining <= 0)
-      verifyDeadlineBoundMs(boundCtx, 1, "verify project command");
-    return remaining;
-  };
+  const left = (clock: GateClock): number => clock.left();
   const bounded = (timeoutMs: number, left: () => number): number =>
     Math.max(1, Math.min(timeoutMs, left()));
   return {
