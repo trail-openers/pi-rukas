@@ -6,14 +6,14 @@
  * The incident the redirect answers: a reviewer child probed a target project by
  * writing through `$HOME` / `$XDG_STATE_HOME`, and every byte landed in the
  * operator's real home, because a child inherits it. The five variables below are
- * what a child's bash sees instead; the three re-exports are what it must NOT lose
+ * what a child's bash sees instead; the re-exports are what it must NOT lose
  * (R12) — and the vipune one is the test that matters, because vipune resolves its
  * default store from the passwd entry rather than from `$HOME`, so a redirected
  * `HOME` alone would have left the operator's memory store reachable (R10).
  */
 
 import assert from "node:assert";
-import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -28,12 +28,103 @@ import {
   reviewerScratchHomeEnv,
   reviewerWriteGuardEnabled,
 } from "../src/reviewer-scratch-home.ts";
+import { childPermissionPlan } from "./lib/child-permission-plan.ts";
+import { withEnv } from "./lib/env-scope.ts";
 
 const root = mkdtempSync(path.join(os.tmpdir(), "scratch-home-2352-"));
 const childTmp = path.join(root, "ct");
 mkdtempSync(childTmp);
 
-function run() {
+const plan = childPermissionPlan({ keepsLogin: false, configDir: childTmp });
+const { buildChildEnv } = await import("../src/spawn-child-env.ts");
+
+async function productionBuilderArms() {
+  const switches = {
+    PI_ENSEMBLE_REVIEWER_SCRATCH_HOME: "1",
+    PI_ENSEMBLE_REVIEWER_WRITE_GUARD: "1",
+  };
+
+  await withEnv(
+    {
+      ...switches,
+      PI_CODING_AGENT_DIR: "~/.pi/agent",
+      PI_AGENT_DIR: "/operator/rukas-agent",
+    },
+    async () => {
+      const built = buildChildEnv("explore", plan, undefined, childTmp);
+      const resolved = built.PI_CODING_AGENT_DIR;
+      const expected = path.join(os.homedir(), ".pi", "agent");
+      assert.ok(resolved !== undefined, "the production builder carries the agent dir");
+      assert.equal(resolved, expected, "a parent tilde resolves against the parent home");
+      assert.ok(path.isAbsolute(resolved), "the child receives an absolute path");
+      assert.ok(!resolved.includes("~"), "no tilde reaches the child");
+      assert.ok(
+        !resolved.startsWith(`${built.HOME ?? ""}${path.sep}`),
+        "the agent dir is not under the child's scratch home",
+      );
+      assert.equal(built.PI_AGENT_DIR, "/operator/rukas-agent");
+    },
+  );
+
+  await withEnv(
+    {
+      ...switches,
+      PI_CODING_AGENT_DIR: "/operator/.pi/agent",
+      PI_AGENT_DIR: "/operator/rukas-agent",
+      PI_ENSEMBLE_SKILLS_DIR: "/operator/skills",
+      VIPUNE_DATABASE_PATH: "/operator/vipune.db",
+    },
+    async () => {
+      const expected = {
+        PI_CODING_AGENT_DIR: "/operator/.pi/agent",
+        PI_AGENT_DIR: "/operator/rukas-agent",
+        PI_ENSEMBLE_SKILLS_DIR: "/operator/skills",
+        VIPUNE_DATABASE_PATH: "/operator/vipune.db",
+      } as const;
+      for (const role of ["explore", "code-review-specialist", "adversarial-developer"]) {
+        const built = buildChildEnv(role, plan, undefined, childTmp);
+        assert.equal(built.HOME, path.join(childTmp, SCRATCH_HOME_DIR));
+        for (const name of REEXPORTED_HOME_ROOTS) {
+          assert.equal(built[name], expected[name], `${role} re-exports ${name}`);
+        }
+      }
+    },
+  );
+
+  for (const value of [undefined, ""]) {
+    await withEnv(
+      { ...switches, PI_CODING_AGENT_DIR: value, PI_AGENT_DIR: undefined },
+      async () => {
+        const built = buildChildEnv("explore", plan, undefined, childTmp);
+        const expected = path.join(os.homedir(), ".pi", "agent");
+        assert.equal(
+          built.PI_CODING_AGENT_DIR,
+          expected,
+          "unset and empty values use the parent home default",
+        );
+        assert.equal(built.PI_AGENT_DIR, expected);
+      },
+    );
+  }
+
+  await withEnv(
+    {
+      ...switches,
+      PI_CODING_AGENT_DIR: undefined,
+      PI_AGENT_DIR: undefined,
+      HOME: "/operator",
+    },
+    async () => {
+      for (const role of ["developer", "ops"]) {
+        const built = buildChildEnv(role, plan, undefined, childTmp);
+        assert.equal("PI_CODING_AGENT_DIR" in built, false, `${role} gets no new pin`);
+        assert.equal(built.HOME, "/operator", `${role} keeps its inherited home`);
+      }
+    },
+  );
+}
+
+async function run() {
   console.log("── switches ──");
   assert.equal(SCRATCH_HOME_SWITCH, "PI_ENSEMBLE_REVIEWER_SCRATCH_HOME");
   assert.equal(WRITE_GUARD_SWITCH, "PI_ENSEMBLE_REVIEWER_WRITE_GUARD");
@@ -133,6 +224,18 @@ function run() {
     "an empty value is unset here too, as it is in pi's own getAgentDir",
   );
 
+  const tilde = reviewerScratchHomeEnv(
+    "explore",
+    childTmp,
+    { PI_CODING_AGENT_DIR: "~/.pi/agent" },
+    () => "/parent-home",
+  );
+  assert.equal(
+    tilde.PI_CODING_AGENT_DIR,
+    path.join("/parent-home", ".pi", "agent"),
+    "a parent tilde is resolved before the child env is built",
+  );
+
   console.log("── who gets it ──");
   for (const role of ["adversarial-developer", "code-review-specialist", "explore"]) {
     assert.ok(isConfinedRole(role), `${role} is confined (R5: the whole read-only set)`);
@@ -168,8 +271,29 @@ function run() {
     existsSync(os.homedir()),
     "the operator's real home was never the thing under test here",
   );
+  await productionBuilderArms();
+
+  const configuration = readFileSync(
+    path.resolve(import.meta.dirname, "..", "..", "docs", "configuration.md"),
+    "utf8",
+  );
+  const row = configuration
+    .split("\n")
+    .find((line) => line.includes("| `PI_ENSEMBLE_REVIEWER_SCRATCH_HOME` |"));
+  assert.ok(row !== undefined, "the scratch-home configuration row exists");
+  for (const name of REEXPORTED_HOME_ROOTS) {
+    assert.ok(row.includes(`\`${name}\``), `${name} is named in the configuration row`);
+  }
+  assert.ok(
+    row.includes("GH_CONFIG_DIR") &&
+      row.includes("GLAB_CONFIG_DIR") &&
+      /deliberately not re-exported/i.test(row),
+    "the forge config roots are named as deliberately not re-exported",
+  );
+  assert.ok(/`0`.*(?:disable|leave|inherited)/i.test(row), 'the row documents what "0" does');
+
   rmSync(root, { recursive: true, force: true });
 }
 
-run();
+await run();
 console.log("\nreviewer-scratch-home (#2352): all groups passed");

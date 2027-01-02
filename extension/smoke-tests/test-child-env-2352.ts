@@ -18,11 +18,9 @@ import path from "node:path";
 import { UNISOLATED_CHILD_ENV } from "../src/reviewer-tree.ts";
 import { CHILD_TMP_ENV } from "../src/write-fence-deletion.ts";
 import { firstReviewerWriteOutside, reviewerRootsFrom } from "../src/write-fence-reviewer.ts";
+import { childPermissionPlan } from "./lib/child-permission-plan.ts";
 
-const plan = {
-  forge: { socketPath: undefined, configDir: undefined, secret: undefined },
-  ready: Promise.resolve(),
-} as never;
+const plan = childPermissionPlan();
 
 console.log("── the fail-open stamp reaches the child's env ──");
 const childTmp = mkdtempSync(path.join(tmpdir(), "c2-env-"));

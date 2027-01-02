@@ -32,13 +32,18 @@ export const providerEnvId = (name: string) => name.toUpperCase().replace(/[^A-Z
 /**
  * Pi's agent dir, resolved as Pi's `getAgentDir` does: an empty value is unset
  * and a leading `~` is the home dir. A different reading would look for a
- * `models.json` Pi does not use and drop every override without a word.
+ * `models.json` Pi does not use and drop every override without a word. The
+ * optional home resolver is the parent-home seam used by the child-env tests;
+ * production keeps pi's `os.homedir()` rule.
  */
-export function agentDir(env: NodeJS.ProcessEnv = process.env): string {
+export function agentDir(
+  env: NodeJS.ProcessEnv = process.env,
+  homedir: () => string = () => os.homedir(),
+): string {
   const dir = env.PI_CODING_AGENT_DIR;
-  if (!dir) return path.join(os.homedir(), ".pi", "agent");
-  if (dir === "~") return os.homedir();
-  return dir.startsWith("~/") ? path.join(os.homedir(), dir.slice(2)) : dir;
+  if (!dir) return path.join(homedir(), ".pi", "agent");
+  if (dir === "~") return homedir();
+  return dir.startsWith("~/") ? path.join(homedir(), dir.slice(2)) : dir;
 }
 
 /** The provider names in Pi's `models.json`; none when it is absent or unreadable. */

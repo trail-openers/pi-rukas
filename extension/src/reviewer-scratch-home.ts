@@ -24,7 +24,7 @@
  * string rewrite away from being re-quoted away by the model; the env is the
  * value the tool itself reads, and it is set once, at the one construction site.
  *
- * Three home-derived roots the child still needs are RE-EXPORTED here by name,
+ * The home-derived roots the child still needs are RE-EXPORTED here by name,
  * at the values the parent resolves for them today (R12): `PI_CODING_AGENT_DIR`
  * (Pi's own config dir — `models.json`, `auth.json` and `settings.json` live
  * there, and it is the name Pi reads: `getAgentDir` falls back to `<HOME>/.pi/agent`,
@@ -58,6 +58,7 @@
 import { mkdirSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { agentDir } from "./provider-env.ts";
 import { isReadOnlyRole } from "./write-fence-deps.ts";
 
 /** The env name that switches the scratch-HOME redirect off. */
@@ -182,10 +183,10 @@ export function reviewerScratchHomeEnv(
   // The re-exports come FIRST so the child's own values are what the child sees
   // for the roots it must keep; each is read from the parent env, falling back
   // to the same default the owning module uses.
-  // Pi's own config dir: pi reads only this name, and its default is derived
-  // from `HOME`, which is precisely the value this function has just redirected.
-  // An empty-string value counts as unset here, as it does in pi's `getAgentDir`.
-  out.PI_CODING_AGENT_DIR = env.PI_CODING_AGENT_DIR || path.join(homedir(), ".pi", "agent");
+  // Resolve Pi's config dir in the parent before the child can redirect HOME.
+  // agentDir owns empty values and leading-tilde expansion; the homedir seam
+  // keeps the offline tests on the same parent-home rule.
+  out.PI_CODING_AGENT_DIR = agentDir(env, homedir);
   // pi-rukas's name for the same tree, read by the transcript path, the findings
   // store and extension forwarding.
   out.PI_AGENT_DIR = env.PI_AGENT_DIR ?? path.join(homedir(), ".pi", "agent");

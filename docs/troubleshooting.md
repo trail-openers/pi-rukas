@@ -329,12 +329,12 @@ The tell is the role split: a developer or ops child gets no scratch `HOME`, so 
 
 ### Fix
 
-Nothing to do — the re-export list now pins `PI_CODING_AGENT_DIR` to the value the **parent** resolves, exactly as it pins `VIPUNE_DATABASE_PATH`, so the redirect costs a confined child nothing it needs. Detected by `extension/smoke-tests/test-reviewer-scratch-home-live.ts` (offline half: `test-reviewer-scratch-home-coding-agent-dir.ts`).
+Nothing to do — the re-export list now pins `PI_CODING_AGENT_DIR` to the value the **parent** resolves with `agentDir()`, including a leading `~` against the parent's home, exactly as it pins `VIPUNE_DATABASE_PATH`, so the redirect costs a confined child nothing it needs. Detected by `extension/smoke-tests/test-reviewer-scratch-home-live.ts` (offline half: `test-reviewer-scratch-home-2352.ts`).
 
 To confirm the diagnosis on your machine before concluding something else is wrong, run one confined child with your config dir explicitly exported — it runs, which is what the fix does unconditionally:
 
 ```bash
-PI_CODING_AGENT_DIR="$HOME/.pi/agent" pi-rukas-headless --capabilities | head -1
+PI_CODING_AGENT_DIR="~/.pi/agent" pi-rukas-headless --capabilities | head -1
 ```
 
 If read-only children work with the variable exported and die without it, the defect is this one. Turning the redirect off (`PI_ENSEMBLE_REVIEWER_SCRATCH_HOME=0`) also restores them, and is the operator's escape hatch for the isolation itself — but it puts the child's bash back on your real `$HOME`, which is what the redirect exists to prevent, so prefer the fix.

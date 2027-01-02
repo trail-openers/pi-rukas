@@ -24,7 +24,7 @@
  * child's own actions, not by our reading of its env.
  *
  * Spawns a real Pi child, so it is `-live` and is excluded from the pre-push
- * set (verify-loop.sh skips `*-live.ts`). Cost: one short explore dispatch.
+ * set (verify-loop.sh skips `*-live.ts`). Cost: two short child dispatches.
  *
  *   cd extension && bun run smoke-tests/test-reviewer-scratch-home-live.ts
  *

@@ -36,6 +36,7 @@ import {
   reviewerRefusalText,
   reviewerRootsFrom,
 } from "../src/write-fence-reviewer.ts";
+import { childPermissionPlan } from "./lib/child-permission-plan.ts";
 import { withEnv } from "./lib/env-scope.ts";
 
 const SRC = path.resolve(import.meta.dirname, "..", "src");
@@ -169,10 +170,7 @@ async function stampReachesTheChild() {
     HOME: process.env.HOME ?? "/tmp",
     PI_ENSEMBLE_CHILD_TMP: mkdtempSync(path.join(bRoot, "spawn-")),
   };
-  const plan = {
-    forge: { socketPath: undefined, configDir: undefined, secret: undefined },
-    ready: Promise.resolve(),
-  } as never;
+  const plan = childPermissionPlan();
   const { buildChildEnv } = await import("../src/spawn-child-env.ts");
   const built = (role: string | undefined, env: Record<string, string> = {}) => {
     for (const [k, v] of Object.entries(env)) process.env[k] = v;
