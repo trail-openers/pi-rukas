@@ -15,6 +15,7 @@ import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { execp } from "../src/exec.ts";
+import type { Outcome } from "../src/lean/state.ts";
 
 import { ISSUE } from "./lib/lean-direct-proof-fix-fixture.ts";
 import {
@@ -76,12 +77,19 @@ function refuseReset(n: number): ReviewDeps["exec"] {
 // (T1) the scratch tree cannot be reset after the findings are stated: the step throws, and the
 // records are written before the tree is removed.
 {
+  let progress: Partial<Outcome> = {};
   const r = await direct(
     reviewer(
       { "proof-checks/a.sh": REGRESSION_CHECK },
       "FINDING: CRITICAL | proof-checks/a.sh | sh proof-checks/a.sh | a changed\nREVIEW: DONE",
     ),
     { exec: refuseReset(1) },
+    () => {},
+    (ctx) => {
+      ctx.noteProgress = (fields) => {
+        progress = { ...progress, ...fields };
+      };
+    },
   );
   const a = byCheck(records(r.repoRoot), "proof-checks/a.sh");
   assert(
@@ -91,6 +99,11 @@ function refuseReset(n: number): ReviewDeps["exec"] {
       a.headRuns.length === 0 &&
       a.checkText === REGRESSION_CHECK,
     `(T1) a throw still writes the stated findings (${r.threw?.message}; ${JSON.stringify(a)})`,
+  );
+  assert(
+    progress.directUnproven?.[0]?.claim === "a changed" &&
+      progress.directUnproven[0]?.why.includes("not reached") === true,
+    `(T1) a throw saves the unproven row for the engine's error outcome (${JSON.stringify(progress.directUnproven)})`,
   );
 }
 

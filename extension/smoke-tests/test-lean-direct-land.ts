@@ -242,6 +242,85 @@ for (const [name, c, cause, route = "handback"] of quality) {
   );
 }
 
+// A throw after the proof review returned still has to leave its durable rows for the engine.
+{
+  let progress: Partial<Outcome> = {};
+  const previousSwitch = process.env[SWITCH];
+  process.env[SWITCH] = "1";
+  const r = await run({
+    checks: G,
+    findings: G_FINDING.replace("LOW", "HIGH"),
+    over: {
+      readyPr: async () => {
+        throw new Error("ready failed after the proof review");
+      },
+    },
+    onCtx: (ctx) => {
+      gated()(ctx);
+      const published = ctx.steps.find((step) => step.state === "publish")?.outcome;
+      if (published !== undefined) published.prUrl = "https://github.com/o/r/pull/42";
+      ctx.noteProgress = (fields) => {
+        progress = { ...progress, ...fields };
+      };
+    },
+  });
+  assert(
+    r.threw?.message.includes("ready failed after the proof review") === true &&
+      progress.directUnproven?.[0]?.claim === "a is 2",
+    `(L2b) a mark-ready throw keeps the proof review's unproven row (${r.threw?.message}; ${JSON.stringify(progress.directUnproven)})`,
+  );
+  if (previousSwitch === undefined) delete process.env[SWITCH];
+  else process.env[SWITCH] = previousSwitch;
+}
+
+// The PR-ready comment also carries an earlier round's unproven row, not just the current reply.
+{
+  let listed = "";
+  const previousSwitch = process.env[SWITCH];
+  process.env[SWITCH] = "1";
+  const earlier = {
+    key: "7:review:9",
+    state: "review",
+    startedAt: 1,
+    endedAt: 2,
+    outcome: {
+      kind: "done",
+      directUnproven: [
+        {
+          severity: "LOW",
+          claim: "earlier unproven claim",
+          check: "proof-checks/old.sh",
+          why: "the old check passed",
+        },
+      ],
+    },
+  } as Step;
+  const r = await run({
+    checks: G,
+    findings: G_FINDING.replace("LOW", "HIGH"),
+    over: {
+      readyPr: async (_repo, _pr, note) => {
+        listed = note;
+      },
+    },
+    onCtx: (ctx) => {
+      gated()(ctx);
+      ctx.steps.push(earlier);
+      const published = ctx.steps.find((step) => step.state === "publish")?.outcome;
+      if (published !== undefined) published.prUrl = "https://github.com/o/r/pull/42";
+    },
+  });
+  assert(
+    r.outcome?.kind === "done" &&
+      listed.includes("earlier unproven claim") &&
+      listed.includes("a is 2") &&
+      listed.includes("NOT PROVEN"),
+    `(L2b) the PR-ready comment retains earlier and current unproven rows (${listed})`,
+  );
+  if (previousSwitch === undefined) delete process.env[SWITCH];
+  else process.env[SWITCH] = previousSwitch;
+}
+
 // (E) the arrival gate agrees with `land`: a certified direct head earns the merge only when nothing
 // withholds it, and a weakened test that the roster rule refuses never does.
 {

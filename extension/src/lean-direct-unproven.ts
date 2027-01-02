@@ -9,7 +9,9 @@
 import { inert } from "./lean-derive-inert.ts";
 import type { ProofFinding, ProofSeverity } from "./lean-direct-proof-review-checks.ts";
 import type { Judged } from "./lean-direct-proof-telemetry.ts";
+import { WITHHELD } from "./lean-public-words.ts";
 import type { LeanState } from "./lean/state.ts";
+import { publicTextRefusal } from "./public-hygiene-text.ts";
 
 /** One finding whose check did not establish it, as the review recorded it. */
 export interface DirectUnprovenFinding {
@@ -105,11 +107,26 @@ export function unprovenRow(row: DirectUnprovenFinding): string {
   return `${row.severity} unproven (NOT PROVEN; not an established fault; check did not count as proof: ${row.why}): ${row.claim} (${row.check})`;
 }
 
+/** Render one row for a public or host channel. Judge the reviewer's text BEFORE `inert` can
+ * change its spelling; an unsafe row is withheld as a whole, never reproduced through another
+ * output channel. */
+export function publicUnprovenRow(row: DirectUnprovenFinding): string {
+  const text = unprovenRow(row);
+  try {
+    return publicTextRefusal("unproven review finding", text) === undefined
+      ? inert(text)
+      : WITHHELD;
+  } catch {
+    // An unreadable check is not a clean one.
+    return WITHHELD;
+  }
+}
+
 /** The complete disclosure, or an empty string when the review proved everything it stated. */
 export function unprovenDisclosure(rows: readonly DirectUnprovenFinding[]): string {
   if (rows.length === 0) return "";
   return [
     "Unproven review findings — these are NOT PROVEN and are not established faults:",
-    ...rows.map((row) => `- ${inert(unprovenRow(row))}`),
+    ...rows.map((row) => `- ${publicUnprovenRow(row)}`),
   ].join("\n");
 }

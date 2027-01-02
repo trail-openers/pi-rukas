@@ -8,7 +8,10 @@
  */
 import { readdir } from "node:fs/promises";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
-import { unprovenDisclosureFromLog } from "./lean-direct-unproven-log.ts";
+import {
+  unprovenDisclosureFromLog,
+  withoutUnprovenDisclosure,
+} from "./lean-direct-unproven-log.ts";
 import { leanStateFile, loadRun } from "./lean/state-store.ts";
 import { type LeanRun, isTerminal, newestDecided } from "./lean/state.ts";
 import { resolveRepoRoot } from "./repo-root.ts";
@@ -53,9 +56,7 @@ export function renderLeanStatus(run: LeanRun, repoRoot: string): string {
   const disclosure = withheld === undefined ? storedDisclosure : "";
   const reason = withheld ?? resultReason(run);
   const shownReason =
-    reason !== undefined && storedDisclosure !== "" && reason.endsWith(`\n${storedDisclosure}`)
-      ? reason.slice(0, -(storedDisclosure.length + 1))
-      : reason;
+    reason !== undefined && withheld === undefined ? withoutUnprovenDisclosure(reason) : reason;
   if (shownReason) lines.push(`  reason: ${shownReason.slice(0, 300)}`);
   if (disclosure !== "") lines.push(...disclosure.split("\n").map((line) => `  ${line}`));
   if (run.result?.code !== undefined) lines.push(`  exit code: ${run.result.code}`);

@@ -35,6 +35,7 @@ import { directProofReview } from "./lean-direct-proof-review.ts";
 import { type Judged, findingsComment } from "./lean-direct-proof-telemetry.ts";
 import { holds } from "./lean-direct-proof-weigh.ts";
 import { reviewOutOfTime } from "./lean-direct-repair-room.ts";
+import { unprovenDisclosureFromLog } from "./lean-direct-unproven-log.ts";
 import type { PrReadBack } from "./lean-pr-read-back.ts";
 import { isUnprepared } from "./lean-unprepared.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
@@ -175,7 +176,11 @@ async function markReady(
   try {
     const number = prNumberFromLog(ctx.steps);
     if (number === undefined) throw new Error("the step log records no PR");
-    const listed = findingsComment(facts.judged ?? []);
+    const current = findingsComment(facts.judged ?? []);
+    // `ctx.steps` is the log before this review, so this adds findings from earlier repair rounds
+    // without repeating the current review's rows.
+    const earlier = unprovenDisclosureFromLog(ctx.steps);
+    const listed = [current, earlier].filter((text) => text !== "").join("\n\n");
     return await deps.readyPr(ctx.repoRoot, number, listed);
   } catch (err) {
     throw new ReviewInfraError(

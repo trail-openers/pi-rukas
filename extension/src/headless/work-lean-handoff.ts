@@ -53,7 +53,10 @@
  */
 
 import { redactClip } from "../decision-log.ts";
-import { unprovenDisclosureFromLog } from "../lean-direct-unproven-log.ts";
+import {
+  unprovenDisclosureFromLog,
+  withoutUnprovenDisclosure,
+} from "../lean-direct-unproven-log.ts";
 import { type Outcome, type Step, newestDecided } from "../lean/state.ts";
 import type { LeanRun } from "../lean/state.ts";
 import { handoffMarker } from "../work-driver-handoff-channel.ts";
@@ -164,10 +167,7 @@ export function leanHandoff(
     reported?.outcome?.withheld !== undefined
       ? ""
       : (disclosureOverride ?? unprovenDisclosureFromLog(run.steps));
-  const reasonWithoutDisclosure =
-    disclosure !== "" && reason.endsWith(`\n\n${disclosure}`)
-      ? reason.slice(0, -(disclosure.length + 2))
-      : reason;
+  const reasonWithoutDisclosure = disclosure !== "" ? withoutUnprovenDisclosure(reason) : reason;
   const at = reported?.endedAt ?? reported?.startedAt ?? 0;
   const marker = handoffMarker(run.issue, cap);
   const posted = reported?.outcome?.posted === true;
