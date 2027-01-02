@@ -35,13 +35,18 @@ function newestAttempt(steps: readonly Step[], state: Step["state"]): Step | und
 /**
  * Did this run's own gate clear exactly `head`? A clean review certificate answers for that head;
  * the direct gate's green is telemetry, not a completed certificate. A newest CI attempt that did
- * not decide rejects the claim. Shared by the engine handback and the headless projection so their
- * verified flags cannot drift.
+ * not decide rejects the claim. The handback asks for a green CI as well: PR readiness may be
+ * reported before CI, but a shipped head is verified only after that gate has answered.
  */
-export function gateClearedHead(steps: readonly Step[], head: string | undefined): boolean {
+export function gateClearedHead(
+  steps: readonly Step[],
+  head: string | undefined,
+  requireCi = false,
+): boolean {
   if (head === undefined) return false;
   const ci = newestAttempt(steps, "ci");
-  if (ci !== undefined && ci.outcome?.kind !== "green") return false;
+  if (requireCi ? ci?.outcome?.kind !== "green" : ci !== undefined && ci.outcome?.kind !== "green")
+    return false;
   return certifiedHead(newestAttempt(steps, "review")?.outcome) === head;
 }
 

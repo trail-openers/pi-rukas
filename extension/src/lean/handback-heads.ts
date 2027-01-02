@@ -37,7 +37,11 @@ export function handbackHeads(steps: Step[], onOrigin?: string): HandbackFinding
   if (newest.state === "land" && newest.outcome.kind === "refused") {
     const head = newestDecided(steps, "publish")?.outcome?.publishedHead;
     if (typeof head !== "string" || !isFullCommitSha(head)) return { applies: false };
-    return { applies: true, shippedHead: head, shippedVerified: gateClearedHead(steps, head) };
+    return {
+      applies: true,
+      shippedHead: head,
+      shippedVerified: gateClearedHead(steps, head, true),
+    };
   }
   if (newest.state === "publish") {
     // The same rule `land.ts` and `ci.ts` apply to a head: a full commit sha, else nothing to name.

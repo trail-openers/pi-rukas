@@ -192,7 +192,7 @@ function headFacts(steps: Step[], originHead: string | undefined, why: string | 
   return {
     render: true,
     shippedHead: originHead,
-    shippedVerified: gateClearedHead(steps, originHead),
+    shippedVerified: gateClearedHead(steps, originHead, true),
     ...(why === undefined ? {} : { unshippedReason: why }),
   };
 }
