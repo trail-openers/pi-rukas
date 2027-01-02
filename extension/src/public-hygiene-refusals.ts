@@ -334,7 +334,7 @@ export function refusalFor(
     if (effectiveContext.state === "could-not-check" && reason.includes("public repository")) {
       reason = reason.replace(
         "Refused: this publish would put private text in a public repository.",
-        header(effectiveContext, "unreadable"),
+        () => header(effectiveContext, "unreadable"),
       );
     }
     const targetLine = targetContextLine(effectiveContext);

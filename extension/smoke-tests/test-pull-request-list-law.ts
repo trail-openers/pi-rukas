@@ -33,6 +33,7 @@ const PLACES: [file: string, lists: number, picks: number, why: string][] = [
   ["lens-review-residuals.ts", 3, 0, "picks by ownPr"],
   ["merge-command-gh-pair.ts", 1, 4, "words of a command"],
   ["merge-command-words.ts", 2, 0, "words of a command"],
+  ["public-hygiene-verbs.ts", 1, 1, "scans gh API paths; argv.find reads a command word"],
 ];
 
 const LISTS =
