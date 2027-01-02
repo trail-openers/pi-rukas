@@ -69,6 +69,10 @@ export function ownedSearchWords(rawWords: Word[]): SearchWords {
   while (index < rawWords.length) {
     const word = rawWords[index];
     if (word === undefined) break;
+    if (word.text === "time" && rawWords[index + 1]?.text === "-p") {
+      index += 2;
+      continue;
+    }
     if (ASSIGNMENT.test(word.text) || KEYWORDS.has(word.text)) {
       index++;
       continue;

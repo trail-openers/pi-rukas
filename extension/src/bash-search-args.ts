@@ -32,6 +32,23 @@ export function grepArgs(name: string, args: Word[]): ParsedArgs {
   let options = true;
   let patternSeen = false;
   let files = false;
+  const pending: Word[] = [];
+  const flushPending = (): void => {
+    out.roots.push(...pending);
+    pending.length = 0;
+  };
+  const patternOption = (): void => {
+    if (files) out.parsed = false;
+    // With -e/-f every earlier operand is a path, not the pattern.
+    if (!patternSeen) flushPending();
+    patternSeen = true;
+  };
+  const filesOption = (): void => {
+    if (patternSeen) out.parsed = false;
+    // --files has no pattern operand, including when it follows the path.
+    if (!files) flushPending();
+    files = true;
+  };
   for (let i = 0; i < args.length; i++) {
     const word = args[i];
     if (word === undefined) continue;
@@ -49,8 +66,8 @@ export function grepArgs(name: string, args: Word[]): ParsedArgs {
         }
         if (name === "grep" && resolved.option === "--recursive") out.recursive = true;
         if (resolved.option === "--follow") out.followsSymlinks = true;
-        if (name !== "grep" && resolved.option === "--files") files = true;
-        if (isPatternOption(name, resolved.option)) patternSeen = true;
+        if (name !== "grep" && resolved.option === "--files") filesOption();
+        if (isPatternOption(name, resolved.option)) patternOption();
         if (resolved.kind === "none" && resolved.attached !== undefined) out.parsed = false;
         if (resolved.kind === "required" && resolved.attached === undefined) {
           if (i + 1 >= args.length) out.parsed = false;
@@ -66,7 +83,7 @@ export function grepArgs(name: string, args: Word[]): ParsedArgs {
           if (char === "R") out.followsSymlinks = true;
         }
         if (name !== "grep" && char === "L") out.followsSymlinks = true;
-        if (isPatternOption(name, `-${char}`)) patternSeen = true;
+        if (isPatternOption(name, `-${char}`)) patternOption();
         if ((SHORT_VALUE[name] ?? "").includes(char)) {
           if (k === text.length - 1) {
             if (i + 1 >= args.length) out.parsed = false;
@@ -80,8 +97,12 @@ export function grepArgs(name: string, args: Word[]): ParsedArgs {
       if (consumed) continue;
       continue;
     }
-    if (!patternSeen && !files) patternSeen = true;
-    else out.roots.push(word);
+    if (files || patternSeen) out.roots.push(word);
+    else pending.push(word);
+  }
+  if (!files && !patternSeen && pending.length > 0) {
+    pending.shift();
+    out.roots.push(...pending);
   }
   return out;
 }
