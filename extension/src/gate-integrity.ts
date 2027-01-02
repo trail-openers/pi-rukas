@@ -48,7 +48,7 @@ export function attachGateIntegrityChannel(
     }
   };
   child.on("message", onMessage);
-  return () => child.off("message", onMessage);
+  return () => child.off?.("message", onMessage);
 }
 
 function eventFromRefusal(entry: WriteFenceRefusal): GateIntegrityEvent | undefined {
