@@ -28,7 +28,7 @@ const COMPLETION_MARKER_RE = /task complete|\bstatus:|all tests pass|offline gat
 const REQUIRED_COMPLETION_MARKER_RE =
   /^(?:task complete\b|status\s*:|all tests pass(?:ed)?\b|offline gate\b)/i;
 const REPORT_FAILURE_WORDS =
-  /\b(?:fail|failed|failure|error|aborted|timeout|incomplete|missing|empty|refused)\b|not\s+(?:complete|completed|delivered|verified)/iu;
+  /\b(?:fail|failed|failure|error|aborted|timeout|incomplete|missing|empty|refused|red)\b|not\s+(?:complete|completed|delivered|verified|green)/iu;
 
 /**
  * True when the final text contains a completion marker. Matched on the
@@ -46,7 +46,8 @@ export function looksLikeCompletion(text: string): boolean {
 
 /** Whether a visible status/summary line explicitly says delivery failed. */
 function explicitFailureLine(marker: string): boolean {
-  if (!/^(?:status\s*:|task complete\b|required outputs\s*:)/iu.test(marker)) return false;
+  if (!/^(?:status\s*:|task complete\b|required outputs\s*:|offline gate\s*:)/iu.test(marker))
+    return false;
   return REPORT_FAILURE_WORDS.test(marker);
 }
 

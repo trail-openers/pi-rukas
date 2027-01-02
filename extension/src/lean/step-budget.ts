@@ -317,7 +317,7 @@ export function dispatchUsageRow(result: DispatchResult): DispatchUsageRow {
       ? {}
       : { gateIntegrityEvents: result.gateIntegrityEvents }),
     ...(missing.length === 0 ? {} : { missingRequiredOutputs: missing }),
-    ...(incomplete ? { requiredOutputIncomplete: true } : {}),
+    ...(check === undefined ? {} : { requiredOutputIncomplete: incomplete }),
     ...(cutOff ? { requiredOutputCutOff: true } : {}),
     ...(check !== undefined && check.failed.length > 0 ? { requiredOutputFailed: true } : {}),
   };
@@ -416,7 +416,11 @@ export function requiredOutputSelectedRows(
   rows: readonly DispatchUsageRow[],
   selected?: readonly DispatchUsageRow[],
 ): readonly DispatchUsageRow[] {
-  return selected ?? rows.slice(-1);
+  if (selected !== undefined) return selected;
+  // A reviewer row has no declaration to recover. Select the latest row that
+  // actually carried a required-output check, not merely the latest child.
+  const checked = rows.filter((row) => row.requiredOutputIncomplete !== undefined);
+  return (checked.length === 0 ? rows : checked).slice(-1);
 }
 
 export function requiredOutputFoldBlocked(
