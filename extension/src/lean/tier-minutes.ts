@@ -51,5 +51,5 @@ export function verifyProcessTimeoutMs(
 ): number {
   const own = ownMs !== undefined && Number.isFinite(ownMs) ? ownMs : VERIFY_PROCESS_TIMEOUT_MS;
   const bound = tighterTierTimeout(own, ...deadlineMs);
-  return bound === undefined ? own : Math.max(1, bound);
+  return bound ?? own;
 }

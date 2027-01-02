@@ -289,9 +289,11 @@ export async function probeTierAtBase(opts: {
       }
     }
     trace(`lean/verify: baseline probe — running \`${cmd}\` at base ${baseSha.slice(0, 12)}`);
-    // Provisioning consumes the same run budget as the tier. Both provisioning paths clamp the
-    // tier to the host deadline left; the per-process guard is applied by `tierCode` as well.
-    const tierTimeoutMs = verifyProcessTimeoutMs(timeoutMs, remainingMs?.());
+    // Provisioning consumes the same run budget as the tier. The hook path clamps to the host
+    // deadline left; the symlink-only path keeps its original bound and does not read the deadline.
+    const tierTimeoutMs = viaHook
+      ? verifyProcessTimeoutMs(timeoutMs, remainingMs?.())
+      : verifyProcessTimeoutMs(timeoutMs);
     const ran = await withShellTier(cmd, abs, (command) =>
       tierCode(exec, command, abs, tierTimeoutMs),
     );
