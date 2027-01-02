@@ -10,12 +10,14 @@
  */
 
 import type { RunningState } from "./progress.ts";
-import type { WriteFenceOpt } from "./types.ts";
+import type { RequiredOutputReask, WriteFenceOpt } from "./types.ts";
 
 import type { SteerDelivery } from "./dispatch-steer.ts";
 import type { StallFired } from "./request-stall-policy.ts";
 
 export interface SpawnOptions extends WriteFenceOpt {
+  /** Test/caller seam for the single same-session required-output continuation. */
+  requiredOutputReask?: RequiredOutputReask;
   /**
    * Hard cap on child wall-clock. Defaults to an operator's
    * `PI_ENSEMBLE_SPAWN_TIMEOUT_MS`, else none (#2759): liveness

@@ -66,8 +66,8 @@ try {
   check(tool.name === "start_lean_driver", "registers start_lean_driver");
   const props = Object.keys(tool.parameters.properties ?? {});
   check(
-    props.join(",") === "issue,specIntake,timeoutMinutes,restart",
-    `takes issue, specIntake, timeoutMinutes, restart (${props})`,
+    props.join(",") === "issue,specIntake,timeoutMinutes,restart,requiredOutputs",
+    `takes issue, specIntake, timeoutMinutes, restart, requiredOutputs (${props})`,
   );
   check(
     !props.some((p) => /merge|protected|grant/i.test(p)),
@@ -80,6 +80,7 @@ try {
     [{ issue: 7, specIntake: "derve" }, "specIntake must be one of require, derive"],
     [{ issue: 7, timeoutMinutes: 0 }, "timeoutMinutes needs minutes > 0"],
     [{ issue: 7, timeoutMinutes: Number.NaN }, "timeoutMinutes needs minutes > 0"],
+    [{ issue: 7, requiredOutputs: [] }, "requiredOutputs must be a non-empty array of named items"],
   ] as const) {
     const r = await call(params);
     check(
@@ -91,7 +92,12 @@ try {
 
   // ── Launch: returns at once, the run still pending, with the session's trust mode.
   const envBefore = process.env.PI_ENSEMBLE_LEAN_SPEC_INTAKE;
-  const launch = await call({ issue: 7, specIntake: "derive", timeoutMinutes: 2 });
+  const launch = await call({
+    issue: 7,
+    specIntake: "derive",
+    timeoutMinutes: 2,
+    requiredOutputs: ["Gate table"],
+  });
   const jobId = String(launch.details.jobId);
   check(
     launch.details.started === true && launch.details.async === true,
@@ -101,8 +107,12 @@ try {
   const { signal, ...given } = calls[0]?.opts ?? {};
   check(
     JSON.stringify(given) ===
-      JSON.stringify({ headless: true, specIntake: "derive", timeoutMs: 120_000 }) &&
-      signal instanceof AbortSignal,
+      JSON.stringify({
+        headless: true,
+        specIntake: "derive",
+        timeoutMs: 120_000,
+        requiredOutputs: ["Gate table"],
+      }) && signal instanceof AbortSignal,
     `the run gets the session's trust mode, its specIntake, the deadline and the job's signal, nothing else (${JSON.stringify(given)})`,
   );
   check(process.env.PI_ENSEMBLE_LEAN_SPEC_INTAKE === envBefore, "specIntake never writes the env");

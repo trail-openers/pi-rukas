@@ -13,6 +13,7 @@
  */
 
 import { registerDispatchTools, stripModelOverride } from "../src/dispatch.ts";
+import { withRequiredOutputContract } from "../src/required-outputs.ts";
 import type { DispatchSpec } from "../src/types.ts";
 
 let exit = 0;
@@ -29,7 +30,8 @@ interface ToolDef {
   name: string;
   parameters: {
     properties?: Record<string, unknown>;
-    items?: { properties?: Record<string, unknown> };
+    required?: string[];
+    items?: { properties?: Record<string, unknown>; required?: string[] };
   };
 }
 
@@ -54,7 +56,7 @@ const specialistProps = specialist?.parameters.properties ?? {};
 assert(!("model" in specialistProps), "dispatch_specialist schema does NOT expose `model`");
 
 const parallelSpecsItems = parallel?.parameters.properties?.specs as
-  | { items?: { properties?: Record<string, unknown> } }
+  | { items?: { properties?: Record<string, unknown>; required?: string[] } }
   | undefined;
 const parallelItemProps = parallelSpecsItems?.items?.properties ?? {};
 assert(!("model" in parallelItemProps), "dispatch_parallel.specs[] schema does NOT expose `model`");
@@ -65,6 +67,19 @@ assert("prompt" in specialistProps, "dispatch_specialist still declares `prompt`
 assert("cwd" in specialistProps, "dispatch_specialist still declares `cwd`");
 assert("role" in parallelItemProps, "dispatch_parallel.specs[] still declares `role`");
 assert("prompt" in parallelItemProps, "dispatch_parallel.specs[] still declares `prompt`");
+assert("requiredOutputs" in specialistProps, "dispatch_specialist declares requiredOutputs");
+assert(
+  "requiredOutputs" in parallelItemProps,
+  "dispatch_parallel.specs[] declares requiredOutputs",
+);
+assert(
+  !specialist?.parameters.required?.includes("requiredOutputs"),
+  "requiredOutputs is optional for existing callers",
+);
+assert(
+  !parallelSpecsItems?.items?.required?.includes("requiredOutputs"),
+  "requiredOutputs is optional for parallel members",
+);
 
 // --- Runtime defence: stripModelOverride drops `model` ---
 
@@ -102,6 +117,28 @@ const clean = { role: "ops", prompt: "yo" } as DispatchSpec;
 const passthrough = stripModelOverride(clean);
 assert(passthrough.role === "ops", "stripModelOverride is a no-op on specs without `model`");
 assert(passthrough.prompt === "yo", "stripModelOverride preserves `prompt` on no-op");
+const declared = withRequiredOutputContract(
+  stripModelOverride({
+    role: "developer",
+    prompt: "implement",
+    requiredOutputs: ["Gate table"],
+  }),
+);
+assert(
+  declared.prompt.includes("## Gate table"),
+  "the declaration renders the fixed report contract into the brief",
+);
+assert(
+  declared.requiredOutputs?.[0] === "Gate table",
+  "the declaration remains dispatch arguments",
+);
+let invalidDeclarationThrew = false;
+try {
+  stripModelOverride({ role: "developer", prompt: "p", requiredOutputs: [] });
+} catch {
+  invalidDeclarationThrew = true;
+}
+assert(invalidDeclarationThrew, "an invalid declaration is refused before dispatch");
 
 console.log(exit === 0 ? "\nAll dispatch-schema checks passed." : "\nFAILED");
 process.exit(exit);

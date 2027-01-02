@@ -11,12 +11,17 @@
  */
 import type { ChildProcess } from "node:child_process";
 import type { Writable } from "node:stream";
+import { dispatchReportDone } from "../dispatch-report-done.ts";
 import { type StepBound, deadlineTrace } from "../lean-step-bound.ts";
 import type { RunningState } from "../progress.ts";
+import { isExplicitReportCut } from "../report-completeness.ts";
 import type { BudgetLimit, StallArms, StallFired, StallOpts } from "../request-stall-policy.ts";
 import { inertWarning, requestStallUnarmed, stallLever } from "../request-stall-policy.ts";
+import { validateRequiredOutputs } from "../required-output-contract.ts";
+import type { RequiredOutputItem } from "../required-output-types.ts";
+import { requiredOutputState } from "../required-output-verification.ts";
 import { traceWarn } from "../trace.ts";
-import type { DispatchResult, DispatchUsage } from "../types.ts";
+import type { DispatchResult, DispatchSpec, DispatchUsage } from "../types.ts";
 import type { Budget, WorkConfig } from "./config.ts";
 import type { LeanState } from "./state.ts";
 
@@ -84,6 +89,14 @@ export interface DispatchUsageRow {
   stopReason?: string;
   /** Reviewer gate-integrity evidence, independent of the child's verdict. */
   gateIntegrityEvents?: DispatchResult["gateIntegrityEvents"];
+  /** Declared report sections absent or empty in this child's final report. */
+  missingRequiredOutputs?: string[];
+  /** The required-output report contract was not satisfied. */
+  requiredOutputIncomplete?: boolean;
+  /** The report itself was cut off; this is not a child refusal to deliver. */
+  requiredOutputCutOff?: boolean;
+  /** A harness-derived required output failed verification. */
+  requiredOutputFailed?: boolean;
 }
 
 /**
@@ -260,7 +273,12 @@ export function armBudget(
       ...(tokens > 0 ? { budgetTokens: tokens } : {}),
       ...(stallOpts === undefined
         ? {}
-        : { stall: { ...stallOpts, fire: (b: StallFired) => fire(b as BudgetFired) } }),
+        : {
+            stall: {
+              ...stallOpts,
+              fire: (b: StallFired) => fire(b as BudgetFired),
+            },
+          }),
     },
     fired,
     ...(inert === undefined ? {} : { warning: inert }),
@@ -277,16 +295,117 @@ export function budgetFor(cfg: WorkConfig, state: LeanState): Budget | undefined
  * cost, which is the truth; `ok` is the step's own judgement.
  */
 export function dispatchUsageRow(result: DispatchResult): DispatchUsageRow {
+  const check = result.requiredOutputCheck ?? result.requiredOutputs;
+  const incomplete = check !== undefined && !dispatchReportDone(result);
+  const cutOff =
+    check !== undefined && (check.status === "truncated" || isExplicitReportCut(result));
+  const missing =
+    check === undefined ? [] : [...new Set([...check.missing, ...check.empty, ...check.failed])];
   return {
     role: result.role,
     ms: result.ms ?? 0,
-    ok: result.ok && result.killCause === undefined && result.errorStop === undefined,
+    ok:
+      result.ok && result.killCause === undefined && result.errorStop === undefined && !incomplete,
     usage: result.usage ?? ZERO_DISPATCH_USAGE,
     ...(typeof result.stopReason === "string" ? { stopReason: result.stopReason } : {}),
     ...(result.gateIntegrityEvents === undefined
       ? {}
       : { gateIntegrityEvents: result.gateIntegrityEvents }),
+    ...(missing.length === 0 ? {} : { missingRequiredOutputs: missing }),
+    ...(incomplete ? { requiredOutputIncomplete: true } : {}),
+    ...(cutOff ? { requiredOutputCutOff: true } : {}),
+    ...(check !== undefined && check.failed.length > 0 ? { requiredOutputFailed: true } : {}),
   };
+}
+
+/** Build a direct child's spec without changing callers that have no declaration. */
+export function directDispatchSpec(
+  role: string,
+  prompt: string,
+  cwd: string,
+  requiredOutputs?: readonly RequiredOutputItem[],
+): DispatchSpec {
+  validateRequiredOutputs(requiredOutputs);
+  const spec: DispatchSpec = {
+    role,
+    prompt,
+    cwd,
+    ...(requiredOutputs === undefined ? {} : { requiredOutputs }),
+  };
+  return { ...spec, ...requiredOutputState(spec) };
+}
+
+/** The first child and its one continuation are separate paid children. */
+export function dispatchUsageRows(result: DispatchResult): DispatchUsageRow[] {
+  const rows = [dispatchUsageRow(result)];
+  const continuation = result.requiredOutputContinuation;
+  if (continuation?.ran !== true) return rows;
+  const exitCode = continuation.exitCode ?? (continuation.ok ? 0 : 1);
+  const cut =
+    continuation.stopReason !== undefined &&
+    continuation.stopReason !== "stop" &&
+    continuation.stopReason !== "end_turn";
+  rows.push(
+    dispatchUsageRow({
+      ...result,
+      ok:
+        continuation.ok &&
+        !cut &&
+        exitCode === 0 &&
+        continuation.killCause === undefined &&
+        continuation.errorStop === undefined,
+      text: "",
+      toolUses: [],
+      ms: continuation.ms ?? 0,
+      exitCode,
+      usage: continuation.usage,
+      stopReason: continuation.stopReason,
+      killCause: continuation.killCause,
+      errorStop: continuation.errorStop,
+      textFromStderr: undefined,
+      requiredOutputCheck: cut
+        ? { status: "truncated", present: [], missing: [], empty: [], failed: [] }
+        : undefined,
+      requiredOutputs: undefined,
+      requiredOutputContinuation: undefined,
+    }),
+  );
+  return rows;
+}
+
+export function missingRequiredOutputs(rows: readonly DispatchUsageRow[]): string[] {
+  return [...new Set(rows.flatMap((row) => row.missingRequiredOutputs ?? []))];
+}
+
+export function requiredOutputVerdictFields(rows: readonly DispatchUsageRow[]): {
+  missingRequiredOutputs?: string[];
+} {
+  const missing = missingRequiredOutputs(rows);
+  return missing.length === 0 ? {} : { missingRequiredOutputs: missing };
+}
+
+export function requiredOutputFoldBlocked(rows: readonly DispatchUsageRow[]): boolean {
+  return rows.some((row) => row.requiredOutputIncomplete === true);
+}
+
+export function requiredOutputFailure(rows: readonly DispatchUsageRow[]): string | undefined {
+  if (rows.some((row) => row.requiredOutputCutOff === true)) {
+    const names = missingRequiredOutputs(rows);
+    return names.length === 0
+      ? "the developer report was cut off before required outputs were delivered"
+      : `the developer report was cut off before required outputs were delivered: ${names.join(", ")}`;
+  }
+  if (rows.some((row) => row.requiredOutputFailed === true)) {
+    const names = missingRequiredOutputs(rows);
+    return names.length === 0
+      ? "required outputs were not verified"
+      : `required outputs were not verified: ${names.join(", ")}`;
+  }
+  const missing = missingRequiredOutputs(rows);
+  if (missing.length > 0) return `required outputs missing or empty: ${missing.join(", ")}`;
+  if (rows.some((row) => row.requiredOutputIncomplete === true))
+    return "required outputs were not verified";
+  return undefined;
 }
 
 /** What a child that reported nothing cost: all zeroes, so the record never reads as "free". */

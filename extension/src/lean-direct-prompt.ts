@@ -3,6 +3,8 @@ import { TEST_RUNNER_PLACEHOLDER } from "./lean/config.ts";
 import { leanIssueSection } from "./lean/issue-prose.ts";
 import { criteriaBlock, scopeBlock } from "./lean/spec-blocks.ts";
 import type { PiSpec } from "./lean/spec.ts";
+import { requiredOutputContract } from "./required-output-contract.ts";
+import type { RequiredOutputItem } from "./required-output-types.ts";
 
 /** The rules the child works to, one bullet each. No code checks them: the brief is the rule. */
 export const DIRECT_COMPLETE_FIX_CONTRACT = [
@@ -110,6 +112,8 @@ export interface DirectPromptOpts {
   issueBody?: string;
   /** The project's own protected globs, named beside the built-ins (`directProtectedLine`). */
   protectedPaths?: readonly string[];
+  /** Declared final-report sections for this developer child. */
+  requiredOutputs?: readonly RequiredOutputItem[];
 }
 
 export function directPrompt(opts: DirectPromptOpts): string {
@@ -153,6 +157,9 @@ function directBrief(lead: string, opts: DirectPromptOpts): string {
         "## What you report",
         "",
         "Reply with what you implemented and how you convinced yourself it is right.",
+        ...(opts.requiredOutputs === undefined
+          ? []
+          : ["", requiredOutputContract(opts.requiredOutputs)]),
       ].join("\n"),
   ].join("\n");
 }

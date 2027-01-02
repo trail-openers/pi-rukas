@@ -29,6 +29,7 @@ import { type ReadyDeps, type ReadyFacts, readyDeps, readyOutcome } from "./read
 import { reportHandlers } from "./report-handlers.ts";
 import { restartSupersedes } from "./restart.ts";
 import { reviewDeps } from "./review-deps.ts";
+import { validateRunRequiredOutputs } from "./run-opts.ts";
 import { baseSummary } from "./seed-base.ts";
 import type { LeanSeed } from "./seed.ts";
 import { leanSeed } from "./seed.ts";
@@ -217,6 +218,7 @@ export async function runWorkLean(
   issue: number,
   opts: LeanRunOpts & { timeoutMs?: number; signal?: AbortSignal } = {},
 ): Promise<{ summary: string; result: RunLeanResult }> {
+  validateRunRequiredOutputs(opts);
   const seed = await leanSeed(repoRoot, opts.base);
   const { callerMerge, unprepared, callerVerify, restart } = opts;
   // #2929 — the entry check runs BEFORE any record: the caller's rev is resolved and judged
@@ -229,7 +231,12 @@ export async function runWorkLean(
       ? undefined
       : await (async () => {
           const check = await adoptPrecheck(
-            { repoRoot, issue, baseSha: seed.baseSha, rev: opts.adopt as string },
+            {
+              repoRoot,
+              issue,
+              baseSha: seed.baseSha,
+              rev: opts.adopt as string,
+            },
             adoptCheckDeps(repoRoot, issue),
           );
           if (!check.ok) throw new LeanAdoptRefusal(check.kind, check.message);
@@ -244,6 +251,7 @@ export async function runWorkLean(
       callerMerge,
       unprepared,
       callerVerify,
+      ...(opts.requiredOutputs === undefined ? {} : { requiredOutputs: opts.requiredOutputs }),
       ...(adopt === undefined ? {} : { adopt }),
     },
     // The flag travels as a VALUE (`flagBudgetMs` mints the brand from the verb's parsed

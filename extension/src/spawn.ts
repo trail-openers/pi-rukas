@@ -41,6 +41,7 @@ import { type SpawnTempResources, withSpawnTempDir } from "./spawn-lifecycle.ts"
 import { parentEndStdin } from "./spawn-stdin-close.ts";
 
 import * as gi from "./gate-integrity.ts";
+import * as outputSpawn from "./required-output-spawn.ts";
 import { discoverPackageExtensions, extensionForwardArgs } from "./spawn-extension-forward.ts";
 import { createInactivityPoll, stallLever } from "./spawn-inactivity-poll.ts";
 import { InFlightTools, attachStdoutLinePump, createStdoutLineHandler } from "./spawn-inflight.ts";
@@ -104,7 +105,7 @@ export async function spawnSpecialist(
         () =>
           withOperatorConfigGuard(s.role, () =>
             withSpawnTempDir(spec.role, role.promptFile, (resources) =>
-              spawnSpecialistInner(s, opts, resources),
+              spawnSpecialistInner(outputSpawn.armRequiredOutputSpawn(s), opts, resources),
             ),
           ),
         opts.signal,
@@ -440,14 +441,7 @@ async function spawnSpecialistInner(
 
   const stderr = appendStderr.toString();
   const ms = Date.now() - start;
-  const result = collapseDispatch(
-    segments,
-    lastAssistantMessageEnd,
-    spec.role,
-    ms,
-    exitCode,
-    stderr,
-  );
+  let result = collapseDispatch(segments, lastAssistantMessageEnd, spec.role, ms, exitCode, stderr);
   // #543 F1/F6 — the cap-kill stderr lines + killCause + structured trigger
   // evidence (loopEvidence / tokenBudget) follow #296's structured-kill
   // contract, resolved by priority in spawn-caps.ts's capKillAttribution.
@@ -457,6 +451,7 @@ async function spawnSpecialistInner(
   // passes (the ordering is load-bearing: spawn-review-supervisors.ts).
   reviewSupervisors.supervisors.apply(result, appendStderr, traceWarn);
   gi.finalizeDispatchResult(result, transcriptPath, gate);
+  result = await outputSpawn.finalizeSpawnRequiredOutputs(spec, opts, result);
   result.modelSource = modelChoice.source;
   // #1847 — the wall-clock budget behind each kill, written onto the result by the
   // kill-attribution module (spawn-review-bounds.ts).

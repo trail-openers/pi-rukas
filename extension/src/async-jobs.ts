@@ -10,6 +10,7 @@ import {
   newJobId,
 } from "./async-jobs-registry.ts";
 import {
+  dispatchReportDone,
   driverReportStandIn,
   formatDriverReport,
   formatFailReport,
@@ -23,6 +24,8 @@ import * as dispatchDeck from "./dispatch-deck.ts";
 import { gitStateLine } from "./git-state.ts";
 import * as lifecycle from "./lifecycle-events.ts";
 import * as pendingJobs from "./pending-jobs-signal.ts";
+import { requiredOutputState } from "./required-output-verification.ts";
+import { finalizeRequiredOutputs, validateRequiredOutputs } from "./required-outputs.ts";
 import * as sessionAutosave from "./session-autosave.ts";
 import { feedSlowProgress } from "./slow-notice.ts";
 import { registerKeyedChild, unregisterKeyedChild } from "./spawn-kill.ts";
@@ -85,7 +88,11 @@ export {
  * of these types keeps working — async-jobs-batch.ts imports WorkHooks, and the
  * dispatch tools import StartJobHandle through here.
  */
-export type { StartJobHandle, StartJobInput, WorkHooks } from "./async-jobs-input.ts";
+export type {
+  StartJobHandle,
+  StartJobInput,
+  WorkHooks,
+} from "./async-jobs-input.ts";
 
 /** The stand-in for a single job whose report could not be built or handed to Pi. */
 function jobStandIn(jobId: string, label: string, err: unknown): string {
@@ -100,11 +107,13 @@ function jobStandIn(jobId: string, label: string, err: unknown): string {
  * consumes the result via the `completion` promise and the steer is skipped.
  */
 export function startJob(pi: DispatchHost, input: StartJobInput): StartJobHandle {
+  validateRequiredOutputs(input.requiredOutputs);
   if (jobs.size >= MAX_JOBS) {
     throw new Error(
       `async-jobs: refusing to start job — ${jobs.size} jobs already in flight (cap ${MAX_JOBS}). This usually indicates a stuck settle path; check 'dispatch_status' or restart Pi.`,
     );
   }
+  const outputState = requiredOutputState(input);
   const ownerKind: "pm" | "driver" = input.ownerKind ?? "pm";
   // #1541 review (HIGH) — the `reportKind === "driver"` branch below delivers
   // its steer WITHOUT the `ownerKind === "pm"` gate every sibling path has, so
@@ -192,9 +201,16 @@ export function startJob(pi: DispatchHost, input: StartJobInput): StartJobHandle
   const completion = new Promise<DispatchResult>((resolve) =>
     resolve(input.work(abort.signal, hooks)),
   ).then(
-    (result) =>
+    (rawResult) =>
       pendingJobs.releaseAfter(jobId, async () => {
+        let result = rawResult;
         try {
+          result = await finalizeRequiredOutputs(input.requiredOutputs, rawResult, {
+            cwd: input.cwd,
+            base: outputState.requiredOutputBase,
+            baseline: outputState.requiredOutputBaseline,
+            reask: input.reask,
+          });
           jobs.delete(jobId);
           childHandles.delete(jobId);
           unregisterKeyedChild(jobId, keyed.get(jobId));
@@ -205,7 +221,13 @@ export function startJob(pi: DispatchHost, input: StartJobInput): StartJobHandle
           // any error stop → failed, ok → finished). Deliberately coarser than
           // the lifecycle's five-way classification: the header only needs the
           // three operator-visible states.
-          const status = result.killCause ? "killed" : result.errorStop ? "failed" : "finished";
+          const done = dispatchReportDone(result);
+          const status = result.killCause
+            ? "killed"
+            : result.errorStop ||
+                ((result.requiredOutputCheck ?? result.requiredOutputs) !== undefined && !done)
+              ? "failed"
+              : "finished";
           live.markSettled(jobId, status);
           if (!input.skipDeck) dispatchDeck.clearEntry(jobId);
           // Five-way: ok / killCause / 429 / FAILED-PROVIDER-ERROR / process-exit-failed.
@@ -244,7 +266,7 @@ export function startJob(pi: DispatchHost, input: StartJobInput): StartJobHandle
               result.ms,
               result.exitCode ?? undefined,
             );
-          } else if (result.ok) {
+          } else if (done) {
             lifecycle.emitCompleted(jobId, input.label, input.role, result.ms, totalTokens(result));
           } else {
             lifecycle.emitFailed(
@@ -255,7 +277,7 @@ export function startJob(pi: DispatchHost, input: StartJobInput): StartJobHandle
               result.exitCode ?? undefined,
             );
           }
-          sessionAutosave.recordOutcome(result.ok);
+          sessionAutosave.recordOutcome(done);
         } catch (settleErr) {
           // The settle threw before its report reached Pi: the PM is still owed one.
           trace(`async job ${jobId} (${input.label}) settle failed: ${String(settleErr)}`);

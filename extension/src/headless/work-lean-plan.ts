@@ -19,6 +19,8 @@ import { type CallerVerify, givenFlags } from "../lean-caller-verify.ts";
 import { type Unprepared, takeUnprepared } from "../lean-unprepared.ts";
 import { MINUTE_MS } from "../lean/deadline.ts";
 import { applySpecIntakeFlag } from "../lean/spec-intake-switch.ts";
+import { validateRequiredOutputs } from "../required-output-contract.ts";
+import type { RequiredOutputItem } from "../required-output-types.ts";
 import { netRefProblem } from "../work-driver-net-git.ts";
 import { type VerbOutcome, badArguments, parseFlags } from "./verb.ts";
 import { leanRefusalDocument } from "./work-answer.ts";
@@ -44,6 +46,7 @@ export interface LeanVerbPlan {
   unprepared?: Unprepared;
   commands?: CallerVerify;
   specIntake?: string;
+  requiredOutputs?: readonly RequiredOutputItem[];
   /** `--restart`: a finished record gives way to a new attempt (see `lean/run-opts.ts`). */
   restart?: boolean;
   /**
@@ -155,6 +158,20 @@ export function planLeanVerb(argv: readonly string[], policy?: LeanVerbPolicy): 
       json: p.bool.has("--json"),
       refusal: badArguments(commands.error),
     };
+  let requiredOutputs: readonly RequiredOutputItem[] | undefined;
+  const rawRequiredOutputs = p.value.get("--required-outputs");
+  if (rawRequiredOutputs !== undefined) {
+    try {
+      requiredOutputs = validateRequiredOutputs(JSON.parse(rawRequiredOutputs));
+    } catch (err) {
+      return {
+        json: p.bool.has("--json"),
+        refusal: badArguments(
+          `--required-outputs: ${err instanceof Error ? err.message : String(err)}`,
+        ),
+      };
+    }
+  }
   // `--spec-intake <mode>` overrides both the env and the committed
   // `lean.specIntake` for THIS run: it is the host's word on whether a prose
   // ticket may be derived into a contract, and a host driving one issue at a
@@ -225,6 +242,7 @@ export function planLeanVerb(argv: readonly string[], policy?: LeanVerbPolicy): 
     ...(p.value.get("--spec-intake") === undefined
       ? {}
       : { specIntake: p.value.get("--spec-intake") }),
+    ...(requiredOutputs === undefined ? {} : { requiredOutputs }),
     ...(p.bool.has("--restart") ? { restart: true } : {}),
     ...(p.bool.has("--continue-pr") ? { continuePr: true } : {}),
     ...(adopt === undefined ? {} : { adopt }),

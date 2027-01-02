@@ -303,4 +303,11 @@ export const MARKER_CONTRACTS: readonly MarkerContract[] = [
     onAbsence:
       "no section, or no CRITICAL bullet in it → no open points; the gate passes and the spec is unchanged",
   },
+  {
+    token: "Required report sections",
+    values: "top-level ## <name> heading followed by non-empty content",
+    consumer: "required-output-sections.ts",
+    onAbsence:
+      "a declared child-claimed item is missing or empty; fenced, indented, quoted, bulleted and table lookalikes never satisfy it",
+  },
 ];

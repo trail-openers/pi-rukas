@@ -4,17 +4,39 @@
  * that async-jobs.ts pushes back to the parent agent via
  * `pi.sendUserMessage(report, { deliverAs: "steer" })`.
  */
+import { dispatchReportDone, requiredOutputReportIncomplete } from "./dispatch-report-done.ts";
 import { gateIntegrityReport } from "./gate-integrity.ts";
 import { formatPlanChildDurationFailure } from "./plan-child-timing.ts";
 import { reportRefusalCommand } from "./refusal-loop-detector.ts";
+import {
+  isExplicitReportCut,
+  isTruncatedNarration,
+  looksLikeRequiredOutputCompletion,
+  truncationBadge,
+} from "./report-completeness.ts";
+import { requiredOutputReportLine } from "./required-outputs.ts";
 import { endedAtVerdictStop } from "./spawn-review-bounds.ts";
 import { type DispatchResult, isRateLimit429Msg } from "./types.ts";
+export {
+  TRUNCATION_TURN_THRESHOLD,
+  isTruncatedNarration,
+  looksLikeCompletion,
+  truncationBadge,
+} from "./report-completeness.ts";
 import { classifyFailureCause } from "./work-driver-failure-taxonomy.ts";
 
+function usageParts(
+  result: Pick<DispatchResult, "usage" | "requiredOutputContinuation">,
+): Array<DispatchResult["usage"]> {
+  return [result.usage, result.requiredOutputContinuation?.usage];
+}
+
 export function totalTokens(result: DispatchResult): number {
-  const u = result.usage;
-  if (!u) return 0;
-  return (u.input ?? 0) + (u.output ?? 0) + (u.cacheRead ?? 0) + (u.cacheWrite ?? 0);
+  return usageParts(result).reduce(
+    (total, u) =>
+      total + (u?.input ?? 0) + (u?.output ?? 0) + (u?.cacheRead ?? 0) + (u?.cacheWrite ?? 0),
+    0,
+  );
 }
 
 /**
@@ -53,13 +75,17 @@ export function fmtTokens(n: number | undefined): string {
  * Coder) it's just noise, and per-token billing users can derive their own
  * cost from the token count if needed.
  */
-export function fmtUsage(result: {
-  usage?: { input: number; output: number; cacheRead: number; cacheWrite: number };
-  model?: string;
-  provider?: string;
-}): string {
-  const u = result.usage;
-  const totalTokens = u ? u.input + u.output + u.cacheRead + u.cacheWrite : 0;
+export function fmtUsage(
+  result: Pick<DispatchResult, "usage" | "requiredOutputContinuation"> & {
+    model?: string;
+    provider?: string;
+  },
+): string {
+  const totalTokens = usageParts(result).reduce(
+    (total, u) =>
+      total + (u?.input ?? 0) + (u?.output ?? 0) + (u?.cacheRead ?? 0) + (u?.cacheWrite ?? 0),
+    0,
+  );
   const tokens = totalTokens > 0 ? ` · ${fmtTokens(totalTokens)} tokens` : "";
   const modelTag = result.model
     ? ` · ${result.provider ? `${result.provider}/` : ""}${result.model}`
@@ -243,6 +269,26 @@ export function describeOutcome(result: DispatchResult): {
         : "Provider request error: (no error message captured from pi-ai)",
     };
   }
+  const required = result.requiredOutputCheck ?? result.requiredOutputs;
+  const requiredCut =
+    required !== undefined &&
+    (required.status === "truncated" ||
+      isExplicitReportCut(result) ||
+      !looksLikeRequiredOutputCompletion(result.text ?? ""));
+  if (required !== undefined && (requiredOutputReportIncomplete(required) || requiredCut)) {
+    return {
+      status: requiredCut
+        ? "FAILED (report cut off; required outputs not delivered)"
+        : (required.failed.length > 0 ||
+              required.verification?.some((row) => row.status === "failed") === true ||
+              required.checks?.some((row) => row.verification === "not-verified") === true) &&
+            required.missing.length === 0 &&
+            required.empty.length === 0
+          ? "FAILED (required outputs not verified)"
+          : "FAILED (required outputs missing or empty)",
+      bodyPrefix: null,
+    };
+  }
   if (result.ok) {
     // #1827 round 2 — the clean post-verdict end has a reader: the stop sets
     // no `killCause` (it rides on `reviewStopReason`), so without this branch
@@ -256,64 +302,6 @@ export function describeOutcome(result: DispatchResult): {
     };
   }
   return { status: `FAILED (exit ${result.exitCode ?? "?"})`, bodyPrefix: null };
-}
-
-/**
- * #546 — mid-stream truncation of a long dispatch.
- *
- * Three subagents died mid-stream during the #543/#544 session (a 95-min
- * silent reviewer, a 159-turn fix developer, a 231-turn lens-mediums fix
- * developer). Each ended exit 0 whose final assistant text was a
- * tool-narration line — "Now editing the file…" — so the report read like
- * partial success and recovery cost a full re-dispatch until a human
- * noticed. The three deaths are the calibration: every healthy short run
- * ends with a structured summary (output-standards.md: "Task complete" /
- * "Status:" line), so a narration-shaped tail on a long run is the tell.
- * The heuristic is intentionally conservative: a false positive costs one
- * "verify on disk" line, a false negative reproduces the failure.
- */
-export const TRUNCATION_TURN_THRESHOLD = 80;
-
-// The completion shapes a healthy subagent's final text contains
-// (output-standards.md § Subagent Output Contract): a "Task complete" status
-// line, a "Status:" line, or an explicit test-gate verdict. Matched on the
-// whole text because a structured report can carry the completion line
-// several lines above its trailing sections.
-const COMPLETION_MARKER_RE = /task complete|\bstatus:|all tests pass|offline gate/i;
-
-/**
- * True when the final text contains a completion marker. Matched on the
- * whole text (not just the last line) because a structured report can end
- * with a trailing "Key findings:" or similar after the "Task complete" line.
- */
-export function looksLikeCompletion(text: string): boolean {
-  if (!text || !text.trim()) return false;
-  // Scan every line. A healthy subagent's final text contains a
-  // completion-shaped line ("Task complete" / "Status:" / "All tests pass" /
-  // "Offline gate"). A truncated run's final text is a tool-narration line
-  // with no completion marker anywhere.
-  return COMPLETION_MARKER_RE.test(text);
-}
-
-/**
- * True when a run that ended without an explicit kill/provider failure looks
- * truncated mid-narration: more than {@link TRUNCATION_TURN_THRESHOLD} turns
- * and a final line that is not completion-shaped. The caller owns conditions
- * (a) and (b) — no killCause, no errorStop — this predicate is (b)+(c).
- */
-export function isTruncatedNarration(text: string, turns: number): boolean {
-  if (turns <= TRUNCATION_TURN_THRESHOLD) return false;
-  return !looksLikeCompletion(text);
-}
-
-/**
- * The tag a truncated long run earns. Suggests the resume-from-disk pattern
- * the three #546 recoveries proved: survey git status/log in the target
- * worktree, classify done/missing/broken, and resume with the full contract
- * — not a blind re-run, which discards the on-disk work.
- */
-export function truncationBadge(result: DispatchResult): string {
-  return ` — POSSIBLY-TRUNCATED: final text is a tool-narration line at ${result.usage?.turns ?? 0} turns with no completion summary. Verify on-disk state (git status/log in the target worktree) before re-dispatching: survey disk, classify done/missing/broken, resume with the full contract rather than a blind re-run.`;
 }
 
 /**
@@ -354,7 +342,11 @@ function isDeveloperLabel(label: string): boolean {
  * cannot drift on what counts as a developer completion.
  */
 export function isFinishedDeveloper(label: string, result: DispatchResult): boolean {
-  return isDeveloperLabel(label) && describeOutcome(result).status === "finished";
+  return (
+    isDeveloperLabel(label) &&
+    describeOutcome(result).status === "finished" &&
+    dispatchReportDone(result)
+  );
 }
 
 export function formatSingleReport(
@@ -370,6 +362,7 @@ export function formatSingleReport(
   // (provider error-stop, transport severance). Then process-level FAILED.
   // See DispatchResult.errorStop and DispatchResult.killCause.
   const { status, bodyPrefix } = describeOutcome(result);
+  const requiredLine = requiredOutputReportLine(result);
 
   // #546 — a clean exit (no killCause, no errorStop) whose long run ended on a
   // narration-shaped tail is a warning, never a failure: the run's own
@@ -381,7 +374,7 @@ export function formatSingleReport(
     result.text.trim().length > 0 &&
     isTruncatedNarration(result.text, turns);
 
-  const head = `[ensemble:async] Subagent \`${label}\` (job ${jobId}) ${status} — ${turns} turns, ${elapsed}${fmtObservedWork(result)}${fmtUsage(result)}${truncated ? truncationBadge(result) : ""}`;
+  const head = `[ensemble:async] Subagent \`${label}\` (job ${jobId}) ${status} — ${turns} turns, ${elapsed}${fmtObservedWork(result)}${fmtUsage(result)}${truncated ? truncationBadge(result) : ""}${requiredLine === "" ? "" : ` · ${requiredLine}`}`;
   let body = refusalLoopBody(result) ?? (result.text?.trim() || "(no output)");
   if (bodyPrefix) {
     body = [
@@ -497,3 +490,4 @@ export function formatFailReport(jobId: string, label: string, err: Error): stri
 // is re-exported here so every caller keeps importing the report layer from one
 // module — the split is a file boundary, not an API change.
 export { type BatchReportInput, formatBatchReport } from "./async-jobs-batch-report.ts";
+export { dispatchReportDone } from "./dispatch-report-done.ts";

@@ -13,6 +13,7 @@
  * of readers says the engine reads it.
  */
 import { isFullCommitSha } from "../commit-sha.ts";
+import { validateRequiredOutputs } from "../required-output-contract.ts";
 import { engineFacts, reasonFor } from "./engine-facts.ts";
 import type { Drive, RunLeanOpts } from "./engine.ts";
 import { next } from "./machine.ts";
@@ -55,7 +56,11 @@ export function apply(drive: Drive, run: LeanRun, outcome: Outcome): LeanRun {
     // a reading of the record rather than a restatement of the pair.
     if (!landEarned(run)) return endRun(drive, run, "handed-back", landRefusal(run));
   }
-  const advanced: LeanRun = { ...run, state: moved.state, counters: moved.counters };
+  const advanced: LeanRun = {
+    ...run,
+    state: moved.state,
+    counters: moved.counters,
+  };
   if (isTerminal(advanced.state)) {
     // `advanced`, not `run`: the step that carried the run here is on the log only in that copy.
     return endRun(
@@ -92,6 +97,11 @@ export function newRunSeedProblem(opts: RunLeanOpts): string | undefined {
   const adopt = seed.adopt;
   if (adopt !== undefined && !isFullCommitSha(adopt))
     return `runLean: seed adopt must be a full commit sha the entry check resolved (got ${JSON.stringify(adopt.slice(0, 80))})`;
+  try {
+    validateRequiredOutputs(opts.requiredOutputs ?? seed.requiredOutputs);
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err);
+  }
   return undefined;
 }
 
@@ -113,6 +123,9 @@ export function buildRun(opts: RunLeanOpts): LeanRun {
     branch: seed.branch ?? "",
     unprepared: seed.unprepared,
     callerVerify: seed.callerVerify,
+    ...(opts.requiredOutputs === undefined && seed.requiredOutputs === undefined
+      ? {}
+      : { requiredOutputs: opts.requiredOutputs ?? seed.requiredOutputs }),
     ...(adopt === undefined ? {} : { adopt }),
   });
 }

@@ -21,7 +21,7 @@ import type { GitLineFor } from "./git-state.ts";
 import type { PiJsonEvent } from "./pi-event-shapes.ts";
 import type { RunningState } from "./progress.ts";
 import type { OnSlowCallback } from "./slow-notice.ts";
-import type { DispatchResult } from "./types.ts";
+import type { DispatchResult, RequiredOutputItem, RequiredOutputReask } from "./types.ts";
 
 /** Live-progress hooks passed to a job's work function. */
 export interface WorkHooks {
@@ -74,6 +74,14 @@ export interface StartJobInput {
   gitLineFor?: GitLineFor;
   /** Role name for telemetry. */
   role: string;
+  /** Explicit final-report contract; absent leaves the result untouched. */
+  requiredOutputs?: readonly RequiredOutputItem[];
+  /** Pre-child HEAD for harness-derived changed-file verification. */
+  requiredOutputBase?: string | null;
+  /** Pre-child fingerprints for a dirty dispatch tree. */
+  requiredOutputBaseline?: import("./required-output-types.ts").RequiredOutputBaseline | null;
+  /** Optional single continuation for a developer report missing sections. */
+  reask?: RequiredOutputReask;
   /**
    * Work function. Receives an AbortSignal tied to our internal abort
    * controller (NOT the tool's exec signal — that one is gone the moment we

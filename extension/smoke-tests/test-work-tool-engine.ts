@@ -203,6 +203,15 @@ try {
   hold?.resolve({ summary: "s", result: { state: "landed" } } as never);
   await waitForJobReport(String(intakeLaunch.details.jobId));
 
+  const outputLaunch = await callTool({ issue: 9, requiredOutputs: ["Gate table"] });
+  assert(
+    calls.at(-1)?.issue === 9 &&
+      JSON.stringify(calls.at(-1)?.opts.requiredOutputs) === JSON.stringify(["Gate table"]),
+    "the tool passes requiredOutputs as a value for its own run",
+  );
+  hold?.resolve({ summary: "s", result: { state: "landed" } } as never);
+  await waitForJobReport(String(outputLaunch.details.jobId));
+
   // ── AC3: every removed argument and a queue is refused naming only the lean
   // call form and saying the flag no longer exists.
   // A removed FLAG answers with the shared sentence for that flag; a QUEUE answers

@@ -25,9 +25,12 @@ import {
   isFinishedDeveloper,
   isTruncatedNarration,
   refusalLoopBody,
+  totalTokens as resultTokens,
   truncationBadge,
 } from "./async-jobs-report.ts";
+import { dispatchReportDone } from "./dispatch-report-done.ts";
 import { gateIntegrityReport } from "./gate-integrity.ts";
+import { requiredOutputReportLine } from "./required-outputs.ts";
 import type { DispatchResult } from "./types.ts";
 
 export interface BatchReportInput {
@@ -47,11 +50,10 @@ export function formatBatchReport(input: BatchReportInput): string {
   const ms = Date.now() - input.startedAt;
   const totalTokens = input.members.reduce((acc, m) => {
     if ("failed" in m.result) return acc;
-    const u = m.result.usage;
-    return acc + (u ? u.input + u.output + u.cacheRead + u.cacheWrite : 0);
+    return acc + resultTokens(m.result);
   }, 0);
   const okCount = input.members.filter(
-    (m) => !("failed" in m.result) && m.result.ok && m.result.killCause !== "refusal-loop",
+    (m) => !("failed" in m.result) && dispatchReportDone(m.result),
   ).length;
   const tokenTag = totalTokens > 0 ? ` · ${fmtTokens(totalTokens)} tokens` : "";
   const hasRefusalLoop = input.members.some(
@@ -68,6 +70,7 @@ export function formatBatchReport(input: BatchReportInput): string {
     // killed by a 429 read as `fail (exit 0) · (no output)`, which hid the cause
     // completely and got the failure misdiagnosed as a bad prompt.
     const { status, bodyPrefix } = describeOutcome(m.result);
+    const requiredLine = requiredOutputReportLine(m.result);
     const text = m.result.text?.trim();
     const body = bodyPrefix
       ? [bodyPrefix, ...(text ? ["", text] : [])].join("\n")
@@ -94,7 +97,7 @@ export function formatBatchReport(input: BatchReportInput): string {
     const violationBlock = violations.length > 0 ? `\n${violations.join("\n")}` : "";
     const integrity = gateIntegrityReport(m.result);
     const integrityBlock = integrity === undefined ? "" : `\nGATE INTEGRITY: ${integrity}`;
-    return `=== ${m.label} (job ${m.jobId}) — ${status} · ${turns} turns · ${elapsed}${fmtObservedWork(m.result)}${fmtUsage(m.result)}${badge} ===\n${body}${violationBlock}${integrityBlock}${gitTail}`;
+    return `=== ${m.label} (job ${m.jobId}) — ${status} · ${turns} turns · ${elapsed}${fmtObservedWork(m.result)}${fmtUsage(m.result)}${badge}${requiredLine === "" ? "" : ` · ${requiredLine}`} ===\n${body}${violationBlock}${integrityBlock}${gitTail}`;
   });
   // #911 — the gate line appears at most once in the shared footer: any
   // developer member that actually finished ("finished" via the shared
