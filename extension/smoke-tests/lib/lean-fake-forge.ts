@@ -99,7 +99,10 @@ export function container(forge: FakeForge, test: string | undefined = "pytest {
   const url = `https://${forge.name}.com/acme/widgets.git`;
   spawnSync("git", ["-C", dir, "remote", "add", "origin", url], { env: gitTestEnv() });
   const base = worktreeCommit(dir, {
-    ".pi/work.json": JSON.stringify({ version: 1, ...(test ? { verify: { test } } : {}) }),
+    ".pi/work.json": JSON.stringify({
+      version: 1,
+      ...(test ? { verify: { test, full: "true" } } : {}),
+    }),
   });
   return { dir, base, cleanup };
 }

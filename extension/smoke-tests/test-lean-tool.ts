@@ -363,7 +363,7 @@ try {
     const handlers = phase1Handlers(git.dir, 10, specIntake ? { specIntake } : {}, {
       fetchBody: async () => "a prose ticket with no block",
       issueTitle: async () => "t",
-      loadConfig: async () => ({ verify: { test: "pytest {file}" } }) as never,
+      loadConfig: async () => ({ verify: { test: "pytest {file}", full: "true" } }) as never,
       dispatch: async () => {
         dispatched = true;
         throw new Error("stop here");

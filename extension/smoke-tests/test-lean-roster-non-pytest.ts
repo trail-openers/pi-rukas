@@ -126,7 +126,7 @@ try {
       {
         fetchBody: async () => BODY,
         issueTitle: async () => "t",
-        loadConfig: async () => ({ ...defaultConfig(), verify: { test } }),
+        loadConfig: async () => ({ ...defaultConfig(), verify: { test, full: "true" } }),
         dispatch: async () => {
           throw new Error("no child in this case");
         },
