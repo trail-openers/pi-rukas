@@ -13,10 +13,11 @@
  * a file the child left behind it (its own mode bits, a half-written script) must not turn the
  * bound's own record into a throw.
  *
- * The salvage reads a bounded head-and-tail window so an early finding is not lost to a tail-only
- * read. The existing `PROOF_MAX_FINDINGS` cap still governs valid findings, check probes and verdict
- * rows; prose rows have their own disclosure cap. The reason's disclosure is a fixed number of rows
- * plus one `+K more` clause, while `total` counts every shaped line in the window.
+ * The salvage reads a bounded head-and-tail selection of finding evidence so an early finding is
+ * not lost to a tail-only read. The existing `PROOF_MAX_FINDINGS` cap still governs valid findings,
+ * check probes and verdict rows; prose rows have their own disclosure cap. The reason's disclosure
+ * is a fixed number of rows plus one `+K more` clause, while `total` counts every shaped line in the
+ * retained selection.
  *
  * What a salvage decides about the review is split from what it reads out of the bytes, and the
  * split is the whole contract of this file: a bound that ENDED the child mid-work says the review

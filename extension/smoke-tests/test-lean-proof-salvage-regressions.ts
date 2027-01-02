@@ -8,6 +8,7 @@ import {
   runRecord,
 } from "../src/lean-direct-proof-record.ts";
 import { proofSalvageText, PROOF_SALVAGE_MAX } from "../src/lean-direct-proof-review-normalise.ts";
+import { keepBoundEndFindings } from "../src/lean-direct-proof-review-bound-end.ts";
 import { proofReplyEvidence } from "../src/lean-direct-proof-review-checks.ts";
 import { directReviewCause } from "../src/lean-direct-review-switch.ts";
 import type { Step } from "../src/lean/state.ts";
@@ -69,6 +70,51 @@ function assistant(text: string, input: number): PiJsonEvent {
   assert(
     evidence.valid.length === 0 && evidence.shaped === 0,
     `a mid-line tail fragment is not fabricated evidence (${JSON.stringify(evidence)})`,
+  );
+}
+
+// A finding outside the old fixed head/tail window is still evidence when a long reply is cut.
+{
+  const middle =
+    "FINDING: HIGH | proof-checks/middle.sh | sh proof-checks/middle.sh | finding in the middle of a long review reply";
+  const text = `Findings: none\n${"x".repeat(40_000)}\n${middle}\n${"y".repeat(20_000)}`;
+  const kept = await keepBoundEndFindings(
+    {
+      exec: async () => {
+        throw new Error("offline git stub");
+      },
+    } as never,
+    {
+      scratch: process.cwd(),
+      head: "a".repeat(40),
+      base: "b".repeat(40),
+      result: result({
+        role: "developer",
+        ok: false,
+        text,
+        boundedPartial: {
+          bound: "token-budget",
+          turns: 2,
+          tokens: 1001,
+          budgetTokens: 1000,
+        },
+      }),
+      preserveRows: true,
+    },
+  );
+  assert(
+    kept.total === 1,
+    `AC2 does not turn a filed finding into findings=0 when a long reply is windowed; total=${String(kept.total)}`,
+  );
+  assert(
+    kept.rows.some((row) => row.includes("finding in the middle")),
+    `AC2 keeps a finding filed in the unread middle of a long reply; rows=${JSON.stringify(kept.rows)}`,
+  );
+  const salvage = createProofSalvage();
+  salvage.observe(assistant(text, 1));
+  assert(
+    salvage.text().includes("finding in the middle"),
+    "the streaming proof-seat accumulator keeps the same middle finding",
   );
 }
 

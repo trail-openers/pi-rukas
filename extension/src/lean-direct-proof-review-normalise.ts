@@ -222,40 +222,56 @@ function* replyLines(text: string): Generator<string> {
   }
 }
 
-/**
- * Keep a bounded head-and-tail window. The head preserves an early finding; the tail preserves
- * the reviewer's latest statement. Both halves end on line boundaries so a clipped line cannot
- * become a fabricated finding. The window, rather than the whole reply, is the parser's input.
- */
-function salvageWindow(text: string): string {
-  if (text.length <= PROOF_SALVAGE_MAX) return text;
-  const half = Math.floor((PROOF_SALVAGE_MAX - 1) / 2);
-  const headEnd = text.slice(0, half);
-  const headLines = headEnd.split("\n");
-  if (headEnd.endsWith("\n")) headLines.pop();
-  else if (text[half] !== "\n") headLines.pop();
-  const completeHead = headLines.join("\n");
-  const tailStart = text.length - half;
-  const tailLines = text.slice(tailStart).split("\n");
-  if (tailStart > 0 && text[tailStart - 1] !== "\n") tailLines.shift();
-  const completeTail = tailLines.join("\n");
-  return [completeHead, completeTail].filter((part) => part !== "").join("\n");
-}
-
-/** Keep finding evidence and its headings/denials, not unrelated reviewer prose. */
+/** Keep finding evidence and its headings/denials, not unrelated reviewer prose. The whole reply
+ * is scanned so a finding between the old head and tail windows is not lost. Retention is bounded
+ * independently of the input: an early half and a rolling tail preserve both ends without retaining
+ * unrelated prose or an unbounded array of reviewer lines. An over-long reply keeps the finding
+ * lines themselves; headings and denials are retained only when the whole reply fits, since their
+ * association cannot be bounded. */
 function collectSalvage(text: string): { lines: string[]; last: string; evidence: boolean } {
-  const lines: string[] = [];
+  const head: string[] = [];
+  const tail: string[] = [];
+  const headMax = Math.floor(PROOF_SALVAGE_MAX / 2);
+  let headBytes = 0;
+  let tailBytes = 0;
+  let headClosed = false;
   let last = "";
   let evidence = false;
-  for (const line of replyLines(salvageWindow(text))) {
+  const keepContext = text.length <= PROOF_SALVAGE_MAX;
+
+  const retainTail = (line: string): void => {
+    const capacity = Math.max(0, PROOF_SALVAGE_MAX - headBytes - (head.length > 0 ? 1 : 0));
+    if (line.length > capacity) return;
+    const extra = line.length + (tail.length > 0 ? 1 : 0);
+    while (tail.length > 0 && tailBytes + extra > capacity) {
+      const removed = tail.shift() as string;
+      tailBytes -= removed.length + (tail.length > 0 ? 1 : 0);
+    }
+    if (tailBytes + extra > capacity) return;
+    tail.push(line);
+    tailBytes += extra;
+  };
+
+  for (const line of replyLines(text)) {
     const trimmed = line.trim();
     if (trimmed !== "") last = trimmed;
     const shaped = proofLineShaped(trimmed);
     const stated = statesFinding(trimmed);
+    const context = isHeading(trimmed) || deniedLine(trimmed);
+    if ((!keepContext && context) || (!shaped && !stated && !context)) continue;
     evidence ||= shaped || stated;
-    if (shaped || stated || isHeading(trimmed) || deniedLine(trimmed)) lines.push(line);
+    if (!headClosed) {
+      const extra = line.length + (head.length > 0 ? 1 : 0);
+      if (headBytes + extra <= headMax) {
+        head.push(line);
+        headBytes += extra;
+        continue;
+      }
+      headClosed = true;
+    }
+    retainTail(line);
   }
-  return { lines, last, evidence };
+  return { lines: [...head, ...tail], last, evidence };
 }
 
 /** The finding-bearing lines of a reply, without retaining the rest of the reviewer's prose. */
@@ -266,8 +282,8 @@ export function proofSalvageLines(text: string): string[] {
 /** A reply for the bound-end reader, with one bounded fallback when nothing was filed. */
 export function proofSalvageText(text: string): string {
   const { lines, last, evidence } = collectSalvage(text);
-  // `last` comes only from complete lines in the bounded window. Never slice the raw tail:
-  // a mid-line fragment can otherwise become a grammar-valid finding.
+  // `last` comes only from complete lines in the reply. Never slice the raw tail: a mid-line
+  // fragment can otherwise become a grammar-valid finding.
   return evidence ? lines.join("\n") : last.slice(0, 1000);
 }
 
