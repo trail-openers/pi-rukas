@@ -424,3 +424,26 @@ await withEnv(onGitEnv(), async () => {
     }
   }
 });
+
+await withEnv(onGitEnv(), async () => {
+  const revertRepo = originRepo({ files: { "src/a.ts": "base a\n", "src/b.ts": "base b\n" } });
+  try {
+    const base = spawnGit(revertRepo.repoRoot, "rev-parse", "HEAD");
+    const result = await visit(revertRepo.repoRoot, base, {
+      first: { writes: { "src/a.ts": "first a\n", "src/b.ts": "first b\n" } },
+      finisher: {
+        writes: { "src/b.ts": "base b\n" },
+        git: [
+          ["add", "-A"],
+          ["commit", "-q", "-m", "finisher concern"],
+        ],
+      },
+    });
+    assert.equal(result.kind, "delivered");
+    assert.equal(spawnGit(revertRepo.repoRoot, "show", `${result.head}:src/a.ts`), "first a");
+    assert.equal(spawnGit(revertRepo.repoRoot, "show", `${result.head}:src/b.ts`), "base b");
+    console.log("✓ a newer committed revert is not overwritten by older saved bytes");
+  } finally {
+    revertRepo.dispose();
+  }
+});

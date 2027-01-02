@@ -229,7 +229,12 @@ async function overlayCurrent(
       const baseEntry = await entry(base, p);
       const headEntry = await entry(headTree, p);
       const currentEntry = await entry(currentTree, p);
-      let chosenTree = head !== base && headEntry !== baseEntry ? headTree : ref;
+      // A later HEAD is newer than the saved ref whenever the current path is
+      // clean at that HEAD, even when the finisher deliberately committed a
+      // revert to the base bytes. Only an uncommitted current edit should beat
+      // the checkpoint below.
+      let chosenTree =
+        head !== base && (headEntry !== baseEntry || currentEntry === headEntry) ? headTree : ref;
       // At the handover HEAD, a clean current path can hide an uncommitted
       // saved edit. Keep the saved bytes unless a newer stash replaces them.
       if (

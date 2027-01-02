@@ -161,6 +161,25 @@ try {
     scanGitRestore("git -C extension restore --source=HEAD -- foo", wt).unsafeRestore !== undefined,
     "a -C restore cannot mistake a root blob for its subdirectory target",
   );
+
+  rmSync(path.join(wt, "foo"), { force: true });
+  mkdirSync(path.join(wt, "foo"));
+  const keep = path.join(wt, "foo", "keep.txt");
+  writeFileSync(keep, "unrelated uncommitted work\n");
+  const previous = process.cwd();
+  let refusal: string | undefined;
+  try {
+    process.chdir(wt);
+    refusal = discardsUncommittedWork("git checkout HEAD -- foo");
+  } finally {
+    process.chdir(previous);
+  }
+  if (refusal === undefined) git("checkout", "HEAD", "--", "foo");
+  check(existsSync(keep), "a directory collision cannot delete unrelated untracked work");
+  check(
+    scanGitRestore("git restore --source=HEAD -- foo", wt).unsafeRestore !== undefined,
+    "a directory collision is not a single-file restore",
+  );
 } finally {
   rmSync(root, { recursive: true, force: true });
 }

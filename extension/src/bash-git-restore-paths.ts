@@ -1,5 +1,7 @@
 /** Path and source-object checks for scoped Git restores. */
 import { execFileSync } from "node:child_process";
+import { statSync } from "node:fs";
+import { resolve } from "node:path";
 import { gitProbeEnv } from "./bash-git-restore-env.ts";
 
 function dynamicPath(word: string): boolean {
@@ -42,7 +44,19 @@ export function entryType(path: string, cwd: string, source?: string): string | 
 }
 
 /** A scoped restore is safe only when the named source contains exactly that blob. */
-export function singleFile(path: string, cwd: string, source?: string): boolean {
+export function singleFile(path: string, cwd: string, source?: string, worktree = true): boolean {
+  if (!literalPath(path)) return false;
+  // A tracked blob can be replaced by a directory in the worktree. Checking
+  // only the source would let checkout or restore replace that whole directory
+  // and delete unrelated untracked files inside it.
+  if (worktree) {
+    try {
+      if (statSync(resolve(cwd, path)).isDirectory()) return false;
+    } catch (err) {
+      // Only a missing destination is safe to probe past; other errors fail closed.
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") return false;
+    }
+  }
   return entryType(path, cwd, source) === "blob";
 }
 
@@ -99,7 +113,9 @@ export function scopedRestore(args: readonly string[], cwd: string): boolean {
   if (staged && (source !== undefined || worktree)) valid = false;
   if (!staged && (source === undefined || separator < 0)) valid = false;
   return (
-    valid && paths.length === 1 && singleFile(paths[0] ?? "", cwd, staged ? undefined : source)
+    valid &&
+    paths.length === 1 &&
+    singleFile(paths[0] ?? "", cwd, staged ? undefined : source, !staged)
   );
 }
 
