@@ -72,6 +72,16 @@ export async function buildProjectRoster(opts: {
   rerun?: { head: SuiteRun; unstable: string };
 }): Promise<ProjectRosterOutcome> {
   const { exec, repoRoot, wt, baseSha, timeoutMs, config } = opts;
+  // `remainingMs` predates the direct room policy and only bounds the whole-suite fallback here.
+  // Keep that legacy path unchanged; the per-operation bound belongs to callers supplying a policy.
+  const baseRoomOpts =
+    opts.baseLegsSkipped === undefined
+      ? {}
+      : {
+          remainingMs: opts.remainingMs,
+          baseLegsSkipped: opts.baseLegsSkipped,
+          baseSkipReason: opts.baseSkipReason,
+        };
   const loc = testLocationOf(config);
   if (loc === undefined)
     return none(
@@ -118,7 +128,7 @@ export async function buildProjectRoster(opts: {
   // checkout and run whose answer cannot cover the head.
   const headGreen = headFailed.length === 0;
   const capSkip = !headGreen && headFailed.length >= ROSTER_NAMES_CAP;
-  const { skip: roomSkip, reason: roomReason } = rosterRoom(opts);
+  const { skip: roomSkip, reason: roomReason } = rosterRoom(baseRoomOpts);
   if (roomSkip && !headGreen && !capSkip) return none(roomReason);
   const skipBase = headGreen || capSkip || roomSkip;
   // THE BASE-LEG NARROWING. Both red arms range over the head's own failing tests, so a derived pytest is
@@ -149,9 +159,7 @@ export async function buildProjectRoster(opts: {
       timeoutMs: ms,
       command: rendered,
       headTree: wt,
-      remainingMs: opts.remainingMs,
-      baseLegsSkipped: opts.baseLegsSkipped,
-      baseSkipReason: opts.baseSkipReason,
+      ...baseRoomOpts,
       ...files,
     });
   let base: SuiteRun = !runBase ? { ran: true, passed: [], failed: [] } : await runAtBase(ask);
@@ -284,11 +292,16 @@ export async function buildProjectRoster(opts: {
 
   const idle = idleCallerSuite(config, head.passed);
   if (idle !== undefined) return none(idle);
-  const beforeEdited = rosterRoomRefusal(opts, timeoutMs, "inspect edited test files");
+  const beforeEdited = rosterRoomRefusal(baseRoomOpts, timeoutMs, "inspect edited test files");
   if (beforeEdited !== undefined)
     return capReason === undefined ? none(beforeEdited) : redWith(capReason, absent);
-  const edited = await editedTestFiles(rosterBoundedExec(exec, opts), wt, baseSha, preexisting);
-  const afterEdited = rosterRoomRefusal(opts, timeoutMs, "inspect edited test files");
+  const edited = await editedTestFiles(
+    rosterBoundedExec(exec, baseRoomOpts),
+    wt,
+    baseSha,
+    preexisting,
+  );
+  const afterEdited = rosterRoomRefusal(baseRoomOpts, timeoutMs, "inspect edited test files");
   if (afterEdited !== undefined)
     return capReason === undefined ? none(afterEdited) : redWith(capReason, absent);
   if (edited === undefined)
@@ -308,9 +321,7 @@ export async function buildProjectRoster(opts: {
     baseSha,
     template: config.test ?? "",
     timeoutMs,
-    remainingMs: opts.remainingMs,
-    baseLegsSkipped: opts.baseLegsSkipped,
-    baseSkipReason: opts.baseSkipReason,
+    ...baseRoomOpts,
     edited,
   });
   // The figure is said whether or not anything was re-run: an unedited run paid nothing, and a leg

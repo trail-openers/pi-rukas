@@ -364,8 +364,10 @@ export async function runDirectRepair(
   const fixSkip = directGateFixSkip(verify, false);
   const roomSkip = fixRoundRoomOutOfTime(ctx);
   const fixable = roomSkip === undefined && fixSkip === undefined && !wasCut;
+  // A red without an attributable base comparison still owes the time disclosure; fixSkip keeps
+  // it ineligible for the child while the reason explains why the round could not fit.
   const late =
-    fixSkip === undefined
+    fixSkip === undefined || verify.verdict === "red"
       ? (fixRoundOutOfTime(ctx, verify.legSeconds, repairChildMs(dispatches)) ??
         (wasCut ? FIX_ROUND_CUT : roomSkip))
       : undefined;

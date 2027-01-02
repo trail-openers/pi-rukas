@@ -372,8 +372,19 @@ export async function directVerifyOutcome(
       trace(`lean/direct: verify.${name} did not repeat at HEAD — treated as a flake`);
       continue;
     }
+    // A red seen twice at head remains a red even when the wall has spent the base probe's room.
+    if (left() <= 0) {
+      legs.push(wallLeg(`verify.${name}`, `red at head on two runs: ${one.reason}`));
+      continue;
+    }
     if (skipBase()) {
-      legs.push(refused(`verify.${name}`, `${DIRECT_BASE_SKIP_REASON}; ${one.reason}`));
+      // The head was red twice; only the base comparison is unavailable. Keep that judgement red,
+      // but do not name a tierRed: without the base colour this is not a fix-round target.
+      legs.push({
+        name: `verify.${name}`,
+        kind: "judged",
+        reason: `red at head on two runs: ${one.reason}; ${DIRECT_BASE_SKIP_REASON}`,
+      });
       continue;
     }
     const probe = await probeTierAtBase({
