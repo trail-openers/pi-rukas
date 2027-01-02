@@ -60,8 +60,8 @@ export function verifyDeadlineBoundMs(
       Number.POSITIVE_INFINITY,
       what,
     );
-    const timeoutMs = Math.min(full, availableMs);
-    return { timeoutMs, availableMs, clamped: timeoutMs < full };
+    const timeoutMs = Math.min(full > 0 ? full : Number.POSITIVE_INFINITY, availableMs);
+    return { timeoutMs, availableMs, clamped: full <= 0 || timeoutMs < full };
   } catch (err) {
     if (err instanceof VerifyInfraError)
       throw marked(err, `${VERIFY_DEADLINE_BOUND_REASON}: ${err.message}`);
@@ -107,8 +107,7 @@ export function verifyDeadlineExec(
     const options = opts as ProjectOptions | undefined;
     if (options?.killGroup !== true || typeof options.timeout !== "number")
       return await exec(cmd, opts);
-    if (cmd === "git" && options.argv !== undefined) return await exec(cmd, opts);
-    if (cmd !== "git") throwIfBounded();
+    throwIfBounded();
     let bound: VerifyDeadlineBound;
     try {
       bound = verifyDeadlineBoundMs(ctx, options.timeout, "verify project command");
@@ -129,7 +128,7 @@ export function verifyDeadlineExec(
     }
     const atCycleBound =
       bound.availableMs !== undefined &&
-      bound.availableMs <= options.timeout &&
+      bound.availableMs <= (options.timeout > 0 ? options.timeout : Number.POSITIVE_INFINITY) &&
       bound.timeoutMs === bound.availableMs;
     try {
       const ran = await exec(

@@ -1,7 +1,7 @@
 /** The direct gate's per-spawn deadline policy, kept outside the size-capped lean tree. */
 import type { GateClock } from "./lean-direct-gate-wall.ts";
 import type { VerifyExec } from "./lean/verify-types.ts";
-import { verifyDeadlineExec } from "./verify-deadline-bound.ts";
+import { verifyDeadlineExec, verifyDeadlineRemainingMs } from "./verify-deadline-bound.ts";
 
 export interface VerifyDeadlineGateContext {
   run: { deadlineMs?: number };
@@ -28,12 +28,20 @@ export function verifyDeadlineGate(
     now: ctx.now,
   };
   const boundedExec = verifyDeadlineExec(boundCtx, exec);
-  const left = (clock: GateClock): number => clock.left();
+  const left = (clock: GateClock): number => {
+    const remaining = clock.left();
+    if (remaining > 0) return remaining;
+    verifyDeadlineRemainingMs(boundCtx, 1, "direct gate leg");
+    return remaining;
+  };
   const bounded = (timeoutMs: number, left: () => number): number =>
     Math.max(1, Math.min(timeoutMs, left()));
   return {
     exec: boundedExec.exec,
-    throwIfBounded: boundedExec.throwIfBounded,
+    throwIfBounded: () => {
+      boundedExec.throwIfBounded();
+      verifyDeadlineRemainingMs(boundCtx, 1, "direct gate leg");
+    },
     read: (clock, timeoutMs) => ({
       exec: boundedExec.exec,
       left: () => left(clock),

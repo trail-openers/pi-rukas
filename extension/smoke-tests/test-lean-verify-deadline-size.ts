@@ -18,15 +18,24 @@ const current = currentFiles.reduce(
   (total, file) => total + lines(readFileSync(path.join(leanRoot, file), "utf8")),
   0,
 );
+const baseRef = ["origin/main", "main"].find((ref) => {
+  try {
+    execFileSync("git", ["rev-parse", "--verify", ref], { cwd: root, stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+});
+if (baseRef === undefined) throw new Error("no main ref is available for the lean size comparison");
 const mainFiles = execFileSync(
   "git",
-  ["ls-tree", "-r", "--name-only", "origin/main", "--", "extension/src/lean"],
+  ["ls-tree", "-r", "--name-only", baseRef, "--", "extension/src/lean"],
   { cwd: root, encoding: "utf8" },
 )
   .split("\n")
   .filter((file) => file.endsWith(".ts"));
 const main = mainFiles.reduce((total, file) => {
-  const text = execFileSync("git", ["show", `origin/main:${file}`], {
+  const text = execFileSync("git", ["show", `${baseRef}:${file}`], {
     cwd: root,
     encoding: "utf8",
     maxBuffer: 16 * 1024 * 1024,

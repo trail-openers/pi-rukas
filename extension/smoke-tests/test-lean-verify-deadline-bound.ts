@@ -107,16 +107,29 @@ await withEnv(ENV, async () => {
   };
   await bounded.exec("true", project);
   assert.equal(calls[0]?.opts.timeout, 600_000 - handoffAllowanceMs());
-  const git = { cwd: "/tmp", argv: ["status"], timeout: 2_000_000, killGroup: true };
+  const git = { cwd: "/tmp", argv: ["status"], timeout: 2_000_000 };
   await bounded.exec("git", git);
   assert.equal(calls[1]?.opts, git, "short git commands keep their own options");
+  const projectGit = {
+    cwd: "/tmp",
+    argv: ["-c", "alias.slow=!sleep slow 20"],
+    timeout: 2_000_000,
+    killGroup: true,
+  };
+  await bounded.exec("git", projectGit);
+  assert.equal(calls.at(-1)?.opts.timeout, 600_000 - handoffAllowanceMs());
+  assert.deepEqual(calls.at(-1)?.opts.argv, projectGit.argv);
   now += 1_000;
   await bounded.exec("true", project);
-  assert.ok(Number(calls[2]?.opts.timeout) < Number(calls[0]?.opts.timeout));
+  assert.ok(Number(calls.at(-1)?.opts.timeout) < Number(calls[0]?.opts.timeout));
   const roster = { cwd: "/tmp", argv: ["slow-roster.sh"], timeout: 2_000_000, killGroup: true };
   await bounded.exec("bash", roster);
   assert.equal(calls.at(-1)?.opts.timeout, 600_000 - handoffAllowanceMs() - 1_000);
   assert.deepEqual(calls.at(-1)?.opts.argv, roster.argv);
+  const zero = { cwd: "/tmp", timeout: 0, killGroup: true };
+  await bounded.exec("true", zero);
+  assert.equal(calls.at(-1)?.opts.timeout, 600_000 - handoffAllowanceMs() - 1_000);
+  assert.ok(Number(calls.at(-1)?.opts.timeout) > 0, "a zero timeout still receives a positive clamp");
 
   now = DEADLINE - handoffAllowanceMs() + 1;
   const beforeLate = calls.length;
@@ -227,6 +240,38 @@ await withEnv(ENV, async () => {
   }
   assert.equal(isVerifyDeadlineBoundError(error), false);
   assert.doesNotThrow(() => gate.throwIfBounded());
+}
+
+// A zero reading caused by the cycle itself is the named late-start error, not a wall refusal.
+{
+  const exec = (async () => ({ stdout: "" })) as VerifyExec;
+  await withEnv({ ...ENV, PI_ENSEMBLE_LEAN_DIRECT_GATE_WALL_MS: "0" }, async () => {
+    const ctx = {
+      run: { deadlineMs: DEADLINE },
+      now: () => DEADLINE - handoffAllowanceMs(),
+      reserveMs: 0,
+    };
+    const gate = verifyDeadlineGate(ctx, exec);
+    const read = gate.read(gateClock(DEADLINE, ctx.now, 0), 2_000_000);
+    assert.throws(() => read.left(), /verify deadline bound/);
+    assert.throws(() => read.bounded(), /verify deadline bound/);
+  });
+}
+
+// A wall or reserve cut with cycle room left remains an ordinary gate refusal.
+{
+  const exec = (async () => ({ stdout: "" })) as VerifyExec;
+  await withEnv({ ...ENV, PI_ENSEMBLE_LEAN_DIRECT_GATE_WALL_MS: "0" }, async () => {
+    const ctx = {
+      run: { deadlineMs: DEADLINE },
+      now: () => DEADLINE - handoffAllowanceMs() - 1_000,
+      reserveMs: 2_000,
+    };
+    const gate = verifyDeadlineGate(ctx, exec);
+    const read = gate.read(gateClock(DEADLINE, ctx.now, ctx.reserveMs), 2_000_000);
+    assert.equal(read.left(), 0);
+    assert.equal(read.bounded(), 1);
+  });
 }
 
 // Inert arms preserve the old call and say why the lever did not fire.

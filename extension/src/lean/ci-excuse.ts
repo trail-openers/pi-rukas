@@ -27,7 +27,6 @@ import { VerifyInfraError } from "./verify-types.ts";
 
 /** The tier name the full tier's record is keyed by, in `ci`'s own outcome. */
 export const CI_FULL_TIER = "full";
-
 /**
  * Did the head run observe the work? `tierObserved` rules out a kill, an overflow and an un-startable command;
  * on top of it the run must have answered with a numeric exit code, since a rejection that stamped nothing would
@@ -62,20 +61,22 @@ export async function fullTierExcuse(opts: {
       why: "the head tier's run was not observed (killed, overflowed, or no exit code)",
     };
   const baseSha = ctx.run.baseSha;
+  const remainingMs = () =>
+    verifyDeadlineRemainingMs(
+      { deadlineMs: ctx.run.deadlineMs, now: ctx.now },
+      timeoutMs,
+      "ci full tier base probe",
+    );
   const probe = await probeTierAtBase({
     repoRoot: ctx.repoRoot,
     baseSha,
     issue: ctx.issue,
     cmd: full,
     timeoutMs,
-    remainingMs: () =>
-      verifyDeadlineRemainingMs(
-        { deadlineMs: ctx.run.deadlineMs, now: ctx.now },
-        timeoutMs,
-        "ci full tier base probe",
-      ),
+    remainingMs,
     exec: deps.exec,
   });
+  remainingMs(); // Provisioning may have swallowed the callback's marked error.
   if (probe.status === "unusable" && probe.infrastructure === true)
     throw new VerifyInfraError(probe.reason);
   const excuse = baselineExcuse({
