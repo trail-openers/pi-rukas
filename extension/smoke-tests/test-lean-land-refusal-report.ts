@@ -280,15 +280,15 @@ function issue(doc: Record<string, unknown>): Record<string, unknown> {
   );
 }
 
-// AC4: the additive kind and its documentation are published without a schema bump.
+// AC4: the additive kind and its documentation are published by the current result schema.
 {
   assert(
     (FAILURE_KINDS as readonly string[]).includes("land-refused") &&
       (buildCapabilities().contracts.resultSchema.failureKinds as readonly string[]).includes(
         "land-refused",
       ) &&
-      RESULT_SCHEMA_VERSION === 5,
-    "land-refused is published by FAILURE_KINDS and capabilities while the result schema stays 5",
+      RESULT_SCHEMA_VERSION === 6,
+    "land-refused is published by FAILURE_KINDS and capabilities by the schema-6 result",
   );
   const host = readFileSync(
     path.resolve(import.meta.dirname, "..", "..", "docs", "headless.md"),

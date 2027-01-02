@@ -4,8 +4,7 @@
  * Decision (d): the document a lean run ANSWERS with has exactly the top-level
  * keys the classic document builder writes — `schemaVersion`, `buildCommit`,
  * `buildVersion`, `exitCode`, `issues[]`, plus `resources` when present — and
- * `RESULT_SCHEMA_VERSION` (6), which does not move in this ticket because the
- * bench reads 5 and any other number silently empties every bench field. The
+ * `RESULT_SCHEMA_VERSION` (6), the current host contract. The
  * verb's own fields move INTO the issue entry: `state` and `summary` ride on
  * `issues[0]`, `subcommand` is dropped and `steps` is not printed at all (the
  * per-step timings stay in `issues[0].steps`, and the full step log stays in

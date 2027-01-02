@@ -97,6 +97,9 @@ const childEnv: Record<string, string> = {
   PI_ENSEMBLE_LEAN_SPEC_INTAKE: "require",
   // The shipped default is the mode under test — the run must reach `direct` because the switch is ON.
   PI_ENSEMBLE_LEAN_DIRECT_FIRST: "1",
+  // This row exercises the ordinary review path, not either measurement/landing arm.
+  PI_ENSEMBLE_LEAN_DIRECT_LAND: "0",
+  PI_ENSEMBLE_LEAN_DIRECT_REVIEW_SKIP: "0",
   PI_ENSEMBLE_ALLOW_LIVE_SPAWN: "1",
   PI_ENSEMBLE_QUIET_STATUS: "1",
   PI_ENSEMBLE_HANDOFF_CHANNEL: "host",
@@ -184,18 +187,18 @@ assert(stateBefore === false, "(a) no lean state file for the issue before the v
 // ── (b) the process answered: one document, and an exit code off the engine's own table.
 assert(run.error === undefined, `(b) the verb process ran (${String(run.error?.message ?? "ok")})`);
 assert(Object.keys(doc).length > 0, "(b) stdout holds one JSON document");
-// #2837 decision (d): the answered document is the schema-5 shape — no top-level
+// #2837 decision (d): the answered document is the schema-6 shape — no top-level
 // `subcommand`; the verb's own fields ride on `issues[0]`. Same read the other
 // updated lean-verb rows use (test-headless-work-lean.ts).
 const answered = (doc.issues as Record<string, unknown>[] | undefined)?.[0];
 assert(
-  doc.schemaVersion === 5 &&
+  doc.schemaVersion === 6 &&
     doc.subcommand === undefined &&
     doc.steps === undefined &&
     answered !== undefined &&
     typeof answered.state === "string" &&
     typeof answered.summary === "string",
-  `(b) the document is the verb's: schema 5, no top-level subcommand/steps, state + summary on issues[0] (${JSON.stringify({ schemaVersion: doc.schemaVersion, subcommand: doc.subcommand, entryKeys: answered ? Object.keys(answered) : undefined })})`,
+  `(b) the document is the verb's: schema 6, no top-level subcommand/steps, state + summary on issues[0] (${JSON.stringify({ schemaVersion: doc.schemaVersion, subcommand: doc.subcommand, entryKeys: answered ? Object.keys(answered) : undefined })})`,
 );
 assert(
   doc.exitCode === 0 || doc.exitCode === 10 || doc.exitCode === 11,
@@ -308,7 +311,7 @@ assert(
 const review = decided("review");
 const reviewSaid = said(review);
 console.log(`  · review outcome: ${reviewSaid}`);
-// A delivered direct head is always REVIEWED: the proof review has no switch and no entry guard on
+// A delivered direct head is REVIEWED by default: the proof review has no entry guard on
 // the certified head, so the step gets past its entry and dispatches its seats. This scratch environment has no lens skills, so the seats themselves
 // report incomplete; what the row pins is that the guard's refusal is gone.
 assert(

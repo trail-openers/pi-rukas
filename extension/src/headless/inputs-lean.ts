@@ -52,7 +52,7 @@ export const HEADLESS_INPUTS_LEAN: readonly HostInput[] = [
   // `readDirectProofReviewSwitch` in lean-direct-proof-review-switch.ts, read once at review start.
   flag("LEAN_DIRECT_REVIEW_SKIP", false),
   // The separate opt-in for landing a switch-skipped head. It also requires the run record's
-  // callerMerge: "allowed" decision; the generic direct-landing switch alone never authorizes it.
+  // recorded operator decision; the generic direct-landing switch alone never authorizes it.
   flag("LEAN_DIRECT_REVIEW_SKIP_LAND", false),
   // How wide the roster's head run reaches over the project's `verify.full` tier: on, the tier may end in
   // one directory of the tree the roster scanned, sparing a duplicate whole-suite run. The reader is
