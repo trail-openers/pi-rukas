@@ -291,8 +291,9 @@ const GROUP_REAP_WAIT_MS = 1_000;
 /** How often a reaping caller re-probes the group while it is still there. */
 const GROUP_REAP_POLL_MS = 50;
 
-/** How long a reaping caller lets a just-exited leader's group settle before
- * the first probe — the window in which a clean child's teardown lands. */
+/** Upper bound for polling a just-exited leader's group before killing it.
+ * A clean group can disappear during this window; a dirty one is signalled
+ * when the window expires. */
 const GROUP_REAP_SETTLE_MS = 150;
 
 /** Is any process of this group still alive? Signal 0 probes without killing. */
@@ -307,11 +308,13 @@ function groupAlive(pid: number): boolean {
 
 /**
  * The running processes of the session a detached child leads. A command under GNU `timeout` is in a
- * group of its own but keeps the session, also once it is re-parented. Empty where `ps` has no `sid`.
+ * group of its own but keeps the session, also once it is re-parented. `ps -s`
+ * keeps the scan scoped to that session instead of reading the whole process
+ * table. Empty where `ps` has no session selection.
  */
 function sessionPids(pid: number): number[] {
   try {
-    const out = execFileSync("ps", ["-eo", "pid=,sid=,stat="], {
+    const out = execFileSync("ps", ["-s", String(pid), "-o", "pid=,sid=,stat="], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
       timeout: 5_000,
@@ -356,10 +359,9 @@ async function reapSession(pid: number): Promise<boolean> {
  * has already dropped the handle from `liveGroups` by then, while the
  * descendant burns CPU for hours behind a deleted scratch directory.
  *
- * A leader the kernel has reaped still takes a beat to report the group dead;
- * `GROUP_REAP_SETTLE_MS` is that beat before the first probe, so a child that exited
- * normally is never skipped by a probe that raced its teardown — a clean group
- * costs one extra grace, a dirty one costs the full escalation.
+ * A leader the kernel has reaped can take a beat to report the group dead.
+ * Poll for up to `GROUP_REAP_SETTLE_MS`, returning as soon as the group is
+ * gone; only a group still alive at that bound is signalled.
  *
  * A child that never leads a group gets `false` without being signalled: this
  * function is the group reap, and a non-group child has no tree to reap.
@@ -380,11 +382,18 @@ export async function reapProcessGroup(child: ChildProcess): Promise<boolean> {
   // No pid means no group was ever made, and `signalChild` cannot reach a group
   // it cannot name — the leader-handle arm alone would be theatre here.
   if (pid === undefined) return false;
-  // Let a just-exited leader's teardown land before deciding anything (see the
-  // jsdoc): without this, a child that beat the first probe by a few ms reads
-  // as a live group and the reaper declares health it did not verify.
-  await new Promise((resolve) => setTimeout(resolve, GROUP_REAP_SETTLE_MS));
-  if (groupAlive(pid)) {
+  // Poll rather than sleeping for the whole settle window: a clean group can
+  // disappear immediately, and a live group gets the same bounded opportunity
+  // to finish its own teardown before we take over.
+  const settleDeadline = Date.now() + GROUP_REAP_SETTLE_MS;
+  let alive = groupAlive(pid);
+  while (alive) {
+    const remaining = settleDeadline - Date.now();
+    if (remaining <= 0) break;
+    await new Promise((resolve) => setTimeout(resolve, Math.min(GROUP_REAP_POLL_MS, remaining)));
+    alive = groupAlive(pid);
+  }
+  if (alive) {
     killProcessTree(child);
     const deadline = Date.now() + KILL_GRACE_MS + GROUP_REAP_WAIT_MS;
     while (groupAlive(pid) && Date.now() < deadline) {
