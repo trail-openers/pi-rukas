@@ -94,6 +94,9 @@ export const HEADLESS_INPUTS_A: readonly HostInput[] = [
   ms("ADVERSARIAL_BOUND_MS", null),
   flag("ADVERSARIAL_DIFF_CAP", true),
   flag("ADVERSARIAL_EMPTY_SKIP", true),
+  // Bind a detached review to an equivalent branch tip by tree and patch id.
+  // Reader: adversarialPatchHeadEnabled in adversarial-ledger-patch-head.ts.
+  flag("ADVERSARIAL_PATCH_HEAD", true),
   ms("ADVERSARIAL_PHASE_BUDGET_MS", 1_800_000),
   // The re-ask of a round whose reviewer fenced its whole report, verdict line
   // included: a second child on the reviewer's own session, asked for the one

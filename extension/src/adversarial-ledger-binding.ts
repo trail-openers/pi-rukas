@@ -16,7 +16,8 @@
  * ## The rule (tool-path rows only)
  *
  * A row written from the `adversarial_loop` tool may record `passed: true`
- * only when all four bindings hold:
+ * only when the range, capture and tree bindings hold and the head is current
+ * or covered by the branch-tip content rule below:
  *
  *   - **range** — the resolved `base` SHA equals
  *     `merge-base(<reviewed head>, <remote>/<mainline>)`, resolved with the
@@ -25,11 +26,14 @@
  *     omitted base all fail → `range-not-branch: …`. A ref or merge-base that
  *     cannot be resolved fails → `range-unverifiable: …`.
  *   - **head** — the head SHA the approving round resolved equals `workCwd`'s
- *     HEAD when the row is written. A caller that named an older head at loop
- *     entry is `head-not-current` (nothing moved); a HEAD that changed AFTER
- *     that round's dispatch is `head-moved`.
+ *     HEAD when the row is written. A branch-named tip may instead have the same
+ *     tree and merge-base patch id; the row then binds that tip. A differing
+ *     patch id keeps the detached head's identity and is refused by the guard as
+ *     `patch-changed`. An older explicit head is `head-not-current`; a HEAD that
+ *     changed AFTER that round's dispatch is `head-moved`.
  *   - **captured ref** — the ref the capture resolved must STILL resolve to that
- *     HEAD at write time. The two head comparisons below both use
+ *     HEAD, or to the equivalent named branch tip accepted by the head rule, at
+ *     write time. The two head comparisons below both use
  *     `currentHeadSha`, so a capture taken under ref A and a write made while
  *     the checkout stands at ref B match each other whenever A and B happen to
  *     name the same commit (a detached checkout of the reviewed commit, a
@@ -70,6 +74,13 @@
  * gate is as strong as it was before #1360.
  */
 
+import {
+  adversarialPatchHeadEnabled,
+  comparePatchHead,
+  mergeBaseOf,
+  revParse,
+} from "./adversarial-ledger-patch-head.ts";
+export { adversarialPatchHeadEnabled };
 import { execp } from "./exec.ts";
 import { type IdentityBase, identityBase } from "./review-ledger-path.ts";
 import type { LedgerEntry } from "./review-ledger.ts";
@@ -142,38 +153,6 @@ function isIdentityBase(value: IdentityBase | IdentityBaseFailure): value is Ide
  * detail the guard quotes is never built two different ways. */
 function refuse(prefix: BindingRefusalPrefix, reason: string): BindingDecision {
   return { ok: false, detail: `${prefix}: ${reason}` };
-}
-
-/** `git rev-parse --verify --quiet <ref>^{commit}`, argv form (no shell
- * interpolation) and bounded like every other review git read. A leading dash
- * is refused up front — git would read it as an option. THROWS on a git
- * failure; callers turn a throw into `range-unverifiable`. */
-async function revParse(cwd: string, ref: string, execFn: VerifyExecFn): Promise<string> {
-  if (ref.startsWith("-")) throw new Error(`ref "${ref}" is rejected: leading '-'`);
-  const { stdout } = await execFn("git", {
-    cwd,
-    argv: ["-C", cwd, "rev-parse", "--verify", "--quiet", `${ref}^{commit}`],
-    maxBuffer: 8 * 1024,
-    timeout: 30_000,
-  });
-  return stdout.trim();
-}
-
-/** `git merge-base <a> <b>` (argv form). THROWS on a git failure; an empty
- * answer means the two histories share no ancestor. */
-async function mergeBaseOf(
-  cwd: string,
-  a: string,
-  b: string,
-  execFn: VerifyExecFn,
-): Promise<string> {
-  const { stdout } = await execFn("git", {
-    cwd,
-    argv: ["-C", cwd, "merge-base", a, b],
-    maxBuffer: 8 * 1024,
-    timeout: 30_000,
-  });
-  return stdout.trim();
 }
 
 /**
@@ -304,10 +283,9 @@ export async function decideToolPathRow(opts: {
   currentTreePatchId: string;
   /** The row's write-time HEAD SHA ("" when unresolvable). */
   currentHeadSha: string;
-  /** #1360 — set ONLY when the caller's `head` names a ref that does not
-   * resolve to the checkout's tip: the review is of some other commit, and the
-   * head check must refuse it `head-not-current` rather than forgiving it as "the
-   * HEAD simply moved". Absent means the caller named the tip (`HEAD`, the
+  /** #1360 — set when the caller's `head` names a ref other than the checkout's
+   * tip. The head check refuses it `head-not-current` unless branchHeadSha proves
+   * content equivalence; it is not forgiven as "the HEAD simply moved". Absent means the caller named the tip (`HEAD`, the
    * mainline, or nothing), so a mismatch there is a moved HEAD. The WRITER
    * decides this by resolving the named ref and comparing — not by string
    * matching the name, which is what made a `trunk`/`develop` repo read a
@@ -315,6 +293,9 @@ export async function decideToolPathRow(opts: {
   namedHeadSha?: string;
   /** The ref the caller named, for the refusal's wording. */
   namedHeadRef?: string;
+  /** Set when the named ref is the resolved branch itself. Only this branch-tip
+   * shape may use content equivalence; an explicit older commit may not. */
+  branchHeadSha?: string;
   /** OPTIONAL only because a direct caller (or a test) may leave it out; every
    * production writer resolves it once via `identityBase` and threads it in,
    * because it is the SAME pair the patch id was taken against. Absent, this
@@ -353,16 +334,31 @@ export async function decideToolPathRow(opts: {
   if (!binding.headAtCapture) {
     return refuse("range-unverifiable", "the reviewed head was never resolved");
   }
-  // A caller that named a ref resolving somewhere other than the checkout's tip
-  // reviewed a different commit; that is a refusal its own argument caused, and
-  // it is refused whatever the capture says, because a capture taken against that
-  // older commit would otherwise match itself and pass on an identity covering
-  // nothing the merge is about to ship.
+  // A branch-named tip can differ from the detached checkout only when its
+  // tree and merge-base patch id prove the content equivalent. Any other
+  // mismatch is refused; a differing patch id is left for the guard's stale
+  // identity check.
+  let branchHead: "equivalent" | "patch-changed" | undefined;
   if (opts.namedHeadSha !== undefined && binding.headAtCapture !== opts.namedHeadSha) {
-    return refuse(
-      "head-not-current",
-      `reviewed ${binding.headAtCapture}, ${opts.namedHeadRef ?? "the named head"} is ${opts.namedHeadSha}`,
-    );
+    const comparison =
+      opts.branchHeadSha === opts.namedHeadSha && adversarialPatchHeadEnabled()
+        ? await comparePatchHead({
+            cwd: opts.workCwd,
+            reviewedTreePatchId: binding.reviewedTreePatchId,
+            namedHead: opts.namedHeadSha,
+            mainline,
+            execFn,
+          })
+        : undefined;
+    if (comparison?.kind !== "equivalent" && comparison?.kind !== "patch-changed") {
+      return refuse(
+        "head-not-current",
+        `reviewed ${binding.headAtCapture}, ${opts.namedHeadRef ?? "the named head"} is ${opts.namedHeadSha}`,
+      );
+    }
+    // A patch-changed row stays a review of the detached head; its old patch id
+    // makes the guard's existing stale-identity check refuse the named tip.
+    branchHead = comparison.kind;
   }
   if (binding.headAtCapture !== opts.currentHeadSha) {
     return refuse(
@@ -396,10 +392,12 @@ export async function decideToolPathRow(opts: {
     // own remote ref (unpushed, or pushed between the round and the write) is a
     // review OF the tip, not a stale capture. So the spelling is accepted on the
     // rule that produced it (`namedHeadIsTip`), not on a second git read; a ref
-    // that is not a tip-spelling is still re-resolved and still refused.
+    // that is not a tip-spelling is still re-resolved, unless the branch-head rule accepted it.
+    const branchHeadResolved = branchHead !== undefined && capturedRefSha === opts.namedHeadSha;
     if (
       !namedHeadIsTip(binding.reviewedHeadRef, mainline) &&
-      capturedRefSha !== opts.currentHeadSha
+      capturedRefSha !== opts.currentHeadSha &&
+      !branchHeadResolved
     ) {
       return refuse(
         "head-not-current",
@@ -421,9 +419,13 @@ export async function decideToolPathRow(opts: {
   // decision is what the module confirmed. Echoing `binding.reviewedHead` (or
   // `.reviewedBase`) would let a capture that named a different commit — stale,
   // truncated, or simply another round's — land on the row as though the range
-  // check had vouched for it. The head that survived the comparison above is
-  // `currentHeadSha`; the base that survived is the merge-base `range` computed.
-  return { ok: true, reviewedBase: range.reviewedBase, reviewedHead: opts.currentHeadSha };
+  // check had vouched for it. An equivalent branch head binds the named tip;
+  // otherwise the head is `currentHeadSha`. The base is `range.reviewedBase`.
+  return {
+    ok: true,
+    reviewedBase: range.reviewedBase,
+    reviewedHead: branchHead === "equivalent" ? opts.namedHeadSha : opts.currentHeadSha,
+  };
 }
 
 /** The #1360 identifiability fields a tool-path row stores. Empty for a row

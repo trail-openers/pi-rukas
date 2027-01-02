@@ -203,6 +203,11 @@ export function writeAdversarialLedgerEntry(
             ...(namedHeadIsTip(headRef, mainline.ok ? mainline : undefined) || namedRefResolvesToTip
               ? {}
               : { namedHeadSha: headSha, namedHeadRef: headRef }),
+            // Only a branch-named head may be rebound by content equivalence.
+            // An explicit older commit keeps the strict head-not-current rule.
+            ...(headSha && (headRef === branch || headRef.endsWith(`/${branch}`))
+              ? { branchHeadSha: headSha }
+              : {}),
             ...(mainline.ok ? { mainline } : {}),
             execFn,
           })

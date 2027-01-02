@@ -141,6 +141,14 @@ export const branchAt = (repo: string, name: string, sha: string): void => {
 	sh(repo, "branch", name, sha);
 };
 
+/** Add a detached worktree at `sha`, sharing the clone's ledger and refs. */
+export function detachedWorktree(repo: Repo | string, sha: string): string {
+	const dir = typeof repo === "string" ? repo : repo.dir;
+	const worktree = path.join(path.dirname(dir), "detached-worktree");
+	sh(dir, "worktree", "add", "-q", "--detach", worktree, sha);
+	return worktree;
+}
+
 /** Commit a tracked-file change on the branch — the "HEAD moved after the
  * review" shape. */
 export function commitOnBranch(
