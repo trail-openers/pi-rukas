@@ -20,7 +20,7 @@ import type { PiJsonEvent } from "./pi-event-shapes.ts";
 import type { RunningState } from "./progress.ts";
 import { adversarialChildBoundMs, isReviewerRole } from "./review-bounds.ts";
 import { type OnSlowCallback, feedSlowProgress, watchSlowDispatch } from "./slow-notice.ts";
-import { tighterBound } from "./spawn-child-bound.ts";
+import { expiredChildBoundResult, tighterBound } from "./spawn-child-bound.ts";
 import { unregisterKeyedChild } from "./spawn-kill.ts";
 import type { DispatchResult } from "./types.ts";
 
@@ -154,19 +154,13 @@ export function makeRunPhase(opts: RunPhaseOpts): RunPhase {
       const reviewer = isReviewerRole(role);
       const budgetChildBoundMs = reviewer ? opts.childBoundMs : undefined;
       const budgetChildBoundGraceMs = reviewer ? opts.childBoundGraceMs : undefined;
-      if (reviewer && budgetAlreadyFired) {
+      // A live bound that has reached zero is an expired deadline, not an unbounded spawn.
+      const boundExpired = budgetChildBoundMs !== undefined && budgetChildBoundMs <= 0;
+      if (reviewer && (budgetAlreadyFired || boundExpired)) {
         // The shape `spawn.ts` leaves on a child the caller's clock ended: no
         // output, no exit (nothing ran), and the cause the step's budget reader
         // consults. `ok` is false by `failedByKill`'s own rule.
-        return {
-          role,
-          ok: false,
-          text: "",
-          toolUses: [],
-          ms: 0,
-          exitCode: null,
-          killCause: "child-bound",
-        };
+        return expiredChildBoundResult(role);
       }
       return await spawnWithDirectProgress(
         { observer: opts.progress, identity: { role, tag, runId } },

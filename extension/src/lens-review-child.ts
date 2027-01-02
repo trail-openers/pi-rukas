@@ -33,7 +33,7 @@ import type { PiJsonEvent } from "./pi-event-shapes.ts";
 import { reporterPathFromArgs, statReporterPath } from "./reporter-preflight.ts";
 import type { SlowWatchInput } from "./slow-notice.ts";
 import { feedSlowProgress, watchSlowDispatch } from "./slow-notice.ts";
-import { lensChildBoundMs } from "./spawn-child-bound.ts";
+import { expiredChildBoundResult, lensChildBoundMs } from "./spawn-child-bound.ts";
 import { unregisterKeyedChild } from "./spawn-kill.ts";
 import { trace } from "./trace.ts";
 import type { DispatchResult } from "./types.ts";
@@ -260,6 +260,12 @@ export async function runLensChild(opts: {
       }
       // A queued or retried attempt gets the deadline left at its own start.
       boundMs = runOpts.childBoundMs ?? lensChildBoundMs();
+      // A zero remaining bound is an expired deadline, not an unbounded spawn.
+      if (boundMs !== undefined && boundMs <= 0) {
+        result = expiredChildBoundResult(slowRole);
+        lastError = `attempt ${attempts}/${MAX_LENS_ATTEMPTS}: deadline bound expired`;
+        break;
+      }
       try {
         result = await spawnWithDirectProgress(
           { observer: runOpts.progress, identity: { role: slowRole, tag, runId } },
