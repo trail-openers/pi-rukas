@@ -24,6 +24,7 @@
  * grade as complete is exactly the false green the page size exists to prevent.
  */
 import { mapGlPipelineJobs } from "./forge-mapping-ci.ts";
+import { listReplyJson } from "./forge-mapping.ts";
 import type { NormalizedCICheck } from "./forge-types.ts";
 
 /** Run one forge command and map its stdout. The adapter's own `run`. */
@@ -56,7 +57,7 @@ const jobsPage = async (
   page: number,
 ): Promise<NormalizedCICheck[]> =>
   run(pipelineJobsCmd(pipelineId, page), (stdout) => {
-    const parsed = JSON.parse(stdout || "[]");
+    const parsed = listReplyJson(stdout);
     if (!Array.isArray(parsed)) throw new Error("forge: jobs not an array");
     return mapGlPipelineJobs(parsed);
   });

@@ -44,9 +44,14 @@ function jobState(row: Record<string, unknown>): string {
  * from "CI is green". That is how a red run reads as nothing to read.
  */
 export function failedCiJobs(forge: ForgeType, stdout: string): Record<string, unknown>[] {
+  if (stdout.trim() === "") {
+    throw new Error(
+      "forge ci log: the job list reply is empty — cannot tell a green run from a red one",
+    );
+  }
   let parsed: unknown;
   try {
-    parsed = JSON.parse(stdout || "[]");
+    parsed = JSON.parse(stdout);
   } catch {
     throw new Error(
       "forge ci log: the job list is not readable JSON — cannot tell a green run from a red one",

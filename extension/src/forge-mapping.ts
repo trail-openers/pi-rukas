@@ -452,11 +452,20 @@ export function asRecord(stdout: string): Record<string, unknown> {
   return JSON.parse(stdout) as Record<string, unknown>;
 }
 
-/** Parse stdout as a JSON array. Throws on an empty reply or non-array JSON. */
-export function asArray(stdout: string): unknown[] {
+/**
+ * The parsed JSON of a list reply. An empty reply is refused: `gh` and `glab`
+ * print `[]` for an empty list, so a reply of nothing at all is no answer, and
+ * reading it as zero rows lets a list nobody read pass as an empty one (#3514).
+ */
+export function listReplyJson(stdout: string): unknown {
   if (stdout.trim() === "")
     throw new Error("forge: empty reply from list command; expected a JSON array");
-  const parsed = JSON.parse(stdout);
+  return JSON.parse(stdout);
+}
+
+/** Parse stdout as a JSON array. Throws on an empty reply or non-array JSON. */
+export function asArray(stdout: string): unknown[] {
+  const parsed = listReplyJson(stdout);
   if (!Array.isArray(parsed)) throw new Error(`forge: expected a JSON array, got ${typeof parsed}`);
   return parsed;
 }

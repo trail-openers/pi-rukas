@@ -381,6 +381,8 @@ async function main() {
       "glab api /projects/:id/pipelines/5001 --output json": {
         stdout: JSON.stringify({ id: 5001, sha: head, status: "success" }),
       },
+      // A pipeline with no jobs answers `[]`; an empty reply is no answer (#3514).
+      "/projects/:id/pipelines/5001/jobs?per_page=100&page=1": { stdout: "[]" },
     });
     const forge = createForge(det, { execFn: fn });
     await check("glPipelineJobs reports the commit the pipeline built", async () => {
@@ -404,6 +406,8 @@ async function main() {
       "glab api /projects/:id/pipelines/5002 --output json": {
         stdout: JSON.stringify({ id: 5002, status: "running" }),
       },
+      // A pipeline with no jobs answers `[]`; an empty reply is no answer (#3514).
+      "/projects/:id/pipelines/5002/jobs?per_page=100&page=1": { stdout: "[]" },
     });
     const forge = createForge(det, { execFn: fn });
     await check("glPipelineJobs says nothing when the pipeline names no commit", async () => {

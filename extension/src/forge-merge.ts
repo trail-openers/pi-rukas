@@ -45,7 +45,7 @@
  */
 
 import { prChecksCmd, prViewCmd } from "./forge-commands.ts";
-import { ForgeFieldError, mapGhChecks, mapGhPr } from "./forge-mapping.ts";
+import { ForgeFieldError, listReplyJson, mapGhChecks, mapGhPr } from "./forge-mapping.ts";
 import type { MergeReadiness, MergeReadinessResult, NormalizedCICheck } from "./forge-types.ts";
 import { ghJsonUnsupportedReason } from "./gh-json-unsupported.ts";
 
@@ -372,7 +372,7 @@ async function safeGhChecks(
   const opts = { cwd: repoRoot, maxBuffer, timeout: READINESS_TIMEOUT_MS };
   try {
     const { stdout } = await execFn(cmd, opts);
-    const parsed: unknown = JSON.parse(stdout || "[]");
+    const parsed: unknown = listReplyJson(stdout);
     if (!Array.isArray(parsed)) return { ok: false, reason: "checks rows not an array" };
     return { ok: true, checks: mapGhChecks(parsed) };
   } catch (err) {
