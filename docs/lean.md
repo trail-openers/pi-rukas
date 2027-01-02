@@ -405,7 +405,15 @@ or `ready` refuses the run.
   file uses the whole suite instead. If the narrowed base run still fails a head failure, the whole suite runs
   again to judge it. A name that fits no tracked file makes the gate `unknown`;
   when the deduped head failure list reaches the names cap, the base leg is skipped. The gate records head, base
-  and edited-file seconds separately as `rosterHead`, `rosterBase` and `rosterEdited`. Two recipes for runners that are not pytest:
+  and edited-file seconds separately as `rosterHead`, `rosterBase` and `rosterEdited`. When an identical red
+  `verify.full` has a clean, proven-equivalent whole-suite roster head and base run, the direct gate reuses
+  those two suites instead of paying for another head, flake re-run and base probe. The head and base streams
+  must also satisfy the existing baseline excuse. `directVerify.runReasons` names each reused or skipped run;
+  a different command or tree, an edited or unconfirmed roster, a dirty
+  head or base, no passing head witness, or a hook-provisioned base keeps the full schedule.
+  `PI_ENSEMBLE_LEAN_VERIFY_ROSTER_REUSE=0` restores that schedule. The reuse is per gate pass: it does not
+  share a base result across passes or run a probe concurrently, because this path has no proven cache
+  lifetime or resource admission for those. Two recipes for runners that are not pytest:
   - **A shell runner** — `"roster": "sh scripts/roster.sh {report}"`, run with
     the tree as its cwd. Names must be the same at head and in the base checkout,
     so they are tree-relative:

@@ -3,6 +3,21 @@ import path from "node:path";
 import { idleCallerSuite } from "../lean-caller-verify.ts";
 import { resetGateTree } from "../lean-direct-tree.ts";
 import { runHookProvisioning } from "../lean-project-provision.ts";
+import {
+  type RosterLegSink,
+  clip,
+  newlyFailingReason,
+  none,
+  recordNames,
+  secondsOf,
+  uniqueNames,
+} from "../lean-roster-names.ts";
+import { leanVerifyRosterReuseEnabled } from "../lean-verify-roster-reuse-switch.ts";
+import {
+  type RosterRunEvidence,
+  makeRosterRunEvidence,
+  observeRosterBase,
+} from "../lean-verify-roster-reuse.ts";
 import { verifyHostEnv } from "../work-driver-verify-cmd.ts";
 import { WORKTREE_SETUP_HOOK, linkShareableDeps } from "../worktree-provision.ts";
 import { testLocationOf } from "./config-test-location.ts";
@@ -11,7 +26,6 @@ import { NO_HOOKS } from "./specify-reset.ts";
 import type { ProjectRosterRecord } from "./state-outcome-maps.ts";
 import {
   PREEXISTING_NAMES_CAP,
-  PREEXISTING_NAME_MAX_CHARS,
   ROSTER_FILES_CAP,
   ROSTER_NAMES_CAP,
   projectRosterProblem,
@@ -29,6 +43,8 @@ import { baseFilesFor } from "./verify-roster-ids.ts";
 import { fullTierSatisfiedBy } from "./verify-suite-command.ts";
 import type { VerifyExec, VerifyRosterConfig } from "./verify-types.ts";
 
+export type { RosterLegSeconds, RosterLegSink } from "../lean-roster-names.ts";
+
 /** The three answers to "what did the project's suite do?". `none` is never read as a colour. */
 export type ProjectRosterOutcome =
   | {
@@ -36,6 +52,8 @@ export type ProjectRosterOutcome =
       record: ProjectRosterRecord;
       /** Tests that failed in the first head run and passed when the same head was run again. */
       unstable?: string;
+      /** Raw runs available for an identical red tier; never part of the durable roster record. */
+      evidence?: RosterRunEvidence;
     }
   | {
       status: "red";
@@ -45,11 +63,6 @@ export type ProjectRosterOutcome =
       absent?: readonly string[];
     }
   | { status: "none"; reason: string };
-
-/** Why a roster could not be built — prose for the hand-back, never a verdict. */
-function none(reason: string): ProjectRosterOutcome {
-  return { status: "none", reason };
-}
 
 /**
  * The project suite at the base commit, in a throwaway checkout.
@@ -68,6 +81,11 @@ async function runProjectSuiteAtBase(opts: {
   timeoutMs: number;
   command: { bin: string; args: string[]; report: string };
   headTree: string;
+  /** Observe whether this base was provisioned by the project hook. */
+  onProvision?: (viaHook: boolean) => void;
+  /** Capture the commit and cleanliness needed to reuse this whole-suite result. */
+  captureEvidence?: boolean;
+  onEvidence?: (evidence: { commit: string; clean: boolean }) => void;
   /** The test files to run (`verify-roster-ids.ts`); absent is the whole suite. */
   files?: readonly string[];
 }): Promise<SuiteRun> {
@@ -120,6 +138,7 @@ async function runProjectSuiteAtBase(opts: {
     // link has no expected locations, no problem, and is not this refusal.
     const hook = path.join(repoRoot, WORKTREE_SETUP_HOOK);
     const viaHook = leanRosterBaseSetupEnabled() && existsSync(hook);
+    opts.onProvision?.(viaHook);
     const provisioned = await (viaHook
       ? runHookProvisioning(exec, repoRoot, abs, hook)
       : linkShareableDeps(exec, repoRoot, abs)
@@ -146,29 +165,20 @@ async function runProjectSuiteAtBase(opts: {
           problem ?? `never arrived: ${clip(undelivered)}`
         }), so its suite could not have run and no head failure may be excused against it`,
       };
-    return await runProjectSuite(exec, { cwd: abs, ...run, timeoutMs, reportCwd: abs });
+    const result = await runProjectSuite(exec, {
+      cwd: abs,
+      ...run,
+      timeoutMs,
+      reportCwd: abs,
+      ...(opts.captureEvidence === true ? { captureStream: true } : {}),
+    });
+    if (opts.captureEvidence === true)
+      opts.onEvidence?.(await observeRosterBase(exec, abs, baseSha));
+    return result;
   } finally {
     await remove();
   }
 }
-
-/**
- * Seconds one roster leg took, to two decimals — the figure the gate records per leg. The clock is
- * the gate's, threaded from `directVerifyOutcome` (`ctx.now`), so a driven case's frozen clock
- * decides what a leg cost; the figure then says that a leg RAN under that clock, and a leg under a
- * running clock still says what it cost.
- */
-function secondsOf(now: () => number, at: number): number {
-  return Math.max(0, Math.round((now() - at) / 10) / 100);
-}
-
-/** What one roster leg cost, as the roster says it to the gate: the head run, the base run, and the
- *  edited files' base re-runs. A leg that never ran says nothing — silence is the absence of a figure,
- *  never a zero a reader could mistake for a run that took no time. */
-export type RosterLegSeconds = { head?: number; base?: number; edited?: number };
-
-/** The roster reports its own legs, because only it knows where its runs begin and end. */
-export type RosterLegSink = (seconds: RosterLegSeconds) => void;
 
 export async function buildProjectRoster(opts: {
   exec: VerifyExec;
@@ -223,6 +233,7 @@ export async function buildProjectRoster(opts: {
       timeoutMs: ms,
       // Read from the WORKTREE: the probe tree is removed before the caller reads anything.
       reportCwd: wt,
+      captureStream: opts.rerun === undefined,
     });
   const head = opts.rerun?.head ?? (await runHead());
   const headMs = clock() - headAt;
@@ -267,8 +278,17 @@ export async function buildProjectRoster(opts: {
       timeoutMs: ms,
       command: rendered,
       headTree: wt,
+      onProvision: (viaHook) => {
+        baseProvisionedByHook = viaHook;
+      },
+      captureEvidence: files?.files === undefined && leanVerifyRosterReuseEnabled(),
+      onEvidence: (evidence) => {
+        baseEvidence = evidence;
+      },
       ...files,
     });
+  let baseProvisionedByHook: boolean | undefined;
+  let baseEvidence: { commit: string; clean: boolean } | undefined;
   let base: SuiteRun = !runBase ? { ran: true, passed: [], failed: [] } : await runAtBase(ask);
   // A narrowed base run can lose state another file sets up, so a head failure it shows failing there is
   // not excused by it: the whole base suite answers before the failure is charged to the base.
@@ -436,40 +456,21 @@ export async function buildProjectRoster(opts: {
     return none("the roster this run built is not a record the step log would accept");
   if (capReason !== undefined) return redWith(capReason, absent, roster);
   const unstable = opts.rerun?.unstable;
-  return { status: "roster", record: roster, ...(unstable === undefined ? {} : { unstable }) };
-}
-
-/**
- * Why a roster red: the tests that were green at the base and fail now, named.
- *
- * One sentence for one verdict, written once: the roster's own comparison and the tier arm that ranks
- * with it must be able to say the same thing about the same names, and two copies of the wording are two
- * chances to say it differently.
- */
-function newlyFailingReason(names: readonly string[], baseSha: string): string {
-  return `project tests that passed at the base commit now fail: ${clip(names)} — these were green at ${baseSha.slice(0, 12)}, so this run broke them`;
-}
-
-/** Order-preserving dedupe of non-blank whole names; stream order is what an operator re-running the suite sees. */
-function uniqueNames(names: readonly string[]): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const name of names) {
-    if (name.trim() === "" || seen.has(name)) continue;
-    seen.add(name);
-    out.push(name);
-  }
-  return out;
-}
-
-/** The names as the record holds them: cut to its bound, after every comparison has read them whole. */
-function recordNames(names: readonly string[]): string[] {
-  return uniqueNames(names.map((name) => name.slice(0, PREEXISTING_NAME_MAX_CHARS)));
-}
-
-/** A short list for a reason line; the record carries the full capped sets. */
-function clip(names: readonly string[]): string {
-  const shown = names.slice(0, 10);
-  const rest = names.length - shown.length;
-  return `${shown.join(", ")}${rest > 0 ? ` (+${String(rest)} more)` : ""}`;
+  const evidence = makeRosterRunEvidence({
+    ...opts,
+    rendered,
+    head,
+    base,
+    baseProvisionedByHook,
+    baseEvidence,
+    wholeBase,
+    runBase,
+    edited: edited.length,
+  });
+  return {
+    status: "roster",
+    record: roster,
+    ...(evidence === undefined ? {} : { evidence }),
+    ...(unstable === undefined ? {} : { unstable }),
+  };
 }

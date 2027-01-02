@@ -59,6 +59,10 @@ const porcelain = () => git("status", "--porcelain", "--untracked-files=all");
     porcelain() === "",
     `the tree is clean after the roster run (${JSON.stringify(porcelain())})`,
   );
+  assert(
+    JSON.stringify(r) === JSON.stringify({ ran: true, passed: ["passes"], failed: [], exitCode: 0 }),
+    "the default roster result is byte-for-byte the pre-reuse shape",
+  );
 }
 
 {

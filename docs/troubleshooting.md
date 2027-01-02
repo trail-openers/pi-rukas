@@ -32,6 +32,12 @@ The timing fixtures cite the measured history from 89 barrier groups and 320 inv
 
 ## Lean runs
 
+### Symptom: a red verify still shows repeated whole-suite runs
+
+**Cause:** the direct gate normally runs the full tier at head, repeats it for the flake check, and probes it at base even when the project roster already ran that same whole-tree command at both commits.
+
+**Fix:** read `outcome.directVerify.runReasons` in the step record. `verify.full head reused roster@head`, `verify.full flake re-run skipped`, and `verify.full base reused roster@base` are the stable reasons for the two-suite schedule. The head and base streams must satisfy the existing baseline excuse. A different command, tree, edited or unconfirmed roster, dirty head or base, missing passing head witness, a head-only failure line, or hook-provisioned base means the suite ran again instead; `PI_ENSEMBLE_LEAN_VERIFY_ROSTER_REUSE=0` disables reuse and restores the old schedule.
+
 ### Symptom: a lean run refuses its state file with `this lean run was recorded by the retired frozen-test route`
 
 **Cause:** the run's `.pi/lean-state/<issue>.json` was written by the frozen-test route, which lean no longer runs. It holds steps (`specify`, `challenge`, `build` or `repair`) that the current table cannot drive, so lean refuses the file rather than guessing how those steps were judged.

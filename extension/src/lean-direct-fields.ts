@@ -124,6 +124,8 @@ export function directVerifyProblem(value: unknown): string | undefined {
     return "outcome directVerify.fullSatisfiedBy must be identical or covering";
   if (v.legSeconds !== undefined && !isSeconds(v.legSeconds))
     return "outcome directVerify.legSeconds must map leg names to non-negative seconds";
+  if (v.runReasons !== undefined && !isRunReasons(v.runReasons))
+    return "outcome directVerify.runReasons must hold at most 8 bounded reason strings";
   // The newly-failing list is the fix round's brief, so it is judged like the roster names it came from:
   // every name is bounded text carrying no control character, and the list is capped.
   if (v.newlyFailing !== undefined) {
@@ -172,6 +174,22 @@ export function directVerifyProblem(value: unknown): string | undefined {
 
 function isSatisfiedBy(value: unknown): value is "identical" | "covering" {
   return value === "identical" || value === "covering";
+}
+
+/** Stable, bounded names for runs reused or skipped by the direct gate. */
+function isRunReasons(value: unknown): value is string[] {
+  return (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.length <= 8 &&
+    value.every(
+      (reason) =>
+        typeof reason === "string" &&
+        reason.trim().length > 0 &&
+        reason.length <= 300 &&
+        !/\p{Cc}/u.test(reason),
+    )
+  );
 }
 
 /** A map of leg name to the seconds it took. */
@@ -321,6 +339,7 @@ export function buildDirectVerify(value: unknown): DirectVerifyRecord {
     ...(typeof v.verifiedHead === "string" ? { verifiedHead: v.verifiedHead } : {}),
     reason: v.reason as string,
     ...(isSeconds(v.legSeconds) ? { legSeconds: { ...v.legSeconds } } : {}),
+    ...(isRunReasons(v.runReasons) ? { runReasons: [...v.runReasons] } : {}),
     // The gate hands over the roster's own newly-failing set; the record keeps the capped names and
     // whether the cap cut them. An absent or empty list is dropped — the absence is what tells the step
     // there was no own-change red to buy a round for, and an empty list would read as one.
@@ -368,6 +387,8 @@ export interface DirectVerifyMeasures {
   /** The roster ran no base suite: its head run failed nothing, or its head failures reach the names
    *  cap. The leg reason distinguishes the two; absent without a roster. */
   baseSkipped?: boolean;
+  /** Stable names for suite runs reused or skipped instead of executing again. */
+  runReasons?: string[];
   /** The gate's clock cut or refused a leg. */
   wallCut?: true;
 }

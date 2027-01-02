@@ -38,6 +38,7 @@ import { directReason } from "./lean-direct-reason.ts";
 import { legLedger, resetGateTree } from "./lean-direct-tree.ts";
 import { ROSTER_NO_PASS, passedNothing } from "./lean-roster-no-pass.ts";
 import { UNPREPARED_GATE, detectedNote } from "./lean-unprepared.ts";
+import { type RosterRunEvidence, reusableRosterTier } from "./lean-verify-roster-reuse.ts";
 import { assertSafeRef } from "./lean/../worktree-loss.ts";
 import { porcelain } from "./lean/build-git.ts";
 import { detectSuite } from "./lean/config-detect.ts";
@@ -213,6 +214,7 @@ export async function directVerifyOutcome(
     const result: DirectVerify = {
       ...verdict,
       legSeconds: ledger.legSeconds,
+      ...(runReasons.length === 0 ? {} : { runReasons }),
       ...(roster === undefined
         ? {}
         : {
@@ -245,6 +247,8 @@ export async function directVerifyOutcome(
   // refusal, and its `red` is a judgement about the work: both are recorded here, neither throws,
   // and neither can cost the head.
   let roster: ProjectRosterRecord | undefined;
+  let rosterEvidence: RosterRunEvidence | undefined;
+  const runReasons: string[] = [];
   // The roster's own answer to "which failures are this run's", captured on every arm that computes it
   // — a roster red included — because the round's brief is judged on the roster, not on this leg's colour.
   let own: string[] | undefined;
@@ -273,6 +277,7 @@ export async function directVerifyOutcome(
     }));
     if (built.status === "roster") {
       roster = built.record;
+      rosterEvidence = built.evidence;
       if (built.unstable !== undefined)
         unstable = `failed once and passed when the same head was run again: ${built.unstable}; `;
       own = rosterNewlyFailing(roster);
@@ -305,6 +310,27 @@ export async function directVerifyOutcome(
     // roster covers the whole tree and `full` may name one directory of it, so the two can differ.
     if (name === "full" && roster?.fullSatisfied === true) {
       fullSatisfiedBy = isRosterCommand(cmd, config.verify, wt) ? "identical" : "covering";
+      continue;
+    }
+    // An equivalent red-base roster pair settles this leg without another head, flake or base run.
+    if (
+      name === "full" &&
+      left() > 0 &&
+      (await reusableRosterTier({
+        exec: deps.exec,
+        repoRoot,
+        wt,
+        baseSha: ctx.run.baseSha,
+        issue,
+        head,
+        cmd,
+        config: config.verify,
+        evidence: rosterEvidence,
+        left,
+        reasons: runReasons,
+      }))
+    ) {
+      legs.push({ name, kind: "pass" });
       continue;
     }
     // A red roster already is this command's red, and its words are what the fix round is briefed with:

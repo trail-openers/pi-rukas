@@ -120,6 +120,9 @@ export async function gate(
     fixTurn?: ChildTurn;
     /** The ticket reviewers, and the turns their fix and the round after it take. */
     ticketReview?: DirectStepDeps["review"];
+    /** A driven clock for cost-shaped rows; `onSuite` advances it for each non-fast suite leg. */
+    now?: () => number;
+    onSuite?: (leg: Leg, cwd: string) => void;
     moreTurns?: ChildTurn[];
     /** The attempt child's turn, when the row's point is what the FIRST child left — an edit of a
      *  tracked file, or a child cut at its bound with its bytes still uncommitted. Absent is the
@@ -187,6 +190,7 @@ export async function gate(
     const cwd = String(o.cwd);
     const kind = argv !== undefined ? "roster" : cmd === "lint" ? "fast" : "full";
     const leg = `${kind}@${cwd.endsWith("-base") ? "base" : "head"}` as Leg;
+    opts.onSuite?.(leg, cwd);
     // How many times this leg has already been asked: the attempt's gate is the first pass at every
     // leg, and everything from the second is the re-gate the fix round bought. Counted BEFORE the leg
     // is recorded, or the attempt's own first ask would read as a re-gate's.
@@ -328,6 +332,7 @@ export async function gate(
         // `t.py` is the file of the standing cases, `t::a` and `t::b`.
         baseFiles: { [FAILING_FILE]: "\n", "t.py": "\n", ...opts.baseFiles },
         directFirst: true,
+        now: opts.now,
         ...(opts.ticketReview === undefined ? {} : { ticketReview: opts.ticketReview }),
         ...(opts.buildAttempts === undefined ? {} : { buildAttempts: opts.buildAttempts }),
         telemetryGate: {

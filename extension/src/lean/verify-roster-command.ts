@@ -10,10 +10,17 @@ import path from "node:path";
 import { shq } from "../forge-commands.ts";
 import { namesPytest } from "../lean-caller-verify.ts";
 import { projectCommandEnv } from "../lean-project-env.ts";
+import {
+  JUNIT_REPORT_FILE,
+  ROSTER_REPORT_FILE,
+  escapeRegExp,
+  outputExcerpt,
+} from "../lean-roster-names.ts";
+import { leanVerifyRosterReuseEnabled } from "../lean-verify-roster-reuse-switch.ts";
 import { failureLines } from "../work-driver-verify-failures.ts";
 import type { VerifyExec, VerifyRosterConfig } from "./verify-types.ts";
 
-const JUNIT_REPORT_FILE = ".lean-roster-report.xml";
+export { ROSTER_REPORT_FILE };
 
 /** One roster run's output ceiling; past it the roster is unreadable, not empty. */
 const ROSTER_MAX_BUFFER = 16 * 1024 * 1024;
@@ -146,18 +153,6 @@ export function retargetRosterCommand(
   };
 }
 
-function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-/**
- * The report file a roster run writes, so a fixture can name it too.
- *
- * One literal, exported: the fixtures that write a report by hand and the gate that reads it must name
- * the same file, and a second copy of the string is a second thing that can disagree with the first.
- */
-export const ROSTER_REPORT_FILE = JUNIT_REPORT_FILE;
-
 /** Fill placeholders as literal text: how a value is escaped depends on the quotes the template put around it. */
 function fillShellTemplate(template: string, values: Record<string, string>): string {
   let open = "";
@@ -250,7 +245,7 @@ const NEUTRAL_CHILDREN = new Set(["skipped", "properties", "property", "system-o
 
 /** One roster run's verdicts: which tests ran and which failed. */
 export type SuiteRun =
-  | { ran: true; passed: string[]; failed: string[]; exitCode?: number }
+  | { ran: true; passed: string[]; failed: string[]; exitCode?: number; stream?: string }
   | { ran: false; reason: string };
 
 /**
@@ -271,6 +266,8 @@ export async function runProjectSuite(
     timeoutMs: number;
     /** Where the report is read FROM — a tree the caller controls, never the exec seam's cwd. */
     reportCwd: string;
+    /** Retain the combined stream only for a caller that proves it can reuse this run. */
+    captureStream?: boolean;
   },
 ): Promise<SuiteRun> {
   // Removed before the run, so an earlier run's report is never read as this one's, and after it,
@@ -350,15 +347,15 @@ async function runAndRead(
       ran: false,
       reason: `the roster run exited ${String(code)} while its report names only passing tests`,
     };
-  return { ran: true, passed: cases.passed, failed: cases.failed, exitCode: code };
-}
-
-/** The run's last words for a hand-back: stderr's tail (stdout's when stderr is empty), bounded. */
-function outputExcerpt(stderr: unknown, stdout: unknown): string {
-  const pick = [stderr, stdout].find((s): s is string => typeof s === "string" && s.trim() !== "");
-  if (pick === undefined) return ", no output";
-  const flat = pick.trim().replace(/\s+/g, " ");
-  return `: ${flat.length > 400 ? `…${flat.slice(-400)}` : flat}`;
+  const observed = {
+    ran: true as const,
+    passed: cases.passed,
+    failed: cases.failed,
+    exitCode: code,
+  };
+  return opts.captureStream === true && leanVerifyRosterReuseEnabled()
+    ? { ...observed, stream }
+    : observed;
 }
 
 /**

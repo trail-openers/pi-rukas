@@ -113,4 +113,7 @@ export const HEADLESS_INPUTS_LEAN: readonly HostInput[] = [
   // `leanStepDeadlineBoundEnabled` in lean-step-deadline-bound-switch.ts; the derivation
   // is lean-step-bound.ts and lean/step-budget.ts arms it.
   flag("LEAN_STEP_DEADLINE_BOUND", true),
+  // Whether an identical whole-suite roster head/base pair answers a red full tier without repeating
+  // its head, flake re-run and base probe. Only the literal `0` restores those executions.
+  flag("LEAN_VERIFY_ROSTER_REUSE", true),
 ];
