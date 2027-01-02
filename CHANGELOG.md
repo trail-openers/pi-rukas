@@ -8,6 +8,51 @@ After v0.1.0, version bumps are driven automatically by
 [release-please](https://github.com/googleapis/release-please) from
 [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [3.5.0](https://github.com/trail-openers/pi-rukas/compare/v3.4.0...v3.5.0) (2027-01-02)
+
+
+### Features
+
+* **review:** three readers weigh a proven serious finding ([#3505](https://github.com/trail-openers/pi-rukas/issues/3505)) ([8d7a234](https://github.com/trail-openers/pi-rukas/commit/8d7a23442dabf1332558eaeddb0b0bfa05d306f1))
+* **review:** two of three readers hold a change over a HIGH finding ([#3595](https://github.com/trail-openers/pi-rukas/issues/3595)) ([460fbd2](https://github.com/trail-openers/pi-rukas/commit/460fbd26b039f2370ca8d81081cb92207d174653))
+* **work:** a weakened test gets the gate's fix round ([#3585](https://github.com/trail-openers/pi-rukas/issues/3585)) ([6a434df](https://github.com/trail-openers/pi-rukas/commit/6a434dfd7b197f51093c6128fe53db7007dc072d))
+* **work:** Label a lean hand-back and give its comment the handoff headings ([911d083](https://github.com/trail-openers/pi-rukas/commit/911d0836430025d136aae656d44c54dd60dc6669))
+* **work:** Name degraded plan angles to the operator: a degradedAngles field on PlanResult rendered on the INVESTIGATION STATUS surface with cost figures, and one bounded re-ask of a degraded angle that fails closed when dispatch caps are off ([134db8b](https://github.com/trail-openers/pi-rukas/commit/134db8bf8f8d3bea1b985182ce0600932fd08a5f))
+* **work:** Name the shipped head and a refused landing in the lean result ([5ed1f1e](https://github.com/trail-openers/pi-rukas/commit/5ed1f1e90dc39916a58e716d0cba171bdf88a2b9))
+
+
+### Bug Fixes
+
+* **children:** a dotfiles repository in HOME does not stop dispatch ([#3578](https://github.com/trail-openers/pi-rukas/issues/3578)) ([fafd630](https://github.com/trail-openers/pi-rukas/commit/fafd63007156187e0ef5d8ed213b4fe6aafa1e1e))
+* **guard:** judge everyday searches instead of refusing them ([#3580](https://github.com/trail-openers/pi-rukas/issues/3580)) ([2d7e331](https://github.com/trail-openers/pi-rukas/commit/2d7e33154f89c35b2e984e4d4522630e51ee94f1))
+* **hygiene:** a command after the push moves the directory that the push scan reads ([bcbbcaa](https://github.com/trail-openers/pi-rukas/commit/bcbbcaa0dac6eef35a89ad7c5449857a22c1ad6f))
+* **hygiene:** pushd, and git -C beside --git-dir, move a body file the guard does not follow ([d7f8bc2](https://github.com/trail-openers/pi-rukas/commit/d7f8bc25a6a87802bae665eaf00840bbdf29d930))
+* **hygiene:** read a body file where its own command runs ([#3483](https://github.com/trail-openers/pi-rukas/issues/3483)) ([435bfa9](https://github.com/trail-openers/pi-rukas/commit/435bfa921695db32a726fdbb71b942ab4df9f016))
+* **lean:** a gh that refuses a line answers; do not wait on it ([#3498](https://github.com/trail-openers/pi-rukas/issues/3498)) ([3a17887](https://github.com/trail-openers/pi-rukas/commit/3a178876e25616244d572ed2ed344f4414428afc)), closes [#3497](https://github.com/trail-openers/pi-rukas/issues/3497)
+* **lean:** a PR that conflicts with a moved main ends as "no checks reported" ([8a0d18e](https://github.com/trail-openers/pi-rukas/commit/8a0d18e20503c023327308a251ad32070ad03315))
+* **lean:** let a red CI check buy a repair ([#3480](https://github.com/trail-openers/pi-rukas/issues/3480)) ([64b6d83](https://github.com/trail-openers/pi-rukas/commit/64b6d83ac6c66af51f906e6a7efec03d844d5594))
+* **lean:** no checks yet is not red while GitHub works out the merge ([#3591](https://github.com/trail-openers/pi-rukas/issues/3591)) ([ef757b0](https://github.com/trail-openers/pi-rukas/commit/ef757b0d5a1d8273d849f236230de8602817e65f))
+* **lean:** no repair that cannot finish before the run's deadline ([#3430](https://github.com/trail-openers/pi-rukas/issues/3430)) ([37bbc4a](https://github.com/trail-openers/pi-rukas/commit/37bbc4a590e9af1fb3478a7e3c4ffd90e81e78dd)), closes [#3425](https://github.com/trail-openers/pi-rukas/issues/3425)
+* **review:** rate a contrived spelling a guard misses MEDIUM ([#3496](https://github.com/trail-openers/pi-rukas/issues/3496)) ([ec1e220](https://github.com/trail-openers/pi-rukas/commit/ec1e220b4c6a9186e12c8254d5416a8ba9dc8cee))
+* **tests:** test-lens-review-head-sha writes a file into src/ that other tests trip over ([32e7432](https://github.com/trail-openers/pi-rukas/commit/32e74327b235e49e69ec82c95e25c019bfe408e5))
+* **work:** a GitLab restart names the target branch's current head ([#3582](https://github.com/trail-openers/pi-rukas/issues/3582)) ([f06227e](https://github.com/trail-openers/pi-rukas/commit/f06227e362efefbbe9598c16eef84f6c24c98b1c))
+* **work:** a lean direct step looks stalled while its developers work ([8e2a733](https://github.com/trail-openers/pi-rukas/commit/8e2a7335bf4196b71243006e02ff71d6e630d865))
+* **work:** a mutant restore must not wipe a child's other edits ([67f0b43](https://github.com/trail-openers/pi-rukas/commit/67f0b438c0ff5b21b59f6b1f68acbcb40d5c5deb))
+* **work:** After a /work handoff consolidates a detached workstream onto ([2af8e16](https://github.com/trail-openers/pi-rukas/commit/2af8e169495e35842ee2880e2c1846b25993606c))
+* **work:** Child guard refuses recursive search outside the job's worktree ([4daac52](https://github.com/trail-openers/pi-rukas/commit/4daac5251f7f34a001ef17de21e257de1ae236c1))
+* **work:** dispatch_lens_review resolves the forge and the diff badly outside the main checkout ([cc950c7](https://github.com/trail-openers/pi-rukas/commit/cc950c740a9ccaf73febff51a8a6b68acbeb1557))
+* **work:** Fix the public-hygiene push guard so that a publish it cannot resolve is refused with the failing git read named (which invocation, which source, which cwd, git's own stderr and exit), surfaced under PI_ENSEMBLE_DEBUG and as traceWarn when the ([dd4b213](https://github.com/trail-openers/pi-rukas/commit/dd4b213a7839c0651f50ecfbf5b3e867c32afaff))
+* **work:** lean's ci step never reads .pi/verify-cmd, so such a project cannot land ([d61fe6d](https://github.com/trail-openers/pi-rukas/commit/d61fe6d8e9b3d9a152b794484898eeaad5ee6d10))
+* **work:** Make the plan gap gate and the filed spec honest about degraded angles: per-angle delivery in the round-1 findings summary, degraded prose excluded from the References fallback and the Technical Context section ([884c1e7](https://github.com/trail-openers/pi-rukas/commit/884c1e7eb495497ba514064d9811fd8b58826174))
+* **work:** open the PR when its description is refused ([#3490](https://github.com/trail-openers/pi-rukas/issues/3490)) ([0b859a7](https://github.com/trail-openers/pi-rukas/commit/0b859a73e87e55c12ee49f5b4c30fab4e1798951))
+* **work:** pin a handed-back narrowed roster base run ([c1b5bf6](https://github.com/trail-openers/pi-rukas/commit/c1b5bf6e349c30e89aeec6aabfa62bd4d2907326))
+* **work:** The forge-config directory that createChildForgeConfigDir ([9b7cc5e](https://github.com/trail-openers/pi-rukas/commit/9b7cc5ec6d00a59a5ad1d353a92b7628afccff4e))
+
+
+### Documentation
+
+* **lean:** lean reads its verify tiers from work.json alone ([#3486](https://github.com/trail-openers/pi-rukas/issues/3486)) ([01d2912](https://github.com/trail-openers/pi-rukas/commit/01d2912f8331ee2a78f8029a132a709639e88d6c)), closes [#3485](https://github.com/trail-openers/pi-rukas/issues/3485)
+
 ## [3.4.0](https://github.com/trail-openers/pi-rukas/compare/v3.3.0...v3.4.0) (2027-01-01)
 
 
