@@ -108,6 +108,10 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
           issue: ctx.issue,
           baseSha: ctx.run.baseSha,
           deadlineMs: ctx.run.deadlineMs,
+          // The pre-check is part of the direct step's work: leave the same gate/review reserve
+          // that the children and the head gate are armed against, or a slow green probe can buy
+          // the finisher no room at all.
+          deadlineReserveMs: directGateReserveMs(ctx.run.deadlineMs, ctx.now()),
           now: ctx.now,
           notConfigured: isUnprepared(ctx.steps),
           exec: execWithSignal(

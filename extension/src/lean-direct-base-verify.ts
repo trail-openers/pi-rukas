@@ -36,6 +36,10 @@ export interface DirectBaseVerifyContext {
   loadConfig?: (repoRoot: string, baseSha: string) => Promise<{ verify: VerifyTiers }>;
   /** An injected bound for a test; production uses the configured fast-tier bound. */
   timeoutMs?: number;
+  /** Additional deadline room the caller must preserve for the rest of the direct step. When this
+   *  is supplied, a probe whose own bound cannot fit is unreadable rather than allowed to consume
+   *  that room; without it the existing clamp-to-deadline behaviour is unchanged. */
+  deadlineReserveMs?: number;
 }
 
 type Probe = Awaited<ReturnType<typeof probeTierAtBase>>;
@@ -179,7 +183,12 @@ export async function preDispatchBaseVerify(
   const fastBound = configuredBound;
   const remaining = (): number => {
     if (opts.deadlineMs === undefined) return fastBound;
-    return Math.max(0, Math.floor(opts.deadlineMs - opts.now() - handoffAllowanceMs()));
+    return Math.max(
+      0,
+      Math.floor(
+        opts.deadlineMs - opts.now() - handoffAllowanceMs() - (opts.deadlineReserveMs ?? 0),
+      ),
+    );
   };
   if (remaining() <= 0)
     return unreadable(
@@ -196,6 +205,11 @@ export async function preDispatchBaseVerify(
       return {
         status: "unknown",
         reason: "the cycle deadline has no room for the base fast tier",
+      };
+    if (opts.deadlineReserveMs !== undefined && fastBound > left)
+      return {
+        status: "unknown",
+        reason: `the fast-tier bound ${String(fastBound)}ms does not fit the ${String(left)}ms left after the direct-step reserve`,
       };
     const timeoutMs = Math.max(1, Math.min(fastBound, left));
     runs += 1;
