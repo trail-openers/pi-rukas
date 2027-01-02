@@ -28,4 +28,6 @@ export type LensChildRunOpts = ReviewerBoundGraceOpt & {
   /** #2261 — the delta arm's full-branch orientation block, which shares the
    * prompt's ONE budget with the diff. */
   fullContext?: string;
+  /** The resolved commit this review is about, for reviewer-tree isolation. */
+  reviewedHeadSha?: string;
 };

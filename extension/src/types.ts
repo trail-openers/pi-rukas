@@ -63,6 +63,12 @@ export interface DispatchSpec {
   failOpen?: boolean;
   /** The original reviewed checkout when reviewer isolation relocated the child. */
   reviewedCwd?: string;
+  /**
+   * Internal reviewed commit for reviewer isolation. Lens reviews can name a
+   * head independently of the caller's cwd, so the tree must use this SHA when
+   * it is present rather than resolving the cwd's HEAD again.
+   */
+  reviewedHeadSha?: string;
 }
 
 export interface DispatchUsage {

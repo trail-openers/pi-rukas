@@ -4,7 +4,7 @@
  *
  * The lens builder is pure and runs before reviewer isolation. The isolation
  * wrapper therefore owns the commit-specific note: it is added only after a
- * throwaway tree has been opened at the resolved HEAD. This test captures the
+ * throwaway tree has been opened at the reviewed head. This test captures the
  * spec at that boundary and reads HEAD in the tree while it still exists.
  */
 
@@ -57,12 +57,14 @@ try {
   git.run("commit", "-q", "-m", "reviewed head");
   const head = git.out("rev-parse", "HEAD");
   assert(base !== head, "the fixture has distinct base and reviewed-head commits");
+  git.run("checkout", "-q", base);
+  assert(git.out("rev-parse", "HEAD") === base, "the caller cwd is deliberately at the base");
 
   const prompt = lensPromptFor(LENS_ROSTER[0]!, "diff", "ctx", undefined, []);
   let seen: DispatchSpec | undefined;
   let treeHead = "";
   await runWithReviewerTree(
-    { role: "code-review-specialist", prompt, cwd: repo },
+    { role: "code-review-specialist", prompt, cwd: repo, reviewedHeadSha: head },
     async (spec) => {
       seen = spec;
       treeHead = makeGit(spec.cwd!, gitEnv).out("rev-parse", "HEAD");

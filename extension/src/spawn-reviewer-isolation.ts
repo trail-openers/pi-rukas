@@ -27,8 +27,8 @@ import type { DispatchResult, DispatchSpec } from "./types.ts";
 
 /**
  * Run `dispatch` with this spec's child pointed at a throwaway detached tree at
- * the reviewed cwd's HEAD, and remove the tree on every exit — a spawn throw, an
- * abort, a cap kill.
+ * the reviewed head (the cwd's HEAD when no explicit head was supplied), and
+ * remove the tree on every exit — a spawn throw, an abort, a cap kill.
  *
  * The spec reaches `dispatch` unchanged whenever relocation is not possible: not
  * a reviewer role, no caller-named cwd (the process cwd is not ours to
@@ -53,21 +53,24 @@ export async function runWithReviewerTree(
   // a hung filter driver) and "HEAD does not resolve" (an empty repo, a bad
   // ref) read the same through the collapsing resolver, but only the first is
   // an infrastructure fault an operator can act on.
-  const head = await resolveHeadShaOutcome(reviewedCwd, "HEAD", execp);
+  const cwdHead =
+    spec.reviewedHeadSha === undefined
+      ? await resolveHeadShaOutcome(reviewedCwd, "HEAD", execp)
+      : undefined;
+  const headSha = spec.reviewedHeadSha ?? cwdHead?.sha;
   // Every fail-open is `traceWarn`-ed, never the DEBUG-gated `trace`: a review
   // that silently read the live tree instead of an isolated one is exactly the
   // fact an operator needs without turning debugging on.
-  if (head.sha === undefined) {
+  if (headSha === undefined) {
     traceWarn(
       `reviewer-tree: ${spec.role} runs in the reviewed tree — ${
-        head.failed
+        cwdHead !== undefined && "failed" in cwdHead && cwdHead.failed
           ? `git could not be asked for HEAD at ${reviewedCwd}`
           : `HEAD does not resolve at ${reviewedCwd}`
       }`,
     );
     return dispatch({ ...spec, failOpen: true, reviewedCwd: originalReviewedCwd });
   }
-  const headSha = head.sha;
   const tree = await openReviewerTree(execp, reviewedCwd, headSha);
   if (tree.kind === "unisolated") {
     traceWarn(`reviewer-tree: ${spec.role} runs in the reviewed tree — ${tree.reason}`);
