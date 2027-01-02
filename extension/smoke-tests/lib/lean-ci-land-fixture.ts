@@ -179,6 +179,12 @@ export function ciLandLog(
     detached?: boolean;
     /** Write this untracked file into the tree, so the porcelain is not empty. */
     dirtyFile?: string;
+    /** A committed `.pi/verify-cmd`, used by the production fallback reader. */
+    verifyCmd?: string;
+    /** A different fallback at the base, to prove which commit the reader uses. */
+    baseVerifyCmd?: string;
+    /** A committed `.pi/work.json`, for a config beside the fallback file. */
+    workJson?: object;
     /** The run's frozen contract: the path, the bytes the run's HEAD holds, and the
      *  DIFFERENT bytes the run's `baseSha` holds there. Both are real commits and the
      *  step log records the head's sha256, so a baseline probe reads a base whose copy
@@ -193,6 +199,14 @@ export function ciLandLog(
   git(repoRoot, "init", "-q", "-b", "main");
   mkdirSync(path.join(repoRoot, "src"), { recursive: true });
   writeFileSync(path.join(repoRoot, "src/retry.ts"), "export const retry = () => 1;\n");
+  const baseVerifyCmd = opts.baseVerifyCmd ?? opts.verifyCmd;
+  if (baseVerifyCmd !== undefined || opts.workJson !== undefined) {
+    mkdirSync(path.join(repoRoot, ".pi"), { recursive: true });
+    if (baseVerifyCmd !== undefined)
+      writeFileSync(path.join(repoRoot, ".pi/verify-cmd"), baseVerifyCmd);
+    if (opts.workJson !== undefined)
+      writeFileSync(path.join(repoRoot, ".pi/work.json"), JSON.stringify(opts.workJson));
+  }
   // The base commit, holding whatever the case says the contract looked like BEFORE
   // this run. It is a real commit the repo holds, which a baseline probe must be able
   // to check out — a fabricated sha is `unusable`.
@@ -204,6 +218,11 @@ export function ciLandLog(
   git(repoRoot, "add", "-A");
   git(repoRoot, "commit", "-q", "-m", "chore: the base commit");
   const baseCommit = git(repoRoot, "rev-parse", "HEAD");
+  if (opts.verifyCmd !== undefined && opts.baseVerifyCmd !== undefined) {
+    writeFileSync(path.join(repoRoot, ".pi/verify-cmd"), opts.verifyCmd);
+    git(repoRoot, "add", ".pi/verify-cmd");
+    git(repoRoot, "commit", "-q", "-m", "test: change the committed fallback");
+  }
   // The run's own commit, which REWRITES the contract into its frozen shape: the base
   // holds other bytes at that path, which is the probe's `red`.
   if (opts.frozenFile !== undefined) {

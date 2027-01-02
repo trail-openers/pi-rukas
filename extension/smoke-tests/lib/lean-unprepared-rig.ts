@@ -136,6 +136,7 @@ export async function unpreparedRig(opts: {
     PI_ENSEMBLE_QUIET_STATUS: "1",
     PI_ENSEMBLE_HANDOFF_CHANNEL: undefined,
     PI_ENSEMBLE_LEAN_DIRECT_FIRST: undefined,
+    PI_ENSEMBLE_LEAN_DIRECT_LAND: undefined,
     PI_ENSEMBLE_LEAN_SPEC_INTAKE: undefined,
   };
   return {

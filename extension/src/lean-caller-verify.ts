@@ -63,7 +63,8 @@ export const namesPytest = (template: string): boolean =>
 /**
  * `config` with the caller's values in its gaps, and the options that found none. `verifyCmd` is the
  * command of the committed `.pi/verify-cmd`. Beside a `work.json` without `verify.full` it still answers the
- * caller's full, which is ignored, though no lean step runs that file: the gate and ci read `work.json` alone.
+ * caller's full, which is ignored; the gate and ci read that file at the verified head, and ready reads it at
+ * the base.
  */
 function fillCallerVerify(
   config: WorkConfig,

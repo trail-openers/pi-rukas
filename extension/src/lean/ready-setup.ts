@@ -10,8 +10,9 @@
  * The causes: `.pi/work.json` cannot be read or parsed at the base (`LeanConfigError`); it is absent
  * or sets no `verify.test`, the per-file runner every acceptance test is proved red through; or the
  * roster cannot get a report from it (`rosterStartProblem`); or the caller's own commands cannot start or
- * match no test (`callerSetupProblem`). Any other throw from the read is not a
- * setup answer and propagates: the engine hands back on it as the crash it is.
+ * match no test (`callerSetupProblem`); or, when the run will reach CI, neither
+ * `verify.full` nor `.pi/verify-cmd` supplies a full tier. Any other throw from the read is not a setup answer and
+ * propagates: the engine hands back on it as the crash it is.
  *
  * A base with no test command at all passes, marked `notConfigured`, on a run created with
  * `--unprepared draft` (`lean-unprepared.ts`).
@@ -22,9 +23,11 @@
  */
 import { callerSetupProblem } from "../lean-caller-verify-run.ts";
 import { setupRule } from "../lean-caller-verify.ts";
+import { leanDirectLandEnabled } from "../lean-direct-land-switch.ts";
 import { type UnpreparedRun, admitUnprepared } from "../lean-unprepared.ts";
 import { LeanConfigError, type WorkConfig } from "./config.ts";
 import { oneLine } from "./text-fence.ts";
+import { toVerifyCmdInfra } from "./verify-cmd.ts";
 import { rosterStartProblem } from "./verify-roster-command.ts";
 
 // Re-exported so `command.ts` routes the option through the module that enforces its `ready` half,
@@ -35,11 +38,16 @@ export type { LeanRunOpts } from "./run-opts.ts";
 export const NO_TEST_RUNNER_RULE =
   "verify.test is unset at the run's base (no .pi/work.json, or one without verify.test): lean proves every acceptance test red through the project's per-file runner";
 
+/** A run that reaches CI cannot grant green without a full verification tier. */
+export const NO_FULL_TIER_RULE =
+  "no full verify tier is configured at the run's base (verify.full or .pi/verify-cmd): the ci step needs one before it can grant green";
+
 /** The run's config at its base, or the rule naming why the repository cannot run lean. */
 export async function readySetup(
   load: () => Promise<WorkConfig>,
   skipRosterRule = false,
   run: UnpreparedRun = {},
+  readVerifyCmd?: () => Promise<string | undefined>,
 ): Promise<{ config: WorkConfig; notConfigured?: true } | { rule: string }> {
   let config: WorkConfig;
   try {
@@ -48,14 +56,26 @@ export async function readySetup(
     if (!(err instanceof LeanConfigError)) throw err;
     return { rule: `.pi/work.json at the run's base is unusable: ${oneLine(err.message, 200)}` };
   }
+  if ((config.verify.full?.trim() ?? "") === "" && readVerifyCmd !== undefined) {
+    const verifyCmd = await readVerifyCmd().catch((err: unknown) => {
+      throw toVerifyCmdInfra(err);
+    });
+    if (verifyCmd?.trim()) config = { ...config, verify: { ...config.verify, full: verifyCmd } };
+  }
   if (config.verify.test === undefined) {
     const admitted = admitUnprepared(run, config);
     if (admitted === true) return { config, notConfigured: true };
     return { rule: setupRule(`${NO_TEST_RUNNER_RULE}${admitted}`) };
   }
-  if (skipRosterRule) return { config };
+  // A direct run with landing off ends at review and never reaches CI. Attempts
+  // always go to CI, and an unprepared draft was admitted above because it cannot land.
+  const missingFullTier =
+    (config.lean?.direct === "attempts" || leanDirectLandEnabled()) &&
+    (config.verify.full?.trim() ?? "") === "";
+  if (skipRosterRule) return missingFullTier ? { rule: setupRule(NO_FULL_TIER_RULE) } : { config };
   const roster = rosterStartProblem(config.verify);
   if (roster !== undefined) return { rule: setupRule(roster) };
   const caller = await callerSetupProblem(config);
-  return caller === undefined ? { config } : { rule: caller };
+  if (caller !== undefined) return { rule: caller };
+  return missingFullTier ? { rule: setupRule(NO_FULL_TIER_RULE) } : { config };
 }

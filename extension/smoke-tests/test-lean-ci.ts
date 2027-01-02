@@ -100,7 +100,7 @@ function assert(cond: boolean, msg: string): void {
 
 // ── (b) no full tier -> red naming the gap, and the tier never ran ─────────
 {
-  const r = await run({});
+  const r = await run({ defaultVerifyCmdRead: true });
   assert(
     r.outcome?.kind === "red",
     `(b) no full tier -> red (${JSON.stringify(r.outcome ?? r.threw?.message)})`,
@@ -109,11 +109,10 @@ function assert(cond: boolean, msg: string): void {
     (r.outcome?.reason ?? "").includes("no full verify tier") && r.outcome?.ciNotRun === true,
     `(b) the red names the missing full tier (${r.outcome?.reason})`,
   );
-  // No step of a run beside a work.json reads `.pi/verify-cmd`, so the refusal must not offer it.
   assert(
     (r.outcome?.reason ?? "").includes(".pi/work.json verify.full") &&
-      !(r.outcome?.reason ?? "").includes("verify-cmd"),
-    `(b) the red names only work.json's verify.full as the cure (${r.outcome?.reason})`,
+      (r.outcome?.reason ?? "").includes("verify-cmd"),
+    `(b) the red names both possible full-tier sources (${r.outcome?.reason})`,
   );
   assert(
     !r.cmds.some((c) => c.startsWith("gh ")),
@@ -311,14 +310,49 @@ function assert(cond: boolean, msg: string): void {
   );
 }
 
-// ── (m) work.json names no full tier, .pi/verify-cmd does ───────────────
+// ── (m) the production reader supplies the committed fallback ────────────
 {
-  const r = await run({ verifyCmd: "true" });
+  const r = await run({
+    verifyCmd: "true",
+    baseVerifyCmd: "false",
+    defaultVerifyCmdRead: true,
+    workJson: { version: 1, verify: { test: "true {file}" } },
+  });
   assert(
     r.outcome?.kind === "green",
-    `(m) the full tier falls back to .pi/verify-cmd (${JSON.stringify(r.outcome ?? r.threw?.message)})`,
+    `(m) ci reads .pi/verify-cmd at the verified head through production deps (${JSON.stringify(r.outcome ?? r.threw?.message)})`,
   );
-  assert(r.cmds.includes("true"), "(m) and that command is the one that ran");
+  assert(
+    r.cmds.includes("true") && !r.cmds.includes("false"),
+    "(m) the HEAD command, not the base command, is the tier that runs",
+  );
+}
+
+// ── (m2) a failed fallback read is infrastructure, never "no tier" ───────
+{
+  const r = await run({ verifyCmd: "true", verifyCmdFails: true });
+  assert(
+    r.threw instanceof VerifyInfraError &&
+      (r.threw.message ?? "").includes("could not read .pi/verify-cmd"),
+    `(m2) a failed .pi/verify-cmd read THROWS (${String(r.threw?.message ?? r.outcome)})`,
+  );
+  assert(r.outcome === undefined, "(m2) and produces no missing-tier verdict");
+}
+
+// ── (m3) the production git reader reports an unreadable head as infrastructure ──
+{
+  const r = await run({
+    verifyCmd: "true",
+    defaultVerifyCmdRead: true,
+    verifiedHead: "0".repeat(40),
+    worktreeHead: "other",
+  });
+  assert(
+    r.threw instanceof VerifyInfraError &&
+      (r.threw.message ?? "").includes("could not read .pi/verify-cmd"),
+    `(m3) an unreadable head is infrastructure (${JSON.stringify(r)})`,
+  );
+  assert(r.outcome === undefined, "(m3) and produces no missing-tier verdict");
 }
 
 // ── (w7) a row that says nothing is not a passing row ───────────────────

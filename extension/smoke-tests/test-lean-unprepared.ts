@@ -90,7 +90,7 @@ async function ready(
     handlers.specify = async () => ({ kind: "budget", reason: "out of scope" });
     handlers.handback = async () => ({ kind: "done" });
     let run: LeanRun | undefined;
-    await withEnv(env, async () => {
+    await withEnv({ PI_ENSEMBLE_LEAN_DIRECT_LAND: undefined, ...env }, async () => {
       run = (await runLean({ repoRoot: dir, issue: 7, handlers, seed: { version: "t", baseSha: base, ...seed } as never })).run;
     });
     const step = run?.steps[0]?.outcome as Record<string, unknown> | undefined;
