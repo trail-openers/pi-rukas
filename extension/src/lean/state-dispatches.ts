@@ -107,9 +107,26 @@ export function isCount(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
+const DISPATCH_FACT_FIELDS = [
+  "cause",
+  "started",
+  "terminal",
+  "causeReason",
+  "causeDetail",
+  "killCause",
+] as const;
+
+/** Schema-1 rows predate process facts; only rows that carry any new fact use the new grammar. */
+function hasDispatchFacts(row: Record<string, unknown>): boolean {
+  return DISPATCH_FACT_FIELDS.some((field) => row[field] !== undefined);
+}
+
 /** Validate the required process facts on every durable dispatch row. */
 function dispatchCauseProblem(row: Record<string, unknown>, index: number): string | undefined {
   const at = `outcome dispatches[${String(index)}]`;
+  // A schema-1 row has no process facts to validate. Keep it readable rather
+  // than inventing a cause or terminal state during an upgrade.
+  if (!hasDispatchFacts(row)) return undefined;
   if (!isDispatchCause(row.cause)) return `${at}.cause must be a recognised dispatch cause`;
   if (typeof row.started !== "boolean") return `${at}.started must be a boolean`;
   if (!isDispatchTerminal(row.terminal))
@@ -224,9 +241,11 @@ export function validatedDispatches(value: unknown): DispatchUsageRow[] {
       role: row.role,
       ms: row.ms as number,
       ok: row.ok as boolean,
-      cause: row.cause as DispatchUsageRow["cause"],
-      started: row.started as boolean,
-      terminal: row.terminal as DispatchUsageRow["terminal"],
+      ...(row.cause === undefined ? {} : { cause: row.cause as DispatchUsageRow["cause"] }),
+      ...(row.started === undefined ? {} : { started: row.started as boolean }),
+      ...(row.terminal === undefined
+        ? {}
+        : { terminal: row.terminal as DispatchUsageRow["terminal"] }),
       ...(row.causeReason === undefined
         ? {}
         : { causeReason: row.causeReason as DispatchUsageRow["causeReason"] }),

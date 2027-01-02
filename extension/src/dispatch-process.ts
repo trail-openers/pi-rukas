@@ -1,10 +1,16 @@
 /** Process-terminal facts shared by dispatch classification and rendering. */
+import { NO_TEXT_PLACEHOLDER } from "./lens-review-incomplete.ts";
 import type { DispatchResult, DispatchTerminal } from "./types.ts";
+
+export const NO_OUTPUT_PLACEHOLDER = "(no output)";
 
 /** The outcome facts readers need; legacy callers may omit unrelated result fields. */
 export type DispatchOutcomeFacts = Pick<DispatchResult, "exitCode"> & Partial<DispatchResult>;
 
 export const SYNTHETIC_BOUND_EXIT_CODES: ReadonlySet<number> = new Set([137, 143]);
+
+/** Legacy rows without pid evidence are only trustworthy after this duration. */
+export const LEGACY_STATUS_THRESHOLD_MS = 50;
 
 export function isStatusCode(code: unknown): code is number {
   return typeof code === "number" && Number.isInteger(code) && code >= 0;
@@ -33,13 +39,30 @@ export function terminalFromExit(
   return { kind: "none" };
 }
 
-/** A legacy non-zero status is evidence; zero and the old synthetic bound values are not. */
+function hasDispatchOutput(result: DispatchOutcomeFacts): boolean {
+  const text = typeof result.text === "string" ? result.text.trim() : "";
+  return (
+    (text !== "" && text !== NO_OUTPUT_PLACEHOLDER && text !== NO_TEXT_PLACEHOLDER) ||
+    (result.toolUses?.length ?? 0) > 0 ||
+    !!result.observedToolCalls
+  );
+}
+
+/** A legacy non-zero status is evidence only when it is not a fast pid-less row. */
 export function legacyTerminal(result: DispatchOutcomeFacts): DispatchTerminal | undefined {
   if (result.terminal !== undefined && isDispatchTerminal(result.terminal)) {
     return result.terminal.kind === "none" ? undefined : result.terminal;
   }
   const code = result.exitCode;
-  if (!isStatusCode(code) || code === 0 || SYNTHETIC_BOUND_EXIT_CODES.has(code)) return undefined;
+  if (!isStatusCode(code) || SYNTHETIC_BOUND_EXIT_CODES.has(code)) return undefined;
+  if (result.started === true) return { kind: "status", code };
+  if (result.started === false || code === 0) return undefined;
+  if (
+    !hasDispatchOutput(result) &&
+    result.ms !== undefined &&
+    result.ms < LEGACY_STATUS_THRESHOLD_MS
+  )
+    return undefined;
   return { kind: "status", code };
 }
 
@@ -58,15 +81,13 @@ export function realExitCode(
       ? result.terminal.code
       : null;
   }
-  if (result.started === true) return isStatusCode(result.exitCode) ? result.exitCode : null;
-  // Older callers did not record pid evidence. A non-zero status is the
-  // legacy evidence they did record; zero and synthetic bound statuses are not.
-  if (
-    result.started === undefined &&
-    isStatusCode(result.exitCode) &&
-    result.exitCode !== 0 &&
-    !SYNTHETIC_BOUND_EXIT_CODES.has(result.exitCode)
-  )
-    return result.exitCode;
-  return null;
+  if (result.started === true) {
+    return isStatusCode(result.exitCode) && !SYNTHETIC_BOUND_EXIT_CODES.has(result.exitCode)
+      ? result.exitCode
+      : null;
+  }
+  // Older callers did not record pid evidence. Only a non-fast, non-zero
+  // legacy status is evidence; zero and synthetic bound statuses are not.
+  const legacy = legacyTerminal(result);
+  return legacy?.kind === "status" ? legacy.code : null;
 }

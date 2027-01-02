@@ -18,6 +18,7 @@ import {
   isEmptyDispatchResult,
   withDispatchCauseFallback,
 } from "../dispatch-empty-cause.ts";
+import { SYNTHETIC_BOUND_EXIT_CODES, isStatusCode, legacyTerminal } from "../dispatch-process.ts";
 import { type StepBound, deadlineTrace } from "../lean-step-bound.ts";
 import type { RunningState } from "../progress.ts";
 import type { BudgetLimit, StallArms, StallFired, StallOpts } from "../request-stall-policy.ts";
@@ -90,12 +91,12 @@ export interface DispatchUsageRow {
   ms: number;
   ok: boolean;
   usage: DispatchUsage;
-  /** Closed cause recorded for every durable dispatch row. */
-  cause: DispatchCause;
+  /** Closed cause recorded on new rows; schema-1 legacy rows may omit it. */
+  cause?: DispatchCause;
   /** True only when the spawn recorded a pid or explicit terminal process state. */
-  started: boolean;
+  started?: boolean;
   /** The real exit status or signal, or none when no process status was recorded. */
-  terminal: DispatchTerminal;
+  terminal?: DispatchTerminal;
   causeReason?: DispatchNoChildReason;
   causeDetail?: string;
   killCause?: DispatchResult["killCause"];
@@ -307,19 +308,32 @@ export function dispatchUsageRow(rawResult: DispatchResult): DispatchUsageRow {
   const result = withDispatchCauseFallback(rawResult);
   const hasOutput = !isEmptyDispatchResult(result);
   const code = result.exitCode;
-  const legacyStatus =
-    typeof code === "number" &&
-    Number.isInteger(code) &&
-    code >= 0 &&
-    (hasOutput || (code !== 0 && code !== 137 && code !== 143));
-  const started = result.started ?? (hasOutput || legacyStatus);
-  const terminal = isDispatchTerminal(result.terminal)
-    ? result.terminal
-    : started && legacyStatus && typeof code === "number"
+  const explicitTerminal = isDispatchTerminal(result.terminal) ? result.terminal : undefined;
+  const legacy = legacyTerminal(result);
+  const outputStatus = hasOutput && isStatusCode(code) && !SYNTHETIC_BOUND_EXIT_CODES.has(code);
+  const recordedKill = result.killCause !== undefined && result.killCause !== "abort";
+  const started =
+    result.started ??
+    (explicitTerminal !== undefined && explicitTerminal.kind !== "none"
+      ? true
+      : legacy !== undefined || outputStatus || recordedKill);
+  const terminal =
+    explicitTerminal ??
+    legacy ??
+    (started && outputStatus && isStatusCode(code)
       ? { kind: "status" as const, code }
-      : { kind: "none" as const };
+      : { kind: "none" as const });
+  const derivedCause = dispatchCause({
+    ...result,
+    cause: undefined,
+    started,
+    terminal,
+    exitCode: terminal.kind === "status" ? terminal.code : null,
+  });
   const cause =
-    result.cause ?? dispatchCause({ ...result, started, terminal }) ?? "no-child-started";
+    result.cause === "output" && !started
+      ? (derivedCause ?? "no-child-started")
+      : (result.cause ?? derivedCause ?? "no-child-started");
   return {
     role: result.role,
     ms: result.ms ?? 0,
@@ -340,6 +354,7 @@ export function dispatchUsageRow(rawResult: DispatchResult): DispatchUsageRow {
 
 /** Render a durable row through the same cause wording as a live dispatch. */
 export function dispatchUsageCauseText(row: DispatchUsageRow): string {
+  if (row.cause === undefined) return "dispatch ended without a recorded cause";
   if (row.cause === "output") return "child produced output";
   const terminal = row.terminal ?? { kind: "none" as const };
   return dispatchCauseText({

@@ -1,6 +1,7 @@
 import { adversarialFindingRows } from "./adversarial-verdict.ts";
 import { runAdversarialLoop } from "./adversarial.ts";
 import { refusalLoopBody } from "./async-jobs-report.ts";
+import { noChildStartedResult } from "./dispatch-empty-cause.ts";
 import { execWithSignal } from "./exec-cancel.ts";
 import { TICKET_REVIEW_ROW_MAX } from "./lean-direct-fields.ts";
 import { closeScratch, openScratch } from "./lean-direct-proof-review-tree.ts";
@@ -77,18 +78,33 @@ function adversarialRow(result: DispatchResult): DispatchUsageRow {
 }
 
 function lensRow(summary: LensReviewSummary, complete: boolean): DispatchUsageRow {
-  return dispatchUsageRow({
-    role: "lens-review",
-    ok: complete,
-    text: summary.verdict,
-    toolUses: [],
-    ms: summary.lenses.reduce((total, lens) => total + lens.ms, 0),
-    exitCode: null,
-    started: summary.lenses.length > 0,
-    terminal: { kind: "none" },
-    usage: summary.usage,
-    gateIntegrityEvents: summary.gateIntegrityEvents,
-  });
+  const ms = summary.lenses.reduce((total, lens) => total + lens.ms, 0);
+  const dispatches = summary.lenses
+    .map((lens) => {
+      if (lens.dispatch !== undefined) return lens.dispatch;
+      if (lens.ok) return undefined;
+      const detail = lens.parseError ?? "lens child failed";
+      return noChildStartedResult(lens.lens, new Error(detail), lens.ms, /abort/i.test(detail));
+    })
+    .filter((result): result is DispatchResult => result !== undefined);
+  const failed = dispatches.find(
+    (result) =>
+      !result.ok ||
+      result.killCause !== undefined ||
+      result.errorStop !== undefined ||
+      (result.cause !== undefined && result.cause !== "output"),
+  );
+  const source = failed ?? dispatches[0];
+  if (source !== undefined)
+    return { ...dispatchUsageRow(source), role: "lens-review", ok: complete };
+  const detail =
+    summary.lenses
+      .map((lens) => lens.parseError)
+      .filter((text): text is string => !!text)
+      .join("; ") ||
+    (summary.note ?? "lens review produced no child result");
+  const refusal = noChildStartedResult("lens-review", new Error(detail), ms, /abort/i.test(detail));
+  return { ...dispatchUsageRow(refusal), role: "lens-review", ok: complete };
 }
 
 function lensFindings(summary: LensReviewSummary): string[] {

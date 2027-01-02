@@ -391,15 +391,16 @@ export function startBatch(
             if (memberState.killedBySetupFailure) return;
             const attached = dispatchResultForError(err);
             const dispatch =
-              memberState.child === undefined && (attached !== undefined || isNoChildFailure(err))
-                ? (attached ??
-                  noChildStartedResult(
-                    m.role,
-                    err,
-                    Date.now() - memberState.startedAt,
-                    memberAbort.signal.aborted,
-                  ))
-                : undefined;
+              attached !== undefined
+                ? attached
+                : memberState.child === undefined && isNoChildFailure(err)
+                  ? noChildStartedResult(
+                      m.role,
+                      err,
+                      Date.now() - memberState.startedAt,
+                      memberAbort.signal.aborted,
+                    )
+                  : undefined;
             // #916 — settle outcome for the live view (member rejected).
             releaseBatchMember(jobId, memberSlow.stop, "failed", memberState);
             sessionAutosave.recordOutcome(false);

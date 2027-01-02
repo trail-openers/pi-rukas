@@ -68,7 +68,22 @@ export async function runSpawnSpecialist(
       } catch {
         // The child may already have exited or be a test double.
       }
-      throw markDispatchStarted(err);
+      const ms = Date.now() - startedAt;
+      const refusal = noChildStartedResult(spec.role, err, ms, opts.signal?.aborted === true);
+      const result: DispatchResult = {
+        role: spec.role,
+        ok: false,
+        text: "",
+        toolUses: [],
+        ms,
+        exitCode: null,
+        started: true,
+        terminal: { kind: "none" },
+        cause: refusal.killCause === undefined ? "ran-without-output" : "killed-at-bound",
+        ...(refusal.causeDetail === undefined ? {} : { causeDetail: refusal.causeDetail }),
+        ...(refusal.killCause === undefined ? {} : { killCause: refusal.killCause }),
+      };
+      throw markDispatchStarted(err, result);
     }
     // No pid was recorded, so every rejection on this path happened before
     // a child existed. Keep the rejection contract, but attach the closed

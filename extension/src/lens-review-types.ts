@@ -190,4 +190,6 @@ export interface LensRunResult {
    * spawned, which is the same reading as an empty list — nothing was run.
    */
   toolUses?: unknown[];
+  /** The child result behind this row, when one exists; never inferred from roster size. */
+  dispatch?: DispatchResult;
 }

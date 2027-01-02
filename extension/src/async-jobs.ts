@@ -385,9 +385,11 @@ export function startJob(pi: DispatchHost, input: StartJobInput): StartJobHandle
         let dispatch: DispatchResult | undefined;
         const attached = dispatchResultForError(err);
         if (
-          !childHandles.has(jobId) &&
-          !keyed.has(jobId) &&
-          (attached !== undefined || (input.reportKind !== "driver" && isNoChildFailure(err)))
+          attached !== undefined ||
+          (!childHandles.has(jobId) &&
+            !keyed.has(jobId) &&
+            input.reportKind !== "driver" &&
+            isNoChildFailure(err))
         ) {
           if (attached === undefined)
             failure = noChildStartedFailure(

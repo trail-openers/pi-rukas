@@ -6,6 +6,8 @@ import {
   dispatchCause,
   dispatchCauseText,
   dispatchResultForError,
+  hasDispatchFailureCause,
+  isEmptyDispatchFailure,
   noChildStartedResult,
   realExitCode,
   terminalFromExit,
@@ -122,7 +124,11 @@ const withoutCause = {
   ok: missingLeanCause.ok,
   usage: missingLeanCause.usage,
 };
-assert(dispatchesProblem([withoutCause]) !== undefined, "a lean row without a cause is refused loudly");
+assert(dispatchesProblem([withoutCause]) === undefined, "a schema-1 row without cause facts still loads");
+assert(
+  dispatchesProblem([{ ...withoutCause, started: true }]) !== undefined,
+  "a partial new row without a cause is refused loudly",
+);
 
 const reattached = result({ cause: "reattached-without-replay", exitCode: 0, ms: 1000, ok: true });
 assert(dispatchCause(reattached) === "reattached-without-replay", "a re-attach without replay has its own cause");
@@ -170,6 +176,57 @@ assert(
   "the real spawn finalizer records process facts beside output",
 );
 assert(finalizedOutput.cause === "output", "output keeps its distinct non-empty cause");
+
+const killProvider = result({
+  killCause: "timeout",
+  errorStop: { reason: "error", message: "provider unavailable" },
+  exitCode: 143,
+  ms: 1,
+});
+assert(dispatchCause(killProvider) === "killed-at-bound", "a recorded bound kill outranks provider error");
+assert(
+  formatSingleReport("job-kill-provider", "developer", killProvider).includes("self-killed: wall-clock timeout"),
+  "the report keeps the kill headline when provider and kill facts coincide",
+);
+
+const fastPositive = result({ exitCode: 2, ms: 1 });
+assert(dispatchCause(fastPositive) === "no-child-started", "a fast pid-less positive status is not a child exit");
+assert(realExitCode(fastPositive) === null, "a fast pid-less positive status is not a real exit");
+assert(
+  withDispatchCauseFallback(fastPositive).exitCode === null,
+  "normalisation removes a fast invented positive status",
+);
+
+const boundSynthetic = result({ exitCode: 143, killCause: "child-bound", ms: 1 });
+assert(dispatchCause(boundSynthetic) === "killed-at-bound", "a recorded bound kill survives a synthetic status");
+const boundNormalized = withDispatchCauseFallback(boundSynthetic);
+assert(boundNormalized.exitCode === null, "a bound kill does not publish its synthetic status");
+assert(dispatchesProblem([dispatchUsageRow(boundSynthetic)]) === undefined, "a bound-kill row remains valid");
+
+const partialFailure = result({
+  text: "partial review",
+  ok: false,
+  started: true,
+  terminal: terminalFromExit(2, null),
+  exitCode: 2,
+  cause: "child-exited-with-status",
+});
+assert(dispatchCause(partialFailure) === "child-exited-with-status", "partial output does not hide a recorded failure cause");
+assert(hasDispatchFailureCause(partialFailure), "a failed partial result retains its failure cause");
+
+const startedSynthetic = withDispatchCauseFallback(result({ started: true, exitCode: 143, ms: 1000 }));
+assert(startedSynthetic.terminal?.kind !== "status" || startedSynthetic.terminal.code !== 143, "normalisation does not invent terminal 143");
+assert(dispatchesProblem([dispatchUsageRow(startedSynthetic)]) === undefined, "normalised synthetic status produces a valid row");
+
+const syntheticInfra = result({ text: "infrastructure failure", exitCode: null, ms: 1000 });
+const syntheticInfraRow = dispatchUsageRow(syntheticInfra);
+assert(syntheticInfraRow.started === false, "parent prose does not prove a child started");
+assert(syntheticInfraRow.cause === "no-child-started", "a parent-only empty process result keeps no-child cause");
+assert(syntheticInfraRow.terminal?.kind === "none", "a parent-only result has no terminal process fact");
+assert(dispatchesProblem([syntheticInfraRow]) === undefined, "the parent-only durable row validates");
+
+const legacySuccess = result({ ok: true, exitCode: 0, ms: 1000 });
+assert(!isEmptyDispatchFailure(legacySuccess), "an legacy successful result keeps its settled outcome");
 
 console.log(`\nexit ${exit}`);
 process.exit(exit);

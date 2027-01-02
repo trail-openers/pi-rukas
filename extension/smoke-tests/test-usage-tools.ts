@@ -114,9 +114,6 @@ const usage = (calls?: number, errors?: number) => ({
     ms: 1,
     ok: true,
     usage: usage(),
-    cause: "output",
-    started: true,
-    terminal: { kind: "status", code: 0 },
   };
   assert(dispatchesProblem([row, old]) === undefined, "rows with and without counts both load");
   assert(

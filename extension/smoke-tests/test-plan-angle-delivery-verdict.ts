@@ -35,7 +35,13 @@ import { entryFile, readEntryAt, readInvestigationCache } from "../src/plan-inve
 import { tracePlanRun } from "../src/plan-dropped-artifact.ts";
 import { renderPlanResult } from "../src/plan-report.ts";
 import type { DispatchResult } from "../src/types.ts";
-import { PLAN_KILLED_FAILURE, type AngleFindings } from "../src/plan-findings.ts";
+import {
+  PLAN_KILLED_FAILURE,
+  angleFailure,
+  killedAtDispatchBound,
+  type AngleFindings,
+} from "../src/plan-findings.ts";
+import { noChildStartedResult } from "../src/dispatch-empty-cause.ts";
 import {
   PLAN_DEGRADED_FAILURE,
   PLAN_REPORTER_PATH,
@@ -224,6 +230,28 @@ const degraded = (f: AngleFindings | undefined): boolean => f?.failure === PLAN_
     killed.every((f) => (f.failure ?? "").includes("no child started")) &&
       killed.every((f) => !(f.failure ?? "").includes("exit 143")),
     `AC1: an invented exit 143 is reported as no child started, not as a process status (${JSON.stringify(killed.map((f) => f.failure))})`,
+  );
+}
+
+{
+  const emptySuccess = angleFailure(
+    { ok: true, exitCode: 0, text: "", toolUses: [], ms: 1 },
+    { ok: false, rawCalls: 0, killedAtBound: false },
+  );
+  assert(
+    emptySuccess?.includes("no child started") === true && !emptySuccess.includes("reporter may not"),
+    "an empty ok result uses its closed cause instead of reporter-missing",
+  );
+  const aborted = noChildStartedResult("explore", new Error("aborted"), 0, true);
+  const abortFailure = angleFailure(aborted, {
+    ok: false,
+    rawCalls: 0,
+    killedAtBound: killedAtDispatchBound(aborted),
+  });
+  assert(
+    abortFailure?.includes("no child started") === true &&
+      !abortFailure.includes("killed at the dispatch bound"),
+    "a no-child abort is not rendered as a bound kill",
   );
 }
 

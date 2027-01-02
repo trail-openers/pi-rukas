@@ -232,5 +232,6 @@ export function failedLensRow(input: LensFailureInput): LensRunResult {
     // findings it had already filed were the only part of it anyone kept.
     ...(result?.boundedPartial ? { boundedPartial: result.boundedPartial } : {}),
     ...(result?.gateIntegrityEvents ? { gateIntegrityEvents: result.gateIntegrityEvents } : {}),
+    ...(result === undefined ? {} : { dispatch: result }),
   };
 }

@@ -162,13 +162,13 @@ const BAD: readonly [string, number, ReturnType<typeof direct>, RegExp][] = [
     /dispatches\[0\]\.cause must be a recognised dispatch cause/,
   ],
   [
-    "a row with no process facts",
+    "a new row with a cause but no process facts",
     83,
     direct(83, {
       kind: "delivered",
-      dispatches: [{ role: "developer", ms: 1, ok: true, usage: USAGE }],
+      dispatches: [{ ...ROW, started: undefined, terminal: undefined }],
     }),
-    /dispatches\[0\]\.cause must be a recognised dispatch cause/,
+    /dispatches\[0\]\.started must be a boolean/,
   ],
 ];
 
@@ -204,6 +204,15 @@ for (const [label, issue, step, expect] of BAD) {
 // children" where the truth is "this step is not one that dispatches".
 for (const [label, issue, outcome, expected] of [
   ["one row", 86, { kind: "delivered", dispatches: [ROW] }, 1],
+  [
+    "a schema-1 legacy row",
+    89,
+    {
+      kind: "delivered",
+      dispatches: [{ role: "developer", ms: 1, ok: true, usage: USAGE }],
+    },
+    1,
+  ],
   ["an empty row list", 88, { kind: "delivered", dispatches: [] }, undefined],
 ] as const) {
   const { dir, cleanup } = tempDir();

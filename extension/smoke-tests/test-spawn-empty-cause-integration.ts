@@ -18,6 +18,7 @@ import { dispatchUsageRow } from "../src/lean/step-budget.ts";
 import { INITIAL_COUNTERS, type LeanRun } from "../src/lean/state.ts";
 import { emptyRunningState } from "../src/progress.ts";
 import { spawnSpecialist } from "../src/spawn.ts";
+import { recordSpawnChild, runSpawnSpecialist } from "../src/spawn-start.ts";
 import type { DispatchResult } from "../src/types.ts";
 import { withEnv } from "./lib/env-scope.ts";
 
@@ -66,6 +67,24 @@ assert(thrownSpawn.rejected, "a fake spawn throw keeps its rejection contract");
 assert(thrownSpawn.result?.cause === "no-child-started", "a pre-pid spawn throw is classified as no child started");
 assert(thrownSpawn.result?.exitCode === null, "a pre-pid spawn throw has no invented exit status");
 assert(thrownProgressCause?.includes("no child started") === true, "the refusal reaches live deck state");
+
+const postSpawnFailure = await rejectionResult(
+  withEnv(offline, () =>
+    runSpawnSpecialist(
+      { role: "developer", prompt: "offline" },
+      {},
+      async (_spec, _opts, state) => {
+        const child = spawn("sh", ["-c", "sleep 30"], { stdio: ["pipe", "pipe", "pipe"] });
+        recordSpawnChild(state, child, false);
+        throw new Error("post-spawn setup failed");
+      },
+    ),
+  ),
+);
+assert(postSpawnFailure.rejected, "a post-spawn setup failure keeps its rejection contract");
+assert(postSpawnFailure.result?.started === true, "a post-spawn rejection retains pid evidence");
+assert(postSpawnFailure.result?.cause === "ran-without-output", "a post-spawn rejection keeps its own cause");
+assert(postSpawnFailure.result?.exitCode === null, "a post-spawn rejection invents no exit status");
 
 const genericThrow = await rejectionResult(
   withEnv(offline, () =>

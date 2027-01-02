@@ -10,7 +10,11 @@
  * ladder lives here for the same reason: it is part of how the barrier says what
  * one child delivered, and `plan-investigate.ts` sits at the cap.
  */
-import { dispatchExitText } from "./dispatch-empty-cause.ts";
+import {
+  dispatchCauseText,
+  dispatchExitText,
+  isEmptyDispatchResult,
+} from "./dispatch-empty-cause.ts";
 import type { DispatchOutcomeFacts } from "./dispatch-empty-cause.ts";
 import type { PlanItemKind } from "./plan-draft.ts";
 import { PLAN_STRAGGLER_EXTENSION_MS, PLAN_STRAGGLER_GRACE_DEFAULT_MS } from "./plan-straggler.ts";
@@ -45,6 +49,14 @@ export function angleFailure(
   args: { ok: boolean; rawCalls: number; killedAtBound: boolean; cutShort?: boolean },
 ): string | undefined {
   if (args.cutShort) return PLAN_CUT_SHORT_FAILURE;
+  if (isEmptyDispatchResult(r) && r.cause !== "output") {
+    const cause = dispatchCauseText(r);
+    const boundSuffix =
+      args.killedAtBound && r.cause !== "no-child-started" && r.cause !== "killed-at-bound"
+        ? " — killed at the dispatch bound"
+        : "";
+    return `dispatch failed or timed out (${cause}${boundSuffix})`;
+  }
   return args.ok
     ? undefined
     : !r.ok
@@ -78,9 +90,13 @@ export function angleFailure(
  * independently and only the barrier-side copy had a RED row behind it.
  */
 export function killedAtDispatchBound(
-  r: Pick<DispatchResult, "killCause" | "endedAsDone">,
+  r: Pick<DispatchResult, "killCause" | "endedAsDone" | "cause" | "started">,
 ): boolean {
-  return r.killCause !== undefined || r.endedAsDone !== undefined;
+  return (
+    r.cause !== "no-child-started" &&
+    r.started !== false &&
+    (r.killCause !== undefined || r.endedAsDone !== undefined)
+  );
 }
 
 /**

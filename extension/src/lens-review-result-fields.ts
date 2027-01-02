@@ -18,9 +18,13 @@ export function accumulateLensIntegrity(result: DispatchResult, owner: object): 
 /** The per-child evidence fields retained on a successful lens result. */
 export function lensReviewerResultFields(
   result: DispatchResult,
-): Pick<LensRunResult, "toolUses" | "toolResults" | "boundedPartial" | "gateIntegrityEvents"> {
+): Pick<
+  LensRunResult,
+  "toolUses" | "toolResults" | "boundedPartial" | "gateIntegrityEvents" | "dispatch"
+> {
   return {
     toolUses: result.toolUses,
+    dispatch: result,
     ...(result.toolResults ? { toolResults: result.toolResults } : {}),
     ...(result.boundedPartial ? { boundedPartial: result.boundedPartial } : {}),
     ...(result.gateIntegrityEvents ? { gateIntegrityEvents: result.gateIntegrityEvents } : {}),
