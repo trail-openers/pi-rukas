@@ -332,6 +332,19 @@ export function armChildBound(o: {
   return result;
 }
 
+/** A reviewer dispatch refused because its live deadline has no time left. */
+export function expiredChildBoundResult(role: string): DispatchResult {
+  return {
+    role,
+    ok: false,
+    text: "",
+    toolUses: [],
+    ms: 0,
+    exitCode: null,
+    killCause: "child-bound",
+  };
+}
+
 /**
  * Fold the bound's outcome into the result, after the cap attribution. The
  * policy ranks `child-bound` above the backstop's `timeout` and below every

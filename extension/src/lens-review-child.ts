@@ -33,7 +33,7 @@ import type { PiJsonEvent } from "./pi-event-shapes.ts";
 import { reporterPathFromArgs, statReporterPath } from "./reporter-preflight.ts";
 import type { SlowWatchInput } from "./slow-notice.ts";
 import { feedSlowProgress, watchSlowDispatch } from "./slow-notice.ts";
-import { lensChildBoundMs } from "./spawn-child-bound.ts";
+import { expiredChildBoundResult, lensChildBoundMs } from "./spawn-child-bound.ts";
 import { unregisterKeyedChild } from "./spawn-kill.ts";
 import { trace } from "./trace.ts";
 import type { DispatchResult } from "./types.ts";
@@ -182,7 +182,6 @@ export async function runLensChild(opts: {
     runOpts.diffRange,
     runOpts.fullContext,
   );
-  const boundMs = runOpts.childBoundMs ?? lensChildBoundMs();
   // #2127 — the advisory turn ceiling, computed HERE from the very diff string
   // `lensPromptFor` inlines below (R1): neither caller can compute it, and a
   // ceiling read off another string would pace the child on a diff it was never
@@ -234,6 +233,7 @@ export async function runLensChild(opts: {
   // EVERY exit path — the comment above claims it, and a spawn-layer
   // throw used to skip all three of them.
   let attempts = 0;
+  let boundMs: number | undefined;
   let result: DispatchResult | undefined;
   let lastError: string | undefined;
   // #952 — the lens child's stdin, set by onStdin, read by the onSteer
@@ -256,6 +256,14 @@ export async function runLensChild(opts: {
       attempts++;
       if (kill.signal.aborted) {
         lastError = "aborted by user";
+        break;
+      }
+      // A queued or retried attempt gets the deadline left at its own start.
+      boundMs = runOpts.childBoundMs ?? lensChildBoundMs();
+      // A zero remaining bound is an expired deadline, not an unbounded spawn.
+      if (boundMs !== undefined && boundMs <= 0) {
+        result = expiredChildBoundResult(slowRole);
+        lastError = `attempt ${attempts}/${MAX_LENS_ATTEMPTS}: deadline bound expired`;
         break;
       }
       try {

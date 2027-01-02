@@ -107,6 +107,18 @@ function remainingBound(o: ProductionRoundOptions): number | undefined {
   return Math.floor(o.deadlineMs - Date.now());
 }
 
+/** Keep the bound live through option copying; each child read asks the round clock again. */
+function withRemainingBound<T extends object>(o: ProductionRoundOptions, opts: T): T {
+  if (remainingBound(o) !== undefined) {
+    Object.defineProperty(opts, "childBoundMs", {
+      enumerable: true,
+      configurable: true,
+      get: () => remainingBound(o),
+    });
+  }
+  return opts;
+}
+
 function noTime(
   o: ProductionRoundOptions,
   rows: DispatchUsageRow[],
@@ -137,10 +149,9 @@ async function adversarialReviewer(
     if (o.signal?.aborted) return { complete: false, why: "ticket review killed", rows };
     const stopped = noTime(o, rows);
     if (stopped !== undefined) return stopped;
-    const childBoundMs = remainingBound(o);
     try {
       const result = await runAdversarialLoop(
-        {
+        withRemainingBound(o, {
           reportOnly: true,
           reportVerdict: "terminal",
           base: o.base,
@@ -154,8 +165,7 @@ async function adversarialReviewer(
           processGroup: true,
           workCycleTrust: leanChildOpts(o.headless).workCycleTrust,
           ...(o.progress === undefined ? {} : { progress: o.progress }),
-          ...(childBoundMs === undefined ? {} : { childBoundMs }),
-        },
+        } satisfies Parameters<typeof runAdversarialLoop>[0]),
         o.signal ?? new AbortController().signal,
         makeRunId(),
       );
@@ -200,7 +210,6 @@ async function lensReviewer(
     if (o.signal?.aborted) return { complete: false, why: "ticket review killed", rows };
     const stopped = noTime(o, rows);
     if (stopped !== undefined) return stopped;
-    const childBoundMs = remainingBound(o);
     const admission = await admitLensRound({ cwd: o.ledgerCwd, head: o.head });
     if (!admission.admitted)
       return {
@@ -215,27 +224,28 @@ async function lensReviewer(
     let ledgerWrite: Promise<import("./lens-ledger.ts").LensLedgerOutcome> | undefined;
     let released = false;
     try {
-      const summary = await runLensReview({
-        cwd: scratch,
-        sessionRepoRoot: o.repoRoot,
-        ledgerCwd: o.ledgerCwd,
-        base: o.base,
-        head: o.head,
-        full: true,
-        branch: o.branch,
-        context: o.context,
-        processGroup: true,
-        workCycleTrust: leanChildOpts(o.headless).workCycleTrust,
-        ...(o.progress === undefined ? {} : { progress: o.progress }),
-        ...(childBoundMs === undefined ? {} : { childBoundMs }),
-        ...(o.signal === undefined ? {} : { signal: o.signal }),
-        identityHead: o.head,
-        overrideCap: admission.overrideCap,
-        ledgerKey: admission.key,
-        onLedgerWrite: (write) => {
-          ledgerWrite = write;
-        },
-      });
+      const summary = await runLensReview(
+        withRemainingBound(o, {
+          cwd: scratch,
+          sessionRepoRoot: o.repoRoot,
+          ledgerCwd: o.ledgerCwd,
+          base: o.base,
+          head: o.head,
+          full: true,
+          branch: o.branch,
+          context: o.context,
+          processGroup: true,
+          workCycleTrust: leanChildOpts(o.headless).workCycleTrust,
+          ...(o.progress === undefined ? {} : { progress: o.progress }),
+          ...(o.signal === undefined ? {} : { signal: o.signal }),
+          identityHead: o.head,
+          overrideCap: admission.overrideCap,
+          ledgerKey: admission.key,
+          onLedgerWrite: (write) => {
+            ledgerWrite = write;
+          },
+        } satisfies Parameters<typeof runLensReview>[0]),
+      );
       const ledger =
         ledgerWrite === undefined ? undefined : await ledgerWrite.catch(() => undefined);
       const releaseNote = await admission.release(ledgerWrite);

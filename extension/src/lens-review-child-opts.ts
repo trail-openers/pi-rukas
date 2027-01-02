@@ -2,6 +2,21 @@
 import type { ReviewerBoundGraceOpt } from "./adversarial-reviewer-grace.ts";
 import type { DirectProgressObserver } from "./lean/direct-progress.ts";
 
+/** Copy review options without evaluating live bound accessors, then apply child overrides. */
+export function lensReviewChildOpts<T extends { callerCwd?: string }, O extends object>(
+  opts: T,
+  overrides: O,
+): Omit<T, "callerCwd"> & O {
+  const descriptors = Object.fromEntries(
+    Object.entries(Object.getOwnPropertyDescriptors(opts))
+      .filter(([key, descriptor]) => key !== "callerCwd" && descriptor.enumerable)
+      .map(([key, descriptor]) => [key, { ...descriptor, configurable: true }]),
+  );
+  const result = Object.create(Object.prototype, descriptors);
+  Object.defineProperties(result, Object.getOwnPropertyDescriptors(overrides));
+  return result;
+}
+
 export type LensChildRunOpts = ReviewerBoundGraceOpt & {
   diff: string;
   cwd?: string;
