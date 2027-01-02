@@ -43,6 +43,7 @@ export async function runWithReviewerTree(
 ): Promise<DispatchResult> {
   if (spec.cwd === undefined || !isReviewerRole(spec.role)) return dispatch(spec);
   const reviewedCwd = spec.cwd;
+  const originalReviewedCwd = spec.reviewedCwd ?? reviewedCwd;
   // The outcome form, not `resolveHeadSha`: "git could not be asked" (a lock,
   // a hung filter driver) and "HEAD does not resolve" (an empty repo, a bad
   // ref) read the same through the collapsing resolver, but only the first is
@@ -59,19 +60,24 @@ export async function runWithReviewerTree(
           : `HEAD does not resolve at ${reviewedCwd}`
       }`,
     );
-    return dispatch({ ...spec, failOpen: true });
+    return dispatch({ ...spec, failOpen: true, reviewedCwd: originalReviewedCwd });
   }
   const headSha = head.sha;
   const tree = await openReviewerTree(execp, reviewedCwd, headSha);
   if (tree.kind === "unisolated") {
     traceWarn(`reviewer-tree: ${spec.role} runs in the reviewed tree — ${tree.reason}`);
-    return dispatch({ ...spec, failOpen: true });
+    return dispatch({ ...spec, failOpen: true, reviewedCwd: originalReviewedCwd });
   }
   const treeCwd = tree.cwd;
   trace(`reviewer-tree: ${spec.role} runs in ${treeCwd} at ${headSha.slice(0, 12)}`);
   try {
     const note = tree.indexedRoot ? codeIndexNote(tree.indexedRoot, headSha) : "";
-    return await dispatch({ ...spec, cwd: treeCwd, prompt: note + spec.prompt });
+    return await dispatch({
+      ...spec,
+      cwd: treeCwd,
+      reviewedCwd: originalReviewedCwd,
+      prompt: note + spec.prompt,
+    });
   } finally {
     await tree.release();
   }

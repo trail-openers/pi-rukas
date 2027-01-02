@@ -43,6 +43,11 @@ import { childCodemodeWorkersEnv } from "./child-codemode.ts";
 import { linkWarmJitiCache } from "./child-extension-load.ts";
 import { createChildForgeConfigDir, keepsForgeLogin } from "./child-forge-env.ts";
 import { CHILD_ROLE_ENV, childRoleEnvEnabled, childRoleEnvValue } from "./child-role-env.ts";
+import {
+  allocatesChildScratch,
+  assertChildScratchLocation,
+  childScratchEnv,
+} from "./child-scratch.ts";
 import { scrubGitLocation } from "./git-env.ts";
 import { importEnv, importTreeFor } from "./lean-import-env.ts";
 import type { SpawnOptions } from "./pi-event-shapes.ts";
@@ -57,6 +62,7 @@ import {
   type ChildPermissionPlan,
   applyChildPermissionEnv,
   childBaseEnv,
+  spawnRepoRoot,
 } from "./spawn-permission.ts";
 import type { DispatchSpec } from "./types.ts";
 import { vipuneChildEnv } from "./vipune.ts";
@@ -76,7 +82,9 @@ import { CHILD_TMP_ENV } from "./write-fence-deletion.ts";
  * is named as its deletion root and, last, as its temp root (#2241). A
  * read-only role's child also gets `PI_ENSEMBLE_ROLE` stamped here (#2352 R11)
  * and, when the guard that makes it meaningful is on, a scratch `HOME`/XDG set
- * derived from that same dir (#2352 R12). `failOpen` is the spec's mark that the
+ * derived from that same dir (#2352 R12). The spawn also allocates a named private
+ * scratch subdirectory for reviewer and developer roles; resumed children allocate
+ * the same directory below their own temp root and own its cleanup. `failOpen` is the spec's mark that the
  * reviewer-isolation choke point left this child in the reviewed tree, and it
  * becomes the env name that rule reads (#2352 C2).
  */
@@ -145,6 +153,7 @@ export function buildChildEnv(
     // Keep the fallback root independent of the redirected TMPDIR values.
     childEnv.PI_ENSEMBLE_REFUSAL_LOOP_TMP = refusalLoopTmpRoot();
     childEnv[CHILD_TMP_ENV] = childTmp;
+    Object.assign(childEnv, childScratchEnv(role, childTmp));
     // #2352 R12 — a read-only child's bash sees a scratch HOME and its own XDG
     // roots, so a probe that writes through `$HOME` or `$XDG_STATE_HOME` lands
     // under the per-spawn dir instead of the operator's live state. The scratch
@@ -165,12 +174,21 @@ export function buildChildEnv(
 
 /** Build the environment at the spawn boundary, including its tree-local Python imports. */
 export function buildSpawnChildEnv(
-  spec: Pick<DispatchSpec, "role" | "failOpen">,
+  spec: Pick<DispatchSpec, "role" | "failOpen" | "reviewedCwd">,
   plan: ChildPermissionPlan,
   opts: SpawnOptions,
   childTmp: string,
   cwd: string,
 ): Record<string, string> {
+  if (allocatesChildScratch(spec.role)) {
+    assertChildScratchLocation(childTmp, cwd, [
+      spec.reviewedCwd,
+      opts.writeFence?.root,
+      opts.writeFence?.repo,
+      opts.writeFence?.scratch,
+      spawnRepoRoot(opts),
+    ]);
+  }
   return buildChildEnv(
     spec.role,
     plan,
@@ -191,20 +209,23 @@ export function buildSpawnChildEnv(
  * DELETING both halves of any inherited forge-read pair rather than trusting it.
  * Everything else the dispatched child gets is here: the forge strip, the role
  * stamp (`PI_ENSEMBLE_ROLE`), the non-interactive git pins, the per-child temp
- * root and, for a read-only role, the scratch `HOME`/XDG under it. Those are the
- * rules the sibling re-ask sites quietly lacked, and the role stamp is the one
+ * root and, for a read-only role, the scratch `HOME`/XDG under it. The same
+ * private `PI_ENSEMBLE_CHILD_SCRATCH` is allocated below `childTmp`; the caller
+ * owns that tree and removes it in its `finally`. Those are the rules the sibling
+ * re-ask sites quietly lacked, and the role stamp is the one
  * that matters: every role-scoped child-side rule reads the role out of the
  * child's own env, so a re-ask built on `forgeReadChildEnv` alone ran the same
  * role with every one of those guards inert.
  *
- * `childTmp` is the caller's own per-child dir — this names a tree it does not
- * allocate, so the caller creates it and its `finally` removes it. Nothing writes
+ * `childTmp` is the caller's own per-child dir — the caller creates it and its
+ * `finally` removes it, including the scratch allocated below it. Nothing writes
  * the env after this returns: the caller hands the result straight to `spawn()`.
  */
 export function buildResumedChildEnv(
   role: string,
   childTmp: string,
   importTree?: string,
+  protectedRoots: readonly (string | undefined)[] = [],
 ): Record<string, string> {
   // A resumed child has no broker tree to own its forge config. Put that config
   // below childTmp, whose caller already removes it in its finally.
@@ -219,5 +240,8 @@ export function buildResumedChildEnv(
     ready: Promise.resolve(),
     stopForgeBroker: (): void => {},
   } satisfies ChildPermissionPlan;
+  if (allocatesChildScratch(role)) {
+    assertChildScratchLocation(childTmp, importTree ?? process.cwd(), protectedRoots);
+  }
   return buildChildEnv(role, noPlan, undefined, childTmp, undefined, importTree);
 }

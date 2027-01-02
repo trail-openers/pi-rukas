@@ -29,6 +29,7 @@
  */
 
 import { stripForgeCredentials } from "./child-forge-env.ts";
+import { CHILD_SCRATCH_ENV } from "./child-scratch-env.ts";
 
 /** What a dispatch is fenced to: its worktree, the main checkout, and the cycle scratch dir. All absolute. */
 export interface WriteFence {
@@ -39,18 +40,19 @@ export interface WriteFence {
 
 /**
  * The env the fence and the deletion rule (#2200) read. A child inherits none of
- * these unless the driver sets them for its dispatch. `PI_ENSEMBLE_CHILD_TMP` is
- * listed here although the spawn layer sets it in `spawn.ts`, not in
- * `writeFenceChildEnv`: it names a deletable root, so a nested dispatch made
- * inside a child must not carry its parent's per-child temp root — on a host
- * whose `TMPDIR` is a shared root, an inherited value would hand the child that
- * shared root as a root it may remove.
+ * these unless the driver sets them for its dispatch. `PI_ENSEMBLE_CHILD_TMP`
+ * and `PI_ENSEMBLE_CHILD_SCRATCH` are listed here although the spawn layer sets
+ * them, not in `writeFenceChildEnv`: they name deletable roots, so a nested
+ * dispatch inside a child must not carry its parent's per-child temp or scratch
+ * root — on a host whose `TMPDIR` is a shared root, an inherited value would
+ * hand the child that shared root as a root it may remove.
  */
 export const WRITE_FENCE_ENV = [
   "PI_ENSEMBLE_WRITE_ROOT",
   "PI_ENSEMBLE_WRITE_REPO",
   "PI_ENSEMBLE_WRITE_SCRATCH",
   "PI_ENSEMBLE_CHILD_TMP",
+  CHILD_SCRATCH_ENV,
 ] as const;
 
 /**
@@ -102,9 +104,11 @@ export function writeFenceChildEnv(fence: WriteFence | undefined): Record<string
  * output and its runner's scratch landed in the SHARED root — which the deletion
  * rule (#2200) refuses it as a delete target — and what it leaked went where every
  * other run shares. `TMPDIR` is the one `os.tmpdir()` follows, so a nested
- * dispatch mkdtemp's under the CHILD's dir; trees that must stay host-wide (the
- * slot dir, the broker and permission sockets, the reviewer isolation tree) are
- * resolved in the parent and reach the child as absolute values.
+ * dispatch inherits the CHILD's dir; `spawnTempRoot` moves its private tree
+ * outside that per-spawn root so the parent's cleanup cannot cross-remove it.
+ * Trees that must stay host-wide (the slot dir, the broker and permission
+ * sockets, the reviewer isolation tree) are resolved in the parent and reach
+ * the child as absolute values.
  */
 export function childTempEnv(childTmp: string): Record<string, string> {
   return { TMPDIR: childTmp, TMP: childTmp, TEMP: childTmp };

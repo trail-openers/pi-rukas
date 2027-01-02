@@ -12,9 +12,9 @@
  * (`path.resolve`) is deliberately not used: `<worktree>/node_modules/../bin/x`
  * stays inside the worktree lexically, but the OS writes `<repo>/bin/x`.
  *
- * Allowed, by resolved realpath: the write root, the cycle scratch dir, the OS
- * temp dirs, and — through the worktree's own provisioned dependency links only
- * — the tree that link points at. A provisioned link is one the worktree
+ * Allowed, by resolved realpath: the write root, the cycle scratch dir, the
+ * child's named scratch dir, the OS temp dirs, and — through the worktree's
+ * own provisioned dependency links only — the tree that link points at. A provisioned link is one the worktree
  * provisioning made: its target must be the main checkout's own tree at the same
  * relative location. Everything else is refused. A root that is set but unusable
  * fails closed: only scratch and temp stay writable.
@@ -23,6 +23,7 @@
 import { lstatSync, readlinkSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { CHILD_SCRATCH_ENV } from "./child-scratch-env.ts";
 import { trace } from "./trace.ts";
 import { NESTED_DEP, SHAREABLE_DEPS } from "./worktree-dep-contract.ts";
 
@@ -193,6 +194,15 @@ export function loadFenceConfig(env: NodeJS.ProcessEnv): FenceConfig | undefined
   const allowed = new Set<string>();
   const scratchReal = scratch && path.isAbsolute(scratch) ? safeResolve(scratch) : undefined;
   if (scratchReal !== undefined) allowed.add(scratchReal);
+  const childScratch = env[CHILD_SCRATCH_ENV];
+  const childScratchReal =
+    childScratch && path.isAbsolute(childScratch) ? usableDir(childScratch)?.real : undefined;
+  if (
+    childScratchReal !== undefined &&
+    !guards.some((g) => isInside(childScratchReal, g) || isInside(g, childScratchReal))
+  ) {
+    allowed.add(childScratchReal);
+  }
   for (const dir of [os.tmpdir(), "/tmp", "/private/tmp"]) {
     const real = safeResolve(dir);
     if (real === undefined) continue;

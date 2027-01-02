@@ -61,6 +61,8 @@ export interface DispatchSpec {
    * `undefined` (absent) means the child was isolated or isolation never applied.
    */
   failOpen?: boolean;
+  /** The original reviewed checkout when reviewer isolation relocated the child. */
+  reviewedCwd?: string;
 }
 
 export interface DispatchUsage {
