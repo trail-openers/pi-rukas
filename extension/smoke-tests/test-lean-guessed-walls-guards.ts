@@ -60,6 +60,8 @@ const tmp = mkdtempSync(path.join(tmpdir(), "lean-walls-guards-"));
     {
       PI_ENSEMBLE_LEAN_DIRECT_FIRST: "1",
       PI_ENSEMBLE_LEAN_PROJECT_ROSTER: "0",
+      // This row measures the head gate's wall, not the independent base pre-check.
+      PI_ENSEMBLE_DEVELOP_BASELINE_PROBE: "0",
       PI_ENSEMBLE_LEAN_DIRECT_GATE_WALL_MS: undefined,
       PI_ENSEMBLE_HANDOFF_TIMEOUT_MS: String(allowance),
       // Room for the step, the review reserve, and a few seconds of gate.
