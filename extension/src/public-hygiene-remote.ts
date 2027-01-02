@@ -43,6 +43,7 @@ import {
 } from "./bash-redirects.ts";
 import { type ParsedRemote, parseRemoteUrl } from "./forge-detect.ts";
 import { GITHUB_HOST, type RepoTarget } from "./public-hygiene-visibility.ts";
+import type { ExecFn } from "./worktree.ts";
 
 /** The option words whose value arrives as the NEXT word.
  *
@@ -250,4 +251,28 @@ export function pushRemoteName(
     if (remoteNames.has(w) || looksLikeRemoteUrl(w)) return w;
   }
   return "origin";
+}
+
+/** This clone's remote names, or an empty set when git cannot say. */
+export async function remoteList(
+  exec: ExecFn | undefined,
+  cwd: string,
+): Promise<ReadonlySet<string>> {
+  if (exec === undefined) return new Set();
+  try {
+    const { stdout } = await exec("git", {
+      argv: ["remote"],
+      cwd,
+      timeout: 10_000,
+      maxBuffer: 64 * 1024,
+    });
+    return new Set(
+      stdout
+        .split("\n")
+        .map((l) => l.trim())
+        .filter(Boolean),
+    );
+  } catch {
+    return new Set();
+  }
 }

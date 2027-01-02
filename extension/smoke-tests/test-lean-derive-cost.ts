@@ -30,7 +30,8 @@ const PROSE = "The engine should derive a contract for a prose ticket.";
 const CHILD = {
   role: "explore",
   ok: true,
-  text: "```pi-spec v1\n" +
+  text: [
+    "```pi-spec v1",
     JSON.stringify(
       {
         problem: "a prose ticket has no contract",
@@ -39,8 +40,9 @@ const CHILD = {
       },
       null,
       2,
-    ) +
-    "\n```",
+    ),
+    "```",
+  ].join("\n"),
   toolUses: [],
   ms: 2_500,
   exitCode: 0,
@@ -71,7 +73,7 @@ async function driveDerivedRun(tag: string, child: () => Promise<DispatchResult>
       loadConfig: async (): Promise<WorkConfig> => ({
         version: 1 as const,
         autoMerge: false,
-        verify: { test: "pytest {file}" },
+        verify: { test: "pytest {file}", full: "true" },
         budgets: {},
         lean: { specIntake: "derive" as const },
       }),
@@ -105,7 +107,10 @@ async function driveDerivedRun(tag: string, child: () => Promise<DispatchResult>
   assert(oc?.kind === "ok", `the run's ready step succeeded (got ${String(oc?.kind)})`);
   assert(oc?.derivedSpec !== undefined, "…and recorded the derived contract");
   const rows = oc?.dispatches;
-  assert(rows?.length === 1, `…and exactly one dispatch row for the one child (got ${String(rows?.length)})`);
+  assert(
+    rows?.length === 1,
+    `…and exactly one dispatch row for the one child (got ${String(rows?.length)})`,
+  );
   assert(
     rows?.[0]?.role === "explore" && rows?.[0]?.usage?.input === 40 && rows?.[0]?.ms === 2_500,
     `…carrying the child's own role, cost and wall clock (got ${JSON.stringify(rows?.[0])})`,
@@ -148,14 +153,20 @@ async function driveDerivedRun(tag: string, child: () => Promise<DispatchResult>
     const deps = {
       mainlineWhy: async () => undefined,
       fetchBody: async () =>
-        "```pi-spec v1\n" +
-        JSON.stringify({ problem: "authored", criteria: [{ id: "AC1", text: "a", verify: "test" }], size: "S" }) +
-        "\n```",
+        [
+          "```pi-spec v1",
+          JSON.stringify({
+            problem: "authored",
+            criteria: [{ id: "AC1", text: "a", verify: "test" }],
+            size: "S",
+          }),
+          "```",
+        ].join("\n"),
       issueTitle: async () => "authored ticket",
       loadConfig: async (): Promise<WorkConfig> => ({
         version: 1 as const,
         autoMerge: false,
-        verify: { test: "pytest {file}" },
+        verify: { test: "pytest {file}", full: "true" },
         budgets: {},
       }),
       dispatch: async () => {

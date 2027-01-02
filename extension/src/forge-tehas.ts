@@ -39,7 +39,7 @@ import {
   tehasText,
 } from "./forge-mapping-tehas.ts";
 import type { TehasEnvelope } from "./forge-mapping-tehas.ts";
-import { forgePublishTarget } from "./forge-publish-target.ts";
+import { forgePublishTarget, publicTextLabel } from "./forge-publish-target.ts";
 import * as cmds from "./forge-tehas-commands.ts";
 import { TEHAS_CMD } from "./forge-tehas-commands.ts";
 import { tehasEnvelopeFailure, tehasFailure } from "./forge-tehas-failure.ts";
@@ -89,7 +89,7 @@ export function createTehasForge(det: ForgeDetection, opts: CreateForgeOpts = {}
    */
   const checkPublicText = (label: string, text: string): Promise<PublicTextCheck> =>
     forgePublishCheck(
-      label,
+      publicTextLabel(det.forge, label),
       text,
       label.includes("merge") ? "gh pr merge" : label.includes("comment") ? "gh pr comment" : "gh",
       {

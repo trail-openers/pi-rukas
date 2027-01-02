@@ -26,9 +26,14 @@
  * requires; the rule is the module's whole contract.
  */
 
-import { type ForgeArg, parseRemoteUrl } from "./forge-detect.ts";
+import { type ForgeArg, type ForgeType, parseRemoteUrl } from "./forge-detect.ts";
 import type { RepoTarget } from "./public-hygiene-visibility.ts";
-import { GITHUB_HOST } from "./public-hygiene-visibility.ts";
+import { GITHUB_HOST, withTargetMetadata } from "./public-hygiene-visibility.ts";
+
+/** Use the forge's own surface name in a refusal. */
+export function publicTextLabel(forge: ForgeType, label: string): string {
+  return forge === "gitlab" ? label.replace(/^pull request/, "merge request") : label;
+}
 
 /**
  * Reduce a remote URL to the adapter's publish target, or `undefined` when the
@@ -61,5 +66,5 @@ export function forgePublishTarget(
   // gate gets a licence to stop checking, and the licence should not depend on a
   // rule holding only somewhere else.
   if (parsed.host === GITHUB_HOST && parsed.path.length !== 2) return undefined;
-  return { owner, repo, host: parsed.host };
+  return withTargetMetadata({ owner, repo, host: parsed.host }, "forge", "command");
 }

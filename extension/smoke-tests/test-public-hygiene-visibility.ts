@@ -229,7 +229,10 @@ await withEnv(denylistEnv, async () => {
     visibility: async () => false,
   });
   assert(other === undefined, "a clean publish to another repo passes");
-  assert(visibilityLookupCount() === 2, `and the second repository got its own lookup`);
+  assert(
+    visibilityLookupCount() === 1,
+    "a flag-named target with an inferred origin does not consume an origin visibility answer",
+  );
 });
 
 // ── 4b. A FAILED lookup is never cached (#1788 round 2). Caching the promise

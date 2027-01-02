@@ -1131,7 +1131,10 @@ A private-denylist entry matched the body (denylist line 4).
 ```
 
 or, for a push, `the ADDED diff lines of commit 1a2b3c4d (path/to/file.rs) …`. The command
-never ran — a `tool_call` hook refuses it before anything is published.
+never ran — a `tool_call` hook refuses it before anything is published. When the target's
+visibility could not be checked (a non-GitHub host, a slug the host does not serve, or a failed
+lookup), the refusal instead says `the target's visibility could not be checked`, names the forge
+host and resolved target, and never calls the repository public.
 
 **Cause:** The public hygiene guard (`public-hygiene-guard.ts`) refuses a command whose **public
 text** carries a term from the operator's private denylist, or an address/path from its built-in
@@ -1152,6 +1155,17 @@ The driver's own forge posts bypass the hook (they are in-process execs) and are
 
 A `git push` whose remote is given as a URL rather than a remote name is judged by the host that URL
 names, so a URL-shaped remote does not put the push outside the scan.
+
+**Which paths reach the shared check:** the interactive `tool_call` hook (`public-hygiene-guard.ts`)
+covers `gh` and `git` command text. The in-process adapters (`forge.ts`, `forge-tehas.ts` through
+`work-driver-commit-hygiene.ts`, `public-hygiene-driver.ts` and `public-hygiene-text.ts`) cover
+driver-authored issue, pull/merge request, comment and merge text. Lean reaches that adapter path through
+`lean-derive-publish.ts` and `lean-report.ts`/`lean/io.ts` (`deliverComment` to `forge.issueComment`);
+its user-visible wording stays WITHHELD, while host, match category and visibility state go to the
+`PI_ENSEMBLE_DEBUG` trace. Bare `glab` command publishes are not reachable from the gh-only `tool_call`
+scanner; the in-process GitLab adapter is covered. Classic-only entry points (`lens-review-residuals.ts`
+and the classic `commitMessageForPublish` path in `work-driver-commit-hygiene.ts`) are not lean paths and
+are noted here for their deletion ticket.
 
 **Driver-composed paths are folded before they are checked, and what it judged is what it posted.**
 A handoff comment, a PR body or a residual-findings disclosure quotes transcript, worktree and
@@ -1236,9 +1250,11 @@ repository for the life of the process**, so a thirty-publish fan-out costs one 
 positive `true` skips. `false` checks. Anything else — no remote, an unparseable URL, a non-GitHub
 host (a GitLab or self-hosted project's visibility is not something `gh` can speak to), no `gh` on
 PATH, a network failure, an unknown repository, a lookup that never answered — **checks**, because
-for this guard "could not tell" has always meant "not clean". If a private repository is being
-refused, that is what the answer was: the lookup could not be made, and `gh api repos/OWNER/REPO
---jq .private` run by hand is how you see why.
+for this guard "could not tell" has always meant "not clean". A refusal on such a target says
+that its visibility could not be checked and names the host; it does not claim that the repository
+is public. Only a confirmed-public GitHub answer uses the original `public repository` wording.
+When a `-R`/`--repo` flag or API endpoint supplies the slug without a host, the refusal names that
+slug and says the host was taken from the clone's origin.
 
 **A surface the guard cannot read is refused, never assumed clean.** An unreadable denylist, a
 `--body-file` outside the working-directory tree, the OS temp dir and the repository, a body file

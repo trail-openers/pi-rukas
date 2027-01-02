@@ -31,9 +31,9 @@ import { parseRemoteUrl } from "./forge-detect.ts";
 import { publishCommandLines } from "./public-hygiene-command.ts";
 import { COMMIT_TREE_VERB } from "./public-hygiene-plumbing.ts";
 import { commandPrefixLength } from "./public-hygiene-prefix.ts";
-import { parsePushUrlTarget, pushRemoteName } from "./public-hygiene-remote.ts";
+import { parsePushUrlTarget, pushRemoteName, remoteList } from "./public-hygiene-remote.ts";
 import type { RepoTarget } from "./public-hygiene-visibility.ts";
-import { GITHUB_HOST } from "./public-hygiene-visibility.ts";
+import { GITHUB_HOST, withTargetMetadata } from "./public-hygiene-visibility.ts";
 import type { ExecFn } from "./worktree.ts";
 
 /** A target the resolution could not name, with the reason a trace may print. */
@@ -56,23 +56,25 @@ export function isRepoTarget(t: Target): t is RepoTarget {
  * naming a host, so the only host the process actually knows is the one this
  * clone publishes to — `origin`, asked through the same `remoteUrl` seam every
  * other read here uses so an offline fixture still answers it. When the clone has
- * no parseable remote the host stays undefined, which the visibility module reads
- * as "do not claim to know" and checks. A `-R` at another forge while `origin` is
- * github.com is the one shape this could get wrong; guessing a host the clone has
- * never named would be an unverified claim, so it asks `gh` instead, and a wrong
- * `gh` answer means a checked repository — the conservative side.
+ * no parseable remote the host stays undefined and is marked unknown. When origin
+ * supplies the fallback, its provenance is retained: the refusal discloses that
+ * the host came from origin, and the visibility step treats it as unknown rather
+ * than evidence about a flag-named repository on another forge.
  */
 async function withHost(
   t: RepoTarget,
   cwd: string,
   remote: (name: string, dir: string) => Promise<string>,
+  source: "flag" | "endpoint",
 ): Promise<RepoTarget> {
-  if (t.host !== undefined) return t;
+  if (t.host !== undefined) return withTargetMetadata({ ...t }, source, "command");
   try {
     const parsed = parseRemoteUrl((await remote("origin", cwd)).trim());
-    return parsed === undefined ? t : { ...t, host: parsed.host };
+    return parsed === undefined
+      ? withTargetMetadata({ ...t }, source, "unknown")
+      : withTargetMetadata({ ...t, host: parsed.host }, source, "origin");
   } catch {
-    return t;
+    return withTargetMetadata({ ...t }, source, "unknown");
   }
 }
 
@@ -116,10 +118,14 @@ function apiEndpoint(argv: readonly string[]): string | undefined {
 
 /** The `repos/OWNER/REPO` segment of a gh api endpoint, when it has one. */
 function targetFromEndpoint(endpoint: string): RepoTarget | undefined {
+  const urlHost = endpoint.match(/^https?:\/\/([^/]+)/i)?.[1];
   const bare = endpoint.replace(/^https?:\/\/[^/]+/i, "").replace(/^\/+/, "");
   const m = bare.match(/(?:^|\/)repos\/([^/?#\s]+)\/([^/?#\s]+)/);
   if (!m) return undefined;
-  return cleanSlug(`${m[1]}/${m[2]}`);
+  const target = cleanSlug(`${m[1]}/${m[2]}`);
+  if (target === undefined || urlHost === undefined) return target;
+  const host = urlHost === "api.github.com" ? GITHUB_HOST : urlHost;
+  return withTargetMetadata({ ...target, host }, "endpoint", "command");
 }
 
 /**
@@ -328,27 +334,6 @@ function segmentCwd(words: readonly string[], cwd: string): string {
   return dir === undefined || dir === "" ? cwd : path.resolve(cwd, dir);
 }
 
-/** This clone's remote names, or an empty set when git cannot say. */
-async function remoteList(exec: ExecFn | undefined, cwd: string): Promise<ReadonlySet<string>> {
-  if (exec === undefined) return new Set();
-  try {
-    const { stdout } = await exec("git", {
-      argv: ["remote"],
-      cwd,
-      timeout: 10_000,
-      maxBuffer: 64 * 1024,
-    });
-    return new Set(
-      stdout
-        .split("\n")
-        .map((l) => l.trim())
-        .filter(Boolean),
-    );
-  } catch {
-    return new Set();
-  }
-}
-
 /**
  * Which repository does this command publish to? The target, or an `unknown`
  * reason; the caller treats unknown as "check".
@@ -421,11 +406,15 @@ export async function resolveCommandTarget(
       return last;
     }
     const repo = parsed.path[parsed.path.length - 1] ?? "";
-    return {
-      owner: parsed.path.slice(0, -1).join("/"),
-      repo,
-      host: parsed.host,
-    };
+    return withTargetMetadata(
+      {
+        owner: parsed.path.slice(0, -1).join("/"),
+        repo,
+        host: parsed.host,
+      },
+      name === "origin" ? "origin" : "remote",
+      name === "origin" ? "origin" : "command",
+    );
   };
 
   for (const words0 of publishCommandLines(command, true)) {
@@ -438,13 +427,13 @@ export async function resolveCommandTarget(
       const flagged = repoFlag(words0);
       if (flagged !== undefined) {
         const t = cleanSlug(flagged);
-        if (t) return withHost(t, cwd, askUrl);
+        if (t) return withHost(t, cwd, askUrl, "flag");
         continue;
       }
       if (noun === "api") {
         const endpoint = apiEndpoint(words0);
         const t = endpoint === undefined ? undefined : targetFromEndpoint(endpoint);
-        if (t) return withHost(t, cwd, askUrl);
+        if (t) return withHost(t, cwd, askUrl, "endpoint");
         // An endpoint that names no repository falls through to the cwd's own
         // origin, which is the repository `gh` itself would resolve it against.
       }
@@ -479,7 +468,9 @@ export async function resolveCommandTarget(
       // the command carries; when it is not a repository URL the command named
       // no target, which is `unknown` and therefore checked.
       const direct = parsePushUrlTarget(remote);
-      if (direct !== undefined) return direct;
+      if (direct !== undefined) {
+        return withTargetMetadata({ ...direct }, "remote", "command");
+      }
       const t = await ask(remote, dir);
       if (isRepoTarget(t)) return t;
       last = t;

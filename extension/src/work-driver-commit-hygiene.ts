@@ -23,7 +23,7 @@
 
 import { PublicHygieneError } from "./public-hygiene-config.ts";
 import { driverPublicTextCheck, driverPublishCheck } from "./public-hygiene-driver.ts";
-import type { VisibilityFn } from "./public-hygiene-visibility.ts";
+import type { RepoTarget, VisibilityFn } from "./public-hygiene-visibility.ts";
 import { trace } from "./trace.ts";
 import type { ExecFn } from "./worktree.ts";
 
@@ -71,6 +71,7 @@ export async function commitMessageForPublish(
     homeDir?: string;
     /** The realpath seam that derives each root's second spelling (a test seam). */
     realpath?: (dir: string) => string;
+    remoteUrl?: (name: string, dir: string) => Promise<string>;
   },
 ): Promise<{ refusal?: string; title: string; body: string; rewritten: boolean }> {
   const checked = await driverPublishCheck("commit message", `${title}\n${body}`, {
@@ -80,6 +81,7 @@ export async function commitMessageForPublish(
     homeDir: opts.homeDir,
     realpath: opts.realpath,
     exec: opts.exec as unknown as ExecFn,
+    remoteUrl: opts.remoteUrl,
   });
   // A conventional-commit subject is one line and the body follows it, so the
   // checked text splits back into the same two git arguments. The split is on
@@ -128,7 +130,7 @@ export async function forgePublishCheck(
     cwd: string;
     exec: ExecFn;
     visibility?: VisibilityFn;
-    target?: { owner: string; repo: string; host?: string };
+    target?: RepoTarget;
     timeoutMs?: number;
     /** The repository root whose paths collapse to `<repo>`; defaults to `cwd`. */
     repoRoot?: string;
@@ -136,6 +138,7 @@ export async function forgePublishCheck(
     homeDir?: string;
     /** The realpath seam that derives each root's second spelling (a test seam). */
     realpath?: (dir: string) => string;
+    remoteUrl?: (name: string, dir: string) => Promise<string>;
   },
 ): Promise<{ text: string; rewritten: boolean }> {
   const checked = await driverPublicTextCheck(label, text, command, opts.cwd, {
@@ -146,7 +149,10 @@ export async function forgePublishCheck(
     repoRoot: opts.repoRoot,
     homeDir: opts.homeDir,
     realpath: opts.realpath,
+    remoteUrl: opts.remoteUrl,
   });
-  if (checked.refusal !== undefined) throw new PublicHygieneError(checked.refusal);
+  if (checked.refusal !== undefined) {
+    throw new PublicHygieneError(checked.refusal, checked.diagnostic);
+  }
   return { text: checked.text, rewritten: checked.rewritten };
 }

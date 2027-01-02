@@ -91,4 +91,26 @@ for (const [entry, term] of ROWS)
   );
 }
 
+// ── A self-hosted target keeps the public wording out of the lean sinks, but
+// the debug trace carries the host, surface, category and visibility state.
+{
+  const unknown = await driveDerive(askReply(["falcon or not?", ISSUE]), "forge", ISSUE, {
+    denylist: "falcon",
+    remoteUrl: "https://gitlab.example/acme/open.git",
+    debug: true,
+  });
+  const trace = unknown.stderr.join("");
+  assert(unknown.run.code === 10, "the self-hosted dirty reply is withheld");
+  assert(
+    (unknown.run.run.steps[0]?.outcome?.reason ?? "").includes(WITHHELD),
+    "the lean user-visible wording remains the single withheld sentence",
+  );
+  assert(trace.includes("gitlab.example"), "the lean trace names the forge host");
+  assert(trace.includes("surface=issue comment"), "the lean trace names the publish surface");
+  assert(trace.includes("private denylist line"), "the lean trace names the match category");
+  assert(trace.includes("visibility=could-not-check"), "the lean trace names the visibility state");
+  assert(trace.includes("acme/open"), "the lean trace names the resolved target");
+  assert(!trace.includes("falcon"), "the lean trace does not print the matched term");
+}
+
 process.exit(failures());

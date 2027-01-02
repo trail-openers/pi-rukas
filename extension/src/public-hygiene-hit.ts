@@ -30,6 +30,8 @@ import type { Verdict } from "./public-hygiene-verdict.ts";
 
 /** What the first dirty surface was, in the form both renderers consume. */
 export interface FirstHit {
+  /** The exact surface and bytes that produced this first match. */
+  text: PublishText;
   denylistHit?: DenylistHitLocation;
   genericHit?: { location: string; category: "private-ipv4" | "home-path" };
   verdict: Verdict;
@@ -42,11 +44,13 @@ export function firstHit(texts: readonly PublishText[], deny: DenylistRead): Fir
     if (!hit) continue;
     if (hit.kind === "unreadable") {
       return {
+        text,
         verdict: { kind: "unreadable", location: text.location, length: text.text.length },
       };
     }
     if (hit.kind === "denylist") {
       return {
+        text,
         denylistHit: { location: text.location, line: hit.line },
         verdict: {
           kind: "denylist",
@@ -57,6 +61,7 @@ export function firstHit(texts: readonly PublishText[], deny: DenylistRead): Fir
       };
     }
     return {
+      text,
       genericHit: { location: text.location, category: hit.category },
       verdict: {
         kind: "generic",

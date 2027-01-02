@@ -38,12 +38,22 @@ export function probeWriteGuardEnabled(env: NodeJS.ProcessEnv = process.env): bo
  * that wants to surface the refusal verbatim has a named class to catch. The
  * message IS the refusal text and never contains the matched term.
  */
+export interface PublicHygieneDiagnostic {
+  visibility: "confirmed-public" | "could-not-check";
+  surface: string;
+  match: string;
+  target?: { host?: string; owner: string; repo: string };
+}
+
 export class PublicHygieneError extends Error {
   /** Stable marker the driver's error paths match on, independent of the text. */
   readonly publicHygiene = true;
+  /** Safe metadata for lean's debug trace; never the matched term. */
+  readonly diagnostic?: PublicHygieneDiagnostic;
 
-  constructor(message: string) {
+  constructor(message: string, diagnostic?: PublicHygieneDiagnostic) {
     super(message);
     this.name = "PublicHygieneError";
+    this.diagnostic = diagnostic;
   }
 }

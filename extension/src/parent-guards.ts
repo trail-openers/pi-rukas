@@ -45,7 +45,7 @@ export function registerParentGuards(pi: ExtensionAPI): void {
   // The executor is named at the call site (#1788 round 2): without it the push
   // scan silently never ran, because a guard with no executor reports the push
   // range as "not read" and the pass-for-no-executor branch lets it through.
-  registerPublicHygieneGuard(pi, { execFn: execp });
+  registerPublicHygieneGuard(pi, { execFn: execp, visibilityExecFn: execp });
   // #2880 — the same shared-config write rule the child block carries, for the
   // parent session. One predicate, two sites, one hook per API object: the
   // `WeakSet` in `git-config-write-guard.ts`, keyed on the `pi` it was handed, is

@@ -23,8 +23,41 @@
  */
 
 import { type DenylistRead, publicTextProblem, readPublicDenylist } from "./public-denylist.ts";
-import { hygieneGuardDisabled } from "./public-hygiene-config.ts";
-import { denylistUnreadableRefusal, refusalFor } from "./public-hygiene-refusals.ts";
+import { type PublicHygieneDiagnostic, hygieneGuardDisabled } from "./public-hygiene-config.ts";
+import {
+  type RefusalContext,
+  UNKNOWN_REFUSAL_CONTEXT,
+  denylistUnreadableRefusal,
+  genericCategoryLabel,
+  refusalFor,
+  sanitizeRefusalContext,
+} from "./public-hygiene-refusals.ts";
+import type { RepoTarget, VisibilityState } from "./public-hygiene-visibility.ts";
+
+/** Safe, structured metadata for a refusal, without the matched text. */
+export function publicTextDiagnostic(
+  label: string,
+  text: string,
+  deny: DenylistRead = readPublicDenylist(),
+  context: RefusalContext = UNKNOWN_REFUSAL_CONTEXT,
+): PublicHygieneDiagnostic | undefined {
+  const safeContext = sanitizeRefusalContext(context, deny);
+  const hit = publicTextProblem(text, deny, true);
+  if (!hit) return undefined;
+  return {
+    visibility: safeContext.visibility,
+    surface: label,
+    match:
+      hit.kind === "denylist"
+        ? `private denylist line ${hit.line}`
+        : hit.kind === "generic"
+          ? genericCategoryLabel(hit.category)
+          : "unreadable private denylist",
+    ...(safeContext.target === undefined || typeof safeContext.target === "string"
+      ? {}
+      : { target: safeContext.target }),
+  };
+}
 
 /**
  * The pure text check the driver's own forge posts go through (#1788, PM
@@ -40,13 +73,33 @@ export function publicTextRefusal(
   label: string,
   text: string,
   deny: DenylistRead = readPublicDenylist(),
+  context: RefusalContext | VisibilityState = UNKNOWN_REFUSAL_CONTEXT,
+  target?: RepoTarget | string,
 ): string | undefined {
   if (hygieneGuardDisabled()) return undefined;
+  const resolvedContext = sanitizeRefusalContext(
+    typeof context === "string" ? { visibility: context, target } : context,
+    deny,
+  );
   const hit = publicTextProblem(text, deny, true);
   if (!hit) return undefined;
-  if (hit.kind === "unreadable") return denylistUnreadableRefusal(hit.reason);
-  if (hit.kind === "denylist") {
-    return refusalFor(undefined, { location: label, line: hit.line }, undefined);
+  if (hit.kind === "unreadable") {
+    return denylistUnreadableRefusal(hit.reason, resolvedContext);
   }
-  return refusalFor(undefined, undefined, { location: label, category: hit.category });
+  if (hit.kind === "denylist") {
+    return refusalFor(
+      undefined,
+      { location: label, line: hit.line },
+      undefined,
+      "",
+      resolvedContext,
+    );
+  }
+  return refusalFor(
+    undefined,
+    undefined,
+    { location: label, category: hit.category },
+    "",
+    resolvedContext,
+  );
 }
