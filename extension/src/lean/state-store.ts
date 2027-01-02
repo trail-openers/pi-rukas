@@ -15,6 +15,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
@@ -112,6 +113,9 @@ function acquireWriteLock(file: string): () => void {
       throw new LeanStateError(`cannot write ${file}: write lock is unreadable`);
     if (judgeOwner(holder, selfIdentity()) === "dead") {
       stealWriteLock(lock, body);
+      if (Date.now() >= deadline)
+        throw new LeanStateError(`cannot write ${file}: write lock is still held`);
+      Atomics.wait(writeLockWait, 0, 0, 1);
       continue;
     }
     if (Date.now() >= deadline)
@@ -147,32 +151,36 @@ function readWriteLockBody(lock: string): string | "unreadable" | undefined {
   }
 }
 
-/** Claim a dead writer's lock by rename, then remove only the bytes that were claimed. */
-function stealWriteLock(lock: string, expected: string): void {
-  const stale = `${lock}.stale-${process.pid}-${randomUUID()}`;
+/**
+ * Claim a dead writer's lock with a fixed hard link, then remove only that
+ * inode. The fixed claim elects one stealer; unlike rename-by-path, it cannot
+ * move a replacement lock installed by another writer.
+ */
+export function stealWriteLock(lock: string, expected: string): void {
+  const claim = `${lock}.steal-claim`;
+  let claimed = false;
   try {
-    renameSync(lock, stale);
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return;
-    throw err;
-  }
-  let claimed: string | undefined;
-  try {
-    claimed = readFileSync(stale, "utf8").trim();
-  } catch {
-    claimed = undefined;
-  }
-  if (claimed !== expected.trim()) {
-    // A fresh lock may have appeared since the claim. Restore it without overwriting that lock.
+    linkSync(lock, claim);
+    claimed = true;
+    let body: string | undefined;
     try {
-      if (claimed !== undefined) linkSync(stale, lock);
-      rmSync(stale, { force: true });
+      body = readFileSync(claim, "utf8").trim();
     } catch {
-      /* a competing writer kept the path; the stale claim is inert */
+      return;
     }
-    return;
+    if (body !== expected.trim()) return;
+    const lockStat = statSync(lock);
+    const claimStat = statSync(claim);
+    if (lockStat.dev !== claimStat.dev || lockStat.ino !== claimStat.ino) return;
+    if (readFileSync(lock, "utf8").trim() !== expected.trim()) return;
+    rmSync(lock);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "EEXIST") return;
+    throw err;
+  } finally {
+    if (claimed) rmSync(claim, { force: true });
   }
-  rmSync(stale, { force: true });
 }
 
 /** Release only the lock inode this writer claimed, never a replacement's lock. */

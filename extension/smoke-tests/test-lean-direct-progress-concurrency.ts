@@ -97,7 +97,14 @@ await session.close();
   };
   assert.equal(finished.child?.lastActivityAt, 1_200);
   assert.equal(finished.noChildSince, 1_200);
+  now = 1_300;
   await finishedSession.close();
+  const cleaned = finishedWrites.at(-1) as {
+    child?: { lastActivityAt?: number };
+    noChildSince?: number;
+  };
+  assert.equal(cleaned.child?.lastActivityAt, 1_200, "cleanup preserves the finish timestamp");
+  assert.equal(cleaned.noChildSince, 1_200);
 }
 
 {

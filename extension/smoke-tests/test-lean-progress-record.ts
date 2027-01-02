@@ -105,6 +105,35 @@ function record(progress: LeanRun["steps"][number]["progress"], owner?: LeanRun[
 
 {
   const refreshed = refreshRunRecord(
+    record({
+      child: {
+        role: "developer",
+        startedAt: 1_000,
+        lastActivityAt: 2_000,
+        attempt: 2,
+        alive: false,
+        ...dead,
+      },
+      liveChild: {
+        role: "developer",
+        startedAt: 1_000,
+        lastActivityAt: 3_000,
+        attempt: 1,
+        alive: true,
+        ...dead,
+        host: "another-host",
+      },
+    }),
+  );
+  assert.equal(
+    refreshed.steps[0]?.progress?.noChildSince,
+    undefined,
+    "an inconclusive older child leaves the no-child interval unknown",
+  );
+}
+
+{
+  const refreshed = refreshRunRecord(
     record(
       {
         child: {

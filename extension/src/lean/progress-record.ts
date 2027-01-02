@@ -241,12 +241,12 @@ function refreshFields<T extends ChildFields>(
       : fields.liveChild === undefined
         ? fields.child.lastActivityAt
         : Math.max(fields.child.lastActivityAt, fields.liveChild.lastActivityAt);
-  if (fields.liveChild !== undefined && fields.liveChild.alive !== true)
-    fields.liveChild = undefined;
   const live = fields.child?.alive === true || fields.liveChild?.alive === true;
   const unknown =
     (fields.child !== undefined && fields.child.alive === undefined) ||
     (fields.liveChild !== undefined && fields.liveChild.alive === undefined);
+  if (fields.liveChild !== undefined && fields.liveChild.alive !== true)
+    fields.liveChild = undefined;
   if (unknown) {
     // An inconclusive probe is not evidence that the step has had no child.
     fields.noChildSince = undefined;

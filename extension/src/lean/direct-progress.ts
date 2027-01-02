@@ -136,6 +136,7 @@ export function createDirectProgress(ctx: HandlerCtx): DirectProgressSession {
       traceWarn(`direct child progress cleanup: ${String(err)}`);
     }
     for (const entry of entries.values()) {
+      const wasDone = entry.done;
       entry.done = true;
       try {
         entry.cleanup();
@@ -144,7 +145,7 @@ export function createDirectProgress(ctx: HandlerCtx): DirectProgressSession {
       }
       entry.child = {
         ...entry.child,
-        ...(at === undefined ? {} : { lastActivityAt: at }),
+        ...(at === undefined || wasDone ? {} : { lastActivityAt: at }),
         alive: false,
       };
     }
