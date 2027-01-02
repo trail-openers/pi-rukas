@@ -11,7 +11,11 @@
  * back into `SEAMS` below, so one table is what every consumer sees however it was added.
  */
 
-import { SEAMS_CONTINUATION, type SeamLocator } from "./seams-registry-locate.ts";
+import {
+  SEAMS_CONTINUATION,
+  type SeamLocator,
+  hasRuntimeSeamReference,
+} from "./seams-registry-locate.ts";
 import { SEAMS_MERGE_LEDGER } from "./seams-registry-merge-ledger.ts";
 import { SEAMS_SPAWN_CONFIG } from "./seams-registry-spawn-config.ts";
 
@@ -115,7 +119,7 @@ export const SEAMS: Seam[] = [
     canary: { symbol: "workStateFile", importer: "lean/legacy-work-state.ts" },
     locate: (source: { name: string; text: string }) => ({
       production: source.name === "lean/legacy-work-state.ts",
-      importsSeam: /from "\.\.?\/workflow-state\.ts"/.test(source.text),
+      importsSeam: hasRuntimeSeamReference(source.text, /from "\.\.?\/workflow-state\.ts"/),
     }),
     testOnly: {
       writeState: "the write primitive behind persistCycle; test-work-state-writes-1162.ts",
@@ -138,8 +142,7 @@ export const SEAMS: Seam[] = [
       searchArgv: "#422 — called by vipuneSearch (and by the offline argv gate)",
       // The recency leg and its brief renderer were read by the classic
       // driver's memory brief; the CLI paths keep the rest of the seam.
-      HYBRID_AGREEMENT:
-        "#2950 — the classic memory brief was its only caller (recency blending)",
+      HYBRID_AGREEMENT: "#2950 — the classic memory brief was its only caller (recency blending)",
       isIdentifierShaped: "#2950 — the classic memory brief was its only caller",
       preferNewest: "#2950 — the classic memory brief was its only caller",
       renderBrief: "#2950 — the classic memory brief was its only caller",
@@ -311,8 +314,7 @@ export const SEAMS: Seam[] = [
       // Its classic harvester died with the driver; the classifier still
       // reaches the predicate through the table's `test` member, and the
       // export stands for callers outside the driver.
-      isFailHeaderLine:
-        "#2950 — the classic failure harvest was its only direct caller",
+      isFailHeaderLine: "#2950 — the classic failure harvest was its only direct caller",
     },
     testOnly: {
       SHAPES:

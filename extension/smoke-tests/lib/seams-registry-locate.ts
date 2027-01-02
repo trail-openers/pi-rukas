@@ -12,6 +12,8 @@
  * before this entry was added, and the entry plus its field would have crossed it (AGENTS.md §12).
  */
 
+import ts from "typescript";
+
 /**
  * Classify one candidate source file (its `name` relative to `src/`, so a
  * subdirectory path carries its directory) for a seam whose caller is not at `src/`'s
@@ -23,6 +25,62 @@ export type SeamLocator = (source: {
   name: string;
   text: string;
 }) => { production: boolean; importsSeam: boolean };
+
+/** Whether a declaration has no runtime binding from its module. */
+function isTypeOnlyDeclaration(statement: ts.Statement): boolean {
+  if (ts.isImportDeclaration(statement)) {
+    const clause = statement.importClause;
+    if (!clause) return false;
+    if (clause.isTypeOnly) return true;
+    const bindings = clause.namedBindings;
+    return (
+      !clause.name &&
+      bindings !== undefined &&
+      ts.isNamedImports(bindings) &&
+      bindings.elements.length > 0 &&
+      bindings.elements.every((element) => element.isTypeOnly)
+    );
+  }
+  if (ts.isExportDeclaration(statement)) {
+    if (statement.isTypeOnly) return true;
+    const clause = statement.exportClause;
+    return (
+      clause !== undefined &&
+      ts.isNamedExports(clause) &&
+      clause.elements.length > 0 &&
+      clause.elements.every((element) => element.isTypeOnly)
+    );
+  }
+  return false;
+}
+
+/**
+ * Match a seam reference only in a value declaration. Parsing the declarations
+ * keeps comments, string-named bindings, and inline type specifiers from
+ * looking like runtime imports.
+ */
+export function hasRuntimeSeamReference(text: string, reference: RegExp): boolean {
+  reference.lastIndex = 0;
+  if (!reference.test(text)) return false;
+  const source = ts.createSourceFile(
+    "seam.ts",
+    text,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS,
+  );
+  let runtimeText = "";
+  let offset = 0;
+  for (const statement of source.statements) {
+    if (!isTypeOnlyDeclaration(statement)) continue;
+    const start = statement.getFullStart();
+    const end = statement.getEnd();
+    runtimeText += text.slice(offset, start) + " ".repeat(end - start);
+    offset = end;
+  }
+  reference.lastIndex = 0;
+  return reference.test(runtimeText + text.slice(offset));
+}
 
 export const SEAMS_CONTINUATION: import("./seams-registry.ts").Seam[] = [
   {
@@ -38,7 +96,7 @@ export const SEAMS_CONTINUATION: import("./seams-registry.ts").Seam[] = [
     },
     locate: (source: { name: string; text: string }) => ({
       production: source.name === "lean-direct-proof-review-reask.ts",
-      importsSeam: /from "\.\/fixer-truncation\.ts"/.test(source.text),
+      importsSeam: hasRuntimeSeamReference(source.text, /from "\.\/fixer-truncation\.ts"/),
     }),
   },
   {
@@ -72,7 +130,10 @@ export const SEAMS_CONTINUATION: import("./seams-registry.ts").Seam[] = [
       // The one file that imports this module as a VALUE — the others reach it for types only, so
       // a first subdirectory match would name a type-only importer as the caller.
       production: source.name === "lean/review-deps.ts",
-      importsSeam: /from "\.\.\/developer-session-continuation\.ts"/.test(source.text),
+      importsSeam: hasRuntimeSeamReference(
+        source.text,
+        /from "\.\.\/developer-session-continuation\.ts"/,
+      ),
     }),
   },
   {
@@ -127,7 +188,7 @@ export const SEAMS_CONTINUATION: import("./seams-registry.ts").Seam[] = [
       // The one file that ARMS the lever — it imports the module as a value and calls `stallLever`.
       // `lean-step-bound.ts` also imports it, but only for the arms' type and the reserve.
       production: source.name === "lean/step-budget.ts",
-      importsSeam: /from "\.\.\/request-stall-policy\.ts"/.test(source.text),
+      importsSeam: hasRuntimeSeamReference(source.text, /from "\.\.\/request-stall-policy\.ts"/),
     }),
   },
   {
@@ -167,7 +228,7 @@ export const SEAMS_CONTINUATION: import("./seams-registry.ts").Seam[] = [
       // (`challenge`, `review`, `specify`, `step-budget`) import the module too, and the type-only
       // importer must answer false here or an `import type` would satisfy a reachability claim.
       production: source.name === "lean-direct-handler.ts",
-      importsSeam: /from "\.\/lean-step-bound\.ts"/.test(source.text),
+      importsSeam: hasRuntimeSeamReference(source.text, /from "\.\/lean-step-bound\.ts"/),
     }),
   },
 ];
