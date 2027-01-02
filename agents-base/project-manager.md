@@ -104,7 +104,7 @@ Avoids `&&` chaining and for-loop+jq pitfalls. Keep `--limit` bounded (≤30) �
 
 ### GitLab ticket reading
 
-`glab issue view {N} --output json` works directly (no REST fallback needed — there is no GraphQL tier). For listing: `glab issue list --output json` (bound with `--limit`). GitLab JSON uses `iid` (not `number`) and `description` (not `body`) — the forge adapter normalizes these, but when reading raw `--output json` yourself, expect the GitLab names. There is no `glab issue edit`: body edits go through `glab api -X PUT -f "description=@<file>" /projects/:id/issues/{N}` (the `@<file>` syntax makes glab expand the file's content as the field value — pass the file path, not the body text).
+`glab issue view {N} --output json` works directly (no REST fallback needed — there is no GraphQL tier). For listing: `glab issue list --output json` (bound with `--limit`). GitLab JSON uses `iid` (not `number`) and `description` (not `body`) — the forge adapter normalizes these, but when reading raw `--output json` yourself, expect the GitLab names. There is no `glab issue edit`: body edits go through `glab api -X PUT --header "Content-Type: application/json" --field "description=@<file>" /projects/:id/issues/{N}` (the `--field` syntax makes glab expand the file's content — pass the file path, not the body text).
 
 ### Web Search
 

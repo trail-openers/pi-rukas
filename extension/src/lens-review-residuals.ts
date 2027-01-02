@@ -22,7 +22,7 @@
  * nothing — an APPROVED run makes the marker moot because the guard's
  * strict rule already passes on that run's passed:true entry.
  *
- * The post itself routes through the project's canonical comment seam
+ * The default post routes through the project's canonical comment seam
  * (forge-comments.ts `postPrComment`, #775) — the same shape the #712
  * guard's REST/verb doors and the driver's handoff fallback use — rather
  * than re-deriving a forge-specific argv by hand. The guard reads the
@@ -47,6 +47,7 @@ import { detectForge } from "./forge-detect.ts";
 import { mapPrListReply } from "./forge-list.ts";
 import { readStoredNewestComment } from "./forge-read-back.ts";
 import type { ReadBackRun } from "./forge-read-back.ts";
+import { glabLensDisclosureApiEnabled } from "./gl-lens-disclosure-switch.ts";
 import { onlyElsewhere, ownPr } from "./lean/own-pr.ts";
 import { memoryDisclosureSections, severityLabel, suppressedSection } from "./lens-residuals.ts";
 import { advisorySection } from "./lens-review-advisory.ts";
@@ -331,12 +332,14 @@ async function doPost(
     marker,
     "",
   ].join("\n");
-  // Post via the project's canonical comment seam (forge-comments.ts
-  // postPrComment, #775) — the SAME shape the driver's handoff fallback
-  // uses. postPrComment's withBodyFile OWNS the body→file lifecycle here:
-  // it writes the body to a fresh temp file, hands the path to the
-  // `--body-file` command (avoids shell-quoting issues with multi-line
-  // bodies), and removes the file afterwards — no local temp-dir
+  // By default, post via the project's canonical comment seam (forge-comments.ts
+  // postPrComment, #775) — the SAME shape the driver's handoff fallback uses.
+  // The explicit compatibility baseline below is the only exception. In the
+  // default arm postPrComment's withBodyFile OWNS the body→file lifecycle:
+  // it writes the body to a fresh temp file, hands the path to the forge's
+  // file transport (`--body-file` on GitHub, `--field "body=@…"` on GitLab;
+  // avoids shell-quoting issues with multi-line bodies), and removes the file
+  // afterwards — no local temp-dir
   // bookkeeping in this module. The detection above is reused (resolved
   // once at the top of this function).
   // #1788 — the whole body, on the public-repositories-only rule, before
@@ -361,6 +364,23 @@ async function doPost(
     throw new PublicHygieneError(
       `${checked.refusal} — the disclosure was not posted (fail closed; the merge guard will refuse until a clean disclosure is posted)`,
     );
+  }
+  if (detection.forge === "gitlab" && !glabLensDisclosureApiEnabled()) {
+    // The explicit compatibility baseline keeps the former shell command and
+    // its failure semantics; the default never takes this branch.
+    const dir = mkdtempSync(path.join(tmpdir(), "pi-lens-residuals-"));
+    try {
+      const file = path.join(dir, "residuals.md");
+      writeFileSync(file, checked.text, "utf8");
+      await execFn(`glab mr note ${prNumber} --body-file ${JSON.stringify(file)}`, {
+        cwd,
+        maxBuffer: 256 * 1024,
+        timeout: 30_000,
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+    return "";
   }
   await postPrComment(
     {

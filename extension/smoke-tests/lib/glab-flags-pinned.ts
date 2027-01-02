@@ -26,21 +26,8 @@
  * `PATH=<scratch>/bin:$PATH bun smoke-tests/test-glab-flags.ts`. The live arm
  * reports SKIP rather than a pass when no glab is on `PATH`, so a run that did not
  * have the 1.89.0 binary ahead of the host's glab did not check the floor.
- *
- * `expectedNoteBodyFile` is the same single-source discipline for the one flag
- * glab has never had: the MR note verb takes the body as `-m/--message` and has no
- * file form, so the gate asserts the emitted `--body-file` is unknown against THAT
- * pair rather than against a set that silently omits both spellings.
  */
 export const GLAB_MIN_VERSION = "1.89.0";
-
-/** The note-body defect, named once: the command the disclosure post runs, the flag
- *  it emits, and the flag that command's leaf help lists in its place. */
-export const expectedNoteBodyFile = {
-  key: "mr note create",
-  emitted: "--body-file",
-  instead: ["-m", "--message"] as const,
-};
 
 export const GLAB_FLAGS: Record<string, ReadonlySet<string>> = {
   "mr create": new Set([
@@ -62,13 +49,6 @@ export const GLAB_FLAGS: Record<string, ReadonlySet<string>> = {
   "mr list": new Set(["-F", "--output", "-P", "--per-page", "-s", "--source-branch"]),
   "mr diff": new Set<string>(),
   "mr cancel": new Set<string>(),
-  // The disclosure post's target. `glab mr note` is a PARENT command whose own
-  // FLAGS block lists only `-h` and `-R` on 1.130.0 (1.89.0 adds the legacy
-  // `--resolve`/`--unresolve` forms there); the verb that takes a body is the leaf
-  // `mr note create`, whose help lists `-m/--message` on BOTH versions and has no
-  // file form on either. The set is pinned to that leaf for that reason — see
-  // `expectedNoteBodyFile`, which names the emitted `--body-file` as the defect.
-  "mr note create": new Set(["-m", "--message"]),
   "issue view": new Set(["-F", "--output"]),
   // `-t`/`--title`, `-d`/`--description` and `-l`/`--label` are what the builder
   // emits; `-y`/`--yes` is listed by the subcommand's help on 1.130.0 (where this

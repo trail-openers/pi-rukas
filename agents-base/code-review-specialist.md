@@ -67,7 +67,7 @@ The call shape is one JSON object: `forge_read` with a verb and the target. A PR
 - Read an MR: `forge_read { verb: "pr_view", number: N }` (a merge request is a `pr` verb here)
 - View the changes: `forge_read { verb: "pr_diff", number: N }`
 - Verify CI status: `forge_read { verb: "pr_checks", number: N }` (the MR's pipeline jobs; `glab ci status` is NOT safe in non-interactive contexts)
-- GitLab has no CLI `review approve` verb: state your verdict in an MR note (`glab api -X POST -f "body=@<file>" /projects/:id/merge_requests/{N}/notes`) and report `Status: APPROVED` / `CHANGES_REQUESTED` in your final message to PM, who routes the merge decision
+- GitLab has no CLI `review approve` verb: state your verdict in an MR note (`glab api -X POST --header "Content-Type: application/json" --field "body=@<file>" /projects/:id/merge_requests/{N}/notes`) and report `Status: APPROVED` / `CHANGES_REQUESTED` in your final message to PM, who routes the merge decision
 
 **CRITICAL: Official Approval vs Comments (GitHub)**
 - ❌ WRONG: Commenting "LGTM" or "I approve this"

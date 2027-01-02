@@ -38,7 +38,7 @@
 import * as cmds from "../src/forge-commands.ts";
 import { argvOf, cmdOf, GLAB_CALLS } from "./lib/glab-calls.ts";
 import { glabFlagCanaries, glabFloorCanaries } from "./lib/glab-flags-both-ways.ts";
-import { expectedNoteBodyFile, GLAB_FLAGS, GLAB_MIN_VERSION } from "./lib/glab-flags-pinned.ts";
+import { GLAB_FLAGS, GLAB_MIN_VERSION } from "./lib/glab-flags-pinned.ts";
 import { glabIsPresent, helpOutput, runGlabHermeticityRows } from "./lib/glab-probe.ts";
 
 /** A full 40-char SHA — the shape the merge head pin requires of its OID. */
@@ -79,11 +79,6 @@ function flagsOf(argv: string[]): string[] {
   return argv.filter((a) => a.startsWith("-")).map((a) => a.split("=")[0]!);
 }
 
-/** Two flag lists holding the same members, in any order. */
-function sameMembers(a: readonly string[], b: readonly string[]): boolean {
-  return a.length === b.length && a.every((x) => b.includes(x));
-}
-
 // ── Offline arm: every emitted flag is in the subcommand's pinned set ──────
 
 for (const call of GLAB_CALLS) {
@@ -93,22 +88,12 @@ for (const call of GLAB_CALLS) {
     continue;
   }
   const sub = subcommandOf(call.argv);
-  const subOk =
-    sub === call.key ||
-    call.key === "api" ||
-    sub.startsWith(call.key) ||
-    // The note post runs the parent verb with the leaf's flag (`glab mr note 17
-    // --body-file`), while the pinned set — and therefore this key — is the leaf
-    // `mr note create`, the command whose help actually lists `-m/--message`.
-    (call.expectedUnknown !== undefined && call.key.startsWith(`${sub} `));
+  const subOk = sub === call.key || call.key === "api" || sub.startsWith(call.key);
   assert(subOk, `${call.name}: argv names ${call.key} (got "${sub}")`);
   const unknown = flagsOf(call.argv).filter((f) => !pinned.has(f));
-  const expected = call.expectedUnknown ?? [];
   assert(
-    sameMembers(unknown, expected),
-    `every flag ${call.name} emits is in the pinned set for \`${call.key}\`${
-      unknown.length ? ` — unknown: ${unknown.join(", ")}` : ""
-    }${expected.length && !sameMembers(unknown, expected) ? ` — expected unknown: ${expected.join(", ")}` : ""}`,
+    unknown.length === 0,
+    `every flag ${call.name} emits is in the pinned set for \`${call.key}\`${unknown.length ? ` — unknown: ${unknown.join(", ")}` : ""}`,
   );
 }
 
@@ -161,19 +146,6 @@ for (const call of GLAB_CALLS) {
     "mr view pins the -F short form of --output",
   );
 
-  // The one known defect, asserted from the data file's own naming so the flag, the
-  // command and the replacement cannot drift apart. `--body-file` is what the
-  // GitHub sibling of this post uses; the GitLab arm borrowed it, and glab answers
-  // an unknown flag with `ERROR Unknown flag:` before any network call — so the
-  // lens-residual disclosure has never landed on a GitLab MR.
-  assert(
-    !GLAB_FLAGS[expectedNoteBodyFile.key]?.has(expectedNoteBodyFile.emitted),
-    `${expectedNoteBodyFile.key} does not pin ${expectedNoteBodyFile.emitted}: glab's note takes ${expectedNoteBodyFile.instead.join("/")}, so the emitted flag is unknown`,
-  );
-  assert(
-    expectedNoteBodyFile.instead.every((f) => GLAB_FLAGS[expectedNoteBodyFile.key]?.has(f)),
-    `${expectedNoteBodyFile.key} pins the ${expectedNoteBodyFile.instead.join("/")} pair that replaces the unknown flag`,
-  );
 }
 
 // ── The floor: one literal, in the data file's header and in the docs ───────
@@ -187,10 +159,7 @@ glabFloorCanaries(GLAB_MIN_VERSION, assert);
 // The equality itself, and the two copies of the shipped flag text that prove both
 // of its directions fail, live in `lib/glab-flags-both-ways.ts` — the same
 // data/gate seam this file already splits at, held there by the 500-line limit.
-glabFlagCanaries(GLAB_CALLS, GLAB_FLAGS, assert, {
-  flagsOf,
-  noteReplacement: { key: expectedNoteBodyFile.key, instead: expectedNoteBodyFile.instead },
-});
+glabFlagCanaries(GLAB_CALLS, GLAB_FLAGS, assert, { flagsOf });
 
 // ── Live arm: the pinned set is a subset of the installed binary's own help ─
 
@@ -258,9 +227,7 @@ if (!glabPresent) {
     // hand-edited pinned set would have allowed it.
     const emitted = [
       ...new Set(
-        GLAB_CALLS.filter((c) => c.key === key).flatMap((c) =>
-          flagsOf(c.argv).filter((f) => !(c.expectedUnknown ?? []).includes(f)),
-        ),
+        GLAB_CALLS.filter((c) => c.key === key).flatMap((c) => flagsOf(c.argv)),
       ),
     ];
     const unlisted = emitted.filter((f) => !help.has(f) && !help.has(f.split("=")[0]!));

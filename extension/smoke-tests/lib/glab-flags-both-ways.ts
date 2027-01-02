@@ -25,10 +25,6 @@ import path from "node:path";
 export interface CallLike {
   key: string;
   argv: string[];
-  /** Flags this row is EXPECTED to emit that its pinned set does not list. Excluded
-   *  from the emitted side of the equality: a named defect is not a member the set
-   *  must carry. */
-  expectedUnknown?: string[];
 }
 
 /** Every (short, long) pair the help prints for a flag this layer emits. A pinned
@@ -46,7 +42,6 @@ const FLAG_PAIRS: readonly (readonly [string, string])[] = [
   ["-p", "--page"],
   ["-P", "--per-page"],
   ["-w", "--web"],
-  ["-m", "--message"],
   ["-l", "--live"],
   ["-A", "--all"],
   ["-X", "--method"],
@@ -66,22 +61,12 @@ const FLAG_PAIRS: readonly (readonly [string, string])[] = [
 const KEY_EXCLUDED: Record<string, string> = { "issue list": "-F" };
 
 /** The members a pinned set may hold for a key, given what its rows emit: each
- *  emitted flag, the other spelling the help prints in the same row for it, and the
- *  pair that names the one known defect (`mr note create`'s body has no file form, so
- *  the set must carry the flag that replaces it or no arm could report `--body-file`
- *  as unknown at all). */
-function allowedFor(
-  key: string,
-  emitted: Set<string>,
-  noteReplacement: { key: string; instead: readonly string[] },
-): Set<string> {
+ *  emitted flag and the other spelling the help prints in the same row for it. */
+function allowedFor(key: string, emitted: Set<string>): Set<string> {
   const allowed = new Set<string>(emitted);
   for (const [shortForm, longForm] of FLAG_PAIRS) {
     if (emitted.has(shortForm)) allowed.add(longForm);
     if (emitted.has(longForm)) allowed.add(shortForm);
-  }
-  if (key === noteReplacement.key) {
-    for (const f of noteReplacement.instead) allowed.add(f);
   }
   const excluded = KEY_EXCLUDED[key];
   if (excluded && !(emitted.has(excluded) && emitted.has("--output"))) allowed.delete(excluded);
@@ -95,7 +80,6 @@ export function pinEqualsEmitted(
   flagSets: Record<string, ReadonlySet<string>>,
   opts: {
     flagsOf: (argv: string[]) => string[];
-    noteReplacement: { key: string; instead: readonly string[] };
   },
 ): string[] {
   const failures: string[] = [];
@@ -104,9 +88,9 @@ export function pinEqualsEmitted(
     const emitted = new Set(
       entries
         .filter((c) => c.key === key)
-        .flatMap((c) => opts.flagsOf(c.argv).filter((f) => !(c.expectedUnknown ?? []).includes(f))),
+        .flatMap((c) => opts.flagsOf(c.argv)),
     );
-    const dead = [...pinned].filter((f) => !allowedFor(key, emitted, opts.noteReplacement).has(f));
+    const dead = [...pinned].filter((f) => !allowedFor(key, emitted).has(f));
     const unchecked = [...emitted].filter((f) => !pinned.has(f));
     if (dead.length || unchecked.length) {
       failures.push(
@@ -182,7 +166,6 @@ export function glabFlagCanaries(
   assert: (cond: boolean, msg: string) => void,
   opts: {
     flagsOf: (argv: string[]) => string[];
-    noteReplacement: { key: string; instead: readonly string[] };
   },
 ): void {
   const rows = pinEqualsEmitted(entries, flagSets, opts);

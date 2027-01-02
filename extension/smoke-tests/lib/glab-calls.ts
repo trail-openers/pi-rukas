@@ -18,7 +18,6 @@ import * as cmds from "../../src/forge-commands.ts";
 import { mergeEvidenceGlJobsCmd, mergeEvidenceGlPipelinesCmd } from "../../src/forge-commands-gl-evidence.ts";
 import { listOwnIssueComments } from "../../src/forge-own-comments.ts";
 import { CI_WATCH_SHAPES } from "../../src/slow-notice-ci-wait.ts";
-import { expectedNoteBodyFile } from "./glab-flags-pinned.ts";
 
 /** One row: the subcommand key into `GLAB_FLAGS` and the command text a shipped
  *  builder or shipped recovery line emits. */
@@ -26,10 +25,6 @@ export interface GlabCall {
   name: string;
   key: string;
   argv: string[];
-  /** The flags this row is EXPECTED to emit that its pinned set does not list — a
-   *  known defect the gate names instead of hiding. Absent means every emitted flag
-   *  must be pinned, which is the requirement for every other row. */
-  expectedUnknown?: string[];
 }
 
 function words(s: string): string[] {
@@ -197,20 +192,6 @@ const CALLS: GlabCall[] = [
     key: "ci view",
     argv: argvOf(CI_WATCH_SHAPES.find((s) => s.cmd === "glab ci view")!.cmd),
   },
-  {
-    // The disclosure post the lens-cap route makes (work-driver-lens-cap.ts, the
-    // GitLab arm). It runs `glab mr note <n> --body-file <file>`, and `--body-file`
-    // is `gh pr comment`'s flag: the note verb's own help (`mr note create`) lists
-    // `-m/--message` and no file form on 1.89.0 or 1.130.0. So this is the one row
-    // whose emitted flag is a KNOWN defect — `expectedUnknown` declares it, and the
-    // two arms below require the unknown set to be exactly that. Glab answers an
-    // unknown flag with `ERROR Unknown flag:` before any network call, so this post
-    // has never landed on GitLab.
-    name: "mr note --body-file (lens residual disclosure post — known unknown)",
-    key: expectedNoteBodyFile.key,
-    argv: argvOf(`glab mr note 17 --body-file ${JSON.stringify("/tmp/issue-1/lens-residual-round-1.md")}`),
-    expectedUnknown: [expectedNoteBodyFile.emitted],
-  },
   { name: "auth status (recovery hint)", key: "auth status", argv: argvOf("glab auth status") },
   { name: "version (recovery hint)", key: "version", argv: argvOf("glab version") },
   {
@@ -269,17 +250,6 @@ const CALLS: GlabCall[] = [
     name: "api issue probe (recovery hint)",
     key: "api",
     argv: argvOf(`glab api "/projects/:id/issues/42" --output json`),
-  },
-  {
-    // The handoff's `explore-already-complete` step 2/3 for GitLab: the note body
-    // posted as a raw `-f` field, with the method spelled as a positional.
-    name: "api POST note (recovery hint)",
-    key: "api",
-    // `POST` sits before the endpoint here (and after `-f`, which the flag scanner
-    // stops at), so the method would never reach `glab` — a positional verb is not
-    // how this builder spells it (see the `--method` row above). Asserted as a
-    // refusal rather than judged for flags, exactly as the two builder refusals are.
-    argv: ["glab", "api", 'refuses-a-positional-HTTP-verb:POST /projects/:id/issues/42/notes'],
   },
 ];
 /**

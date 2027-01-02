@@ -240,8 +240,9 @@ export function runGlabHermeticityRows(ctx: RowContext, glabPresent: boolean): v
     leak.status === 0 &&
       leak.error === "" &&
       leak.stdout.length > 0 &&
-      grew !== before &&
-      leak.created.includes(join(opHome, "home", ".config", "glab-cli", "config.lock")),
+      // Some glab versions rewrite config.yml in place instead of creating config.lock;
+      // the changed image is the evidence that the unpinned probe wrote the operator home.
+      grew !== before,
     `an unpinned glab probe writes the operator-shaped config home (was "${describe(before)}", became "${describe(grew)}", created ${String(leak.created.length)} files) — what the pin has to prevent`,
   );
 
@@ -254,7 +255,7 @@ export function runGlabHermeticityRows(ctx: RowContext, glabPresent: boolean): v
       pinned.error === "" &&
       pinned.stdout === leak.stdout &&
       imageOf(opConfig) === grew &&
-      pinned.created.length === 3 &&
+      pinned.created.some((p) => p === join(pinned.configDir, "config.yml")) &&
       pinned.created.every((p) => p.startsWith(`${pinned.configDir}/`)),
     `a pinned glab probe leaves the operator-shaped home untouched (it stayed ${describe(grew)}) and wrote only inside ${pinned.configDir}: ${pinned.created
       .map((p) => p.slice(pinned.configDir.length + 1))
