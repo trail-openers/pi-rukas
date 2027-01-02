@@ -359,6 +359,8 @@ export const NO_CHECKS_REASON =
  *     WAIT on this bound, and name in the reason what is being waited on — the pending rows, or
  *     `readiness <value>` with the composition's detail when only the readiness is undecided (an empty
  *     reason would be a handback nobody can act on);
+ *   - on GitHub, UNSTABLE or UNKNOWN with terminal green rows is also WAIT: the forge's status can lag
+ *     those rows. If the bound expires without an explaining check, the handback says so instead of red;
  *   - a GitLab DIRTY readiness is a verdict, not a wait: red, quoting the composition's detail, because the value
  *     that blocked the merge (`not_approved`, `need_rebase`, …) is the actionable part of the refusal.
  *
@@ -441,20 +443,20 @@ export async function checksRedReason(
     // composition calls UNKNOWN is waited whether or not this poll has seen that word before.
     // A DIRTY composition is NOT waited: the forge has already answered, and waiting on an answer that
     // cannot change turns a verdict into an expired wait — a handback where a red was due.
-    const glDecided = gitlab && read.mergeStateStatus === "DIRTY";
-    if (waiting.length > 0 || (gitlab && read.mergeStateStatus !== "CLEAN" && !glDecided)) {
-      // The reason must name what is being waited on. When only the readiness is
-      // undecided there is no pending row to list, and a reason quoting nothing
-      // leaves an operator with a handback and nothing to act on. The quoted
-      // value is the one the operator can look up: the
-      // `detailed_merge_status` the composition read, not the readiness word it
-      // mapped it to.
+    const unsettled = gitlab
+      ? !["CLEAN", "DIRTY"].includes(read.mergeStateStatus ?? "")
+      : ["UNSTABLE", "UNKNOWN"].includes(read.mergeStateStatus ?? "");
+    if (waiting.length > 0 || unsettled) {
+      // The reason names what is waited on, also when no row is pending. The quoted value is the one the
+      // operator can look up: GitLab's `detailed_merge_status`, not the readiness word it was mapped to.
       const why =
         waiting.length > 0
           ? waiting.join(", ")
-          : `readiness ${read.status ?? read.mergeStateStatus}${
-              read.detail === undefined || read.detail === "" ? "" : ` (${read.detail})`
-            }`;
+          : !gitlab
+            ? `mergeStateStatus is ${read.mergeStateStatus}: no check explains it`
+            : `readiness ${read.status ?? read.mergeStateStatus}${
+                read.detail === undefined || read.detail === "" ? "" : ` (${read.detail})`
+              }`;
       // The whole-cycle arm is consulted on every WAIT, not only between steps: a poll that ignores it can
       // outlive the host's deadline and the run dies with no document. Read on the context's injected
       // clock so poll and engine cannot disagree about where step work ends.
@@ -465,7 +467,9 @@ export async function checksRedReason(
         );
       if (deps.now() - start >= waitMs)
         throw new VerifyInfraError(
-          `CI checks still pending after ${Math.round(waitMs / 60_000)} min: ${why}`,
+          !gitlab && waiting.length === 0
+            ? `${why} after ${Math.round(waitMs / 60_000)} min`
+            : `CI checks still pending after ${Math.round(waitMs / 60_000)} min: ${why}`,
         );
       failures = 0;
       await deps.sleep(CI_POLL_MS);

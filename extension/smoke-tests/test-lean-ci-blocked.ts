@@ -116,11 +116,26 @@ for (const [name, c, why] of [
   assert(said !== undefined && why.test(said), `${name}: BLOCKED is refused (${String(said)})`);
 }
 
-for (const status of ["DIRTY", "BEHIND", "UNSTABLE", "UNKNOWN", "HAS_HOOKS"]) {
+for (const status of ["DIRTY", "BEHIND", "HAS_HOOKS"]) {
   const { said, cmds } = await verdict({ view: { mergeStateStatus: status } });
   assert(
     said === `mergeStateStatus is ${status}` && !cmds.some((cmd) => cmd.startsWith("gh api")),
     `${status} over passing checks stays red, and asks nothing more (${String(said)})`,
+  );
+}
+for (const status of ["UNSTABLE", "UNKNOWN"]) {
+  const { said, cmds } = await verdict({ view: { mergeStateStatus: status } });
+  assert(
+    typeof said === "string" &&
+      said.startsWith("threw:") &&
+      said.includes(status) &&
+      said.includes("no check explains it") &&
+      !cmds.some((cmd) => cmd.startsWith("gh api")),
+    `${status} over passing checks hands back undecided when its wait expires (${String(said)})`,
+  );
+  assert(
+    cmds.filter((cmd) => cmd.startsWith("gh pr view ")).length === 3,
+    `${status} is read again for the bounded wait, not graded on its first read`,
   );
 }
 {
