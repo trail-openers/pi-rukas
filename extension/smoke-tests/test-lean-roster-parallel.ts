@@ -21,6 +21,8 @@ try {
   spawnGit(repo, "commit", "-qm", "base");
   const base = spawnGit(repo, "rev-parse", "HEAD");
   const runs: string[] = [];
+  // The first pair shares a failure so the head needs the base answer; later rows are green.
+  let sharedFailure = true;
   let active = 0;
   let widest = 0;
   let baseFinished = false;
@@ -31,8 +33,16 @@ try {
     active++;
     widest = Math.max(widest, active);
     const report = opts.argv?.find((word) => word.endsWith(".lean-roster-report.xml"));
-    if (report !== undefined)
-      writeFileSync(report, '<testsuite><testcase classname="t" name="a"></testcase></testsuite>');
+    if (report !== undefined) {
+      const failure = sharedFailure ? "<failure>shared</failure>" : "";
+      const passing = sharedFailure
+        ? '<testcase classname="t" name="b"></testcase>'
+        : "";
+      writeFileSync(
+        report,
+        `<testsuite><testcase classname="t" name="a">${failure}</testcase>${passing}</testsuite>`,
+      );
+    }
     await new Promise((resolve) => setTimeout(resolve, 75));
     active--;
     if (atBase) baseFinished = true;
@@ -63,6 +73,7 @@ try {
       outcome.record.baseTotal > 0,
     `a speculative base that ran is recorded as a run, not a skip (${outcome.status})`,
   );
+  sharedFailure = false;
 
   // A head-side failure must not return while the already-started base leg is still using its tree.
   mkdirSync(path.join(repo, ".lean-roster-report.xml"));

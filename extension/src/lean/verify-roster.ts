@@ -1,4 +1,5 @@
 import path from "node:path";
+import { execWithSignal } from "../exec-cancel.ts";
 import { idleCallerSuite } from "../lean-caller-verify.ts";
 import { resetGateTree } from "../lean-direct-tree.ts";
 import { testLocationOf } from "./config-test-location.ts";
@@ -81,7 +82,7 @@ export async function buildProjectRoster(opts: {
   now?: () => number;
   /** The gate's time left, in ms, when the whole base suite is asked for (an excused failure). Absent is `timeoutMs`. */
   remainingMs?: () => number;
-  /** Start the whole base suite beside the first head run (the attempts mode's gate). */
+  /** Start the whole base suite beside the first head run, cancelling it if the head makes it unnecessary. */
   concurrentBaseHead?: boolean;
   /** A second head run that passed everything, standing in for the first, and what the first had failing. */
   rerun?: { head: SuiteRun; unstable: string };
@@ -120,9 +121,9 @@ export async function buildProjectRoster(opts: {
       // Read from the WORKTREE: the probe tree is removed before the caller reads anything.
       reportCwd: wt,
     });
-  const runAtBase = (files?: { files?: string[] }, ms = timeoutMs) =>
+  const runAtBase = (files?: { files?: string[] }, ms = timeoutMs, executor = exec) =>
     runProjectSuiteAtBase({
-      exec,
+      exec: executor,
       repoRoot,
       baseSha,
       issue: opts.issue,
@@ -138,18 +139,34 @@ export async function buildProjectRoster(opts: {
     headMs = headEnded - headAt;
     return head;
   });
-  const parallelBasePromise = parallelBaseAt === undefined ? undefined : runAtBase(undefined);
-  // Both legs have started; wait for both even when one rejects so the caller never tears down a
-  // tree while the other suite is still running in it.
-  const [headResult, baseResult] = await Promise.allSettled([
-    headPromise,
-    parallelBasePromise ?? Promise.resolve(undefined),
-  ] as const);
-  if (headResult.status === "rejected") throw headResult.reason;
+  const speculativeBaseController =
+    parallelBaseAt === undefined ? undefined : new AbortController();
+  const parallelBasePromise =
+    speculativeBaseController === undefined
+      ? undefined
+      : runAtBase(undefined, timeoutMs, execWithSignal(exec, speculativeBaseController.signal));
+  const baseResultPromise =
+    parallelBasePromise === undefined
+      ? Promise.resolve({ status: "fulfilled", value: undefined } as const)
+      : parallelBasePromise.then(
+          (value) => ({ status: "fulfilled", value }) as const,
+          (reason) => ({ status: "rejected", reason }) as const,
+        );
+  const headResult = await headPromise.then(
+    (value) => ({ status: "fulfilled", value }) as const,
+    (reason) => ({ status: "rejected", reason }) as const,
+  );
+  // Wait for an already-started leg before teardown when the head itself cannot be judged.
+  if (headResult.status === "rejected") {
+    await baseResultPromise;
+    throw headResult.reason;
+  }
   const head = headResult.value;
-  const parallelBase = baseResult.status === "fulfilled" ? baseResult.value : undefined;
   if (opts.rerun === undefined) opts.legSeconds?.({ head: secondsOf(() => headEnded, headAt) });
-  if (!head.ran) return none(`at head: ${head.reason}`);
+  if (!head.ran) {
+    await baseResultPromise;
+    return none(`at head: ${head.reason}`);
+  }
   // Deduped ONCE, so the two red arms below and the roster's own `failed` list cannot disagree.
   const headFailed = uniqueNames(head.failed);
 
@@ -176,17 +193,34 @@ export async function buildProjectRoster(opts: {
         failed: headFailed,
         passed: opts.unconfirmed === true ? head.passed : [],
       });
-  if ("reason" in ask) return none(ask.reason);
+  if ("reason" in ask) {
+    speculativeBaseController?.abort();
+    await baseResultPromise;
+    return none(ask.reason);
+  }
   const baseAt = clock();
   // A speculative base is used only when the head actually needs a base answer. In particular, a
   // green or capped head keeps the established skip decision even if that speculative leg rejects.
   const baseNeeded = !skipBase && ask.files?.length !== 0;
-  if (baseNeeded && baseResult.status === "rejected") throw baseResult.reason;
-  const parallelBaseUsed = baseNeeded && parallelBase !== undefined ? parallelBase : undefined;
+  // A green or unnecessary head cancels the speculative leg; a red head keeps it running beside
+  // the head until its result is needed. Both are settled before any tree is torn down.
+  if (skipBase || !baseNeeded) speculativeBaseController?.abort();
+  const baseResult = await baseResultPromise;
+  const parallelBase = baseResult.status === "fulfilled" ? baseResult.value : undefined;
+  if (baseNeeded && baseResult.status === "rejected" && ask.files === undefined)
+    throw baseResult.reason;
+  const parallelBaseUsed = baseNeeded && parallelBase?.ran === true ? parallelBase : undefined;
+  const keepFailedWholeBase =
+    baseNeeded && parallelBase !== undefined && !parallelBase.ran && ask.files === undefined;
   // No file to run: no head failure, a cap skip, or only failures in files the base does not have.
   const runBase = parallelBaseUsed !== undefined || baseNeeded;
   let base: SuiteRun =
-    parallelBaseUsed ?? (!runBase ? { ran: true, passed: [], failed: [] } : await runAtBase(ask));
+    parallelBaseUsed ??
+    (!runBase
+      ? { ran: true, passed: [], failed: [] }
+      : keepFailedWholeBase
+        ? parallelBase
+        : await runAtBase(ask));
   // A narrowed base run can lose state another file sets up, so a head failure it shows failing there is
   // not excused by it: the whole base suite answers before the failure is charged to the base.
   // Both sides are whole names here: a name is cut only for the record.
@@ -207,10 +241,7 @@ export async function buildProjectRoster(opts: {
   // The base named every test only when the whole suite ran.
   const wholeBase =
     runBase && (parallelBaseUsed !== undefined || ask.files === undefined || shared.length > 0);
-  if (
-    parallelBaseAt !== undefined &&
-    (parallelBaseUsed !== undefined || parallelBase?.ran === true)
-  )
+  if (parallelBaseAt !== undefined && parallelBaseUsed !== undefined)
     opts.legSeconds?.({ base: secondsOf(clock, parallelBaseAt) });
   else if (runBase) opts.legSeconds?.({ base: secondsOf(clock, baseAt) });
   if (!base.ran) return none(`at the base commit: ${base.reason}`);
@@ -219,11 +250,9 @@ export async function buildProjectRoster(opts: {
       "no test passed at the base commit, and nobody confirmed the command: it may not be able to run here",
     );
 
-  // A speculative base can have run even when the head made it unnecessary. Record that run's
-  // actual totals instead of claiming a skip; any roster with no base suite result carries
-  // baseSkipped and a zero base total.
-  const speculativeBase = skipBase && parallelBase?.ran === true ? parallelBase : undefined;
-  const recordedBase = speculativeBase ?? base;
+  // A speculative base is cancelled when the head makes it unnecessary; only a base run that
+  // actually answered the head contributes to the record.
+  const recordedBase = base;
   const recordedBaseFailed = recordedBase.ran
     ? recordNames(recordedBase.failed).slice(0, ROSTER_NAMES_CAP)
     : [];
