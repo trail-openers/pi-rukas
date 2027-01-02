@@ -8,6 +8,9 @@
  *
  *   <!-- pi-rukas:lens-residuals branch=<b> patch=<patchId> -->
  *
+ * A round with resource-exhausted reviews also posts their count for every
+ * verdict, using the same disclosure path.
+ *
  * The `patch=` is the SAME id the merge guard computes and compares —
  * `mergeIdentity` (merge-guard-reads.ts, #1305) — the merge-base identity
  * the ledger writers record.
@@ -17,10 +20,11 @@
  * (fail closed), and the failure is reported in the tool result (the
  * caller appends it to the summary text).
  *
- * Posting trigger (design decision 2): ISSUES_FOUND AND an open PR/MR,
- * exactly. APPROVED, REVIEW_INCOMPLETE and CRITICAL_ISSUES_FOUND post
- * nothing — an APPROVED run makes the marker moot because the guard's
- * strict rule already passes on that run's passed:true entry.
+ * Posting trigger (design decision 2): ISSUES_FOUND AND an open PR/MR. A
+ * round with resource-exhausted reviews also posts their count for every
+ * verdict, so an APPROVED run cannot hide reviews whose commands failed for
+ * want of temp space or memory. Without either condition, an APPROVED,
+ * REVIEW_INCOMPLETE or CRITICAL_ISSUES_FOUND run posts nothing.
  *
  * The post itself routes through the project's canonical comment seam
  * (forge-comments.ts `postPrComment`, #775) — the same shape the #712
@@ -75,7 +79,7 @@ import { netRefProblem, runNetGit } from "./work-driver-net-git.ts";
 const GIT_REF_SAFE = /^[A-Za-z0-9/._-]+$/;
 
 /**
- * Post the residual-findings disclosure for a completed lens review.
+ * Post the residual-findings or reviewer-resource disclosure for a completed lens review.
  *
  * Returns the text the caller appends to the tool result (empty on
  * success — nothing extra to say; one line naming the failure otherwise).
@@ -89,11 +93,12 @@ export async function postLensResidualDisclosure(opts: {
 }): Promise<string> {
   const { summary, branch, cwd } = opts;
   const execFn = opts.execFn ?? execp;
-  // Posting trigger (design decision 2): only ISSUES_FOUND posts. The
-  // other verdicts have no residual to disclose (APPROVED — the guard's
-  // strict rule passes; REVIEW_INCOMPLETE / CRITICAL_ISSUES_FOUND — the
-  // guard refuses on the ledger entry itself).
-  if (summary.verdict !== "ISSUES_FOUND") return "";
+  // Posting trigger (design decision 2): ISSUES_FOUND posts its residual
+  // findings. Every verdict with resource-exhausted reviews also posts the
+  // count; other verdicts without that disclosure post nothing.
+  const hasResourceDisclosure =
+    summary.resourceExhaustedReviews !== undefined && summary.resourceExhaustedReviews > 0;
+  if (summary.verdict !== "ISSUES_FOUND" && !hasResourceDisclosure) return "";
   // A branch is required to resolve the PR (or an explicit `pr` number is
   // used directly). Without either, the disclosure is skipped (fail
   // closed — the guard refuses).
@@ -270,7 +275,8 @@ async function doPost(
   // — validated git-ref-safe above, before the fetch; stripping a path
   // segment from it would post a marker the guard's
   // `lensResidualsMarker(target.headBranch, patchId)` can never match).
-  const marker = lensResidualsMarker(headBranch, patchId);
+  const residualDisclosure = summary.verdict === "ISSUES_FOUND";
+  const marker = residualDisclosure ? lensResidualsMarker(headBranch, patchId) : undefined;
   // Severity, path and title are the LENS's words, stored in a file an agent
   // could have written, and this body is a forge comment: a title carrying
   // `<!-- pi-rukas:lens-residuals … -->` would post a second marker that
@@ -298,18 +304,26 @@ async function doPost(
       : []),
   ];
   const body = [
-    "## Six-pass review — residual findings (round disclosure)",
+    residualDisclosure
+      ? "## Six-pass review — residual findings (round disclosure)"
+      : "## Six-pass review — reviewer resource disclosure",
     "",
-    `The lens review verdict is **${summary.verdict}**; nothing listed here has been fixed.`,
+    residualDisclosure
+      ? `The lens review verdict is **${summary.verdict}**; nothing listed here has been fixed.`
+      : `The lens review verdict is **${summary.verdict}**.`,
     ...(summary.resourceExhaustedReviews === undefined || summary.resourceExhaustedReviews <= 0
       ? []
       : [
           "",
           `Resource exhaustion: ${resourceExhaustionSentence(summary.resourceExhaustedReviews)}.`,
         ]),
-    "None is CRITICAL and the adversarial gate passed the diff, so a round-capped",
-    "review may carry these forward — but they are recorded here so a merge is never",
-    "silent about them. Decide them before merging.",
+    ...(residualDisclosure
+      ? [
+          "None is CRITICAL and the adversarial gate passed the diff, so a round-capped",
+          "review may carry these forward — but they are recorded here so a merge is never",
+          "silent about them. Decide them before merging.",
+        ]
+      : []),
     "",
     ...lines,
     ...suppressedSection(
@@ -335,7 +349,7 @@ async function doPost(
         ]
       : []),
     "",
-    marker,
+    ...(marker === undefined ? [] : [marker]),
     "",
   ].join("\n");
   // Post via the project's canonical comment seam (forge-comments.ts

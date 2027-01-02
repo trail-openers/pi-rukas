@@ -4,9 +4,11 @@
  * shape, with a STUBBED forge (the execFn seam, no real gh/glab call).
  *
  * The contract (design decision 2): `dispatch_lens_review` posts the
- * residual-findings marker comment IFF the verdict is ISSUES_FOUND AND an
- * open PR/MR for the branch is resolved. APPROVED, REVIEW_INCOMPLETE and
- * CRITICAL_ISSUES_FOUND post nothing. The marker embeds the SAME id the
+ * residual-findings marker comment when the verdict is ISSUES_FOUND AND an
+ * open PR/MR for the branch is resolved. A round with resource-exhausted
+ * reviews also posts the count for every verdict; APPROVED,
+ * REVIEW_INCOMPLETE and CRITICAL_ISSUES_FOUND without that count post nothing.
+ * The marker embeds the SAME id the
  * guard computes — `mergeIdentity`, the merge-base identity (design
  * decision 1) — and the guard verifies that exact marker string.
  *
@@ -16,14 +18,15 @@
  *   - the post is triggered for an ISSUES_FOUND verdict with an open PR
  *     (the stub records the `gh pr comment` call + the marker in the body);
  *   - the post is NOT triggered for APPROVED / REVIEW_INCOMPLETE /
- *     CRITICAL_ISSUES_FOUND (no forge call);
+ *     CRITICAL_ISSUES_FOUND without resource exhaustion (no forge call), and
+ *     IS triggered for APPROVED with resource exhaustion;
  *   - a failed post (the stub throws) returns a note naming the failure
  *     (fail closed — the guard refuses until the disclosure is posted);
  *   - no PR number (the stub returns no number) → a note naming the
  *     failure (no marker, the guard refuses).
  */
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { postLensResidualDisclosure } from "../src/lens-review-residuals.ts";
@@ -60,7 +63,7 @@ function summary(
  * and records the `gh pr comment` call (the post) so the test can assert
  * the marker landed in the body. `failPost` makes the comment call throw.
  */
-function makeStub(opts: { failPost?: boolean } = {}) {
+function makeStub(opts: { failPost?: boolean; bodies?: string[] } = {}) {
   const calls: string[] = [];
   const execFn = async (cmd0: string, o?: { argv?: string[] }): Promise<{ stdout: string }> => {
     const cmd = commandOf(cmd0, o);
@@ -89,6 +92,8 @@ function makeStub(opts: { failPost?: boolean } = {}) {
       return { stdout: "p42 0000" };
     }
     if (cmd.includes("pr comment")) {
+      const bodyFile = /--body-file (\S+)/.exec(cmd)?.[1];
+      if (bodyFile) opts.bodies?.push(readFileSync(bodyFile, "utf8"));
       if (opts.failPost) throw new Error("gh: cannot post comment (stub)");
       return { stdout: "" };
     }
@@ -173,6 +178,37 @@ function repoDir(): string {
     assert(
       !calls.some((c) => c.includes("pr comment")),
       "APPROVED posts NOTHING (design decision 2)",
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+// ------------------------------------------- APPROVED with resource exhaustion → posted
+
+{
+  const dir = repoDir();
+  try {
+    const bodies: string[] = [];
+    const { execFn, calls } = makeStub({ bodies });
+    const note = await postLensResidualDisclosure({
+      summary: { ...summary("APPROVED", []), resourceExhaustedReviews: 1 },
+      branch: "feature/x",
+      cwd: dir,
+      execFn,
+    });
+    assert(note === "", "APPROVED with resource exhaustion returns no note after a successful post");
+    assert(
+      calls.some((c) => c.includes("pr comment 12")),
+      "APPROVED with resource exhaustion posts the disclosure",
+    );
+    assert(
+      bodies.some((body) =>
+        body.includes(
+          "1 review had a command fail because of insufficient temp-directory space or memory",
+        ),
+      ),
+      "the approved round's PR comment names the resource-exhausted review count",
     );
   } finally {
     rmSync(dir, { recursive: true, force: true });

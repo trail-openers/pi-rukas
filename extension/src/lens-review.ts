@@ -149,7 +149,7 @@ export async function runLensReview(opts: {
    * and skips (traces) on a detached head.
    */
   branch?: string;
-  /** #973 — the PR/MR number for the residual-findings disclosure post. */
+  /** #973 — the PR/MR number for the review disclosure post. */
   pr?: number;
   /** #1127 — the operator bypassed the tool-side round budget; recorded on the ledger entry. */
   overrideCap?: boolean;

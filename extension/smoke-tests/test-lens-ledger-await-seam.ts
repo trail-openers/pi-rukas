@@ -130,8 +130,8 @@ function setupRepo(): { repo: string; branch: string; cleanup: () => void } {
       JSON.stringify(r.summary) === JSON.stringify({ ...blockedSummary, note: r.summary.note }),
       "(2e) the summary still matches the blocked shape plus the finish note",
     );
-    // #973 — the disclosure note fires ONLY on ISSUES_FOUND; this run is
-    // REVIEW_INCOMPLETE, so no note is set (finish's single note site).
+    // #973 — without resource exhaustion the disclosure note fires only on
+    // ISSUES_FOUND; this run is REVIEW_INCOMPLETE, so no note is set.
     assert(r.summary.note === undefined, "(2e) a non-ISSUES_FOUND run carries no note");
   } finally {
     repo.cleanup();

@@ -70,7 +70,7 @@ export function registerLensReviewTool(pi: ExtensionAPI) {
         Type.Integer({
           minimum: 1,
           description:
-            "Open PR/MR number for the branch (optional; when omitted, the open one of this repository is found, so give the number of one that comes from a fork). When given, the residual-findings disclosure posts to this PR directly without resolving the branch's open PR.",
+            "Open PR/MR number for the branch (optional; when omitted, the open one of this repository is found, so give the number of one that comes from a fork). When given, the review disclosure (residual findings or reviewer resource exhaustion) posts to this PR directly without resolving the branch's open PR.",
         }),
       ),
     }),

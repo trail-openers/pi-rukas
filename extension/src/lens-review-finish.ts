@@ -5,8 +5,9 @@
  *
  * `runLensReview` routes EVERY run shape through `finishLensReview`: it
  * writes the ledger entry (fire-and-forget in production — the write is a
- * side effect, never a gate on the result) and, on the one verdict that
- * needs a post (ISSUES_FOUND), posts the #973 residual-findings disclosure.
+ * side effect, never a gate on the result) and posts the #973 residual-findings
+ * disclosure for ISSUES_FOUND, plus the reviewer resource-exhaustion count for
+ * any verdict when a review was affected.
  * #980 — the branch arrives ALREADY RESOLVED (the shared `resolveReviewBranch`
  * outcome computed once in `runLensReview`), so the ledger write and the
  * disclosure marker key on the SAME branch string by construction; when it
@@ -157,15 +158,20 @@ async function finish(
   // last completed head instead, review-ledger-round.ts), so it names none.
   if (ledger.headSha !== undefined && !summary.verdict.startsWith("REVIEW_INCOMPLETE"))
     summary.reviewedHead = ledger.headSha;
-  // #973 — the residual-findings disclosure: posted ONLY when the verdict is
+  // #973 — the residual-findings disclosure: posted when the verdict is
   // ISSUES_FOUND AND the branch's PR/MR resolves (see postLensResidual for
-  // the trigger, the marker, and the fail-closed semantics). Awaited so the
-  // tool result reports a failed post (the guard then refuses — fail closed)
-  // before the summary is returned. #980 — the same VISIBLE rule applies
-  // when the branch is unresolvable: the pre-#980 `&& branch` gate skipped
-  // the post silently (the tool result was byte-identical to a successful
-  // run). The note fires ONLY on ISSUES_FOUND (design decision 2).
-  if (summary.verdict === "ISSUES_FOUND") {
+  // the trigger, the marker, and the fail-closed semantics). A round with
+  // resource-exhausted reviews also posts that count for every verdict, so an
+  // APPROVED result cannot hide reviews that could not run their commands.
+  // Awaited so the tool result reports a failed post (the guard then refuses —
+  // fail closed) before the summary is returned. #980 — the same VISIBLE rule
+  // applies when the branch is unresolvable: the pre-#980 `&& branch` gate
+  // skipped the post silently (the tool result was byte-identical to a
+  // successful run).
+  if (
+    summary.verdict === "ISSUES_FOUND" ||
+    (summary.resourceExhaustedReviews !== undefined && summary.resourceExhaustedReviews > 0)
+  ) {
     if (branch || pr) {
       summary.note = await postLensResidualDisclosure({
         summary,
