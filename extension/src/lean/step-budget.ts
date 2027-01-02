@@ -95,6 +95,8 @@ export interface DispatchUsageRow {
   cause?: DispatchCause;
   /** True only when the spawn recorded a pid or explicit terminal process state. */
   started?: boolean;
+  /** True when the child produced text or tool output; an empty-outcome cause must not be rendered. */
+  hasOutput?: boolean;
   /** The real exit status or signal, or none when no process status was recorded. */
   terminal?: DispatchTerminal;
   causeReason?: DispatchNoChildReason;
@@ -341,6 +343,7 @@ export function dispatchUsageRow(rawResult: DispatchResult): DispatchUsageRow {
     usage: result.usage ?? ZERO_DISPATCH_USAGE,
     cause,
     started,
+    ...(hasOutput ? { hasOutput: true } : {}),
     terminal,
     ...(cause === "no-child-started" ? { causeReason: result.causeReason ?? "spawn-refused" } : {}),
     ...(result.causeDetail === undefined ? {} : { causeDetail: result.causeDetail }),

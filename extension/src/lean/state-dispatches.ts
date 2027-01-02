@@ -110,6 +110,7 @@ export function isCount(value: unknown): value is number {
 const DISPATCH_FACT_FIELDS = [
   "cause",
   "started",
+  "hasOutput",
   "terminal",
   "causeReason",
   "causeDetail",
@@ -129,6 +130,8 @@ function dispatchCauseProblem(row: Record<string, unknown>, index: number): stri
   if (!hasDispatchFacts(row)) return undefined;
   if (!isDispatchCause(row.cause)) return `${at}.cause must be a recognised dispatch cause`;
   if (typeof row.started !== "boolean") return `${at}.started must be a boolean`;
+  if (row.hasOutput !== undefined && typeof row.hasOutput !== "boolean")
+    return `${at}.hasOutput must be a boolean`;
   if (!isDispatchTerminal(row.terminal))
     return `${at}.terminal must be a real process terminal state`;
   if (row.cause === "no-child-started") {
@@ -243,6 +246,7 @@ export function validatedDispatches(value: unknown): DispatchUsageRow[] {
       ok: row.ok as boolean,
       ...(row.cause === undefined ? {} : { cause: row.cause as DispatchUsageRow["cause"] }),
       ...(row.started === undefined ? {} : { started: row.started as boolean }),
+      ...(row.hasOutput === undefined ? {} : { hasOutput: row.hasOutput as boolean }),
       ...(row.terminal === undefined
         ? {}
         : { terminal: row.terminal as DispatchUsageRow["terminal"] }),
