@@ -6,7 +6,7 @@ export const REQUIRED_OUTPUT_SUMMARY = "Task complete: required outputs delivere
 
 const COMPLETION_MARKER_RE = /task complete|\bstatus:|all tests pass|offline gate/i;
 const REQUIRED_COMPLETION_MARKER_RE =
-  /^(?:task complete\b|status\s*:|all tests pass\b|offline gate\b)/i;
+  /^(?:task complete\b|status\s*:|all tests pass(?:ed)?\b|offline gate\b)/i;
 
 /** The established whole-report completion detector used by truncation reporting. */
 export function looksLikeCompletion(text: string): boolean {

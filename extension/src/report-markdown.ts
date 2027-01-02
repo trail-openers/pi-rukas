@@ -1,8 +1,8 @@
 /** The small Markdown scanner shared by required-output labels and completion markers.
  *
- * Only lines which are visible Markdown can become structure. Fenced code, indented
- * code, HTML comments and raw HTML blocks are inert for both readers; this keeps the
- * two parsers from disagreeing about a forged label or summary.
+ * Only lines which are visible Markdown can become structure or completion. Fenced
+ * code, indented code, HTML comments and raw HTML blocks cannot forge either;
+ * fenced code still counts as content of an already declared section.
  */
 
 export interface ReportMarkdownLine {
@@ -21,7 +21,7 @@ interface Fence {
   length: number;
 }
 
-const COMPLETION_LINE = /^(?:task complete\b|status\s*:|all tests pass\b|offline gate\b)/i;
+const COMPLETION_LINE = /^(?:task complete\b|status\s*:|all tests pass(?:ed)?\b|offline gate\b)/i;
 const HTML_BLOCK_TAG =
   /<(pre|script|style|div|table|blockquote|details|summary|iframe|object|textarea)\b/i;
 const HTML_TAG =
@@ -87,9 +87,11 @@ export function scanReportMarkdown(text: string): ReportMarkdownLine[] {
   let htmlBlock: string | undefined;
   for (const raw of text.split(/\r\n|\n|\r/)) {
     if (fence !== undefined) {
-      if (fenceClosing(raw, fence)) fence = undefined;
-      // Fence delimiters and code are structural, never section prose or a heading.
-      out.push(inert(raw));
+      const closing = fenceClosing(raw, fence);
+      if (closing) fence = undefined;
+      // Code is content for a declared section, but never a visible heading or
+      // completion marker. Delimiters alone do not make an empty section full.
+      out.push(inert(raw, closing ? "" : raw));
       continue;
     }
     if (htmlBlock !== undefined) {
