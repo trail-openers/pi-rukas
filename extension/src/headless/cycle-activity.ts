@@ -102,13 +102,17 @@ function directRead(outcome: Outcome): DirectRead {
     const name = stableCheckName(value);
     if (name !== undefined) names.push(name);
   }
-  const invalid =
-    (tier !== undefined && tierName === undefined) ||
-    (Array.isArray(verify.newlyFailing) &&
-      newly.some((value) => stableCheckName(value) === undefined));
+  const invalidTier = tier !== undefined && tierName === undefined;
+  const invalidNewly =
+    Array.isArray(verify.newlyFailing) &&
+    newly.some((value) => stableCheckName(value) === undefined);
+  const attributed = names.length > 0;
   return {
-    names: names.length > 0 ? [...new Set(names)] : ["directVerify"],
-    incomplete: verify.newlyFailingTruncated === true || invalid,
+    names: attributed ? [...new Set(names)] : ["directVerify"],
+    // With no usable attribution the stable direct gate is the fallback. Only
+    // a partially readable list makes the exact winner unknowable.
+    incomplete:
+      verify.newlyFailingTruncated === true || invalidTier || (invalidNewly && attributed),
   };
 }
 

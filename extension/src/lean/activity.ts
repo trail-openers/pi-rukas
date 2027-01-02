@@ -63,6 +63,10 @@ function whitespaceIsIdentifier(value: string): boolean {
 export function stableCheckName(value: unknown): string | undefined {
   if (!bounded(value, ROSTER_PATH_MAX_CHARS) || /^[✗✖×]/u.test(value)) return undefined;
   if (/^(?:[\\/]|[A-Za-z]:[\\/])/.test(value)) return undefined;
+  // A JUnit classname is prefixed to the test name with `::`. A colon-space in
+  // that prefix is a log line, not part of a structured test identifier.
+  const separator = value.indexOf("::");
+  if (separator >= 0 && value.slice(0, separator).includes(": ")) return undefined;
   const parameter = /:\s+([\s\S]*)$/.exec(value)?.[1];
   if (
     parameter !== undefined &&
@@ -84,10 +88,12 @@ export function stableActivityName(value: unknown): string | undefined {
   if (check !== undefined) return check;
   if (!bounded(value, ROSTER_PATH_MAX_CHARS) || /^[✗✖×]/u.test(value)) return undefined;
   if (/^(?:[\\/]|[A-Za-z]:[\\/])/.test(value)) return undefined;
+  if (/\b(?:failed|failure|output|logs?)\b/i.test(value) || /^\d+\s+tests?\b/i.test(value))
+    return undefined;
+  const colon = /^(.*?):\s+([\s\S]*)$/.exec(value);
   if (
-    value.includes(": ") ||
-    /\b(?:failed|failure|output|logs?)\b/i.test(value) ||
-    /^\d+\s+tests?\b/i.test(value)
+    colon !== null &&
+    (!/^[A-Za-z0-9_.-]+$/.test(colon[1] ?? "") || !/^[A-Za-z0-9_.-]+$/.test(colon[2] ?? ""))
   )
     return undefined;
   return value;

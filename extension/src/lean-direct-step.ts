@@ -68,6 +68,7 @@ export function observeActivity(activity: StepActivity, verify: DirectVerify): v
   }
   if (verify.verdict === "red") {
     const own: string[] = [];
+    let invalid = false;
     const tier = stableGateName(verify.tierRed?.name);
     if (tier === undefined && verify.tierRed !== undefined) activity.incomplete = true;
     if (tier !== undefined) own.push(tier);
@@ -76,9 +77,12 @@ export function observeActivity(activity: StepActivity, verify: DirectVerify): v
       activity.incomplete = true;
     for (const value of newly) {
       const name = stableCheckName(value);
-      if (name === undefined) activity.incomplete = true;
+      if (name === undefined) invalid = true;
       else own.push(name);
     }
+    // An entirely unusable list still identifies the direct gate; a partly
+    // readable list cannot support an exact most-frequent-check claim.
+    if (invalid && own.length > 0) activity.incomplete = true;
     names.push(...(own.length > 0 ? own : ["directVerify"]));
   }
   if (names.length > 0) activity.failures.push([...new Set(names)]);
