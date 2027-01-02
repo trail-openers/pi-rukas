@@ -17,7 +17,7 @@ import { earlierBlocking } from "../src/lean-direct-proof-recheck.ts";
 import { proofBlockingRows } from "../src/lean-direct-proof-record.ts";
 import type { ProofFinding, ProofVerdict } from "../src/lean-direct-proof-review-checks.ts";
 import { layChecks } from "../src/lean-direct-proof-review-tree.ts";
-import { listedIn, weighFindings, weighPrompt } from "../src/lean-direct-proof-weigh.ts";
+import { WEIGH_READERS, listedIn, weighFindings, weighPrompt } from "../src/lean-direct-proof-weigh.ts";
 import { MAX_BUILD_ATTEMPTS } from "../src/lean/machine.ts";
 import { put } from "./lib/lean-build-fixture.ts";
 import {
@@ -287,12 +287,12 @@ assert(
   "(X8) a proven HIGH blocks when its base run proves nothing",
 );
 
-// (W) a finding every reader lists ships; one HOLD, a missing answer or no answer at all holds it.
+// (W) two of three readers hold a HIGH finding, one a CRITICAL one; a missing answer counts as a HOLD.
 {
   const listed: ProofVerdict = { ...RED_HEAD_GREEN_BASE, listed: true };
   assert(
-    blocks("HIGH", listed) === 0 && blocks("CRITICAL", listed) === 1,
-    "(W) a listed HIGH never blocks, a CRITICAL always does",
+    blocks("HIGH", listed) === 0 && blocks("CRITICAL", listed) === 0,
+    "(W) a listed finding does not block",
   );
   assert(
     [...listedIn("Why.\nVERDICT 1: LIST\nVERDICT 2: HOLD\n\n**VERDICT 3:** list\n", 3)].join() ===
@@ -312,9 +312,10 @@ assert(
   const LIST = "a rare spelling\nVERDICT 1: LIST";
   for (const [name, replies, blocking] of [
     ["three LIST", [LIST, LIST, LIST], 0],
-    ["one HOLD", [LIST, "VERDICT 1: HOLD", LIST], 1],
-    ["one without a verdict", [LIST, LIST, "it is rare"], 1],
-    ["one reader that failed", [LIST, LIST], 1],
+    ["one HOLD", [LIST, "VERDICT 1: HOLD", LIST], 0],
+    ["two HOLD", ["VERDICT 1: HOLD", "VERDICT 1: HOLD", LIST], 1],
+    ["one HOLD and one without a verdict", [LIST, "VERDICT 1: HOLD", "it is rare"], 1],
+    ["one HOLD and one reader that failed", ["VERDICT 1: HOLD", LIST], 1],
   ] as const) {
     weighers.replies = replies;
     const r = await direct(reviewer(A, `${A_FINDING}\nREVIEW: DONE`), deps);
@@ -327,13 +328,19 @@ assert(
     );
   }
   let asked = 0;
-  const weigh = async (severity: ProofFinding["severity"], over: Partial<DispatchResult>) => {
+  /** What one finding blocks when `cut` of the three readers end as `over` says and the others list it. */
+  const weigh = async (
+    severity: ProofFinding["severity"],
+    over: Partial<DispatchResult>,
+    cut = WEIGH_READERS,
+  ) => {
+    asked = 0;
     const out = await weighFindings(
       {
         ...depsWith({}),
         dispatch: async () => {
           asked++;
-          return result({ text: LIST, stopReason: "stop", ...over });
+          return result({ text: LIST, stopReason: "stop", ...(asked <= cut ? over : {}) });
         },
       },
       [judged(severity, RED_HEAD_GREEN_BASE)],
@@ -353,12 +360,16 @@ assert(
     (await weigh("HIGH", {})) === 0 &&
       (await weigh("HIGH", { stopReason: "length" })) === 1 &&
       (await weigh("HIGH", { stopReason: undefined })) === 1,
-    "(W) a reply cut at the length limit, or with no known end, holds",
+    "(W) replies cut at the length limit, or with no known end, hold",
   );
-  asked = 0;
+  const hold = { text: "VERDICT 1: HOLD" };
   assert(
-    (await weigh("CRITICAL", {})) === 1 && asked === 0,
-    "(W) a CRITICAL finding holds and nobody is asked",
+    (await weigh("CRITICAL", {})) === 0 &&
+      (await weigh("CRITICAL", hold, 1)) === 1 &&
+      (await weigh("CRITICAL", { stopReason: "length" }, 1)) === 1 &&
+      (await weigh("HIGH", hold, 1)) === 0 &&
+      (await weigh("HIGH", hold, 2)) === 1,
+    "(W) one HOLD or one unreadable answer holds a CRITICAL finding, two a HIGH one",
   );
   const prompt = weighPrompt({
     issueBody: "the ticket",
