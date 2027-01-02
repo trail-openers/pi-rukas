@@ -91,8 +91,8 @@ async function startProblem(
 
 /**
  * Why the caller's commands cannot judge this repository, or `undefined`: a program that is not there, a
- * test location that is missing or matches no file at the base, or no full tier on a run that begins on the
- * frozen route, whose `ci` needs one. What only a run can show is left to the gates, which
+ * test location that is missing or matches no file at the base, or no full tier, whose `ci` needs one. What
+ * only a run can show is left to the gates, which
  * never colour a head on a caller's command that ran nothing.
  */
 export async function callerSetupProblem({ verify }: WorkConfig): Promise<string | undefined> {

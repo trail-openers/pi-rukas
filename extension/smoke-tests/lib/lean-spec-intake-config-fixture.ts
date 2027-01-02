@@ -34,7 +34,7 @@ export const PROSE = "The engine should refuse a run whose frozen tests miss AC1
 export const EMPTY_CONFIG: WorkConfig = {
   version: 1,
   autoMerge: false,
-  verify: { test: "pytest {file}" },
+  verify: { test: "pytest {file}", full: "true" },
   budgets: {},
 };
 

@@ -186,6 +186,8 @@ export function ciLandLog(
      *  the only answer that lets a probe reach its tier. With nothing frozen the probe
      *  answers `carries-nothing` instead. */
     frozenFile?: { path: string; bytes: string; baseBytes: string };
+    /** Commit a `.pi/verify-cmd` at the verified head, for the production-reader fallback case. */
+    verifyCmd?: string;
   } = {},
 ): CiLandLog {
   const repoRoot = mkdtempSync(path.join(tmpdir(), "lean-ci-land-"));
@@ -212,6 +214,12 @@ export function ciLandLog(
     });
     git(repoRoot, "add", "-A");
     git(repoRoot, "commit", "-q", "-m", "test: the run freezes its contract");
+  }
+  if (opts.verifyCmd !== undefined) {
+    mkdirSync(path.join(repoRoot, ".pi"), { recursive: true });
+    writeFileSync(path.join(repoRoot, ".pi/verify-cmd"), `${opts.verifyCmd}\n`);
+    git(repoRoot, "add", "-A");
+    git(repoRoot, "commit", "-q", "-m", "chore: commit the verify command");
   }
   const head = git(repoRoot, "rev-parse", "HEAD");
   const branch = `lean/issue-${String(issue)}`;

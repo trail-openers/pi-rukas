@@ -255,6 +255,7 @@ const check = (cond: boolean, msg: string): void => assert(cond, `${SELF}: ${msg
     workJson: JSON.stringify({
       version: 1,
       verify: {
+        full: "lean-row-runner {report} {dir}",
         roster: "lean-row-runner {report} {dir}",
         test: "lean-row-runner {file}",
         testDir: "tests",

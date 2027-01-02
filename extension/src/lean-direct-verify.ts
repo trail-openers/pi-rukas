@@ -53,7 +53,12 @@ import { rosterNewlyFailing } from "./lean/state-outcome-maps.ts";
 import { tierTimeoutMs } from "./lean/tier-minutes.ts";
 import { confirmTierRedFrom, probeTierAtBase } from "./lean/verify-baseline.ts";
 import type { VerifyDeps } from "./lean/verify-deps.ts";
-import { commandsFailedAsExecuted, specCriteriaFor } from "./lean/verify-reads.ts";
+import {
+  commandsFailedAsExecuted,
+  specCriteriaFor,
+  toVerifyCmdInfra,
+  verifyCmdAtHead,
+} from "./lean/verify-reads.ts";
 import { buildProjectRoster } from "./lean/verify-roster.ts";
 import { canaryFailure, runTier, tiersOf } from "./lean/verify-steps.ts";
 import { isRosterCommand } from "./lean/verify-suite-command.ts";
@@ -193,6 +198,17 @@ export async function directVerifyOutcome(
   if (config === undefined)
     return refusal("could not load the project config at the run's base", head);
 
+  const configuredFull = config.verify.full?.trim() ? config.verify.full : undefined;
+  const verifyCmd =
+    found === undefined && configuredFull === undefined
+      ? await (deps.readVerifyCmd === undefined
+          ? verifyCmdAtHead(deps.exec, wt, head)
+          : deps.readVerifyCmd(wt, head)
+        ).catch((err: unknown) => {
+          throw toVerifyCmdInfra(err);
+        })
+      : undefined;
+  const fullTier = configuredFull ?? verifyCmd;
   const timeoutMs = deps.timeoutMs ?? tierTimeoutMs(config.verify);
   // The gate's clock (`lean-direct-gate-wall.ts`): the host deadline and any operator wall. Every
   // leg's timeout is what is left of it, and a leg that would start past it records a refusal naming it.
@@ -227,7 +243,7 @@ export async function directVerifyOutcome(
     await resetGateTree(deps.exec, wt, head);
     return result;
   };
-  const tiers = tiersOf(config.verify, undefined);
+  const tiers = tiersOf(config.verify, verifyCmd);
   const unsound = await canaryFailure(
     tiers.map(([, cmd]) => cmd),
     wt,
@@ -262,7 +278,7 @@ export async function directVerifyOutcome(
       // The roster may run two suites (head, then base), each under this timeout.
       timeoutMs: Math.max(1, Math.min(timeoutMs, Math.floor(left() / 2))),
       config: config.verify,
-      fullTier: config.verify.full,
+      fullTier,
       unconfirmed: found !== undefined,
       legSeconds: rosterLeg,
       now: ctx.now,
@@ -467,7 +483,8 @@ function reasonOf(
 export function directVerifyDeps(): VerifyDeps {
   return {
     exec: (cmd, opts) => execp(cmd, opts ?? {}),
-    loadConfig: (repoRoot, baseSha) => loadWorkConfig(execp, repoRoot, baseSha),
+    loadConfig: (repoRoot, baseSha) => loadWorkConfig(execp, repoRoot, baseSha, false),
+    readVerifyCmd: (wt, head) => verifyCmdAtHead(execp, wt, head),
     fetchIssueBody,
   };
 }

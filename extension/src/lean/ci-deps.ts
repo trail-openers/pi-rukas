@@ -10,6 +10,7 @@ import { mergeEvidenceViewCmd, prChecksCmd, shq } from "../forge-commands.ts";
 import type { Forge } from "../forge-types.ts";
 import { type WorkConfig, loadWorkConfig } from "./config.ts";
 import { forgeFor } from "./io.ts";
+import { verifyCmdAtHead } from "./verify-reads.ts";
 import type { VerifyExec } from "./verify-types.ts";
 
 /** What `ci` reaches outside itself. Everything is argv-or-CLI, never a model. */
@@ -78,7 +79,8 @@ function realSleep(ms: number): Promise<void> {
 export function ciDeps(): CiDeps {
   return {
     exec: (cmd, opts) => execp(cmd, opts ?? {}),
-    loadConfig: (repoRoot, baseSha) => loadWorkConfig(execp, repoRoot, baseSha),
+    loadConfig: (repoRoot, baseSha) => loadWorkConfig(execp, repoRoot, baseSha, false),
+    readVerifyCmd: (wt, head) => verifyCmdAtHead(execp, wt, head),
     sleep: realSleep,
     now: Date.now,
     forge: forgeFor,

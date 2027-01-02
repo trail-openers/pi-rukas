@@ -159,11 +159,11 @@ export async function runTier(
 }
 
 /**
- * The tiers this run executes, in order: configured `fast` then `full`, or the repo's committed
- * `.pi/verify-cmd` when neither is configured.
+ * The tiers this run executes, in order: configured `fast` then `full`, with the repo's committed
+ * `.pi/verify-cmd` supplying `full` whenever `verify.full` is absent. With no configured tiers it
+ * is the sole tier.
  *
- * `verify.full` alone is not a fallback target here — `loadWorkConfig` already fills it from
- * `.pi/verify-cmd` with no `.pi/work.json` at all.
+ * A configured `verify.full` always wins over the committed file.
  */
 export function tiersOf(
   configured: VerifyTiers,
@@ -174,7 +174,15 @@ export function tiersOf(
     tiers.push(["fast", configured.fast]);
   if (configured.full !== undefined && configured.full.trim() !== "")
     tiers.push(["full", configured.full]);
-  if (tiers.length > 0) return tiers;
+  if (tiers.length > 0) {
+    if (
+      (configured.full === undefined || configured.full.trim() === "") &&
+      verifyCmd !== undefined &&
+      verifyCmd.trim() !== ""
+    )
+      tiers.push(["verify-cmd", verifyCmd]);
+    return tiers;
+  }
   if (verifyCmd !== undefined && verifyCmd.trim() !== "") return [["verify-cmd", verifyCmd]];
   return [];
 }

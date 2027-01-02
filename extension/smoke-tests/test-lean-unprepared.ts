@@ -114,14 +114,14 @@ const work = (o: object): Record<string, string> => ({ ".pi/work.json": JSON.str
       !("unprepared" in (today.run ?? {})),
     `no settings, no option: today's refusal (${JSON.stringify(today.step)})`,
   );
-  const usable = work({ verify: { test: "pytest {file}" } });
+  const usable = work({ verify: { test: "pytest {file}", full: "true" } });
   const [a, b] = [await ready(usable, DRAFT), await ready(usable, { directFirst: true })];
   assert(
     JSON.stringify(a.step) === JSON.stringify({ kind: "ok" }) && JSON.stringify(b.step) === JSON.stringify(a.step),
     `a configured repository is prepared with or without the option (${JSON.stringify(a.step)})`,
   );
 }
-for (const files of [{}, work({ verify: { test: "pytest {file}" } })]) {
+for (const files of [{}, work({ verify: { test: "pytest {file}", full: "true" } })]) {
   // A derived contract is published by `ready`, and the post is told whether a tier will hold its guards.
   let told: unknown = "not posted";
   await ready(files, DRAFT, { PI_ENSEMBLE_LEAN_SPEC_INTAKE: "derive" }, {

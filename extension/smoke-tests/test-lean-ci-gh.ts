@@ -111,7 +111,11 @@ function realGit(cwd: string, argv: string[]): { stdout: string } {
       GIT_COMMITTER_EMAIL: "t@t",
     },
   });
-  if (r.status !== 0) throw new Error(`git ${argv.join(" ")}: ${(r.stderr ?? "").trim()}`);
+  if (r.status !== 0)
+    throw Object.assign(new Error(`git ${argv.join(" ")}: ${(r.stderr ?? "").trim()}`), {
+      code: r.status,
+      stderr: r.stderr ?? "",
+    });
   return { stdout: r.stdout ?? "" };
 }
 

@@ -49,6 +49,10 @@ export interface CiCase {
   full?: string;
   /** The `.pi/verify-cmd` line the seam answers (the fallback path). */
   verifyCmd?: string;
+  /** Use the real git reader instead of injecting the command, to cover production wiring. */
+  defaultVerifyCmdRead?: boolean;
+  /** Make the injected reader fail, to pin the infrastructure classification. */
+  verifyCmdFails?: boolean;
   /** The `gh pr view` reply (a single-read case; a poll uses `viewAt`). */
   view?: unknown;
   /** The `gh pr checks` reply. */
@@ -199,7 +203,11 @@ function realGit(cwd: string, argv: string[]): { stdout: string } {
       GIT_COMMITTER_EMAIL: "t@t",
     },
   });
-  if (r.status !== 0) throw new Error(`git ${argv.join(" ")}: ${(r.stderr ?? "").trim()}`);
+  if (r.status !== 0)
+    throw Object.assign(new Error(`git ${argv.join(" ")}: ${(r.stderr ?? "").trim()}`), {
+      code: r.status,
+      stderr: r.stderr ?? "",
+    });
   return { stdout: r.stdout ?? "" };
 }
 
@@ -238,6 +246,7 @@ function logOpts(c: CiCase): Parameters<typeof ciLandLog>[1] {
     ...(c.noWorktree === true ? { noWorktree: true } : {}),
     ...(c.clockMs === undefined ? {} : { clockMs: c.clockMs }),
     ...(c.frozenBytes === undefined ? {} : { frozenFile: { ...c.frozenBytes } }),
+    ...(c.verifyCmd === undefined ? {} : { verifyCmd: c.verifyCmd }),
   };
 }
 
@@ -409,7 +418,16 @@ export async function run(c: CiCase): Promise<Ran> {
         ? {}
         : { budgets: { ...defaultConfig().budgets, ci: { ...c.ciBudget } } }),
     }),
-    ...(c.verifyCmd === undefined ? {} : { readVerifyCmd: async () => c.verifyCmd }),
+    ...(c.verifyCmd === undefined || c.defaultVerifyCmdRead === true
+      ? {}
+      : { readVerifyCmd: async () => c.verifyCmd }),
+    ...(c.verifyCmdFails === true
+      ? {
+          readVerifyCmd: async () => {
+            throw new Error("injected verify-cmd read failure");
+          },
+        }
+      : {}),
     // The forge seam the step reads the PR/MR through. On the GitHub axis this
     // goes through the SAME detection production uses (`detectForge` on a plain
     // `git init` clone answers `github` via the known-host table only when a

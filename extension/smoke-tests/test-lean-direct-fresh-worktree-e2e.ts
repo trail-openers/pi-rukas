@@ -167,6 +167,7 @@ const repository = originRepo({
     version: 1,
     verify: {
       fast: "true",
+      full: "true",
       test: "sh {file}",
       // The roster is unconditional (#2657 retired its switch), so a shell runner that writes no JUnit
       // report has to name the command that does -- exactly what the run-start rule asks for.

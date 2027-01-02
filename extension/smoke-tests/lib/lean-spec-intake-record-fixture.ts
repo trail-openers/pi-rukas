@@ -93,7 +93,10 @@ function tempRepo(tag: string): { dir: string; base: string; cleanup: () => void
   git(["init", "-q", "-b", "main"]);
   git(["config", "user.email", "t@t"]);
   git(["config", "user.name", "t"]);
-  const base = worktreeCommit(dir, { ".pi/work.json": JSON.stringify({ version: 1 }) });
+  const base = worktreeCommit(dir, {
+    ".pi/work.json": JSON.stringify({ version: 1 }),
+    ".pi/verify-cmd": "true\n",
+  });
   return { dir, base, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
 }
 

@@ -71,7 +71,7 @@ async function driveDerivedRun(tag: string, child: () => Promise<DispatchResult>
       loadConfig: async (): Promise<WorkConfig> => ({
         version: 1 as const,
         autoMerge: false,
-        verify: { test: "pytest {file}" },
+        verify: { test: "pytest {file}", full: "true" },
         budgets: {},
         lean: { specIntake: "derive" as const },
       }),
@@ -155,7 +155,7 @@ async function driveDerivedRun(tag: string, child: () => Promise<DispatchResult>
       loadConfig: async (): Promise<WorkConfig> => ({
         version: 1 as const,
         autoMerge: false,
-        verify: { test: "pytest {file}" },
+        verify: { test: "pytest {file}", full: "true" },
         budgets: {},
       }),
       dispatch: async () => {

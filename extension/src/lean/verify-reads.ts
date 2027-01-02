@@ -2,8 +2,10 @@
  * The reads a verify run makes OUTSIDE its own verdict, extracted from `verify.ts` so the
  * gate's control flow stays the biggest thing in its file.
  *
- * Two things live here and none of them decides a colour:
+ * Three things live here and none of them decides a colour:
  *
+ * - `verifyCmdAtHead` reads the committed `.pi/verify-cmd` at the requested commit, distinguishing
+ *   an absent file from a git/read failure.
  * - `specCriteriaFor` reads the issue's `pi-spec` block for the `command` criteria, where a spec
  *   the gate cannot read is infrastructure and a block with no `command` criterion is an
  *   ordinary run that asked for nothing.
@@ -18,11 +20,60 @@ import { trace } from "../trace.ts";
 import { specFor } from "./spec-for.ts";
 import { NO_BLOCK_RULE, readiness } from "./spec.ts";
 import type { Criterion } from "./spec.ts";
+import { NO_HOOKS } from "./specify-reset.ts";
 import type { ContractSource } from "./state-derived-spec.ts";
 import { oneLine } from "./text-fence.ts";
 import type { CommandCriteriaOutcome } from "./verify-commands.ts";
 import type { Executed } from "./verify-steps.ts";
-import { VerifyInfraError } from "./verify-types.ts";
+import { type VerifyExec, VerifyInfraError } from "./verify-types.ts";
+
+/** Git's answer for a path that is not in the requested commit. */
+const ABSENT_IN_COMMIT = /does not exist|exists on disk, but not in/i;
+
+function absentVerifyCmd(err: unknown): boolean {
+  const e = err as { code?: unknown; stderr?: string; message?: string };
+  return e?.code === 128 && ABSENT_IN_COMMIT.test(`${e?.stderr ?? ""}\n${e?.message ?? ""}`);
+}
+
+/** Wrap a failed committed-command read as an infrastructure fault. */
+export function toVerifyCmdInfra(err: unknown): VerifyInfraError {
+  if (err instanceof VerifyInfraError) return err;
+  return new VerifyInfraError(
+    `could not read .pi/verify-cmd: ${(err as Error)?.message ?? String(err)}`,
+  );
+}
+
+/** The first non-comment, non-blank line of a committed command file. */
+export function firstLine(content: string): string | undefined {
+  return content
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find((line) => line !== "" && !line.startsWith("#"));
+}
+
+/**
+ * Read the first non-comment line of `.pi/verify-cmd` at `head`.
+ *
+ * Absence is an ordinary answer; a git failure that is not absence is infrastructure. Both the
+ * direct gate and `ci` use this reader, at their respective verified commits.
+ */
+export async function verifyCmdAtHead(
+  exec: VerifyExec,
+  wt: string,
+  head: string,
+): Promise<string | undefined> {
+  const ran = await exec("git", {
+    argv: [...NO_HOOKS, "show", `${head}:.pi/verify-cmd`],
+    cwd: wt,
+    timeout: 30_000,
+    maxBuffer: 1024 * 1024,
+  }).catch((err: unknown) => {
+    if (absentVerifyCmd(err)) return undefined;
+    throw toVerifyCmdInfra(err);
+  });
+  if (ran === undefined) return undefined;
+  return firstLine(ran.stdout ?? "");
+}
 
 /**
  * The `command` criteria the run must preserve, read from the issue's spec block.

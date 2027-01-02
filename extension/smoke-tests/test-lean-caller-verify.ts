@@ -238,10 +238,17 @@ for (const [label, caller, says] of [
   }
   const { full: _f, ...noFull } = OK;
   const direct = await ready(TESTS, noFull);
-  assert(direct.step?.kind === "ok", `no full tier with the direct step on: that route needs none (${direct.why})`);
+  assert(
+    direct.step?.kind === "setup" && /no full verify tier/.test(direct.why),
+    `no full tier is refused before the issue is read, even on the direct route (${direct.why})`,
+  );
   const stated = await ready({ ...TESTS, ...work({ test: OK.test, roster: OK.roster }), ".pi/verify-cmd": "make ci\n" }, { testDir: "tests", testGlob: "test_*.py" }, { directFirst: false });
   assert(stated.step?.kind === "ok", `a committed verify-cmd: an option that would be ignored is not asked for (${stated.why})`);
-  const ignored = await ready({ ...TESTS, ...work({ test: OK.test, roster: OK.roster }) }, { test: "sh y {file}" }, { directFirst: false });
+  const ignored = await ready(
+    { ...TESTS, ...work({ test: OK.test, roster: OK.roster }), ".pi/verify-cmd": "make ci\n" },
+    { test: "sh y {file}" },
+    { directFirst: false },
+  );
   assert(ignored.step?.kind === "ok", `every option ignored: ready asks what it asks without them (${ignored.why})`);
 }
 {

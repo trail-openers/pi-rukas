@@ -97,7 +97,7 @@ export async function driveDerive(
       loadConfig: async () => ({
         version: 1,
         autoMerge: false,
-        verify: { test: "pytest {file}" },
+        verify: { test: "pytest {file}", full: "true" },
         budgets: {},
       }),
       dispatch:

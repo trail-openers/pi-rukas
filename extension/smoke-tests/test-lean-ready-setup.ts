@@ -23,7 +23,7 @@ import { tempGitRepo, worktreeCommit } from "./lib/lean-spec-intake-fixtures.ts"
 
 const { assert, failures } = makeAssert();
 
-const USABLE = JSON.stringify({ version: 1, verify: { test: "pytest {file}" } });
+const USABLE = JSON.stringify({ version: 1, verify: { test: "pytest {file}", full: "true" } });
 const block = (spec: object): string => `\`\`\`pi-spec v1\n${JSON.stringify(spec)}\n\`\`\``;
 const SPEC = { problem: "p", criteria: [{ id: "AC1", text: "a", verify: "test" }], size: "S" };
 const NO_BLOCK_REPLY: DispatchResult = {
@@ -102,8 +102,13 @@ for (const [tag, config, names] of [
   ["no-test", JSON.stringify({ version: 1 }), "verify.test is unset"],
   [
     "roster",
-    JSON.stringify({ version: 1, verify: { test: "cargo test {file}" } }),
+    JSON.stringify({ version: 1, verify: { test: "cargo test {file}", full: "true" } }),
     "verify.roster",
+  ],
+  [
+    "missing-full",
+    JSON.stringify({ version: 1, verify: { test: "pytest {file}" } }),
+    "no full verify tier",
   ],
 ] as const) {
   const { result, doc, calls } = await drive(`setup-${tag}`, config, async () => block(SPEC));

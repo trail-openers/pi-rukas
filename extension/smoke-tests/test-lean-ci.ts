@@ -107,11 +107,11 @@ function assert(cond: boolean, msg: string): void {
     (r.outcome?.reason ?? "").includes("no full verify tier") && r.outcome?.ciNotRun === true,
     `(b) the red names the missing full tier (${r.outcome?.reason})`,
   );
-  // No step of a run beside a work.json reads `.pi/verify-cmd`, so the refusal must not offer it.
+  // With neither source present, the refusal names both ways to configure the full tier.
   assert(
     (r.outcome?.reason ?? "").includes(".pi/work.json verify.full") &&
-      !(r.outcome?.reason ?? "").includes("verify-cmd"),
-    `(b) the red names only work.json's verify.full as the cure (${r.outcome?.reason})`,
+      (r.outcome?.reason ?? "").includes(".pi/verify-cmd"),
+    `(b) the red names both sources of the full tier (${r.outcome?.reason})`,
   );
   assert(
     !r.cmds.some((c) => c.startsWith("gh ")),
