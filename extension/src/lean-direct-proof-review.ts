@@ -89,7 +89,6 @@ import {
 } from "./lean-direct-proof-review-tree.ts";
 import { holds, weighFindings } from "./lean-direct-proof-weigh.ts";
 import { isAdoptedRun, isDirectOnlyRun } from "./lean-direct-review-switch.ts";
-import { unprovenOutcomeField } from "./lean-direct-unproven.ts";
 import { leanChildOpts } from "./lean/child-opts.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
@@ -141,7 +140,7 @@ export async function directProofReview(
   // This route's own stop: the handoff allowance, with no room for steps that do not follow it.
   const { stopped, arm, ended } = directProofClock(ctx, budgetFor(config, "review"));
   let stamp = 0;
-  const { state, incomplete, tail, cost, numbers, counts } = proofReviewArms(
+  const { state, incomplete, tail, cost, numbers, counts, progress } = proofReviewArms(
     newProofReviewState(new ProofEvidence()),
     ended,
     // The stamp is read when the record is written, which is after the scratch tree's exists.
@@ -490,19 +489,7 @@ export async function directProofReview(
       ...cost(),
     };
   } finally {
-    // Save the rows before any cleanup or formatting can throw. The engine merges this progress
-    // into a thrown review's error outcome, and the state loader keeps it for later projections.
-    const progress = unprovenOutcomeField(state);
-    // Avoid an empty write on a clean review, but clear rows left by an earlier attempt.
-    const previous = ctx.steps.find((s) => s.key === ctx.stepKey)?.progress;
-    const fields = {
-      ...(progress.directUnproven !== undefined || previous?.directUnproven !== undefined
-        ? { directUnproven: progress.directUnproven ?? [] }
-        : {}),
-      ...(progress.directProven !== undefined || previous?.directProven !== undefined
-        ? { directProven: progress.directProven ?? [] }
-        : {}),
-    };
+    const fields = progress(ctx.steps.find((s) => s.key === ctx.stepKey)?.progress);
     if (Object.keys(fields).length > 0) ctx.noteProgress?.(fields);
     tail();
     checkEnv?.dispose();

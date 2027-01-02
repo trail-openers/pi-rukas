@@ -35,7 +35,7 @@ import { holds } from "./lean-direct-proof-weigh.ts";
 import { unprovenOutcomeField } from "./lean-direct-unproven.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
 import { DISPATCHES_MAX_ROWS } from "./lean/state-dispatches.ts";
-import type { Outcome } from "./lean/state.ts";
+import type { Outcome, Step } from "./lean/state.ts";
 import type { DispatchUsageRow } from "./lean/step-budget.ts";
 import type { DispatchResult } from "./types.ts";
 
@@ -97,6 +97,8 @@ export interface ProofReviewArms {
   numbers: () => string;
   /** The numeric counts and durable unproven rows beside the reason. */
   counts: (fallbackWhy?: string) => Partial<Outcome>;
+  /** Durable rows to save before cleanup, including rows left by an earlier attempt. */
+  progress: (previous?: Step["progress"]) => Partial<Outcome>;
 }
 
 export function proofReviewArms(
@@ -138,8 +140,23 @@ export function proofReviewArms(
       ...unprovenOutcomeField(state, fallbackWhy),
     };
   };
+  // Save the rows before any cleanup or formatting can throw. The engine merges this progress
+  // into a thrown review's error outcome, and the state loader keeps it for later projections.
+  const progress = (previous?: Step["progress"]): Partial<Outcome> => {
+    const current = unprovenOutcomeField(state);
+    // Avoid an empty write on a clean review, but clear rows left by an earlier attempt.
+    return {
+      ...(current.directUnproven !== undefined || previous?.directUnproven !== undefined
+        ? { directUnproven: current.directUnproven ?? [] }
+        : {}),
+      ...(current.directProven !== undefined || previous?.directProven !== undefined
+        ? { directProven: current.directProven ?? [] }
+        : {}),
+    };
+  };
   return {
     state,
+    progress,
     incomplete: (why: string): Outcome => ({
       kind: "error",
       message: `review incomplete: ${why}${ended()}`,
