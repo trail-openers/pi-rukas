@@ -10,6 +10,7 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Segment } from "./bash-api-argv.ts";
 import { commandSegments } from "./bash-api-segments.ts";
+import { simpleCommands } from "./bash-destructive-write.ts";
 import { hasGitEnvironmentOverride } from "./bash-git-restore-env.ts";
 import {
   GIT_SAFE_GLOBAL_OPTIONS,
@@ -62,6 +63,30 @@ function dynamicPath(word: string): boolean {
 /** A whole dynamic code operand, rather than an expansion inside readable prose. */
 function dynamicCode(word: string): boolean {
   return dynamicPath(word) && !/\s/.test(word);
+}
+
+const RESTORE_WORD = /\b(?:checkout|restore|reset|stash|clean)\b/;
+
+/**
+ * `env -C` changes the pathspec base without appearing as `git -C`; xargs can
+ * supply a second restore on stdin. Neither can be vouched for by the
+ * single-file argv scan, so refuse the whole compound command.
+ */
+function wrappedRestore(command: string): boolean {
+  const commands = simpleCommands(command);
+  if (!commands.some((words) => words.some((word) => RESTORE_WORD.test(word)))) return false;
+  return commands.some((words) => {
+    const program = words[0];
+    if (program === "xargs") return words.includes("git");
+    if (program !== "env") return false;
+    return words.some(
+      (word) =>
+        word === "-C" ||
+        word === "--chdir" ||
+        word.startsWith("--chdir=") ||
+        (word.startsWith("-C") && word.length > 2),
+    );
+  });
 }
 
 const GIT_OPERAND_OPTIONS = new Set([
@@ -277,6 +302,7 @@ export function scanGitRestore(command: string, cwd = process.cwd()): GitRestore
   // same command is not safe to vouch for; this also covers nested `sh -c`.
   const restoreRelated = calls.some((call) => RESTORE_SUBCOMMANDS.has(call.sub));
   let unsafeIndirect =
+    wrappedRestore(command) ||
     (hasGitEnvironmentOverride(command) && restoreRelated) ||
     (/\$\(|`/.test(command) && restoreRelated)
       ? command

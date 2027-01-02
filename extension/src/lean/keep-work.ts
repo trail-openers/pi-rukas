@@ -421,6 +421,7 @@ export async function lostWork(
       ref,
       saved,
       missingPaths,
+      [...now],
     );
     if (filtered === undefined) return false;
     missingPaths = filtered;

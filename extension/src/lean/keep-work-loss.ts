@@ -28,8 +28,9 @@ export async function pathDifferences(
 
 /**
  * Filter paths missing after a cut finisher. Undefined means a total worktree-only
- * revert whose index still holds the saved snapshot; that is the child's answer,
- * not damage to recover. A saved blob recreated at another path is a move, not loss.
+ * revert whose index still holds the saved snapshot and which has no other work;
+ * that is the child's answer, not damage to recover. A saved blob recreated at
+ * another path is a move, not loss.
  */
 export async function filterCutRevert(
   read: Read,
@@ -37,13 +38,21 @@ export async function filterCutRevert(
   ref: string,
   saved: readonly string[],
   missingPaths: readonly string[],
+  /** Every current path, so a new file cannot make a partial revert look total. */
+  currentPaths: readonly string[],
 ): Promise<string[] | undefined> {
   const indexTree = await read(["write-tree"]);
   const savedTree = await read(["rev-parse", `${ref}^{tree}`]);
-  if (missingPaths.length === saved.length && indexTree !== undefined && indexTree === savedTree)
+  const others = fields(await requiredRead(["ls-files", "--others", "--exclude-standard", "-z"]));
+  const hasOtherWork = [...currentPaths, ...others].some((p) => !saved.includes(p));
+  if (
+    missingPaths.length === saved.length &&
+    indexTree !== undefined &&
+    indexTree === savedTree &&
+    !hasOtherWork
+  )
     return undefined;
 
-  const others = fields(await requiredRead(["ls-files", "--others", "--exclude-standard", "-z"]));
   const moved = new Set<string>();
   for (const p of missingPaths) {
     const blob = await read(["rev-parse", "-q", "--verify", `${ref}:${p}`]);
