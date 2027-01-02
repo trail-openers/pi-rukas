@@ -8,8 +8,10 @@ import { preChildReads } from "./lean-direct-adopt-gate.ts";
 import type { ProofFacts } from "./lean-direct-certificate-read.ts";
 import type { DirectVerifyRecord } from "./lean-direct-fields.ts";
 import {
+  DIRECT_REVIEW_SKIP_LAND_ENV,
   type DirectReviewSwitchedOff,
   directReviewSkipDisclosure,
+  leanDirectReviewSkipLandingEnabled,
   readDirectProofReviewSwitch,
 } from "./lean-direct-proof-review-switch.ts";
 import { refsSnapshot } from "./lean-direct-proof-review-tree.ts";
@@ -39,7 +41,10 @@ export async function prepareProofReview(
   base: string,
 ): Promise<PreparedProofReview> {
   const { repoRoot, issue } = ctx;
-  const recorded = ctx.steps.find((s) => s.key === ctx.stepKey)?.progress?.directReviewSwitchedOff;
+  const current = ctx.steps.find((s) => s.key === ctx.stepKey);
+  const recorded = current?.progress?.directReviewSwitchedOff;
+  const recordedLanding =
+    current?.progress?.directReviewSkipLanding ?? current?.outcome?.directReviewSkipLanding;
   const switchRead =
     recorded === undefined
       ? readDirectProofReviewSwitch()
@@ -51,9 +56,25 @@ export async function prepareProofReview(
   const skipped: DirectReviewSwitchedOff | undefined = switchRead.enabled
     ? undefined
     : (recorded ?? { name: switchRead.name, value: "1" });
+  const landing =
+    skipped === undefined
+      ? undefined
+      : recorded !== undefined
+        ? recordedLanding
+        : ctx.run.callerMerge === "allowed" && leanDirectReviewSkipLandingEnabled()
+          ? {
+              name: DIRECT_REVIEW_SKIP_LAND_ENV,
+              value: "1" as const,
+              operatorDecision: "allowed" as const,
+            }
+          : undefined;
   if (skipped !== undefined) {
     facts.switchedOff = skipped;
-    if (recorded === undefined) ctx.noteProgress?.({ directReviewSwitchedOff: skipped });
+    if (recorded === undefined)
+      ctx.noteProgress?.({
+        directReviewSwitchedOff: skipped,
+        ...(landing === undefined ? {} : { directReviewSkipLanding: landing }),
+      });
   }
   await assertReviewEntry({ repoRoot, branch, base, exec: deps.exec });
   const { config, issueBody, gateRun } = await preChildReads(ctx, deps, base, switchRead.enabled);
@@ -78,6 +99,7 @@ export async function prepareProofReview(
         kind: "done",
         reason: directReviewSkipDisclosure(skipped),
         directReviewSwitchedOff: skipped,
+        ...(landing === undefined ? {} : { directReviewSkipLanding: landing }),
       },
     };
   }

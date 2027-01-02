@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import assert from "node:assert/strict";
 import { reviewCompleteOf } from "../src/headless/work-lean-pr.ts";
+import { DIRECT_REVIEW_SKIP_LAND_ENV } from "../src/lean-direct-proof-review-switch.ts";
 import { defaultConfig } from "../src/lean/config.ts";
 import type { HandlerCtx } from "../src/lean/engine.ts";
 import type { LandDeps, MergeCall } from "../src/lean/land-deps.ts";
@@ -25,11 +26,13 @@ async function route(skip: string): Promise<string> {
     () => {},
     (ctx) => {
       gated()(ctx);
+      ctx.run.callerMerge = "allowed";
       const published = ctx.steps.find((s) => s.state === "publish")?.outcome;
       if (published !== undefined) published.prUrl = "https://github.com/o/r/pull/42";
     },
     {
       PI_ENSEMBLE_LEAN_DIRECT_REVIEW_SKIP: skip,
+      [DIRECT_REVIEW_SKIP_LAND_ENV]: "1",
       PI_ENSEMBLE_LEAN_DIRECT_LAND: "0",
     },
   );
@@ -100,12 +103,14 @@ try {
     () => {},
     (ctx) => {
       captured = ctx;
+      ctx.run.callerMerge = "allowed";
       gated()(ctx);
       const published = ctx.steps.find((s) => s.state === "publish")?.outcome;
       if (published !== undefined) published.prUrl = "https://github.com/o/r/pull/42";
     },
     {
       PI_ENSEMBLE_LEAN_DIRECT_REVIEW_SKIP: "1",
+      [DIRECT_REVIEW_SKIP_LAND_ENV]: "1",
       PI_ENSEMBLE_LEAN_DIRECT_LAND: "1",
     },
   );
@@ -116,7 +121,12 @@ try {
     "the opt-in does not erase the certificate's skip cause",
   );
   assert(
-    comments.some((text) => text.includes("PI_ENSEMBLE_LEAN_DIRECT_LAND=1")),
+    comments.some(
+      (text) =>
+        text.includes("PI_ENSEMBLE_LEAN_DIRECT_LAND=1") &&
+        text.includes(DIRECT_REVIEW_SKIP_LAND_ENV) &&
+        text.includes("--merge allowed"),
+    ),
     "the PR discloses the opt-in",
   );
   const review: Step = {

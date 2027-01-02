@@ -67,7 +67,11 @@ try {
   // file is not", #1326).
   {
     let out = "";
-    const doc = JSON.stringify({ schemaVersion: 5, exitCode: 10, issues: [] });
+    const doc = JSON.stringify({
+      schemaVersion: RESULT_SCHEMA_VERSION,
+      exitCode: 10,
+      issues: [],
+    });
     const code = await superviseWork({
       repoRoot,
       issues: [345],
@@ -349,7 +353,7 @@ try {
     // with the classic driver, and an out-of-contract code is not forwarded).
     const child = [
       "process.on('SIGTERM', () => {",
-      "  process.stdout.write(JSON.stringify({ schemaVersion: 5, exitCode: 10, issues: [] }));",
+      `  process.stdout.write(JSON.stringify({ schemaVersion: ${RESULT_SCHEMA_VERSION}, exitCode: 10, issues: [] }));`,
       "  process.exit(10);",
       "});",
       "process.stdout.write('');",

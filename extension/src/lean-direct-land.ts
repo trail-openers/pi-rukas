@@ -11,7 +11,10 @@
  */
 import { isFullCommitSha } from "./commit-sha.ts";
 import { leanDirectLandEnabled } from "./lean-direct-land-switch.ts";
-import { directReviewSwitchedOffProblem } from "./lean-direct-proof-review-switch.ts";
+import {
+  directReviewSkipLandingProblem,
+  directReviewSwitchedOffProblem,
+} from "./lean-direct-proof-review-switch.ts";
 import { isAdoptedRun, isDirectOnlyRun } from "./lean-direct-review-switch.ts";
 import type { Outcome, Step } from "./lean/state.ts";
 import { newestDecided } from "./lean/state.ts";
@@ -28,11 +31,16 @@ export function certifiedHead(outcome: Outcome | undefined): string | undefined 
     : undefined;
 }
 
-/** The head of a skipped review that the explicit direct-landing opt-in may use. */
+/** The head of a skipped review that both explicit landing opt-ins and the recorded decision may use. */
 function skippedReviewLandingHead(outcome: Outcome | undefined): string | undefined {
   if (!leanDirectLandEnabled() || outcome?.kind !== "done") return undefined;
   const arm = outcome.directReviewSwitchedOff;
   if (arm === undefined || directReviewSwitchedOffProblem(arm) !== undefined) return undefined;
+  if (
+    outcome.directReviewSkipLanding === undefined ||
+    directReviewSkipLandingProblem(outcome.directReviewSkipLanding) !== undefined
+  )
+    return undefined;
   const cert = outcome.directCertificate;
   if (
     cert?.review?.switchedOff !== true ||

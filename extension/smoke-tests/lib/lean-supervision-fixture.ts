@@ -22,6 +22,7 @@ import { existsSync } from "node:fs";
 import { withResultGuarantee } from "../../src/headless/ensure-result.ts";
 import { EXIT } from "../../src/headless/exit-code.ts";
 import { projectIssuesFromRecords } from "../../src/headless/lean-crash-projection.ts";
+import { RESULT_SCHEMA_VERSION } from "../../src/headless/result.ts";
 import type { GuaranteeInvocation, SuperviseInvocation } from "../../src/headless/lean-run.ts";
 import { leanRun } from "../../src/headless/lean-run.ts";
 import type { VerbContext } from "../../src/headless/verb.ts";
@@ -56,7 +57,7 @@ function fakeOutcome(state: LeanState, code: number): LeanRunOutcome {
 
 /** The document a run that landed answers with — what a real child would print. */
 export const CHILD_DOC = JSON.stringify({
-  schemaVersion: 5,
+  schemaVersion: RESULT_SCHEMA_VERSION,
   buildCommit: null,
   buildVersion: "0.0.0-test",
   exitCode: 0,
@@ -311,7 +312,7 @@ export async function driveLeanRun(repoRoot: string, opts: DriveOpts = {}): Prom
           if (out.join("").trim() === "")
             write(
               `${JSON.stringify({
-                schemaVersion: 5,
+                schemaVersion: RESULT_SCHEMA_VERSION,
                 exitCode: EXIT.crash,
                 issues: [{ issue: 7, status: "not-started", exitCode: EXIT.crash }],
                 error: { code: "driver-wedged", message: "the run produced no result" },
@@ -336,7 +337,7 @@ export async function driveLeanRun(repoRoot: string, opts: DriveOpts = {}): Prom
         if (out.join("").trim() === "")
           write(
             `${JSON.stringify({
-              schemaVersion: 5,
+              schemaVersion: RESULT_SCHEMA_VERSION,
               exitCode: run.exitCode,
               issues: run.results,
               ...(run.error === undefined ? {} : { error: run.error }),

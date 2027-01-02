@@ -6,6 +6,7 @@ import { put } from "./lean-build-fixture.ts";
 import { ADD, GUARD_CHECK, children } from "./lean-direct-proof-fix-fixture.ts";
 import { REGRESSION_CHECK, SUBTRACT_CHECK, direct, reviewer } from "./lean-direct-proof-fixture.ts";
 import { makeAssert } from "./lean-engine-fixtures.ts";
+import { withEnv } from "./env-scope.ts";
 
 export type Ctx = Parameters<NonNullable<Parameters<typeof direct>[4]>>[0];
 export type Step = NonNullable<Parameters<typeof direct>[6]>;
@@ -76,7 +77,7 @@ export async function row(
   causes: string,
   also: (d: DirectCertificate, r: Awaited<ReturnType<typeof run>>) => boolean = () => true,
 ) {
-  const r = await run(c);
+  const r = await withEnv({ PI_ENSEMBLE_LEAN_DIRECT_LAND: undefined }, () => run(c));
   const d = certOf(r);
   assert(
     d !== undefined && d.causes.join() === causes && also(d, r),

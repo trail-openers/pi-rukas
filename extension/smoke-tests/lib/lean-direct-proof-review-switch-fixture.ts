@@ -1,5 +1,8 @@
 /** Shared rows for the direct proof-review switch and its durable-record tests. */
-import { DIRECT_REVIEW_SKIP_ENV } from "../../src/lean-direct-proof-review-switch.ts";
+import {
+  DIRECT_REVIEW_SKIP_ENV,
+  DIRECT_REVIEW_SKIP_LAND_ENV,
+} from "../../src/lean-direct-proof-review-switch.ts";
 import { leanIssueResult } from "../../src/headless/work-lean-result.ts";
 import { defaultConfig } from "../../src/lean/config.ts";
 import { type LeanRun, type Step, createRun } from "../../src/lean/state.ts";
@@ -9,6 +12,8 @@ import { BRANCH } from "./lean-review-fixtures.ts";
 
 export interface RunCaseOpts {
   land?: boolean;
+  skipLanding?: boolean;
+  operatorDecision?: boolean;
   recordedArm?: boolean;
   readyPr?: (repoRoot: string, pr: number, listed: string) => Promise<undefined>;
   reviewNote?: (repoRoot: string, pr: number, text: string) => Promise<void>;
@@ -30,6 +35,7 @@ export const runCase = (value: string | undefined, opts: RunCaseOpts = {}) =>
     () => {},
     (ctx) => {
       gated()(ctx);
+      if (opts.operatorDecision === true) ctx.run.callerMerge = "allowed";
       const published = ctx.steps.find((step) => step.state === "publish")?.outcome;
       if (published !== undefined) published.prUrl = "https://github.com/o/r/pull/42";
       if (opts.recordedArm === true)
@@ -46,6 +52,7 @@ export const runCase = (value: string | undefined, opts: RunCaseOpts = {}) =>
       ...opts.env,
       [DIRECT_REVIEW_SKIP_ENV]: value,
       PI_ENSEMBLE_LEAN_DIRECT_LAND: opts.land === true ? "1" : undefined,
+      [DIRECT_REVIEW_SKIP_LAND_ENV]: opts.skipLanding === true ? "1" : undefined,
       PI_ENSEMBLE_LEAN_DIRECT_CERTIFY: undefined,
     },
   );

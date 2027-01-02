@@ -70,7 +70,10 @@ import {
 } from "./child-forge-read-roots.ts";
 import { CHILD_ROLE_ENV } from "./child-role-env.ts";
 import { withoutCallerMerge } from "./lean-caller-merge.ts";
-import { DIRECT_REVIEW_SKIP_ENV } from "./lean-direct-proof-review-switch.ts";
+import {
+  DIRECT_REVIEW_SKIP_ENV,
+  DIRECT_REVIEW_SKIP_LAND_ENV,
+} from "./lean-direct-proof-review-switch.ts";
 import { trace } from "./trace.ts";
 
 /** The five variables that carry a forge login to `gh` / `glab`. */
@@ -177,8 +180,9 @@ export function stripForgeCredentials(
   role: string,
   configDir: string,
 ): string[] {
-  // The review arm belongs to the engine process, never to a child's environment.
+  // The review arm and its separate landing opt-in belong to the engine process.
   Reflect.deleteProperty(env, DIRECT_REVIEW_SKIP_ENV);
+  Reflect.deleteProperty(env, DIRECT_REVIEW_SKIP_LAND_ENV);
   if (keepsForgeLogin(role)) return [];
   const removed: string[] = [];
   for (const name of FORGE_TOKEN_VARS) {

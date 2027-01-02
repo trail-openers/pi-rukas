@@ -6,6 +6,8 @@
  */
 
 export const DIRECT_REVIEW_SKIP_ENV = "PI_ENSEMBLE_LEAN_DIRECT_REVIEW_SKIP" as const;
+/** The separate opt-in for landing a switch-skipped head. */
+export const DIRECT_REVIEW_SKIP_LAND_ENV = "PI_ENSEMBLE_LEAN_DIRECT_REVIEW_SKIP_LAND" as const;
 
 /** The arm identity written to a skipped review's outcome. */
 export interface DirectReviewSwitchedOff {
@@ -17,6 +19,13 @@ export interface DirectProofReviewSwitch {
   name: typeof DIRECT_REVIEW_SKIP_ENV;
   value: string | undefined;
   enabled: boolean;
+}
+
+/** The separately named landing opt-in and the operator decision recorded with it. */
+export interface DirectReviewSkipLanding {
+  name: typeof DIRECT_REVIEW_SKIP_LAND_ENV;
+  value: "1";
+  operatorDecision: "allowed";
 }
 
 /** Why a value is not the one arm identity the review step can record. */
@@ -42,6 +51,41 @@ export function directReviewSwitchedOffField(value: unknown): {
   return { directReviewSwitchedOff: { name: record.name, value: "1" } };
 }
 
+/** Why a value is not a recorded skipped-review landing decision. */
+export function directReviewSkipLandingProblem(value: unknown): string | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    return "outcome directReviewSkipLanding must be an object";
+  const record = value as Record<string, unknown>;
+  if (
+    Object.keys(record).length !== 3 ||
+    record.name !== DIRECT_REVIEW_SKIP_LAND_ENV ||
+    record.value !== "1" ||
+    record.operatorDecision !== "allowed"
+  )
+    return `outcome directReviewSkipLanding must record ${DIRECT_REVIEW_SKIP_LAND_ENV}=1 and operatorDecision=allowed`;
+  return undefined;
+}
+
+/** Rebuild the landing decision without carrying unvalidated keys. */
+export function directReviewSkipLandingField(value: unknown): {
+  directReviewSkipLanding?: DirectReviewSkipLanding;
+} {
+  if (directReviewSkipLandingProblem(value) !== undefined) return {};
+  const record = value as DirectReviewSkipLanding;
+  return {
+    directReviewSkipLanding: {
+      name: record.name,
+      value: "1",
+      operatorDecision: "allowed",
+    },
+  };
+}
+
+/** Whether the separate skipped-review landing opt-in is set in the engine process. */
+export function leanDirectReviewSkipLandingEnabled(): boolean {
+  return process.env[DIRECT_REVIEW_SKIP_LAND_ENV] === "1";
+}
+
 /** Read the engine process's environment once. No repository configuration participates. */
 export function readDirectProofReviewSwitch(): DirectProofReviewSwitch {
   const value = process.env.PI_ENSEMBLE_LEAN_DIRECT_REVIEW_SKIP;
@@ -65,5 +109,5 @@ export function directReviewSkipDisclosure(arm: DirectReviewSwitchedOff): string
 
 /** The PR disclosure also names the trust boundary and the separate landing opt-in. */
 export function directReviewSkipPrDisclosure(arm: DirectReviewSwitchedOff): string {
-  return `${directReviewSkipDisclosure(arm)} Only the lean engine's own process environment (the host that starts work-lean) can set it; project commands, proof checks and spawned helper children cannot inherit it, and no child processes can change the engine process's recorded arm for a later run. Landing requires the separate PI_ENSEMBLE_LEAN_DIRECT_LAND=1 opt-in (the operator's recorded landing decision) and every other certificate, CI and merge gate.`;
+  return `${directReviewSkipDisclosure(arm)} Only the lean engine's own process environment (the host that starts work-lean) can set it; project commands, proof checks and spawned helper children cannot inherit it, and no child processes can change the engine process's recorded arm for a later run. Landing requires PI_ENSEMBLE_LEAN_DIRECT_LAND=1, the separate ${DIRECT_REVIEW_SKIP_LAND_ENV}=1 opt-in, and a recorded operator decision of --merge allowed; every other certificate, CI and merge gate still applies.`;
 }

@@ -26,6 +26,8 @@ import {
   isDirectHead,
 } from "../lean-direct-fields.ts";
 import {
+  directReviewSkipLandingField,
+  directReviewSkipLandingProblem,
   directReviewSwitchedOffField,
   directReviewSwitchedOffProblem,
 } from "../lean-direct-proof-review-switch.ts";
@@ -166,6 +168,8 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   directNoRepair: "review",
   // The skipped arm's identity is fixed by the review step's own record.
   directReviewSwitchedOff: "review",
+  // The separate landing opt-in and its recorded operator decision share that record.
+  directReviewSkipLanding: "review",
   // Which tier and which criterion a red gate failed on. The two steps that RUN the gate,
   // and no other: `handback` printing a tier nobody ran would send a host to a check this
   // run never made.
@@ -189,6 +193,28 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
  */
 function rowsField(rows: DispatchUsageRow[]): { dispatches?: DispatchUsageRow[] } {
   return rows.length === 0 ? {} : { dispatches: rows };
+}
+
+/** A malformed skip marker must not disappear when a certificate is rebuilt. */
+function rawReviewSwitchProblem(
+  oc: Record<string, unknown>,
+  state: LeanState | undefined,
+): string | undefined {
+  if (
+    state !== "review" ||
+    typeof oc.directCertificate !== "object" ||
+    oc.directCertificate === null
+  )
+    return undefined;
+  const rawReview = (oc.directCertificate as Record<string, unknown>).review;
+  if (typeof rawReview !== "object" || rawReview === null || Array.isArray(rawReview))
+    return undefined;
+  const switchedOff = (rawReview as Record<string, unknown>).switchedOff;
+  if (switchedOff !== undefined && typeof switchedOff !== "boolean")
+    return "outcome directCertificate.review.switchedOff must be a boolean";
+  if (switchedOff === true && oc.directReviewSwitchedOff === undefined)
+    return "outcome review.switchedOff requires directReviewSwitchedOff";
+  return undefined;
 }
 
 /**
@@ -286,9 +312,19 @@ export function outcomeProblem(
   if (oc.directReviewSwitchedOff !== undefined) {
     const problem = directReviewSwitchedOffProblem(oc.directReviewSwitchedOff);
     if (problem !== undefined) return problem;
-    if (oc.kind !== "done" && !(progress && oc.kind === "progress"))
-      return "outcome directReviewSwitchedOff is carried only by a done review";
+    if (oc.kind !== "done" && oc.kind !== "error" && !(progress && oc.kind === "progress"))
+      return "outcome directReviewSwitchedOff is carried only by a review record";
   }
+  if (oc.directReviewSkipLanding !== undefined) {
+    const problem = directReviewSkipLandingProblem(oc.directReviewSkipLanding);
+    if (problem !== undefined) return problem;
+    if (oc.directReviewSwitchedOff === undefined)
+      return "outcome directReviewSkipLanding requires directReviewSwitchedOff";
+    if (oc.kind !== "done" && oc.kind !== "error" && !(progress && oc.kind === "progress"))
+      return "outcome directReviewSkipLanding is carried only by a review record";
+  }
+  const rawSwitchProblem = rawReviewSwitchProblem(oc, state);
+  if (rawSwitchProblem !== undefined) return rawSwitchProblem;
   if (oc.kind === "done") {
     const certificate = loadedCertificate(oc.directCertificate);
     if (oc.directReviewSwitchedOff !== undefined) {
@@ -365,6 +401,8 @@ function proofBlockingField(oc: Record<string, unknown>): {
  * carry an unvalidated field through as if it had been checked.
  */
 export function buildOutcome(oc: Record<string, unknown>, state?: LeanState): Outcome {
+  const rawSwitchProblem = rawReviewSwitchProblem(oc, state);
+  if (rawSwitchProblem !== undefined) throw new Error(rawSwitchProblem);
   return {
     kind: oc.kind as string,
     ...(typeof oc.reason === "string" ? { reason: oc.reason } : {}),
@@ -406,8 +444,11 @@ export function buildOutcome(oc: Record<string, unknown>, state?: LeanState): Ou
     ...directTakenBackField(oc),
     ...attemptsField(oc),
     ...proofCountsField(oc),
-    ...(state === "review" && (oc.kind === "done" || oc.kind === "progress")
-      ? directReviewSwitchedOffField(oc.directReviewSwitchedOff)
+    ...(state === "review" && (oc.kind === "done" || oc.kind === "error" || oc.kind === "progress")
+      ? {
+          ...directReviewSwitchedOffField(oc.directReviewSwitchedOff),
+          ...directReviewSkipLandingField(oc.directReviewSkipLanding),
+        }
       : {}),
     ...(oc.red === undefined ? {} : { red: buildRedRecord(oc.red) }),
     ...preexistingField(oc),
@@ -422,13 +463,10 @@ export function buildOutcome(oc: Record<string, unknown>, state?: LeanState): Ou
   };
 }
 
-/** Merge saved progress without turning an infrastructure error into a skipped-review verdict. */
+/** Merge saved progress, keeping the fixed arm identity even when the step later fails. */
 export function mergeOutcomeProgress(
   progress: Partial<Outcome> | undefined,
   outcome: Outcome,
 ): Outcome {
-  const merged = { ...progress, ...outcome };
-  if (merged.kind !== "error") return merged;
-  const { directReviewSwitchedOff: _switchedOff, ...withoutArm } = merged;
-  return withoutArm;
+  return { ...progress, ...outcome };
 }

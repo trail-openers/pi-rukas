@@ -1,5 +1,5 @@
 /**
- * headless/work-lean-result — the schema-5 projection of ONE lean run
+ * headless/work-lean-result — the schema-6 projection of ONE lean run
  * (#1920 slice B). Pure: reads a `LeanRun` and its exit code, never writes,
  * never shells out. Every text of the run is shown through `publicWords` before anything is
  * clipped: a host may post any field.
@@ -297,7 +297,7 @@ function resultUsageOf(steps: Step[]): ResultUsage {
  * `repoRoot` is what `<repo>` stands for; without it only the home directory is rewritten.
  */
 /**
- * One lean run's issue entry: the schema-5 fields plus the two words `work-lean`
+ * One lean run's issue entry: the schema-6 fields plus the two words `work-lean`
  * owns.
  *
  * The verb's own `state`/`summary` ride here (#2837 decision (d)) rather than at
@@ -375,7 +375,7 @@ export function leanIssueResult(raw: LeanRun, code: number, repoRoot?: string): 
 }
 
 /**
- * The success-path document: a schema-5 result for one lean run, in the shape a
+ * The success-path document: a schema-6 result for one lean run, in the shape a
  * verb returns (`exitCode` + `doc`).
  *
  * `schemaVersion` / `issues[]` mirror `ResultDocument`, and `buildCommit` /

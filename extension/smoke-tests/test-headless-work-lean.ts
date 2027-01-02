@@ -36,7 +36,7 @@ import {
 const { assert, state } = makeAssert();
 
 /**
- * The one issue the schema-5 document projects (#1920 slice B), or `undefined`
+ * The one issue the schema-6 document projects (#1920 slice B), or `undefined`
  * when the document is a refusal or a crash (those carry `error`, not `issues`).
  *
  * Every assertion below that used to read a per-issue field off the top level
@@ -58,7 +58,7 @@ function issue(doc: Record<string, unknown>): Record<string, unknown> | undefine
   assert(r.violations.length === 0, `handed-back: output contract (${r.violations.join("; ")})`);
   assert(r.code === 10, `handed-back exits 10 (got ${r.code})`);
   assert(issue(r.doc)?.state === "handed-back", `document carries the state (got ${String(issue(r.doc)?.state)})`);
-  assert(r.doc.schemaVersion === 5, "the success document is schema 5");
+  assert(r.doc.schemaVersion === 6, "the success document is schema 6");
   assert(r.doc.exitCode === 10, "document's exitCode matches");
   assert(
     r.doc.subcommand === undefined && r.doc.steps === undefined,
@@ -391,11 +391,11 @@ for (const [label, crash, expected] of [
     );
     assert(
       issue(doc)?.status === "merged",
-      `throwing host, success: the schema-5 issue survives a broken channel (got ${String(issue(doc)?.status)})`,
+      `throwing host, success: the schema-6 issue survives a broken channel (got ${String(issue(doc)?.status)})`,
     );
     assert(
-      doc.schemaVersion === 5,
-      "throwing host, success: the surviving document is still schema 5",
+      doc.schemaVersion === 6,
+      "throwing host, success: the surviving document is still schema 6",
     );
   }
 }

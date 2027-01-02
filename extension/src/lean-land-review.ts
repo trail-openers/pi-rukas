@@ -4,8 +4,9 @@
  * A run lands only when its newest review finished on exactly the head that would be merged and left no
  * blocking finding. Every reading is of a typed field: no reason text decides. An absence never licenses
  * a merge. A skipped review is not completed: its `review-switched-off` certificate cause remains visible,
- * and only the explicit `PI_ENSEMBLE_LEAN_DIRECT_LAND=1` opt-in may override that single cause; every
- * other cause still refuses the landing.
+ * and only the generic `PI_ENSEMBLE_LEAN_DIRECT_LAND=1` switch together with the separate
+ * `PI_ENSEMBLE_LEAN_DIRECT_REVIEW_SKIP_LAND=1` opt-in and recorded operator decision may override that
+ * single cause; every other cause still refuses the landing.
  *
  * `land` asks it of every visit (a resumed one included) once the project's grant is established, and
  * again right before the merge with the head the forge answered. Without the grant nothing was going to

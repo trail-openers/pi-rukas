@@ -8,7 +8,9 @@ import { proofCheckEnv } from "../src/lean-direct-proof-review-checks.ts";
 import { verifyChildEnv } from "../src/work-driver-verify-cmd.ts";
 import {
   DIRECT_REVIEW_SKIP_ENV,
+  DIRECT_REVIEW_SKIP_LAND_ENV,
   leanDirectProofReviewEnabled,
+  leanDirectReviewSkipLandingEnabled,
 } from "../src/lean-direct-proof-review-switch.ts";
 import {
   directLandEarned,
@@ -31,6 +33,10 @@ import {
 import { withEnv } from "./lib/env-scope.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import { LIVE_INPUTS } from "./lib/headless-live-inputs.ts";
+import {
+  REVIEW_SWITCH_MUTANT_CHILD_ENV,
+  runReviewSwitchMutant,
+} from "./lib/lean-direct-proof-review-switch-mutant.ts";
 
 const { assert, failures } = makeAssert();
 const docs = (file: string): string =>
@@ -59,6 +65,19 @@ const docs = (file: string): string =>
     await withEnv({ [DIRECT_REVIEW_SKIP_ENV]: undefined }, async () => {
       assert(live[1]() === false, "the live reader's unset default is review-on");
     });
+  const landingInput = HEADLESS_INPUTS.find((entry) => entry.name === DIRECT_REVIEW_SKIP_LAND_ENV);
+  assert(landingInput?.default === false, "the separate landing opt-in defaults off");
+  assert(
+    buildCapabilities().inputs.some((entry) => entry.name === DIRECT_REVIEW_SKIP_LAND_ENV),
+    "the capabilities listing names the separate landing opt-in",
+  );
+  const liveLanding = LIVE_INPUTS.find(([name]) => name === DIRECT_REVIEW_SKIP_LAND_ENV);
+  assert(liveLanding !== undefined, "the live-inputs roster names the landing opt-in");
+  if (liveLanding !== undefined)
+    await withEnv({ [DIRECT_REVIEW_SKIP_LAND_ENV]: undefined }, async () => {
+      assert(liveLanding[1]() === false, "the landing opt-in's unset default is off");
+      assert(leanDirectReviewSkipLandingEnabled() === false, "the landing reader defaults off");
+    });
 }
 
 await withEnv({ [DIRECT_REVIEW_SKIP_ENV]: undefined }, async () => {
@@ -79,15 +98,29 @@ await withEnv({ [DIRECT_REVIEW_SKIP_ENV]: undefined }, async () => {
   }
 });
 
-await withEnv({ [DIRECT_REVIEW_SKIP_ENV]: "1" }, async () => {
-  assert(!(DIRECT_REVIEW_SKIP_ENV in verifyChildEnv()), "project commands cannot inherit the switch");
-  const check = proofCheckEnv();
-  try {
-    assert(!(DIRECT_REVIEW_SKIP_ENV in check.env), "proof checks cannot inherit the switch");
-  } finally {
-    check.dispose();
-  }
-});
+await withEnv(
+  { [DIRECT_REVIEW_SKIP_ENV]: "1", [DIRECT_REVIEW_SKIP_LAND_ENV]: "1" },
+  async () => {
+    assert(
+      !(DIRECT_REVIEW_SKIP_ENV in verifyChildEnv()),
+      "project commands cannot inherit the switch",
+    );
+    assert(
+      !(DIRECT_REVIEW_SKIP_LAND_ENV in verifyChildEnv()),
+      "project commands cannot inherit the separate landing opt-in",
+    );
+    const check = proofCheckEnv();
+    try {
+      assert(!(DIRECT_REVIEW_SKIP_ENV in check.env), "proof checks cannot inherit the switch");
+      assert(
+        !(DIRECT_REVIEW_SKIP_LAND_ENV in check.env),
+        "proof checks cannot inherit the separate landing opt-in",
+      );
+    } finally {
+      check.dispose();
+    }
+  },
+);
 
 {
   const notes: string[] = [];
@@ -104,7 +137,9 @@ await withEnv({ [DIRECT_REVIEW_SKIP_ENV]: "1" }, async () => {
       notes[0]?.includes(`${DIRECT_REVIEW_SKIP_ENV}=1`) &&
       notes[0].includes("engine") &&
       notes[0].includes("child processes") &&
-      notes[0].includes("PI_ENSEMBLE_LEAN_DIRECT_LAND=1"),
+      notes[0].includes("PI_ENSEMBLE_LEAN_DIRECT_LAND=1") &&
+      notes[0].includes(DIRECT_REVIEW_SKIP_LAND_ENV) &&
+      notes[0].includes("--merge allowed"),
     "the draft PR disclosure names the arm, trust boundary and landing opt-in",
   );
   assert(
@@ -176,6 +211,8 @@ await withEnv({ PI_ENSEMBLE_LEAN_DIRECT_LAND: "1" }, async () => {
   const ready: number[] = [];
   const r = await runCase("1", {
     land: true,
+    skipLanding: true,
+    operatorDecision: true,
     readyPr: async (_repo, pr, note) => {
       ready.push(pr);
       listed.push(note);
@@ -191,7 +228,13 @@ await withEnv({ PI_ENSEMBLE_LEAN_DIRECT_LAND: "1" }, async () => {
     listed.length === 1 && notes.length === 1 && notes[0]?.includes(`${DIRECT_REVIEW_SKIP_ENV}=1`),
     "the ready PR disclosure names the skipped arm",
   );
-  assert(landableReviewHead(r.outcome) === r.head, "the explicit opt-in overrides only the skip cause");
+  assert(
+    r.outcome.directReviewSkipLanding?.name === DIRECT_REVIEW_SKIP_LAND_ENV &&
+      r.outcome.directReviewSkipLanding.value === "1" &&
+      r.outcome.directReviewSkipLanding.operatorDecision === "allowed",
+    "the outcome records the separate opt-in and operator decision",
+  );
+  assert(landableReviewHead(r.outcome) === r.head, "both explicit opt-ins override only the skip cause");
   const readySteps = reviewSteps(r).map((step) => {
     if (step.state === "publish" && step.outcome !== undefined)
       return { ...step, outcome: { ...step.outcome, draft: false } };
@@ -238,6 +281,26 @@ await withEnv({ PI_ENSEMBLE_LEAN_DIRECT_LAND: "1" }, async () => {
 });
 
 {
+  const cases = [
+    { label: "the generic landing switch alone", opts: { land: true } },
+    { label: "the separate opt-in without a recorded decision", opts: { land: true, skipLanding: true } },
+    { label: "the recorded decision without the separate opt-in", opts: { land: true, operatorDecision: true } },
+  ] as const;
+  for (const { label, opts } of cases) {
+    let readyCalls = 0;
+    const r = await runCase("1", {
+      ...opts,
+      readyPr: async () => {
+        readyCalls++;
+        return undefined;
+      },
+    });
+    assert(readyCalls === 0, `${label} does not mark the skipped head ready`);
+    assert(landableReviewHead(r.outcome) === undefined, `${label} cannot authorize landing`);
+  }
+}
+
+{
   const resumed = await runCase(undefined, { recordedArm: true });
   assert(
     resumed.children === 0 && resumed.outcome?.directReviewSwitchedOff?.value === "1",
@@ -247,7 +310,7 @@ await withEnv({ PI_ENSEMBLE_LEAN_DIRECT_LAND: "1" }, async () => {
 
 {
   const retired = await runCase(undefined, {
-    env: { PI_ENSEMBLE_LEAN_DIRECT_PROOF_REVIEW: "1" },
+    env: { PI_ENSEMBLE_LEAN_DIRECT_PROOF_REVIEW: "0" },
   });
   assert(retired.children === 1, "the retired proof-review variable does not skip the review");
 }
@@ -259,6 +322,18 @@ for (const value of [undefined, "0", "", "arbitrary"] as const) {
     r.outcome?.directReviewSwitchedOff === undefined &&
       r.outcome.directCertificate?.review.switchedOff === false,
     `${JSON.stringify(value)} is not recorded as a skipped arm`,
+  );
+}
+
+if (process.env[REVIEW_SWITCH_MUTANT_CHILD_ENV] !== "1") {
+  const mutant = runReviewSwitchMutant();
+  assert(
+    mutant.error === undefined && mutant.status !== 0,
+    `the real switch test fails on a reader that ignores the switch (status ${String(mutant.status)}${mutant.error === undefined ? "" : `; ${mutant.error}`})`,
+  );
+  assert(
+    mutant.output.includes("1 skips the reviewer dispatch"),
+    "the mutant evidence names the skip row that failed",
   );
 }
 

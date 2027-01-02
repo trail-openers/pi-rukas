@@ -25,7 +25,7 @@
  *   3-5. an engine that throws, one that never settles, and a run that puts
  *      stray bytes on the stream: exactly ONE JSON document and one exit code;
  *   6. a child that died with NO record of either engine still answers once: the
- *      published not-started answer at schemaVersion 5, exit 30, no `driver` key,
+ *      published not-started answer at the current schema version, exit 30, no `driver` key,
  *      and the state file naming the lean path because the lean composition named
  *      its engine (#2836 decision (2));
  *   12-15. the lean-record crash projection itself (#2836) — `test-headless-lean-
@@ -43,6 +43,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { EXIT } from "../src/headless/exit-code.ts";
 import { leanRun } from "../src/headless/lean-run.ts";
+import { RESULT_SCHEMA_VERSION } from "../src/headless/result.ts";
 import { SUPERVISED_ENV } from "../src/headless/supervise.ts";
 import { setWorkPathStdoutRefusal } from "../src/headless/work-path-stdout.ts";
 import { runLean } from "../src/lean/engine.ts";
@@ -281,8 +282,8 @@ try {
       }>;
     };
     assert(
-      p.schemaVersion === 5 && p.exitCode === EXIT.crash,
-      "the crash projection carries schemaVersion 5 and exit 30",
+      p.schemaVersion === RESULT_SCHEMA_VERSION && p.exitCode === EXIT.crash,
+      `the crash projection carries schemaVersion ${RESULT_SCHEMA_VERSION} and exit 30`,
       p,
     );
     assert(
@@ -366,8 +367,10 @@ try {
       p.error,
     );
     assert(
-      p.schemaVersion === 5 && p.exitCode === EXIT.refused && Array.isArray(p.issues),
-      "the refusal document carries schemaVersion 5, its own exitCode and issues[]",
+      p.schemaVersion === RESULT_SCHEMA_VERSION &&
+        p.exitCode === EXIT.refused &&
+        Array.isArray(p.issues),
+      `the refusal document carries schemaVersion ${RESULT_SCHEMA_VERSION}, its own exitCode and issues[]`,
       p,
     );
   }

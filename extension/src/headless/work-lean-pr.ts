@@ -81,8 +81,9 @@ function lastAttempt(steps: Step[], state: Step["state"]): number {
  * Did this run's own gate clear the head the PR stands on? The direct gate's green about that head, with
  * CI not red: the one certification rule (`lean-certified-head.ts`) answers for the head. An adopted run has
  * no `direct` step for that rule to read, so the review's clean certificate answers for its head: it holds
- * the gate the review itself ran there. The explicit direct-landing opt-in is the one exception for a
- * recorded skipped-review arm; it does not make that review complete.
+ * the gate the review itself ran there. The generic landing switch, separate skipped-review opt-in and
+ * recorded operator decision are the one exception for a recorded skipped-review arm; they do not make
+ * that review complete.
  */
 export function gateClearedPublishedHead(steps: Step[], head: string | undefined): boolean {
   return gateClearedHead(steps, head);
@@ -94,8 +95,9 @@ export function gateClearedPublishedHead(steps: Step[], head: string | undefined
  *
  * - `ready` — the forge was read to say the PR is not a draft, and the run's own gate
  *   certified the very head publish says it shipped, with no newest `ci` that is not
- *   green. The explicit direct-landing opt-in also admits a recorded skipped-review
- *   arm; its `reviewComplete` remains false and its cap is `review-incomplete`.
+ *   green. The generic landing switch, separate skipped-review opt-in and recorded
+ *   operator decision also admit a recorded skipped-review arm; its `reviewComplete`
+ *   remains false and its cap is `review-incomplete`.
  *   A run with no `ci` step is unjudged, not refused;
  * - `draft` — the forge said it is one, or anything about the claim is missing;
  * - `none` — no publish step left a PR URL.
@@ -156,11 +158,12 @@ export function reviewCompleteOf(steps: Step[]): boolean {
   const review = lastAttempt(steps, "review");
   if (review < 0) return false;
   const outcome = steps[review]?.outcome;
+  const certificateSkip = outcome?.directCertificate?.review?.switchedOff as unknown;
   if (
     outcome?.kind !== REVIEW_DONE ||
     boundCutReview(outcome) ||
     outcome.directReviewSwitchedOff !== undefined ||
-    outcome.directCertificate?.review?.switchedOff === true
+    (certificateSkip !== undefined && certificateSkip !== false)
   )
     return false;
   return lastAttempt(steps, "publish") < review;

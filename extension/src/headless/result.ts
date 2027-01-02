@@ -37,8 +37,9 @@ import type { GatesResult } from "./work-lean-gates.ts";
  * (#1367), `usage.byRole` (#1368), `continuedPr` (#1468) and the cause fields
  * `causeClass`, `causeReason`, `causeEvidence`, `userAction` (#1675); `usage`
  * `toolCalls`/`toolErrors` and per issue `driver` (`features.usageTools`); `comments`.
+ * v6: the lean `gates.review` projection carries the required `skipped` field.
  */
-export const RESULT_SCHEMA_VERSION = 5 as const;
+export const RESULT_SCHEMA_VERSION = 6 as const;
 
 /**
  * The only two prose line shapes a text-mode child is allowed onto the host's

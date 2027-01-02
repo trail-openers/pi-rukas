@@ -284,7 +284,7 @@ async function settle(
   } catch (err) {
     outcome = errorOutcome(state, err);
   }
-  // Saved progress rides the outcome, except that an error does not become a skipped-review verdict.
+  // Saved progress rides the outcome on every arm; an error keeps its kind and the fixed arm identity.
   const progress = current.steps.find((s) => s.key === key)?.progress;
   const logged = withOutcome(current, key, mergeOutcomeProgress(progress, outcome), now());
   // `ready`'s verdict also has to land on the RUN, not only its step record:

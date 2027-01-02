@@ -8,9 +8,16 @@ import {
   directLandRefusal,
   landableReviewHead,
 } from "../src/lean-direct-land.ts";
-import { DIRECT_REVIEW_SKIP_ENV } from "../src/lean-direct-proof-review-switch.ts";
+import {
+  DIRECT_REVIEW_SKIP_ENV,
+  DIRECT_REVIEW_SKIP_LAND_ENV,
+} from "../src/lean-direct-proof-review-switch.ts";
 import { assertRunFile, createRun } from "../src/lean/state.ts";
-import { buildOutcome, outcomeProblem } from "../src/lean/state-outcome.ts";
+import {
+  buildOutcome,
+  mergeOutcomeProgress,
+  outcomeProblem,
+} from "../src/lean/state-outcome.ts";
 import { withEnv } from "./lib/env-scope.ts";
 import { makeAssert } from "./lib/lean-engine-fixtures.ts";
 import {
@@ -28,11 +35,19 @@ const { assert, failures } = makeAssert();
 
 {
   const child = buildChildForgeEnv(
-    { [DIRECT_REVIEW_SKIP_ENV]: "1", PATH: "/usr/bin" },
+    {
+      [DIRECT_REVIEW_SKIP_ENV]: "1",
+      [DIRECT_REVIEW_SKIP_LAND_ENV]: "1",
+      PATH: "/usr/bin",
+    },
     "developer",
     "",
   );
   assert(!(DIRECT_REVIEW_SKIP_ENV in child), "helper children cannot inherit the review arm");
+  assert(
+    !(DIRECT_REVIEW_SKIP_LAND_ENV in child),
+    "helper children cannot inherit the separate landing opt-in",
+  );
 }
 
 {
@@ -77,6 +92,30 @@ const { assert, failures } = makeAssert();
 }
 
 {
+  const skipped = await runCase("1");
+  const cert = skipped.outcome?.directCertificate;
+  if (cert === undefined) throw new Error("the skip row has no certificate");
+  const malformed = {
+    kind: "done",
+    directCertificate: {
+      ...cert,
+      review: { ...cert.review, switchedOff: "true" },
+    },
+  };
+  assert(
+    outcomeProblem(malformed, "review") !== undefined,
+    "a malformed switched-off marker is refused instead of erased",
+  );
+  let refused = false;
+  try {
+    buildOutcome(malformed, "review");
+  } catch {
+    refused = true;
+  }
+  assert(refused, "the outcome rebuilder fails closed on the malformed skip marker");
+}
+
+{
   const failed = await runCase("1", {
     reviewNote: async () => {
       throw new Error("forge unavailable");
@@ -109,15 +148,33 @@ const { assert, failures } = makeAssert();
     loaded.steps[0]?.progress?.directReviewSwitchedOff?.value === "1",
     "the durable loader keeps a pending review's arm",
   );
-  const rawError = {
-    kind: "error",
-    directReviewSwitchedOff: { name: DIRECT_REVIEW_SKIP_ENV, value: "1" },
-  };
-  const errored = buildOutcome(rawError, "review");
-  assert(errored.directReviewSwitchedOff === undefined, "an error is not a skipped-review verdict");
+  const arm = { name: DIRECT_REVIEW_SKIP_ENV, value: "1" } as const;
+  const merged = mergeOutcomeProgress(
+    { directReviewSwitchedOff: arm },
+    { kind: "error", message: "forge unavailable" },
+  );
+  const errored = buildOutcome(merged, "review");
+  assert(errored.kind === "error", "an infrastructure failure is not a skipped-review verdict");
   assert(
-    outcomeProblem(rawError, "review") !== undefined,
-    "the durable validator refuses an arm on an error outcome",
+    errored.directReviewSwitchedOff?.value === "1",
+    "an error keeps the fixed measurement arm for a resume",
+  );
+  assert(
+    outcomeProblem(merged, "review") === undefined,
+    "the durable validator keeps the arm on an error outcome",
+  );
+  const loadedError = assertRunFile(
+    {
+      ...pending,
+      steps: [
+        { key: "7:review:0", state: "review", startedAt: 1, outcome: merged },
+      ],
+    },
+    "error-review-arm",
+  );
+  assert(
+    loadedError.steps[0]?.outcome?.directReviewSwitchedOff?.value === "1",
+    "the durable run loader retains the arm after a failed review",
   );
 }
 
