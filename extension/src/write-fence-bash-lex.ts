@@ -30,7 +30,7 @@ import {
   skipDoubleQuoted,
   skipSubst,
 } from "./write-fence-bash-words.ts";
-import { expandHome } from "./write-fence-path.ts";
+import { expandHome, homeDir } from "./write-fence-path.ts";
 
 /**
  * One word of a command: its text, and whether the text depends on a run-time value.
@@ -41,6 +41,8 @@ export interface Word {
   text: string;
   dyn: boolean;
   glob?: boolean;
+  /** The word contains an unquoted brace expansion. */
+  brace?: boolean;
   /**
    * The word as the child TYPED it, when that differs from `text` — today only a
    * leading `~` / `~/`, which `text` carries already expanded against THIS process's
@@ -68,6 +70,8 @@ export type Tok = { kind: "word"; word: Word } | { kind: "op"; text: string };
 export interface Lexed {
   toks: Tok[];
   subs: string[];
+  /** Token position of each substitution, for callers that track its directory. */
+  subTokens?: number[];
   /** Backtick bodies containing escaped backticks, for nested-substitution judges. */
   backtickSubs?: string[];
   /**
@@ -81,13 +85,16 @@ export interface Lexed {
 
 /** The lexer's running state, threaded through the helpers that build words. */
 interface State {
+  home: string;
   toks: Tok[];
   subs: string[];
+  subTokens: number[];
   backtickSubs: string[];
   bodies: string[];
   word?: string;
   dyn: boolean;
   glob: boolean;
+  brace: boolean;
   /** The word as typed, when it began with a bare `~` or `~/` (see `lexTilde`). */
   raw?: string;
 }
@@ -105,12 +112,19 @@ function endWord(s: State): void {
   if (s.word !== undefined) {
     s.toks.push({
       kind: "word",
-      word: { text: s.word, dyn: s.dyn, glob: s.glob, raw: s.raw },
+      word: {
+        text: s.word,
+        dyn: s.dyn,
+        glob: s.glob,
+        ...(s.brace ? { brace: true } : {}),
+        raw: s.raw,
+      },
     });
   }
   s.word = undefined;
   s.dyn = false;
   s.glob = false;
+  s.brace = false;
   s.raw = undefined;
 }
 
@@ -134,6 +148,7 @@ function expansionAt(s: State, src: string, k: number): Expanded {
     if (end < 0) return { status: "unclosed" };
     const body = src.slice(k + 1, end - 1);
     s.subs.push(body);
+    s.subTokens.push(s.toks.length);
     if (body.includes("\\`")) s.backtickSubs.push(body);
     mark(s);
     return { status: "ok", end };
@@ -142,10 +157,11 @@ function expansionAt(s: State, src: string, k: number): Expanded {
     const end = skipSubst(src, k);
     if (end < 0) return { status: "unclosed" };
     s.subs.push(src.slice(k + 2, end - 1));
+    s.subTokens.push(s.toks.length);
     mark(s);
     return { status: "ok", end };
   }
-  const exp = dollarExpansion(src, k);
+  const exp = dollarExpansion(src, k, s.home);
   if (exp === undefined) return { status: "none" };
   if (exp.end < 0) return { status: "unclosed" };
   add(s, exp.text);
@@ -192,7 +208,7 @@ function lexTilde(s: State, src: string, i: number): number {
     // The whole word as typed, not just the `~`: a judge that re-expands it under
     // another home needs the part after the marker too.
     if (s.word === undefined) s.raw = src.slice(i);
-    add(s, expandHome("~"));
+    add(s, expandHome("~", s.home));
     return i + 1;
   }
   if (name === "+") {
@@ -207,8 +223,18 @@ function lexTilde(s: State, src: string, i: number): number {
 }
 
 /** Lex a command. Undefined when it does not lex (see the module doc). */
-export function lex(src: string): Lexed | undefined {
-  const s: State = { toks: [], subs: [], backtickSubs: [], bodies: [], dyn: false, glob: false };
+export function lex(src: string, home?: string): Lexed | undefined {
+  const s: State = {
+    home: home ?? homeDir(),
+    toks: [],
+    subs: [],
+    subTokens: [],
+    backtickSubs: [],
+    bodies: [],
+    dyn: false,
+    glob: false,
+    brace: false,
+  };
   const heredocs: Heredoc[] = [];
   let i = 0;
   while (i < src.length) {
@@ -275,7 +301,10 @@ export function lex(src: string): Lexed | undefined {
       for (const body of unquoted) {
         const subs = heredocSubstitutions(body);
         if (subs === undefined) return undefined;
-        s.subs.push(...subs);
+        for (const sub of subs) {
+          s.subs.push(sub);
+          s.subTokens.push(s.toks.length);
+        }
       }
       continue;
     }
@@ -337,15 +366,18 @@ export function lex(src: string): Lexed | undefined {
       }
     } else {
       if (GLOB_CHARS.has(ch)) s.glob = true;
+      if (ch === "{" || ch === "}") s.brace = true;
       add(s, ch);
       i++;
     }
   }
   endWord(s);
-  return {
+  const out: Lexed = {
     toks: s.toks,
     subs: s.subs,
     ...(s.backtickSubs.length > 0 ? { backtickSubs: s.backtickSubs } : {}),
     bodies: s.bodies,
   };
+  Object.defineProperty(out, "subTokens", { value: s.subTokens, enumerable: false });
+  return out;
 }

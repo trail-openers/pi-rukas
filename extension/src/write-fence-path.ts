@@ -66,8 +66,8 @@ export interface JudgeOpts {
 export type WriteJudgement = { ok: true } | { ok: false; message: string };
 
 /** `~` and `~/` as the home directory. Every other path, including `~user`, is returned unchanged. */
-export function expandHome(p: string): string {
-  return p === "~" || p.startsWith("~/") ? homeDir() + p.slice(1) : p;
+export function expandHome(p: string, home: string = homeDir()): string {
+  return p === "~" || p.startsWith("~/") ? home + p.slice(1) : p;
 }
 
 /**

@@ -27,13 +27,13 @@
  * it, and a count that only holds with the whole `WRITE_FENCE_ENV` set cleared
  * is a count that says nothing about the guards.
  *
- * The two hooks that survive the subagent-mode no-op are the #1655 write fence
- * and the #2200 deletion rule: the full pi-rukas extension never registers
- * either, so for a strict/headless child this companion is their only
- * registration site, and a second one would double-refuse. The counted set is
- * therefore the mode-independent guards plus those two, and the no-op
- * count is exactly those two — pinned so a guard that moved above or below the
- * no-op shows up here rather than as a silent shift.
+ * The three hooks that survive the subagent-mode no-op are the #1655 write fence,
+ * the #2200 deletion rule and the #2616 search rule: the full pi-rukas extension
+ * never registers them, so for a strict/headless child this companion is their
+ * only registration site, and a second one would double-refuse. The counted set
+ * is therefore the mode-independent guards plus those three, and the no-op count
+ * is exactly those three — pinned so a guard that moved above or below the no-op
+ * shows up here rather than as a silent shift.
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -97,8 +97,8 @@ await withEnv(PIN_CHILD, async () => {
   childGuards(fake as unknown as ExtensionAPI);
   const n = fake.handlers.tool_call?.length ?? 0;
   check(
-    n === 14,
-    `registers exactly 14 tool_call hooks (the mode-independent guards incl. #1105 review-accept, #1113 developer-push, #1666 vipune-write, the Claude auth guard, #2381 broadcast-kill, #1788 public-hygiene, #2140 reviewer-bash-timeout, the #2638 forge-config read guard, the #2797 headless-driver guard and the #2880 shared-git-config write guard, plus the #1655 write fence and the #2200 deletion rule; oo-rewrite excluded; got ${n})`,
+    n === 15,
+    `registers exactly 15 tool_call hooks (the mode-independent guards incl. #1105 review-accept, #1113 developer-push, #1666 vipune-write, the Claude auth guard, #2381 broadcast-kill, #1788 public-hygiene, #2140 reviewer-bash-timeout, the #2638 forge-config read guard, the #2797 headless-driver guard and the #2880 shared-git-config write guard, plus the #1655 write fence, #2200 deletion rule and #2616 search rule; oo-rewrite excluded; got ${n})`,
   );
   // A child with no broker socket gets no tool at all — the tool's registration
   // and its activation share one predicate, so the always-refuses state is not
@@ -222,8 +222,9 @@ await withEnv(PIN_CHILD, async () => {
 });
 
 // ============================================================
-// 4. NO-OP: PI_ENSEMBLE_SUBAGENT_MODE=1 → zero guard hooks registered. The
-//    tool is NOT part of the no-op: one owner per process (#2382) — the
+// 4. NO-OP: PI_ENSEMBLE_SUBAGENT_MODE=1 → only the always-on fence,
+//    deletion and search hooks survive. The tool is NOT part of the no-op:
+//    one owner per process (#2382) — the
 //    companion registers `forge_read` in every mode and the forwarded extension
 //    registers none, so a strict child loads both entry points and still counts
 //    exactly one.
@@ -235,8 +236,8 @@ await withEnv(
     childGuards(fake as unknown as ExtensionAPI);
     const n = fake.handlers.tool_call?.length ?? 0;
     check(
-      n === 1,
-      `no-op under PI_ENSEMBLE_SUBAGENT_MODE=1: only the #2200 deletion rule survives (the guards no-op, the fence has no root here; got ${n})`,
+      n === 2,
+      `no-op under PI_ENSEMBLE_SUBAGENT_MODE=1: the #2200 deletion rule and the #2616 search rule survive (the other guards no-op, the fence has no root here; got ${n})`,
     );
     check(
       fake.registeredTools.length === 1 && fake.registeredTools[0] === "forge_read",
@@ -260,15 +261,15 @@ await withEnv(PIN_FORGE_CHILD, async () => {
   const fake = makeFakePi();
   childGuards(fake as unknown as ExtensionAPI);
   const n = fake.handlers.tool_call?.length ?? 0;
-  // Thirteen, not section 1's fourteen: this env names `developer`, so the #2200
+  // Fourteen, not section 1's fifteen: this env names `developer`, so the #2200
   // deletion rule's `ops` cwd carve-out is off and the #1655 fence self-gates off
   // (no `PI_ENSEMBLE_WRITE_ROOT`), leaving the mode-independent guards plus the
-  // deletion rule. The control below is the load-bearing half: the same env with
+  // deletion and search rules. The control below is the load-bearing half: the same env with
   // a write root MUST add a hook, so this number cannot be reached by the fence
   // or the deletion rule quietly failing to register.
   check(
-    n === 13,
-    `a stripped child with a broker socket registers the guards plus the #2200 deletion rule (got ${n})`,
+    n === 14,
+    `a stripped child with a broker socket registers the guards plus the #2200 deletion and #2616 search rules (got ${n})`,
   );
   await withEnv({ ...PIN_FORGE_CHILD, PI_ENSEMBLE_WRITE_ROOT: "/tmp" }, async () => {
     const fenced = makeFakePi();

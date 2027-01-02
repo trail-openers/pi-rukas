@@ -51,6 +51,7 @@ import {
   recordGuardRefusal,
   wrapGuardRefusals,
 } from "./refusal-loop-guard.ts";
+import { registerSearchGuard } from "./search-guard.ts";
 import { registerModeIndependentGuards } from "./subagent-guard-guards.ts";
 import { trace } from "./trace.ts";
 import { registerDeletionGuard } from "./write-fence-deletion.ts";
@@ -112,6 +113,9 @@ export default function registerChildGuards(originalPi: ExtensionAPI): void {
   // different allowances — the fence lets a build write anywhere under the OS temp
   // dirs, the deletion rule lets a child delete only inside its own roots.
   registerDeletionGuard(failClosedPi(pi));
+  // The search rule is also unconditional: recursive reads of the home, root and
+  // state trees are refused in every child mode, with no operator switch.
+  registerSearchGuard(failClosedPi(pi));
   // #1655 — the write fence is registered BEFORE the subagent-mode no-op. The
   // full pi-rukas extension never carries it, so under PI_ENSEMBLE_SUBAGENT_MODE=1
   // this companion is the only place it can run. It self-gates on
