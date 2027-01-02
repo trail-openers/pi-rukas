@@ -7,7 +7,7 @@ import {
 	hostHandback,
 } from "../src/lean-report.ts";
 import type { HandlerCtx } from "../src/lean/engine.ts";
-import { handbackBody } from "../src/lean/handback.ts";
+import { handbackBody, handbackOutcome } from "../src/lean/handback.ts";
 import { setLeanCommentPoster, setLeanLabelPoster } from "../src/lean/io.ts";
 import { type Outcome, type Step, createRun } from "../src/lean/state.ts";
 import { withEnv } from "./lib/env-scope.ts";
@@ -49,6 +49,28 @@ function context(repoRoot: string, steps: Step[] = []): HandlerCtx {
 		"### Inspect further",
 	])
 		assert(body.includes(heading), `handback heading: ${heading}`);
+	assert(
+		body.split("\n", 1)[0] === "work-lean: issue #7 is handed back — this is still needed:",
+		"the handback body keeps its established first line",
+	);
+}
+
+// An unrecognised label-leg result is never evidence that the label was applied.
+{
+	const outcome = await handbackOutcome(
+		context("."),
+		async () => {},
+		undefined,
+		undefined,
+		async () => undefined,
+	);
+	assert(
+		outcome.posted === true &&
+			outcome.labelAttempted === true &&
+			outcome.labelApplied === false &&
+			typeof outcome.labelReason === "string",
+		"an undefined label result fails closed with a reason",
+	);
 }
 
 // The production forge handback posts first, then creates/adds/verifies the issue label.

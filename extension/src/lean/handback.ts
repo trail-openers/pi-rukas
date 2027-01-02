@@ -132,9 +132,9 @@ export function handbackBody(
   // The rows are already bounded individually; this fence must not clip the list as a whole.
   const findingText = opts.findingRows?.join("\n") ?? "";
   return [
-    "## ⏸ Cap hit — needs human attention",
-    "",
     `work-lean: issue #${issue} is handed back — this is still needed:`,
+    "",
+    "## ⏸ Cap hit — needs human attention",
     "",
     "### What was attempted",
     "",
@@ -255,10 +255,17 @@ export async function handbackOutcome(
     if (label !== undefined) {
       try {
         const labelResult = await label(ctx.repoRoot, ctx.issue);
-        labelFields =
-          labelResult === "issue-closed"
-            ? { attention: "issue-closed" }
-            : { labelAttempted: true, labelApplied: true };
+        if (labelResult === "issue-closed") {
+          labelFields = { attention: "issue-closed" };
+        } else if (labelResult === "applied") {
+          labelFields = { labelAttempted: true, labelApplied: true };
+        } else {
+          labelFields = {
+            labelAttempted: true,
+            labelApplied: false,
+            labelReason: redactClip("label leg returned no verified result", LABEL_REASON_CLIP),
+          };
+        }
       } catch (err) {
         labelFields = {
           labelAttempted: true,
