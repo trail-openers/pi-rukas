@@ -15,7 +15,7 @@ import {
 } from "./plan-filing.ts";
 import { labelGate } from "./plan-labels.ts";
 import { isStubTitle, stubTitleFailure } from "./plan-types.ts";
-import { validateFinalSpec } from "./plan-validate.ts";
+import { type PlanTextHygiene, validateFinalSpec } from "./plan-validate.ts";
 
 export interface Phase5Args {
   capReason: string | undefined;
@@ -36,6 +36,7 @@ export interface Phase5Args {
    * its first moment. Empty/absent → the pre-#1377 code path exactly.
    */
   labels?: string[];
+  hygiene?: PlanTextHygiene;
   timed: <T>(phase: string, fn: () => Promise<T>) => Promise<T>;
 }
 
@@ -63,6 +64,7 @@ export interface Phase5Result {
 export async function phase5FilingFailure(args: Phase5Args): Promise<Phase5Result> {
   if (isStubTitle(args.title))
     return { filingFailure: stubTitleFailure(args.descriptor ?? args.title).failure };
+  const hygiene = args.hygiene ? { ...args.hygiene, labels: args.labels } : undefined;
   let issueUrl: string | undefined;
   let issueNumber: number | undefined;
   let filingFailure: FilingFailure | undefined;
@@ -87,11 +89,20 @@ export async function phase5FilingFailure(args: Phase5Args): Promise<Phase5Resul
   } else {
     // #1043: the final-spec checks run on every path that would file, a dry run
     // included, so a dry run's fileability already reflects them.
-    const check = validateFinalSpec(args.title, args.finalBody, args.context, args.originalSha256);
+    const check = validateFinalSpec(
+      args.title,
+      args.finalBody,
+      args.context,
+      args.originalSha256,
+      hygiene,
+    );
     if (!check.ok) {
+      const homePath = check.reason === "home-path-in-public-text";
       filingFailure = {
-        reason: "draft-invalid",
-        detail: `the final spec failed deterministic checks, so it was not filed: ${check.problems.join("; ")}`,
+        reason: homePath ? "home-path-in-public-text" : "draft-invalid",
+        detail: homePath
+          ? check.problems.join("; ")
+          : `the final spec failed deterministic checks, so it was not filed: ${check.problems.join("; ")}`,
       };
     } else if (!args.dryRun) {
       // #1043: ONE "filing" timed phase, sequenced inside it — the label

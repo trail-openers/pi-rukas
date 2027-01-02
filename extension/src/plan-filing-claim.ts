@@ -7,8 +7,9 @@
  * A verbatim filing is authorised by the DIGEST the operator was shown in the
  * dry run (`reviewedDigestOf`), not by the cache entry alone: a caller passes
  * the digest back, and the claim takes the entry only when the title + body on
- * disk hash to it. An entry altered after the dry run therefore cannot be filed
- * by an identical-input confirm that carries the original digest.
+ * disk hash to it after any filing-text preparation. An entry altered after the
+ * dry run therefore cannot be filed by an identical-input confirm that carries
+ * the original digest.
  *
  * Protocol: claim = atomic rename of the entry file (of N concurrent identical
  * confirms exactly one wins); commit = filed-marker, then drop the claim;
@@ -95,6 +96,11 @@ export interface DigestInputs {
  */
 export type DigestExtra = Omit<DigestInputs, "title" | "spec">;
 
+/** Prepare the exact title/body a filing would send before its digest is checked; undefined refuses the entry. */
+export type FilingTextPreparation = (
+  reviewed: ReviewedDryRun,
+) => { title: string; spec: string } | undefined;
+
 /**
  * The digest tuple: version tag, title, body, sorted deduped labels, rendered
  * provenance lines. The provenance term is the RENDERED lines, not the caller's
@@ -166,14 +172,17 @@ function fileableEntry(
   inputs: CacheInputs,
   digest: string | undefined,
   now: number,
+  prepare?: FilingTextPreparation,
 ): entry is InvestigationCacheEntry {
   if (!entry || !entry.reviewed.fileable || entry.key !== investigationCacheKey(inputs)) {
     return false;
   }
   if (!withinPlanCacheTtl(now - entry.createdAt)) return false;
+  const filing = prepare ? prepare(entry.reviewed) : entry.reviewed;
+  if (!filing) return false;
   return (
     digest === undefined ||
-    reviewedDigestOf(entry.reviewed.title, entry.reviewed.spec, {
+    reviewedDigestOf(filing.title, filing.spec, {
       labels: entry.reviewed.labels,
       provenance: entry.reviewed.provenance,
       // #1854: the target the ENTRY recorded — the repository its author saw —
@@ -224,8 +233,8 @@ async function restoreClaim(claim: string, file: string): Promise<void> {
 
 /**
  * Claim the reviewed spec of a FILEABLE dry run whose inputs and HEAD match,
- * inside the expiry. With `digest`, the entry's title + body must hash to it
- * (`reviewedDigestOf`). The digest is checked BEFORE the rename: a call that
+ * inside the expiry. With `digest`, the prepared filing title + body must hash
+ * to it (`reviewedDigestOf`). The digest is checked BEFORE the rename: a call that
  * would not file never takes the entry, so it cannot make a concurrent correct
  * confirm see "filing-in-progress". After the rename the CLAIMED bytes are
  * checked again (the entry may have been replaced in between); a mismatch puts
@@ -236,11 +245,12 @@ async function restoreClaim(claim: string, file: string): Promise<void> {
 export async function claimFileableDryRun(
   cacheDir: string,
   inputs: CacheInputs,
-  opts: { now?: number; digest?: string } = {},
+  opts: { now?: number; digest?: string; prepare?: FilingTextPreparation } = {},
 ): Promise<ClaimedDryRun | undefined> {
   const now = opts.now ?? Date.now();
   const file = entryFile(cacheDir, inputs);
-  if (!fileableEntry(await readEntryAt(file), inputs, opts.digest, now)) return undefined;
+  if (!fileableEntry(await readEntryAt(file), inputs, opts.digest, now, opts.prepare))
+    return undefined;
   const claim = `${file}.${process.pid}.${Math.random().toString(36).slice(2)}.claim`;
   try {
     await fs.rename(file, claim);
@@ -256,7 +266,7 @@ export async function claimFileableDryRun(
     );
   });
   const entry = await readEntryAt(claim);
-  if (!fileableEntry(entry, inputs, opts.digest, now)) {
+  if (!fileableEntry(entry, inputs, opts.digest, now, opts.prepare)) {
     await restoreClaim(claim, file);
     return undefined;
   }

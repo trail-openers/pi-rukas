@@ -51,13 +51,12 @@ import { Type } from "@sinclair/typebox";
 import { noticeSubject } from "./async-jobs-report.ts";
 import { startJob } from "./async-jobs.ts";
 import { runPlanPipeline } from "./plan-driver.ts";
+import { validatePlanFilingInput } from "./plan-input-validation.ts";
 import {
   FORBIDDEN_LINE_CHARS,
   MAX_LABELS,
   MAX_MARKER_PAIRS,
   MAX_PROVENANCE_LINE,
-  normalizeLabels,
-  validateProvenance,
 } from "./plan-provenance.ts";
 import { DRY_RUN_HEAD, renderPlanResult } from "./plan-report.ts";
 import { planTargetFacts, resolvePlanTarget } from "./plan-target.ts";
@@ -275,19 +274,9 @@ export function registerPlanTool(pi: ExtensionAPI) {
       // check (a label with a comma would break glab's comma-separated list, a
       // '@' or a newline in the line would name an account or open a heading in
       // visible text).
-      const labelCheck = normalizeLabels(params.labels ?? []);
-      if (!labelCheck.ok) {
-        return invalidInput("labels", labelCheck.problems);
-      }
-      const provenanceCheck =
-        params.provenance === undefined
-          ? { ok: true as const, provenance: undefined }
-          : validateProvenance(params.provenance);
-      if (!provenanceCheck.ok) {
-        return invalidInput("provenance", provenanceCheck.problems);
-      }
-      const labels = labelCheck.labels;
-      const provenance = provenanceCheck.provenance;
+      const filingInput = validatePlanFilingInput(params);
+      if (!filingInput.ok) return invalidInput(filingInput.field, filingInput.problems);
+      const { labels, provenance } = filingInput;
       const sessionRepoRoot = await resolveRepoRoot(ctx.cwd);
       // #1854: the target is resolved before the job launches, so a target the driver
       // cannot use is a refusal that files nothing anywhere.

@@ -37,6 +37,7 @@ import {
   writeKeptClaim,
 } from "./plan-kept-spec.ts";
 import { labelGate } from "./plan-labels.ts";
+import { resolvePlanGitCommonDir } from "./plan-target.ts";
 import {
   type PlanDriverInput,
   type PlanPhaseTiming,
@@ -44,6 +45,8 @@ import {
   classifyPlanType,
   planTitle,
 } from "./plan-types.ts";
+import { homePathPublicTextFailure, preparePlanText } from "./plan-validate.ts";
+import { scrubPlanPublicText } from "./public-hygiene-normalise.ts";
 import { trace } from "./trace.ts";
 
 /**
@@ -76,23 +79,53 @@ export async function fileKeptSpec(
   repoRoot: string,
   finishTimings: () => PlanPhaseTiming[],
   currentTarget?: string,
+  repoRoots?: readonly string[],
 ): Promise<PlanResult | undefined> {
-  const title = planTitle(
+  const rawTitle = planTitle(
     input.descriptor,
     classifyPlanType(input.descriptor, input.type),
     input.title,
   );
-  const file = await findKeptSpec(repoRoot, title);
+  const hygiene = {
+    repoRoot,
+    repoRoots,
+    gitCommonDir: await resolvePlanGitCommonDir(repoRoot),
+    labels: input.labels,
+    provenance: input.provenance,
+    original: input.original,
+  };
+  // New filings keep the scrubbed title. Fall back to the raw title for rows
+  // written before the scrub, while keeping each lookup an exact-title match.
+  const scrubbedTitle = scrubPlanPublicText(rawTitle, hygiene).text;
+  let lookupTitle = scrubbedTitle;
+  let file = await findKeptSpec(repoRoot, lookupTitle);
+  if (file === undefined && lookupTitle !== rawTitle) {
+    lookupTitle = rawTitle;
+    file = await findKeptSpec(repoRoot, lookupTitle);
+  }
   if (file === undefined) return undefined;
   const suffix = planRunSuffix();
-  const kept = await claimKeptSpec(file, title);
+  const kept = await claimKeptSpec(file, lookupTitle);
   if (kept === undefined) return undefined;
+  const prepared = preparePlanText(kept.title, kept.spec, hygiene);
+  if (prepared.refused) {
+    await restoreKeptSpec(file, kept);
+    return haltResult({
+      type: classifyPlanType(input.descriptor, input.type),
+      title: "plan not filed",
+      spec: "(not filed — home path in public text)",
+      priorContext: [],
+      failure: homePathPublicTextFailure(),
+      timings: finishTimings(),
+    });
+  }
+  const filing = { title: prepared.title, spec: prepared.body };
   // The claim is what makes a second confirm of these same bytes refuse: the marker
   // is written BEFORE the create, and the filed marker stays after it lands, so
   // neither an in-flight sibling nor a confirm arriving after the filing can start a
   // create of its own. A filing that could not write its marker refuses rather than
   // filing unguarded — an unguarded filing is the duplicate this is for.
-  const claim = await openKeptClaim(repoRoot, suffix, kept.title);
+  const claim = await openKeptClaim(repoRoot, suffix, filing.title, rawTitle);
   if (claim === "in-flight") {
     // Nothing was filed and nothing will be by this call, so the bytes go back
     // UNCONSUMED under the name they had: they are claimed, not read-and-deleted, and
@@ -103,18 +136,18 @@ export async function fileKeptSpec(
       input,
       finishTimings,
       currentTarget,
-      kept,
+      filing,
       "an identical confirm filed this kept spec, or is filing it now — refusing a second copy",
     );
   }
   if (claim === "no-marker") {
-    await discardKeptClaim(repoRoot, suffix, kept.title);
+    await discardKeptClaim(repoRoot, suffix, filing.title);
     await restoreKeptSpecUnderFreshName(file, kept);
     return keptRefusal(
       input,
       finishTimings,
       currentTarget,
-      kept,
+      filing,
       "this filing could not write its in-flight marker, so it refused to file a kept spec that a concurrent identical confirm could not see",
     );
   }
@@ -125,9 +158,16 @@ export async function fileKeptSpec(
     if (gate) {
       // Nothing reached the forge, so the bytes go back: this is a policy refusal,
       // not a consumed filing, and the operator fixes the label and confirms again.
-      await discardKeptClaim(repoRoot, suffix, kept.title);
+      await discardKeptClaim(repoRoot, suffix, filing.title);
       await restoreKeptSpec(file, kept);
-      return keptRefusal(input, finishTimings, currentTarget, kept, gate.detail ?? "", gate.reason);
+      return keptRefusal(
+        input,
+        finishTimings,
+        currentTarget,
+        filing,
+        gate.detail ?? "",
+        gate.reason,
+      );
     }
   }
   const {
@@ -136,8 +176,8 @@ export async function fileKeptSpec(
     failure,
   } = await fileIssue(
     repoRoot,
-    kept.title,
-    kept.spec,
+    filing.title,
+    filing.spec,
     () => Promise.resolve(forge),
     { labels, claimSuffix: suffix },
     input.descriptor,
@@ -147,7 +187,7 @@ export async function fileKeptSpec(
   // POST THE KEPT TEXT as the issue's first comment and NOT to re-file — so those
   // bytes must still exist. A claim left standing after a genuinely FAILED create
   // would make the very rerun this path exists to enable refuse itself as concurrent.
-  await discardKeptClaim(repoRoot, suffix, kept.title);
+  await discardKeptClaim(repoRoot, suffix, filing.title);
   // Where the bytes live after this call, for the report: `claimKeptSpec` renamed the
   // claimed copy away, so a restoration lands at a fresh name and the result must
   // name THAT path — the report points the operator at the only complete copy of the
@@ -158,14 +198,14 @@ export async function fileKeptSpec(
     // second one: the filed marker goes. And the full text is missing from the ticket,
     // so the kept file goes back — it is what the report names as the only complete
     // copy of it.
-    await markKeptFiled(repoRoot, suffix, kept.title);
+    await markKeptFiled(repoRoot, suffix, filing.title);
     restoredTo = await restoreKeptSpecUnderFreshName(file, kept);
-  } else if (url !== undefined) await markKeptFiled(repoRoot, suffix, kept.title);
+  } else if (url !== undefined) await markKeptFiled(repoRoot, suffix, filing.title);
   else restoredTo = await restoreKeptSpecUnderFreshName(file, kept);
   return buildPlanResult({
     type: classifyPlanType(input.descriptor, input.type),
-    title: kept.title,
-    spec: kept.spec,
+    title: filing.title,
+    spec: filing.spec,
     ...(currentTarget ? { targetRepository: currentTarget } : {}),
     gaps: [],
     priorContext: [],
@@ -187,8 +227,19 @@ export async function fileKeptSpec(
  */
 type KeptClaim = "claimed" | "in-flight" | "no-marker";
 
-async function openKeptClaim(repoRoot: string, suffix: string, title: string): Promise<KeptClaim> {
-  if (await keptClaimInFlight(repoRoot, title)) return "in-flight";
+async function openKeptClaim(
+  repoRoot: string,
+  suffix: string,
+  title: string,
+  storedTitle?: string,
+): Promise<KeptClaim> {
+  if (
+    (await keptClaimInFlight(repoRoot, title)) ||
+    (storedTitle !== undefined &&
+      storedTitle !== title &&
+      (await keptClaimInFlight(repoRoot, storedTitle)))
+  )
+    return "in-flight";
   const wrote = await writeKeptClaim(repoRoot, suffix, { title, at: new Date().toISOString() });
   if (!wrote) return "no-marker";
   return "claimed";

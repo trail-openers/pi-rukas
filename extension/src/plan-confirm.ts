@@ -38,14 +38,10 @@
  */
 import { stat as fsStat } from "node:fs/promises";
 import { basename, join } from "node:path";
+import { claimVerbatim } from "./plan-confirm-claim.ts";
 import type { MechanicalInventory } from "./plan-draft.ts";
 import { buildPlanResult, haltResult } from "./plan-driver-halt.ts";
-import {
-  type ClaimedDryRun,
-  claimFileableDryRun,
-  concurrentFilingOf,
-  reviewedDigestOf,
-} from "./plan-filing-claim.ts";
+import { type ClaimedDryRun, concurrentFilingOf, reviewedDigestOf } from "./plan-filing-claim.ts";
 import { type FilingFailure, fileIssue, getPlanForge, planForgeFor } from "./plan-filing.ts";
 import type { InvestigationResult } from "./plan-investigate.ts";
 import {
@@ -68,7 +64,11 @@ import {
   classifyPlanType,
   planTitle,
 } from "./plan-types.ts";
-import { validateFinalSpec } from "./plan-validate.ts";
+import {
+  type PlanTextHygiene,
+  hasHomePathInFiling,
+  homePathPublicTextFailure,
+} from "./plan-validate.ts";
 import { trace } from "./trace.ts";
 
 /** What a finished pipeline run hands the cache: its inputs' outputs and verdict. */
@@ -111,7 +111,7 @@ export async function settlePlanCache(
   inputs: CacheInputs | undefined,
   run: SettleRun,
 ): Promise<void> {
-  if (!git || !inputs) return;
+  if (!git || !inputs || run.filingFailure?.reason === "home-path-in-public-text") return;
   const cacheDir = git.cacheDir;
   if (run.dryRun) {
     await writeInvestigationCache(cacheDir, inputs, {
@@ -157,8 +157,30 @@ export async function confirmVerbatim(
   finishTimings: () => PlanPhaseTiming[],
   /** #1854: this call's canonical target identity (absent → the session repo). */
   targetIdentity?: string,
+  gitCommonDir?: string,
+  repoRoots?: readonly string[],
 ): Promise<{ result?: PlanResult; missReason?: string }> {
   if (input.dryRun) return {};
+  const hygiene: PlanTextHygiene = {
+    repoRoot,
+    repoRoots,
+    gitCommonDir,
+    labels: input.labels,
+    provenance: input.provenance,
+    original: input.original,
+  };
+  if (hasHomePathInFiling("", "", hygiene)) {
+    return {
+      result: haltResult({
+        type: classifyPlanType(input.descriptor, input.type),
+        title: "plan not filed",
+        spec: "(not filed — home path in public text)",
+        priorContext: [],
+        failure: homePathPublicTextFailure(),
+        timings: finishTimings(),
+      }),
+    };
+  }
   const digest = input.reviewedDigest;
   // #2940 — the kept spec is the rerun's source when NOTHING ELSE can answer it.
   // A filing that died at the create kept its drafted bytes on disk precisely so a
@@ -190,7 +212,7 @@ export async function confirmVerbatim(
       }
       if (entry) return undefined;
     }
-    return fileKeptSpec(input, repoRoot, finishTimings, targetIdentity);
+    return fileKeptSpec(input, repoRoot, finishTimings, targetIdentity, repoRoots);
   };
   if (!git || !inputs) {
     if (digest === undefined) return {};
@@ -211,6 +233,7 @@ export async function confirmVerbatim(
     // with the target the entry recorded, and what the filed report names as the
     // destination.
     targetIdentity,
+    hygiene,
   );
   if (result || digest === undefined) return { result };
   const kept = await keptWhenCacheAbsent();
@@ -335,40 +358,6 @@ export function heldForReview(
 }
 
 /**
- * Claim a matching entry AND check it, failing closed: any exception while the
- * entry is claimed or checked is a miss (traced), and a claim that did not pass
- * the final-spec checks is put back. Only the forge call (fileClaimed) may throw
- * out of the verbatim path.
- */
-async function claimVerbatim(
-  cacheDir: string,
-  inputs: CacheInputs,
-  digest: string,
-): Promise<ClaimedDryRun | undefined> {
-  let claimed: ClaimedDryRun | undefined;
-  try {
-    claimed = await claimFileableDryRun(cacheDir, inputs, { digest });
-    if (!claimed) return undefined;
-    const check = validateFinalSpec(
-      claimed.reviewed.title,
-      claimed.reviewed.spec,
-      inputs.context,
-      inputs.original,
-    );
-    if (check.ok) return claimed;
-    trace(
-      `plan-confirm: verbatim filing refused — running the full pipeline (${check.problems.join("; ")})`,
-    );
-  } catch (err) {
-    trace(
-      `plan-confirm: cached dry run unusable for verbatim filing — treated as a miss (${(err as Error).message})`,
-    );
-  }
-  await claimed?.release().catch(() => undefined);
-  return undefined;
-}
-
-/**
  * File the reviewed spec of a matching, fileable dry run. Verbatim filing needs
  * the `reviewedDigest` the dry run reported: without it, when the entry's title +
  * body does not hash to it, or when the final-spec checks now refuse, the entry
@@ -387,9 +376,20 @@ export async function fileReviewedDryRun(
    * the filed report's target section.
    */
   currentTarget?: string,
+  hygiene?: PlanTextHygiene,
 ): Promise<PlanResult | undefined> {
   if (reviewedDigest !== undefined) {
-    const claimed = await claimVerbatim(cacheDir, inputs, reviewedDigest);
+    const claimed = await claimVerbatim(cacheDir, inputs, reviewedDigest, hygiene);
+    if (claimed === "home-path-in-public-text") {
+      return haltResult({
+        type: inputs.type,
+        title: "plan not filed",
+        spec: "(not filed — home path in public text)",
+        priorContext: [],
+        failure: homePathPublicTextFailure(),
+        timings: finishTimings(),
+      });
+    }
     if (claimed) return fileClaimed(claimed, inputs, repoRoot, finishTimings, currentTarget);
   }
   // A miss runs the pipeline. An identical confirm that is already filing (or

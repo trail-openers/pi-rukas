@@ -31,15 +31,21 @@
  * draftSpec — single source, so a reworded placeholder cannot silently
  * stop matching the validator.
  */
-import { outsideFences, stripFencedBlocks } from "./lean/spec.ts";
+import { fencedBlocks, opensOriginalFence, outsideFences, stripFencedBlocks } from "./lean/spec.ts";
 import { type OperatorDirectives, parseOperatorDirectives } from "./plan-directives.ts";
 import { keptOriginalInfo } from "./plan-original.ts";
+import type { PlanProvenance } from "./plan-provenance.ts";
 import {
   FORGE_BODY_MAX,
   OPERATOR_ITEM_CEILING,
   type OperatorOmission,
 } from "./plan-render-budget.ts";
 import { EPIC_SUB_ISSUE_DEPTH_LIMIT, type PlanType } from "./plan-types.ts";
+import {
+  type PlanPublicTextOptions,
+  hasPlanHomePath,
+  scrubPlanPublicText,
+} from "./public-hygiene-normalise.ts";
 /**
  * #677: normalise text the same way the NEVER CLAIM post-filter and
  * sub-issue reconciliation do — trim, collapse internal whitespace,
@@ -188,6 +194,101 @@ export const EPIC_SUB_ISSUE_MAX = 20;
 export interface DraftValidation {
   ok: boolean;
   problems: string[];
+  /** The home-path refusal is policy, not a generic malformed draft. */
+  reason?: "home-path-in-public-text";
+}
+
+/** Filing data which must be checked alongside the title and body. */
+export interface PlanTextHygiene extends PlanPublicTextOptions {
+  labels?: readonly string[];
+  provenance?: PlanProvenance;
+  original?: { text: string };
+}
+
+export const HOME_PATH_PUBLIC_TEXT_DETAIL =
+  "home-derived path or code-index project name in public text or protected filing data";
+
+export interface PreparedPlanText {
+  title: string;
+  body: string;
+  refused: boolean;
+}
+
+function protectedHomePath(opts: PlanTextHygiene): boolean {
+  return [...(opts.labels ?? []), ...Object.values(opts.provenance?.marker ?? {})].some((value) =>
+    hasPlanHomePath(value, opts),
+  );
+}
+
+/** The visible provenance line cannot carry the scrub's angle-bracket placeholders. */
+function provenanceNeedsRefusal(opts: PlanTextHygiene): boolean {
+  const line = opts.provenance?.line;
+  return (
+    line !== undefined && (hasPlanHomePath(line, opts) || scrubPlanPublicText(line, opts).rewritten)
+  );
+}
+
+/** An original request is hash-bound; never rewrite its fenced bytes. */
+function originalNeedsRefusal(body: string, opts: PlanTextHygiene): boolean {
+  const originals = [
+    opts.original?.text,
+    ...fencedBlocks(body)
+      .filter((block) => opensOriginalFence(block.info))
+      .map((block) => block.content),
+  ].filter((text): text is string => typeof text === "string");
+  return originals.some(
+    (text) => hasPlanHomePath(text, opts) || scrubPlanPublicText(text, opts).rewritten,
+  );
+}
+
+/** True when any public or protected filing text still carries a home spelling. */
+export function hasHomePathInFiling(title: string, body: string, opts: PlanTextHygiene): boolean {
+  return (
+    hasPlanHomePath(title, opts) ||
+    hasPlanHomePath(body, opts) ||
+    protectedHomePath(opts) ||
+    provenanceNeedsRefusal(opts) ||
+    originalNeedsRefusal(body, opts)
+  );
+}
+
+/** The common, path-free refusal carried by every /plan filing path. */
+export function homePathPublicTextFailure(): {
+  reason: "home-path-in-public-text";
+  detail: string;
+} {
+  return {
+    reason: "home-path-in-public-text",
+    detail: HOME_PATH_PUBLIC_TEXT_DETAIL,
+  };
+}
+
+/**
+ * Scrub title and body together before a filing. Protected provenance values and
+ * labels are checked, never rewritten; a residual home spelling fails closed.
+ */
+export function preparePlanText(
+  title: string,
+  body: string,
+  opts: PlanTextHygiene,
+): PreparedPlanText {
+  if (protectedHomePath(opts) || provenanceNeedsRefusal(opts) || originalNeedsRefusal(body, opts)) {
+    return {
+      title: "plan not filed",
+      body: "(not filed — home path in public text)",
+      refused: true,
+    };
+  }
+  const cleanTitle = scrubPlanPublicText(title, opts);
+  const cleanBody = scrubPlanPublicText(body, opts);
+  if (hasHomePathInFiling(cleanTitle.text, cleanBody.text, opts)) {
+    return {
+      title: "plan not filed",
+      body: "(not filed — home path in public text)",
+      refused: true,
+    };
+  }
+  return { title: cleanTitle.text, body: cleanBody.text, refused: false };
 }
 
 /** Extract one `## <heading>` section's content (up to the next `## `). */
@@ -323,7 +424,15 @@ export function validateFinalSpec(
   body: string,
   context: string | undefined,
   originalSha256?: string,
+  hygiene?: PlanTextHygiene,
 ): DraftValidation {
+  if (hygiene && hasHomePathInFiling(title, body, hygiene)) {
+    return {
+      ok: false,
+      reason: "home-path-in-public-text",
+      problems: [HOME_PATH_PUBLIC_TEXT_DETAIL],
+    };
+  }
   const problems: string[] = [];
   if (title.trim().length === 0) problems.push("the title is empty");
   const neverClaim = parseOperatorDirectives(context).neverClaim ?? [];
