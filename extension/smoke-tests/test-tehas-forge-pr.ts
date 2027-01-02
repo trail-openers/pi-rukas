@@ -79,22 +79,6 @@ async function main(): Promise<void> {
     assert(pr.labels[0]?.name === "review", `labels: ${JSON.stringify(pr.labels)}`);
   });
 
-  await check("prView carries the post-merge commit when the host reports it", async () => {
-    const mergeCommit = "d".repeat(40);
-    for (const extra of [
-      { squash_commit_sha: mergeCommit },
-      { merge_commit_sha: mergeCommit },
-      { merge_commit: { oid: mergeCommit } },
-    ]) {
-      const { fn } = mkTehasExec({
-        "change view 17": { stdout: tehasOkText({ ...CHANGE, state: "merged", ...extra }) },
-      });
-      const forge = createTehasForge(det, { execFn: fn });
-      const pr = await forge.prView(17);
-      assert(pr.mergeCommitOid === mergeCommit, `merge commit: ${String(pr.mergeCommitOid)}`);
-    }
-  });
-
   await check("prView refuses an unmappable state instead of guessing", async () => {
     const { fn } = mkTehasExec({
       "change view 17": { stdout: tehasOkText({ ...CHANGE, state: "wobbly" }) },

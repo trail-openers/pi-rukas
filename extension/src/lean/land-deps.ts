@@ -95,7 +95,8 @@ export interface LandDeps {
 
 const CLOSING_LINE = /^\s*(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?|implement(?:s|ed)?)\b/i;
 const ISSUE_REFERENCE =
-  /#(\d+)\b|\bissue(?:\s+number)?\s+#?(\d+)\b|^\s*\S+\s+#?(\d+)\s*[.!]?\s*$/gi;
+  /\bissue(?:\s+number)?\s+#?(\d+)\b|#(\d+)\b|^\s*\S+\s+#?(\d+)\s*[.!]?\s*$/gi;
+const PR_REFERENCE = /\b(?:pull\s+request|pull|pr|merge\s+request|mr)\s+#?\d+\b/i;
 
 /** Close-comment markers delivered by this process; the forge remains the cross-process authority. */
 const deliveredLandCloseComments = new Set<string>();
@@ -111,8 +112,15 @@ function prAssociation(title: string, body: string): number | undefined {
   let sawClosingLine = false;
   let ambiguous = false;
   for (const line of body.split(/\r?\n/)) {
+    // Only the header is a directive surface: criteria and the appended spec
+    // are issue-authored text and may themselves contain closing keywords.
+    if (/^##\s/.test(line) || /^\s*(?:```|~~~)/.test(line)) break;
     if (!CLOSING_LINE.test(line)) continue;
     sawClosingLine = true;
+    if (PR_REFERENCE.test(line)) {
+      ambiguous = true;
+      continue;
+    }
     const matches = [...line.matchAll(ISSUE_REFERENCE)];
     if (matches.length === 0) ambiguous = true;
     for (const match of matches) {
@@ -182,6 +190,7 @@ export function landDeps(headless = false): LandDeps {
     closeIssue: async (repoRoot, issue, comment) => {
       const f = await adapter(repoRoot);
       if (f === undefined) throw new Error("no forge adapter for this clone");
+      if (f.issueClose === undefined) throw new Error("this forge does not support issue close");
       if (comment !== undefined) {
         const [marker = "", ...rest] = comment.split(/\r?\n/);
         const key = JSON.stringify([repoRoot, issue, marker]);

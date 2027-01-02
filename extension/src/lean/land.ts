@@ -35,9 +35,11 @@
  * call's return value. If the merge cannot be performed exactly and confirmed,
  * this step returns `refused` — never an approximation (no unpinned merge, no
  * method guess, no fallback). Only then does it read the issue and close an
- * open one, with a dedupe-marked comment on the forge channel when the merge
- * commit is readable. A backstop failure or omitted comment is recorded on the
- * merged outcome, never turned into a refusal.
+ * open one. The forge channel posts a dedupe-marked comment naming the PR and
+ * merge commit; the host channel deliberately closes without posting. If the
+ * merge commit is unreadable on the forge channel, the issue stays open and
+ * the backstop is retryable. A backstop failure is recorded on the merged
+ * outcome, never turned into a refusal.
  */
 import { isFullCommitSha } from "../commit-sha.ts";
 import type { IssueState } from "../forge-types.ts";
@@ -159,30 +161,28 @@ async function issueCloseOutcome(
     );
 
   let comment: string | undefined;
-  let disclosure: string | undefined;
   if (handoffChannel() !== "host") {
     let mergeCommit: string | undefined;
     try {
       mergeCommit = await deps.mergeCommitAfter(ctx.repoRoot, prNumber);
     } catch (err) {
-      disclosure = `could not read merge commit for PR #${String(prNumber)}: ${closeError(err)}`;
+      return issueCloseFailed(
+        `could not read merge commit for PR #${String(prNumber)}: ${closeError(err)}; issue left open for retry`,
+      );
     }
-    if (disclosure === undefined && (mergeCommit === undefined || !isFullCommitSha(mergeCommit)))
-      disclosure = `could not read merge commit for PR #${String(prNumber)}: forge reported ${oneLine(String(mergeCommit), 80)}`;
-    if (disclosure === undefined && mergeCommit !== undefined) {
-      const marker = `<!-- pi-rukas:land-closed issue=${String(ctx.issue)} pr=${String(prNumber)} commit=${mergeCommit} -->`;
-      comment = `${marker}\nClosed by lean: PR #${String(prNumber)} merged at merge commit ${mergeCommit}.`;
-    } else if (disclosure !== undefined) disclosure += "; closed without a close comment";
+    if (mergeCommit === undefined || !isFullCommitSha(mergeCommit))
+      return issueCloseFailed(
+        `could not read merge commit for PR #${String(prNumber)}: forge reported ${oneLine(String(mergeCommit), 80)}; issue left open for retry`,
+      );
+    const marker = `<!-- pi-rukas:land-closed issue=${String(ctx.issue)} pr=${String(prNumber)} commit=${mergeCommit} -->`;
+    comment = `${marker}\nClosed by lean: PR #${String(prNumber)} merged at merge commit ${mergeCommit}.`;
   }
   try {
     await deps.closeIssue(ctx.repoRoot, ctx.issue, comment);
   } catch (err) {
     return issueCloseFailed(`could not close issue #${String(ctx.issue)}: ${closeError(err)}`);
   }
-  return {
-    issueClose: "closed-by-landing",
-    ...(disclosure === undefined ? {} : { issueCloseReason: disclosure }),
-  };
+  return { issueClose: "closed-by-landing" };
 }
 
 /** The `land` step. Returns `merged` | `refused`; never throws. */
@@ -235,7 +235,13 @@ export async function landOutcome(ctx: HandlerCtx, deps: LandDeps): Promise<Outc
       // A previous attempt may have merged before its issue backstop failed. Retry
       // only that backstop when the merged PR still names the verified head.
       if (pr.why === NO_OPEN_PR && deps.mergedPr !== undefined) {
-        const mergedPr = await deps.mergedPr(ctx.repoRoot, prNumberFromLog(ctx.steps));
+        const mergedPrRead = await deps.mergedPr(ctx.repoRoot, prNumberFromLog(ctx.steps)).then(
+          (pr) => ({ ok: true as const, pr }),
+          (err: unknown) => ({ ok: false as const, err }),
+        );
+        if (!mergedPrRead.ok)
+          return refuse(`could not read the recorded merged PR — ${closeError(mergedPrRead.err)}`);
+        const mergedPr = mergedPrRead.pr;
         if (mergedPr !== undefined) {
           const mergedHead = mergedPr.headRefOid;
           if (mergedHead === head) return merged(mergedPr.number);

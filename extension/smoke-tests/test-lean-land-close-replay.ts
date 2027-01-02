@@ -77,10 +77,11 @@ try {
     const state = rig.forge.read();
     assert(
       outcome.kind === "merged" &&
-        state.issueState === "CLOSED" &&
+        outcome.issueClose === "close-failed" &&
+        state.issueState === "OPEN" &&
         state.comments.length === 0 &&
         outcome.issueCloseReason?.includes("merge commit") === true,
-      "an unreadable merge commit discloses the missing comment but still closes the issue",
+      "an unreadable merge commit leaves the issue open for a retry instead of closing it commentless",
     );
   }
 
@@ -96,10 +97,48 @@ try {
     const state = rig.forge.read();
     assert(
       outcome.kind === "merged" &&
-        state.issueState === "CLOSED" &&
+        outcome.issueClose === "close-failed" &&
+        state.issueState === "OPEN" &&
         state.comments.length === 0 &&
         outcome.issueCloseReason?.includes("merge commit unavailable") === true,
-      "a merge-commit read failure also closes without inventing a commit or blocking the landing",
+      "a merge-commit read failure leaves the issue open and retryable",
+    );
+  }
+
+  {
+    const rig = await landRig({ forge: "github" });
+    rig.forge.patch({
+      prBody: "<!-- work-lean v1 -->\nCloses #7\n\n## Acceptance criteria\n```pi-spec v1\nCloses #8\n```",
+    });
+    const outcome = await rig.land();
+    assert(
+      outcome.issueClose === "closed-by-landing" && rig.forge.read().issueState === "CLOSED",
+      "a closing reference inside the spec block is not another issue association",
+    );
+  }
+
+  {
+    const rig = await landRig({ forge: "github" });
+    rig.forge.patch({ prBody: "Closes pull request #7" });
+    let reads = 0;
+    let closes = 0;
+    const outcome = await rig.land({
+      deps: {
+        issueState: async () => {
+          reads++;
+          return "OPEN";
+        },
+        closeIssue: async () => {
+          closes++;
+        },
+      },
+    });
+    assert(
+      outcome.issueClose === "close-failed" &&
+        reads === 0 &&
+        closes === 0 &&
+        rig.forge.read().issueState === "OPEN",
+      "a pull-request reference is not an issue association",
     );
   }
 
@@ -126,6 +165,35 @@ try {
         state.comments.length === 1 &&
         mergeCount() === 1,
       `${forge}: replay retries only the backstop and does not duplicate its comment`,
+    );
+  }
+
+  {
+    const rig = await landRig({ forge: "github" });
+    rig.forge.patch({ merged: true });
+    let reads = 0;
+    let closes = 0;
+    const outcome = await rig.land({
+      deps: {
+        mergedPr: async () => {
+          throw new Error("merged PR read unavailable");
+        },
+        issueState: async () => {
+          reads++;
+          return "OPEN";
+        },
+        closeIssue: async () => {
+          closes++;
+        },
+      },
+    });
+    assert(
+      outcome.kind === "refused" &&
+        outcome.reason?.includes("could not read the recorded merged PR") === true &&
+        !outcome.reason.includes("forge refused the pinned merge") &&
+        reads === 0 &&
+        closes === 0,
+      "a replay read failure is disclosed as a read failure, not as a refused merge",
     );
   }
 

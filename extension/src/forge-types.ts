@@ -271,8 +271,8 @@ export interface Forge {
   issueCreate(title: string, body: string, opts?: FileIssueOpts): Promise<NormalizedIssue>;
   issueEdit(number: number, body: string): Promise<NormalizedIssue>;
   issueComment(number: number, body: string): Promise<string>;
-  /** Close an issue, optionally leaving a closing comment through the ordinary comment writer. */
-  issueClose(number: number, comment?: string): Promise<void>;
+  /** Close an issue where the backend supports it, optionally leaving a closing comment. */
+  issueClose?(number: number, comment?: string): Promise<void>;
   /** #775 — list the issue's comments (idempotency check before re-posting). */
   issueComments(number: number): Promise<NormalizedComment[]>;
   /** The bodies of the issue comments this account wrote itself. */

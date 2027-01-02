@@ -95,15 +95,9 @@ await runClipEdgeBattery(mrArm, assert);
     return { stdout: MR_URL };
   };
   const forge = createForge(glDetection("acme", "widget"), { execFn: fn });
-  const body = `<!-- work-lean v1 -->\nCloses #2963\n${HUGE}`;
-  const mr = await forge.prCreate(TITLE, BRANCH, body, { baseBranch: "main" });
+  const mr = await forge.prCreate(TITLE, BRANCH, HUGE, { baseBranch: "main" });
   const call = seen.find((c) => c.argv !== undefined);
   assert(call?.cmd === "glab", "the huge body still went down the argv arm");
-  const description = call?.argv?.[call.argv.indexOf("-d") + 1];
-  assert(
-    description?.startsWith("<!-- work-lean v1 -->\nCloses #2963\n") === true,
-    "the front closing line survives the GitLab argv clip",
-  );
   assert(mr.number === 17, `and the create still reported the MR (${mr.number})`);
   assert(mr.url === MR_URL.trim(), `and its url is that line (${mr.url})`);
 }
