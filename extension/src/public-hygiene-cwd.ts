@@ -129,6 +129,7 @@ export function segmentCwds(toolCwdValue: string, command: string, forPublish = 
   // undefined until the first `cd` of the chain. The publish scan also opts in
   // to `pushd`; push callers leave `forPublish` false to keep their directory.
   let fromCd: string | undefined;
+  const directoryStack: string[] = [];
   for (const argv of publishCommandLines(command, true)) {
     const builtin = path.basename(argv[0] ?? "");
     // Each segment begins where the shell begins it: at the tool cwd, unless
@@ -157,6 +158,13 @@ export function segmentCwds(toolCwdValue: string, command: string, forPublish = 
       if (walk.refused && isPush) {
         dir = gitDirRefusal(walk.refusedFlag ?? "--git-dir");
       }
+    } else if (forPublish && builtin === "popd" && argv.length === 1 && !isEnvPayloadLine(argv)) {
+      // `popd` restores the directory saved by the matching `pushd`.
+      const previous = directoryStack.pop();
+      if (previous !== undefined) {
+        dir = previous;
+        fromCd = dir;
+      }
     } else if (
       !isEnvPayloadLine(argv) &&
       argv.length >= 2 &&
@@ -164,8 +172,10 @@ export function segmentCwds(toolCwdValue: string, command: string, forPublish = 
     ) {
       // `cd <dir> && …` — a shell prefix that moves the rest of the chain.
       // The publish scan also follows `pushd <dir> && …` for its body reads.
-      const target = argv[1] ?? "";
-      if (target !== "" && !target.startsWith("-")) {
+      const endOptions = builtin === "pushd" && argv[1] === "--";
+      const target = endOptions ? argv[2] : argv[1];
+      if (target !== undefined && target !== "" && (endOptions || !target.startsWith("-"))) {
+        if (builtin === "pushd") directoryStack.push(dir);
         dir = path.resolve(dir, target);
         fromCd = dir;
       }

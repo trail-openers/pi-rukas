@@ -386,6 +386,28 @@ async function inspectWith(
     "AC1: pushd moves the body-file read into x",
   );
 
+  const z = path.join(dir, "z");
+  mkdirSync(z, { recursive: true });
+  mkdirSync(path.join(x, "z"), { recursive: true });
+  writeFileSync(path.join(x, "z", "b.md"), "clean decoy\n");
+  writeFileSync(path.join(z, "b.md"), `host = ${TERM}\n`);
+  for (const command of [
+    "pushd x; popd; cd z && gh pr create --body-file b.md",
+    "pushd x; popd; git -C z commit -F b.md",
+  ]) {
+    assert(
+      scanPublishSurfaces(command, dir, dir).texts.some((t) => t.text === `host = ${TERM}\n`),
+      `popd restores the start directory: ${command}`,
+    );
+  }
+  writeFileSync(path.join(x, "README.md"), `host = ${TERM}\n`);
+  assert(
+    scanPublishSurfaces("pushd -- x && gh pr create --body-file README.md", dir, dir).texts.some(
+      (t) => t.text === `host = ${TERM}\n`,
+    ),
+    "pushd -- still moves the body-file read",
+  );
+
   for (const refusedGlobal of ["--git-dir=.git", "--work-tree=."]) {
     writeFileSync(body, "from git -C\n");
     const committed = scanPublishSurfaces(
