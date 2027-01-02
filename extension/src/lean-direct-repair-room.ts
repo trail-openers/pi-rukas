@@ -160,8 +160,8 @@ export const FIX_ROUND_CUT =
  * Why a repair's fix round (#3463) cannot finish before the deadline, or `undefined`. Its gate starts
  * after one more child of `child` ms and must hold the wall time of the gate that just ran. A gate that
  * recorded no leg, or legs of no time at all, gives no wall to hold, so the round is refused only when
- * the deadline leaves nothing above the reserve kept for publish and the review, and that refusal says
- * so too (#3502).
+ * the deadline leaves nothing above the reserve kept for publish and the review after the fix-round child,
+ * and that refusal says so too (#3502).
  */
 export function fixRoundOutOfTime(
   ctx: HandlerCtx,
@@ -172,7 +172,8 @@ export function fixRoundOutOfTime(
   if (wall !== undefined && wall > 0) return gateShort(ctx, wall, child, "fix round");
   const deadlineMs = ctx.run.deadlineMs;
   if (deadlineMs === undefined) return undefined;
-  const above = deadlineMs - ctx.now() - directGateReserveMs(deadlineMs, ctx.now());
+  const start = ctx.now() + child;
+  const above = deadlineMs - start - directGateReserveMs(deadlineMs, start);
   if (above > 0) return undefined;
   return `no fix round: the cycle deadline leaves ${minutes(deadlineMs - ctx.now(), Math.floor)} min, none of it above the time kept for publish and the review`;
 }

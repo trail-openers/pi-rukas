@@ -351,28 +351,35 @@ async function reviewWith(legSeconds: Record<string, number> | undefined, o: Row
 }
 
 // (NO WALL) a fix round after a gate that recorded no leg: refused, and said, only when the deadline leaves
-// nothing above the reserve kept for publish and the review (#3502).
+// nothing above the reserve kept for publish and the review after the fix-round child (#3502).
 {
   const at = (left: number) => ({ run: { deadlineMs: 1 + left }, now: () => 1 }) as never;
   assert(
     fixRoundOutOfTime(at(10 * MIN), {}, MIN)?.startsWith(
       "no fix round: the cycle deadline leaves 10 min, none of it above",
     ) === true &&
+      fixRoundOutOfTime(at(19 * MIN), {}, 10 * MIN)?.startsWith(
+        "no fix round: the cycle deadline leaves 19 min, none of it above",
+      ) === true &&
       fixRoundOutOfTime(at(STOP_MS + MIN), {}, MIN) === undefined &&
       fixRoundOutOfTime({ run: {}, now: () => 1 } as never, {}, MIN) === undefined,
-    "(NO WALL) a fix round with no gate figure is refused only when no time is left, and says so",
+    "(NO WALL) a fix round with no gate figure is refused when its child would consume the room, and says so",
   );
 }
 
-// (ZERO WALL) a gate whose legs add to no time gives no wall either: the reserve decides, not a wall of 0
-// that any share would hold.
+// (ZERO WALL) a gate whose legs add to no time gives no wall either: the reserve after the fix-round child
+// decides, not a wall of 0 that any share would hold.
 {
   const at = (left: number) => ({ run: { deadlineMs: 1 + left }, now: () => 1 }) as never;
   assert(
     fixRoundOutOfTime(at(10 * MIN), { fast: 0 }, MIN)?.startsWith(
       "no fix round: the cycle deadline leaves 10 min, none of it above",
-    ) === true && fixRoundOutOfTime(at(STOP_MS + MIN), { fast: 0 }, MIN) === undefined,
-    "(ZERO WALL) a fix round after a gate of no time is refused only when no time is left, and says so",
+    ) === true &&
+      fixRoundOutOfTime(at(19 * MIN), { fast: 0 }, 10 * MIN)?.startsWith(
+        "no fix round: the cycle deadline leaves 19 min, none of it above",
+      ) === true &&
+      fixRoundOutOfTime(at(STOP_MS + MIN), { fast: 0 }, MIN) === undefined,
+    "(ZERO WALL) a fix round after a gate of no time is refused when its child would consume the room, and says so",
   );
 }
 
