@@ -1,5 +1,5 @@
 import { isFullCommitSha } from "../commit-sha.ts";
-import { gateClearedHead } from "../lean-direct-land.ts";
+import { gateVerifiedHead } from "../lean-direct-land.ts";
 /**
  * lean/handback-heads — the one reading of the step log that says which head a handback ships
  * and whether its exact-head gate cleared it.
@@ -40,7 +40,7 @@ export function handbackHeads(steps: Step[], onOrigin?: string): HandbackFinding
     return {
       applies: true,
       shippedHead: head,
-      shippedVerified: gateClearedHead(steps, head, true),
+      shippedVerified: gateVerifiedHead(steps, head, true),
     };
   }
   if (newest.state === "publish") {

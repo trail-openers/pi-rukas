@@ -7,6 +7,7 @@ import { BOUND_END_DISCLOSURE_ROWS } from "./lean-direct-proof-review-bound-end.
 import { proofFindingRowRecord } from "./lean-direct-proof-review-checks.ts";
 import {
   DIRECT_REVIEW_SKIP_ENV,
+  type DirectReviewSwitchedOff,
   directReviewSkipDisclosure,
 } from "./lean-direct-proof-review-switch.ts";
 import { prReadBackReady } from "./lean-pr-read-back.ts";
@@ -112,6 +113,16 @@ export function directFindingRows(steps: readonly Step[]): string[] {
   );
 }
 
+/** The recorded skip arm on a review outcome, without reading the environment again. */
+export function directReviewSkipArm(outcome: Step["outcome"]): DirectReviewSwitchedOff | undefined {
+  return (
+    outcome?.directReviewSwitchedOff ??
+    (outcome?.directCertificate?.review?.switchedOff === true
+      ? { name: DIRECT_REVIEW_SKIP_ENV, value: "1" as const }
+      : undefined)
+  );
+}
+
 /**
  * The cause a direct-only run's handback states after review decided: the verdict, and why the head
  * is a draft instead of landed. An errored review keeps the causes the log already gives, and so does a
@@ -125,11 +136,7 @@ export function directReviewCause(
   if (!(isDirectOnlyRun(steps) || isAdoptedRun(steps))) return undefined;
   const review = [...steps].reverse().find((s) => s.state === "review" && s.outcome !== undefined);
   const kind = review?.outcome?.kind;
-  const skipped =
-    review?.outcome?.directReviewSwitchedOff ??
-    (review?.outcome?.directCertificate?.review?.switchedOff === true
-      ? { name: DIRECT_REVIEW_SKIP_ENV, value: "1" as const }
-      : undefined);
+  const skipped = directReviewSkipArm(review?.outcome);
   const reason = review?.outcome?.reason ?? "";
   const withheld = review?.outcome?.directCertificate?.causes ?? [];
   const ticket = newestDecided([...steps], "direct")?.outcome?.ticketReview;

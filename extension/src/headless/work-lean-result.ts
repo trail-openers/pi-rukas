@@ -322,7 +322,7 @@ export function leanIssueResult(raw: LeanRun, code: number, repoRoot?: string): 
   const prUrl = prUrlOf(steps);
   const status = leanStatus(run, code);
   const failure = leanFailure(run);
-  const prState = prStateOf(steps, run.counters.draft);
+  const prState = prStateOf(steps, run.counters.draft, run.callerMerge);
   // The one read of the review record, feeding both the cap and the field: they cannot
   // disagree because neither of them decides the question on its own.
   const reviewComplete = reviewCompleteOf(steps);
@@ -339,9 +339,8 @@ export function leanIssueResult(raw: LeanRun, code: number, repoRoot?: string): 
   // The head this run's PR stands on, worked out ONCE here by the reader `prStateOf`
   // itself uses. `gates.handback.head` asks a different question — the head that actually
   // SHIPPED, which after a rewind is no longer this one — so it reads the handback step's
-  // own record, and `verified` is that head put back through the same gate test. One
-  // reader of the rule, two heads: the fields cannot disagree because neither of them
-  // decides the question on its own.
+  // own record, and `verified` uses the stricter reviewer-certification gate. A skipped
+  // arm can be ready on the forge without being verified; `gates.review.skipped` says why.
   const result: LeanIssueEntry = {
     issue: run.issue,
     status,

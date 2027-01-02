@@ -6,21 +6,23 @@
  * Split from `work-lean-result.ts` along the seam the fields already had: the status and
  * failure readers ask what the run DID, these ask what the run SHIPPED and who certified
  * it. They are also the readers `headless/work-lean-gates.ts` borrows rather than
- * restating — the two head fields on `gates.handback` and `prState` are one answer read
- * through these functions, which is the only reason two surfaces cannot tell two stories
- * about the same commit. `reviewCompleteOf` sits here for the same reason: it is the same
+ * restating — the head fields on `gates.handback` and `prState` share these readers,
+ * while verification remains stricter than readiness for a skipped arm. `reviewCompleteOf`
+ * sits here for the same reason: it is the same
  * head question read from the other side — not "did the gate certify what shipped" but "did
  * a LENS read what stands on the PR" — and its answer is the published head put against the
  * head the review itself says it judged, a fact this module already owns.
  *
  * The load-bearing rule is in `gateClearedPublishedHead`: a green is worth nothing unless
  * it is about the head that shipped, and a newest step with no outcome is a crash, not a
- * verdict. Wherever evidence is missing the answer is `draft`, the safe side — a host
- * told `ready` merges, a host told `draft` goes and looks.
+ * verdict. An explicitly opted-in skipped arm can cover a ready PR without being verified;
+ * `gateClearedPublishedHead` never makes that claim. Wherever evidence is missing the
+ * answer is `draft`, the safe side — a host told `ready` merges, a host told `draft` goes
+ * and looks.
  */
 
 import { isFullCommitSha } from "../commit-sha.ts";
-import { gateClearedHead } from "../lean-direct-land.ts";
+import { gateClearedHead, gateVerifiedHead } from "../lean-direct-land.ts";
 import { prReadBackReady } from "../lean-pr-read-back.ts";
 import type { OutcomeKind } from "../lean/machine.ts";
 import { validPrUrl } from "../lean/state-outcome.ts";
@@ -78,22 +80,32 @@ function lastAttempt(steps: Step[], state: Step["state"]): number {
 }
 
 /**
- * Did this run's own gate clear the head the PR stands on? The direct gate's green about that head, with
- * CI not red: the one certification rule (`lean-certified-head.ts`) answers for the head. An adopted run has
- * no `direct` step for that rule to read, so the review's clean certificate answers for its head: it holds
- * the gate the review itself ran there.
+ * Did this run's reviewer certify the head the PR stands on? For a completed review, the direct gate's
+ * green about that head, with CI not red, answers through `lean-certified-head.ts`. An adopted run has
+ * no `direct` step for that rule to read, so the review's clean certificate answers for its head. A
+ * skipped arm is never certified here; `gateCoveragePublishedHead` handles its readiness coverage.
  */
 export function gateClearedPublishedHead(steps: Step[], head: string | undefined): boolean {
-  return gateClearedHead(steps, head);
+  return gateVerifiedHead(steps, head);
+}
+
+/** Certificate coverage for PR readiness, including the explicitly opted-in skipped arm. */
+export function gateCoveragePublishedHead(
+  steps: Step[],
+  head: string | undefined,
+  callerMerge?: "allowed" | "never",
+): boolean {
+  return gateClearedHead(steps, head, false, callerMerge);
 }
 
 /**
  * Was the PR ready, a draft, or was there no PR at all? The typed answer to the
  * question exit 10 cannot ask.
  *
- * - `ready` — the forge was read to say the PR is not a draft, and the run's own gate
- *   certified the very head publish says it shipped, with no newest `ci` that is not
- *   green; a run with no `ci` step is unjudged, not refused;
+ * - `ready` — the forge was read to say the PR is not a draft, and the review certificate
+ *   covers the very head publish says it shipped (including the explicit skipped arm's
+ *   recorded opt-in and current decision), with no newest `ci` that is not green; a run
+ *   with no `ci` step is unjudged, not refused;
  * - `draft` — the forge said it is one, or anything about the claim is missing;
  * - `none` — no publish step left a PR URL.
  *
@@ -115,7 +127,11 @@ export function gateClearedPublishedHead(steps: Step[], head: string | undefined
  * person one look at the PR. The asymmetry decides it, and it decides every
  * missing half of the `ready` evidence the same way.
  */
-export function prStateOf(steps: Step[], draftCounter: boolean): IssueResult["prState"] {
+export function prStateOf(
+  steps: Step[],
+  draftCounter: boolean,
+  callerMerge?: "allowed" | "never",
+): IssueResult["prState"] {
   const publish = newestDecided(steps, "publish");
   if (publish === undefined || prUrlOf(steps) === undefined) return "none";
   // `ready` is the only claim needing every half of its evidence: the forge said
@@ -127,7 +143,9 @@ export function prStateOf(steps: Step[], draftCounter: boolean): IssueResult["pr
   const land = newestAttempt(steps, "land");
   if (land !== undefined && land.outcome?.kind !== "merged" && land.outcome?.personMerges !== true)
     return "draft";
-  return gateClearedPublishedHead(steps, publishedHeadOf(publish)) ? "ready" : "draft";
+  return gateCoveragePublishedHead(steps, publishedHeadOf(publish), callerMerge)
+    ? "ready"
+    : "draft";
 }
 
 /** The review outcome kind that says the step RETURNED: the proof review's only verdict. */

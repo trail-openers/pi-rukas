@@ -22,14 +22,13 @@
  *     projection reads is a `Step[]` a finished run never passed through the loader
  *     with. So heads go through `isFullCommitSha` and severities through the
  *     published list again, exactly as `prUrlOf` revalidates a URL.
- *   - **the heads cannot disagree with `prState`.** `handback.head` is the head the step
- *     says it shipped, and `handback.verified` is that head put back through the gate
- *     `prStateOf` asks — `gateClearedPublishedHead` — rather than the step's own
- *     `shippedVerified` printed on its word. So one run cannot tell the host `ready` in
- *     one field and certify an uncertified head in another: a claim the run's newest
- *     `verify` does not back is published `false`, and only a claim the record never
- *     made is `null`. A reader that wants the verdict reads `prState`; a reader that
- *     wants the evidence reads these.
+ *   - **verification is stricter than PR readiness.** `handback.head` is the head the step
+ *     says it shipped, and `handback.verified` is that head put back through
+ *     `gateClearedPublishedHead`, not the step's own `shippedVerified` word. `prState`
+ *     uses `gateCoveragePublishedHead`, which can also recognize an explicitly opted-in
+ *     skipped arm; `gates.review.skipped` distinguishes that arm. A skipped head can thus
+ *     be ready on the forge without being verified. A positive verification claim the
+ *     record does not back is published `false`, and only an unmade claim is `null`.
  *
  * The object is additive: the projection builds it separately and the caller attaches it
  * whole, so the document either carries the key or does not.
@@ -232,10 +231,10 @@ function reviewGates(steps: Step[]): GatesResult["review"] {
  * What the handback shipped.
  *
  * `head` is the caller's own `prState` input, and `verified` is the step's claim about
- * that head tested against the same gate `prStateOf` stands on, so the two fields answer
- * the same question with the same evidence and cannot drift. `reason` is the step's own
- * line for why the run ended where it did; `handoff.body` is the full report, of which
- * this reason is the headline.
+ * that head tested against the strict verification gate, so a skipped arm is never
+ * called verified merely because its PR is ready. `reason` is the step's own line for
+ * why the run ended where it did; `handoff.body` is the full report, of which this
+ * reason is the headline.
  */
 function handbackGates(steps: Step[], redact: (s: string) => string): GatesResult["handback"] {
   const oc: Outcome | undefined = newestDecided(steps, "handback")?.outcome;
@@ -248,9 +247,9 @@ function handbackGates(steps: Step[], redact: (s: string) => string): GatesResul
     // in the record binds a `true` to a green about the head it names — a log whose every
     // gate went red would otherwise publish `verified: true` beside `prState: "draft"`,
     // two fields telling two stories about one commit and the mergeable one the field a
-    // host reads. So the positive claim goes back through the gate `prStateOf` asks; the
-    // cautious arms pass through, because a `false` needs no corroborating and a claim the
-    // record never made is the projection's null, not the gate's answer.
+    // host reads. So the positive claim goes back through the strict verification gate;
+    // the cautious arms pass through, because a `false` needs no corroborating and a claim
+    // the record never made is the projection's null, not the gate's answer.
     const claimed = typeof oc?.shippedVerified === "boolean" ? oc.shippedVerified : null;
     return {
       reason: textOf(oc?.reason, redact),

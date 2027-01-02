@@ -14,7 +14,7 @@ import {
   isDirectHead,
 } from "./lean-direct-fields.ts";
 import { leanDirectLandEnabled } from "./lean-direct-land-switch.ts";
-import { landableReviewHead } from "./lean-direct-land.ts";
+import { landableReviewHead, reviewSkipped } from "./lean-direct-land.ts";
 /**
  * lean-direct-certificate-read — gathers the facts of the shadow certificate (`lean-direct-certificate.ts`,
  * #2676) around the `review` step of a run the proof review covers — a delivered direct head, or an
@@ -171,6 +171,8 @@ export async function certifiedReview(ctx: HandlerCtx, deps: ReviewDeps): Promis
       : {}),
   };
   // A clean certificate, or the explicitly opted-in skipped arm, puts the PR up for merge here.
+  // A later merge revocation lowers the run's grant even when the historical opt-in remains.
+  if (reviewSkipped(out) && ctx.run.callerMerge !== "allowed") return out;
   if (!leanDirectLandEnabled() || landableReviewHead(out) === undefined) return out;
   const prReadBack = await markReady(ctx, deps, facts);
   return prReadBack === undefined ? out : { ...out, prReadBack };

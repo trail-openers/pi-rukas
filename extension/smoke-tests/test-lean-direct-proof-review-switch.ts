@@ -42,7 +42,9 @@ interface CaseOpts {
   land?: boolean;
   skipLanding?: boolean;
   operatorDecision?: boolean;
+  callerMerge?: "allowed" | "never";
   recordedArm?: boolean;
+  recordedLanding?: boolean;
   readyPr?: ReviewDeps["readyPr"];
   reviewNote?: NonNullable<ReviewDeps["reviewNote"]>;
   omitReviewNote?: boolean;
@@ -66,7 +68,8 @@ const runCase = (value: string | undefined, opts: CaseOpts = {}) =>
         const directOutcome = ctx.steps.find((step) => step.state === "direct")?.outcome;
         if (directOutcome !== undefined) Reflect.deleteProperty(directOutcome, "ticketReview");
       }
-      if (opts.operatorDecision === true) ctx.run.callerMerge = "allowed";
+      if (opts.operatorDecision === true || opts.callerMerge !== undefined)
+        ctx.run.callerMerge = opts.callerMerge ?? "allowed";
       const published = ctx.steps.find((step) => step.state === "publish")?.outcome;
       if (published !== undefined) published.prUrl = "https://github.com/o/r/pull/42";
       if (opts.recordedArm === true)
@@ -76,6 +79,15 @@ const runCase = (value: string | undefined, opts: CaseOpts = {}) =>
           startedAt: 3,
           progress: {
             directReviewSwitchedOff: { name: DIRECT_REVIEW_SKIP_ENV, value: "1" },
+            ...(opts.recordedLanding === true
+              ? {
+                  directReviewSkipLanding: {
+                    name: DIRECT_REVIEW_SKIP_LAND_ENV,
+                    value: "1" as const,
+                    operatorDecision: "allowed" as const,
+                  },
+                }
+              : {}),
           },
         });
     },
@@ -113,9 +125,16 @@ const stepsFor = (r: Row): Step[] => {
   ];
 };
 
-const resultFor = (r: Row, steps: Step[]) => {
+const resultFor = (r: Row, steps: Step[], callerMerge?: "allowed" | "never") => {
   const run: LeanRun = {
-    ...createRun({ issue: 7, version: "test", models: {}, baseSha: r.baseSha, branch: BRANCH }),
+    ...createRun({
+      issue: 7,
+      version: "test",
+      models: {},
+      baseSha: r.baseSha,
+      branch: BRANCH,
+      ...(callerMerge === undefined ? {} : { callerMerge }),
+    }),
     state: "handed-back",
     steps: [
       ...steps,
@@ -308,10 +327,24 @@ try {
         };
       return step;
     });
-    const readyResult = resultFor(opted, readySteps);
+    const readyResult = resultFor(opted, readySteps, "allowed");
     assert(readyResult.prState === "ready" && readyResult.cap === "awaiting-human-merge" &&
       readyResult.reviewComplete === false && readyResult.gates?.review?.skipped === true,
     "the opted-in projection awaits a human without calling the skipped review complete or incomplete");
+    assert(readyResult.gates?.handback.verified === false,
+      "a skipped review is never projected as a verified head");
+    await withEnv({ PI_ENSEMBLE_LEAN_DIRECT_LAND: undefined }, async () => {
+      const off = resultFor(opted, readySteps, "allowed");
+      assert(off.prState === "ready" && off.cap === "awaiting-human-merge" &&
+        off.gates?.handback.verified === false,
+      "the recorded projection does not re-read the landing switch");
+    });
+    const revokedResult = resultFor(opted, readySteps, "never");
+    assert(revokedResult.prState === "draft" && revokedResult.cap === undefined,
+      "a revoked operator decision cannot project a skipped head as ready");
+    const undecidedResult = resultFor(opted, readySteps);
+    assert(undecidedResult.prState === "draft" && undecidedResult.cap === undefined,
+      "a skipped head needs a recorded operator decision before it can project ready");
     const ci: Step = { key: "7:ci:0", state: "ci", startedAt: 4, outcome: { kind: "green" } };
     assert(directLandEarned([...optedSteps, ci]), "the opted-in head lands after green CI");
     const run = createRun({ issue: 7, version: "test", models: {}, baseSha: opted.baseSha, branch: BRANCH });
@@ -362,6 +395,25 @@ try {
   assert(revoked.callerMerge === "never" &&
     assertRunFile(revoked, "revoked-operator-decision").steps[2]?.outcome?.directReviewSkipLanding?.operatorDecision === "allowed",
   "a later merge revocation keeps the historical landing decision readable");
+  assert.throws(
+    () => assertRunFile({ ...revoked, state: "landed", result: { code: 0, reason: "merged" } }, "revoked-landed"),
+    /callerMerge allowed/,
+    "a landed skipped arm cannot claim a merge after the grant was revoked",
+  );
+
+  let revokedReady = 0;
+  const revokedReview = await runCase("1", {
+    land: true,
+    recordedArm: true,
+    recordedLanding: true,
+    callerMerge: "never",
+    readyPr: async () => {
+      revokedReady++;
+      return undefined;
+    },
+  });
+  assert(revokedReady === 0 && revokedReview.children === 0,
+    "a resumed revocation cannot mark a recorded skipped arm ready");
 
   let incompleteReady = 0;
   const incomplete = await runCase("1", {

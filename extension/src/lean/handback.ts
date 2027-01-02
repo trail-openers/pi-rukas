@@ -11,8 +11,12 @@ import { execp } from "../exec.ts";
  * verdict.
  */
 import { readyFromLog, readyLines } from "../lean-direct-attempts-ready.ts";
-import { gateClearedHead } from "../lean-direct-land.ts";
-import { directFindingRows, directReviewCause } from "../lean-direct-review-switch.ts";
+import { gateVerifiedHead } from "../lean-direct-land.ts";
+import {
+  directFindingRows,
+  directReviewCause,
+  directReviewSkipArm,
+} from "../lean-direct-review-switch.ts";
 import {
   directFellCause,
   directFellReason,
@@ -96,6 +100,8 @@ export function neededFromLog(
     .join("; ");
   const ready = readyFromLog(steps);
   const ciRed = newestReason(steps, "ci", "red");
+  const ciGreen = newestReason(steps, "ci", "green");
+  const terminal = terminalCause(steps);
   const landCause = landHeldCause(steps, newestDecidedWorkStep(steps));
   const reviewCause = directReviewCause(steps, onOrigin, opts);
   // A land refusal and the review's draft explanation answer different questions. Keep both when
@@ -121,12 +127,33 @@ export function neededFromLog(
     (fell === "" ? undefined : fell) ??
     refusedByReady(steps) ??
     ciRed ??
-    newestReason(steps, "ci", "green") ??
-    terminalCause(steps) ??
+    ciGreen ??
+    terminal ??
     "the run ended without recording why";
+  // A skipped review must not displace a later CI or infrastructure answer. Keep those causes
+  // beside the arm disclosure instead of letting the review's early return hide them.
+  const extraCauses: string[] = [];
+  const review = [...steps].reverse().find((s) => s.state === "review" && s.outcome !== undefined);
+  if (directReviewSkipArm(review?.outcome) !== undefined) {
+    const later = steps.slice(review === undefined ? 0 : steps.lastIndexOf(review) + 1);
+    const reviewError =
+      review?.outcome?.kind === "error"
+        ? (review.outcome.message ?? review.outcome.reason)
+        : undefined;
+    for (const cause of [
+      newestReason(later, "ci", "red"),
+      newestReason(later, "ci", "green"),
+      terminalCause(later),
+      reviewError,
+      reviewCause,
+    ]) {
+      if (cause !== undefined && !reason.includes(cause) && !extraCauses.includes(cause))
+        extraCauses.push(cause);
+    }
+  }
   // What the run's folds took back as protected (#3269) is APPENDED to whichever reason spoke —
   // never a reason of its own, so a red CI or a ready refusal after a delivered run keeps its words.
-  return [reason, ...directTakenBackLines(steps)].join("\n");
+  return [[reason, ...extraCauses].join("; "), ...directTakenBackLines(steps)].join("\n");
 }
 
 /** The comment body: what is needed, and where the work is. */
@@ -200,7 +227,7 @@ function headFacts(steps: Step[], originHead: string | undefined, why: string | 
   return {
     render: true,
     shippedHead: originHead,
-    shippedVerified: gateClearedHead(steps, originHead, true),
+    shippedVerified: gateVerifiedHead(steps, originHead, true),
     ...(why === undefined ? {} : { unshippedReason: why }),
   };
 }

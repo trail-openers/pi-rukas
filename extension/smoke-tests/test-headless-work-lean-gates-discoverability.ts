@@ -13,6 +13,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { HEADLESS_FEATURES, buildCapabilities } from "../src/headless/capabilities.ts";
 import { HEADLESS_INPUTS } from "../src/headless/inputs.ts";
+import { DIRECT_REVIEW_SKIP_ENV } from "../src/lean-direct-proof-review-switch.ts";
 import { GATE_SEVERITIES } from "../src/lean/gate-severities.ts";
 import type { Step } from "../src/lean/state.ts";
 import { leanGates } from "../src/headless/work-lean-gates.ts";
@@ -131,6 +132,28 @@ const { assert, failures } = makeAssert();
   assert(
     JSON.stringify(Object.keys(gates.handback).sort()) === '["head","reason","verified"]',
     `gates.handback has exactly the keys the projection emits (${JSON.stringify(Object.keys(gates.handback).sort())})`,
+  );
+}
+
+// An error after the arm was recorded still publishes the skip; the error kind is not a loss of
+// the measurement-arm identity.
+{
+  const steps: Step[] = [
+    {
+      key: "1:review:0",
+      state: "review",
+      startedAt: 1,
+      outcome: {
+        kind: "error",
+        message: "failed",
+        directReviewSwitchedOff: { name: DIRECT_REVIEW_SKIP_ENV, value: "1" },
+      },
+    },
+  ];
+  const gates = leanGates(steps, (s) => s);
+  assert(
+    gates.review?.kind === "error" && gates.review.skipped === true,
+    `an errored recorded skip remains skipped (${JSON.stringify(gates.review)})`,
   );
 }
 

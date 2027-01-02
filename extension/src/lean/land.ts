@@ -38,7 +38,7 @@
  */
 import { isFullCommitSha } from "../commit-sha.ts";
 import { leanDirectLandEnabled } from "../lean-direct-land-switch.ts";
-import { landableHead } from "../lean-direct-land.ts";
+import { landableHead, reviewSkipped } from "../lean-direct-land.ts";
 import { landGrant, landHold, otherTarget, sourceProblem } from "../lean-land-grant.ts";
 import { heldForReview, landReviewRefusal } from "../lean-land-review.ts";
 import type { MergeEvidence } from "../work-driver-merge-evidence.ts";
@@ -47,7 +47,7 @@ import type { HandlerCtx } from "./engine.ts";
 import type { LandDeps } from "./land-deps.ts";
 import { prNumberFromLog } from "./review-log.ts";
 import { specifyBranch } from "./specify-tree.ts";
-import type { Outcome } from "./state.ts";
+import { type Outcome, newestDecided } from "./state.ts";
 
 /** How often, and how many more times, a forge that is still working out mergeability is asked: 2 minutes. */
 const UNKNOWN_WAIT_MS = 5_000;
@@ -127,6 +127,13 @@ export async function landOutcome(ctx: HandlerCtx, deps: LandDeps): Promise<Outc
         : "direct landing is off (PI_ENSEMBLE_LEAN_DIRECT_LAND)",
     );
 
+  const reviewRefusal = (): string | undefined => {
+    const review = newestDecided(ctx.steps, "review")?.outcome;
+    if (reviewSkipped(review) && ctx.run.callerMerge !== "allowed")
+      return "the skipped-review landing decision requires --merge allowed";
+    return landReviewRefusal(ctx.steps, head);
+  };
+
   const branch = specifyBranch(ctx.run.branch, ctx.issue);
   const grant = await landGrant(ctx, deps);
   if (!grant.ok) {
@@ -139,7 +146,7 @@ export async function landOutcome(ctx: HandlerCtx, deps: LandDeps): Promise<Outc
     return leave([pr.waits, grant.why, target].filter((why) => why !== undefined).join("; "));
   }
 
-  const unreviewed = landReviewRefusal(ctx.steps, head);
+  const unreviewed = reviewRefusal();
   if (unreviewed !== undefined)
     return heldForReview(deps, ctx.repoRoot, prNumberFromLog(ctx.steps), unreviewed);
   try {
@@ -167,7 +174,7 @@ export async function landOutcome(ctx: HandlerCtx, deps: LandDeps): Promise<Outc
     const held = await landHold(ctx, branch, head, ev, grant.protectedPaths, deps);
     if (held !== undefined) return leave(held);
     // Asked again of the head the forge answered, with nothing left between the answer and the merge.
-    const late = landReviewRefusal(ctx.steps, head);
+    const late = reviewRefusal();
     if (late !== undefined)
       return await heldForReview(deps, ctx.repoRoot, prNumberFromLog(ctx.steps), late);
     let pause: { paused: boolean; why: string };

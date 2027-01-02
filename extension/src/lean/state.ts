@@ -342,10 +342,11 @@ export function assertRunFile(obj: unknown, file: string): LeanRun {
       oc.directReviewSwitchedOff === undefined
     )
       bad(`step ${key} progress directReviewSwitchedOff requires the decided outcome to carry it`);
-    // A later --merge never revokes the grant without rewriting the historical opt-in.
+    // A later --merge never keeps the historical opt-in readable on an unfinished run; a landed
+    // run must still carry the allowed grant that authorized its merge.
     if (
       (oc?.directReviewSkipLanding !== undefined || pg?.directReviewSkipLanding !== undefined) &&
-      r.callerMerge === undefined
+      (r.callerMerge === undefined || (r.state === "landed" && r.callerMerge !== "allowed"))
     )
       bad(`step ${key} directReviewSkipLanding requires callerMerge allowed`);
     // The `:N` suffix is a derived field (the entry count) and the engine
