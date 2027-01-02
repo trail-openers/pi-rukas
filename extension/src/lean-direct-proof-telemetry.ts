@@ -95,14 +95,14 @@ export function findingsComment(judged: readonly Judged[]): string {
 export function disclosure(judged: readonly Judged[]): string {
   if (judged.length === 0) return "";
   const rows = judged.map((j) => {
-    const row = j.verdict.proven ? findingRow(j) : publicUnprovenRow(unprovenRowOf(j));
-    const neutralised = neutraliseEvidence(row);
-    if (j.verdict.proven) return neutralised;
+    const row = neutraliseEvidence(findingRow(j));
+    if (j.verdict.proven) return row;
     try {
-      // Neutralisation can change whitespace and marker spelling after the row was rendered.
-      return publicTextRefusal("unproven review finding", neutralised) === undefined
-        ? neutralised
-        : WITHHELD;
+      // Keep the established reason format; the full NOT PROVEN wording belongs to the durable
+      // disclosure and PR comment. Use the public renderer as a safety check, then withhold if
+      // either its normalized form or this row was refused.
+      if (publicUnprovenRow(unprovenRowOf(j)) === WITHHELD) return WITHHELD;
+      return publicTextRefusal("unproven review finding", row) === undefined ? row : WITHHELD;
     } catch {
       return WITHHELD;
     }
