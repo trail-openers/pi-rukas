@@ -6,7 +6,11 @@
  */
 import { directLandEarned, directLandRefusal, landableHead } from "../lean-direct-land.ts";
 import { isAdoptedRun, isDirectOnlyRun } from "../lean-direct-review-switch.ts";
-import { withUnprovenDisclosure } from "../lean-direct-unproven-log.ts";
+import {
+  withUnprovenDisclosure,
+  withheldReport,
+  withoutUnprovenDisclosure,
+} from "../lean-direct-unproven-log.ts";
 import { refusedByReady } from "../lean-handback-cause.ts";
 import { ticketReviewDisclosure } from "../lean-ticket-review.ts";
 import { UNPREPARED_LAND, isUnprepared } from "../lean-unprepared.ts";
@@ -80,7 +84,10 @@ export function reasonFor(
   outcome: Outcome | undefined,
   steps: readonly Step[] = [],
 ): string {
-  return withUnprovenDisclosure(reasonForBase(state, outcome, steps), steps);
+  const base = reasonForBase(state, outcome, steps);
+  return withheldReport(steps) === undefined
+    ? withUnprovenDisclosure(base, steps)
+    : withoutUnprovenDisclosure(base);
 }
 
 /**

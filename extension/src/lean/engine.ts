@@ -13,7 +13,6 @@ import { isFullCommitSha } from "../commit-sha.ts";
 import { EXIT } from "../headless/exit-code.ts";
 import { lowerCallerMerge } from "../lean-caller-merge.ts";
 import { startedCaller } from "../lean-caller-verify-args.ts";
-import { withUnprovenDisclosure } from "../lean-direct-unproven-log.ts";
 import { reportErroredReview } from "../lean-errored-review-report.ts";
 import { handlerErrorReason } from "../lean-handler-error-reason.ts";
 import { runWithSessionRepoRoot } from "../session-repo-root.ts";
@@ -25,6 +24,7 @@ import {
   warnTimeoutFlagPrecedence,
 } from "../work-driver-deadline.ts";
 import { deadlineStopsSteps, leanDeadline } from "./deadline.ts";
+import { endRun } from "./end-run.ts";
 import { apply, buildRun, installEndRun, newRunSeedProblem } from "./engine-apply.ts";
 import { engineFacts } from "./engine-facts.ts";
 import { killCause, settleHandler } from "./engine-kill.ts";
@@ -56,8 +56,8 @@ export interface HandlerCtx {
   repoRoot: string;
   issue: number;
   /**
-   * The log as of BEFORE this step ran, so a handler can read what earlier steps decided. It
-   * survives a crash. Handlers must not mutate it.
+   * The log including this step's write-ahead entry, so a handler can read what earlier steps
+   * decided and the current attempt's saved progress. It survives a crash; handlers must not mutate it.
    */
   run: LeanRun;
   /** The same array as `run.steps`, named for the reporting handlers that take it under this name. */
@@ -171,16 +171,6 @@ function reportWriters(drive: Drive, opts: RunLeanOpts, now: () => number): Repo
   };
 }
 
-/** Stamp the terminal result and persist — the only place `result` is written. */
-function endRun(drive: Drive, run: LeanRun, state: LeanState, reason: string): LeanRun {
-  const done: LeanRun = {
-    ...run,
-    state,
-    result: { code: exitCodeFor(state), reason: withUnprovenDisclosure(reason, run.steps) },
-  };
-  drive.save(done);
-  return done;
-}
 // `apply` ends a run through THIS stamp — one writer of the terminal record, whichever module
 // reaches it. Installed at load; the seam throws loudly if a build ever forgets it.
 installEndRun(endRun);
@@ -259,7 +249,7 @@ async function settle(
       {
         repoRoot: opts.repoRoot,
         issue: opts.issue,
-        // The handler sees the caller's copy: what a handler reads is "the log before this visit".
+        // The handler sees the caller's copy, including this visit's write-ahead entry.
         run,
         steps: run.steps,
         stepKey: key,
@@ -291,7 +281,14 @@ async function settle(
   }
   // What the step saved before it decided rides its outcome on every arm, a throw included.
   const progress = current.steps.find((s) => s.key === key)?.progress;
-  const logged = withOutcome(current, key, { ...progress, ...outcome }, now());
+  const merged = { ...progress, ...outcome };
+  // Disclosure rows are reconciled by noteUnprovenProgress, including incomplete retries. Keep
+  // that merged write-ahead value instead of letting the new outcome replace it shallowly.
+  if (state === "review") {
+    if (progress?.directUnproven !== undefined) merged.directUnproven = progress.directUnproven;
+    if (progress?.directProven !== undefined) merged.directProven = progress.directProven;
+  }
+  const logged = withOutcome(current, key, merged, now());
   // `ready`'s verdict also has to land on the RUN, not only its step record:
   // `derivedSpec` is the only copy of a contract that exists on no issue. Keyed on the
   // step's STATE — `key` is `<issue>:<state>:<n>`, so it is never the bare `ready`.

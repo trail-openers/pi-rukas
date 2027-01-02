@@ -32,7 +32,11 @@ import {
   telemetry,
 } from "./lean-direct-proof-telemetry.ts";
 import { holds } from "./lean-direct-proof-weigh.ts";
-import { unprovenOutcomeField } from "./lean-direct-unproven.ts";
+import {
+  putUnprovenGroup,
+  retireUnprovenRows,
+  unprovenOutcomeField,
+} from "./lean-direct-unproven.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
 import { DISPATCHES_MAX_ROWS } from "./lean/state-dispatches.ts";
@@ -216,7 +220,8 @@ function claimedClause(claims: readonly string[]): string {
 }
 
 /** Save the durable disclosure on a review's write-ahead entry, including when the handler throws.
- * A readable done retry replaces the earlier attempt's rows; an incomplete retry with no new rows leaves them intact. */
+ * A readable done retry replaces the earlier attempt's rows; an incomplete retry merges its rows
+ * with the previous attempt instead of letting the engine's shallow progress merge discard them. */
 export function noteUnprovenProgress(
   ctx: Pick<HandlerCtx, "steps" | "stepKey" | "noteProgress">,
   state: ProofReviewState,
@@ -226,9 +231,19 @@ export function noteUnprovenProgress(
   if (state.complete === true) {
     fields.directUnproven = progress.directUnproven ?? [];
     fields.directProven = progress.directProven ?? [];
-  } else {
-    if (progress.directUnproven !== undefined) fields.directUnproven = progress.directUnproven;
-    if (progress.directProven !== undefined) fields.directProven = progress.directProven;
+  } else if (progress.directUnproven !== undefined || progress.directProven !== undefined) {
+    const previous = ctx.steps.find((step) => step.key === ctx.stepKey)?.progress;
+    let rows = [...(previous?.directUnproven ?? [])];
+    let proven = [...(previous?.directProven ?? [])];
+    rows = retireUnprovenRows(rows, proven);
+    if (progress.directUnproven !== undefined)
+      rows = putUnprovenGroup(rows, progress.directUnproven);
+    if (progress.directProven !== undefined) {
+      proven = putUnprovenGroup(proven, progress.directProven);
+      rows = retireUnprovenRows(rows, progress.directProven);
+    }
+    fields.directUnproven = rows;
+    fields.directProven = proven;
   }
   if (Object.keys(fields).length > 0) ctx.noteProgress?.(fields);
 }

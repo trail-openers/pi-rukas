@@ -41,6 +41,8 @@
 import { type CallerMerge, asLeanRun } from "../lean-caller-merge.ts";
 import { assertSameCaller, callerCommandsOf, callerDiffers } from "../lean-caller-verify-args.ts";
 import { CALLER_FLAGS, type CallerVerify } from "../lean-caller-verify.ts";
+import { withheldReport } from "../lean-direct-unproven-log.ts";
+import { publicUnprovenWords } from "../lean-direct-unproven.ts";
 import { publicWords } from "../lean-public-words.ts";
 import type { Unprepared } from "../lean-unprepared.ts";
 import { runWorkLean } from "../lean/command.ts";
@@ -63,7 +65,6 @@ import { refuseLegacyWorkState } from "../lean/legacy-work-state.ts";
 import { LeanLockError, acquireLock } from "../lean/lock.ts";
 import { EXIT_CODES, exitCodeFor } from "../lean/machine.ts";
 import { LeanRestartRefusal } from "../lean/restart.ts";
-import { newestDecided } from "../lean/state.ts";
 import { oneLine } from "../lean/text-fence.ts";
 import { traceWarn } from "../trace.ts";
 import { ensureGitExclude } from "../work-driver-git-exclude.ts";
@@ -419,12 +420,12 @@ async function runLeanPlan(
     for (const flag of commands.value === undefined ? [] : ignored)
       say(`work-lean: #${issue} ${flag} is ignored: the base commit states its own`);
     // A host may post the summary too. A report that had to be withheld takes the run's words out of both.
-    const withheld = newestDecided(raw.result.run.steps, "handback")?.outcome?.withheld;
+    const withheld = withheldReport(raw.result.run.steps);
     const said =
       withheld === undefined
         ? raw.summary
         : `work-lean #${issue}: ${raw.result.state} (exit ${raw.result.code}) — ${withheld}`;
-    const summary = oneLine(clip(publicWords(said, ctx.repoRoot)), MESSAGE_MAX);
+    const summary = oneLine(clip(publicUnprovenWords(said, ctx.repoRoot)), MESSAGE_MAX);
     say(`work-lean: ${summary}`);
     // #2837 decision (d) — the document a lean run ANSWERS with carries exactly
     // the classic builder's top-level keys: `schemaVersion`, `buildCommit`,

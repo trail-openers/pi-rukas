@@ -69,6 +69,17 @@ await withEnv(pinned(dir.dir, [term]).env, async () => {
   ];
   for (const [label, text] of outputs)
     assert(!text.includes(privateClaim) && text.includes(WITHHELD), `${label} withholds the unsafe row`);
+  const secret = ["ghp_", "a".repeat(36)].join("");
+  const secretRow = disclosure([
+    {
+      finding: { ...judged.finding, claim: `credential ${secret}` },
+      verdict: { proven: false, why: row.why },
+    },
+  ]);
+  assert(
+    !secretRow.includes(secret) && (secretRow.includes(WITHHELD) || secretRow.includes("REDACTED")),
+    "the bounded reason redacts credentials",
+  );
 });
 dir.cleanup();
 

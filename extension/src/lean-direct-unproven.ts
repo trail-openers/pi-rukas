@@ -6,12 +6,13 @@
  * reviewer's complete claim and the verdict's complete reason: clipping either would hide the very
  * evidence the disclosure exists to carry. Text is made inert only when it is rendered.
  */
-import { inert } from "./lean-derive-inert.ts";
+import { inert, plain } from "./lean-derive-inert.ts";
 import type { ProofFinding, ProofSeverity } from "./lean-direct-proof-review-checks.ts";
 import type { Judged } from "./lean-direct-proof-telemetry.ts";
 import { WITHHELD, publicWords } from "./lean-public-words.ts";
 import type { LeanState } from "./lean/state.ts";
 import { publicTextRefusal } from "./public-hygiene-text.ts";
+import { redactSecrets } from "./secret-patterns.ts";
 
 /** One finding whose check did not establish it, as the review recorded it. */
 export interface DirectUnprovenFinding {
@@ -22,6 +23,12 @@ export interface DirectUnprovenFinding {
   check: string;
   /** The verdict's complete reason. */
   why: string;
+  /** The command distinguishes findings that happen to share a claim and check path. */
+  command?: string;
+  /** Check bytes distinguish re-checks of the same claim and command. */
+  checkText?: string;
+  /** Position within one review, so repeated identical findings remain separate rows. */
+  occurrence?: number;
 }
 
 /** A later proven verdict uses the same identity fields to retire an earlier disclosure. */
@@ -43,6 +50,14 @@ function directRowsProblem(
     for (const name of ["claim", "check", "why"] as const)
       if (typeof r[name] !== "string" || (r[name] as string).trim() === "")
         return `outcome ${field} row ${String(i)} ${name} must be a non-empty string`;
+    for (const name of ["command", "checkText"] as const)
+      if (r[name] !== undefined && typeof r[name] !== "string")
+        return `outcome ${field} row ${String(i)} ${name} must be a string`;
+    if (
+      r.occurrence !== undefined &&
+      (typeof r.occurrence !== "number" || !Number.isInteger(r.occurrence) || r.occurrence < 0)
+    )
+      return `outcome ${field} row ${String(i)} occurrence must be a non-negative integer`;
   }
   return undefined;
 }
@@ -77,6 +92,9 @@ function directRowsField(
     claim: row.claim,
     check: row.check,
     why: row.why,
+    ...(row.command === undefined ? {} : { command: row.command }),
+    ...(row.checkText === undefined ? {} : { checkText: row.checkText }),
+    ...(row.occurrence === undefined ? {} : { occurrence: row.occurrence }),
   }));
   return field === "directUnproven" ? { directUnproven: rebuilt } : { directProven: rebuilt };
 }
@@ -99,31 +117,105 @@ function reasonOr(why: string | undefined, fallback: string): string {
   return why !== undefined && why.trim() !== "" ? why : fallback;
 }
 
-function rowOf({ finding: f, verdict: v }: Judged): DirectUnprovenFinding {
+type FindingIdentity = Partial<DirectUnprovenFinding> &
+  Pick<DirectUnprovenFinding, "claim" | "check">;
+
+const identityText = (text: string): string => plain(text);
+
+function sameOptional(a: string | undefined, b: string | undefined): boolean {
+  if (a === undefined || b === undefined) return a === b;
+  return identityText(a) === identityText(b);
+}
+
+/** Full identity within one review: command, check bytes and occurrence stay distinct. */
+export function sameFindingIdentity(a: FindingIdentity, b: FindingIdentity): boolean {
+  if (identityText(a.claim) !== identityText(b.claim)) return false;
+  if (identityText(a.check) !== identityText(b.check)) return false;
+  if (a.severity !== undefined && b.severity !== undefined && a.severity !== b.severity)
+    return false;
+  if (!sameOptional(a.command, b.command) || !sameOptional(a.checkText, b.checkText)) return false;
+  return a.occurrence === undefined && b.occurrence === undefined
+    ? true
+    : a.occurrence === b.occurrence;
+}
+
+/** Cross-review identity deliberately ignores severity and occurrence, but never a different command. */
+export function sameFindingAcrossReviews(a: FindingIdentity, b: FindingIdentity): boolean {
+  if (identityText(a.claim) !== identityText(b.claim)) return false;
+  if (identityText(a.check) !== identityText(b.check)) return false;
+  if (!sameOptional(a.command, b.command) || !sameOptional(a.checkText, b.checkText)) return false;
+  return true;
+}
+
+/** A later row replaces the same occurrence, while duplicate occurrences in one group survive. */
+export function sameFindingVersion(a: FindingIdentity, b: FindingIdentity): boolean {
+  if (a.occurrence !== undefined && b.occurrence !== undefined && a.occurrence !== b.occurrence)
+    return false;
+  return sameFindingAcrossReviews(a, b);
+}
+
+export function retireUnprovenRows(
+  rows: readonly DirectUnprovenFinding[],
+  proven: readonly DirectProvenFinding[],
+): DirectUnprovenFinding[] {
+  return rows.filter((row) => !proven.some((p) => sameFindingAcrossReviews(row, p)));
+}
+
+/** Replace earlier occurrences as a group, without collapsing duplicates within the new group. */
+export function putUnprovenGroup(
+  rows: readonly DirectUnprovenFinding[],
+  recorded: readonly DirectUnprovenFinding[],
+): DirectUnprovenFinding[] {
+  return [
+    ...rows.filter((existing) => !recorded.some((row) => sameFindingVersion(existing, row))),
+    ...recorded,
+  ];
+}
+
+export function rowOf({ finding: f, verdict: v }: Judged): DirectUnprovenFinding {
   return {
     severity: f.severity,
     claim: f.claim,
     check: f.check,
     why: reasonOr(v.why, "the review did not record why the check did not count"),
+    ...(f.command === undefined ? {} : { command: f.command }),
+    ...(f.checkText === undefined ? {} : { checkText: f.checkText }),
+  };
+}
+
+function statedRow(finding: ProofFinding, why: string, occurrence: number): DirectUnprovenFinding {
+  return {
+    severity: finding.severity,
+    claim: finding.claim,
+    check: finding.check,
+    why,
+    command: finding.command,
+    ...(finding.checkText === undefined ? {} : { checkText: finding.checkText }),
+    occurrence,
   };
 }
 
 /** Proven rows are durable identities, not another disclosure of an established fault. */
 export function provenRows(judged: readonly Judged[]): DirectProvenFinding[] {
-  return judged.filter((j) => j.verdict.proven).map(rowOf);
+  return judged.flatMap((j, occurrence) => (j.verdict.proven ? [{ ...rowOf(j), occurrence }] : []));
 }
 
-/** A later review settles the same claim and check, even if its severity or verdict reason changed. */
-export function sameFindingIdentity(
-  a: Pick<DirectUnprovenFinding, "claim" | "check">,
-  b: Pick<DirectUnprovenFinding, "claim" | "check">,
-): boolean {
-  return a.claim === b.claim && a.check === b.check;
+/** Match a verdict to its stated occurrence without using claim/check alone. */
+function sameProofFinding(a: ProofFinding, b: ProofFinding): boolean {
+  return sameFindingIdentity(a, b);
+}
+
+function sameProofReviewFinding(a: ProofFinding, b: ProofFinding): boolean {
+  return (
+    identityText(a.claim) === identityText(b.claim) &&
+    identityText(a.check) === identityText(b.check) &&
+    identityText(a.command) === identityText(b.command)
+  );
 }
 
 /**
- * The unproven rows from a review's running state. Findings that never reached a verdict are included
- * too, with the review's own reason for not running their checks.
+ * The unproven rows from a review's running state. Every stated occurrence is visited once; a verdict
+ * is consumed once, so duplicate claims and different commands cannot erase one another.
  */
 export function unprovenRows(
   judged: readonly Judged[],
@@ -131,27 +223,35 @@ export function unprovenRows(
   unjudged?: { why: string },
   fallbackWhy = "not reached: the review stopped before this check ran",
 ): DirectUnprovenFinding[] {
+  const remaining = judged.map((entry, index) => ({ entry, index }));
   const rows: DirectUnprovenFinding[] = [];
-  for (const judgedRow of judged) {
-    if (judgedRow.verdict.proven) continue;
-    const row = rowOf(judgedRow);
-    const at = rows.findIndex((existing) => sameFindingIdentity(existing, row));
-    if (at < 0) rows.push(row);
-    else rows[at] = row;
-  }
-  for (const finding of stated)
-    if (!judged.some((j) => sameFindingIdentity(j.finding, finding)))
-      rows.push({
-        severity: finding.severity,
-        claim: finding.claim,
-        check: finding.check,
-        why: reasonOr(
+  const take = (predicate: (entry: Judged) => boolean) => {
+    const at = remaining.findIndex(({ entry }) => predicate(entry));
+    return at < 0 ? undefined : remaining.splice(at, 1)[0];
+  };
+  for (const [occurrence, finding] of stated.entries()) {
+    const match =
+      take((entry) => sameProofFinding(entry.finding, finding)) ??
+      take((entry) => sameProofReviewFinding(entry.finding, finding));
+    if (match !== undefined) {
+      if (!match.entry.verdict.proven) rows.push({ ...rowOf(match.entry), occurrence });
+      continue;
+    }
+    rows.push(
+      statedRow(
+        finding,
+        reasonOr(
           unjudged?.why,
           reasonOr(fallbackWhy, "not reached: the review stopped before this check ran"),
         ),
-      });
-  const proven = provenRows(judged);
-  return rows.filter((row) => !proven.some((p) => sameFindingIdentity(row, p)));
+        occurrence,
+      ),
+    );
+  }
+  // Held findings from an earlier review need not occur in this review's stated list.
+  for (const { entry, index } of remaining)
+    if (!entry.verdict.proven) rows.push({ ...rowOf(entry), occurrence: stated.length + index });
+  return rows;
 }
 
 /** The outcome field for one review arm; absent when every stated finding was proven.
@@ -184,31 +284,43 @@ export function unprovenRow(row: DirectUnprovenFinding): string {
   return `${row.severity} unproven (NOT PROVEN; not an established fault; check did not count as proof: ${row.why}): ${row.claim} (${row.check})`;
 }
 
+/** Check both the supplied bytes and their invisible-character/whitespace normal form. */
+function publicTextUnsafe(text: string): boolean {
+  if (publicTextRefusal("unproven review finding", text) !== undefined) return true;
+  const normalized = plain(text);
+  if (normalized !== text && publicTextRefusal("unproven review finding", normalized) !== undefined)
+    return true;
+  return false;
+}
+
 /** Render one row for a public or host channel. Judge the reviewer's text BEFORE `inert` can
  * change its spelling; an unsafe row is withheld as a whole, never reproduced through another
  * output channel. */
 export function publicUnprovenRow(row: DirectUnprovenFinding): string {
   const text = unprovenRow(row);
   try {
-    if (publicTextRefusal("unproven review finding", text) !== undefined) return WITHHELD;
+    if (publicTextUnsafe(text)) return WITHHELD;
     const rendered = inert(text);
-    // `inert` removes format characters and flattens whitespace. Check those final bytes too:
-    // a denied term can become visible only after that normalization.
-    return publicTextRefusal("unproven review finding", rendered) === undefined
-      ? rendered
-      : WITHHELD;
+    // Check the final bytes as well: normalization can expose a private address or denied term.
+    return publicTextUnsafe(rendered) ? WITHHELD : rendered;
   } catch {
     // An unreadable check is not a clean one.
     return WITHHELD;
   }
 }
 
+/** Whether text carries either the bounded or the complete unproven disclosure. */
+export function hasUnprovenDisclosure(text: string): boolean {
+  return /unproven|DISCLOSED/i.test(text);
+}
+
 /** Normalize host-facing text and recheck any unproven disclosure after path rewriting. */
 export function publicUnprovenWords(text: string, repoRoot?: string): string {
   try {
     const shown = publicWords(text, repoRoot);
-    if (!shown.includes("NOT PROVEN") && !shown.includes("Unproven review findings")) return shown;
-    return publicTextRefusal("unproven review finding", shown) === undefined ? shown : WITHHELD;
+    if (!hasUnprovenDisclosure(shown)) return shown;
+    const redacted = redactSecrets(shown).text;
+    return publicTextUnsafe(redacted) ? WITHHELD : redacted;
   } catch {
     return WITHHELD;
   }

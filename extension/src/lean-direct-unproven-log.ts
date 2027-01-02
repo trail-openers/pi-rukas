@@ -1,47 +1,75 @@
 /** Reconcile durable proof disclosures across the review rounds in a lean step log. */
+import { plain } from "./lean-derive-inert.ts";
 import type { Judged } from "./lean-direct-proof-telemetry.ts";
 import {
   type DirectProvenFinding,
   type DirectUnprovenFinding,
-  sameFindingIdentity,
+  putUnprovenGroup,
+  retireUnprovenRows,
+  rowOf,
   unprovenDisclosure,
 } from "./lean-direct-unproven.ts";
 import type { Step } from "./lean/state.ts";
 
-function retire(rows: readonly DirectUnprovenFinding[], proven: readonly DirectProvenFinding[]) {
-  return rows.filter((row) => !proven.some((p) => sameFindingIdentity(row, p)));
+function sameCurrentFinding(a: DirectUnprovenFinding, b: DirectUnprovenFinding): boolean {
+  // Legacy rows predate command. They may be excluded from the current renderer, but a known
+  // different command or check text is never treated as the same finding.
+  if (plain(a.claim) !== plain(b.claim) || plain(a.check) !== plain(b.check)) return false;
+  if (a.command !== undefined && b.command !== undefined && plain(a.command) !== plain(b.command))
+    return false;
+  if (a.checkText !== undefined || b.checkText !== undefined) {
+    if (a.checkText === undefined || b.checkText === undefined) return false;
+    if (plain(a.checkText) !== plain(b.checkText)) return false;
+  }
+  return true;
 }
 
-/** The latest verdict for a finding replaces its earlier disclosure, rather than printing history. */
-function put(rows: readonly DirectUnprovenFinding[], row: DirectUnprovenFinding) {
-  return [...rows.filter((existing) => !sameFindingIdentity(existing, row)), row];
+function stepRows(step: Step): {
+  recorded: readonly DirectUnprovenFinding[];
+  proven: readonly DirectProvenFinding[];
+} {
+  // A decided outcome is authoritative. In particular, an empty array is a clearing tombstone;
+  // stale write-ahead progress must not be read back after the retry has decided.
+  if (step.outcome !== undefined)
+    return {
+      recorded: step.outcome.directUnproven ?? [],
+      proven: step.outcome.directProven ?? [],
+    };
+  return {
+    recorded: step.progress?.directUnproven ?? [],
+    proven: step.progress?.directProven ?? [],
+  };
+}
+
+/** The durable rows after all decided reviews and any unfinished review's saved progress. */
+export function unprovenRowsFromLog(
+  steps: readonly Step[],
+  currentJudged: readonly Judged[] = [],
+  currentRows: readonly DirectUnprovenFinding[] = [],
+): DirectUnprovenFinding[] {
+  let rows: DirectUnprovenFinding[] = [];
+  for (const step of steps) {
+    if (step.state !== "review") continue;
+    const { recorded, proven } = stepRows(step);
+    rows = retireUnprovenRows(rows, proven);
+    if (recorded.length > 0) rows = putUnprovenGroup(rows, recorded);
+  }
+  // The ready-PR renderer draws the current review separately. Exclude its rows from earlier
+  // history, using command/check identity so one command cannot hide another command's row.
+  const current = [...currentJudged.map(rowOf), ...currentRows];
+  rows = rows.filter((row) => !current.some((other) => sameCurrentFinding(row, other)));
+  return rows;
 }
 
 /** The complete disclosure for a comment or printed result, or an empty string. A repair review
  * does not erase a finding an earlier review could not prove merely by staying silent; a later
- * proven verdict for the same claim and check does retire it. The latest row for that identity is shown once. */
+ * proven verdict for the same finding retires it. The latest row for that identity is shown once. */
 export function unprovenDisclosureFromLog(
   steps: readonly Step[],
   currentJudged: readonly Judged[] = [],
+  currentRows: readonly DirectUnprovenFinding[] = [],
 ): string {
-  let rows: DirectUnprovenFinding[] = [];
-  for (const step of steps) {
-    if (step.state !== "review") continue;
-    const proven = step.outcome?.directProven ?? step.progress?.directProven ?? [];
-    rows = retire(rows, proven);
-    const recorded = step.outcome?.directUnproven ?? step.progress?.directUnproven ?? [];
-    for (const row of recorded) {
-      // A proven verdict in the same step wins over a contradictory row.
-      if (proven.some((p) => sameFindingIdentity(row, p))) continue;
-      rows = put(rows, row);
-    }
-  }
-  // `markReady` runs before the current review is appended to the step log, so it supplies the
-  // current verdicts explicitly. Other projections read them from the durable review step.
-  // `markReady` renders the current judged rows separately. Remove their earlier disclosures too,
-  // including an unproven current row, so the PR does not print the same finding twice.
-  rows = rows.filter((row) => !currentJudged.some((j) => sameFindingIdentity(row, j.finding)));
-  return unprovenDisclosure(rows);
+  return unprovenDisclosure(unprovenRowsFromLog(steps, currentJudged, currentRows));
 }
 
 const DISCLOSURE_HEADING = "Unproven review findings — these are NOT PROVEN";
@@ -53,15 +81,22 @@ export function withoutUnprovenDisclosure(reason: string): string {
   return reason.startsWith(DISCLOSURE_HEADING) ? "" : reason;
 }
 
+/** The text a reporting step withheld, if its newest report was refused by public hygiene. */
+export function withheldReport(steps: readonly Step[]): string | undefined {
+  for (let i = steps.length - 1; i >= 0; i--) {
+    const step = steps[i];
+    if ((step?.state === "handback" || step?.state === "decline") && step.outcome !== undefined)
+      return step.outcome.withheld;
+  }
+  return undefined;
+}
+
 /** Add the disclosure to a terminal reason once, replacing any stamp an older runner wrote. */
 export function withUnprovenDisclosure(reason: string, steps: readonly Step[]): string {
   const base = withoutUnprovenDisclosure(reason);
   // A withheld report is withheld as a whole. Never use the review rows to put its refused text
   // back through the result or status channel.
-  const reported = [...steps]
-    .reverse()
-    .find((s) => (s.state === "handback" || s.state === "decline") && s.outcome !== undefined);
-  if (reported?.outcome?.withheld !== undefined) return base;
+  if (withheldReport(steps) !== undefined) return base;
   const disclosure = unprovenDisclosureFromLog(steps);
   if (disclosure === "") return base;
   return base === "" ? disclosure : `${base}\n${disclosure}`;

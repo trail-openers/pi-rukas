@@ -10,6 +10,7 @@
  * reaches it by import, so `/work` and `/work-lean` stay ONE entry point and not two.
  */
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import { publicUnprovenWords } from "../lean-direct-unproven.ts";
 import type { RunLean } from "../lean-tool.ts";
 // The rule lives in a leaf so the agent-callable start (`../lean-tool.ts`) judges its own
 // arguments by the same list and answers with the same sentence.
@@ -106,7 +107,7 @@ async function runLeanCommand(
   const repoRoot = await resolveRepoRoot(ctx.cwd);
   try {
     const { summary } = await engineForTests(repoRoot, issue, { timeoutMs });
-    ctx.ui.notify(summary, "info");
+    ctx.ui.notify(publicUnprovenWords(summary, repoRoot), "info");
   } catch (err) {
     ctx.ui.notify(`work-lean #${issue} failed: ${(err as Error).message}`, "error");
   }

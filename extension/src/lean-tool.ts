@@ -27,6 +27,7 @@ import { Type } from "@sinclair/typebox";
 import type { DispatchHost } from "./async-jobs-lifecycle.ts";
 import { setJobIssues } from "./async-jobs-registry.ts";
 import { jobIsRunning, startJob } from "./async-jobs.ts";
+import { publicUnprovenWords } from "./lean-direct-unproven.ts";
 import { refusalIsStale } from "./lean-refusal.ts";
 import { runWorkLean } from "./lean/command.ts";
 import { MINUTE_MS } from "./lean/deadline.ts";
@@ -244,7 +245,7 @@ export async function startLeanRun(
   if (finished !== undefined) {
     return {
       notice: "finished",
-      detail: `lean run #${issue} already finished: ${finished.state} (exit ${finished.result.code}) — ${oneLine(finished.result.reason, 300)}. Recorded in ${file}; nothing was started.`,
+      detail: `lean run #${issue} already finished: ${finished.state} (exit ${finished.result.code}) — ${oneLine(publicUnprovenWords(finished.result.reason, repoRoot), 300)}. Recorded in ${file}; nothing was started.`,
     };
   }
   const opts = {
@@ -280,7 +281,7 @@ export async function startLeanRun(
           const { summary, result } = await engine(repoRoot, issue, { ...opts, signal });
           return report(
             true,
-            `lean run #${issue}: ${result.state} — ${summary}`,
+            publicUnprovenWords(`lean run #${issue}: ${result.state} — ${summary}`, repoRoot),
             signal.aborted && result.state !== "landed",
           );
         } catch (err) {

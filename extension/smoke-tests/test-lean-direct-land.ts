@@ -249,6 +249,32 @@ for (const [name, c, cause, route = "handback"] of quality) {
   );
 }
 
+// (L2d) a write-ahead retry's stale progress is not earlier history in the ready comment.
+{
+  const stale = "stale finding from the previous attempt";
+  const current = "current unproven finding";
+  const r = await drive({
+    checks: G,
+    findings: `FINDING: MEDIUM | proof-checks/g.sh | sh proof-checks/g.sh | ${current}`,
+    onCtx: (ctx) => {
+      gated()(ctx);
+      ctx.steps.push({
+        key: "7:review:0",
+        state: "review",
+        startedAt: 3,
+        progress: {
+          directUnproven: [
+            { severity: "MEDIUM", check: "old.sh", claim: stale, why: "old attempt" },
+          ],
+        },
+      });
+    },
+  });
+  const listed = r.listed[0] ?? "";
+  assert(!listed.includes(stale), "(L2d) the current write-ahead entry is excluded from earlier history");
+  assert(listed.includes(current), "(L2d) the current durable row is still listed");
+}
+
 // (E) the arrival gate agrees with `land`: a certified direct head earns the merge only when nothing
 // withholds it, and a weakened test that the roster rule refuses never does.
 {

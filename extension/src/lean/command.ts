@@ -14,7 +14,8 @@
 import { bringsSetup } from "../lean-caller-verify-args.ts";
 import { withCallerCommands } from "../lean-caller-verify-run.ts";
 import { certifiedReview } from "../lean-direct-certificate-read.ts";
-import { withUnprovenDisclosure } from "../lean-direct-unproven-log.ts";
+import { withUnprovenDisclosure, withheldReport } from "../lean-direct-unproven-log.ts";
+import { hasUnprovenDisclosure, publicUnprovenWords } from "../lean-direct-unproven.ts";
 import { directHandlerEntry } from "../lean-direct-wiring.ts";
 import { withoutRule } from "../lean-public-words.ts";
 import { bindRefusal } from "../lean-refusal.ts";
@@ -34,7 +35,7 @@ import { baseSummary } from "./seed-base.ts";
 import type { LeanSeed } from "./seed.ts";
 import { leanSeed } from "./seed.ts";
 import { traceDerive } from "./spec-derive.ts";
-import { type Outcome, newestDecided } from "./state.ts";
+import type { Outcome } from "./state.ts";
 import type { DispatchUsageRow } from "./step-budget.ts";
 
 // Re-exported so the seed and the `ready` judgement stay reachable from the entry: consumers
@@ -178,8 +179,8 @@ export function phase1Handlers(
  * names the base and its ref. The helper it delegates to is public and would pass on its own, so a row against
  * the helper alone could not see a printer that dropped the pair.
  */
-export function summarize(result: RunLeanResult, issue: number): string {
-  const withheld = newestDecided(result.run.steps, "handback")?.outcome?.withheld;
+export function summarize(result: RunLeanResult, issue: number, repoRoot?: string): string {
+  const withheld = withheldReport(result.run.steps);
   const reason =
     withheld === undefined
       ? withUnprovenDisclosure(result.run.result?.reason ?? "no result recorded", result.run.steps)
@@ -193,7 +194,8 @@ export function summarize(result: RunLeanResult, issue: number): string {
       : ` — adopted existing head ${result.run.adopt.slice(0, 12)}`;
   // The base the cycle built on, with the ref it was read from, so an operator reading the launch line can
   // tell a fetched remote tip from a stale local ref without opening the state file.
-  return `work-lean #${issue}: ${result.state} (exit ${result.code}) — ${reason}${adopted}${baseSummary(result.run)}`;
+  const summary = `work-lean #${issue}: ${result.state} (exit ${result.code}) — ${reason}${adopted}${baseSummary(result.run)}`;
+  return hasUnprovenDisclosure(summary) ? publicUnprovenWords(summary, repoRoot) : summary;
 }
 
 /**
@@ -269,7 +271,7 @@ export async function runWorkLean(
       restartSupersedes(run, restart) ||
       adoptSupersedes(run, adopt),
   });
-  return { summary: summarize(result, issue), result };
+  return { summary: summarize(result, issue, repoRoot), result };
 }
 
 /** The handler set one run is driven with: the phase-1 handlers plus the seed that run was given. */

@@ -10,11 +10,12 @@ import { readdir } from "node:fs/promises";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import {
   unprovenDisclosureFromLog,
+  withheldReport,
   withoutUnprovenDisclosure,
 } from "./lean-direct-unproven-log.ts";
-import { publicUnprovenWords } from "./lean-direct-unproven.ts";
+import { hasUnprovenDisclosure, publicUnprovenWords } from "./lean-direct-unproven.ts";
 import { leanStateFile, loadRun } from "./lean/state-store.ts";
-import { type LeanRun, isTerminal, newestDecided } from "./lean/state.ts";
+import { type LeanRun, isTerminal } from "./lean/state.ts";
 import { resolveRepoRoot } from "./repo-root.ts";
 import { trace } from "./trace.ts";
 import { isIssueNumberArg, resolveJobId } from "./work-status-jobid.ts";
@@ -53,11 +54,17 @@ export function renderLeanStatus(run: LeanRun, repoRoot: string): string {
   lines.push(`/work #${run.issue} — ${badge}`);
   if (run.branch) lines.push(`  branch: ${run.branch}`);
   const storedDisclosure = unprovenDisclosureFromLog(run.steps);
-  const withheld = newestDecided(run.steps, "handback")?.outcome?.withheld;
+  const withheld = withheldReport(run.steps);
   const disclosure = withheld === undefined ? publicUnprovenWords(storedDisclosure, repoRoot) : "";
-  const reason = withheld ?? resultReason(run);
+  const rawReason = withheld ?? resultReason(run);
+  const safeReason =
+    rawReason === undefined || withheld !== undefined || !hasUnprovenDisclosure(rawReason)
+      ? rawReason
+      : publicUnprovenWords(rawReason, repoRoot);
   const shownReason =
-    reason !== undefined && withheld === undefined ? withoutUnprovenDisclosure(reason) : reason;
+    safeReason !== undefined && withheld === undefined
+      ? withoutUnprovenDisclosure(safeReason)
+      : safeReason;
   if (shownReason) lines.push(`  reason: ${shownReason.slice(0, 300)}`);
   if (disclosure !== "") lines.push(...disclosure.split("\n").map((line) => `  ${line}`));
   if (run.result?.code !== undefined) lines.push(`  exit code: ${run.result.code}`);

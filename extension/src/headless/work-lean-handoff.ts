@@ -56,8 +56,10 @@ import { redactClip } from "../decision-log.ts";
 import { gateIntegrityEventsFromEventLog } from "../gate-integrity.ts";
 import {
   unprovenDisclosureFromLog,
+  withheldReport,
   withoutUnprovenDisclosure,
 } from "../lean-direct-unproven-log.ts";
+import { hasUnprovenDisclosure, publicUnprovenWords } from "../lean-direct-unproven.ts";
 import { type Outcome, type Step, newestDecided } from "../lean/state.ts";
 import type { LeanRun } from "../lean/state.ts";
 import { handoffMarker } from "../work-driver-handoff-channel.ts";
@@ -157,6 +159,7 @@ export function leanHandoff(
   run: LeanRun,
   cap: HeadlessCap | undefined,
   disclosureOverride?: string,
+  repoRoot?: string,
 ): HandoffResult | undefined {
   const reported = reportedStep(run.steps);
   const host = hostChannelStep(reported?.outcome);
@@ -165,10 +168,13 @@ export function leanHandoff(
   // A withheld report is withheld as a whole. Re-appending the review's rows here would
   // publish text the report's public-text check refused through a second channel.
   const disclosure =
-    reported?.outcome?.withheld !== undefined
+    withheldReport(run.steps) !== undefined
       ? ""
-      : (disclosureOverride ?? unprovenDisclosureFromLog(run.steps));
+      : publicUnprovenWords(disclosureOverride ?? unprovenDisclosureFromLog(run.steps), repoRoot);
   const reasonWithoutDisclosure = withoutUnprovenDisclosure(reason);
+  const safeReason = hasUnprovenDisclosure(reasonWithoutDisclosure)
+    ? publicUnprovenWords(reasonWithoutDisclosure, repoRoot)
+    : reasonWithoutDisclosure;
   const at = reported?.endedAt ?? reported?.startedAt ?? 0;
   const marker = handoffMarker(run.issue, cap);
   const posted = reported?.outcome?.posted === true;
@@ -219,7 +225,7 @@ export function leanHandoff(
     // The text the forge took, redacted then clipped to the room the body has
     // left (`redactClip` scrubs BEFORE it clips, so a cut cannot leave a
     // fragment no pattern recognises).
-    body: `${marker}${BODY_GAP}${bounded(reasonWithoutDisclosure, clip)}${disclosure === "" ? "" : `${BODY_GAP}${disclosure}`}`,
+    body: `${marker}${BODY_GAP}${bounded(safeReason, clip)}${disclosure === "" ? "" : `${BODY_GAP}${disclosure}`}`,
     // The host channel's delivery fields are a different answer to the same
     // question ("who has this report now"), so one spread per channel rather
     // than a forge event whose provenance is then overwritten.

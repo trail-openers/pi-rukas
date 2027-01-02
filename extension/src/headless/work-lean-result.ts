@@ -46,11 +46,11 @@
 
 import { redactClip } from "../decision-log.ts";
 import { NEEDS_DECISION, decisionQuestions } from "../lean-derive-reply.ts";
-import { unprovenDisclosureFromLog } from "../lean-direct-unproven-log.ts";
+import { unprovenDisclosureFromLog, withheldReport } from "../lean-direct-unproven-log.ts";
 import { publicUnprovenWords } from "../lean-direct-unproven.ts";
-import { eachText, publicWords } from "../lean-public-words.ts";
+import { eachText } from "../lean-public-words.ts";
 import { specifyBranch } from "../lean/specify-tree.ts";
-import { type LeanRun, type Outcome, type Step, newestDecided } from "../lean/state.ts";
+import type { LeanRun, Outcome, Step } from "../lean/state.ts";
 import { leanUsage } from "../lean/usage-sum.ts";
 import { type HeadlessCap, capStep } from "./caps.ts";
 import type { ResultFailure } from "./failure.ts";
@@ -200,7 +200,7 @@ function leanFailure(run: LeanRun): ResultFailure | undefined {
       message: redactClip(message, TEXT_MAX),
     };
   }
-  const withheld = newestDecided(steps, "handback")?.outcome?.withheld;
+  const withheld = withheldReport(steps);
   if (withheld !== undefined) failure.message = withheld;
   failure.step = LEAN_FAILURE_STEP;
   const role = lastRole(steps);
@@ -318,13 +318,10 @@ export type LeanIssueEntry = IssueResult &
 
 export function leanIssueResult(raw: LeanRun, code: number, repoRoot?: string): LeanIssueEntry {
   // Render from the raw rows before the same public-path pass that the report receives.
-  const disclosure = unprovenDisclosureFromLog(raw.steps);
+  const disclosure =
+    withheldReport(raw.steps) === undefined ? unprovenDisclosureFromLog(raw.steps) : "";
   const publicDisclosure = disclosure === "" ? "" : publicUnprovenWords(disclosure, repoRoot);
-  const run = eachText(raw, (text) =>
-    text.includes("NOT PROVEN") || text.includes("Unproven review findings")
-      ? publicUnprovenWords(text, repoRoot)
-      : publicWords(text, repoRoot),
-  );
+  const run = eachText(raw, (text) => publicUnprovenWords(text, repoRoot));
   const steps = run.steps;
   const prUrl = prUrlOf(steps);
   const status = leanStatus(run, code);
@@ -373,7 +370,7 @@ export function leanIssueResult(raw: LeanRun, code: number, repoRoot?: string): 
   if (named !== undefined) result.failedStep = named;
   if (failure !== undefined) result.failure = failure;
   if (prUrl !== undefined) result.prUrl = prUrl;
-  const handoff = leanHandoff(run, cap, publicDisclosure);
+  const handoff = leanHandoff(run, cap, publicDisclosure, repoRoot);
   if (handoff !== undefined) result.handoff = handoff;
   // The gate events, attached whole or not at all. The projection builds the object
   // separately so the document either carries the key or does not: a field filled

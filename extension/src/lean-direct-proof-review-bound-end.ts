@@ -40,6 +40,7 @@
  * reason (#3017 AC4).
  */
 import { neutraliseEvidence } from "./comment-evidence.ts";
+import { inert } from "./lean-derive-inert.ts";
 import {
   PROOF_MAX_FINDINGS,
   PROOF_SEVERITIES,
@@ -277,7 +278,7 @@ export type SalvageRow = Pick<ProofFinding, "severity" | "claim">;
  *  arm can name every finding it kept. The reason's KEPT clause has its own row cap, because a
  *  reason is read at a terminal — the point where two ceilings are one fact, not two. */
 export function boundEndSalvageRows(rows: readonly SalvageRow[]): string[] {
-  return rows.map(({ severity, claim }) => neutraliseEvidence(`${severity} ${claim}`));
+  return rows.map(({ severity, claim }) => neutraliseEvidence(inert(`${severity} ${claim}`)));
 }
 
 /**
@@ -294,7 +295,7 @@ export function boundEndDisclosure(judged: readonly Judged[], bound: string): st
       ({ finding: f }) =>
         `${f.severity} unproven (ended by the ${bound} bound): ${f.claim} (${f.check})`,
     )
-    .map(neutraliseEvidence)
+    .map((row) => neutraliseEvidence(inert(row)))
     .join(" / ");
   // The count is of what the CLAUSE shows, not of what a cap would have dropped: at or under the
   // row cap there is nothing to say, and `+0 more` on a two-finding review is a lie about a drop.

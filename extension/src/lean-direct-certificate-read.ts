@@ -36,6 +36,7 @@ import { type Judged, findingsComment } from "./lean-direct-proof-telemetry.ts";
 import { holds } from "./lean-direct-proof-weigh.ts";
 import { reviewOutOfTime } from "./lean-direct-repair-room.ts";
 import { unprovenDisclosureFromLog } from "./lean-direct-unproven-log.ts";
+import { unprovenDisclosure, unprovenRows } from "./lean-direct-unproven.ts";
 import type { PrReadBack } from "./lean-pr-read-back.ts";
 import { isUnprepared } from "./lean-unprepared.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
@@ -160,7 +161,7 @@ export async function certifiedReview(ctx: HandlerCtx, deps: ReviewDeps): Promis
   };
   // A clean certificate is what puts the PR up for merge, so it is marked ready here, before `ci` runs.
   if (!leanDirectLandEnabled() || certifiedHead(out) === undefined) return out;
-  const prReadBack = await markReady(ctx, deps, facts);
+  const prReadBack = await markReady(ctx, deps, facts, out);
   return prReadBack === undefined ? out : { ...out, prReadBack };
 }
 
@@ -174,17 +175,22 @@ async function markReady(
   ctx: HandlerCtx,
   deps: ReviewDeps,
   facts: ProofFacts,
+  currentOutcome: Outcome,
 ): Promise<PrReadBack | undefined> {
   if (deps.readyPr === undefined)
     throw new ReviewInfraError("the direct head is certified, but no seam marks the PR ready", []);
   try {
     const number = prNumberFromLog(ctx.steps);
     if (number === undefined) throw new Error("the step log records no PR");
-    const current = findingsComment(facts.judged ?? []);
-    // `ctx.steps` is the log before this review, so this adds findings from earlier repair rounds
-    // without repeating the current review's rows.
-    const earlier = unprovenDisclosureFromLog(ctx.steps, facts.judged ?? []);
-    const listed = [current, earlier].filter((text) => text !== "").join("\n\n");
+    const judged = facts.judged ?? [];
+    const currentRows = currentOutcome.directUnproven ?? unprovenRows(judged);
+    // The engine has already written this review's write-ahead entry into ctx.steps. Exclude that
+    // entry from earlier history; its durable outcome is rendered separately below.
+    const earlierSteps = ctx.steps.filter((step) => step.key !== ctx.stepKey);
+    const current = findingsComment(judged.filter((j) => j.verdict.proven));
+    const currentDisclosure = unprovenDisclosure(currentRows);
+    const earlier = unprovenDisclosureFromLog(earlierSteps, judged, currentRows);
+    const listed = [current, currentDisclosure, earlier].filter((text) => text !== "").join("\n\n");
     return await deps.readyPr(ctx.repoRoot, number, listed);
   } catch (err) {
     throw new ReviewInfraError(

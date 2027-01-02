@@ -94,10 +94,10 @@ export function findingsComment(judged: readonly Judged[]): string {
 export function disclosure(judged: readonly Judged[]): string {
   if (judged.length === 0) return "";
   const rows = judged.map((j) => {
-    const row = neutraliseEvidence(findingRow(j));
+    // Redact before the evidence clip can cut a credential into an unrecognisable fragment.
+    const row = neutraliseEvidence(inert(findingRow(j)));
     if (j.verdict.proven) return row;
-    // Keep the reason's established row shape. The public renderer adds the explicit caveat;
-    // here an unsafe row is withheld without changing the bounded reason's contract.
+    // Keep the reason's established row shape, but use the same public-row safety decision.
     return publicUnprovenRow(unprovenRowOf(j)) === WITHHELD ? WITHHELD : row;
   });
   // Each row is neutralised (and clipped) on its own, so one long claim cannot push the rest off.
