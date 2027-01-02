@@ -37,6 +37,15 @@ assert(lens !== undefined, "precondition: the bundled lens roster resolves an en
 // to the pre-#995 shape, so the paragraph has to reach the child here too.
 const plain = lensPromptFor(lens, "diff --git a/a b/a", "ctx", undefined, []);
 
+assert(
+  !plain.includes("checked out at the **base commit**"),
+  "the prompt does not call the reviewer child's checkout the base commit",
+);
+assert(
+  plain.includes("this prompt does not establish one"),
+  "without a commit note the prompt does not invent a commit for the child's directory",
+);
+
 for (const [re, what] of [
   [/the diff above is the whole change and it is ALREADY in your prompt/i, "AC3: the brief says the diff is already inlined in this prompt"],
   [/read each (touched|changed) file at most once/i, "AC3: a touched file is read at most once"],
@@ -67,7 +76,7 @@ for (const [re, what] of [
   // appended over it (test-lens-evidence.ts pins that sentence as the final line).
   const last = [...withBody.split("\n").reverse()].find((l) => l.trim() !== "") ?? "";
   assert(/^After writing your summary, STOP/.test(last), "#2127 brief: the terminal STOP sentence is still the last line");
-  const headingAt = withBody.indexOf("## Your working directory is NOT the branch");
+  const headingAt = withBody.indexOf("## Your working directory");
   const at = withBody.search(/read each (touched|changed) file at most once/i);
   assert(
     headingAt >= 0 && at >= 0 && at < withBody.indexOf("## How to report findings"),
@@ -77,7 +86,7 @@ for (const [re, what] of [
 
 // R5: nothing the existing suites pin was disturbed.
 assert(
-  plain.includes("## Your working directory is NOT the branch") &&
+  plain.includes("## Your working directory") &&
     plain.includes("## How to report findings") &&
     plain.includes("## Stay in the review lane"),
   "R5: the pre-existing headings are all still present",

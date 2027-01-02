@@ -1,13 +1,13 @@
 #!/usr/bin/env bun
 /**
- * Lens prompts and the branch read: a lens child reads the BRANCH version of a
- * changed file through `readFileAtBranch`, never through its detached cwd, and
- * every lens is told that opening a file yields the pre-change copy.
+ * Lens prompts and the branch read: `readFileAtBranch` can return the BRANCH
+ * version of a changed file explicitly, while the lens prompt leaves the
+ * reviewer child's directory commit to the reviewer-tree note.
  *
- * The reviewed diff is built from `origin/<base>..origin/<branch>`, but the
- * lens children run with `cwd` set to a worktree detached at `baseSha`. The
- * first block builds a REAL git repo in that configuration and asserts the
- * branch read returns the change the on-disk copy lacks.
+ * The reviewed diff is built from `origin/<base>..origin/<branch>`. The first
+ * block builds a REAL git repo with an on-disk base checkout and asserts the
+ * explicit branch read returns the change the on-disk copy lacks; reviewer
+ * tree isolation is covered separately.
  *
  * The blocking BAR is a separate concern with its own suite — `test-review-bar.ts`
  * (split out for AGENTS.md §12's file-size limit).
@@ -38,7 +38,7 @@ const EVIDENCE_ROSTER = buildLensRoster(path.resolve(import.meta.dirname, "..", 
 const LENS_SIMPLE = EVIDENCE_ROSTER.find((e) => e.name === "SIMPLICITY")!;
 const LENS_SECURITY = EVIDENCE_ROSTER.find((e) => e.name === "SECURITY")!;
 
-// ------------------- the wrong-tree canary, against a real detached worktree
+// ------------------- the explicit branch-read canary, against a real detached worktree
 
 {
   const origin = path.join(tmp, "origin.git");
@@ -70,12 +70,12 @@ const LENS_SECURITY = EVIDENCE_ROSTER.find((e) => e.name === "SECURITY")!;
     repo,
   );
 
-  // Now put the repo back at base — this is the state a lens child's cwd is in.
+  // Put the repo back at base to make the on-disk/branch distinction explicit.
   await sh(`git checkout -q ${baseSha}`, repo);
   const onDisk = await fs.readFile(path.join(repo, "docs/deployment.md"), "utf8");
   assert(
     onDisk === BASE && !onDisk.includes("no timeout at all"),
-    "canary: the filesystem a reviewer would read is the BASE version — the change is not there",
+    "canary: the detached base checkout contains the BASE version — the change is not there",
   );
 
   const atBranch = await readFileAtBranch(repo, "feature/x", "docs/deployment.md");
@@ -98,11 +98,13 @@ const LENS_SECURITY = EVIDENCE_ROSTER.find((e) => e.name === "SECURITY")!;
     "a ref that is not a plain name is rejected before it reaches the shell",
   );
 
-  // Every lens must be told its filesystem is stale.
+  // Every lens must be told not to infer its directory's commit from the diff.
   const prompt = lensPromptFor(LENS_SIMPLE, diff, "ctx", undefined, EVIDENCE_ROSTER);
   assert(
-    /working directory is NOT the branch/i.test(prompt) && /base commit/.test(prompt),
-    "every lens is warned that opening a file yields the pre-change version",
+    /## Your working directory/i.test(prompt) &&
+      !/base commit/.test(prompt) &&
+      /this prompt does not establish one/.test(prompt),
+    "every lens prompt leaves the directory commit to the reviewer-tree note",
   );
 }
 

@@ -12,7 +12,9 @@
 import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { codebaseMemoryProject } from "../src/reviewer-tree.ts";
+import { lensPromptFor } from "../src/lens-review-format.ts";
+import { LENS_ROSTER } from "../src/lens-roster.ts";
+import { codebaseMemoryProject, codeIndexNote } from "../src/reviewer-tree.ts";
 import { runWithReviewerTree } from "../src/spawn-reviewer-isolation.ts";
 import type { DispatchResult, DispatchSpec } from "../src/types.ts";
 import { gitTestEnv } from "./lib/git-test-env.ts";
@@ -42,6 +44,13 @@ assert(
 );
 assert(codebaseMemoryProject("/srv/ä") === "srv-c3a4", "a non-ASCII byte becomes two hex digits");
 
+const noIndexNote = codeIndexNote(undefined, "0123456789abcdef0123456789abcdef01234567");
+assert(
+  noIndexNote.includes("commit 0123456789abcdef0123456789abcdef01234567"),
+  "a reviewer tree without an index still names its commit",
+);
+assert(!noIndexNote.includes("project"), "a missing index does not produce index instructions");
+
 const main = realpathSync(mkdtempSync(path.join(os.tmpdir(), "rev-2329-")));
 const git = makeGit(main, gitEnv);
 git.run("init", "-q", "-b", "main");
@@ -52,40 +61,87 @@ const reviewed = path.join(main, ".worktrees", "issue-7");
 git.run("worktree", "add", "-q", "-b", "issue-7", reviewed);
 const head = git.out("rev-parse", "HEAD");
 
-const capture = async (role: string, cwd = reviewed) => {
+const capture = async (role: string, cwd = reviewed, prompt = "REVIEW THIS") => {
   let seen: DispatchSpec | undefined;
-  await runWithReviewerTree({ role, prompt: "REVIEW THIS", cwd }, async (s) => {
+  let treeHead = "";
+  await runWithReviewerTree({ role, prompt, cwd }, async (s) => {
     seen = s;
+    if (s.cwd !== undefined) {
+      try {
+        treeHead = makeGit(s.cwd, gitEnv).out("rev-parse", "HEAD");
+      } catch {
+        // The fail-open case deliberately keeps a non-repository cwd.
+      }
+    }
     return { role, ok: true, text: "", toolUses: [] } as unknown as DispatchResult;
   });
-  return seen as DispatchSpec;
+  return { spec: seen as DispatchSpec, treeHead };
 };
 
-const lens = await capture("code-review-specialist");
+const lensEntry = LENS_ROSTER[0];
+if (!lensEntry) throw new Error("precondition: the bundled lens roster resolves an entry");
+const lensPrompt = lensPromptFor(lensEntry, "diff --git a/a b/a", "ctx", undefined, []);
+const lens = await capture(
+  "code-review-specialist",
+  reviewed,
+  `${lensPrompt}\nREVIEW THIS`,
+);
 const expected = codebaseMemoryProject(main);
 assert(
-  lens.cwd !== reviewed && lens.cwd?.includes("pi-rukas-review-") === true,
+  lens.spec.cwd !== reviewed && lens.spec.cwd?.includes("pi-rukas-review-") === true,
   "the lens child runs in a throwaway tree",
 );
 assert(
-  lens.prompt.includes(`project "${expected}"`),
+  lens.spec.prompt.includes(`project "${expected}"`),
   `a .worktrees/ tree's reviewer is given the main checkout's project (${expected})`,
 );
+const promptCommit = lens.spec.prompt.match(/throwaway copy at commit ([0-9a-f]{40})/)?.[1];
 assert(
-  lens.prompt.includes(`commit ${head}`) && !lens.prompt.includes(main),
+  lens.treeHead === head && promptCommit === lens.treeHead,
+  "the prompt names the commit of the tree supplied to the lens child",
+);
+assert(
+  !lens.spec.prompt.includes("checked out at the **base commit**"),
+  "the isolated lens prompt does not contradict the tree's reviewed-head commit",
+);
+assert(
+  lens.spec.prompt.includes(`commit ${head}`) && !lens.spec.prompt.includes(main),
   "the prompt names the pinned SHA and not the live checkout's path",
 );
-assert(lens.prompt.endsWith("REVIEW THIS"), "the caller's prompt follows the note unchanged");
+assert(lens.spec.prompt.endsWith("REVIEW THIS"), "the caller's prompt follows the note unchanged");
 
 const adv = await capture("adversarial-developer");
-assert(adv.prompt.includes(`project "${expected}"`), "the adversarial child is given it too");
+assert(adv.spec.prompt.includes(`project "${expected}"`), "the adversarial child is given it too");
 
 const sibling = `${main}-sibling`;
 git.run("worktree", "add", "-q", "-b", "issue-8", sibling);
 const sib = await capture("code-review-specialist", sibling);
 assert(
-  sib.prompt.includes(`project "${codebaseMemoryProject(sibling)}"`),
+  sib.spec.prompt.includes(`project "${codebaseMemoryProject(sibling)}"`),
   "a sibling worktree's reviewer is given that worktree's own project",
+);
+
+const plain = mkdtempSync(path.join(os.tmpdir(), "rev-2329-plain-"));
+const fallback = await capture("code-review-specialist", plain, lensPrompt);
+assert(fallback.spec.cwd === plain, "a failed tree creation leaves the child in the caller's cwd");
+assert(
+  !/commit [0-9a-f]{40}/.test(fallback.spec.prompt),
+  "the fail-open lens prompt does not claim an unlooked-up commit",
+);
+assert(
+  fallback.spec.prompt.includes("this prompt does not establish one"),
+  "the fail-open lens prompt says that no commit is established",
+);
+
+const priorIsolation = process.env.PI_ENSEMBLE_REVIEWER_ISOLATION;
+process.env.PI_ENSEMBLE_REVIEWER_ISOLATION = "0";
+const optedOut = await capture("code-review-specialist", reviewed, lensPrompt);
+if (priorIsolation === undefined) delete process.env.PI_ENSEMBLE_REVIEWER_ISOLATION;
+else process.env.PI_ENSEMBLE_REVIEWER_ISOLATION = priorIsolation;
+assert(optedOut.spec.cwd === reviewed, "the opt-out leaves the child in the reviewed cwd");
+assert(
+  !/commit [0-9a-f]{40}/.test(optedOut.spec.prompt),
+  "a refused tree creation does not add a commit note to the lens prompt",
 );
 
 process.exit(exit);

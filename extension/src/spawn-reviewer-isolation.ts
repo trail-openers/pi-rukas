@@ -9,8 +9,8 @@
  * exists. The rules themselves (when a tree is made, what it is detached at,
  * what a failure means) are `reviewer-tree.ts`'s contract; this module adds only
  * the shape the spawn path needs — run the dispatch with a relocated spec whose
- * prompt names the code index to query, and remove the tree however the
- * dispatch ends.
+ * prompt names the tree's commit and code index, and remove the tree however
+ * the dispatch ends.
  */
 
 import { execp } from "./exec.ts";
@@ -71,7 +71,7 @@ export async function runWithReviewerTree(
   const treeCwd = tree.cwd;
   trace(`reviewer-tree: ${spec.role} runs in ${treeCwd} at ${headSha.slice(0, 12)}`);
   try {
-    const note = tree.indexedRoot ? codeIndexNote(tree.indexedRoot, headSha) : "";
+    const note = codeIndexNote(tree.indexedRoot, headSha);
     return await dispatch({
       ...spec,
       cwd: treeCwd,
