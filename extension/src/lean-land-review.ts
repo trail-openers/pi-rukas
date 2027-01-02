@@ -17,6 +17,7 @@
 import { leanDirectLandEnabled } from "./lean-direct-land-switch.ts";
 import { directLandRefusal, landableHead } from "./lean-direct-land.ts";
 import type { LandDeps } from "./lean/land-deps.ts";
+import type { PrBodyRefresh } from "./lean/publish-draft.ts";
 import type { Outcome, Step } from "./lean/state.ts";
 
 /** Why this log's review does not license merging `head`, or `undefined` when it does. */
@@ -36,6 +37,7 @@ export async function heldForReview(
   repoRoot: string,
   recorded: number | undefined,
   why: string,
+  refreshBody?: PrBodyRefresh,
 ): Promise<Outcome> {
   const refused = (note: string): Outcome => ({
     kind: "refused",
@@ -45,7 +47,7 @@ export async function heldForReview(
     const number = await deps.openPr(repoRoot, recorded);
     if (number === undefined)
       return refused("no open PR: the one this run published is closed or gone");
-    await deps.toDraft(repoRoot, number);
+    await deps.toDraft(repoRoot, number, refreshBody);
     return { ...refused(`PR #${number} was put back to draft`), draft: true };
   } catch (err) {
     return refused(

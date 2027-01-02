@@ -67,6 +67,27 @@ await cleanRow(assert, "autoMerge false, on GitLab", { forge: "gitlab" }, "autoM
   );
 }
 
+// A red or unrun CI verdict must reconcile the ready body as well as the draft state.
+{
+  const configured = files(false);
+  const work = JSON.parse(configured[".pi/work.json"] ?? "{}");
+  delete work.verify.full;
+  const rig = await unpreparedRig({
+    files: { ...configured, ".pi/work.json": JSON.stringify(work) },
+  });
+  const got = await rig.verb(["7", "--json"], LAND);
+  const forged = rig.forge.read();
+  const body = forged.prBody ?? "";
+  assert(got.walk.includes("ci:red"), `the fixture must reach a red CI verdict: ${got.walk}`);
+  assert(
+    forged.draft === true &&
+      body.includes("not verified (draft)") &&
+      body.includes("- draft:") &&
+      !body.includes("head: verified"),
+    `a ready PR whose CI cannot run is drafted with a draft body: ${body}; walk=${got.walk}`,
+  );
+}
+
 cleanupUnprepared();
 cleanupRoots();
 process.exit(failures());

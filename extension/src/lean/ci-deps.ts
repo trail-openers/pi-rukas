@@ -9,7 +9,11 @@ import { execp } from "../exec.ts";
 import { mergeEvidenceViewCmd, prChecksCmd, shq } from "../forge-commands.ts";
 import type { Forge } from "../forge-types.ts";
 import { type WorkConfig, loadWorkConfig } from "./config.ts";
+import type { HandlerCtx } from "./engine.ts";
 import { forgeFor } from "./io.ts";
+import { mustBeFromHere } from "./own-pr.ts";
+import { reusedDraftState } from "./publish-draft.ts";
+import { draftRunPublishBody } from "./run-pr-body.ts";
 import type { VerifyExec } from "./verify-types.ts";
 
 /** What `ci` reaches outside itself. Everything is argv-or-CLI, never a model. */
@@ -65,6 +69,8 @@ export interface CiDeps {
    * commands it never ran.
    */
   forge: (repoRoot: string) => PromiseLike<Forge | undefined>;
+  /** Reconcile a ready PR after a red verdict; tests may omit this forge write seam. */
+  redPr?: (ctx: HandlerCtx, prNumber: number, head: string) => Promise<void>;
 }
 
 /** The real timer: the poll's default sleep, never a zero-delay loop. */
@@ -82,6 +88,15 @@ export function ciDeps(): CiDeps {
     sleep: realSleep,
     now: Date.now,
     forge: forgeFor,
+    redPr: async (ctx, prNumber, head) => {
+      const f = await forgeFor(ctx.repoRoot);
+      // With no adapter there is no PR write to reconcile; the red verdict still stands.
+      if (f === undefined) return;
+      const current = await f.prView(prNumber);
+      mustBeFromHere(current);
+      if (current.state !== "OPEN" || current.headRefOid !== head) return;
+      await reusedDraftState(f, current, true, (pr) => draftRunPublishBody(ctx, pr, head));
+    },
   };
 }
 

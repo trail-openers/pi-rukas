@@ -43,20 +43,33 @@ export async function createdDraftState(
  * A reused PR keeps whatever state the PREVIOUS run left it, so a not-green run finding it ready puts it back
  * to draft — and a `prDraft` that fails is infrastructure, never a no-op.
  */
+export type PrBodyRefresh = (current: NormalizedPullRequest) => Promise<string>;
+
 export async function reusedDraftState(
-  f: Pick<PublishForge, "prView" | "prDraft">,
+  f: Pick<PublishForge, "prView" | "prDraft" | "prEdit">,
   found: NormalizedPullRequest,
   draft: boolean,
+  refreshBody?: PrBodyRefresh,
 ): Promise<NormalizedPullRequest> {
+  let current = found;
+  if (draft && refreshBody !== undefined) {
+    const body = await refreshBody(found);
+    if (body !== found.body) {
+      if (f.prEdit === undefined)
+        throw new PublishInfraError("the forge adapter cannot edit the pull request body");
+      await f.prEdit(found.number, body);
+      current = { ...found, body };
+    }
+  }
   // ONE read, then branch on the answer: the `draft` arm lets a refusal stand (decision to make, no guessing),
   // the other swallows it and records nothing.
   const observed = draft
-    ? await draftStateOf(f, found)
-    : await draftStateOf(f, found).catch(() => undefined);
-  if (!draft) return { ...found, isDraft: observed };
+    ? await draftStateOf(f, current)
+    : await draftStateOf(f, current).catch(() => undefined);
+  if (!draft) return { ...current, isDraft: observed };
   // Past the refusal above the answer is `true`: already a draft, nothing to put back.
-  if (observed === true) return { ...found, isDraft: observed };
-  await f.prDraft(found.number).catch((err: unknown) => {
+  if (observed === true) return { ...current, isDraft: observed };
+  await f.prDraft(current.number).catch((err: unknown) => {
     throw new PublishInfraError(
       `could not put the reused PR #${found.number} back to draft: ${(err as Error)?.message ?? String(err)}`,
     );
@@ -75,7 +88,7 @@ export async function reusedDraftState(
     throw new PublishInfraError(
       `the reused PR #${found.number} does not report itself a draft after prDraft, and this run must not leave it ready${why === undefined ? "" : ` (${why})`}`,
     );
-  return { ...found, isDraft: after };
+  return { ...current, isDraft: after };
 }
 
 /**

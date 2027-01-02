@@ -184,7 +184,7 @@ function guardsNeedTier(ctx: HandlerCtx): string {
  * throws rather than falling back to the worktree's — and so does one that has moved
  * since (`assertDiskAtVerifiedHead`).
  */
-export async function ciOutcome(ctx: HandlerCtx, deps: CiDeps): Promise<Outcome> {
+async function ciVerdict(ctx: HandlerCtx, deps: CiDeps): Promise<Outcome> {
   // The head the direct certificate covers, which is what CI must run against.
   const verified = landableHead(ctx.steps) ?? attemptsHead(ctx.steps);
   if (verified === undefined)
@@ -320,4 +320,15 @@ export async function ciOutcome(ctx: HandlerCtx, deps: CiDeps): Promise<Outcome>
     reason: `the checks passed at ${verified}: the full verify tier was red, and the base commit ${record.baseSha.slice(0, 12)} already printed all ${String(record.total)} of its failure line(s) (excused)`,
     preexistingFailures: { [CI_FULL_TIER]: record },
   };
+}
+
+/** Run the CI verdict, then withdraw a ready PR whose verification is no longer green. */
+export async function ciOutcome(ctx: HandlerCtx, deps: CiDeps): Promise<Outcome> {
+  const outcome = await ciVerdict(ctx, deps);
+  if (outcome.kind === "red" && deps.redPr !== undefined) {
+    const head = landableHead(ctx.steps) ?? attemptsHead(ctx.steps);
+    const prNumber = prNumberFromLog(ctx.steps);
+    if (head !== undefined && prNumber !== undefined) await deps.redPr(ctx, prNumber, head);
+  }
+  return outcome;
 }

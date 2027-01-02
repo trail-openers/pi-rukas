@@ -242,19 +242,26 @@ export function refreshPublishBody(o: {
   body: string;
   spec: PiSpec;
   head: string;
-  gate: DirectVerifyRecord;
-  gateName: string;
+  /** Draft refreshes may omit the gate: they only withdraw the ready claim. */
+  gate?: DirectVerifyRecord;
+  gateName?: string;
+  /** Refresh to the draft wording instead of the certified ready wording. */
+  draft?: boolean;
   issue?: number;
   version?: string;
   models?: Record<string, string>;
   baseSha?: string;
 }): string {
-  const testGateGreenAt = testGateHead(o.gate, o.head);
-  const verified: PublishBodyInput["verified"] = {
-    head: o.head,
-    gate: o.gateName,
-    checks: gateChecks(o.gate),
-  };
+  const ready = o.draft !== true;
+  const gate = o.gate;
+  const gateName = o.gateName;
+  if (ready && (gate === undefined || gateName === undefined))
+    throw new Error("a ready body refresh needs its gate and gate name");
+  const testGateGreenAt = testGateHead(gate, o.head);
+  const verified: PublishBodyInput["verified"] =
+    ready && gate !== undefined && gateName !== undefined
+      ? { head: o.head, gate: gateName, checks: gateChecks(gate) }
+      : undefined;
   let lines = o.body.split("\n");
   const acceptanceAt = lines.indexOf("## Acceptance criteria");
   const verificationAt = lines.indexOf("## Verification");
@@ -270,13 +277,13 @@ export function refreshPublishBody(o: {
     return publishBody({
       issue: o.issue,
       spec: o.spec,
-      draft: false,
+      draft: !ready,
       version: o.version ?? "unknown",
       models: o.models ?? {},
       baseSha: o.baseSha ?? "",
       head: o.head,
       testGateGreenAt,
-      verified,
+      ...(verified === undefined ? {} : { verified }),
       ...(o.body.trim() === "" ? {} : { specBlock: o.body }),
     });
   }
@@ -288,7 +295,7 @@ export function refreshPublishBody(o: {
       if (lines[index]?.startsWith(prefix) === true) matches.push(index);
     if (matches.length !== 1)
       throw new Error(`the PR body does not hold one generated row for ${criterion.id}`);
-    if (criterion.verify !== "test") continue;
+    if (criterion.verify !== "test" || (!ready && gate === undefined)) continue;
     const index = matches[0];
     const line = index === undefined ? undefined : lines[index];
     if (index === undefined || line === undefined) throw new Error("the generated row disappeared");
@@ -328,8 +335,13 @@ export function refreshPublishBody(o: {
   });
   const at = lines.indexOf("## Verification") + 1;
   lines.splice(at, 0, ...verificationLines({ verified }));
+  if (!ready) {
+    const models = lines.findIndex((line) => line.startsWith("- models:"));
+    if (models < 0) throw new Error("the PR body has no generated models line");
+    lines.splice(models + 1, 0, DRAFT_LINE);
+  }
   const result = lines.join("\n");
-  if (readyWordingProblem(result))
+  if (ready && readyWordingProblem(result))
     throw new Error("the ready body would retain draft or not-verified wording");
   return result;
 }

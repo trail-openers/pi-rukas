@@ -28,7 +28,10 @@
  * a draft at all) in `test-lean-publish-draft-gate.ts`.
  */
 
+import { heldForReview } from "../src/lean-land-review.ts";
 import { PublishInfraError } from "../src/lean/publish-deps.ts";
+import { publishBody } from "../src/lean/publish-body.ts";
+import { reusedDraftState } from "../src/lean/publish-draft.ts";
 import { fakePr } from "./lib/lean-publish-forge.ts";
 import { ROOTS, originHead, runPublish } from "./lib/lean-publish-fixture.ts";
 
@@ -69,6 +72,55 @@ function assert(cond: boolean, msg: string): void {
   assert(
     r.outcome?.draft === true,
     `(m) the outcome records the PR as a draft after the re-draft (got ${String(r.outcome?.draft)})`,
+  );
+}
+
+// Re-drafting refreshes the body through the same seam land uses.
+{
+  const ready = fakePr(97, "https://forge.example/pull/97", "lean/issue-440", false);
+  let body = ready.body;
+  let isDraft = false;
+  const f = {
+    prView: async () => ({ ...ready, isDraft }),
+    prDraft: async () => {
+      isDraft = true;
+    },
+    prEdit: async (_number: number, next: string) => {
+      body = next;
+    },
+  } as unknown as Parameters<typeof reusedDraftState>[0];
+  const draftBody = publishBody({
+    issue: 440,
+    spec: {
+      problem: "p",
+      size: "S",
+      criteria: [{ id: "AC1", text: "t", verify: "test" }],
+    },
+    draft: true,
+    version: "test",
+    models: {},
+    baseSha: "b".repeat(40),
+    head: "a".repeat(40),
+  });
+  const outcome = await heldForReview(
+    {
+      openPr: async () => 97,
+      toDraft: async (_repo, _number, refreshBody) => {
+        await reusedDraftState(f, ready, true, refreshBody);
+      },
+    },
+    "/tmp/repo",
+    97,
+    "the review no longer covers the head",
+    async () => draftBody,
+  );
+  assert(
+    outcome.draft === true &&
+      isDraft &&
+      body.includes("not verified (draft)") &&
+      body.includes("- draft:") &&
+      !body.includes("head: verified"),
+    `(m) re-drafting restores the draft body, not just the draft flag (${body})`,
   );
 }
 

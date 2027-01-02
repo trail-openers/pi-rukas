@@ -26,7 +26,7 @@ import { checksRedReason } from "./ci-tier.ts";
 import type { HandlerCtx } from "./engine.ts";
 import { forgeFor } from "./io.ts";
 import { mustBeFromHere } from "./own-pr.ts";
-import { reusedDraftState } from "./publish-draft.ts";
+import { type PrBodyRefresh, reusedDraftState } from "./publish-draft.ts";
 
 /** The merge call as this step records it, so a test can assert on the pin. */
 export interface MergeCall {
@@ -53,7 +53,7 @@ export interface LandDeps {
   /** The state the forge reports after the merge — the only proof of `merged`. */
   stateAfter: (repoRoot: string, prNumber: number) => PromiseLike<string | undefined>;
   /** Put the PR back to draft and read that back; throws when the forge does not say it is one. */
-  toDraft: (repoRoot: string, prNumber: number) => PromiseLike<void>;
+  toDraft: (repoRoot: string, prNumber: number, refreshBody?: PrBodyRefresh) => PromiseLike<void>;
   loadConfig: (repoRoot: string, baseSha: string) => Promise<LandConfig>;
   /** The child that reads the project's prose; asked only when nothing else states the permission. */
   judge: (repoRoot: string) => PolicyJudgeFn;
@@ -108,12 +108,12 @@ export function landDeps(headless = false): LandDeps {
       if (f === undefined) return undefined;
       return (await f.prView(prNumber))?.state;
     },
-    toDraft: async (repoRoot, prNumber) => {
+    toDraft: async (repoRoot, prNumber, refreshBody) => {
       const f = await adapter(repoRoot);
       if (f === undefined) throw new Error("no forge adapter for this clone");
       const pr = await f.prView(prNumber);
       mustBeFromHere(pr);
-      await reusedDraftState(f, pr, true);
+      await reusedDraftState(f, pr, true, refreshBody);
     },
     loadConfig: landConfig,
     judge: (repoRoot) => judgePolicy(repoRoot, { processGroup: true, ...leanChildOpts(headless) }),

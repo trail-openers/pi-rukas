@@ -38,7 +38,10 @@ type PublishExec = VerifyExec;
  * `prView` exists because `gh pr list --json` carries no `isDraft`, so the list reply alone cannot tell a
  * reused PR's state.
  */
-export type PublishForge = Pick<Forge, "issueView" | "prList" | "prView" | "prDraft" | "prCreate">;
+export type PublishForge = Pick<
+  Forge,
+  "issueView" | "prList" | "prView" | "prDraft" | "prCreate" | "prEdit"
+>;
 
 /** What the step reaches outside itself. */
 export interface PublishDeps {

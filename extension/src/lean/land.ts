@@ -46,6 +46,7 @@ import { authorFromRead, evidenceAuthorRead } from "./../merge-guard-author.ts";
 import type { HandlerCtx } from "./engine.ts";
 import type { LandDeps } from "./land-deps.ts";
 import { prNumberFromLog } from "./review-log.ts";
+import { draftRunPublishBody } from "./run-pr-body.ts";
 import { specifyBranch } from "./specify-tree.ts";
 import type { Outcome } from "./state.ts";
 
@@ -141,7 +142,9 @@ export async function landOutcome(ctx: HandlerCtx, deps: LandDeps): Promise<Outc
 
   const unreviewed = landReviewRefusal(ctx.steps, head);
   if (unreviewed !== undefined)
-    return heldForReview(deps, ctx.repoRoot, prNumberFromLog(ctx.steps), unreviewed);
+    return heldForReview(deps, ctx.repoRoot, prNumberFromLog(ctx.steps), unreviewed, (current) =>
+      draftRunPublishBody(ctx, current, head),
+    );
   try {
     const pr = await verifiedPr(deps, ctx, head);
     if ("why" in pr) return refuse(pr.why);
@@ -169,7 +172,9 @@ export async function landOutcome(ctx: HandlerCtx, deps: LandDeps): Promise<Outc
     // Asked again of the head the forge answered, with nothing left between the answer and the merge.
     const late = landReviewRefusal(ctx.steps, head);
     if (late !== undefined)
-      return await heldForReview(deps, ctx.repoRoot, prNumberFromLog(ctx.steps), late);
+      return await heldForReview(deps, ctx.repoRoot, prNumberFromLog(ctx.steps), late, (current) =>
+        draftRunPublishBody(ctx, current, head),
+      );
     let pause: { paused: boolean; why: string };
     try {
       pause = await deps.paused(ctx.repoRoot);
