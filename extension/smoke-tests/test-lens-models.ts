@@ -237,16 +237,11 @@ async function review(): Promise<void> {
     waiting,
   );
   ac.abort();
-  let queuedAborted = false;
-  try {
-    await queued;
-  } catch {
-    queuedAborted = true;
-  }
+  await queued;
   const afterAbort = lensModelSlotStats(L);
   assert(
-    !ranQueued && queuedAborted && afterAbort.queued === 0,
-    "an abort removes the queued lens without starting its child",
+    ranQueued && afterAbort.queued === 0,
+    "an abort lets the queued lens leave at once",
     afterAbort,
   );
   assert(

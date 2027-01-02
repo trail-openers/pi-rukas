@@ -67,15 +67,20 @@ export function reviewerSlotResult(role: string, error: ReviewerSlotError): Disp
     toolUses: [],
     ms: 0,
     exitCode: null,
-    ...(aborted
-      ? { killCause: "abort" as const }
-      : { resourceExhaustion: { temp: true, memory: true } }),
+    ...(aborted ? { killCause: "abort" as const } : {}),
   };
+}
+
+interface SlotWaiter {
+  take: () => void;
+  capacity: () => void;
 }
 
 interface Slots {
   active: number;
-  waiting: Array<() => void>;
+  waiting: SlotWaiter[];
+  /** Live capacity for the host pool; model pools keep a fixed bound. */
+  cap?: () => number;
 }
 const slots = new Map<string, Slots>();
 // An outer lens/adversarial wrapper may already hold the host slot. The spawn
@@ -84,15 +89,45 @@ const hostSlotContext = new AsyncLocalStorage<true>();
 
 /**
  * Take one slot of `key` (bound `cap`, 0 = unbounded for model pools), queueing FIFO when full.
- * Resolves to a release function, or undefined for an unbounded pool. An
- * abort rejects instead: invoking the callback after cancellation could start
- * a reviewer without holding its host slot.
+ * Resolves to a release function, or undefined for an unbounded pool. Direct
+ * reviewer dispatches reject an abort; lens-model admission continues
+ * to its child so the existing aborted-result shaping still runs.
  */
 type SlotRelease = () => void;
 
+function capacityError(what: string): ReviewerSlotError {
+  return new ReviewerSlotError(
+    "capacity",
+    `${what}: no temp-directory space or memory for a reviewer build`,
+  );
+}
+
+/** Admit queued host reviewers against the latest budget, never a stale cap. */
+function admitWaiting(key: string, s: Slots): void {
+  if (s.cap === undefined) return;
+  const cap = s.cap();
+  if (cap === 0) {
+    for (const waiter of s.waiting.splice(0)) waiter.capacity();
+  } else {
+    while (s.waiting.length > 0 && s.active < cap) {
+      const next = s.waiting.shift();
+      if (next === undefined) break;
+      s.active += 1;
+      next.take();
+    }
+  }
+  if (s.active === 0 && s.waiting.length === 0) slots.delete(key);
+}
+
 function handoffSlot(key: string, s: Slots): void {
+  if (s.cap !== undefined) {
+    // Release first, then admit only while the current capacity allows it.
+    s.active -= 1;
+    admitWaiting(key, s);
+    return;
+  }
   const next = s.waiting.shift();
-  if (next) next();
+  if (next) next.take();
   else {
     s.active -= 1;
     if (s.active === 0) slots.delete(key);
@@ -109,35 +144,46 @@ function takeSlot(
   cap: number,
   what: string,
   signal?: AbortSignal,
+  dynamicCap?: () => number,
+  continueOnAbort = false,
 ): SlotRelease | undefined | Promise<SlotRelease | undefined> {
   if (signal?.aborted) {
+    if (continueOnAbort) return undefined;
     throw new ReviewerSlotError("aborted", `${what} aborted before admission`);
   }
   if (cap === 0) return undefined;
   const s = slots.get(key) ?? { active: 0, waiting: [] };
+  if (dynamicCap !== undefined) s.cap = dynamicCap;
   slots.set(key, s);
   if (s.active >= cap) {
     trace(`lens-model-slots: ${what} (${s.active}/${cap} running)`);
-    // The releaser hands its slot straight over, so `active` is not decremented
-    // and re-taken: a new arrival cannot overtake a queued lens.
     return new Promise<boolean>((resolve, reject) => {
       const take = () => {
         signal?.removeEventListener("abort", leave);
         if (signal?.aborted) {
-          reject(new ReviewerSlotError("aborted", `${what} aborted while queued`));
+          if (!continueOnAbort)
+            reject(new ReviewerSlotError("aborted", `${what} aborted while queued`));
           // The previous holder already handed this waiter its slot. Pass that
           // slot on rather than leaving the pool counted as occupied.
           handoffSlot(key, s);
+          if (continueOnAbort) resolve(false);
           return;
         }
         resolve(true);
       };
-      const leave = () => {
-        const i = s.waiting.indexOf(take);
-        if (i >= 0) s.waiting.splice(i, 1);
-        reject(new ReviewerSlotError("aborted", `${what} aborted while queued`));
+      const capacity = () => {
+        signal?.removeEventListener("abort", leave);
+        if (continueOnAbort && signal?.aborted) resolve(false);
+        else reject(capacityError(what));
       };
-      s.waiting.push(take);
+      const leave = () => {
+        const i = s.waiting.findIndex((waiter) => waiter.take === take);
+        if (i >= 0) s.waiting.splice(i, 1);
+        if (continueOnAbort) resolve(false);
+        else reject(new ReviewerSlotError("aborted", `${what} aborted while queued`));
+        admitWaiting(key, s);
+      };
+      s.waiting.push({ take, capacity });
       signal?.addEventListener("abort", leave, { once: true });
     }).then((took) => (took ? releaseSlot(key, s) : undefined));
   }
@@ -149,28 +195,24 @@ function withHostSlot<T>(
   fn: () => Promise<T>,
   signal: AbortSignal | undefined,
   what: string,
+  continueOnAbort = false,
 ): Promise<T> {
   if (signal?.aborted) {
+    if (continueOnAbort) return fn();
     return Promise.reject(new ReviewerSlotError("aborted", `${what} aborted before admission`));
   }
   if (hostSlotContext.getStore()) return fn();
   const cap = reviewerConcurrency();
-  if (cap === 0) {
-    return Promise.reject(
-      new ReviewerSlotError(
-        "capacity",
-        `${what}: no temp-directory space or memory for a reviewer build`,
-      ),
-    );
-  }
+  if (cap === 0) return Promise.reject(capacityError(what));
   let taken: SlotRelease | undefined | Promise<SlotRelease | undefined>;
   try {
-    taken = takeSlot(HOST_KEY, cap, what, signal);
+    taken = takeSlot(HOST_KEY, cap, what, signal, reviewerConcurrency, continueOnAbort);
   } catch (err) {
     return Promise.reject(err);
   }
   const run = (): Promise<T> => hostSlotContext.run(true, fn);
   if (typeof taken === "function" || taken === undefined) {
+    if (continueOnAbort && signal?.aborted) return fn();
     // Do not yield before starting an immediately admitted child: its progress
     // observer must be attached before a budget can abort the parent signal.
     try {
@@ -184,6 +226,7 @@ function withHostSlot<T>(
     const release = await taken;
     if (signal?.aborted) {
       release?.();
+      if (continueOnAbort) return fn();
       throw new ReviewerSlotError("aborted", `${what} aborted while queued`);
     }
     if (release === undefined) return run();
@@ -213,11 +256,14 @@ export async function withLensModelSlot<T>(
     async () => {
       const cap = lensModelConcurrency();
       const key = cap === 0 ? "" : lensModelKey(lens);
-      const releaseModel = await takeSlot(key, cap, `${lens} waits for ${key}`, signal);
-      if (signal?.aborted) {
-        releaseModel?.();
-        throw new ReviewerSlotError("aborted", `${lens} aborted while queued`);
-      }
+      const releaseModel = await takeSlot(
+        key,
+        cap,
+        `${lens} waits for ${key}`,
+        signal,
+        undefined,
+        true,
+      );
       try {
         return await fn();
       } finally {
@@ -226,6 +272,7 @@ export async function withLensModelSlot<T>(
     },
     signal,
     `${lens} waits for a host lens slot`,
+    true,
   );
 }
 

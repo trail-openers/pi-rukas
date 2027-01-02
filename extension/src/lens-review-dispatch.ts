@@ -14,7 +14,6 @@ function reviewerSlotBlockedRow(lens: RosterEntry, error: ReviewerSlotError): Le
     attempts: 0,
     blocked: true,
     parseError: error.message,
-    ...(error.reason === "capacity" ? { resourceExhaustion: { temp: true, memory: true } } : {}),
   };
 }
 

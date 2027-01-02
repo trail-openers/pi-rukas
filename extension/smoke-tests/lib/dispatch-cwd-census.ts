@@ -65,6 +65,8 @@ export const SEAM_PLUMBING = new Set([
   // #1975 — the reviewer-isolation wrapper: it wraps the caller's `dispatch` to relocate a
   // reviewer spec's cwd and release the throwaway tree, so it adds no site.
   "spawn-reviewer-isolation.ts",
+  // The reviewer-slot wrapper forwards its caller's dispatch and spec; it does not choose a cwd.
+  "spawn-reviewer-slot.ts",
   // #2019 — the operator-config guard: it takes an opaque `runChild` callback and calls it once, so
   // it adds no site and its census stays 0.
   "spawn-operator-config.ts",

@@ -11,7 +11,12 @@ import {
   __setHostBudget,
   budgetFor,
 } from "../src/host-resources.ts";
-import { ReviewerSlotError, withHostReviewerSlot } from "../src/lens-model-slots.ts";
+import {
+  ReviewerSlotError,
+  reviewerSlotResult,
+  withHostReviewerSlot,
+} from "../src/lens-model-slots.ts";
+import { withLensReviewSlot } from "../src/lens-review-dispatch.ts";
 import { formatSingleReport } from "../src/async-jobs-report.ts";
 import { createUsageTally } from "../src/adversarial-usage.ts";
 import { runPhaseWithInfraRetry } from "../src/adversarial-retry.ts";
@@ -78,6 +83,26 @@ try {
     (err) => err instanceof ReviewerSlotError && err.reason === "capacity",
   );
   assert.equal(ran, false, "zero capacity does not invoke a reviewer");
+  const admission = reviewerSlotResult(
+    "code-review-specialist",
+    new ReviewerSlotError("capacity", "no reviewer capacity"),
+  );
+  assert.equal(
+    admission.resourceExhaustion,
+    undefined,
+    "an admission refusal is not a failed reviewer command",
+  );
+  const blocked = await withLensReviewSlot(
+    { name: "SECURITY", skill: "code-review-security" },
+    async () => {
+      throw new Error("the lens must not run without admission capacity");
+    },
+  );
+  assert.equal(
+    blocked.resourceExhaustion,
+    undefined,
+    "a blocked lens admission is not command exhaustion",
+  );
 } finally {
   __setHostBudget();
   if (previousLensConcurrency === undefined)
