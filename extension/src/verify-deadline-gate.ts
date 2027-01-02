@@ -28,22 +28,29 @@ export function verifyDeadlineGate(
     now: ctx.now,
   };
   const boundedExec = verifyDeadlineExec(boundCtx, exec);
+  let projectStarted = false;
+  const projectExec = (async (cmd: string, opts?: Parameters<VerifyExec>[1]) => {
+    const options = opts as { killGroup?: boolean; timeout?: number } | undefined;
+    if (options?.killGroup === true && typeof options.timeout === "number") projectStarted = true;
+    return await boundedExec.exec(cmd, opts);
+  }) as VerifyExec;
   const left = (clock: GateClock): number => {
     const remaining = clock.left();
-    if (remaining > 0) return remaining;
+    // A command that finished after the wall is a gate cut, not a command that never started.
+    if (remaining > 0 || projectStarted) return remaining;
     verifyDeadlineRemainingMs(boundCtx, 1, "direct gate leg");
     return remaining;
   };
   const bounded = (timeoutMs: number, left: () => number): number =>
     Math.max(1, Math.min(timeoutMs, left()));
   return {
-    exec: boundedExec.exec,
+    exec: projectExec,
     throwIfBounded: () => {
       boundedExec.throwIfBounded();
-      verifyDeadlineRemainingMs(boundCtx, 1, "direct gate leg");
+      if (!projectStarted) verifyDeadlineRemainingMs(boundCtx, 1, "direct gate leg");
     },
     read: (clock, timeoutMs) => ({
-      exec: boundedExec.exec,
+      exec: projectExec,
       left: () => left(clock),
       bounded: () => bounded(timeoutMs, () => left(clock)),
     }),
