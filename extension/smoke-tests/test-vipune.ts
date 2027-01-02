@@ -260,32 +260,15 @@ if (!haveVipune) {
       return r.kind === "hits" ? r.hits : [];
     };
 
-    // Fetch both legs of each read-only query together, halving the CLI startup
-    // rounds without launching the whole live corpus at once.
-    const queries = [
-      "work-driver-merged.ts",
-      "work-driver-lens.ts",
-      "work-driver-verify.ts",
-      "merge-queue.ts",
-      "session-store.ts",
-      "widget-render.ts",
-    ];
-    const semantic = new Map<string, MemoryHit[]>();
-    const hybrid = new Map<string, MemoryHit[]>();
-    for (const q of queries) {
-      const [semanticHits, hybridHits] = await Promise.all([leg(q, false), leg(q, true)]);
-      semantic.set(q, semanticHits);
-      hybrid.set(q, hybridHits);
-    }
-    const inject = (q: string) =>
-      selectResults(semantic.get(q) ?? [], hybrid.get(q), { requireAgreement: true });
+    const inject = async (q: string) =>
+      selectResults(await leg(q, false), await leg(q, true), { requireAgreement: true });
 
     for (const q of ["work-driver-merged.ts", "work-driver-lens.ts", "work-driver-verify.ts"]) {
-      const got = inject(q);
+      const got = await inject(q);
       assert(got.length > 0, `LIVE: a basename that HAS a guard injects one (${q})`);
     }
     for (const q of ["merge-queue.ts", "session-store.ts", "widget-render.ts"]) {
-      const got = inject(q);
+      const got = await inject(q);
       assert(
         got.length === 0,
         `LIVE: a basename with NO guard injects nothing (${q}) — the case the floor alone got wrong`,
@@ -294,7 +277,7 @@ if (!haveVipune) {
 
     // Anti-vacuity: prove the corpus is reachable at all, so the zero-injection
     // assertions above are not passing because everything is broken.
-    const raw = semantic.get("work-driver-merged.ts") ?? [];
+    const raw = await leg("work-driver-merged.ts", false);
     assert(raw.length > 0, "LIVE: the store is reachable (the negatives above are not vacuous)");
     assert(
       raw.some((h) => h.similarity >= SIM_FLOOR),
@@ -302,12 +285,12 @@ if (!haveVipune) {
     );
 
     // The RRF fact, measured rather than asserted.
-    const hy = hybrid.get("work-driver-merged.ts") ?? [];
+    const hy = await leg("work-driver-merged.ts", true);
     assert(
       (hy[0]?.similarity ?? 0) >= HYBRID_AGREEMENT,
       "LIVE: a both-retrievers-rank-1 match reaches the agreement bit",
     );
-    const hyNeg = hybrid.get("session-store.ts") ?? [];
+    const hyNeg = await leg("session-store.ts", true);
     assert(
       (hyNeg[0]?.similarity ?? 1) < HYBRID_AGREEMENT,
       "LIVE: a one-retriever match does NOT — this is the whole discriminator",
