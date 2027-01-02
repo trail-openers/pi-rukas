@@ -50,12 +50,19 @@ export async function fullTierExcuse(opts: {
   deps: CiDeps;
   ctx: HandlerCtx;
   full: string;
+  /** The full tier configured at the base; never substitute the head fallback here. */
+  baseFull: string | undefined;
   wt: string;
   stream: string;
   ran: unknown;
   timeoutMs: number;
 }): Promise<{ kind: "excused"; record: PreexistingTierRecord } | { kind: "refused"; why: string }> {
-  const { deps, ctx, full, wt, stream, ran, timeoutMs } = opts;
+  const { deps, ctx, full, baseFull, wt, stream, ran, timeoutMs } = opts;
+  if (baseFull === undefined || baseFull.trim() === "")
+    return {
+      kind: "refused",
+      why: "the base commit has no full verify tier to compare against",
+    };
   if (!ciTierObserved(ran))
     return {
       kind: "refused",
@@ -66,7 +73,7 @@ export async function fullTierExcuse(opts: {
     repoRoot: ctx.repoRoot,
     baseSha,
     issue: ctx.issue,
-    cmd: full,
+    cmd: baseFull,
     timeoutMs,
     remainingMs: () => {
       const deadline = ctx.run.deadlineMs;
@@ -81,6 +88,7 @@ export async function fullTierExcuse(opts: {
   const excuse = baselineExcuse({
     tierName: CI_FULL_TIER,
     cmd: full,
+    baseCmd: baseFull,
     baseSha,
     probe,
     headStream: stream,

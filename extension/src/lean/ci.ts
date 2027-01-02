@@ -48,6 +48,12 @@ import {
 } from "./ci-tier.ts";
 import { DEFAULT_BUDGETS, type WorkConfig } from "./config.ts";
 import type { HandlerCtx } from "./engine.ts";
+import {
+  fullTierSources,
+  readFallbackTier,
+  resolveBaseFullTier,
+  resolveHeadFullTier,
+} from "./full-tier.ts";
 import { prNumberFromLog } from "./review-log.ts";
 import { NO_HOOKS } from "./specify-reset.ts";
 import { specifyBranch, specifyWorktreePath } from "./specify-tree.ts";
@@ -57,7 +63,6 @@ import { type Outcome, newestDecided } from "./state.ts";
 import { budgetFor } from "./step-budget.ts";
 import { oneLine } from "./text-fence.ts";
 import { clipReason } from "./verify-deps.ts";
-import { toVerifyCmdInfra, verifyCmdAtHead } from "./verify-reads.ts";
 import { assertTreeClean } from "./verify-recheck.ts";
 import { VerifyInfraError } from "./verify-types.ts";
 
@@ -202,17 +207,12 @@ export async function ciOutcome(ctx: HandlerCtx, deps: CiDeps): Promise<Outcome>
   // it: the configured full tier, the wait bound and the tier's bound all come
   // from this one read of the run's base commit.
   const cfg = await ciConfig(deps, ctx);
-  const configuredFull = cfg.verify.full?.trim() ? cfg.verify.full : undefined;
+  const readFallback = readFallbackTier(deps.exec, wt, deps.readVerifyCmd);
+  const sources = fullTierSources(cfg.verify.full);
   const configured =
-    configuredFull === undefined
-      ? await (deps.readVerifyCmd === undefined
-          ? verifyCmdAtHead(deps.exec, wt, verified)
-          : deps.readVerifyCmd(wt, verified)
-        ).catch((err: unknown) => {
-          throw toVerifyCmdInfra(err);
-        })
-      : undefined;
-  const full = (configuredFull ?? configured ?? "").trim();
+    sources.configuredFull === undefined ? await readFallback(verified) : undefined;
+  const resolved = resolveHeadFullTier(sources, configured);
+  const full = (resolved.full ?? "").trim();
   if (full === "")
     return ciRed({
       reason: `no full verify tier is configured (.pi/work.json verify.full at the run's base, or .pi/verify-cmd at ${verified.slice(0, 12)}): a run must not land on the fast tier plus the frozen tests alone${guardsNeedTier(ctx)}`,
@@ -299,10 +299,15 @@ export async function ciOutcome(ctx: HandlerCtx, deps: CiDeps): Promise<Outcome>
   // A red full tier stands unless the base commit already printed every failure line the head printed: the
   // excuse is judged on the tier's own output, and it is recorded so the green says what it excused. The base
   // probe runs after the head tier, so its bound is re-read from the cycle clock now, not reused from above.
+  const baseFull = resolveBaseFullTier(
+    sources,
+    sources.configuredFull === undefined ? await readFallback(ctx.run.baseSha) : undefined,
+  );
   const excuse = await fullTierExcuse({
     deps,
     ctx,
     full,
+    baseFull,
     wt,
     stream: tier.stream,
     ran: tier.ran,

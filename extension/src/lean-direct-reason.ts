@@ -24,3 +24,34 @@ export function directReason(reason: string): string {
 
 /** How much TAIL one leg's words may hold inside the record's cap. */
 const DIRECT_REASON_TAIL = 800;
+
+/** The leg shape needed to render a direct verdict's reason. */
+export interface DirectReasonLeg {
+  name: string;
+  kind: "pass" | "judged" | "refused";
+  reason?: string;
+}
+
+/** What the reason says, first so no clip cuts it, when `verify.full` was not run. */
+const FULL_SKIPPED = {
+  identical: "verify.full was not run: the roster's green head run was the same command; ",
+  covering:
+    "verify.full was not run: the roster's green head run, a different command over the whole tree, covered its tests; ",
+};
+
+/** The legs' own words, each named by the leg that spoke, after the skip of `full` if there was one. */
+export function reasonOf(
+  legs: readonly DirectReasonLeg[],
+  head: string,
+  unstable: string,
+  skipped?: keyof typeof FULL_SKIPPED,
+): string {
+  const note = unstable + (skipped === undefined ? "" : FULL_SKIPPED[skipped]);
+  const said = legs
+    .filter((l) => l.kind !== "pass")
+    .map((l) => `${l.name}: ${l.reason}`)
+    .join(" | ");
+  return said === ""
+    ? `direct verify (telemetry only): ${note}no frozen contract, and every leg that ran passed at ${head}`
+    : `direct verify (telemetry only): ${note}${said}`;
+}

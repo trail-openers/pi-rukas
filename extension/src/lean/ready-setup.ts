@@ -25,6 +25,7 @@ import { callerSetupProblem } from "../lean-caller-verify-run.ts";
 import { setupRule } from "../lean-caller-verify.ts";
 import { type UnpreparedRun, admitUnprepared } from "../lean-unprepared.ts";
 import { LeanConfigError, type WorkConfig } from "./config.ts";
+import { fullTierSources, resolveBaseFullTier } from "./full-tier.ts";
 import { oneLine } from "./text-fence.ts";
 import { toVerifyCmdInfra } from "./verify-reads.ts";
 import { rosterStartProblem } from "./verify-roster-command.ts";
@@ -55,11 +56,14 @@ export async function readySetup(
     if (!(err instanceof LeanConfigError)) throw err;
     return { rule: `.pi/work.json at the run's base is unusable: ${oneLine(err.message, 200)}` };
   }
-  if ((config.verify.full?.trim() ?? "") === "" && readVerifyCmd !== undefined) {
+  const sources = fullTierSources(config.verify.full);
+  if (readVerifyCmd !== undefined && sources.configuredFull === undefined) {
     const verifyCmd = await readVerifyCmd().catch((err: unknown) => {
       throw toVerifyCmdInfra(err);
     });
-    if (verifyCmd?.trim()) config = { ...config, verify: { ...config.verify, full: verifyCmd } };
+    const full = resolveBaseFullTier(sources, verifyCmd);
+    if (full !== undefined && full !== config.verify.full)
+      config = { ...config, verify: { ...config.verify, full } };
   }
   if (config.verify.test === undefined) {
     const admitted = admitUnprepared(run, config);

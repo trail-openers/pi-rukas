@@ -40,6 +40,7 @@ async function excuse(lever?: string, hook = "#!/bin/sh\necho generated > gen.tx
       deps: { exec: execp } as CiDeps,
       ctx,
       full: TIER,
+      baseFull: TIER,
       wt: repoRoot,
       stream: FAILURE,
       ran: { code: 1, stdout: FAILURE, stderr: "" },

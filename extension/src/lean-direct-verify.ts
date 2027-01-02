@@ -34,7 +34,7 @@ import {
   NEWLY_FAILING_MAX,
 } from "./lean-direct-fields.ts";
 import { gateClock } from "./lean-direct-gate-wall.ts";
-import { directReason } from "./lean-direct-reason.ts";
+import { directReason, reasonOf } from "./lean-direct-reason.ts";
 import { legLedger, resetGateTree } from "./lean-direct-tree.ts";
 import { ROSTER_NO_PASS, passedNothing } from "./lean-roster-no-pass.ts";
 import { UNPREPARED_GATE, detectedNote } from "./lean-unprepared.ts";
@@ -42,6 +42,12 @@ import { assertSafeRef } from "./lean/../worktree-loss.ts";
 import { porcelain } from "./lean/build-git.ts";
 import { detectSuite } from "./lean/config-detect.ts";
 import { loadWorkConfig } from "./lean/config.ts";
+import {
+  baseFullTierReader,
+  fullTierSources,
+  readFallbackTier,
+  resolveHeadFullTier,
+} from "./lean/full-tier.ts";
 import { fetchIssueBody } from "./lean/io.ts";
 import {
   assertSpecifyWorktreeOwned,
@@ -53,12 +59,7 @@ import { rosterNewlyFailing } from "./lean/state-outcome-maps.ts";
 import { tierTimeoutMs } from "./lean/tier-minutes.ts";
 import { confirmTierRedFrom, probeTierAtBase } from "./lean/verify-baseline.ts";
 import type { VerifyDeps } from "./lean/verify-deps.ts";
-import {
-  commandsFailedAsExecuted,
-  specCriteriaFor,
-  toVerifyCmdInfra,
-  verifyCmdAtHead,
-} from "./lean/verify-reads.ts";
+import { commandsFailedAsExecuted, specCriteriaFor, verifyCmdAtHead } from "./lean/verify-reads.ts";
 import { buildProjectRoster } from "./lean/verify-roster.ts";
 import { canaryFailure, runTier, tiersOf } from "./lean/verify-steps.ts";
 import { isRosterCommand } from "./lean/verify-suite-command.ts";
@@ -198,17 +199,15 @@ export async function directVerifyOutcome(
   if (config === undefined)
     return refusal("could not load the project config at the run's base", head);
 
-  const configuredFull = config.verify.full?.trim() ? config.verify.full : undefined;
+  const readFallback = readFallbackTier(deps.exec, wt, deps.readVerifyCmd);
+  const sources = fullTierSources(config.verify.full);
   const verifyCmd =
-    found === undefined && configuredFull === undefined
-      ? await (deps.readVerifyCmd === undefined
-          ? verifyCmdAtHead(deps.exec, wt, head)
-          : deps.readVerifyCmd(wt, head)
-        ).catch((err: unknown) => {
-          throw toVerifyCmdInfra(err);
-        })
+    found === undefined && sources.configuredFull === undefined
+      ? await readFallback(head)
       : undefined;
-  const fullTier = configuredFull ?? verifyCmd;
+  const resolved = resolveHeadFullTier(sources, verifyCmd);
+  const fullTier = resolved.full;
+  const verifyForTiers = { ...config.verify, full: resolved.tierFull };
   const timeoutMs = deps.timeoutMs ?? tierTimeoutMs(config.verify);
   // The gate's clock (`lean-direct-gate-wall.ts`): the host deadline and any operator wall. Every
   // leg's timeout is what is left of it, and a leg that would start past it records a refusal naming it.
@@ -243,7 +242,7 @@ export async function directVerifyOutcome(
     await resetGateTree(deps.exec, wt, head);
     return result;
   };
-  const tiers = tiersOf(config.verify, verifyCmd);
+  const tiers = tiersOf(verifyForTiers, resolved.headFallback);
   const unsound = await canaryFailure(
     tiers.map(([, cmd]) => cmd),
     wt,
@@ -256,6 +255,7 @@ export async function directVerifyOutcome(
   // The FIRST tier the base excuses — the round's brief leads with its tail, and a later tier never
   // displaces the one that broke first.
   let tierRed: DirectVerify["tierRed"];
+  const baseFull = baseFullTierReader(sources, readFallback, ctx.run.baseSha);
 
   // The project's OWN pre-existing tests, with the base arm. The hardened gate's `none` is a
   // refusal, and its `red` is a judgement about the work: both are recorded here, neither throws,
@@ -358,11 +358,22 @@ export async function directVerifyOutcome(
       trace(`lean/direct: verify.${name} did not repeat at HEAD — treated as a flake`);
       continue;
     }
+    let probeCmd: string | undefined = cmd;
+    if (name === "verify-cmd") probeCmd = await baseFull();
+    if (probeCmd === undefined) {
+      legs.push(
+        refused(
+          `verify.${name}`,
+          `${one.reason}; the base commit has no full verify tier to compare against`,
+        ),
+      );
+      continue;
+    }
     const probe = await probeTierAtBase({
       repoRoot,
       baseSha: ctx.run.baseSha,
       issue,
-      cmd,
+      cmd: probeCmd,
       timeoutMs: bounded(),
       remainingMs: left,
       exec: deps.exec,
@@ -453,30 +464,6 @@ export async function directVerifyOutcome(
 function verdictOf(legs: Leg[]): DirectVerify["verdict"] {
   if (legs.some((l) => l.kind === "judged")) return "red";
   return legs.some((l) => l.kind === "refused") ? "unknown" : "green";
-}
-
-/** What the reason says, first so no clip cuts it, when `verify.full` was not run. */
-const FULL_SKIPPED = {
-  identical: "verify.full was not run: the roster's green head run was the same command; ",
-  covering:
-    "verify.full was not run: the roster's green head run, a different command over the whole tree, covered its tests; ",
-};
-
-/** The legs' own words, each named by the leg that spoke, after the skip of `full` if there was one. */
-function reasonOf(
-  legs: Leg[],
-  head: string,
-  unstable: string,
-  skipped?: keyof typeof FULL_SKIPPED,
-): string {
-  const note = unstable + (skipped === undefined ? "" : FULL_SKIPPED[skipped]);
-  const said = legs
-    .filter((l) => l.kind !== "pass")
-    .map((l) => `${l.name}: ${l.reason}`)
-    .join(" | ");
-  return said === ""
-    ? `direct verify (telemetry only): ${note}no frozen contract, and every leg that ran passed at ${head}`
-    : `direct verify (telemetry only): ${note}${said}`;
 }
 
 /** The direct gate's dependencies in production form: the same wiring `verifyDeps()` builds. */

@@ -18,6 +18,7 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { execp } from "../../src/exec.ts";
+import type { CallerVerify } from "../../src/lean-caller-verify.ts";
 import { directDeps, directOutcome } from "../../src/lean-direct-handler.ts";
 import type { DirectStepDeps } from "../../src/lean-direct-step.ts";
 import { handlersFor, leanSeed } from "../../src/lean/command.ts";
@@ -119,6 +120,8 @@ export async function runDirectCase(opts: {
    *  `testDir` is the directory the case's suite lives in, which the fixture both seeds and hands
    *  to the runner, so the tier and the roster cannot disagree about which files are the suite. */
   telemetryGate?: { verify: Record<string, string>; testDir?: string; testGlob?: string };
+  /** An active caller-command scope for the run and its telemetry gate. */
+  callerVerify?: CallerVerify;
   /** The gate's deps, given to the step whole: a case that drives the gate's OWN legs over output
    *  only the harness can produce (a tier that floods, a report it cannot read) says so here. Every
    *  other leg is the production read. */
@@ -426,6 +429,7 @@ export async function runDirectCase(opts: {
         // "" and every step that reads it refuses the run as an unsafe ref.
         branch,
         ...(opts.directFirst === undefined ? {} : { directFirst: opts.directFirst }),
+        ...(opts.callerVerify === undefined ? {} : { callerVerify: opts.callerVerify }),
       },
       now: opts.now ?? (() => ON_NOW),
     }),

@@ -188,6 +188,10 @@ export function ciLandLog(
     frozenFile?: { path: string; bytes: string; baseBytes: string };
     /** Commit a `.pi/verify-cmd` at the verified head, for the production-reader fallback case. */
     verifyCmd?: string;
+    /** A different `.pi/verify-cmd` at the base, for baseline-probe cases. */
+    baseVerifyCmd?: string;
+    /** A base `.pi/work.json`, including one without `verify.full`. */
+    workJson?: object;
   } = {},
 ): CiLandLog {
   const repoRoot = mkdtempSync(path.join(tmpdir(), "lean-ci-land-"));
@@ -195,6 +199,13 @@ export function ciLandLog(
   git(repoRoot, "init", "-q", "-b", "main");
   mkdirSync(path.join(repoRoot, "src"), { recursive: true });
   writeFileSync(path.join(repoRoot, "src/retry.ts"), "export const retry = () => 1;\n");
+  if (opts.baseVerifyCmd !== undefined || opts.workJson !== undefined) {
+    mkdirSync(path.join(repoRoot, ".pi"), { recursive: true });
+    if (opts.baseVerifyCmd !== undefined)
+      writeFileSync(path.join(repoRoot, ".pi/verify-cmd"), `${opts.baseVerifyCmd}\n`);
+    if (opts.workJson !== undefined)
+      writeFileSync(path.join(repoRoot, ".pi/work.json"), JSON.stringify(opts.workJson));
+  }
   // The base commit, holding whatever the case says the contract looked like BEFORE
   // this run. It is a real commit the repo holds, which a baseline probe must be able
   // to check out — a fabricated sha is `unusable`.

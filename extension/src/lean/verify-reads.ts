@@ -62,8 +62,20 @@ export async function verifyCmdAtHead(
   wt: string,
   head: string,
 ): Promise<string | undefined> {
+  const ref = `${head}:.pi/verify-cmd`;
+  const type = await exec("git", {
+    argv: [...NO_HOOKS, "cat-file", "-t", ref],
+    cwd: wt,
+    timeout: 30_000,
+    maxBuffer: 1024 * 1024,
+  }).catch((err: unknown) => {
+    if (absentVerifyCmd(err)) return undefined;
+    throw toVerifyCmdInfra(err);
+  });
+  // A tree or gitlink has a successful `git show` too; only a blob is a command file.
+  if (type === undefined || (type.stdout ?? "").trim() !== "blob") return undefined;
   const ran = await exec("git", {
-    argv: [...NO_HOOKS, "show", `${head}:.pi/verify-cmd`],
+    argv: [...NO_HOOKS, "show", ref],
     cwd: wt,
     timeout: 30_000,
     maxBuffer: 1024 * 1024,

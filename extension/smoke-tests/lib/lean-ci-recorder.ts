@@ -31,11 +31,13 @@
 
 import { spawnSync } from "node:child_process";
 import { rmSync } from "node:fs";
+import { execp } from "../../src/exec.ts";
 import { detectForge } from "../../src/forge-detect.ts";
+import { inCallerVerify, type CallerVerify } from "../../src/lean-caller-verify.ts";
 import type { Forge } from "../../src/forge-types.ts";
 import type { CiDeps } from "../../src/lean/ci-deps.ts";
 import { ciOutcome } from "../../src/lean/ci.ts";
-import { defaultConfig } from "../../src/lean/config.ts";
+import { defaultConfig, loadWorkConfig } from "../../src/lean/config.ts";
 import type { Budget } from "../../src/lean/config.ts";
 import type { ProjectRosterRecord } from "../../src/lean/state-outcome-maps.ts";
 import type { DerivedSpec } from "../../src/lean/state-derived-spec.ts";
@@ -49,6 +51,14 @@ export interface CiCase {
   full?: string;
   /** The `.pi/verify-cmd` line the seam answers (the fallback path). */
   verifyCmd?: string;
+  /** A different `.pi/verify-cmd` at the base, for the baseline probe. */
+  baseVerifyCmd?: string;
+  /** A base work.json, read by the production loader when `productionConfig` is set. */
+  workJson?: object;
+  /** Use the production config loader at the base. */
+  productionConfig?: boolean;
+  /** An active caller-command scope around the step. */
+  callerVerify?: CallerVerify;
   /** Use the real git reader instead of injecting the command, to cover production wiring. */
   defaultVerifyCmdRead?: boolean;
   /** Make the injected reader fail, to pin the infrastructure classification. */
@@ -247,6 +257,8 @@ function logOpts(c: CiCase): Parameters<typeof ciLandLog>[1] {
     ...(c.clockMs === undefined ? {} : { clockMs: c.clockMs }),
     ...(c.frozenBytes === undefined ? {} : { frozenFile: { ...c.frozenBytes } }),
     ...(c.verifyCmd === undefined ? {} : { verifyCmd: c.verifyCmd }),
+    ...(c.baseVerifyCmd === undefined ? {} : { baseVerifyCmd: c.baseVerifyCmd }),
+    ...(c.workJson === undefined ? {} : { workJson: c.workJson }),
   };
 }
 
@@ -289,6 +301,7 @@ import {
  */
 export async function run(c: CiCase): Promise<Ran> {
   const f = ciLandLog(77, logOpts(c));
+  if (c.callerVerify !== undefined) f.ctx.run = { ...f.ctx.run, callerVerify: c.callerVerify };
   // The single head this run is about: the fixture repo's own commit, which is the
   // head the verify step certified. Every forge read the recorder answers — gh's
   // `headRefOid`, the MR's `diff_refs.head_sha`, its embedded pipeline's `sha` and
@@ -307,6 +320,7 @@ export async function run(c: CiCase): Promise<Ran> {
   let viewReads = 0;
   let checksReads = 0;
   const marker = c.full ?? c.verifyCmd ?? "";
+  const baseMarker = c.baseVerifyCmd ?? marker;
   const forgeAxis = c.forge ?? "github";
   const gitlab = forgeAxis === "gitlab" || forgeAxis === "self-hosted";
   // The publish step's URL is the ONE place the step may read the number from, so
@@ -335,7 +349,7 @@ export async function run(c: CiCase): Promise<Ran> {
   const deps: CiDeps = {
     exec: async (cmd, o) => {
       ran.cmds.push(cmd);
-      if (cmd === marker) {
+      if (cmd === (String(o?.cwd ?? "").includes("-baseline-base") ? baseMarker : marker)) {
         // The bound the step asked for, recorded before anything can throw: this
         // is the tier's own wall clock, and the case that cares reads it here.
         ran.tierTimeoutMs = o?.timeout;
@@ -411,13 +425,16 @@ export async function run(c: CiCase): Promise<Ran> {
       if (cmd === "git") return realGit(String(o?.cwd ?? f.repoRoot), (o?.argv ?? []) as string[]);
       return { stdout: "" };
     },
-    loadConfig: async () => ({
-      ...defaultConfig(),
-      verify: { ...(c.full === undefined ? {} : { full: c.full }) },
-      ...(c.ciBudget === undefined
-        ? {}
-        : { budgets: { ...defaultConfig().budgets, ci: { ...c.ciBudget } } }),
-    }),
+    loadConfig: (repoRoot, baseSha) =>
+      c.productionConfig === true
+        ? loadWorkConfig(execp, repoRoot, baseSha, false)
+        : Promise.resolve({
+            ...defaultConfig(),
+            verify: { ...(c.full === undefined ? {} : { full: c.full }) },
+            ...(c.ciBudget === undefined
+              ? {}
+              : { budgets: { ...defaultConfig().budgets, ci: { ...c.ciBudget } } }),
+          }),
     ...(c.verifyCmd === undefined || c.defaultVerifyCmdRead === true
       ? {}
       : { readVerifyCmd: async () => c.verifyCmd }),
@@ -464,7 +481,13 @@ export async function run(c: CiCase): Promise<Ran> {
     now: () => f.ctx.now(),
   };
   try {
-    ran.outcome = await ciOutcome(f.ctx, deps);
+    ran.outcome =
+      c.callerVerify === undefined
+        ? await ciOutcome(f.ctx, deps)
+        : await inCallerVerify(
+            { repoRoot: f.repoRoot, baseSha: f.ctx.run.baseSha, caller: c.callerVerify },
+            () => ciOutcome(f.ctx, deps),
+          );
   } catch (err) {
     ran.threw = err as Error;
   }

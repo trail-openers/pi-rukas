@@ -22,7 +22,9 @@ import path from "node:path";
 import { type ExecOpts, execp } from "../../src/exec.ts";
 import type { DirectRoster, DirectVerifyRecord } from "../../src/lean-direct-fields.ts";
 import type { DirectStepDeps } from "../../src/lean-direct-step.ts";
+import type { CallerVerify } from "../../src/lean-caller-verify.ts";
 import { loadWorkConfig } from "../../src/lean/config.ts";
+import { verifyCmdAtHead } from "../../src/lean/verify-reads.ts";
 import { type Outcome, type Step, loadRun } from "../../src/lean/state.ts";
 import { probeWorktreePath } from "../../src/lean/verify-baseline.ts";
 import { ROSTER_REPORT_FILE } from "../../src/lean/verify-roster-command.ts";
@@ -128,6 +130,12 @@ export async function gate(
     /** Files the base commit carries, so a row's tracked-file edit edits something that was already
      *  there — the field shape, where the child continued a file mainline had authored. */
     baseFiles?: Record<string, string>;
+    /** Read the fallback at the verified head, as the production direct gate does. */
+    useHeadVerifyCmd?: boolean;
+    /** Different fallback commands at the base and head, for the baseline-probe seam. */
+    fallbackCommands?: { base: string; head: string };
+    /** An active caller-command scope for the direct gate. */
+    callerVerify?: CallerVerify;
     /** Rounds the table had already billed when the visit started; the purse rows state their own. */
     buildAttempts?: number;
     /** The tier's own baseline probe answers RED: the mainline authored that tier, so its head red is
@@ -138,6 +146,8 @@ export async function gate(
   } = {},
 ): Promise<{
   runs: string;
+  /** Every non-git command asked by the gate, in order. */
+  commands: string[];
   /** How often the roster ran a red head again. */
   reruns: number;
   verify: Partial<DirectVerifyRecord>;
@@ -167,6 +177,7 @@ export async function gate(
   head: string;
 }> {
   const seen: Leg[] = [];
+  let telemetryBase = "";
   let reruns = 0;
   let baseCheckouts = 0;
   /** The argv of every call the stub answered, in the order it saw them. */
@@ -330,6 +341,7 @@ export async function gate(
         directFirst: true,
         ...(opts.ticketReview === undefined ? {} : { ticketReview: opts.ticketReview }),
         ...(opts.buildAttempts === undefined ? {} : { buildAttempts: opts.buildAttempts }),
+        ...(opts.callerVerify === undefined ? {} : { callerVerify: opts.callerVerify }),
         telemetryGate: {
           verify: {
             fast: "lint",
@@ -345,7 +357,27 @@ export async function gate(
         },
         telemetry: {
           exec,
-          loadConfig: (root: string, base: string) => loadWorkConfig(execp, root, base),
+          loadConfig: (root: string, base: string) => {
+            telemetryBase = base;
+            return loadWorkConfig(
+              execp,
+              root,
+              base,
+              opts.useHeadVerifyCmd === true || opts.fallbackCommands !== undefined
+                ? false
+                : undefined,
+            );
+          },
+          ...(opts.useHeadVerifyCmd === true || opts.fallbackCommands !== undefined
+            ? {
+                readVerifyCmd: async (_wt: string, at: string) =>
+                  opts.fallbackCommands === undefined
+                    ? await verifyCmdAtHead(exec, _wt, at)
+                    : at === telemetryBase
+                      ? opts.fallbackCommands.base
+                      : opts.fallbackCommands.head,
+              }
+            : {}),
           fetchIssueBody: async () => ON_SPEC_BODY,
         },
         suiteFiles: suiteFilesOf("tests/retry_test.ts"),
@@ -392,6 +424,7 @@ export async function gate(
   const direct = of(ran.result.run.steps);
   return {
     runs: seen.join(" "),
+    commands: argvSeen.map((argv) => argv[0] ?? ""),
     reruns,
     verify: direct,
     legs,

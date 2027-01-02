@@ -51,13 +51,19 @@ export function failureLinesOf(stream: string): string[] {
  *
  * The executor prefixes its own `Command failed: <cmd>` echo to what the gate printed, so requiring
  * that writing at the base states nothing about the project's failures. It is the ONLY line discounted,
- * and by WHO WROTE it: admitted only when it quotes the command both runs were given.
+ * and by WHO WROTE it: admitted only when it quotes the command each run was given.
  */
-function harnessResidue(line: string, cmd: string, headRoot: string, probeRoot: string): boolean {
+function harnessResidue(
+  line: string,
+  cmd: string,
+  baseCmd: string,
+  headRoot: string,
+  probeRoot: string,
+): boolean {
   if (!/^Command failed:\s/.test(line)) return false;
   const echoed = line.slice("Command failed:".length).trim();
-  // One command is one command, whichever tree it ran from.
-  const spellings = [cmd, stripRoot(cmd, headRoot), stripRoot(cmd, probeRoot)];
+  // The head and base tiers may be different commands when `.pi/verify-cmd` changed.
+  const spellings = [cmd, baseCmd, stripRoot(cmd, headRoot), stripRoot(baseCmd, probeRoot)];
   return spellings.some(
     (c) => c === stripRoot(echoed, headRoot) || c === stripRoot(echoed, probeRoot),
   );
@@ -185,6 +191,8 @@ const MISSING_DEP_LINE =
 export function baselineExcuse(opts: {
   tierName: string;
   cmd: string;
+  /** The base tier's own command when the head fallback changed between commits. */
+  baseCmd?: string;
   baseSha: string;
   /** The base run's colour, already classified by `classifyBaseRun`. */
   probe: BaseProbe;
@@ -229,7 +237,8 @@ export function baselineExcuse(opts: {
     return { kind: "refused", why: "the head or the base printed nothing" };
   // One key per side: each line with ITS OWN tree's prefix out, keeping every digit — a moved pass count or
   // a renumbered TAP check hands the run back rather than granting a green.
-  const residue = (line: string): boolean => harnessResidue(line, opts.cmd, headRoot, probeRoot);
+  const residue = (line: string): boolean =>
+    harnessResidue(line, opts.cmd, opts.baseCmd ?? opts.cmd, headRoot, probeRoot);
   const headKey = head
     .map((line) => stripRoot(line, headRoot))
     .filter((line) => line.length > 0 && !residue(line))
