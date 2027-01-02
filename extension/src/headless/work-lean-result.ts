@@ -51,6 +51,7 @@ import { specifyBranch } from "../lean/specify-tree.ts";
 import { type LeanRun, type Outcome, type Step, newestDecided } from "../lean/state.ts";
 import { leanUsage } from "../lean/usage-sum.ts";
 import { type HeadlessCap, capStep } from "./caps.ts";
+import { cycleActivity } from "./cycle-activity.ts";
 import type { ResultFailure } from "./failure.ts";
 import {
   type IssueResult,
@@ -367,6 +368,10 @@ export function leanIssueResult(raw: LeanRun, code: number, repoRoot?: string): 
   // conditionally leaves a key holding `undefined` behind for a host that string-compares
   // the JSON.
   result.gates = leanGates(steps, (s) => redactClip(s, TEXT_MAX));
+  const activity = cycleActivity(steps);
+  if (activity.roundsPerStep !== undefined) result.roundsPerStep = activity.roundsPerStep;
+  if (activity.mostFrequentFailingCheck !== undefined)
+    result.mostFrequentFailingCheck = activity.mostFrequentFailingCheck;
   return result;
 }
 

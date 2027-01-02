@@ -19,6 +19,7 @@ import type { CommentsReport } from "../work-driver-issue-comments.ts";
 import type { WorkStep } from "../workflow-state-events.ts";
 import type { WorkState } from "../workflow-state.ts";
 import { type HeadlessCap, capStep } from "./caps.ts";
+import type { FailingCheck } from "./cycle-activity.ts";
 import { lastEvent } from "./exit-code.ts";
 import type { ResultFailure } from "./failure.ts";
 import type { GatesResult } from "./work-lean-gates.ts";
@@ -203,6 +204,10 @@ export interface IssueResult {
    * itself the answer, and docs/headless.md says which governs which.
    */
   gates?: GatesResult;
+  /** Number of visits to each step that ran more than once; absent when none repeated. */
+  roundsPerStep?: Record<string, number>;
+  /** The most frequently failing check or gate, by stable name only. */
+  mostFrequentFailingCheck?: FailingCheck;
   /**
    * The engine that ran the cycle: `classic` for `work`, `lean` for `work-lean`.
    * Absent where no engine ran (`not-started`, a refused start).

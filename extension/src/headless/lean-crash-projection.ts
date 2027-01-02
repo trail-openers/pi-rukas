@@ -31,10 +31,12 @@
  * the refusal module decides it; a file for ANOTHER issue is never asked about.
  */
 
+import { eachText, publicWords } from "../lean-public-words.ts";
 import { legacyWorkStateExists, legacyWorkStateRefusalMessage } from "../lean/legacy-work-state.ts";
 import { exitCodeFor } from "../lean/machine.ts";
 import { leanStateFile, loadRun } from "../lean/state-store.ts";
-import { isTerminal } from "../lean/state.ts";
+import { type Step, isTerminal } from "../lean/state.ts";
+import { cycleActivity } from "./cycle-activity.ts";
 import { EXIT } from "./exit-code.ts";
 import type { ResultFailure } from "./failure.ts";
 import { type IssueResult, notStartedResult } from "./result.ts";
@@ -64,12 +66,24 @@ function crashedFailure(message: string): ResultFailure {
  * a different fact — so it composes `notStartedResult` with `crashed`/30 instead
  * of asking the answered-run projection to invent a fourth status.
  */
-function leanCrashEntry(issue: number, stateFile: string, message: string): IssueResult {
-  return {
+function leanCrashEntry(
+  issue: number,
+  stateFile: string,
+  message: string,
+  steps?: readonly Step[],
+): IssueResult {
+  const entry: IssueResult = {
     ...notStartedResult(issue, stateFile, EXIT.crash),
     driver: "lean",
     failure: crashedFailure(message),
   };
+  if (steps !== undefined) {
+    const activity = cycleActivity(steps);
+    if (activity.roundsPerStep !== undefined) entry.roundsPerStep = activity.roundsPerStep;
+    if (activity.mostFrequentFailingCheck !== undefined)
+      entry.mostFrequentFailingCheck = activity.mostFrequentFailingCheck;
+  }
+  return entry;
 }
 
 /**
@@ -127,6 +141,7 @@ export async function projectIssueFromRecords(
       entry: leanIssueResult(lean, code, repoRoot),
     };
   }
+  const steps = eachText(lean.steps, (text) => publicWords(text, repoRoot));
   return {
     issue,
     stateFile: leanFile,
@@ -134,6 +149,7 @@ export async function projectIssueFromRecords(
       issue,
       leanFile,
       `the lean run ended in ${lean.state} without a terminal verdict; the run is reported crashed`,
+      steps,
     ),
   };
 }
