@@ -9,7 +9,7 @@ import { isFullCommitSha } from "../commit-sha.ts";
 import { ghAnswered, ghLastLine } from "../gh-failure.ts";
 import { ghJsonUnsupportedReason, isGhNoChecks } from "../gh-json-unsupported.ts";
 import { verifyHostEnv } from "../work-driver-verify-cmd.ts";
-import { type StepActivity, stableCheckName } from "./activity.ts";
+import type { StepActivity } from "./activity.ts";
 import { baseConflictReason } from "./ci-base-conflict.ts";
 import type { CiDeps } from "./ci-deps.ts";
 import { RULES_PAGE, ghBaseCommitCmd, ghReads, ghRequiredReads } from "./ci-deps.ts";
@@ -17,6 +17,7 @@ import { glRead, glRowGrade } from "./ci-forge-gl.ts";
 import type { GlForge } from "./ci-forge-gl.ts";
 import { CI_POLL_MS, READ_AGAIN_FOR_MS, READ_AGAIN_MS } from "./ci-poll.ts";
 import { redMayChange } from "./ci-rerun.ts";
+import { createFailureObserver } from "./ci-tier-activity.ts";
 import type { WorkConfig } from "./config.ts";
 import { MINUTE_MS, deadlineStopsSteps } from "./deadline.ts";
 import type { HandlerCtx } from "./engine.ts";
@@ -370,27 +371,7 @@ export async function checksRedReason(
   const asked = new Set<unknown>();
   let failures = 0;
   let failingSince = start;
-  let failureRound = 0;
-  /** Keep one stable-name observation per work round, not one per poll. */
-  const observeFailures = (rows: ForgeRead["rows"]): void => {
-    if (activity === undefined || rows === undefined) return;
-    const names: string[] = [];
-    for (const row of rows) {
-      const grade = gradeRow(row, gitlab);
-      if (grade !== "red" && grade !== "not-passing") continue;
-      const name = stableCheckName(row.name);
-      if (name !== undefined && !names.includes(name)) names.push(name);
-    }
-    if (names.length === 0) return;
-    if (failureRound === activity.runs) {
-      const round = activity.failures[activity.failures.length - 1];
-      if (round !== undefined)
-        for (const name of names) if (!round.includes(name)) round.push(name);
-      return;
-    }
-    failureRound = activity.runs;
-    activity.failures.push(names);
-  };
+  const observeFailures = createFailureObserver(activity, (row) => gradeRow(row, gitlab));
   /** Wait to ask again after a failed read, or throw when this was the last time. */
   const askAgain = async (err: unknown): Promise<void> => {
     if (!(err instanceof GhReadError)) throw err;
