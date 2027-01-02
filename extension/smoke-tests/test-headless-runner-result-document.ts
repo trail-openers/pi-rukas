@@ -251,8 +251,8 @@ try {
       `the answered document's top-level keys are exactly the classic builder's (${keys.join(", ")})`,
     );
     assert(
-      answered.schemaVersion === 6 && answered.exitCode === EXIT.handoff,
-      `schemaVersion is 6 and the document carries the top-level exitCode (${answered.schemaVersion}/${answered.exitCode}) — the bench reads 6`,
+      answered.schemaVersion === 5 && answered.exitCode === EXIT.handoff,
+      `schemaVersion is 5 and the document carries the top-level exitCode (${answered.schemaVersion}/${answered.exitCode}) — the bench reads 5`,
     );
     const entry = (answered.issues as Record<string, unknown>[])[0] as Record<string, unknown>;
     assert(

@@ -31,7 +31,10 @@ export function certifiedHead(outcome: Outcome | undefined): string | undefined 
     : undefined;
 }
 
-/** The head of a skipped review that both explicit landing opt-ins and the recorded decision may use. */
+/**
+ * The head of a skipped review whose independent ticket review is known complete and whose
+ * explicit landing opt-ins and recorded decision may use it.
+ */
 function skippedReviewLandingHead(outcome: Outcome | undefined): string | undefined {
   if (!leanDirectLandEnabled() || outcome?.kind !== "done") return undefined;
   const arm = outcome.directReviewSwitchedOff;
@@ -44,6 +47,7 @@ function skippedReviewLandingHead(outcome: Outcome | undefined): string | undefi
   const cert = outcome.directCertificate;
   if (
     cert?.review?.switchedOff !== true ||
+    cert.ticketReviewComplete !== true ||
     cert.review.complete !== false ||
     cert.causes?.length !== 1 ||
     cert.causes[0] !== "review-switched-off" ||

@@ -110,6 +110,8 @@ export interface CertificateFacts {
    */
   review: Record<(typeof REVIEW_FLAGS)[number], boolean> &
     Record<(typeof REVIEW_COUNTS)[number], number> & { witnesses: number | null };
+  /** The independent ticket review's completeness on a skipped proof-review certificate. */
+  ticketReviewComplete?: boolean;
   autoMerge: boolean | null;
   authorAllowed: boolean | null;
   /** The gate files `base..head` touches; `null` when the range could not be read. */
@@ -195,7 +197,8 @@ function holds(f: CertificateFacts): Record<CertificateCause, boolean> {
     // A weakened test. A test that fails at the base too is not the run's, whatever else it edited.
     "roster-land-rule": roster !== null && roster.baseVersionRed > 0,
     "review-switched-off": review.switchedOff,
-    "review-incomplete": !review.complete && !review.switchedOff,
+    "review-incomplete":
+      !review.complete && (!review.switchedOff || f.ticketReviewComplete === false),
     "ref-moved": review.refMoved,
     "finding-remaining": review.blocking > 0,
     "criteria-unread": criteria === null,
@@ -212,6 +215,7 @@ function holds(f: CertificateFacts): Record<CertificateCause, boolean> {
 
 /** The certificate of `facts`, or why there is none. */
 export function certify(facts: CertificateFacts): DirectCertificate {
+  const { ticketReviewComplete, ...rest } = facts;
   const review = facts.review.switchedOff ? { ...facts.review, complete: false } : facts.review;
   const raised = holds({ ...facts, review });
   const causes = CERTIFICATE_CAUSES.filter((c) => raised[c]);
@@ -219,8 +223,10 @@ export function certify(facts: CertificateFacts): DirectCertificate {
     schema: SCHEMA,
     causes,
     shasEqual: shasEqualOf(facts.shas),
-    ...facts,
+    ...rest,
     review,
+    // The optional independent ticket fact has a fixed seal position on every write.
+    ...(ticketReviewComplete === undefined ? {} : { ticketReviewComplete }),
   } as const;
   return { ...body, seal: createHash("sha256").update(JSON.stringify(body)).digest("hex") };
 }
@@ -244,6 +250,7 @@ function hasFacts(v: Raw): v is Raw & CertificateFacts {
   const { gate, criteria, review, gateFiles, shas } = v;
   return (
     isShaOrNull(v.head) &&
+    (v.ticketReviewComplete === undefined || typeof v.ticketReviewComplete === "boolean") &&
     isMap(gate) &&
     hasKeys(gate, KEYS.gate) &&
     VERDICTS.some((one) => one === gate.verdict) &&
@@ -278,9 +285,20 @@ function hasFacts(v: Raw): v is Raw & CertificateFacts {
 /** A loaded certificate, or `undefined` for anything `certify` would not write from the same facts. */
 export function loadedCertificate(value: unknown): DirectCertificate | undefined {
   if (!isMap(value) || !hasFacts(value)) return undefined;
-  const { head, gate, criteria, review, autoMerge, authorAllowed, gateFiles, shas } = value;
+  const {
+    head,
+    gate,
+    criteria,
+    review,
+    ticketReviewComplete,
+    autoMerge,
+    authorAllowed,
+    gateFiles,
+    shas,
+  } = value;
   const rebuilt = certify({
     head,
+    ...(ticketReviewComplete === undefined ? {} : { ticketReviewComplete }),
     // The rule compares the roster's numbers, so it is given the compact form alone: a list in a
     // number's place compares as nothing failed.
     gate: { ...gate, roster: directRoster(gate.roster) ?? null },

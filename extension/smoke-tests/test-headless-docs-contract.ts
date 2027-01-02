@@ -125,7 +125,7 @@ has(
   `the two-tier section gives the no-record projection's code as ${EXIT.crash}`,
 );
 assert(
-  RESULT_SCHEMA_VERSION === 6,
+  RESULT_SCHEMA_VERSION === 5,
   `the projection the docs promise stamps schemaVersion ${RESULT_SCHEMA_VERSION}`,
 );
 

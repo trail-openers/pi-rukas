@@ -211,8 +211,8 @@ assert(
   `features.workLeanResultSchema is the live RESULT_SCHEMA_VERSION (${String(caps.features.workLeanResultSchema)})`,
 );
 assert(
-  caps.features.workLeanResultSchema === 6,
-  "features.workLeanResultSchema is 6: the lean verb writes the same schema as work",
+  caps.features.workLeanResultSchema === 5,
+  "features.workLeanResultSchema is 5: the lean verb writes the same schema as work",
 );
 // #1920 items 2, 3 and 6 — `work-lean` now speaks the rest of the host contract
 // its verb flags and features name: the cycle deadline, the host handoff channel,

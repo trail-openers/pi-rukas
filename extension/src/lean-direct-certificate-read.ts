@@ -256,6 +256,9 @@ export async function gatherCertificate(
   const blocking = blockingOf(judged).length;
   return certify({
     head,
+    ...(facts.switchedOff === undefined
+      ? {}
+      : { ticketReviewComplete: !ticketRequired || ticket !== undefined }),
     gate: {
       from: "direct",
       head: shaOrNull(gate?.verifiedHead),

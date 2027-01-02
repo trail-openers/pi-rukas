@@ -4,7 +4,8 @@
  * Decision (d): the document a lean run ANSWERS with has exactly the top-level
  * keys the classic document builder writes — `schemaVersion`, `buildCommit`,
  * `buildVersion`, `exitCode`, `issues[]`, plus `resources` when present — and
- * `RESULT_SCHEMA_VERSION` (6), the current host contract. The
+ * `RESULT_SCHEMA_VERSION` (5), which does not move in this ticket because the
+ * bench reads 5 and any other number silently empties every bench field. The
  * verb's own fields move INTO the issue entry: `state` and `summary` ride on
  * `issues[0]`, `subcommand` is dropped and `steps` is not printed at all (the
  * per-step timings stay in `issues[0].steps`, and the full step log stays in
@@ -60,7 +61,7 @@ export function leanRefusalDocument(message: string): {
 export interface LeanAnswer {
   /** The code the run stamped (also the process exit code). */
   exitCode: number;
-  /** `issues[]` as `work-lean-result.ts` built it: one entry, schema-6 fields. */
+  /** `issues[]` as `work-lean-result.ts` built it: one entry, schema-5 fields. */
   issues: unknown[];
   /** Moved into `issues[0]` (decision (d)). */
   state: string;

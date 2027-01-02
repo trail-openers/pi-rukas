@@ -129,7 +129,7 @@ export const HEADLESS_FEATURES = {
   commentsHostSource: true,
   /**
    * #1920 slice B — `work-lean`'s success document is the SAME schema the
-   * `work` verb writes: `schemaVersion: 6` and one `issues[]` entry with
+   * `work` verb writes: `schemaVersion: 5` and one `issues[]` entry with
    * `status`, `cap`, `failure`, `branch`, `prUrl`, `usage` (with `byRole`) and
    * the lean-only typed `prState` (`ready` | `draft` | `none`) and
    * `reviewComplete`, so a host needs no second reader to compare the two
