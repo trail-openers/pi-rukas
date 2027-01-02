@@ -75,6 +75,17 @@ try {
       assertChildScratchLocation(path.join(hostTmp, "pi-rukas-child"), review),
     );
     assert.throws(() => assertChildScratchLocation(hostHome, review), /overlaps/);
+    mkdirSync(path.join(hostHome, ".git"));
+    assert.doesNotThrow(
+      () => assertChildScratchLocation(path.join(hostTmp, "pi-rukas-child"), review),
+      "a home that is a dotfiles repository does not stop every dispatch",
+    );
+    mkdirSync(path.join(hostHome, "scratch", ".git"));
+    assert.throws(
+      () => assertChildScratchLocation(path.join(hostTmp, "pi-rukas-child"), review),
+      /overlaps/,
+      "a checkout below that home still does",
+    );
   });
   const loop = path.join(root, "loop");
   symlinkSync("loop", loop);

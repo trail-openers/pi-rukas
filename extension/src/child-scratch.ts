@@ -144,10 +144,12 @@ export function assertChildScratchLocation(
     );
   }
   const tmp = safeResolve(childTmp);
+  // A home that is itself a repository (dotfiles) is no review checkout: everything of this user lies in it.
+  const homes = [homeDir(), os.homedir()].map(safeResolve);
   const inClone = (dir: string): boolean => {
     let current = path.isAbsolute(dir) ? dir : path.resolve(dir);
     for (;;) {
-      if (existsSync(path.join(current, ".git"))) return true;
+      if (!homes.includes(current) && existsSync(path.join(current, ".git"))) return true;
       const parent = path.dirname(current);
       if (parent === current) return false;
       current = parent;
