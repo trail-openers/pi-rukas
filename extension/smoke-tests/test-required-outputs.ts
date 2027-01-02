@@ -290,8 +290,11 @@ const completeText =
     { reask },
   );
   assert(
-    calls === 1 && first.requiredOutputCheck?.status === "complete",
-    "one continuation can supply the missing section",
+    calls === 1 &&
+      first.ok === false &&
+      first.requiredOutputCheck?.status !== "complete" &&
+      first.requiredOutputCheck?.missing.includes("Gate table") === true,
+    "a partial continuation cannot borrow the original report's completion",
   );
   assert(first.requiredOutputCheck?.reask?.attempted === true, "the continuation is recorded");
   await finalizeRequiredOutputs(declaration, first, { reask });

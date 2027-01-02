@@ -168,20 +168,6 @@ function continuationRan(outcome: RequiredOutputReaskResult): boolean {
   );
 }
 
-function continuationText(
-  original: string,
-  continued: string,
-  items: readonly RequiredOutputItem[],
-): string {
-  const claimed = items.filter((item) => !harnessVerified(item));
-  const continuedText = withoutRequiredOutputContract(continued, items);
-  const full = claimed.every((item) => {
-    const section = readRequiredOutputSection(continuedText, item);
-    return section.present && !section.empty;
-  });
-  return full ? continued : `${original}\n\n${continued}`;
-}
-
 function reportKey(result: DispatchResult): string {
   return JSON.stringify([
     result.text,
@@ -285,9 +271,11 @@ export async function finalizeRequiredOutputs(
     const ran = continuationRan(outcome);
     if (ran) result.requiredOutputContinuation = { ...outcome, ran };
     if (outcome.ok && outcome.text !== undefined) {
-      const text = continuationText(result.text, outcome.text, items);
       Object.assign(result, {
-        text,
+        // A continuation is a new final report, not an append to the first.
+        // Merging a partial reply with the original would let the original
+        // completion marker and sections hide omitted declared items.
+        text: outcome.text,
         ok: outcome.exitCode === undefined || outcome.exitCode === 0,
         exitCode: outcome.exitCode === undefined ? 0 : outcome.exitCode,
         // The continuation is a new final turn. An absent stop reason must not
