@@ -107,6 +107,8 @@ export interface BoundEndKept {
   total: number;
   /** The grammar-valid findings, as tree-relative paths — what the record is written from. */
   stated: ProofFinding[];
+  /** Every grammar-valid finding read, including those past the execution cap, for disclosure only. */
+  disclosureFindings?: ProofFinding[];
   /** The check files read out of the scratch tree, by path. */
   laid: ReadonlyMap<string, Buffer>;
   /** The check files whose bytes are NOT verified against the head tree — which, because a salvage
@@ -190,6 +192,7 @@ export async function keepBoundEndFindings(
   return {
     total: read.shaped,
     stated,
+    disclosureFindings: all,
     laid,
     laidPaths,
     rows: boundEndSalvageRows(stated),

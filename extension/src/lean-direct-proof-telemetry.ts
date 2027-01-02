@@ -18,6 +18,8 @@
 import { neutraliseEvidence } from "./comment-evidence.ts";
 import { inert } from "./lean-derive-inert.ts";
 import type { ProofFinding, ProofVerdict } from "./lean-direct-proof-review-checks.ts";
+import { publicUnprovenRow } from "./lean-direct-unproven.ts";
+import { WITHHELD } from "./lean-public-words.ts";
 
 /** How much of the findings' disclosure one reason line carries. */
 const DISCLOSURE_MAX = 1500;
@@ -65,19 +67,39 @@ export function findingRows(judged: readonly Judged[]): string[] {
   return judged.map(findingRow);
 }
 
+function unprovenRowOf(j: Judged) {
+  return {
+    severity: j.finding.severity,
+    claim: j.finding.claim,
+    check: j.finding.check,
+    why: j.verdict.why,
+  };
+}
+
 /** What a merging change's review found, as a PR comment; `""` for nothing. The rows are model text
  *  on a public page, so each is made {@link inert}: secrets, markup, markers and mentions. */
 export function findingsComment(judged: readonly Judged[]): string {
   if (judged.length === 0) return "";
-  const rows = judged.map((j) => `- ${inert(findingRow(j))}`);
-  return ["The review found these. None of them holds the change.", "", ...rows].join("\n");
+  const rows = judged.map((j) =>
+    j.verdict.proven ? `- ${inert(findingRow(j))}` : `- ${publicUnprovenRow(unprovenRowOf(j))}`,
+  );
+  const heading = judged.some((j) => !j.verdict.proven)
+    ? "The review found these. Unproven findings are NOT PROVEN, not established faults. None of them holds the change."
+    : "The review found these. None of them holds the change.";
+  return [heading, "", ...rows].join("\n");
 }
 
 /** The per-finding disclosure under the counts, clipped per row so one long claim cannot
  *  push the rest off the line. */
 export function disclosure(judged: readonly Judged[]): string {
   if (judged.length === 0) return "";
-  const rows = findingRows(judged);
+  const rows = judged.map((j) => {
+    const row = neutraliseEvidence(findingRow(j));
+    if (j.verdict.proven) return row;
+    // Keep the reason's established row shape. The public renderer adds the explicit caveat;
+    // here an unsafe row is withheld without changing the bounded reason's contract.
+    return publicUnprovenRow(unprovenRowOf(j)) === WITHHELD ? WITHHELD : row;
+  });
   // Each row is neutralised (and clipped) on its own, so one long claim cannot push the rest off.
-  return `; DISCLOSED: ${rows.map(neutraliseEvidence).join(" / ").slice(0, DISCLOSURE_MAX)}`;
+  return `; DISCLOSED: ${rows.join(" / ").slice(0, DISCLOSURE_MAX)}`;
 }

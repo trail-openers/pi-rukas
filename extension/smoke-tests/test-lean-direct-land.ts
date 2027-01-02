@@ -231,6 +231,24 @@ for (const [name, c, cause, route = "handback"] of quality) {
   );
 }
 
+// (L2c) the public PR path carries a complete MEDIUM row, not just the bounded state reason.
+{
+  const claim = `accepted connection is never served ${"x".repeat(300)}`;
+  const r = await drive({
+    checks: G,
+    findings: `FINDING: MEDIUM | proof-checks/g.sh | sh proof-checks/g.sh | ${claim}`,
+  });
+  const listed = r.listed[0] ?? "";
+  assert(
+    listed.includes(claim) && listed.includes("MEDIUM unproven") && listed.includes("run 1 of 3 passed"),
+    `(L2c) the PR carries the weight, whole text and check reason (${listed.length} chars)`,
+  );
+  assert(
+    listed.includes("NOT PROVEN") && listed.includes("not an established fault"),
+    "(L2c) the PR explicitly says the finding is unproven, not an established fault",
+  );
+}
+
 // (E) the arrival gate agrees with `land`: a certified direct head earns the merge only when nothing
 // withholds it, and a weakened test that the roster rule refuses never does.
 {

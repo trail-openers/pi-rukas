@@ -53,6 +53,7 @@ import { stillHeld } from "./lean-direct-proof-recheck.ts";
 import { ProofEvidence } from "./lean-direct-proof-record.ts";
 import {
   newProofReviewState,
+  noteUnprovenProgress,
   proofReviewArms,
   recordUnreadableFirstReply,
 } from "./lean-direct-proof-review-arms.ts";
@@ -482,13 +483,16 @@ export async function directProofReview(
     }
     facts.complete = true;
     facts.checks = state.laid;
-    return {
+    const outcome: Outcome = {
       kind: "done",
       reason: `direct proof review at ${head.slice(0, 12)}, disclose-only${ended()}: ${numbers()}${tail()}`,
       ...counts(),
       ...cost(),
     };
+    state.complete = true;
+    return outcome;
   } finally {
+    noteUnprovenProgress(ctx, state);
     tail();
     checkEnv?.dispose();
     closeScratch(scratch);

@@ -46,6 +46,8 @@
 
 import { redactClip } from "../decision-log.ts";
 import { NEEDS_DECISION, decisionQuestions } from "../lean-derive-reply.ts";
+import { unprovenDisclosureFromLog } from "../lean-direct-unproven-log.ts";
+import { publicUnprovenWords } from "../lean-direct-unproven.ts";
 import { eachText, publicWords } from "../lean-public-words.ts";
 import { specifyBranch } from "../lean/specify-tree.ts";
 import { type LeanRun, type Outcome, type Step, newestDecided } from "../lean/state.ts";
@@ -315,7 +317,14 @@ export type LeanIssueEntry = IssueResult &
   };
 
 export function leanIssueResult(raw: LeanRun, code: number, repoRoot?: string): LeanIssueEntry {
-  const run = eachText(raw, (text) => publicWords(text, repoRoot));
+  // Render from the raw rows before the same public-path pass that the report receives.
+  const disclosure = unprovenDisclosureFromLog(raw.steps);
+  const publicDisclosure = disclosure === "" ? "" : publicUnprovenWords(disclosure, repoRoot);
+  const run = eachText(raw, (text) =>
+    text.includes("NOT PROVEN") || text.includes("Unproven review findings")
+      ? publicUnprovenWords(text, repoRoot)
+      : publicWords(text, repoRoot),
+  );
   const steps = run.steps;
   const prUrl = prUrlOf(steps);
   const status = leanStatus(run, code);
@@ -364,7 +373,7 @@ export function leanIssueResult(raw: LeanRun, code: number, repoRoot?: string): 
   if (named !== undefined) result.failedStep = named;
   if (failure !== undefined) result.failure = failure;
   if (prUrl !== undefined) result.prUrl = prUrl;
-  const handoff = leanHandoff(run, cap);
+  const handoff = leanHandoff(run, cap, publicDisclosure);
   if (handoff !== undefined) result.handoff = handoff;
   // The gate events, attached whole or not at all. The projection builds the object
   // separately so the document either carries the key or does not: a field filled
