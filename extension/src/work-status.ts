@@ -12,6 +12,7 @@ import {
   unprovenDisclosureFromLog,
   withoutUnprovenDisclosure,
 } from "./lean-direct-unproven-log.ts";
+import { publicUnprovenWords } from "./lean-direct-unproven.ts";
 import { leanStateFile, loadRun } from "./lean/state-store.ts";
 import { type LeanRun, isTerminal, newestDecided } from "./lean/state.ts";
 import { resolveRepoRoot } from "./repo-root.ts";
@@ -53,7 +54,7 @@ export function renderLeanStatus(run: LeanRun, repoRoot: string): string {
   if (run.branch) lines.push(`  branch: ${run.branch}`);
   const storedDisclosure = unprovenDisclosureFromLog(run.steps);
   const withheld = newestDecided(run.steps, "handback")?.outcome?.withheld;
-  const disclosure = withheld === undefined ? storedDisclosure : "";
+  const disclosure = withheld === undefined ? publicUnprovenWords(storedDisclosure, repoRoot) : "";
   const reason = withheld ?? resultReason(run);
   const shownReason =
     reason !== undefined && withheld === undefined ? withoutUnprovenDisclosure(reason) : reason;
