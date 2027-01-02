@@ -16,7 +16,12 @@
 import { execp } from "./exec.ts";
 import { isReviewerRole } from "./review-bounds.ts";
 import { resolveHeadShaOutcome } from "./review-head-sha.ts";
-import { UNISOLATED_CHILD_ENV, codeIndexNote, openReviewerTree } from "./reviewer-tree.ts";
+import {
+  UNISOLATED_CHILD_ENV,
+  codeIndexNote,
+  openReviewerTree,
+  workingDirectoryNote,
+} from "./reviewer-tree.ts";
 import { trace, traceWarn } from "./trace.ts";
 import type { DispatchResult, DispatchSpec } from "./types.ts";
 
@@ -71,7 +76,9 @@ export async function runWithReviewerTree(
   const treeCwd = tree.cwd;
   trace(`reviewer-tree: ${spec.role} runs in ${treeCwd} at ${headSha.slice(0, 12)}`);
   try {
-    const note = tree.indexedRoot ? codeIndexNote(tree.indexedRoot, headSha) : "";
+    const note =
+      workingDirectoryNote(headSha) +
+      (tree.indexedRoot ? codeIndexNote(tree.indexedRoot, headSha) : "");
     return await dispatch({
       ...spec,
       cwd: treeCwd,

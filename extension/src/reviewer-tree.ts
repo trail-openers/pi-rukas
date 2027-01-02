@@ -243,6 +243,11 @@ export function codebaseMemoryProject(root: string): string {
   return trimmed.replace(/-+$/, "") || "root";
 }
 
+/** The prompt note that names the commit in a reviewer's throwaway tree. */
+export function workingDirectoryNote(headSha: string): string {
+  return `[working directory: this directory is a throwaway copy at commit ${headSha}, the reviewed head. Use this checkout for targeted checks.]\n\n`;
+}
+
 /** The prompt note that points a reviewer child's code search at `root`'s index. */
 export function codeIndexNote(root: string, headSha: string): string {
   return `[code index: this directory is a throwaway copy at commit ${headSha} with no code index. For mcp__codebase_memory__ lookups (search_code, search_graph, trace_path, get_code_snippet, get_architecture, query_graph) pass project "${codebaseMemoryProject(root)}". That index is of the reviewed checkout as it stands, not of this commit, so read the changed files here, and read the file whenever a result disagrees with it or the project is not found. Do not use detect_changes: it diffs that checkout, not this one.]\n\n`;
