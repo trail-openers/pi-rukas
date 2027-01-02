@@ -18,6 +18,7 @@ const MEMORY_PATTERNS = [
   /cannot allocate memory/i,
   /\bENOMEM\b/i,
   /memory exhausted/i,
+  /memory allocation of \d+ bytes failed/i,
 ];
 const KILL_PATTERNS = [
   /signal\s*:?\s*9\b/i,

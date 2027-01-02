@@ -28,6 +28,11 @@ import {
   truncationBadge,
 } from "./async-jobs-report.ts";
 import { gateIntegrityReport } from "./gate-integrity.ts";
+import { isReviewerRole } from "./review-bounds.ts";
+import {
+  hasResourceExhaustion,
+  resourceExhaustionReportSuffix,
+} from "./reviewer-resource-failures.ts";
 import type { DispatchResult } from "./types.ts";
 
 export interface BatchReportInput {
@@ -57,6 +62,15 @@ export function formatBatchReport(input: BatchReportInput): string {
   const hasRefusalLoop = input.members.some(
     (m) => !("failed" in m.result) && m.result.killCause === "refusal-loop",
   );
+  const resourceExhaustedReviews = input.members.reduce((count, m) => {
+    if ("failed" in m.result) return count;
+    const result = m.result;
+    return (
+      count +
+      (result.resourceExhaustedReviews ??
+        (isReviewerRole(result.role) && hasResourceExhaustion(result.resourceExhaustion) ? 1 : 0))
+    );
+  }, 0);
   const head = `[ensemble:async] Batch \`${input.batchLabel}\` (batch ${input.batchId}) ${hasRefusalLoop ? "stopped with refusal-loop" : "finished"} — ${okCount}/${input.members.length} ok, ${fmtElapsed(ms)}${tokenTag}`;
   const sections = input.members.map((m) => {
     if ("failed" in m.result) {
@@ -108,5 +122,7 @@ export function formatBatchReport(input: BatchReportInput): string {
     : anyDeveloperFinished
       ? `---\n${GATE_LINE}\n\nYou started this async batch earlier. Continue the workflow.`
       : "---\nYou started this async batch earlier. Continue the workflow.";
-  return `${head}\n\n${sections.join("\n\n")}\n\n${footer}`;
+  return `${head}\n\n${sections.join("\n\n")}${resourceExhaustionReportSuffix(
+    resourceExhaustedReviews > 0 ? resourceExhaustedReviews : undefined,
+  )}\n\n${footer}`;
 }
