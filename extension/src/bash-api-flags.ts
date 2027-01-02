@@ -35,6 +35,7 @@ const VALUE_FLAGS = new Set([
   "--jq",
   "--cache",
   "--hostname",
+  "--header",
   "--output",
   "--repo",
   "-R",
