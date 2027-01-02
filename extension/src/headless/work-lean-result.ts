@@ -140,7 +140,7 @@ function lastEmptyDispatch(steps: Step[]) {
     const rows = steps[i]?.outcome?.dispatches;
     const row = rows?.[rows.length - 1];
     if (row === undefined || row.cause === undefined || row.terminal === undefined) continue;
-    if (row.cause === "output") return undefined;
+    if (row.hasOutput === true || row.cause === "output") return undefined;
     return row;
   }
   return undefined;

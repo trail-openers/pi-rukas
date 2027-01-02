@@ -282,6 +282,34 @@ const leanRun: LeanRun = {
 const projected = leanIssueResult(leanRun, 10);
 assert(projected.failure?.cause === "no-child-started", "the lean host result carries the empty dispatch cause");
 
+const partialRow = dispatchUsageRow({
+  role: "developer",
+  ok: false,
+  text: "partial review",
+  toolUses: [],
+  ms: 1000,
+  exitCode: 143,
+  killCause: "timeout",
+});
+const partialProjected = leanIssueResult({
+  ...leanRun,
+  steps: [{
+    key: "1:direct:0",
+    state: "direct",
+    startedAt: 0,
+    outcome: {
+      kind: "fell-through",
+      reason: "no complete answer",
+      dispatches: [partialRow],
+    },
+  }],
+}, 30);
+assert(partialProjected.failure !== undefined, "a partial-output failure is still projected");
+assert(
+  !partialProjected.failure.errorTail?.includes("printed nothing"),
+  "a child with partial output is not described as having printed nothing",
+);
+
 const deckState = { ...emptyRunningState("developer"), done: true, ok: false, cause: dispatchCauseText(noChild) };
 assert(formatRow({ label: "developer", state: deckState, startedAt: 0 }, 1).includes("no child started"), "the dispatch deck row names the cause");
 const lifecycle = formatLine({ kind: "failed", jobId: "j", label: "developer", cause: dispatchCauseText(noChild) });
