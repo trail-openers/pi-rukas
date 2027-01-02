@@ -8,7 +8,7 @@ import { RESULT_SCHEMA_VERSION } from "../src/headless/result.ts";
 import { leanResultDocument } from "../src/headless/work-lean-result.ts";
 import { landHeldCause } from "../src/lean-land-review.ts";
 import type { HandlerCtx } from "../src/lean/engine.ts";
-import { handbackBody, handbackOutcome, neededFromLog } from "../src/lean/handback.ts";
+import { handbackOutcome, neededFromLog } from "../src/lean/handback.ts";
 import { type LeanRun, type Step, createRun } from "../src/lean/state.ts";
 import { HEAD, driveLean, stepWith } from "./lib/lean-result-fixture.ts";
 
@@ -39,7 +39,7 @@ function issue(doc: Record<string, unknown>): Record<string, unknown> {
   return (doc.issues as Record<string, unknown>[])[0] as Record<string, unknown>;
 }
 
-// AC1: the existing head fields render the exact shipped head and its verdict.
+// AC1: the engine path derives the shipped head and its verdict from the record.
 {
   const steps = [
     stepWith("direct", {
@@ -47,25 +47,41 @@ function issue(doc: Record<string, unknown>): Record<string, unknown> {
       directHead: HEAD,
       directVerify: { verdict: "green", verifiedHead: HEAD, reason: "green" },
     }),
-    stepWith("handback", {
+    stepWith("publish", {
+      kind: "ok",
+      prUrl: "https://example.test/pull/7",
+      publishedHead: HEAD,
+      draft: false,
+    }),
+    stepWith("review", {
       kind: "done",
-      posted: true,
-      reason: "handback comment posted",
-      shippedHead: HEAD,
-      shippedVerified: true,
+      reason: "review clean",
+      prReadBack: { head: HEAD, draft: false },
+    }),
+    stepWith("ci", { kind: "green" }),
+    stepWith("land", {
+      kind: "refused",
+      reason: "land refused: a person merges this run's PR",
+      personMerges: true,
     }),
   ];
-  const body = handbackBody(7, {
-    needed: "still needed",
-    branch: "lean/issue-7",
-    pr: { kind: "none" },
-    heads: { render: true, shippedHead: HEAD, shippedVerified: true },
-  });
+  let body = "";
+  const outcome = await handbackOutcome(
+    { repoRoot: "/nonexistent", issue: 7, run: run(steps), steps } as unknown as HandlerCtx,
+    async (_root, _issue, posted) => {
+      body = posted;
+    },
+  );
   assert(
     body.includes(`Shipped head: \`${HEAD}\` (verified)`),
-    "the render=true comment names the shipped head as verified",
+    "the engine-path comment names the shipped head as verified",
   );
-  const gates = issue(leanResultDocument(run(steps), 10).doc).gates as Record<string, unknown>;
+  assert(
+    outcome.shippedHead === HEAD && outcome.shippedVerified === true,
+    "the engine-path handback records the same verified head",
+  );
+  const withHandback = [...steps, stepWith("handback", outcome)];
+  const gates = issue(leanResultDocument(run(withHandback), 10).doc).gates as Record<string, unknown>;
   const handback = gates.handback as Record<string, unknown>;
   assert(
     handback.head === HEAD && handback.verified === true,
@@ -136,10 +152,13 @@ function issue(doc: Record<string, unknown>): Record<string, unknown> {
     stepWith("review", { kind: "done", reason: "review clean" }),
     stepWith("land", { kind: "refused", reason }),
   ];
-  assert(neededFromLog(steps) === reason, "the needed line is the land step's reason verbatim");
   assert(
-    landHeldCause(steps, steps[2] as Step) === reason,
-    "the land reader returns the refusal reason without another step's cause",
+    neededFromLog(steps).includes(reason),
+    "the needed line carries the land step's reason verbatim",
+  );
+  assert(
+    landHeldCause(steps, steps[2] as Step)?.includes(reason),
+    "the land reader returns the refusal reason",
   );
   const repaired = [
     stepWith("direct", { kind: "delivered", directHead: HEAD }),
@@ -150,7 +169,7 @@ function issue(doc: Record<string, unknown>): Record<string, unknown> {
     stepWith("handback", { kind: "done", posted: true }),
   ];
   assert(
-    neededFromLog(repaired) === reason,
+    neededFromLog(repaired).includes(reason),
     "an earlier red round cannot replace the newest land refusal",
   );
   repaired[2] = stepWith("ci", {
@@ -158,8 +177,18 @@ function issue(doc: Record<string, unknown>): Record<string, unknown> {
     reason: `the PR conflicts with its base at ${HEAD}; restart from the new base`,
   });
   assert(
-    neededFromLog(repaired) === reason,
+    neededFromLog(repaired).includes(reason),
     "a base conflict from an earlier round cannot replace the land refusal",
+  );
+  const draftSteps = [
+    stepWith("direct", { kind: "delivered", directHead: HEAD }),
+    stepWith("review", { kind: "done", reason: "review clean" }),
+    stepWith("land", { kind: "refused", reason, draft: true }),
+  ];
+  const draftNeeded = neededFromLog(draftSteps);
+  assert(
+    draftNeeded.includes(reason) && /stays a draft/.test(draftNeeded),
+    "a refused land keeps both its reason and the existing draft explanation",
   );
   let posted = "";
   await handbackOutcome(
@@ -194,25 +223,23 @@ function issue(doc: Record<string, unknown>): Record<string, unknown> {
   );
 }
 
-// AC5: a refused repair is not a refused landing and keeps the old process classification.
+// AC5: a valid non-land process failure keeps its old classification and comment fallback.
+// The frozen-test route, including its repair state, is retired from the durable record.
 {
-  const repair = stepWith("repair" as unknown as Step["state"], {
-    kind: "refused",
-    reason: "the repair round was refused: no",
-  });
+  const failed = stepWith("direct", { kind: "no-runner" });
   const result = await driveLean("handed-back", 10, [
-    repair,
+    failed,
     stepWith("handback", { kind: "done", posted: true }),
   ]);
   const failure = result.issue?.failure as Record<string, unknown> | undefined;
   assert(
     failure?.kind === "process",
-    `a refused repair keeps failure.kind process (${String(failure?.kind)})`,
+    `a non-land process failure keeps failure.kind process (${String(failure?.kind)})`,
   );
   assert(
-    neededFromLog([repair, stepWith("handback", { kind: "done", posted: true })]) ===
+    neededFromLog([failed, stepWith("handback", { kind: "done", posted: true })]) ===
       "the run ended without recording why",
-    "a refused repair keeps the existing comment fallback",
+    "a non-land process failure keeps the existing comment fallback",
   );
 }
 

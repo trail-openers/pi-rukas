@@ -10,6 +10,7 @@ import { execp } from "../exec.ts";
  * verdict.
  */
 import { readyFromLog, readyLines } from "../lean-direct-attempts-ready.ts";
+import { gateClearedHead } from "../lean-direct-land.ts";
 import { directFindingRows, directReviewCause } from "../lean-direct-review-switch.ts";
 import {
   directFellCause,
@@ -93,14 +94,24 @@ export function neededFromLog(
     .join("; ");
   const ready = readyFromLog(steps);
   const ciRed = newestReason(steps, "ci", "red");
+  const landCause = landHeldCause(steps, newestDecidedWorkStep(steps));
+  const reviewCause = directReviewCause(steps, onOrigin, opts);
+  // A land refusal and the review's draft explanation answer different questions. Keep both when
+  // they coexist; the review wording leads so the existing draft contract is not displaced.
+  const landAndReview =
+    landCause === undefined
+      ? undefined
+      : reviewCause === undefined || reviewCause === landCause || landCause.includes(reviewCause)
+        ? landCause
+        : `${reviewCause}; ${landCause}`;
   const reason =
     // A decided land refusal is the run's own final cause, even when an earlier round was red.
-    landHeldCause(steps, newestDecidedWorkStep(steps)) ??
+    landAndReview ??
     // A base conflict is the restart instruction, not a reason to discard the route's summary.
     (ciRed !== undefined && isBaseConflictReason(ciRed) ? ciRed : undefined) ??
     // A run of the `attempts` mode ends on its verdict, whatever step ended it.
     (ready === undefined ? undefined : readyLines(ready).join("\n")) ??
-    directReviewCause(steps, onOrigin, opts) ??
+    reviewCause ??
     endedBy(steps) ??
     // After `endedBy`: an unprepared run's `no-runner` line stays the wording `test-lean-unprepared-run.ts` pins.
     // The fall-through's reason with its fold cause appended when one was recorded — before these
@@ -173,16 +184,15 @@ interface Heads {
 }
 
 /**
- * The head facts one handback records, from the head origin holds. Nothing moves on this route, so origin's
- * head is the head that stands, uncertified, and `why` says why nothing was moved. Called only where the
- * rule applies.
+ * The head facts one handback records, from the head origin holds. Nothing moves on this route; the
+ * exact-head gate reader decides whether that head was certified, and `why` says why nothing was moved.
  */
-function headFacts(originHead: string | undefined, why: string | undefined): Heads {
+function headFacts(steps: Step[], originHead: string | undefined, why: string | undefined): Heads {
   if (originHead === undefined) return { render: false };
   return {
     render: true,
     shippedHead: originHead,
-    shippedVerified: false,
+    shippedVerified: gateClearedHead(steps, originHead),
     ...(why === undefined ? {} : { unshippedReason: why }),
   };
 }
@@ -221,8 +231,12 @@ export async function handbackOutcome(
     // The draft-publish arm's facts are the run's own publish record, so an unreadable origin cannot swallow
     // the line that says the head is unverified.
     const facts: Heads = heads.shippedHead
-      ? { render: true, shippedHead: heads.shippedHead, shippedVerified: false }
-      : headFacts(originHead, noHeadReason ?? NOTHING_MOVED);
+      ? {
+          render: true,
+          shippedHead: heads.shippedHead,
+          shippedVerified: heads.shippedVerified === true,
+        }
+      : headFacts(ctx.steps, originHead, noHeadReason ?? NOTHING_MOVED);
     const { render } = facts;
     const findingRows = directFindingRows(ctx.steps);
     const inlineNeeded = neededFromLog(ctx.steps, onOrigin);

@@ -20,8 +20,7 @@
  */
 
 import { isFullCommitSha } from "../commit-sha.ts";
-import { certification } from "../lean-certified-head.ts";
-import { certifiedHead } from "../lean-direct-land.ts";
+import { gateClearedHead } from "../lean-direct-land.ts";
 import { prReadBackReady } from "../lean-pr-read-back.ts";
 import type { OutcomeKind } from "../lean/machine.ts";
 import { validPrUrl } from "../lean/state-outcome.ts";
@@ -85,12 +84,7 @@ function lastAttempt(steps: Step[], state: Step["state"]): number {
  * the gate the review itself ran there.
  */
 export function gateClearedPublishedHead(steps: Step[], head: string | undefined): boolean {
-  if (head === undefined) return false;
-  const ci = newestAttempt(steps, "ci");
-  if (ci !== undefined && ci.outcome?.kind !== "green") return false;
-  const certified = certification(steps, head);
-  if ("head" in certified && certified.head === head) return true;
-  return certifiedHead(newestAttempt(steps, "review")?.outcome) === head;
+  return gateClearedHead(steps, head);
 }
 
 /**

@@ -51,7 +51,7 @@ assert(
   `the loaded record answers as the live run did (${JSON.stringify(answer(saved.steps))})`,
 );
 for (const [name, steps, prState, draftSaid] of [
-  ["land put the PR back to draft", swap("land", { draft: true }), "draft", false],
+  ["land put the PR back to draft", swap("land", { draft: true }), "draft", true],
   // The PR is ready on the forge here, so the comment claims no draft.
   ["ci red", red, "draft", false],
   ["land died", [...work.slice(0, -1), { ...at("land"), outcome: undefined }], "draft", false],
@@ -65,7 +65,7 @@ for (const [name, steps, prState, draftSaid] of [
     "a republish that died",
     [...work, { key: "7:publish:1", state: "publish", startedAt: 9 }],
     "draft",
-    false,
+    true,
   ],
   ["stopped before ci", work.slice(0, work.indexOf(at("ci"))), "ready", false],
 ] as [string, Step[], string, boolean][]) {
