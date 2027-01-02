@@ -110,7 +110,7 @@ const ROWS: [string, CertificateFacts, CertificateCause][] = [
     "roster-no-pass",
   ],
   ["a base test version is red", withRoster({ baseVersionRed: 1 }), "roster-land-rule"],
-  ["the review is switched off", withReview({ switchedOff: true }), "review-switched-off"],
+  ["the review is switched off", withReview({ switchedOff: true, complete: false }), "review-switched-off"],
   ["the review did not complete", withReview({ complete: false }), "review-incomplete"],
   ["a ref moved", withReview({ refMoved: true }), "ref-moved"],
   ["a finding remains", withReview({ blocking: 1 }), "finding-remaining"],
@@ -150,14 +150,23 @@ for (const sha of Object.keys(CLEAN.shas).filter((s) => s !== "direct" && s !== 
 for (const [what, facts, cause] of ROWS) {
   const c = certify(facts);
   assert(c.causes.join() === cause, `(W) ${what}: ${cause} alone (${c.causes.join()})`);
+  if (facts.review.switchedOff)
+    assert(c.review.complete === false, `(W) ${what}: a skipped review is never complete`);
   const back = directCertificateField({ kind: "error", directCertificate: c }, "review");
   assert(JSON.stringify(back.directCertificate) === JSON.stringify(c), `(W) ${what}: loads back`);
 }
 {
+  const c = certify(withReview({ switchedOff: true, complete: true }));
+  assert(
+    c.review.complete === false && c.causes.join() === "review-switched-off",
+    "(W) the certificate normalises a skipped review to incomplete, never complete",
+  );
+}
+{
   const c = certify(withRoster({ total: 250, failed: 200, passed: 50 }));
   assert(
-    c.causes.length === 0 && c.schema === 7,
-    `(W) a counted pass above the cap certifies, schema 7 (${c.causes.join()})`,
+    c.causes.length === 0 && c.schema === 8,
+    `(W) a counted pass above the cap certifies, schema 8 (${c.causes.join()})`,
   );
 }
 for (const cause of CERTIFICATE_CAUSES)

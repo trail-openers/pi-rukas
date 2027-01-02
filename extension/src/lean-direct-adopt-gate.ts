@@ -74,11 +74,13 @@ export type PreChildReads = {
  * step to carry them, and a head no gate of this run executed can only withhold: a run that ends
  * before the reviewer answers has no certificate, and owes no record of a gate it never judged the
  * head of. A direct run gets no `gateRun`: its reading lives on its `direct` step and answers first.
+ * `runAdoptGate=false` is only the switch-skipped arm, which must not run that gate.
  */
 export async function preChildReads(
   ctx: HandlerCtx,
   deps: ReviewDeps,
   base: string,
+  runAdoptGate = true,
 ): Promise<PreChildReads> {
   const read = await deps.loadConfig(ctx.repoRoot, base).catch((err: unknown) => {
     throw new ReviewInfraError(`could not load the project config: ${(err as Error).message}`);
@@ -87,6 +89,6 @@ export async function preChildReads(
     throw new ReviewInfraError(`could not read the issue: ${(err as Error).message}`);
   });
   const config = runConfig(ctx.steps, read);
-  if (!isAdoptedRun(ctx.steps)) return { config, issueBody };
+  if (!isAdoptedRun(ctx.steps) || !runAdoptGate) return { config, issueBody };
   return { config, issueBody, gateRun: await adoptGateRun(ctx, deps) };
 }

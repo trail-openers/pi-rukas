@@ -14,7 +14,7 @@ import {
   isDirectHead,
 } from "./lean-direct-fields.ts";
 import { leanDirectLandEnabled } from "./lean-direct-land-switch.ts";
-import { certifiedHead } from "./lean-direct-land.ts";
+import { landableReviewHead } from "./lean-direct-land.ts";
 /**
  * lean-direct-certificate-read — gathers the facts of the shadow certificate (`lean-direct-certificate.ts`,
  * #2676) around the `review` step of a run the proof review covers — a delivered direct head, or an
@@ -31,6 +31,10 @@ import { certifiedHead } from "./lean-direct-land.ts";
  */
 import { proofBlockingRows } from "./lean-direct-proof-record.ts";
 import type { ProofFinding } from "./lean-direct-proof-review-checks.ts";
+import {
+  type DirectReviewSwitchedOff,
+  directReviewSkipPrDisclosure,
+} from "./lean-direct-proof-review-switch.ts";
 import { directProofReview } from "./lean-direct-proof-review.ts";
 import { type Judged, findingsComment } from "./lean-direct-proof-telemetry.ts";
 import { holds } from "./lean-direct-proof-weigh.ts";
@@ -61,6 +65,8 @@ export interface ProofFacts {
   checks?: ReadonlyMap<string, Buffer>;
   /** The review read every finding to its end. */
   complete?: true;
+  /** The switch arm that skipped the review, persisted for the certificate and its consumers. */
+  switchedOff?: DirectReviewSwitchedOff;
   /**
    * The record of the gate this review EXECUTED over the head it judged, for the run that brings no
    * gate record of its own: an adopted head's one executed reading (#3041). A direct run never
@@ -128,6 +134,12 @@ export async function certifiedReview(ctx: HandlerCtx, deps: ReviewDeps): Promis
   try {
     directCertificate = await gatherCertificate(ctx, deps, facts);
   } catch (err) {
+    if (proof.directReviewSwitchedOff !== undefined) {
+      await discloseSkippedReview(ctx, deps, proof.directReviewSwitchedOff);
+      throw new ReviewInfraError(
+        `could not certify the skipped direct review: ${String((err as Error)?.message ?? err)}`,
+      );
+    }
     trace(`lean/direct: no shadow certificate (${String((err as Error)?.message ?? err)})`);
     return proof;
   }
@@ -157,8 +169,10 @@ export async function certifiedReview(ctx: HandlerCtx, deps: ReviewDeps): Promis
         }
       : {}),
   };
-  // A clean certificate is what puts the PR up for merge, so it is marked ready here, before `ci` runs.
-  if (!leanDirectLandEnabled() || certifiedHead(out) === undefined) return out;
+  const canLand = leanDirectLandEnabled() && landableReviewHead(out) !== undefined;
+  if (facts.switchedOff !== undefined) await discloseSkippedReview(ctx, deps, facts.switchedOff);
+  // A clean certificate, or the explicit skipped-review opt-in, puts the PR up for merge before `ci`.
+  if (!canLand) return out;
   const prReadBack = await markReady(ctx, deps, facts);
   return prReadBack === undefined ? out : { ...out, prReadBack };
 }
@@ -179,8 +193,7 @@ async function markReady(
   try {
     const number = prNumberFromLog(ctx.steps);
     if (number === undefined) throw new Error("the step log records no PR");
-    const listed = findingsComment(facts.judged ?? []);
-    return await deps.readyPr(ctx.repoRoot, number, listed);
+    return await deps.readyPr(ctx.repoRoot, number, findingsComment(facts.judged ?? []));
   } catch (err) {
     throw new ReviewInfraError(
       `could not mark the certified direct head's PR ready: ${(err as Error)?.message ?? String(err)}`,
@@ -189,7 +202,28 @@ async function markReady(
   }
 }
 
-/** The certificate from the run's records and `facts`. The review always runs, so `switchedOff` is never set. */
+/** Post the skip disclosure, or fail closed when the run cannot prove it reached the PR. */
+async function discloseSkippedReview(
+  ctx: HandlerCtx,
+  deps: ReviewDeps,
+  arm: DirectReviewSwitchedOff,
+): Promise<void> {
+  const number = prNumberFromLog(ctx.steps);
+  const note = deps.reviewNote ?? deps.prComment;
+  if (number === undefined)
+    throw new ReviewInfraError("the skipped direct review has no recorded PR to disclose on");
+  if (note === undefined)
+    throw new ReviewInfraError("the skipped direct review has no PR disclosure seam");
+  try {
+    await note(ctx.repoRoot, number, directReviewSkipPrDisclosure(arm));
+  } catch (err) {
+    throw new ReviewInfraError(
+      `could not disclose the skipped direct review on the PR: ${String((err as Error)?.message ?? err)}`,
+    );
+  }
+}
+
+/** The certificate from the run's records and `facts`, including a switch-skipped review arm. */
 export async function gatherCertificate(
   ctx: HandlerCtx,
   deps: ReviewDeps,
@@ -233,10 +267,12 @@ export async function gatherCertificate(
     },
     criteria: criteriaOf(ctx, facts.issueBody, gate),
     review: {
-      // Kept in the certificate's shape for records written while the review could be switched off.
-      switchedOff: false,
+      switchedOff: facts.switchedOff !== undefined,
       // The ticket review must have run; one that a reviewer left unfinished is listed in the PR.
-      complete: facts.complete === true && (!ticketRequired || ticket !== undefined),
+      complete:
+        facts.switchedOff === undefined &&
+        facts.complete === true &&
+        (!ticketRequired || ticket !== undefined),
       refMoved: facts.refMoved === true,
       blocking,
       unproven: severe.filter((j) => !j.verdict.proven).length,

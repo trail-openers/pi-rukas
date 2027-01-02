@@ -15,6 +15,7 @@ import {
   directCertificateField,
   directFindingsField,
   directSalvageField,
+  loadedCertificate,
 } from "../lean-direct-certificate.ts";
 import { directFellCauseField } from "../lean-direct-fell-cause.ts";
 import {
@@ -24,6 +25,10 @@ import {
   directMovedField,
   isDirectHead,
 } from "../lean-direct-fields.ts";
+import {
+  directReviewSwitchedOffField,
+  directReviewSwitchedOffProblem,
+} from "../lean-direct-proof-review-switch.ts";
 import { directTakenBackField } from "../lean-direct-taken-back.ts";
 import { prReadBackField } from "../lean-pr-read-back.ts";
 import { refusalFields } from "../lean-refusal-fields.ts";
@@ -159,6 +164,8 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   proofBlocking: "review",
   // #3425 — the review that decided no repair could finish in time is the only one that can say why.
   directNoRepair: "review",
+  // The skipped arm's identity is fixed by the review step's own record.
+  directReviewSwitchedOff: "review",
   // Which tier and which criterion a red gate failed on. The two steps that RUN the gate,
   // and no other: `handback` printing a tier nobody ran would send a host to a check this
   // run never made.
@@ -189,7 +196,11 @@ function rowsField(rows: DispatchUsageRow[]): { dispatches?: DispatchUsageRow[] 
  * With `state` supplied, a field belonging to another state is refused; omitting
  * it keeps the shape-only checks for callers that have not resolved the state yet.
  */
-export function outcomeProblem(oc: Record<string, unknown>, state?: LeanState): string | undefined {
+export function outcomeProblem(
+  oc: Record<string, unknown>,
+  state?: LeanState,
+  progress = false,
+): string | undefined {
   if (typeof oc.kind !== "string") return "outcome needs a string kind";
   // Step-owned fields are checked BEFORE their shape: a forged `prUrl` on a handback step
   // is refused whatever its value, so a caller cannot dodge the ownership rule with a
@@ -272,6 +283,26 @@ export function outcomeProblem(oc: Record<string, unknown>, state?: LeanState): 
   // `report` is the comment the handback step built, so it is a string or nothing.
   if (oc.report !== undefined && typeof oc.report !== "string")
     return "outcome report must be a string";
+  if (oc.directReviewSwitchedOff !== undefined) {
+    const problem = directReviewSwitchedOffProblem(oc.directReviewSwitchedOff);
+    if (problem !== undefined) return problem;
+    if (oc.kind !== "done" && !(progress && oc.kind === "progress"))
+      return "outcome directReviewSwitchedOff is carried only by a done review";
+  }
+  if (oc.kind === "done") {
+    const certificate = loadedCertificate(oc.directCertificate);
+    if (oc.directReviewSwitchedOff !== undefined) {
+      if (
+        certificate === undefined ||
+        certificate.review.switchedOff !== true ||
+        certificate.review.complete !== false ||
+        !certificate.causes.includes("review-switched-off")
+      )
+        return "outcome directReviewSwitchedOff requires the matching switched-off certificate";
+    } else if (certificate?.review.switchedOff === true) {
+      return "outcome review.switchedOff requires directReviewSwitchedOff";
+    }
+  }
   // #2943 AC4 — the three counts are counts. A string there would read as a review that filed
   // findings to a bench that cannot tell `"3"` from a forged one.
   for (const field of ["findings", "proven", "unproven"] as const) {
@@ -292,7 +323,7 @@ export function progressProblem(
 ): string | undefined {
   const stray = Object.keys(fields).find((f) => OWNER_OF_FIELD[f] !== state);
   if (stray !== undefined) return `progress ${stray} is not a ${state}-owned field`;
-  return outcomeProblem({ ...fields, kind: "progress" }, state);
+  return outcomeProblem({ ...fields, kind: "progress" }, state, true);
 }
 
 /**
@@ -375,6 +406,9 @@ export function buildOutcome(oc: Record<string, unknown>, state?: LeanState): Ou
     ...directTakenBackField(oc),
     ...attemptsField(oc),
     ...proofCountsField(oc),
+    ...(state === "review" && (oc.kind === "done" || oc.kind === "progress")
+      ? directReviewSwitchedOffField(oc.directReviewSwitchedOff)
+      : {}),
     ...(oc.red === undefined ? {} : { red: buildRedRecord(oc.red) }),
     ...preexistingField(oc),
     // `ready`'s two run-level facts, at the END of the spread: the key order above is what the
@@ -386,4 +420,15 @@ export function buildOutcome(oc: Record<string, unknown>, state?: LeanState): Ou
     ...refusalFields(oc),
     ...unpreparedFields(oc),
   };
+}
+
+/** Merge saved progress without turning an infrastructure error into a skipped-review verdict. */
+export function mergeOutcomeProgress(
+  progress: Partial<Outcome> | undefined,
+  outcome: Outcome,
+): Outcome {
+  const merged = { ...progress, ...outcome };
+  if (merged.kind !== "error") return merged;
+  const { directReviewSwitchedOff: _switchedOff, ...withoutArm } = merged;
+  return withoutArm;
 }

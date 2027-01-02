@@ -29,12 +29,13 @@ import {
   isSeconds,
 } from "./lean-direct-fields.ts";
 import { PROOF_MAX_FINDINGS, proofFindingRowRecord } from "./lean-direct-proof-review-checks.ts";
+import type { DirectReviewSwitchedOff } from "./lean-direct-proof-review-switch.ts";
 import type { PrReadBack } from "./lean-pr-read-back.ts";
 import { compactPassedNothing } from "./lean-roster-no-pass.ts";
 import type { LeanState } from "./lean/state.ts";
 
 /** Raised whenever the rule or the shape changes, so an older record is not read as a newer one's. */
-const SCHEMA = 7;
+const SCHEMA = 8;
 
 /** Every reason a head gets no certificate, in the order `causes` lists them. */
 export const CERTIFICATE_CAUSES = [
@@ -125,6 +126,8 @@ export interface DirectCertificate extends CertificateFacts {
 export interface DirectReviewFields {
   /** The SHADOW certificate, which no step reads. */
   directCertificate?: DirectCertificate;
+  /** The measurement arm that skipped this review, fixed on the step that read the switch. */
+  directReviewSwitchedOff?: DirectReviewSwitchedOff;
   /** What the forge answered about the PR after this step marked it ready. Absent: not marked, or not read. */
   prReadBack?: PrReadBack;
   /** The head the branch moved to after the direct step. Absent: it did not move. */
@@ -187,7 +190,7 @@ function holds(f: CertificateFacts): Record<CertificateCause, boolean> {
     // A weakened test. A test that fails at the base too is not the run's, whatever else it edited.
     "roster-land-rule": roster !== null && roster.baseVersionRed > 0,
     "review-switched-off": review.switchedOff,
-    "review-incomplete": !review.complete,
+    "review-incomplete": !review.complete && !review.switchedOff,
     "ref-moved": review.refMoved,
     "finding-remaining": review.blocking > 0,
     "criteria-unread": criteria === null,
@@ -204,13 +207,15 @@ function holds(f: CertificateFacts): Record<CertificateCause, boolean> {
 
 /** The certificate of `facts`, or why there is none. */
 export function certify(facts: CertificateFacts): DirectCertificate {
-  const raised = holds(facts);
+  const review = facts.review.switchedOff ? { ...facts.review, complete: false } : facts.review;
+  const raised = holds({ ...facts, review });
   const causes = CERTIFICATE_CAUSES.filter((c) => raised[c]);
   const body = {
     schema: SCHEMA,
     causes,
     shasEqual: shasEqualOf(facts.shas),
     ...facts,
+    review,
   } as const;
   return { ...body, seal: createHash("sha256").update(JSON.stringify(body)).digest("hex") };
 }

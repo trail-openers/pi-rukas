@@ -17,6 +17,10 @@
  */
 import type { BindingRefusalPrefix } from "../adversarial-ledger-binding.ts";
 import type { TicketReviewRecord } from "../lean-direct-fields.ts";
+import {
+  type DirectReviewSwitchedOff,
+  directReviewSkipPrDisclosure,
+} from "../lean-direct-proof-review-switch.ts";
 import { type DirectTakenBack, takenBackLines } from "../lean-direct-taken-back.ts";
 import { WITHHELD } from "../lean-public-words.ts";
 import { ticketReviewDisclosure } from "../lean-ticket-review.ts";
@@ -89,6 +93,8 @@ export interface PublishBodyInput {
   specBlock?: string;
   /** Findings left by the direct step's whole-change review. */
   ticketReview?: TicketReviewRecord;
+  /** A review skipped by the measurement-arm switch, disclosed rather than called complete. */
+  reviewSkipped?: DirectReviewSwitchedOff;
   /** The protected paths the direct step's folds took back (#3269): one "Taken back" line under
    *  "Verification", so the person who owns those files learns the child changed them. */
   takenBack?: DirectTakenBack;
@@ -236,7 +242,11 @@ export function publishBody(o: PublishBodyInput): string {
     );
   lines.push("", "## Verification");
   lines.push(`- head: not verified (draft)${directGreen === undefined ? "" : `: ${directGreen}`}`);
-  lines.push(reviewLine(o.head, o.reviewedHead));
+  lines.push(
+    o.reviewSkipped === undefined
+      ? reviewLine(o.head, o.reviewedHead)
+      : `- ${directReviewSkipPrDisclosure(o.reviewSkipped)}`,
+  );
   if (o.preexistingFailures !== undefined)
     lines.push("", ...preexistingLines(o.preexistingFailures));
   if (o.notConfigured === true) lines.push(`- ${UNPREPARED_SENTENCE}`);

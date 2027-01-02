@@ -47,6 +47,10 @@ export const HEADLESS_INPUTS_LEAN: readonly HostInput[] = [
   // which merges the certified head. Only the literal `1` turns it on. The reader is
   // `leanDirectLandEnabled` in lean-direct-land-switch.ts.
   flag("LEAN_DIRECT_LAND", false),
+  // Skip the direct proof review for a measurement arm. Default off: only the literal `1` skips;
+  // every other value or an unset variable runs the review. The reader is
+  // `readDirectProofReviewSwitch` in lean-direct-proof-review-switch.ts, read once at review start.
+  flag("LEAN_DIRECT_REVIEW_SKIP", false),
   // How wide the roster's head run reaches over the project's `verify.full` tier: on, the tier may end in
   // one directory of the tree the roster scanned, sparing a duplicate whole-suite run. The reader is
   // lean/full-tier-operand-switch.ts; the comparison is lean/verify-suite-command.ts.

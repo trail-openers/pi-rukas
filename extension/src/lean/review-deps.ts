@@ -21,8 +21,16 @@ import type { ReviewDeps } from "./review-args.ts";
 
 /** Production dependencies: the real executor, the spawner, the issue and the config reads. */
 export function reviewDeps(headless: boolean): ReviewDeps {
+  const reviewNote = async (repoRoot: string, number: number, text: string): Promise<void> => {
+    const f = await forgeFor(repoRoot);
+    if (f === undefined) throw new Error("no forge adapter for this clone");
+    mustBeFromHere(await f.prView(number));
+    await f.prComment(number, text);
+  };
   return {
     headless,
+    reviewNote,
+    prComment: reviewNote,
     readyPr: async (repoRoot, number, listed) => {
       const f = await forgeFor(repoRoot);
       if (f === undefined) throw new Error("no forge adapter for this clone");

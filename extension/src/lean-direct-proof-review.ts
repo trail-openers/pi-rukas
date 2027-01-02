@@ -29,17 +29,17 @@
  *     the scratch tree closes (#2758, `lean-direct-proof-record.ts`); the reason names the file as
  *     `checks=<path>`, or a failed write as `checksUnwritten=<path> (<why>)`, and nothing else moves.
  *
- * Every arm's reason carries `findings=N proven=P provenRegression=R redAtBase=B provenCritical=C
- * selfReview=true`: the reviewer is
+ * Every reviewer-dispatched arm's reason carries `findings=N proven=P provenRegression=R redAtBase=B
+ * provenCritical=C selfReview=true`; the switch-skipped arm instead records its arm identity. The reviewer is
  * the builder's model family, which a reading of its precision must know. The scratch tree is removed
- * on every arm; nothing it holds reaches the branch. Off (`"0"`), `review` runs as before. Only `"0"`
- * turns it off; read when the review step starts.
+ * on every arm that opens one; nothing it holds reaches the branch. `readDirectProofReviewSwitch` reads
+ * `PI_ENSEMBLE_LEAN_DIRECT_REVIEW_SKIP` once when the review step starts; only `"1"` turns the review
+ * off, and the step records that arm identity.
  *
  * A completed review is disclose-only: its proven HIGH/CRITICAL findings are reported and the head is
  * never moved; the certificate treats each as blocking, whatever the base says, unless three separate
  * readers would all list it (`lean-direct-proof-weigh.ts`).
  */
-import { preChildReads } from "./lean-direct-adopt-gate.ts";
 import { type ProofFacts, proofReviewRange } from "./lean-direct-certificate-read.ts";
 import {
   boundClause,
@@ -73,6 +73,7 @@ import {
   treeRelative,
 } from "./lean-direct-proof-review-checks.ts";
 import { judgeFindings } from "./lean-direct-proof-review-judge.ts";
+import { prepareProofReview } from "./lean-direct-proof-review-prepare.ts";
 import { proofReviewPrompt } from "./lean-direct-proof-review-prompt.ts";
 import { type ReaskOpts, reaskProofReply } from "./lean-direct-proof-review-reask.ts";
 import { pathRefusals, repathRefused } from "./lean-direct-proof-review-repath.ts";
@@ -93,17 +94,10 @@ import { leanChildOpts } from "./lean/child-opts.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
 import { fixWriteFence } from "./lean/review-deps.ts";
-import { assertReviewEntry } from "./lean/review-entry.ts";
 import { ReviewInfraError } from "./lean/review-errors.ts";
-import { reviewedHead } from "./lean/review-git.ts";
 import { specifyBranch } from "./lean/specify-tree.ts";
-import { type Outcome, newestDecided } from "./lean/state.ts";
-import {
-  type DispatchUsageRow,
-  FIXER_ROLE,
-  budgetFor,
-  dispatchUsageRow,
-} from "./lean/step-budget.ts";
+import type { Outcome } from "./lean/state.ts";
+import { FIXER_ROLE, budgetFor, dispatchUsageRow } from "./lean/step-budget.ts";
 import { adversarialChildBoundMs } from "./review-bounds.ts";
 import { tighterBound } from "./spawn-child-bound.ts";
 import { worktreePath } from "./worktree.ts";
@@ -125,16 +119,9 @@ export async function directProofReview(
   const { repoRoot, issue } = ctx;
   const branch = specifyBranch(ctx.run.branch, issue);
   const base = ctx.run.baseSha;
-  await assertReviewEntry({ repoRoot, branch, base, exec: deps.exec });
-  const { config, issueBody, gateRun } = await preChildReads(ctx, deps, base);
-  const rows: DispatchUsageRow[] = [];
-  const head = await reviewedHead(deps, repoRoot, branch, rows);
-  Object.assign(facts, { head, issueBody, autoMerge: config.autoMerge });
-  if (gateRun !== undefined) facts.gateRun = gateRun;
-  // A head an earlier attempt of this step pushed, and may have died before saving.
-  const saved = ctx.steps.find((s) => s.key === ctx.stepKey)?.progress?.directMoved?.head;
-  if (head !== (saved ?? newestDecided(ctx.steps, "direct")?.outcome?.directHead))
-    ctx.noteProgress?.({ directMoved: { head } });
+  const prepared = await prepareProofReview(ctx, deps, facts, branch, base);
+  if (prepared.outcome !== undefined) return prepared.outcome;
+  const { config, issueBody, head, rows } = prepared;
   // Everything every arm reports from, and the three formatters over it, in `arms` — this body decides
   // what the review found; the arms module states it (the reason's clauses, the record, the error route).
   // This route's own stop: the handoff allowance, with no room for steps that do not follow it.

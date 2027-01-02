@@ -103,9 +103,11 @@ export interface GatesRed {
   excused?: { names: string[]; total: number; baseSha: string };
 }
 
-/** The review step's account of what it judged, as published: the step's kind, and nothing else. */
+/** The review step's account of what it judged, as published. */
 export interface GatesReview {
   kind: string;
+  /** True when the review was skipped by the measurement-arm switch, not completed. */
+  skipped: boolean;
 }
 
 /** What the handback shipped, and whether its own gate saw it. */
@@ -218,7 +220,13 @@ function reviewGates(steps: Step[]): GatesResult["review"] {
   if (oc === undefined) return null;
   const { kind } = oc;
   if (kind !== "done" && kind !== "error") return null;
-  return { kind };
+  return {
+    kind,
+    skipped:
+      kind === "done" &&
+      (oc.directReviewSwitchedOff !== undefined ||
+        oc.directCertificate?.review?.switchedOff === true),
+  };
 }
 
 /**

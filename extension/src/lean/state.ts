@@ -84,8 +84,8 @@ export interface Step {
 }
 
 /** Saved progress, rebuilt by the outcome rebuilder so a field is carried only as validated. */
-function progressOf(pg: Record<string, unknown>): Partial<Outcome> {
-  const { kind: _kind, ...fields } = buildOutcome({ ...pg, kind: "progress" });
+function progressOf(pg: Record<string, unknown>, state: LeanState): Partial<Outcome> {
+  const { kind: _kind, ...fields } = buildOutcome({ ...pg, kind: "progress" }, state);
   return fields;
 }
 
@@ -331,6 +331,12 @@ export function assertRunFile(obj: unknown, file: string): LeanRun {
       bad(`step ${key} progress must be an object`);
     const pgProblem = pg === undefined ? undefined : progressProblem(pg, st.state as LeanState);
     if (pgProblem !== undefined) bad(`step ${key} ${pgProblem}`);
+    if (
+      pg?.directReviewSwitchedOff !== undefined &&
+      oc?.kind === "done" &&
+      oc.directReviewSwitchedOff === undefined
+    )
+      bad(`step ${key} progress directReviewSwitchedOff requires the done outcome to carry it`);
     // The `:N` suffix is a derived field (the entry count) and the engine
     // trusts it when deciding whether a state still owes a handler call, so
     // a corrupt suffix is refused rather than read as attempt 0.
@@ -342,7 +348,7 @@ export function assertRunFile(obj: unknown, file: string): LeanRun {
       startedAt,
       ...(typeof st.endedAt === "number" ? { endedAt: st.endedAt } : {}),
       ...(oc === undefined ? {} : { outcome: buildOutcome(oc, st.state as LeanState) }),
-      ...(pg === undefined ? {} : { progress: progressOf(pg) }),
+      ...(pg === undefined ? {} : { progress: progressOf(pg, st.state as LeanState) }),
     });
   }
   // Built field by field rather than cast: a caller must be able to trust

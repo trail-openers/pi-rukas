@@ -24,6 +24,7 @@
  *       the step off the review ledger
  */
 
+import { DIRECT_REVIEW_SKIP_ENV } from "../src/lean-direct-proof-review-switch.ts";
 import { publishBody } from "../src/lean/publish-body.ts";
 import type { PublishBodyInput } from "../src/lean/publish-body.ts";
 import type { PiSpec } from "../src/lean/spec.ts";
@@ -190,6 +191,21 @@ function bodyOf(o: Omit<Partial<PublishBodyInput>, "spec"> & { spec: PiSpec }): 
     reviewLine(bodyOf({ spec: spec("test"), reviewedHead: "main" })) ===
       `- review: no lens review on file, head \`${head}\``,
     "(r) a reviewed head that is not a full sha is never printed as one",
+  );
+}
+
+// --------------------- (r3) a switch-skipped review is never called reviewed
+{
+  const head = "b".repeat(40);
+  const body = bodyOf({
+    spec: spec("test"),
+    reviewedHead: head,
+    reviewSkipped: { name: DIRECT_REVIEW_SKIP_ENV, value: "1" },
+  });
+  assert(!body.includes("- review: reviewed"), "a skipped arm has no reviewed line");
+  assert(
+    body.includes(DIRECT_REVIEW_SKIP_ENV) && body.includes("the review was not completed"),
+    "the PR body discloses the skipped arm and its incomplete review",
   );
 }
 

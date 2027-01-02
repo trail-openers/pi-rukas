@@ -1,6 +1,6 @@
 import { attemptsOf } from "../lean-direct-attempts-ready.ts";
 import { leanDirectLandEnabled } from "../lean-direct-land-switch.ts";
-import { certifiedHead } from "../lean-direct-land.ts";
+import { landableReviewHead } from "../lean-direct-land.ts";
 import { isDirectOnlyRun } from "../lean-direct-review-switch.ts";
 import { isUnprepared } from "../lean-unprepared.ts";
 /**
@@ -149,7 +149,7 @@ export function next(run: LeanRun, outcome: Outcome): Transition {
       if (outcome.proofBlocking !== undefined && mayRepair(run))
         return viaBuild(run, "direct", undefined, { reviewDone: false });
       if (isUnprepared(run.steps)) return to(run, "handback", { reviewDone: true });
-      if (!(leanDirectLandEnabled() && certifiedHead(outcome) !== undefined))
+      if (!(leanDirectLandEnabled() && landableReviewHead(outcome) !== undefined))
         return to(run, "handback", { reviewDone: true });
       return to(run, "ci", { reviewDone: true });
     }
