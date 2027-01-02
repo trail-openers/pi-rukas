@@ -274,9 +274,9 @@ export async function runAttempts(
     );
     if (directKilled(ctx.signal)) return fell(DIRECT_FELL_KILLED);
 
-    // One provisioned clone is the template. Each cell is a separate copy, so its overlays and
-    // test outputs cannot become another cell's inputs. Both cells and their files have their own
-    // bounded limiters; the file limiter is shared so nested parallelism cannot multiply without bound.
+    // One provisioned scratch tree is the template. Each cell is a separate copy, so its overlays
+    // and test outputs cannot become another cell's inputs. Both cells and their files have their
+    // own bounded limiters; the file limiter is shared so nested parallelism cannot multiply without bound.
     crossClock = crossCheckClock(ctx, undefined, () => {
       crossStopped = true;
       unverified ??= "the cross-check exceeded its time bound";

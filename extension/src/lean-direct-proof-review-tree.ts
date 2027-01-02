@@ -151,8 +151,9 @@ export async function openScratch(
 }
 
 /**
- * Make one ordinary, provisioned local clone for a caller that will copy it into isolated cells.
- * Unlike `openScratch`, this does not add a worktree: the clone itself is the reusable template.
+ * Make one provisioned scratch tree for a caller that will copy it into isolated cells.
+ * The worktree is required even though the cells are copies: existing setup hooks locate the
+ * main checkout through `--git-common-dir`, which is not the clone's own `.git` directory.
  */
 export async function openScratchClone(
   deps: Pick<ReviewDeps, "exec">,
@@ -164,17 +165,19 @@ export async function openScratchClone(
 ): Promise<boolean> {
   await removeScratchCell(dir, signal);
   await removeScratchCell(mainOf(dir), signal);
+  const main = mainOf(dir);
   const steps: [string, string[]][] = [
-    [from, ["clone", "-q", "--shared", "--no-checkout", from, dir]],
-    [dir, ["checkout", "-q", "--detach", ref]],
-    [dir, ["remote", "remove", "origin"]],
+    [from, ["clone", "-q", "--shared", "--no-checkout", from, main]],
+    [main, ["checkout", "-q", "--detach", ref]],
+    [main, ["remote", "remove", "origin"]],
+    [main, ["worktree", "add", "-q", "--detach", dir, ref]],
   ];
   for (const [cwd, argv] of steps)
     if ((await gitQuiet(deps.exec, cwd, argv)) === undefined) {
       traceWarn(`scratch clone: git ${argv[0] ?? ""} failed at ${ref}`);
       return false;
     }
-  const links = await linkShareableDeps(deps.exec, setupRoot, dir);
+  const links = await linkShareableDeps(deps.exec, setupRoot, main);
   const setup = await provisionWorktree(deps.exec, setupRoot, dir);
   for (const { problem } of [links, setup])
     if (problem !== undefined) traceWarn(`scratch clone: ${problem}`);

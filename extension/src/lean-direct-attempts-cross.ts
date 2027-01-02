@@ -1,9 +1,10 @@
 /**
  * lean-direct-attempts-cross — bounded execution and scratch reuse for the attempts cross-check.
  *
- * A cell is a disposable copy of ONE provisioned clone. Copying the clone keeps its git metadata and
- * provisioned files, but gives every cell its own working files; no cell overlays another cell's
- * snapshot. The copy is deliberately a filesystem copy, not another `git clone` or setup-hook run.
+ * A cell is a disposable copy of ONE provisioned scratch tree. Copying the tree keeps its git
+ * metadata and provisioned files, but gives every cell its own working files; no cell overlays
+ * another cell's snapshot. The copy is deliberately a filesystem copy, not another `git clone` or
+ * setup-hook run.
  */
 import type { Cell } from "./lean-direct-attempts.ts";
 import { directGateReserveMs } from "./lean-direct-gate-wall.ts";

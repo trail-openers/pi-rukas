@@ -33,6 +33,22 @@ function missing(err: unknown): boolean {
   return codeOf(err) === "ENOENT";
 }
 
+/** The private clone's git dir when `template` is a worktree of that clone. */
+async function worktreeGitDir(template: string): Promise<string | undefined> {
+  let git: Awaited<ReturnType<typeof lstat>>;
+  try {
+    git = await lstat(path.join(template, ".git"));
+  } catch (err) {
+    if (missing(err)) return undefined;
+    throw err;
+  }
+  if (!git.isFile()) return undefined;
+  const main = path.join(`${template}.main`, ".git");
+  if (!(await stat(main)).isDirectory())
+    throw new Error(`worktree template has no private git metadata: ${template}`);
+  return main;
+}
+
 /** Remove a tree without doing recursive filesystem work on the event-loop thread. */
 export async function removeScratchCell(target: string, signal?: AbortSignal): Promise<void> {
   check(signal);
@@ -107,8 +123,10 @@ async function copyEntry(
   destination: string,
   signal: AbortSignal | undefined,
   ancestors: ReadonlySet<string>,
+  omit: ReadonlySet<string>,
 ): Promise<void> {
   check(signal);
+  if (omit.has(source)) return;
   // stat follows a provisioned symlink; the destination receives ordinary files and directories,
   // never a link that could write into another cell or into the provisioned tree.
   const st = await stat(source);
@@ -121,7 +139,7 @@ async function copyEntry(
     await mkdir(destination, { mode: st.mode | 0o700 });
     const entries = await readdir(source);
     for (const entry of entries) {
-      await copyEntry(path.join(source, entry), path.join(destination, entry), signal, next);
+      await copyEntry(path.join(source, entry), path.join(destination, entry), signal, next, omit);
     }
     await chmod(destination, st.mode);
     return;
@@ -136,7 +154,23 @@ export async function copyScratchCell(
   destination: string,
   signal?: AbortSignal,
 ): Promise<void> {
+  const gitDir = await worktreeGitDir(template);
   await removeScratchCell(destination, signal);
   await mkdir(path.dirname(destination), { recursive: true });
-  await copyEntry(template, destination, signal, new Set<string>());
+  const omit = new Set<string>();
+  if (gitDir !== undefined) omit.add(path.join(template, ".git"));
+  await copyEntry(template, destination, signal, new Set<string>(), omit);
+  if (gitDir !== undefined) {
+    // A worktree's `.git` file names the template's administrative directory. Copy the private
+    // clone's git dir instead, without its worktree registrations, so cells cannot share an index
+    // or refs through that file.
+    const cellGit = path.join(destination, ".git");
+    await copyEntry(
+      gitDir,
+      cellGit,
+      signal,
+      new Set<string>(),
+      new Set([path.join(gitDir, "worktrees")]),
+    );
+  }
 }
