@@ -40,8 +40,10 @@ import { genericCategoryOf, matchDenylist } from "../src/public-denylist.ts";
 import {
   WITHHELD_NAME,
   judge,
+  pushSourceDiagnostic,
   pushSourceRefusal,
 } from "../src/public-hygiene-push-source.ts";
+import { traceVerdict } from "../src/public-hygiene-verdict.ts";
 import { withEnv } from "./lib/env-scope.ts";
 import {
   PUSH_VERB,
@@ -90,6 +92,20 @@ const printed = (text: string): string =>
 
 const ORDINARY = "warning: rev-parse printed unexpected text";
 
+/** Drive the same judged detail through the terminal verdict channel. */
+function traceSource(
+  facts: Parameters<typeof pushSourceRefusal>[0],
+  read: Parameters<typeof pushSourceRefusal>[1],
+): void {
+  pushSourceRefusal(facts, read);
+  traceVerdict({
+    kind: "unreadable",
+    location: "push",
+    length: 0,
+    detail: pushSourceDiagnostic(facts, read),
+  });
+}
+
 // ── The generic tier applies on `absent` too (#2700 adversarial round 4).
 //
 // `judge` used to consult only the operator's entries whenever the entries file was
@@ -133,7 +149,7 @@ if (true) {
         return true;
       }) as typeof process.stderr.write;
       try {
-        pushSourceRefusal(
+        traceSource(
           {
             subcommand: "rev-parse",
             flags: ["--verify", "--quiet"],
@@ -150,7 +166,7 @@ if (true) {
       }
       const traceLine = written.join("");
       assert(
-        traceLine.includes("public-hygiene: BLOCKED push source") && !traceLine.includes(text),
+        traceLine.includes("public-hygiene: BLOCKED publish unreadable") && !traceLine.includes(text),
         `and the ungated trace line withholds that ${what} from its own copies of the fragment`,
       );
     }

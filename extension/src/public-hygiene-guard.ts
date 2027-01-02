@@ -471,10 +471,11 @@ export async function inspectCommand(
 
   const problem = problems[0];
   if (problem) {
+    const { location, detail } = problem;
     return {
       // `PUSH_VERB` is caller data for the push remedy, so its dry run names a command.
       reason: refusalFor(problem, undefined, undefined, PUSH_VERB) ?? "",
-      verdict: { kind: "unreadable", location: problem.location, length: 0 },
+      verdict: { kind: "unreadable", location, length: 0, ...(detail && { detail }) },
     };
   }
   const hit = firstHit(texts, deny);

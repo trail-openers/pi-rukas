@@ -46,7 +46,7 @@ import {
 } from "./bash-redirects.ts";
 import { publishCommandLines } from "./public-hygiene-command.ts";
 import { type ListingReader, listCommits } from "./public-hygiene-listing.ts";
-import { pushSourceRefusal } from "./public-hygiene-push-source.ts";
+import { pushSourceDiagnostic, pushSourceRefusal } from "./public-hygiene-push-source.ts";
 import type { PushScanDeps } from "./public-hygiene-push.ts";
 import { readCommitOidOnceMore } from "./public-hygiene-read-retry.ts";
 import { looksLikeRemoteUrl, pushOptionGluedValue } from "./public-hygiene-remote.ts";
@@ -185,6 +185,7 @@ export interface ResolvedSrcs {
    * push-specific remedy, neither of which the generic unreadable refusal supplies.
    */
   selfRefusal?: boolean;
+  detail?: string;
 }
 
 /**
@@ -303,6 +304,7 @@ export async function resolveSrcs(
         commits: [],
         problem: resolved.problem,
         selfRefusal: resolved.selfRefusal,
+        detail: resolved.detail,
       };
     commits.push(...resolved.commits);
   }
@@ -416,21 +418,21 @@ async function resolveOne(
     maxBuffer,
   });
   if (read.ok) return { commits: [read.oid] };
+  const facts = {
+    subcommand: SOURCE_SUBCOMMAND,
+    flags: read.git?.flags ?? ["--verify"],
+    peel: "commit" as const,
+    pushVerb: deps.pushVerb ?? "",
+    source: src,
+    cwd: deps.cwd,
+    denylist: deps.denylist,
+    standing: problem,
+  };
   return {
     commits: [],
     selfRefusal: true,
-    problem: pushSourceRefusal(
-      {
-        subcommand: SOURCE_SUBCOMMAND,
-        flags: read.git?.flags ?? ["--verify"],
-        pushVerb: deps.pushVerb ?? "",
-        source: src,
-        cwd: deps.cwd,
-        denylist: deps.denylist,
-        standing: problem,
-      },
-      read,
-    ),
+    problem: pushSourceRefusal(facts, read),
+    detail: pushSourceDiagnostic(facts, read),
   };
 }
 

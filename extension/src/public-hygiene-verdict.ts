@@ -22,18 +22,20 @@
  * The term. Not in a field, not in a prefix, not truncated. The `length` field
  * exists precisely so a trace can say "a 46-character body matched line 2"
  * without saying what those 46 characters were — the operator opens the denylist
- * at the line, and that is the only route from a refusal to the term.
+ * at the line, and that is the only route from a refusal to the term. An
+ * unreadable verdict may instead carry a pre-judged, redacted read diagnostic;
+ * it is never an unjudged command or git output fragment.
  */
 
 import { trace, traceWarn } from "./trace.ts";
 
-/** A verdict the guard reached, for the trace. Never carries text. */
+/** A verdict the guard reached, for the trace. Never carries an unjudged text fragment. */
 export type Verdict =
   /** Clean, with the number of text surfaces that were actually checked. */
   | { kind: "clean"; texts: number }
   | { kind: "denylist"; location: string; line: number; length: number }
   | { kind: "generic"; location: string; category: string; length: number }
-  | { kind: "unreadable"; location: string; length: number }
+  | { kind: "unreadable"; location: string; length: number; detail?: string }
   | { kind: "probe-write"; location: string; length: number };
 
 /** A refusal and the trace label for it. */
@@ -43,7 +45,8 @@ export interface Decision {
 }
 
 /**
- * Trace a verdict: categories, line numbers and lengths only, never the term.
+ * Trace a verdict: categories, line numbers, lengths and judged read details,
+ * never the term.
  *
  * The BLOCKED lines are `traceWarn` — ungated stderr — because a refusal an
  * operator cannot see is a refusal they cannot debug, and the diagnostic value
@@ -62,8 +65,9 @@ export function traceVerdict(v: Verdict): void {
       `public-hygiene: BLOCKED publish category=${v.category} location=${v.location} textLength=${v.length}`,
     );
   } else if (v.kind === "unreadable") {
+    const detail = v.detail === undefined ? "" : ` ${v.detail}`;
     traceWarn(
-      `public-hygiene: BLOCKED publish unreadable location=${v.location} textLength=${v.length}`,
+      `public-hygiene: BLOCKED publish unreadable location=${v.location} textLength=${v.length}${detail}`,
     );
   } else if (v.kind === "probe-write") {
     traceWarn(
