@@ -184,6 +184,16 @@ export async function glRead(forge: GlForge, number: number): Promise<GlRead> {
   // The value the composition read, taken from the reply it read it from — one
   // moment, so a refusal cannot quote a status the verdict was not made of.
   const status = statusFromMr(mr);
+  // A conflict is already the verdict. A stale pipeline must not hide it or turn
+  // the restart into an infrastructure error, so do not read or attribute one.
+  if (mr?.has_conflicts === true || status === "conflict")
+    return {
+      mergeStateStatus: readiness.readiness,
+      prHead: head,
+      rows: [],
+      detail: readiness.detail,
+      status,
+    };
   const pipeline = mrPipelineRow(mr);
   // No head or no pipeline named means nothing to pin the rows to: the step reads NO jobs and `ci.ts`
   // refuses the absence as green.

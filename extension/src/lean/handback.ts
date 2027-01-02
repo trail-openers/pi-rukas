@@ -21,6 +21,7 @@ import {
 import { landHeldCause } from "../lean-land-review.ts";
 import { unpreparedLines } from "../lean-unprepared.ts";
 import { assertSafeRef } from "../worktree-loss.ts";
+import { isBaseConflictReason } from "./ci-base-conflict.ts";
 import type { HandlerCtx } from "./engine.ts";
 import { handbackHeads, newestDecidedWorkStep } from "./handback-heads.ts";
 import { originBranchHead } from "./handback-rewind.ts";
@@ -91,7 +92,10 @@ export function neededFromLog(
     .map((s) => (s.length > REASON_CLIP ? `${s.slice(0, REASON_CLIP)}…` : s))
     .join("; ");
   const ready = readyFromLog(steps);
+  const ciRed = newestReason(steps, "ci", "red");
   const reason =
+    // A base conflict is the restart instruction, not a reason to discard the route's summary.
+    (ciRed !== undefined && isBaseConflictReason(ciRed) ? ciRed : undefined) ??
     // A run of the `attempts` mode ends on its verdict, whatever step ended it.
     (ready === undefined ? undefined : readyLines(ready).join("\n")) ??
     directReviewCause(steps, onOrigin, opts) ??
@@ -102,7 +106,7 @@ export function neededFromLog(
     // readers the comment printed the generic fallback for a fall-through whose cause the run HAD.
     (fell === "" ? undefined : fell) ??
     refusedByReady(steps) ??
-    newestReason(steps, "ci", "red") ??
+    ciRed ??
     newestReason(steps, "ci", "green") ??
     terminalCause(steps) ??
     "the run ended without recording why";

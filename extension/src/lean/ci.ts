@@ -35,6 +35,7 @@
  */
 import { attemptsHead } from "../lean-direct-attempts-ready.ts";
 import { landableHead } from "../lean-direct-land.ts";
+import { isBaseConflictReason } from "./ci-base-conflict.ts";
 import type { CiDeps } from "./ci-deps.ts";
 import { CI_FULL_TIER, fullTierExcuse } from "./ci-excuse.ts";
 import type { GlForge } from "./ci-forge-gl.ts";
@@ -259,7 +260,9 @@ export async function ciOutcome(ctx: HandlerCtx, deps: CiDeps): Promise<Outcome>
       // The checks the run's own contract exercises are the ones a red pipeline answers
       // for; which single row refused is the forge's sentence, not a criterion.
       tiers: [CI_FULL_TIER],
-      ...(checks === NO_CHECKS_REASON ? { ciNotRun: true as const } : {}),
+      ...(checks === NO_CHECKS_REASON || isBaseConflictReason(checks)
+        ? { ciNotRun: true as const }
+        : {}),
       // Every other reason is about the PR, not about what CI found in the head.
       ...(checks.startsWith(CHECKS_FAILED) ? { ciFailed: true as const } : {}),
     });

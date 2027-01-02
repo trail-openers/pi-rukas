@@ -40,6 +40,8 @@ import path from "node:path";
 import { cleanUp, run, viewAt } from "./lib/lean-ci-recorder.ts";
 import { gitTestEnv, trackedTempDir } from "./lib/git-test-env.ts";
 import { ciDeps } from "../src/lean/ci-deps.ts";
+import { baseConflictReason } from "../src/lean/ci-base-conflict.ts";
+import { neededFromLog } from "../src/lean/handback.ts";
 import { tierFailure } from "../src/lean/ci-tier.ts";
 import { VerifyInfraError } from "../src/lean/verify-types.ts";
 import { probeTierAtBase } from "../src/lean/verify-baseline.ts";
@@ -165,6 +167,58 @@ function assert(cond: boolean, msg: string): void {
       (none.outcome.reason ?? "").startsWith("no checks reported") &&
       none.outcome.ciNotRun === true,
     `(e) an empty board is a red that says so, not an unreadable forge (${none.outcome?.reason ?? none.threw?.message})`,
+  );
+}
+
+// ── a base conflict is actionable, not an empty check board ─────────────
+{
+  const base = "d".repeat(40);
+  const r = await run({
+    full: "true",
+    viewAt: (head) => viewAt(head, { mergeable: "CONFLICTING" }),
+    baseHead: base,
+    checks: [],
+  });
+  assert(
+    r.outcome?.kind === "red" &&
+      (r.outcome.reason ?? "").includes(`conflicts with its base at ${base}`) &&
+      (r.outcome.reason ?? "").includes("restart") &&
+      (r.outcome.reason ?? "").includes("new base") &&
+      (r.outcome.reason ?? "").includes("without manual intervention"),
+    `(conflict) the red names the base and says how to restart (${r.outcome?.reason ?? r.threw?.message})`,
+  );
+  assert(
+    r.outcome?.ciNotRun === true && !(r.outcome?.reason ?? "").includes("no checks reported"),
+    "(conflict) this is a base conflict, not the generic missing-checks refusal",
+  );
+  assert(r.tierRuns === 0, "(conflict) no tier runs over a PR the forge cannot merge");
+  assert(
+    r.cmds.some((cmd) => cmd.startsWith("gh api ") && cmd.includes("/pulls/77")),
+    "(conflict) an old gh reads the restart base from the pull-request API",
+  );
+}
+
+{
+  const reason = `the PR conflicts with its base at ${"d".repeat(40)}; restart from the new base without manual intervention`;
+  const steps = [
+    { key: "7:ci:0", state: "ci", startedAt: 0, outcome: { kind: "red", reason } },
+    { key: "7:review:0", state: "review", startedAt: 1, outcome: { kind: "error", message: "later error" } },
+  ] as never;
+  assert(
+    neededFromLog(steps).includes("restart from the new base"),
+    "(conflict) the handback keeps the restart instruction ahead of later route text",
+  );
+}
+
+{
+  const base = "d".repeat(40);
+  const reason = baseConflictReason(base);
+  const steps = [
+    { key: "7:ci:0", state: "ci", startedAt: 0, outcome: { kind: "red", reason } },
+  ] as never;
+  assert(
+    neededFromLog(steps).includes("restart from the new base"),
+    "(conflict) the handback keeps the restart path from the actual forge verdict",
   );
 }
 

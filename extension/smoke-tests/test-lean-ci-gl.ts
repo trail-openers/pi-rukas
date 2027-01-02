@@ -128,6 +128,38 @@ const jobsOf = (n: number, failAt = -1): Record<string, unknown>[] =>
   );
 }
 
+// ── a base conflict names the new base and the restart path ─────────────
+{
+  const base = "d".repeat(40);
+  const r = await run({
+    full: "true",
+    forge: "gitlab",
+    mr: (head) => ({
+      ...glMrChecking(head, "conflict"),
+      has_conflicts: true,
+      diff_refs: { head_sha: head, base_sha: FOREIGN_SHA, start_sha: base },
+    }),
+    pipelineSha: FOREIGN_SHA,
+  });
+  assert(
+    r.outcome?.kind === "red" &&
+      (r.outcome.reason ?? "").includes(`conflicts with its base at ${base}`) &&
+      (r.outcome.reason ?? "").includes("restart") &&
+      (r.outcome.reason ?? "").includes("new base") &&
+      (r.outcome.reason ?? "").includes("without manual intervention"),
+    `(conflict) a conflicting MR names its base and restart path (${r.outcome?.reason ?? r.threw?.message})`,
+  );
+  assert(
+    r.outcome?.ciNotRun === true && !(r.outcome?.reason ?? "").includes("no checks reported"),
+    "(conflict) the empty MR pipeline does not hide the base conflict",
+  );
+  assert(r.tierRuns === 0, "(conflict) no tier runs over a conflicting MR");
+  assert(
+    r.jobsReads === 0 && !r.cmds.some((c) => c.includes("/pipelines/")),
+    "(conflict) a stale pipeline is not read or attributed before the conflict verdict",
+  );
+}
+
 // ── (g3) no forge adapter -> infra throw, and no gh command ──────────────
 {
   const r = await run({ full: "true", forge: "none" });

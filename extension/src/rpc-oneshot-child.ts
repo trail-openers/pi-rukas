@@ -332,6 +332,11 @@ export async function runOneShotChild(
   // defect this module exists to close.
   const settled = await settle();
   closeUnansweredStdin();
+  // Node can emit `exit` before the final stdout data and `end` events. Yield
+  // once so those already-queued callbacks run before the retained stream is
+  // read, without waiting forever on a descendant that inherited the pipe.
+  const exited = typeof child.exitCode === "number" || typeof child.signalCode === "string";
+  if (!settled.timedOut && exited) await new Promise<void>((resolve) => setImmediate(resolve));
   const stderrTail = redactSecrets(appendStderr.toString()).text.trim();
   // A bound kill is the one arm that claims no status: the child was still running
   // when the caller's timer fired, so whatever the handle reports afterwards is the

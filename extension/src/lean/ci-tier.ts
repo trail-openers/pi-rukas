@@ -2,16 +2,16 @@
  * The `ci` step's two outside reads: the project's full verify tier, and the forge's own answer about
  * the PR/MR.
  *
- * This file runs the tier and turns a failed exec into an infra throw or a red reason. The forge
- * half is here so `readForge` owns both forges' argv and row grading while `ci.ts` keeps the decision.
+ * This file grades the forge's answer; `ci-tier-run.ts` owns running the full tier. `readForge`
+ * keeps both forges' argv and row grading here while `ci.ts` keeps the step's decision.
  */
 import { isFullCommitSha } from "../commit-sha.ts";
 import { ghAnswered, ghLastLine } from "../gh-failure.ts";
 import { ghJsonUnsupportedReason, isGhNoChecks } from "../gh-json-unsupported.ts";
-import { projectCommandEnv } from "../lean-project-env.ts";
 import { verifyHostEnv } from "../work-driver-verify-cmd.ts";
+import { baseConflictReason } from "./ci-base-conflict.ts";
 import type { CiDeps } from "./ci-deps.ts";
-import { RULES_PAGE, ghReads, ghRequiredReads } from "./ci-deps.ts";
+import { RULES_PAGE, ghBaseCommitCmd, ghReads, ghRequiredReads } from "./ci-deps.ts";
 import { glRead, glRowGrade } from "./ci-forge-gl.ts";
 import type { GlForge } from "./ci-forge-gl.ts";
 import { CI_POLL_MS, READ_AGAIN_FOR_MS, READ_AGAIN_MS } from "./ci-poll.ts";
@@ -19,11 +19,7 @@ import { redMayChange } from "./ci-rerun.ts";
 import type { WorkConfig } from "./config.ts";
 import { MINUTE_MS, deadlineStopsSteps } from "./deadline.ts";
 import type { HandlerCtx } from "./engine.ts";
-import { neverStarted, wasKilled } from "./specify-proof.ts";
 import { oneLine } from "./text-fence.ts";
-import { clipReason } from "./verify-deps.ts";
-import { withShellTier } from "./verify-roster-command.ts";
-import { TIER_TAIL_LINES, tailLines } from "./verify-steps.ts";
 import { VerifyInfraError } from "./verify-types.ts";
 
 /**
@@ -36,57 +32,7 @@ export async function ciConfig(deps: CiDeps, ctx: HandlerCtx): Promise<WorkConfi
   });
 }
 
-/**
- * Run the full tier in the worktree.
- *
- * `undefined` is a pass. A kill, a timeout or a command that never started is an infrastructure fault —
- * the tier never got to answer, so the run hands back rather than taking a build round. Anything else
- * non-zero is a real red, with the reason a red step records, the stream the base excuse compares, and the
- * result object `ciTierObserved` decides admissibility from.
- */
-export async function tierFailure(
-  deps: CiDeps,
-  cmd: string,
-  wt: string,
-  timeoutMs: number,
-): Promise<{ reason: string; stream: string; ran: unknown } | undefined> {
-  let rendered = cmd;
-  const ran = await withShellTier(cmd, wt, (command) => {
-    rendered = command;
-    return deps.exec(command, {
-      cwd: wt,
-      timeout: timeoutMs,
-      maxBuffer: 16 * 1024 * 1024,
-      killGroup: true,
-      env: projectCommandEnv(process.env, wt),
-    });
-  })
-    .then((r) => ({ err: undefined as unknown, out: r }))
-    .catch((err: unknown) => ({ err, out: undefined as unknown }));
-  if (ran.err === undefined) return undefined;
-  const e = ran.err as { code?: unknown; stdout?: string; stderr?: string; message?: string };
-  // Keep the executor's echoed command comparable with the configured tier at base.
-  const out = [e.stdout, e.stderr, e.message]
-    .filter(Boolean)
-    .join("\n")
-    .replaceAll(`Command failed: ${rendered}`, () => `Command failed: ${cmd}`);
-  if (wasKilled(ran.err))
-    throw new VerifyInfraError(
-      `the ci full tier was killed or timed out at ${timeoutMs}ms: ${cmd}`,
-    );
-  if (neverStarted(ran.err))
-    throw new VerifyInfraError(
-      `the ci full tier could not be started: ${cmd}: ${oneLine(out, 300)}`,
-    );
-  // The tail and bound are `verify`'s own: the step log is one JSON document and `build`'s re-entry pastes
-  // a red reason into a prompt, so one long line must not carry a whole log into the record.
-  const tail = tailLines(out, TIER_TAIL_LINES);
-  return {
-    reason: clipReason(`the full verify tier exited ${String(e.code)}: ${cmd}\n${tail}`),
-    stream: out,
-    ran: ran.err,
-  };
-}
+export { tierFailure } from "./ci-tier-run.ts";
 
 /**
  * `gh pr checks` exits **8** while checks are pending (gh 2.103.3: `8: Checks pending`), and the shared
@@ -120,6 +66,10 @@ interface ForgeRead {
   prHead: string | undefined;
   /** The branch the PR merges into, as GitHub named it. Undefined on GitLab, which nothing asks it of. */
   base?: unknown;
+  /** Whether the forge says the PR cannot merge because its base moved. */
+  conflict?: boolean;
+  /** The base commit a restart must use, from the forge's conflict evidence. */
+  baseHead?: unknown;
   /** The check rows, or `undefined` when the reply was not an array. */
   rows: { name?: unknown; state?: unknown; bucket?: unknown; blocking?: unknown }[] | undefined;
   /** The composition's own words for a GitLab verdict — every field it read.
@@ -231,7 +181,8 @@ function json(text: string, why: string): unknown {
  * One read of the forge, from ONE moment: the verdict and the head it is about.
  *
  * GitHub: verdict, rows and head out of the same `gh pr view` — two reads of a moving PR are two
- * moments, and a green about another head is no evidence about this one.
+ * moments, and a green about another head is no evidence about this one. A conflict's restart base
+ * comes from the REST pull-request read because older gh versions cannot request `baseRefOid`.
  *
  * GitLab: readiness is composed from `detailed_merge_status` and its cross-checks, head from
  * `diff_refs.head_sha` of the same reply.
@@ -246,6 +197,9 @@ async function readForge(
   if (gitlab) {
     // Both reads are the adapter's own argv, so the command strings stay in its pinned glab form.
     const read = await glRead(forge, prNumber);
+    const mr = forge.lastMrRow(prNumber) as
+      | { has_conflicts?: unknown; diff_refs?: { start_sha?: unknown } }
+      | undefined;
     return {
       state: undefined,
       mergeStateStatus: read.mergeStateStatus,
@@ -253,24 +207,43 @@ async function readForge(
       rows: read.rows,
       detail: read.detail,
       status: read.status,
+      conflict: mr?.has_conflicts === true || read.status === "conflict",
+      baseHead: mr?.diff_refs?.start_sha,
     };
   }
   const reads = ghReads(prNumber);
   const view = json(
     await cli(deps, repoRoot, reads.view, "could not read the PR state"),
     "could not read the PR state",
-  ) as { mergeStateStatus?: unknown; state?: unknown; headRefOid?: unknown; baseRefName?: unknown };
+  ) as {
+    mergeStateStatus?: unknown;
+    state?: unknown;
+    headRefOid?: unknown;
+    baseRefName?: unknown;
+    mergeable?: unknown;
+  };
   const rows = json(
     await cli(deps, repoRoot, reads.checks, "could not read the PR's checks", [
       GH_CHECKS_PENDING_EXIT,
     ]),
     "could not read the PR's checks",
   );
+  const conflict = view.mergeable === "CONFLICTING";
+  let baseHead: unknown;
+  if (conflict) {
+    const pr = json(
+      await cli(deps, repoRoot, ghBaseCommitCmd(prNumber), "could not read the PR base"),
+      "could not read the PR base",
+    ) as { base?: { sha?: unknown } };
+    baseHead = pr.base?.sha;
+  }
   return {
     state: view.state,
     mergeStateStatus: typeof view.mergeStateStatus === "string" ? view.mergeStateStatus : "",
     prHead: typeof view.headRefOid === "string" ? view.headRefOid : undefined,
     base: view.baseRefName,
+    conflict,
+    baseHead,
     rows: Array.isArray(rows) ? (rows as ForgeRead["rows"]) : undefined,
   };
 }
@@ -426,6 +399,7 @@ export async function checksRedReason(
       );
     if (read.prHead !== verified)
       return `the PR head ${read.prHead.slice(0, 12)} is not the verified head ${verified.slice(0, 12)}`;
+    if (read.conflict === true) return baseConflictReason(read.baseHead);
     if (read.rows === undefined || read.rows.length === 0) return NO_CHECKS_REASON;
     const failed = namesOf(read.rows, "red", gitlab);
     const red = [...failed, ...namesOf(read.rows, "not-passing", gitlab)];

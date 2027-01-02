@@ -341,7 +341,9 @@ export function prChecksCmd(forge: ForgeType, number: number): string {
  * subcommand; the guard's own identity read already requests it).
  *
  * `baseRefName` and `isCrossRepository` ride along for lean's landing alone, for
- * the same reason. No gate of the old driver decides on them.
+ * the same reason. A conflict restart reads the base commit through the REST
+ * pull-request endpoint instead: not every gh that supports this view read
+ * supports the `baseRefOid` JSON field.
  */
 export function mergeEvidenceViewCmd(number: number): string {
   // #1533 — `headRefOid` is requested HERE rather than in a second read: the
