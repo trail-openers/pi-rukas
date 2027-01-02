@@ -232,6 +232,77 @@ try {
       }
     }
 
+    // A list of files from the job's own tree feeds an everyday search.
+    for (const command of [
+      "git ls-files | xargs grep -l foo",
+      "git ls-files src | xargs grep -n foo",
+      "git ls-files | grep -v test | xargs grep -l foo",
+      "git ls-files '*.ts' | sort | head -n 5 | xargs rg foo",
+      "git diff --name-only main | xargs grep foo",
+      "git ls-files | xargs grep -l foo src",
+      "ls | xargs grep foo",
+      "ls *.ts | xargs grep foo",
+      "grep -rl foo src | xargs grep -l bar",
+      "grep -l foo src/*.ts | xargs grep bar",
+      "rg -l foo | xargs grep bar",
+    ]) {
+      allowed(`cd ${worktree} && ${command}`);
+      if (command.includes("src")) continue;
+      const walk = command.replace(/xargs (grep|rg)/, "xargs grep -r");
+      assert.ok(refused(`cd ${home} && ${walk}`), `home: ${walk}`);
+    }
+    for (const command of [
+      "bun test 2>&1 | grep -v ok | tail -5",
+      "grep -c foo src/a.ts",
+      "grep -hn foo src/a.ts",
+      "grep -rn --invert-match foo src",
+      "rg -v foo src/a.ts",
+      "rg -c foo",
+      "rg -uu foo src",
+      "rg --sort path foo src",
+    ]) {
+      allowed(`cd ${worktree} && ${command}`);
+    }
+    for (const command of [
+      `rg -c foo ${home}`,
+      `grep -rv foo ${home}`,
+      `rg --sort path foo ${home}`,
+    ]) {
+      assert.ok(refused(command), `must refuse: ${command}`);
+    }
+    for (const command of [
+      `ls ${home} | xargs grep -r foo`,
+      "ls .. | xargs grep -r foo",
+      "git ls-files ../.. | xargs grep -r foo",
+      `cat list | xargs grep -r foo`,
+      `grep foo | xargs grep -r bar`,
+      `grep -l foo src/*/../../.. | xargs grep -r bar`,
+      `git config x | xargs grep -r foo`,
+      `head -n 1 ${home}/list | xargs grep -r foo`,
+      // These print file contents or cut a line, so they can name any path.
+      `grep -h foo src/list | xargs grep -r bar`,
+      `rg foo src/list | xargs grep -r bar`,
+      `git diff | xargs grep -r bar`,
+      `ls -l | xargs grep -r bar`,
+      `sort src/list | xargs grep -r bar`,
+      `sort -n 5 | xargs grep -r bar`,
+      `head 5 | xargs grep -r bar`,
+      `grep -rhel src | xargs grep -r bar`,
+      `grep -rh -e -l src | xargs grep -r bar`,
+      `grep -rh -- -l src | xargs grep -r bar`,
+      `echo src${home} | grep $OPTION | xargs grep -r bar`,
+      `echo src${home} | grep -o /.* | xargs grep -r bar`,
+      `echo ${worktree} | head -c 5 | xargs grep -r bar`,
+      `echo ${home} | rg -l home | xargs grep -r bar`,
+      `echo ${home} | grep home - | xargs grep -r bar`,
+      `echo ${home} | grep -v x | sort -u | head -5 | xargs grep -r bar`,
+      `git ls-files --format=${home} | xargs grep -r bar`,
+      `git diff --name-only --line-prefix=/ | xargs grep -r bar`,
+      `git -C ${home} ls-files | xargs grep -r bar`,
+    ]) {
+      assert.ok(refused(`cd ${worktree} && ${command}`), `must refuse: ${command}`);
+    }
+
     const handlers: Array<(event: unknown, ctx: unknown) => unknown> = [];
     const pi = {
       on: (_name: string, handler: (event: unknown, ctx: unknown) => unknown) => handlers.push(handler),
