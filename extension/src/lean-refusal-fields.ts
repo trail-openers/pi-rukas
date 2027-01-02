@@ -3,7 +3,7 @@
  * rules that hold them. A leaf: `lean/state-outcome.ts` reads it while the record is being validated.
  */
 
-/** What became of `needs-human-attention`, on the issue and on the run's PR when it opened one. */
+/** Legacy attention values retained for records written before the handback label fields. */
 export const ATTENTION_OUTCOMES = ["applied", "failed", "issue-closed"] as const;
 export type AttentionOutcome = (typeof ATTENTION_OUTCOMES)[number];
 
@@ -13,7 +13,7 @@ export interface RefusalFields {
   /** `ready` only, on a `derive` refusal of a DECISION quote: the neutralised quote the reason
    * names the rule for but never carries. No handback or report reader posts it. */
   refusedQuote?: string;
-  /** `handback`/`decline` only, on the forge channel: whether the attention label arrived. */
+  /** Legacy label outcome, or a closed-issue skip on a new handback. */
   attention?: AttentionOutcome;
   /** `handback` only: why the run's own words may not be published. The comment or the host's body says this
    * in their place, and so does `failure.message`. */

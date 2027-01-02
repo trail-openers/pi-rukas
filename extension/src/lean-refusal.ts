@@ -1,6 +1,6 @@
 /**
- * lean-refusal — a `work-lean` run refused its ticket: which text it refused, what it says about it, the
- * label that asks for a person, and when a second run judges the ticket again.
+ * lean-refusal — a `work-lean` run refused its ticket: which text it refused, what it says about it, and
+ * when a second run judges the ticket again.
  *
  * Nobody watches a headless run, so a refusal has to be visible once and stay quiet after that. Two
  * things bind it to the ticket's text. The step that refused records a digest of the body it read
@@ -22,8 +22,6 @@ import { inert } from "./lean-derive-inert.ts";
 import { checkedForPublish, replyPublishProblem } from "./lean-derive-publish.ts";
 import { DECISION_NEXT, NEEDS_DECISION, decisionQuestions } from "./lean-derive-reply.ts";
 import { WITHHELD } from "./lean-public-words.ts";
-import type { AttentionOutcome } from "./lean-refusal-fields.ts";
-import type { RecordedPr } from "./lean/recorded-pr.ts";
 import { validPrUrl } from "./lean/state-outcome.ts";
 import {
   type LeanRun,
@@ -35,7 +33,6 @@ import {
 import { clip } from "./pi-spec-map.ts";
 import { PI_SPEC_OMISSION_PREFIX } from "./plan-pi-spec.ts";
 import { trace } from "./trace.ts";
-import { applyAttentionLabel } from "./work-driver-handoff-post.ts";
 
 /** The outcome kinds that refuse the ticket, as `ready` returns them. */
 const REFUSALS: readonly string[] = ["fail", "no-spec"];
@@ -195,31 +192,6 @@ export async function refusalIsStale(run: LeanRun, fetchBody: () => Promise<stri
     );
     return false;
   }
-}
-
-/** Apply the attention label the way the `work` driver's handoff does, to the issue and to the run's own PR. Never throws: a label that did
- * not arrive is `failed` on the record, and a closed issue is owed none. */
-export async function askForAttention(
-  forge: Forge,
-  issue: number,
-  recorded: Promise<RecordedPr>,
-): Promise<AttentionOutcome> {
-  const state = await forge.issueView(issue).then(
-    (v) => v.state,
-    () => undefined,
-  );
-  if (state?.toLowerCase() === "closed") return "issue-closed";
-  const onPr = recorded.then((pr) => {
-    if (pr.kind === "ours")
-      return applyAttentionLabel(forge, "pr", pr.number, "lean PR label failed");
-    // One of another repository is owed no label; one nobody could ask about did not get its own.
-    return pr.kind !== "unsaid";
-  });
-  const done = await Promise.all([
-    applyAttentionLabel(forge, "issue", issue, "lean issue label failed"),
-    onPr,
-  ]);
-  return done.every(Boolean) ? "applied" : "failed";
 }
 
 /** Does the forge already hold the comment this marker opens: the whole first line of one this account

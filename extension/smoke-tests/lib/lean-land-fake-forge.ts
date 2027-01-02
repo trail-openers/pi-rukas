@@ -122,8 +122,9 @@ if (cli === "gh") {
     const i = a.findIndex((x) => x.startsWith("body="));
     const v = a[i].slice("body=".length);
     const reads = a[i - 1] === "-F" || a[i - 1] === "--field";
-    s.comments.push(reads && v.startsWith("@") ? fs.readFileSync(v.slice(1), "utf8") : v);
-    out({ id: 1 });
+    const text = reads && v.startsWith("@") ? fs.readFileSync(v.slice(1), "utf8") : v;
+    s.comments.push(text);
+    out({ id: 1, body: text });
   }
   if (a[0] === "api") {
     const e = a.find((x) => x.startsWith("/") || x.startsWith("projects")) || "";

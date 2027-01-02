@@ -9,6 +9,7 @@
  * file or pi-rukas source.
  */
 
+import { redactClip } from "../decision-log.ts";
 import { gateIntegrityEventsFromEventLog } from "../gate-integrity.ts";
 import type { ResourceReport } from "../resource-budget.ts";
 import type { GateIntegrityEvent } from "../types.ts";
@@ -108,8 +109,10 @@ export interface HandoffResult {
   bodyFile?: string;
   /** Forge channel: the comment pi-rukas posted (or an earlier identical park's). */
   commentUrl?: string;
-  /** Forge channel: `needs-human-attention` was verified on the issue (and PR). */
+  /** Forge channel: `needs-human-attention` was verified on the issue (and PR for dual-target events). */
   labelApplied: boolean;
+  /** The bounded forge reason when the issue label leg failed. */
+  labelReason?: string;
   /**
    * #1696 — present on the `host` channel instead of a failure: pi-rukas applies
    * no `needs-human-attention` label there BY CONTRACT (the host owns that
@@ -309,6 +312,7 @@ export function handoffOf(state: WorkState, cap: string | undefined): HandoffRes
   // #1696 — on the host channel a false label is the contract, not a failure;
   // say which, so a host does not report a decline as an outage.
   if (e.labelSkipped) h.labelSkipped = e.labelSkipped;
+  if (e.issueLabelReason !== undefined) h.labelReason = redactClip(e.issueLabelReason, 500);
   if (e.bodyRefusal !== undefined) {
     // A refused body means NO comment was posted. Publish nothing as the handoff
     // text (the refusal is matcher output, not prose for a host) and say why

@@ -1,3 +1,4 @@
+import { redactClip } from "../decision-log.ts";
 import { execp } from "../exec.ts";
 /**
  * lean/handback — the step that tells the operator what the run still needs.
@@ -32,6 +33,7 @@ import { fenceText } from "./text-fence.ts";
 
 /** A reason line long enough to be a wall is not a comment a human reads. */
 const REASON_CLIP = 2000;
+const LABEL_REASON_CLIP = 500;
 /** Why a handback that found no head to certify moved nothing. */
 const NOTHING_MOVED = "no verified head was recorded, so nothing was moved";
 /** The `Branch:` line, or nothing when the branch is not a printable ref. */
@@ -144,8 +146,14 @@ export function handbackBody(
   return [
     `work-lean: issue #${issue} is handed back — this is still needed:`,
     "",
+    "## ⏸ Cap hit — needs human attention",
+    "",
+    "### What was attempted",
+    "",
     fenceText(opts.needed, REASON_CLIP),
     ...(findingText === "" ? [] : ["", fenceText(findingText, findingText.length)]),
+    "",
+    "### Inspect further",
     "",
     ...(headLines(opts.heads) ?? []),
     ...branchLine(opts.branch),
@@ -212,6 +220,8 @@ export async function handbackOutcome(
   ) => Promise<string | undefined> = (ctx) => originBranchHead(execp, ctx),
   /** The recorded PR as the forge answers for it; without it the comment says that nobody asked. */
   recorded: Promise<RecordedPr> = Promise.resolve(unaskedPr(ctx.steps)),
+  /** The forge label leg, called only after a successful comment post. */
+  label?: (repoRoot: string, issue: number) => Promise<"applied" | "issue-closed" | undefined>,
 ): Promise<Outcome> {
   let body: string | undefined;
   try {
@@ -256,6 +266,29 @@ export async function handbackOutcome(
     // First, so no clip of the report cuts it.
     body = [...unpreparedLines(ctx.steps), body].join("\n");
     await post(ctx.repoRoot, ctx.issue, body);
+    let labelFields: Partial<Outcome> = {};
+    if (label !== undefined) {
+      try {
+        const labelResult = await label(ctx.repoRoot, ctx.issue);
+        if (labelResult === "issue-closed") {
+          labelFields = { attention: "issue-closed" };
+        } else if (labelResult === "applied") {
+          labelFields = { labelAttempted: true, labelApplied: true };
+        } else {
+          labelFields = {
+            labelAttempted: true,
+            labelApplied: false,
+            labelReason: redactClip("label leg returned no verified result", LABEL_REASON_CLIP),
+          };
+        }
+      } catch (err) {
+        labelFields = {
+          labelAttempted: true,
+          labelApplied: false,
+          labelReason: redactClip((err as Error)?.message || String(err), LABEL_REASON_CLIP),
+        };
+      }
+    }
     // `posted: true` is the only place the claim lives: the kind is `done` either way. The record carries the
     // shipped head and its verdict only; the rewind's reason is printed in the comment and recorded nowhere else.
     return {
@@ -263,6 +296,7 @@ export async function handbackOutcome(
       reason: "handback comment posted",
       posted: true,
       report: body,
+      ...labelFields,
       ...(facts.shippedHead === undefined
         ? {}
         : { shippedHead: facts.shippedHead, shippedVerified: facts.shippedVerified }),
