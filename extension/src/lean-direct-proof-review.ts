@@ -195,7 +195,9 @@ export async function directProofReview(
     if (late !== undefined) return incomplete(late);
     // The seat's whole scope, named by its merge-base (#3011, `proofReviewRange`).
     const range = await proofReviewRange(deps, repoRoot, base, head);
-    const send = async (budget: ReturnType<typeof arm>) => {
+    const send = async () => {
+      // Arm at the dispatch instant, not when the surrounding review step was entered.
+      budget = arm();
       const { childBoundMs: budgetBoundMs, ...arms } = budget.opts;
       let result: Awaited<ReturnType<ReviewDeps["dispatch"]>>;
       try {
@@ -241,12 +243,11 @@ export async function directProofReview(
       rows.push({ ...dispatchUsageRow(result), role: PROOF_REVIEWER_ROLE });
       return result;
     };
-    let budget = arm();
-    let result = await send(budget);
+    let budget!: ReturnType<typeof arm>;
+    let result = await send();
     // It ended without a review, so nothing of it is kept: one more is sent, and only one.
     if (endedWithoutReview(result) && stopped() === undefined) {
-      budget = arm();
-      result = await send(budget);
+      result = await send();
     }
     const fired = budget.fired(result);
     // #2943 AC4 — the budget sentence the step's clock produced, plus the bound's own
@@ -354,6 +355,7 @@ export async function directProofReview(
       cwd: scratch,
       writeFence: fixWriteFence(scratch, repoRoot, issue),
       budget: arm(),
+      rearm: arm,
       role: PROOF_REVIEWER_ROLE,
       rows,
       ...leanChildOpts(deps.headless),

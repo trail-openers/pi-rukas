@@ -268,7 +268,7 @@ export async function runProjectSuite(
     bin: string;
     args: string[];
     report: string;
-    timeoutMs: number;
+    timeoutMs?: number;
     /** Where the report is read FROM — a tree the caller controls, never the exec seam's cwd. */
     reportCwd: string;
   },

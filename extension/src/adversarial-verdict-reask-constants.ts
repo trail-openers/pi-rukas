@@ -1,6 +1,6 @@
 /**
  * adversarial-verdict-reask-constants — the re-ask's own vocabulary: the tag,
- * the label, the one prompt, the result clause, and the child's bound.
+ * the label, the one prompt, and the result clause.
  *
  * Its own file because BOTH halves of the feature read them and neither may
  * import the other: the loop side (`adversarial-verdict-reask.ts`) writes the
@@ -15,11 +15,6 @@
  * listed the four values would hand a model asked for one line a menu to recite,
  * and the candidate reader refuses a menu run.
  */
-
-/** The re-ask child's own wall-clock bound. A verdict line is one line: five
- * minutes is generous for a model that has its whole review in context already,
- * and short enough that a wedged provider call cannot hold the round open. */
-export const VERDICT_REASK_BOUND_MS = 300_000;
 
 /**
  * The lifecycle / steer tag naming where the verdict came from.

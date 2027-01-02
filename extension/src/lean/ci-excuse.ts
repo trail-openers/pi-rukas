@@ -53,7 +53,7 @@ export async function fullTierExcuse(opts: {
   wt: string;
   stream: string;
   ran: unknown;
-  timeoutMs: number;
+  timeoutMs?: number;
 }): Promise<{ kind: "excused"; record: PreexistingTierRecord } | { kind: "refused"; why: string }> {
   const { deps, ctx, full, wt, stream, ran, timeoutMs } = opts;
   if (!ciTierObserved(ran))

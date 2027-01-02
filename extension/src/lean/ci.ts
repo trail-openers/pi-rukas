@@ -48,7 +48,7 @@ import {
   ciConfig,
   tierFailure,
 } from "./ci-tier.ts";
-import { DEFAULT_BUDGETS, type WorkConfig } from "./config.ts";
+import type { WorkConfig } from "./config.ts";
 import type { HandlerCtx } from "./engine.ts";
 import { prNumberFromLog } from "./review-log.ts";
 import { NO_HOOKS } from "./specify-reset.ts";
@@ -66,16 +66,14 @@ import { VerifyInfraError } from "./verify-types.ts";
 /**
  * The `ci` budget's minutes for one loaded config. One number feeds BOTH bounds of the
  * step — the forge wait and the full tier — so neither drifts from the other or from
- * `.pi/work.json`; `DEFAULT_BUDGETS` is the fallback only where the config carries no
- * `ci` row at all.
+ * `.pi/work.json`; no shipped fallback supplies a wall.
  *
- * A `0` here is the shipped default, not a bound of zero: elsewhere a budget `0` means
- * "no bound", but this number is a timeout handed to both the wait and the tier, so `0`
- * would read as "expire immediately". So `<= 0` takes the shipped number.
+ * Absent or `0` means no wall; a positive value is the explicit operator setting for both the wait
+ * and the full tier.
  */
-function ciMinutes(cfg: WorkConfig): number {
+function ciMinutes(cfg: WorkConfig): number | undefined {
   const configured = budgetFor(cfg, "ci")?.minutes ?? 0;
-  return configured > 0 ? configured : (DEFAULT_BUDGETS.ci?.minutes ?? 30);
+  return configured > 0 ? configured : undefined;
 }
 
 /**

@@ -11,15 +11,15 @@ import { retryLadderKillCause } from "./work-driver-adversarial-fanout-capkill.t
 import { jitteredMs } from "./work-driver-failure-taxonomy.ts";
 
 /**
- * Wall-clock budget for all retry attempts in a single adversarial phase. When
- * elapsed time reaches this limit no further retries start, preventing a
- * repeated watchdog kill from consuming its full attempt budget. Set 0 to
- * disable. Override: PI_ENSEMBLE_ADVERSARIAL_PHASE_BUDGET_MS. Default: 30 min.
+ * Optional wall-clock budget for all retry attempts in a single adversarial phase. When
+ * elapsed time reaches this limit no further retries start. Absent means no budget;
+ * `PI_ENSEMBLE_ADVERSARIAL_PHASE_BUDGET_MS` sets one explicitly, and 0 disables it.
  */
-export function adversarialPhaseBudgetMs(): number {
-  const env = Number(process.env.PI_ENSEMBLE_ADVERSARIAL_PHASE_BUDGET_MS);
-  if (Number.isFinite(env) && env >= 0) return env;
-  return 30 * 60_000;
+export function adversarialPhaseBudgetMs(): number | undefined {
+  const raw = process.env.PI_ENSEMBLE_ADVERSARIAL_PHASE_BUDGET_MS?.trim();
+  if (raw === undefined || raw === "") return undefined;
+  const env = Number(raw);
+  return Number.isFinite(env) && env >= 0 ? env : undefined;
 }
 
 type PhaseRole = "adversarial-developer" | "developer";
@@ -82,7 +82,7 @@ export const runPhaseWithInfraRetry = async (
   for (let attempt = 1; attempt <= cls.maxRetries; attempt++) {
     if (c.signal.aborted) return current;
     // Budget exhausted — stop retrying before starting another watchdog window.
-    if (budget > 0 && Date.now() - phaseStart >= budget) return current;
+    if (budget !== undefined && budget > 0 && Date.now() - phaseStart >= budget) return current;
     // #79 — a burst 429 stated how long to wait; re-spawning sooner earns the next one.
     if (cls.waitMs) await (c.sleep ?? abortableSleep)(jitteredMs(0, cls.waitMs), c.signal);
     const retry = await c.runPhase(

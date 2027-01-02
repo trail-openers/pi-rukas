@@ -28,6 +28,8 @@ export interface TicketReviewRequest {
   criteria: string;
   context: string;
   childBoundMs?: number;
+  /** The live seat bound, read again for each lens child and retry. */
+  childBoundMsAt?: () => number | undefined;
   /** The run's kill signal; no reviewer or retry may start after it aborts. */
   signal?: AbortSignal;
   /** Durable child progress for this direct step's reviewer spawns. */
@@ -103,8 +105,11 @@ function lensFindings(summary: LensReviewSummary): string[] {
 
 /** Time left in this round, rather than a fresh allowance on a retry. */
 function remainingBound(o: ProductionRoundOptions): number | undefined {
-  if (o.deadlineMs === undefined) return o.childBoundMs;
-  return Math.floor(o.deadlineMs - Date.now());
+  const deadlineLeft =
+    o.deadlineMs === undefined ? undefined : Math.floor(o.deadlineMs - Date.now());
+  if (deadlineLeft === undefined) return o.childBoundMs;
+  if (o.childBoundMs === undefined) return deadlineLeft;
+  return Math.min(o.childBoundMs, deadlineLeft);
 }
 
 function noTime(
@@ -155,6 +160,7 @@ async function adversarialReviewer(
           workCycleTrust: leanChildOpts(o.headless).workCycleTrust,
           ...(o.progress === undefined ? {} : { progress: o.progress }),
           ...(childBoundMs === undefined ? {} : { childBoundMs }),
+          deadlineKillMs: () => remainingBound(o),
         },
         o.signal ?? new AbortController().signal,
         makeRunId(),
@@ -228,6 +234,7 @@ async function lensReviewer(
         workCycleTrust: leanChildOpts(o.headless).workCycleTrust,
         ...(o.progress === undefined ? {} : { progress: o.progress }),
         ...(childBoundMs === undefined ? {} : { childBoundMs }),
+        childBoundMsAt: () => remainingBound(o),
         ...(o.signal === undefined ? {} : { signal: o.signal }),
         identityHead: o.head,
         overrideCap: admission.overrideCap,
@@ -293,7 +300,13 @@ export async function runTicketReviewRound(
     o.repoRoot,
     `lean-${String(o.issue)}-ticket-lens-${String(stamp)}-${String(o.round)}`,
   );
-  const deadlineMs = o.childBoundMs === undefined ? undefined : started + o.childBoundMs;
+  const ownDeadlineMs = o.childBoundMs === undefined ? undefined : started + o.childBoundMs;
+  const deadlineMs =
+    o.deadlineMs === undefined
+      ? ownDeadlineMs
+      : ownDeadlineMs === undefined
+        ? o.deadlineMs
+        : Math.min(o.deadlineMs, ownDeadlineMs);
   if (o.signal?.aborted) return { complete: false, why: "ticket review killed", rows: [] };
   const exec = execWithSignal(o.exec, o.signal);
   try {

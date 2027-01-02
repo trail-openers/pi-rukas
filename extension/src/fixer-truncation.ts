@@ -11,6 +11,7 @@
 
 import { STOP_REASON_MAX, isCount, isLine, isMeasure } from "./lean/state-dispatches.ts";
 import type { BudgetArms, DispatchUsageRow } from "./lean/step-budget.ts";
+import { tighterBound } from "./spawn-child-bound.ts";
 
 /**
  * The continuation's cost row, from what the resumed child REPORTED.
@@ -99,8 +100,10 @@ function normaliseUsage(usage: DispatchUsageRow["usage"] | undefined): DispatchU
 }
 
 /** The continuation's bound: the smaller of the fixer's own ceiling and whatever the step's armed
- *  budget still allows. `undefined` bound (no armed minutes) means the fixer's ceiling alone. */
-export function continuationBoundMs(budget: BudgetArms, fixerBoundMs: number): number {
-  const armed = budget.opts.childBoundMs;
-  return armed === undefined ? fixerBoundMs : Math.min(fixerBoundMs, armed);
+ *  budget still allows. With neither set there is no wall. */
+export function continuationBoundMs(
+  budget: BudgetArms,
+  fixerBoundMs: number | undefined,
+): number | undefined {
+  return tighterBound(fixerBoundMs, budget.opts.childBoundMs);
 }

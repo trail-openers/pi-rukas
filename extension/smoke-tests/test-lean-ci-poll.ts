@@ -86,15 +86,12 @@ function assert(cond: boolean, msg: string): void {
     r.slept.length === 1 && r.slept[0] === 60_000,
     `(n) one wait of a minute between the two reads (${JSON.stringify(r.slept)})`,
   );
-  // The tier's bound is its OWN and of the same size as the wait's: the default
-  // `ci` budget is 30 minutes, so after waiting out a minute of CI the tier must
-  // still be given the full 30. A step that shared one deadline between the two
-  // would hand the tier the leftover, and a hung suite would then be a tier kill
-  // reported as infra rather than a tier that got its own time.
+  // With no `budgets.ci.minutes` setting there is no tier wall to invent after
+  // the wait; an explicit row is covered by test-lean-ci-tier-budget.ts.
   const rBound = await run({ full: "true", clockMs: 0, tierTimeoutMs: null });
   assert(
-    rBound.tierTimeoutMs === 30 * 60_000,
-    `(n) the tier kept its own full bound after the wait, from budgets.ci.minutes (${String(rBound.tierTimeoutMs)})`,
+    rBound.tierTimeoutMs === undefined,
+    `(n) the tier has no wall without budgets.ci.minutes (${String(rBound.tierTimeoutMs)})`,
   );
 }
 

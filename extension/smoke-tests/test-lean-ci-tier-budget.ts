@@ -15,7 +15,7 @@
  *   (w) the tier's bound is CLAMPED to what the cycle deadline still leaves
  *   (x) a wait that ate the deadline's margin -> the tier never starts, and the
  *        handback names the cycle deadline
- *   (y) `budgets.ci.minutes: 0` is the shipped default, not a bound of zero
+ *   (y) zero or absent `budgets.ci.minutes` means no wall; a positive row still bounds
  *
  * Same recorder as the other two suites (`lib/lean-ci-recorder.ts`), so the
  * tier is an `sh` command and no PR or merge exists. Every case here bounds its
@@ -40,7 +40,7 @@ function assert(cond: boolean, msg: string): void {
 
 // ── (w) the tier's bound is CLAMPED to the time the cycle deadline leaves ──
 {
-  // Without a clamp this run is given the shipped 30 minutes of tier after
+  // Without a clamp this run is given a 30-minute tier after
   // already spending a minute waiting, and a host deadline that leaves less
   // kills the container mid-tier with no result document. The clamp is
   // `deadline - now - the handoff allowance`, and the allowance is the number
@@ -77,8 +77,7 @@ function assert(cond: boolean, msg: string): void {
     r.tierTimeoutMs !== 30 * 60_000,
     `(w) which is not the un-clamped budget (${String(r.tierTimeoutMs)})`,
   );
-  // No deadline at all, same clock and same wait: the clamp is a deadline rule
-  // and must not touch a run that has none.
+  // No deadline and no CI row: there is no wall to clamp or to invent.
   const unbounded = await run({
     full: "true",
     clockMs: start,
@@ -90,8 +89,8 @@ function assert(cond: boolean, msg: string): void {
     ],
   });
   assert(
-    unbounded.tierTimeoutMs === 30 * 60_000,
-    `(w) and with no cycle deadline the tier keeps its full bound (${String(unbounded.tierTimeoutMs)})`,
+    unbounded.tierTimeoutMs === undefined,
+    `(w) and with no cycle deadline or CI row the tier has no wall (${String(unbounded.tierTimeoutMs)})`,
   );
   assert(r.slept.length === 1, `(w) after one wait out (${JSON.stringify(r.slept)})`);
 }
@@ -101,7 +100,7 @@ function assert(cond: boolean, msg: string): void {
   // The poll's own cycle check fires only while a row is still WAITING. Here
   // every row is terminal from the first read, so the poll exits clean with
   // the clock unmoved, and the only thing standing between this run and a
-  // 30-minute tier inside a deadline already past its handoff allowance is the
+  // configured tier inside a deadline already past its handoff allowance is the
   // re-check the step makes before it starts the command. The tier must never
   // be started, and the handback must name the deadline that stopped it.
   const start = 1_000;
@@ -158,36 +157,22 @@ function assert(cond: boolean, msg: string): void {
   assert(!inside.cmds.includes("true"), "(x) and that tier never started");
 }
 
-// ── (y) `budgets.ci.minutes: 0` is the shipped default, not a bound of 0 ──
+// ── (y) zero or absent means no wall; a positive row still bounds the wait ──
 {
-  // Elsewhere in a budget `0` means "no bound" (`armBudget` arms no wall clock
-  // at all). Here the same number becomes two timeouts, so taken literally a
-  // `0` is a wait that expired before it ran and a tier of no time — every run
-  // handing back at once, the opposite of what a generous 0 says everywhere
-  // else. So the step must read the shipped 30 minutes instead. The wait bound
-  // is left to the budget (no `waitTimeoutMs`) and the clock only the injected
-  // sleep moves: a literal `0` expires on the first read, with no poll at all
-  // and a message that says "after 0 min".
-  const r = await run({
+  const unset = await run({ full: "true", tierTimeoutMs: null });
+  assert(
+    unset.outcome?.kind === "green" && unset.tierTimeoutMs === undefined,
+    `(y) no CI row gives the full tier no timeout (${String(unset.tierTimeoutMs)})`,
+  );
+  const zero = await run({
     full: "true",
-    clockMs: 0,
     tierTimeoutMs: null,
     ciBudget: { turns: 0, tokens: 0, minutes: 0 },
-    viewAt: (h) => viewAt(h, { mergeStateStatus: "UNSTABLE" }),
-    checks: [{ name: "quality-gate", bucket: "pending", state: "PENDING" }],
   });
   assert(
-    r.threw instanceof VerifyInfraError &&
-      (r.threw?.message ?? "").includes("still pending after 30 min"),
-    `(y) minutes: 0 waits the shipped default (30 min), not zero (${String(r.threw?.message)})`,
+    zero.outcome?.kind === "green" && zero.tierTimeoutMs === undefined,
+    `(y) a zero row means no wall, not an immediate expiry (${String(zero.tierTimeoutMs)})`,
   );
-  assert(
-    r.slept.length === 30,
-    `(y) thirty polls of the shipped bound, where a literal 0 would poll not at all (${String(r.slept.length)})`,
-  );
-  // And the rule must be the row's, not a hard-coded 30: a config that names a
-  // real number still gets that number, so the default cannot be a constant the
-  // step prefers over `.pi/work.json`.
   const named = await run({
     full: "true",
     tierTimeoutMs: null,
@@ -195,17 +180,22 @@ function assert(cond: boolean, msg: string): void {
   });
   assert(
     named.outcome?.kind === "green" && named.tierTimeoutMs === 7 * 60_000,
-    `(y) a configured 7 still means 7, so the rule is only the zero (${String(named.tierTimeoutMs)}, ${JSON.stringify(named.outcome ?? named.threw?.message)})`,
+    `(y) a configured 7 still means 7 (${String(named.tierTimeoutMs)})`,
   );
-  const clean = await run({
+  // Expiry is tested only with an explicit wall; without one a pending check may wait forever.
+  const expired = await run({
     full: "true",
+    clockMs: 0,
     tierTimeoutMs: null,
-    ciBudget: { turns: 0, tokens: 0, minutes: 0 },
+    ciBudget: { turns: 0, tokens: 0, minutes: 1 },
+    viewAt: (h) => viewAt(h, { mergeStateStatus: "UNSTABLE" }),
+    checks: [{ name: "quality-gate", bucket: "pending", state: "PENDING" }],
   });
   assert(
-    clean.outcome?.kind === "green" && clean.tierTimeoutMs === 30 * 60_000,
-    `(y) with no deadline to clamp by, a zero row got the shipped 30 min, not zero (${String(clean.tierTimeoutMs)}, ${JSON.stringify(clean.outcome ?? clean.threw?.message)})`,
+    expired.threw instanceof VerifyInfraError && /after 1 min/.test(expired.threw?.message ?? ""),
+    `(y) an explicit one-minute wait still expires (${String(expired.threw?.message)})`,
   );
+  assert(expired.slept.length === 1, `(y) one poll before the explicit bound (${String(expired.slept.length)})`);
 }
 
 cleanUp();

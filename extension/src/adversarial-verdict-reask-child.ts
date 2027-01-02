@@ -114,7 +114,7 @@ export type VerdictReaskFn = (args: {
   role: string;
   model?: string;
   cwd?: string;
-  boundMs: number;
+  boundMs?: number;
   prompt: string;
 }) => Promise<ReaskOutcome>;
 
@@ -218,7 +218,7 @@ export async function spawnVerdictReaskChild(args: {
   model?: string;
   provider?: string;
   cwd?: string;
-  boundMs: number;
+  boundMs?: number;
   prompt: string;
 }): Promise<ReaskOutcome> {
   if (!existsSync(args.transcriptPath)) return { ok: false, reason: "no-session" };
@@ -280,7 +280,7 @@ export async function spawnVerdictReaskChild(args: {
 async function runReaskChild(
   command: string,
   argv: string[],
-  args: { role: string; cwd?: string; boundMs: number; prompt: string },
+  args: { role: string; cwd?: string; boundMs?: number; prompt: string },
   childTmp: string,
   /** Hands the caller's `finally` the group reaper for this exact child. */
   onReap: (reap: () => Promise<boolean>) => void,
@@ -323,12 +323,12 @@ async function runReaskChild(
   registerChild(child, leadsGroup);
   onReap(() => reapProcessGroup(child));
   attachStdinErrorGuard(child.stdin, VERDICT_REASK_SOURCE_TAG);
-  // ONE prompt, stdin held open, and the close done by the first `agent_end`. The
-  // bound below stays the backstop: this kills nothing, so a child that never
-  // answers is ended by the timer exactly as it was before.
+  // ONE prompt, stdin held open, and the close done by the first `agent_end`. An
+  // operator-supplied bound stays the backstop; with no bound the child ends on
+  // its exit or error, while the silence detectors remain outside this seam.
   const settle = () => {
     let done = false;
-    let timer: ReturnType<typeof setTimeout>;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     return new Promise<{ timedOut: boolean; spawnError?: string }>((resolve) => {
       const finish = (r: { timedOut: boolean; spawnError?: string }): void => {
         if (done) return;
@@ -339,15 +339,15 @@ async function runReaskChild(
         killProcessTree(child);
         resolve(r);
       };
-      // The bound is the backstop this module does not replace: a child that never
-      // answers is ended here, exactly as it was before this module existed.
-      timer = setTimeout(() => {
-        // A child killed by the bound may still have printed its reply, and that
-        // reply is the answer: SIGTERM ends it and the verdict below reads whatever
-        // arrived. Only a child that printed nothing at all fails as a timeout.
-        signalChildTree(child, "SIGTERM");
-        finish({ timedOut: true });
-      }, args.boundMs);
+      if (args.boundMs !== undefined && Number.isFinite(args.boundMs) && args.boundMs > 0) {
+        timer = setTimeout(() => {
+          // A child killed by the bound may still have printed its reply, and that
+          // reply is the answer: SIGTERM ends it and the verdict below reads whatever
+          // arrived. Only a child that printed nothing at all fails as a timeout.
+          signalChildTree(child, "SIGTERM");
+          finish({ timedOut: true });
+        }, args.boundMs);
+      }
       child.on("exit", () => finish({ timedOut: false }));
       // A child that never started emits `error` and NEVER `exit`, so a promise
       // listening only for `exit` would hold the round for the life of the parent.

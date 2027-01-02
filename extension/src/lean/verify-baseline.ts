@@ -31,6 +31,7 @@ import { worktreePath } from "../worktree.ts";
 import { leanBaselineBaseSetupEnabled } from "./baseline-base-setup-switch.ts";
 import { neverStarted, wasKilled } from "./specify-proof.ts";
 import { NO_HOOKS } from "./specify-reset.ts";
+import { tighterTierTimeout } from "./tier-minutes.ts";
 import { undeliveredDeps } from "./verify-roster-base.ts";
 import { withShellTier } from "./verify-roster-command.ts";
 import type { VerifyExec } from "./verify-types.ts";
@@ -72,7 +73,7 @@ async function tierCode(
   exec: VerifyExec,
   cmd: string,
   cwd: string,
-  timeoutMs: number,
+  timeoutMs: number | undefined,
 ): Promise<unknown> {
   return await exec(cmd, {
     cwd,
@@ -166,9 +167,9 @@ export async function probeTierAtBase(opts: {
   baseSha: string;
   issue: number;
   cmd: string;
-  timeoutMs: number;
+  timeoutMs?: number;
   /** Time left to the run deadline, read immediately before the project setup hook. */
-  remainingMs?: () => number;
+  remainingMs?: () => number | undefined;
   exec: VerifyExec;
 }): Promise<BaseProbe & { stream?: string; exitCode?: number }> {
   const { repoRoot, baseSha, cmd, timeoutMs, exec, remainingMs } = opts;
@@ -206,10 +207,12 @@ export async function probeTierAtBase(opts: {
     const hook = path.join(repoRoot, WORKTREE_SETUP_HOOK);
     const viaHook = leanBaselineBaseSetupEnabled() && existsSync(hook);
     if (viaHook) {
-      const hookTimeoutMs = Math.floor(
-        Math.min(timeoutMs, remainingMs?.() ?? timeoutMs, WORKTREE_SETUP_TIMEOUT_MS),
+      const hookTimeoutMs = tighterTierTimeout(
+        timeoutMs,
+        remainingMs?.(),
+        WORKTREE_SETUP_TIMEOUT_MS,
       );
-      if (hookTimeoutMs < 1)
+      if (hookTimeoutMs !== undefined && hookTimeoutMs < 1)
         return {
           status: "unusable",
           reason: `the baseline probe has no time left to run ${WORKTREE_SETUP_HOOK}`,
@@ -221,7 +224,7 @@ export async function probeTierAtBase(opts: {
         abs,
         hook,
         hookTimeoutMs,
-        remainingMs,
+        remainingMs === undefined ? undefined : () => remainingMs() ?? Number.POSITIVE_INFINITY,
       ).catch(
         (err: unknown) =>
           ({
@@ -287,9 +290,7 @@ export async function probeTierAtBase(opts: {
     trace(`lean/verify: baseline probe — running \`${cmd}\` at base ${baseSha.slice(0, 12)}`);
     // Provisioning consumes the same run budget as the tier. The symlink-only path keeps its
     // original bound and does not read the deadline at all.
-    const tierTimeoutMs = viaHook
-      ? Math.max(0, Math.min(timeoutMs, Math.floor(remainingMs?.() ?? timeoutMs)))
-      : timeoutMs;
+    const tierTimeoutMs = viaHook ? tighterTierTimeout(timeoutMs, remainingMs?.()) : timeoutMs;
     const ran = await withShellTier(cmd, abs, (command) =>
       tierCode(exec, command, abs, tierTimeoutMs),
     );

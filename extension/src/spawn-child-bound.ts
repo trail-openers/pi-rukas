@@ -94,9 +94,9 @@ export function optionalMs(key: string): number | undefined {
   return undefined;
 }
 
-/** The tightest of the bounds given, or `undefined` when none is set (no bound). */
+/** The tightest finite bound given, or `undefined` when none is set (no bound). */
 export function tighterBound(...bounds: Array<number | undefined>): number | undefined {
-  const set = bounds.filter((b): b is number => b !== undefined);
+  const set = bounds.filter((b): b is number => b !== undefined && Number.isFinite(b));
   return set.length === 0 ? undefined : Math.min(...set);
 }
 

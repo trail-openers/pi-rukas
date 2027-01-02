@@ -114,8 +114,10 @@ export async function runLensReview(opts: {
   processGroup?: boolean;
   /** #1666 — a headless /work cycle's lens children run under trust. */
   workCycleTrust?: boolean;
-  /** #1242 — each lens child's run bound (default: lensChildBoundMs). */
+  /** #1242 — each lens child's run bound; absent means no built-in wall. */
   childBoundMs?: number;
+  /** Read the seat bound again for each lens child and retry. */
+  childBoundMsAt?: () => number | undefined;
   /** #2644 — the step's armed hung-request window, whole minutes; reaches each lens child. */
   stallWindowMinutes?: number;
   /** #973 — the delta base (see resolveReviewDiff for the full contract). */

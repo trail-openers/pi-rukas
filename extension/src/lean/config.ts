@@ -48,7 +48,7 @@ export interface WorkConfig {
     testDir?: string;
     testDirs?: string[];
     testGlob?: string;
-    /** Minutes one run of a tier or of the roster may take (`lean/tier-minutes.ts`); absent is 30. */
+    /** Minutes one run of a tier or of the roster may take (`lean/tier-minutes.ts`); absent is no wall. */
     tierMinutes?: number;
     /**
      * The runner's per-test report command, which the project roster (`lean/verify-roster.ts`) runs at
@@ -214,14 +214,13 @@ async function gitType(
  * (#2753): a minute guess cannot know the endpoint's speed, so only a repository's own row or the host
  * deadline bounds those children. `ci`'s minutes is the verify tier timeout, not a child bound.
  *
- * `0` means "no bound" for turns and tokens. An operator's `budgets.ci.minutes` of `0` would be an
- * immediately-expired wait, so `ciMinutes` in `lean/ci.ts` takes a non-positive `ci` minutes as the shipped
- * default.
+ * `0` means "no bound" for turns, tokens and minutes. An operator's `budgets.ci.minutes` of `0` therefore
+ * means no wall; a positive value is the explicit CI wait and full-tier bound.
  */
 export const DEFAULT_BUDGETS: Readonly<Record<string, Budget>> = Object.freeze({
   build: Object.freeze({ turns: 800, tokens: 150_000_000 }),
   review: Object.freeze({ turns: 600, tokens: 100_000_000 }),
-  ci: Object.freeze({ turns: 0, tokens: 0, minutes: 30 }),
+  ci: Object.freeze({ turns: 0, tokens: 0 }),
   // Its own row so an operator can price and bound a drafting pass without touching a build step's ceiling.
   derive: DERIVE_DEFAULT_BUDGET,
 });

@@ -19,18 +19,20 @@ import type { HandlerCtx } from "./engine.ts";
  * tier may not start at all.
  *
  * The tier's bound is the config's `ci` minutes again — sequential after the
- * wait — with `depsTierTimeoutMs` winning when set. With no cycle deadline the
- * tier keeps that full bound: an absent deadline never shrinks a timeout.
+ * wait — with `depsTierTimeoutMs` winning when set. With no setting or deadline
+ * there is no wall; an absent deadline never shrinks an explicit bound.
  */
 export function ciTierBudgetMs(
   ctx: HandlerCtx,
   depsTierTimeoutMs: number | undefined,
-  ciMin: number,
-): number {
+  ciMin: number | undefined,
+): number | undefined {
+  const own = depsTierTimeoutMs ?? (ciMin === undefined ? undefined : ciMin * MINUTE_MS);
+  if (own === undefined && ctx.run.deadlineMs === undefined) return undefined;
   return clampToCycleDeadline(
     ctx.run.deadlineMs,
     ctx.now(),
-    depsTierTimeoutMs ?? ciMin * MINUTE_MS,
+    own ?? Number.POSITIVE_INFINITY,
     "ci full tier",
   );
 }

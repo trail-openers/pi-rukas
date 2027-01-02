@@ -23,9 +23,9 @@
  *      — with its reason in `notRunnable[id]`, treated like `manual`. As red it punishes the developer for
  *      the spec's defect; as passed it is a lie.
  *   4. **An unrunnable runner is infrastructure.** A killed, timed-out or un-startable run THROWS, as
- *      `frozenTestFailure` does. So does a tier that cannot finish inside its budget.
- *   5. **The tier is bounded.** {@link COMMAND_CRITERION_MAX} criteria per gate, all sharing
- *      {@link COMMAND_TIER_BUDGET_MS}; each run's timeout is what the budget still has.
+ *      `frozenTestFailure` does. So does a run that cannot finish inside its own timeout.
+ *   5. **The tier is bounded.** At most {@link COMMAND_CRITERION_MAX} criteria per gate, and each run
+ *      keeps its own per-process timeout.
  *   6. **The `command` text is untrusted.** Every reason interpolates the clipped {@link quoted} form and is
  *      clipped again by {@link reason} — a legal path can overshoot the record's bound and refuse the whole
  *      outcome rather than one criterion.
@@ -60,9 +60,6 @@ interface CommandCriterionRecord {
 
 /** How many `command` criteria one gate run may execute. */
 export const COMMAND_CRITERION_MAX = 32;
-
-/** Wall clock the whole command tier gets, shared across every run in it. */
-export const COMMAND_TIER_BUDGET_MS = 600_000;
 
 /**
  * How much of a `command` a refusal may quote. The text is untrusted out of the issue body and every
@@ -173,8 +170,8 @@ export function commandCriterionProblem(command: string | undefined): string | u
  * Every runnable criterion runs, in spec order — a gate that stopped at the first failure would report a
  * different reason tomorrow for a different criterion. Each must exit **0**.
  *
- * Bounded twice over: `COMMAND_CRITERION_MAX` criteria, and the tier shares `COMMAND_TIER_BUDGET_MS`. The
- * runner gets the driver's SCRUBBED env, as the project tiers do.
+ * Bounded by `COMMAND_CRITERION_MAX` criteria and each run's own timeout. The runner gets the
+ * driver's SCRUBBED env, as the project tiers do.
  */
 export async function commandCriteriaOutcome(
   criteria: Criterion[],
@@ -195,13 +192,10 @@ export async function commandCriteriaOutcome(
     throw new VerifyInfraError(
       "no verify.test runner template is configured for the spec's command criteria",
     );
-  const started = Date.now();
   const executed: Record<string, CommandCriterionRecord> = {};
   const notRunnable: Record<string, string> = {};
   let failed: string | undefined;
   for (const c of wanted) {
-    const left = COMMAND_TIER_BUDGET_MS - (Date.now() - started);
-    if (left <= 0) throw new VerifyInfraError("command criteria exceeded 600s");
     const problem = commandCriterionProblem(c.command);
     // A string that is not a path at all is the spec's own defect: never executed, never a verdict, and
     // carried to the PR body so the omission is legible without a trace log.
@@ -231,10 +225,8 @@ export async function commandCriteriaOutcome(
       template,
       file: rel,
       limits: {
-        // Always a share of what the tier's budget still has, never the runner's default: no timeout from
-        // the caller is not licence for the last run to sit out the full default past the budget. With no
-        // time left the run gets 1ms and dies as infra.
-        timeoutMs: Math.max(1, Math.min(timeoutMs ?? TEST_TIMEOUT_MS, left)),
+        // One hung test process is ended by its own timeout; there is no shared tier wall.
+        timeoutMs: Math.max(1, timeoutMs ?? TEST_TIMEOUT_MS),
         ...(env === undefined ? {} : { env }),
       },
     });

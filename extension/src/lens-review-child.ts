@@ -33,7 +33,7 @@ import type { PiJsonEvent } from "./pi-event-shapes.ts";
 import { reporterPathFromArgs, statReporterPath } from "./reporter-preflight.ts";
 import type { SlowWatchInput } from "./slow-notice.ts";
 import { feedSlowProgress, watchSlowDispatch } from "./slow-notice.ts";
-import { lensChildBoundMs } from "./spawn-child-bound.ts";
+import { lensChildBoundMs, tighterBound } from "./spawn-child-bound.ts";
 import { unregisterKeyedChild } from "./spawn-kill.ts";
 import { trace } from "./trace.ts";
 import type { DispatchResult } from "./types.ts";
@@ -182,7 +182,6 @@ export async function runLensChild(opts: {
     runOpts.diffRange,
     runOpts.fullContext,
   );
-  const boundMs = runOpts.childBoundMs ?? lensChildBoundMs();
   // #2127 — the advisory turn ceiling, computed HERE from the very diff string
   // `lensPromptFor` inlines below (R1): neither caller can compute it, and a
   // ceiling read off another string would pace the child on a diff it was never
@@ -235,6 +234,7 @@ export async function runLensChild(opts: {
   // throw used to skip all three of them.
   let attempts = 0;
   let result: DispatchResult | undefined;
+  let boundMs: number | undefined;
   let lastError: string | undefined;
   // #952 — the lens child's stdin, set by onStdin, read by the onSteer
   // closure. The closure captures the variable directly rather than looking
@@ -258,6 +258,13 @@ export async function runLensChild(opts: {
         lastError = "aborted by user";
         break;
       }
+      const seatBound =
+        runOpts.childBoundMsAt === undefined ? runOpts.childBoundMs : runOpts.childBoundMsAt();
+      if (runOpts.childBoundMsAt !== undefined && seatBound !== undefined && seatBound <= 0) {
+        lastError = "no time left before the lens bound";
+        break;
+      }
+      boundMs = tighterBound(seatBound, lensChildBoundMs());
       try {
         result = await spawnWithDirectProgress(
           { observer: runOpts.progress, identity: { role: slowRole, tag, runId } },

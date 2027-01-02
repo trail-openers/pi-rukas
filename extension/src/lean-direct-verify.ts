@@ -52,7 +52,7 @@ import {
 } from "./lean/specify-tree.ts";
 import type { PreexistingTierRecord, ProjectRosterRecord } from "./lean/state-outcome-maps.ts";
 import { rosterNewlyFailing } from "./lean/state-outcome-maps.ts";
-import { tierTimeoutMs } from "./lean/tier-minutes.ts";
+import { tierTimeoutMs, tighterTierTimeout } from "./lean/tier-minutes.ts";
 import { confirmTierRedFrom, probeTierAtBase, tierExitCode } from "./lean/verify-baseline.ts";
 import { toVerifyCmdInfra } from "./lean/verify-cmd.ts";
 import type { VerifyDeps } from "./lean/verify-deps.ts";
@@ -203,7 +203,10 @@ export async function directVerifyOutcome(
   // leg's timeout is what is left of it, and a leg that would start past it records a refusal naming it.
   const clock = gateClock(ctx.run.deadlineMs, ctx.now, ctx.reserveMs);
   const left = clock.left;
-  const bounded = (): number => Math.max(1, Math.min(timeoutMs, left()));
+  const bounded = (): number | undefined => {
+    const bound = tighterTierTimeout(timeoutMs, left());
+    return bound === undefined ? undefined : Math.max(1, bound);
+  };
   // The leg figures ride the run's clock — the same seam the wall's deadline is read on — so the
   // record says WHICH legs ran rather than how fast the host let them run.
   const ledger = legLedger(ctx.now);
@@ -274,7 +277,7 @@ export async function directVerifyOutcome(
       baseSha: ctx.run.baseSha,
       issue,
       // The roster may run two suites (head, then base), each under this timeout.
-      timeoutMs: Math.max(1, Math.min(timeoutMs, Math.floor(left() / 2))),
+      timeoutMs: tighterTierTimeout(timeoutMs, Math.floor(left() / 2)),
       config: config.verify,
       fullTier,
       unconfirmed: found !== undefined,

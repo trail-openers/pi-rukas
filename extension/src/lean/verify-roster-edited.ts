@@ -170,7 +170,7 @@ export async function runEditedBaseVersions(opts: {
   wt: string;
   baseSha: string;
   template: string;
-  timeoutMs: number;
+  timeoutMs?: number;
   edited: readonly string[];
 }): Promise<
   { ok: true; editedFiles: string[]; redFiles: string[] } | { ok: false; reason: string }

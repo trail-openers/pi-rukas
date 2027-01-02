@@ -5,7 +5,7 @@
  *   (S1) the `command` criteria leg runs on the gate's clock: a criterion that would outlive the
  *        gate's share is cut, recorded as a refusal naming the deadline, and the proof review runs;
  *   (S3) the per-criterion split keeps the single-call timeouts: each run gets at most the 120 s test
- *        timeout (or less, by the gate's clock), and ONE 600 s budget spans the whole leg.
+ *        timeout (or less, by the gate's clock), with no shared tier wall.
  */
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -32,8 +32,8 @@ const tmp = mkdtempSync(path.join(tmpdir(), "lean-gate-share-"));
 
 // ── (S1) the command criteria leg is on the gate's clock ───────────────────────
 // The tiers are instant; the one `command` criterion never ends on its own (`tail -f`, self-bounded
-// at 120 s). Off the clock, the leg runs its own 600 s budget past the gate's share and the review
-// opens inside its reserve; on it, the run is killed at the share and the leg names the deadline.
+// at 120 s). Off the clock, each criterion keeps its own timeout; on the gate's clock, the run is
+// killed at the share and the leg names the deadline.
 {
   const body = renderPiSpec({
     problem: SPEC.problem,
@@ -80,7 +80,7 @@ const tmp = mkdtempSync(path.join(tmpdir(), "lean-gate-share-"));
       command: `tests/t${String(i)}.sh`,
     }));
   const empty = async () => ({ executed: {}, notRunnable: {} });
-  // A roomy gate clock: each run gets the 120 s test timeout, never the 600 s tier budget.
+  // A roomy gate clock: each run gets the 120 s test timeout.
   const seen: number[] = [];
   const roomy = await commandsOnClock(
     crit(2),
@@ -107,29 +107,29 @@ const tmp = mkdtempSync(path.join(tmpdir(), "lean-gate-share-"));
     },
   );
   assert(tight[0] === 5_000, `(S3) the gate's clock bounds a run below it (${String(tight[0])})`);
-  // ONE 600 s budget across the leg: each run spends 250 s, so the third gets the 100 s left and the
-  // fourth is refused with the single call's own words.
-  let t = 0;
-  const shared: number[] = [];
-  const spent = await commandsOnClock(
-    crit(4),
-    () => 3_600_000,
-    () => 3_600_000,
-    async (_b, ms) => {
-      shared.push(ms);
-      t += 250_000;
-      return empty();
-    },
-    () => t,
-  );
-  assert(
-    shared.join(",") === `${String(TEST_TIMEOUT_MS)},${String(TEST_TIMEOUT_MS)},100000`,
-    `(S3) the tier budget is shared, not restarted per criterion (${shared.join(",")})`,
-  );
-  assert(
-    !spent.ok && spent.why === "command criteria exceeded 600s",
-    `(S3) its exhaustion is the single call's refusal (${spent.ok ? "ok" : spent.why})`,
-  );
+  // No shared tier wall: four runs past the old 600 s total still each get their own timeout.
+  const realNow = Date.now;
+  let elapsed = 0;
+  Date.now = () => elapsed;
+  const pastOldWall: number[] = [];
+  try {
+    const past = await commandsOnClock(
+      crit(4),
+      () => 3_600_000,
+      () => 3_600_000,
+      async (_b, ms) => {
+        pastOldWall.push(ms);
+        elapsed += 250_000;
+        return empty();
+      },
+    );
+    assert(
+      past.ok && pastOldWall.length === 4 && pastOldWall.every((ms) => ms === TEST_TIMEOUT_MS),
+      `(S3) the former shared wall does not cut a leg past 600 s (${pastOldWall.join(",")})`,
+    );
+  } finally {
+    Date.now = realNow;
+  }
 }
 
 rmSync(tmp, { recursive: true, force: true });

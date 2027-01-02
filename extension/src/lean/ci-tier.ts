@@ -378,12 +378,12 @@ export async function checksRedReason(
   repoRoot: string,
   prNumber: number,
   verified: string,
-  ciMinutes: number,
+  ciMinutes: number | undefined,
   gitlab: boolean,
   forge: GlForge,
 ): Promise<string | undefined> {
   const start = deps.now();
-  const waitMs = deps.waitTimeoutMs ?? ciMinutes * 60_000;
+  const waitMs = deps.waitTimeoutMs ?? (ciMinutes === undefined ? undefined : ciMinutes * 60_000);
   const asked = new Set<unknown>();
   let failures = 0;
   let failingSince = start;
@@ -395,7 +395,7 @@ export async function checksRedReason(
     if (
       ghAnswered(err.cause) ||
       next - failingSince > READ_AGAIN_FOR_MS ||
-      next - start > waitMs ||
+      (waitMs !== undefined && next - start > waitMs) ||
       deadlineStopsSteps(ctx.run.deadlineMs, ctx.now() + READ_AGAIN_MS, "ci")
     )
       throw new VerifyInfraError(
@@ -426,7 +426,7 @@ export async function checksRedReason(
     const red = [...failed, ...namesOf(read.rows, "not-passing", gitlab)];
     if (red.length > 0) {
       const timeLeft =
-        deps.now() - start + CI_POLL_MS < waitMs &&
+        (waitMs === undefined || deps.now() - start + CI_POLL_MS < waitMs) &&
         !deadlineStopsSteps(ctx.run.deadlineMs, ctx.now() + CI_POLL_MS, "ci");
       const gh = (cmd: string) => cli(deps, repoRoot, cmd, "could not run the failed checks again");
       if (gitlab || failed.length === 0 || !timeLeft || !(await redMayChange(gh, verified, asked)))
@@ -467,7 +467,7 @@ export async function checksRedReason(
         throw new VerifyInfraError(
           `the ci wait stopped with ${Math.max(0, Math.round((cycle ?? 0) - ctx.now()) / MINUTE_MS)} min left of the cycle deadline: the run is inside its handoff allowance`,
         );
-      if (deps.now() - start >= waitMs)
+      if (waitMs !== undefined && deps.now() - start >= waitMs)
         throw new VerifyInfraError(
           !gitlab && waiting.length === 0
             ? `${why} after ${Math.round(waitMs / 60_000)} min`

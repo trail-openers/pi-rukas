@@ -69,8 +69,8 @@ async function reasked(first: string, answer: string) {
       /\.worktrees\/lean-7-proof-/.test(ask.cwd) &&
       ask.prompt.includes("REVIEW: DONE") &&
       ask.prompt.includes("FINDING:") &&
-      // #2759 — a continuation has no silence detector, so it keeps 30 min when no knob is set.
-      ask.boundMs === (adversarialChildBoundMs() ?? 30 * 60_000),
+      // #2759 — no operator bound means no continuation wall.
+      ask.boundMs === adversarialChildBoundMs(),
     "(R1) the re-ask resumes the reviewer's own session in the scratch tree, at the reviewer's bound",
   );
   assert(ask?.checkPresent === true, "(R1) the scratch tree still holds the reviewer's check");

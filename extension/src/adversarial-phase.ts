@@ -56,6 +56,8 @@ export type RunPhaseOpts = ReviewerBoundGraceOpt & {
    * loop's own abort and the step's budget arms are two different clocks.
    */
   childBoundMs?: number;
+  /** The live deadline left when each reviewer child is sent, or no deadline. */
+  deadlineKillMs?: () => number | undefined;
   /** #2644 — the step's armed hung-request window, whole minutes: the one number the reviewer's own
    *  spawn needs from `armBudget` (the abort rides `budgetSignal`). Absent = no lever armed. */
   stallWindowMinutes?: number;
@@ -78,6 +80,7 @@ export function makeRunPhase(opts: RunPhaseOpts): RunPhase {
     processGroup,
     workCycleTrust,
     childBoundMs: budgetChildBoundMs,
+    deadlineKillMs,
     stallWindowMinutes: budgetStallWindowMinutes,
     childBoundGraceMs: budgetChildBoundGraceMs,
     budgetSignal,
@@ -154,7 +157,8 @@ export function makeRunPhase(opts: RunPhaseOpts): RunPhase {
       // observable in the lifecycle. The bound clamps to the cycle deadline
       // inside `armChildBound`, as every sibling bound does.
       const reviewer = isReviewerRole(role);
-      if (reviewer && budgetAlreadyFired) {
+      const deadlineLeft = reviewer ? deadlineKillMs?.() : undefined;
+      if (reviewer && (budgetAlreadyFired || (deadlineLeft !== undefined && deadlineLeft <= 0))) {
         // The shape `spawn.ts` leaves on a child the caller's clock ended: no
         // output, no exit (nothing ran), and the cause the step's budget reader
         // consults. `ok` is false by `failedByKill`'s own rule.
@@ -182,7 +186,11 @@ export function makeRunPhase(opts: RunPhaseOpts): RunPhase {
             ? {
                 // #1978 — a budget may only TIGHTEN the wall clock, never lengthen
                 // it: the operator's knob stays the single source of the default.
-                childBoundMs: tighterBound(budgetChildBoundMs, adversarialChildBoundMs()),
+                childBoundMs: tighterBound(
+                  budgetChildBoundMs,
+                  deadlineLeft,
+                  adversarialChildBoundMs(),
+                ),
                 // #2660 — the grace beside the bound; see `adversarial-reviewer-grace.ts` for
                 // why a bound the deadline clamped may not arrive without it. In ms, so
                 // `childBoundSchedule` still clamps `bound + grace` against the cycle clock once.

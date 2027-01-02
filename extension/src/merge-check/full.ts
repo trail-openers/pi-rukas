@@ -1,7 +1,7 @@
 /** Run the project's full check with the merged/base attribution rule. */
 import { execp } from "../exec.ts";
 import { loadWorkConfig } from "../lean/config.ts";
-import { TIER_TIMEOUT_MS, tierTimeoutMs } from "../lean/tier-minutes.ts";
+import { tierTimeoutMs } from "../lean/tier-minutes.ts";
 import { runTier } from "../lean/verify-steps.ts";
 import type { VerifyExec } from "../lean/verify-types.ts";
 import { closeScratchTree, openScratchTree } from "./merge.ts";
@@ -37,7 +37,7 @@ async function runOne(
   exec: VerifyExec,
   command: string,
   cwd: string,
-  timeoutMs: number,
+  timeoutMs: number | undefined,
   tree: "merged" | "base",
   attempt: number,
   attempts: Attempt[],
@@ -85,7 +85,7 @@ export async function fullFact(
   const attempts: Attempt[] = [];
   let command = "";
   const exec = deps.exec ?? execp;
-  let timeoutMs = deps.timeoutMs ?? TIER_TIMEOUT_MS;
+  let timeoutMs = deps.timeoutMs;
   try {
     if (input.checkCommand !== undefined) {
       command = input.checkCommand.trim();

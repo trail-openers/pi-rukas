@@ -347,7 +347,7 @@ const EXPECTED_BUDGETS: Record<string, Budget> = {
   // own row or the host deadline bounds those children.
   build: { turns: 800, tokens: 150_000_000 },
   review: { turns: 600, tokens: 100_000_000 },
-  ci: { turns: 0, tokens: 0, minutes: 30 },
+  ci: { turns: 0, tokens: 0 },
   // The spec-intake child: one bounded drafting pass, its own row so an operator
   // can price it without touching a step's ceiling. #2759: no minutes either (was 10).
   derive: { turns: 30, tokens: 2_000_000 },

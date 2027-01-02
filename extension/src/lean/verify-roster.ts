@@ -16,6 +16,7 @@ import {
   ROSTER_NAMES_CAP,
   projectRosterProblem,
 } from "./state-outcome-maps.ts";
+import { tighterTierTimeout } from "./tier-minutes.ts";
 import { probeWorktreePath } from "./verify-baseline.ts";
 import { listProjectTestFilesAtBase, undeliveredDeps } from "./verify-roster-base.ts";
 import {
@@ -69,7 +70,7 @@ async function runProjectSuiteAtBase(opts: {
   repoRoot: string;
   baseSha: string;
   issue: number;
-  timeoutMs: number;
+  timeoutMs?: number;
   command: { bin: string; args: string[]; report: string };
   headTree: string;
   /** The test files to run (`verify-roster-ids.ts`); absent is the whole suite. */
@@ -180,7 +181,7 @@ export async function buildProjectRoster(opts: {
   wt: string;
   baseSha: string;
   issue: number;
-  timeoutMs: number;
+  timeoutMs?: number;
   config: VerifyRosterConfig;
   /** The project's `verify.full` tier, verbatim, for {@link fullTierSatisfiedBy}. */
   fullTier?: string;
@@ -284,8 +285,8 @@ export async function buildProjectRoster(opts: {
   if (shared.length > 0) {
     // The whole base suite takes the time the gate has left. With none left the failure is not excused.
     // Capped by the per-run timeout every run has: an unbounded gate clock must not make the run unbounded.
-    const ms = Math.floor(Math.min(timeoutMs, opts.remainingMs?.() ?? timeoutMs));
-    if (ms < 1)
+    const ms = tighterTierTimeout(timeoutMs, opts.remainingMs?.());
+    if (ms !== undefined && ms < 1)
       return none(
         `the narrowed base run fails ${clip(shared)} too, and no time is left for the whole base suite that would judge it`,
       );
@@ -364,12 +365,12 @@ export async function buildProjectRoster(opts: {
   if (!capSkip && newlyFailing.length > 0) {
     // A test this run broke fails again on the same bytes; one that a loaded host upset does not. So the
     // red has to repeat: only a second head run that passes every test of the first takes its place.
-    const room = Math.floor(opts.remainingMs?.() ?? timeoutMs);
+    const room = opts.remainingMs?.() ?? timeoutMs ?? Number.POSITIVE_INFINITY;
     if (opts.rerun === undefined && absent.length === 0 && room > 2 * headMs) {
       const againAt = clock();
       // What the first run left in the tree must not be what makes the second one pass.
       await resetGateTree(exec, wt, "HEAD");
-      const again = await runHead(Math.min(timeoutMs, room));
+      const again = await runHead(tighterTierTimeout(timeoutMs, room));
       const passedAgain = new Set(again.ran ? again.passed : []);
       opts.legSeconds?.({ head: secondsOf(clock, againAt - headMs) });
       if (

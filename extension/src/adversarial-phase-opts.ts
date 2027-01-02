@@ -23,6 +23,7 @@ export function runPhaseOptions(
     // #1978 — the caller's budget arms, forwarded verbatim (`budgetSignal` is named apart: the loop's
     // own `signal` above is a different abort). #2644 — the window beside the bound is that lever.
     childBoundMs: params.childBoundMs,
+    ...(params.deadlineKillMs === undefined ? {} : { deadlineKillMs: params.deadlineKillMs }),
     ...(params.stallWindowMinutes === undefined
       ? {}
       : { stallWindowMinutes: params.stallWindowMinutes }),

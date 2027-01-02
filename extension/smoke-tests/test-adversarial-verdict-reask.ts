@@ -338,8 +338,8 @@ for (const shape of SHAPES) {
     "(7) the re-ask was pointed at the reviewer's session file",
   );
   assert(
-    reaskCalls[0]?.role === "adversarial-developer" && reaskCalls[0]?.boundMs === 300_000,
-    `(7) same role as the reviewer, and its own short bound (${String(reaskCalls[0]?.boundMs)}ms)`,
+    reaskCalls[0]?.role === "adversarial-developer" && reaskCalls[0]?.boundMs === undefined,
+    `(7) same role as the reviewer, and no built-in bound (${String(reaskCalls[0]?.boundMs)}ms)`,
   );
   // The re-ask's spend joined the totals; the round's attribution did not move.
   assert(

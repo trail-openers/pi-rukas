@@ -22,7 +22,7 @@ export async function tierRunStream(
   exec: VerifyExec,
   cmd: string,
   cwd: string,
-  timeoutMs: number,
+  timeoutMs?: number,
 ): Promise<{ ran: unknown; stream: string }> {
   const ran = await withShellTier(cmd, cwd, (command) =>
     exec(command, {

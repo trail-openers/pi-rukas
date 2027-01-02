@@ -29,7 +29,7 @@ export interface VerifyTiers {
    * `verify.test` command. Absent is not "no roster": it is "derive one".
    */
   roster?: string;
-  /** Minutes one run of a tier or of the roster may take (`lean/tier-minutes.ts`); absent is 30. */
+  /** Minutes one run of a tier or of the roster may take (`lean/tier-minutes.ts`); absent is no wall. */
   tierMinutes?: number;
   /**
    * The directory the project keeps its tests in, and the basename pattern they match — the pair

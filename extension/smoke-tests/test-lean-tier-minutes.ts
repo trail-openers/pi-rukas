@@ -41,15 +41,15 @@ for (const bad of [0, -5, 1.5, 1441, "90", null])
   );
 
 // ── the direct step's gate: both tiers and the roster ──────────────────────
-async function gateBounds(verify: Record<string, unknown>): Promise<Map<string, number>> {
-  const seen = new Map<string, number>();
+async function gateBounds(verify: Record<string, unknown>): Promise<Map<string, number | undefined>> {
+  const seen = new Map<string, number | undefined>();
   const exec = (cmd: string, o?: Options) => {
     for (const [leg, words] of [
       ["fast", SUITE.fast],
       ["full", SUITE.full],
     ] as const)
-      if (cmd === words) seen.set(leg, o?.timeout ?? -1);
-    if (cmd === "bash") seen.set("roster", o?.timeout ?? -1);
+      if (cmd === words) seen.set(leg, o?.timeout);
+    if (cmd === "bash") seen.set("roster", o?.timeout);
     return gitExec(cmd, o);
   };
   await withEnv(
@@ -73,7 +73,7 @@ const wide = await gateBounds({ ...SUITE, tierMinutes: 90 });
 const plain = await gateBounds(SUITE);
 for (const leg of ["fast", "full", "roster"]) {
   assert(wide.get(leg) === 90 * MINUTE, `the gate gives ${leg} the project's 90 minutes (got ${wide.get(leg)})`);
-  assert(plain.get(leg) === 30 * MINUTE, `without the setting ${leg} has 30 minutes (got ${plain.get(leg)})`);
+  assert(plain.get(leg) === undefined, `without the setting ${leg} has no wall (got ${plain.get(leg)})`);
 }
 
 // ── merge-check's full check ───────────────────────────────────────────────
@@ -101,6 +101,6 @@ assert(
   (await mergeBound({ full: "true", tierMinutes: 90 })) === 90 * MINUTE,
   "merge-check gives the full check the project's 90 minutes",
 );
-assert((await mergeBound({ full: "true" })) === 30 * MINUTE, "and 30 without the setting");
+assert((await mergeBound({ full: "true" })) === undefined, "and no wall without the setting");
 
 process.exit(exit);

@@ -190,8 +190,8 @@ export type AdversarialLoopParams = ReportPolicy & {
   verdictReask?: VerdictReaskFn;
   /**
    * #2755 — what the run's deadline leaves a child sent NOW, in ms: lean's review step is the only
-   * writer, beside the budget arms. The verdict re-ask runs after the reviewer it follows up and has
-   * no grace of its own, so it takes the smaller of its own cap and this, read when it is asked.
+   * writer, beside the budget arms. Each reviewer and verdict re-ask takes the smaller of its own
+   * ceiling and this value, read when the child is called.
    */
-  deadlineKillMs?: () => number;
+  deadlineKillMs?: () => number | undefined;
 };

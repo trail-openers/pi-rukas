@@ -13,7 +13,9 @@ export type LensChildRunOpts = ReviewerBoundGraceOpt & {
   processGroup?: boolean;
   /** #1666 — a headless /work cycle's lens children run under trust. */
   workCycleTrust?: boolean;
-  childBoundMs?: number; // #1242 — the round's lens bound (default: lensChildBoundMs)
+  childBoundMs?: number; // #1242 — the seat's lens bound; absent means no wall unless the operator sets one
+  /** Read the seat bound again for each child attempt, rather than freezing a retry's clamp. */
+  childBoundMsAt?: () => number | undefined;
   /** #2644 — the dispatching step's armed hung-request window, whole minutes. Threaded by lean's
    * review step (the only caller that arms one); absent means the child is bounded by its wall
    * clock alone. Unlike the bound above it is not clamped to an operator knob: there is none. */

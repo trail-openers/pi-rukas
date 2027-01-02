@@ -118,8 +118,8 @@ function exerciseArms(cfg: WorkConfig, state: "build" | "review", row: Budget): 
       "a config without budgets loads review 600 / 100M",
     );
     assert(
-      cfg.budgets.ci?.turns === 0 && cfg.budgets.ci?.tokens === 0 && cfg.budgets.ci?.minutes === 30,
-      "the ci row is unchanged",
+      cfg.budgets.ci?.turns === 0 && cfg.budgets.ci?.tokens === 0 && cfg.budgets.ci?.minutes === undefined,
+      "the ci row has no minute wall",
     );
     assert(
       cfg.budgets.derive?.turns === 30 && cfg.budgets.derive?.tokens === 2_000_000,

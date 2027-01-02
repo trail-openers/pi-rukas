@@ -97,7 +97,7 @@ export const HEADLESS_INPUTS_A: readonly HostInput[] = [
   // Bind a detached review to an equivalent branch tip by tree and patch id.
   // Reader: adversarialPatchHeadEnabled in adversarial-ledger-patch-head.ts.
   flag("ADVERSARIAL_PATCH_HEAD", true),
-  ms("ADVERSARIAL_PHASE_BUDGET_MS", 1_800_000),
+  ms("ADVERSARIAL_PHASE_BUDGET_MS", null),
   // The re-ask of a round whose reviewer fenced its whole report, verdict line
   // included: a second child on the reviewer's own session, asked for the one
   // line. `0` restores the pre-fix shape — the infra failure, no second child.

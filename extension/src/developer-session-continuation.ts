@@ -36,7 +36,7 @@
  * - ONE prompt and then stdin closes: no deck row, no steer seam, no skill, no forwarded extension.
  *
  * `sessionFn` is the seam a test drives; production is {@link spawnDeveloperContinuationChild},
- * which owns the spawn, the bound and the reply extraction.
+ * which owns the spawn, the optional bound and the reply extraction.
  */
 
 import { spawn } from "node:child_process";
@@ -144,7 +144,7 @@ export type DeveloperContinuationFn = (args: {
   /** The fence the first child ran behind — passed here, not re-derived, so a continuation cannot
    *  be handed a wider one than the dispatch it resumes. */
   writeFence: WriteFence;
-  boundMs: number;
+  boundMs?: number;
   prompt: string;
   /** The run's permission stamp, threaded from the caller that owns the run's mode (see
    *  `leanChildOpts`). Absent means no stamp, which is what an interactive run carries and what a
@@ -186,8 +186,8 @@ export function continuationChildArgs(args: {
 }
 
 /**
- * The production continuation: one `pi` child on the first child's session, one prompt, its own
- * wall clock, and nothing else.
+ * The production continuation: one `pi` child on the first child's session, one prompt, and no
+ * wall clock unless the caller supplies a bound.
  *
  * The env comes from the same helper the spawn path uses, because this is the same helper role with
  * the same credentials; the strip is asked for with `args.role`, never a literal, so it matches the
@@ -210,7 +210,7 @@ export async function spawnDeveloperContinuationChild(
     role: string;
     cwd: string;
     writeFence: WriteFence;
-    boundMs: number;
+    boundMs?: number;
     prompt: string;
     /** See `DeveloperContinuationFn.workCycleTrust`. */
     workCycleTrust?: boolean;
@@ -294,7 +294,7 @@ async function runContinuationChild(
     role: string;
     cwd: string;
     writeFence: WriteFence;
-    boundMs: number;
+    boundMs?: number;
     prompt: string;
     workCycleTrust?: boolean;
   },
@@ -329,7 +329,9 @@ async function runContinuationChild(
   // bound nobody can audit after the fact. The key is assembled rather than spelled as a literal
   // because the host-input inventory scans `src/` for every literal `PI_ENSEMBLE_*` it can read and
   // a name the parent WRITES to a child is not one of the inputs the host may set.
-  childEnv[BOUND_MS_ENV] = String(args.boundMs);
+  if (args.boundMs === undefined || !Number.isFinite(args.boundMs))
+    Reflect.deleteProperty(childEnv, BOUND_MS_ENV);
+  else childEnv[BOUND_MS_ENV] = String(args.boundMs);
   // The role stamp, asked through the same helper the spawn path uses — verbatim, and gated on the
   // same switch. An empty role would leave the key absent, which the child-side guards read as "no
   // role judged anything" rather than as some default role.
@@ -379,12 +381,11 @@ async function runContinuationChild(
   }
   onReap(() => (groupRegistered ? reapProcessGroup(child) : Promise.resolve(true)));
   attachStdinErrorGuard(child.stdin, CONTINUATION_SOURCE_TAG);
-  // ONE prompt, stdin held open, and the close done by the first `agent_end`. The
-  // bound below stays the backstop — this kills nothing, so a hung child that never
-  // answers is still ended by the timer, and its group is still killed as a tree.
+  // ONE prompt, stdin held open, and the close done by the first `agent_end`. When a bound is
+  // supplied it stays the backstop; with no bound the child is ended only by its exit or error.
   const settle = () => {
     let done = false;
-    let timer: ReturnType<typeof setTimeout>;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     return new Promise<{ timedOut: boolean; spawnError?: string }>((resolve) => {
       const finish = (r: { timedOut: boolean; spawnError?: string }): void => {
         if (done) return;
@@ -397,11 +398,13 @@ async function runContinuationChild(
         killProcessTree(child);
         resolve(r);
       };
-      timer = setTimeout(() => {
-        // SIGTERM to the whole group first, exactly as the fixer's bound ends its child.
-        killProcessTree(child);
-        finish({ timedOut: true });
-      }, args.boundMs);
+      if (args.boundMs !== undefined && Number.isFinite(args.boundMs)) {
+        timer = setTimeout(() => {
+          // SIGTERM to the whole group first, exactly as the fixer's bound ends its child.
+          killProcessTree(child);
+          finish({ timedOut: true });
+        }, args.boundMs);
+      }
       child.on("exit", () => finish({ timedOut: false }));
       // A child that never started emits `error` and NEVER `exit`, so a promise
       // listening only for `exit` would hold the review step for the life of the

@@ -19,9 +19,9 @@ import type { Criterion } from "./lean/spec.ts";
 import { TEST_TIMEOUT_MS } from "./lean/specify-proof.ts";
 import { RECORD_MAX_ENTRIES, RECORD_REASON_MAX_CHARS } from "./lean/state-outcome-maps.ts";
 import { oneLine } from "./lean/text-fence.ts";
+import { tighterTierTimeout } from "./lean/tier-minutes.ts";
 import {
   COMMAND_CRITERION_MAX,
-  COMMAND_TIER_BUDGET_MS,
   type CommandCriteriaOutcome,
   commandCriteriaOutcome,
 } from "./lean/verify-commands.ts";
@@ -69,7 +69,7 @@ export async function commandLeg(opts: {
   exec: Parameters<typeof commandCriteriaOutcome>[4];
   /** What the gate has left, and one run's timeout out of it (#2760). */
   left: () => number;
-  bounded: () => number;
+  bounded: () => number | undefined;
 }): Promise<CommandLeg> {
   if (opts.criteria === undefined) return declined([], "the spec could not be read");
   const wanted = opts.criteria.filter((c) => c.verify === "command");
@@ -97,31 +97,23 @@ export async function commandLeg(opts: {
 
 /**
  * The `command` criteria leg, one criterion per run, with the single-call semantics kept: each run gets
- * at most {@link TEST_TIMEOUT_MS}, the whole leg shares ONE {@link COMMAND_TIER_BUDGET_MS} budget whose
- * exhaustion is the same refusal, and every run is also bounded by the gate's clock (`bounded()`).
+ * at most {@link TEST_TIMEOUT_MS}, and every run is also bounded by the gate's clock (`bounded()`).
  * Not ok when a run could not answer or a clock ran out first; the caller names a gate cut. Over the
- * cap the whole list goes in one call, which refuses it before running anything. `now` is a seam.
+ * cap the whole list goes in one call, which refuses it before running anything.
  */
 export async function commandsOnClock(
   criteria: Criterion[],
   left: () => number,
-  bounded: () => number,
+  bounded: () => number | undefined,
   run: (batch: Criterion[], timeoutMs: number) => Promise<CommandCriteriaOutcome>,
-  now: () => number = Date.now,
 ): Promise<{ ok: true; outcome: CommandCriteriaOutcome } | { ok: false; why: string }> {
   const wanted = criteria.filter((c) => c.verify === "command");
   const batches = wanted.length > COMMAND_CRITERION_MAX ? [wanted] : wanted.map((c) => [c]);
   const all: CommandCriteriaOutcome = { executed: {}, notRunnable: {} };
-  const started = now();
   for (const batch of batches) {
     if (left() <= 0) return { ok: false, why: "the gate's clock ran out" };
-    const tierLeft = COMMAND_TIER_BUDGET_MS - (now() - started);
-    if (tierLeft <= 0)
-      return {
-        ok: false,
-        why: `command criteria exceeded ${String(COMMAND_TIER_BUDGET_MS / 1000)}s`,
-      };
-    const one = await run(batch, Math.max(1, Math.min(TEST_TIMEOUT_MS, bounded(), tierLeft))).catch(
+    const timeout = tighterTierTimeout(TEST_TIMEOUT_MS, bounded()) ?? TEST_TIMEOUT_MS;
+    const one = await run(batch, Math.max(1, timeout)).catch(
       (err: unknown) => (err as Error)?.message ?? String(err),
     );
     if (typeof one === "string") return { ok: false, why: one };

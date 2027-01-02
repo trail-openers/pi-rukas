@@ -42,7 +42,6 @@ import type {
   VerdictReaskFn,
 } from "./adversarial-verdict-reask-child.ts";
 import {
-  VERDICT_REASK_BOUND_MS,
   VERDICT_REASK_LABEL,
   VERDICT_REASK_NOTE,
   VERDICT_REASK_PROMPT,
@@ -59,6 +58,8 @@ import type { AdversarialVerdict, DispatchResult } from "./types.ts";
 export type { ReaskOutcome, VerdictReaskFn } from "./adversarial-verdict-reask-child.ts";
 import type { RoundRecord } from "./adversarial-usage.ts";
 import { parseVerdict, toRoundRecords } from "./adversarial-verdict.ts";
+import { adversarialChildBoundMs } from "./review-bounds.ts";
+import { tighterBound } from "./spawn-child-bound.ts";
 
 /**
  * The ONE reader of the re-ask switch. `PI_ENSEMBLE_ADVERSARIAL_VERDICT_REASK`
@@ -134,7 +135,7 @@ async function reaskAdversarialVerdict(args: {
   /** Injected in tests; production is {@link spawnVerdictReaskChild}. */
   reask?: VerdictReaskFn;
   /** #2755: what the run's deadline leaves a child sent now; the ask takes the smaller. */
-  deadlineKillMs?: () => number;
+  deadlineKillMs?: () => number | undefined;
 }): Promise<
   | ReaskedVerdict
   | ReaskUnreadable
@@ -144,6 +145,11 @@ async function reaskAdversarialVerdict(args: {
   const transcriptPath = args.transcriptPath;
   if (transcriptPath === undefined || transcriptPath === "") return undefined;
   const reask = args.reask ?? spawnVerdictReaskChild;
+  // Read both ceilings when the child is called. A deadline that has already
+  // expired buys no zero-bound child; a live one tightens the role's ceiling.
+  const deadlineLeft = args.deadlineKillMs?.();
+  if (deadlineLeft !== undefined && deadlineLeft <= 0) return { failure: "timeout" };
+  const boundMs = tighterBound(adversarialChildBoundMs(), deadlineLeft);
   const start = Date.now();
   // The seam is an injected function, and a promise that REJECTS is a failure like
   // any other: this is the one call site, and an exception here would propagate
@@ -156,10 +162,7 @@ async function reaskAdversarialVerdict(args: {
     role: args.role,
     ...(args.model === undefined ? {} : { model: args.model }),
     ...(args.cwd === undefined ? {} : { cwd: args.cwd }),
-    boundMs: Math.max(
-      0,
-      Math.min(VERDICT_REASK_BOUND_MS, args.deadlineKillMs?.() ?? VERDICT_REASK_BOUND_MS),
-    ),
+    boundMs,
     prompt: VERDICT_REASK_PROMPT,
   })
     .then((value) => {
@@ -266,7 +269,7 @@ async function reaskRoundAttempt(
   reask?: VerdictReaskFn,
   jobId?: string,
   cwd?: string,
-  deadlineKillMs?: () => number,
+  deadlineKillMs?: () => number | undefined,
 ): Promise<ReaskAttempt | undefined> {
   const recovered = await reaskAdversarialVerdict({
     transcriptPath: adv.transcriptPath,
@@ -345,7 +348,11 @@ export async function reaskRoundOnce(
   adv: DispatchResult,
   round: number,
   tally: { accumulateUsageOnly: (r: DispatchResult) => void },
-  params: { verdictReask?: VerdictReaskFn; workCwd?: string; deadlineKillMs?: () => number },
+  params: {
+    verdictReask?: VerdictReaskFn;
+    workCwd?: string;
+    deadlineKillMs?: () => number | undefined;
+  },
   jobId?: string,
   signal?: { aborted: boolean },
 ): Promise<ReaskAttempt | undefined> {

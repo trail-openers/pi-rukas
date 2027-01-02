@@ -20,7 +20,7 @@ export async function tierFailure(
   deps: CiDeps,
   cmd: string,
   wt: string,
-  timeoutMs: number,
+  timeoutMs?: number,
 ): Promise<{ reason: string; stream: string; ran: unknown } | undefined> {
   let rendered = cmd;
   const ran = await withShellTier(cmd, wt, (command) => {
@@ -44,7 +44,7 @@ export async function tierFailure(
     .replaceAll(`Command failed: ${rendered}`, () => `Command failed: ${cmd}`);
   if (wasKilled(ran.err))
     throw new VerifyInfraError(
-      `the ci full tier was killed or timed out at ${timeoutMs}ms: ${cmd}`,
+      `the ci full tier was killed or timed out${timeoutMs === undefined ? "" : ` at ${timeoutMs}ms`}: ${cmd}`,
     );
   if (neverStarted(ran.err))
     throw new VerifyInfraError(

@@ -50,10 +50,6 @@ import { adversarialChildBoundMs } from "./review-bounds.ts";
 import type { DispatchResult } from "./types.ts";
 import type { WriteFence } from "./write-fence-contract.ts";
 
-/** The re-ask continuation's wall when no operator bound is set: it is a resumed session with no
- *  silence detector, so nothing else ends a hung one (#2759 kept it; it was the reviewer's 30 min). */
-const REASK_CONTINUATION_BOUND_MS = 30 * 60_000;
-
 /** The one prompt the re-ask is given: the grammar again, and nothing to do but restate. */
 export const PROOF_REASK_PROMPT = [
   "Your previous reply could not be read: a line in it looked like a finding but was not in the required format, or it did not end with the done line.",
@@ -129,6 +125,8 @@ export type ReaskOpts = {
   cwd: string;
   writeFence: WriteFence;
   budget: BudgetArms;
+  /** Re-arm from the live step clock when the ask is sent, rather than reusing a stale arm. */
+  rearm?: () => BudgetArms;
   role: string;
   rows: DispatchUsageRow[];
   workCycleTrust?: boolean;
@@ -154,11 +152,10 @@ export async function askReviewerOnce(
   const transcript = opts.reviewer.transcriptPath;
   if (typeof transcript !== "string" || transcript === "")
     return { ran: false, ok: false, why: "the reviewer left no session to resume" };
-  // A continuation runs under no silence detector, so it keeps a wall of its own (#2759).
-  const boundMs = continuationBoundMs(
-    opts.budget,
-    adversarialChildBoundMs() ?? REASK_CONTINUATION_BOUND_MS,
-  );
+  // The arm is read at the call instant: path checks and reply recording may have consumed
+  // part of the step's deadline since the caller built its fallback arm.
+  const budget = opts.rearm?.() ?? opts.budget;
+  const boundMs = continuationBoundMs(budget, adversarialChildBoundMs());
   const started = Date.now();
   let outcome: ContinuationOutcome;
   try {
@@ -188,8 +185,8 @@ export async function askReviewerOnce(
   if (outcome.ok) return { ran: true, ok: true, text: outcome.text };
   // The bound ended it: the step budget names a minutes breach exactly as for the reviewer's kill.
   const fired =
-    outcome.reason === "timeout" && opts.budget.opts.childBoundMs !== undefined
-      ? opts.budget.fired({
+    outcome.reason === "timeout" && budget.opts.childBoundMs !== undefined
+      ? budget.fired({
           role: opts.reviewer.role,
           ok: false,
           text: "",
