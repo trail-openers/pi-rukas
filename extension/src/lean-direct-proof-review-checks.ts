@@ -33,6 +33,7 @@ import { runnerCouldNotStart } from "./lean-direct-proof-runner.ts";
 import { redNotAnAssertion } from "./lean-direct-proof-verdict.ts";
 import { importEnv } from "./lean-import-env.ts";
 import { gitConfigEnv, gitResets, toolchainHomeEnv } from "./lean-project-env.ts";
+import { redactSecrets } from "./secret-patterns.ts";
 
 export const PROOF_SEVERITIES = ["CRITICAL", "HIGH", "MEDIUM", "LOW"] as const;
 export type ProofSeverity = (typeof PROOF_SEVERITIES)[number];
@@ -79,11 +80,11 @@ export const PROOF_RUNS = 3;
 export const PROOF_CHECK_TIMEOUT_MS = 3 * 60_000;
 /** The most findings the driver will run; the rest are disclosed unproven. */
 export const PROOF_MAX_FINDINGS = 6;
-/** The raw hand-back row bound. Whitespace is canonicalised before clipping so a record round-trip
- *  cannot erase a claim behind a long run of whitespace. */
+/** The raw hand-back row bound. Credentials are redacted before whitespace is canonicalised and the
+ *  row is clipped, so a record round-trip cannot erase a claim or leave a partial credential behind. */
 export const PROOF_FINDING_ROW_MAX = 200;
 export function proofFindingRowRecord(row: string): string {
-  return row.replace(/\s+/g, " ").slice(0, PROOF_FINDING_ROW_MAX);
+  return redactSecrets(row).text.replace(/\s+/g, " ").slice(0, PROOF_FINDING_ROW_MAX);
 }
 const OUTPUT_MAX = 4 * 1024 * 1024;
 

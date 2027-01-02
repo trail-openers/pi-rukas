@@ -1,5 +1,7 @@
 #!/usr/bin/env bun
 /** A finding-remaining hand-back names the structured blocking rows, not the reason's clip. */
+import { buildProofBlocking, proofBlockingProblem } from "../src/lean-direct-fields.ts";
+import { proofBlockingRows } from "../src/lean-direct-proof-record.ts";
 import { directReviewCause } from "../src/lean-direct-review-switch.ts";
 import { handbackBody, handbackOutcome, neededFromLog } from "../src/lean/handback.ts";
 import { buildOutcome, outcomeProblem } from "../src/lean/state-outcome.ts";
@@ -198,6 +200,94 @@ function stepsFor(outcome: Step["outcome"]): Step[] {
     ),
     `(AC1) the posted hand-back keeps every structured row past the ordinary reason clip`,
   );
+}
+
+// A repair round keeps the earlier base verdict, including the distinction between a known
+// regression/red-at-base check and one whose base was never read.
+{
+  const finding = (claim: string, check: string) => ({
+    severity: "HIGH" as const,
+    claim,
+    check,
+    command: `sh ${check}`,
+  });
+  const regression = finding("earlier regression", "proof-checks/regression.sh");
+  const baseline = finding("earlier baseline", "proof-checks/baseline.sh");
+  const unread = finding("earlier unread", "proof-checks/unread.sh");
+  const rows = proofBlockingRows(
+    [regression, baseline, unread],
+    new Map(),
+    [
+      { finding: regression, verdict: { proven: true, regression: true, why: "green at base" } },
+      { finding: baseline, verdict: { proven: true, regression: false, why: "red at base" } },
+      { finding: unread, verdict: { proven: true, why: "base unread" } },
+    ],
+  );
+  assert(rows[0]?.regression === true, "(AC2) a proven regression is persisted on its repair row");
+  assert(rows[1]?.regression === false, "(AC2) a red-at-base verdict is persisted on its repair row");
+  assert(rows[2]?.regression === undefined, "(AC2) a base-unread check is not given a verdict");
+
+  const loaded = buildProofBlocking([
+    { ...regression, checkText: REGRESSION_CHECK, regression: true },
+  ]);
+  assert(loaded?.[0]?.regression === true, "(AC2) the durable repair row keeps its base verdict");
+  assert(
+    proofBlockingProblem([{ ...regression, checkText: REGRESSION_CHECK, regression: "yes" }])?.includes(
+      "regression",
+    ) === true,
+    "(AC2) a non-boolean base verdict is refused",
+  );
+
+  const earlier = buildOutcome(
+    {
+      kind: "done",
+      proofBlocking: [
+        { ...regression, checkText: REGRESSION_CHECK, regression: true },
+        { ...baseline, checkText: NEW_BEHAVIOUR_CHECK, regression: false },
+        {
+          ...unread,
+          checkText: 'echo "AssertionError: still red"; exit 1\\n',
+        },
+      ],
+    },
+    "review",
+  );
+  const r = await direct(
+    reviewer({}, "REVIEW: DONE"),
+    {},
+    () => {},
+    (ctx) => {
+      ctx.steps.unshift({ key: "7:review:0", state: "review", startedAt: 0, outcome: earlier });
+    },
+    { PI_ENSEMBLE_LEAN_DIRECT_LAND: "0" },
+  );
+  const cause = directReviewCause(stepsFor(r.outcome), HEAD) ?? "";
+  assert(
+    cause.includes("HIGH proven regression: earlier regression") &&
+      cause.includes("HIGH red at base too: earlier baseline") &&
+      cause.includes("HIGH proven at the head, base unread"),
+    `(AC2) a repair-round hand-back preserves every known base verdict (${cause})`,
+  );
+}
+
+// Reviewer text is data on a public comment: redact credentials before the shared neutraliser clips it.
+{
+  const secret = "ghp_abcdefghijklmnopqrstuvwxyzABCDEFGHIJ";
+  const steps = stepsFor({
+    kind: "done",
+    directCertificate: { causes: ["finding-remaining"] },
+    directFindings: [`HIGH proven regression: credential ${secret} in the claim`],
+  } as Step["outcome"]);
+  let posted = "";
+  await handbackOutcome(
+    { repoRoot: "/tmp", issue: 7, run: { branch: "lean/issue-7" }, steps } as never,
+    async (_root, _issue, body) => {
+      posted = body;
+    },
+    async () => HEAD,
+    Promise.resolve({ kind: "none" as const }),
+  );
+  assert(!posted.includes(secret) && posted.includes("[REDACTED]"), "(AC3) a posted finding row redacts credentials");
 }
 
 cleanupRoots();

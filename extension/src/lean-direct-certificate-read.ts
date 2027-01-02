@@ -151,7 +151,11 @@ export async function certifiedReview(ctx: HandlerCtx, deps: ReviewDeps): Promis
         }),
     directCertificate,
     // No rows is a red gate alone: the repair reads the gate's own words.
-    ...(repair ? { proofBlocking: proofBlockingRows(blocking, facts.checks ?? new Map()) } : {}),
+    ...(repair
+      ? {
+          proofBlocking: proofBlockingRows(blocking, facts.checks ?? new Map(), facts.judged ?? []),
+        }
+      : {}),
   };
   // A clean certificate is what puts the PR up for merge, so it is marked ready here, before `ci` runs.
   if (!leanDirectLandEnabled() || certifiedHead(out) === undefined) return out;

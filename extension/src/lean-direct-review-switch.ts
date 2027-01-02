@@ -4,6 +4,7 @@ import { leanDirectCertifyEnabled } from "./lean-direct-certify-switch.ts";
 import type { DirectMoved } from "./lean-direct-fields.ts";
 import { leanDirectLandEnabled } from "./lean-direct-land-switch.ts";
 import { BOUND_END_DISCLOSURE_ROWS } from "./lean-direct-proof-review-bound-end.ts";
+import { proofFindingRowRecord } from "./lean-direct-proof-review-checks.ts";
 import { prReadBackReady } from "./lean-pr-read-back.ts";
 import { ticketReviewDisclosure } from "./lean-ticket-review.ts";
 import { type Step, newestDecided } from "./lean/state.ts";
@@ -102,7 +103,9 @@ export function directFindingRows(steps: readonly Step[]): string[] {
   const review = [...steps].reverse().find((s) => s.state === "review" && s.outcome !== undefined);
   const withheld = review?.outcome?.directCertificate?.causes ?? [];
   if (!withheld.includes("finding-remaining")) return [];
-  return (review?.outcome?.directFindings ?? []).map(neutraliseEvidence);
+  return (review?.outcome?.directFindings ?? []).map((row) =>
+    neutraliseEvidence(proofFindingRowRecord(row)),
+  );
 }
 
 /**
@@ -130,8 +133,13 @@ export function directReviewCause(
   // #3425: a review that bought no repair because none could finish in time says so, where a person looks.
   const noRepair = review?.outcome?.directNoRepair;
   const noRepairSuffix = noRepair === undefined ? "" : `; ${noRepair}`;
-  if (withheld.length > 0 && (leanDirectLandEnabled() || withheld.includes("finding-remaining"))) {
-    const allRows = directFindingRows(steps);
+  const salvageRows = kind === "done" ? (review?.outcome?.directSalvage ?? []) : [];
+  const allRows = directFindingRows(steps);
+  if (
+    withheld.length > 0 &&
+    ((leanDirectLandEnabled() && salvageRows.length === 0) ||
+      (withheld.includes("finding-remaining") && allRows.length > 0))
+  ) {
     const rows = opts.includeFindingRows === false ? [] : allRows;
     const findingNote =
       allRows.length === 0
@@ -144,7 +152,7 @@ export function directReviewCause(
   // says which bound, how many turns it ran, and lists them; the clipped `said=` clause is the
   // child's last message, never the vehicle for the findings it filed. A `done` that carries no rows
   // is not a bound cut, and keeps the ordinary done sentence below.
-  const rows = kind === "done" ? (review?.outcome?.directSalvage ?? []) : [];
+  const rows = salvageRows;
   // The rows are the step's own, clipped per row by the salvage module when it built them; this
   // reader caps the COUNT and says what fell off, which is the only thing it may decide.
   if (rows.length > 0) {

@@ -24,6 +24,7 @@ import {
   type ProofBlocking,
 } from "./lean-direct-fields.ts";
 import type { ProofFinding, ProofVerdict } from "./lean-direct-proof-review-checks.ts";
+import type { Judged } from "./lean-direct-proof-telemetry.ts";
 import { leanStateDir } from "./lean/state-store.ts";
 import { redactSecrets } from "./secret-patterns.ts";
 
@@ -145,15 +146,18 @@ const same = (a: ProofFinding, b: ProofFinding): boolean =>
 export function proofBlockingRows(
   findings: readonly ProofFinding[],
   checks: ReadonlyMap<string, Buffer>,
+  judged: readonly Judged[] = [],
 ): ProofBlocking[] {
   return findings.slice(0, PROOF_BLOCKING_MAX).map((f) => {
     const text = f.checkText ?? checks.get(f.check)?.toString("utf8") ?? "";
+    const regression = judged.find((j) => j.finding === f)?.verdict.regression;
     return {
       severity: f.severity as ProofBlocking["severity"],
       claim: redactSecrets(f.claim).text,
       check: f.check,
       command: f.command,
       checkText: text.slice(0, PROOF_CHECK_TEXT_MAX),
+      ...(regression === undefined ? {} : { regression }),
     };
   });
 }
