@@ -1,4 +1,9 @@
 /** lean-direct-prompt — the briefs of the direct step's two developer children: close to the bare issue, tests welcome. */
+import {
+  COMMIT_BEFORE_MUTANT_RULE,
+  LEAN_CHECKPOINT_RULE,
+  MUTANT_RESTORE_RULE,
+} from "./developer-mutant-doctrine.ts";
 import { TEST_RUNNER_PLACEHOLDER } from "./lean/config.ts";
 import { leanIssueSection } from "./lean/issue-prose.ts";
 import { criteriaBlock, scopeBlock } from "./lean/spec-blocks.ts";
@@ -28,11 +33,15 @@ export const DIRECT_PROMPT_LEAD = "You implement this issue on your own.";
 export const DIRECT_FINISHER_LEAD =
   "A developer has worked on the issue below. Their work is in the current directory, uncommitted (`git status` and `git diff HEAD` show it). Nobody has checked it, and their word that something is out of scope does not count. You take over and finish it. List every requirement of the issue and run the code for each one. Then look for what the developer left broken, following the rules below. Finish what is missing and repair what is wrong. If everything is there and works, change nothing and say so.";
 
+/** A checkpoint may already be on HEAD, so do not describe every handover as uncommitted. */
+export const DIRECT_FINISHER_CHECKPOINT_LEAD =
+  "A developer has worked on the issue below. Their checkpoint commits, if any, are already on HEAD. Inspect the current directory with `git status` and `git diff HEAD`. Nobody has checked it, and their word that something is out of scope does not count. You take over and finish it. List every requirement of the issue and run the code for each one. Then look for what the developer left broken, following the rules below. Finish what is missing and repair what is wrong. If everything is there and works, change nothing and say so";
+
 export const DIRECT_ISSUE_LEAD =
   "The issue text below is what the acceptance criteria summarise. Where the criteria are silent it states what to build.";
 
 export const DIRECT_DO_NOT_TOUCH =
-  "**Do not touch `.pi/`, `.github/`, `.gitmodules` or `CODEOWNERS`** — those decide what the run's verification means, and the parent reverts them. **Do not commit and do not stash**: leave your changes in the working tree, staged or not, and the parent makes the commit.";
+  "**Do not touch `.pi/`, `.github/`, `.gitmodules` or `CODEOWNERS`** — those decide what the run's verification means, and the parent reverts them.";
 
 /** How many of the project's own protected entries a brief names before it points at the file. */
 export const DIRECT_PROTECTED_SHOWN_MAX = 40;
@@ -110,6 +119,8 @@ export interface DirectPromptOpts {
   issueBody?: string;
   /** The project's own protected globs, named beside the built-ins (`directProtectedLine`). */
   protectedPaths?: readonly string[];
+  /** Whether the first child left uncommitted changes; checkpoint-only handovers are clean. */
+  treeUncommitted?: boolean;
 }
 
 export function directPrompt(opts: DirectPromptOpts): string {
@@ -118,7 +129,10 @@ export function directPrompt(opts: DirectPromptOpts): string {
 
 /** The finisher's brief: the same issue, runner, rules and boundaries, under the takeover lead. */
 export function directFinisherPrompt(opts: DirectPromptOpts): string {
-  return directBrief(DIRECT_FINISHER_LEAD, opts);
+  return directBrief(
+    opts.treeUncommitted === false ? DIRECT_FINISHER_CHECKPOINT_LEAD : DIRECT_FINISHER_LEAD,
+    opts,
+  );
 }
 
 function directBrief(lead: string, opts: DirectPromptOpts): string {
@@ -146,6 +160,14 @@ function directBrief(lead: string, opts: DirectPromptOpts): string {
         DIRECT_COMPLETE_FIX_CONTRACT,
         "",
         DIRECT_DO_NOT_TOUCH,
+        "",
+        COMMIT_BEFORE_MUTANT_RULE,
+        "",
+        LEAN_CHECKPOINT_RULE,
+        "",
+        MUTANT_RESTORE_RULE,
+        "",
+        "**Do not push or open a pull request.** The driver folds checkpoint commits into its single commit.",
         ...(directProtectedLine(opts.protectedPaths) === ""
           ? []
           : ["", directProtectedLine(opts.protectedPaths)]),

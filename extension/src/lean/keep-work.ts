@@ -62,6 +62,7 @@ async function stashRefs(
   wt: string,
   base: string,
   savedRef: string,
+  includeDescendant = false,
 ): Promise<string[]> {
   const latest = await stashRef(exec, wt);
   if (!latest) return [];
@@ -80,15 +81,61 @@ async function stashRefs(
   const states: string[] = [];
   for (const ref of refs) {
     const parent = await requiredRead(exec, wt, ["rev-parse", "-q", "--verify", `${ref}^1`], ref);
-    if (parent === base) states.push(ref);
+    let included = parent === base;
+    if (!included && includeDescendant) {
+      included = await exec("git", {
+        argv: [...NO_HOOKS, "merge-base", "--is-ancestor", base, parent],
+        cwd: wt,
+        timeout: 60_000,
+        maxBuffer: 1024 * 1024,
+      })
+        .then(() => true)
+        .catch((err: unknown) => {
+          if ((err as { code?: unknown }).code === 1) return false;
+          throw new SpecifyResetError(`could not inspect the stash in ${wt}`);
+        });
+    }
+    if (included) states.push(ref);
   }
   return states;
 }
 
+/** Whether a commit on HEAD after the stash touched `path`. */
+async function stashHasNewerHead(
+  exec: ExecFn,
+  wt: string,
+  stash: string,
+  head: string,
+  path: string,
+): Promise<boolean> {
+  const parent = await requiredRead(exec, wt, ["rev-parse", "-q", "--verify", `${stash}^1`], stash);
+  if (parent === head) return false;
+  const ancestor = await exec("git", {
+    argv: [...NO_HOOKS, "merge-base", "--is-ancestor", parent, head],
+    cwd: wt,
+    timeout: 60_000,
+    maxBuffer: 1024 * 1024,
+  })
+    .then(() => true)
+    .catch((err: unknown) => {
+      if ((err as { code?: unknown }).code === 1) return false;
+      throw new SpecifyResetError(`could not inspect the stash in ${wt}`);
+    });
+  if (!ancestor) return false;
+  const count = await requiredRead(
+    exec,
+    wt,
+    ["--literal-pathspecs", "rev-list", "--count", `${parent}..${head}`, "--", path],
+    stash,
+  );
+  return count !== "0";
+}
+
 /**
  * Start with the saved tree and overlay finisher edits to those same paths, and the files it moved them to.
- * Other current files are stray output, not evidence that the saved work survived. Stash entries are applied
- * oldest first so an earlier finisher edit is not lost when a later stash does not mention the same path.
+ * Other current files are stray output, not evidence that the saved work survived. With `allCurrent`, also
+ * merge every current and stashed path so a successful finisher's post-stash work is retained. Stash entries
+ * are applied oldest first so an earlier finisher edit is not lost when a later stash does not mention the same path.
  */
 async function overlayCurrent(
   exec: ExecFn,
@@ -96,10 +143,13 @@ async function overlayCurrent(
   base: string,
   ref: string,
   run: (argv: string[]) => Promise<string>,
+  allCurrent = false,
 ): Promise<string | undefined> {
   const saved = await savedPaths(exec, wt, base, ref);
   const now = new Set(await changedSet(exec, wt, base));
-  const stashes = await stashRefs(exec, wt, base, ref);
+  const stashes = await stashRefs(exec, wt, base, ref, true);
+  const head = await run(["rev-parse", "HEAD"]);
+  const headTree = await run(["rev-parse", "HEAD^{tree}"]);
   const indexTree = await run(["write-tree"]);
   await run(["add", "-A", "--"]);
   const currentTree = await run(["write-tree"]);
@@ -123,6 +173,91 @@ async function overlayCurrent(
     return entries.get(p) ?? "";
   };
 
+  const applyDesired = async (desired: Map<string, string>): Promise<string | undefined> => {
+    const overlays: { path: string; tree: string }[] = [];
+    for (const [path, tree] of desired) {
+      if ((await entry(tree, path)) !== (await entry(ref, path))) overlays.push({ path, tree });
+    }
+    if (overlays.length === 0) return undefined;
+    await run(["read-tree", ref]);
+    for (const { path: p, tree } of overlays) {
+      const currentEntry = await entry(tree, p);
+      await run(
+        currentEntry === ""
+          ? ["--literal-pathspecs", "rm", "-q", "-f", "--ignore-unmatch", "--", p]
+          : ["--literal-pathspecs", "checkout", "-q", tree, "--", p],
+      );
+    }
+    return run(["write-tree"]);
+  };
+
+  if (allCurrent) {
+    // A successful finisher may have stashed edits while the first child's
+    // checkpoint is already on HEAD. Merge every current and stashed path,
+    // rather than looking only for saved paths missing from the base diff.
+    const paths = new Set(saved);
+    const addDiff = async (from: string, to: string, target: Set<string>): Promise<void> => {
+      for (const p of fields(await run(["diff", "--no-renames", "--name-only", "-z", from, to])))
+        target.add(p);
+    };
+    await addDiff(base, headTree, paths);
+    await addDiff(headTree, currentTree, paths);
+    const stashData: Array<{
+      stash: string;
+      hasUntracked: boolean;
+      paths: Set<string>;
+    }> = [];
+    for (const stash of stashes) {
+      const untrackedRef = await read(exec, wt, ["rev-parse", "-q", "--verify", `${stash}^3`]);
+      const hasUntracked = untrackedRef !== undefined && untrackedRef !== "";
+      const touchedPaths = new Set<string>();
+      await addDiff(base, stash, touchedPaths);
+      await addDiff(base, `${stash}^2`, touchedPaths);
+      if (hasUntracked) {
+        for (const p of fields(await run(["ls-tree", "-r", "--name-only", "-z", `${stash}^3`])))
+          touchedPaths.add(p);
+      }
+      for (const p of touchedPaths) paths.add(p);
+      stashData.push({ stash, hasUntracked, paths: touchedPaths });
+    }
+    const desired = new Map<string, string>();
+    for (const p of paths) {
+      const savedEntry = await entry(ref, p);
+      const baseEntry = await entry(base, p);
+      const headEntry = await entry(headTree, p);
+      const currentEntry = await entry(currentTree, p);
+      let chosenTree = head !== base && headEntry !== baseEntry ? headTree : ref;
+      // A different current edit is newer, but a revert to BASE is damage to
+      // a checkpoint, not a newer concern. Keep the checkpoint in that case.
+      if (currentEntry !== headEntry && (headEntry === baseEntry || currentEntry !== baseEntry))
+        chosenTree = currentTree;
+      if (currentEntry === headEntry) {
+        let newerHead = false;
+        for (const { stash, hasUntracked, paths: touchedPaths } of stashData) {
+          if (!touchedPaths.has(p)) continue;
+          // A commit on HEAD after this stash and touching this path is newer than the stashed bytes,
+          // including when that commit deliberately restored the path to its base bytes.
+          if (await stashHasNewerHead(exec, wt, stash, head, p)) {
+            newerHead = true;
+            break;
+          }
+          const indexEntry = await entry(`${stash}^2`, p);
+          const mainEntry = await entry(stash, p);
+          const untrackedEntry = hasUntracked ? await entry(`${stash}^3`, p) : "";
+          const touched =
+            mainEntry !== baseEntry ||
+            untrackedEntry !== "" ||
+            (mainEntry === baseEntry && indexEntry !== baseEntry);
+          if (touched)
+            chosenTree = mainEntry === "" && untrackedEntry !== "" ? `${stash}^3` : stash;
+        }
+        if (newerHead) chosenTree = headTree;
+      }
+      if ((await entry(chosenTree, p)) !== savedEntry) desired.set(p, chosenTree);
+    }
+    return applyDesired(desired);
+  }
+
   // A source tree for each saved path that the finisher changed, including a deletion (an empty entry).
   const desired = new Map<string, string>();
   for (const stash of stashes) {
@@ -137,13 +272,16 @@ async function overlayCurrent(
         mainEntry !== baseEntry ||
         untrackedEntry !== "" ||
         (mainEntry === baseEntry && indexEntry !== baseEntry);
-      if (touched) desired.set(p, mainEntry === "" && untrackedEntry !== "" ? `${stash}^3` : stash);
+      if (touched && !(await stashHasNewerHead(exec, wt, stash, head, p)))
+        desired.set(p, mainEntry === "" && untrackedEntry !== "" ? `${stash}^3` : stash);
     }
   }
   for (const p of saved) {
     if (now.has(p)) {
-      // Anything written after the last stash is newer than every stash entry.
-      desired.set(p, currentTree);
+      // A current edit after a stash is newer; at HEAD, keep the stash recovered above instead.
+      const currentEntry = await entry(currentTree, p);
+      const headEntry = await entry(headTree, p);
+      if (currentEntry !== headEntry || !desired.has(p)) desired.set(p, currentTree);
     } else if (stashes.length === 0 && currentOnlySaved) {
       // saveWork leaves the saved tree in the index. A worktree file returned to base without being
       // staged is a finisher's revert, not evidence that the saved edit survived.
@@ -163,21 +301,7 @@ async function overlayCurrent(
     if (saved.includes(from)) desired.set(to, currentTree);
   }
 
-  const overlays: { path: string; tree: string }[] = [];
-  for (const [path, tree] of desired) {
-    if ((await entry(tree, path)) !== (await entry(ref, path))) overlays.push({ path, tree });
-  }
-  if (overlays.length === 0) return undefined;
-  await run(["read-tree", ref]);
-  for (const { path: p, tree } of overlays) {
-    const currentEntry = await entry(tree, p);
-    await run(
-      currentEntry === ""
-        ? ["--literal-pathspecs", "rm", "-q", "-f", "--ignore-unmatch", "--", p]
-        : ["--literal-pathspecs", "checkout", "-q", tree, "--", p],
-    );
-  }
-  return run(["write-tree"]);
+  return applyDesired(desired);
 }
 
 /** What the ref says about a visit on `base`: `open` with nothing saved, `saved`, or no visit on that base. */
@@ -218,16 +342,34 @@ export async function saveWork(exec: ExecFn, wt: string, issue: number, base: st
 /**
  * Is saved work gone from the tree? Every path back at the base is a loss. Some of them are one only when
  * this visit stashed something, so a recreated stray does not hide it; without a stash it is the
- * finisher's own edit, such as a file moved to a new path.
+ * finisher's own edit, such as a file moved to a new path. A checkpoint at handover also makes a
+ * partial loss recoverable if the finisher later moves HEAD back to the base.
  */
-export async function lostWork(exec: ExecFn, wt: string, issue: number, base: string) {
+export async function lostWork(
+  exec: ExecFn,
+  wt: string,
+  issue: number,
+  base: string,
+  checkpoint = false,
+) {
   if ((await visitOf(exec, wt, issue, base)) !== "saved") return false;
   const saved = await savedPaths(exec, wt, base, refOf(issue));
+  if (saved.length === 0) return false;
   const now = new Set(await changedSet(exec, wt, base));
   const missing = saved.filter((p) => !now.has(p)).length;
   if (missing === 0) return false;
   if (missing === saved.length) return true;
+  // A checkpoint at handover, or currently on HEAD, is saved work too. If a
+  // directory restore removed only some saved paths, recover the whole saved
+  // tree instead of folding the remaining base bytes as though nothing was lost.
+  if (checkpoint || (await read(exec, wt, ["rev-parse", "HEAD"])) !== base) return true;
   return (await stashRefs(exec, wt, base, refOf(issue))).length > 0;
+}
+
+/** Whether this saved visit has a stash made after handover. */
+export async function hasStashedWork(exec: ExecFn, wt: string, issue: number, base: string) {
+  if ((await visitOf(exec, wt, issue, base)) !== "saved") return false;
+  return (await stashRefs(exec, wt, base, refOf(issue), true)).length > 0;
 }
 
 /** Before a re-entry resets `wt`, a tree proven the run's own: save what an unanswered visit left there. */
@@ -259,12 +401,13 @@ export async function restoreWork(
   base: string,
   branch: string,
   preserveCurrent = false,
+  allCurrent = false,
 ): Promise<boolean> {
   if ((await visitOf(exec, wt, issue, base)) !== "saved") return false;
   const ref = refOf(issue);
   const run = (argv: string[]) => requiredRead(exec, wt, argv, ref);
   let tree = ref;
-  if (preserveCurrent) tree = (await overlayCurrent(exec, wt, base, ref, run)) ?? ref;
+  if (preserveCurrent) tree = (await overlayCurrent(exec, wt, base, ref, run, allCurrent)) ?? ref;
   for (const argv of [
     ["checkout", "-q", "-f", "-B", branch, base],
     ["clean", "-fdq"],

@@ -142,6 +142,17 @@ for (const manifestName of readdirSync(MANIFESTS).filter((name) => name.endsWith
     }
   }
 
+  if (role === "developer") {
+    assert(
+      prompt.includes("Commit your work before running any mutant check and after each concern."),
+      "developer: built prompt requires a checkpoint before a mutant",
+    );
+    assert(
+      prompt.includes("Forbidden restore commands include"),
+      "developer: built prompt names forbidden restore commands",
+    );
+  }
+
   if (role === "ops") {
     assert(
       prompt.includes("When creating a feature branch from a remote ref, pass `--no-track` or branch from the sha."),

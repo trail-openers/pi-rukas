@@ -149,7 +149,8 @@ process.env[SWITCH] = "1";
     rows,
   });
   assert(prompt.includes(DIRECT_COMPLETE_FIX_CONTRACT));
-  assert(prompt.includes("Do not commit or push"));
+  assert(prompt.includes("Commit your work before running any mutant check"));
+  assert(prompt.includes("**Do not push.**"));
   assert(prompt.includes("see it fail"));
   assert(prompt.includes("Do not weaken any test"));
   assert(prompt.includes("say so in your reply and leave it"));
