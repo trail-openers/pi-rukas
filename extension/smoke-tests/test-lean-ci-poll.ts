@@ -322,6 +322,65 @@ function assert(cond: boolean, msg: string): void {
   assert(!r.cmds.includes("true"), "(u) and the tier never started");
 }
 
+// ── (x) an all-green board with a settling GitHub status ───────────────
+for (const status of ["UNSTABLE", "UNKNOWN"]) {
+  const r = await run({
+    full: "true",
+    viewAt: (h) => [viewAt(h, { mergeStateStatus: status }), viewAt(h)],
+    checks: [{ name: "quality-gate", bucket: "pass", state: "SUCCESS" }],
+  });
+  assert(
+    r.outcome?.kind === "green",
+    `(x) ${status} followed by CLEAN over terminal green rows -> green (${JSON.stringify(r.outcome ?? r.threw?.message)})`,
+  );
+  assert(
+    r.slept.length === 1 &&
+      r.cmds.filter((c) => c.startsWith("gh pr view ")).length === 2 &&
+      r.cmds.filter((c) => c.startsWith("gh pr checks ")).length === 2,
+    `(x) ${status} is read again before the green verdict`,
+  );
+}
+{
+  const r = await run({
+    full: "true",
+    clockMs: 0,
+    waitTimeoutMs: 150_000,
+    viewAt: (h) => viewAt(h, { mergeStateStatus: "UNSTABLE" }),
+    checks: [{ name: "quality-gate", bucket: "pass", state: "SUCCESS" }],
+  });
+  assert(
+    r.threw instanceof VerifyInfraError &&
+      (r.threw.message ?? "").includes("no check explains it"),
+    `(x) an unexplained status at the bound hands back undecided (${String(r.threw?.message)})`,
+  );
+  assert(
+    r.outcome === undefined && !r.cmds.includes("true"),
+    "(x) an unexplained status is not a red verdict and runs no tier",
+  );
+}
+for (const status of ["DIRTY", "BEHIND"]) {
+  const r = await run({
+    full: "true",
+    viewAt: (h) => viewAt(h, { mergeStateStatus: status }),
+    checks: [{ name: "quality-gate", bucket: "pass", state: "SUCCESS" }],
+  });
+  assert(
+    r.outcome?.kind === "red" && r.slept.length === 0,
+    `(x) ${status} cannot settle by itself and ends the wait at once (${JSON.stringify(r.outcome ?? r.threw?.message)})`,
+  );
+}
+{
+  const r = await run({
+    full: "true",
+    viewAt: (h) => [viewAt(h, { mergeStateStatus: "UNSTABLE" }), viewAt(h, { mergeStateStatus: "DIRTY" })],
+    checks: [{ name: "quality-gate", bucket: "pass", state: "SUCCESS" }],
+  });
+  assert(
+    r.outcome?.kind === "red" && r.slept.length === 1,
+    "(x) a decided status after a transient read ends the wait immediately",
+  );
+}
+
 // ── (v) the production sleep is a REAL timer, never a zero-delay no-op ────
 {
   // Every case above injects its own `sleep`, so nothing but the production
