@@ -1,6 +1,7 @@
 /** Evidence that a reviewer's own bash command exhausted temp space or RAM. */
 
 import type { PiJsonEvent, PiMessage } from "./pi-event-shapes.ts";
+import { isReviewerRole } from "./review-bounds.ts";
 import type { DispatchResult, ResourceExhaustion } from "./types.ts";
 
 const TEMP_PATTERNS = [
@@ -229,4 +230,14 @@ export function resourceExhaustionReportSuffix(count: number | undefined): strin
   return count === undefined || count <= 0
     ? ""
     : `\n\nResource exhaustion: ${resourceExhaustionSentence(count)}.`;
+}
+
+/** Resolve one reviewer result's count and render its async-report suffix. */
+export function resourceExhaustionReportSuffixForResult(result: DispatchResult): string {
+  const count =
+    result.resourceExhaustedReviews ??
+    (isReviewerRole(result.role) && hasResourceExhaustion(result.resourceExhaustion)
+      ? 1
+      : undefined);
+  return resourceExhaustionReportSuffix(count);
 }
