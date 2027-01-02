@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { execp } from "../src/exec.ts";
@@ -385,6 +385,44 @@ for (const fix of ["fixes it", "leaves it red", "dies", "has no time"] as const)
   } finally {
     rmSync(repoRoot, { recursive: true, force: true });
     rmSync(origin, { recursive: true, force: true });
+  }
+}
+
+{
+  const { repoRoot, wt, delivered, ctx, deps } = repairRepo();
+  try {
+    ctx.requiredOutputs = ["Gate table"];
+    const visit = directRepairVisit(ctx.steps, ctx.stepKey);
+    assert(visit !== undefined);
+    deps.dispatch = async (spec) => {
+      put(spec.cwd as string, "src.ts", "export const value = 99;\n");
+      return result({ role: "developer", text: "Task complete\n\n## Other\ncontent" });
+    };
+    const refused = await runDirectRepair(ctx, deps, visit, { spec, body: "" });
+    assert.equal(refused.kind, "fell-through");
+    const saved = await execp("git", {
+      argv: ["cat-file", "-e", "refs/pi-rukas/lean-keep/lean-7:src.ts"],
+      cwd: repoRoot,
+    })
+      .then(() => true)
+      .catch(() => false);
+    assert(saved, "a refused repair saves its uncommitted work on the private ref");
+    assert.equal(git(wt, "status", "--porcelain"), "", "the refused repair restores a clean base tree");
+    assert.equal(git(wt, "rev-parse", "HEAD"), delivered);
+    let recovered = "";
+    deps.dispatch = async (spec) => {
+      recovered = readFileSync(path.join(spec.cwd as string, "src.ts"), "utf8");
+      return result({
+        role: "developer",
+        text: "Task complete\n\n## Gate table\npassed\nTask complete: required outputs delivered.",
+      });
+    };
+    const repaired = await runDirectRepair(ctx, deps, visit, { spec, body: "" });
+    assert.equal(recovered, "export const value = 99;\n", "the repair recovery restores the saved edit");
+    assert.equal(repaired.kind, "delivered");
+    console.log("✓ a refused repair preserves and recovers its uncommitted work");
+  } finally {
+    rmSync(repoRoot, { recursive: true, force: true });
   }
 }
 

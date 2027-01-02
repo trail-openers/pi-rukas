@@ -5,8 +5,9 @@ import type { DispatchResult } from "./types.ts";
 /** Whether a dispatch may be reported as done, including its process outcome. */
 export function dispatchReportDone(result: DispatchResult): boolean {
   const report = result.requiredOutputCheck ?? result.requiredOutputs;
-  // An undeclared dispatch keeps its existing result contract.
-  if (report === undefined) return result.ok;
+  // An undeclared dispatch keeps its existing result contract, except that a
+  // stale ok flag cannot hide the refusal-loop cap.
+  if (report === undefined) return result.ok && result.killCause !== "refusal-loop";
   const cleanStop =
     result.stopReason === undefined ||
     result.stopReason === "stop" ||
@@ -16,6 +17,7 @@ export function dispatchReportDone(result: DispatchResult): boolean {
     !result.errorStop &&
     result.killCause === undefined &&
     (result.exitCode === undefined || result.exitCode === 0) &&
+    result.textFromStderr !== true &&
     cleanStop;
   const unverified =
     report.checks?.some((row) => row.verification === "not-verified") ||

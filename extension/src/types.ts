@@ -1,5 +1,9 @@
 import type { AdversarialVerdictStatus } from "./dispatch-classification.ts";
-import type { RequiredOutputCheck, RequiredOutputItem } from "./required-output-types.ts";
+import type {
+  RequiredOutputBaseline,
+  RequiredOutputCheck,
+  RequiredOutputItem,
+} from "./required-output-types.ts";
 import type { BoundedBound } from "./spawn-repeat-bound.ts";
 import type { FixerBoundSource } from "./work-driver-fixer-bound.ts";
 import type { WriteFence } from "./write-fence-contract.ts";
@@ -32,6 +36,8 @@ export interface DispatchSpec {
   requiredOutputs?: readonly RequiredOutputItem[];
   /** Internal pre-child HEAD for harness-derived changed-file checks. */
   requiredOutputBase?: string | null;
+  /** Pre-child fingerprints used to exclude files that were already dirty. */
+  requiredOutputBaseline?: RequiredOutputBaseline | null;
   /**
    * Images sent with the kickoff prompt. Set by the /work and /plan drivers
    * for the issue's own images (work-driver-issue-images.ts); absent elsewhere.
@@ -114,12 +120,16 @@ export interface DispatchResult {
   role: string;
   ok: boolean;
   text: string;
+  /** True when `text` is the process stderr fallback, not an assistant report. */
+  textFromStderr?: boolean;
   /** Present only when this dispatch declared required outputs. */
   requiredOutputCheck?: RequiredOutputCheck;
   /** Compatibility alias for report readers; never present without a declaration. */
   requiredOutputs?: RequiredOutputCheck;
   /** Internal pre-child HEAD retained through job finalization. */
   requiredOutputBase?: string | null;
+  /** Pre-child fingerprints retained through job finalization. */
+  requiredOutputBaseline?: RequiredOutputBaseline | null;
   toolUses: unknown[];
   /**
    * #1652 — the tool RESULTS the child's session recorded, keyed by

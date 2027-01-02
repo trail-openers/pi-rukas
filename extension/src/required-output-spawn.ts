@@ -28,9 +28,12 @@ export function finalizeSpawnRequiredOutputs(
   result: DispatchResult,
 ): Promise<DispatchResult> {
   if (spec.requiredOutputBase !== undefined) result.requiredOutputBase = spec.requiredOutputBase;
+  if (spec.requiredOutputBaseline !== undefined)
+    result.requiredOutputBaseline = spec.requiredOutputBaseline;
   return finalizeRequiredOutputs(spec.requiredOutputs, result, {
     cwd: spec.cwd,
     base: spec.requiredOutputBase,
+    baseline: spec.requiredOutputBaseline,
     reask:
       opts.requiredOutputReask ??
       requiredOutputReask(spec, {

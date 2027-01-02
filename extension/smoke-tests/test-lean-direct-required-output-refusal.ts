@@ -1,5 +1,7 @@
 #!/usr/bin/env bun
 /** A refused direct report preserves work without delivering a commit. */
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
 import { execp } from "../src/exec.ts";
 import { runDirectCase } from "./lib/lean-direct-on-arm.ts";
 import { SOURCE_WRITE } from "./lib/lean-direct-rows.ts";
@@ -37,6 +39,32 @@ try {
   check(saved, "the child's unfinished work survives on the private lean ref");
 } finally {
   run.repository.dispose();
+}
+
+{
+  const run = await runDirectCase({
+    lean: { direct: "attempts" },
+    requiredOutputs: ["Gate table"],
+    turns: [1, 2, 3].map((n) => ({
+      writes: SOURCE_WRITE,
+      text: `Task complete\n\n## Other ${n}\ncontent`,
+    })),
+  });
+  try {
+    const steps = run.stateFile.steps as Array<{ state: string; outcome?: Record<string, unknown> }>;
+    const direct = steps.find((step) => step.state === "direct")?.outcome;
+    check(direct?.kind === "fell-through", "an incomplete attempt report refuses the attempt step");
+    for (const n of [1, 2, 3]) {
+      const dir = path.join(run.repoRoot, ".worktrees", `lean-2677-attempt-${n}`);
+      check(
+        existsSync(path.join(dir, "src/retry.ts")) &&
+          readFileSync(path.join(dir, "src/retry.ts"), "utf8") === SOURCE_WRITE["src/retry.ts"],
+        `attempt ${n} survives the required-output refusal`,
+      );
+    }
+  } finally {
+    run.repository.dispose();
+  }
 }
 
 process.exit(failures === 0 ? 0 : 1);

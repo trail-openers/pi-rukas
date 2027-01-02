@@ -189,6 +189,7 @@ export async function runDirectAttempt(
         {
           cwd: wt,
           base: spec.requiredOutputBase,
+          baseline: spec.requiredOutputBaseline,
           reask: requiredOutputReask(spec, {
             writeFence: dispatchOpts.writeFence,
             childBoundMs: dispatchOpts.childBoundMs,

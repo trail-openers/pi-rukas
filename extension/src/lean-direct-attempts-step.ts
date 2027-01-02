@@ -43,7 +43,7 @@ import { DIRECT_FELL_KILLED, combinedSignal, directKilled } from "./lean-direct-
 import { directSourceRoots, directTestFileProblem } from "./lean-direct-fold.ts";
 import { directGateReserveMs } from "./lean-direct-gate-wall.ts";
 import { protectedPromptBlock } from "./lean-direct-prompt.ts";
-import { closeScratch, openScratch } from "./lean-direct-proof-review-tree.ts";
+import { closeScratch, openScratch, preserveScratch } from "./lean-direct-proof-review-tree.ts";
 import { usableRunner } from "./lean-direct-proof-runner.ts";
 import {
   DIRECT_FELL_EMPTY,
@@ -195,6 +195,7 @@ export async function runAttempts(
   const numbers = Array.from({ length: ATTEMPT_COUNT }, (_, i) => i + 1);
   const cross = tree("cross");
   const rows: DispatchUsageRow[] = [];
+  let preserveAttempts = false;
   const requiredOutputs = ctx.requiredOutputs ?? deps.requiredOutputs;
   const exec = execWithSignal(deps.exec, ctx.signal);
   // The protected paths the commit's fold took back (#3269), said on either verdict.
@@ -235,7 +236,7 @@ export async function runAttempts(
         };
         let opened: boolean;
         try {
-          opened = await openScratch(deps, ctx.repoRoot, dir, base);
+          opened = await openScratch(deps, ctx.repoRoot, dir, base, ctx.repoRoot, true);
         } catch (err) {
           trace(
             `lean/direct attempts: attempt ${String(n)} tree could not be made: ${errorMessage(err)}`,
@@ -248,32 +249,30 @@ export async function runAttempts(
         const budget = deps.arm(cfg.buildRow);
         if (directKilled(ctx.signal)) return none;
         const signal = combinedSignal(ctx.signal, budget.opts.signal);
+        const attemptSpec = directDispatchSpec(
+          "developer",
+          attemptPrompt({
+            issue: ctx.issue,
+            spec: o.spec,
+            worktree: dir,
+            ...(cfg.testRunner === undefined ? {} : { testRunner: cfg.testRunner }),
+            ...(deps.issueBody === undefined ? {} : { issueBody: deps.issueBody }),
+            ...(cfg.protectedPaths === undefined ? {} : { protectedPaths: cfg.protectedPaths }),
+            requiredOutputs,
+          }),
+          dir,
+          requiredOutputs,
+        );
         const rawResult = await deps
-          .dispatch(
-            directDispatchSpec(
-              "developer",
-              attemptPrompt({
-                issue: ctx.issue,
-                spec: o.spec,
-                worktree: dir,
-                ...(cfg.testRunner === undefined ? {} : { testRunner: cfg.testRunner }),
-                ...(deps.issueBody === undefined ? {} : { issueBody: deps.issueBody }),
-                ...(cfg.protectedPaths === undefined ? {} : { protectedPaths: cfg.protectedPaths }),
-                requiredOutputs,
-              }),
-              dir,
-              requiredOutputs,
-            ),
-            {
-              writeFence: {
-                ...fence,
-                scratch: `${fence.scratch}-attempt-${String(n)}`,
-              },
-              ...budget.opts,
-              ...(signal === undefined ? {} : { signal }),
-              extraArgs: ["--no-skills"],
+          .dispatch(attemptSpec, {
+            writeFence: {
+              ...fence,
+              scratch: `${fence.scratch}-attempt-${String(n)}`,
             },
-          )
+            ...budget.opts,
+            ...(signal === undefined ? {} : { signal }),
+            extraArgs: ["--no-skills"],
+          })
           .catch((err: unknown) => {
             trace(
               `lean/direct attempts: attempt ${String(n)} dispatch rejected: ${errorMessage(err)}`,
@@ -281,7 +280,11 @@ export async function runAttempts(
             return undefined;
           });
         if (rawResult === undefined) return none;
-        const result = await finalizeRequiredOutputs(requiredOutputs, rawResult, { cwd: dir });
+        const result = await finalizeRequiredOutputs(requiredOutputs, rawResult, {
+          cwd: dir,
+          base: attemptSpec.requiredOutputBase,
+          baseline: attemptSpec.requiredOutputBaseline,
+        });
         const row = dispatchUsageRow(result);
         rows.push(row);
         if (directKilled(ctx.signal)) return { ...none, tokens: row.usage.output };
@@ -315,7 +318,11 @@ export async function runAttempts(
       }),
     );
     if (directKilled(ctx.signal)) return fell(DIRECT_FELL_KILLED);
-    if (requiredOutputFoldBlocked(rows)) return fell(ATTEMPTS_FELL_EMPTY);
+    if (requiredOutputFoldBlocked(rows)) {
+      preserveAttempts = true;
+      for (const n of numbers) preserveScratch(tree(`attempt-${String(n)}`));
+      return fell(ATTEMPTS_FELL_EMPTY);
+    }
 
     // The cross-check: every cell gets a fresh clone, so no earlier cell's bytes or outputs remain.
     const cell = async (tests: Attempt, change?: Attempt): Promise<Cell> => {
@@ -480,6 +487,7 @@ export async function runAttempts(
       attempts: record,
     };
   } finally {
-    cleanupScratches([cross, ...numbers.map((n) => tree(`attempt-${String(n)}`))]);
+    if (!preserveAttempts)
+      cleanupScratches([cross, ...numbers.map((n) => tree(`attempt-${String(n)}`))]);
   }
 }

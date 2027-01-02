@@ -6,7 +6,8 @@ export const TRUNCATION_TURN_THRESHOLD = 80;
 // A completion marker must be a real top-level line, not prose in a gate table,
 // a required section, or a fenced example. Level-one headings start a new
 // top-level report; level-two-and-deeper headings are section content.
-const COMPLETION_MARKER_RE = /^\s*(?:task complete\b|status\s*:|all tests pass\b|offline gate\b)/i;
+const COMPLETION_MARKER_RE = /^(?:task complete\b|status\s*:|all tests pass\b|offline gate\b)/i;
+const REQUIRED_OUTPUT_SUMMARY = "Task complete: required outputs delivered.";
 
 interface Fence {
   char: "`" | "~";
@@ -31,10 +32,16 @@ function fenceClosing(line: string, fence: Fence): boolean {
 export function looksLikeCompletion(text: string): boolean {
   if (!text || !text.trim()) return false;
   let fence: Fence | undefined;
+  let comment = false;
   let section = false;
+  let trailingSummary = false;
   for (const line of text.split(/\r\n|\n|\r/)) {
     if (fence !== undefined) {
       if (fenceClosing(line, fence)) fence = undefined;
+      continue;
+    }
+    if (comment) {
+      if (line.includes("-->")) comment = false;
       continue;
     }
     const opening = fenceOpening(line);
@@ -42,14 +49,31 @@ export function looksLikeCompletion(text: string): boolean {
       fence = opening;
       continue;
     }
+    // Indented code is not a top-level report line, even when its text
+    // happens to look like a status marker.
+    if (/^(?: {4}|\t)/.test(line)) continue;
+    const commentAt = line.indexOf("<!--");
+    if (commentAt >= 0) {
+      if (!line.includes("-->", commentAt + 4)) comment = true;
+      trailingSummary = false;
+      continue;
+    }
     const heading = /^(#{1,6})[ \t]+/.exec(line);
     if (heading !== null) {
       section = (heading[1]?.length ?? 1) >= 2;
+      trailingSummary = false;
       continue;
     }
-    if (!section && COMPLETION_MARKER_RE.test(line)) return true;
+    if (COMPLETION_MARKER_RE.test(line)) {
+      if (!section) return true;
+      // The fixed required-output contract places this exact summary after
+      // the declared sections. Other markers remain section content.
+      trailingSummary = line === REQUIRED_OUTPUT_SUMMARY;
+    } else if (line.trim() !== "") {
+      trailingSummary = false;
+    }
   }
-  return false;
+  return trailingSummary;
 }
 
 /** Whether the process itself ended in an explicit cut, independently of prose. */
@@ -64,7 +88,8 @@ export function isExplicitReportCut(
     (stop !== undefined && stop !== "stop" && stop !== "end_turn") ||
     result.killCause !== undefined ||
     result.errorStop !== undefined ||
-    (result.exitCode !== undefined && result.exitCode !== null && result.exitCode !== 0)
+    result.exitCode === null ||
+    (result.exitCode !== undefined && result.exitCode !== 0)
   );
 }
 

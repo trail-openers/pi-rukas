@@ -12,7 +12,15 @@
  * bracket that spans hours, and a review that found nothing wrong keeps its verdict over noise it
  * does not read. A ref the snapshot cannot even read is incomplete too — fail-closed, never a pass.
  */
-import { mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import { checkPathProblem } from "./lean-direct-proof-review-checks.ts";
 import { provisionWorktree } from "./lean-project-provision.ts";
@@ -115,6 +123,14 @@ export function refsMoved(
 /** The private clone a scratch tree is a worktree of. */
 const mainOf = (dir: string): string => `${dir}.main`;
 
+/** A sibling marker for a scratch tree whose required-output refusal must survive cleanup. */
+const preservationMarker = (dir: string): string => `${dir}.required-output-preserved`;
+
+/** Keep an attempt tree and mark it for reuse by the next visit instead of deleting it. */
+export function preserveScratch(dir: string): void {
+  writeFileSync(preservationMarker(dir), "", { flag: "w" });
+}
+
 /**
  * Make (or remake) a scratch tree at `dir`: a worktree, detached at `ref`, of a shared local clone of
  * `from` that nothing else uses, its `origin` removed. The clone carries links to the dependencies of
@@ -128,7 +144,16 @@ export async function openScratch(
   dir: string,
   ref: string,
   setupRoot: string = from,
+  preserveExisting = false,
 ): Promise<boolean> {
+  if (
+    preserveExisting &&
+    existsSync(preservationMarker(dir)) &&
+    existsSync(path.join(dir, ".git"))
+  ) {
+    rmSync(preservationMarker(dir), { force: true });
+    return true;
+  }
   closeScratch(dir);
   const main = mainOf(dir);
   const steps: [string, string[]][] = [
@@ -153,6 +178,7 @@ export async function openScratch(
 export function closeScratch(dir: string): void {
   rmSync(dir, { recursive: true, force: true });
   rmSync(mainOf(dir), { recursive: true, force: true });
+  rmSync(preservationMarker(dir), { force: true });
 }
 
 /** The named check files' bytes, read only where each is a regular file inside `root`. */

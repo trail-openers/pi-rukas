@@ -206,6 +206,7 @@ export function startJob(pi: DispatchHost, input: StartJobInput): StartJobHandle
           result = await finalizeRequiredOutputs(input.requiredOutputs, rawResult, {
             cwd: input.cwd,
             base: input.requiredOutputBase,
+            baseline: input.requiredOutputBaseline,
             reask: input.reask,
           });
           jobs.delete(jobId);

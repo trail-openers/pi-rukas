@@ -91,6 +91,8 @@ export function requiredOutputContext(
   opts: Pick<LeanRunOpts, "requiredOutputs">,
   run?: LeanRun,
 ): Pick<LeanRunOpts, "requiredOutputs"> {
-  const requiredOutputs = opts.requiredOutputs ?? run?.requiredOutputs;
+  // Once a run exists, its persisted declaration is authoritative. In
+  // particular, a resume must not add or replace the contract it started with.
+  const requiredOutputs = run === undefined ? opts.requiredOutputs : run.requiredOutputs;
   return requiredOutputs === undefined ? {} : { requiredOutputs };
 }

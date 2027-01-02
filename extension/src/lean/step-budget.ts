@@ -9,12 +9,13 @@
  * `child-bound` cause; the stall verdict is only ever what the poll's breach froze.
  * Ask {@link readDispatched} BEFORE a caller's infra throw, so a stop is never read as a failure.
  */
+import { dispatchReportDone } from "../dispatch-report-done.ts";
 import { type StepBound, deadlineTrace } from "../lean-step-bound.ts";
 import type { RunningState } from "../progress.ts";
 import { isExplicitReportCut } from "../report-completeness.ts";
 import type { BudgetLimit, StallArms, StallFired, StallOpts } from "../request-stall-policy.ts";
 import { inertWarning, requestStallUnarmed, stallLever } from "../request-stall-policy.ts";
-import { captureRequiredOutputBase } from "../required-output-verification.ts";
+import { requiredOutputState } from "../required-output-verification.ts";
 import { validateRequiredOutputs } from "../required-outputs.ts";
 import { traceWarn } from "../trace.ts";
 import type { DispatchResult, DispatchSpec, DispatchUsage, RequiredOutputItem } from "../types.ts";
@@ -292,7 +293,8 @@ export function dispatchUsageRow(result: DispatchResult): DispatchUsageRow {
   const check = result.requiredOutputCheck ?? result.requiredOutputs;
   const incomplete =
     check !== undefined &&
-    (check.status !== "complete" ||
+    (!dispatchReportDone(result) ||
+      check.status !== "complete" ||
       check.failed.length > 0 ||
       check.checks?.some((row) => row.verification === "not-verified") === true ||
       check.verification?.some((row) => row.status === "failed") === true);
@@ -331,8 +333,7 @@ export function directDispatchSpec(
     cwd,
     ...(requiredOutputs === undefined ? {} : { requiredOutputs }),
   };
-  const base = captureRequiredOutputBase(spec);
-  return { ...spec, ...(base === undefined ? {} : { requiredOutputBase: base }) };
+  return { ...spec, ...requiredOutputState(spec) };
 }
 
 /** The outcome fields a direct step inherits from its child rows. */

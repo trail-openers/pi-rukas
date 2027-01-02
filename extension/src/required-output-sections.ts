@@ -35,10 +35,28 @@ function sections(text: string): Section[] {
   const out: Section[] = [];
   let current: Section | undefined;
   let fence: Fence | undefined;
+  let comment = false;
   for (const line of text.split(/\r\n|\n|\r/)) {
     if (fence !== undefined) {
       current?.content.push(line);
       if (fenceClosing(line, fence)) fence = undefined;
+      continue;
+    }
+    if (comment) {
+      if (line.includes("-->")) comment = false;
+      continue;
+    }
+    // Indented code can contain comment lookalikes; it is content, not an
+    // HTML comment that could hide the following real section.
+    if (/^(?: {4}|\t)/.test(line)) {
+      current?.content.push(line);
+      continue;
+    }
+    const commentAt = line.indexOf("<!--");
+    if (commentAt >= 0) {
+      const before = line.slice(0, commentAt);
+      if (before.trim() !== "") current?.content.push(before);
+      if (!line.includes("-->", commentAt + 4)) comment = true;
       continue;
     }
     const opening = fenceOpening(line);

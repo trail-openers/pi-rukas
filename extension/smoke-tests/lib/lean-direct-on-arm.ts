@@ -147,6 +147,8 @@ export async function runDirectCase(opts: {
   setupHook?: string;
   /** Required final-report labels for the direct developer children. */
   requiredOutputs?: DispatchSpec["requiredOutputs"];
+  /** Lean mode configuration committed at the base for this fixture. */
+  lean?: Record<string, unknown>;
   /** The ticket reviewers of the direct step; absent, the step buys none. */
   ticketReview?: DirectStepDeps["review"];
   /** Drive `review` through this handler instead of the scripted verdict (a real review step). */
@@ -165,6 +167,7 @@ export async function runDirectCase(opts: {
           // IS what the run loads.
           workJson: {
             version: 1,
+            ...(opts.lean === undefined ? {} : { lean: opts.lean }),
             verify: {
               ...(opts.telemetryGate?.verify ?? { fast: "true" }),
               ...(opts.telemetryGate?.testDir === undefined
@@ -326,6 +329,7 @@ export async function runDirectCase(opts: {
             : loadWorkConfig(execp, repo.repoRoot, seed.baseSha).then((c) => ({
                 // The budget row the direct child is armed with, exactly as `directDeps` reads it.
                 buildRow: c.budgets.build,
+                ...(c.lean?.direct === "attempts" ? { attempts: true } : {}),
                 ...(c.verify.test === undefined ? {} : { testRunner: c.verify.test }),
                 protectedPaths: protectedPathsOf(c),
                 verify: {

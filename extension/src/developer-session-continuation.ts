@@ -322,16 +322,14 @@ async function runContinuationChild(
   childEnv.PI_ENSEMBLE_CHILD_TMP = childTmp;
   childEnv.PI_ENSEMBLE_REFUSAL_LOOP_TMP = refusalLoopTmpRoot();
 
-  // Re-apply the first child's fence when it had one; an unfenced original
-  // must not inherit a fence from the parent process.
+  // Re-apply an explicit fence when there is one. With no argument, retain
+  // the ambient fence exactly as the ordinary spawn environment does: a
+  // continuation of an ambient-fenced developer must not silently widen its
+  // write authority.
   if (args.writeFence !== undefined) {
     childEnv.PI_ENSEMBLE_WRITE_ROOT = args.writeFence.root;
     childEnv.PI_ENSEMBLE_WRITE_REPO = args.writeFence.repo;
     childEnv.PI_ENSEMBLE_WRITE_SCRATCH = args.writeFence.scratch;
-  } else {
-    Reflect.deleteProperty(childEnv, "PI_ENSEMBLE_WRITE_ROOT");
-    Reflect.deleteProperty(childEnv, "PI_ENSEMBLE_WRITE_REPO");
-    Reflect.deleteProperty(childEnv, "PI_ENSEMBLE_WRITE_SCRATCH");
   }
   // The kill bound, named in the child's own environment beside the fence. The continuation has no
   // supervisor of its own — no `spawn-child-bound.ts`, no steer, no grace phase — so the value that

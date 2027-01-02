@@ -19,6 +19,13 @@ export interface RequiredOutputDeclarationObject {
 export type RequiredOutputDeclaration = string | RequiredOutputDeclarationObject;
 export type RequiredOutputItem = RequiredOutputDeclaration;
 
+/** Pre-child file fingerprints for changed-file verification in a dirty tree. */
+export interface RequiredOutputBaseline {
+  head: string | null;
+  /** Hash/mode fingerprints of paths already changed or untracked at dispatch start. */
+  files: Record<string, string>;
+}
+
 export interface RequiredOutputCheckRow {
   name: string;
   section: "present" | "missing" | "empty";
@@ -50,6 +57,14 @@ export interface RequiredOutputCheck {
   /** Alias used by report readers that only need the re-ask fact. */
   reasked?: boolean;
   reaskFailure?: string;
+  /** Identity of the completed wrapper pass, used to avoid duplicate finalization. */
+  finalization?: {
+    declaration: string;
+    report: string;
+    cwd: string;
+    base?: string | null;
+    baseline?: RequiredOutputBaseline | null;
+  };
 }
 
 export interface RequiredOutputReaskResult {

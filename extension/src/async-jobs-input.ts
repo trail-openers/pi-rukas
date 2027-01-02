@@ -78,6 +78,8 @@ export interface StartJobInput {
   requiredOutputs?: readonly RequiredOutputItem[];
   /** Pre-child HEAD for harness-derived changed-file verification. */
   requiredOutputBase?: string | null;
+  /** Pre-child fingerprints for changed-file verification in a dirty tree. */
+  requiredOutputBaseline?: import("./required-output-types.ts").RequiredOutputBaseline | null;
   /** Optional single continuation for a developer report missing sections. */
   reask?: RequiredOutputReask;
   /**

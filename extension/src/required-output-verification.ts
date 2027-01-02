@@ -1,9 +1,19 @@
 /** Harness-derived changed-file and line-count evidence for required outputs. */
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { closeSync, fstatSync, lstatSync, openSync, readFileSync, realpathSync } from "node:fs";
+import {
+  closeSync,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+} from "node:fs";
 import path from "node:path";
 import type {
+  RequiredOutputBaseline,
   RequiredOutputCheck,
   RequiredOutputItem,
   RequiredOutputVerification,
@@ -58,12 +68,95 @@ function git(args: string[], cwd: string): string {
   });
 }
 
-function changedFiles(cwd: string, base: string | null | undefined): string[] {
-  if (base === null) throw new Error("the dispatch base could not be captured");
-  const at = base ?? "HEAD";
+/** Fingerprint a path without following a symlink or escaping the dispatch tree. */
+function fingerprint(cwd: string, rel: string): string {
+  const root = realpathSync(cwd);
+  const file = path.resolve(cwd, rel);
+  const parent = realpathSync(path.dirname(file));
+  if (parent !== root && !parent.startsWith(`${root}${path.sep}`))
+    throw new Error(`path escapes the dispatch tree: ${rel}`);
+  const stat = lstatSync(file);
+  if (stat.isSymbolicLink()) return `link:${readlinkSync(file)}`;
+  if (!stat.isFile()) return `other:${stat.mode}`;
+  const real = realpathSync(file);
+  if (real !== root && !real.startsWith(`${root}${path.sep}`))
+    throw new Error(`path resolves outside the dispatch tree: ${rel}`);
+  const hash = createHash("sha256").update(readFileSync(file)).digest("hex");
+  return `file:${stat.mode & 0o777}:${hash}`;
+}
+
+function fingerprintOrAbsent(cwd: string, rel: string): string {
+  try {
+    return fingerprint(cwd, rel);
+  } catch (err) {
+    if ((err as { code?: unknown }).code === "ENOENT") return "absent";
+    throw err;
+  }
+}
+
+/** Capture the pre-child state of paths that a dirty worktree already reports. */
+export function captureRequiredOutputBaseline(
+  spec: Pick<DispatchSpec, "cwd" | "requiredOutputs">,
+): RequiredOutputBaseline | null | undefined {
+  if (!spec.requiredOutputs?.some((item) => verificationOf(item) === "changed-files"))
+    return undefined;
+  const head = captureRequiredOutputBase(spec);
+  if (head === null || head === undefined) return null;
+  try {
+    const cwd = spec.cwd ?? process.cwd();
+    const tracked = git(["diff", "--no-renames", "--name-only", "-z", "HEAD"], cwd);
+    const untracked = git(["ls-files", "--others", "--exclude-standard", "-z"], cwd);
+    const files: Record<string, string> = {};
+    for (const rel of new Set([...outputPaths(tracked), ...outputPaths(untracked)]))
+      files[rel] = fingerprint(cwd, rel);
+    return { head, files };
+  } catch {
+    return null;
+  }
+}
+
+/** Resolve and capture the internal base fields without adding keys for undeclared items. */
+export function requiredOutputState(
+  spec: Pick<
+    DispatchSpec,
+    "cwd" | "requiredOutputs" | "requiredOutputBase" | "requiredOutputBaseline"
+  >,
+): Pick<DispatchSpec, "requiredOutputBase" | "requiredOutputBaseline"> {
+  const baseline =
+    spec.requiredOutputBaseline === undefined
+      ? captureRequiredOutputBaseline(spec)
+      : spec.requiredOutputBaseline;
+  const base =
+    spec.requiredOutputBase === undefined
+      ? baseline === undefined
+        ? captureRequiredOutputBase(spec)
+        : (baseline?.head ?? null)
+      : spec.requiredOutputBase;
+  return {
+    ...(base === undefined ? {} : { requiredOutputBase: base }),
+    ...(baseline === undefined ? {} : { requiredOutputBaseline: baseline }),
+  };
+}
+
+function changedFiles(
+  cwd: string,
+  base: string | null | undefined,
+  baseline?: RequiredOutputBaseline | null,
+): string[] {
+  if (base === null || baseline === null || baseline?.head === null)
+    throw new Error("the dispatch base could not be captured");
+  if (baseline !== undefined && base !== undefined && base !== baseline.head)
+    throw new Error("the dispatch base and its captured baseline disagree");
+  const at = baseline?.head ?? base ?? "HEAD";
   const tracked = git(["diff", "--no-renames", "--name-only", "-z", at], cwd);
   const untracked = git(["ls-files", "--others", "--exclude-standard", "-z"], cwd);
-  return [...new Set([...outputPaths(tracked), ...outputPaths(untracked)])];
+  const current = new Set([...outputPaths(tracked), ...outputPaths(untracked)]);
+  if (baseline === undefined) return [...current];
+  const candidates = new Set([...current, ...Object.keys(baseline.files)]);
+  return [...candidates].filter((rel) => {
+    const before = baseline.files[rel];
+    return before === undefined || before !== fingerprintOrAbsent(cwd, rel);
+  });
 }
 
 function sameStrings(actual: readonly string[], expected: readonly string[]): boolean {
@@ -107,6 +200,8 @@ function fileLineCount(item: Exclude<RequiredOutputItem, string>, cwd: string): 
 export interface RequiredOutputVerifyOptions {
   /** Original HEAD captured before the child could commit. */
   base?: string | null;
+  /** Pre-child fingerprints for a dirty dispatch tree. */
+  baseline?: RequiredOutputBaseline | null;
 }
 
 /** Verify only values the harness derives itself, never a child-supplied claim. */
@@ -116,6 +211,24 @@ export function verifyRequiredOutputs(
   options: RequiredOutputVerifyOptions = {},
 ): NonNullable<RequiredOutputCheck["verification"]> {
   const out: NonNullable<RequiredOutputCheck["verification"]> = [];
+  // Every changed-files item in one declaration reads the same git state.
+  // Cache that read per verification pass, including its failure, rather than
+  // launching two synchronous git processes per declared item.
+  let changedValue: string[] | undefined;
+  let changedError: unknown;
+  let changedFailed = false;
+  const changedFor = (): string[] => {
+    if (!changedFailed && changedValue === undefined) {
+      try {
+        changedValue = changedFiles(cwd, options.base, options.baseline);
+      } catch (err) {
+        changedFailed = true;
+        changedError = err;
+      }
+    }
+    if (changedFailed) throw changedError;
+    return changedValue ?? [];
+  };
   for (const raw of declaration) {
     if (typeof raw === "string") continue;
     const kind = verificationOf(raw);
@@ -123,7 +236,7 @@ export function verifyRequiredOutputs(
     const name = raw.name;
     try {
       if (kind === "changed-files") {
-        const actual = changedFiles(cwd, options.base);
+        const actual = changedFor();
         const expected =
           raw.expected !== undefined && Array.isArray(raw.expected) ? raw.expected : raw.paths;
         const ok = expected === undefined || sameStrings(actual, expected);
@@ -158,7 +271,7 @@ export function verifyRequiredOutputs(
         kind,
         status: "failed",
         verification: "not-verified",
-        detail: (err as Error).message,
+        detail: err instanceof Error ? err.message : String(err),
       });
     }
   }

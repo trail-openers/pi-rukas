@@ -335,12 +335,14 @@ export function collapseEvents(
 
   // Construct the text field. For thinking-only output, use a clear message
   // that distinguishes this case from actual "no output".
+  const textFromStderr = !thinkingOnly && text === "" && stderr !== "";
   const resolvedText = thinkingOnly ? NO_TEXT_PLACEHOLDER : text || stderr || "(no output)";
 
   return {
     role,
     ok: exitCode === 0 && !errorStop,
     text: resolvedText,
+    ...(textFromStderr ? { textFromStderr: true } : {}),
     toolUses,
     ...(toolResults.length > 0 ? { toolResults } : {}),
     ms,

@@ -10,16 +10,23 @@ import type { DispatchSpec } from "./types.ts";
 // lens fan-out, which calls spawnSpecialist directly, may set it.
 export function stripModelOverride(spec: DispatchSpec): DispatchSpec {
   validateRequiredOutputs(spec.requiredOutputs);
-  if ("model" in spec || "lens" in spec || "requiredOutputBase" in spec) {
+  if (
+    "model" in spec ||
+    "lens" in spec ||
+    "requiredOutputBase" in spec ||
+    "requiredOutputBaseline" in spec
+  ) {
     const {
       model: _m,
       lens: _l,
       requiredOutputBase: _base,
+      requiredOutputBaseline: _baseline,
       ...rest
     } = spec as DispatchSpec & {
       model?: unknown;
       lens?: unknown;
       requiredOutputBase?: unknown;
+      requiredOutputBaseline?: unknown;
     };
     return rest as DispatchSpec;
   }

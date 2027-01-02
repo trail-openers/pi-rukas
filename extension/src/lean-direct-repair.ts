@@ -20,6 +20,7 @@ import { directVerifyDeps, directVerifyOutcome } from "./lean-direct-verify.ts";
 import type { DirectVerify } from "./lean-direct-verify.ts";
 import { porcelain } from "./lean/build-git.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
+import { restoreWork, saveWork } from "./lean/keep-work.ts";
 import type { PiSpec } from "./lean/spec.ts";
 import { resetWorktreeToBase } from "./lean/specify-reset.ts";
 import { specifyBranch, specifyWorktreePath } from "./lean/specify-tree.ts";
@@ -246,6 +247,9 @@ export async function runDirectRepair(
   });
   if (killed()) return fellKilled();
   await assertDeliveredHead(deps, visit, branch, wt);
+  // A previous refused repair saved its edits on the private ref at the
+  // delivered head. Put those bytes back before the next repair child starts.
+  await restoreWork(execWithSignal(deps.exec, ctx.signal), wt, ctx.issue, visit.head, branch, true);
   if (killed()) return fellKilled();
   const cfg = await deps.configure();
   if (killed()) return fellKilled();
@@ -273,21 +277,28 @@ export async function runDirectRepair(
     const budget = deps.arm(cfg.buildRow);
     if (killed()) return;
     const signal = combinedSignal(ctx.signal, budget.opts.signal);
+    const spec = directDispatchSpec("developer", text, wt, requiredOutputs);
     const result = await finalizeRequiredOutputs(
       requiredOutputs,
-      await deps.dispatch(directDispatchSpec("developer", text, wt, requiredOutputs), {
+      await deps.dispatch(spec, {
         writeFence: directWriteFence(wt, ctx.repoRoot, ctx.issue),
         ...budget.opts,
         ...(signal === undefined ? {} : { signal }),
         extraArgs: ["--no-skills"],
       }),
-      { cwd: wt },
+      {
+        cwd: wt,
+        base: spec.requiredOutputBase,
+        baseline: spec.requiredOutputBaseline,
+      },
     );
     budget.fired(result);
     dispatches = [...dispatches, dispatchUsageRow(result)];
   };
   const refuseRepair = async (): Promise<Outcome> => {
-    await resetWorktreeToBase(execWithSignal(deps.exec, ctx.signal), wt, visit.head, branch);
+    const exec = execWithSignal(deps.exec, ctx.signal);
+    await saveWork(exec, wt, ctx.issue, visit.head);
+    await resetWorktreeToBase(exec, wt, visit.head, branch);
     return {
       kind: "fell-through",
       reason: requiredOutputFailure(dispatches) ?? "required outputs missing",

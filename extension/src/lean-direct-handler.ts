@@ -292,6 +292,7 @@ export function directDeps(headless: boolean, repoRoot: string, ctx: HandlerCtx)
       return finalizeRequiredOutputs(prepared.requiredOutputs, result, {
         cwd: prepared.cwd,
         base: prepared.requiredOutputBase,
+        baseline: prepared.requiredOutputBaseline,
         reask: requiredOutputReask(prepared, {
           writeFence: o.writeFence,
           childBoundMs: o.childBoundMs,

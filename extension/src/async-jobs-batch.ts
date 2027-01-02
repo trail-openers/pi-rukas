@@ -46,6 +46,7 @@ interface StartBatchInput {
     cwd?: string;
     requiredOutputs?: readonly RequiredOutputItem[];
     requiredOutputBase?: string | null;
+    requiredOutputBaseline?: import("./required-output-types.ts").RequiredOutputBaseline | null;
     reask?: RequiredOutputReask;
     work: (signal: AbortSignal, hooks: WorkHooks) => Promise<DispatchResult>;
   }>;
@@ -355,6 +356,7 @@ export function startBatch(
             const result = await finalizeRequiredOutputs(m.requiredOutputs, rawResult, {
               cwd: m.cwd,
               base: m.requiredOutputBase,
+              baseline: m.requiredOutputBaseline,
               reask: m.reask,
             });
             // #916 — the settle outcome for the live view (member finished).
