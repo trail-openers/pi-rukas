@@ -213,6 +213,25 @@ try {
 				stdout: "",
 			},
 		});
+		const answerRead = (
+			git: {
+				code: number | null;
+				killed: boolean;
+				signal: string | null;
+				stderr: string;
+				stdout: string;
+			},
+			options: { retriedAfterTimeout?: boolean; problem?: string } = {},
+		): Parameters<typeof pushSourceRefusal>[1] => ({
+			ok: false,
+			kind: "odd-output",
+			problem: options.problem ?? "rev-parse failed",
+			...(options.retriedAfterTimeout === true ? { retriedAfterTimeout: true } : {}),
+			git: {
+				flags: ["--verify", "--quiet"],
+				...git,
+			},
+		});
 		const unsafe = pushSourceRefusal(
 			facts,
 			readWith(`fatal: ${home} ${credential}`),
@@ -251,6 +270,120 @@ try {
 			!spaced.includes("fatal: first-push-only echoed") &&
 				spaced.includes("fatal: [REDACTED]"),
 			"whitespace-collapsed git output cannot bypass source redaction",
+		);
+
+		const credentialBody = "abcdefghijklmnop";
+		const credentialSubstring = pushSourceRefusal(
+			{ ...facts, source: "sk", peel: "commit" },
+			readWith(`fatal: sk-${credentialBody}`),
+		);
+		assert(
+			!credentialSubstring.includes(credentialBody) &&
+				credentialSubstring.includes("[REDACTED]"),
+			"a source inside a credential cannot destroy the credential prefix before judging",
+		);
+		const privatePath = ["/home/", "ali-ce", "/private-project"].join("");
+		const pathSubstring = pushSourceRefusal(
+			{ ...facts, source: "ali", peel: "commit" },
+			readWith(`fatal: ${privatePath}`),
+		);
+		assert(
+			!pathSubstring.includes("private-project") && !pathSubstring.includes("/home/"),
+			"a source inside a home path cannot expose the path suffix",
+		);
+		const contextualPath = "/srv/private-project";
+		const contextualDeny = {
+			state: "ok" as const,
+			entries: [
+				{
+					line: 1,
+					kind: "regex" as const,
+					test: (text: string) =>
+						text.includes("ordinary-source") && text.includes(contextualPath),
+				},
+			],
+		};
+		const contextual = pushSourceRefusal(
+			{ ...facts, denylist: contextualDeny },
+			readWith(`fatal: ordinary-source ${contextualPath}`),
+		);
+		assert(
+			!contextual.includes(contextualPath) && contextual.includes("withheld"),
+			"source redaction cannot erase the context a denylist entry needs",
+		);
+		const spacedNoAnswer = pushSourceRefusal(
+			{ ...facts, source: spacedSource, peel: "commit" },
+			answerRead(
+				{
+					code: null,
+					killed: false,
+					signal: null,
+					stderr: `fatal: ${spacedSource} is unknown`,
+					stdout: "",
+				},
+				{ problem: `git rev-parse failed: fatal: ${spacedSource} is unknown` },
+			),
+		);
+		assert(
+			!spacedNoAnswer.includes("fatal: first-push-only echoed") &&
+				spacedNoAnswer.includes("fatal: [REDACTED]"),
+			"the no-answer sentence redacts a whitespace-variant source echo",
+		);
+
+		const retried128 = pushSourceRefusal(
+			facts,
+			answerRead(
+				{
+					code: 128,
+					killed: false,
+					signal: null,
+					stderr: "fatal: second answer",
+					stdout: "",
+				},
+				{ retriedAfterTimeout: true },
+			),
+		);
+		assert(
+			retried128.includes("timed out") &&
+				retried128.includes("git exited 128") &&
+				retried128.includes("fatal: second answer"),
+			"a retried non-zero answer keeps the timeout and names its exit and stderr",
+		);
+		const retriedZero = pushSourceRefusal(
+			facts,
+			answerRead(
+				{
+					code: 0,
+					killed: false,
+					signal: null,
+					stderr: "",
+					stdout: "not-an-object-id",
+				},
+				{ retriedAfterTimeout: true },
+			),
+		);
+		assert(
+			retriedZero.includes("timed out") &&
+				retriedZero.includes("git exited 0") &&
+				retriedZero.includes("not-an-object-id") &&
+				retriedZero.includes("there was no non-zero exit"),
+			"a retried exit-0 answer keeps the timeout and names its output and lack of a non-zero exit",
+		);
+		const killed128 = pushSourceRefusal(
+			facts,
+			answerRead({
+				code: 128,
+				killed: true,
+				signal: "SIGKILL",
+				stderr: "fatal: broken",
+				stdout: "",
+			}),
+		);
+		assert(
+			killed128.includes("git could not be asked") &&
+				killed128.includes("git exited 128") &&
+				killed128.includes("fatal: broken"),
+			"a killed read with a numeric exit still names that exit and stderr",
 		);
 
 		const odd = pushSourceRefusal(

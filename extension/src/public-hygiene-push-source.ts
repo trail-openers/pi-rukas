@@ -241,7 +241,9 @@ function verdictOf(read: SourceRead, deny: DenylistRead, source: string): Verdic
   // agent to a read that may in fact have been an absent ref.
   const expectedExit = code === 1;
   const noAnswer = killed || code === null;
-  const outputText = exited || noAnswer ? stderr : stdout;
+  // Exit 0 always answers on STDOUT, even when a kill shape is also present;
+  // otherwise the accept-predicate evidence would be replaced by empty stderr.
+  const outputText = code === 0 ? stdout : exited || noAnswer ? stderr : stdout;
   return {
     exited,
     code: code === null ? "none" : String(code),
@@ -283,15 +285,27 @@ function readNamed(facts: SourceReadFacts, source: string): string {
   return `git ${facts.subcommand}${flags === "" ? "" : ` ${flags}`} ${revision}`;
 }
 
-/** Remove the agent's source from git's prose before applying the normal judges. */
+/** Remove the agent's source from an already-judged fragment. */
 function redactSource(fragment: string, source: string): string {
   const collapsed = source.trim().replace(/\s+/g, " ");
   return collapsed === "" ? fragment : fragment.split(collapsed).join("[REDACTED]");
 }
 
-/** Judge git's output after removing the branch name it may have echoed. */
+/** Judge git's raw output first, then remove any branch name it echoed. */
 function judgeReadText(fragment: string, deny: DenylistRead, source: string): string {
-  return judge(redactSource(fragment, source), deny);
+  const judged = judge(fragment, deny);
+  return judged === WITHHELD_NAME ? judged : redactSource(judged, source);
+}
+
+/** The final answer's exit and output, retained alongside a timeout or kill clause. */
+function answerDetail(v: Verdict): string {
+  if (v.code === "0") {
+    const printed = v.quoted ? v.output : "nothing at all";
+    return `; git exited 0 and printed ${printed}, which is not an object id; there was no non-zero exit`;
+  }
+  if (!v.exited) return "";
+  const said = v.quoted ? `with ${v.output}` : "with no message";
+  return `; git exited ${v.code} ${said}`;
 }
 
 /** The clause that says why the source is not a commit, in git's terms or its absence. */
@@ -301,7 +315,11 @@ function whyClause(facts: SourceReadFacts, read: SourceRead, v: Verdict): string
     // retry module's, because that module owns what a timed-out read may repeat:
     // the cause, and nothing the read printed that a judge or the redactor would
     // have to withhold.
-    return redactSource(describeTimeout(read.problem, read.git, denyOf(facts)), facts.source);
+    const timeout = redactSource(
+      describeTimeout(read.problem, read.git, denyOf(facts)),
+      facts.source,
+    );
+    return `${timeout}${answerDetail(v)}`;
   }
   if (v.noAnswer) {
     // git was never asked, or what ran was terminated before it could answer — the
@@ -324,7 +342,7 @@ function whyClause(facts: SourceReadFacts, read: SourceRead, v: Verdict): string
       read.kind === "refused"
         ? judge(read.problem, denyOf(facts))
         : judgeReadText(read.problem, denyOf(facts), facts.source);
-    return `git could not be asked at all (${problem})`;
+    return `git could not be asked at all (${problem})${answerDetail(v)}`;
   }
   if (v.absent) {
     const said = v.quoted ? `saying ${v.output}` : "and said nothing";
@@ -377,7 +395,7 @@ function present(facts: SourceReadFacts, read: SourceRead): SourcePresentation {
   const cwd = judge(facts.cwd, deny);
   const verdict = verdictOf(read, deny, facts.source);
   const readNamedForFacts = readNamed(facts, source);
-  const stream = verdict.exited || verdict.noAnswer ? "stderr" : "stdout";
+  const stream = verdict.code === "0" ? "stdout" : "stderr";
   const output = verdict.quoted ? ` ${stream}=${verdict.output}` : "";
   const noExit = verdict.code === "0" ? " noNonZeroExit=true" : "";
   const diagnostic = `subcommand=${facts.subcommand} source=${source} cwd=${cwd} exit=${verdict.code}${output}${noExit}`;
