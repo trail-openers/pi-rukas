@@ -134,12 +134,13 @@ export function unmatchedStatements(
   lines: readonly string[],
   findings: readonly { severity: string; claim: string }[],
 ): string[] {
+  // Index the exact restatement rule once; a stopped reviewer can leave a long reply.
+  const restated = new Set(findings.map((f) => JSON.stringify([f.severity, plain(f.claim)])));
   return lines.filter((line) => {
     if (!statesFinding(line)) return false;
     const m = RESTATED.exec(plain(line));
-    return !findings.some(
-      (f) => m?.[1]?.toUpperCase() === f.severity && plain(m?.[2] ?? "") === plain(f.claim),
-    );
+    const key = m === null ? "" : JSON.stringify([m[1]?.toUpperCase() ?? "", plain(m[2] ?? "")]);
+    return !restated.has(key);
   });
 }
 
@@ -194,6 +195,73 @@ function isHeading(line: string): boolean {
   if (/^Findings:?$/.test(text)) return true;
   const closed = text.endsWith(":") || text !== line;
   return closed && /^Findings(?:\s*\((?:(?!\)\s*:).)*\)|,[^:]+):?$/.test(text);
+}
+
+/**
+ * A line that is SHAPED like a finding, however it is dressed: one that opens (after a bullet, a list
+ * number or markdown emphasis) with "finding"/"findings", optionally after "critical" — `FINDING 1:`,
+ * `Finding #1:`, `FINDINGS:`, `FINDING -`, `CRITICAL FINDING |` — or a markdown table row that names
+ * one. Such a line must then match the grammar exactly. Prose that mentions a finding mid-sentence
+ * is not shaped like one and stays readable. No two neighbouring repeats can match the same text,
+ * so a long line is read in linear time.
+ */
+export function proofLineShaped(line: string): boolean {
+  return LOOKS_LIKE_FINDING.test(line) || FINDING_TABLE_ROW.test(line);
+}
+
+/** The largest reviewer-controlled reply fragment the bound-end reader may parse. */
+export const PROOF_SALVAGE_MAX = 32 * 1024;
+
+/** Iterate lines without allocating an array for the whole reply. */
+function* replyLines(text: string): Generator<string> {
+  let start = 0;
+  for (let i = 0; i <= text.length; i++) {
+    if (i !== text.length && text[i] !== "\n") continue;
+    yield text.slice(start, i);
+    start = i + 1;
+  }
+}
+
+/**
+ * Keep a bounded head-and-tail window. The head preserves an early finding; the tail preserves
+ * the reviewer's latest statement. Both halves end on line boundaries so a clipped line cannot
+ * become a fabricated finding. The window, rather than the whole reply, is the parser's input.
+ */
+function salvageWindow(text: string): string {
+  if (text.length <= PROOF_SALVAGE_MAX) return text;
+  const half = Math.floor((PROOF_SALVAGE_MAX - 1) / 2);
+  const head = text.slice(0, half).split("\n");
+  const tail = text.slice(-half).split("\n");
+  const completeHead = head.length > 1 ? head.slice(0, -1).join("\n") : "";
+  const completeTail = tail.length > 1 ? tail.slice(1).join("\n") : "";
+  return [completeHead, completeTail].filter((part) => part !== "").join("\n");
+}
+
+/** Keep finding evidence and its headings/denials, not unrelated reviewer prose. */
+function collectSalvage(text: string): { lines: string[]; last: string; evidence: boolean } {
+  const lines: string[] = [];
+  let last = "";
+  let evidence = false;
+  for (const line of replyLines(salvageWindow(text))) {
+    const trimmed = line.trim();
+    if (trimmed !== "") last = trimmed;
+    const shaped = proofLineShaped(trimmed);
+    const stated = statesFinding(trimmed);
+    evidence ||= shaped || stated;
+    if (shaped || stated || isHeading(trimmed) || deniedLine(trimmed)) lines.push(line);
+  }
+  return { lines, last, evidence };
+}
+
+/** The finding-bearing lines of a reply, without retaining the rest of the reviewer's prose. */
+export function proofSalvageLines(text: string): string[] {
+  return collectSalvage(text).lines;
+}
+
+/** A reply for the bound-end reader, with one bounded fallback when nothing was filed. */
+export function proofSalvageText(text: string): string {
+  const { lines, last, evidence } = collectSalvage(text);
+  return evidence ? lines.join("\n") : (last || text.slice(-1000)).slice(0, 1000);
 }
 
 /**

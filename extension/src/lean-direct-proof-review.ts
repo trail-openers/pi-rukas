@@ -215,6 +215,7 @@ export async function directProofReview(
               // One source for the number the brief states: the arms' turns ceiling, also the
               // budget-progress steer's denominator, so brief and steer cannot disagree (#3011).
               ...(arms.budgetTurns === undefined ? {} : { turnBudget: arms.budgetTurns }),
+              ...(arms.budgetTokens === undefined ? {} : { tokenBudget: arms.budgetTokens }),
             }),
           },
           {
@@ -292,6 +293,7 @@ export async function directProofReview(
         head,
         base,
         result,
+        preserveRows: firedReason !== undefined || result.boundedPartial?.bound === "token-budget",
       });
       if (afterChild !== undefined) return incomplete(afterChild);
       fillStoppedState(state, facts, kept);
@@ -334,7 +336,7 @@ export async function directProofReview(
           // `boundEndDisclosure` LAST: its KEPT clause is the reason's last clause, so a row's own
           // `; ` or ` / ` cannot pull a later clause into the handback's reading of it (the arm's
           // own test in `test-lean-proof-bound-end-salvage.ts`).
-          reason: `direct proof review at ${head.slice(0, 12)}, disclose-only${ended()}: ${boundEnd}; ${numbers()}${tail()}${unverifiedChecksClause(kept.laidPaths)}${boundEndDisclosure(kept.judged, bound)}`,
+          reason: `direct proof review at ${head.slice(0, 12)}, disclose-only${ended()}: ${boundEnd}; ${numbers()}${tail()}${unverifiedChecksClause(kept.laidPaths)}${boundEndDisclosure(kept.judged, bound, kept.total)}`,
           ...counts(),
           ...cost(),
           // The rows the handback lists, built once from the same findings the KEPT clause was
@@ -342,7 +344,7 @@ export async function directProofReview(
           directSalvage: kept.rows,
         };
       return incomplete(
-        `${boundEndWithoutQuote(boundEnd ?? "")}${unverifiedChecksClause(kept.laidPaths)}${boundEndDisclosure(kept.judged, bound)}`,
+        `${boundEndWithoutQuote(boundEnd ?? "")}${unverifiedChecksClause(kept.laidPaths)}${boundEndDisclosure(kept.judged, bound, kept.total)}`,
       );
     }
     if (failed !== undefined) return incomplete(failed);

@@ -41,7 +41,7 @@ export interface RunningState {
   usage: DispatchUsage;
   /**
    * #543 F6 — cumulative tokens consumed (input + output + cacheRead +
-   * cacheWrite), accumulated on every assistant `message_end`. This is the
+   * cacheWrite), accumulated on every usage event. This is the
    * BUDGET quantity: per-turn input already includes the full context, so the
    * running sum is a cumulative-context budget by construction. `usage.cost`
    * is the displayed metric, NOT this — the budget bounds context-driven spend,

@@ -16,6 +16,7 @@ import {
   CHECK_TEXT_MAX,
   RUN_TAIL_MAX,
   clipUtf8,
+  proofBlockingRows,
   proofRecordFile,
 } from "../src/lean-direct-proof-record.ts";
 
@@ -222,6 +223,24 @@ assert(
       !head.text.includes("�") &&
       clipUtf8("short", 10, "tail").truncated === false,
     "(P6) a clip never splits a character",
+  );
+}
+
+// Reviewer-controlled fields are sanitized in the repair record as well as the JSONL evidence row.
+{
+  const credential = "sk-ant-api03-aB3dE5fG7hJ9kL1mN2pQ4rS6tU8vW0xY2zA4bC6d";
+  const finding = {
+    severity: "HIGH" as const,
+    check: "proof-checks/b.sh",
+    command: `sh proof-checks/b.sh # ${credential}`,
+    claim: `exposed ${credential}`,
+    checkText: `# ${credential}\n${REGRESSION_CHECK}`,
+  };
+  const rows = proofBlockingRows([finding], new Map());
+  const rendered = JSON.stringify(rows);
+  assert(
+    !rendered.includes(credential) && rendered.includes("[REDACTED]"),
+    `(P7) repair rows redact every reviewer-controlled field (${rendered.slice(0, 500)})`,
   );
 }
 

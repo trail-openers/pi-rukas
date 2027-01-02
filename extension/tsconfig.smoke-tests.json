@@ -447,6 +447,7 @@
     "smoke-tests/test-plan-fixture-repo-is-checkout.ts",
     "smoke-tests/test-lean-direct-proof-denial.ts",
     "smoke-tests/test-lean-direct-proof-review.ts",
+    "smoke-tests/test-lean-proof-review-steer.ts",
     "smoke-tests/test-lean-roster-base-narrowed.ts",
     "smoke-tests/test-lean-roster-cap-mutants.ts",
     "smoke-tests/test-lean-direct-attempts-git.ts",

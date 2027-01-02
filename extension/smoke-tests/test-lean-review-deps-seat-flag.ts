@@ -56,11 +56,11 @@ const spec = { role: "developer", prompt: "review the range", cwd: process.cwd()
   calls = 0;
   handed = undefined;
   const deps = reviewDeps(false);
-  const r = await deps.dispatch(spec, { reviewerSeat: true });
+  const r = await deps.dispatch(spec, { reviewerSeat: true, budgetTokens: 60_000_000 });
   assert(calls === 1 && r.ok, `(R1) the production dispatch reaches the spawner (${String(calls)})`);
   assert(
-    handed?.reviewerSeat === true,
-    `(R1) the SpawnOptions handed to spawnSpecialist carry the seat flag (${String(handed?.reviewerSeat)})`,
+    handed?.reviewerSeat === true && handed?.budgetTokens === 60_000_000,
+    `(R1) the SpawnOptions handed to spawnSpecialist carry the seat flag and token ceiling (${String(handed?.reviewerSeat)}/${String(handed?.budgetTokens)})`,
   );
 }
 

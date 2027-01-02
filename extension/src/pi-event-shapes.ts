@@ -180,8 +180,9 @@ export interface SpawnOptions extends WriteFenceOpt {
    */
   tag?: string;
   /**
-   * Live-progress callback. Fires every time the child emits a `message_end`
-   * event with `role: "assistant"` — i.e. once per turn completion. The
+   * Live-progress callback. Fires when an assistant `message_end` completes a
+   * turn, and when a tool-result `message_end` advances the cumulative token
+   * tally so the budget hook cannot miss spend between assistant turns. The
    * snapshot is a defensive copy; safe to mutate downstream.
    */
   onProgress?: (snapshot: RunningState) => void;

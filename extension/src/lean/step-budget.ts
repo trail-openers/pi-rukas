@@ -11,6 +11,7 @@
  */
 import type { ChildProcess } from "node:child_process";
 import type { Writable } from "node:stream";
+import { budgetPacePoint } from "../budget-progress.ts";
 import { type StepBound, deadlineTrace } from "../lean-step-bound.ts";
 import type { RunningState } from "../progress.ts";
 import type { BudgetLimit, StallArms, StallFired, StallOpts } from "../request-stall-policy.ts";
@@ -25,6 +26,8 @@ export interface BudgetFired {
   limit: BudgetLimit;
   value: number;
   used: number;
+  /** The highest steer pace point reached before the stop. */
+  pace?: "50%" | "80%";
 }
 
 /**
@@ -237,15 +240,22 @@ export function armBudget(
     hookFailureTraced = true;
     traceOnce(`lean budget: progress hook failed: ${(err as Error).message}`);
   };
-  // `spawn.ts` calls this from its stdout handler on the same tick it parses a child line. The stall
+  // `spawn.ts` calls this from its stdout handler on the same tick it parses a child line or usage event. The stall
   // is NOT decided here: only the poll asks it, since a hung request emits no line and a turn tick
   // has not yet seen the line it carries (the first message back can open a tool call).
   const onProgress = (s: RunningState): void => {
     try {
       if (hit !== undefined) return;
       if (turns > 0 && s.turns > turns) fire({ limit: "turns", value: turns, used: s.turns });
-      else if (tokens > 0 && s.totalTokens > tokens)
-        fire({ limit: "tokens", value: tokens, used: s.totalTokens });
+      else if (tokens > 0 && s.totalTokens > tokens) {
+        const pace = budgetPacePoint(s.totalTokens, tokens);
+        fire({
+          limit: "tokens",
+          value: tokens,
+          used: s.totalTokens,
+          ...(pace === undefined ? {} : { pace }),
+        });
+      }
     } catch (err) {
       traceHookFailureOnce(err);
     }
@@ -303,7 +313,8 @@ const ZERO_DISPATCH_USAGE: DispatchUsage = {
 
 export const FIXER_ROLE = "developer";
 
-/** The one budget sentence, rendered from the typed trio. Every surface prints it from here. */
+/** The one budget sentence, rendered from the typed fields. Every surface prints it from here. */
 export function budgetSentence(state: LeanState, fired: BudgetFired): string {
-  return `${state} stopped: ${fired.limit} budget ${String(fired.value)} exceeded (used ${String(fired.used)})`;
+  const pace = fired.pace === undefined ? "" : ` pace=${fired.pace}`;
+  return `${state} stopped: ${fired.limit} budget ${String(fired.value)} exceeded (used ${String(fired.used)})${pace}`;
 }

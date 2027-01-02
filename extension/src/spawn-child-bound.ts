@@ -146,9 +146,10 @@ export function childBoundSchedule(
   return { wrapAtMs, stopInMs: clamp.timeoutMs - wrapAtMs };
 }
 
-function wrapUpText(stopInMs: number): string {
+function wrapUpText(stopInMs: number, commits: boolean): string {
   const min = Math.max(1, Math.round(stopInMs / MINUTE_MS));
-  return `You have reached your time bound. Wrap up now: stop starting new work, commit what works, and send your final report. You will be stopped in ${min} minute(s).`;
+  const action = commits ? "commit what works, and " : "";
+  return `You have reached your time bound. Wrap up now: stop starting new work, ${action}send your final report. You will be stopped in ${min} minute(s).`;
 }
 
 /**
@@ -312,7 +313,7 @@ export function armChildBound(o: {
     // #1827 — a killing bound already armed: this child is being ended, not
     // asked to hurry.
     if (o.boundArmed?.()) return;
-    const message = wrapUpText(stopInMs);
+    const message = wrapUpText(stopInMs, o.commits);
     try {
       if (o.onSteer) o.onSteer(message, "driver-child-bound");
       else o.stdin.write(`${JSON.stringify({ type: "steer", message })}\n`);

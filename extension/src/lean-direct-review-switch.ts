@@ -94,6 +94,24 @@ export function directUnverifiedReason(steps: readonly Step[], onOrigin?: string
  *  `; ` — so a reader of it loses rows the review actually kept. */
 const BOUND_CUT =
   /^direct proof review at [0-9a-f]{12}, disclose-only: the reviewer was ended by its (\S+) bound /;
+const BUDGET_STOP =
+  /^review incomplete: (?:review (?:STEP )?stopped:|the proof reviewer failed \(token-budget\)|the reviewer was ended by its token-budget bound)/;
+
+/** Bound the error handback's reviewer-controlled list without hiding that rows were omitted. */
+const ERROR_SALVAGE_CHARS = 1200;
+function errorSalvageList(rows: readonly string[], total: number): string {
+  const shown: string[] = [];
+  let chars = 0;
+  for (const row of rows) {
+    const rendered = neutraliseEvidence(proofFindingRowRecord(row));
+    const extra = rendered.length + (shown.length === 0 ? 0 : 2);
+    if (chars + extra > ERROR_SALVAGE_CHARS) break;
+    shown.push(rendered);
+    chars += extra;
+  }
+  const omitted = Math.max(0, Math.max(total, rows.length) - shown.length);
+  return `${shown.join("; ")}${omitted === 0 ? "" : ` / +${String(omitted)} more not listed`}`;
+}
 
 /** The blocking rows a finding-remaining certificate withholds, rendered with the same per-row
  *  neutralisation as the other finding disclosures. */
@@ -133,33 +151,26 @@ export function directReviewCause(
   // #3425: a review that bought no repair because none could finish in time says so, where a person looks.
   const noRepair = review?.outcome?.directNoRepair;
   const noRepairSuffix = noRepair === undefined ? "" : `; ${noRepair}`;
-  const salvageRows = kind === "done" ? (review?.outcome?.directSalvage ?? []) : [];
+  const rows = review?.outcome?.directSalvage ?? [];
   const allRows = directFindingRows(steps);
+  const stopText = review?.outcome?.message ?? reason;
+  const budgetStop = kind === "error" && (BUDGET_STOP.test(reason) || BUDGET_STOP.test(stopText));
   if (
     withheld.length > 0 &&
-    ((leanDirectLandEnabled() && salvageRows.length === 0) ||
+    !budgetStop &&
+    ((leanDirectLandEnabled() && rows.length === 0) ||
       (withheld.includes("finding-remaining") && allRows.length > 0))
   ) {
-    const rows = opts.includeFindingRows === false ? [] : allRows;
+    const findingRows = opts.includeFindingRows === false ? [] : allRows;
     const findingNote =
       allRows.length === 0
         ? ""
-        : `; ${String(allRows.length)} blocking finding${allRows.length === 1 ? "" : "s"}${rows.length === 0 ? "" : `: ${rows.join(" / ")}`}`;
+        : `; ${String(allRows.length)} blocking finding${allRows.length === 1 ? "" : "s"}${findingRows.length === 0 ? "" : `: ${findingRows.join(" / ")}`}`;
     return `review's certificate withholds the direct head (${withheld.join(", ")})${findingNote}${noRepairSuffix}${ticketSuffix}; it stays a draft`;
   }
-  // #2996: a review the bound ended mid-work is `done`, and it names on its own record the findings
-  // the reviewer had reached — `directSalvage`, which nothing but the cut arm writes. The handback
-  // says which bound, how many turns it ran, and lists them; the clipped `said=` clause is the
-  // child's last message, never the vehicle for the findings it filed. A `done` that carries no rows
-  // is not a bound cut, and keeps the ordinary done sentence below.
-  const rows = salvageRows;
-  // The rows are the step's own, clipped per row by the salvage module when it built them; this
-  // reader caps the COUNT and says what fell off, which is the only thing it may decide.
   if (rows.length > 0) {
     const bound = BOUND_CUT.exec(reason)?.[1];
-    // The bound is named by the arm that wrote the rows, so a `done` whose reason does not read as a
-    // bound cut is not one — no sentence about a bound the step never recorded.
-    if (bound !== undefined) {
+    if (kind === "done" && bound !== undefined) {
       const turns = /\bturns=(\d+)/.exec(reason)?.[1] ?? "0";
       const shown = rows.slice(0, BOUND_END_DISCLOSURE_ROWS);
       const dropped = rows.length - shown.length;
@@ -167,7 +178,16 @@ export function directReviewCause(
         dropped > 0 ? `${shown.join("; ")} / +${String(dropped)} more` : shown.join("; ");
       return `review ended at its ${bound} bound after ${turns} turns with ${String(rows.length)} salvaged finding${rows.length === 1 ? "" : "s"}: ${list}${ticketSuffix}; the head stays a draft because ${directUnverifiedReason(steps, onOrigin)}`;
     }
+    if (kind === "error") {
+      const total =
+        typeof review?.outcome?.findings === "number" ? review.outcome.findings : rows.length;
+      const windowNote = reason.includes("salvage input truncated")
+        ? "; salvage input truncated; counts cover the retained window"
+        : "";
+      return `${stopText}${windowNote}; salvaged finding${rows.length === 1 ? "" : "s"}: ${errorSalvageList(rows, total)}${ticketSuffix}`;
+    }
   }
+  if (budgetStop) return review?.outcome?.reason ?? stopText;
   if (kind === "done")
     return `${movedOf(steps, onOrigin) === undefined ? "review approved the direct head; it" : "review ended done; the shipped head"}${ticketSuffix} stays a draft because ${directUnverifiedReason(steps, onOrigin)}`;
   return undefined;

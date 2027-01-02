@@ -28,10 +28,15 @@ import {
   isDirectHead,
   isSeconds,
 } from "./lean-direct-fields.ts";
-import { PROOF_MAX_FINDINGS, proofFindingRowRecord } from "./lean-direct-proof-review-checks.ts";
+import {
+  PROOF_MAX_FINDINGS,
+  PROOF_SALVAGE_ROW_CAP,
+  proofFindingRowRecord,
+} from "./lean-direct-proof-review-checks.ts";
 import type { PrReadBack } from "./lean-pr-read-back.ts";
 import { compactPassedNothing } from "./lean-roster-no-pass.ts";
 import type { LeanState } from "./lean/state.ts";
+import { redactSecrets } from "./secret-patterns.ts";
 
 /** Raised whenever the rule or the shape changes, so an older record is not read as a newer one's. */
 const SCHEMA = 7;
@@ -145,11 +150,10 @@ export interface DirectReviewFields {
   /** The review's blocking findings as structured rows. The hand-back reads these rows rather than
    *  mining the reason's clipped `DISCLOSED:` clause; it neutralises and clips each row when rendering. */
   directFindings?: string[];
-  /** #2996: the bound-cut arm's salvaged findings, one `severity claim` row each, already neutralised
-   *   and clipped per row by `lean-direct-proof-review-bound-end.ts`. The review kept them but never
-   *   judged them, so they are disclosure and nothing else — no cause, no blocking count and no
-   *   witness read them. The handback lists them because it cannot read them back out of the reason:
-   *   the `KEPT:` clause is clipped as a whole and a claim is free to hold `(`/`)` and `; `. */
+  /** A stopped arm's salvaged findings, one row each, already neutralised and clipped per row by
+   *  `lean-direct-proof-review-bound-end.ts`. Grammar-valid rows are `severity claim`; prose-stated
+   *  rows retain their finding-shaped text. They are disclosure only, never proof or a blocking
+   *  count, and the handback reads them because the reason's KEPT clause is clipped. */
   directSalvage?: string[];
   /** What a repair round is asked to fix: proven findings and their checks, or none for a red gate alone. */
   proofBlocking?: ProofBlocking[];
@@ -288,21 +292,24 @@ export function loadedCertificate(value: unknown): DirectCertificate | undefined
 const REVIEW_KINDS: readonly unknown[] = ["done", "error"];
 
 /**
- * #2996 — the bound-cut arm's salvaged findings, rebuilt for the record: only a `review` step that
- * ended `done` may carry them, and each row is bounded to what the salvage module can emit (one
- * neutralised `severity claim` line, so never more than its per-row clip plus a severity). A row
- * that is not a plain string is dropped rather than carried: this text is printed into the handback
- * comment, and the record is untrusted input by the time it is read back.
+ * A stopped review's salvaged findings, rebuilt for the record. Both a bound-cut `done` and an
+ * incomplete `error` may carry them: a budget stop must not erase evidence filed before it. The
+ * producer's existing row caps are enforced again on load, and every row is redacted and width-bounded.
+ * Non-string rows are dropped because this text is printed into the handback comment and the record
+ * is untrusted input by the time it is read back.
  */
 export function directSalvageField(
   oc: Raw,
   state: LeanState | undefined,
 ): { directSalvage?: string[] } {
-  if (state !== "review" || oc.kind !== "done" || !Array.isArray(oc.directSalvage)) return {};
+  if (state !== "review" || !REVIEW_KINDS.includes(oc.kind) || !Array.isArray(oc.directSalvage))
+    return {};
+  const cap = oc.kind === "error" ? PROOF_SALVAGE_ROW_CAP : PROOF_MAX_FINDINGS;
   const rows = oc.directSalvage
     .filter((r): r is string => typeof r === "string")
-    .slice(0, PROOF_MAX_FINDINGS);
-  return rows.length === 0 ? {} : { directSalvage: rows.map((r) => r.slice(0, SALVAGE_ROW_MAX)) };
+    .slice(0, cap)
+    .map((r) => redactSecrets(r).text.slice(0, SALVAGE_ROW_MAX));
+  return rows.length === 0 ? {} : { directSalvage: rows };
 }
 
 /** The longest one row can be — the salvage module's per-row clip with room for a severity word, so

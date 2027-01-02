@@ -54,11 +54,11 @@
  *     stopped the fold before the call was kept — is DROPPED: `toolResults` is a
  *     subset of what `toolUses` lists, so no reader joins a row to a call it cannot
  *     see.
- *   - **not the text.** `DispatchResult.text` stays the FINAL segment's text, so a
- *     reader that judges a verdict out of it (the lens retry loop, the adversarial
- *     gate) never starts reading a line the retry superseded as the child's answer.
- *     The calls cover the whole dispatch; the answer is the last thing the child
- *     said.
+ *   - **the verdict text and salvage text are separate.** `DispatchResult.text`
+ *     stays the FINAL segment's text, so a reader that judges a verdict out of it
+ *     never starts reading a line the retry superseded as the child's answer. A
+ *     reviewer seat additionally retains `salvageText` from every assistant turn
+ *     for bound-end evidence; ordinary children do not pay that memory cost.
  *   - **not the counts.** `turns`, usage and `observedToolCalls` come from what the
  *     pump watched go past, live, and `reconcileObservedCounts` keeps that seam.
  *
@@ -78,6 +78,7 @@ import {
   collapseEvents,
   creditNestedReporterCalls,
 } from "./spawn-collapse-events.ts";
+import { createProofSalvage } from "./spawn-salvage.ts";
 import { traceWarn } from "./trace.ts";
 import type { DispatchResult } from "./types.ts";
 
@@ -136,12 +137,6 @@ function resultRowBytes(text: string, details: unknown): number {
 
 /**
  * The nested (`codemode`) reporter calls of one segment, in the shape
- * `collapseEvents` gives them. The accumulator keeps no raw segments, so this is the
- * one place it re-reads an event — and it is bounded to the final segment, the same
- * one the collapse of the result already reads.
- */
-/**
- * The nested (`codemode`) reporter calls of one segment, in the shape
  * `collapseEvents` gives them, in message order. The accumulator keeps no raw
  * segments, so this is the one place it re-reads an event — and it reads only the
  * final segment, the same one the collapse of the result already reads.
@@ -172,7 +167,7 @@ export interface DispatchCallSet {
 /** The per-spawn accumulator of `collapseEvents`' inputs — the one shape
  * `spawn.ts` holds for the collapse, so its pump hands it every `agent_end`. */
 export interface DispatchSegments {
-  /** Fold one parsed `agent_end` into the dispatch. Idempotent per event: pi re-emits
+  /** Fold one parsed assistant `message_end` or `agent_end` into the dispatch. Idempotent per event: pi re-emits
    * an assistant turn on a retry, and the fold recognises it as the same call. Never
    * throws — a malformed line is an event with nothing in it, not a failed dispatch,
    * and the pump that calls it traces and continues. Returns nothing: the pump keeps
@@ -185,6 +180,10 @@ export interface DispatchSegments {
   calls: () => DispatchCallSet;
   /** How many `agent_end` events were folded in; 0 means no replay at all. */
   observed: () => number;
+  /** Finding-bearing assistant text retained for reviewer-seat bound-end salvage. */
+  salvageText?: () => string;
+  /** Whether the retention cap dropped finding-bearing lines. */
+  salvageTruncated?: () => boolean;
 }
 
 /**
@@ -213,6 +212,9 @@ export function collapseDispatch(
     exitCode,
     stderr,
   );
+  const salvageText = segments.salvageText?.() ?? "";
+  if (salvageText !== "") result.salvageText = salvageText;
+  if (segments.salvageTruncated?.() === true) result.salvageTruncated = true;
   if (segments.observed() === 0) return result;
   const { toolUses, toolResults, truncated } = segments.calls();
   result.toolUses = toolUses;
@@ -237,7 +239,8 @@ export function collapseDispatch(
  * dispatch at every retry boundary, which is quadratic in the child's stream and
  * retains the child's entire argument text for a result whose job is to list calls.
  */
-export function createDispatchSegments(): DispatchSegments {
+export function createDispatchSegments(retainAssistantText = false): DispatchSegments {
+  const salvage = retainAssistantText ? createProofSalvage() : undefined;
   /** The listed calls, in first-seen order. A call pi re-emits is not listed twice. */
   const kept: PiContentBlock[] = [];
   /** `callIdentity` → the index in `kept` of the call carrying that identity. */
@@ -310,6 +313,13 @@ export function createDispatchSegments(): DispatchSegments {
 
   return {
     observe(event: PiJsonEvent): void {
+      if (!event || typeof event !== "object") return;
+      if (event.type === "message_end") {
+        salvage?.observe(event);
+        return;
+      }
+      if (event.type !== "agent_end") return;
+      salvage?.observe(event);
       count += 1;
       // A malformed `agent_end` — a Pi older or newer than the shape this file knows —
       // is an event with nothing in it. Nothing here may throw: the fold is an
@@ -360,6 +370,9 @@ export function createDispatchSegments(): DispatchSegments {
     /** How many `agent_end` events were folded in. A dispatch with none has no
      * replay to correct, and the collapse keeps its fallback answer. */
     observed: () => count,
+    ...(salvage === undefined
+      ? {}
+      : { salvageText: () => salvage.text(), salvageTruncated: () => salvage.truncated() }),
     calls: (): DispatchCallSet => {
       // The nested (`codemode`) reporter rows: Pi records them on the parent's
       // `toolResult` message and not as an assistant block, so the fold above cannot

@@ -154,9 +154,9 @@ export function proofBlockingRows(
     return {
       severity: f.severity as ProofBlocking["severity"],
       claim: redactSecrets(f.claim).text,
-      check: f.check,
-      command: f.command,
-      checkText: text.slice(0, PROOF_CHECK_TEXT_MAX),
+      check: redactSecrets(f.check).text,
+      command: redactSecrets(f.command).text,
+      checkText: redactSecrets(text).text.slice(0, PROOF_CHECK_TEXT_MAX),
       ...(regression === undefined ? {} : { regression }),
     };
   });
@@ -195,30 +195,34 @@ function findingLine(i: ProofRecordInput, f: ProofFinding): string {
   const verdict = i.judged.find((j) => j.finding === f)?.verdict;
   const bytes = i.checks.get(f.check);
   const text = bytes === undefined ? undefined : clipUtf8(bytes, CHECK_TEXT_MAX, "head");
-  return JSON.stringify({
-    kind: "finding",
-    issue: i.issue,
-    head: i.head,
-    base: i.base,
-    severity: f.severity,
-    check: f.check,
-    command: stated(f),
-    commandUsed: f.command,
-    runnerFallback: f.reviewerCommand !== undefined,
-    claim: f.claim,
-    unverifiedCheck: unverifiedCheck(i, f),
-    reask: i.firstReply !== undefined && !i.firstReply.some((g) => same(f, g)),
-    reviewReasked: i.firstReply !== undefined,
-    pathRule: i.paths?.get(f)?.rule ?? null,
-    repathed: i.paths?.get(f)?.repathed ?? false,
-    verdict: verdict === undefined ? (i.unjudged ?? NOT_REACHED).verdict : verdictWord(verdict),
-    why: verdict?.why ?? (i.unjudged ?? NOT_REACHED).why,
-    listed: verdict?.listed ?? false,
-    headRuns: i.evidence.head.get(f) ?? [],
-    baseRun: i.evidence.base.get(f)?.[0] ?? null,
-    checkText: text?.text ?? null,
-    checkTextTruncated: text?.truncated ?? false,
-  });
+  // The finding, command, check text and run tails are all reviewer- or tool-controlled. Redact the
+  // completed JSON row so no field can bypass the display-row redaction on the durable record.
+  return redactSecrets(
+    JSON.stringify({
+      kind: "finding",
+      issue: i.issue,
+      head: i.head,
+      base: i.base,
+      severity: f.severity,
+      check: f.check,
+      command: stated(f),
+      commandUsed: f.command,
+      runnerFallback: f.reviewerCommand !== undefined,
+      claim: f.claim,
+      unverifiedCheck: unverifiedCheck(i, f),
+      reask: i.firstReply !== undefined && !i.firstReply.some((g) => same(f, g)),
+      reviewReasked: i.firstReply !== undefined,
+      pathRule: i.paths?.get(f)?.rule ?? null,
+      repathed: i.paths?.get(f)?.repathed ?? false,
+      verdict: verdict === undefined ? (i.unjudged ?? NOT_REACHED).verdict : verdictWord(verdict),
+      why: verdict?.why ?? (i.unjudged ?? NOT_REACHED).why,
+      listed: verdict?.listed ?? false,
+      headRuns: i.evidence.head.get(f) ?? [],
+      baseRun: i.evidence.base.get(f)?.[0] ?? null,
+      checkText: text?.text ?? null,
+      checkTextTruncated: text?.truncated ?? false,
+    }),
+  ).text;
 }
 
 /**

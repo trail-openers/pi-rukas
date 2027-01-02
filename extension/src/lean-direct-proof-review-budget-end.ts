@@ -94,6 +94,7 @@ export function fillStoppedState(
   // row, so a bench reading the jsonl cannot take a salvaged check for one the head holds.
   state.unverifiedChecks = kept.laidPaths;
   state.claims = kept.claimRows;
+  state.salvageRows = kept.preserveSalvage === true ? kept.rows : [];
   facts.judged = kept.judged;
 }
 
@@ -107,7 +108,7 @@ export function budgetStoppedOutcome(
   ctx: BudgetStopCtx,
   arms: { state: ProofReviewState; incomplete: (why: string) => Outcome },
   facts: ProofFacts,
-  kept: { judged: Judged[]; laidPaths: readonly string[] },
+  kept: BoundEndKept,
 ): Outcome {
   const lever = endedByLever(ctx.result, ctx.fired);
   const judged = rewordNotRun(kept.judged, lever);
@@ -117,7 +118,8 @@ export function budgetStoppedOutcome(
     why: `ended at the ${lever} before its check ran`,
   };
   facts.judged = judged;
+  arms.state.salvageRows = kept.rows;
   return arms.incomplete(
-    `${ctx.firedReason}${unverifiedChecksClause(kept.laidPaths)}${boundEndDisclosure(judged, lever)}`,
+    `${ctx.firedReason}${unverifiedChecksClause(kept.laidPaths)}${boundEndDisclosure(judged, lever, kept.total)}`,
   );
 }

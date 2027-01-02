@@ -249,28 +249,26 @@ export function createStdoutLineHandler(opts: {
     // builds the observer, but nothing routes the event stream to it
     // (the "second detector that silently does not fire" class — exactly
     // what the ticket's gap gate condemned).
-    if (
-      ingestEvent(
-        runningState,
-        parsed as Parameters<typeof ingestEvent>[1],
-        start,
-        caps.loopObserver,
-        caps.toolResultObserver,
-      )
-    ) {
-      // #543 F6 — check the token budget on every assistant turn end. There is
-      // deliberately NO onMessageEnd() call here: the budget's grace window is
-      // absolute from the trigger, because new turns ARE the violation (each
-      // one costs tokens). Resetting it per turn made the kill unreachable for
-      // exactly the chatty child the cap exists to stop.
+    const tokensBefore = runningState.totalTokens;
+    const assistantTurn = ingestEvent(
+      runningState,
+      parsed as Parameters<typeof ingestEvent>[1],
+      start,
+      caps.loopObserver,
+      caps.toolResultObserver,
+    );
+    // Tool results carry usage too. A toolResult can cross a token ceiling
+    // without another assistant message_end; pace and abort on that spend too.
+    const tokensChanged = runningState.totalTokens !== tokensBefore;
+    if (assistantTurn || tokensChanged) {
+      // The grace window is absolute from the trigger, not reset by new work.
       caps.tokenBudgetTracker?.check(Date.now());
-      // #1991 — the two advisories on this seam are mutually exclusive by
-      // construction: the nudge stands down when a bound is armed (inside
-      // `turnNudge`), and the progress steer is inert when none is.
-      caps.turnNudge?.(runningState.turns);
-      // #3043 — the child's cumulative spend rides the same call so the steer can
-      // pace on the tokens lever: the closest-to-its-limit lever gets the line, and
-      // a seat burning 150k a turn hears "conclude" before the ceiling aborts it.
+    }
+    // The turn nudge remains assistant-turn-only; token usage does not invent a turn.
+    if (assistantTurn) caps.turnNudge?.(runningState.turns);
+    if (assistantTurn || tokensChanged) {
+      // The closest-to-its-limit lever gets the line, and the same snapshot
+      // reaches the caller's abort hook so a token-only event cannot be missed.
       budgetProgress.onAssistantTurn(runningState.turns, Date.now(), runningState.totalTokens);
       onProgress?.({ ...runningState, usage: { ...runningState.usage } });
     }
@@ -300,17 +298,16 @@ export function createStdoutLineHandler(opts: {
     kind = parsed.type ?? "unknown event";
     let agentEnd: PiJsonEvent | null = null;
     let assistantMessageEnd: PiJsonEvent | null = null;
+    // Feed every parsed event to the segment accumulator. Reviewer-seat salvage
+    // needs assistant turns that never reach a final agent_end; ordinary call
+    // folding still ignores events that are not agent_end segments.
+    try {
+      observeSegment?.(parsed);
+    } catch (err) {
+      traceWarn(`stdout pump: segment accumulator failed: ${String(err)}`);
+    }
     if (parsed.type === "agent_end") {
       agentEnd = parsed;
-      // #2782 — the call fold, on the same boundary as every other observer here: an
-      // accumulator that throws is a broken observer, not a broken child, so the
-      // stream keeps flowing and the trace names the fault. The two slots below are
-      // the collapse's own inputs and are filled whatever the fold does.
-      try {
-        observeSegment?.(parsed);
-      } catch (err) {
-        traceWarn(`stdout pump: segment accumulator failed: ${String(err)}`);
-      }
       // Not while the child is retrying — see `willRetryAfter`.
       if (!willRetryAfter(parsed)) onAgentEnd(parsed);
     } else if (parsed.type === "agent_settled") {

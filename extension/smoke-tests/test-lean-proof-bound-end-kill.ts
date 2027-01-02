@@ -346,8 +346,8 @@ try {
       `(K4) the token-budget end is attributed by the supervisor (${JSON.stringify(end.boundedPartial)})`,
     );
     assert(
-      r.outcome?.kind === "error" && (r.outcome?.directSalvage ?? []).length === 0,
-      `(K4) a token-budget breach stays incomplete with no salvage rows (${r.outcome?.kind}: ${r.outcome?.reason ?? r.threw?.message})`,
+      r.outcome?.kind === "error" && (r.outcome?.directSalvage ?? []).length === 1 && r.outcome?.directSalvage?.[0] === "HIGH add() subtracts its operands",
+      `(K4) a token-budget breach stays incomplete but keeps its filed finding (${r.outcome?.kind}: ${r.outcome?.reason ?? r.threw?.message})`,
     );
     // `stall` is the step's own lever (#2644): its breach belongs to the step's clock, and the
     // bound-end decision must never read a stall end as a review that returned — whatever the

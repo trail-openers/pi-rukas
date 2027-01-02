@@ -118,8 +118,9 @@ for (const bound of DONE_BOUNDS) {
     `(D2) its findings still ride the incomplete arm (${String(r.outcome?.findings)}/${String(r.outcome?.unproven)})`,
   );
   assert(
-    (r.outcome?.directSalvage ?? []).length === 0,
-    "(D2) and the refused arm records no salvaged rows",
+    (r.outcome?.directSalvage ?? []).length === 1 &&
+      /HIGH add\(\) subtracts its operands/.test((r.outcome?.directSalvage ?? [""])[0] ?? ""),
+    "(D2) the refused arm still records the finding filed before the token-budget stop",
   );
 }
 {

@@ -69,6 +69,8 @@ export interface ProofReviewState {
   /** #3017: the check paths read without being verified against the head tree (a bound-end salvage);
    *   recorded per finding beside the reason's UNVERIFIED-CHECKS clause. */
   unverifiedChecks?: string[];
+  /** Rows retained for a budget/token-budget stop's handback, without changing its incomplete verdict. */
+  salvageRows?: string[];
 }
 
 /** Where the record is written and the reason's `checks=` token points: the run, its issue, this
@@ -144,6 +146,9 @@ export function proofReviewArms(
       // on is two reviews that hit the budget with `findings=0 proven=0`, and a host that can only
       // read the numbers off a green outcome cannot see them.
       ...counts(),
+      ...(state.salvageRows === undefined || state.salvageRows.length === 0
+        ? {}
+        : { directSalvage: state.salvageRows }),
       ...cost(),
     }),
     tail,
@@ -220,5 +225,6 @@ export function newProofReviewState(evidence: ProofEvidence): ProofReviewState {
     laid: new Map(),
     claims: [],
     paths: new Map(),
+    salvageRows: [],
   };
 }

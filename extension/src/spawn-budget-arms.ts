@@ -56,7 +56,7 @@ export interface SpawnBudgetOpts {
   budgetTurns?: number;
   /** #3043 — the tokens denominator, the same number `armBudget`'s tokens lever
    *  aborts at. Absent or `<= 0` means no tokens lever; the used figure arrives
-   *  per turn from the pump, which holds the child's running tally. */
+   *  per usage event from the pump, which holds the child's running tally. */
   budgetTokens?: number;
   /** #1560 — the run bound's ms. The lever that both paces and stops. */
   childBoundMs?: number;
@@ -76,6 +76,8 @@ export interface SpawnBudgetOpts {
    *  explicit `false` says the line did not reach the child, which leaves the
    *  progress steer's stage open so the next turn retries it. */
   onSteer?: SteerDelivery;
+  /** The lean proof reviewer writes checks but must never commit them. */
+  reviewerSeat?: true;
 }
 
 export interface ChildBounds {
@@ -109,8 +111,8 @@ export function childBoundScheduleFor(opts: SpawnBudgetOpts, start: number): Chi
 /** A child that can commit: a developer with a tree of its own. One definition,
  * read by both arms — the wrap-up steer's done-signal and the close-out
  * instruction must agree or one of them lies. */
-function commitsWork(spec: { role: string; cwd?: string }): boolean {
-  return spec.role === "developer" && spec.cwd !== undefined;
+function commitsWork(spec: { role: string; cwd?: string }, reviewerSeat?: true): boolean {
+  return spec.role === "developer" && spec.cwd !== undefined && reviewerSeat !== true;
 }
 
 /**
@@ -138,8 +140,9 @@ export function armChildBounds(o: {
    *  read this ONE instant — the schedule the child is paced against and the
    *  timers that end it must come from the same `now`. */
   start: number;
-  /** #3043 — the spawn's cumulative-token tally, read per turn for the progress
-   *  steer's tokens lever. Absent means this spawn has no tokens pump to read —
+  /** #3043 — the spawn's cumulative-token tally, read on assistant turns and
+   *  tool-result usage events for the progress steer's tokens lever. Absent means this spawn has
+   *  no tokens pump to read —
    *  `spawn.ts` always supplies it, and the steer ignores the ceiling without it
    *  so a caller that cannot report spend never paces a child on tokens. */
   tokens?: () => number;
@@ -179,7 +182,7 @@ export function armChildBounds(o: {
       o.flags.timedOut() ||
       o.flags.inactivityKilled() ||
       o.flags.toolInactivityKilled(),
-    commits: commitsWork(o.spec),
+    commits: commitsWork(o.spec, o.opts.reviewerSeat),
     boundArmed: o.boundArmed,
     graceMs,
     schedule,
@@ -212,7 +215,7 @@ export function armChildBounds(o: {
 
   const steer = createBudgetProgressSteer({
     role: o.spec.role,
-    commits: commitsWork(o.spec),
+    commits: commitsWork(o.spec, o.opts.reviewerSeat),
     ...(turnsArmed ? { turns } : {}),
     ...(tokensArmed ? { tokens } : {}),
     ...(clock === undefined ? {} : { clock }),

@@ -20,6 +20,7 @@
  * posts. Nothing parses it.
  */
 
+import { budgetPacePoint } from "./budget-progress.ts";
 import { neutraliseEvidence } from "./comment-evidence.ts";
 import { budgetSentence } from "./lean/step-budget.ts";
 import type { BudgetFired } from "./lean/step-budget.ts";
@@ -31,7 +32,7 @@ import type { DispatchResult } from "./types.ts";
 export const BOUND_LAST_MESSAGE_MAX = 200;
 
 /** The `key=value` clause, or `undefined` when no bound ended this child. */
-export function boundClause(result: DispatchResult): string | undefined {
+export function boundClause(result: DispatchResult, includePace = true): string | undefined {
   const b = result.boundedPartial;
   if (b === undefined) return undefined;
   const parts = [
@@ -55,6 +56,11 @@ export function boundClause(result: DispatchResult): string | undefined {
   if (b.budgetMs !== undefined && b.budgetMs > 0) parts.push(`boundMs=${String(b.budgetMs)}`);
   if (b.budgetTokens !== undefined && b.budgetTokens > 0)
     parts.push(`boundTokens=${String(b.budgetTokens)}`);
+  const pace =
+    includePace && b.bound === "token-budget"
+      ? budgetPacePoint(b.tokens, b.budgetTokens)
+      : undefined;
+  if (pace !== undefined) parts.push(`pace=${pace}`);
   if (b.unchangedTurns !== undefined) parts.push(`unchangedTurns=${String(b.unchangedTurns)}`);
   const said = b.lastMessage?.trim();
   if (said !== undefined && said !== "")
@@ -126,6 +132,6 @@ export function boundEndWithoutQuote(boundEnd: string): string {
  */
 export function budgetStopped(result: DispatchResult, fired: BudgetFired): string {
   const sentence = budgetSentence("review", fired);
-  const clause = boundClause(result);
+  const clause = boundClause(result, fired.pace === undefined);
   return clause === undefined ? sentence : `${sentence}; ${clause}`;
 }

@@ -5,16 +5,17 @@
  * `test-lean-proof-seat-bound.ts` along that seam (§12: split, never compress); the seat file keeps
  * the flag's own rows.
  *
- * The arm reads the ended child's WHOLE accumulated reply, and a wanderer the bound ends can hold
- * hundreds of finding-shaped lines and the same number of check files. So the salvage is bounded
- * the way the run path bounds itself — the cap on what it keeps, the remainder COUNTED rather than
- * dropped, and a disclosure with a length — and a bound end that also moved the reviewed ref is
- * reported as the moved ref, which the step's failure guard cannot see either.
+ * The arm reads a bounded head-and-tail window of the ended child's retained reply, so an early
+ * finding is not lost to a tail-only read. A wanderer the bound ends can hold hundreds of
+ * finding-shaped lines and the same number of check files; the existing caps still bound the
+ * record, check probes and verdict rows, while the reason's disclosure has a length. A bound end
+ * that also moved the reviewed ref is reported as the moved ref, which the step's failure guard
+ * cannot see either.
  *
  * Rows: (S7) a reply filing more finding-shaped lines and more check files than the cap keeps at
  * most `PROOF_MAX_FINDINGS` of each, while `findings`/`proven`/`unproven` still count EVERY shaped
- * line; the reason's disclosure is a fixed number of rows plus one `+K more` clause and a bounded
- * length; the record and the `trackedAt`/`readChecks` probes see the cap too. (S9) a bound end whose
+ * line in the window; the reason's disclosure is a fixed number of rows plus one `+K more` clause
+ * and a bounded length. (S9) a bound end whose
  * reviewed ref MOVED is the moved-ref incomplete, never a plain bound end. (S8) the "steered once,
  * then ended" clause belongs to the REPEAT bound alone — the only bound whose escalation steers —
  * and an `inactivity` or `token-budget` end carries its own `key=value` tokens without it.
@@ -123,7 +124,7 @@ const { assert, failures } = makeAssert();
     /proof-checks\/c0\.sh/.test(reason),
     "(S7) the most serious kept finding is disclosed (CRITICAL first, never skipped by the cap)",
   );
-  // The durable record is written from what the arm KEPT, so the cap is observable there too.
+  // The durable record is written from the capped set, as the bound-end contract requires.
   const stateDir = path.join(r.repoRoot, ".pi", "lean-state");
   const records = (existsSync(stateDir) ? readdirSync(stateDir) : [])
     .filter((n) => /^7-proof-.*\.jsonl$/.test(n))
@@ -166,14 +167,9 @@ const { assert, failures } = makeAssert();
   );
 }
 
-// ── (S10) the bound-end salvage bounds its INPUT, not just its output (#2969 scoped re-review,
-// micro-fix-2969-salvage-input-cap). The cap above bounds what the arm KEEPS and DISCLOSES; it never
-// bounded what it READ: `proofReplyEvidence` ran over the child's WHOLE accumulated reply — a scan
-// O(valid x stated) — and every prose-stated line it found rode into the reason as its own SKIPPED
-// row, so a 300-line prose reply made a ~48 KB reason. Rows: the arm reads at most the cap of the
-// reply, observed AT the parser's seam and through the step; the reason has a ceiling whatever the
-// reply held; and what it read stays truthful — every shaped line of the tail is counted,
-// `proven + unproven === findings`, and the arm still returns `incomplete`.
+// ── (S10) the bound-end salvage reads a bounded head-and-tail window while bounding its disclosure.
+// Every shaped line in that window is counted, the reason has a ceiling whatever the reply held,
+// and the arm still returns `incomplete`; the early lines are evidence too, not a tail-only afterthought.
 {
   // Far past the cap, so no row can pass on a reply the cap never touched: prose-stated lines only,
   // no grammar finding and no `REVIEW: DONE` — the shape the bound ends a wanderer on, and the one
@@ -182,8 +178,7 @@ const { assert, failures } = makeAssert();
   const prose = (i: number): string =>
     `HIGH: the parser in a.ts drops the trailing newline on line ${String(i)} and the caller cannot tell it is gone at all, so the report on line 2 is wrong`;
   const long = Array.from({ length: N }, (_, i) => prose(i)).join("\n");
-  const tail = long.slice(-BOUND_END_REPLY_MAX);
-  const whole = tail.slice(tail.indexOf("\n") + 1).split("\n");
+  const whole = long.split("\n");
   const dispatch: Dispatch = async (spec: DispatchSpec) => {
     put(spec.cwd as string, "proof-checks/b.sh", REGRESSION_CHECK);
     return result({ role: "developer", text: long, boundedPartial: BOUND });
@@ -218,21 +213,22 @@ const { assert, failures } = makeAssert();
     skipped.split(" / ").length <= Math.ceil(BOUND_END_REPLY_MAX / 160),
     `(S10) the SKIPPED row count is bounded by the input cap and the clip (${String(skipped.split(" / ").length)})`,
   );
-  // Truthful about WHAT IT READ. `findings` is the reader's own shaped count of the tail, so
-  // `proven + unproven === findings` holds by construction; what could go wrong is a cap that read
-  // less than it counted, so the row pins the count to the tail's own whole lines.
+  // Truthful about WHAT IT READ: the count is over the bounded window, including its head.
+  const { proofSalvageText } = await import("../src/lean-direct-proof-review-normalise.ts");
+  const { proofReplyEvidence } = await import("../src/lean-direct-proof-review-checks.ts");
+  const expected = proofReplyEvidence(proofSalvageText(long)).shaped;
   assert(
-    r.outcome?.findings === whole.length,
-    `(S10) findings counts exactly the shaped lines of the tail it read (${String(r.outcome?.findings)} of ${String(whole.length)})`,
+    r.outcome?.findings === expected && expected < whole.length,
+    `(S10) findings counts exactly the shaped lines of the bounded window (${String(r.outcome?.findings)} of ${String(expected)})`,
   );
   assert(
     r.outcome?.proven === 0 &&
       r.outcome?.unproven === (r.outcome?.findings ?? -1) - (r.outcome?.proven ?? 0),
-    `(S10) proven + unproven = findings for the tail that was read (${String(r.outcome?.findings)}/${String(r.outcome?.proven)}/${String(r.outcome?.unproven)})`,
+    `(S10) proven + unproven = findings for the bounded window (${String(r.outcome?.findings)}/${String(r.outcome?.proven)}/${String(r.outcome?.unproven)})`,
   );
   assert(
-    r.outcome?.findings !== undefined && r.outcome.findings < whole.length + 2,
-    "(S10) the head of an over-long reply is not counted, because it was not read",
+    r.outcome?.findings !== undefined && r.outcome.findings < whole.length + 2 && reason.includes("line 0"),
+    "(S10) the head of an over-long reply is read and counted, not discarded",
   );
 }
 
@@ -301,7 +297,9 @@ const { assert, failures } = makeAssert();
       `(S8) a ${bound} end claims no steer that never landed (${reason.slice(0, 140)})`,
     );
     assert(
-      bound === "inactivity" ? /boundMs=60000/.test(reason) : /boundTokens=100000/.test(reason),
+      bound === "inactivity"
+        ? /boundMs=60000/.test(reason)
+        : /boundTokens=100000 pace=80%/.test(reason),
       `(S8) the ${bound} end keeps its own key=value tokens`,
     );
   }
