@@ -113,8 +113,17 @@ export function judge(fragment: string, deny: DenylistRead): string {
   const collapsed = fragment.trim().replace(/\s+/g, " ");
   if (collapsed === "") return WITHHELD_NAME;
   if (deny.state === "unreadable") return WITHHELD_NAME;
-  if (deny.state === "ok" && matchDenylist(deny.entries, collapsed) !== undefined) {
-    return WITHHELD_NAME;
+  if (deny.state === "ok") {
+    // An anchored entry can name one path segment inside a larger git message.
+    // Judge those segments too, not just the whole fragment, or a path such as
+    // /srv/private-project/wt escapes an entry for ^private-project$.
+    const segments = collapsed.split(/[\s/]+/).filter((segment) => segment !== "");
+    if (
+      matchDenylist(deny.entries, collapsed) !== undefined ||
+      segments.some((segment) => matchDenylist(deny.entries, segment) !== undefined)
+    ) {
+      return WITHHELD_NAME;
+    }
   }
   if (genericCategoryOf(collapsed)) return WITHHELD_NAME;
   return redactSecrets(collapsed).text.slice(0, 120);
