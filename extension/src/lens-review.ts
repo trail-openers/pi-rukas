@@ -8,7 +8,6 @@ import {
   type LensPatchIdentity,
   lensPatchIdentityOf,
 } from "./lens-ledger.ts";
-import { withLensModelSlot } from "./lens-model-slots.ts";
 import { carriedSummary, noReviewSummary } from "./lens-review-auto-delta.ts";
 import { resolveLensReviewBranch } from "./lens-review-branch-resolve.ts";
 import { diffBaseOf } from "./lens-review-changed-ranges.ts";
@@ -20,6 +19,7 @@ import {
 } from "./lens-review-delta-disclose.ts";
 import { blockedReviewSummary, blockedRowsForRoster } from "./lens-review-diff-blocked.ts";
 import { resolveReviewDiff, startPersistentBatch } from "./lens-review-diff.ts";
+import { withLensReviewSlot } from "./lens-review-dispatch.ts";
 import { resolveReportedFindings } from "./lens-review-findings.ts";
 import { finishLensReview } from "./lens-review-finish.ts";
 import {
@@ -384,8 +384,8 @@ export async function runLensReview(opts: {
   const healthy = roster.filter((e) => e.error === undefined);
   const results = await Promise.all(
     healthy.map((lens) =>
-      withLensModelSlot(
-        lens.name,
+      withLensReviewSlot(
+        lens,
         () =>
           lensChildFn({
             lens,

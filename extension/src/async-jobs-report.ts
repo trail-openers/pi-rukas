@@ -7,6 +7,7 @@
 import { gateIntegrityReport } from "./gate-integrity.ts";
 import { formatPlanChildDurationFailure } from "./plan-child-timing.ts";
 import { reportRefusalCommand } from "./refusal-loop-detector.ts";
+import { resourceExhaustionReportSuffix } from "./reviewer-resource-failures.ts";
 import { endedAtVerdictStop } from "./spawn-review-bounds.ts";
 import { type DispatchResult, isRateLimit429Msg } from "./types.ts";
 import { classifyFailureCause } from "./work-driver-failure-taxonomy.ts";
@@ -406,7 +407,7 @@ export function formatSingleReport(
   const violationBlock = violations.length > 0 ? `${violations.join("\n")}\n\n` : "";
   const integrity = gateIntegrityReport(result);
   const integrityBlock = integrity === undefined ? "" : `GATE INTEGRITY: ${integrity}\n\n`;
-  return `${head}\n\n${body}\n\n${violationBlock}${integrityBlock}${gitLine ? `${gitLine}\n\n` : ""}${footer}`;
+  return `${head}\n\n${body}${resourceExhaustionReportSuffix(result.resourceExhaustedReviews)}\n\n${violationBlock}${integrityBlock}${gitLine ? `${gitLine}\n\n` : ""}${footer}`;
 }
 
 /**

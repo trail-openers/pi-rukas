@@ -18,6 +18,8 @@ const MEMORY_PATTERNS = [
   /cannot allocate memory/i,
   /\bENOMEM\b/i,
   /memory exhausted/i,
+];
+const KILL_PATTERNS = [
   /signal\s*:?\s*9\b/i,
   /\bSIGKILL\b/i,
   /exit(?:ed)?\s+(?:code\s+)?137\b/i,
@@ -42,9 +44,14 @@ export function hasResourceExhaustion(value: ResourceExhaustion | undefined): bo
 }
 
 /** Classify command output, not reviewer prose or a reviewed diff. */
-export function resourceExhaustionFromText(text: string): ResourceExhaustion | undefined {
+export function resourceExhaustionFromText(
+  text: string,
+  includeKillSignals = true,
+): ResourceExhaustion | undefined {
   const temp = TEMP_PATTERNS.some((pattern) => pattern.test(text));
-  const memory = MEMORY_PATTERNS.some((pattern) => pattern.test(text));
+  const memory =
+    MEMORY_PATTERNS.some((pattern) => pattern.test(text)) ||
+    (includeKillSignals && KILL_PATTERNS.some((pattern) => pattern.test(text)));
   return temp || memory ? { temp, memory } : undefined;
 }
 
@@ -72,13 +79,17 @@ function bashFailure(
   toolName: string | undefined,
   isError: boolean | undefined,
   text: string,
+  includeKillSignals: boolean,
 ): ResourceExhaustion | undefined {
   if (toolName !== "bash" || isError === false) return undefined;
-  return resourceExhaustionFromText(text);
+  return resourceExhaustionFromText(text, includeKillSignals);
 }
 
 /** Read one Pi tool-result message. */
-export function resourceExhaustionFromMessage(message: PiMessage): ResourceExhaustion | undefined {
+export function resourceExhaustionFromMessage(
+  message: PiMessage,
+  includeKillSignals = true,
+): ResourceExhaustion | undefined {
   if (message === null || typeof message !== "object" || message.role !== "toolResult")
     return undefined;
   const content = Array.isArray(message.content) ? message.content : [];
@@ -86,21 +97,28 @@ export function resourceExhaustionFromMessage(message: PiMessage): ResourceExhau
     message.toolName,
     message.isError,
     content.map((block) => block?.text ?? "").join("\n"),
+    includeKillSignals,
   );
   const calls = Array.isArray(message.nestedCalls?.calls) ? message.nestedCalls.calls : [];
   for (const call of calls) {
     if (call && typeof call === "object" && call.name === "bash" && call.status === "error")
-      found = mergeResourceExhaustion(found, resourceExhaustionFromText(textOf(call.error)));
+      found = mergeResourceExhaustion(
+        found,
+        resourceExhaustionFromText(textOf(call.error), includeKillSignals),
+      );
   }
   return found;
 }
 
 /** Read a flat tool_execution_end event, including codemode's nested bash calls. */
-export function resourceExhaustionFromEvent(event: PiJsonEvent): ResourceExhaustion | undefined {
+export function resourceExhaustionFromEvent(
+  event: PiJsonEvent,
+  includeKillSignals = true,
+): ResourceExhaustion | undefined {
   if (event === null || typeof event !== "object") return undefined;
   if (event.type === "tool_execution_end") {
     if (event.isError !== true) return undefined;
-    return bashFailure(event.toolName, true, textOf(event.result));
+    return bashFailure(event.toolName, true, textOf(event.result), includeKillSignals);
   }
   const messages = Array.isArray(event.messages)
     ? event.messages
@@ -110,7 +128,10 @@ export function resourceExhaustionFromEvent(event: PiJsonEvent): ResourceExhaust
   let found: ResourceExhaustion | undefined;
   for (const message of messages) {
     if (message === null || typeof message !== "object") continue;
-    found = mergeResourceExhaustion(found, resourceExhaustionFromMessage(message));
+    found = mergeResourceExhaustion(
+      found,
+      resourceExhaustionFromMessage(message, includeKillSignals),
+    );
   }
   return found;
 }
@@ -119,8 +140,9 @@ export function resourceExhaustionFromEvent(event: PiJsonEvent): ResourceExhaust
 export function observeResourceExhaustion(
   event: PiJsonEvent,
   current?: ResourceExhaustion,
+  includeKillSignals = true,
 ): ResourceExhaustion | undefined {
-  return mergeResourceExhaustion(current, resourceExhaustionFromEvent(event));
+  return mergeResourceExhaustion(current, resourceExhaustionFromEvent(event, includeKillSignals));
 }
 
 /** Process-level evidence is usable only when no harness kill caused the exit. */
@@ -156,8 +178,10 @@ export function createResourceExhaustionTracker(): {
   apply(result: DispatchResult, stderr: string, exitSignal?: NodeJS.Signals | null): void;
 } {
   let current: ResourceExhaustion | undefined;
+  let currentWithoutKillSignals: ResourceExhaustion | undefined;
   const observe = (event: PiJsonEvent): void => {
     current = observeResourceExhaustion(event, current);
+    currentWithoutKillSignals = observeResourceExhaustion(event, currentWithoutKillSignals, false);
   };
   return {
     observe,
@@ -166,6 +190,17 @@ export function createResourceExhaustionTracker(): {
       callback?.(event);
     },
     apply: (result, stderr, exitSignal) => {
+      const harnessStopped =
+        result.killCause !== undefined ||
+        result.reviewStopReason !== undefined ||
+        result.boundedPartial !== undefined;
+      if (harnessStopped) {
+        // A harness stop owns SIGKILL/137 attribution. Re-read the observed
+        // events without kill-only patterns so genuine OOM/temp evidence survives.
+        if (currentWithoutKillSignals === undefined) result.resourceExhaustion = undefined;
+        else result.resourceExhaustion = currentWithoutKillSignals;
+        return;
+      }
       const exhausted = mergeResourceExhaustion(
         result.resourceExhaustion,
         current,
@@ -186,4 +221,11 @@ export function resourceExhaustedReviewCount(
 /** The operator-facing sentence shared by round and PR renderers. */
 export function resourceExhaustionSentence(count: number): string {
   return `${count} review${count === 1 ? "" : "s"} had a command fail because of insufficient temp-directory space or memory`;
+}
+
+/** Optional async-report suffix for an aggregated reviewer count. */
+export function resourceExhaustionReportSuffix(count: number | undefined): string {
+  return count === undefined || count <= 0
+    ? ""
+    : `\n\nResource exhaustion: ${resourceExhaustionSentence(count)}.`;
 }

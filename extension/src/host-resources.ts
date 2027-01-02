@@ -4,7 +4,8 @@
  * Parallelism used to be sized from constants alone: 3 parallel groups × up
  * to 6 workstreams, each running a full verify suite, whatever the machine.
  * In a CPU-limited container that became verify timeouts and fork
- * exhaustion. This module reads the machine once and derives a budget:
+ * exhaustion. This module reads static machine limits once, samples temp
+ * capacity for each budget, and derives the limits:
  *
  *   - CPUs: `os.availableParallelism()`, lowered by a cgroup CPU quota
  *     (v2 `cpu.max`, v1 `cpu.cfs_quota_us` / `cpu.cfs_period_us`).
@@ -208,12 +209,12 @@ export function budgetFor(r: HostResources, tempOverride?: TempResources): HostB
   // shared pool at the build size instead of giving it a separate one-GiB
   // memory allowance beside the temp-space allowance.
   const reviewerMemoryShare = temp?.filesystem === "tmpfs" ? REVIEWER_BUILD_BYTES : GIB;
-  const reviewerMemorySlots = Math.max(1, Math.floor(reviewerMemoryBytes / reviewerMemoryShare));
+  const reviewerMemorySlots = Math.max(0, Math.floor(reviewerMemoryBytes / reviewerMemoryShare));
   const tempSlots =
     temp === undefined
       ? Number.POSITIVE_INFINITY
       : Math.max(
-          1,
+          0,
           Math.floor((Number.isFinite(temp.freeBytes) ? temp.freeBytes : 0) / REVIEWER_BUILD_BYTES),
         );
   const pidSlots =
@@ -222,21 +223,39 @@ export function budgetFor(r: HostResources, tempOverride?: TempResources): HostB
     ...r,
     workstreamSlots,
     verifyConcurrency: Math.max(1, Math.min(Math.floor(r.cpus / 2), Math.floor(memGib / 2))),
-    lensSlots: Math.max(1, Math.min(workstreamSlots, reviewerMemorySlots, pidSlots, tempSlots)),
+    lensSlots: Math.max(0, Math.min(workstreamSlots, reviewerMemorySlots, pidSlots, tempSlots)),
   };
 }
 
-let cached: HostBudget | undefined;
+let cachedResources: HostResources | undefined;
+let injectedBudget: HostBudget | undefined;
 
-/** The budget for this process's host, read once. */
+/**
+ * The static host limits are read once; temp capacity is sampled on every
+ * budget read because reviewer trees consume it while earlier reviews run.
+ */
 export function hostBudget(): HostBudget {
-  cached ??= budgetFor(readHostResources());
-  return cached;
+  if (injectedBudget !== undefined) return injectedBudget;
+  if (cachedResources === undefined) cachedResources = readHostResources();
+  const resources = cachedResources;
+  const temp = readTempResources();
+  return budgetFor(
+    {
+      ...resources,
+      temp,
+      tempFreeBytes: temp?.freeBytes,
+      tempTotalBytes: temp?.totalBytes,
+      tempFs: temp?.filesystem,
+      tempIsTmpfs: temp?.filesystem === "tmpfs",
+    },
+    temp,
+  );
 }
 
-/** Test seam: replace (or with no argument, re-read) the cached budget. */
+/** Test seam: replace (or with no argument, re-read) the host budget. */
 export function __setHostBudget(b?: HostBudget): void {
-  cached = b;
+  injectedBudget = b;
+  if (b === undefined) cachedResources = undefined;
 }
 
 /** A positive integer env value, or undefined when unset / garbage. */
@@ -262,6 +281,17 @@ export function verifyConcurrency(): number {
  */
 export function lensConcurrency(): number {
   return envCount("PI_ENSEMBLE_LENS_CONCURRENCY", 0) ?? hostBudget().lensSlots;
+}
+
+/**
+ * Admission capacity for the reviewer pool. Unlike the reported lens
+ * concurrency, an explicit zero here means unbounded; a computed zero means
+ * that no reviewer build fits and must not be mistaken for that opt-out.
+ */
+export function reviewerConcurrency(): number {
+  const explicit = envCount("PI_ENSEMBLE_LENS_CONCURRENCY", 0);
+  if (explicit !== undefined) return explicit === 0 ? Number.POSITIVE_INFINITY : explicit;
+  return hostBudget().lensSlots;
 }
 
 let active = 0;

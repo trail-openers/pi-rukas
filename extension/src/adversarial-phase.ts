@@ -16,7 +16,7 @@ import { setOrchestratorActiveChild } from "./async-jobs.ts";
 import * as dispatchDeck from "./dispatch-deck.ts";
 import { type SteerSource, steerChild } from "./dispatch-steer.ts";
 import { type DirectProgressObserver, spawnWithDirectProgress } from "./lean/direct-progress.ts";
-import { withHostReviewerSlot } from "./lens-model-slots.ts";
+import { ReviewerSlotError, reviewerSlotResult, withHostReviewerSlot } from "./lens-model-slots.ts";
 import type { PiJsonEvent } from "./pi-event-shapes.ts";
 import type { RunningState } from "./progress.ts";
 import { adversarialChildBoundMs, isReviewerRole } from "./review-bounds.ts";
@@ -253,7 +253,12 @@ export function makeRunPhase(opts: RunPhaseOpts): RunPhase {
             },
           },
         );
-      return reviewer ? await withHostReviewerSlot(dispatch, kill.signal) : await dispatch();
+      try {
+        return reviewer ? await withHostReviewerSlot(dispatch, kill.signal) : await dispatch();
+      } catch (err) {
+        if (reviewer && err instanceof ReviewerSlotError) return reviewerSlotResult(role, err);
+        throw err;
+      }
     } finally {
       signal.removeEventListener("abort", onLoopAbort);
       budgetSignal?.removeEventListener("abort", onBudgetAbort);

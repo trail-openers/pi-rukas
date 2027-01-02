@@ -8,8 +8,11 @@ import path from "node:path";
 import {
   type HostResources,
   REVIEWER_BUILD_BYTES,
+  __setHostBudget,
   budgetFor,
 } from "../src/host-resources.ts";
+import { ReviewerSlotError, withHostReviewerSlot } from "../src/lens-model-slots.ts";
+import { formatSingleReport } from "../src/async-jobs-report.ts";
 import { createUsageTally } from "../src/adversarial-usage.ts";
 import { runPhaseWithInfraRetry } from "../src/adversarial-retry.ts";
 import { reviewDelivered, ticketReviewDisclosure } from "../src/lean-ticket-review.ts";
@@ -22,6 +25,7 @@ import type { PiJsonEvent, PiMessage } from "../src/pi-event-shapes.ts";
 import { collapseEvents } from "../src/spawn-collapse-events.ts";
 import { collapseDispatch, createDispatchSegments } from "../src/spawn-segments.ts";
 import {
+  createResourceExhaustionTracker,
   resourceExhaustionFromEvent,
   resourceExhaustionFromMessage,
   resourceExhaustionFromProcess,
@@ -54,6 +58,32 @@ const ampleTemp = budgetFor(base, {
 });
 assert(lowTemp.lensSlots < unlimitedTemp.lensSlots, "low temp free space lowers reviewer slots");
 assert.equal(ampleTemp.lensSlots, unlimitedTemp.lensSlots, "ample temp space preserves the budget");
+const zeroTemp = budgetFor(base, {
+  freeBytes: 0,
+  totalBytes: 16 * GIB,
+  filesystem: "other",
+});
+assert.equal(zeroTemp.lensSlots, 0, "no free temp space admits no reviewer");
+const zeroMemory = budgetFor({ ...base, memoryBytes: 0 });
+assert.equal(zeroMemory.lensSlots, 0, "no reviewer memory admits no reviewer");
+const previousLensConcurrency = process.env.PI_ENSEMBLE_LENS_CONCURRENCY;
+delete process.env.PI_ENSEMBLE_LENS_CONCURRENCY;
+try {
+  __setHostBudget(zeroTemp);
+  let ran = false;
+  await assert.rejects(
+    withHostReviewerSlot(async () => {
+      ran = true;
+    }),
+    (err) => err instanceof ReviewerSlotError && err.reason === "capacity",
+  );
+  assert.equal(ran, false, "zero capacity does not invoke a reviewer");
+} finally {
+  __setHostBudget();
+  if (previousLensConcurrency === undefined)
+    Reflect.deleteProperty(process.env, "PI_ENSEMBLE_LENS_CONCURRENCY");
+  else process.env.PI_ENSEMBLE_LENS_CONCURRENCY = previousLensConcurrency;
+}
 
 // AC2: tmpfs capacity is charged against RAM, not added as another pool of
 // capacity. The same free temp bytes therefore admit fewer reviewers on tmpfs.
@@ -109,12 +139,13 @@ assert.deepEqual(
   { temp: true, memory: false },
   "nested codemode bash failures are included",
 );
-const killed = resourceExhaustionFromEvent({
+const killedEvent: PiJsonEvent = {
   type: "tool_execution_end",
   toolName: "bash",
   isError: true,
   result: { stderr: "compiler signal: 9, SIGKILL" },
-});
+};
+const killed = resourceExhaustionFromEvent(killedEvent);
 assert.deepEqual(killed, { temp: false, memory: true });
 assert.deepEqual(
   resourceExhaustionFromProcess("", { ok: false, exitCode: 137 }),
@@ -135,6 +166,51 @@ assert.equal(
   resourceExhaustionFromProcess("SIGKILL", { ok: false, killCause: "timeout", exitCode: null }),
   undefined,
   "a harness kill is not attributed to memory exhaustion",
+);
+const harnessKillTracker = createResourceExhaustionTracker();
+harnessKillTracker.observe(killedEvent);
+const harnessKilledResult: DispatchResult = {
+  role: "adversarial-developer",
+  ok: false,
+  text: "",
+  toolUses: [],
+  ms: 1,
+  exitCode: null,
+  killCause: "timeout",
+  resourceExhaustion: { temp: false, memory: true },
+};
+harnessKillTracker.apply(harnessKilledResult, "SIGKILL", null);
+assert.equal(
+  harnessKilledResult.resourceExhaustion,
+  undefined,
+  "raw SIGKILL evidence is suppressed when the harness caused the kill",
+);
+const explicitOomTracker = createResourceExhaustionTracker();
+explicitOomTracker.observe({
+  ...killedEvent,
+  result: { stderr: "out of memory; compiler SIGKILL" },
+});
+const explicitOomResult: DispatchResult = { ...harnessKilledResult, resourceExhaustion: undefined };
+explicitOomTracker.apply(explicitOomResult, "out of memory; compiler SIGKILL", null);
+assert.deepEqual(
+  explicitOomResult.resourceExhaustion,
+  { temp: false, memory: true },
+  "a harness stop does not hide an independently reported OOM",
+);
+const postVerdictTracker = createResourceExhaustionTracker();
+postVerdictTracker.observe(killedEvent);
+const postVerdictResult: DispatchResult = {
+  ...harnessKilledResult,
+  ok: true,
+  killCause: undefined,
+  reviewStopReason: "review-post-verdict",
+  resourceExhaustion: { temp: false, memory: true },
+};
+postVerdictTracker.apply(postVerdictResult, "SIGKILL", "SIGKILL");
+assert.equal(
+  postVerdictResult.resourceExhaustion,
+  undefined,
+  "a post-verdict harness stop is not reported as OOM",
 );
 assert.equal(
   resourceExhaustionFromMessage({ ...noSpace, isError: false }),
@@ -201,6 +277,14 @@ const loopResult: DispatchResult = {
   exitCode: 1,
 };
 assert.equal(tally.decorate(loopResult).resourceExhaustedReviews, 1, "adversarial rounds retain the count");
+const adversarialReport = formatSingleReport("job-1", "adversarial_loop", {
+  ...tally.decorate(loopResult),
+  text: "REJECTED",
+});
+assert(
+  adversarialReport.includes("Resource exhaustion: 1 review had a command fail"),
+  "the actual async round report discloses the count",
+);
 const fixerTally = createUsageTally();
 fixerTally.accumulate({ ...child, role: "developer" });
 assert.equal(fixerTally.decorate(loopResult).resourceExhaustedReviews, undefined, "fixer failures are not reviewer counts");

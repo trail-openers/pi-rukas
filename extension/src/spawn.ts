@@ -51,6 +51,7 @@ import { planChildPermissions } from "./spawn-permission.ts";
 import { failedByKill, lastActivitySilence, recordKillBudgets } from "./spawn-review-bounds.ts";
 import { wireReviewSupervisors } from "./spawn-review-supervisors.ts";
 import { runWithReviewerTree } from "./spawn-reviewer-isolation.ts";
+import { withReviewerSpawnSlot } from "./spawn-reviewer-slot.ts";
 import {
   collapseDispatch,
   createDispatchSegments,
@@ -99,19 +100,21 @@ export async function spawnSpecialist(
   // a reviewer child's cwd and releases the tree in its own finally. #2019 — the
   // operator-config guard is innermost, inside BOTH holds: a snapshot taken
   // before a queue wait would blame this child for the other's write.
-  return runWithReviewerTree(spec, (s) =>
-    withSpawnSlot(() =>
-      withHostSpawnSlot(
-        () =>
-          withOperatorConfigGuard(s.role, () =>
-            withSpawnTempDir(spec.role, role.promptFile, (resources) =>
-              spawnSpecialistInner(s, opts, resources),
+  const dispatch = () =>
+    runWithReviewerTree(spec, (s) =>
+      withSpawnSlot(() =>
+        withHostSpawnSlot(
+          () =>
+            withOperatorConfigGuard(s.role, () =>
+              withSpawnTempDir(spec.role, role.promptFile, (resources) =>
+                spawnSpecialistInner(s, opts, resources),
+              ),
             ),
-          ),
-        opts.signal,
+          opts.signal,
+        ),
       ),
-    ),
-  );
+    );
+  return withReviewerSpawnSlot(spec, dispatch, opts.signal);
 }
 
 async function spawnSpecialistInner(
