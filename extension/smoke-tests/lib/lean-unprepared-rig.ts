@@ -75,7 +75,12 @@ export async function unpreparedRig(opts: {
   const baseSha = git(repoRoot, "rev-parse", "HEAD");
   const bin = mkdtempSync(path.join(tmpdir(), "lean-unprepared-"));
   DIRS.push(bin);
-  const forge = writeFakeForge(bin, { origin, branch: BRANCH, issueBody: opts.body ?? SPEC });
+  const forge = writeFakeForge(bin, {
+    origin,
+    branch: BRANCH,
+    issueBody: opts.body ?? SPEC,
+    prBody: "Closes #7",
+  });
   for (const name of RUNNERS) {
     writeFileSync(path.join(bin, name), `#!/bin/sh\necho ${name} "$@" >> ${bin}/ran-project\n`);
     chmodSync(path.join(bin, name), 0o755);

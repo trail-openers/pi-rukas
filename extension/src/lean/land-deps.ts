@@ -1,15 +1,17 @@
 /**
  * lean/land-deps — the forge seam `lean/land` reaches through, in production form.
  *
- * `land` performs the one irreversible act in a run, so its seam is deliberately the *existing* evidence
- * gatherer rather than a new forge surface: `gatherMergeEvidence` is the driver's executed-evidence read (one
+ * `land` performs the one irreversible act in a run, so its merge seam deliberately reuses the *existing*
+ * evidence gatherer rather than a new merge surface: `gatherMergeEvidence` is the driver's executed-evidence read (one
  * command carrying `mergeStateStatus`, `state` and `headRefOid`, plus the rows naming what is failing), and
- * `prMerge` is the adapter's pinned merge. Neither is re-implemented here.
+ * `prMerge` is the adapter's pinned merge. Neither is re-implemented here. After the confirmed merge, the
+ * same adapter also supplies the merge-commit, association, issue-state reads and issue-close operation.
  *
  * A test injects a recorder into `LandDeps` and the suite never touches a real PR: every `merged` claim came
  * from an evidence read saying `ok` plus a merge read back as `MERGED`.
  */
 import { execp } from "../exec.ts";
+import type { IssueState, NormalizedPullRequest } from "../forge-types.ts";
 import { type LandConfig, landConfig } from "../lean-land-grant.ts";
 import { mergeSubjectFor } from "../lean-merge-subject.ts";
 import type { AuthorRead } from "../merge-author-allowlist.ts";
@@ -24,7 +26,7 @@ import { ciDeps } from "./ci-deps.ts";
 import type { GlForge } from "./ci-forge-gl.ts";
 import { checksRedReason } from "./ci-tier.ts";
 import type { HandlerCtx } from "./engine.ts";
-import { forgeFor } from "./io.ts";
+import { deliverComment, forgeFor } from "./io.ts";
 import { mustBeFromHere } from "./own-pr.ts";
 import { reusedDraftState } from "./publish-draft.ts";
 
@@ -36,7 +38,7 @@ export interface MergeCall {
   subject: string | undefined;
 }
 
-/** What `land` reaches outside itself: the evidence read, the merge, and config. */
+/** What `land` reaches outside itself: merge evidence and merge, the post-merge issue read and close, and config. */
 export interface LandDeps {
   /** The executed merge evidence for a PR, or `undefined` when it could not be read. */
   evidence: (repoRoot: string, prNumber: number) => PromiseLike<MergeEvidence | undefined>;
@@ -46,12 +48,25 @@ export interface LandDeps {
   blocked: (ctx: HandlerCtx, prNumber: number, head: string) => PromiseLike<string | undefined>;
   /** The PR that `publish` recorded, while the forge holds it open; `undefined` when it does not. */
   openPr: (repoRoot: string, recorded: number | undefined) => PromiseLike<number | undefined>;
+  /** The recorded PR when it is already MERGED, including the head a replay must verify. */
+  mergedPr?: (
+    repoRoot: string,
+    recorded: number | undefined,
+  ) => PromiseLike<Pick<NormalizedPullRequest, "number" | "headRefOid"> | undefined>;
   /** Whether an open pause issue or an unreadable forge holds the merge, and why. */
   paused: (repoRoot: string) => PromiseLike<{ paused: boolean; why: string }>;
   /** Perform the merge pinned to `headOid`. */
   merge: (repoRoot: string, call: MergeCall) => PromiseLike<void>;
   /** The state the forge reports after the merge — the only proof of `merged`. */
   stateAfter: (repoRoot: string, prNumber: number) => PromiseLike<string | undefined>;
+  /** The commit created by the merge, read from the merged PR/MR. */
+  mergeCommitAfter: (repoRoot: string, prNumber: number) => PromiseLike<string | undefined>;
+  /** The issue the merged PR/MR names in its closing line or lean title, when it can be verified. */
+  prAssociationAfter: (repoRoot: string, prNumber: number) => PromiseLike<number | undefined>;
+  /** The issue's reported state after a successful merge, or undefined when it cannot be read. */
+  issueState: (repoRoot: string, issue: number) => PromiseLike<IssueState | undefined>;
+  /** Close the issue after a confirmed merge, optionally with a dedupe-marked comment. */
+  closeIssue: (repoRoot: string, issue: number, comment?: string) => PromiseLike<void>;
   /** Put the PR back to draft and read that back; throws when the forge does not say it is one. */
   toDraft: (repoRoot: string, prNumber: number) => PromiseLike<void>;
   loadConfig: (repoRoot: string, baseSha: string) => Promise<LandConfig>;
@@ -78,6 +93,40 @@ export interface LandDeps {
   mergeSubject?: (repoRoot: string, issue: number) => string | undefined;
 }
 
+const CLOSING_LINE = /^\s*(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?|implement(?:s|ed)?)\b/i;
+const ISSUE_REFERENCE =
+  /#(\d+)\b|\bissue(?:\s+number)?\s+#?(\d+)\b|^\s*\S+\s+#?(\d+)\s*[.!]?\s*$/gi;
+
+/** Close-comment markers delivered by this process; the forge remains the cross-process authority. */
+const deliveredLandCloseComments = new Set<string>();
+
+function issueNumber(value: string): number | undefined {
+  const number = Number(value);
+  return Number.isSafeInteger(number) && number > 0 ? number : undefined;
+}
+
+/** Read the issue association without guessing when a reused or hand-edited PR is ambiguous. */
+function prAssociation(title: string, body: string): number | undefined {
+  const issues = new Set<number>();
+  let sawClosingLine = false;
+  let ambiguous = false;
+  for (const line of body.split(/\r?\n/)) {
+    if (!CLOSING_LINE.test(line)) continue;
+    sawClosingLine = true;
+    const matches = [...line.matchAll(ISSUE_REFERENCE)];
+    if (matches.length === 0) ambiguous = true;
+    for (const match of matches) {
+      const issue = issueNumber(match[1] ?? match[2] ?? match[3] ?? "");
+      if (issue === undefined) ambiguous = true;
+      else issues.add(issue);
+    }
+  }
+  if (issues.size === 1 && !ambiguous) return issues.values().next().value;
+  if (sawClosingLine) return undefined;
+  const titleIssue = /^work-lean #(\d+):/.exec(title.trim());
+  return titleIssue === null ? undefined : issueNumber(titleIssue[1] ?? "");
+}
+
 /** Production wiring: the real evidence gatherer and the real adapter. */
 export function landDeps(headless = false): LandDeps {
   const adapter = async (repoRoot: string) => forgeFor(repoRoot);
@@ -97,6 +146,12 @@ export function landDeps(headless = false): LandDeps {
       if (f === undefined || recorded === undefined) return undefined;
       return (await f.prView(recorded)).state === "OPEN" ? recorded : undefined;
     },
+    mergedPr: async (repoRoot, recorded) => {
+      const f = await adapter(repoRoot);
+      if (f === undefined || recorded === undefined) return undefined;
+      const pr = await f.prView(recorded);
+      return pr.state === "MERGED" ? pr : undefined;
+    },
     paused: async (repoRoot) => mergingPaused(await forgeFor(repoRoot)),
     merge: async (repoRoot, call) => {
       const f = await adapter(repoRoot);
@@ -107,6 +162,35 @@ export function landDeps(headless = false): LandDeps {
       const f = await adapter(repoRoot);
       if (f === undefined) return undefined;
       return (await f.prView(prNumber))?.state;
+    },
+    mergeCommitAfter: async (repoRoot, prNumber) => {
+      const f = await adapter(repoRoot);
+      if (f === undefined) return undefined;
+      return (await f.prView(prNumber)).mergeCommitOid;
+    },
+    prAssociationAfter: async (repoRoot, prNumber) => {
+      const f = await adapter(repoRoot);
+      if (f === undefined) return undefined;
+      const pr = await f.prView(prNumber);
+      return prAssociation(pr.title, pr.body);
+    },
+    issueState: async (repoRoot, issue) => {
+      const f = await adapter(repoRoot);
+      if (f === undefined) throw new Error("no forge adapter for this clone");
+      return (await f.issueView(issue)).state;
+    },
+    closeIssue: async (repoRoot, issue, comment) => {
+      const f = await adapter(repoRoot);
+      if (f === undefined) throw new Error("no forge adapter for this clone");
+      if (comment !== undefined) {
+        const [marker = "", ...rest] = comment.split(/\r?\n/);
+        const key = JSON.stringify([repoRoot, issue, marker]);
+        if (!deliveredLandCloseComments.has(key)) {
+          await deliverComment(repoRoot, issue, rest.join("\n"), "land-close", marker);
+          deliveredLandCloseComments.add(key);
+        }
+      }
+      await f.issueClose(issue);
     },
     toDraft: async (repoRoot, prNumber) => {
       const f = await adapter(repoRoot);

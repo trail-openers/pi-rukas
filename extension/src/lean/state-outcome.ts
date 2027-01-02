@@ -34,6 +34,7 @@ import { derivedSpecProblem } from "./state-derived-spec.ts";
 import { validatedDispatches } from "./state-dispatches.ts";
 import { buildRedRecord } from "./state-outcome-gates.ts";
 import { type PreexistingTierRecord, validatedPreexistingFailures } from "./state-outcome-maps.ts";
+import type { IssueCloseOutcome } from "./state-outcome-record.ts";
 import { RECORD_RULES } from "./state-outcome-records.ts";
 import { derivedSpecOutcomeFields } from "./state-outcome-spec-fields.ts";
 import type { LeanState, Outcome } from "./state.ts";
@@ -106,6 +107,8 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   publishedHead: "publish",
   draft: ["publish", "land"], // `land` put a head no review finished on back to draft.
   personMerges: "land",
+  issueClose: "land",
+  issueCloseReason: "land",
   // The two steps that REPORT how a run ended are the only ones that may claim a comment
   // reached the forge.
   posted: REPORTING_STATES,
@@ -279,6 +282,15 @@ export function outcomeProblem(oc: Record<string, unknown>, state?: LeanState): 
     return "outcome label fields are only recorded by a forge handback step";
   if (oc.personMerges !== undefined && oc.personMerges !== true)
     return "outcome personMerges must be true or absent";
+  const closeOutcomes: readonly IssueCloseOutcome[] = [
+    "closed-by-keyword",
+    "closed-by-landing",
+    "close-failed",
+  ];
+  if (oc.issueClose !== undefined && !closeOutcomes.includes(oc.issueClose as IssueCloseOutcome))
+    return "outcome issueClose must be closed-by-keyword, closed-by-landing or close-failed";
+  if (oc.issueCloseReason !== undefined && typeof oc.issueCloseReason !== "string")
+    return "outcome issueCloseReason must be a string or absent";
   if (oc.ciNotRun !== undefined && (oc.ciNotRun !== true || oc.kind !== "red"))
     return "outcome ciNotRun must be true only on a red ci outcome";
   if (oc.ciFailed !== undefined && (oc.ciFailed !== true || oc.kind !== "red"))
@@ -363,6 +375,10 @@ export function buildOutcome(oc: Record<string, unknown>, state?: LeanState): Ou
     ...(typeof oc.shippedVerified === "boolean" ? { shippedVerified: oc.shippedVerified } : {}),
     ...(typeof oc.draft === "boolean" ? { draft: oc.draft } : {}),
     ...(oc.personMerges === true ? { personMerges: true } : {}),
+    ...(oc.issueClose === undefined ? {} : { issueClose: oc.issueClose as IssueCloseOutcome }),
+    ...(typeof oc.issueCloseReason === "string"
+      ? { issueCloseReason: redactClip(oc.issueCloseReason, 500) }
+      : {}),
     ...(oc.ciNotRun === true ? { ciNotRun: true } : {}),
     ...(oc.ciFailed === true ? { ciFailed: true } : {}),
     ...(typeof oc.posted === "boolean" ? { posted: oc.posted } : {}),

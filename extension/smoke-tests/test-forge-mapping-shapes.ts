@@ -129,6 +129,17 @@ async function main() {
     assert(mr.baseRefName === "main", "base");
     assert(mr.state === "OPEN", "state");
   });
+  await check("PR mappers carry the post-merge commit oid", () => {
+    const mergeCommit = "d".repeat(40);
+    const gh = mapGhPr({ number: 1, state: "MERGED", mergeCommit: { oid: mergeCommit } });
+    const ghString = mapGhPr({ number: 1, state: "MERGED", mergeCommit });
+    const gl = mapGlMr({ ...GL_MR, state: "merged", squash_commit_sha: mergeCommit });
+    const glMerge = mapGlMr({ ...GL_MR, state: "merged", merge_commit_sha: mergeCommit });
+    assert(gh.mergeCommitOid === mergeCommit, `github merge commit: ${String(gh.mergeCommitOid)}`);
+    assert(ghString.mergeCommitOid === mergeCommit, "github string merge commit");
+    assert(gl.mergeCommitOid === mergeCommit, `gitlab merge commit: ${String(gl.mergeCommitOid)}`);
+    assert(glMerge.mergeCommitOid === mergeCommit, "gitlab merge_commit_sha fallback");
+  });
   await check("mapGlPipelineJobs uppercases status", () => {
     const jobs = mapGlPipelineJobs(GL_JOBS as unknown);
     assert(jobs[0]!.state === "SUCCESS", `state ${jobs[0]!.state}`);

@@ -31,6 +31,7 @@
  */
 
 import { rmSync } from "node:fs";
+import type { IssueState } from "../src/forge-types.ts";
 import type { AuthorRead } from "../src/merge-author-allowlist.ts";
 import type { HandlerCtx } from "../src/lean/engine.ts";
 import { landOutcome } from "../src/lean/land.ts";
@@ -76,6 +77,8 @@ interface LandCase {
 	baseBranch?: string;
 	/** What `stateAfter` reports once the merge has run. */
 	after?: string;
+	/** What the post-merge issue read reports. */
+	issueState?: IssueState;
 	/** Reject the merge call. */
 	mergeThrows?: boolean;
 	/** Reject the evidence read. */
@@ -94,13 +97,21 @@ interface LandCase {
 /** Run `land` on a real verified log with the forge replaced by a recorder. */
 async function run(
 	c: LandCase,
-): Promise<{ outcome?: Outcome; calls: MergeCall[]; head: string }> {
+): Promise<{
+	outcome?: Outcome;
+	calls: MergeCall[];
+	head: string;
+	issueReads: number;
+	closes: { issue: number; comment: string | undefined }[];
+}> {
 	const f = ciLandLog(9, {
 		...(c.noVerifiedHead === true ? { noVerifiedHead: true } : {}),
 		...(c.verifiedHead === undefined ? {} : { verifiedHead: c.verifiedHead }),
 	});
 	const head = c.verifiedHead ?? f.head;
 	const calls: MergeCall[] = [];
+	const closes: { issue: number; comment: string | undefined }[] = [];
+	let issueReads = 0;
 	let unknown = c.unknownReads ?? 0;
 	const deps: LandDeps = {
 		wait: async () => {},
@@ -127,6 +138,15 @@ async function run(
 				throw new Error("branch protection refused it");
 		},
 		stateAfter: async () => (c.after === undefined ? "MERGED" : c.after),
+		mergeCommitAfter: async () => "d".repeat(40),
+		prAssociationAfter: async () => 9,
+		issueState: async () => {
+			issueReads++;
+			return c.issueState ?? "CLOSED";
+		},
+		closeIssue: async (_repo, issue, comment) => {
+			closes.push({ issue, comment });
+		},
 		toDraft: async () => {},
 		// The grant is autoMerge in these cases: a judge call would be a fault of the case.
 		judge: () => () => Promise.reject(new Error("this case asks no policy judge")),
@@ -154,7 +174,10 @@ async function run(
 				: { ok: false, reason: "the author could not be read" };
 		},
 	};
-	return { outcome: await landOutcome(f.ctx as HandlerCtx, deps), calls, head };
+	const outcome = await landOutcome(f.ctx as HandlerCtx, deps);
+	if (outcome.kind === "refused")
+		assert(issueReads === 0 && closes.length === 0, "every refused landing leaves the issue unread and open");
+	return { outcome, calls, head, issueReads, closes };
 }
 
 // ── (a) everything observed -> merged, and the merge carried the pin ──────
@@ -363,11 +386,13 @@ for (const [name, c, left] of [
 	["a throwing merge", { mergeThrows: true }, undefined],
 	["a merge that did not merge", { after: "OPEN" }, undefined],
 ] as [string, LandCase, true | undefined][]) {
-	const { outcome } = await run(c);
+	const r = await run(c);
+	const { outcome } = r;
 	assert(
 		outcome?.kind === "refused" && outcome.personMerges === left,
 		`${name}: ${left ? "left to a person" : "not marked"} (${JSON.stringify(outcome)})`,
 	);
+	assert(r.issueReads === 0 && r.closes.length === 0, `${name}: a refused landing never reads or closes the issue`);
 }
 {
 	// The gate sits after the head equality, so a PR whose head is not the verified
@@ -434,6 +459,10 @@ for (const [name, c, left] of [
 		paused: async () => ({ paused: false, why: "no open merge-paused issue" }),
 		merge: async () => {},
 		stateAfter: async () => "MERGED",
+		mergeCommitAfter: async () => "d".repeat(40),
+		prAssociationAfter: async () => 9,
+		issueState: async () => "CLOSED",
+		closeIssue: async () => {},
 		changedPaths: async () => ({ ok: true, paths: ["src/a.ts"], mainline: "main" }),
 		loadConfig: async () => ({ autoMerge: true }),
 		checkAuthor: async (_repo: string, base: string, author: AuthorRead) => {

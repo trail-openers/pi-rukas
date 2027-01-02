@@ -23,6 +23,8 @@ import type { DispatchUsageRow } from "./step-budget.ts";
  * index signature: a handler that adds a scratch field is a compile error, which
  * is what keeps the durable log a record of verdicts an operator reads.
  */
+export type IssueCloseOutcome = "closed-by-keyword" | "closed-by-landing" | "close-failed";
+
 export interface Outcome extends DirectReviewFields, RefusalFields, UnpreparedFields {
   kind: string;
   reason?: string;
@@ -65,6 +67,10 @@ export interface Outcome extends DirectReviewFields, RefusalFields, UnpreparedFi
   draft?: boolean;
   /** `land` only, on a refusal: a person merges this PR, and nothing the step read speaks against it. Absent on every other refusal, which is how a PR that moved, closed or stopped being mergeable is told apart. */
   personMerges?: true;
+  /** `land` only, after a confirmed merge: how the issue backstop ended. */
+  issueClose?: IssueCloseOutcome;
+  /** `land` only: the read or close disclosure behind the backstop outcome. */
+  issueCloseReason?: string;
   /** `handback`/`decline` only: whether the comment reached the forge. The step never throws either way, so this is the ONLY record of a failed post; absent is read as NOT delivered. */
   posted?: boolean;
   /** `handback` only: the forge label leg was attempted after a successful comment post. A closed issue uses the legacy `attention: "issue-closed"` skip instead. */

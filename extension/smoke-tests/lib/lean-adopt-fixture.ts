@@ -183,7 +183,12 @@ export async function adoptRig(opts: {
   }
 
   const bin = mkdtempSync(path.join(root, "bin-"));
-  const forge = writeFakeForge(bin, { origin, branch, issueBody: opts.body ?? ADOPT_SPEC_BODY });
+  const forge = writeFakeForge(bin, {
+    origin,
+    branch,
+    issueBody: opts.body ?? ADOPT_SPEC_BODY,
+    prBody: `Closes #${String(issue)}`,
+  });
   if (opts.issueFails === true) forge.patch({ issueBody: "__issueFails" });
   if (opts.mergedOpenPr === true) forge.patch({ opened: true });
   // A stub `pi` that answers every seat with the proof review's clean reply and writes nothing: the

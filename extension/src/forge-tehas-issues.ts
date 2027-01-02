@@ -29,6 +29,7 @@ import {
   blueprintEditCmd,
   blueprintSearchCmd,
   blueprintViewCmd,
+  ticketCloseCmd,
   ticketMarkCmd,
   ticketRecentCmd,
   ticketViewCmd,
@@ -63,6 +64,16 @@ export function tehasIssueMethods(deps: TehasIssueDeps) {
     runData(blueprintCommentsCmd(number, mine), `blueprint comments ${String(number)}`).then(
       (data) => tehasRows(data, ["comments"], `blueprint comments ${String(number)}`),
     );
+
+  const issueComment = async (number: number, body: string): Promise<string> => {
+    const checked = (await checkPublicText("issue comment", body)).text;
+    const ctx = `blueprint comment ${String(number)}`;
+    return withBodyFile("blueprint-comment", checked, (file) =>
+      runEnvelope(blueprintCommentCmd(number, file), ctx).then(({ env, text }) =>
+        commentAnswer(env, text),
+      ),
+    );
+  };
 
   return {
     // The view is two reads merged into one answer: the blueprint carries the
@@ -217,14 +228,11 @@ export function tehasIssueMethods(deps: TehasIssueDeps) {
       return mapTehasIssue(data, ctx);
     },
 
-    issueComment: async (number: number, body: string): Promise<string> => {
-      const checked = (await checkPublicText("issue comment", body)).text;
-      const ctx = `blueprint comment ${String(number)}`;
-      return withBodyFile("blueprint-comment", checked, (file) =>
-        runEnvelope(blueprintCommentCmd(number, file), ctx).then(({ env, text }) =>
-          commentAnswer(env, text),
-        ),
-      );
+    issueComment,
+
+    issueClose: async (number: number, comment?: string): Promise<void> => {
+      if (comment !== undefined) await issueComment(number, comment);
+      await runEnvelope(ticketCloseCmd(number), `ticket close ${String(number)}`);
     },
   };
 }

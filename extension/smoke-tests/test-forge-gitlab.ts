@@ -63,6 +63,9 @@ async function main() {
       `no --output (no version has it) and no file form the older builds lack: ${argv.join(" ")}`,
     );
   });
+  await check("issueCloseCmd closes an issue", () => {
+    assert(forgeCommands.issueCloseCmd("gitlab", 42) === "glab issue close 42", "close command");
+  });
   await check("issueEditCmd uses glab api -X PUT with description=@file read by --field", () => {
     // `glab api` IS the surface that expands `@path` (its `-F/--field` help: "If
     // the value starts with @, the rest of the value is interpreted as a filename
@@ -186,6 +189,19 @@ async function main() {
     await check("issueSearch returns an array", async () => {
       const issues = await forge.issueSearch("bug");
       assert(issues.length === 1 && issues[0]!.number === 42, `len ${issues.length}`);
+    });
+  }
+
+  {
+    const { fn, calls } = mkExec({
+      "glab api --method POST": { stdout: JSON.stringify({ id: 9, body: "closing" }) },
+      "glab issue close 42": { stdout: "" },
+    });
+    const forge = createForge(det, { execFn: fn });
+    await check("issueClose posts its optional comment and closes", async () => {
+      await forge.issueClose(42, "closing");
+      assert(calls.some((c) => c.includes("glab api --method POST")), "comment command");
+      assert(calls.some((c) => c.includes("glab issue close 42")), "close command");
     });
   }
 
