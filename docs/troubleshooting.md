@@ -642,7 +642,11 @@ Nothing stopped it at any layer: trust mode (the default on an interactive host)
 
 The distinction: the permission layers answer *"may this role run git?"* — yes. This answers *"may anything destroy work nobody has captured yet?"* — no. The container fence and the operator's trust both protect the **host**; neither protects the developer's own diff.
 
-**Still allowed**, because they lose nothing: `git checkout <branch>` (git refuses to clobber local edits), `git reset` without `--hard`, `git restore --staged`, `git stash push` (recoverable via `git stash list`), and `git clean -n`.
+The damaging restore in the observed runs was a ref-qualified tree or directory checkout (`git checkout <ref> -- .` or `<directory>`), which the old predicate did not match; bare reset and stash were also unblocked. Judge the git argv and its path list, not just the first verb.
+
+**Still allowed**, because they lose nothing: `git checkout <branch>` (git refuses to clobber local edits), `git reset --soft <commit>`, a single-file `git restore --staged <file>`, an explicitly messaged `git stash push -m <message>` (recoverable via `git stash list`), and `git clean -n`. A committed checkout or restore is also allowed only when it names exactly one literal file: `git checkout <ref> -- <file>` and `git restore --source=<ref> -- <file>`.
+
+For a mutant check, commit the work first and restore by re-reading `git show <commit>:<path>` and re-applying those bytes to that one file with the edit tool. Do not use a whole-tree, directory, multi-file, bare-reset, bare-stash, or forced-clean restore; the guard refuses those forms because they can discard unrelated uncommitted work. Restore-related commands that redirect the repository or index through `GIT_DIR`, `GIT_WORK_TREE`, Git `-c`, or `--config-env` are refused too.
 
 Opt out with `PI_ENSEMBLE_ALLOW_DESTRUCTIVE_GIT=1`.
 

@@ -5,8 +5,8 @@
  * model is faked: each developer child is a function that writes what the case says into the tree it was
  * given. The cases: the first child and then the finisher, in that order, in the run's own tree, and the
  * fold ships what they leave; the finisher sees the first child's tree; a dead finisher keeps the first
- * child's work; a first child with no change is finished; a first child's own commit reaches the finisher
- * uncommitted; a child with no source change at all falls through; a spent purse buys no child; a file the
+ * child's work; a first child with no change is finished; a first child's checkpoint commit stays on HEAD
+ * for the finisher; a child with no source change at all falls through; a spent purse buys no child; a file the
  * first child moved is gone from its old path; a finisher that loses the first child's work gives it back;
  * two children that could not run are an error, not an empty attempt.
  */
@@ -65,8 +65,8 @@ interface Visit {
   cleanAtDispatch: boolean;
   /** Git calls made after the first child answered; a killed visit must make none. */
   execAfterKill: number;
-  /** What the finisher found in the tree when it was dispatched: the first child's work, uncommitted. */
-  finisherSaw?: { status: string; diffHead: string };
+  /** What the finisher found in the tree when it was dispatched: the first child's work. */
+  finisherSaw?: { status: string; diffHead: string; diffBase: string; head: string };
   /** A program the first child planted ran in the parent's git calls between the two children. */
   plantRan?: boolean;
 }
@@ -149,6 +149,8 @@ async function visit(
         record.finisherSaw = {
           status: spawnGit(cwd, "status", "--porcelain"),
           diffHead: spawnGit(cwd, "diff", "--name-only", "HEAD"),
+          diffBase: spawnGit(cwd, "diff", "--name-only", headBefore),
+          head: spawnGit(cwd, "rev-parse", "HEAD"),
         };
       }
       const child = finisher ? (script.finisher ?? { writes: {} }) : script.first;
@@ -280,7 +282,7 @@ await withEnv(onGitEnv(), async () => {
     }
   }
 
-  // (4) The first child committed its own work: the finisher still sees it as uncommitted work.
+  // (4) The first child's commit remains a checkpoint on HEAD for the finisher.
   {
     const repo = originRepo({ files: { "src/a.ts": "export const a = 1;\n" } });
     try {
@@ -289,8 +291,15 @@ await withEnv(onGitEnv(), async () => {
         first: { writes: { "src/own.ts": "export const own = 1;\n" }, commits: true },
       });
       check(
-        v.finisherSaw?.diffHead.includes("src/own.ts") === true && v.finisherSaw.status !== "",
-        "(4) a self-committed first child reaches the finisher as uncommitted work",
+        v.finisherSaw?.status === "" &&
+          v.finisherSaw.diffHead === "" &&
+          v.finisherSaw.diffBase.includes("src/own.ts") &&
+          v.finisherSaw.head !== base,
+        "(4) a self-committed first child reaches the finisher as a checkpoint on HEAD",
+      );
+      check(
+        v.prompts[1]?.includes(DIRECT_FINISHER_LEAD) === false,
+        "(4) a checkpoint-only handover does not claim the tree is uncommitted",
       );
       check(
         v.kind === "delivered" && shipped(repo.repoRoot, v.head).includes("src/own.ts"),

@@ -22,7 +22,7 @@ import path from "node:path";
 import { execWithSignal } from "./exec-cancel.ts";
 import { leanDirectFoldDepGuardEnabled } from "./lean-direct-fold-dep-guard-switch.ts";
 import { BuildInfraError } from "./lean/build-errors.ts";
-import { changedSet, must } from "./lean/build-git.ts";
+import { changedSet, fields, must } from "./lean/build-git.ts";
 import { normaliseBuild } from "./lean/build-normalise.ts";
 import type { BuildExec, NormaliseReport } from "./lean/build-types.ts";
 import { globMatches, testLocationOf } from "./lean/config-test-location.ts";
@@ -311,10 +311,22 @@ export async function changedSourceCount(
   wt: string,
   headBefore: string,
   protectedPaths?: readonly string[],
+  atHead?: string,
 ): Promise<number> {
   try {
     const isProtected = foldProtectedPredicate(protectedPaths);
-    return (await changedSet(exec, wt, headBefore)).filter((rel) => !isProtected(rel)).length;
+    const changed =
+      atHead === undefined
+        ? await changedSet(exec, wt, headBefore)
+        : fields(
+            await must(
+              exec,
+              wt,
+              ["diff", "--no-renames", "--name-only", "-z", headBefore, atHead],
+              "read the committed changes",
+            ),
+          );
+    return changed.filter((rel) => !isProtected(rel)).length;
   } catch {
     return -1;
   }

@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { LEAN_CHECKPOINT_RULE } from "../src/developer-mutant-doctrine.ts";
 /**
  * smoke-tests/test-lean-direct-own-gate-fix-round — the ONE fix round a direct head's own red gate buys
  * (#2989 AC1–AC6), and the rows the retired regression round left unclaimed.
@@ -94,19 +95,15 @@ const passes = (r: Row): number => r.legs["fast@head"] ?? 0;
     "(1) the brief forbids weakening tests to pass",
   );
   assert(
-    /\*\*Do not commit and do not push\*\*/.test(brief),
-    "(1) the brief keeps publish as the first push (AC5)",
+    brief.includes("**Do not push.**") && brief.includes("driver folds checkpoint commits"),
+    "(1) the brief keeps publish as the first push while allowing checkpoint commits (AC5)",
   );
-  // The positive half of AC5: the only git words the brief carries are the prohibition itself — a seat
-  // told to commit or push would be told to do the one thing the step does for it.
+  // Lean children checkpoint on their own branch; the driver folds those commits before publish.
   assert(
-    (brief.match(/\bcommit\b|\bpush\b/gi) ?? []).every((w) =>
-      /Do not commit and do not push/i.test(brief),
-    ) &&
-      /\bcommit\b/i.test(brief) &&
-      /\bpush\b/i.test(brief) &&
-      !/\bgit\b/.test(brief),
-    "(1) the brief's only commit/push words are the prohibition, and it names no git command (AC5)",
+    brief.includes(LEAN_CHECKPOINT_RULE) &&
+      !/do not commit/i.test(brief) &&
+      !/\bgit\s+push\b/i.test(brief),
+    "(1) the brief requires a checkpoint but never tells the seat to push (AC5)",
   );
   assert(
     brief.includes("pytest -q {file}"),
