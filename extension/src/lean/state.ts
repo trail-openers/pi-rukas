@@ -24,6 +24,8 @@ import { type CallerMerge, callerMergeField } from "../lean-caller-merge.ts";
 import { callerVerifyField } from "../lean-caller-verify-args.ts";
 import type { CallerVerify } from "../lean-caller-verify.ts";
 import { type Unprepared, unpreparedField } from "../lean-unprepared.ts";
+import { validateRequiredOutputs } from "../required-output-contract.ts";
+import type { RequiredOutputItem } from "../required-output-types.ts";
 import { assertDeadline } from "./deadline-record.ts";
 import { type RunOwner, runOwnerField, runOwnerProblem } from "./progress-record.ts";
 import { type DerivedSpec, assertDerivedSpec } from "./state-derived-spec.ts";
@@ -164,6 +166,8 @@ export interface LeanRun {
    * files keep loading — same schema version.
    */
   derivedSpec?: DerivedSpec;
+  /** The declaration supplied when this run started; a resume keeps the same contract. */
+  requiredOutputs?: readonly RequiredOutputItem[];
   /** The caller's `--merge`, stored at creation so a resume cannot change it. Absent is "not stated". */
   callerMerge?: CallerMerge;
   /** `--unprepared draft`, stored the same way. Absent is `refuse`. */
@@ -214,7 +218,13 @@ export function createRun(
     Partial<
       Pick<
         LeanRun,
-        "baseRef" | "callerBase" | "callerMerge" | "unprepared" | "callerVerify" | "adopt"
+        | "baseRef"
+        | "callerBase"
+        | "callerMerge"
+        | "unprepared"
+        | "callerVerify"
+        | "requiredOutputs"
+        | "adopt"
       >
     >,
 ): LeanRun {
@@ -233,6 +243,7 @@ export function createRun(
     ...(init.callerMerge === undefined ? {} : { callerMerge: init.callerMerge }),
     ...(init.unprepared === undefined ? {} : { unprepared: init.unprepared }),
     ...(init.callerVerify === undefined ? {} : { callerVerify: init.callerVerify }),
+    ...(init.requiredOutputs === undefined ? {} : { requiredOutputs: init.requiredOutputs }),
     ...(init.adopt === undefined ? {} : { adopt: init.adopt }),
   };
 }
@@ -350,6 +361,14 @@ export function assertRunFile(obj: unknown, file: string): LeanRun {
       ...(pg === undefined ? {} : { progress: progressOf(pg) }),
     });
   }
+  let requiredOutputs: readonly RequiredOutputItem[] | undefined;
+  if (r.requiredOutputs !== undefined) {
+    try {
+      requiredOutputs = validateRequiredOutputs(r.requiredOutputs);
+    } catch (err) {
+      bad(`requiredOutputs is invalid: ${(err as Error).message}`);
+    }
+  }
   // Built field by field rather than cast: a caller must be able to trust
   // every field it reads, and an `as unknown as LeanRun` made a field this
   // function never checked look as validated as the ones it did.
@@ -377,6 +396,7 @@ export function assertRunFile(obj: unknown, file: string): LeanRun {
     ...runOwnerField(r.owner),
     ...(r.deadlineMs === undefined ? {} : { deadlineMs: assertDeadline(r.deadlineMs) }),
     ...(r.derivedSpec === undefined ? {} : { derivedSpec: assertDerivedSpec(r.derivedSpec) }),
+    ...(requiredOutputs === undefined ? {} : { requiredOutputs }),
     ...callerMergeField(r.callerMerge, bad),
     ...unpreparedField(r.unprepared, bad),
     ...callerVerifyField(r.callerVerify, bad),
@@ -430,7 +450,12 @@ function retiredReviewStep(state: unknown, outcome: unknown): boolean {
   if (typeof outcome !== "object" || outcome === null) return false;
   if (RETIRED_REVIEW_KEYS.some((key) => key in outcome)) return true;
   if (state !== "review") return false;
-  const oc = outcome as { kind?: unknown; rounds?: unknown; waves?: unknown; review?: unknown };
+  const oc = outcome as {
+    kind?: unknown;
+    rounds?: unknown;
+    waves?: unknown;
+    review?: unknown;
+  };
   return (
     oc.kind === "fixed" ||
     (oc.kind === "done" && ("rounds" in oc || "waves" in oc || "review" in oc))

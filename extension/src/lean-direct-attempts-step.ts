@@ -68,7 +68,19 @@ import type { PiSpec } from "./lean/spec.ts";
 import { CaptureBudget } from "./lean/specify-capture.ts";
 import { type Proof, TEST_TIMEOUT_MS, runTestFile } from "./lean/specify-proof.ts";
 import { resetWorktreeToBase } from "./lean/specify-reset.ts";
-import { type DispatchUsageRow, dispatchUsageRow } from "./lean/step-budget.ts";
+import {
+  type DispatchUsageRow,
+  directDispatchSpec,
+  dispatchUsageRow,
+  dispatchUsageRows,
+  requiredOutputErrorRow,
+  requiredOutputFailure,
+  requiredOutputFoldBlocked,
+  requiredOutputVerdictFields,
+} from "./lean/step-budget.ts";
+import { requiredOutputContract } from "./required-output-contract.ts";
+import type { RequiredOutputItem } from "./required-output-types.ts";
+import { finalizeRequiredOutputs, requiredOutputReaskForDispatch } from "./required-outputs.ts";
 import { trace, traceWarn } from "./trace.ts";
 
 /** Why the step fell through when no attempt left a non-test change. */
@@ -84,6 +96,7 @@ export function attemptPrompt(o: {
   /** The project's own protected globs (`.pi/work.json` `lean.protectedPaths`), named beside the
    *  built-ins so a session does not spend itself on an edit the fold reverts (#3269). */
   protectedPaths?: readonly string[];
+  requiredOutputs?: readonly RequiredOutputItem[];
 }): string {
   const protectedLine = protectedPromptBlock(o.protectedPaths);
   const issueSection = leanIssueSection(o.issueBody, undefined, o.spec.problem);
@@ -107,6 +120,7 @@ export function attemptPrompt(o: {
       : `The project runs one test file with \`${o.testRunner}\` — the literal \`${TEST_RUNNER_PLACEHOLDER}\` is replaced by the file's path.`,
     "Leave your work in the working directory. Do not push, and do not open a pull request.",
     ...(protectedLine === "" ? [] : [protectedLine]),
+    ...(o.requiredOutputs === undefined ? [] : ["", requiredOutputContract(o.requiredOutputs)]),
   ].join("\n");
 }
 
@@ -185,15 +199,17 @@ export async function runAttempts(
   const numbers = Array.from({ length: ATTEMPT_COUNT }, (_, i) => i + 1);
   const cross = tree("cross");
   const rows: DispatchUsageRow[] = [];
+  const requiredOutputs = ctx.requiredOutputs ?? ctx.run.requiredOutputs ?? deps.requiredOutputs;
   const exec = execWithSignal(deps.exec, ctx.signal);
   // The protected paths the commit's fold took back (#3269), said on either verdict.
   let takenBack: string[] = [];
   const takenBackField = () => (takenBack.length === 0 ? {} : { takenBack });
   const fell = (reason: string, attempts?: AttemptsRecord): DirectVerdict => ({
     kind: "fell-through",
-    reason,
+    reason: requiredOutputFailure(rows) ?? reason,
     ...takenBackField(),
     ...(rows.length === 0 ? {} : { dispatches: rows }),
+    ...requiredOutputVerdictFields(rows),
     ...(attempts === undefined ? {} : { attempts }),
   });
   if (directKilled(ctx.signal)) return fell(DIRECT_FELL_KILLED);
@@ -236,28 +252,42 @@ export async function runAttempts(
         const budget = deps.arm(cfg.buildRow);
         if (directKilled(ctx.signal)) return none;
         const signal = combinedSignal(ctx.signal, budget.opts.signal);
+        const dispatchOpts = {
+          writeFence: {
+            ...fence,
+            scratch: `${fence.scratch}-attempt-${String(n)}`,
+          },
+          ...budget.opts,
+          ...(signal === undefined ? {} : { signal }),
+          extraArgs: ["--no-skills"],
+        };
+        const spec = directDispatchSpec(
+          "developer",
+          attemptPrompt({
+            issue: ctx.issue,
+            spec: o.spec,
+            worktree: dir,
+            ...(cfg.testRunner === undefined ? {} : { testRunner: cfg.testRunner }),
+            ...(deps.issueBody === undefined ? {} : { issueBody: deps.issueBody }),
+            ...(cfg.protectedPaths === undefined ? {} : { protectedPaths: cfg.protectedPaths }),
+            ...(requiredOutputs === undefined ? {} : { requiredOutputs }),
+          }),
+          dir,
+          requiredOutputs,
+        );
         const result = await deps
-          .dispatch(
-            {
-              role: "developer",
-              prompt: attemptPrompt({
-                issue: ctx.issue,
-                spec: o.spec,
-                worktree: dir,
-                ...(cfg.testRunner === undefined ? {} : { testRunner: cfg.testRunner }),
-                ...(deps.issueBody === undefined ? {} : { issueBody: deps.issueBody }),
-                ...(cfg.protectedPaths === undefined ? {} : { protectedPaths: cfg.protectedPaths }),
-              }),
+          .dispatch(spec, dispatchOpts)
+          .then((raw) =>
+            finalizeRequiredOutputs(requiredOutputs, raw, {
               cwd: dir,
-            },
-            {
-              writeFence: { ...fence, scratch: `${fence.scratch}-attempt-${String(n)}` },
-              ...budget.opts,
-              ...(signal === undefined ? {} : { signal }),
-              extraArgs: ["--no-skills"],
-            },
+              base: spec.requiredOutputBase,
+              baseline: spec.requiredOutputBaseline,
+              signal,
+              reask: requiredOutputReaskForDispatch(spec, dispatchOpts, deps.workCycleTrust),
+            }),
           )
           .catch((err: unknown) => {
+            if (requiredOutputs !== undefined) rows.push(requiredOutputErrorRow(requiredOutputs));
             trace(
               `lean/direct attempts: attempt ${String(n)} dispatch rejected: ${errorMessage(err)}`,
             );
@@ -265,7 +295,7 @@ export async function runAttempts(
           });
         if (result === undefined) return none;
         const row = dispatchUsageRow(result);
-        rows.push(row);
+        rows.push(...dispatchUsageRows(result));
         if (directKilled(ctx.signal)) return { ...none, tokens: row.usage.output };
         const found = await changedSet(deps.exec, dir, base).catch((err: unknown) => {
           trace(
@@ -297,6 +327,7 @@ export async function runAttempts(
       }),
     );
     if (directKilled(ctx.signal)) return fell(DIRECT_FELL_KILLED);
+    if (requiredOutputFoldBlocked(rows)) return fell(ATTEMPTS_FELL_EMPTY);
 
     // The cross-check: every cell gets a fresh clone, so no earlier cell's bytes or outputs remain.
     const cell = async (tests: Attempt, change?: Attempt): Promise<Cell> => {
@@ -439,7 +470,10 @@ export async function runAttempts(
     let verify: DirectVerify;
     try {
       verify = await directVerifyOutcome(
-        { ...ctx, reserveMs: directGateReserveMs(ctx.run.deadlineMs, ctx.now()) },
+        {
+          ...ctx,
+          reserveMs: directGateReserveMs(ctx.run.deadlineMs, ctx.now()),
+        },
         deps.verifyDeps ?? directVerifyDeps(),
       );
     } catch (err) {
@@ -449,6 +483,7 @@ export async function runAttempts(
       };
     }
     if (directKilled(ctx.signal)) return fell(DIRECT_FELL_KILLED, record);
+    if (requiredOutputFoldBlocked(rows)) return fell(ATTEMPTS_FELL_EMPTY, record);
     return {
       kind: "delivered",
       head,

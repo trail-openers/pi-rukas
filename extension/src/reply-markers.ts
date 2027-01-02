@@ -117,6 +117,13 @@ export interface MarkerContract {
 
 export const MARKER_CONTRACTS: readonly MarkerContract[] = [
   {
+    token: "Required report sections",
+    values: "top-level ## <name> headings with non-empty content",
+    consumer: "required-output-sections.ts",
+    onAbsence:
+      "a declared child-claimed item is missing or empty; harness-derived items are checked from git or the filesystem instead",
+  },
+  {
     token: "VERDICT",
     values: ["CRITICAL_ISSUES_FOUND", "ISSUES_FOUND", "MINOR_OBSERVATIONS", "APPROVED"],
     // Two consumers read this token and must not be conflated: the loop's own

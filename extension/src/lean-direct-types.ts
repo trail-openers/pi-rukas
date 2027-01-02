@@ -4,6 +4,7 @@ import type { DirectVerify } from "./lean-direct-verify.ts";
 import type { TicketReviewRecord } from "./lean-ticket-review.ts";
 import type { BuildExec } from "./lean/build-types.ts";
 import type { DispatchUsageRow } from "./lean/step-budget.ts";
+import type { RequiredOutputItem } from "./required-output-types.ts";
 
 /** The slice of the engine's handler context this step reads: the run, the repo and git. */
 export interface DirectCtx {
@@ -24,11 +25,15 @@ export interface DirectCtx {
     resumed?: boolean;
     /** The run is unprepared: its gate only compares the project's tests (`lean-unprepared.ts`). */
     notConfigured?: boolean;
+    /** The run's explicit final-report declaration. */
+    requiredOutputs?: readonly RequiredOutputItem[];
   };
   /** The run's clock, the deadline's reference. */
   now: () => number;
   /** The caller's kill signal; no later child or fold may start after it aborts. */
   signal?: AbortSignal;
+  /** Declared final-report labels for this direct developer step. */
+  requiredOutputs?: readonly RequiredOutputItem[];
 }
 
 /** What the step decided; the machine reads `kind`. */
@@ -50,6 +55,8 @@ export interface DirectVerdict {
   died?: Error;
   /** The dispatch rows this step bought, for the outcome's `dispatches`. */
   dispatches?: DispatchUsageRow[];
+  /** Declared report sections missing or empty in the developer report. */
+  missingRequiredOutputs?: string[];
   /** The `attempts` mode's record, when that mode ran the step. */
   attempts?: AttemptsRecord;
   /** The whole-change reviews and any findings left after their one fix round. */

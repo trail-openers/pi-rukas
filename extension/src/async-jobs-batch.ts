@@ -20,14 +20,21 @@ import { type BatchReportInput, reportsGitState, totalTokens } from "./async-job
 import { makeSlowWatch } from "./async-jobs-slow.ts";
 import * as live from "./dispatch-deck-live.ts";
 import * as dispatchDeck from "./dispatch-deck.ts";
+import { dispatchReportDone } from "./dispatch-report-done.ts";
 import { type GitLineFor, gitStateLine } from "./git-state.ts";
 import * as lifecycle from "./lifecycle-events.ts";
 import * as pendingJobs from "./pending-jobs-signal.ts";
+import {
+  requiredOutputRepositoryRoot,
+  requiredOutputState,
+  verificationOf,
+} from "./required-output-verification.ts";
+import { finalizeRequiredOutputs, validateRequiredOutputs } from "./required-outputs.ts";
 import * as sessionAutosave from "./session-autosave.ts";
 import { feedSlowProgress } from "./slow-notice.ts";
 import { registerKeyedChild, unregisterKeyedChild } from "./spawn-kill.ts";
 import { trace, traceWarn } from "./trace.ts";
-import type { DispatchResult } from "./types.ts";
+import type { DispatchResult, RequiredOutputItem, RequiredOutputReask } from "./types.ts";
 
 interface StartBatchInput {
   batchLabel: string;
@@ -38,6 +45,10 @@ interface StartBatchInput {
     role: string;
     /** #1015 — resolved member cwd; the developer/ops member's git-state line runs here. */
     cwd?: string;
+    requiredOutputs?: readonly RequiredOutputItem[];
+    requiredOutputBase?: string | null;
+    requiredOutputBaseline?: import("./required-output-types.ts").RequiredOutputBaseline | null;
+    reask?: RequiredOutputReask;
     work: (signal: AbortSignal, hooks: WorkHooks) => Promise<DispatchResult>;
   }>;
 }
@@ -114,7 +125,11 @@ async function settleBatch(
     jobs.delete(batchId);
     dispatchDeck.clearBatchEntry(batchId);
     const batchMs = Date.now() - startedAt;
-    const anyFailed = memberResults.some((m) => "failed" in m.result || !m.result.ok);
+    const anyFailed = memberResults.some(
+      (m) =>
+        "failed" in m.result ||
+        (m.result.requiredOutputCheck === undefined ? !m.result.ok : !dispatchReportDone(m.result)),
+    );
     // #1389 — every read of a member's `usage` is a read of UNTRUSTED data a
     // child produced, so the whole pre-report block sits in its own try: a
     // getter that throws here must land in the same stand-in path as a report
@@ -174,6 +189,21 @@ export function startBatch(
   pi: ExtensionAPI,
   input: StartBatchInput,
 ): { batchId: string; jobIds: string[] } {
+  for (const member of input.members) validateRequiredOutputs(member.requiredOutputs);
+  const changedFileMembers = input.members.filter((member) =>
+    member.requiredOutputs?.some((item) => verificationOf(item) === "changed-files"),
+  );
+  if (changedFileMembers.length > 0) {
+    const roots = input.members.map((member) => requiredOutputRepositoryRoot(member.cwd));
+    for (const member of changedFileMembers) {
+      const root = requiredOutputRepositoryRoot(member.cwd);
+      if (roots.filter((candidate) => candidate === root).length > 1)
+        throw new Error(
+          "changed-files required outputs cannot be verified for parallel members sharing a repository; use separate worktrees",
+        );
+    }
+  }
+  const outputStates = input.members.map((member) => requiredOutputState(member));
   // An empty batch would never settle (no member completes the orchestrator), so
   // it would hold its pending slot forever. Refuse it up-front.
   if (input.members.length === 0) {
@@ -234,7 +264,8 @@ export function startBatch(
   }> = [];
 
   try {
-    for (const m of input.members) {
+    for (const [index, m] of input.members.entries()) {
+      const outputState = outputStates[index] ?? {};
       const jobId = newJobId();
       memberJobIds.push(jobId);
       const memberAbort = new AbortController();
@@ -337,12 +368,27 @@ export function startBatch(
       void new Promise<DispatchResult>((resolve) =>
         resolve(m.work(memberAbort.signal, memberHooks)),
       )
+        .then((rawResult) =>
+          finalizeRequiredOutputs(m.requiredOutputs, rawResult, {
+            cwd: m.cwd,
+            base: outputState.requiredOutputBase,
+            baseline: outputState.requiredOutputBaseline,
+            reask: m.reask,
+            signal: memberAbort.signal,
+          }),
+        )
         .then(
           (result) => {
             if (memberState.killedBySetupFailure) return;
             // #916 — the settle outcome for the live view (member finished).
-            releaseBatchMember(jobId, memberSlow.stop, "finished", memberState);
-            sessionAutosave.recordOutcome(result.ok);
+            const done = m.requiredOutputs === undefined ? result.ok : dispatchReportDone(result);
+            releaseBatchMember(
+              jobId,
+              memberSlow.stop,
+              m.requiredOutputs === undefined ? "finished" : done ? "finished" : "failed",
+              memberState,
+            );
+            sessionAutosave.recordOutcome(done);
             memberResults.push({ jobId, label: m.label, result });
           },
           (err: Error) => {

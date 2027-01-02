@@ -44,6 +44,7 @@ import { CALLER_FLAGS, type CallerVerify } from "../lean-caller-verify.ts";
 import { publicWords } from "../lean-public-words.ts";
 import type { Unprepared } from "../lean-unprepared.ts";
 import { runWorkLean } from "../lean/command.ts";
+import type { RequiredOutputItem } from "../required-output-types.ts";
 // The single-line rules for everything this verb prints, in one module: see its
 // header for why the bounds live there and are re-exported from here.
 import {
@@ -99,6 +100,7 @@ export const WORK_LEAN_FLAGS = [
   ...Object.values(CALLER_FLAGS),
   "--timeout",
   "--unprepared",
+  "--required-outputs",
 ] as const;
 /** The flags that take one value. Published beside the bools for `--capabilities`. */
 export const WORK_LEAN_VALUE_FLAGS = [
@@ -109,10 +111,11 @@ export const WORK_LEAN_VALUE_FLAGS = [
   ...Object.values(CALLER_FLAGS),
   "--timeout",
   "--unprepared",
+  "--required-outputs",
 ] as const;
 
 export const USAGE =
-  "usage: work-lean <issue> [--json] [--restart | --continue-pr] [--timeout <minutes>] [--base <branch>] [--spec-intake <require|derive>] [--merge <allowed|never>] [--unprepared <draft|refuse>] [--verify-full <cmd>] [--verify-test <cmd with {file}>] [--verify-roster <cmd with {report}>] [--test-dir <dir> --test-glob <glob>]";
+  "usage: work-lean <issue> [--json] [--restart | --continue-pr] [--timeout <minutes>] [--base <branch>] [--spec-intake <require|derive>] [--merge <allowed|never>] [--unprepared <draft|refuse>] [--required-outputs <json>] [--verify-full <cmd>] [--verify-test <cmd with {file}>] [--verify-roster <cmd with {report}>] [--test-dir <dir> --test-glob <glob>]";
 
 /** What a run is described by once its document is built. */
 export interface LeanRunOutcome {
@@ -134,6 +137,7 @@ export type RunLean = (
     /** #2929 — the 40-hex head the verb's entry check resolved (`lean/adopt.ts`). */
     adopt?: string;
     base?: string;
+    requiredOutputs?: readonly RequiredOutputItem[];
   },
 ) => Promise<LeanRunOutcome>;
 
@@ -398,6 +402,7 @@ async function runLeanPlan(
         // refuses the adoption (40) BEFORE the record exists; the run only ever sees the oid.
         ...(plan.adopt === undefined ? {} : { adopt: plan.adopt }),
         ...(plan.base === undefined ? {} : { base: plan.base }),
+        ...(plan.requiredOutputs === undefined ? {} : { requiredOutputs: plan.requiredOutputs }),
       }),
     );
     if (!wellFormed(raw)) throw new Error("the run returned a malformed outcome");

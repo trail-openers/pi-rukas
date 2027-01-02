@@ -66,8 +66,8 @@ try {
   check(tool.name === "start_lean_driver", "registers start_lean_driver");
   const props = Object.keys(tool.parameters.properties ?? {});
   check(
-    props.join(",") === "issue,specIntake,timeoutMinutes,restart",
-    `takes issue, specIntake, timeoutMinutes, restart (${props})`,
+    props.join(",") === "issue,specIntake,timeoutMinutes,requiredOutputs,restart",
+    `takes issue, specIntake, timeoutMinutes, requiredOutputs, restart (${props})`,
   );
   check(
     !props.some((p) => /merge|protected|grant/i.test(p)),
@@ -363,7 +363,7 @@ try {
     const handlers = phase1Handlers(git.dir, 10, specIntake ? { specIntake } : {}, {
       fetchBody: async () => "a prose ticket with no block",
       issueTitle: async () => "t",
-      loadConfig: async () => ({ verify: { test: "pytest {file}" } }) as never,
+      loadConfig: async () => ({ verify: { test: "pytest {file}", full: "true" } }) as never,
       dispatch: async () => {
         dispatched = true;
         throw new Error("stop here");

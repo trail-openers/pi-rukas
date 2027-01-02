@@ -210,6 +210,28 @@ process.env[SWITCH] = "1";
   }
 }
 
+{
+  const { repoRoot, ctx, deps } = repairRepo();
+  try {
+    const visit = directRepairVisit(ctx.steps, ctx.stepKey);
+    assert(visit !== undefined);
+    ctx.run = { ...ctx.run, requiredOutputs: ["Gate table"] };
+    let childSpec: Parameters<DirectStepDeps["dispatch"]>[0] | undefined;
+    deps.dispatch = async (spec) => {
+      childSpec = spec;
+      return result({ role: "developer", text: "Task complete\n\n## Other\ncontent" });
+    };
+    const outcome = await runDirectRepair(ctx, deps, visit, { spec, body: "" });
+    assert.equal(outcome.kind, "fell-through", "a repair missing a declared section does not deliver");
+    assert.deepEqual(outcome.missingRequiredOutputs, ["Gate table"]);
+    assert.deepEqual(childSpec?.requiredOutputs, ["Gate table"]);
+    assert(childSpec?.prompt.includes("## Gate table"));
+    console.log("✓ a repair carries and enforces the required-output declaration");
+  } finally {
+    rmSync(repoRoot, { recursive: true, force: true });
+  }
+}
+
 // A repair that breaks the project's fast tier gets one fix round before it is published. With no time for
 // it (a five-minute tier, and 4.5 minutes left for the fix round's gate) the red stands.
 for (const fix of ["fixes it", "leaves it red", "dies", "has no time"] as const) {

@@ -44,6 +44,10 @@ import { type PreexistingTierRecord, validatedPreexistingFailures } from "./stat
 import type { IssueCloseOutcome } from "./state-outcome-record.ts";
 import { RECORD_RULES } from "./state-outcome-records.ts";
 import { derivedSpecOutcomeFields } from "./state-outcome-spec-fields.ts";
+import {
+  missingRequiredOutputsField,
+  missingRequiredOutputsProblem,
+} from "./state-required-outputs.ts";
 import type { LeanState, Outcome } from "./state.ts";
 import type { DispatchUsageRow } from "./step-budget.ts";
 
@@ -133,6 +137,8 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   // The only steps that may name the channel they reported on.
   channel: REPORTING_STATES,
   dispatches: DISPATCH_STATES,
+  // Only the direct developer step can record a required-output miss.
+  missingRequiredOutputs: "direct",
   // The direct dispatcher is the only state that can name its in-flight child.
   child: "direct",
   liveChild: "direct",
@@ -200,7 +206,9 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
  * never dispatched records nothing: `[]` would put a key saying "zero children" where the
  * truth is "this step is not one that dispatches".
  */
-function rowsField(rows: DispatchUsageRow[]): { dispatches?: DispatchUsageRow[] } {
+function rowsField(rows: DispatchUsageRow[]): {
+  dispatches?: DispatchUsageRow[];
+} {
   return rows.length === 0 ? {} : { dispatches: rows };
 }
 
@@ -228,6 +236,8 @@ export function outcomeProblem(oc: Record<string, unknown>, state?: LeanState): 
     (!Array.isArray(oc.failedRules) || oc.failedRules.some((x) => typeof x !== "string"))
   )
     return "outcome failedRules must be a string[]";
+  const requiredOutputsProblem = missingRequiredOutputsProblem(oc.missingRequiredOutputs, oc.kind);
+  if (requiredOutputsProblem !== undefined) return requiredOutputsProblem;
   // The derived contract is the document nine steps execute, so it is held to the
   // contract's own rules on load rather than carried: see `state-derived-spec.ts`.
   if (oc.derivedSpec !== undefined) {
@@ -410,6 +420,7 @@ export function buildOutcome(oc: Record<string, unknown>, state?: LeanState): Ou
     ...(oc.channel === "host" || oc.channel === "forge" ? { channel: oc.channel } : {}),
     ...(typeof oc.report === "string" ? { report: oc.report } : {}),
     ...rowsField(validatedDispatches(oc.dispatches)),
+    ...missingRequiredOutputsField(oc.missingRequiredOutputs),
     ...childProgressField(oc.child),
     ...liveChildField(oc.liveChild),
     ...noChildSinceField(oc.noChildSince),

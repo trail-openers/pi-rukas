@@ -27,7 +27,9 @@ import {
   refusalLoopBody,
   truncationBadge,
 } from "./async-jobs-report.ts";
+import { dispatchReportDone } from "./dispatch-report-done.ts";
 import { gateIntegrityReport } from "./gate-integrity.ts";
+import { requiredOutputReportLine } from "./required-outputs.ts";
 import type { DispatchResult } from "./types.ts";
 
 export interface BatchReportInput {
@@ -51,7 +53,7 @@ export function formatBatchReport(input: BatchReportInput): string {
     return acc + (u ? u.input + u.output + u.cacheRead + u.cacheWrite : 0);
   }, 0);
   const okCount = input.members.filter(
-    (m) => !("failed" in m.result) && m.result.ok && m.result.killCause !== "refusal-loop",
+    (m) => !("failed" in m.result) && dispatchReportDone(m.result),
   ).length;
   const tokenTag = totalTokens > 0 ? ` · ${fmtTokens(totalTokens)} tokens` : "";
   const hasRefusalLoop = input.members.some(
@@ -80,6 +82,7 @@ export function formatBatchReport(input: BatchReportInput): string {
       text !== "" &&
       isTruncatedNarration(text, turns);
     const badge = truncated ? truncationBadge(m.result) : "";
+    const requiredLine = requiredOutputReportLine(m.result);
     const gitTail = m.gitLine ? `\n${m.gitLine}` : "";
     // The operator-config violations render in BOTH report shapes — the single
     // report does it via the same block (`async-jobs-report.ts`). A member of a
@@ -94,7 +97,7 @@ export function formatBatchReport(input: BatchReportInput): string {
     const violationBlock = violations.length > 0 ? `\n${violations.join("\n")}` : "";
     const integrity = gateIntegrityReport(m.result);
     const integrityBlock = integrity === undefined ? "" : `\nGATE INTEGRITY: ${integrity}`;
-    return `=== ${m.label} (job ${m.jobId}) — ${status} · ${turns} turns · ${elapsed}${fmtObservedWork(m.result)}${fmtUsage(m.result)}${badge} ===\n${body}${violationBlock}${integrityBlock}${gitTail}`;
+    return `=== ${m.label} (job ${m.jobId}) — ${status} · ${turns} turns · ${elapsed}${fmtObservedWork(m.result)}${fmtUsage(m.result)}${badge}${requiredLine === "" ? "" : ` ${requiredLine}`} ===\n${body}${violationBlock}${integrityBlock}${gitTail}`;
   });
   // #911 — the gate line appears at most once in the shared footer: any
   // developer member that actually finished ("finished" via the shared

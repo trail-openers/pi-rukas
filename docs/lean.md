@@ -6,6 +6,10 @@ specification is a set of tests proved to fail before anybody wrote the
 feature. Phase 1 of epic #1883. Source: `extension/src/lean/`; headless entry:
 `extension/src/headless/work-lean.ts`.
 
+## Required report outputs
+
+`dispatch_specialist`, each `dispatch_parallel` member, and the lean developer step accept an optional `requiredOutputs` list. A child-claimed item must appear as a non-empty top-level `## <name>` section; the harness checks labels and presence, never whether the claims are true. Object items with `verify: "changed-files"` or `verify: "line-count"` are instead derived by the harness from git or a file read, and a mismatch fails the dispatch. Changed-file verification is refused for parallel members sharing a repository because sibling writes cannot be attributed to one child. The lean verb accepts the same list as `--required-outputs <json>`. A PR or hand-off must label child-claimed items as claims and name harness-derived items separately; it must not present a claim as harness-verified evidence. The deleted classic driver has no additional declaration path.
+
 ## What lean is
 
 One issue, one run, one state file. Each step decides its own verdict, the table
@@ -618,7 +622,7 @@ line: `work-lean #<issue>: handed-back (exit 10) — <reason>`, which is what `l
 **From an agent.** `start_work_driver` (and its sibling `start_lean_driver`) is
 the tool an orchestrating agent calls to start the same engine `/work` runs:
 it takes `issue`, optional `specIntake`
-(`require` or `derive`), optional `timeoutMinutes` and optional `restart`, where
+(`require` or `derive`), optional `timeoutMinutes`, optional `requiredOutputs` and optional `restart`, where
 `specIntake` and `timeoutMinutes` mean what `--spec-intake` and `--timeout` mean
 to the headless verb, and `restart` is the tool's form of the operator's
 `--restart`: it travels as a value into that run's engine options, never as an

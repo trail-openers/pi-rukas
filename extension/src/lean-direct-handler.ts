@@ -52,6 +52,7 @@ import {
   specifyWorktreePath,
 } from "./lean/specify-tree.ts";
 import type { Outcome } from "./lean/state.ts";
+import { withRequiredOutputContract } from "./required-output-contract.ts";
 import { spawnSpecialist } from "./spawn.ts";
 import { traceWarn } from "./trace.ts";
 import type { DispatchSpec } from "./types.ts";
@@ -94,7 +95,10 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
 async function directOutcomeInner(ctx: HandlerCtx, deps: DirectStepDeps): Promise<Outcome> {
   const { repoRoot, issue } = ctx;
   const killed = (): boolean => directKilled(ctx.signal);
-  const killedOutcome = (): Outcome => ({ kind: "fell-through", reason: DIRECT_FELL_KILLED });
+  const killedOutcome = (): Outcome => ({
+    kind: "fell-through",
+    reason: DIRECT_FELL_KILLED,
+  });
   if (killed()) return killedOutcome();
   // The branch the run is ON, derived the way every sibling step derives it: `run.branch` is "" on a
   // fresh run, because no step before `direct` fills it.
@@ -144,6 +148,7 @@ async function directOutcomeInner(ctx: HandlerCtx, deps: DirectStepDeps): Promis
       exec: deps.exec,
       now: ctx.now,
       signal: ctx.signal,
+      requiredOutputs: ctx.requiredOutputs ?? ctx.run.requiredOutputs,
       run: {
         branch,
         baseSha: ctx.run.baseSha,
@@ -163,6 +168,9 @@ async function directOutcomeInner(ctx: HandlerCtx, deps: DirectStepDeps): Promis
       kind: "fell-through",
       reason: DIRECT_FELL_KILLED,
       ...(verdict.dispatches === undefined ? {} : { dispatches: verdict.dispatches }),
+      ...(verdict.missingRequiredOutputs === undefined
+        ? {}
+        : { missingRequiredOutputs: verdict.missingRequiredOutputs }),
     };
   await closeVisit(deps.exec, wt, issue);
   // Children that could not run are the engine's crash to report, with what was spent on them.
@@ -176,13 +184,19 @@ async function directOutcomeInner(ctx: HandlerCtx, deps: DirectStepDeps): Promis
     return {
       // The test runner this run does not have.
       ...(notConfigured
-        ? { kind: "no-runner", reason: noRunnerReason(verdict.reason ?? DIRECT_FELL_EMPTY) }
+        ? {
+            kind: "no-runner",
+            reason: noRunnerReason(verdict.reason ?? DIRECT_FELL_EMPTY),
+          }
         : { kind: "fell-through", reason: verdict.reason }),
       // The fold-arm cause, when a fold arm is why — the handback's reader for it lives in
       // `lean-handback-cause.ts`.
       ...(verdict.fellCause === undefined ? {} : { directFellCause: verdict.fellCause }),
       ...takenBack,
       ...(verdict.dispatches === undefined ? {} : { dispatches: verdict.dispatches }),
+      ...(verdict.missingRequiredOutputs === undefined
+        ? {}
+        : { missingRequiredOutputs: verdict.missingRequiredOutputs }),
       ...(verdict.attempts === undefined ? {} : { attempts: verdict.attempts }),
     };
 
@@ -197,6 +211,9 @@ async function directOutcomeInner(ctx: HandlerCtx, deps: DirectStepDeps): Promis
     // fold made and delivered without any gate having judged it.
     directHead: verdict.head,
     ...(verdict.dispatches === undefined ? {} : { dispatches: verdict.dispatches }),
+    ...(verdict.missingRequiredOutputs === undefined
+      ? {}
+      : { missingRequiredOutputs: verdict.missingRequiredOutputs }),
     // The direct gate's reading, recorded on THIS step as disclosure. `verifiedHead` is
     // deliberately NOT set: that field is the land gate's certificate and only `verify` issues it.
     ...(v === undefined ? {} : { directVerify: buildDirectVerify(v) }),
@@ -272,29 +289,41 @@ export function sharedDeadline(ctx: HandlerCtx, share: number): HandlerCtx {
 
 /** The step's dependencies in production form: the seams the other steps use, wired for this run. */
 export function directDeps(headless: boolean, repoRoot: string, ctx: HandlerCtx): DirectStepDeps {
+  const requiredOutputs = ctx.requiredOutputs ?? ctx.run.requiredOutputs;
+  const childOpts = leanChildOpts(headless);
   return {
+    requiredOutputs,
+    workCycleTrust: childOpts.workCycleTrust,
     exec: (cmd: string, o?: Parameters<BuildExec>[1]) => execp(cmd, o ?? {}),
     ensureTree: (o) => ensureSpecifyWorktreeWithProvision(execp, o),
     dispatch: (spec: DispatchSpec, o: Parameters<DirectStepDeps["dispatch"]>[1]) =>
-      spawnSpecialist(spec, {
-        sessionRepoRoot: repoRoot,
-        writeFence: o.writeFence,
-        extraArgs: o.extraArgs,
-        // Forwarded so the ceiling binds the child: `budgetTurns` is the turns ceiling the
-        // budget-progress steer counts down from, and the grace beside the bound keeps a
-        // deadline-derived bound from killing a full grace late — the same arms `build` forwards.
-        childBoundMs: o.childBoundMs,
-        childBoundGraceMs: o.childBoundGraceMs,
-        signal: o.signal,
-        onProgress: o.onProgress,
-        onStdin: o.onStdin,
-        budgetTurns: o.budgetTurns,
-        ...(o.stall === undefined ? {} : { stall: o.stall }),
-        // The budget's kill goes through `killProcessTree`, which only reaches the child's tool
-        // tree when the child leads its own group.
-        processGroup: true,
-        ...leanChildOpts(headless),
-      }),
+      spawnSpecialist(
+        withRequiredOutputContract({
+          ...spec,
+          ...(spec.requiredOutputs === undefined && requiredOutputs !== undefined
+            ? { requiredOutputs }
+            : {}),
+        }),
+        {
+          sessionRepoRoot: repoRoot,
+          writeFence: o.writeFence,
+          extraArgs: o.extraArgs,
+          // Forwarded so the ceiling binds the child: `budgetTurns` is the turns ceiling the
+          // budget-progress steer counts down from, and the grace beside the bound keeps a
+          // deadline-derived bound from killing a full grace late — the same arms `build` forwards.
+          childBoundMs: o.childBoundMs,
+          childBoundGraceMs: o.childBoundGraceMs,
+          signal: o.signal,
+          onProgress: o.onProgress,
+          onStdin: o.onStdin,
+          budgetTurns: o.budgetTurns,
+          ...(o.stall === undefined ? {} : { stall: o.stall }),
+          // The budget's kill goes through `killProcessTree`, which only reaches the child's tool
+          // tree when the child leads its own group.
+          processGroup: true,
+          ...childOpts,
+        },
+      ),
     buildAttempts: ctx.run.counters.buildAttempts,
     maxBuildAttempts: MAX_BUILD_ATTEMPTS,
     verifyDeps: directVerifyDeps(),

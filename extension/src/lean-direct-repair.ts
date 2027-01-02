@@ -17,7 +17,7 @@ import {
   protectedPromptBlock,
 } from "./lean-direct-prompt.ts";
 import { fixRoundOutOfTime, repairChildMs } from "./lean-direct-repair-room.ts";
-import { directWriteFence } from "./lean-direct-step.ts";
+import { DIRECT_FELL_EMPTY, directWriteFence } from "./lean-direct-step.ts";
 import type { DirectStepDeps } from "./lean-direct-step.ts";
 import { buildDirectTakenBack } from "./lean-direct-taken-back.ts";
 import { directVerifyDeps, directVerifyOutcome } from "./lean-direct-verify.ts";
@@ -28,9 +28,19 @@ import type { PiSpec } from "./lean/spec.ts";
 import { specifyBranch, specifyWorktreePath } from "./lean/specify-tree.ts";
 import type { Outcome, Step } from "./lean/state.ts";
 import { newestDecided } from "./lean/state.ts";
-import { type DispatchUsageRow, dispatchUsageRow } from "./lean/step-budget.ts";
+import {
+  type DispatchUsageRow,
+  directDispatchSpec,
+  dispatchUsageRows,
+  requiredOutputFailure,
+  requiredOutputFoldBlocked,
+  requiredOutputVerdictFields,
+} from "./lean/step-budget.ts";
 import { NO_HOOKS } from "./lean/submodule-reads.ts";
 import { fenceText } from "./lean/text-fence.ts";
+import { requiredOutputContract } from "./required-output-contract.ts";
+import type { RequiredOutputItem } from "./required-output-types.ts";
+import { finalizeRequiredOutputs, requiredOutputReaskForDispatch } from "./required-outputs.ts";
 import { traceWarn } from "./trace.ts";
 
 /** The review or red `ci`, and the earlier direct delivery, that make this a repair visit. */
@@ -86,6 +96,7 @@ export function directRepairPrompt(o: {
   ci?: string;
   testRunner?: string;
   protectedPaths?: readonly string[];
+  requiredOutputs?: readonly RequiredOutputItem[];
 }): string {
   const ci =
     o.ci === undefined || o.ci === ""
@@ -181,6 +192,7 @@ export function directRepairPrompt(o: {
     "",
     "**Do not push.** The driver folds checkpoint commits and commits the result itself.",
     ...(protectedBlock === "" ? [] : ["", protectedBlock]),
+    ...(o.requiredOutputs === undefined ? [] : ["", requiredOutputContract(o.requiredOutputs)]),
   ].join("\n");
 }
 
@@ -230,11 +242,19 @@ export async function runDirectRepair(
   const branch = specifyBranch(ctx.run.branch, ctx.issue);
   const wt = specifyWorktreePath(ctx.repoRoot, ctx.issue);
   let dispatches: DispatchUsageRow[] = [];
+  const requiredOutputs = ctx.requiredOutputs ?? ctx.run.requiredOutputs ?? deps.requiredOutputs;
   const killed = (): boolean => directKilled(ctx.signal);
   const fellKilled = (): Outcome => ({
     kind: "fell-through",
     reason: DIRECT_FELL_KILLED,
     ...(dispatches.length === 0 ? {} : { dispatches }),
+    ...requiredOutputVerdictFields(dispatches),
+  });
+  const fellReport = (): Outcome => ({
+    kind: "fell-through",
+    reason: requiredOutputFailure(dispatches) ?? DIRECT_FELL_EMPTY,
+    ...(dispatches.length === 0 ? {} : { dispatches }),
+    ...requiredOutputVerdictFields(dispatches),
   });
   if (killed()) return fellKilled();
   await assertDeliveredHead(deps, visit, branch, wt);
@@ -258,23 +278,35 @@ export async function runDirectRepair(
       : { gate: visit.direct.outcome.directVerify }),
     ...(cfg.testRunner === undefined ? {} : { testRunner: cfg.testRunner }),
     ...(cfg.protectedPaths === undefined ? {} : { protectedPaths: cfg.protectedPaths }),
+    ...(requiredOutputs === undefined ? {} : { requiredOutputs }),
   });
   if (killed()) return fellKilled();
+  let reportBlocked = false;
   const child = async (text: string): Promise<void> => {
     const budget = deps.arm(cfg.buildRow);
     if (killed()) return;
     const signal = combinedSignal(ctx.signal, budget.opts.signal);
-    const result = await deps.dispatch(
-      { role: "developer", prompt: text, cwd: wt },
+    const dispatchOpts = {
+      writeFence: directWriteFence(wt, ctx.repoRoot, ctx.issue),
+      ...budget.opts,
+      ...(signal === undefined ? {} : { signal }),
+      extraArgs: ["--no-skills"],
+    };
+    const spec = directDispatchSpec("developer", text, wt, requiredOutputs);
+    const result = await finalizeRequiredOutputs(
+      requiredOutputs,
+      await deps.dispatch(spec, dispatchOpts),
       {
-        writeFence: directWriteFence(wt, ctx.repoRoot, ctx.issue),
-        ...budget.opts,
-        ...(signal === undefined ? {} : { signal }),
-        extraArgs: ["--no-skills"],
+        cwd: wt,
+        base: spec.requiredOutputBase,
+        baseline: spec.requiredOutputBaseline,
+        signal,
+        reask: requiredOutputReaskForDispatch(spec, dispatchOpts, deps.workCycleTrust),
       },
     );
     budget.fired(result);
-    dispatches = [...dispatches, dispatchUsageRow(result)];
+    dispatches = [...dispatches, ...dispatchUsageRows(result)];
+    reportBlocked = reportBlocked || requiredOutputFoldBlocked(dispatches);
   };
   const reverted: string[] = [];
   const foldAt = async (at: string) => {
@@ -296,6 +328,7 @@ export async function runDirectRepair(
   };
   await child(prompt);
   if (killed()) return fellKilled();
+  if (reportBlocked) return fellReport();
   const folded = await foldAt(visit.head);
   if (killed()) return fellKilled();
   const earlier = visit.direct.outcome;
@@ -382,6 +415,7 @@ export async function runDirectRepair(
       traceWarn(`lean/direct: the repair's fix round died (${(err as Error).message})`),
     );
     if (killed()) return fellKilled();
+    if (reportBlocked) return fellReport();
     const kept = (await foldAt(head)).report?.files.length ?? 0;
     takenBack = buildDirectTakenBack(reverted);
     const at = kept === 0 ? head : await gitHead(deps, wt, ["rev-parse", "HEAD"]);

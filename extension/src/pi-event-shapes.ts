@@ -14,6 +14,7 @@ import type { WriteFenceOpt } from "./types.ts";
 
 import type { SteerDelivery } from "./dispatch-steer.ts";
 import type { StallFired } from "./request-stall-policy.ts";
+import type { RequiredOutputReask } from "./types.ts";
 
 export interface SpawnOptions extends WriteFenceOpt {
   /**
@@ -173,6 +174,8 @@ export interface SpawnOptions extends WriteFenceOpt {
    * specialised dispatchers (e.g. lens review pinning a specific --skill).
    */
   extraArgs?: readonly string[];
+  /** Test seam for the single required-output continuation. */
+  requiredOutputReask?: RequiredOutputReask;
   /**
    * Optional tag appended to the transcript filename (e.g. "security",
    * "performance"). Distinguishes children sharing the same role within a

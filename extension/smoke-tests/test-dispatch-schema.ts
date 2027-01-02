@@ -65,6 +65,8 @@ assert("prompt" in specialistProps, "dispatch_specialist still declares `prompt`
 assert("cwd" in specialistProps, "dispatch_specialist still declares `cwd`");
 assert("role" in parallelItemProps, "dispatch_parallel.specs[] still declares `role`");
 assert("prompt" in parallelItemProps, "dispatch_parallel.specs[] still declares `prompt`");
+assert("requiredOutputs" in specialistProps, "dispatch_specialist declares requiredOutputs");
+assert("requiredOutputs" in parallelItemProps, "dispatch_parallel.specs[] declares requiredOutputs");
 
 // --- Runtime defence: stripModelOverride drops `model` ---
 

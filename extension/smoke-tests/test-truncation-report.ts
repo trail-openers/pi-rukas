@@ -24,6 +24,7 @@ import {
   isTruncatedNarration,
   looksLikeCompletion,
 } from "../src/async-jobs-report.ts";
+import { finalizeRequiredOutputs } from "../src/required-outputs.ts";
 import type { DispatchResult } from "../src/types.ts";
 
 let exit = 0;
@@ -274,6 +275,29 @@ const result = (over: Partial<DispatchResult> & { turns?: number }): DispatchRes
     !cleanReport.includes("First verify the on-disk state"),
     "...and the truncation caveat stays out of the clean report",
   );
+}
+
+{
+  const declaration = ["Gate table"];
+  const cases = [
+    ["missing", "Task complete", "missing or empty"],
+    ["empty", "Task complete\n\n## Gate table\n  \n", "missing or empty"],
+    ["present", "Task complete\n\n## Gate table\npassed", "complete — all declared items satisfied"],
+    ["cut off", "Now editing the file", "cut off"],
+  ] as const;
+  for (const [label, text, expected] of cases) {
+    const finalized = await finalizeRequiredOutputs(declaration, result({ text }));
+    const single = formatSingleReport(`required-${label}`, "developer", finalized);
+    const batch = formatBatchReport({
+      batchId: `required-${label}`,
+      startedAt: Date.now(),
+      members: [{ jobId: `required-${label}`, label: "developer", result: finalized }],
+    });
+    assert(
+      single.includes(expected) && batch.includes(expected),
+      `required-output ${label} is named by both report shapes`,
+    );
+  }
 }
 
 console.log(`\nexit ${exit}`);
