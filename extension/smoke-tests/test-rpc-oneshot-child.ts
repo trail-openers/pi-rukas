@@ -212,6 +212,24 @@ const { assert, failures } = makeAssert();
   );
 }
 
+// ── (7) EXIT CAN ARRIVE BEFORE THE LAST STDOUT CHUNK ─────────────────────
+{
+  const c = fakeChild();
+  // A real ChildProcess has its exit status on the handle when this event lands.
+  Object.assign(c.child, { exitCode: 0 });
+  const running = runOneShotChild(c.child, "prompt", async () => ({ timedOut: false }));
+  c.emitExit({ exitCode: 0 });
+  setImmediate(() => {
+    c.out.write(`${agentEnd("late answer")}\n`);
+    c.out.end();
+  });
+  const run = await running;
+  assert(
+    run.rawStdout.includes("late answer"),
+    `(7) the run waits for stdout after exit instead of returning an empty reply (${JSON.stringify(run.rawStdout)})`,
+  );
+}
+
 console.log(
   `\nrpc oneshot child ${failures() === 0 ? "green" : "RED"} (${String(failures())} failing)`,
 );
