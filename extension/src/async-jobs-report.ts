@@ -418,7 +418,9 @@ export function formatSingleReport(
       : undefined;
   const refusalBody = refusalLoopBody(result);
   let body = refusalBody
-    ? [refusalBody, ...(emptyCause === undefined ? [] : ["", emptyCause])].join("\n")
+    ? isEmptyDispatchResult(result)
+      ? [refusalBody, ...(emptyCause === undefined ? [] : ["", emptyCause])].join("\n")
+      : refusalBody
     : (emptyCause ?? (result.text?.trim() || "(no output)"));
   if (bodyPrefix) {
     body = [

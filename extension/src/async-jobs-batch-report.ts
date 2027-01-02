@@ -98,7 +98,9 @@ export function formatBatchReport(input: BatchReportInput): string {
           ...(emptyCause !== undefined ? ["", emptyCause] : text ? ["", text] : []),
         ].join("\n")
       : refusalBody
-        ? [refusalBody, ...(emptyCause === undefined ? [] : ["", emptyCause])].join("\n")
+        ? isEmptyDispatchResult(result)
+          ? [refusalBody, ...(emptyCause === undefined ? [] : ["", emptyCause])].join("\n")
+          : refusalBody
         : (emptyCause ?? text ?? "(no output)");
     // #546 — the same truncation tag the single-job report earns, so a
     // narration-tail child cannot hide inside a batch.

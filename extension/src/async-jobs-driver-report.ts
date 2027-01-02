@@ -24,8 +24,9 @@ export function formatDriverReport(
   cause?: string,
 ): string {
   const head = `[ensemble:async] ${label} \`${subject}\` (job ${jobId}) complete`;
-  const body = cause ?? (text?.trim() || "(no output)");
-  return `${head}\n\n${body}\n\n---\nYou started this driver earlier. Continue the workflow.`;
+  const body = text?.trim() || cause || "(no output)";
+  const causeLine = cause !== undefined && text?.trim() ? `\n\ncause: ${cause}` : "";
+  return `${head}\n\n${body}${causeLine}\n\n---\nYou started this driver earlier. Continue the workflow.`;
 }
 
 /**

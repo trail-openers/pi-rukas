@@ -369,9 +369,15 @@ try {
         throw new Error("stop here");
       },
     });
-    await withEnv({ PI_ENSEMBLE_LEAN_SPEC_INTAKE: undefined }, async () => {
-      await handlers.ready?.({ run: { baseSha } } as never).catch(() => undefined);
-    });
+    await withEnv(
+      {
+        PI_ENSEMBLE_LEAN_SPEC_INTAKE: undefined,
+        PI_ENSEMBLE_LEAN_DIRECT_LAND: undefined,
+      },
+      async () => {
+        await handlers.ready?.({ run: { baseSha } } as never).catch(() => undefined);
+      },
+    );
     return dispatched;
   };
   check((await drafted("derive")) === true, "a derive override makes ready draft a contract");
