@@ -204,6 +204,14 @@ export const EXEMPTIONS: Exemption[] = [
     literalPatterns: true,
   },
   {
+    file: "search-glob.ts",
+    line: 13,
+    column: 42,
+    replacement: '"\\\\$&"',
+    reason: "constant regex escape intentionally reinserts the matched character",
+    literalPatterns: true,
+  },
+  {
     file: "lean/verify-baseline-excuse.ts",
     line: 84,
     column: 5,

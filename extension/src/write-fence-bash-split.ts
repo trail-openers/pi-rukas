@@ -15,6 +15,8 @@ import type { Tok, Word } from "./write-fence-bash-lex.ts";
 export interface Simple {
   words: Word[];
   redirects: Word[];
+  /** Here-string operands are input data, not argv; readers that judge all words still need them. */
+  hereStrings?: Word[];
 }
 
 /** Shell keywords that precede a simple command without being the command. */
@@ -469,12 +471,13 @@ export function simpleCommands(toks: Tok[]): Step[] {
       cur.words.push(t.word);
       continue;
     }
-    if (t.text === ">" || t.text === "<" || t.text === "dup") {
-      // A redirect consumes the next word: its target for `>`, a discarded operand otherwise.
+    if (t.text === ">" || t.text === "<" || t.text === "dup" || t.text === "<<<") {
+      // A redirect consumes the next word: its target for `>`, here-string data for `<<<`, otherwise discarded.
       const nx = toks[k + 1];
       if (nx?.kind === "word") {
         k++;
         if (t.text === ">") cur.redirects.push(nx.word);
+        if (t.text === "<<<") cur.hereStrings = [...(cur.hereStrings ?? []), nx.word];
       }
       continue;
     }

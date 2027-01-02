@@ -208,12 +208,13 @@ function skipParenthesized(src: string, open: number): number {
  * Undefined for a literal `$`, and for `$'…'` (the lexer decodes that one) and
  * `$"…"` (a plain double-quoted string).
  */
-export function dollarExpansion(src: string, k: number): Expansion | undefined {
+export function dollarExpansion(src: string, k: number, home?: string): Expansion | undefined {
   const rest = src.slice(k);
   if (rest.startsWith("$'")) return undefined;
   if (rest.startsWith('$"')) return { end: k + 1, text: "", dyn: false };
-  if (/^\$HOME(?![A-Za-z0-9_])/.test(rest)) return { end: k + 5, text: homeDir(), dyn: false };
-  if (rest.startsWith("${HOME}")) return { end: k + 7, text: homeDir(), dyn: false };
+  if (/^\$HOME(?![A-Za-z0-9_])/.test(rest))
+    return { end: k + 5, text: home ?? homeDir(), dyn: false };
+  if (rest.startsWith("${HOME}")) return { end: k + 7, text: home ?? homeDir(), dyn: false };
   if (rest.startsWith("${")) {
     const close = src.indexOf("}", k + 2);
     return close < 0

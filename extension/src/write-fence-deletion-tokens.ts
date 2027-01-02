@@ -23,6 +23,25 @@ export const GIT_CLEAN_LOG_TOKEN = "(git clean)";
 /** The log line's `path` field for a call the rule could not judge at all. */
 export const NOT_JUDGED_LOG_TOKEN = "(not judged)";
 
+/** The log line's `path` field for a refused search. Never the target or a secret name. */
+export const SEARCH_LOG_TOKEN = "(search)";
+
+/** Why a recursive search root is outside the permitted search surface. */
+export const SEARCH_ROOT_REASON =
+  "this recursive search is rooted at the home directory, the filesystem root, an ancestor of your job roots, or a state/archive tree";
+
+/** Why a search names a secret-like variable outside the job roots. */
+export const SEARCH_SECRET_REASON =
+  "this search names a secret-like variable outside your job roots";
+
+/** Why a command cannot be read well enough to judge its searches. */
+export const SEARCH_UNREADABLE_REASON =
+  "the command does not lex, so its search roots cannot be judged";
+
+/** Why a root or working directory cannot be resolved. */
+export const SEARCH_UNRESOLVED_REASON =
+  "this recursive search's root or working directory could not be resolved, so the search cannot be judged";
+
 /** Why a target inside no allowed root is refused. Names the rule, never the target. */
 export const OUTSIDE_REASON =
   "it deletes outside your worktree, your scratch dir and your own temp dir. A shared temp root is never a delete target: report a quota or ENOSPC/EDQUOT failure instead of clearing it";

@@ -198,8 +198,8 @@ for (const [tool, input] of directAllowed) {
   const trust = fakePi();
   childGuards(trust);
   assert(
-    (trust.handlers.tool_call ?? []).length === 15,
-    `D: trust mode: the thirteen mode-independent guards plus the fence and the #2200 deletion rule (got ${trust.handlers.tool_call?.length ?? 0}, want 15)`,
+    (trust.handlers.tool_call ?? []).length === 16,
+    `D: trust mode: the mode-independent guards plus the fence, deletion and #2616 search rules (got ${trust.handlers.tool_call?.length ?? 0}, want 16)`,
   );
   const refusal = await toolCall(trust, {
     toolName: "write",
@@ -212,8 +212,8 @@ for (const [tool, input] of directAllowed) {
   const strict = fakePi();
   childGuards(strict);
   assert(
-    (strict.handlers.tool_call ?? []).length === 2,
-    `D: PI_ENSEMBLE_SUBAGENT_MODE=1: the fence and the #2200 deletion rule are the only hooks (the guards no-op there; got ${strict.handlers.tool_call?.length ?? 0})`,
+    (strict.handlers.tool_call ?? []).length === 3,
+    `D: PI_ENSEMBLE_SUBAGENT_MODE=1: the fence, deletion and #2616 search rules survive (the other guards no-op; got ${strict.handlers.tool_call?.length ?? 0})`,
   );
   const strictRefusal = await toolCall(strict, {
     toolName: "write",
@@ -245,8 +245,8 @@ for (const [tool, input] of directAllowed) {
   const bare = fakePi();
   childGuards(bare);
   assert(
-    (bare.handlers.tool_call ?? []).length === 13,
-    "E: no root, writer role: the companion keeps its twelve guards, no fence, and the #2200 deletion rule (which has no switch)",
+    (bare.handlers.tool_call ?? []).length === 14,
+    "E: no root, writer role: the companion keeps its guards, no fence, and the deletion and #2616 search rules (which have no switch)",
   );
   process.env.PI_ENSEMBLE_WRITE_ROOT = savedRoot;
 
