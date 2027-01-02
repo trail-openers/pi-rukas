@@ -43,12 +43,16 @@ export function directGateFixSkip(
     newlyFailing?: string[];
     verifiedHead?: string;
     tierRed?: DirectTierRed;
+    projectRoster?: { baseVersionRed?: string[] };
   },
   /** Whether the gate's clock or a wall cut it — read once by the step, which holds the same reading for
    *  the room it gives the round. A cut gate's red is disclosed, never fixed by a child dispatched into a
    *  deadline with no room left. */
   cut: boolean,
 ): string | undefined {
+  // A weakened test holds the merge whatever the gate's colour, and the seat that weakened it can mend it.
+  const weakened = (verify.projectRoster?.baseVersionRed?.length ?? 0) > 0;
+  if (weakened && !cut && isFullCommitSha(verify.verifiedHead ?? "")) return undefined;
   if (verify.verdict !== "red") return `its gate was ${verify.verdict}, not red`;
   // A tier the base excuses is a red the roster cannot name, and it is still this run's: the round is
   // bought on the tier's own words when no test changed colour to be named instead.
@@ -83,6 +87,21 @@ function idLines(ids: readonly string[], truncated: boolean): string[] {
   return note === "" ? rows : [...rows, "", note];
 }
 
+/** The existing tests that lost checks, and what to do about them. */
+function weakenedLines(files: readonly string[], base: string): string[] {
+  if (files.length === 0) return [];
+  return [
+    "## Existing tests your build weakened",
+    "",
+    "Each file below holds fewer assertions or more skips than at the base commit, or is gone. That blocks the change.",
+    "",
+    ...idLines(files, false),
+    "",
+    `\`git show ${base.slice(0, 12)}:<file>\` prints the file as it was. Bring every lost check back **in the same file**. Where the issue changes the behaviour a check is about, let the check assert the new behaviour. Where the issue removes it, assert what holds now instead. Do not add an assertion that proves nothing to make up the number.`,
+    "",
+  ];
+}
+
 export function directGateFixPrompt(o: {
   issue: number;
   worktree: string;
@@ -96,6 +115,8 @@ export function directGateFixPrompt(o: {
    *  leads the brief ahead of any test id: a tier runs no per-test report, and when the roster's ids
    *  are many and unrelated they are noise beside the one command that broke. */
   tierRed?: DirectTierRed;
+  /** The existing test files that lost checks, and the run's base commit they are compared with. */
+  weakened?: { files: readonly string[]; base: string };
   /** The gate's own words, as its record carries them — clipped at the cap the record enforces. */
   reason: string;
   /** The project's own protected globs (`.pi/work.json` `lean.protectedPaths`), named beside the
@@ -106,10 +127,15 @@ export function directGateFixPrompt(o: {
     o.testRunner === undefined || o.testRunner.trim() === ""
       ? "No project test runner is configured, so use whatever command runs this repository's tests."
       : `The project runs one test file with \`${o.testRunner}\` — the literal \`{file}\` is replaced by the file's path.`;
+  const failing = o.ids.length > 0 || o.tierRed !== undefined;
   return [
     `You are fixing the direct build of issue #${String(o.issue)} in \`${o.worktree}\` — the same worktree, at the commit \`${o.head.slice(0, 12)}\` the build attempt left.`,
     "",
-    "**The driver ran the project's own tests at this head and 1 or more that passed at the run's base commit now fail.** Your build is what broke them: the driver compared this head against the base commit and these are the tests that changed colour.",
+    ...(failing
+      ? [
+          "**The driver ran the project's own tests at this head and 1 or more that passed at the run's base commit now fail.** Your build is what broke them: the driver compared this head against the base commit and these are the tests that changed colour.",
+        ]
+      : []),
     // The tier first, whenever one decided the red — including when it decided it beside a roster that
     // reds a hundred unrelated tests, where the tier is the signal and the names are the noise. The
     // id list below may then be empty: a tier that runs no per-test report names no test at all.
@@ -130,14 +156,19 @@ export function directGateFixPrompt(o: {
           ),
           "",
         ]),
-    "## The failing tests",
-    "",
-    ...idLines(o.ids, o.truncated),
-    "",
-    "## Why the gate says so",
-    "",
-    fenceText(o.reason, DIRECT_VERIFY_REASON_CAP),
-    "",
+    ...(failing
+      ? [
+          "## The failing tests",
+          "",
+          ...idLines(o.ids, o.truncated),
+          "",
+          "## Why the gate says so",
+          "",
+          fenceText(o.reason, DIRECT_VERIFY_REASON_CAP),
+          "",
+        ]
+      : []),
+    ...weakenedLines(o.weakened?.files ?? [], o.weakened?.base ?? ""),
     "## Your job",
     "",
     `Run each test above and make it pass by **fixing the source**. ${runner}`,

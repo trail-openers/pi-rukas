@@ -122,6 +122,26 @@ const GREEN_ROSTER: Record<string, unknown> = {
     "(2) and its brief carries the tier's tail with no ids to carry",
   );
 
+  // (2b) A green gate whose roster says the run weakened an existing test: that holds the merge, so the
+  // seat gets the same one round, with the file's name and where to read what it held.
+  const weakened = await scriptedGate({
+    roster: { status: "roster", record: { ...GREEN_ROSTER, baseVersionRed: ["tests/old.py"] } } as never,
+    verify: { full: "true", test: "pytest -q {file}", testGlob: "*_test.ts" },
+    fixTurn: { writes: REPAIRED },
+  });
+  const weakBrief = weakened.prompts[ATTEMPT_CHILDREN] ?? "";
+  assert(
+    weakened.verdict === "green" && weakened.dispatches === WITH_ROUND,
+    `(2b) a weakened test buys one round on a green gate (${String(weakened.verdict)}, ${String(weakened.dispatches)} dispatches)`,
+  );
+  assert(
+    weakBrief.includes("## Existing tests your build weakened") &&
+      weakBrief.includes("- `tests/old.py`") &&
+      /git show [0-9a-f]{12}:<file>/.test(weakBrief) &&
+      !weakBrief.includes("## The failing tests"),
+    "(2b) and its brief names the file and the base to compare with, and no failing test",
+  );
+
   // (3) The tier's NAME is the one part of the record printed outside a fence — inline in the brief's own
   // prose, between backticks. A control character there ends the line the step wrote; the record refuses
   // it, as it refuses one in a roster name. Its words are fenced, so they are bounded but never refused
