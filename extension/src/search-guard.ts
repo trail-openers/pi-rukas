@@ -12,9 +12,8 @@ import os from "node:os";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { type SearchCall, isSecretLikeWord, readSearchCommands } from "./bash-search.ts";
-import { isConfinedRole } from "./reviewer-scratch-home.ts";
-import { UNISOLATED_CHILD_ENV } from "./reviewer-tree.ts";
 import { globMatches } from "./search-glob.ts";
+import { traversalEscapes } from "./search-tree.ts";
 import { trace, traceWarn } from "./trace.ts";
 import {
   NOT_JUDGED_LOG_TOKEN,
@@ -26,7 +25,7 @@ import {
 } from "./write-fence-deletion-tokens.ts";
 import { CHILD_TMP_ENV, deletionRootsFrom } from "./write-fence-deletion.ts";
 import { appendWriteFenceRefusal } from "./write-fence-log.ts";
-import { homeDir, isInside, safeResolve } from "./write-fence-path.ts";
+import { homeDir, isInside, resolveLikeOs } from "./write-fence-path.ts";
 
 export { SEARCH_COMMANDS } from "./bash-search.ts";
 
@@ -64,15 +63,28 @@ interface ResolvedRoot {
   real: string;
 }
 
+function joinRaw(base: string, raw: string): string {
+  return base.endsWith(path.sep) ? base + raw : `${base}${path.sep}${raw}`;
+}
+
 function absolute(raw: string, cwd: string): string {
-  return path.isAbsolute(raw) ? path.resolve(raw) : path.resolve(cwd, raw);
+  return path.isAbsolute(raw) ? raw : joinRaw(cwd, raw);
+}
+
+function realPath(raw: string): string | undefined {
+  try {
+    return resolveLikeOs(raw);
+  } catch {
+    return undefined;
+  }
 }
 
 /** Add one usable absolute root, retaining both spellings for symlink-safe checks. */
 function rootFrom(raw: string | undefined, cwd: string): ResolvedRoot | undefined {
   if (raw === undefined || raw === "") return undefined;
   const lexical = absolute(raw, cwd);
-  return { lexical, real: safeResolve(lexical) ?? lexical };
+  const real = realPath(lexical);
+  return real === undefined ? undefined : { lexical, real };
 }
 
 /** The state and archive trees named by the spawn environment, plus their defaults. */
@@ -128,11 +140,6 @@ export function searchRootsFrom(
     add(env.PI_ENSEMBLE_WRITE_ROOT);
     add(env.PI_ENSEMBLE_WRITE_SCRATCH);
     add(env[CHILD_TMP_ENV]);
-    // A reviewer works in its cwd without a write root. Other unfenced children
-    // do not acquire a root merely by being spawned there.
-    if (isConfinedRole(env.PI_ENSEMBLE_ROLE) && env[UNISOLATED_CHILD_ENV] !== "1") {
-      add(cwd);
-    }
   }
   return {
     cwd,
@@ -160,16 +167,18 @@ function resolveRoot(
     if (text === "") text = ".";
   }
   if (!path.isAbsolute(text) && dir === undefined) return undefined;
-  const lexical = path.isAbsolute(text) ? path.resolve(text) : path.resolve(dir ?? "/", text);
-  const real = safeResolve(lexical);
+  const lexical = path.isAbsolute(text) ? text : joinRaw(dir ?? path.sep, text);
+  const real = realPath(lexical);
   return real === undefined ? undefined : { lexical, real };
 }
 
-/** Expand comma brace alternatives without evaluating a runtime expression. */
+/** Expand comma brace alternatives; ranges and other expressions fail closed. */
 function expandBraces(text: string): string[] | undefined {
-  const match = /\{[^{}]*,[^{}]*\}/.exec(text);
-  if (match === null) return [text];
-  const alternatives = match[0].slice(1, -1).split(",");
+  const match = /\{[^{}]*\}/.exec(text);
+  if (match === null) return text.includes("{") || text.includes("}") ? undefined : [text];
+  const body = match[0].slice(1, -1);
+  if (!body.includes(",") || body.includes("..")) return undefined;
+  const alternatives = body.split(",");
   if (alternatives.length > 16) return undefined;
   const out: string[] = [];
   for (const alternative of alternatives) {
@@ -195,18 +204,20 @@ function resolveRoots(
   if (texts === undefined) return undefined;
   const resolved: ResolvedRoot[] = [];
   for (const text of texts) {
+    if (word.glob && text.split(path.sep).includes("..")) return undefined;
     const root = resolveRoot({ ...word, text }, dir, env);
     if (root === undefined) return undefined;
     resolved.push(root);
     if (!word.glob) continue;
     // A refused static prefix is already a verdict; do not enumerate a huge
     // home or state tree just to discover that fact again.
+    if (refusedLocation(root, roots, env)) continue;
     if (!insideAllowed(root, roots) && refusedRoot(root, roots, env)) continue;
     const matches = globMatches(text, dir ?? path.sep);
     if (matches === undefined) return undefined;
     for (const match of matches) {
       const lexical = path.resolve(match);
-      const real = safeResolve(lexical);
+      const real = realPath(match);
       if (real === undefined) return undefined;
       resolved.push({ lexical, real });
     }
@@ -221,28 +232,31 @@ function insideAllowed(root: ResolvedRoot, roots: SearchRoots): boolean {
   return roots.allowed.some((allowed) => isInside(root.real, allowed));
 }
 
-/** Whether a root is one of the explicitly refused home/root/state locations. */
-function refusedRoot(root: ResolvedRoot, roots: SearchRoots, env: NodeJS.ProcessEnv): boolean {
+/** Whether a root is exactly home/root or lies in a refused state tree. */
+function refusedLocation(root: ResolvedRoot, roots: SearchRoots, env: NodeJS.ProcessEnv): boolean {
   const candidates = [root.real, root.lexical];
   const exact = [path.sep, homeDir(env), os.homedir()].flatMap((value) => {
     const lexical = path.resolve(value);
-    const real = safeResolve(lexical);
+    const real = realPath(lexical);
     return real === undefined ? [lexical] : [lexical, real];
   });
   if (candidates.some((candidate) => exact.includes(candidate))) return true;
-  const allowed = [...roots.allowed, ...(roots.lexical ?? [])];
-  // An ancestor of a job root is refused as a root, not for its whole subtree.
-  if (
-    candidates.some((candidate) => allowed.some((allowedRoot) => isInside(allowedRoot, candidate)))
-  ) {
-    return true;
-  }
   const refused = [...(roots.refused ?? []), ...stateTrees(env, roots.cwd)];
   return candidates.some((candidate) =>
     refused.some((raw) => {
-      const target = safeResolve(raw) ?? path.resolve(raw);
-      return isInside(candidate, target);
+      const target = realPath(raw);
+      return target === undefined || isInside(candidate, target);
     }),
+  );
+}
+
+/** Whether a root is a refused location or an ancestor of a job root. */
+function refusedRoot(root: ResolvedRoot, roots: SearchRoots, env: NodeJS.ProcessEnv): boolean {
+  if (refusedLocation(root, roots, env)) return true;
+  const candidates = [root.real, root.lexical];
+  const allowed = [...roots.allowed, ...(roots.lexical ?? [])];
+  return candidates.some((candidate) =>
+    allowed.some((allowedRoot) => isInside(allowedRoot, candidate)),
   );
 }
 
@@ -267,7 +281,28 @@ function judgeCall(
       continue;
     }
     for (const root of resolved) {
-      if (insideAllowed(root, roots)) continue;
+      const locationRefused = refusedLocation(root, roots, env);
+      const allowed = insideAllowed(root, roots);
+      const lexicallyInside = [...(roots.lexical ?? []), ...roots.allowed].some((allowedRoot) =>
+        isInside(root.lexical, allowedRoot),
+      );
+      if (call.recursive && locationRefused) {
+        return { token: SEARCH_LOG_TOKEN, reason: SEARCH_ROOT_REASON };
+      }
+      if (call.recursive && call.followsSymlinks && lexicallyInside && !allowed) {
+        return { token: SEARCH_LOG_TOKEN, reason: SEARCH_ROOT_REASON };
+      }
+      if (
+        call.recursive &&
+        call.followsSymlinks &&
+        allowed &&
+        traversalEscapes(root.lexical, roots.allowed, (target) =>
+          refusedLocation({ lexical: target, real: realPath(target) ?? target }, roots, env),
+        )
+      ) {
+        return { token: SEARCH_LOG_TOKEN, reason: SEARCH_ROOT_REASON };
+      }
+      if (allowed && !locationRefused) continue;
       outside = true;
       if (call.recursive && refusedRoot(root, roots, env)) {
         return { token: SEARCH_LOG_TOKEN, reason: SEARCH_ROOT_REASON };

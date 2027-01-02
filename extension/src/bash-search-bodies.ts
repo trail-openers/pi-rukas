@@ -24,19 +24,27 @@ export function envSplitPrefix(words: Word[]): Word[] {
 
 /** The command string in env -S, null when its body cannot be judged. */
 export function envSplit(words: Word[]): string | null | undefined {
-  const first = words[0];
-  if (first === undefined || commandName(first.text) !== "env") return undefined;
-  for (let i = 1; i < words.length; i++) {
+  const envIndex = words.findIndex((word) => commandName(word.text) === "env");
+  if (envIndex < 0) return undefined;
+  for (let i = envIndex + 1; i < words.length; i++) {
     const word = words[i];
     if (word === undefined) continue;
     const match = /^(?:-S|--split-string=?)(.*)$/.exec(word.text);
-    if (match === null) continue;
-    const inline = match[1] ?? "";
-    const payload = inline === "" ? words[i + 1] : word;
-    if (payload === undefined || payload.dyn) return null;
-    const tail = inline === "" ? words.slice(i + 2) : words.slice(i + 1);
-    if (tail.some((tailWord) => tailWord.dyn)) return null;
-    return [payload.text, ...tail.map((tailWord) => quoteWord(tailWord.text))].join(" ");
+    if (match !== null) {
+      const inline = match[1] ?? "";
+      const payload = inline === "" ? words[i + 1] : { ...word, text: inline };
+      if (payload === undefined || payload.dyn) return null;
+      const tail = inline === "" ? words.slice(i + 2) : words.slice(i + 1);
+      if (tail.some((tailWord) => tailWord.dyn)) return null;
+      return [payload.text, ...tail.map((tailWord) => quoteWord(tailWord.text))].join(" ");
+    }
+    if (
+      word.text === "--" ||
+      (!word.text.startsWith("-") && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(word.text))
+    ) {
+      return undefined;
+    }
+    if (["-u", "--unset", "-C", "--chdir"].includes(word.text)) i++;
   }
   return undefined;
 }

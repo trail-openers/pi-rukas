@@ -43,6 +43,8 @@ export interface Word {
   glob?: boolean;
   /** The word contains an unquoted brace expansion. */
   brace?: boolean;
+  /** The word contains a quoted segment; quoted `;`/`+` are not find terminators. */
+  quoted?: boolean;
   /**
    * The word as the child TYPED it, when that differs from `text` — today only a
    * leading `~` / `~/`, which `text` carries already expanded against THIS process's
@@ -95,6 +97,7 @@ interface State {
   dyn: boolean;
   glob: boolean;
   brace: boolean;
+  quoted: boolean;
   /** The word as typed, when it began with a bare `~` or `~/` (see `lexTilde`). */
   raw?: string;
 }
@@ -117,6 +120,7 @@ function endWord(s: State): void {
         dyn: s.dyn,
         glob: s.glob,
         ...(s.brace ? { brace: true } : {}),
+        ...(s.quoted ? { quoted: true } : {}),
         raw: s.raw,
       },
     });
@@ -125,6 +129,7 @@ function endWord(s: State): void {
   s.dyn = false;
   s.glob = false;
   s.brace = false;
+  s.quoted = false;
   s.raw = undefined;
 }
 
@@ -173,6 +178,7 @@ function expansionAt(s: State, src: string, k: number): Expanded {
 function lexDouble(s: State, src: string, i: number): number {
   if (skipDoubleQuoted(src, i) < 0) return -1;
   s.word ??= "";
+  s.quoted = true;
   for (let k = i + 1; k < src.length; ) {
     const c = src[k] ?? "";
     if (c === '"') return k + 1;
@@ -234,6 +240,7 @@ export function lex(src: string, home?: string): Lexed | undefined {
     dyn: false,
     glob: false,
     brace: false,
+    quoted: false,
   };
   const heredocs: Heredoc[] = [];
   let i = 0;
@@ -249,6 +256,7 @@ export function lex(src: string, home?: string): Lexed | undefined {
     if (ch === "'") {
       const end = src.indexOf("'", i + 1);
       if (end < 0) return undefined;
+      s.quoted = true;
       add(s, src.slice(i + 1, end));
       i = end + 1;
       continue;
@@ -265,6 +273,7 @@ export function lex(src: string, home?: string): Lexed | undefined {
       if (k >= src.length) return undefined;
       const decoded = decodeAnsiC(src.slice(i + 2, k));
       if (decoded === undefined) return undefined;
+      s.quoted = true;
       add(s, decoded);
       i = k + 1;
       continue;

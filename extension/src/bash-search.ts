@@ -10,19 +10,23 @@
  */
 
 import path from "node:path";
-import { unwrap } from "./bash-destructive-write.ts";
-import { execAction, findArgs, grepArgs, pathArgs, recursiveLs } from "./bash-search-args.ts";
+import { type ParsedArgs, execAction, findArgs, grepArgs, pathArgs } from "./bash-search-args.ts";
 import { commandPrefix, envSplit, envSplitPrefix, shellBody } from "./bash-search-bodies.ts";
+import {
+  type PipelineInput,
+  type PipelineStep,
+  emptyPipeline,
+  updatePipeline,
+} from "./bash-search-pipeline.ts";
+import { ownedSearchWords } from "./bash-search-wrappers.ts";
 import { type Tok, type Word, lex } from "./write-fence-bash-lex.ts";
 import {
   commandName,
-  isWrapper,
   operands,
   simpleCommands,
-  stripPrefix,
   withoutPlaceholder,
 } from "./write-fence-bash-split.ts";
-import { homeDir, safeResolve } from "./write-fence-path.ts";
+import { homeDir, resolveLikeOs } from "./write-fence-path.ts";
 
 /** The command family owned by the search rule, including its recursive grep forms. */
 export const SEARCH_COMMANDS = [
@@ -66,6 +70,8 @@ export interface SearchCall {
   dir: string | undefined;
   /** Whether the command recursively walks its roots. */
   recursive: boolean;
+  /** Whether traversal follows nested symbolic links. */
+  followsSymlinks: boolean;
   /** Whether this command produces paths for a following pipe. */
   producer: boolean;
 }
@@ -77,11 +83,13 @@ export interface SearchRead {
 }
 
 type Dir = string | undefined;
+
 interface ParseContext {
   inheritedRoots?: Word[];
   previous?: SearchCall;
   previousWords?: Word[];
   piped?: boolean;
+  pipeline?: PipelineInput;
 }
 
 /** Preserve wrapper words when a nested body becomes the command being judged. */
@@ -92,59 +100,32 @@ function withCommandWords(read: SearchRead, words: Word[]): SearchRead {
   };
 }
 
+/** Whether an unresolved wrapper could be hiding one of the owned commands. */
+function hasPotentialSearch(words: Word[]): boolean {
+  return words.some((word) => word.dyn || OWNED_COMMANDS.has(commandName(word.text)));
+}
+
+/** Whether a simple command changes the directory environment at runtime. */
+function changesDirectoryEnvironment(words: Word[]): boolean {
+  return words.some((word) => /^(?:HOME|CDPATH)=/.test(word.text));
+}
+
 /** Resolve a directory word without guessing at a dynamic expansion. */
 function directoryOf(word: Word, dir: Dir, env: NodeJS.ProcessEnv): Dir {
   if (word.dyn) return undefined;
   const text = word.text;
   if (!path.isAbsolute(text) && dir === undefined) return undefined;
-  const absolute = path.isAbsolute(text) ? text : path.resolve(dir ?? "/", text);
-  return safeResolve(absolute) ?? absolute;
-}
-
-/** Recover env -C behind another wrapper when the generic strip cannot see it. */
-function fallbackChdir(words: Word[]): Word[] {
-  const first = words[0];
-  if (first === undefined || !isWrapper(commandName(first.text))) return [];
-  if (words.some((word) => /^-S|--split-string/.test(word.text))) return [];
-  const envIndex = words.findIndex((word) => commandName(word.text) === "env");
-  if (envIndex < 0) return [];
-  const out: Word[] = [];
-  for (let i = envIndex + 1; i < words.length; i++) {
-    const word = words[i];
-    if (word === undefined) continue;
-    if (OWNED_COMMANDS.has(commandName(word.text))) break;
-    if (word.text === "-C" || word.text === "--chdir") {
-      const directory = words[i + 1];
-      if (directory !== undefined) out.push(directory);
-      i++;
-    } else if (word.text.startsWith("--chdir=")) {
-      out.push({ text: word.text.slice("--chdir=".length), dyn: word.dyn });
-    } else if (word.text.startsWith("-C") && word.text.length > 2) {
-      out.push({ text: word.text.slice(2), dyn: word.dyn });
-    }
+  const base = dir ?? path.sep;
+  const absolute = path.isAbsolute(text)
+    ? text
+    : base.endsWith(path.sep)
+      ? base + text
+      : `${base}${path.sep}${text}`;
+  try {
+    return resolveLikeOs(absolute);
+  } catch {
+    return undefined;
   }
-  return out;
-}
-
-/** Find the owned command behind a wrapper without relying on wrapper option arity. */
-function ownedCommandWords(words: Word[]): Word[] {
-  const first = words[0];
-  if (first === undefined || !isWrapper(commandName(first.text))) return stripPrefix(words).words;
-  const { argv, split } = unwrap(words.map((word) => word.text));
-  if (split !== undefined) return [];
-  const rawHead = commandName(first.text);
-  const actual = commandName(argv[0] ?? "");
-  if (actual === rawHead && argv.length === words.length) {
-    // Wrappers unknown to unwrap (strace, busybox, …) still get the conservative
-    // owned-word scan used by the deletion reader.
-    for (let i = 1; i < words.length; i++) {
-      const word = words[i];
-      if (word !== undefined && OWNED_COMMANDS.has(commandName(word.text))) return words.slice(i);
-    }
-    return stripPrefix(words).words;
-  }
-  const index = words.findIndex((word, i) => i > 0 && commandName(word.text) === actual);
-  return index > 0 ? words.slice(index) : stripPrefix(words).words;
 }
 
 /** The simple-command step containing a substitution's token. */
@@ -176,6 +157,8 @@ export function readSearchCommands(
   let producer: SearchCall | undefined;
   let previousWords: Word[] = [];
   let openFind: SearchCall | undefined;
+  let lastStep: PipelineStep | undefined;
+  const pipeline = emptyPipeline();
   const shellDirs = new Set<string>();
   const scopes: Array<{ here: Dir; base: Dir; piped: boolean }> = [];
 
@@ -189,6 +172,8 @@ export function readSearchCommands(
       if (step.text !== "|" && step.text !== "|&") {
         previousWords = [];
         producer = undefined;
+        lastStep = undefined;
+        Object.assign(pipeline, emptyPipeline());
       }
       if (step.text !== ";") openFind = undefined;
       if (step.text === "(") {
@@ -214,12 +199,20 @@ export function readSearchCommands(
     }
 
     const rawWords = step.simple.words;
+    if (changesDirectoryEnvironment(rawWords)) parsed = false;
     const priorWords = previousWords;
     previousWords = piped ? [...previousWords, ...rawWords] : rawWords;
-    const prefixed = stripPrefix(rawWords);
+    const owned = ownedSearchWords(rawWords);
+    const words = owned.words;
+    if (owned.unresolved && hasPotentialSearch(rawWords)) parsed = false;
     let cmdDir = here;
-    const chdirWords = prefixed.chdir.length > 0 ? prefixed.chdir : fallbackChdir(rawWords);
-    for (const chdir of chdirWords) cmdDir = directoryOf(chdir, cmdDir, env);
+    for (const chdir of owned.chdir) cmdDir = directoryOf(chdir, cmdDir, env);
+    if (piped && lastStep !== undefined) updatePipeline(pipeline, lastStep);
+    lastStep = {
+      name: commandName(words[0]?.text ?? ""),
+      args: words.slice(1),
+      dir: cmdDir,
+    };
     for (let i = 0; i < lexed.subs.length; i++) {
       const token = lexed.subTokens?.[i];
       if (token === undefined || substitutionStep(lexed.toks, token) !== stepIndex) continue;
@@ -227,7 +220,7 @@ export function readSearchCommands(
       if (here === undefined) parsed = false;
       else add(readSearchCommands(sub, here, env, depth + 1));
     }
-    if (openFind !== undefined && continuesFindExpression(rawWords)) {
+    if (openFind !== undefined && rawWords[0]?.dyn !== true && continuesFindExpression(rawWords)) {
       openFind.args.push(...rawWords);
       openFind.words.push(...rawWords);
       previousWords = openFind.words;
@@ -239,8 +232,11 @@ export function readSearchCommands(
       continue;
     }
     openFind = undefined;
-    const words = ownedCommandWords(rawWords);
     const first = words[0];
+    if (first?.dyn === true) {
+      parsed = false;
+      continue;
+    }
     if (first === undefined) {
       const split = envSplit(rawWords);
       if (split === null) parsed = false;
@@ -262,7 +258,8 @@ export function readSearchCommands(
       if (
         destination === undefined ||
         /^[+-]\d/.test(destination.text) ||
-        destination.text === "-"
+        destination.text === "-" ||
+        (env.CDPATH !== undefined && env.CDPATH !== "" && !path.isAbsolute(destination.text))
       ) {
         here = undefined;
       } else here = directoryOf(destination, cmdDir, env);
@@ -305,12 +302,20 @@ export function readSearchCommands(
       previous: piped && producer !== undefined ? producer : previous,
       previousWords: priorWords,
       piped,
+      pipeline: { ...pipeline, roots: [...pipeline.roots] },
     });
     parsed &&= read.parsed;
     calls.push(...read.calls);
     const firstRead = read.calls[0];
+    if (lastStep !== undefined) lastStep.read = read;
     previous = firstRead;
-    if (firstRead?.producer) producer = firstRead;
+    if (firstRead?.name === "find") producer = firstRead;
+    else if (
+      piped &&
+      (firstRead !== undefined || commandName(words[0]?.text ?? "") !== "cat" || words.length > 1)
+    ) {
+      producer = undefined;
+    }
     openFind = firstRead?.name === "find" ? firstRead : undefined;
   }
 
@@ -323,9 +328,8 @@ export function readSearchCommands(
 /** Whether a segment continues a find expression after an unquoted semicolon. */
 function continuesFindExpression(words: Word[]): boolean {
   const first = words[0];
-  return (
-    first !== undefined && (first.text.startsWith("-") || first.text === "(" || first.text === "!")
-  );
+  // A leading `!` starts a negated shell command after `;`, not a find expression.
+  return first?.text.startsWith("-") === true;
 }
 
 /** Parse every find action in one segment, including placeholder-supplied roots. */
@@ -378,13 +382,13 @@ function parseCommand(
   context: ParseContext,
   chdirApplied = true,
 ): SearchRead {
-  const prefixed = stripPrefix(words);
+  const owned = ownedSearchWords(words);
   let commandDir = dir;
   if (!chdirApplied) {
-    const chdirWords = prefixed.chdir.length > 0 ? prefixed.chdir : fallbackChdir(words);
-    for (const chdir of chdirWords) commandDir = directoryOf(chdir, commandDir, env);
+    for (const chdir of owned.chdir) commandDir = directoryOf(chdir, commandDir, env);
   }
-  const stripped = ownedCommandWords(words);
+  if (owned.unresolved && hasPotentialSearch(words)) return { parsed: false, calls: [] };
+  const stripped = owned.words;
   const first = stripped[0];
   if (first === undefined) {
     const split = envSplit(rawWords);
@@ -395,6 +399,7 @@ function parseCommand(
       envSplitPrefix(rawWords),
     );
   }
+  if (first.dyn) return { parsed: false, calls: [] };
   if (stripped.length === 1 && /\s/.test(first.text)) {
     return commandDir === undefined
       ? { parsed: false, calls: [] }
@@ -420,23 +425,26 @@ function parseCommand(
   if (!SEARCH_NAMES.has(name)) return { parsed: true, calls: [] };
   const fromXargs = rawWords.some((word) => commandName(word.text) === "xargs");
   const args = fromXargs ? withoutPlaceholder(stripped.slice(1), rawWords) : stripped.slice(1);
-  let roots: Word[];
-  let recursive = true;
-  if (name === "find") roots = findArgs(args);
-  else if (name === "tree" || name === "du") roots = pathArgs(name, args);
-  else if (name === "ls") {
-    if (!recursiveLs(args)) return { parsed: true, calls: [] };
-    roots = pathArgs(name, args);
-  } else {
-    const parsed = grepArgs(name, args);
-    roots = parsed.roots;
-    recursive = parsed.recursive;
-  }
+  let parsedArgs: ParsedArgs;
+  if (name === "find") parsedArgs = findArgs(args);
+  else if (name === "tree" || name === "du" || name === "ls") parsedArgs = pathArgs(name, args);
+  else parsedArgs = grepArgs(name, args);
+  if (!parsedArgs.parsed) return { parsed: false, calls: [] };
+  if (name === "ls" && !parsedArgs.recursive) return { parsed: true, calls: [] };
+  let roots = parsedArgs.roots;
+  const recursive = parsedArgs.recursive;
 
   const inherited =
     context.inheritedRoots ??
-    (context.piped && context.previous?.producer ? context.previous.roots : undefined);
+    (fromXargs && context.piped && context.previous?.producer ? context.previous.roots : undefined);
   if (roots.length === 0 && inherited !== undefined) roots = inherited;
+  if (fromXargs && context.piped) {
+    if (context.pipeline?.unknown) return { parsed: false, calls: [] };
+    if (context.pipeline !== undefined) roots = [...roots, ...context.pipeline.roots];
+  }
+  if (roots.length === 0 && context.piped && inherited === undefined && fromXargs) {
+    return { parsed: false, calls: [] };
+  }
   // xargs may supply paths on stdin; a no-path search still uses the simple
   // command's own directory, or a known producer's roots.
   const call: SearchCall = {
@@ -446,7 +454,8 @@ function parseCommand(
     roots,
     dir: commandDir,
     recursive,
-    producer: name === "find" || recursive,
+    followsSymlinks: parsedArgs.followsSymlinks,
+    producer: name === "find",
   };
   const calls = [call];
   let parsed = true;
