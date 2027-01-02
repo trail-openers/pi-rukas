@@ -15,6 +15,14 @@ import {
 } from "./lean-direct-fields.ts";
 import { leanDirectLandEnabled } from "./lean-direct-land-switch.ts";
 import { certifiedHead } from "./lean-direct-land.ts";
+import { proofBlockingRows } from "./lean-direct-proof-record.ts";
+import type { ProofFinding } from "./lean-direct-proof-review-checks.ts";
+import { directProofReview } from "./lean-direct-proof-review.ts";
+import { type Judged, findingsComment } from "./lean-direct-proof-telemetry.ts";
+import { holds } from "./lean-direct-proof-weigh.ts";
+import { reviewOutOfTime } from "./lean-direct-repair-room.ts";
+import type { PrReadBack } from "./lean-pr-read-back.ts";
+import { isUnprepared } from "./lean-unprepared.ts";
 /**
  * lean-direct-certificate-read — gathers the facts of the shadow certificate (`lean-direct-certificate.ts`,
  * #2676) around the `review` step of a run the proof review covers — a delivered direct head, or an
@@ -29,14 +37,7 @@ import { certifiedHead } from "./lean-direct-land.ts";
  * that fails is a fact nobody has; a gathering that fails leaves the outcome as it was, without a
  * certificate. A review that THROWS has none either, as a run killed inside it has none.
  */
-import { proofBlockingRows } from "./lean-direct-proof-record.ts";
-import type { ProofFinding } from "./lean-direct-proof-review-checks.ts";
-import { directProofReview } from "./lean-direct-proof-review.ts";
-import { type Judged, findingsComment } from "./lean-direct-proof-telemetry.ts";
-import { holds } from "./lean-direct-proof-weigh.ts";
-import { reviewOutOfTime } from "./lean-direct-repair-room.ts";
-import type { PrReadBack } from "./lean-pr-read-back.ts";
-import { isUnprepared } from "./lean-unprepared.ts";
+import { type StepActivity, stableCheckName } from "./lean/activity.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
 import type { ReviewDeps } from "./lean/review-args.ts";
 import { ReviewInfraError } from "./lean/review-errors.ts";
@@ -67,6 +68,8 @@ export interface ProofFacts {
    * sets it — its gate reading lives on its `direct` step, and that record answers first.
    */
   gateRun?: DirectVerifyRecord;
+  /** Reviewer attempts inside this one review visit, including a re-ask. */
+  rounds?: number;
 }
 
 /** The paths that decide what a later run is checked by: the run's protected set, and these. */
@@ -124,15 +127,30 @@ export async function certifiedReview(ctx: HandlerCtx, deps: ReviewDeps): Promis
     throw new ReviewInfraError(
       "the proof review did not run: the run has no direct head, delivered or adopted",
     );
+  const proven = blockingOf(facts.judged ?? []);
+  const names = proven.flatMap((finding) => {
+    const name = stableCheckName(finding.check);
+    return name === undefined ? [] : [name];
+  });
+  const activity: StepActivity | undefined =
+    (facts.rounds ?? 1) > 1 || proven.length > 0
+      ? {
+          runs: facts.rounds ?? 1,
+          failures: names.length > 0 ? [[...new Set(names)]] : [],
+          ...(proven.length !== names.length ? { incomplete: true as const } : {}),
+        }
+      : undefined;
+  const withActivity = (outcome: Outcome): Outcome =>
+    activity === undefined ? outcome : { ...outcome, activity };
   let directCertificate: DirectCertificate;
   try {
     directCertificate = await gatherCertificate(ctx, deps, facts);
   } catch (err) {
     trace(`lean/direct: no shadow certificate (${String((err as Error)?.message ?? err)})`);
-    return proof;
+    return withActivity(proof);
   }
   const causes = directCertificate.causes;
-  const blocking = blockingOf(facts.judged ?? []);
+  const blocking = proven;
   // More than the record holds is not repaired: the next review could not ask about the rest again.
   const buys =
     leanDirectLandEnabled() && isRepairable(causes) && blocking.length <= PROOF_BLOCKING_MAX;
@@ -141,7 +159,7 @@ export async function certifiedReview(ctx: HandlerCtx, deps: ReviewDeps): Promis
   const noRepair = buys ? reviewOutOfTime(ctx) : undefined;
   if (noRepair !== undefined) trace(`lean/direct: ${noRepair}`);
   const repair = buys && noRepair === undefined;
-  const out: Outcome = {
+  const out: Outcome = withActivity({
     ...proof,
     ...(noRepair === undefined
       ? {}
@@ -156,7 +174,7 @@ export async function certifiedReview(ctx: HandlerCtx, deps: ReviewDeps): Promis
           proofBlocking: proofBlockingRows(blocking, facts.checks ?? new Map(), facts.judged ?? []),
         }
       : {}),
-  };
+  });
   // A clean certificate is what puts the PR up for merge, so it is marked ready here, before `ci` runs.
   if (!leanDirectLandEnabled() || certifiedHead(out) === undefined) return out;
   const prReadBack = await markReady(ctx, deps, facts);

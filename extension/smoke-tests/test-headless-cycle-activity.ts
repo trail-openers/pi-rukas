@@ -12,7 +12,10 @@ import { fakeRun, step, verbRun } from "./lib/work-lean-verb-fixture.ts";
 
 const { assert, state } = makeAssert();
 
-assert(HEADLESS_FEATURES.cycleActivity === true, "cycle activity is discoverable through capabilities");
+assert(
+  HEADLESS_FEATURES.cycleActivity === true,
+  "cycle activity is discoverable through capabilities",
+);
 
 function issue(doc: Record<string, unknown>): Record<string, unknown> | undefined {
   const issues = doc.issues as Record<string, unknown>[] | undefined;
@@ -52,13 +55,11 @@ function issue(doc: Record<string, unknown>): Record<string, unknown> | undefine
   }));
   const entry = issue(r.doc);
   assert(
-    JSON.stringify(entry?.roundsPerStep) ===
-      JSON.stringify({ direct: 2, review: 2, ci: 3 }),
+    JSON.stringify(entry?.roundsPerStep) === JSON.stringify({ direct: 2, review: 2, ci: 3 }),
     `roundsPerStep reports every repeated step exactly (got ${JSON.stringify(entry?.roundsPerStep)})`,
   );
   assert(
-    JSON.stringify(entry?.mostFrequentFailingCheck) ===
-      JSON.stringify({ name: "full", count: 2 }),
+    JSON.stringify(entry?.mostFrequentFailingCheck) === JSON.stringify({ name: "full", count: 2 }),
     `the most frequent failing check has only its stable name and count (got ${JSON.stringify(entry?.mostFrequentFailingCheck)})`,
   );
   assert(
@@ -109,8 +110,7 @@ function issue(doc: Record<string, unknown>): Record<string, unknown> | undefine
   }));
   const entry = issue(r.doc);
   assert(
-    JSON.stringify(entry?.mostFrequentFailingCheck) ===
-      JSON.stringify({ name: "ci", count: 1 }),
+    JSON.stringify(entry?.mostFrequentFailingCheck) === JSON.stringify({ name: "ci", count: 1 }),
     `an unattributed red gate falls back to its stable step name (got ${JSON.stringify(entry?.mostFrequentFailingCheck)})`,
   );
   assert(
@@ -145,7 +145,7 @@ function issue(doc: Record<string, unknown>): Record<string, unknown> | undefine
   );
   assert(
     JSON.stringify(entry?.roundsPerStep) === JSON.stringify({ direct: 2 }),
-    `the direct visits are counted without inventing a one-run CI entry`,
+    "the direct visits are counted without inventing a one-run CI entry",
   );
 }
 
@@ -173,8 +173,7 @@ function issue(doc: Record<string, unknown>): Record<string, unknown> | undefine
   }));
   const entry = issue(r.doc);
   assert(
-    JSON.stringify(entry?.mostFrequentFailingCheck) ===
-      JSON.stringify({ name: "full", count: 2 }),
+    JSON.stringify(entry?.mostFrequentFailingCheck) === JSON.stringify({ name: "full", count: 2 }),
     `excused head failures are counted by their stable tier name (got ${JSON.stringify(entry?.mostFrequentFailingCheck)})`,
   );
   assert(
@@ -281,6 +280,167 @@ function issue(doc: Record<string, unknown>): Record<string, unknown> | undefine
   );
 }
 
+// A direct visit can contain its corrective review inside the same engine
+// entry. The typed review record still says that the step ran twice.
+{
+  const r = await verbRun(["7"], async () => ({
+    summary: "work-lean #7: handed-back (exit 10)",
+    result: fakeRun({
+      code: 10,
+      state: "handed-back",
+      steps: [
+        step("direct", {
+          kind: "delivered",
+          ticketReview: { rounds: 2, complete: true, left: [] },
+        }),
+      ],
+    }),
+  }));
+  assert(
+    JSON.stringify(issue(r.doc)?.roundsPerStep) === JSON.stringify({ direct: 2 }),
+    `an intra-step corrective review is counted (got ${JSON.stringify(issue(r.doc)?.roundsPerStep)})`,
+  );
+}
+
+// The durable activity record keeps the rounds and red observations that a
+// final gate verdict replaces. Names are counted per observation, not deduped
+// across the whole step.
+{
+  const r = await verbRun(["7"], async () => ({
+    summary: "work-lean #7: handed-back (exit 10)",
+    result: fakeRun({
+      code: 10,
+      state: "handed-back",
+      steps: [
+        step("direct", {
+          kind: "delivered",
+          directVerify: { verdict: "green", reason: "final green" },
+          activity: {
+            runs: 3,
+            failures: [["tests/example.test.ts"], ["tests/example.test.ts"]],
+          },
+        } as never),
+      ],
+    }),
+  }));
+  const entry = issue(r.doc);
+  assert(
+    JSON.stringify(entry?.roundsPerStep) === JSON.stringify({ direct: 3 }),
+    `internal gate and corrective rounds are counted (got ${JSON.stringify(entry?.roundsPerStep)})`,
+  );
+  assert(
+    JSON.stringify(entry?.mostFrequentFailingCheck) ===
+      JSON.stringify({ name: "tests/example.test.ts", count: 2 }),
+    "a corrected red is not lost when the final gate is green",
+  );
+}
+
+// Proof activity is recorded independently of whether a repair was bought.
+// Parameterised stable names remain valid; prose is not a check name.
+{
+  const r = await verbRun(["7"], async () => ({
+    summary: "work-lean #7: handed-back (exit 10)",
+    result: fakeRun({
+      code: 10,
+      state: "handed-back",
+      steps: [
+        step("review", {
+          kind: "done",
+          activity: {
+            runs: 2,
+            failures: [["tests/example.test.ts: parameterised case"]],
+          },
+        } as never),
+        step("review", {
+          kind: "done",
+          proofBlocking: [
+            {
+              severity: "HIGH",
+              claim: "private claim",
+              check: "private log line",
+              command: "private command",
+              checkText: "private check text",
+            },
+          ],
+        }),
+      ],
+    }),
+  }));
+  const entry = issue(r.doc);
+  assert(
+    JSON.stringify(entry?.roundsPerStep) === JSON.stringify({ review: 3 }),
+    "review activity and legacy visits are both counted",
+  );
+  assert(
+    JSON.stringify(entry?.mostFrequentFailingCheck) ===
+      JSON.stringify({ name: "tests/example.test.ts: parameterised case", count: 1 }),
+    "a parameterised stable name is retained without publishing prose",
+  );
+  assert(
+    !JSON.stringify(entry?.mostFrequentFailingCheck ?? null).includes("private"),
+    "review log-shaped text never becomes a host name",
+  );
+}
+
+// Raw pre-existing failure lines are disclosure, not stable check identifiers.
+{
+  const excused = (tier: string) => ({
+    [tier]: {
+      cmd: "private command",
+      names: ["private failure output"],
+      total: 1,
+      baseSha: "feedbeef1234567890feedbeef1234567890abcd",
+    },
+  });
+  const r = await verbRun(["7"], async () => ({
+    summary: "work-lean #7: landed (exit 0)",
+    result: fakeRun({
+      code: 0,
+      state: "landed",
+      steps: [
+        step("ci", { kind: "green", preexistingFailures: excused("full") }),
+        step("ci", { kind: "green", preexistingFailures: excused("fast") }),
+      ],
+    }),
+  }));
+  const entry = issue(r.doc);
+  assert(
+    JSON.stringify(entry?.mostFrequentFailingCheck) === JSON.stringify({ name: "full", count: 1 }),
+    "an excused tier is counted by its stable gate name",
+  );
+  assert(
+    !JSON.stringify(entry?.mostFrequentFailingCheck ?? null).includes("private"),
+    "raw failure output is not published",
+  );
+}
+
+// A cut name list cannot support an exact most-frequent claim. Fail closed
+// rather than publishing the names that happened to survive the cut.
+{
+  const r = await verbRun(["7"], async () => ({
+    summary: "work-lean #7: handed-back (exit 10)",
+    result: fakeRun({
+      code: 10,
+      state: "handed-back",
+      steps: [
+        step("direct", {
+          kind: "delivered",
+          directVerify: {
+            verdict: "red",
+            reason: "private direct output",
+            newlyFailing: ["tests/example.test.ts"],
+            newlyFailingTruncated: true,
+          },
+        }),
+      ],
+    }),
+  }));
+  assert(
+    issue(r.doc)?.mostFrequentFailingCheck === undefined,
+    "a truncated failure list produces no guessed winner",
+  );
+}
+
 // The crash projection is another host surface: it must carry the same activity
 // fields from a readable, non-terminal lean record.
 {
@@ -309,6 +469,7 @@ function issue(doc: Record<string, unknown>): Record<string, unknown> | undefine
             reason: "private direct output",
             newlyFailing: ["tests/example.test.ts"],
           },
+          activity: { runs: 1, failures: [["tests/example.test.ts"]] },
         },
       },
       { key: "7:direct:1", state: "direct", startedAt: 3 },

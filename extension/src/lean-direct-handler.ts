@@ -70,7 +70,11 @@ const MINUTE_MS = 60_000;
 export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Promise<Outcome> {
   const { repoRoot, issue } = ctx;
   const killed = (): boolean => directKilled(ctx.signal);
-  const killedOutcome = (): Outcome => ({ kind: "fell-through", reason: DIRECT_FELL_KILLED });
+  const killedOutcome = (activity?: Outcome["activity"]): Outcome => ({
+    kind: "fell-through",
+    reason: DIRECT_FELL_KILLED,
+    ...(activity === undefined ? {} : { activity }),
+  });
   if (killed()) return killedOutcome();
   // The branch the run is ON, derived the way every sibling step derives it: `run.branch` is "" on a
   // fresh run, because no step before `direct` fills it.
@@ -88,7 +92,7 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
       (m) => new Error(m),
     );
     const repaired = await runDirectRepair(ctx, deps, repair, { spec, body });
-    return killed() ? killedOutcome() : repaired;
+    return killed() ? killedOutcome(repaired.activity) : repaired;
   }
   // The tree, put at the run's base BEFORE the attempt's starting commit is read: `headBefore` is what
   // the fold diffs against and what a delivered head must DIFFER from, so a head read off a tree nobody
@@ -139,6 +143,7 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
       kind: "fell-through",
       reason: DIRECT_FELL_KILLED,
       ...(verdict.dispatches === undefined ? {} : { dispatches: verdict.dispatches }),
+      ...(verdict.activity === undefined ? {} : { activity: verdict.activity }),
     };
   await closeVisit(deps.exec, wt, issue);
   // Children that could not run are the engine's crash to report, with what was spent on them.
@@ -152,7 +157,10 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
     return {
       // The test runner this run does not have.
       ...(notConfigured
-        ? { kind: "no-runner", reason: noRunnerReason(verdict.reason ?? DIRECT_FELL_EMPTY) }
+        ? {
+            kind: "no-runner",
+            reason: noRunnerReason(verdict.reason ?? DIRECT_FELL_EMPTY),
+          }
         : { kind: "fell-through", reason: verdict.reason }),
       // The fold-arm cause, when a fold arm is why — the handback's reader for it lives in
       // `lean-handback-cause.ts`.
@@ -160,6 +168,7 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
       ...takenBack,
       ...(verdict.dispatches === undefined ? {} : { dispatches: verdict.dispatches }),
       ...(verdict.attempts === undefined ? {} : { attempts: verdict.attempts }),
+      ...(verdict.activity === undefined ? {} : { activity: verdict.activity }),
     };
 
   const v = verdict.verify;
@@ -177,6 +186,7 @@ export async function directOutcome(ctx: HandlerCtx, deps: DirectStepDeps): Prom
     // deliberately NOT set: that field is the land gate's certificate and only `verify` issues it.
     ...(v === undefined ? {} : { directVerify: buildDirectVerify(v) }),
     ...(verdict.ticketReview === undefined ? {} : { ticketReview: verdict.ticketReview }),
+    ...(verdict.activity === undefined ? {} : { activity: verdict.activity }),
     ...takenBack,
     ...(verdict.attempts === undefined ? {} : { attempts: verdict.attempts }),
     // A visit that continued an interrupted one ran no first child, so its first row is the finisher's.

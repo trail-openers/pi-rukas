@@ -18,6 +18,7 @@ import { UNPREPARED_RULES } from "../lean-unprepared.ts";
  * entry is reached only when the field is present and quotes the owner module's wording. A field
  * missing from this table is a field nobody validates.
  */
+import { activityProblem } from "./activity.ts";
 import { dispatchesProblem } from "./state-dispatches.ts";
 import { redRecordProblem } from "./state-outcome-gates.ts";
 import {
@@ -36,6 +37,7 @@ export const RECORD_RULES: Readonly<Record<string, RecordRule>> = {
   commandNotRunnable: commandNotRunnableProblem,
   directVerify: directVerifyProblem,
   ticketReview: ticketReviewProblem,
+  activity: activityProblem,
   directMoved: directMovedProblem,
   proofBlocking: proofBlockingProblem,
   directFellCause: directFellCauseProblem,

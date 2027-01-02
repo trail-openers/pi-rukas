@@ -13,6 +13,7 @@ import type { UnpreparedFields } from "../lean-unprepared.ts";
  * every importer keeps spelling `Outcome` from `state.ts`.
  */
 import type { HandoffChannel } from "../work-driver-handoff-channel.ts";
+import type { StepActivity } from "./activity.ts";
 import type { DerivedSpec } from "./state-derived-spec.ts";
 import type { RedRecord } from "./state-outcome-gates.ts";
 import type { PreexistingTierRecord } from "./state-outcome-maps.ts";
@@ -33,6 +34,8 @@ export interface Outcome extends DirectReviewFields, RefusalFields, UnpreparedFi
   directVerify?: DirectVerifyRecord;
   /** `direct` only: the two whole-change reviews and their one correction round. */
   ticketReview?: TicketReviewRecord;
+  /** Name-only record of rounds and red observations inside one step visit. */
+  activity?: StepActivity;
   /** `direct` only: the commit the attempt's fold made and the step delivered. Not `publishedHead`
    *  and not `verifiedHead`: it says what THIS step committed. */
   directHead?: string;

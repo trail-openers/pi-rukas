@@ -2,6 +2,7 @@ import type { AttemptsRecord } from "./lean-direct-attempts.ts";
 import type { DirectFellCause } from "./lean-direct-fell-cause.ts";
 import type { DirectVerify } from "./lean-direct-verify.ts";
 import type { TicketReviewRecord } from "./lean-ticket-review.ts";
+import type { StepActivity } from "./lean/activity.ts";
 import type { BuildExec } from "./lean/build-types.ts";
 import type { DispatchUsageRow } from "./lean/step-budget.ts";
 
@@ -54,4 +55,6 @@ export interface DirectVerdict {
   attempts?: AttemptsRecord;
   /** The whole-change reviews and any findings left after their one fix round. */
   ticketReview?: TicketReviewRecord;
+  /** Name-only record of rounds and red observations inside this visit. */
+  activity?: StepActivity;
 }

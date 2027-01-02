@@ -216,6 +216,8 @@ export interface TicketReviewDirectOptions {
   foldAt: (at: string, nonTest: number) => Promise<{ report?: { files: readonly unknown[] } }>;
   readHead: () => Promise<string>;
   askGate: () => Promise<DirectVerify>;
+  /** Called when the corrective child starts, even if it leaves no new head. */
+  onFix?: () => void;
   /** The project's own protected globs, named in the fix round's brief beside the built-ins (#3269). */
   protectedPaths?: readonly string[];
 }
@@ -253,6 +255,7 @@ export async function reviewDirect(o: TicketReviewDirectOptions): Promise<{
       if (Number.isFinite(left) && left <= 0)
         throw new Error("no time left before the deadline for a fix round");
       const guard = protectedPromptBlock(o.protectedPaths);
+      o.onFix?.();
       await o.child(
         guard === "" ? prompt : `${prompt}\n\n${guard}`,
         undefined,

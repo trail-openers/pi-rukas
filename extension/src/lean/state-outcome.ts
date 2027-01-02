@@ -29,6 +29,7 @@ import { prReadBackField } from "../lean-pr-read-back.ts";
 import { refusalFields } from "../lean-refusal-fields.ts";
 import { unpreparedFields } from "../lean-unprepared.ts";
 import { HANDOFF_CHANNELS } from "../work-driver-handoff-channel.ts";
+import { buildActivity } from "./activity.ts";
 import { derivedSpecProblem } from "./state-derived-spec.ts";
 import { validatedDispatches } from "./state-dispatches.ts";
 import { buildRedRecord } from "./state-outcome-gates.ts";
@@ -128,6 +129,7 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   // Both recorded by the `direct` step alone.
   directVerify: "direct",
   ticketReview: "direct",
+  activity: ["direct", "review"],
   directHead: "direct",
   // #2929 — `--adopt`: the one seeded direct outcome. The verb's entry check resolved the head and
   // checked it against the base BEFORE the record existed; `ready` carries the verdict the check
@@ -180,7 +182,9 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
  * never dispatched records nothing: `[]` would put a key saying "zero children" where the
  * truth is "this step is not one that dispatches".
  */
-function rowsField(rows: DispatchUsageRow[]): { dispatches?: DispatchUsageRow[] } {
+function rowsField(rows: DispatchUsageRow[]): {
+  dispatches?: DispatchUsageRow[];
+} {
   return rows.length === 0 ? {} : { dispatches: rows };
 }
 
@@ -361,6 +365,7 @@ export function buildOutcome(oc: Record<string, unknown>, state?: LeanState): Ou
       : {}),
     ...(oc.directVerify === undefined ? {} : { directVerify: buildDirectVerify(oc.directVerify) }),
     ...(oc.ticketReview === undefined ? {} : { ticketReview: buildTicketReview(oc.ticketReview) }),
+    ...(oc.activity === undefined ? {} : { activity: buildActivity(oc.activity) }),
     ...directCertificateField(oc, state),
     ...directSalvageField(oc, state),
     ...directFindingsField(oc, state),

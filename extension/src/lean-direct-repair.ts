@@ -12,11 +12,12 @@ import {
   protectedPromptBlock,
 } from "./lean-direct-prompt.ts";
 import { fixRoundOutOfTime, repairChildMs } from "./lean-direct-repair-room.ts";
-import { directWriteFence } from "./lean-direct-step.ts";
+import { directWriteFence, observeActivity } from "./lean-direct-step.ts";
 import type { DirectStepDeps } from "./lean-direct-step.ts";
 import { buildDirectTakenBack } from "./lean-direct-taken-back.ts";
 import { directVerifyDeps, directVerifyOutcome } from "./lean-direct-verify.ts";
 import type { DirectVerify } from "./lean-direct-verify.ts";
+import type { StepActivity } from "./lean/activity.ts";
 import { porcelain } from "./lean/build-git.ts";
 import type { HandlerCtx } from "./lean/engine.ts";
 import type { PiSpec } from "./lean/spec.ts";
@@ -64,7 +65,12 @@ export function directRepairVisit(
   const direct = newestDecided([...earlier], "direct");
   const head = direct?.outcome?.directHead;
   if (direct?.outcome?.kind !== "delivered" || typeof head !== "string") return undefined;
-  return { direct, rows: rows ?? [], head, ...(ciRed === undefined ? {} : { ciRed }) };
+  return {
+    direct,
+    rows: rows ?? [],
+    head,
+    ...(ciRed === undefined ? {} : { ciRed }),
+  };
 }
 
 /** The repair child's brief. Every reviewer-authored value is data inside its own fence. */
@@ -218,12 +224,14 @@ export async function runDirectRepair(
 ): Promise<Outcome> {
   const branch = specifyBranch(ctx.run.branch, ctx.issue);
   const wt = specifyWorktreePath(ctx.repoRoot, ctx.issue);
+  const activity: StepActivity = { runs: 1, failures: [] };
   let dispatches: DispatchUsageRow[] = [];
   const killed = (): boolean => directKilled(ctx.signal);
   const fellKilled = (): Outcome => ({
     kind: "fell-through",
     reason: DIRECT_FELL_KILLED,
     ...(dispatches.length === 0 ? {} : { dispatches }),
+    activity,
   });
   if (killed()) return fellKilled();
   await assertDeliveredHead(deps, visit, branch, wt);
@@ -301,6 +309,7 @@ export async function runDirectRepair(
       directHead: visit.head,
       ...(takenBack === undefined ? {} : { directTakenBack: takenBack }),
       ...carried,
+      activity,
     };
   let head = await gitHead(deps, wt, ["rev-parse", "HEAD"]);
   if (!/^[0-9a-f]{40}$/.test(head) || head === visit.head)
@@ -310,11 +319,13 @@ export async function runDirectRepair(
       directHead: visit.head,
       ...(takenBack === undefined ? {} : { directTakenBack: takenBack }),
       ...carried,
+      activity,
     };
   if (killed()) return fellKilled();
   const askGate = async (): Promise<DirectVerify> => {
+    let result: DirectVerify;
     try {
-      return await directVerifyOutcome(
+      result = await directVerifyOutcome(
         {
           repoRoot: ctx.repoRoot,
           issue: ctx.issue,
@@ -330,11 +341,13 @@ export async function runDirectRepair(
         deps.verifyDeps ?? directVerifyDeps(),
       );
     } catch (err) {
-      return {
+      result = {
         verdict: "unknown",
         reason: `direct verify (telemetry only): the gate could not run (${(err as Error).message})`,
       };
     }
+    observeActivity(activity, result);
+    return result;
   };
   let verify = await askGate();
   if (killed()) return fellKilled();
@@ -354,6 +367,7 @@ export async function runDirectRepair(
   if (late !== undefined) traceWarn(`lean/direct: ${late}`);
   if (fixable && late === undefined) {
     // The repair stands whatever becomes of this child; what it left on the tree is folded all the same.
+    activity.runs += 1;
     await child(
       directGateFixPrompt({
         issue: ctx.issue,
@@ -388,5 +402,6 @@ export async function runDirectRepair(
     ...(earlier?.ticketReview === undefined ? {} : { ticketReview: earlier.ticketReview }),
     ...(takenBack === undefined ? {} : { directTakenBack: takenBack }),
     dispatches,
+    activity,
   };
 }

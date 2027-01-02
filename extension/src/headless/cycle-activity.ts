@@ -2,11 +2,18 @@
  * headless/cycle-activity — repetition and failing-check signals for one run.
  *
  * The lean step log is the cycle's execution record: one entry per visit,
- * including a write-ahead entry whose handler never answered. Count those
- * entries by stable state name, and read failures only from typed gate
- * attribution. In particular, never copy `reason`, command output, or test
- * output into the host result.
+ * including a write-ahead entry whose handler never answered. A direct or
+ * review visit can also carry an `activity` record for work inside that visit.
+ * Count those rounds, and read failures only from typed, stable-name fields.
+ * Never copy `reason`, command output, test output, or file contents into the
+ * host result.
  */
+import {
+  type StepActivity,
+  buildActivity,
+  stableCheckName,
+  stableGateName,
+} from "../lean/activity.ts";
 import type { Outcome, Step } from "../lean/state.ts";
 
 export interface FailingCheck {
@@ -15,33 +22,10 @@ export interface FailingCheck {
 }
 
 export interface CycleActivity {
-  /** Visits per step, present only when at least one step visited more than once. */
+  /** Work rounds per step, present only when at least one step ran more than once. */
   roundsPerStep?: Record<string, number>;
   /** The most frequently named failing check or gate, with deterministic first-seen ties. */
   mostFrequentFailingCheck?: FailingCheck;
-}
-
-const NAME_MAX = 300;
-
-/** A stable identifier, not a log line. The loader normally bounds these already;
- * the projection must also judge logs supplied by another caller. */
-function stableName(value: unknown): string | undefined {
-  if (typeof value !== "string") return undefined;
-  if (
-    value.trim() === "" ||
-    value.trim() !== value ||
-    value.length > NAME_MAX ||
-    value.includes(": ") ||
-    /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value)
-  )
-    return undefined;
-  return value;
-}
-
-/** Gate and tier identifiers are single tokens; test names may contain spaces. */
-function tierName(value: unknown): string | undefined {
-  const name = stableName(value);
-  return name !== undefined && /^[A-Za-z0-9][A-Za-z0-9_.:/-]*$/.test(name) ? name : undefined;
 }
 
 /** Only actual arrays are name lists. A malformed string must not be spread into characters. */
@@ -49,84 +33,152 @@ function nameList(value: unknown): readonly unknown[] {
   return Array.isArray(value) ? value : [];
 }
 
-/** Count each name at most once per step visit, even if a record lists it twice. */
+function objectValue(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+/** Count each name at most once per legacy step visit, even if a record lists it twice. */
 function addVisit(counts: Map<string, number>, values: readonly unknown[]): void {
   const seen = new Set<string>();
   for (const value of values) {
-    const name = stableName(value);
+    const name = stableCheckName(value);
     if (name === undefined || seen.has(name)) continue;
     seen.add(name);
     counts.set(name, (counts.get(name) ?? 0) + 1);
   }
 }
 
-/** The stable gate names a red records, or the gate itself when older records
- * did not carry an attribution. Criterion ids are acceptance criteria, not check
- * names, so they are deliberately not folded into this field. */
-function redNames(step: Step, outcome: Outcome): unknown[] {
+/** Count one red observation. Duplicate names within that observation are one failure. */
+function addRound(counts: Map<string, number>, values: readonly unknown[], fallback: string): void {
+  const seen = new Set<string>();
+  for (const value of values) {
+    const name = stableCheckName(value);
+    if (name === undefined || seen.has(name)) continue;
+    seen.add(name);
+    counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+  if (seen.size === 0) counts.set(fallback, (counts.get(fallback) ?? 0) + 1);
+}
+
+/** The stable gate names a red records, or the gate itself when no attribution is usable. */
+function addRed(step: Step, outcome: Outcome, failures: Map<string, number>): void {
+  if (outcome.kind !== "red") return;
   const names = nameList(outcome.red?.tiers)
-    .map(tierName)
+    .map(stableGateName)
     .filter((name) => name !== undefined);
-  return names.length > 0 ? names : [step.state];
+  addVisit(failures, names.length > 0 ? names : [step.state]);
 }
 
-/** Names from an excused failure are still failures the head observed. The
- * command and base sha are deliberately not names for this host field. */
-function preexistingNames(outcome: Outcome): unknown[] {
-  const records = outcome.preexistingFailures ?? outcome.directVerify?.preexistingFailures;
-  if (typeof records !== "object" || records === null || Array.isArray(records)) return [];
-  return Object.entries(records).flatMap(([tier, record]) => {
-    if (tierName(tier) === undefined || typeof record !== "object" || record === null) return [];
-    return [tier, ...nameList((record as { names?: unknown }).names)];
+/** Names from an excused failure are counted by the stable tier, never its raw output lines. */
+function addPreexisting(outcome: Outcome, failures: Map<string, number>): void {
+  const records = objectValue(
+    outcome.preexistingFailures ?? outcome.directVerify?.preexistingFailures,
+  );
+  if (records === undefined) return;
+  for (const [tier, record] of Object.entries(records)) {
+    if (stableGateName(tier) !== undefined && Array.isArray(objectValue(record)?.names))
+      addVisit(failures, [tier]);
+  }
+}
+
+interface DirectRead {
+  names: string[];
+  incomplete: boolean;
+}
+
+/** The direct gate's structured names. A red with no usable names identifies the direct gate. */
+function directRead(outcome: Outcome): DirectRead {
+  const verify = objectValue(outcome.directVerify);
+  if (verify === undefined || verify.verdict !== "red") return { names: [], incomplete: false };
+  const names: string[] = [];
+  const tier = objectValue(verify.tierRed);
+  const tierName = stableGateName(tier?.name);
+  if (tierName !== undefined) names.push(tierName);
+  const newly = nameList(verify.newlyFailing);
+  for (const value of newly) {
+    const name = stableCheckName(value);
+    if (name !== undefined) names.push(name);
+  }
+  const invalid =
+    (tier !== undefined && tierName === undefined) ||
+    (Array.isArray(verify.newlyFailing) &&
+      newly.some((value) => stableCheckName(value) === undefined));
+  return {
+    names: names.length > 0 ? [...new Set(names)] : ["directVerify"],
+    incomplete: verify.newlyFailingTruncated === true || invalid,
+  };
+}
+
+/** Proven review findings name the check that failed; their commands and text stay behind. */
+function addProof(step: Step, outcome: Outcome, failures: Map<string, number>): void {
+  const rows = nameList(outcome.proofBlocking).flatMap((value) => {
+    const row = objectValue(value);
+    return row !== undefined && typeof row.check === "string" ? [row] : [];
   });
+  if (rows.length === 0) return;
+  const names: string[] = [];
+  for (const row of rows) {
+    const name = stableCheckName(row.check);
+    if (name !== undefined) names.push(name);
+  }
+  addVisit(failures, names.length > 0 ? names : [step.state]);
 }
 
-/** The direct gate's named failures. A red with no names still identifies the
- * direct gate rather than silently disappearing from the host result. */
-function directNames(outcome: Outcome): unknown[] {
-  const verify = outcome.directVerify;
-  if (typeof verify !== "object" || verify === null || Array.isArray(verify)) return [];
-  const names: unknown[] =
-    verify.verdict === "red"
-      ? [
-          ...(typeof verify.tierRed !== "object" || verify.tierRed === null
-            ? []
-            : [tierName(verify.tierRed.name)]),
-          ...nameList(verify.newlyFailing).map(stableName),
-        ]
-      : [];
-  const valid = names.filter((name) => name !== undefined);
-  if (valid.length > 0) return valid;
-  return verify.verdict === "red" ? ["directVerify"] : [];
+function attemptRows(
+  outcome: Outcome | undefined,
+): readonly { ran: boolean; failed: number; errors: number }[] {
+  const rows = outcome?.attempts?.rows;
+  return Array.isArray(rows) ? rows : [];
 }
 
-/** Proven review findings name the check that failed; their commands and text
- * stay behind. */
-function proofNames(outcome: Outcome): unknown[] {
-  return nameList(outcome.proofBlocking).flatMap((row) => {
-    if (typeof row !== "object" || row === null || Array.isArray(row)) return [];
-    return [(row as { check?: unknown }).check];
-  });
+/** Older records have no activity object; their typed review record still reveals a correction. */
+function legacyRuns(step: Step, outcome: Outcome | undefined): number {
+  if (step.state !== "direct") return 1;
+  if (outcome?.ticketReview?.rounds === 2) return 2;
+  if (outcome?.attempts !== undefined)
+    return Math.max(1, attemptRows(outcome).filter((row) => row.ran).length);
+  return 1;
+}
+
+function addActivity(step: Step, activity: StepActivity, failures: Map<string, number>): boolean {
+  for (const round of activity.failures) addRound(failures, round, step.state);
+  return activity.incomplete === true;
 }
 
 /** Fold one run's step log into the two optional host fields. */
 export function cycleActivity(steps: readonly Step[]): CycleActivity {
   const visits = new Map<string, number>();
   const failures = new Map<string, number>();
+  let incomplete = false;
   for (const step of steps) {
-    visits.set(step.state, (visits.get(step.state) ?? 0) + 1);
-    const outcome = step.outcome;
-    if (typeof outcome !== "object" || outcome === null) continue;
-    if (outcome.kind === "red") addVisit(failures, redNames(step, outcome));
-    addVisit(failures, directNames(outcome));
-    addVisit(failures, preexistingNames(outcome));
-    addVisit(failures, proofNames(outcome));
+    const outcome = objectValue(step.outcome) as Outcome | undefined;
+    const activity = outcome === undefined ? undefined : buildActivity(outcome.activity);
+    visits.set(
+      step.state,
+      (visits.get(step.state) ?? 0) + (activity?.runs ?? legacyRuns(step, outcome)),
+    );
+    if (outcome === undefined) continue;
+    if (activity !== undefined) {
+      incomplete ||= addActivity(step, activity, failures);
+      continue;
+    }
+    addRed(step, outcome, failures);
+    const direct = directRead(outcome);
+    incomplete ||= direct.incomplete;
+    if (attemptRows(outcome).some((row) => row.failed > 0 || row.errors > 0)) incomplete = true;
+    addVisit(failures, direct.names);
+    addPreexisting(outcome, failures);
+    addProof(step, outcome, failures);
   }
 
   const repeated = [...visits].filter(([, count]) => count > 1);
   let mostFrequent: FailingCheck | undefined;
-  for (const [name, count] of failures) {
-    if (mostFrequent === undefined || count > mostFrequent.count) mostFrequent = { name, count };
+  if (!incomplete) {
+    for (const [name, count] of failures) {
+      if (mostFrequent === undefined || count > mostFrequent.count) mostFrequent = { name, count };
+    }
   }
   return {
     ...(repeated.length === 0 ? {} : { roundsPerStep: Object.fromEntries(repeated) }),

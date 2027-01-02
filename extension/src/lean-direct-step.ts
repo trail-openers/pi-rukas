@@ -1,6 +1,8 @@
 import path from "node:path";
 import { execWithSignal } from "./exec-cancel.ts";
 import { runAttempts } from "./lean-direct-attempts-step.ts";
+import type { DirectStepDeps } from "./lean-direct-deps.ts";
+export type { DirectConfig, DirectStepDeps } from "./lean-direct-deps.ts";
 import { DIRECT_FELL_KILLED, combinedSignal, directKilled } from "./lean-direct-cancel.ts";
 import { directFold } from "./lean-direct-fell-fold.ts";
 import type { DirectFellCause, DirectFoldOutcome } from "./lean-direct-fell-fold.ts";
@@ -28,11 +30,9 @@ import { type TicketReviewRecord, reviewDirect } from "./lean-ticket-review.ts";
  * is only said of children that ran. A killed visit falls through without starting another child or folding.
  * The visit bills one build round, at the edge that entered `direct`; the children here are not billed again.
  */
-import type { BuildDispatch } from "./lean/build-types.ts";
-import type { BuildExec } from "./lean/build-types.ts";
+import { type StepActivity, stableCheckName, stableGateName } from "./lean/activity.ts";
 import { lostWork, restoreWork, saveWork } from "./lean/keep-work.ts";
-import type { ensureSpecifyWorktreeWithProvision } from "./lean/specify-tree.ts";
-import { type BudgetArms, type DispatchUsageRow, dispatchUsageRow } from "./lean/step-budget.ts";
+import { type DispatchUsageRow, dispatchUsageRow } from "./lean/step-budget.ts";
 import { NO_HOOKS } from "./lean/submodule-reads.ts";
 import { VerifyInfraError } from "./lean/verify-types.ts";
 import { tighterBound } from "./spawn-child-bound.ts";
@@ -41,23 +41,6 @@ import type { WriteFence } from "./write-fence-contract.ts";
 
 export { DIRECT_FELL_KILLED };
 export type { DirectCtx, DirectVerdict } from "./lean-direct-types.ts";
-
-/** What the run's base-commit config says about this project, as the step needs it. */
-export interface DirectConfig {
-  /** The project's `verify.test` runner template, quoted in the child's brief. */
-  testRunner?: string;
-  /** Every command the project's checks run, for what a change may not steer (`steersChecks`). */
-  checkCommands?: readonly string[];
-  /** The project's configured protected globs. */
-  protectedPaths?: readonly string[];
-  /** The project's test location, for the direct gate and attempts mode. */
-  verify: { testDir?: string; testDirs?: readonly string[]; testGlob?: string };
-  /** The run's `build` budget row, as the loader validated it (see `lean/config.ts`): the arms
-   *  the child is bought with. */
-  buildRow?: Partial<Record<"turns" | "tokens" | "minutes", number>>;
-  /** `lean.direct` is `attempts`: the step is `lean-direct-attempts-step.ts`. */
-  attempts?: boolean;
-}
 
 /** Why the attempt fell through, in the words the step log and the report carry. */
 export const DIRECT_FELL_EMPTY = "the direct attempt kept no source change";
@@ -74,41 +57,39 @@ export const DIRECT_FELL_CONFIG = "the project config could not be read at the r
  */
 export const DIRECT_GATE_FIX_ROUNDS = 1;
 
+/** Record only structured names from a gate reading; never retain its prose. */
+export function observeActivity(activity: StepActivity, verify: DirectVerify): void {
+  if (verify.newlyFailingTruncated === true) activity.incomplete = true;
+  const names: string[] = [];
+  for (const tier of Object.keys(verify.preexistingFailures ?? {})) {
+    const name = stableGateName(tier);
+    if (name === undefined) activity.incomplete = true;
+    else names.push(name);
+  }
+  if (verify.verdict === "red") {
+    const own: string[] = [];
+    const tier = stableGateName(verify.tierRed?.name);
+    if (tier === undefined && verify.tierRed !== undefined) activity.incomplete = true;
+    if (tier !== undefined) own.push(tier);
+    const newly = Array.isArray(verify.newlyFailing) ? verify.newlyFailing : [];
+    if (verify.newlyFailing !== undefined && !Array.isArray(verify.newlyFailing))
+      activity.incomplete = true;
+    for (const value of newly) {
+      const name = stableCheckName(value);
+      if (name === undefined) activity.incomplete = true;
+      else own.push(name);
+    }
+    names.push(...(own.length > 0 ? own : ["directVerify"]));
+  }
+  if (names.length > 0) activity.failures.push([...new Set(names)]);
+}
+
 /**
  * The share of the time to the host's deadline the first child may take, so the finisher has the rest.
  * Without it one child's bound (its minutes row, or the whole room the deadline leaves) can take the
  * time the finisher needs, and the finisher would never run.
  */
 export const FIRST_CHILD_TIME_SHARE = 0.6;
-
-/** The step's outside calls; production wires them from the engine's own seams. */
-export interface DirectStepDeps {
-  dispatch: BuildDispatch;
-  exec: BuildExec;
-  /** Reads the run's base-commit config ONCE per visit: the runner to quote, the protected globs
-   *  to hand the fold, and the project's test location for the gate and attempts mode. */
-  configure: () => Promise<DirectConfig>;
-  /** Builds the arms a child is bought with, from the config row `configure` returned; `share` is the part
-   *  of the time to the host's deadline it may take. */
-  arm: (row: DirectConfig["buildRow"], share?: number) => BudgetArms;
-
-  /** Rounds the table has already billed (`run.counters.buildAttempts`). */
-  buildAttempts: number;
-  /** Puts the run's own worktree at the base (production: `ensureSpecifyWorktreeWithProvision`). */
-  ensureTree: (
-    o: Parameters<typeof ensureSpecifyWorktreeWithProvision>[1],
-  ) => Promise<{ wt: string; linked: string[]; problem?: string }>;
-  /** The cap a run may dispatch build-shaped rounds for. */
-  maxBuildAttempts: number;
-  /** The issue body, for the prompt's issue section. */
-  issueBody?: string;
-  /** The direct gate's deps; production is `directVerifyDeps()`. */
-  verifyDeps?: ReturnType<typeof directVerifyDeps>;
-  /** What CI says against a pushed head (`lean-direct-ci-failure.ts`), for a repair's brief. */
-  ciFailure?: (head: string) => Promise<string>;
-  /** One whole-change review round; older deps omit it and keep the old behaviour. */
-  review?: import("./lean-ticket-review.ts").TicketReviewDeliveredOptions["review"];
-}
 
 /** The direct seat's write fence: the same three paths the build seat gets, rooted at `wt`. */
 export function directWriteFence(wt: string, repoRoot: string, issue: number): WriteFence {
@@ -139,6 +120,7 @@ export async function runDirectAttempt(
   spec: import("./lean/spec.ts").PiSpec,
 ): Promise<DirectVerdict> {
   const rows: DispatchUsageRow[] = [];
+  const activity: StepActivity = { runs: 1, failures: [] };
   const killed = (): boolean => directKilled(ctx.signal);
   // Handover spans several git commands; bind every direct-step probe to the run's kill signal so
   // an abort cannot leave saveWork() or a later read running in the worktree.
@@ -153,6 +135,7 @@ export async function runDirectAttempt(
     ...(folded.cause === undefined ? {} : { fellCause: folded.cause }),
     ...takenBack.field(),
     ...(rows.length === 0 ? {} : { dispatches: rows }),
+    activity,
   });
   if (killed()) return fell(DIRECT_FELL_KILLED);
   // Asked BEFORE anyone is bought. The edge that entered `direct` already billed the round this
@@ -221,7 +204,14 @@ export async function runDirectAttempt(
 
   // The first child. Provisioning has put the run's tree at the base, so it starts from there. A continued
   // visit has a developer's work on the tree already, so it goes straight to the finisher.
-  const brief = { issue: ctx.issue, spec, worktree: wt, ...testRunner, ...issueBody, ...guard };
+  const brief = {
+    issue: ctx.issue,
+    spec,
+    worktree: wt,
+    ...testRunner,
+    ...issueBody,
+    ...guard,
+  };
   if (ctx.run.resumed !== true) await child(directPrompt(brief), FIRST_CHILD_TIME_SHARE);
   if (killed()) return fell(DIRECT_FELL_KILLED);
 
@@ -373,21 +363,27 @@ export async function runDirectAttempt(
   // provisioned is infrastructure instead: it escapes here so the engine hands the run back. A red
   // the roster calls the run's own buys one fix round below.
   const askGate = async (): Promise<DirectVerify> => {
+    let result: DirectVerify;
     try {
       // The review reserve plus half the room above the review's stop line rides on top of the
       // allowance (#2760): a gate the deadline cuts still leaves publish and the proof review room to
       // run, so the head ships reviewed.
-      return await directVerifyOutcome(
-        { ...ctx, reserveMs: directGateReserveMs(ctx.run.deadlineMs, ctx.now()) },
+      result = await directVerifyOutcome(
+        {
+          ...ctx,
+          reserveMs: directGateReserveMs(ctx.run.deadlineMs, ctx.now()),
+        },
         deps.verifyDeps ?? directVerifyDeps(),
       );
     } catch (err) {
       if (err instanceof VerifyInfraError) throw err;
-      return {
+      result = {
         verdict: "unknown",
         reason: `direct verify (telemetry only): the gate could not run (${(err as Error).message})`,
       };
     }
+    observeActivity(activity, result);
+    return result;
   };
   if (killed()) return fell(DIRECT_FELL_KILLED);
   let verify = await askGate();
@@ -417,6 +413,7 @@ export async function runDirectAttempt(
       trace(
         `lean/direct: fix round on ${String(ids.length)} newly failing test(s) at ${head.slice(0, 8)}`,
       );
+      activity.runs += 1;
       await child(
         directGateFixPrompt({
           issue: ctx.issue,
@@ -473,6 +470,9 @@ export async function runDirectAttempt(
       foldAt,
       readHead,
       askGate,
+      onFix: () => {
+        activity.runs += 1;
+      },
       ...guard,
     });
     rows.push(...reviewed.rows);
@@ -490,5 +490,6 @@ export async function runDirectAttempt(
     ...(ticketReview === undefined ? {} : { ticketReview }),
     ...takenBack.field(),
     ...(rows.length === 0 ? {} : { dispatches: rows }),
+    activity,
   };
 }

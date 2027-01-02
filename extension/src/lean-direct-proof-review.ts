@@ -121,6 +121,7 @@ export async function directProofReview(
   deps: ReviewDeps,
   facts: ProofFacts = {},
 ): Promise<Outcome | undefined> {
+  facts.rounds ??= 1;
   if (!(isDirectOnlyRun(ctx.steps) || isAdoptedRun(ctx.steps))) return undefined;
   const { repoRoot, issue } = ctx;
   const branch = specifyBranch(ctx.run.branch, issue);
@@ -246,6 +247,7 @@ export async function directProofReview(
     // It ended without a review, so nothing of it is kept: one more is sent, and only one.
     if (endedWithoutReview(result) && stopped() === undefined) {
       budget = arm();
+      facts.rounds = (facts.rounds ?? 1) + 1;
       result = await send(budget);
     }
     const fired = budget.fired(result);
@@ -370,6 +372,7 @@ export async function directProofReview(
       const late = stopped();
       if (late !== undefined) return incomplete(`${unreadable}; no re-ask: ${late}`);
       const again = await reaskProofReply(deps, reaskOpts());
+      if (again.ran) facts.rounds = (facts.rounds ?? 1) + 1;
       reasked = true;
       state.reaskTag = ` reaskFirstShaped=${String(again.firstShaped)}`;
       if (again.ran) state.firstReply = state.stated;
@@ -418,6 +421,7 @@ export async function directProofReview(
     state.paths = repath.notes;
     state.normalised.push(repath.normalised);
     if (repath.asked > 0) {
+      facts.rounds = (facts.rounds ?? 1) + 1;
       const n = [...repath.notes.values()].filter((p) => p.repathed).length;
       state.reaskTag += ` reaskPaths=${String(repath.asked)} repathed=${String(n)}`;
     }
