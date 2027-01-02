@@ -85,23 +85,29 @@ try {
   else process.env.PI_ENSEMBLE_LENS_CONCURRENCY = previousLensConcurrency;
 }
 
-// AC2: tmpfs capacity is charged against RAM, not added as another pool of
-// capacity. The same free temp bytes therefore admit fewer reviewers on tmpfs.
-const disk = budgetFor(base, { freeBytes: 8 * GIB, totalBytes: 14 * GIB, filesystem: "other" });
-const tmpfs = budgetFor(base, { freeBytes: 8 * GIB, totalBytes: 14 * GIB, filesystem: "tmpfs" });
-assert(tmpfs.lensSlots < disk.lensSlots, "tmpfs capacity is charged against reviewer memory");
+// AC2: tmpfs pages already in use are charged against RAM, not its total
+// capacity. A tmpfs larger than RAM must not exhaust the reviewer budget.
+const disk = budgetFor(base, { freeBytes: 8 * GIB, totalBytes: 20 * GIB, filesystem: "other" });
+const tmpfs = budgetFor(base, { freeBytes: 8 * GIB, totalBytes: 20 * GIB, filesystem: "tmpfs" });
+assert(tmpfs.lensSlots < disk.lensSlots, "used tmpfs space is charged against reviewer memory");
 const flatTmpfs = budgetFor({
   ...base,
   tempFreeBytes: 8 * GIB,
-  tempTotalBytes: 14 * GIB,
+  tempTotalBytes: 20 * GIB,
   tempIsTmpfs: true,
 });
 assert.equal(flatTmpfs.lensSlots, tmpfs.lensSlots, "flat host-resource input has the same tmpfs charge");
 assert.equal(
   tmpfs.lensSlots,
-  1,
-  "tmpfs space and compiler memory share one build-sized budget rather than two independent pools",
+  2,
+  "only tmpfs space already in use reduces the memory available to reviewers",
 );
+const oversizedTmpfs = budgetFor(base, {
+  freeBytes: 57 * GIB,
+  totalBytes: 64 * GIB,
+  filesystem: "tmpfs",
+});
+assert(oversizedTmpfs.lensSlots > 0, "tmpfs capacity larger than RAM does not exhaust reviewer admission");
 
 // The mount-table reader uses the longest containing mount and decodes the
 // escaped mount-point form used by procfs.

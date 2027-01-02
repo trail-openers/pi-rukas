@@ -75,7 +75,7 @@ export interface HostBudget extends HostResources {
    * Concurrent reviewer children (lens and adversarial; #1591). A reviewer can
    * run the product's gate, so the budget is lowered by the pid limit at
    * PIDS_PER_LENS each and by the temp space a from-scratch build needs. On
-   * tmpfs the filesystem capacity is charged against memory, not added beside it.
+   * tmpfs the space already in use is charged against memory, not added beside it.
    */
   lensSlots: number;
 }
@@ -198,13 +198,15 @@ export function budgetFor(r: HostResources, tempOverride?: TempResources): HostB
           totalBytes: r.tempTotalBytes ?? r.tempFreeBytes,
           filesystem: r.tempFs ?? (r.tempIsTmpfs === true ? "tmpfs" : "unknown"),
         });
-  // A tmpfs is backed by RAM. Reserve its capacity before sizing reviewer
-  // builds; counting it again as independent temp capacity would over-admit.
-  const tmpfsBytes =
-    temp?.filesystem === "tmpfs" && Number.isFinite(temp.totalBytes)
-      ? Math.max(0, temp.totalBytes)
+  // A tmpfs is backed by RAM. Only the space already in use reduces the RAM
+  // left for reviewers; its total capacity may legitimately exceed RAM.
+  const tmpfsUsedBytes =
+    temp?.filesystem === "tmpfs" &&
+    Number.isFinite(temp.totalBytes) &&
+    Number.isFinite(temp.freeBytes)
+      ? Math.max(0, temp.totalBytes - temp.freeBytes)
       : 0;
-  const reviewerMemoryBytes = Math.max(0, r.memoryBytes - tmpfsBytes);
+  const reviewerMemoryBytes = Math.max(0, r.memoryBytes - tmpfsUsedBytes);
   // On a tmpfs the build's pages and the compiler share RAM. Charge that
   // shared pool at the build size instead of giving it a separate one-GiB
   // memory allowance beside the temp-space allowance.
