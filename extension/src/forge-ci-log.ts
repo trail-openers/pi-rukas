@@ -46,7 +46,7 @@ function jobState(row: Record<string, unknown>): string {
 export function failedCiJobs(forge: ForgeType, stdout: string): Record<string, unknown>[] {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(stdout || "[]");
+    parsed = JSON.parse(stdout);
   } catch {
     throw new Error(
       "forge ci log: the job list is not readable JSON — cannot tell a green run from a red one",

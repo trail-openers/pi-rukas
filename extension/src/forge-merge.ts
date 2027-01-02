@@ -372,7 +372,7 @@ async function safeGhChecks(
   const opts = { cwd: repoRoot, maxBuffer, timeout: READINESS_TIMEOUT_MS };
   try {
     const { stdout } = await execFn(cmd, opts);
-    const parsed: unknown = JSON.parse(stdout || "[]");
+    const parsed: unknown = JSON.parse(stdout);
     if (!Array.isArray(parsed)) return { ok: false, reason: "checks rows not an array" };
     return { ok: true, checks: mapGhChecks(parsed) };
   } catch (err) {

@@ -56,7 +56,7 @@ const jobsPage = async (
   page: number,
 ): Promise<NormalizedCICheck[]> =>
   run(pipelineJobsCmd(pipelineId, page), (stdout) => {
-    const parsed = JSON.parse(stdout || "[]");
+    const parsed = JSON.parse(stdout);
     if (!Array.isArray(parsed)) throw new Error("forge: jobs not an array");
     return mapGlPipelineJobs(parsed);
   });
