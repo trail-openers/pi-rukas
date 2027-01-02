@@ -47,7 +47,8 @@
 import { redactClip } from "../decision-log.ts";
 import { NEEDS_DECISION, decisionQuestions } from "../lean-derive-reply.ts";
 import { unprovenDisclosureFromLog } from "../lean-direct-unproven-log.ts";
-import { eachText, publicWords } from "../lean-public-words.ts";
+import { publicUnprovenWords } from "../lean-direct-unproven.ts";
+import { eachText } from "../lean-public-words.ts";
 import { specifyBranch } from "../lean/specify-tree.ts";
 import { type LeanRun, type Outcome, type Step, newestDecided } from "../lean/state.ts";
 import { leanUsage } from "../lean/usage-sum.ts";
@@ -316,8 +317,10 @@ export function leanIssueResult(raw: LeanRun, code: number, repoRoot?: string): 
   // report receives. Passing it through leanHandoff avoids rendering already-normalised
   // rows a second time, which can duplicate or alter the report's disclosure.
   const disclosure = unprovenDisclosureFromLog(raw.steps);
-  const publicDisclosure = disclosure === "" ? "" : publicWords(disclosure, repoRoot);
-  const run = eachText(raw, (text) => publicWords(text, repoRoot));
+  // Path normalisation happens here, after the row renderer's own checks. Judge the bytes that
+  // the host will actually receive, and fail closed if either normalization or checking throws.
+  const publicDisclosure = disclosure === "" ? "" : publicUnprovenWords(disclosure, repoRoot);
+  const run = eachText(raw, (text) => publicUnprovenWords(text, repoRoot));
   const steps = run.steps;
   const prUrl = prUrlOf(steps);
   const status = leanStatus(run, code);

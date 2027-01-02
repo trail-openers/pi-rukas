@@ -29,7 +29,7 @@ import {
   isSeconds,
 } from "./lean-direct-fields.ts";
 import { PROOF_MAX_FINDINGS, proofFindingRowRecord } from "./lean-direct-proof-review-checks.ts";
-import type { DirectUnprovenFinding } from "./lean-direct-unproven.ts";
+import type { DirectProvenFinding, DirectUnprovenFinding } from "./lean-direct-unproven.ts";
 import type { PrReadBack } from "./lean-pr-read-back.ts";
 import { compactPassedNothing } from "./lean-roster-no-pass.ts";
 import type { LeanState } from "./lean/state.ts";
@@ -154,6 +154,8 @@ export interface DirectReviewFields {
   directSalvage?: string[];
   /** Findings whose checks did not prove them, with the complete text and reason for disclosure. */
   directUnproven?: DirectUnprovenFinding[];
+  /** Proven findings retained so a later review can retire an earlier unproven disclosure. */
+  directProven?: DirectProvenFinding[];
   /** What a repair round is asked to fix: proven findings and their checks, or none for a red gate alone. */
   proofBlocking?: ProofBlocking[];
   /** #3425: why the repair this review would have bought could not finish before the deadline, so the

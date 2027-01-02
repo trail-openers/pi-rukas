@@ -282,6 +282,41 @@ for (const [name, c, cause, route = "handback"] of quality) {
   );
 }
 
+// A later proof of the same finding retires its earlier unproven disclosure.
+{
+  const earlier = {
+    key: "7:review:9",
+    state: "review",
+    startedAt: 1,
+    endedAt: 2,
+    outcome: {
+      kind: "done",
+      directUnproven: [
+        {
+          severity: "LOW",
+          claim: "a is 2",
+          check: "proof-checks/a.sh",
+          why: "the old check passed",
+        },
+      ],
+    },
+  } as Step;
+  const r = await drive({
+    checks: A,
+    findings: "FINDING: LOW | proof-checks/a.sh | sh proof-checks/a.sh | a is 2",
+    onCtx: (ctx) => {
+      ctx.steps.push(earlier);
+      gated()(ctx);
+    },
+  });
+  assert(r.ready.length === 1, "a later proven finding still permits the ready call");
+  assert(
+    r.listed[0]?.includes("proven regression") === true &&
+      !r.listed[0]?.includes("NOT PROVEN"),
+    `(L2b) a later proven finding is not also disclosed as unproven (${r.listed.join()})`,
+  );
+}
+
 // (E) the arrival gate agrees with `land`: a certified direct head earns the merge only when nothing
 // withholds it, and a weakened test that the roster rule refuses never does.
 {

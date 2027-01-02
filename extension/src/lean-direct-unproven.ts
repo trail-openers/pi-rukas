@@ -9,7 +9,7 @@
 import { inert } from "./lean-derive-inert.ts";
 import type { ProofFinding, ProofSeverity } from "./lean-direct-proof-review-checks.ts";
 import type { Judged } from "./lean-direct-proof-telemetry.ts";
-import { WITHHELD } from "./lean-public-words.ts";
+import { WITHHELD, publicWords } from "./lean-public-words.ts";
 import type { LeanState } from "./lean/state.ts";
 import { publicTextRefusal } from "./public-hygiene-text.ts";
 
@@ -20,49 +20,93 @@ export interface DirectUnprovenFinding {
   claim: string;
   /** The check whose result did not prove the claim. */
   check: string;
-  /** Why that result was not proof. */
+  /** The verdict's complete reason. */
   why: string;
 }
 
+/** A later proven verdict uses the same identity fields to retire an earlier disclosure. */
+export type DirectProvenFinding = DirectUnprovenFinding;
+
 const SEVERITIES: readonly ProofSeverity[] = ["CRITICAL", "HIGH", "MEDIUM", "LOW"];
 
-/** Validate the durable rows without silently dropping a malformed disclosure on load. */
-export function directUnprovenProblem(value: unknown): string | undefined {
-  if (!Array.isArray(value)) return "outcome directUnproven must be an array";
+function directRowsProblem(
+  value: unknown,
+  field: "directUnproven" | "directProven",
+): string | undefined {
+  if (!Array.isArray(value)) return `outcome ${field} must be an array`;
   for (const [i, row] of value.entries()) {
     if (typeof row !== "object" || row === null || Array.isArray(row))
-      return `outcome directUnproven row ${String(i)} must be an object`;
+      return `outcome ${field} row ${String(i)} must be an object`;
     const r = row as Record<string, unknown>;
     if (typeof r.severity !== "string" || !SEVERITIES.includes(r.severity as ProofSeverity))
-      return `outcome directUnproven row ${String(i)} has an unknown severity`;
-    for (const field of ["claim", "check", "why"] as const)
-      if (typeof r[field] !== "string" || (r[field] as string).trim() === "")
-        return `outcome directUnproven row ${String(i)} ${field} must be a non-empty string`;
+      return `outcome ${field} row ${String(i)} has an unknown severity`;
+    for (const name of ["claim", "check", "why"] as const)
+      if (typeof r[name] !== "string" || (r[name] as string).trim() === "")
+        return `outcome ${field} row ${String(i)} ${name} must be a non-empty string`;
   }
   return undefined;
 }
 
+/** Validate the durable rows without silently dropping a malformed disclosure on load. */
+export function directUnprovenProblem(value: unknown): string | undefined {
+  return directRowsProblem(value, "directUnproven");
+}
+
+/** Validate the proven identities retained for reconciliation across repair reviews. */
+export function directProvenProblem(value: unknown): string | undefined {
+  return directRowsProblem(value, "directProven");
+}
+
 /** Rebuild only the rows the record admitted, without carrying child-authored extras. */
+function directRowsField(
+  oc: Record<string, unknown>,
+  state: LeanState | undefined,
+  field: "directUnproven" | "directProven",
+): { directUnproven?: DirectUnprovenFinding[]; directProven?: DirectProvenFinding[] } {
+  if (state !== "review") return {};
+  const problem =
+    field === "directUnproven" ? directUnprovenProblem(oc[field]) : directProvenProblem(oc[field]);
+  if (problem !== undefined) return {};
+  const rows = oc[field] as DirectUnprovenFinding[];
+  if (rows.length === 0) return {};
+  const rebuilt = rows.map((row) => ({
+    severity: row.severity,
+    claim: row.claim,
+    check: row.check,
+    why: row.why,
+  }));
+  return field === "directUnproven" ? { directUnproven: rebuilt } : { directProven: rebuilt };
+}
+
 export function directUnprovenField(
   oc: Record<string, unknown>,
   state: LeanState | undefined,
 ): { directUnproven?: DirectUnprovenFinding[] } {
-  if (state !== "review" || directUnprovenProblem(oc.directUnproven) !== undefined) return {};
-  const rows = oc.directUnproven as DirectUnprovenFinding[];
-  return rows.length === 0
-    ? {}
-    : {
-        directUnproven: rows.map((row) => ({
-          severity: row.severity,
-          claim: row.claim,
-          check: row.check,
-          why: row.why,
-        })),
-      };
+  return directRowsField(oc, state, "directUnproven");
+}
+
+export function directProvenField(
+  oc: Record<string, unknown>,
+  state: LeanState | undefined,
+): { directProven?: DirectProvenFinding[] } {
+  return directRowsField(oc, state, "directProven");
 }
 
 function rowOf({ finding: f, verdict: v }: Judged): DirectUnprovenFinding {
   return { severity: f.severity, claim: f.claim, check: f.check, why: v.why };
+}
+
+/** Proven rows are durable identities, not another disclosure of an established fault. */
+export function provenRows(judged: readonly Judged[]): DirectProvenFinding[] {
+  return judged.filter((j) => j.verdict.proven).map(rowOf);
+}
+
+/** A later review settles the same claim and check, even if its severity or verdict reason changed. */
+export function sameFindingIdentity(
+  a: Pick<DirectUnprovenFinding, "claim" | "check">,
+  b: Pick<DirectUnprovenFinding, "claim" | "check">,
+): boolean {
+  return a.claim === b.claim && a.check === b.check;
 }
 
 /** Review rows may be rebuilt as plain records; match finding contents, not object identity. */
@@ -110,14 +154,18 @@ export function unprovenOutcomeField(
     unjudged?: { why: string };
   },
   fallbackWhy?: string,
-): { directUnproven?: DirectUnprovenFinding[] } {
+): { directUnproven?: DirectUnprovenFinding[]; directProven?: DirectProvenFinding[] } {
   const rows = unprovenRows(
     state.judged,
     state.disclosureFindings ?? state.stated,
     state.unjudged,
     fallbackWhy,
   );
-  return rows.length === 0 ? {} : { directUnproven: rows };
+  const proven = provenRows(state.judged);
+  return {
+    ...(rows.length === 0 ? {} : { directUnproven: rows }),
+    ...(proven.length === 0 ? {} : { directProven: proven }),
+  };
 }
 
 /** One row in a person-facing disclosure. The words NOT PROVEN are intentional: an unproven finding
@@ -132,11 +180,26 @@ export function unprovenRow(row: DirectUnprovenFinding): string {
 export function publicUnprovenRow(row: DirectUnprovenFinding): string {
   const text = unprovenRow(row);
   try {
-    return publicTextRefusal("unproven review finding", text) === undefined
-      ? inert(text)
+    if (publicTextRefusal("unproven review finding", text) !== undefined) return WITHHELD;
+    const rendered = inert(text);
+    // `inert` removes format characters and flattens whitespace. Check those final bytes too:
+    // a denied term can become visible only after that normalization.
+    return publicTextRefusal("unproven review finding", rendered) === undefined
+      ? rendered
       : WITHHELD;
   } catch {
     // An unreadable check is not a clean one.
+    return WITHHELD;
+  }
+}
+
+/** Normalize host-facing text and recheck any unproven disclosure after path rewriting. */
+export function publicUnprovenWords(text: string, repoRoot?: string): string {
+  try {
+    const shown = publicWords(text, repoRoot);
+    if (!shown.includes("NOT PROVEN") && !shown.includes("Unproven review findings")) return shown;
+    return publicTextRefusal("unproven review finding", shown) === undefined ? shown : WITHHELD;
+  } catch {
     return WITHHELD;
   }
 }

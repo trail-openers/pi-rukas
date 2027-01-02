@@ -25,7 +25,7 @@ import {
   isDirectHead,
 } from "../lean-direct-fields.ts";
 import { directTakenBackField } from "../lean-direct-taken-back.ts";
-import { directUnprovenField } from "../lean-direct-unproven.ts";
+import { directProvenField, directUnprovenField } from "../lean-direct-unproven.ts";
 import { prReadBackField } from "../lean-pr-read-back.ts";
 import { refusalFields } from "../lean-refusal-fields.ts";
 import { unpreparedFields } from "../lean-unprepared.ts";
@@ -157,6 +157,7 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   // the record as another step's claim.
   directSalvage: "review",
   directUnproven: "review",
+  directProven: "review",
   directFindings: "review",
   proofBlocking: "review",
   // #3425 — the review that decided no repair could finish in time is the only one that can say why.
@@ -366,6 +367,7 @@ export function buildOutcome(oc: Record<string, unknown>, state?: LeanState): Ou
     ...directCertificateField(oc, state),
     ...directSalvageField(oc, state),
     ...directUnprovenField(oc, state),
+    ...directProvenField(oc, state),
     ...directFindingsField(oc, state),
     ...proofBlockingField(oc),
     ...(typeof oc.directNoRepair === "string" && oc.directNoRepair !== ""

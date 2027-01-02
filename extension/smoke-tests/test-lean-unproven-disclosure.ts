@@ -169,6 +169,35 @@ const reviewStep = {
 }
 
 {
+  const laterProven = {
+    ...reviewStep,
+    key: "7:review:1",
+    outcome: {
+      kind: "done",
+      reason: "repair review",
+      directProven: [
+        {
+          severity: row.severity,
+          claim: row.claim,
+          check: row.check,
+          why: "assertion failure in all three runs",
+        },
+      ],
+    },
+  } as unknown as Step;
+  const steps = [reviewStep, laterProven];
+  assert(
+    unprovenDisclosureFromLog(steps) === "",
+    "a later proven verdict retires the earlier unproven row",
+  );
+  const stamped = withUnprovenDisclosure("handed back", [reviewStep]);
+  assert(
+    withUnprovenDisclosure(stamped, steps) === "handed back",
+    "a later proven verdict removes an older terminal disclosure",
+  );
+}
+
+{
   const reason = withUnprovenDisclosure("handed back", [reviewStep]);
   assert(
     reason.includes(claim) && reason.split("Unproven review findings").length - 1 === 1,

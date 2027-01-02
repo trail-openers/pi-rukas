@@ -41,7 +41,7 @@
 import { type CallerMerge, asLeanRun } from "../lean-caller-merge.ts";
 import { assertSameCaller, callerCommandsOf, callerDiffers } from "../lean-caller-verify-args.ts";
 import { CALLER_FLAGS, type CallerVerify } from "../lean-caller-verify.ts";
-import { publicWords } from "../lean-public-words.ts";
+import { publicUnprovenWords } from "../lean-direct-unproven.ts";
 import type { Unprepared } from "../lean-unprepared.ts";
 import { runWorkLean } from "../lean/command.ts";
 // The single-line rules for everything this verb prints, in one module: see its
@@ -249,7 +249,7 @@ export async function runWorkLeanVerb(
       // a fault it could not judge, which is a crash, as everywhere else in this verb.
       const refused = err instanceof LeanLockError;
       const message = oneLine(
-        publicWords((err as Error)?.message ?? String(err), ctx.repoRoot),
+        publicUnprovenWords((err as Error)?.message ?? String(err), ctx.repoRoot),
         MESSAGE_MAX - 1,
       );
       return emitVerbDoc(ctx, {
@@ -338,7 +338,7 @@ async function runLeanPlan(
     // `MESSAGE_MAX - 1`: `oneLine(x, n)` returns at most n+1 characters, so this
     // is the argument that keeps `doc.error.message` within MESSAGE_MAX.
     // A host may post this line; the trace below keeps the paths as they are.
-    const shown = publicWords(reason.slice(0, 2 * TRACE_MAX), ctx.repoRoot);
+    const shown = publicUnprovenWords(reason.slice(0, 2 * TRACE_MAX), ctx.repoRoot);
     const message = oneLine(clip(shown) || UNKNOWN_CRASH, MESSAGE_MAX - 1);
     const exitCode = refused ? EXIT.refused : EXIT.crash;
     // The full error goes to the trace, not just the clipped line the document
@@ -424,7 +424,7 @@ async function runLeanPlan(
       withheld === undefined
         ? raw.summary
         : `work-lean #${issue}: ${raw.result.state} (exit ${raw.result.code}) — ${withheld}`;
-    const summary = oneLine(clip(publicWords(said, ctx.repoRoot)), MESSAGE_MAX);
+    const summary = oneLine(clip(publicUnprovenWords(said, ctx.repoRoot)), MESSAGE_MAX);
     say(`work-lean: ${summary}`);
     // #2837 decision (d) — the document a lean run ANSWERS with carries exactly
     // the classic builder's top-level keys: `schemaVersion`, `buildCommit`,

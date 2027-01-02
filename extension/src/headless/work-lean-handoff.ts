@@ -167,7 +167,7 @@ export function leanHandoff(
     reported?.outcome?.withheld !== undefined
       ? ""
       : (disclosureOverride ?? unprovenDisclosureFromLog(run.steps));
-  const reasonWithoutDisclosure = disclosure !== "" ? withoutUnprovenDisclosure(reason) : reason;
+  const reasonWithoutDisclosure = withoutUnprovenDisclosure(reason);
   const at = reported?.endedAt ?? reported?.startedAt ?? 0;
   const marker = handoffMarker(run.issue, cap);
   const posted = reported?.outcome?.posted === true;

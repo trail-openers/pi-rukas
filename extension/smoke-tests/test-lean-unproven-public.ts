@@ -111,9 +111,58 @@ const reviewStep = {
     });
     dir.cleanup();
   };
-  await check(`private host ${["10", "0", "0", "1"].join(".")}`, []);
+  const zeroWidth = String.fromCharCode(0x200b);
+  const address = ["10", "0", "0", "1"].join(".");
+  await check(`private host ${address}`, []);
+  await check(`private host ${address.replace(".", `.${zeroWidth}`)}`, []);
   const term = ["example", "private", "host"].join("-");
   await check(`see ${term}`, [term]);
+  await check(`see ${term.slice(0, 7)}${zeroWidth}${term.slice(7)}`, [term]);
+}
+
+{
+  // A repository path is safe before projection, but its normalized spelling can be denylisted.
+  const dir = tempDir();
+  const term = ["example", "private", "host"].join("-");
+  const normalizedTerm = ["<repo>", "/", term].join("");
+  const privateClaim = ["/", "repo", "/", term].join("");
+  const privateRow = { ...row, claim: privateClaim };
+  const privateReview = {
+    ...reviewStep,
+    outcome: { ...reviewStep.outcome, directUnproven: [privateRow] },
+  } as unknown as Step;
+  const report = handbackBody(7, {
+    needed: "review done",
+    branch: "lean/issue-7",
+    pr: { kind: "none" },
+    steps: [privateReview],
+  });
+  const hostStep = {
+    key: "7:handback:0",
+    state: "handback",
+    startedAt: 3,
+    endedAt: 4,
+    outcome: { kind: "done", posted: false, channel: "host", report },
+  } as unknown as Step;
+  const run: LeanRun = {
+    ...createRun({
+      issue: 7,
+      version: "test",
+      models: {},
+      baseSha: "a".repeat(40),
+      branch: "lean/issue-7",
+    }),
+    state: "handed-back",
+    steps: [privateReview, hostStep],
+  };
+  await withEnv(pinned(dir.dir, [normalizedTerm]).env, async () => {
+    const projected = JSON.stringify(leanIssueResult(run, 10, "/repo"));
+    assert(
+      !projected.includes(normalizedTerm) && projected.includes(WITHHELD),
+      "the host projection withholds text refused after path normalization",
+    );
+  });
+  dir.cleanup();
 }
 
 if (failures() > 0) process.exit(1);

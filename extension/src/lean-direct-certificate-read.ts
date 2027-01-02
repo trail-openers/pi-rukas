@@ -183,7 +183,7 @@ async function markReady(
     const current = findingsComment(facts.judged ?? []);
     // `ctx.steps` is the log before this review, so this adds findings from earlier repair rounds
     // without repeating the current review's rows.
-    const earlier = unprovenDisclosureFromLog(ctx.steps);
+    const earlier = unprovenDisclosureFromLog(ctx.steps, facts.judged ?? []);
     const listed = [current, earlier].filter((text) => text !== "").join("\n\n");
     return await deps.readyPr(ctx.repoRoot, number, listed);
   } catch (err) {

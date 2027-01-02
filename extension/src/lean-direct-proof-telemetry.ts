@@ -68,19 +68,22 @@ export function findingRows(judged: readonly Judged[]): string[] {
   return judged.map(findingRow);
 }
 
+function unprovenRowOf(j: Judged) {
+  return {
+    severity: j.finding.severity,
+    claim: j.finding.claim,
+    check: j.finding.check,
+    why: j.verdict.why,
+  };
+}
+
 /** What a merging change's review found, as a PR comment; `""` for nothing. The rows are model text
  *  on a public page, so each is made {@link inert}: secrets, markup, markers and mentions. */
 export function findingsComment(judged: readonly Judged[]): string {
   if (judged.length === 0) return "";
-  const rows = judged.map((j) => {
-    if (j.verdict.proven) return `- ${inert(findingRow(j))}`;
-    return `- ${publicUnprovenRow({
-      severity: j.finding.severity,
-      claim: j.finding.claim,
-      check: j.finding.check,
-      why: j.verdict.why,
-    })}`;
-  });
+  const rows = judged.map((j) =>
+    j.verdict.proven ? `- ${inert(findingRow(j))}` : `- ${publicUnprovenRow(unprovenRowOf(j))}`,
+  );
   const heading = judged.some((j) => !j.verdict.proven)
     ? "The review found these. Unproven findings are NOT PROVEN, not established faults. None of them holds the change."
     : "The review found these. None of them holds the change.";
@@ -92,14 +95,18 @@ export function findingsComment(judged: readonly Judged[]): string {
 export function disclosure(judged: readonly Judged[]): string {
   if (judged.length === 0) return "";
   const rows = judged.map((j) => {
-    const row = findingRow(j);
-    if (j.verdict.proven) return row;
+    const row = j.verdict.proven ? findingRow(j) : publicUnprovenRow(unprovenRowOf(j));
+    const neutralised = neutraliseEvidence(row);
+    if (j.verdict.proven) return neutralised;
     try {
-      return publicTextRefusal("unproven review finding", row) === undefined ? row : WITHHELD;
+      // Neutralisation can change whitespace and marker spelling after the row was rendered.
+      return publicTextRefusal("unproven review finding", neutralised) === undefined
+        ? neutralised
+        : WITHHELD;
     } catch {
       return WITHHELD;
     }
   });
   // Each row is neutralised (and clipped) on its own, so one long claim cannot push the rest off.
-  return `; DISCLOSED: ${rows.map(neutraliseEvidence).join(" / ").slice(0, DISCLOSURE_MAX)}`;
+  return `; DISCLOSED: ${rows.join(" / ").slice(0, DISCLOSURE_MAX)}`;
 }
