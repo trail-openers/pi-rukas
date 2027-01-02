@@ -16,17 +16,20 @@
  */
 import { isFullCommitSha } from "./commit-sha.ts";
 import {
+  DIRECT_TIER_NAME_CAP,
+  buildDirectPreexisting,
+  directPreexistingProblem,
+} from "./lean-direct-preexisting.ts";
+import {
   type PreexistingTierRecord,
-  RECORD_MAX_ENTRIES,
   ROSTER_PATH_MAX_CHARS,
   commandCriteriaProblem,
   commandNotRunnableProblem,
-  preexistingFailuresProblem,
   reasonNamesEveryFailure,
   validatedCommandCriteria,
   validatedCommandNotRunnable,
-  validatedPreexistingFailures,
 } from "./lean/state-outcome-maps.ts";
+export { DIRECT_TIER_NAME_CAP } from "./lean-direct-preexisting.ts";
 /** What the direct gate's telemetry may claim. Anything else is refused on load. */
 const VERDICTS: readonly string[] = ["green", "red", "unknown"];
 
@@ -39,10 +42,6 @@ export const DIRECT_VERIFY_REASON_CAP = 1200;
  * {@link DirectVerifyRecord.newlyFailingTruncated} rather than passing a partial set off as the whole one.
  */
 export const NEWLY_FAILING_MAX = 25;
-
-/** How long a tier's name may read. The project's config names the tier, not a runner, and the brief
- *  prints it inline. */
-export const DIRECT_TIER_NAME_CAP = 60;
 
 /** The proof findings one repair round may be briefed with. */
 export const PROOF_BLOCKING_MAX = 6;
@@ -174,39 +173,6 @@ export function directVerifyProblem(value: unknown): string | undefined {
     if (problem !== undefined) return problem.replace("outcome ", "outcome directVerify ");
   }
   return undefined;
-}
-
-/** Validate per-tier disclosures with the CI shape rules and the direct gate's complete-list rule. */
-function directPreexistingProblem(value: unknown): string | undefined {
-  if (value === undefined) return undefined;
-  if (typeof value !== "object" || value === null || Array.isArray(value))
-    return "outcome directVerify.preexistingFailures must be an object";
-  const entries = Object.entries(value as Record<string, unknown>);
-  if (entries.length === 0)
-    return "outcome directVerify.preexistingFailures must name at least one tier";
-  if (entries.length > RECORD_MAX_ENTRIES)
-    return `outcome directVerify.preexistingFailures must hold at most ${RECORD_MAX_ENTRIES} tiers`;
-  for (const [tier, entry] of entries) {
-    if (tier.length === 0 || tier.length > DIRECT_TIER_NAME_CAP || /\p{Cc}/u.test(tier))
-      return `outcome directVerify.preexistingFailures tier ${JSON.stringify(tier)} is not a bounded name`;
-    const problem = preexistingFailuresProblem({ full: entry }, { complete: true });
-    if (problem !== undefined)
-      return problem
-        .replace("outcome preexistingFailures", "outcome directVerify.preexistingFailures")
-        .replace("preexistingFailures.full", () => `preexistingFailures.${tier}`);
-  }
-  return undefined;
-}
-
-/** Rebuild only the disclosures the validator admitted, without carrying child-authored extras. */
-function buildDirectPreexisting(value: unknown): Record<string, PreexistingTierRecord> | undefined {
-  if (value === undefined || directPreexistingProblem(value) !== undefined) return undefined;
-  const out = Object.create(null) as Record<string, PreexistingTierRecord>;
-  for (const [tier, entry] of Object.entries(value as Record<string, unknown>)) {
-    const record = validatedPreexistingFailures({ full: entry }, { complete: true })?.full;
-    if (record !== undefined) out[tier] = record;
-  }
-  return out;
 }
 
 function isSatisfiedBy(value: unknown): value is "identical" | "covering" {
