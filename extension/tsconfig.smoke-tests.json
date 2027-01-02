@@ -267,6 +267,8 @@
     
     
     "smoke-tests/test-batch-report-failure.ts",
+    "smoke-tests/test-opcfg-keyrecord.ts",
+    "smoke-tests/lib/opcfg-keyrecord-cases.ts",
     "smoke-tests/lib/opcfg-entry-cases.ts",
     "smoke-tests/lib/opcfg-readback-cases.ts",
     "smoke-tests/lib/seams-registry-spawn-config.ts",
