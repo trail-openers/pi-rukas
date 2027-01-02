@@ -148,11 +148,18 @@ const boundCutReview = (outcome: Step["outcome"]): boolean =>
  * The review's record is the proof review's `done`, and no `publish` may follow it with an undecided attempt.
  * A bound-cut `done` is NOT that record: it says what the reviewer had reached when a bound ended it,
  * and the step's own completion fact stays unset, so the host keeps `review-incomplete` for it (#2996).
+ * A switched-off `done` is also not complete: its arm identity, not its kind, says the review was skipped.
  */
 export function reviewCompleteOf(steps: Step[]): boolean {
   const review = lastAttempt(steps, "review");
   if (review < 0) return false;
   const outcome = steps[review]?.outcome;
-  if (outcome?.kind !== REVIEW_DONE || boundCutReview(outcome)) return false;
+  if (
+    outcome?.kind !== REVIEW_DONE ||
+    boundCutReview(outcome) ||
+    outcome.directReviewSwitchedOff !== undefined ||
+    outcome.directCertificate?.review?.switchedOff === true
+  )
+    return false;
   return lastAttempt(steps, "publish") < review;
 }

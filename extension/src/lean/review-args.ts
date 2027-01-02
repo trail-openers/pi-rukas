@@ -31,4 +31,8 @@ export interface ReviewDeps {
     /** What the review found and lets ship, posted on the PR; `""` for nothing. */
     listed: string,
   ) => Promise<PrReadBack | undefined>;
+  /** Post a review disclosure without changing the PR's draft state. */
+  reviewNote?: (repoRoot: string, prNumber: number, text: string) => Promise<void>;
+  /** Forge-adapter spelling of the same disclosure seam. */
+  prComment?: (repoRoot: string, prNumber: number, text: string) => Promise<void>;
 }

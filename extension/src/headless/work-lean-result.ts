@@ -214,8 +214,9 @@ function leanFailure(run: LeanRun): ResultFailure | undefined {
  * apart by whether the run's own review read every lens OF THE HEAD THE PR NOW STANDS ON,
  * and telling a host to merge over lanes that never ran — or over a head pushed after the
  * review read it — is the failure this cap exists to prevent. `reviewComplete` is `true`
- * when the switch is off (today's single cap) or when the record says the newest review step
- * finished on the head that shipped; `reviewCompleteOf` owns those answers.
+ * when the record says the newest review step finished on the head that shipped;
+ * `reviewCompleteOf` owns that answer. A completed skipped arm is not complete, but its explicit
+ * landing opt-in routes a ready PR to `awaiting-human-merge` rather than `review-incomplete`.
  *
  * A PR URL is NOT enough for `awaiting-human-merge`: a run can push a branch,
  * open a PR, and then have its own gate call the work red, and that is a park,
@@ -233,9 +234,10 @@ function leanCap(
   prUrl: string | undefined,
   prState: IssueResult["prState"],
   reviewComplete: boolean,
+  reviewSkipped = false,
 ): HeadlessCap | undefined {
   if (prUrl === undefined || status !== "handoff" || prState !== "ready") return undefined;
-  return reviewComplete ? AWAITING : REVIEW_INCOMPLETE;
+  return reviewComplete || reviewSkipped ? AWAITING : REVIEW_INCOMPLETE;
 }
 
 /**
@@ -324,7 +326,16 @@ export function leanIssueResult(raw: LeanRun, code: number, repoRoot?: string): 
   // The one read of the review record, feeding both the cap and the field: they cannot
   // disagree because neither of them decides the question on its own.
   const reviewComplete = reviewCompleteOf(steps);
-  const cap = leanCap(status, prUrl, prState, reviewComplete);
+  const gates = leanGates(steps, (s) => redactClip(s, TEXT_MAX));
+  // A completed skipped arm is not an incomplete review: its explicit landing opt-in makes a
+  // ready PR await a human, while reviewComplete stays false and gates.review.skipped says why.
+  const cap = leanCap(
+    status,
+    prUrl,
+    prState,
+    reviewComplete,
+    gates.review?.kind === "done" && gates.review.skipped === true,
+  );
   // The head this run's PR stands on, worked out ONCE here by the reader `prStateOf`
   // itself uses. `gates.handback.head` asks a different question — the head that actually
   // SHIPPED, which after a rewind is no longer this one — so it reads the handback step's
@@ -348,9 +359,9 @@ export function leanIssueResult(raw: LeanRun, code: number, repoRoot?: string): 
   };
   if (cap !== undefined) result.cap = cap;
   Object.assign(result, leanFields(run, TEXT_MAX));
-  // Written on one switch, and ONLY on the arm that has a cap to pair with: the contract's
-  // promise is `reviewComplete: false` beside cap `review-incomplete` and `true` beside
-  // `awaiting-human-merge`, so the key goes on the document exactly where one of those caps is.
+  // Written on one switch, and ONLY on the arm that has a cap to pair with: normally
+  // `reviewComplete: false` beside cap `review-incomplete` and `true` beside
+  // `awaiting-human-merge`; an explicitly opted-in completed skipped arm is the documented exception.
   // A merged run, a draft, or one that never reached `publish` has no cap to pair with and gets
   // no key — `prState`/`status` are its answer — and a key beside them would assert a review
   // verdict this document does not make. Attached whole or not at all, so the off arm leaves no
@@ -370,7 +381,7 @@ export function leanIssueResult(raw: LeanRun, code: number, repoRoot?: string): 
   // separately so the document either carries the key or does not: a field filled
   // conditionally leaves a key holding `undefined` behind for a host that string-compares
   // the JSON.
-  result.gates = leanGates(steps, (s) => redactClip(s, TEXT_MAX));
+  result.gates = gates;
   return result;
 }
 

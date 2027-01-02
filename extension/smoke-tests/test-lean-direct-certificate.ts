@@ -154,10 +154,17 @@ for (const [what, facts, cause] of ROWS) {
   assert(JSON.stringify(back.directCertificate) === JSON.stringify(c), `(W) ${what}: loads back`);
 }
 {
+  const c = certify(withReview({ switchedOff: true, complete: true }));
+  assert(
+    c.review.complete === true && c.causes.join() === "review-switched-off",
+    `(W) a skipped review keeps the step done without review-incomplete (${c.causes.join()})`,
+  );
+}
+{
   const c = certify(withRoster({ total: 250, failed: 200, passed: 50 }));
   assert(
-    c.causes.length === 0 && c.schema === 7,
-    `(W) a counted pass above the cap certifies, schema 7 (${c.causes.join()})`,
+    c.causes.length === 0 && c.schema === 8,
+    `(W) a counted pass above the cap certifies, schema 8 (${c.causes.join()})`,
   );
 }
 for (const cause of CERTIFICATE_CAUSES)

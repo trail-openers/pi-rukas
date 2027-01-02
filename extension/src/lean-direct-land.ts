@@ -4,13 +4,17 @@
  * head's own quality; these functions only ask it, and name its causes when it withholds. Permission
  * (merge grant, merge author, gate files) stays with `land`.
  *
- * `review` decides the route from the certificate on its outcome (`certifiedHead`); `land` and `ci` take
+ * `review` decides the route from its outcome (`landableReviewHead`); `land` and `ci` take
  * their head from `landableHead`, the direct head (or an adoption's seeded head, #2929 — the same
  * readers, the same certificate and CI rules, never a certificate an adoption could assert);
  * `landReviewRefusal` (lean-land-review.ts) asks `directLandRefusal` for it.
  */
 import { isFullCommitSha } from "./commit-sha.ts";
 import { leanDirectLandEnabled } from "./lean-direct-land-switch.ts";
+import {
+  directReviewSkipLandingProblem,
+  directReviewSwitchedOffProblem,
+} from "./lean-direct-proof-review-switch.ts";
 import { isAdoptedRun, isDirectOnlyRun } from "./lean-direct-review-switch.ts";
 import type { Outcome, Step } from "./lean/state.ts";
 import { newestDecided } from "./lean/state.ts";
@@ -18,9 +22,42 @@ import { newestDecided } from "./lean/state.ts";
 /** The head a clean certificate on a completed `review` covers, or `undefined` for any other outcome. */
 export function certifiedHead(outcome: Outcome | undefined): string | undefined {
   const cert = outcome?.kind === "done" ? outcome.directCertificate : undefined;
-  return cert !== undefined && cert.causes.length === 0 && cert.head !== null
+  return cert !== undefined &&
+    outcome?.directReviewSwitchedOff === undefined &&
+    cert.review?.switchedOff === false &&
+    Array.isArray(cert.causes) &&
+    cert.causes.length === 0 &&
+    cert.head !== null
     ? cert.head
     : undefined;
+}
+
+/** The head of a skipped review whose explicit landing opt-ins and recorded decision may use it. */
+function skippedReviewLandingHead(outcome: Outcome | undefined): string | undefined {
+  if (!leanDirectLandEnabled() || outcome?.kind !== "done") return undefined;
+  const arm = outcome.directReviewSwitchedOff;
+  if (arm === undefined || directReviewSwitchedOffProblem(arm) !== undefined) return undefined;
+  if (
+    outcome.directReviewSkipLanding === undefined ||
+    directReviewSkipLandingProblem(outcome.directReviewSkipLanding) !== undefined
+  )
+    return undefined;
+  const cert = outcome.directCertificate;
+  if (
+    cert?.review?.switchedOff !== true ||
+    cert.review.complete !== true ||
+    !Array.isArray(cert.causes) ||
+    cert.causes.length !== 1 ||
+    cert.causes[0] !== "review-switched-off" ||
+    cert.head === null
+  )
+    return undefined;
+  return cert.head;
+}
+
+/** The head a review may send through the explicit direct-landing route. */
+export function landableReviewHead(outcome: Outcome | undefined): string | undefined {
+  return certifiedHead(outcome) ?? skippedReviewLandingHead(outcome);
 }
 
 /** The newest attempt of a state, including one that started and never decided. */
@@ -47,7 +84,7 @@ export function gateClearedHead(
   const ci = newestAttempt(steps, "ci");
   if (requireCi ? ci?.outcome?.kind !== "green" : ci !== undefined && ci.outcome?.kind !== "green")
     return false;
-  return certifiedHead(newestAttempt(steps, "review")?.outcome) === head;
+  return landableReviewHead(newestAttempt(steps, "review")?.outcome) === head;
 }
 
 /** The head a run lands: the direct head, or an adoption's seeded head — with direct landing on, and only
@@ -67,8 +104,21 @@ export function directLandRefusal(steps: readonly Step[], head: string): string 
   if (oc === undefined) return "the direct head was never reviewed";
   if (oc.kind !== "done")
     return `the review ended ${oc.kind}, so the direct head was not certified`;
+  const skipped =
+    oc.directReviewSwitchedOff !== undefined || oc.directCertificate?.review?.switchedOff === true;
+  if (skipped) {
+    const skippedHead = landableReviewHead(oc);
+    if (skippedHead !== undefined) {
+      if (skippedHead !== head)
+        return `the certificate covers ${String(skippedHead).slice(0, 12)}, not ${head.slice(0, 12)}`;
+      return undefined;
+    }
+    return "the direct head's proof review was switched off";
+  }
   const cert = oc.directCertificate;
   if (cert === undefined) return "the review recorded no certificate for the direct head";
+  if (!Array.isArray(cert.causes) || cert.review?.switchedOff !== false)
+    return "the review recorded no readable certificate";
   if (cert.causes.length > 0)
     return `the direct head's certificate withholds it: ${cert.causes.join(", ")}`;
   if (cert.head !== head)

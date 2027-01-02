@@ -2,9 +2,10 @@
  * lean-land-review — the ONE rule that says whether a lean run's review licenses a merge (#2795).
  *
  * A run lands only when its newest review finished on exactly the head that would be merged and left no
- * blocking finding. Every reading is of a typed field: no reason text decides. An absence never licenses
- * a merge, and no environment variable is read here: lean has no switch that turns the classic route's
- * review off, so there is no "switched off" review to mistake for a completed one.
+ * blocking finding, or when that review is a recorded skip with the separate direct-landing opt-in and
+ * no other certificate cause. Every reading is of a typed field: no reason text decides. An absence never
+ * licenses a merge. A switched-off direct review remains a certificate cause; this module reads no skip
+ * environment variable.
  *
  * `land` asks it of every visit (a resumed one included) once the project's grant is established, and
  * again right before the merge with the head the forge answered. Without the grant nothing was going to

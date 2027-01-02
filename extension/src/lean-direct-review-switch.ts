@@ -5,6 +5,10 @@ import type { DirectMoved } from "./lean-direct-fields.ts";
 import { leanDirectLandEnabled } from "./lean-direct-land-switch.ts";
 import { BOUND_END_DISCLOSURE_ROWS } from "./lean-direct-proof-review-bound-end.ts";
 import { proofFindingRowRecord } from "./lean-direct-proof-review-checks.ts";
+import {
+  DIRECT_REVIEW_SKIP_ENV,
+  directReviewSkipDisclosure,
+} from "./lean-direct-proof-review-switch.ts";
 import { prReadBackReady } from "./lean-pr-read-back.ts";
 import { ticketReviewDisclosure } from "./lean-ticket-review.ts";
 import { type Step, newestDecided } from "./lean/state.ts";
@@ -121,15 +125,25 @@ export function directReviewCause(
   if (!(isDirectOnlyRun(steps) || isAdoptedRun(steps))) return undefined;
   const review = [...steps].reverse().find((s) => s.state === "review" && s.outcome !== undefined);
   const kind = review?.outcome?.kind;
-  if (prReadBackReady(steps) === true)
-    return steps.some((s) => s.state === "ci" && s.outcome !== undefined)
-      ? undefined
-      : "review approved the direct head and its PR is marked ready; the run stopped before `ci` judged it";
+  const skipped =
+    review?.outcome?.directReviewSwitchedOff ??
+    (review?.outcome?.directCertificate?.review?.switchedOff === true
+      ? { name: DIRECT_REVIEW_SKIP_ENV, value: "1" as const }
+      : undefined);
   const reason = review?.outcome?.reason ?? "";
   const withheld = review?.outcome?.directCertificate?.causes ?? [];
   const ticket = newestDecided([...steps], "direct")?.outcome?.ticketReview;
   const ticketNote = ticket === undefined ? "" : ticketReviewDisclosure(ticket);
   const ticketSuffix = ticketNote === "" ? "" : `; ${ticketNote}`;
+  if (skipped !== undefined) {
+    const ready = prReadBackReady(steps) === true;
+    const causeNote = withheld.length === 0 ? "" : `; certificate: ${withheld.join(", ")}`;
+    return `${directReviewSkipDisclosure(skipped)}${causeNote}${ticketSuffix}; ${ready ? "the PR is marked ready under the explicit skipped-review landing opt-ins" : "the head stays a draft"}`;
+  }
+  if (prReadBackReady(steps) === true)
+    return steps.some((s) => s.state === "ci" && s.outcome !== undefined)
+      ? undefined
+      : "review approved the direct head and its PR is marked ready; the run stopped before `ci` judged it";
   // #3425: a review that bought no repair because none could finish in time says so, where a person looks.
   const noRepair = review?.outcome?.directNoRepair;
   const noRepairSuffix = noRepair === undefined ? "" : `; ${noRepair}`;

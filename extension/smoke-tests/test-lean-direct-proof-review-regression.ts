@@ -122,15 +122,16 @@ const { assert, failures } = makeAssert();
   );
 }
 
-// (R5) the retired proof-review switch has no docs row: the review is not switchable any more.
+// (R5) the retired name stays retired; the new measurement-arm switch has its own docs row.
 {
   const docs = readFileSync(
     path.join(import.meta.dirname, "..", "..", "docs", "configuration.md"),
     "utf8",
   );
   assert(
-    !docs.split("\n").some((l) => l.startsWith("| `PI_ENSEMBLE_LEAN_DIRECT_PROOF_REVIEW`")),
-    "(R5) no docs row documents the removed PI_ENSEMBLE_LEAN_DIRECT_PROOF_REVIEW switch",
+    !docs.split("\n").some((l) => l.startsWith("| `PI_ENSEMBLE_LEAN_DIRECT_PROOF_REVIEW`")) &&
+      docs.split("\n").some((l) => l.startsWith("| `PI_ENSEMBLE_LEAN_DIRECT_REVIEW_SKIP`")),
+    "(R5) the retired name has no docs row and the new review-skip switch does",
   );
 }
 

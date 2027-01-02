@@ -70,6 +70,10 @@ import {
 } from "./child-forge-read-roots.ts";
 import { CHILD_ROLE_ENV } from "./child-role-env.ts";
 import { withoutCallerMerge } from "./lean-caller-merge.ts";
+import {
+  DIRECT_REVIEW_SKIP_ENV,
+  DIRECT_REVIEW_SKIP_LAND_ENV,
+} from "./lean-direct-proof-review-switch.ts";
 import { trace } from "./trace.ts";
 
 /** The five variables that carry a forge login to `gh` / `glab`. */
@@ -168,14 +172,18 @@ export function createChildForgeConfigDir(root?: string): string {
  * variables are DELETED and both config roots point at `configDir`.
  *
  * Returns the names it removed, so a caller can trace what it took. An ops
- * child returns `[]` and its env is untouched — same signature, one call site
- * per spawn path, no branch at the call site that could be forgotten.
+ * child keeps its forge login and returns `[]` for those credentials; the
+ * review-arm variables are stripped for every role. Same signature, one call
+ * site per spawn path, no branch at the call site that could be forgotten.
  */
 export function stripForgeCredentials(
   env: Record<string, string | undefined>,
   role: string,
   configDir: string,
 ): string[] {
+  // The review arm and its separate landing opt-in belong to the engine process.
+  Reflect.deleteProperty(env, DIRECT_REVIEW_SKIP_ENV);
+  Reflect.deleteProperty(env, DIRECT_REVIEW_SKIP_LAND_ENV);
   if (keepsForgeLogin(role)) return [];
   const removed: string[] = [];
   for (const name of FORGE_TOKEN_VARS) {

@@ -36,6 +36,7 @@ import type { NormalizedPullRequest } from "../forge-types.ts";
 import { specBlockProblem } from "../issue-spec-block.ts";
 import { type CommandRecord, certification, directGreenAt } from "../lean-certified-head.ts";
 import { readyFromLog, readyLines } from "../lean-direct-attempts-ready.ts";
+import { DIRECT_REVIEW_SKIP_ENV } from "../lean-direct-proof-review-switch.ts";
 import { runTakenBack } from "../lean-direct-taken-back.ts";
 import { ticketReviewForPublish } from "../lean-ticket-review.ts";
 import { isUnprepared } from "../lean-unprepared.ts";
@@ -357,6 +358,14 @@ export async function publishOutcome(ctx: HandlerCtx, deps: PublishDeps): Promis
       const ready = readyFromLog(ctx.steps);
       const reviewedHead = await lensReviewedHead(deps, repoRoot, branch);
       const directOutcome = newestDecided(ctx.steps, "direct")?.outcome;
+      const reviewOutcome = newestDecided(ctx.steps, "review")?.outcome;
+      const reviewSkipped =
+        reviewOutcome?.kind === "done"
+          ? (reviewOutcome.directReviewSwitchedOff ??
+            (reviewOutcome.directCertificate?.review?.switchedOff === true
+              ? { name: DIRECT_REVIEW_SKIP_ENV, value: "1" as const }
+              : undefined))
+          : undefined;
       const directTicketReview = directOutcome?.ticketReview;
       const directPreexisting = directOutcome?.directVerify?.preexistingFailures;
       // This probe isolates refusals; `prCreate` publishes the whole-body check's returned text.
@@ -392,6 +401,7 @@ export async function publishOutcome(ctx: HandlerCtx, deps: PublishDeps): Promis
         ...(ready === undefined ? {} : { ready: readyLines(ready) }),
         ...(directPreexisting === undefined ? {} : { preexistingFailures: directPreexisting }),
         ...(ticketReview === undefined ? {} : { ticketReview }),
+        ...(reviewSkipped === undefined ? {} : { reviewSkipped }),
         ...(takenBack === undefined ? {} : { takenBack }),
         draft,
         version: ctx.run.version,

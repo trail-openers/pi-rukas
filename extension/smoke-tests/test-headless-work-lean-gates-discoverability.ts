@@ -109,7 +109,7 @@ const { assert, failures } = makeAssert();
 }
 
 // The published shape of `issues[].gates` is pinned here, not only its documentation: `review` carries
-// its `kind` and nothing else, and `handback` carries exactly the three keys the projection emits.
+// its `kind` and `skipped`, and `handback` carries exactly the three keys the projection emits.
 {
   const steps: Step[] = [
     { key: "1:review:1", state: "review", startedAt: 1, endedAt: 2, outcome: { kind: "done" } },
@@ -123,8 +123,10 @@ const { assert, failures } = makeAssert();
   ];
   const gates = leanGates(steps, (s) => s);
   assert(
-    JSON.stringify(Object.keys(gates.review ?? {})) === '["kind"]' && gates.review?.kind === "done",
-    `gates.review is exactly { kind } (${JSON.stringify(gates.review)})`,
+    JSON.stringify(Object.keys(gates.review ?? {})) === '["kind","skipped"]' &&
+      gates.review?.kind === "done" &&
+      gates.review.skipped === false,
+    `gates.review is exactly { kind, skipped } (${JSON.stringify(gates.review)})`,
   );
   assert(
     JSON.stringify(Object.keys(gates.handback).sort()) === '["head","reason","verified"]',

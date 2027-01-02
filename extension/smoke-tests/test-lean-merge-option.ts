@@ -133,6 +133,7 @@ for (const role of ["developer", "ops", "explore"]) {
     "headless/work-lean-fields.ts",
     "headless/work-lean.ts",
     "lean-caller-merge.ts",
+    "lean-direct-proof-review-prepare.ts",
     "lean-land-grant.ts",
     "lean/command.ts",
     "lean/engine.ts",

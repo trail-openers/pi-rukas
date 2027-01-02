@@ -24,6 +24,7 @@
  *       the step off the review ledger
  */
 
+import { DIRECT_REVIEW_SKIP_ENV } from "../src/lean-direct-proof-review-switch.ts";
 import { publishBody } from "../src/lean/publish-body.ts";
 import type { PublishBodyInput } from "../src/lean/publish-body.ts";
 import type { PiSpec } from "../src/lean/spec.ts";
@@ -234,6 +235,20 @@ function bodyOf(o: Omit<Partial<PublishBodyInput>, "spec"> & { spec: PiSpec }): 
     if (prev === undefined) delete process.env.PI_ENSEMBLE_REVIEW_LEDGER_FILE;
     else process.env.PI_ENSEMBLE_REVIEW_LEDGER_FILE = prev;
   }
+}
+
+// --------------------- (r3) a switched-off proof review is disclosed, never called reviewed
+{
+  const body = bodyOf({
+    spec: spec("test"),
+    reviewSkipped: { name: DIRECT_REVIEW_SKIP_ENV, value: "1" },
+  });
+  assert(
+    body.includes(`${DIRECT_REVIEW_SKIP_ENV}=1`) &&
+      body.includes("no reviewer judged the head") &&
+      !lines(body).some((line) => line.startsWith("- review: reviewed")),
+    "(r3) a skipped review is named in the PR body instead of a completed review",
+  );
 }
 
 for (const dir of ROOTS) {

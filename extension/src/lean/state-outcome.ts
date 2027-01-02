@@ -25,6 +25,10 @@ import {
   directMovedField,
   isDirectHead,
 } from "../lean-direct-fields.ts";
+import {
+  directReviewSkipLandingField,
+  directReviewSwitchedOffField,
+} from "../lean-direct-proof-review-switch.ts";
 import { directTakenBackField } from "../lean-direct-taken-back.ts";
 import { prReadBackField } from "../lean-pr-read-back.ts";
 import { refusalFields } from "../lean-refusal-fields.ts";
@@ -42,6 +46,7 @@ import { validatedDispatches } from "./state-dispatches.ts";
 import { buildRedRecord } from "./state-outcome-gates.ts";
 import { type PreexistingTierRecord, validatedPreexistingFailures } from "./state-outcome-maps.ts";
 import { RECORD_RULES } from "./state-outcome-records.ts";
+import { reviewSwitchOutcomeProblem } from "./state-outcome-review-switch.ts";
 import { derivedSpecOutcomeFields } from "./state-outcome-spec-fields.ts";
 import type { LeanState, Outcome } from "./state.ts";
 import type { DispatchUsageRow } from "./step-budget.ts";
@@ -161,6 +166,9 @@ const OWNER_OF_FIELD: Readonly<Record<string, LeanState | readonly LeanState[]>>
   directResumed: "direct",
   attempts: "direct",
   directMoved: "review",
+  // The skipped arm and its separate landing decision belong to the review step alone.
+  directReviewSwitchedOff: "review",
+  directReviewSkipLanding: "review",
   // The forge's answer after the mark; `review` is the only step that marks a PR ready.
   prReadBack: "review",
   // #2943 AC4 — the proof review's own counts. The step that ran the checks is the only one
@@ -206,7 +214,11 @@ function rowsField(rows: DispatchUsageRow[]): { dispatches?: DispatchUsageRow[] 
  * With `state` supplied, a field belonging to another state is refused; omitting
  * it keeps the shape-only checks for callers that have not resolved the state yet.
  */
-export function outcomeProblem(oc: Record<string, unknown>, state?: LeanState): string | undefined {
+export function outcomeProblem(
+  oc: Record<string, unknown>,
+  state?: LeanState,
+  progress = false,
+): string | undefined {
   if (typeof oc.kind !== "string") return "outcome needs a string kind";
   // Step-owned fields are checked BEFORE their shape: a forged `prUrl` on a handback step
   // is refused whatever its value, so a caller cannot dodge the ownership rule with a
@@ -260,6 +272,8 @@ export function outcomeProblem(oc: Record<string, unknown>, state?: LeanState): 
   // bug, refused at the engine's own gate (`apply`), never carried and never routed.
   if (typeof oc.adoptedHead === "string" && !isFullCommitSha(oc.adoptedHead))
     return "outcome adoptedHead must be a 40-hex commit sha";
+  const switchProblem = reviewSwitchOutcomeProblem(oc, state, progress);
+  if (switchProblem !== undefined) return switchProblem;
   if (oc.kind === "adopted" && !isFullCommitSha(String(oc.adoptedHead ?? "")))
     return "outcome adopted must carry adoptedHead, the 40-hex commit the entry check resolved";
   if (oc.kind !== "adopted" && oc.adoptedHead !== undefined)
@@ -328,7 +342,7 @@ export function progressProblem(
 ): string | undefined {
   const stray = Object.keys(fields).find((f) => OWNER_OF_FIELD[f] !== state);
   if (stray !== undefined) return `progress ${stray} is not a ${state}-owned field`;
-  return outcomeProblem({ ...fields, kind: "progress" }, state);
+  return outcomeProblem({ ...fields, kind: "progress" }, state, true);
 }
 
 /**
@@ -414,6 +428,12 @@ export function buildOutcome(oc: Record<string, unknown>, state?: LeanState): Ou
       : {}),
     ...(oc.directResumed === true ? { directResumed: true } : {}),
     ...directMovedField(oc),
+    ...(state === "review" && (oc.kind === "done" || oc.kind === "error" || oc.kind === "progress")
+      ? {
+          ...directReviewSwitchedOffField(oc.directReviewSwitchedOff),
+          ...directReviewSkipLandingField(oc.directReviewSkipLanding),
+        }
+      : {}),
     ...prReadBackField(oc.prReadBack),
     ...directFellCauseField(oc),
     ...directTakenBackField(oc),
