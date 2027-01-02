@@ -35,6 +35,7 @@ import {
   type DispatchUsageRow,
   directDispatchSpec,
   dispatchUsageRows,
+  requiredOutputErrorRow,
   requiredOutputFailure,
   requiredOutputFoldBlocked,
   requiredOutputVerdictFields,
@@ -42,7 +43,7 @@ import {
 import { NO_HOOKS } from "./lean/submodule-reads.ts";
 import { VerifyInfraError } from "./lean/verify-types.ts";
 import { validateRequiredOutputs } from "./required-output-contract.ts";
-import { finalizeRequiredOutputs, requiredOutputReask } from "./required-outputs.ts";
+import { finalizeRequiredOutputs, requiredOutputReaskForDispatch } from "./required-outputs.ts";
 import { tighterBound } from "./spawn-child-bound.ts";
 import { trace, traceWarn } from "./trace.ts";
 import type { WriteFence } from "./write-fence-contract.ts";
@@ -181,11 +182,8 @@ export async function runDirectAttempt(
           cwd: wt,
           base: spec.requiredOutputBase,
           baseline: spec.requiredOutputBaseline,
-          reask: requiredOutputReask(spec, {
-            writeFence: dispatchOpts.writeFence,
-            childBoundMs: dispatchOpts.childBoundMs,
-            ...(deps.workCycleTrust === undefined ? {} : { workCycleTrust: deps.workCycleTrust }),
-          }),
+          signal,
+          reask: requiredOutputReaskForDispatch(spec, dispatchOpts, deps.workCycleTrust),
         },
       );
       rows.push(...dispatchUsageRows(result));
@@ -193,6 +191,7 @@ export async function runDirectAttempt(
       return rows.at(-1)?.ok === true && result.stopReason !== "length";
     } catch (err) {
       died ??= err as Error;
+      if (requiredOutputs !== undefined) rows.push(requiredOutputErrorRow(requiredOutputs));
       traceWarn(
         `lean/direct: the child in ${wt} ended without an answer (${(err as Error).message})`,
       );
@@ -213,7 +212,6 @@ export async function runDirectAttempt(
   };
   if (ctx.run.resumed !== true) await child(directPrompt(brief), FIRST_CHILD_TIME_SHARE);
   if (killed()) return fell(DIRECT_FELL_KILLED);
-  if (requiredOutputFoldBlocked(rows)) return fell(DIRECT_FELL_EMPTY);
 
   // The finisher takes over whatever the first child left, when the clock has room for it.
   // It runs whether the first child kept a change, died or was cut: the tree as it stands is what it finishes.

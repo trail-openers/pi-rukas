@@ -99,6 +99,38 @@ function jobStandIn(jobId: string, label: string, err: unknown): string {
   return `[ensemble:async] Job \`${label}\` (job ${jobId}) FAILED \u2014 its report could not be built: ${String(err)}. Its result is lost; re-dispatch the job if it is still needed.`;
 }
 
+/** Never turn a finalization exception into the child's original success. */
+function finalizationFailure(input: StartJobInput, err: unknown): DispatchResult {
+  const missing = input.requiredOutputs?.map((item) =>
+    typeof item === "string" ? item : item.name,
+  );
+  const check =
+    missing === undefined
+      ? undefined
+      : {
+          status: "missing" as const,
+          present: [],
+          missing,
+          empty: [],
+          failed: [],
+          checks: missing.map((name) => ({
+            name,
+            section: "missing" as const,
+            verification: "claimed" as const,
+            problem: String(err),
+          })),
+        };
+  return {
+    role: input.role,
+    ok: false,
+    text: "",
+    toolUses: [],
+    ms: 0,
+    exitCode: 1,
+    ...(check === undefined ? {} : { requiredOutputCheck: check, requiredOutputs: check }),
+  };
+}
+
 /**
  * Fire a single async job. Returns immediately with the jobId; the tool's
  * execute() should also return immediately. The report is delivered to the
@@ -210,7 +242,16 @@ export function startJob(pi: DispatchHost, input: StartJobInput): StartJobHandle
             base: outputState.requiredOutputBase,
             baseline: outputState.requiredOutputBaseline,
             reask: input.reask,
+            signal: abort.signal,
           });
+        } catch (finalizeErr) {
+          trace(
+            `async job ${jobId} (${input.label}) required-output finalization failed: ${String(finalizeErr)}`,
+          );
+          abort.abort();
+          result = finalizationFailure(input, finalizeErr);
+        }
+        try {
           jobs.delete(jobId);
           childHandles.delete(jobId);
           unregisterKeyedChild(jobId, keyed.get(jobId));

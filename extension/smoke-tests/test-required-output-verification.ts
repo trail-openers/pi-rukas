@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
+  captureRequiredOutputBaseline,
   captureRequiredOutputBase,
   requiredOutputState,
   verifyRequiredOutputs,
@@ -38,7 +39,9 @@ try {
   writeFileSync(path.join(repo, tracked), "base\n");
   git(["add", "-A"]);
   git(["commit", "-q", "-m", "base"]);
-  const declaration = [{ name: "Changed files", verify: "changed-files" as const }];
+  const declaration = [
+    { name: "Changed files", verify: "changed-files" as const, paths: [tracked, untracked] },
+  ];
   const base = captureRequiredOutputBase({
     cwd: repo,
     requiredOutputs: declaration,
@@ -47,6 +50,10 @@ try {
     typeof base === "string" && base.length === 40,
     "the harness captures HEAD before the child",
   );
+  const baseline = captureRequiredOutputBaseline({
+    cwd: repo,
+    requiredOutputs: declaration,
+  });
   const armed = armRequiredOutputSpawn({
     role: "developer",
     prompt: "work",
@@ -68,14 +75,14 @@ try {
   writeFileSync(path.join(repo, tracked), "changed\n");
   writeFileSync(path.join(repo, untracked), "new\n");
   const expected = [{ ...declaration[0], expected: [tracked, untracked] }];
-  const uncommitted = verifyRequiredOutputs(expected, repo, { base })[0];
+  const uncommitted = verifyRequiredOutputs(expected, repo, { base, baseline })[0];
   check(
     uncommitted?.status === "verified" && uncommitted.value?.includes(untracked) === true,
     "changed-file verification includes untracked files and preserves spaces",
   );
   git(["add", "-A"]);
   git(["commit", "-q", "-m", "child work"]);
-  const committed = verifyRequiredOutputs(expected, repo, { base })[0];
+  const committed = verifyRequiredOutputs(expected, repo, { base, baseline })[0];
   check(
     committed?.status === "verified",
     "changed-file verification diffs against the pre-child base after a commit",
@@ -83,9 +90,18 @@ try {
   const mismatch = verifyRequiredOutputs(
     [{ ...declaration[0], expected: ["not-in-the-diff"] }],
     repo,
-    { base },
+    { base, baseline },
   )[0];
   check(mismatch?.status === "failed", "a harness-derived changed-file mismatch is not accepted");
+  const withoutBaseline = verifyRequiredOutputs(expected, repo, { base })[0];
+  check(withoutBaseline?.status === "failed", "changed-file evidence fails closed without a baseline");
+  git(["update-index", "--skip-worktree", tracked]);
+  const masked = verifyRequiredOutputs(expected, repo, { base, baseline })[0];
+  check(
+    masked?.status === "verified" && masked.value?.includes(tracked) === true,
+    "skip-worktree cannot hide a child edit from the harness-owned index",
+  );
+  git(["update-index", "--no-skip-worktree", tracked]);
   const claimOnly = await finalizeRequiredOutputs(
     declaration,
     {
@@ -104,7 +120,7 @@ try {
         turns: 1,
       },
     },
-    { cwd: repo, base },
+    { cwd: repo, base, baseline },
   );
   check(
     claimOnly.requiredOutputCheck?.checks?.[0]?.verification === "verified",
@@ -112,6 +128,9 @@ try {
   );
 
   clearJobsForTesting();
+  const jobDeclaration = [
+    { name: "Changed files", verify: "changed-files" as const, paths: ["src/from-job.txt"] },
+  ];
   const job = startJob(
     { sendUserMessage: () => {} } as unknown as Parameters<typeof startJob>[0],
     {
@@ -120,7 +139,7 @@ try {
       cwd: repo,
       ownerKind: "driver",
       gitLineFor: () => "",
-      requiredOutputs: declaration,
+      requiredOutputs: jobDeclaration,
       work: async () => {
         writeFileSync(path.join(repo, "src/from-job.txt"), "created by the job\n");
         return {
@@ -171,6 +190,16 @@ try {
     fromSubdir?.status === "verified" && fromSubdir.value === 2,
     "a repo-relative line-count path is read from the repository root",
   );
+  const brokenGit = path.join(outside, "broken-git");
+  mkdirSync(brokenGit);
+  writeFileSync(path.join(brokenGit, ".git"), "not a gitdir\n");
+  writeFileSync(path.join(brokenGit, "lines.txt"), "one\ntwo\n");
+  const wrongRoot = verifyRequiredOutputs(
+    [{ name: "Line count", verify: "line-count", path: "lines.txt", expected: 2 }],
+    brokenGit,
+  )[0];
+  check(wrongRoot?.status === "failed", "a git error cannot redirect a line-count read to a subdirectory");
+
   const escapeFile = path.join(outside, "escape.txt");
   writeFileSync(escapeFile, "one\ntwo\n");
   symlinkSync(escapeFile, path.join(repo, "src", "escape.ts"));
@@ -186,6 +215,25 @@ try {
     repo,
   )[0];
   check(linked?.status === "failed", "a symlink cannot escape the dispatch tree");
+
+  const linkedTree = path.join(outside, "linked-worktree");
+  git(["worktree", "add", "-q", linkedTree, "-b", "required-output-linked"]);
+  const linkedBase = captureRequiredOutputBase({ cwd: linkedTree, requiredOutputs: declaration });
+  const linkedBaseline = captureRequiredOutputBaseline({
+    cwd: linkedTree,
+    requiredOutputs: declaration,
+  });
+  writeFileSync(path.join(linkedTree, tracked), "linked change\n");
+  const linkedResult = verifyRequiredOutputs(
+    [{ ...declaration[0], paths: [tracked] }],
+    linkedTree,
+    { base: linkedBase, baseline: linkedBaseline },
+  )[0];
+  check(
+    linkedResult?.status === "verified" && linkedResult.value?.includes(tracked) === true,
+    "changed-file verification works in a linked worktree with pinned git metadata",
+  );
+  git(["worktree", "remove", "--force", linkedTree]);
 } finally {
   rmSync(repo, { recursive: true, force: true });
   rmSync(outside, { recursive: true, force: true });

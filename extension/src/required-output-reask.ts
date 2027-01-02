@@ -13,6 +13,9 @@ export interface RequiredOutputReaskOptions {
   childBoundMs?: number;
   timeoutMs?: number;
   workCycleTrust?: boolean;
+  signal?: AbortSignal;
+  /** Preserve the original child's CLI isolation, including `--no-skills`. */
+  extraArgs?: readonly string[];
   /** Test seam for the same-session child; production uses the developer continuation. */
   continueSession?: typeof spawnDeveloperContinuationChild;
 }
@@ -24,9 +27,16 @@ export function requiredOutputReask(
 ): RequiredOutputReask | undefined {
   if (spec.role !== "developer") return undefined;
   const cwd = path.resolve(spec.cwd ?? process.cwd());
-  return async (result, declaration) => {
+  return async (result, declaration, signal) => {
     if (!result.transcriptPath) return { ok: false, reason: "no-session", ran: false };
     if (opts.writeFence === undefined) return { ok: false, reason: "no-write-fence", ran: false };
+    const activeSignal =
+      opts.signal === undefined
+        ? signal
+        : signal === undefined
+          ? opts.signal
+          : AbortSignal.any([opts.signal, signal]);
+    if (activeSignal?.aborted) return { ok: false, reason: "aborted", ran: false };
     const { checkRequiredOutputs } = await import("./required-outputs.ts");
     const check = checkRequiredOutputs(result, declaration);
     const names = [...new Set([...check.missing, ...check.empty, ...check.failed])];
@@ -38,6 +48,8 @@ export function requiredOutputReask(
       cwd,
       writeFence: opts.writeFence,
       boundMs: opts.childBoundMs ?? opts.timeoutMs ?? 60_000,
+      ...(activeSignal === undefined ? {} : { signal: activeSignal }),
+      ...(opts.extraArgs === undefined ? {} : { extraArgs: opts.extraArgs }),
       prompt: [
         "Your previous final report did not satisfy the required-output contract.",
         `Add the missing or empty top-level sections exactly as declared: ${names.join(", ") || "all declared sections"}.`,
@@ -49,7 +61,21 @@ export function requiredOutputReask(
     });
     if (!outcome.ok) {
       const unspawned = ["no-session", "unverified-role", "spawn-failed"].includes(outcome.reason);
-      return { ok: false, reason: outcome.reason, ran: !unspawned };
+      return {
+        ok: false,
+        reason: outcome.reason,
+        ran: !unspawned,
+        ...(outcome.stderrTail === undefined ? {} : { stderrTail: outcome.stderrTail }),
+        ...(outcome.exit === undefined ? {} : { exit: outcome.exit }),
+        exitCode: outcome.exit?.exitCode ?? null,
+        ...(outcome.reason === "timeout"
+          ? { killCause: "timeout" as const }
+          : outcome.reason === "aborted"
+            ? { killCause: "abort" as const }
+            : outcome.reason === "refusal-loop"
+              ? { killCause: "refusal-loop" as const }
+              : {}),
+      };
     }
     return {
       ok: true,
@@ -62,4 +88,21 @@ export function requiredOutputReask(
       exitCode: 0,
     };
   };
+}
+
+/** Build the continuation options shared by lean's direct dispatch seams. */
+export function requiredOutputReaskForDispatch(
+  spec: DispatchSpec,
+  opts: {
+    writeFence?: WriteFence;
+    childBoundMs?: number;
+    signal?: AbortSignal;
+    extraArgs?: readonly string[];
+  },
+  workCycleTrust?: boolean,
+): RequiredOutputReask | undefined {
+  return requiredOutputReask(spec, {
+    ...opts,
+    ...(workCycleTrust === undefined ? {} : { workCycleTrust }),
+  });
 }

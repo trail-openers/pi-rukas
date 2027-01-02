@@ -1,4 +1,5 @@
 /** Shared completion-shape predicates for dispatch reports and required outputs. */
+import { scanReportMarkdown } from "./report-markdown.ts";
 
 export const TRUNCATION_TURN_THRESHOLD = 80;
 export const REQUIRED_OUTPUT_SUMMARY = "Task complete: required outputs delivered.";
@@ -7,22 +8,6 @@ const COMPLETION_MARKER_RE = /task complete|\bstatus:|all tests pass|offline gat
 const REQUIRED_COMPLETION_MARKER_RE =
   /^(?:task complete\b|status\s*:|all tests pass\b|offline gate\b)/i;
 
-interface Fence {
-  char: "`" | "~";
-  length: number;
-}
-
-function fenceOpening(line: string): Fence | undefined {
-  const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
-  if (marker === undefined) return undefined;
-  return { char: marker[0] as "`" | "~", length: marker.length };
-}
-
-function fenceClosing(line: string, fence: Fence): boolean {
-  const marker = /^ {0,3}(`+|~+)[ \t]*$/.exec(line)?.[1];
-  return marker !== undefined && marker[0] === fence.char && marker.length >= fence.length;
-}
-
 /** The established whole-report completion detector used by truncation reporting. */
 export function looksLikeCompletion(text: string): boolean {
   if (!text || !text.trim()) return false;
@@ -30,50 +15,45 @@ export function looksLikeCompletion(text: string): boolean {
 }
 
 /**
- * A required-output completion marker must be a real top-level line, not prose
- * in a table, section, fence, quote or indented code block.
+ * A required-output completion marker must be visible Markdown, not prose in a
+ * table, section, fence, quote, HTML block or indented code block. The fixed
+ * trailing summary is accepted after sections; other positive markers retain
+ * the established top-level report shape, while explicit failure/missing
+ * statements can never count as completion.
  */
 export function looksLikeRequiredOutputCompletion(text: string): boolean {
   if (!text || !text.trim()) return false;
-  let fence: Fence | undefined;
-  let comment = false;
   let section = false;
-  let trailingSummary = false;
-  for (const line of text.split(/\r\n|\n|\r/)) {
-    if (fence !== undefined) {
-      if (fenceClosing(line, fence)) fence = undefined;
+  let complete = false;
+  let failed = false;
+  for (const line of scanReportMarkdown(text)) {
+    if (line.heading !== undefined) {
+      section = line.heading.level >= 2;
       continue;
     }
-    if (comment) {
-      if (line.includes("-->")) comment = false;
+    if (/^\s/u.test(line.visible)) continue;
+    const marker = line.visible.trimEnd();
+    if (marker === "") continue;
+    if (
+      /required outputs\s+(?:missing|empty|not verified|not delivered|not completed|incomplete)/iu.test(
+        marker,
+      ) ||
+      /^(?:status\s*:|task complete\b).*(?:failed|failure|error|aborted|timeout|incomplete|not delivered|not completed|not verified|refused)/iu.test(
+        marker,
+      )
+    )
+      failed = true;
+    if (
+      marker === REQUIRED_OUTPUT_SUMMARY ||
+      /^task complete\s*:\s*required outputs delivered\.?$/iu.test(marker)
+    ) {
+      complete = true;
       continue;
     }
-    const opening = fenceOpening(line);
-    if (opening !== undefined) {
-      fence = opening;
-      continue;
-    }
-    if (/^(?: {4}|\t)/.test(line)) continue;
-    const commentAt = line.indexOf("<!--");
-    if (commentAt >= 0) {
-      if (!line.includes("-->", commentAt + 4)) comment = true;
-      trailingSummary = false;
-      continue;
-    }
-    const heading = /^(#{1,6})[ \t]+/.exec(line);
-    if (heading !== null) {
-      section = (heading[1]?.length ?? 1) >= 2;
-      trailingSummary = false;
-      continue;
-    }
-    if (REQUIRED_COMPLETION_MARKER_RE.test(line)) {
-      if (!section) return true;
-      trailingSummary = line.trim() === REQUIRED_OUTPUT_SUMMARY;
-    } else if (line.trim() !== "") {
-      trailingSummary = false;
-    }
+    if (!REQUIRED_COMPLETION_MARKER_RE.test(marker)) continue;
+    if (!section) complete = true;
   }
-  return trailingSummary;
+  return complete && !failed;
 }
 
 /** Whether the process itself ended in an explicit cut, independently of prose. */

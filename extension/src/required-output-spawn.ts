@@ -34,6 +34,7 @@ export function finalizeSpawnRequiredOutputs(
     cwd: spec.cwd,
     base: spec.requiredOutputBase,
     baseline: spec.requiredOutputBaseline,
+    signal: opts.signal,
     reask:
       opts.requiredOutputReask ??
       (opts.writeFence === undefined
@@ -43,6 +44,8 @@ export function finalizeSpawnRequiredOutputs(
             childBoundMs: opts.childBoundMs,
             timeoutMs: opts.timeoutMs,
             workCycleTrust: opts.workCycleTrust,
+            signal: opts.signal,
+            extraArgs: opts.extraArgs,
           })),
   });
 }

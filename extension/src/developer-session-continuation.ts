@@ -95,6 +95,7 @@ export type ContinuationFailure =
    *  are the same refusal and are not two facts an operator decides differently. */
   | "unverified-role"
   | "spawn-failed"
+  | "aborted"
   | "timeout"
   | "refusal-loop"
   | "no-answer";
@@ -150,6 +151,8 @@ export type DeveloperContinuationFn = (args: {
    *  `leanChildOpts`). Absent means no stamp, which is what an interactive run carries and what a
    *  harness with no mode to speak of gets; it is never inferred from the environment here. */
   workCycleTrust?: boolean;
+  signal?: AbortSignal;
+  extraArgs?: readonly string[];
 }) => Promise<ContinuationOutcome>;
 
 /** The continuation child's argv: the developer's own role, system prompt and tool roster, on the
@@ -162,6 +165,7 @@ export function continuationChildArgs(args: {
   promptFile: string;
   model?: string;
   provider?: string;
+  extraArgs?: readonly string[];
 }): string[] {
   const argv = [
     "--mode",
@@ -182,6 +186,7 @@ export function continuationChildArgs(args: {
   if (excluded) argv.push("--exclude-tools", excluded);
   if (args.provider) argv.push("--provider", args.provider);
   if (args.model) argv.push("--model", args.model);
+  argv.push(...(args.extraArgs ?? []));
   return argv;
 }
 
@@ -214,12 +219,15 @@ export async function spawnDeveloperContinuationChild(
     prompt: string;
     /** See `DeveloperContinuationFn.workCycleTrust`. */
     workCycleTrust?: boolean;
+    signal?: AbortSignal;
+    extraArgs?: readonly string[];
   },
   // The one outside-world call the child needs, injected for the same reason every other one is: a
   // case asserts what the resumed child was HANDED (its argv, its env, its fence) and answers it with
   // a canned rpc stream, without a model, a token, or a real process.
   deps: { spawn?: typeof spawn } = {},
 ): Promise<ContinuationOutcome> {
+  if (args.signal?.aborted) return { ok: false, reason: "aborted" };
   // Absent or unreadable, and the session holds nothing to continue: the caller's answer is today's
   // outcome, not a fresh child started in ignorance of what the first one read.
   if (!existsSync(args.transcriptPath)) return { ok: false, reason: "no-session" };
@@ -263,6 +271,7 @@ export async function spawnDeveloperContinuationChild(
           promptFile: written.promptFile,
           ...(choice.model === undefined ? {} : { model: choice.model }),
           ...(choice.provider === undefined ? {} : { provider: choice.provider }),
+          ...(args.extraArgs === undefined ? {} : { extraArgs: args.extraArgs }),
         }),
       );
       return await runContinuationChild(
@@ -297,6 +306,8 @@ async function runContinuationChild(
     boundMs: number;
     prompt: string;
     workCycleTrust?: boolean;
+    signal?: AbortSignal;
+    extraArgs?: readonly string[];
   },
   childTmp: string,
   onReap: (reap: () => Promise<boolean>) => void,
@@ -358,6 +369,7 @@ async function runContinuationChild(
   // The same group decision the fixer's dispatch made (`processGroup: true` at the review seam),
   // through the one predicate and the one spawn-options helper `spawnSpecialist` uses.
   const leadsGroup = leadsProcessGroup(true);
+  if (args.signal?.aborted) return { ok: false, reason: "aborted" };
   const child = (deps.spawn ?? spawn)(command, argv, {
     // The tree the first child ran in, never this process's directory: a resumed child that starts
     // outside the fix tree edits a checkout the step will never integrate.
@@ -386,10 +398,12 @@ async function runContinuationChild(
     let done = false;
     let timer: ReturnType<typeof setTimeout>;
     return new Promise<{ timedOut: boolean; spawnError?: string }>((resolve) => {
+      const onAbort = (): void => finish({ timedOut: false });
       const finish = (r: { timedOut: boolean; spawnError?: string }): void => {
         if (done) return;
         done = true;
         clearTimeout(timer);
+        args.signal?.removeEventListener("abort", onAbort);
         // The group, not just the leader — see `spawn-kill.ts`: `child.kill()`
         // signals the leader alone, and a `bash` grandchild left alive keeps
         // writing into the fix tree this step is about to fold and delete. The
@@ -397,6 +411,11 @@ async function runContinuationChild(
         killProcessTree(child);
         resolve(r);
       };
+      if (args.signal?.aborted) {
+        finish({ timedOut: false });
+        return;
+      }
+      args.signal?.addEventListener("abort", onAbort, { once: true });
       timer = setTimeout(() => {
         // SIGTERM to the whole group first, exactly as the fixer's bound ends its child.
         killProcessTree(child);
@@ -417,6 +436,10 @@ async function runContinuationChild(
     settle,
     childTmp,
   );
+  if (args.signal?.aborted) {
+    trace(`${CONTINUATION_SOURCE_TAG}: the continuation was cancelled`);
+    return { ok: false, reason: "aborted", ...detailFields(run) };
+  }
   if (run.refusalLoopEvidence !== undefined) {
     trace(
       `${CONTINUATION_SOURCE_TAG}: refusal-loop stopped the child (${String(run.refusalLoopEvidence.count)} refused ${run.refusalLoopEvidence.tool} calls)`,

@@ -18,7 +18,9 @@ function assert(condition: boolean, message: string): void {
 const declaration = ["Gate table"];
 let seenDeclaration = false;
 let seenPrompt = "";
+let dispatchCount = 0;
 const dispatch: DirectStepDeps["dispatch"] = async (spec) => {
+  dispatchCount++;
   seenDeclaration = JSON.stringify(spec.requiredOutputs) === JSON.stringify(declaration);
   seenPrompt = spec.prompt;
   const result: DispatchResult = {
@@ -61,7 +63,7 @@ const ctx = {
   run: {
     branch: "lean/issue-2945",
     baseSha: "0".repeat(40),
-    deadlineMs: 1000,
+    deadlineMs: undefined,
     counters: { buildAttempts: 0 },
   },
 } as HandlerCtx;
@@ -75,6 +77,7 @@ assert(
   "the direct step carries the headless trust stamp for continuations",
 );
 assert(seenDeclaration, "the lean developer dispatch carries the declaration");
+assert(dispatchCount === 2, "a missing first report still reaches the finisher recovery child");
 assert(
   seenPrompt.includes("## Gate table"),
   "the lean developer brief carries the fixed section contract",
@@ -91,6 +94,25 @@ assert(verdict.reason?.includes("Gate table"), "the fall-through reason names th
 assert(
   verdict.dispatches?.[0]?.requiredOutputIncomplete === true,
   "the step's dispatch row records the incomplete report",
+);
+
+const failedChild = await runDirectAttempt(
+  ctx,
+  {
+    ...deps,
+    dispatch: async () => {
+      throw new Error("child failed before a report");
+    },
+  },
+  "/tmp",
+  "0".repeat(40),
+  { problem: "test", criteria: [], size: "S" },
+);
+assert(
+  failedChild.kind === "fell-through" &&
+    failedChild.dispatches?.length === 2 &&
+    failedChild.dispatches.every((row) => row.requiredOutputIncomplete === true),
+  "a child error still produces a required-output verdict row",
 );
 
 let invalidDispatches = 0;

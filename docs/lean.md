@@ -8,7 +8,7 @@ feature. Phase 1 of epic #1883. Source: `extension/src/lean/`; headless entry:
 
 ## Required report outputs
 
-`dispatch_specialist`, each `dispatch_parallel` member, and the lean developer step accept an optional `requiredOutputs` list. A child-claimed item must appear as a non-empty top-level `## <name>` section; the harness checks labels and presence, not whether the claims are true. Object items with `verify: "changed-files"` or `verify: "line-count"` are instead derived by the harness from git or a file read, and a mismatch fails the dispatch. The lean verb accepts the same list as `--required-outputs <json>`. The deleted classic driver has no additional declaration path.
+`dispatch_specialist`, each `dispatch_parallel` member, and the lean developer step accept an optional `requiredOutputs` list. A child-claimed item must appear as a non-empty top-level `## <name>` section; the harness checks labels and presence, never whether the claims are true. Object items with `verify: "changed-files"` or `verify: "line-count"` are instead derived by the harness from git or a file read, and a mismatch fails the dispatch. Changed-file verification is refused for parallel members sharing a repository because sibling writes cannot be attributed to one child. The lean verb accepts the same list as `--required-outputs <json>`. The deleted classic driver has no additional declaration path.
 
 ## What lean is
 

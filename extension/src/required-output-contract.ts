@@ -80,9 +80,17 @@ export function validateRequiredOutputs(value: unknown): RequiredOutputItem[] | 
       throw new Error(
         `requiredOutputs changed-files item ${JSON.stringify(name)} cannot carry a file or line cap`,
       );
+    if (kind === "changed-files" && item.paths === undefined && item.expected === undefined)
+      throw new Error(
+        `requiredOutputs changed-files item ${JSON.stringify(name)} needs paths or an exact expectation`,
+      );
     if (kind === "line-count" && item.paths !== undefined)
       throw new Error(`requiredOutputs line-count item ${JSON.stringify(name)} cannot carry paths`);
     if (kind === "line-count") {
+      if ((item.expected === undefined) === (item.maxLines === undefined))
+        throw new Error(
+          `requiredOutputs line-count item ${JSON.stringify(name)} needs exactly one of expected or maxLines`,
+        );
       if (
         typeof item.path !== "string" ||
         item.path === "" ||

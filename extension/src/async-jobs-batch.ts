@@ -24,7 +24,11 @@ import { dispatchReportDone } from "./dispatch-report-done.ts";
 import { type GitLineFor, gitStateLine } from "./git-state.ts";
 import * as lifecycle from "./lifecycle-events.ts";
 import * as pendingJobs from "./pending-jobs-signal.ts";
-import { requiredOutputState } from "./required-output-verification.ts";
+import {
+  requiredOutputRepositoryRoot,
+  requiredOutputState,
+  verificationOf,
+} from "./required-output-verification.ts";
 import { finalizeRequiredOutputs, validateRequiredOutputs } from "./required-outputs.ts";
 import * as sessionAutosave from "./session-autosave.ts";
 import { feedSlowProgress } from "./slow-notice.ts";
@@ -197,6 +201,25 @@ export function startBatch(
       `async-jobs: refusing to start batch of ${input.members.length} members — would exceed cap (in-flight=${jobs.size}, required=${required}, cap=${MAX_JOBS}). Check 'dispatch_status' or restart Pi.`,
     );
   }
+  const hasChangedFileDeclaration = input.members.some((member) =>
+    member.requiredOutputs?.some((item) => verificationOf(item) === "changed-files"),
+  );
+  if (hasChangedFileDeclaration) {
+    const repositoryMembers = new Map<string, number>();
+    for (const member of input.members) {
+      const root = requiredOutputRepositoryRoot(member.cwd);
+      repositoryMembers.set(root, (repositoryMembers.get(root) ?? 0) + 1);
+    }
+    for (const member of input.members) {
+      const derived = member.requiredOutputs?.some(
+        (item) => verificationOf(item) === "changed-files",
+      );
+      if (derived && (repositoryMembers.get(requiredOutputRepositoryRoot(member.cwd)) ?? 0) > 1)
+        throw new Error(
+          "changed-files required outputs cannot be verified for parallel members sharing a repository; use separate worktrees",
+        );
+    }
+  }
   const outputStates = input.members.map((member) => requiredOutputState(member));
   const batchId = newJobId();
   const startedAt = Date.now();
@@ -355,6 +378,7 @@ export function startBatch(
             base: outputState.requiredOutputBase,
             baseline: outputState.requiredOutputBaseline,
             reask: m.reask,
+            signal: memberAbort.signal,
           }),
         )
         .then(
@@ -367,6 +391,7 @@ export function startBatch(
           },
           (err: Error) => {
             if (memberState.killedBySetupFailure) return;
+            memberAbort.abort();
             // #916 — settle outcome for the live view (member rejected).
             releaseBatchMember(jobId, memberSlow.stop, "failed", memberState);
             sessionAutosave.recordOutcome(false);

@@ -73,13 +73,14 @@ import {
   directDispatchSpec,
   dispatchUsageRow,
   dispatchUsageRows,
+  requiredOutputErrorRow,
   requiredOutputFailure,
   requiredOutputFoldBlocked,
   requiredOutputVerdictFields,
 } from "./lean/step-budget.ts";
 import { requiredOutputContract } from "./required-output-contract.ts";
 import type { RequiredOutputItem } from "./required-output-types.ts";
-import { finalizeRequiredOutputs, requiredOutputReask } from "./required-outputs.ts";
+import { finalizeRequiredOutputs, requiredOutputReaskForDispatch } from "./required-outputs.ts";
 import { trace, traceWarn } from "./trace.ts";
 
 /** Why the step fell through when no attempt left a non-test change. */
@@ -281,16 +282,12 @@ export async function runAttempts(
               cwd: dir,
               base: spec.requiredOutputBase,
               baseline: spec.requiredOutputBaseline,
-              reask: requiredOutputReask(spec, {
-                writeFence: dispatchOpts.writeFence,
-                childBoundMs: dispatchOpts.childBoundMs,
-                ...(deps.workCycleTrust === undefined
-                  ? {}
-                  : { workCycleTrust: deps.workCycleTrust }),
-              }),
+              signal,
+              reask: requiredOutputReaskForDispatch(spec, dispatchOpts, deps.workCycleTrust),
             }),
           )
           .catch((err: unknown) => {
+            if (requiredOutputs !== undefined) rows.push(requiredOutputErrorRow(requiredOutputs));
             trace(
               `lean/direct attempts: attempt ${String(n)} dispatch rejected: ${errorMessage(err)}`,
             );

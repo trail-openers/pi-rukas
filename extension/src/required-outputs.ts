@@ -26,7 +26,7 @@ import {
 import type { DispatchResult, DispatchSpec } from "./types.ts";
 
 export { requiredOutputParams } from "./required-output-schema.ts";
-export { requiredOutputReask } from "./required-output-reask.ts";
+export { requiredOutputReask, requiredOutputReaskForDispatch } from "./required-output-reask.ts";
 export type { RequiredOutputReaskOptions } from "./required-output-reask.ts";
 export {
   captureRequiredOutputBase,
@@ -216,6 +216,7 @@ export async function finalizeRequiredOutputs(
     base?: string | null;
     baseline?: RequiredOutputBaseline | null;
     reask?: import("./types.ts").RequiredOutputReask;
+    signal?: AbortSignal;
   } = {},
 ): Promise<DispatchResult> {
   const items = validateRequiredOutputs(declaration);
@@ -251,15 +252,27 @@ export async function finalizeRequiredOutputs(
   let check = checkRequiredOutputs(result, items);
   let reask = previous?.reask;
   let reaskFailure = previous?.reaskFailure;
+  if (
+    opts.signal?.aborted &&
+    opts.reask !== undefined &&
+    (check.status === "missing" || (check.status === "truncated" && check.missing.length > 0))
+  ) {
+    result.ok = false;
+    result.killCause = "abort";
+    result.stopReason = "aborted";
+    check = checkRequiredOutputs(result, items);
+  }
   const canReask =
     !alreadyReasked &&
     opts.reask !== undefined &&
+    !opts.signal?.aborted &&
     reaskEligible(result) &&
     (check.status === "missing" || (check.status === "truncated" && check.missing.length > 0));
   if (canReask && opts.reask !== undefined) {
     let outcome: RequiredOutputReaskResult;
     try {
-      outcome = await opts.reask(result, items);
+      outcome = await opts.reask(result, items, opts.signal);
+      if (opts.signal?.aborted) outcome = { ok: false, reason: "aborted", ran: true };
     } catch (err) {
       outcome = { ok: false, reason: (err as Error).message };
     }
@@ -287,6 +300,12 @@ export async function finalizeRequiredOutputs(
       check = checkRequiredOutputs(result, items);
     } else if (!outcome.ok) {
       result.ok = false;
+      if (ran) {
+        result.exitCode = outcome.exitCode ?? outcome.exit?.exitCode ?? null;
+        if (outcome.killCause !== undefined) result.killCause = outcome.killCause;
+        if (outcome.stopReason !== undefined) result.stopReason = outcome.stopReason;
+        else if (!["spawn-failed"].includes(outcome.reason ?? "")) result.stopReason = "length";
+      }
       check = checkRequiredOutputs(result, items);
     }
   }

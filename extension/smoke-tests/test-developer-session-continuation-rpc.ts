@@ -26,6 +26,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import {
   type ContinuationOutcome,
+  continuationChildArgs,
   spawnDeveloperContinuationChild,
 } from "../src/developer-session-continuation.ts";
 import { FIXER_ROLE } from "../src/lean/step-budget.ts";
@@ -281,6 +282,26 @@ try {
       tookSmall < 3_000,
       `(5) and the sub-bound child ended on its agent_end too — ${String(tookSmall)}ms`,
     );
+  }
+
+  // ── (6) CANCELLATION REACHES THE CONTINUATION, AND ISOLATION SURVIVES ───
+  {
+    const controller = new AbortController();
+    const pending = ask({ hang: true }, { signal: controller.signal, boundMs: 5_000 });
+    setTimeout(() => controller.abort(), 100);
+    const out = await pending;
+    assert(
+      out.ok === false && out.reason === "aborted",
+      `(6) aborting the dispatch ends the active continuation (${JSON.stringify(out)})`,
+    );
+    assert(stage.readPrompt() !== "", "(6) the cancellation test actually spawned the continuation");
+    const argv = continuationChildArgs({
+      transcriptPath: SESSION,
+      role: FIXER_ROLE,
+      promptFile: "/tmp/prompt.md",
+      extraArgs: ["--no-skills"],
+    });
+    assert(argv.includes("--no-skills"), "(6) the continuation preserves --no-skills isolation");
   }
 } finally {
   stage.dispose();

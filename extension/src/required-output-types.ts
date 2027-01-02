@@ -8,13 +8,13 @@ export interface RequiredOutputDeclarationObject {
   name: string;
   verify?: RequiredOutputVerification;
   /** Expected repository-relative paths for a harness-derived changed-files item. */
-  paths?: string[];
+  paths?: readonly string[];
   /** Repository-relative file read by the harness for a line-count item. */
   path?: string;
   /** Maximum lines accepted by the harness. */
   maxLines?: number;
   /** Harness-side expectation: exact paths or an exact line count. */
-  expected?: string[] | number;
+  expected?: readonly string[] | number;
 }
 
 export type RequiredOutputDeclaration = string | RequiredOutputDeclarationObject;
@@ -24,6 +24,10 @@ export type RequiredOutputItem = RequiredOutputDeclaration;
 export interface RequiredOutputBaseline {
   head: string | null;
   files: Record<string, string>;
+  /** Repository root and actual git dir captured before the child ran. */
+  root?: string;
+  gitDir?: string;
+  gitDirIdentity?: string;
 }
 
 export interface RequiredOutputCheckRow {
@@ -78,6 +82,9 @@ export interface RequiredOutputReaskResult {
   stopReason?: string;
   transcriptPath?: string;
   exitCode?: number | null;
+  /** Diagnostic evidence from a continuation which ran but did not answer. */
+  stderrTail?: string;
+  exit?: import("./rpc-oneshot-child.ts").OneShotChildExit;
   killCause?: DispatchResult["killCause"];
   errorStop?: DispatchResult["errorStop"];
 }
@@ -85,4 +92,5 @@ export interface RequiredOutputReaskResult {
 export type RequiredOutputReask = (
   result: DispatchResult,
   declaration: readonly RequiredOutputItem[],
+  signal?: AbortSignal,
 ) => Promise<RequiredOutputReaskResult>;

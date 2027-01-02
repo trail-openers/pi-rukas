@@ -213,6 +213,7 @@ export function dispatchCore(
     label,
     role: stripped.role,
     ...outputFields,
+    cwd: prepared.cwd ?? process.cwd(),
     ownerKind: "driver",
     // #838 — deck implies skipDeck=false: a deck-tagged driver job is
     // registered exactly like a PM job (the deck row is display/steer-only).

@@ -35,7 +35,7 @@ import { NO_HOOKS } from "./lean/submodule-reads.ts";
 import { fenceText } from "./lean/text-fence.ts";
 import { requiredOutputContract } from "./required-output-contract.ts";
 import type { RequiredOutputItem } from "./required-output-types.ts";
-import { finalizeRequiredOutputs, requiredOutputReask } from "./required-outputs.ts";
+import { finalizeRequiredOutputs, requiredOutputReaskForDispatch } from "./required-outputs.ts";
 import { traceWarn } from "./trace.ts";
 
 /** The review or red `ci`, and the earlier direct delivery, that make this a repair visit. */
@@ -289,11 +289,8 @@ export async function runDirectRepair(
         cwd: wt,
         base: spec.requiredOutputBase,
         baseline: spec.requiredOutputBaseline,
-        reask: requiredOutputReask(spec, {
-          writeFence: dispatchOpts.writeFence,
-          childBoundMs: dispatchOpts.childBoundMs,
-          ...(deps.workCycleTrust === undefined ? {} : { workCycleTrust: deps.workCycleTrust }),
-        }),
+        signal,
+        reask: requiredOutputReaskForDispatch(spec, dispatchOpts, deps.workCycleTrust),
       },
     );
     budget.fired(result);

@@ -318,6 +318,29 @@ export function dispatchUsageRow(result: DispatchResult): DispatchUsageRow {
   };
 }
 
+/** A dispatch which threw before producing a report still owes its declaration a row. */
+export function requiredOutputErrorRow(
+  declaration: readonly RequiredOutputItem[],
+): DispatchUsageRow {
+  const missing = declaration.map((item) => (typeof item === "string" ? item : item.name));
+  return dispatchUsageRow({
+    role: "developer",
+    ok: false,
+    text: "",
+    toolUses: [],
+    ms: 0,
+    exitCode: 1,
+    requiredOutputCheck: {
+      status: "truncated",
+      present: [],
+      missing,
+      empty: [],
+      failed: [],
+      checks: [],
+    },
+  });
+}
+
 /** Build a direct child's spec without changing callers that have no declaration. */
 export function directDispatchSpec(
   role: string,
