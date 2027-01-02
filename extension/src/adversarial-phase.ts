@@ -253,7 +253,7 @@ export function makeRunPhase(opts: RunPhaseOpts): RunPhase {
             },
           },
         );
-      return reviewer ? withHostReviewerSlot(dispatch, kill.signal) : dispatch();
+      return reviewer ? await withHostReviewerSlot(dispatch, kill.signal) : await dispatch();
     } finally {
       signal.removeEventListener("abort", onLoopAbort);
       budgetSignal?.removeEventListener("abort", onBudgetAbort);
