@@ -118,6 +118,39 @@ function assistant(text: string, input: number): PiJsonEvent {
   );
 }
 
+// A grammar-valid finding in the middle survives a crowd of prose-stated lines.
+{
+  const prose = (i: number) => `HIGH: prose ${String(i)} ${"x".repeat(120)}`;
+  const valid = "FINDING: HIGH | proof-checks/b.sh | sh proof-checks/b.sh | valid middle finding";
+  const text = [
+    ...Array.from({ length: 120 }, (_, i) => prose(i)),
+    valid,
+    ...Array.from({ length: 150 }, (_, i) => prose(120 + i)),
+  ].join("\n");
+  const kept = await keepBoundEndFindings(
+    {
+      exec: async () => {
+        throw new Error("offline git stub");
+      },
+    } as never,
+    {
+      scratch: process.cwd(),
+      head: "a".repeat(40),
+      base: "b".repeat(40),
+      result: result({
+        role: "developer",
+        ok: false,
+        text,
+        boundedPartial: { bound: "inactivity", turns: 10, tokens: 1000 },
+      }),
+    },
+  );
+  assert(
+    kept.stated.length === 1 && kept.rows.some((row) => row.includes("valid middle finding")),
+    `the middle grammar finding is retained (${JSON.stringify(kept.rows)})`,
+  );
+}
+
 // Reviewer prose in a bound record is redacted before it is quoted.
 {
   const bounded = result({

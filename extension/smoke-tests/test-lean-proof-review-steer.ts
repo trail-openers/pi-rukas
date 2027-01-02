@@ -311,6 +311,14 @@ function handbackFor(r: Awaited<ReturnType<typeof drivenReview>>["r"]) {
       needed.includes("findings=0"),
     `a zero-findings budget stop is named with its zero count (${needed.slice(0, 300)})`,
   );
+  const explicit = await drivenReview(
+    [assistant("Findings:\nnone", 500), toolResult(300), toolResult(300)],
+    1_000,
+  );
+  assert(
+    explicit.r.outcome?.findings === 0 && (explicit.r.outcome?.reason ?? "").includes("findings=0"),
+    `an explicit no-findings section stays zero at the budget stop (${explicit.r.outcome?.findings})`,
+  );
 }
 
 // Unrelated prose is not evidence and must not be retained across the session. Finding-bearing

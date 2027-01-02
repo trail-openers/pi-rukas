@@ -224,13 +224,13 @@ function* replyLines(text: string): Generator<string> {
 
 /** Keep finding evidence and its headings/denials, not unrelated reviewer prose. The whole reply
  * is scanned so a finding between the old head and tail windows is not lost. Retention is bounded
- * independently of the input: an early half and a rolling tail preserve both ends without retaining
- * unrelated prose or an unbounded array of reviewer lines. An over-long reply keeps the finding
- * lines themselves; headings and denials are retained only when the whole reply fits, since their
- * association cannot be bounded. */
+ * independently of the input: an early half and a finding-shaped-first rolling tail preserve both
+ * ends without retaining unrelated prose or an unbounded array of reviewer lines. An over-long
+ * reply keeps the finding lines themselves; headings and denials are retained only when the whole
+ * reply fits, since their association cannot be bounded. */
 function collectSalvage(text: string): { lines: string[]; last: string; evidence: boolean } {
   const head: string[] = [];
-  const tail: string[] = [];
+  const tail: { line: string; shaped: boolean }[] = [];
   const headMax = Math.floor(PROOF_SALVAGE_MAX / 2);
   let headBytes = 0;
   let tailBytes = 0;
@@ -239,16 +239,23 @@ function collectSalvage(text: string): { lines: string[]; last: string; evidence
   let evidence = false;
   const keepContext = text.length <= PROOF_SALVAGE_MAX;
 
-  const retainTail = (line: string): void => {
+  const retainTail = (line: string, shaped: boolean): void => {
     const capacity = Math.max(0, PROOF_SALVAGE_MAX - headBytes - (head.length > 0 ? 1 : 0));
     if (line.length > capacity) return;
-    const extra = line.length + (tail.length > 0 ? 1 : 0);
-    while (tail.length > 0 && tailBytes + extra > capacity) {
-      const removed = tail.shift() as string;
-      tailBytes -= removed.length + (tail.length > 0 ? 1 : 0);
+    while (tail.length > 0 && tailBytes + line.length + (tail.length > 0 ? 1 : 0) > capacity) {
+      // Finding-shaped lines are the durable evidence; prose stated around them is disposable.
+      // Keep those lines when space is tight instead of letting later prose evict them.
+      let removeAt = tail.findIndex((entry) => !entry.shaped);
+      if (removeAt < 0) {
+        if (!shaped) return;
+        removeAt = 0;
+      }
+      const removed = tail.splice(removeAt, 1)[0] as { line: string };
+      tailBytes -= removed.line.length + (tail.length > 0 ? 1 : 0);
     }
+    const extra = line.length + (tail.length > 0 ? 1 : 0);
     if (tailBytes + extra > capacity) return;
-    tail.push(line);
+    tail.push({ line, shaped });
     tailBytes += extra;
   };
 
@@ -257,7 +264,8 @@ function collectSalvage(text: string): { lines: string[]; last: string; evidence
     if (trimmed !== "") last = trimmed;
     const shaped = proofLineShaped(trimmed);
     const stated = statesFinding(trimmed);
-    const context = isHeading(trimmed) || deniedLine(trimmed);
+    // A section's bare `none` is context too; without it the heading reads as one finding.
+    const context = isHeading(trimmed) || deniedLine(trimmed) || NONE.test(trimmed);
     if ((!keepContext && context) || (!shaped && !stated && !context)) continue;
     evidence ||= shaped || stated;
     if (!headClosed) {
@@ -269,9 +277,9 @@ function collectSalvage(text: string): { lines: string[]; last: string; evidence
       }
       headClosed = true;
     }
-    retainTail(line);
+    retainTail(line, shaped);
   }
-  return { lines: [...head, ...tail], last, evidence };
+  return { lines: [...head, ...tail.map((entry) => entry.line)], last, evidence };
 }
 
 /** The finding-bearing lines of a reply, without retaining the rest of the reviewer's prose. */
