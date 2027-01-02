@@ -287,10 +287,7 @@ export async function startLeanRun(
       // run landed before the kill reached it.
       work: async (signal) => {
         try {
-          const { summary, result } = await engine(repoRoot, issue, {
-            ...opts,
-            signal,
-          });
+          const { summary, result } = await engine(repoRoot, issue, { ...opts, signal });
           return report(
             true,
             `lean run #${issue}: ${result.state} — ${summary}`,
