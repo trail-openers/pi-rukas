@@ -20,11 +20,14 @@
  *  - (CLEAN) a clean certificate buys no repair, so its reason says nothing about one;
  *  - (ROOM) enough time left: the repair is asked for and the run goes back to `direct`, as before;
  *  - (NO WALL) a gate that recorded no leg: routing as before, however short the deadline;
+ *  - (ZERO WALL) a fix round after a gate whose legs add to no time follows the same no-room rule as
+ *    one with no leg;
  *  - (HANDBACK) the no repair line reaches the handback comment, through a save and a load.
  */
 
 import {
   REPAIR_CHILD_FLOOR_MS,
+  fixRoundOutOfTime,
   gateWallMs,
   repairChildMs,
   repairChildRows,
@@ -344,6 +347,32 @@ async function reviewWith(legSeconds: Record<string, number> | undefined, o: Row
     reviewOutOfTime(at("fell-through", true)) === undefined &&
       reviewOutOfTime(at("delivered", false))?.startsWith("no repair") === true,
     "(ADOPTED) the room asks a direct run's gate, never an adopted run's",
+  );
+}
+
+// (NO WALL) a fix round after a gate that recorded no leg: refused, and said, only when the deadline leaves
+// nothing above the reserve kept for publish and the review (#3502).
+{
+  const at = (left: number) => ({ run: { deadlineMs: 1 + left }, now: () => 1 }) as never;
+  assert(
+    fixRoundOutOfTime(at(10 * MIN), {}, MIN)?.startsWith(
+      "no fix round: the cycle deadline leaves 10 min, none of it above",
+    ) === true &&
+      fixRoundOutOfTime(at(STOP_MS + MIN), {}, MIN) === undefined &&
+      fixRoundOutOfTime({ run: {}, now: () => 1 } as never, {}, MIN) === undefined,
+    "(NO WALL) a fix round with no gate figure is refused only when no time is left, and says so",
+  );
+}
+
+// (ZERO WALL) a gate whose legs add to no time gives no wall either: the reserve decides, not a wall of 0
+// that any share would hold.
+{
+  const at = (left: number) => ({ run: { deadlineMs: 1 + left }, now: () => 1 }) as never;
+  assert(
+    fixRoundOutOfTime(at(10 * MIN), { fast: 0 }, MIN)?.startsWith(
+      "no fix round: the cycle deadline leaves 10 min, none of it above",
+    ) === true && fixRoundOutOfTime(at(STOP_MS + MIN), { fast: 0 }, MIN) === undefined,
+    "(ZERO WALL) a fix round after a gate of no time is refused only when no time is left, and says so",
   );
 }
 

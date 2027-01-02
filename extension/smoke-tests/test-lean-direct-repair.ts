@@ -211,15 +211,26 @@ process.env[SWITCH] = "1";
 }
 
 // A repair that breaks the project's fast tier gets one fix round before it is published. With no time for
-// it (a five-minute tier, and 4.5 minutes left for the fix round's gate) the red stands.
-for (const fix of ["fixes it", "leaves it red", "dies", "has no time"] as const) {
+// it (a five-minute tier, and 4.5 minutes left for the fix round's gate) the red stands. A red gate that
+// used up the time (its full tier took 15 minutes of the 14 above the stop line, so the gate was cut)
+// stands too, and the reason names the exhausted share (#3502).
+for (const fix of [
+  "fixes it",
+  "leaves it red",
+  "dies",
+  "has no time",
+  "used up the time",
+] as const) {
   const { repoRoot, wt, delivered, ctx, deps } = repairRepo();
   try {
     const visit = directRepairVisit(ctx.steps, ctx.stepKey);
     assert(visit !== undefined);
     const loadConfig = deps.verifyDeps?.loadConfig;
     assert(loadConfig !== undefined && deps.verifyDeps !== undefined);
-    const late = fix === "has no time";
+    const late = fix === "has no time" || fix === "used up the time";
+    const used = fix === "used up the time";
+    const spent = used ? 15 : 5;
+    const slow = used ? "echo FULL" : "SLIP";
     let clock = 1;
     if (late) ctx.now = () => clock;
     if (late)
@@ -228,12 +239,13 @@ for (const fix of ["fixes it", "leaves it red", "dies", "has no time"] as const)
     deps.verifyDeps = {
       ...deps.verifyDeps,
       exec: async (cmd, o) => {
-        if (late && clock === 1 && commandOf(cmd, o).includes("SLIP")) clock += 5 * 60_000;
+        if (late && clock === 1 && commandOf(cmd, o).includes(slow)) clock += spent * 60_000;
         return exec(cmd, o);
       },
       loadConfig: async (root) => {
         const config = await loadConfig(root);
-        return { ...config, verify: { ...config.verify, fast: "! grep -q SLIP src.ts" } };
+        const full = used ? { full: "echo FULL" } : {};
+        return { ...config, verify: { ...config.verify, fast: "! grep -q SLIP src.ts", ...full } };
       },
     };
     const prompts: string[] = [];
@@ -251,7 +263,10 @@ for (const fix of ["fixes it", "leaves it red", "dies", "has no time"] as const)
     assert.match(prompts[1] ?? "The project tier that is red", /The project tier that is red/);
     assert.equal(
       late,
-      /; no fix round: .* gate's 5 min$/.test(outcome.reason ?? ""),
+      (used
+        ? /; no fix round: .*its gate would get 0 min/
+        : /; no fix round: .* gate's 5 min$/
+      ).test(outcome.reason ?? ""),
       outcome.reason,
     );
     assert.equal(outcome.kind, "delivered");
