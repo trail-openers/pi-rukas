@@ -33,6 +33,7 @@ import { neverStarted, wasKilled } from "./specify-proof.ts";
 import { NO_HOOKS } from "./specify-reset.ts";
 import { undeliveredDeps } from "./verify-roster-base.ts";
 import { withShellTier } from "./verify-roster-command.ts";
+import { rosterBoundedExec, rosterRoomMs, rosterRoomRefusal } from "./verify-roster-room.ts";
 import type { VerifyExec } from "./verify-types.ts";
 
 /** A base probe's answer: a colour, or the reason it has none. */
@@ -169,15 +170,35 @@ export async function probeTierAtBase(opts: {
   timeoutMs: number;
   /** Time left to the run deadline, read immediately before the project setup hook. */
   remainingMs?: () => number;
+  baseLegsSkipped?: () => boolean;
+  baseSkipReason?: string;
   exec: VerifyExec;
 }): Promise<BaseProbe & { stream?: string; exitCode?: number }> {
-  const { repoRoot, baseSha, cmd, timeoutMs, exec, remainingMs } = opts;
+  const { repoRoot, baseSha, cmd, timeoutMs, exec: rawExec, remainingMs } = opts;
+  const { baseLegsSkipped, baseSkipReason } = opts;
   const abs = baselineProbeWorktreePath(repoRoot, opts.issue);
+  const hook = path.join(repoRoot, WORKTREE_SETUP_HOOK);
+  const viaHook = leanBaselineBaseSetupEnabled() && existsSync(hook);
+  const roomOpts = { remainingMs, baseLegsSkipped, baseSkipReason };
+  // The legacy no-hook path does not read the hook deadline. Direct-gate callers supply the room
+  // policy too, and opt into the same dynamic bound there.
+  const exec =
+    viaHook || baseLegsSkipped !== undefined ? rosterBoundedExec(rawExec, roomOpts) : rawExec;
+  const cleanupExec =
+    viaHook || baseLegsSkipped !== undefined ? rosterBoundedExec(rawExec, roomOpts, true) : rawExec;
+  const roomRefusal = (action: string): string | undefined => {
+    if (viaHook || baseLegsSkipped !== undefined)
+      return rosterRoomRefusal(roomOpts, timeoutMs, action);
+    return undefined;
+  };
+  const refused = (reason: string): BaseProbe => ({ status: "unusable", reason });
+  const early = roomRefusal(viaHook ? `run ${WORKTREE_SETUP_HOOK}` : "check out the base commit");
+  if (early !== undefined) return refused(early);
   // The probe's OWN git calls are the driver's, so they keep `verifyHostEnv`'s knob; the
   // project command below runs scrubbed.
   const hostEnv = verifyHostEnv();
   const remove = () =>
-    exec("git", {
+    cleanupExec("git", {
       argv: [...NO_HOOKS, "worktree", "remove", "--force", abs],
       cwd: repoRoot,
       timeout: 60_000,
@@ -187,6 +208,8 @@ export async function probeTierAtBase(opts: {
   // A registration a killed run left behind makes the next `worktree add` at this path refuse.
   await remove();
   try {
+    const checkout = roomRefusal("check out the base commit");
+    if (checkout !== undefined) return refused(checkout);
     await exec("git", {
       argv: [...NO_HOOKS, "worktree", "add", "--detach", abs, baseSha],
       cwd: repoRoot,
@@ -195,6 +218,8 @@ export async function probeTierAtBase(opts: {
       env: hostEnv,
     });
   } catch (err) {
+    const checkout = roomRefusal("check out the base commit");
+    if (checkout !== undefined) return refused(checkout);
     return {
       status: "unusable",
       reason: `the base commit ${baseSha} could not be checked out for the baseline probe: ${(err as Error)?.message ?? String(err)}`,
@@ -203,18 +228,10 @@ export async function probeTierAtBase(opts: {
   try {
     let dependencyProblem: string | undefined;
     let symlinkProblem: string | undefined;
-    const hook = path.join(repoRoot, WORKTREE_SETUP_HOOK);
-    const viaHook = leanBaselineBaseSetupEnabled() && existsSync(hook);
     if (viaHook) {
-      const hookTimeoutMs = Math.floor(
-        Math.min(timeoutMs, remainingMs?.() ?? timeoutMs, WORKTREE_SETUP_TIMEOUT_MS),
-      );
-      if (hookTimeoutMs < 1)
-        return {
-          status: "unusable",
-          reason: `the baseline probe has no time left to run ${WORKTREE_SETUP_HOOK}`,
-          infrastructure: true,
-        };
+      const hookTimeoutMs = rosterRoomMs(roomOpts, Math.min(timeoutMs, WORKTREE_SETUP_TIMEOUT_MS));
+      const hookRoom = roomRefusal(`run ${WORKTREE_SETUP_HOOK}`);
+      if (hookRoom !== undefined) return refused(hookRoom);
       const provisioned = await runHookProvisioning(
         exec,
         repoRoot,
@@ -251,10 +268,14 @@ export async function probeTierAtBase(opts: {
       symlinkProblem = provisioned.problem;
     }
 
+    const afterProvisioning = roomRefusal("inspect the provisioned base checkout");
+    if (afterProvisioning !== undefined) return refused(afterProvisioning);
     // Ask the BASE COMMIT what dependencies this checkout actually received. The hook runner's
     // source-side problem is not a verdict on a hook that installs from scratch; on the symlink
     // path, however, its own problem is retained and makes the result unknown rather than red.
     const undelivered = await undeliveredDeps(exec, repoRoot, baseSha, abs).catch(() => undefined);
+    const afterDependencies = roomRefusal("inspect the base dependencies");
+    if (afterDependencies !== undefined) return refused(afterDependencies);
     if (undelivered === undefined)
       dependencyProblem =
         symlinkProblem === undefined
@@ -284,12 +305,13 @@ export async function probeTierAtBase(opts: {
         };
       }
     }
+    const tierRoom = roomRefusal("run the baseline tier at base");
+    if (tierRoom !== undefined) return refused(tierRoom);
     trace(`lean/verify: baseline probe — running \`${cmd}\` at base ${baseSha.slice(0, 12)}`);
-    // Provisioning consumes the same run budget as the tier. The symlink-only path keeps its
-    // original bound and does not read the deadline at all.
-    const tierTimeoutMs = viaHook
-      ? Math.max(0, Math.min(timeoutMs, Math.floor(remainingMs?.() ?? timeoutMs)))
-      : timeoutMs;
+    // Provisioning consumes the same run budget as the tier. The legacy symlink-only path keeps
+    // its original bound and does not read the deadline at all.
+    const tierTimeoutMs =
+      viaHook || baseLegsSkipped !== undefined ? rosterRoomMs(roomOpts, timeoutMs) : timeoutMs;
     const ran = await withShellTier(cmd, abs, (command) =>
       tierCode(exec, command, abs, tierTimeoutMs),
     );

@@ -1,13 +1,7 @@
-import { existsSync } from "node:fs";
 import path from "node:path";
 import { idleCallerSuite } from "../lean-caller-verify.ts";
 import { resetGateTree } from "../lean-direct-tree.ts";
-import { runHookProvisioning } from "../lean-project-provision.ts";
-import { verifyHostEnv } from "../work-driver-verify-cmd.ts";
-import { WORKTREE_SETUP_HOOK, linkShareableDeps } from "../worktree-provision.ts";
 import { testLocationOf } from "./config-test-location.ts";
-import { leanRosterBaseSetupEnabled } from "./roster-base-setup-switch.ts";
-import { NO_HOOKS } from "./specify-reset.ts";
 import type { ProjectRosterRecord } from "./state-outcome-maps.ts";
 import {
   PREEXISTING_NAMES_CAP,
@@ -16,17 +10,12 @@ import {
   ROSTER_NAMES_CAP,
   projectRosterProblem,
 } from "./state-outcome-maps.ts";
-import { probeWorktreePath } from "./verify-baseline.ts";
-import { listProjectTestFilesAtBase, undeliveredDeps } from "./verify-roster-base.ts";
-import {
-  type SuiteRun,
-  renderRosterCommand,
-  retargetRosterCommand,
-  runProjectSuite,
-} from "./verify-roster-command.ts";
+import { clip, runProjectSuiteAtBase } from "./verify-roster-base-run.ts";
+import { listProjectTestFilesAtBase } from "./verify-roster-base.ts";
+import { type SuiteRun, renderRosterCommand, runProjectSuite } from "./verify-roster-command.ts";
 import { editedTestFiles, runEditedBaseVersions } from "./verify-roster-edited.ts";
 import { baseFilesFor } from "./verify-roster-ids.ts";
-import { rosterRoom } from "./verify-roster-room.ts";
+import { rosterBoundedExec, rosterRoom, rosterRoomRefusal } from "./verify-roster-room.ts";
 import { type RosterLegSink, secondsOf } from "./verify-roster-timing.ts";
 import { fullTierSatisfiedBy } from "./verify-suite-command.ts";
 import type { VerifyExec, VerifyRosterConfig } from "./verify-types.ts";
@@ -55,107 +44,6 @@ export type ProjectRosterOutcome =
 /** Why a roster could not be built — prose for the hand-back, never a verdict. */
 function none(reason: string): ProjectRosterOutcome {
   return { status: "none", reason };
-}
-
-/**
- * The project suite at the base commit, in a throwaway checkout.
- *
- * The tree is at `probeWorktreePath`, under the repo's `.worktrees/`. A project with a
- * `.pi/worktree-setup` gets it run there, as its own worktree did: a base missing what the hook
- * generates fails the tests that need it, and a head failure on them would then be excused. Without
- * one, dependencies are symlinked (`linkShareableDeps`). The report is read BEFORE the `finally`
- * removes the tree: a roster re-read after teardown is a roster read from nothing.
- */
-async function runProjectSuiteAtBase(opts: {
-  exec: VerifyExec;
-  repoRoot: string;
-  baseSha: string;
-  issue: number;
-  timeoutMs: number;
-  command: { bin: string; args: string[]; report: string };
-  headTree: string;
-  /** The test files to run (`verify-roster-ids.ts`); absent is the whole suite. */
-  files?: readonly string[];
-}): Promise<SuiteRun> {
-  const { exec, repoRoot, baseSha, timeoutMs } = opts;
-  const abs = probeWorktreePath(repoRoot, opts.issue, "roster");
-  const run = retargetRosterCommand(opts.command, opts.headTree, abs, opts.files);
-  const hostEnv = verifyHostEnv();
-  const remove = () =>
-    exec("git", {
-      argv: [...NO_HOOKS, "worktree", "remove", "--force", abs],
-      cwd: repoRoot,
-      timeout: 60_000,
-      maxBuffer: 256 * 1024,
-      env: hostEnv,
-    }).catch(() => undefined);
-  // A registration a killed run left behind makes the next `worktree add` at this path refuse.
-  await remove();
-  try {
-    try {
-      await exec("git", {
-        argv: [...NO_HOOKS, "worktree", "add", "--detach", abs, baseSha],
-        cwd: repoRoot,
-        timeout: 120_000,
-        maxBuffer: 1024 * 1024,
-        env: hostEnv,
-      });
-    } catch (err) {
-      return {
-        ran: false,
-        reason: `the base commit ${baseSha.slice(0, 12)} could not be checked out: ${(err as Error)?.message ?? String(err)}`,
-      };
-    }
-    // A configured template with no `{report}` reports to a path this gate cannot predict; reading
-    // the head tree's report as the base's is the one reading that would grade a green on bytes
-    // from the wrong tree, so the base run is not run at all.
-    if (run.bin === "")
-      return {
-        ran: false,
-        reason:
-          "the roster command writes no report the base run can be asked for, so the base run's per-test verdicts cannot be read",
-      };
-    // A base run is only evidence about the project's suite if the suite could actually run, so the
-    // dependencies are verified HERE — before the command is asked, and after provisioning has had its
-    // turn. `linkShareableDeps` never throws and reports no problem for the shape that matters: it
-    // checks a candidate at its SOURCE, so a checkout whose dependency tree never landed is recorded as
-    // a success. A base that cannot import its own suite fails every test, and a head failure naming the
-    // same tests is then excused as "already failing at base" — a green graded on a run nobody watched.
-    // So the checkout is asked directly, in its own cwd, before it is believed: every dependency the
-    // repo carries at its root or in a package dir must be a directory here. A project with nothing to
-    // link has no expected locations, no problem, and is not this refusal.
-    const hook = path.join(repoRoot, WORKTREE_SETUP_HOOK);
-    const viaHook = leanRosterBaseSetupEnabled() && existsSync(hook);
-    const provisioned = await (viaHook
-      ? runHookProvisioning(exec, repoRoot, abs, hook)
-      : linkShareableDeps(exec, repoRoot, abs)
-    ).catch(
-      (err: unknown) =>
-        ({
-          problem: `the provisioner itself failed: ${(err as Error)?.message ?? String(err)}`,
-        }) as const,
-    );
-    // On the hook path only the hook's own failure refuses: its other problems are judged against
-    // repoRoot (a hook that installs from scratch has no source there), which the run's own worktree
-    // only traces, and `undeliveredDeps` below asks what this checkout actually received.
-    const problem = viaHook && !("hookFailed" in provisioned) ? undefined : provisioned.problem;
-    const undelivered = await undeliveredDeps(exec, repoRoot, baseSha, abs);
-    if (undelivered === undefined)
-      return {
-        ran: false,
-        reason: `the base commit's dependency listing could not be read at ${baseSha.slice(0, 12)}, so no base run may excuse a head failure`,
-      };
-    if (problem !== undefined || undelivered.length > 0)
-      return {
-        ran: false,
-        reason: `the base checkout ${abs} never received the project's dependencies (${
-          problem ?? `never arrived: ${clip(undelivered)}`
-        }), so its suite could not have run and no head failure may be excused against it`,
-      };
-    return await runProjectSuite(exec, { cwd: abs, ...run, timeoutMs, reportCwd: abs });
-  } finally {
-    await remove();
-  }
 }
 
 export async function buildProjectRoster(opts: {
@@ -261,6 +149,9 @@ export async function buildProjectRoster(opts: {
       timeoutMs: ms,
       command: rendered,
       headTree: wt,
+      remainingMs: opts.remainingMs,
+      baseLegsSkipped: opts.baseLegsSkipped,
+      baseSkipReason: opts.baseSkipReason,
       ...files,
     });
   let base: SuiteRun = !runBase ? { ran: true, passed: [], failed: [] } : await runAtBase(ask);
@@ -393,7 +284,13 @@ export async function buildProjectRoster(opts: {
 
   const idle = idleCallerSuite(config, head.passed);
   if (idle !== undefined) return none(idle);
-  const edited = await editedTestFiles(exec, wt, baseSha, preexisting);
+  const beforeEdited = rosterRoomRefusal(opts, timeoutMs, "inspect edited test files");
+  if (beforeEdited !== undefined)
+    return capReason === undefined ? none(beforeEdited) : redWith(capReason, absent);
+  const edited = await editedTestFiles(rosterBoundedExec(exec, opts), wt, baseSha, preexisting);
+  const afterEdited = rosterRoomRefusal(opts, timeoutMs, "inspect edited test files");
+  if (afterEdited !== undefined)
+    return capReason === undefined ? none(afterEdited) : redWith(capReason, absent);
   if (edited === undefined)
     return none("could not tell which pre-existing test files this run edited");
   if (config.test === undefined && edited.length > 0)
@@ -483,11 +380,4 @@ function uniqueNames(names: readonly string[]): string[] {
 /** The names as the record holds them: cut to its bound, after every comparison has read them whole. */
 function recordNames(names: readonly string[]): string[] {
   return uniqueNames(names.map((name) => name.slice(0, PREEXISTING_NAME_MAX_CHARS)));
-}
-
-/** A short list for a reason line; the record carries the full capped sets. */
-function clip(names: readonly string[]): string {
-  const shown = names.slice(0, 10);
-  const rest = names.length - shown.length;
-  return `${shown.join(", ")}${rest > 0 ? ` (+${String(rest)} more)` : ""}`;
 }

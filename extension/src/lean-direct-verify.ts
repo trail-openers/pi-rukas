@@ -196,7 +196,7 @@ export async function directVerifyOutcome(
   // leg's timeout is what is left of it, and a leg that would start past it records a refusal naming it.
   const clock = gateClock(ctx.run.deadlineMs, ctx.now, ctx.reserveMs);
   const left = clock.left;
-  const skipBase = (): boolean => directBaseLegsSkipped(clock.cycleLeft());
+  const skipBase = (): boolean => directBaseLegsSkipped(clock.deadlineLeft(), ctx.reserveMs);
   const bounded = (): number => Math.max(1, Math.min(timeoutMs, left()));
   // The leg figures ride the run's clock — the same seam the wall's deadline is read on — so the
   // record says WHICH legs ran rather than how fast the host let them run.
@@ -383,6 +383,8 @@ export async function directVerifyOutcome(
       cmd,
       timeoutMs: bounded(),
       remainingMs: left,
+      baseLegsSkipped: skipBase,
+      baseSkipReason: DIRECT_BASE_SKIP_REASON,
       exec: deps.exec,
     }).catch((err: unknown) => {
       if (err instanceof VerifyInfraError) throw err;

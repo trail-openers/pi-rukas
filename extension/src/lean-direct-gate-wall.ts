@@ -58,8 +58,8 @@ export function gateWasCut(reason: string): boolean {
 /** What the gate's legs may still spend, and why a leg was cut. */
 export interface GateClock {
   left: () => number;
-  /** Absolute room left in the cycle, before the operator wall or the gate's reserve. */
-  cycleLeft: () => number;
+  /** Deadline-only room left after the gate's reserve and handoff allowance. */
+  deadlineLeft: () => number;
   why: () => string;
 }
 
@@ -67,9 +67,16 @@ export interface GateClock {
 export const DIRECT_BASE_SKIP_REASON =
   "base legs skipped: insufficient cycle room for the gate and review reserves";
 
-/** Base comparisons need their own reserve in addition to the review's; near the deadline, keep it for review. */
-export function directBaseLegsSkipped(cycleLeft: number): boolean {
-  return !(cycleLeft >= 2 * REVIEW_DEADLINE_RESERVE_MS);
+/**
+ * Base comparisons need the review's reserve in the gate's own deadline share. A zero-reserve gate
+ * is already inside review and can spend all remaining room, so no finite-deadline base leg is safe.
+ */
+export function directBaseLegsSkipped(
+  deadlineLeft: number,
+  reserveMs: number = REVIEW_DEADLINE_RESERVE_MS,
+): boolean {
+  if (!Number.isFinite(deadlineLeft)) return false;
+  return reserveMs === 0 || deadlineLeft < REVIEW_DEADLINE_RESERVE_MS;
 }
 
 /**
@@ -102,7 +109,7 @@ export function gateClock(
   };
   return {
     left: () => Math.min(wallLeft(), deadlineLeft()),
-    cycleLeft: () => (deadlineMs === undefined ? Number.POSITIVE_INFINITY : deadlineMs - now()),
+    deadlineLeft,
     why: () =>
       deadlineLeft() <= wallLeft()
         ? `the cycle deadline, less the handoff allowance${reserveMs > 0 ? " and the room kept for publish and the review" : ""}, ${CUT}`

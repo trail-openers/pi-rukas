@@ -14,6 +14,7 @@ import { projectCommandEnv } from "../lean-project-env.ts";
 import { verifyHostEnv } from "../work-driver-verify-cmd.ts";
 import { runTestFile } from "./specify-proof.ts";
 import { NO_HOOKS, writeCaptured } from "./specify-reset.ts";
+import { rosterBoundedExec, rosterRoomMs, rosterRoomRefusal } from "./verify-roster-room.ts";
 import type { VerifyExec } from "./verify-types.ts";
 
 const ASSERTION_CALL =
@@ -181,17 +182,15 @@ export async function runEditedBaseVersions(opts: {
   { ok: true; editedFiles: string[]; redFiles: string[] } | { ok: false; reason: string }
 > {
   const { exec, repoRoot, baseSha, wt, template, timeoutMs, edited } = opts;
+  const bounded = rosterBoundedExec(exec, opts);
   if (edited.length === 0) return { ok: true, editedFiles: [], redFiles: [] };
   const redFiles: string[] = [];
   for (const rel of edited) {
-    if (opts.baseLegsSkipped?.() === true)
-      return {
-        ok: false,
-        reason: opts.baseSkipReason ?? "base legs skipped to preserve the review reserve",
-      };
-    const ms = Math.floor(Math.min(timeoutMs, opts.remainingMs?.() ?? timeoutMs));
-    if (ms < 1) return { ok: false, reason: `no time left to run the base version of ${rel}` };
-    const bytes = await gitShowBlob(exec, repoRoot, baseSha, rel);
+    const beforeRead = rosterRoomRefusal(opts, timeoutMs, `read the base version of ${rel}`);
+    if (beforeRead !== undefined) return { ok: false, reason: beforeRead };
+    const bytes = await gitShowBlob(bounded, repoRoot, baseSha, rel);
+    const afterRead = rosterRoomRefusal(opts, timeoutMs, `read the base version of ${rel}`);
+    if (afterRead !== undefined) return { ok: false, reason: afterRead };
     if (bytes === undefined)
       return {
         ok: false,
@@ -204,9 +203,12 @@ export async function runEditedBaseVersions(opts: {
       bytes,
       head === undefined ? undefined : head.bytes.toString("utf8"),
     );
+    const ms = rosterRoomMs(opts, timeoutMs);
+    const beforeRun = rosterRoomRefusal(opts, timeoutMs, `run the base version of ${rel}`);
+    if (beforeRun !== undefined) return { ok: false, reason: beforeRun };
     try {
       writeCaptured(wt, new Map([[rel, Buffer.from(bytes, "utf8")]]));
-      const proof = await runTestFile(exec, {
+      const proof = await runTestFile(bounded, {
         wt,
         template,
         file: rel,

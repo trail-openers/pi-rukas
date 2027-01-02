@@ -27,11 +27,13 @@ spawnGit(repo, "commit", "-q", "-m", "head");
 
 let runs = 0;
 let onRun = () => {};
+let onShow = () => {};
 const exec: typeof gitExec = async (cmd, opts) => {
   if (cmd === "sh") {
     runs++;
     onRun();
   }
+  if (cmd === "git" && opts?.argv?.includes("show")) onShow();
   return gitExec(cmd, opts);
 };
 const run = (remainingMs: () => number, baseLegsSkipped: () => boolean) =>
@@ -70,6 +72,19 @@ try {
   assert.equal(time.ok, false);
   if (!time.ok) assert.match(time.reason, /no time left/);
   assert.equal(runs, 1, "the second base version must not start after the gate clock is spent");
+
+  runs = 0;
+  skip = false;
+  remaining = 1_000;
+  onRun = () => {};
+  onShow = () => {
+    skip = true;
+    remaining = 0;
+  };
+  const afterRead = await run(() => remaining, () => skip);
+  assert.equal(afterRead.ok, false);
+  if (!afterRead.ok) assert.equal(afterRead.reason, "review room gone");
+  assert.equal(runs, 0, "a slow base-byte read must not leave a stale timeout for the test");
   console.log("✓ edited base versions re-check review room and remaining time");
 } finally {
   rmSync(root, { recursive: true, force: true });
