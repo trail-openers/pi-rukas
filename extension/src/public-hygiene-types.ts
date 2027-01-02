@@ -14,6 +14,8 @@
 export interface PublishText {
   /** What the text is, for the refusal: "title", "body", "commit message", … */
   location: string;
+  /** The forge surface, when the command identifies one (for example "pull request"). */
+  surface?: string;
   text: string;
   /** False for a code diff: the generic set does not apply there. */
   generic: boolean;
@@ -22,6 +24,8 @@ export interface PublishText {
 /** Something the command publishes that this module could not read. */
 export interface ScanProblem {
   location: string;
+  /** The forge surface, when the command identifies one. */
+  surface?: string;
   /**
    * Why it could not be read. Never contains the file's content.
    *

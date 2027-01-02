@@ -104,14 +104,16 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { simpleCommands } from "./bash-destructive-write.ts";
 import { execp } from "./exec.ts";
 import { type DenylistRead, readPublicDenylist } from "./public-denylist.ts";
-import { boundedScan, boundedTarget } from "./public-hygiene-bounds.ts";
+import { boundedScan } from "./public-hygiene-bounds.ts";
 import { hygieneGuardDisabled } from "./public-hygiene-config.ts";
+import { publishContext } from "./public-hygiene-context.ts";
 import { pushGitCwd } from "./public-hygiene-cwd.ts";
 import { firstHit } from "./public-hygiene-hit.ts";
 import { looksLikePublish, unseenPublishReason } from "./public-hygiene-publish-shapes.ts";
 import { scanPushRange } from "./public-hygiene-push.ts";
 import {
   type DenylistHitLocation,
+  UNKNOWN_REFUSAL_CONTEXT,
   denylistUnreadableRefusal,
   probeWriteDecision,
   refusalFor,
@@ -123,15 +125,9 @@ import {
   scanPublishSurfaces,
 } from "./public-hygiene-scan.ts";
 import { type Target, isRepoTarget } from "./public-hygiene-target.ts";
-import { publicTextRefusal } from "./public-hygiene-text.ts";
 import type { PublishText, ScanProblem } from "./public-hygiene-types.ts";
 import { type Decision, traceVerdict } from "./public-hygiene-verdict.ts";
-import {
-  type VisibilityFn,
-  ghVisibility,
-  isPrivateTarget,
-  targetSlug,
-} from "./public-hygiene-visibility.ts";
+import { type VisibilityFn, ghVisibilityState, targetSlug } from "./public-hygiene-visibility.ts";
 import { trace } from "./trace.ts";
 import type { ExecFn } from "./worktree.ts";
 
@@ -271,7 +267,11 @@ export function registerPublicHygieneGuard(pi: ExtensionAPI, opts: PublicHygiene
  */
 function visibilityLookupFor(exec: ExecFn | undefined): VisibilityFn | undefined {
   if (exec === undefined) return undefined;
-  return (target) => ghVisibility(target, exec, process.cwd());
+  return async (target) => {
+    const state = await ghVisibilityState(target, exec, process.cwd());
+    if (state === "could-not-check") throw new Error("invalid visibility response");
+    return state === "private";
+  };
 }
 
 /**
@@ -337,16 +337,21 @@ export async function inspectCommand(
   opts: InspectOpts = {},
 ): Promise<Decision | undefined> {
   const deny = readDenylist();
+  const scan = scanPublishSurfaces(command, cwd, opts.startDir);
+  const push = commandPushes(command);
+  const looks = looksLikePublish(command);
+  const relevant = scan.publishes || push || looks;
   // A configured denylist nobody could read is not a denylist: refuse rather
   // than fall back to the generic set and report the guard as working.
   if (deny.state === "unreadable") {
+    const context = relevant
+      ? (await publishContext(command, cwd, exec, opts, deny, false)).context
+      : UNKNOWN_REFUSAL_CONTEXT;
     return {
-      reason: denylistUnreadableRefusal(deny.reason),
+      reason: denylistUnreadableRefusal(deny.reason, context),
       verdict: { kind: "unreadable", location: "denylist", length: 0 },
     };
   }
-  const scan = scanPublishSurfaces(command, cwd, opts.startDir);
-  const push = commandPushes(command);
   // THE BACKSTOP. A command whose words name a publish is scanned; a command
   // that only LOOKS like one in its raw text — a wrapper or interpreter the
   // strip rule does not produce a command from (`python3 -c "gh pr comment
@@ -354,9 +359,10 @@ export async function inspectCommand(
   // is clean". One refusal, naming that the guard could not see the publish.
   // It is asked of the RAW text on purpose: that is the only view a scan that
   // saw nothing can be contradicted by.
-  if (!scan.publishes && !push && looksLikePublish(command)) {
+  if (!scan.publishes && !push && looks) {
+    const { context } = await publishContext(command, cwd, exec, opts, deny, false);
     return {
-      reason: unseenPublishReason(),
+      reason: unseenPublishReason(context),
       verdict: { kind: "unreadable", location: "publish", length: 0 },
     };
   }
@@ -365,49 +371,12 @@ export async function inspectCommand(
   const probe = probeWriteDecision(scan);
   if (probe) return probe;
 
-  // Public repositories only. The guard exists to keep private text out of
-  // PUBLIC repositories, so the first question is which repository this surface
-  // writes to; a POSITIVE private answer skips the whole command. Every other
-  // answer — unknown repo, no remote, no `gh`, a failed lookup, a non-GitHub
-  // host — falls through to the checks below. The question is asked whenever a
-  // transport exists (the injected remote-URL seam or an executor); with neither
-  // there is no repository to name, and no name means the checks run.
-  const askTarget = exec !== undefined || opts.remoteUrl !== undefined;
-
-  let target: Target | undefined = opts.target;
-  if (target === undefined && askTarget) {
-    // The guard's `remoteUrl` seam takes only a remote name; the resolver also
-    // wants to know WHICH directory it asked from, so the adapter drops it. The
-    // non-optional local is what keeps the closure honest — an optional-chain on
-    // `opts.remoteUrl` would type the return as `string | undefined`.
-    const remoteUrl = opts.remoteUrl;
-    const viaRemote: ((name: string, dir: string) => Promise<string>) | undefined =
-      remoteUrl === undefined ? undefined : async (name: string) => await remoteUrl(name);
-    // THE SAME WALL CLOCK AS EVERY OTHER READ IN THIS GUARD. The resolver asks
-    // `git remote get-url` through a CALLER-SUPPLIED executor and awaits an
-    // injected `remoteUrl` seam, and neither is obliged to answer: an `exec` that
-    // ignores the timeout it is handed, or a fixture seam that never settles, used
-    // to hold the `tool_call` hook open forever while every other read here
-    // (`boundedScan` over the push scan, `isPrivateTarget`'s own bound) was
-    // bounded. A guard that hangs a session is a guard an operator disables.
-    //
-    // A target this guard could not name in the budget is UNKNOWN, which the code
-    // below already treats as "check": no name means no positive private answer,
-    // so the text IS judged. That is the fail-closed direction the module header
-    // states as this guard's standing rule, and it is why timing out costs a
-    // checked private repository rather than a leak.
-    target = await boundedTarget(command, cwd, exec, viaRemote, opts.pushVerb);
-  }
-  if (target !== undefined && isRepoTarget(target)) {
-    const privateRepo = await isPrivateTarget(target, {
-      lookup: opts.visibility,
-    }).catch(() => false);
-    if (privateRepo) {
-      trace(
-        `public-hygiene: ${targetSlug(target)} is a private repository — publish checks skipped`,
-      );
-      return undefined;
-    }
+  // Public repositories only. A positive private answer skips; every other
+  // visibility state is checked and carries its target into the refusal.
+  const { target, state, context } = await publishContext(command, cwd, exec, opts, deny);
+  if (state === "private" && target !== undefined && isRepoTarget(target)) {
+    trace(`public-hygiene: ${targetSlug(target)} is a private repository — publish checks skipped`);
+    return undefined;
   }
 
   const texts = [...scan.texts];
@@ -425,6 +394,7 @@ export async function inspectCommand(
       if (scan.texts.length === 0 && scan.problems.length === 0) return undefined;
       problems.push({
         location: "push range",
+        surface: "push",
         reason: "could not be read (a publish surface was found but the range was not read)",
       });
     } else {
@@ -452,17 +422,29 @@ export async function inspectCommand(
         if (pushed === undefined) {
           problems.push({
             location: "push",
+            surface: "push",
             reason: "the outgoing range could not be read within the scan's time limit",
           });
         } else {
-          texts.push(...pushed.texts);
-          problems.push(...pushed.problems);
+          texts.push(
+            ...pushed.texts.map((text) => ({
+              ...text,
+              surface: text.surface ?? `push ${text.location.replace(/^the /, "")}`,
+            })),
+          );
+          problems.push(
+            ...pushed.problems.map((problem) => ({
+              ...problem,
+              surface: problem.surface ?? "push",
+            })),
+          );
         }
       } catch (err) {
         // A scan that throws is an unreadable range, never a clean one.
         const code = (err as { code?: unknown })?.code;
         problems.push({
           location: "push",
+          surface: "push",
           reason: `the outgoing range could not be read (${typeof code === "string" ? code : "error"})`,
         });
       }
@@ -473,13 +455,13 @@ export async function inspectCommand(
   if (problem) {
     return {
       // `PUSH_VERB` is caller data for the push remedy, so its dry run names a command.
-      reason: refusalFor(problem, undefined, undefined, PUSH_VERB) ?? "",
+      reason: refusalFor(problem, undefined, undefined, PUSH_VERB, context) ?? "",
       verdict: { kind: "unreadable", location: problem.location, length: 0 },
     };
   }
   const hit = firstHit(texts, deny);
   if (!hit) return undefined;
-  const reason = refusalFor(undefined, hit.denylistHit, hit.genericHit);
+  const reason = refusalFor(undefined, hit.denylistHit, hit.genericHit, "", context);
   if (reason === undefined) return undefined;
   return { reason, verdict: hit.verdict };
 }

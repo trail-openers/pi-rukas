@@ -24,7 +24,14 @@
 
 import { type DenylistRead, publicTextProblem, readPublicDenylist } from "./public-denylist.ts";
 import { hygieneGuardDisabled } from "./public-hygiene-config.ts";
-import { denylistUnreadableRefusal, refusalFor } from "./public-hygiene-refusals.ts";
+import {
+  type RefusalContext,
+  UNKNOWN_REFUSAL_CONTEXT,
+  denylistUnreadableRefusal,
+  describeTarget,
+  refusalFor,
+  safeRefusalContext,
+} from "./public-hygiene-refusals.ts";
 
 /**
  * The pure text check the driver's own forge posts go through (#1788, PM
@@ -36,17 +43,50 @@ import { denylistUnreadableRefusal, refusalFor } from "./public-hygiene-refusals
  * Returns a refusal string, or undefined when the text is clean. It never
  * contains the matched term.
  */
+export interface PublicTextRefusalDetails {
+  refusal?: string;
+  /** A term-free diagnostic for debug traces; never the matched text. */
+  diagnostic?: string;
+}
+
+/** The shared pure-text refusal builder, including its safe diagnostic. */
+export function publicTextRefusalDetails(
+  label: string,
+  text: string,
+  deny: DenylistRead = readPublicDenylist(),
+  context: RefusalContext = UNKNOWN_REFUSAL_CONTEXT,
+): PublicTextRefusalDetails {
+  if (hygieneGuardDisabled()) return {};
+  const hit = publicTextProblem(text, deny, true);
+  if (!hit) return {};
+  const safeContext = safeRefusalContext(context, deny);
+  const refusal =
+    hit.kind === "unreadable"
+      ? denylistUnreadableRefusal(hit.reason, safeContext)
+      : hit.kind === "denylist"
+        ? refusalFor(undefined, { location: label, line: hit.line }, undefined, "", safeContext)
+        : refusalFor(
+            undefined,
+            undefined,
+            { location: label, category: hit.category },
+            "",
+            safeContext,
+          );
+  const target = describeTarget(safeContext.target);
+  const diagnostic =
+    hit.kind === "denylist"
+      ? `denylist line ${hit.line}; surface ${label}; visibility=${safeContext.state}; ${target}`
+      : hit.kind === "generic"
+        ? `category ${hit.category}; surface ${label}; visibility=${safeContext.state}; ${target}`
+        : `unreadable private denylist; surface ${label}; visibility=${safeContext.state}; ${target}`;
+  return { refusal, diagnostic };
+}
+
 export function publicTextRefusal(
   label: string,
   text: string,
   deny: DenylistRead = readPublicDenylist(),
+  context: RefusalContext = UNKNOWN_REFUSAL_CONTEXT,
 ): string | undefined {
-  if (hygieneGuardDisabled()) return undefined;
-  const hit = publicTextProblem(text, deny, true);
-  if (!hit) return undefined;
-  if (hit.kind === "unreadable") return denylistUnreadableRefusal(hit.reason);
-  if (hit.kind === "denylist") {
-    return refusalFor(undefined, { location: label, line: hit.line }, undefined);
-  }
-  return refusalFor(undefined, undefined, { location: label, category: hit.category });
+  return publicTextRefusalDetails(label, text, deny, context).refusal;
 }

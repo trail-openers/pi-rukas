@@ -32,13 +32,23 @@ import { publishCommandLines } from "./public-hygiene-command.ts";
 import { COMMIT_TREE_VERB } from "./public-hygiene-plumbing.ts";
 import { commandPrefixLength } from "./public-hygiene-prefix.ts";
 import { parsePushUrlTarget, pushRemoteName } from "./public-hygiene-remote.ts";
-import type { RepoTarget } from "./public-hygiene-visibility.ts";
+import {
+  apiEndpoint,
+  cleanSlug,
+  repoFlag,
+  targetFromEndpoint,
+  targetNameFromEndpoint,
+  targetNameFromRemoteUrl,
+} from "./public-hygiene-target-command.ts";
+import type { RepoTarget, TargetName } from "./public-hygiene-visibility.ts";
 import { GITHUB_HOST } from "./public-hygiene-visibility.ts";
 import type { ExecFn } from "./worktree.ts";
 
 /** A target the resolution could not name, with the reason a trace may print. */
 export interface UnknownTarget {
   reason: string;
+  /** A known host/slug even when the repository shape is not usable. */
+  target?: TargetName;
 }
 
 /** What one publish surface resolved to. */
@@ -47,6 +57,12 @@ export type Target = RepoTarget | UnknownTarget;
 /** Is this a named repository, or "I could not work out which one"? */
 export function isRepoTarget(t: Target): t is RepoTarget {
   return (t as RepoTarget).owner !== undefined && (t as RepoTarget).repo !== undefined;
+}
+
+/** The identity available for a refusal, including an unusable repository shape. */
+export function contextTarget(t: Target | undefined): RepoTarget | TargetName | undefined {
+  if (t === undefined) return undefined;
+  return isRepoTarget(t) ? t : t.target;
 }
 
 /**
@@ -70,56 +86,12 @@ async function withHost(
   if (t.host !== undefined) return t;
   try {
     const parsed = parseRemoteUrl((await remote("origin", cwd)).trim());
-    return parsed === undefined ? t : { ...t, host: parsed.host };
+    return parsed === undefined
+      ? { ...t, hostSource: "unknown" }
+      : { ...t, host: parsed.host, hostSource: "origin" };
   } catch {
-    return t;
+    return { ...t, hostSource: "unknown" };
   }
-}
-
-/** A well-formed `owner/repo`, and nothing else — no path, no flag, no traversal. */
-function cleanSlug(raw: string): RepoTarget | undefined {
-  const m = raw.trim().match(/^([^/\s]+)\/([^/\s]+)$/);
-  if (!m || m[1] === undefined || m[2] === undefined) return undefined;
-  const owner = m[1].replace(/\.git$/i, "");
-  const repo = m[2].replace(/\.git$/i, "");
-  if (owner === "" || repo === "" || owner === "." || repo === "..") return undefined;
-  return { owner, repo };
-}
-
-/** The value of gh's `-R`/`--repo`, or undefined. */
-function repoFlag(argv: readonly string[]): string | undefined {
-  for (let i = 0; i < argv.length; i++) {
-    const w = argv[i] ?? "";
-    if (w === "-R" || w === "--repo") return argv[i + 1];
-    if (w.startsWith("--repo=")) return w.slice(7);
-  }
-  return undefined;
-}
-
-/** The endpoint operand of `gh api …`, skipping options and their operands. */
-function apiEndpoint(argv: readonly string[]): string | undefined {
-  const at = argv.indexOf("api");
-  if (at < 0) return undefined;
-  for (let i = at + 1; i < argv.length; i++) {
-    const w = argv[i] ?? "";
-    // `-X GET repos/o/r` must not adopt `GET` as the endpoint, so an option that
-    // takes a value as a separate word consumes it. `--paginate` takes none.
-    if (w === "-X" || w === "--method" || w === "-H" || w === "--header" || w === "-q") {
-      i += 1;
-      continue;
-    }
-    if (w.startsWith("-")) continue;
-    return w;
-  }
-  return undefined;
-}
-
-/** The `repos/OWNER/REPO` segment of a gh api endpoint, when it has one. */
-function targetFromEndpoint(endpoint: string): RepoTarget | undefined {
-  const bare = endpoint.replace(/^https?:\/\/[^/]+/i, "").replace(/^\/+/, "");
-  const m = bare.match(/(?:^|\/)repos\/([^/?#\s]+)\/([^/?#\s]+)/);
-  if (!m) return undefined;
-  return cleanSlug(`${m[1]}/${m[2]}`);
 }
 
 /**
@@ -134,6 +106,7 @@ function ghNoun(argv: readonly string[]): string | undefined {
   let i = commandPrefixLength(stripped);
   const words = stripped;
   if (words[i] !== "gh") return undefined;
+  i += 1;
   // Skip gh's OWN global options, with one exception: `-R owner/repo` is the flag
   // this resolver exists to read, and skipping it with its value would make
   // `-R acme/private-backlog pr create …` resolve to the cwd repo — the exact
@@ -383,7 +356,11 @@ export async function resolveCommandTarget(
     });
     return stdout;
   };
-  const ask = async (name: string, dir: string): Promise<Target> => {
+  const ask = async (
+    name: string,
+    dir: string,
+    source: "origin" | "remote" = "origin",
+  ): Promise<Target> => {
     let url: string;
     try {
       if (opts.remoteUrl !== undefined) {
@@ -408,7 +385,11 @@ export async function resolveCommandTarget(
     }
     const parsed = parseRemoteUrl(url.trim());
     if (!parsed) {
-      last = { reason: `the ${name} remote URL is not a repository URL` };
+      const target = targetNameFromRemoteUrl(url, source);
+      last = {
+        reason: `the ${name} remote URL is not a repository URL`,
+        ...(target === undefined ? {} : { target }),
+      };
       return last;
     }
     // The host travels with the target. `gh` can answer visibility for
@@ -417,7 +398,15 @@ export async function resolveCommandTarget(
     // path deeper than `owner/repo` is not a GitHub repository — the only slug
     // github.com serves — so it names no target rather than a truncated one.
     if (parsed.host === GITHUB_HOST && parsed.path.length !== 2) {
-      last = { reason: `the ${name} remote URL is not a repository URL` };
+      last = {
+        reason: `the ${name} remote URL is not a repository URL`,
+        target: {
+          slug: parsed.path.join("/"),
+          host: parsed.host,
+          source,
+          hostSource: "explicit",
+        },
+      };
       return last;
     }
     const repo = parsed.path[parsed.path.length - 1] ?? "";
@@ -425,6 +414,8 @@ export async function resolveCommandTarget(
       owner: parsed.path.slice(0, -1).join("/"),
       repo,
       host: parsed.host,
+      source,
+      hostSource: "explicit",
     };
   };
 
@@ -438,13 +429,21 @@ export async function resolveCommandTarget(
       const flagged = repoFlag(words0);
       if (flagged !== undefined) {
         const t = cleanSlug(flagged);
-        if (t) return withHost(t, cwd, askUrl);
+        if (t) return withHost({ ...t, source: "flag" }, cwd, askUrl);
         continue;
       }
       if (noun === "api") {
         const endpoint = apiEndpoint(words0);
         const t = endpoint === undefined ? undefined : targetFromEndpoint(endpoint);
         if (t) return withHost(t, cwd, askUrl);
+        if (endpoint !== undefined && /(?:^|\/)repos\//.test(endpoint)) {
+          const target = targetNameFromEndpoint(endpoint);
+          last = {
+            reason: "the gh api endpoint does not name a valid repository",
+            ...(target === undefined ? {} : { target }),
+          };
+          continue;
+        }
         // An endpoint that names no repository falls through to the cwd's own
         // origin, which is the repository `gh` itself would resolve it against.
       }
@@ -479,8 +478,8 @@ export async function resolveCommandTarget(
       // the command carries; when it is not a repository URL the command named
       // no target, which is `unknown` and therefore checked.
       const direct = parsePushUrlTarget(remote);
-      if (direct !== undefined) return direct;
-      const t = await ask(remote, dir);
+      if (direct !== undefined) return { ...direct, source: "remote", hostSource: "explicit" };
+      const t = await ask(remote, dir, "remote");
       if (isRepoTarget(t)) return t;
       last = t;
     }

@@ -1124,6 +1124,15 @@ Refused: this publish would put private text in a public repository.
 A private-denylist entry matched the body (denylist line 4).
 ```
 
+For a non-GitHub target, a malformed target, or a failed visibility lookup, the refusal instead
+says that the target's visibility could not be checked and names the forge host and resolved
+target; it does not claim that the repository is public:
+
+```
+Refused: this publish could not be checked; the text was held because the private denylist matched; the target's visibility could not be checked (target group/project on forge gitlab.example.test).
+A private-denylist entry matched the body (denylist line 4).
+```
+
 or, for a push, `the ADDED diff lines of commit 1a2b3c4d (path/to/file.rs) …`. The command
 never ran — a `tool_call` hook refuses it before anything is published.
 
@@ -1146,6 +1155,16 @@ The driver's own forge posts bypass the hook (they are in-process execs) and are
 
 A `git push` whose remote is given as a URL rather than a remote name is judged by the host that URL
 names, so a URL-shaped remote does not put the push outside the scan.
+
+**Where the guard runs.** The interactive `tool_call` guard is registered by `parent-guards.ts` and
+`subagent-guard-guards.ts` and reaches `inspectCommand`. The driver and lean engine share
+`driverPublishCheck` / `driverPublicTextCheck`, `forge.ts` `checkPublicText`, and
+`work-driver-commit-hygiene.ts`. The lean engine also reaches the builder through
+`lean-derive-publish.ts` (`checkedForPublish` / `replyPublishProblem`) and `lean/io.ts`
+`deliverComment`, with the shared diagnostic in the lean debug trace. Classic-driver-only callers
+are `work-driver-lens-cap-hygiene.ts`, `work-driver-merged-direct.ts`, `lens-review-residuals.ts`,
+`work-driver-issue-spec.ts`, and `work-driver-handoff-body.ts`; their removal is a separate
+deletion-ticket item.
 
 **Driver-composed paths are folded before they are checked, and what it judged is what it posted.**
 A handoff comment, a PR body or a residual-findings disclosure quotes transcript, worktree and
@@ -1230,9 +1249,13 @@ repository for the life of the process**, so a thirty-publish fan-out costs one 
 positive `true` skips. `false` checks. Anything else — no remote, an unparseable URL, a non-GitHub
 host (a GitLab or self-hosted project's visibility is not something `gh` can speak to), no `gh` on
 PATH, a network failure, an unknown repository, a lookup that never answered — **checks**, because
-for this guard "could not tell" has always meant "not clean". If a private repository is being
-refused, that is what the answer was: the lookup could not be made, and `gh api repos/OWNER/REPO
---jq .private` run by hand is how you see why.
+for this guard "could not tell" has always meant "not clean". In that case the refusal explicitly
+says the target's visibility could not be checked, names the forge host and resolved target, and
+names the denylist line or built-in category and publish surface. A confirmed-public GitHub target
+keeps the existing public-repository wording. If a flag or API endpoint names no host, the refusal
+says the host was taken from the clone's origin; an absolute endpoint keeps its own host. The
+`glab` publish spellings are not scanned by the tool-call hook; in-process forge adapter posts use
+the same refusal builder.
 
 **A surface the guard cannot read is refused, never assumed clean.** An unreadable denylist, a
 `--body-file` outside the working-directory tree, the OS temp dir and the repository, a body file

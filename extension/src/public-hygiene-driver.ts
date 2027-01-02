@@ -37,13 +37,19 @@
 import { execp } from "./exec.ts";
 import { hygieneGuardDisabled } from "./public-hygiene-config.ts";
 import { normaliseDriverPublishPaths } from "./public-hygiene-normalise.ts";
-import { type Target, isRepoTarget, resolveCommandTarget } from "./public-hygiene-target.ts";
-import { publicTextRefusal } from "./public-hygiene-text.ts";
+import { refusalContext } from "./public-hygiene-refusals.ts";
+import {
+  type Target,
+  contextTarget,
+  isRepoTarget,
+  resolveCommandTarget,
+} from "./public-hygiene-target.ts";
+import { publicTextRefusalDetails } from "./public-hygiene-text.ts";
 import {
   type RepoTarget,
   type VisibilityFn,
-  ghVisibility,
-  isPrivateTarget,
+  ghVisibilityState,
+  visibilityState,
 } from "./public-hygiene-visibility.ts";
 import { trace } from "./trace.ts";
 import type { ExecFn } from "./worktree.ts";
@@ -69,6 +75,8 @@ export interface DriverPublishCheck {
   text: string;
   /** True when a host path was rewritten out of the text. */
   rewritten: boolean;
+  /** Term-free context for the lean engine's debug trace. */
+  diagnostic?: string;
 }
 
 /** Nothing to refuse; the caller publishes the text the seam hands back. */
@@ -162,27 +170,28 @@ export async function driverPublicTextCheck(
   // against no check would be a silent content change in a disabled guard.
   if (hygieneGuardDisabled()) return checked(text, false);
   const target = opts.target ?? (await resolveTarget(command, cwd, opts));
-  if (target !== undefined && isRepoTarget(target)) {
-    const isPrivate = await isPrivateTarget(target, {
-      // The injected resolver answers for any host. Without this the stub a
-      // caller passes would be handed to `gh` only for a github.com target, and
-      // a target whose host came from anywhere else would be reported public
-      // without the caller's own resolver ever being consulted — a "we asked"
-      // trace covering a lookup that never happened.
-      lookup: opts.visibility ?? ((t) => defaultVisibility(t, opts)),
-      // The caller's bound, when it has one. A forge adapter already knows how
-      // long it is willing to wait for one command; the visibility question is
-      // one command, and inheriting a 10 s default while the adapter's own execs
-      // time out at 50 ms would make the gate the slowest thing on the path.
-      timeoutMs: opts.timeoutMs,
-    }).catch(() => false);
-    if (isPrivate) {
-      // A private repository keeps its exact paths: nothing is published, so
-      // there is nothing to normalise, and an operator reading a private repo's
-      // own comment wants the real path.
-      trace(`public-hygiene: driver ${label} skipped — the target repository is private`);
-      return checked(text, false);
-    }
+  const repoTarget = target !== undefined && isRepoTarget(target) ? target : undefined;
+  const state = repoTarget
+    ? await visibilityState(repoTarget, {
+        // The injected resolver answers for any host. Without this the stub a
+        // caller passes would be handed to `gh` only for a github.com target, and
+        // a target whose host came from anywhere else would be reported public
+        // without the caller's own resolver ever being consulted — a "we asked"
+        // trace covering a lookup that never happened.
+        lookup: opts.visibility ?? ((t) => defaultVisibility(t, { ...opts, cwd })),
+        // The caller's bound, when it has one. A forge adapter already knows how
+        // long it is willing to wait for one command; the visibility question is
+        // one command, and inheriting a 10 s default while the adapter's own execs
+        // time out at 50 ms would make the gate the slowest thing on the path.
+        timeoutMs: opts.timeoutMs,
+      }).catch(() => "could-not-check" as const)
+    : "could-not-check";
+  if (state === "private" && repoTarget) {
+    // A private repository keeps its exact paths: nothing is published, so
+    // there is nothing to normalise, and an operator reading a private repo's
+    // own comment wants the real path.
+    trace(`public-hygiene: driver ${label} skipped — the target repository is private`);
+    return checked(text, false);
   }
   const normalised = normaliseDriverPublishPaths(text, {
     repoRoot: opts.repoRoot ?? cwd,
@@ -195,19 +204,34 @@ export async function driverPublicTextCheck(
     // line reaches the run transcript.
     trace(`public-hygiene: driver ${label} — paths normalised (${normalised.kinds.join(", ")})`);
   }
-  const refusal = publicTextRefusal(label, normalised.text);
-  return refusal === undefined
+  const details = publicTextRefusalDetails(
+    label,
+    normalised.text,
+    undefined,
+    refusalContext(state, contextTarget(target)),
+  );
+  return details.refusal === undefined
     ? checked(normalised.text, normalised.rewritten)
-    : { refusal, text: normalised.text, rewritten: normalised.rewritten };
+    : {
+        refusal: details.refusal,
+        diagnostic: details.diagnostic,
+        text: normalised.text,
+        rewritten: normalised.rewritten,
+      };
 }
 
 /**
  * The default visibility resolver for a driver post: `gh`, through whatever
  * executor this call was given. No executor means no question is asked, and
- * `isPrivateTarget` treats the resulting failure as "check".
+ * `visibilityState` treats the resulting failure as "could not check".
  */
-function defaultVisibility(t: RepoTarget, opts: { exec?: ExecFn; cwd?: string }): Promise<boolean> {
-  return ghVisibility(t, opts.exec ?? execp, opts.cwd ?? ".");
+async function defaultVisibility(
+  t: RepoTarget,
+  opts: { exec?: ExecFn; cwd?: string },
+): Promise<boolean> {
+  const state = await ghVisibilityState(t, opts.exec ?? execp, opts.cwd ?? ".");
+  if (state === "could-not-check") throw new Error("invalid visibility response");
+  return state === "private";
 }
 
 /** The driver post's repository, or undefined when nothing can name it. */

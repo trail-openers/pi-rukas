@@ -50,7 +50,10 @@ export async function checkedForPublish(
         : { target: { owner: forge.owner, repo: forge.repo, host: forge.host } }),
     });
   } catch (err) {
-    const why = err instanceof PublicHygieneError ? ruleOf(text) : "the check could not run";
+    const why =
+      err instanceof PublicHygieneError
+        ? [ruleOf(text), err.diagnostic].filter(Boolean).join("; ")
+        : "the check could not run";
     trace(`lean: public text withheld: ${why}`);
     return undefined;
   }

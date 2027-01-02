@@ -162,7 +162,10 @@ export async function postPrComment(
   // that never thought about it. AWAITED, because the check now resolves the
   // target repository's visibility — a seam a caller cannot forget awaiting is
   // a comment posted unchecked, which is exactly what this line exists to stop.
-  const checked = await deps.checkPublicText("pull request comment", body);
+  const checked = await deps.checkPublicText(
+    deps.forge === "gitlab" ? "merge request comment" : "pull request comment",
+    body,
+  );
   // The same fence as the adapter's other body writers: refused before a command
   // is built, then confirmed against the stored text. `writer` names this seam so
   // a refusal and a failed confirmation both say which post path produced them —

@@ -207,7 +207,13 @@ const quotedOptionTarget = await resolveCommandTarget(
 );
 assert(
   JSON.stringify(quotedOptionTarget) ===
-    JSON.stringify({ host: "github.com", owner: "example-owner", repo: "example-repo" }),
+    JSON.stringify({
+      host: "github.com",
+      owner: "example-owner",
+      repo: "example-repo",
+      source: "remote",
+      hostSource: "explicit",
+    }),
   "a quoted redirect-shaped option value does not hide the public destination",
 );
 const plainTarget = await resolveCommandTarget(pushCommand("origin main"), "/tmp", undefined, {

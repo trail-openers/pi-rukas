@@ -362,9 +362,10 @@ export function forgeWrites(deps: ForgeWritesDeps) {
       headBranch: string,
       body: string,
       opts?: { baseBranch?: string; draft?: boolean },
-    ): Promise<NormalizedPullRequest> =>
-      checkPublicText("pull request title", title).then((checkedTitle) =>
-        checkPublicText("pull request body", body).then((checkedBody) => {
+    ): Promise<NormalizedPullRequest> => {
+      const surface = forge === "gitlab" ? "merge request" : "pull request";
+      return checkPublicText(`${surface} title`, title).then((checkedTitle) =>
+        checkPublicText(`${surface} body`, body).then((checkedBody) => {
           // Same fence as the issue create, for the same reason: the GitLab arm
           // sends the body as one `-d` argv element, so an `@path` value there is a
           // body lost upstream rather than a description anyone wrote, and the file
@@ -387,6 +388,7 @@ export function forgeWrites(deps: ForgeWritesDeps) {
             deps.createEnv,
           );
         }),
-      ),
+      );
+    },
   };
 }

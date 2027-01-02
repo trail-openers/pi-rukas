@@ -71,6 +71,7 @@ import { assert, exit } from "./merge-guard-helpers.ts";
     "the refusal names the diff path so the agent knows where to look",
   );
   assert(hit !== undefined && !hit.reason.includes(TERM), "the refusal carries no term");
+  assert(hit?.reason.includes("push"), "the refusal names the push surface");
   assert(
     hit?.reason.includes("PI_ENSEMBLE_PUBLIC_HYGIENE=0"),
     "the refusal names the escape hatch",
@@ -89,6 +90,7 @@ import { assert, exit } from "./merge-guard-helpers.ts";
     "the refusal names the commit message and its short sha",
   );
   assert(hit !== undefined && !hit.reason.includes(TERM), "the refusal carries no term");
+  assert(hit?.reason.includes("push"), "a commit-message push refusal names the push surface");
   await reset();
 }
 

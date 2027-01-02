@@ -42,7 +42,11 @@ export class PublicHygieneError extends Error {
   /** Stable marker the driver's error paths match on, independent of the text. */
   readonly publicHygiene = true;
 
-  constructor(message: string) {
+  constructor(
+    message: string,
+    /** Term-free target/visibility context for debug traces. */
+    readonly diagnostic?: string,
+  ) {
     super(message);
     this.name = "PublicHygieneError";
   }

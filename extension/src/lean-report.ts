@@ -16,6 +16,7 @@ import { REPORT_FAILED_KIND } from "./lean/machine.ts";
 import type { Outcome, Step } from "./lean/state.ts";
 import { oneLine } from "./lean/text-fence.ts";
 import { PublicHygieneError } from "./public-hygiene-config.ts";
+import { trace } from "./trace.ts";
 
 /**
  * How much of one refused rule the host-channel `decline` body carries, and how much of the joined body the
@@ -74,6 +75,7 @@ async function deliver(
     return { how: await say(own) };
   } catch (err) {
     if (!(err instanceof PublicHygieneError)) throw err;
+    trace(`lean: public text withheld: ${err.diagnostic ?? "public-hygiene check"}`);
     return { how: await say(WITHHELD), withheld: WITHHELD };
   }
 }

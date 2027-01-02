@@ -47,6 +47,7 @@
  */
 
 import { publishCommandLines } from "./public-hygiene-command.ts";
+import { type RefusalContext, targetContextLine } from "./public-hygiene-refusals.ts";
 import { gitVerbAt, isGitProgramWord } from "./public-hygiene-target.ts";
 
 /** `gh pr|issue|release create|comment|edit|review` — the nouns and verbs that publish text. */
@@ -186,8 +187,8 @@ export function looksLikePublish(raw: string): boolean {
  * operator can change, since the guard cannot name the command it could not
  * read without quoting the text it is refusing to publish.
  */
-export function unseenPublishReason(): string {
-  return [
+export function unseenPublishReason(context?: RefusalContext): string {
+  const lines = [
     "Refused: this command looks like a publish, but the public hygiene guard could not see the",
     "publish in it — no title, body, comment, field or commit message was reachable to check.",
     "An unchecked publish is not a clean one, so this is a refusal rather than a pass.",
@@ -195,5 +196,8 @@ export function unseenPublishReason(): string {
     "`timeout`, `xargs`, `watch` or `python3 -c`), and pass the text with --body-file (for",
     "`gh api`, -F field=@file). If this publish is genuinely fine, an operator can set",
     "PI_ENSEMBLE_PUBLIC_HYGIENE=0.",
-  ].join("\n");
+  ];
+  const targetLine = context === undefined ? "" : targetContextLine(context);
+  if (targetLine !== "") lines.splice(3, 0, targetLine);
+  return lines.join("\n");
 }

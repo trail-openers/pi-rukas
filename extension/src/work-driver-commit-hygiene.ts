@@ -147,6 +147,8 @@ export async function forgePublishCheck(
     homeDir: opts.homeDir,
     realpath: opts.realpath,
   });
-  if (checked.refusal !== undefined) throw new PublicHygieneError(checked.refusal);
+  if (checked.refusal !== undefined) {
+    throw new PublicHygieneError(checked.refusal, checked.diagnostic);
+  }
   return { text: checked.text, rewritten: checked.rewritten };
 }

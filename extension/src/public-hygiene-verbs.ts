@@ -164,11 +164,44 @@ function recordGhBody(scan: PublishScan, noun: string, location: string, text: s
     recordProbeWriteProblem(scan.problems, location, text);
 }
 
+function surfaceLabel(surface: string, location: string): string {
+  if (/(?:body|title|notes)$/.test(surface)) return surface;
+  if ((surface === "comment" || surface.endsWith(" comment")) && location === "comment") {
+    return surface;
+  }
+  return `${surface} ${location}`;
+}
+
+function ghSurface(noun: string, verb: string): string | undefined {
+  if (noun === "pr") return verb === "comment" ? "pull request comment" : "pull request";
+  if (noun === "issue") return verb === "comment" ? "issue comment" : "issue";
+  return undefined;
+}
+
+function labelNewSurfaces(
+  scan: PublishScan,
+  surface: string | undefined,
+  textStart: number,
+  problemStart: number,
+): void {
+  if (surface === undefined) return;
+  for (let i = textStart; i < scan.texts.length; i++) {
+    const text = scan.texts[i];
+    if (text) text.surface = surfaceLabel(surface, text.location);
+  }
+  for (let i = problemStart; i < scan.problems.length; i++) {
+    const problem = scan.problems[i];
+    if (problem) problem.surface = surfaceLabel(surface, problem.location);
+  }
+}
+
 /** One argument's worth of a command word list, with quotes already removed. */
 export function scanGhPublish(argv: string[], cwd: string, scan: PublishScan): void {
   const noun = ghPublishNoun(argv);
   if (noun === undefined) return;
   scan.publishes = true;
+  const textStart = scan.texts.length;
+  const problemStart = scan.problems.length;
   scan.publishKind ??= noun === "release" ? "release notes" : "body";
   // `-n` means two things to `gh release`: the NOTES text for
   // `release create`, and the NOTES FILE for `release edit`. Which one it is
@@ -193,6 +226,7 @@ export function scanGhPublish(argv: string[], cwd: string, scan: PublishScan): v
       location: scan.publishKind ?? "body",
       reason: `is a gh ${noun} publish this guard has no flag table for, so its text was not read`,
     });
+    labelNewSurfaces(scan, ghSurface(noun, verb), textStart, problemStart);
     return;
   }
   const readFileFlags = pair.file;
@@ -249,6 +283,7 @@ export function scanGhPublish(argv: string[], cwd: string, scan: PublishScan): v
       }
     }
   }
+  labelNewSurfaces(scan, ghSurface(noun, verb), textStart, problemStart);
 }
 
 /**
@@ -394,6 +429,20 @@ export function scanGhApi(argv: string[], cwd: string, scan: PublishScan): void 
   if (!writes || (!recognized && !probe)) return;
   scan.publishes = true;
   scan.publishKind ??= recognized ? "comment" : "body";
+  const comment = /\/(?:comments|reviews)(?:[/?#]|$)/.test(endpoint);
+  const surface = /\/pulls?(?:[/?#]|$)/.test(endpoint)
+    ? comment
+      ? "pull request comment"
+      : "pull request body"
+    : /\/issues?(?:[/?#]|$)/.test(endpoint)
+      ? comment
+        ? "issue comment"
+        : "issue body"
+      : /\/releases?(?:[/?#]|$)/.test(endpoint)
+        ? "release notes"
+        : "comment";
+  for (const text of texts) text.surface = surfaceLabel(surface, text.location);
+  for (const problem of problems) problem.surface = surfaceLabel(surface, problem.location);
   scan.texts.push(...texts);
   scan.problems.push(...problems);
 }
