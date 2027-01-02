@@ -93,7 +93,8 @@ export function refusalTargetName(context: RefusalContext): string {
               ? "repository and host from the forge adapter"
               : "resolved target";
   const hostSource =
-    target.hostSource === "origin" && target.source !== "origin"
+    (target.hostSource === "origin" || target.hostSource === "origin-same-target") &&
+    target.source !== "origin"
       ? "; host taken from the clone's origin"
       : target.hostSource === "unknown"
         ? "; host could not be determined"

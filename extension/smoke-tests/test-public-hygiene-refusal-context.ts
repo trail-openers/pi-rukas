@@ -110,6 +110,15 @@ try {
       !flaggedUnknown?.reason.includes("public repository"),
       "an inferred origin host is not called the target's public visibility",
     );
+    const sameFlaggedPrivate = await guard(
+      `gh -R acme/widget pr create --body "${dirty()}"`,
+      github,
+      async () => true,
+    );
+    assert(
+      sameFlaggedPrivate === undefined,
+      "a flag naming the origin's own private GitHub repository keeps its exemption",
+    );
     const unresolvedFlag = await inspectCommand(
       `gh -R other/proj pr create --body "${dirty()}"`,
       dir,

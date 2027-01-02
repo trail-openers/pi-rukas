@@ -58,8 +58,9 @@ export function isRepoTarget(t: Target): t is RepoTarget {
  * other read here uses so an offline fixture still answers it. When the clone has
  * no parseable remote the host stays undefined and is marked unknown. When origin
  * supplies the fallback, its provenance is retained: the refusal discloses that
- * the host came from origin, and the visibility step treats it as unknown rather
- * than evidence about a flag-named repository on another forge.
+ * the host came from origin. A fallback for a different repository is unknown;
+ * one for the same repository retains that provenance but can answer for the
+ * target itself.
  */
 async function withHost(
   t: RepoTarget,
@@ -70,9 +71,14 @@ async function withHost(
   if (t.host !== undefined) return withTargetMetadata({ ...t }, source, "command");
   try {
     const parsed = parseRemoteUrl((await remote("origin", cwd)).trim());
-    return parsed === undefined
-      ? withTargetMetadata({ ...t }, source, "unknown")
-      : withTargetMetadata({ ...t, host: parsed.host }, source, "origin");
+    if (parsed === undefined) return withTargetMetadata({ ...t }, source, "unknown");
+    const sameTarget =
+      parsed.path.length === 2 && parsed.path[0] === t.owner && parsed.path[1] === t.repo;
+    return withTargetMetadata(
+      { ...t, host: parsed.host },
+      source,
+      sameTarget ? "origin-same-target" : "origin",
+    );
   } catch {
     return withTargetMetadata({ ...t }, source, "unknown");
   }

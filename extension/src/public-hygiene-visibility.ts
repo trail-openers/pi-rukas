@@ -71,7 +71,7 @@ export const VISIBILITY_TIMEOUT_MS = 10_000;
 
 /** `OWNER/REPO` as it arrived from a flag, an endpoint, a remote URL or a forge. */
 export type TargetSource = "flag" | "endpoint" | "origin" | "remote" | "forge";
-export type TargetHostSource = "command" | "origin" | "unknown";
+export type TargetHostSource = "command" | "origin" | "origin-same-target" | "unknown";
 
 export interface RepoTarget {
   owner: string;
@@ -316,11 +316,11 @@ export async function visibilityForTarget(
     target.hostSource,
   );
   const slug = targetSlug(target);
-  // A flag or endpoint names a slug but not its host. The resolver may retain
-  // origin as a disclosed fallback for the refusal, but that fallback is not
-  // evidence about the target's actual forge: neither a public nor a private
-  // answer from it may exempt the text check. The same applies when the host
-  // read itself failed.
+  // A flag or endpoint names a slug but not its host. An origin fallback for a
+  // different repository is not evidence about the target's actual forge:
+  // neither a public nor a private answer from it may exempt the text check.
+  // The resolver marks a fallback for the SAME repository separately, so its
+  // answer is about the target itself; the refusal still discloses provenance.
   const hostNotNamedByCommand =
     opts.host === undefined &&
     (target.hostSource === "unknown" ||
