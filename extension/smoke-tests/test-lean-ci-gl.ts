@@ -134,10 +134,12 @@ const jobsOf = (n: number, failAt = -1): Record<string, unknown>[] =>
   const r = await run({
     full: "true",
     forge: "gitlab",
+    baseHead: base,
     mr: (head) => ({
       ...glMrChecking(head, "conflict"),
       has_conflicts: true,
-      diff_refs: { head_sha: head, base_sha: FOREIGN_SHA, start_sha: base },
+      target_branch: "main",
+      diff_refs: { head_sha: head, base_sha: FOREIGN_SHA, start_sha: FOREIGN_SHA },
     }),
     pipelineSha: FOREIGN_SHA,
   });

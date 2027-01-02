@@ -59,7 +59,7 @@ export interface CiCase {
   verifyCmdFails?: boolean;
   /** The `gh pr view` reply (a single-read case; a poll uses `viewAt`). */
   view?: unknown;
-  /** The base commit returned by the conflict-only pull-request API read. */
+  /** The base commit of a conflict: GitHub's pull-request API reply, or the remote's target branch on GitLab. */
   baseHead?: string;
   /** The `gh pr checks` reply. */
   checks?: unknown;
@@ -416,6 +416,8 @@ export async function run(c: CiCase): Promise<Ran> {
       // The disk re-reads go to the fixture's real repo. The alternative — a
       // scripted answer — is what let a whole class of "green" mean nothing: the
       // step would have been graded against a HEAD nobody read off a disk.
+      if (cmd === "git" && (o?.argv as string[] | undefined)?.includes("ls-remote") === true)
+        return { stdout: `${c.baseHead}\trefs/heads/team/main\n${c.baseHead}\trefs/heads/main\n` };
       if (cmd === "git") return realGit(String(o?.cwd ?? f.repoRoot), (o?.argv ?? []) as string[]);
       return { stdout: "" };
     },
