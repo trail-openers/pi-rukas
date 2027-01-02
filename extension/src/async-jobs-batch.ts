@@ -207,13 +207,14 @@ export function startBatch(
         );
     }
   }
-  const outputStates = input.members.map((member) => {
-    const { requiredOutputBase: _base, requiredOutputBaseline: _baseline, ...clean } = member;
-    return requiredOutputState({
-      ...clean,
+  const outputStates = input.members.map((member) =>
+    requiredOutputState({
+      cwd: member.cwd,
       requiredOutputs: member.requiredOutputs,
-    });
-  });
+      requiredOutputBase: member.requiredOutputBase,
+      requiredOutputBaseline: member.requiredOutputBaseline,
+    }),
+  );
   // An empty batch would never settle (no member completes the orchestrator), so
   // it would hold its pending slot forever. Refuse it up-front.
   if (input.members.length === 0) {

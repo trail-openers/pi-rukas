@@ -81,6 +81,9 @@ export const SEAM_PLUMBING = new Set([
   // #2676 — the direct attempt's production wiring, the same shape: the spec, cwd included, is
   // built by `lean-direct-step.ts`.
   "lean-direct-handler.ts",
+  // The attempts dispatcher forwards the caller's dispatch seam; `directDispatchSpec` builds the
+  // spec with its explicit cwd, so this wrapper adds no independent dispatch site.
+  "lean-direct-attempt-dispatch.ts",
   // #1634 fix round — the per-workstream pass (and the `loopFn` seam call) moved to
   // work-driver-adversarial-fanout-run.ts, where the adversarial cwd section pins the cwd.
   "work-driver-adversarial-fanout.ts",
