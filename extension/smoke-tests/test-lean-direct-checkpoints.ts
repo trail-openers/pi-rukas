@@ -447,3 +447,32 @@ await withEnv(onGitEnv(), async () => {
     revertRepo.dispose();
   }
 });
+
+await withEnv(onGitEnv(), async () => {
+  const resetRepo = originRepo({
+    files: { "src/a.txt": "base a\n", "src/b.txt": "base b\n" },
+  });
+  try {
+    const base = spawnGit(resetRepo.repoRoot, "rev-parse", "HEAD");
+    const result = await visit(resetRepo.repoRoot, base, {
+      first: { writes: { "src/a.txt": "checkpoint a\n" }, commits: true },
+      finisher: {
+        writes: { "src/c.txt": "new concern\n" },
+        git: [
+          ["reset", "--hard", "main"],
+          ["add", "-A"],
+          ["commit", "-m", "unrelated concern"],
+        ],
+      },
+    });
+    assert.equal(result.kind, "delivered");
+    assert.equal(
+      spawnGit(resetRepo.repoRoot, "show", `${result.head}:src/a.txt`),
+      "checkpoint a",
+    );
+    assert.equal(spawnGit(resetRepo.repoRoot, "show", `${result.head}:src/c.txt`), "new concern");
+    console.log("✓ a reset followed by an unrelated commit cannot erase a checkpoint");
+  } finally {
+    resetRepo.dispose();
+  }
+});

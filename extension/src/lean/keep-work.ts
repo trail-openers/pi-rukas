@@ -9,7 +9,7 @@
 import type { ExecFn } from "../worktree.ts";
 import { changedSet, fields } from "./build-git.ts";
 import { filterCutRevert, pathDifferences } from "./keep-work-loss.ts";
-import { NO_HOOKS, SpecifyResetError, gitQuiet } from "./specify-reset.ts";
+import { NO_HOOKS, SpecifyResetError, gitQuiet, headIsDescendant } from "./specify-reset.ts";
 
 const refOf = (issue: number): string => `refs/pi-rukas/lean-keep/lean-${String(issue)}`;
 /** The stash reflog position at which this saved visit began. */
@@ -194,6 +194,17 @@ async function overlayCurrent(
   };
 
   if (allCurrent) {
+    const checkpointReset =
+      handoverHead !== undefined &&
+      handoverHead !== "" &&
+      handoverHead !== base &&
+      handoverHead !== head &&
+      !(await headIsDescendant(
+        exec,
+        wt,
+        handoverHead,
+        () => new SpecifyResetError(`could not inspect the checkpoint in ${wt}`),
+      ));
     // A successful finisher may have stashed edits while the first child's
     // checkpoint is already on HEAD. Merge every current and stashed path,
     // rather than looking only for saved paths missing from the base diff.
@@ -229,12 +240,21 @@ async function overlayCurrent(
       const baseEntry = await entry(base, p);
       const headEntry = await entry(headTree, p);
       const currentEntry = await entry(currentTree, p);
-      // A later HEAD is newer than the saved ref whenever the current path is
-      // clean at that HEAD, even when the finisher deliberately committed a
-      // revert to the base bytes. Only an uncommitted current edit should beat
-      // the checkpoint below.
+      // A later HEAD on the checkpoint's lineage is newer than the saved ref
+      // whenever the current path is clean at that HEAD, even when the finisher
+      // deliberately committed a revert to the base bytes. An uncommitted
+      // current edit can also beat the checkpoint below.
       let chosenTree =
         head !== base && (headEntry !== baseEntry || currentEntry === headEntry) ? headTree : ref;
+      // A reset can move HEAD to a sibling of the checkpoint. Its later commit
+      // is then unrelated work, not a newer edit to the checkpointed path.
+      if (
+        checkpointReset &&
+        currentEntry === headEntry &&
+        headEntry === baseEntry &&
+        savedEntry !== baseEntry
+      )
+        chosenTree = ref;
       // At the handover HEAD, a clean current path can hide an uncommitted
       // saved edit. Keep the saved bytes unless a newer stash replaces them.
       if (
