@@ -15,6 +15,7 @@
  * rig rewrites `buildProjectRoster` for the whole process and the sibling's rows need the real one.
  */
 import { directVerifyProblem } from "../src/lean-direct-fields.ts";
+import { directGateFixSkip } from "../src/lean-direct-gate-fix-prompt.ts";
 import { DIRECT_GATE_FIX_ROUNDS } from "../src/lean-direct-step.ts";
 import {
   REPAIRED,
@@ -140,6 +141,19 @@ const GREEN_ROSTER: Record<string, unknown> = {
       /git show [0-9a-f]{12}:<file>/.test(weakBrief) &&
       !weakBrief.includes("## The failing tests"),
     "(2b) and its brief names the file and the base to compare with, and no failing test",
+  );
+
+  const head = "a".repeat(40);
+  const projectRoster = { baseVersionRed: ["tests/old.py"] };
+  assert(
+    directGateFixSkip({ verdict: "unknown", verifiedHead: head, projectRoster }, false) !== undefined &&
+      directGateFixSkip({ verdict: "green", verifiedHead: head, projectRoster }, true) !== undefined &&
+      directGateFixSkip({ verdict: "green", verifiedHead: head }, false) !== undefined,
+    "(2b) a gate that could not judge, one the clock cut and a green one without a weakened test buy none",
+  );
+  assert(
+    weakBrief.includes("## Why the gate says so"),
+    "(2b) the gate's own words stand in that brief too",
   );
 
   // (3) The tier's NAME is the one part of the record printed outside a fence — inline in the brief's own

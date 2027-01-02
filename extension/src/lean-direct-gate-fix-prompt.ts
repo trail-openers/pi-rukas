@@ -50,8 +50,10 @@ export function directGateFixSkip(
    *  deadline with no room left. */
   cut: boolean,
 ): string | undefined {
-  // A weakened test holds the merge whatever the gate's colour, and the seat that weakened it can mend it.
-  const weakened = (verify.projectRoster?.baseVersionRed?.length ?? 0) > 0;
+  // A weakened test holds the merge on a green gate and a red one alike. Its file is named, so the seat that
+  // weakened it has something to mend even where the red itself names nothing.
+  const weakened =
+    verify.verdict !== "unknown" && (verify.projectRoster?.baseVersionRed?.length ?? 0) > 0;
   if (weakened && !cut && isFullCommitSha(verify.verifiedHead ?? "")) return undefined;
   if (verify.verdict !== "red") return `its gate was ${verify.verdict}, not red`;
   // A tier the base excuses is a red the roster cannot name, and it is still this run's: the round is
@@ -156,22 +158,15 @@ export function directGateFixPrompt(o: {
           ),
           "",
         ]),
-    ...(failing
-      ? [
-          "## The failing tests",
-          "",
-          ...idLines(o.ids, o.truncated),
-          "",
-          "## Why the gate says so",
-          "",
-          fenceText(o.reason, DIRECT_VERIFY_REASON_CAP),
-          "",
-        ]
-      : []),
+    ...(failing ? ["## The failing tests", "", ...idLines(o.ids, o.truncated), ""] : []),
+    "## Why the gate says so",
+    "",
+    fenceText(o.reason, DIRECT_VERIFY_REASON_CAP),
+    "",
     ...weakenedLines(o.weakened?.files ?? [], o.weakened?.base ?? ""),
     "## Your job",
     "",
-    `Run each test above and make it pass by **fixing the source**. ${runner}`,
+    `Run each test named above and make it pass by **fixing the source**. ${runner}`,
     "",
     "**Fix the source, and update a test when the issue changes what it asserts.** Test edits ship with the change. Never delete a test, remove an assertion or skip a test to get a green run: that blocks the change.",
     "",
