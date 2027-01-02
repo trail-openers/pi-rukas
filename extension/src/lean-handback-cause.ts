@@ -23,9 +23,9 @@ export interface HandbackFindings {
   applies: boolean;
   /** Why nothing is shipped, in the finding's own words, when there is no head to ship. */
   reason?: string;
-  /** The draft-publish arm's own claim, set only for that arm: the head publish pushed, unverified. */
+  /** The publish or refused-land arm's head, and whether the exact-head gate cleared it. */
   shippedHead?: string;
-  shippedVerified?: false;
+  shippedVerified?: boolean;
   /** The head to record when origin cannot be read: a direct-only run's delivered head. */
   fallbackHead?: string;
 }

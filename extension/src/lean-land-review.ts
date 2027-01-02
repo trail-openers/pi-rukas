@@ -63,7 +63,9 @@ export function landHeldCause(steps: Step[], newest: Step | undefined): string |
   if (newest?.state !== "land" || newest.outcome?.kind !== "refused") return undefined;
   const head = landableHead(steps);
   const why = head === undefined ? undefined : landReviewRefusal(steps, head);
-  if (why === undefined) return newest.outcome.reason;
-  const { draft, reason } = newest.outcome;
-  return draft === true ? reason : `${why}; ${reason}`;
+  const reason = newest.outcome.reason ?? newest.outcome.message;
+  if (why === undefined) return reason;
+  const { draft } = newest.outcome;
+  if (draft === true || reason === undefined) return reason ?? why;
+  return `${why}; ${reason}`;
 }

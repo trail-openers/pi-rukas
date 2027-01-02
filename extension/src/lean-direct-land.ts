@@ -23,6 +23,33 @@ export function certifiedHead(outcome: Outcome | undefined): string | undefined 
     : undefined;
 }
 
+/** The newest attempt of a state, including one that started and never decided. */
+function newestAttempt(steps: readonly Step[], state: Step["state"]): Step | undefined {
+  for (let i = steps.length - 1; i >= 0; i--) {
+    const step = steps[i];
+    if (step?.state === state) return step;
+  }
+  return undefined;
+}
+
+/**
+ * Did this run's own gate clear exactly `head`? A clean review certificate answers for that head;
+ * the direct gate's green is telemetry, not a completed certificate. A newest CI attempt that did
+ * not decide rejects the claim. The handback asks for a green CI as well: PR readiness may be
+ * reported before CI, but a shipped head is verified only after that gate has answered.
+ */
+export function gateClearedHead(
+  steps: readonly Step[],
+  head: string | undefined,
+  requireCi = false,
+): boolean {
+  if (head === undefined) return false;
+  const ci = newestAttempt(steps, "ci");
+  if (requireCi ? ci?.outcome?.kind !== "green" : ci !== undefined && ci.outcome?.kind !== "green")
+    return false;
+  return certifiedHead(newestAttempt(steps, "review")?.outcome) === head;
+}
+
 /** The head a run lands: the direct head, or an adoption's seeded head — with direct landing on, and only
  * for a run the proof review covers (a delivered direct head, or an adopted one: `isAdoptedRun`). */
 export function landableHead(steps: readonly Step[]): string | undefined {

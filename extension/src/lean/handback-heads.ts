@@ -1,16 +1,16 @@
 import { isFullCommitSha } from "../commit-sha.ts";
+import { gateClearedHead } from "../lean-direct-land.ts";
 /**
- * lean/handback-heads — the one reading of the step log that says whether a handback is
- * standing over unverified bytes, and which head it should ship.
+ * lean/handback-heads — the one reading of the step log that says which head a handback ships
+ * and whether its exact-head gate cleared it.
  *
- * Two logs put unverified bytes on origin's branch: a draft publish, whose head no gate of the run
- * judged, and a direct-only review, whose fix step may have pushed a head the direct step never saw.
- * Every run is direct-only now, so these are the only two readings.
+ * A refused landing stands over the head publish recorded. A draft publish and a direct-only review
+ * are the other readings: their heads may not have been judged by a gate of the run.
  */
 import { directRunHead, directUnverifiedReason } from "../lean-direct-review-switch.ts";
 import type { HandbackFindings } from "../lean-handback-cause.ts";
 import { leanReviewIncompleteHeadEnabled } from "../lean-review-incomplete-head-switch.ts";
-import { REPORT_STATES, type Step } from "./state.ts";
+import { REPORT_STATES, type Step, newestDecided } from "./state.ts";
 
 /**
  * The newest step that was WORK and carried a verdict — an undecided write-ahead is not a verdict, it is the
@@ -27,13 +27,22 @@ export function newestDecidedWorkStep(steps: readonly Step[]): Step | undefined 
 }
 
 /**
- * The head a handback of this log should ship, or the reason it cannot. A draft publish ships its own
- * head unverified; a review ships origin's head unverified (the direct route certifies nothing a handback
- * can rely on); every other log has nothing to ship.
+ * The head a handback of this log should ship, or the reason it cannot. A refused land ships the publish
+ * head with the shared gate verdict; a draft publish ships its own head unverified; a review ships origin's
+ * head with the gate verdict. Every other log has nothing to ship.
  */
 export function handbackHeads(steps: Step[], onOrigin?: string): HandbackFindings {
   const newest = newestDecidedWorkStep(steps);
   if (newest?.outcome === undefined) return { applies: false };
+  if (newest.state === "land" && newest.outcome.kind === "refused") {
+    const head = newestDecided(steps, "publish")?.outcome?.publishedHead;
+    if (typeof head !== "string" || !isFullCommitSha(head)) return { applies: false };
+    return {
+      applies: true,
+      shippedHead: head,
+      shippedVerified: gateClearedHead(steps, head, true),
+    };
+  }
   if (newest.state === "publish") {
     // The same rule `land.ts` and `ci.ts` apply to a head: a full commit sha, else nothing to name.
     const head = newest.outcome.publishedHead;

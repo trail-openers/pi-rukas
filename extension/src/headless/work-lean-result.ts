@@ -147,8 +147,9 @@ function lastRole(steps: Step[]): string | undefined {
  *      `crashed` (a handler threw), `red` →
  *      `verify` (the run's own gate judged the code),
  *      `exhausted`/`refused` → `process` (out of rounds, or the forge refused —
- *      neither judges the code, none is transient). Its `message` is the
- *      outcome's own reason or message, or a fallback naming the state and kind;
+ *      neither judges the code, none is transient), except a refused `land`
+ *      step, which is `land-refused`. Its `message` is the outcome's own reason
+ *      or message, or a fallback naming the state and kind;
  *   3. if no such step exists the run said nothing about failing: `undefined`.
  *
  * `step` is always `"handoff"` and `role` names the last child of the newest
@@ -182,15 +183,18 @@ function leanFailure(run: LeanRun): ResultFailure | undefined {
             : kind === "no-spec"
               ? // The issue carries no block: the plan driver writes one.
                 "no-spec"
-              : kind === "error"
-                ? // A handler threw: the engine recorded its message and handed back.
-                  "crashed"
-                : kind === "red"
-                  ? // The run's own gate judged the code, a judgement a host routes as one.
-                    "verify"
-                  : // `exhausted` / `refused`: the step ran out of rounds, or the forge
-                    // refused. Neither is a judge of the code and none is transient.
-                    "process",
+              : kind === "refused" && step.state === "land"
+                ? // The merge was refused, rather than the process merely failing.
+                  "land-refused"
+                : kind === "error"
+                  ? // A handler threw: the engine recorded its message and handed back.
+                    "crashed"
+                  : kind === "red"
+                    ? // The run's own gate judged the code, a judgement a host routes as one.
+                      "verify"
+                    : // `exhausted` / `refused`: the step ran out of rounds, or the forge
+                      // refused. Neither is a judge of the code and none is transient.
+                      "process",
       message: redactClip(message, TEXT_MAX),
     };
   }
