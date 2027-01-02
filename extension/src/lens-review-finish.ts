@@ -27,6 +27,7 @@
  * write (see `writeLensLedgerEntry` — the promise is the #984 test seam).
  */
 
+import { mergeGateIntegrityEvents } from "./gate-integrity.ts";
 import { DETACHED_KEY_PREFIX } from "./lens-budget-key.ts";
 import {
   type LensLedgerOutcome,
@@ -121,6 +122,11 @@ async function finish(
   // fire-and-forget; the summary must never be gated on the ledger write). The
   // promise is returned as `ledgerWrite` only so tests can await it (the
   // deterministic-await seam); see `writeLensLedgerEntry` for the contract.
+  const integrity = mergeGateIntegrityEvents(
+    summary.gateIntegrityEvents,
+    summary.lenses.flatMap((lens) => lens.gateIntegrityEvents ?? []),
+  );
+  if (integrity.length > 0) summary.gateIntegrityEvents = integrity;
   const ledgerWrite = writeLensLedgerEntry(
     summary.verdict,
     threshold,
@@ -144,6 +150,7 @@ async function finish(
     // #1934 — the shared identity, so this row's `patchId` is the one the round
     // recorded against.
     ledger.identity,
+    integrity,
   );
   // The commit the row testifies about, on the result too, so a caller can print it beside
   // the head it is about to ship. An incomplete round reviewed nothing (its row carries the

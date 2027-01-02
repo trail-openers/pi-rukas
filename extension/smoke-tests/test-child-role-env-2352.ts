@@ -27,7 +27,6 @@ import {
   reviewerScratchHomeEnabled,
   reviewerWriteGuardEnabled,
 } from "../src/reviewer-scratch-home.ts";
-import { withEnv } from "./lib/env-scope.ts";
 import { WRITE_FENCE_ENV } from "../src/write-fence-contract.ts";
 import { CHILD_TMP_ENV } from "../src/write-fence-deletion.ts";
 import {
@@ -37,6 +36,7 @@ import {
   reviewerRefusalText,
   reviewerRootsFrom,
 } from "../src/write-fence-reviewer.ts";
+import { withEnv } from "./lib/env-scope.ts";
 
 const SRC = path.resolve(import.meta.dirname, "..", "src");
 const read = (f: string) => Bun.file(path.join(SRC, f)).text();
@@ -86,6 +86,7 @@ async function structuralCanaries() {
     "PI_ENSEMBLE_CHILD_ROLE_ENV",
     "PI_ENSEMBLE_REVIEWER_SCRATCH_HOME",
     "PI_ENSEMBLE_REVIEWER_WRITE_GUARD",
+    "PI_ENSEMBLE_REVIEWER_GIT_GUARD",
   ]) {
     assert.ok(names.has(name), `${name} is a declared headless input (capability list)`);
   }
@@ -111,17 +112,17 @@ async function structuralCanaries() {
   // next to registerWriteFence/registerDeletionGuard" — asserted by the hook count
   // in test-child-guards-loaded-hooks.ts; the placement is pinned here.
   const guards = await read("child-guards.ts");
-  const hookPos = guards.indexOf("registerReviewerWriteGuard(failClosedPi(pi))");
+  const shared = await read("subagent-guard-guards.ts");
   const fencePos = guards.indexOf("registerWriteFence(failClosedPi(pi))");
   const noopPos = guards.indexOf('env.PI_ENSEMBLE_SUBAGENT_MODE === "1"');
-  assert.ok(hookPos > 0 && fencePos > 0, "the guard is registered beside the fence");
+  assert.ok(fencePos > 0 && fencePos < noopPos, "the whole-tree fence remains above the no-op");
   assert.ok(
-    hookPos < noopPos && fencePos < noopPos,
-    "both sit above the PI_ENSEMBLE_SUBAGENT_MODE early-return, so a strict/headless child is judged too",
+    shared.includes("registerReviewerWriteGuard(pi);"),
+    "the shared block registers the reviewer guard once for both child entry points",
   );
   assert.ok(
-    guards.includes("registerReviewerWriteGuard(failClosedPi(pi))"),
-    "the guard registers through failClosedPi, so an internal fault is a refusal, not a pass",
+    !guards.includes("registerReviewerWriteGuard(failClosedPi(pi))"),
+    "the companion does not register a duplicate reviewer hook",
   );
 
   // R11: the role is not one of the fence's roots, and it must NOT join that list:
@@ -229,7 +230,6 @@ async function stampReachesTheChild() {
     false,
     "the off child has no role to read (so every role-scoped guard is inert again — R11's honest off arm)",
   );
-
   // Only the HOME half is off, the stamp stays: the switches are orthogonal.
   const halfOff = built("code-review-specialist", {
     PI_ENSEMBLE_REVIEWER_WRITE_GUARD: "0",

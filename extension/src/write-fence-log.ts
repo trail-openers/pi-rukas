@@ -23,7 +23,14 @@
  * gate.
  */
 
-import { promises as fs, appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import {
+  promises as fs,
+  appendFileSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import { trace } from "./trace.ts";
 
@@ -33,6 +40,9 @@ export interface WriteFenceRefusal {
   path: string;
   reason: string;
   at: number;
+  /** Driver-side evidence for a ref-moving git refusal; never needed by other rules. */
+  command?: string;
+  subcommand?: string;
 }
 
 /** What the driver reads back: refusals counted, and what the count cannot account for (so the total is a lower bound). */
@@ -113,6 +123,39 @@ export function appendWriteFenceRefusal(
     trace(`write-fence: could not record refusal in ${scratch}: ${(err as Error).message}`);
     if (!markUnaccounted(scratch, process.pid)) markUnscratched(repo);
   }
+}
+
+/** Read one child's refusal records without following marker files. */
+export function readWriteFenceRefusals(scratch: string, pid?: number): WriteFenceRefusal[] {
+  let names: string[];
+  try {
+    names = readdirSync(scratch);
+  } catch {
+    return [];
+  }
+  const out: WriteFenceRefusal[] = [];
+  for (const name of names) {
+    if (!LOG_NAME.test(name) || (pid !== undefined && name !== `write-fence-${pid}.jsonl`))
+      continue;
+    let text: string;
+    try {
+      text = readFileSync(path.join(scratch, name), "utf8");
+    } catch {
+      // An unreadable log is not evidence of a refusal; the ordinary count path
+      // reports unreadable sources separately.
+      continue;
+    }
+    for (const line of text.split("\n")) {
+      if (line.trim() === "") continue;
+      try {
+        const entry = JSON.parse(line) as WriteFenceRefusal;
+        if (typeof entry.path === "string" && typeof entry.reason === "string") out.push(entry);
+      } catch {
+        // A torn final line does not hide earlier complete refusal records.
+      }
+    }
+  }
+  return out;
 }
 
 /**

@@ -137,6 +137,9 @@ export async function runLensReviewVerb(
           }
         : {}),
       ...(summary.reviewedHead ? { reviewedHead: summary.reviewedHead } : {}),
+      ...(summary.gateIntegrityEvents === undefined
+        ? {}
+        : { gateIntegrityEvents: summary.gateIntegrityEvents }),
       ...(summary.deltaReview ? { deltaReview: summary.deltaReview } : {}),
       ...(summary.usage ? { usage: summary.usage } : {}),
       ...(ledger ? { ledger } : {}),

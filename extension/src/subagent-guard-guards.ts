@@ -21,6 +21,7 @@ import { registerMergeGuard } from "./merge-guard.ts";
 import { registerDestructiveGitGuard } from "./permission-subagent-guard.ts";
 import { registerPublicHygieneGuard } from "./public-hygiene-guard.ts";
 import { registerReviewBashTimeout } from "./review-bash-timeout.ts";
+import { registerReviewerWriteGuard } from "./write-fence-reviewer.ts";
 
 /**
  * The options the hygiene guard is registered with, in every process that loads
@@ -48,6 +49,9 @@ export function registerModeIndependentGuards(pi: ExtensionAPI): void {
   // destroy work the harness has not captured yet?", and the answer is no,
   // whatever the trust level — the container fence and the operator's trust
   // both protect the HOST, and neither protects the developer's own diff.
+  // The read-only reviewer fence is role-scoped and must run before the
+  // universal destructive-git rule so its own ref-moving refusal is visible.
+  registerReviewerWriteGuard(pi);
   registerDestructiveGitGuard(pi);
   // #598 — same mode-independence for the second un-gated door: PM filed
   // three non-trivial issues inline in one session (#591/#592/#594) through a

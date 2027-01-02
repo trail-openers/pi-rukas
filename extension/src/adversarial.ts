@@ -122,7 +122,7 @@ export async function runAdversarialLoop(
     headRef: params.head,
     execFn: params.commentExecFn,
     rowNonce: orchestratorJobId,
-    decorate: (raw) => withFixViolations(raw, fenceRecords),
+    decorate: (raw) => withFixViolations(tally.decorate(raw), fenceRecords),
     note: withLedgerNote,
   });
 

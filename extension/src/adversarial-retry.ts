@@ -5,6 +5,7 @@
  */
 import { classifyDispatchOutcome } from "./adversarial-classify.ts";
 import { abortableSleep } from "./dispatch-retry.ts";
+import { mergeGateIntegrityEvents } from "./gate-integrity.ts";
 import type { DispatchResult } from "./types.ts";
 import { retryLadderKillCause } from "./work-driver-adversarial-fanout-capkill.ts";
 import { jitteredMs } from "./work-driver-failure-taxonomy.ts";
@@ -52,6 +53,7 @@ export interface InfraCtx {
   lastTranscript: string | undefined;
   lastModel: string | undefined;
   toRoundRecords: (rounds: never[]) => DispatchResult["adversarialRounds"];
+  gateIntegrityEvents?: DispatchResult["gateIntegrityEvents"];
 }
 
 /**
@@ -139,6 +141,10 @@ export const infraFailureResult = (
   // sees the timeout / 429 / missing model that actually happened.
   const repeats = r.providerRepeats ? ` ×${r.providerRepeats} in a row` : "";
   const cause = cls.cause === "success" ? "" : ` (cause=${cls.cause})`;
+  const gateIntegrityEvents = mergeGateIntegrityEvents(
+    r.gateIntegrityEvents,
+    c.gateIntegrityEvents,
+  );
   return {
     role: "adversarial-loop",
     ok: false,
@@ -168,5 +174,6 @@ export const infraFailureResult = (
     //    `retryLadderKillCause` is the single list of which causes qualify.
     ...(capKillOrWatchdogKillCause(r) ? { killCause: capKillOrWatchdogKillCause(r) } : {}),
     ...(r.killCause === "refusal-loop" && r.loopEvidence ? { loopEvidence: r.loopEvidence } : {}),
+    ...(gateIntegrityEvents.length === 0 ? {} : { gateIntegrityEvents }),
   };
 };

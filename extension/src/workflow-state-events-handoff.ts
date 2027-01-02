@@ -15,6 +15,8 @@
  * tests is unchanged.
  */
 
+import type { GateIntegrityEvent } from "./types.ts";
+
 /**
  * Step 7g — the handoff artifact was emitted. `commentUrl` / `labelApplied`
  * carry what the driver actually delivered (ops dispatch or the in-process
@@ -130,6 +132,8 @@ export type HandoffEmittedEvent = {
    * stale.
    */
   degradedReason?: string;
+  /** Reviewer gate-integrity events, distinct from the handoff's verdict. */
+  gateIntegrityEvents?: GateIntegrityEvent[];
 };
 
 /** #674 — the driver consolidated the parked work onto the feature branch. */

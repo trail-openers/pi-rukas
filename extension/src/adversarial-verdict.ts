@@ -302,6 +302,8 @@ interface SynthesizeInput {
   roundsExecuted?: number;
   /** #543 — a loop / token-budget self-kill, threaded so the cap path can distinguish it. */
   killCause?: DispatchResult["killCause"];
+  /** Gate-integrity evidence is independent of the verdict and its outcome. */
+  gateIntegrityEvents?: DispatchResult["gateIntegrityEvents"];
 }
 
 export function synthesizeResult(i: SynthesizeInput): DispatchResult {
@@ -319,6 +321,7 @@ export function synthesizeResult(i: SynthesizeInput): DispatchResult {
     adversarialRounds: i.adversarialRounds,
     roundsExecuted: i.roundsExecuted,
     ...(i.killCause ? { killCause: i.killCause } : {}),
+    ...(i.gateIntegrityEvents === undefined ? {} : { gateIntegrityEvents: i.gateIntegrityEvents }),
   };
 }
 

@@ -43,8 +43,8 @@
  * `getpwuid`: those are the residual the guard (write-fence-reviewer.ts) has to
  * cover, which is why the guard, not this redirect, is the load-bearing half.
  *
- * The two #2352 switches are independent of each other and of
- * `PI_ENSEMBLE_WRITE_FENCE`, and each is off only on the literal `"0"`. This
+ * The #2352 switches and the reviewer git switch are independent of each other
+ * and of `PI_ENSEMBLE_WRITE_FENCE`, and each is off only on the literal `"0"`. This
  * module owns the redirect's switch and the role predicate the companion's guard
  * hook keys on, so the pair cannot disagree about which child is confined.
  *
@@ -65,6 +65,9 @@ export const SCRATCH_HOME_SWITCH = "PI_ENSEMBLE_REVIEWER_SCRATCH_HOME";
 
 /** The env name that switches the reviewer bash guard off. */
 export const WRITE_GUARD_SWITCH = "PI_ENSEMBLE_REVIEWER_WRITE_GUARD";
+
+/** The env name that switches only the reviewer ref-moving git rule off. */
+export const GIT_GUARD_SWITCH = "PI_ENSEMBLE_REVIEWER_GIT_GUARD";
 
 /** The scratch home's directory name under the child's per-spawn temp dir. */
 export const SCRATCH_HOME_DIR = "home";
@@ -113,6 +116,11 @@ export function reviewerScratchHomeEnabled(env: NodeJS.ProcessEnv = process.env)
 /** Whether the reviewer bash guard applies. Default ON; only `"0"` disables. */
 export function reviewerWriteGuardEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   return env[WRITE_GUARD_SWITCH] !== "0";
+}
+
+/** Whether the ref-moving git half of the reviewer bash guard applies. */
+export function reviewerGitGuardEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env[GIT_GUARD_SWITCH] !== "0";
 }
 
 /**

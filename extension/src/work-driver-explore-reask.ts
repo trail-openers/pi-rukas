@@ -49,6 +49,7 @@ import {
   writeReaskPromptFile,
 } from "./adversarial-verdict-reask-child.ts";
 import { childGuardsArgs, preflightChildGuards } from "./child-guards.ts";
+import { gateIntegrityFields } from "./gate-integrity.ts";
 import { resolveModel } from "./models.ts";
 import { getPiInvocation } from "./pi-binary-resolve.ts";
 import type { RefusalLoopEvidence } from "./refusal-loop-detector.ts";
@@ -69,6 +70,7 @@ import { withOperatorConfigGuard } from "./spawn-operator-config.ts";
 import { assertLiveSpawnAllowed } from "./spawn-support.ts";
 import { attachStdinErrorGuard } from "./stdin-guard.ts";
 import { trace } from "./trace.ts";
+import type { GateIntegrityEvent } from "./types.ts";
 
 /** The trace tag every line this module writes carries, so an operator can grep one word. */
 export const EXPLORE_REASK_SOURCE_TAG = "work-driver-explore-reask";
@@ -87,7 +89,7 @@ export type ExploreReaskFailure =
 
 /** The re-ask's reply, or why there is none. Only this shape can carry an answer: a stream cut
  * short by the bound has nowhere to come from, so a partial reply is not a spec. */
-export type ExploreReaskOutcome =
+export type ExploreReaskOutcome = (
   | { ok: true; text: string }
   | {
       ok: false;
@@ -102,7 +104,10 @@ export type ExploreReaskOutcome =
       exit?: OneShotChildExit;
       /** Parent-owned evidence when the re-ask child hit the refusal cap. */
       loopEvidence?: RefusalLoopEvidence;
-    };
+    }
+) & {
+  gateIntegrityEvents?: GateIntegrityEvent[];
+};
 
 /** The seam: asks the re-ask child. Tests inject this; production is {@link spawnExploreReaskChild}. */
 export type ExploreReaskFn = (args: {
@@ -343,7 +348,7 @@ async function runExploreReaskChild(
     traceWarnReask(`the child answered nothing${oneShotFailureDetail(failure)}`);
     return failure;
   }
-  return { ok: true, text };
+  return { ok: true, text, ...gateIntegrityFields(run) };
 }
 
 /** The diagnosis fields of a failed outcome, kept off an outcome that has nothing
@@ -351,10 +356,12 @@ async function runExploreReaskChild(
 function detailFields(run: {
   stderrTail?: string;
   exit?: OneShotChildExit;
-}): { stderrTail?: string; exit?: OneShotChildExit } {
+  gateIntegrityEvents?: GateIntegrityEvent[];
+}): { stderrTail?: string; exit?: OneShotChildExit; gateIntegrityEvents?: GateIntegrityEvent[] } {
   return {
     ...(run.stderrTail === undefined ? {} : { stderrTail: run.stderrTail }),
     ...(run.exit === undefined ? {} : { exit: run.exit }),
+    ...gateIntegrityFields(run),
   };
 }
 

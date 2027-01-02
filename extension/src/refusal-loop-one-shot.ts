@@ -1,6 +1,7 @@
 /** refusal-loop-one-shot — refusal supervision for resumed RPC children. */
 
 import type { ChildProcess } from "node:child_process";
+import { captureGateIntegrity, mergeGateIntegrityEvents } from "./gate-integrity.ts";
 import type { RefusalLoopEvidence } from "./refusal-loop-detector.ts";
 import {
   createRefusalLoopMonitor,
@@ -11,9 +12,11 @@ import {
 import { attachRefusalLoopSignal } from "./refusal-loop-signal.ts";
 import { type OneShotChildRun, type OneShotSettle, runOneShotChild } from "./rpc-oneshot-child.ts";
 import { childHasExited } from "./spawn-support.ts";
+import type { GateIntegrityEvent } from "./types.ts";
 
 export interface OneShotRefusalRun extends OneShotChildRun {
   refusalLoopEvidence?: RefusalLoopEvidence;
+  gateIntegrityEvents?: GateIntegrityEvent[];
 }
 
 /** Run one RPC prompt with the same child-side refusal channel as a cap session. */
@@ -46,9 +49,14 @@ export async function runOneShotChildWithRefusalLoop(
     // result rather than being retroactively marked cap-killed.
     monitor.pollFinal();
     const evidence = monitor.evidence();
+    const gateIntegrityEvents = mergeGateIntegrityEvents(
+      captureGateIntegrity([childTmp]),
+      captureGateIntegrity([process.env.PI_ENSEMBLE_WRITE_SCRATCH], child.pid),
+    );
     return {
       ...run,
       ...(evidence === undefined ? {} : { refusalLoopEvidence: evidence }),
+      ...(gateIntegrityEvents.length === 0 ? {} : { gateIntegrityEvents }),
     };
   } finally {
     detachSignal();

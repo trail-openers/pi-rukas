@@ -81,6 +81,7 @@ function lensRow(summary: LensReviewSummary, complete: boolean): DispatchUsageRo
     ms: summary.lenses.reduce((total, lens) => total + lens.ms, 0),
     exitCode: 0,
     usage: summary.usage,
+    gateIntegrityEvents: summary.gateIntegrityEvents,
   });
 }
 

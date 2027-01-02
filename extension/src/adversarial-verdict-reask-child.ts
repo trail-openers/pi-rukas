@@ -30,6 +30,7 @@ import {
 } from "./child-forge-env.ts";
 import { childGuardsArgs } from "./child-guards.ts";
 import { stampChildRole } from "./child-role-env.ts";
+import { gateIntegrityFields } from "./gate-integrity.ts";
 import { scrubGitLocation } from "./git-env.ts";
 import { importEnv } from "./lean-import-env.ts";
 import { resolveModel } from "./models.ts";
@@ -69,7 +70,7 @@ export type ReaskRoundFailure = ReaskFailure | "unreadable";
  * type (`reaskAdversarialVerdict`) accepts an answer from no other: a stream cut
  * short by the bound or a signal has nowhere to come from, so a partial reply is
  * not a verdict and no arm of this union can express one. */
-export type ReaskOutcome =
+export type ReaskOutcome = (
   | { ok: true; text: string; usage?: DispatchResult["usage"] }
   | {
       ok: false;
@@ -85,7 +86,10 @@ export type ReaskOutcome =
       exit?: OneShotChildExit;
       /** Parent-owned evidence when the re-ask child hit the refusal cap. */
       loopEvidence?: DispatchResult["loopEvidence"];
-    };
+    }
+) & {
+  gateIntegrityEvents?: DispatchResult["gateIntegrityEvents"];
+};
 
 /** The answer a re-ask yielded that the strict reader still refused — the fenced
  * answer, the menu echo, the prose — and what the loop keeps from one it did
@@ -352,6 +356,7 @@ async function runReaskChild(
       ok: false,
       reason: "refusal-loop",
       loopEvidence: run.refusalLoopEvidence,
+      ...gateIntegrityFields(run),
       ...detailFields(run),
     };
   }
@@ -359,11 +364,13 @@ async function runReaskChild(
     // A child that never started said nothing about the verdict; the reason goes
     // to the trace, where the operator reads why the round fell back.
     trace(`${VERDICT_REASK_SOURCE_TAG}: child spawn failed (${run.spawnError})`);
-    return { ok: false, reason: "spawn-failed", ...detailFields(run) };
+    return { ok: false, reason: "spawn-failed", ...gateIntegrityFields(run), ...detailFields(run) };
   }
-  if (run.timedOut) return { ok: false, reason: "timeout", ...detailFields(run) };
-  if (text === "") return { ok: false, reason: "no-answer", ...detailFields(run) };
-  return { ok: true, text };
+  if (run.timedOut)
+    return { ok: false, reason: "timeout", ...gateIntegrityFields(run), ...detailFields(run) };
+  if (text === "")
+    return { ok: false, reason: "no-answer", ...gateIntegrityFields(run), ...detailFields(run) };
+  return { ok: true, text, ...gateIntegrityFields(run) };
 }
 
 /** The diagnosis fields of a failed outcome, kept off an outcome that has nothing
